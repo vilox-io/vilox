@@ -15,13 +15,13 @@
 
 主入口是测试目标、需求文本或 XMind。正常使用不要求预写 Mock，也不要求准备一套截图基线。
 
-1. 打开本轮构建 `releases/intelligent-workbench/mac-arm64/MTest.app`，在项目设置中关联 App 与本地代码目录。KNTR 广告项目选择 **OOPS · KNTR 广告知识与源码导航**。
+1. 打开本轮构建 `releases/mac-arm64/MTest.app`，在项目设置中关联 App 与本地代码目录。KNTR 广告项目选择 **OOPS · KNTR 广告知识与源码导航**。
 2. 输入目标并添加需求材料，选择本轮测试深度，点击“开始智能测试”。没有设备时仍能先做需求分析和测试设计。
 3. 任务页展示理解依据、正常/边界/异常用例、真实数据与生成数据策略、实际进展及待确认范围。来源覆盖缺口不等于几百个要用户逐条回答的问题。
 4. 连接选定 Android 设备后继续探索、采集实际响应、构造数据并验证。生成数据失败只阻塞依赖它的用例，独立的真实数据用例仍可执行；全局结果保留未完成范围。
 5. 从执行与证据查看冻结检查、界面和网络请求。探索不计为验收通过。视觉检查可联合本次较早的真实截图与冻结数据判断，不把过程截图当作金图，也不由截图推断音频、连续时间窗或后台成功。
 
-当前自动生成基准支持完整、成功、可安全表示的 HTTP GET JSON。从实测完整响应保留网关字段，再创建独立字段补丁快照；不以 overlay 合并恢复本应删除的字段。代理底层已有 gRPC Mock 能力，但智能生成 PB 变体、presence 和复杂协议数据的整条自动链路尚未接通。
+当前自动生成基准支持完整、成功、可安全表示的 HTTP GET JSON，以及已识别的播放页 unary gRPC View 响应（需要固定 PB descriptor 和请求视频身份）。PB 变体按当次上游原始响应修改已知字段，保留其余网关与未知 wire 字段；广告轮换时可用唯一业务字段选择当前卡片。`cm.sourceContentItem` 框下广告可按本次 View 身份关联 `fees/wise`，从来源明确的用例冻结 `show`、`strict_show` 次数并自动判定。`cmUnderPlayer` 原生框下、`adExtra` 等仍需各自的字段和事件适配，不能用同一条展点规则覆盖。
 
 ## OOPS、CLI 与 MCP
 
@@ -93,5 +93,7 @@ Android 支持独立 MTest CA 的安装引导、按运行配置 ADB reverse 和�
 bapi 分支、完整 descriptors 与公司协议差异见 [BAPI.md](docs/BAPI.md)。在线 BSR 接入仍待内网连接恢复后的验证。
 
 新工作流与上下文边界见 [INTELLIGENT_TESTING.md](docs/INTELLIGENT_TESTING.md)。
+
+当前全链路优化优先级和可验收条件见 [OPTIMIZATION_AUDIT.md](docs/OPTIMIZATION_AUDIT.md)。
 
 详细技术选型见 [ARCHITECTURE.md](docs/ARCHITECTURE.md)，实现约束见 [IMPLEMENTATION.md](docs/IMPLEMENTATION.md)。

@@ -9,7 +9,7 @@ export async function authorizeTask(store:Store,taskId:string,method:string,inpu
  const deviceOps=['devices','session.observe','session.act','session.batch','session.finish','session.cancel','run.get','run.summary','run.traffic','run.traffic.page','run.ad-exposure','run.flow'];
  const allowed=task.kind==='analyze'?['source.read','context.contract','context.route','context.knowledge','research.snapshot','research.search','research.read','research.save']:
   task.kind==='plan'?['source.read','suite.import']:
-  task.kind==='variants'?['scenario.create','baseline.from_flow','baseline.read','run.traffic.page','run.ad-exposure','run.flow']:
+  task.kind==='variants'?['source.read','context.contract','context.route','context.knowledge','research.snapshot','research.search','research.read','scenario.create','baseline.from_flow','baseline.read','run.traffic.page','run.ad-exposure','run.flow']:
   task.kind==='discover'?['source.read','session.start',...deviceOps]:['source.read','session.case','session.check',...deviceOps];
  if(![...common,...allowed].includes(method))throw new Error('该操作不在当前任务授权范围内');
  if(method==='host.task'||method==='host.complete')input.taskId=taskId;

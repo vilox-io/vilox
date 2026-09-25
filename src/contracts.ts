@@ -48,7 +48,7 @@ export const RuleSchema = z.object({
 });
 export type MockRule = z.infer<typeof RuleSchema>;
 export const CheckSchema = z.object({
-  id: z.string(), kind: z.enum(['ui_text', 'ui_element', 'foreground', 'visual', 'network_count', 'network_field', 'event_count', 'mock_hit']),
+  id: z.string(), kind: z.enum(['ui_text', 'ui_element', 'foreground', 'visual', 'network_count', 'network_field', 'event_count', 'view_ad_exposure', 'mock_hit']),
   elementSelector:z.object({resourceId:z.string().min(1).optional(),text:z.string().min(1).optional(),description:z.string().min(1).optional(),className:z.string().min(1).optional()}).strict().refine(s=>Object.keys(s).length>0).optional(),
   textSource:z.enum(['text','description','either']).optional(),
   description: z.string().min(1), target: z.string().default(''),
@@ -64,7 +64,14 @@ export const CheckSchema = z.object({
   })).optional(),
   eventFilters:z.record(z.string(),JsonValue).optional(),eventFields:z.record(z.string(),JsonValue).optional(),eventFieldMode:z.enum(['strict','string']).optional(),
   eventJsonFields:z.array(z.object({field:z.string().startsWith('/'),values:z.record(z.string(),JsonValue)}).strict()).optional(),
+  adCardType:z.number().int().min(0).optional(),
   ruleId: z.string().optional(), sourceIds: z.array(z.string()).default([]),
+}).superRefine((check,ctx)=>{
+  if(check.kind!=='view_ad_exposure')return;
+  if(check.operator!=='equals')ctx.addIssue({code:'custom',message:'View ad exposure requires exact event counts',path:['operator']});
+  if(check.target&&!/^\d+$/.test(check.target))ctx.addIssue({code:'custom',message:'View ad exposure target must be a numeric aid',path:['target']});
+  const expected=check.expected;
+  if(!expected||typeof expected!=='object'||Array.isArray(expected)||Object.keys(expected).length===0||Object.keys(expected).length>8||Object.entries(expected).some(([event,count])=>!/^[a-z][a-z0-9_]{0,63}$/.test(event)||typeof count!=='number'||!Number.isInteger(count)||count<1||count>100))ctx.addIssue({code:'custom',message:'View ad exposure requires 1..8 event names with positive exact counts',path:['expected']});
 });
 export type Check = z.infer<typeof CheckSchema>;
 export const CaseSchema = z.object({
