@@ -1,6 +1,6 @@
 # MTest
 
-完整产品形态、17 个广告位与 6 个落地旅程的覆盖账本见 [MTest 广告测试产品设计](docs/MTEST_ADVERTISING_PRODUCT.md)；当前 Mock 能力和验收边界见 [广告位驱动的智能测试数据](docs/AD_FIXTURE_ENGINE.md)。
+完整产品形态、17 个广告位与 6 个落地旅程的覆盖账本见 [MTest 广告测试产品设计](docs/MTEST_ADVERTISING_PRODUCT.md)；当前 Mock 能力和验收边界见 [广告位驱动的智能测试数据](docs/AD_FIXTURE_ENGINE.md)；界面结构与交互原则见 [界面设计](docs/INTERFACE_DESIGN.md)。
 
 面向开发和 QA 的本地移动验证工作台。Mac 桌面优先，当前 Codex 可作为自然语言理解与操作执行者；无需为宿主模式另配模型 API。
 
@@ -34,7 +34,7 @@ OOPS 继续独立调用原 CLI，不依赖 MTest。KNTR 智能分析加载当前
 
 知了继续使用 Minions 的默认环境和身份；在线读取不可用时明确标注，不改走网页抓取或缓存知识。MTest 不归档这些上游工具返回的知识/契约正文；报告仅保存实际来源引用与可用性。导航脚本绑定已审查 SHA-256，版本改变需核对适配。
 
-旧计划、Mock、证书、代理和原始运行记录保留在“高级工具”中。冻结 suite 仍可通过 `workflow.start` 直接执行，不重写预期。
+固定用例、Mock 场景与运行记录在“用例与数据”中查看；Mock 构造、网络与协议、手动设备会话和原始证据在“测试工具”中使用，始终沿用当前 App。冻结 suite 仍可通过 `workflow.start` 直接执行，不重写预期。
 
 ## 设备与执行入口
 
