@@ -18,10 +18,11 @@
     "test:network": "cd network && go test ./...",
     "start": "node dist/cli.js ui",
     "check": "tsc --noEmit && tsc -p tsconfig.web.json",
-    "package:mac": "npm run build && npm run build:helper && electron-builder --mac --dir",
+    "package:mac": "npm run build && npm run build:icon && npm run build:helper && electron-builder --mac --dir",
     "build:web": "vite build",
     "desktop": "electron .",
-    "build:helper": "python3 scripts/build-helper.py"
+    "build:helper": "python3 scripts/build-helper.py",
+    "build:icon": "swift scripts/build-icon.swift"
   },
   "files": [
     "dist",

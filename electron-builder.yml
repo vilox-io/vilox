@@ -16,6 +16,7 @@ extraResources:
   - from: bin/mtest-helper.json
     to: bin/mtest-helper.json
 mac:
+  icon: assets/MTest.icns
   target:
     - target: dir
       arch: [arm64]
