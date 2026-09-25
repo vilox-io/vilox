@@ -17,7 +17,8 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .s-project-picker{margin:0;padding:0;gap:9px}
 .s-app-avatar{background:#dceafb;color:#35649d;border:0;width:33px;height:33px;font-size:14px;font-weight:700}
 .s-project-picker select{flex:1;width:135px;min-width:0;color:#f0f5ff!important;font-size:13px!important;font-weight:600}
-.s-rail-project-edit{margin:9px 0 0 42px!important;padding:0!important;background:none!important;color:#92a9c9!important;font-size:11px!important}
+.s-project-actions{display:flex;justify-content:space-between;gap:8px;margin:10px 0 0 42px}
+.s-rail-project-edit{margin:0!important;padding:0!important;background:none!important;color:#92a9c9!important;font-size:11px!important;display:inline-flex;align-items:center;gap:3px}
 .s-rail-project-edit:hover{color:#fff!important}
 .studio .s-new{background:#367bf2;border:1px solid #609afa;box-shadow:0 6px 16px #0b172e42;color:#fff;margin:0 2px 27px;width:calc(100% - 4px);height:44px;border-radius:9px;font-size:13px;font-weight:650}
 .studio .s-new:hover{background:#4989fa;box-shadow:0 8px 20px #0b172e5c}
@@ -156,6 +157,29 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .s-campaign-lane fieldset label{font-size:12px}
 .s-campaign-grid{gap:17px}
 .s-campaign-actions{padding:18px 20px;background:#eaf1fb;border:1px solid #d6e4f3;border-radius:10px}
+.s-campaign-lane.is-off{opacity:.62}
+.s-campaign-toggle{min-width:0}
+.s-campaign-toggle strong{flex:1}
+.s-lane-state{font-size:10px;font-weight:700;border-radius:20px;padding:2px 9px;white-space:nowrap;background:#edf1f5;color:#728397}
+.s-lane-state.ready{background:#e4f6ef;color:#228361}
+.s-lane-state.needs-work{background:#fff4df;color:#93661e}
+.s-source-picker>label{display:grid;gap:5px;color:#4f5b6a;font-size:12px}
+.s-source-picker small{font-size:10px;color:#8091a7;font-weight:400}
+.s-source-results{margin-top:7px;max-height:245px;overflow:auto;border:1px solid #e1e9f1;border-radius:8px;background:#fff;padding:5px}
+.studio .s-source-results>button{display:flex;align-items:center;justify-content:space-between;text-align:left;gap:12px;width:100%;padding:9px 10px;border-radius:6px;color:#344f6c;background:none}
+.studio .s-source-results>button:hover{background:#edf5ff}
+.s-source-results>button strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.s-source-results>button span{font-size:10px;color:#8194a8;white-space:nowrap}
+.s-source-results>small{display:block;padding:7px 10px}
+.s-source-selected{display:flex;align-items:center;gap:8px;margin-top:8px;padding:10px;border-radius:8px;background:#eef6ff;color:#325a83;font-size:11px}
+.s-source-selected strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.s-source-selected span{margin-left:auto;white-space:nowrap;color:#718da7;font-size:10px}
+.studio .s-source-selected button,.studio .s-inline-action,.studio .s-campaign-empty button{color:#3974bc;background:none;font-size:11px;font-weight:700;white-space:nowrap}
+.s-campaign-empty{display:grid;gap:5px;padding:12px;color:#788ba2;font-size:11px}
+.s-campaign-empty button{text-align:left;padding:0}
+.s-lane-guidance{font-size:11px;color:#875d1e;background:#fff7e9;border-radius:7px;padding:9px 11px}
+.s-lane-guidance.ready{color:#287660;background:#eaf7f1}
+.studio .s-lane-guidance button{display:block;margin-top:5px;padding:0;background:none;color:#326fbb;font-size:11px;font-weight:700}
 @scope (.s-embedded-tools){
  :scope{color:#263b56;--green:#3478ed;--line:#dce5ee;--muted:#7488a0;--paper:#fff}
  .s-tool-tabs{gap:8px;margin-bottom:26px}

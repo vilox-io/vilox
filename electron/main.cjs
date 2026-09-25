@@ -14,7 +14,7 @@ app.whenReady().then(async()=>{
     const existing=JSON.parse(await fs.readFile(path.join(root,'runtime','service.json'),'utf8'));
     if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(existing.url))throw new Error('Invalid local service');
     const response=await fetch(existing.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+existing.token,'Content-Type':'application/json'},body:JSON.stringify({method:'service.info'}),signal:AbortSignal.timeout(1500)});
-    if(!response.ok||(await response.json()).product?.apiVersion!==3)throw new Error('Service needs the current workbench');
+    if(!response.ok||(await response.json()).product?.apiVersion!==4)throw new Error('Service needs the current workbench');
     backend={url:existing.url,launchUrl:existing.url+'/#token='+existing.token,close:async()=>{}};
   }catch{backend=await startServer(root);}
   window=new BrowserWindow({width:1380,height:930,minWidth:1000,minHeight:720,title:'MTest · 智能移动测试',backgroundColor:'#f7f8fa',webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}});
