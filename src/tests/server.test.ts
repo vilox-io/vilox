@@ -15,6 +15,8 @@ test('local service requires token, rejects foreign origins and preserves source
   const call=async(method:string,input:unknown={})=>{const r=await raw({method,input},{Authorization:'Bearer '+app.token});return{status:r.status,data:await r.json() as any};};
   assert.equal((await call('project.save',{id:'p',name:'test',appId:'app.test'})).status,200);
   const source=(await call('source.import',{name:'case.txt',base64:Buffer.from('打开页面，显示标题').toString('base64')})).data;
+  const catalog=(await call('campaign.sources')).data;
+  assert.deepEqual(catalog.find((entry:any)=>entry.sourceId===source.sourceId).topicIds,source.topics.map((topic:any)=>topic.id));
   const suite={id:'s',title:'s',projectId:'p',sourceHash:source.hash,sourceName:source.name,createdAt:new Date().toISOString(),cases:[{id:'c',title:'c',goal:'open',steps:['open'],sourceIds:['text'],checks:[{id:'check',kind:'ui_text',description:'show title'}]}],coverage:[]};
   assert.equal((await call('suite.import',{sourceId:source.sourceId,suite})).status,400);
   suite.coverage=[{sourceId:'text',caseIds:['c'],reason:'mapped'}] as any;

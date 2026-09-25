@@ -46,7 +46,7 @@ export class Service {
       }
     }
     const campaigns=(await this.store.list<any>('campaigns')).map(c=>({...c,lanes:c.lanes.map((lane:any)=>{const {rules,device,devices:assigned,...rest}=lane;return{...rest,ruleCount:rules?.length??0,devices:assigned?.map((d:any)=>({id:d.id,name:d.name,platform:d.platform,kind:d.kind,status:d.status}))??[]};})}));
-    return{product:{apiVersion:4,workbench:'intelligent'},placements,legacyReference,missions,campaigns,analyses:await this.store.list('analyses'),projects:projects.map(p=>({...p,hasCredential:this.credentials.has(p.id)||Boolean(process.env[p.model.apiKeyEnv])})),suites,scenarios:compact?scenarios.map(s=>({id:s.id,projectId:s.projectId,name:s.name,hash:s.hash,caseIds:s.caseIds,createdAt:s.createdAt})):scenarios,runs,tasks,workflows,network:this.network.info??null};
+    return{product:{apiVersion:4,workbench:'intelligent'},placements,legacyReference,missions,campaigns,analyses:await this.store.list('analyses'),projects:projects.map(p=>({...p,hasCredential:this.credentials.has(p.id)||Boolean(process.env[p.model.apiKeyEnv])})),suites,scenarios:compact?scenarios.map(s=>({id:s.id,projectId:s.projectId,name:s.name,hash:s.hash,caseIds:s.caseIds,ruleCount:s.rules?.length??0,createdAt:s.createdAt})):scenarios,runs,tasks,workflows,network:this.network.info??null};
   }
   async call(method:string,input:any={}):Promise<any>{
     const scope=input._taskId?await authorizeTask(this.store,z.string().parse(input._taskId),method,input):undefined;
@@ -73,7 +73,7 @@ export class Service {
       }
       case'campaign.get':return this.store.get('campaigns',z.string().parse(input.campaignId));
       case'campaign.cancel':return this.campaigns.cancel(z.string().parse(input.campaignId));
-      case'campaign.sources':return Promise.all((await this.store.keys('sources')).map(async sourceId=>{const source=await this.store.get<{hash:string;name:string;topics:unknown[]}>('sources',sourceId);return{sourceId,name:source.name,hash:source.hash,topics:source.topics.length};}));
+      case'campaign.sources':return Promise.all((await this.store.keys('sources')).map(async sourceId=>{const source=await this.store.get<{hash:string;name:string;topics:{id:string}[]}>('sources',sourceId);return{sourceId,name:source.name,hash:source.hash,topics:source.topics.length,topicIds:source.topics.map(topic=>topic.id)};}));
       case'context.contract':return this.context.contract(scope??await this.store.get<any>('projects',z.string().parse(input.projectId)),z.string().parse(input.file??'skills/ad-cyborg-query/SKILL.md'));
       case'context.route':return this.context.route(scope??await this.store.get<any>('projects',z.string().parse(input.projectId)),z.object({operation:z.enum(['route','search','source','diff']),query:z.string().optional(),paths:z.array(z.string()).optional(),base:z.string().optional(),head:z.string().optional(),expand:z.boolean().optional()}).parse(input));
       case'context.knowledge':return this.context.knowledge(scope??await this.store.get<any>('projects',z.string().parse(input.projectId)),z.object({operation:z.enum(['search','outline','blocks','get','documents']),folderId:z.string().optional(),query:z.string().optional(),documentId:z.string().optional(),range:z.string().optional(),limit:z.number().int().min(1).max(10).optional(),spaceId:z.string().optional()}).parse(input));
