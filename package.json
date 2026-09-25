@@ -1,0 +1,55 @@
+{
+  "name": "mtest-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first autonomous mobile verification workbench",
+  "bin": {
+    "mtest": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc && npm run build:web && npm run build:network",
+    "build:ts": "tsc",
+    "build:network": "cd network && go build -o ../bin/mtest-network ./cmd/mtest-network",
+    "test": "tsc && node --test dist/tests/*.test.js",
+    "test:network": "cd network && go test ./...",
+    "start": "node dist/cli.js ui",
+    "check": "tsc --noEmit && tsc -p tsconfig.web.json",
+    "package:mac": "npm run build && npm run build:helper && electron-builder --mac --dir",
+    "build:web": "vite build",
+    "desktop": "electron .",
+    "build:helper": "python3 scripts/build-helper.py"
+  },
+  "files": [
+    "dist",
+    "web-dist",
+    "bin",
+    "electron",
+    "README.md",
+    "examples",
+    "docs"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "fast-xml-parser": "5.11.1",
+    "fflate": "0.8.3",
+    "openai": "7.23.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.1",
+    "electron": "44.4.5",
+    "electron-builder": "26.15.3",
+    "typescript": "7.0.2",
+    "vite": "8.3.0"
+  },
+  "main": "electron/main.cjs"
+}

@@ -1,0 +1,25 @@
+appId: dev.mtest.desktop
+productName: MTest
+electronDist: node_modules/electron/dist
+directories:
+  output: releases
+files:
+  - dist/**/*
+  - web-dist/**/*
+  - electron/**/*
+  - package.json
+extraResources:
+  - from: bin/mtest-network
+    to: bin/mtest-network
+  - from: bin/mtest-helper.apk
+    to: bin/mtest-helper.apk
+  - from: bin/mtest-helper.json
+    to: bin/mtest-helper.json
+mac:
+  target:
+    - target: dir
+      arch: [arm64]
+  identity: null
+  category: public.app-category.developer-tools
+asar: true
+npmRebuild: false
