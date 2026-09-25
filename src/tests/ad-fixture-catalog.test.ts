@@ -28,3 +28,13 @@ test('catalog preserves an unsafe creative identifier as its original JSON numbe
  const item=await readAdFixture(project,'0:large.json','tianma_feed',0);
  assert.deepEqual(item.item.ad_info.creative_id,{__mtest_exact_json_number__:'573250005689720801'});
 });
+
+test('Story advertising item is distinct from Tianma fixture candidates',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'mtest-fixtures-'));
+ await writeFile(join(root,'story.json'),JSON.stringify({data:{items:[{title:'organic'},{card_goto:'av',player_args:{aid:42},ad_info:{creative_id:77,ad_cb:'old'}}]}}));
+ const project=ProjectSchema.parse({id:'p',name:'p',appId:'app.test',fixtureRoots:[root]});
+ const entries=await listAdFixtures(project);
+ assert.deepEqual(entries[0]!.candidates,[{kind:'story_feed',index:1,cardType:'av'}]);
+ assert.equal((await readAdFixture(project,'0:story.json','story_feed',1)).item.ad_info.creative_id,77);
+ await assert.rejects(readAdFixture(project,'0:story.json','tianma_feed',1),/not an advertisement/);
+});

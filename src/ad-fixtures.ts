@@ -6,6 +6,7 @@ import { digest } from './store.js';
 const viewPath = '/bilibili.app.viewunite.v1.View/View';
 const sourceType = 'type.googleapis.com/bilibili.ad.v1.SourceContentDto';
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const wiseAckRule=(marker:string,id:string):MockRule=>RuleSchema.parse({id:id+'_wise_ack',host:'cm.bilibili.com',path:'/cm/api/fees/wise',method:'POST',protocol:'json',mode:'event_ack',marker,body:{code:0},required:false});
 
 /** Seed one sourceContentItem card into a captured no-ad View design baseline. */
 export function createUnderPlayerScenario(input: {
@@ -44,7 +45,7 @@ export function createUnderPlayerScenario(input: {
   source.requestId = marker;
   ad.adCb = marker;
   const rule: MockRule = RuleSchema.parse({ ...baseline, body:cm===undefined?{...body,cm:{}}:body, patches: [{ op: 'assert_no_view_ad', path: '/cm' }] });
-  const scenario = createScenario(input.projectId, input.name, [rule], [{ ruleId: rule.id, patches: [{ op: 'add', path:'/cm/sourceContentItem', value:[variant] }] }], input.caseIds);
+  const scenario = createScenario(input.projectId, input.name, [rule,wiseAckRule(marker,rule.id)], [{ ruleId: rule.id, patches: [{ op: 'add', path:'/cm/sourceContentItem', value:[variant] }] }], input.caseIds);
   scenario.notes = JSON.stringify({kind:'under-player-view-fixture', fixtureSource:input.fixtureSource, fixtureHash, fieldBasis:input.fieldBasis, marker, variantPatches:input.variantPatches ?? [], designBaselineAdFree:!getField(body,'/cm/sourceContentItem').exists || !((cm as Record<string, unknown>).sourceContentItem as unknown[]).length});
   return scenario;
 }
@@ -76,7 +77,37 @@ export function createFeedAdScenario(input: {
   candidate.ad_info.ad_cb=marker;
   candidate.ad_info.request_id=marker;
   const rule=RuleSchema.parse({...baseline,mode:'json_patch',queryFields:input.queryFields,patches:[]});
-  const scenario=createScenario(input.projectId,input.name,[rule],[{ruleId:rule.id,patches:[{op:'inject_feed_item',path,value:candidate}]}],input.caseIds);
+  const scenario=createScenario(input.projectId,input.name,[rule,wiseAckRule(marker,rule.id)],[{ruleId:rule.id,patches:[{op:'inject_feed_item',path,value:candidate}]}],input.caseIds);
   scenario.notes=JSON.stringify({kind:'tianma-feed-fixture',fixtureSource:input.fixtureSource,fixtureHash,fieldBasis:input.fieldBasis,marker,slotIndex:input.slotIndex,queryFields:input.queryFields,variantPatches:input.variantPatches??[]});
+  return scenario;
+}
+
+/** Seed one Story item in the captured pull request. Story has no Tianma idx cursor. */
+export function createStoryAdScenario(input:{
+  projectId:string;name:string;baseline:MockRule;fixtureItem:unknown;fixtureSource:string;
+  fieldBasis:string;slotIndex:number;queryFields:Record<string,string>;variantPatches?:Patch[];
+  caseIds:string[];marker?:string;
+}):Scenario{
+  const baseline=RuleSchema.parse(input.baseline);
+  if(baseline.host!=='app.bilibili.com'||baseline.path!=='/x/v2/feed/index/story'||baseline.method!=='GET'||baseline.protocol!=='json'||!['replace','json_patch'].includes(baseline.mode??'')||baseline.patches.length)throw new Error('Requires an unmodified Story JSON baseline');
+  if(Object.keys(input.queryFields).some(key=>!['pull','aid','cid','feed_status'].includes(key))||input.queryFields.pull!=='1'||!/^\d+$/.test(input.queryFields.aid??'')||!/^\d+$/.test(input.queryFields.cid??''))throw new Error('Story injection needs captured pull=1 plus aid/cid video identity');
+  if(!input.fixtureSource.trim()||!input.fieldBasis.trim()||!input.caseIds.length)throw new Error('Fixture provenance, field basis and bound cases are required');
+  if(!Number.isInteger(input.slotIndex)||input.slotIndex<0||input.slotIndex>50)throw new Error('Invalid Story slot index');
+  const path=`/data/items/${input.slotIndex}`;
+  const current=getField(baseline.body,path);
+  if(!current.exists||!record(current.value)||current.value.ad_info!=null||current.value.adInfo!=null)throw new Error('Story slot is absent or occupied');
+  const original=structuredClone(input.fixtureItem);
+  if(!record(original)||!record(original.ad_info)||!record(original.player_args)||!original.card_goto||original.ad_info.creative_id===undefined)throw new Error('Fixture must contain a Story ad item with player args');
+  const fixtureHash=digest(original);
+  if((input.variantPatches??[]).some(p=>!['/ad_info/','/title','/cover','/uri','/card_goto','/goto'].some(prefix=>p.path===prefix||p.path.startsWith(prefix+'/'))))throw new Error('Story variants must change only ad and card fields');
+  const candidate=patchValue(original,input.variantPatches??[]);
+  if(!record(candidate)||!record(candidate.ad_info)||!record(candidate.player_args)||!candidate.card_goto||candidate.ad_info.creative_id===undefined)throw new Error('Variant removed the Story advertisement');
+  const marker=input.marker??`mtest-${randomUUID()}`;
+  if(!/^mtest-[a-zA-Z0-9-]{8,80}$/.test(marker))throw new Error('Invalid MTest marker');
+  candidate.ad_info.ad_cb=marker;
+  candidate.ad_info.request_id=marker;
+  const rule=RuleSchema.parse({...baseline,mode:'json_patch',queryFields:input.queryFields,patches:[]});
+  const scenario=createScenario(input.projectId,input.name,[rule,wiseAckRule(marker,rule.id)],[{ruleId:rule.id,patches:[{op:'inject_story_item',path,value:candidate}]}],input.caseIds);
+  scenario.notes=JSON.stringify({kind:'story-feed-fixture',fixtureSource:input.fixtureSource,fixtureHash,fieldBasis:input.fieldBasis,marker,slotIndex:input.slotIndex,queryFields:input.queryFields,variantPatches:input.variantPatches??[]});
   return scenario;
 }

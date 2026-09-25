@@ -39,6 +39,28 @@ func TestFeedInjectionPreservesCurrentCursorAndOtherItems(t *testing.T) {
 	}
 }
 
+func TestStoryInjectionGuardsOriginalSlotAndPreservesSiblings(t *testing.T) {
+	current := []byte(`{"code":0,"data":{"items":[{"title":"organic"},{"title":"keep"}],"config":{"gateway":"keep"}}}`)
+	patch := PBPatch{Op: "inject_story_item", Path: "/data/items/0", Value: json.RawMessage(`{"title":"Story ad","card_goto":"av","player_args":{"aid":42},"ad_info":{"creative_id":{"__mtest_exact_json_number__":"573250005689720801"},"ad_cb":"mtest-story-12345678"}}`)}
+	got, err := patchJSON(current, []PBPatch{patch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(got, []byte(`"creative_id":573250005689720801`)) || !bytes.Contains(got, []byte(`"title":"keep"`)) || !bytes.Contains(got, []byte(`"gateway":"keep"`)) || bytes.Contains(got, []byte(`"idx"`)) {
+		t.Fatalf("Story injection damaged live response: %s", got)
+	}
+	if _, err = patchJSON(got, []PBPatch{patch}); err == nil {
+		t.Fatal("existing Story ad was overwritten")
+	}
+	if _, err = patchJSON(got, []PBPatch{{Op: "remove", Path: "/data/items/0/ad_info"}, patch}); err == nil {
+		t.Fatal("patch bypassed original-response occupancy guard")
+	}
+	patch.Value = json.RawMessage(`{"title":"not an ad"}`)
+	if _, err = patchJSON(current, []PBPatch{patch}); err == nil {
+		t.Fatal("Story fixture without ad_info was accepted")
+	}
+}
+
 func TestFeedInjectionRestoresExactLargeFixtureNumbers(t *testing.T) {
 	current := []byte(`{"data":{"items":[{"card_type":"organic","idx":1}]}}`)
 	patch := PBPatch{Op: "inject_feed_item", Path: "/data/items/0", Value: json.RawMessage(`{"card_type":"cm_v2","ad_info":{"creative_id":{"__mtest_exact_json_number__":"573250005689720801"}}}`)}

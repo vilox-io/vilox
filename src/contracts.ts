@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { placementById } from './placements.js';
 
 export const Platform = z.enum(['android', 'ios', 'harmony']);
 export const DeviceSchema = z.object({
@@ -29,15 +30,16 @@ export const JsonValue: z.ZodType<unknown> = z.lazy(() => z.union([
   z.null(), z.boolean(), z.number().finite(), z.string(), z.array(JsonValue), z.record(z.string(), JsonValue),
 ]));
 export const PatchSchema = z.object({
-  op: z.enum(['add', 'replace', 'remove', 'test', 'assert_no_view_ad', 'assert_no_feed_ad', 'inject_feed_item']), path: z.string(), value: JsonValue.optional(),
+  op: z.enum(['add', 'replace', 'remove', 'test', 'assert_no_view_ad', 'assert_no_feed_ad', 'inject_feed_item', 'inject_story_item']), path: z.string(), value: JsonValue.optional(),
   selector:z.object({collection:z.string().startsWith('/'),field:z.string().startsWith('/'),equals:z.union([z.string(),z.boolean(),z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER)])}).strict().optional(),
 });
 export type Patch = z.infer<typeof PatchSchema>;
 export const RuleSchema = z.object({
   id: z.string().min(1), host: z.string().min(1), path: z.string().startsWith('/'),
   method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']).default('POST'),
-  protocol: z.enum(['json', 'grpc']).default('json'), mode:z.enum(['replace','overlay','pb_patch','json_patch']).optional(),
+  protocol: z.enum(['json', 'grpc']).default('json'), mode:z.enum(['replace','overlay','pb_patch','json_patch','event_ack']).optional(),
   body: JsonValue, requestFields: z.record(z.string(), JsonValue).default({}), queryFields:z.record(z.string(),z.string()).default({}),
+  marker:z.string().regex(/^mtest-[a-zA-Z0-9-]{8,80}$/).optional(),
   schemaHash:z.string().optional(), patches:z.array(PatchSchema).default([]),
   status: z.number().int().min(100).max(599).default(200),
   grpcStatus: z.number().int().min(0).max(16).default(0),
@@ -78,6 +80,7 @@ export const CheckSchema = z.object({
 export type Check = z.infer<typeof CheckSchema>;
 export const CaseSchema = z.object({
   id: z.string(), title: z.string(), goal: z.string(),
+  placementId:z.string().refine(id=>Boolean(placementById(id)),'Unknown advertising placement').optional(),
   design:z.object({category:z.enum(['normal','boundary','exception','state','regression','exploratory']),basis:z.enum(['requirement','invariant','hypothesis']),rationale:z.string().min(1),dataStrategy:z.enum(['live','generated']),dataGoal:z.string(),evidenceIds:z.array(z.string()).default([])}).optional(),
   preconditions: z.array(z.string()).default([]).describe('Unresolved prerequisites: any nonempty value blocks execution. Compile observable prerequisites into initial steps and checks. Put prohibitions and task restrictions in constraints instead.'), constraints:z.array(z.string()).default([]).describe('Restrictions that must be preserved during execution, such as no purchases or no text input.'), steps: z.array(z.string()).min(1),
   checks: z.array(CheckSchema).min(1), sourceIds: z.array(z.string()).default([]),

@@ -54,9 +54,11 @@ export function evaluate(check:Check,observation:Observation|undefined,network:{
     if(link.incompleteFlowIds.length)return{...base,evidenceIds,verdict:'inconclusive',reason:'展点通道存在未完成或未解码的请求'};
     const expected=check.expected as Record<string,number>;
     const counts=Object.fromEntries(Object.keys(expected).map(event=>[event,link.events.filter(e=>e.event===event).length]));
-    const actual={aid:link.aid,creativeId:link.creativeId,cardType:link.cardType,counts,eventRefs:link.events.filter(e=>Object.hasOwn(expected,e.event))};
-    const failedUploads=wise.filter(f=>link.events.some(e=>e.flowId===f.id)&&!(f.status>=200&&f.status<300));
-    if(failedUploads.length)return{...base,actual,evidenceIds,verdict:'failed',reason:'目标广告展点请求已发出，但服务端返回失败'};
+    const matchedWise=wise.filter(f=>link.events.some(e=>e.flowId===f.id));
+    const actual={aid:link.aid,creativeId:link.creativeId,cardType:link.cardType,counts,eventRefs:link.events.filter(e=>Object.hasOwn(expected,e.event)),localAckFlowIds:matchedWise.filter(f=>f.ruleId?.endsWith('_wise_ack')).map(f=>f.id)};
+    if(matchedWise.some(f=>f.responseJson===undefined))return{...base,actual,evidenceIds,verdict:'inconclusive',reason:'目标广告展点响应未解码，无法确认业务应答'};
+    const failedUploads=matchedWise.filter(f=>!(f.status>=200&&f.status<300)||(f.responseJson as any)?.code!==0);
+    if(failedUploads.length)return{...base,actual,evidenceIds,verdict:'failed',reason:'目标广告展点已发出，但业务应答未成功'};
     const passed=Object.entries(expected).every(([event,count])=>counts[event]===count);
     return{...base,actual,evidenceIds,verdict:passed?'passed':'failed',reason:passed?'本次广告身份与展点次数均符合用例预期':'本次广告的展点次数不符合用例预期'};
   }
@@ -75,8 +77,10 @@ export function evaluate(check:Check,observation:Observation|undefined,network:{
     if(link.incompleteFlowIds.length)return{...base,evidenceIds,verdict:'inconclusive',reason:'本次广告的 wise 请求未完整采集'};
     const expected=check.expected as Record<string,number>;
     const counts=Object.fromEntries(Object.keys(expected).map(event=>[event,link.events.filter(e=>e.event===event).length]));
-    const actual={slotIndex:link.slotIndex,cardType:link.cardType,creativeId:link.creativeId,marker:link.marker,counts,eventRefs:link.events.filter(e=>Object.hasOwn(expected,e.event))};
-    if(wise.some(f=>link.events.some(e=>e.flowId===f.id)&&!(f.status>=200&&f.status<300)))return{...base,actual,evidenceIds,verdict:'failed',reason:'目标天马广告展点已发送，但服务端返回失败'};
+    const matchedWise=wise.filter(f=>link.events.some(e=>e.flowId===f.id));
+    const actual={slotIndex:link.slotIndex,cardType:link.cardType,creativeId:link.creativeId,marker:link.marker,counts,eventRefs:link.events.filter(e=>Object.hasOwn(expected,e.event)),localAckFlowIds:matchedWise.filter(f=>f.ruleId?.endsWith('_wise_ack')).map(f=>f.id)};
+    if(matchedWise.some(f=>f.responseJson===undefined))return{...base,actual,evidenceIds,verdict:'inconclusive',reason:'目标天马展点响应未解码，无法确认业务应答'};
+    if(matchedWise.some(f=>!(f.status>=200&&f.status<300)||(f.responseJson as any)?.code!==0))return{...base,actual,evidenceIds,verdict:'failed',reason:'目标天马展点已发送，但业务应答未成功'};
     const passed=Object.entries(expected).every(([event,count])=>counts[event]===count);
     return{...base,actual,evidenceIds,verdict:passed?'passed':'failed',reason:passed?'天马广告身份和展点次数符合预期':'天马广告展点次数不符合冻结预期'};
   }

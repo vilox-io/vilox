@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,7 @@ type Rule struct {
 	Body          json.RawMessage            `json:"body"`
 	RequestFields map[string]json.RawMessage `json:"requestFields"`
 	QueryFields   map[string]string          `json:"queryFields,omitempty"`
+	Marker        string                     `json:"marker,omitempty"`
 	Status        int                        `json:"status"`
 	GRPCStatus    int                        `json:"grpcStatus"`
 	Headers       map[string]string          `json:"headers"`
@@ -44,6 +46,39 @@ type Rule struct {
 	DelayMS       int                        `json:"delayMs"`
 	Required      bool                       `json:"required"`
 	encoded       []byte
+}
+
+var testMarkerPattern = regexp.MustCompile(`^mtest-[a-zA-Z0-9-]{8,80}$`)
+
+func validTestMarker(marker string) bool { return testMarkerPattern.MatchString(marker) }
+
+func onlyTestMarkerUploads(wire []byte, encoding, marker string) (bool, error) {
+	decoded, err := decode(nil, false, "", wire, encoding, true)
+	if err != nil {
+		return false, err
+	}
+	value, err := decodeJSONValue(decoded)
+	if err != nil {
+		return false, err
+	}
+	root, ok := value.(map[string]any)
+	if !ok {
+		return false, fmt.Errorf("wise request is not an object")
+	}
+	uploads, ok := root["uploads"].([]any)
+	if !ok || len(uploads) == 0 {
+		return false, fmt.Errorf("wise uploads are unavailable")
+	}
+	for _, raw := range uploads {
+		upload, ok := raw.(map[string]any)
+		if !ok {
+			return false, fmt.Errorf("wise upload is not an object")
+		}
+		if upload["ad_cb"] != marker {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func disjointQueryFields(a, b map[string]string) bool {
@@ -202,8 +237,11 @@ func (s *Service) Activate(scene Scene) error {
 			return fmt.Errorf("missing or duplicate rule id")
 		}
 		seen[r.ID] = true
-		if r.Mode != "" && r.Mode != "replace" && r.Mode != "overlay" && r.Mode != "pb_patch" && r.Mode != "json_patch" {
+		if r.Mode != "" && r.Mode != "replace" && r.Mode != "overlay" && r.Mode != "pb_patch" && r.Mode != "json_patch" && r.Mode != "event_ack" {
 			return fmt.Errorf("unsupported mock mode")
+		}
+		if r.Mode != "event_ack" && r.Marker != "" {
+			return fmt.Errorf("test marker is only valid for event acknowledgement")
 		}
 		if r.Mode == "overlay" && (r.Protocol != "json" || len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200)) {
 			return fmt.Errorf("overlay supports JSON body only, preserving upstream response properties")
@@ -225,7 +263,11 @@ func (s *Service) Activate(scene Scene) error {
 			if err := validatePatches(r.Patches); err != nil {
 				return err
 			}
-		} else if len(r.Patches) > 0 || r.SchemaHash != "" {
+		} else if r.Mode == "event_ack" {
+			if r.Host != "cm.bilibili.com" || r.Path != "/cm/api/fees/wise" || r.Method != "POST" || r.Protocol != "json" || !validTestMarker(r.Marker) || len(r.QueryFields) > 0 || len(r.RequestFields) > 0 || len(r.Headers) > 0 || len(r.Trailers) > 0 || len(r.Patches) > 0 || r.SchemaHash != "" || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) || string(r.Body) != `{"code":0}` {
+				return fmt.Errorf("event acknowledgement requires exact wise endpoint, test marker and code 0")
+			}
+		} else if len(r.Patches) > 0 || r.SchemaHash != "" || r.Marker != "" {
 			return fmt.Errorf("PB patch metadata requires pb_patch mode")
 		}
 		if r.Host == "" || !strings.HasPrefix(r.Path, "/") || r.Method == "" {
@@ -401,6 +443,12 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 				return req, goproxy.NewResponse(req, "text/plain", 502, "Request identity unavailable")
 			}
 			if !match {
+				continue
+			}
+		}
+		if r.Mode == "event_ack" {
+			matched, err := onlyTestMarkerUploads(requestWire, tx.requestEncoding, r.Marker)
+			if err != nil || !matched {
 				continue
 			}
 		}

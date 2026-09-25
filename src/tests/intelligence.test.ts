@@ -55,6 +55,18 @@ test('Tianma baseline with large gateway IDs is design-only and produces a live 
  const scene=createFeedAdScenario({projectId:'p',name:'Tianma',baseline:baseline.rule,fixtureItem:{card_type:'cm_v2',ad_info:{creative_id:42,card_type:3}},fixtureSource:'source hash',fieldBasis:'case field basis',slotIndex:0,queryFields:{idx:'0',pull:'true'},caseIds:['case'],marker:'mtest-feed-12345678'});
  assert.equal(scene.rules[0]?.mode,'json_patch');assert.equal(scene.rules[0]?.patches[0]?.op,'inject_feed_item');
 });
+test('Story service binds the captured video query before saving an independent mock',async()=>{
+ const store=await makeStore(),task={id:'variants',projectId:'p',evidenceRunIds:['discovery']};
+ await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.fixture'}));
+ await store.put('runs','discovery',{id:'discovery',projectId:'p'});await mkdir(store.file('runs','discovery','network'),{recursive:true});
+ const flow={id:'abc123',method:'GET',url:'https://app.bilibili.com/x/v2/feed/index/story?pull=1&aid=42&cid=77',status:200,complete:true,startedAt:'now',responseJson:{data:{items:[{title:'organic'}],gateway:{id:100000000000000000}}}};
+ await writeFile(store.file('runs','discovery','network','flow_abc123.json'),JSON.stringify(flow));
+ const summary=await baselineFromFlow(store,task,'discovery','abc123');assert.equal(summary.mode,'json_patch');
+ const service=new Service(store),input={projectId:'p',baselineId:summary.id,name:'Story fixture',fixtureItem:{title:'ad',card_goto:'av',player_args:{aid:42},ad_info:{creative_id:123}},fixtureSource:'fixture SHA',fieldBasis:'source-backed Story card',slotIndex:0,queryFields:{pull:'1',aid:'42',cid:'77'},caseIds:['case']};
+ const scene=await service.call('scenario.story_ad',input);assert.equal(scene.rules[0].patches[0].op,'inject_story_item');
+ await assert.rejects(service.call('scenario.story_ad',{...input,queryFields:{pull:'1',aid:'43',cid:'77'}}),/captured request/);
+ await service.close();
+});
 test('playback gRPC baseline binds descriptor and video identity before creating immutable PB patches',async()=>{
  const store=await makeStore(),task={id:'variants',projectId:'p',evidenceRunIds:['discovery']};
  await store.put('projects','p',{id:'p',schemaPath:'/fixture/descriptors.pb',schemaSnapshot:{hash:'schema-a'}});

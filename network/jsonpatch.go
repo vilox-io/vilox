@@ -108,9 +108,9 @@ func patchJSONValue(root any, parts []string, p PBPatch) (any, error) {
 		}
 		return root, nil
 	}
-	if p.Op == "inject_feed_item" {
+	if p.Op == "inject_feed_item" || p.Op == "inject_story_item" {
 		if len(parts) != 3 || parts[0] != "data" || parts[1] != "items" {
-			return nil, fmt.Errorf("feed injection requires /data/items/index")
+			return nil, fmt.Errorf("feed or Story injection requires /data/items/index")
 		}
 		original, err := jsonAt(root, parts)
 		if err != nil {
@@ -123,8 +123,8 @@ func patchJSONValue(root any, parts []string, p PBPatch) (any, error) {
 		if item["ad_info"] != nil || item["adInfo"] != nil {
 			return nil, fmt.Errorf("feed slot already has an ad")
 		}
-		idx, ok := item["idx"]
-		if !ok {
+		idx, hasCursor := item["idx"]
+		if p.Op == "inject_feed_item" && !hasCursor {
 			return nil, fmt.Errorf("feed slot lacks its pagination cursor")
 		}
 		candidate, err := decodeJSONValue(p.Value)
@@ -135,11 +135,18 @@ func patchJSONValue(root any, parts []string, p PBPatch) (any, error) {
 		if !ok {
 			return nil, fmt.Errorf("feed fixture is not an object")
 		}
+		if p.Op == "inject_story_item" {
+			if _, ok := fixture["ad_info"].(map[string]any); !ok {
+				return nil, fmt.Errorf("Story fixture lacks object ad_info")
+			}
+		}
 		if candidate, err = restoreExactJSONNumbers(fixture); err != nil {
 			return nil, err
 		}
 		fixture = candidate.(map[string]any)
-		fixture["idx"] = idx
+		if p.Op == "inject_feed_item" {
+			fixture["idx"] = idx
+		}
 		p.Op = "replace"
 		p.Value, err = json.Marshal(fixture)
 		if err != nil {
@@ -234,7 +241,7 @@ func patchJSON(raw []byte, patches []PBPatch) ([]byte, error) {
 		return nil, err
 	}
 	for _, patch := range patches {
-		if patch.Op == "assert_no_feed_ad" || patch.Op == "inject_feed_item" {
+		if patch.Op == "assert_no_feed_ad" || patch.Op == "inject_feed_item" || patch.Op == "inject_story_item" {
 			parts, _ := pointerTokens(patch.Path)
 			if _, err := patchJSONValue(root, parts, PBPatch{Op: "assert_no_feed_ad", Path: patch.Path}); err != nil {
 				return nil, err

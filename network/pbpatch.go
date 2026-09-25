@@ -62,9 +62,9 @@ func validatePatches(patches []PBPatch) error {
 			}
 		}
 		switch p.Op {
-		case "inject_feed_item":
+		case "inject_feed_item", "inject_story_item":
 			if len(p.Value) == 0 || p.Selector != nil || len(strings.Split(p.Path, "/")) != 4 || !strings.HasPrefix(p.Path, "/data/items/") || !json.Valid(p.Value) {
-				return fmt.Errorf("feed injection requires /data/items/index and an item value")
+				return fmt.Errorf("feed or Story injection requires /data/items/index and an item value")
 			}
 		case "assert_no_view_ad":
 			if p.Path != "/cm" || len(p.Value) > 0 || p.Selector != nil {

@@ -1,6 +1,6 @@
 # MTest
 
-广告位 Mock 与自动验证的当前能力及覆盖边界见 [广告位驱动的智能测试数据](docs/AD_FIXTURE_ENGINE.md)。
+完整产品形态、17 个广告位与 6 个落地旅程的覆盖账本见 [MTest 广告测试产品设计](docs/MTEST_ADVERTISING_PRODUCT.md)；当前 Mock 能力和验收边界见 [广告位驱动的智能测试数据](docs/AD_FIXTURE_ENGINE.md)。
 
 面向开发和 QA 的本地移动验证工作台。Mac 桌面优先，当前 Codex 可作为自然语言理解与操作执行者；无需为宿主模式另配模型 API。
 
@@ -8,14 +8,14 @@
 
 - Android 真机 / ADB 模拟器发现、启动 App、截图、UI 树、目标复核后点击、滑动、返回与 ASCII 输入。
 - XMind JSON / XML 与文本导入，保留来源路径、平台条件和资源图片。
-- 固定基准与独立 Mock 场景、字段补丁、hash 校验；不改原始文件。
+- 固定基准与独立 Mock 场景、字段补丁、hash 校验；天马、Story 主流和部分播放页框下卡型有独立注入适配，不改原始文件。
 - 独立 Go HTTP(S) 代理，动态 PB 描述、严格 JSON 转 PB、gRPC Mock 和响应 trailer 记录。
 - 固定检查点、最终 UI / 前台检查、字段 / 数量 / Mock 命中检查，失败不会被之后通过覆盖。
 - React 工作台、Electron Mac App、CLI 与 MCP 共用状态。
 
 ## 智能工作台
 
-主入口是测试目标、需求文本或 XMind。正常使用不要求预写 Mock，也不要求准备一套截图基线。
+主入口是测试目标、需求文本或 XMind。广告场景地图将旧脚本参考、数据适配、已归属用例和真实运行结果分开呈现。正常使用不要求预写 Mock，也不要求准备一套截图基线。
 
 1. 打开本轮构建 `releases/mac-arm64/MTest.app`，在项目设置中关联 App 与本地代码目录。KNTR 广告项目选择 **OOPS · KNTR 广告知识与源码导航**。
 2. 输入目标并添加需求材料，选择本轮测试深度，点击“开始智能测试”。没有设备时仍能先做需求分析和测试设计。

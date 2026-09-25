@@ -34,6 +34,13 @@ export function patchValue(input: unknown, patches: Patch[]): unknown {
       const candidate=structuredClone(p.value) as Record<string,unknown>; candidate.idx=current.idx;
       output=patchValue(output,[{op:'replace',path:p.path,value:candidate}]); continue;
     }
+    if (p.op === 'inject_story_item') {
+      if (!/^\/data\/items\/(0|[1-9]\d*)$/.test(p.path)) throw new Error('Story injection requires an item index');
+      const current=getField(output,p.path).value as any;
+      if (!current || typeof current!=='object' || Array.isArray(current) || current.ad_info!=null || current.adInfo!=null) throw new Error('Story slot is absent or occupied');
+      if (!p.value || typeof p.value!=='object' || Array.isArray(p.value) || !(p.value as any).ad_info || typeof (p.value as any).ad_info!=='object' || Array.isArray((p.value as any).ad_info)) throw new Error('Story injection requires an advertising item');
+      output=patchValue(output,[{op:'replace',path:p.path,value:p.value}]); continue;
+    }
     if (p.op !== 'remove' && !Object.hasOwn(p, 'value')) throw new Error(`${p.op} needs a value`);
     if (p.op === 'test') { if (!isDeepStrictEqual(getField(output, p.path), { exists: true, value: p.value })) throw new Error(`Patch precondition failed: ${p.path}`); continue; }
     if (!parts.length) { if (p.op === 'remove') throw new Error('Cannot remove entire fixture'); output = structuredClone(p.value); continue; }

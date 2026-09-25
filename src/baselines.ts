@@ -10,7 +10,8 @@ export async function baselineFromFlow(store:Store,task:any,runId:string,flowId:
  if(!flow.responseJson||typeof flow.responseJson!=='object')throw new Error('该响应不是结构化 JSON 对象');
  const hasUnsafeInteger=(v:unknown):boolean=>typeof v==='number'?Number.isInteger(v)&&!Number.isSafeInteger(v):Array.isArray(v)?v.some(hasUnsafeInteger):!!v&&typeof v==='object'?Object.values(v).some(hasUnsafeInteger):false;
  const isTianmaFeed=flow.method==='GET'&&url.hostname==='app.bilibili.com'&&url.pathname==='/x/v2/feed/index';
- if(hasUnsafeInteger(flow.responseJson)&&!isTianmaFeed)throw new Error('响应包含超出安全整数范围的值，需要无损数字适配，不能生成会改变网关字段的 Mock');
+ const isStoryFeed=flow.method==='GET'&&url.hostname==='app.bilibili.com'&&url.pathname==='/x/v2/feed/index/story';
+ if(hasUnsafeInteger(flow.responseJson)&&!isTianmaFeed&&!isStoryFeed)throw new Error('响应包含超出安全整数范围的值，需要无损数字适配，不能生成会改变网关字段的 Mock');
  let rule,matchScope:string;
  const grpcRoutes:Record<string,string>={
   '/bilibili.app.viewunite.v1.View/View':'',
@@ -31,8 +32,8 @@ export async function baselineFromFlow(store:Store,task:any,runId:string,flowId:
   matchScope=`unary gRPC ${url.hostname}${url.pathname} with ${field}; live upstream PB is patched at execution`;
  }else{
   if(flow.method!=='GET'||flow.grpcStatus!==undefined||/(login|passport|token|logout|password|pay|purchase|order|reserve|follow|account)/i.test(url.pathname))throw new Error('自动响应基准目前仅支持只读 HTTP GET JSON 或已识别的播放页 gRPC 查询');
-  rule=RuleSchema.parse({id:id('rule'),host:url.hostname,path:url.pathname,method:flow.method,protocol:'json',mode:isTianmaFeed?'json_patch':'replace',body:flow.responseJson,status:flow.status,required:true});
-  matchScope=isTianmaFeed?'Tianma design baseline only; scenario must select observed query fields and patch the current upstream JSON without replacing numeric gateway fields':'host/path/method for this isolated run; query parameters are not matched';
+  rule=RuleSchema.parse({id:id('rule'),host:url.hostname,path:url.pathname,method:flow.method,protocol:'json',mode:isTianmaFeed||isStoryFeed?'json_patch':'replace',body:flow.responseJson,status:flow.status,required:true});
+  matchScope=isTianmaFeed?'Tianma design baseline only; scenario must select observed query fields and patch the current upstream JSON without replacing numeric gateway fields':isStoryFeed?'Story design baseline only; scenario must bind captured pull and aid/cid query identity and patch one ad-free live item':'host/path/method for this isolated run; query parameters are not matched';
  }
  const baseline={id:id('baseline'),taskId:task.id,projectId:task.projectId,runId,flowId,rule,responseHash:digest(flow.responseJson),matchScope,createdAt:new Date().toISOString()};await store.put('baselines',baseline.id,baseline,true);return baselineSummary(baseline);
 }

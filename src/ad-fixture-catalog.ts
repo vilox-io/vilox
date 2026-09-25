@@ -3,7 +3,7 @@ import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import type { Project } from './contracts.js';
 
-type Kind='view_under_player'|'tianma_feed';
+type Kind='view_under_player'|'tianma_feed'|'story_feed';
 const fileName=/^[a-zA-Z0-9_.-]+\.json$/;
 // JSON.parse rounds large identifiers. Carry their original numeric token to
 // the Go patcher so a catalog fixture is not silently changed on injection.
@@ -23,7 +23,10 @@ function candidates(data:any):{kind:Kind;index:number;cardType:string}[]{
  const view=data?.cm?.sourceContentItem;
  if(Array.isArray(view))for(const [index,item] of view.entries())if(item?.sourceContent?.['@type']==='type.googleapis.com/bilibili.ad.v1.SourceContentDto'&&item.sourceContent.adContent)result.push({kind:'view_under_player',index,cardType:String(item.sourceContent.adContent.cardType??'')});
  const feed=data?.data?.items;
- if(Array.isArray(feed))for(const [index,item] of feed.entries())if(item?.ad_info&&item.card_type)result.push({kind:'tianma_feed',index,cardType:String(item.ad_info.card_type??item.card_type)});
+ if(Array.isArray(feed))for(const [index,item] of feed.entries()){
+  if(item?.ad_info&&item.card_type)result.push({kind:'tianma_feed',index,cardType:String(item.ad_info.card_type??item.card_type)});
+  else if(item?.ad_info&&item.player_args&&item.card_goto)result.push({kind:'story_feed',index,cardType:String(item.ad_info.card_type??item.card_goto)});
+ }
  return result;
 }
 async function fixture(project:Project,id:string){

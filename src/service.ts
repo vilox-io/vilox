@@ -13,7 +13,7 @@ import { ProjectSchema, SuiteSchema, ScenarioSchema, DeviceSchema, aggregate, Ch
 import { devices } from './devices.js';
 import { parseSource, readSource } from './intake.js';
 import { createScenario, importHassan } from './scenarios.js';
-import { createUnderPlayerScenario, createFeedAdScenario } from './ad-fixtures.js';
+import { createUnderPlayerScenario, createFeedAdScenario, createStoryAdScenario } from './ad-fixtures.js';
 import { listAdFixtures, readAdFixture } from './ad-fixture-catalog.js';
 import { ModelGateway } from './model.js';
 import { Engine } from './engine.js';
@@ -25,6 +25,7 @@ import { authorizeTask } from './task-scope.js';
 import { HostRunner } from './host-runner.js';
 import { readTraffic, trafficReport } from './traffic.js';
 import { importLocalBapis } from './local-bapis.js';
+import { placements,legacyReference } from './placements.js';
 
 export class Service {
   readonly credentials=new Map<string,string>();
@@ -39,16 +40,16 @@ export class Service {
     for(const w of workflows){const task=tasks.find(t=>t.id===w.activeTaskId);w.runIds=[...new Set([...w.runIds,...(task?.ownedRunIds??[])])];if(w.status==='running'&&w.runIds.length){const events=await this.store.events(w.runIds.at(-1));w.latestObservation=events.filter(e=>e.type==='observation'&&(e.data as any)?.screenshot).at(-1)?.data;}}
     const missions=await this.store.list<any>('missions');for(const m of missions){
       const task=tasks.find(t=>t.id===m.activeTaskId);m.liveRunIds=task?.ownedRunIds??[];
-      if(m.status==='running'&&task){const events=await this.store.events(task.id);const calls=events.filter(e=>e.type==='host_event'&&(e.data as any)?.item?.type==='mcp_tool_call');const last=calls.at(-1);const item=(last?.data as any)?.item;const labels:Record<string,string>={mtest_read_source:'阅读需求材料',mtest_source_image:'查看需求参考图',mtest_repository:'核对代码版本',mtest_search_code:'查找相关实现',mtest_read_code:'阅读代码与字段消费',mtest_save_analysis:'保存测试分析',mtest_save_suite:'保存测试设计',mtest_baseline_from_flow:'固定实测数据基准',mtest_create_scenario:'生成独立测试数据',mtest_underplayer_fixture:'注入框下广告素材',mtest_feed_ad_fixture:'注入天马广告素材',mtest_observe:'观察当前界面',mtest_batch:'执行已明确的操作',mtest_check:'检查实际结果',mtest_ad_exposure:'关联框下展点证据',mtest_feed_ad_exposure:'关联天马展点证据'};m.activity=last?{at:last.at,label:labels[item?.tool]??'处理测试任务',completedCalls:calls.filter(e=>(e.data as any).type==='item.completed').length}:undefined;
+      if(m.status==='running'&&task){const events=await this.store.events(task.id);const calls=events.filter(e=>e.type==='host_event'&&(e.data as any)?.item?.type==='mcp_tool_call');const last=calls.at(-1);const item=(last?.data as any)?.item;const labels:Record<string,string>={mtest_read_source:'阅读需求材料',mtest_source_image:'查看需求参考图',mtest_repository:'核对代码版本',mtest_search_code:'查找相关实现',mtest_read_code:'阅读代码与字段消费',mtest_save_analysis:'保存测试分析',mtest_save_suite:'保存测试设计',mtest_baseline_from_flow:'固定实测数据基准',mtest_create_scenario:'生成独立测试数据',mtest_underplayer_fixture:'注入框下广告素材',mtest_feed_ad_fixture:'注入天马广告素材',mtest_story_ad_fixture:'注入 Story 广告素材',mtest_observe:'观察当前界面',mtest_batch:'执行已明确的操作',mtest_check:'检查实际结果',mtest_ad_exposure:'关联框下展点证据',mtest_feed_ad_exposure:'关联天马展点证据'};m.activity=last?{at:last.at,label:labels[item?.tool]??'处理测试任务',completedCalls:calls.filter(e=>(e.data as any).type==='item.completed').length}:undefined;
        const currentRun=m.liveRunIds.at(-1);if(currentRun){const runEvents=await this.store.events(currentRun);m.latestObservation=(runEvents.filter(e=>e.type==='observation'&&(e.data as any)?.screenshot).at(-1)?.data);}
       }
     }
-    return{product:{apiVersion:3,workbench:'intelligent'},missions,analyses:await this.store.list('analyses'),projects:projects.map(p=>({...p,hasCredential:this.credentials.has(p.id)||Boolean(process.env[p.model.apiKeyEnv])})),suites,scenarios:compact?scenarios.map(s=>({id:s.id,projectId:s.projectId,name:s.name,hash:s.hash,caseIds:s.caseIds,createdAt:s.createdAt})):scenarios,runs,tasks,workflows,network:this.network.info??null};
+    return{product:{apiVersion:4,workbench:'intelligent'},placements,legacyReference,missions,analyses:await this.store.list('analyses'),projects:projects.map(p=>({...p,hasCredential:this.credentials.has(p.id)||Boolean(process.env[p.model.apiKeyEnv])})),suites,scenarios:compact?scenarios.map(s=>({id:s.id,projectId:s.projectId,name:s.name,hash:s.hash,caseIds:s.caseIds,createdAt:s.createdAt})):scenarios,runs,tasks,workflows,network:this.network.info??null};
   }
   async call(method:string,input:any={}):Promise<any>{
     const scope=input._taskId?await authorizeTask(this.store,z.string().parse(input._taskId),method,input):undefined;
     switch(method){
-      case'service.info':return{product:{apiVersion:3,workbench:'intelligent'},pid:process.pid};
+      case'service.info':return{product:{apiVersion:4,workbench:'intelligent'},pid:process.pid};
       case'mission.start':{
         if(input.authorizeTaskTools!==true)throw new Error('请授权本任务的测试工具');
         const project=await this.store.get<Project>('projects',z.string().parse(input.projectId));
@@ -73,7 +74,7 @@ export class Service {
       case'baseline.from_flow':return baselineFromFlow(this.store,scope??await this.store.get('tasks',z.string().parse(input.taskId)),z.string().parse(input.runId),z.string().parse(input.flowId));
       case'baseline.read':return readBaseline(this.store,scope??await this.store.get('tasks',z.string().parse(input.taskId)),z.string().parse(input.baselineId),z.string().parse(input.field??''));
       case'fixture.list':return listAdFixtures(await this.store.get<Project>('projects',scope?.projectId??z.string().parse(input.projectId)));
-      case'fixture.read':return readAdFixture(await this.store.get<Project>('projects',scope?.projectId??z.string().parse(input.projectId)),z.string().parse(input.fixtureId),z.enum(['view_under_player','tianma_feed']).parse(input.kind),z.number().int().min(0).parse(input.index));
+      case'fixture.read':return readAdFixture(await this.store.get<Project>('projects',scope?.projectId??z.string().parse(input.projectId)),z.string().parse(input.fixtureId),z.enum(['view_under_player','tianma_feed','story_feed']).parse(input.kind),z.number().int().min(0).parse(input.index));
       case'helper.info':return helperArtifact();
       case'helper.install':{if(input.allowInstall!==true)throw new Error('请确认在所选手机安装 MTest 助手');const device=DeviceSchema.parse(input.device);if(!(await devices()).some(d=>d.id===device.id&&d.platform===device.platform&&d.status==='device'))throw new Error('所选设备未连接');if((await this.store.list<RunRecord>('runs')).some(r=>r.device.id===device.id&&r.status==='running'))throw new Error('请先结束该手机的测试再安装助手');return installHelper(device,this.store);}
       case'mock.parse':return parseMockJson(z.string().parse(input.text));
@@ -87,7 +88,7 @@ export class Service {
       }
       case'workflow.cancel':return this.workflows.cancel(z.string().parse(input.workflowId));
       case'workflow.get':return this.store.get('workflows',z.string().parse(input.workflowId));
-      case'contracts':return{suite:z.toJSONSchema(SuiteSchema),scenario:z.toJSONSchema(ScenarioSchema),action:z.toJSONSchema(ActionSchema),analysis:z.toJSONSchema(AnalysisSchema),capabilities:{planningWithoutDevice:true,codeAccess:'task-bound readonly repository',automaticBaseline:'complete HTTP GET JSON or selected unary playback gRPC with a pinned descriptor and video identity',automaticGrpcBaseline:true,viewAdExposure:'sourceContentItem View-to-wise exact positive event counts with runtime ad identity; cmUnderPlayer is separate',adFixtures:'View PB under-player and observed Tianma JSON request-class adapters inject a vetted card into an ad-free slot; other placements require an adapter',visual:'single current screenshot against an explicit requirement; no timing, audio, or unseen history proof',matching:'host/path/method and typed unary gRPC request identity',unsupportedChecks:'continuous duration, audio, pixel parity without reference, encrypted adExtra contents without a company decoder'}};
+      case'contracts':return{suite:z.toJSONSchema(SuiteSchema),scenario:z.toJSONSchema(ScenarioSchema),action:z.toJSONSchema(ActionSchema),analysis:z.toJSONSchema(AnalysisSchema),placements:placements.map(p=>({id:p.id,name:p.name,kind:p.kind,platforms:p.platforms,data:p.data})),capabilities:{planningWithoutDevice:true,codeAccess:'task-bound readonly repository',automaticBaseline:'complete HTTP GET JSON or selected unary playback gRPC with a pinned descriptor and video identity',automaticGrpcBaseline:true,viewAdExposure:'sourceContentItem View-to-wise exact positive event counts with runtime ad identity; cmUnderPlayer is separate',adFixtures:'View PB under-player, observed Tianma JSON and Story pull JSON request-class adapters inject a vetted card into an ad-free slot; other placements require an adapter',visual:'single current screenshot against an explicit requirement; no timing, audio, or unseen history proof',matching:'host/path/method and typed unary gRPC request identity',unsupportedChecks:'continuous duration, audio, pixel parity without reference, encrypted adExtra contents without a company decoder'}};
       case'state':{
         const state=await this.state(input.compact===true&&!scope);if(!scope)return state;
         return{missions:state.missions.filter(m=>m.id===scope.missionId),analyses:state.analyses.filter((a:any)=>a.id===scope.analysisId),baselines:(await this.store.list<any>('baselines')).filter(b=>b.taskId===scope.id).map(baselineSummary),projects:state.projects.filter(p=>p.id===scope.projectId),suites:state.suites.filter(s=>s.id===scope.suiteId),scenarios:state.scenarios.filter(s=>(scope.scenarioIds??[]).includes(s.id)),runs:state.runs.filter(r=>[...(scope.ownedRunIds??[]),...(scope.evidenceRunIds??[])].includes(r.id)),tasks:[scope],network:null};
@@ -197,6 +198,23 @@ export class Service {
         const catalog=input.fixtureId?await readAdFixture(project,z.string().parse(input.fixtureId),'tianma_feed',z.number().int().min(0).parse(input.fixtureIndex)):null;
         const scenario=createFeedAdScenario({projectId:project.id,name:z.string().min(1).parse(input.name),baseline:baseline.rule,fixtureItem:catalog?.item??input.fixtureItem,fixtureSource:catalog?`${catalog.source}#sha256=${catalog.sha256}`:z.string().min(1).parse(input.fixtureSource),fieldBasis:z.string().min(1).parse(input.fieldBasis),slotIndex:z.number().int().min(0).max(50).parse(input.slotIndex),queryFields,variantPatches:z.array(PatchSchema).parse(input.variantPatches??[]),caseIds:z.array(z.string()).min(1).parse(input.caseIds)});
         if(scope?.suiteId){const suite=await this.store.get<Suite>('suites',scope.suiteId);if(scenario.caseIds.some(key=>!suite.cases.some(c=>c.id===key)))throw new Error('Feed scenario must bind to the selected suite');}
+        await this.store.put('scenarios',scenario.id,scenario,true);
+        if(scope){const task=await this.store.get<any>('tasks',scope.id);task.ownedScenarioIds=[...(task.ownedScenarioIds??[]),scenario.id];await this.store.put('tasks',task.id,task);}
+        return scenario;
+      }
+      case'scenario.story_ad':{
+        const project=await this.store.get<Project>('projects',z.string().parse(input.projectId));
+        const baseline=await this.store.get<any>('baselines',z.string().parse(input.baselineId));
+        if(baseline.projectId!==project.id||scope&&baseline.taskId!==scope.id)throw new Error('Story baseline does not belong to this task and project');
+        const flows=await readTraffic(this.store,baseline.runId);
+        const flow=flows.find(f=>f.id===baseline.flowId);if(!flow)throw new Error('Captured Story request is unavailable');
+        const queryFields=z.record(z.string(),z.string()).parse(input.queryFields);
+        const query=new URL(flow.url).searchParams;
+        if(Object.entries(queryFields).some(([key,value])=>query.getAll(key).length!==1||query.get(key)!==value))throw new Error('Story selectors do not match the captured request');
+        if(Boolean(input.fixtureId)===Boolean(input.fixtureItem))throw new Error('Select exactly one catalog fixture or a source-backed generated fixture');
+        const catalog=input.fixtureId?await readAdFixture(project,z.string().parse(input.fixtureId),'story_feed',z.number().int().min(0).parse(input.fixtureIndex)):null;
+        const scenario=createStoryAdScenario({projectId:project.id,name:z.string().min(1).parse(input.name),baseline:baseline.rule,fixtureItem:catalog?.item??input.fixtureItem,fixtureSource:catalog?`${catalog.source}#sha256=${catalog.sha256}`:z.string().min(1).parse(input.fixtureSource),fieldBasis:z.string().min(1).parse(input.fieldBasis),slotIndex:z.number().int().min(0).max(50).parse(input.slotIndex),queryFields,variantPatches:z.array(PatchSchema).parse(input.variantPatches??[]),caseIds:z.array(z.string()).min(1).parse(input.caseIds)});
+        if(scope?.suiteId){const suite=await this.store.get<Suite>('suites',scope.suiteId);if(scenario.caseIds.some(key=>!suite.cases.some(c=>c.id===key)))throw new Error('Story scenario must bind to the selected suite');}
         await this.store.put('scenarios',scenario.id,scenario,true);
         if(scope){const task=await this.store.get<any>('tasks',scope.id);task.ownedScenarioIds=[...(task.ownedScenarioIds??[]),scenario.id];await this.store.put('tasks',task.id,task);}
         return scenario;

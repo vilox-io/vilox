@@ -6,7 +6,7 @@ import {evaluate} from '../oracles.js';
 
 const marker='mtest-current';
 const feed:NetworkFlow={id:'feed',scenarioId:'scene',ruleId:'feed-rule',method:'GET',url:'https://app.bilibili.com/x/v2/feed/index?pull=true&flush=6',startedAt:'2026-01-01T00:00:00Z',endedAt:'2026-01-01T00:00:01Z',status:200,complete:true,responseJson:{data:{items:[{}, {ad_info:{ad_cb:marker,request_id:marker,card_type:88,creative_id:123}}]}}};
-const wise:NetworkFlow={id:'wise',scenarioId:'scene',method:'POST',url:'https://cm.bilibili.com/cm/api/fees/wise',startedAt:'2026-01-01T00:00:02Z',status:200,complete:true,requestComplete:true,requestJson:{uploads:[{event:'show',ad_cb:marker,request_id:marker},{event:'strict_show',ad_cb:marker,request_id:marker},{event:'show',ad_cb:'other',request_id:'other'}]}};
+const wise:NetworkFlow={id:'wise',scenarioId:'scene',method:'POST',url:'https://cm.bilibili.com/cm/api/fees/wise',startedAt:'2026-01-01T00:00:02Z',status:200,complete:true,requestComplete:true,responseJson:{code:0},requestJson:{uploads:[{event:'show',ad_cb:marker,request_id:marker},{event:'strict_show',ad_cb:marker,request_id:marker},{event:'show',ad_cb:'other',request_id:'other'}]}};
 const check=CheckSchema.parse({id:'feed-exposure',kind:'feed_ad_exposure',description:'天马卡展点',ruleId:'feed-rule',adCardType:88,expected:{show:1,strict_show:1}});
 const run=(flows:NetworkFlow[],extras={})=>evaluate(check,undefined,{flows,inflight:0,droppedFlows:0,observedRequestsComplete:true,...extras});
 
@@ -30,6 +30,7 @@ test('missing capture, ambiguous injection and failed upload never pass',()=>{
  assert.equal(run([feed,wise],{archiveError:'disk full'}).verdict,'inconclusive');
  assert.equal(run([feed,wise,{...feed,id:'feed-2'}]).verdict,'blocked');
  assert.equal(run([feed,{...wise,status:500}]).verdict,'failed');
+ assert.equal(run([feed,{...wise,responseJson:{code:-1}}]).verdict,'failed');
 });
 test('requires exact positive expectation and a specific mock rule',()=>{
  assert.equal(CheckSchema.safeParse({...check,ruleId:undefined}).success,false);

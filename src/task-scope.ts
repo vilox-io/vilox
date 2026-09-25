@@ -9,7 +9,7 @@ export async function authorizeTask(store:Store,taskId:string,method:string,inpu
  const deviceOps=['devices','session.observe','session.act','session.batch','session.finish','session.cancel','run.get','run.summary','run.traffic','run.traffic.page','run.ad-exposure','run.feed-ad-exposure','run.flow'];
  const allowed=task.kind==='analyze'?['source.read','context.contract','context.route','context.knowledge','research.snapshot','research.search','research.read','research.save']:
   task.kind==='plan'?['source.read','suite.import']:
-  task.kind==='variants'?['source.read','context.contract','context.route','context.knowledge','research.snapshot','research.search','research.read','scenario.create','scenario.underplayer','scenario.feed_ad','fixture.list','fixture.read','baseline.from_flow','baseline.read','run.traffic.page','run.ad-exposure','run.feed-ad-exposure','run.flow']:
+  task.kind==='variants'?['source.read','context.contract','context.route','context.knowledge','research.snapshot','research.search','research.read','scenario.create','scenario.underplayer','scenario.feed_ad','scenario.story_ad','fixture.list','fixture.read','baseline.from_flow','baseline.read','run.traffic.page','run.ad-exposure','run.feed-ad-exposure','run.flow']:
   task.kind==='discover'?['source.read','session.start',...deviceOps]:['source.read','session.case','session.check',...deviceOps];
  if(![...common,...allowed].includes(method))throw new Error('该操作不在当前任务授权范围内');
  if(method==='host.task'||method==='host.complete')input.taskId=taskId;
@@ -30,7 +30,7 @@ export async function authorizeTask(store:Store,taskId:string,method:string,inpu
   if(!input.rules?.length)throw new Error('先从本任务的完整响应保存基准，再生成场景');
   if(task.suiteId){const suite=await store.get<Suite>('suites',task.suiteId);if(!input.caseIds?.length||input.caseIds.some((id:string)=>!suite.cases.some(c=>c.id===id)))throw new Error('变体必须绑定所选计划中的用例');}
  }
- if(method==='scenario.underplayer'||method==='scenario.feed_ad'){
+ if(method==='scenario.underplayer'||method==='scenario.feed_ad'||method==='scenario.story_ad'){
   if(input.projectId!==task.projectId)throw new Error('Ad fixture is outside this task');
   const baseline=await store.get<any>('baselines',input.baselineId);
   if(baseline.taskId!==taskId||baseline.projectId!==task.projectId)throw new Error('Ad baseline does not belong to this task');
