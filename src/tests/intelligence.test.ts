@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,symlink,readFile,realpath} from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
 import {Store,id} from '../store.js';import {ProjectSchema,SuiteSchema,RuleSchema,type Device} from '../contracts.js';
 import {Missions} from '../missions.js';import {Research} from '../research.js';import {baselineFromFlow,readBaseline} from '../baselines.js';import {createScenario} from '../scenarios.js';import {authorizeTask} from '../task-scope.js';import {Service} from '../service.js';
+import {createFeedAdScenario} from '../ad-fixtures.js';
 const device:Device={id:'fixture-device',name:'unit-test phone',platform:'android',kind:'physical',status:'device'};
 const makeStore=async()=>{const s=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-intelligence-')));await s.init();return s;};
 async function fixture(connected=true,withGap=false,dataFailure=false){
@@ -42,6 +43,17 @@ test('actual response baseline retains gateway fields and removal cannot be resu
  const scene=createScenario('p','missing field',[b.rule],[{ruleId:b.rule.id,patches:[{op:'test',path:'/data/ad_info/optional',value:1},{op:'remove',path:'/data/ad_info/optional'}]}],['case']);assert.deepEqual((scene.rules[0]!.body as any).data.gateway,{required:'keep'});assert.equal('optional' in (scene.rules[0]!.body as any).data.ad_info,false);assert.deepEqual((await store.get<any>('baselines',summary.id)).rule.body,original);
  const fields=await readBaseline(store,task,summary.id,'/data/gateway');assert.ok('value' in fields);assert.deepEqual(fields.value,{required:'keep'});await assert.rejects(readBaseline(store,{id:'other'},summary.id,''),/不属于/);
  for(const bad of [{complete:false},{decodeError:'bad'},{method:'POST'},{status:500},{url:'https://api.test:8443/feed'},{url:'https://api.test/login'},{responseJson:{id:100000000000000000}}]){await writeFile(store.file('runs','discovery','network','flow_abcdef.json'),JSON.stringify({...flow,...bad}));await assert.rejects(baselineFromFlow(store,task,'discovery','abcdef'));}
+});
+test('Tianma baseline with large gateway IDs is design-only and produces a live JSON patch',async()=>{
+ const store=await makeStore(),task={id:'variants',projectId:'p',evidenceRunIds:['discovery']};
+ await store.put('runs','discovery',{id:'discovery',projectId:'p'});await mkdir(store.file('runs','discovery','network'),{recursive:true});
+ const flow={id:'abc123',method:'GET',url:'https://app.bilibili.com/x/v2/feed/index?idx=0&pull=true',status:200,complete:true,startedAt:'now',responseJson:{data:{items:[{card_type:'organic',idx:100000000000000000}]}}};
+ await writeFile(store.file('runs','discovery','network','flow_abc123.json'),JSON.stringify(flow));
+ const summary=await baselineFromFlow(store,task,'discovery','abc123');
+ const baseline=await store.get<any>('baselines',summary.id);
+ assert.equal(baseline.rule.mode,'json_patch');assert.match(summary.matchScope,/current upstream JSON/);
+ const scene=createFeedAdScenario({projectId:'p',name:'Tianma',baseline:baseline.rule,fixtureItem:{card_type:'cm_v2',ad_info:{creative_id:42,card_type:3}},fixtureSource:'source hash',fieldBasis:'case field basis',slotIndex:0,queryFields:{idx:'0',pull:'true'},caseIds:['case'],marker:'mtest-feed-12345678'});
+ assert.equal(scene.rules[0]?.mode,'json_patch');assert.equal(scene.rules[0]?.patches[0]?.op,'inject_feed_item');
 });
 test('playback gRPC baseline binds descriptor and video identity before creating immutable PB patches',async()=>{
  const store=await makeStore(),task={id:'variants',projectId:'p',evidenceRunIds:['discovery']};

@@ -56,7 +56,7 @@ export function createFeedAdScenario(input: {
   caseIds:string[]; marker?:string;
 }):Scenario {
   const baseline=RuleSchema.parse(input.baseline);
-  if(baseline.host!=='app.bilibili.com'||baseline.path!=='/x/v2/feed/index'||baseline.method!=='GET'||baseline.protocol!=='json'||baseline.mode!=='replace'||baseline.patches.length)throw new Error('Requires an unmodified Tianma feed JSON baseline');
+  if(baseline.host!=='app.bilibili.com'||baseline.path!=='/x/v2/feed/index'||baseline.method!=='GET'||baseline.protocol!=='json'||!['replace','json_patch'].includes(baseline.mode??'')||baseline.patches.length)throw new Error('Requires an unmodified Tianma feed JSON baseline');
   if(Object.keys(input.queryFields).some(key=>!['idx','pull','flush','column'].includes(key)))throw new Error('Only non-sensitive feed page selectors are allowed');
   if(input.queryFields.pull!=='true'||!('idx' in input.queryFields)&&!('flush' in input.queryFields))throw new Error('Tianma injection must target a captured pull request with an idx or flush selector');
   if(!input.fixtureSource.trim()||!input.fieldBasis.trim()||!input.caseIds.length)throw new Error('Fixture provenance, field basis and bound cases are required');
