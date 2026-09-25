@@ -24,6 +24,16 @@ export function patchValue(input: unknown, patches: Patch[]): unknown {
   let output = structuredClone(input);
   for (const raw of patches) {
     const p = PatchSchema.parse(raw); const parts = pointerParts(p.path);
+    if (p.op === 'assert_no_view_ad') { if (p.path !== '/cm' || p.value !== undefined) throw new Error('View ad guard requires /cm without a value'); continue; }
+    if (p.op === 'assert_no_feed_ad') { if (!/^\/data\/items\/(0|[1-9]\d*)$/.test(p.path) || p.value !== undefined) throw new Error('Feed ad guard requires an item index without a value'); continue; }
+    if (p.op === 'inject_feed_item') {
+      if (!/^\/data\/items\/(0|[1-9]\d*)$/.test(p.path)) throw new Error('Feed injection requires an item index');
+      const current=getField(output,p.path).value as any;
+      if (!current || typeof current!=='object' || current.idx===undefined || current.ad_info!=null || current.adInfo!=null) throw new Error('Feed slot is absent, occupied or lacks its cursor');
+      if (!p.value || typeof p.value!=='object' || Array.isArray(p.value)) throw new Error('Feed injection requires an item');
+      const candidate=structuredClone(p.value) as Record<string,unknown>; candidate.idx=current.idx;
+      output=patchValue(output,[{op:'replace',path:p.path,value:candidate}]); continue;
+    }
     if (p.op !== 'remove' && !Object.hasOwn(p, 'value')) throw new Error(`${p.op} needs a value`);
     if (p.op === 'test') { if (!isDeepStrictEqual(getField(output, p.path), { exists: true, value: p.value })) throw new Error(`Patch precondition failed: ${p.path}`); continue; }
     if (!parts.length) { if (p.op === 'remove') throw new Error('Cannot remove entire fixture'); output = structuredClone(p.value); continue; }
@@ -67,12 +77,12 @@ export function createScenario(projectId: string, name: string, rules: MockRule[
       }
     }
     rule.body = patchValue(rule.body, change.patches);
-    if (rule.mode === 'pb_patch') {
+    if (rule.mode === 'pb_patch' || rule.mode === 'json_patch') {
       if (change.patches.some(p => !p.path.startsWith('/'))) throw new Error('PB fields require an explicit JSON Pointer');
       rule.patches.push(...change.patches.map(p => PatchSchema.parse(p)));
     }
   }
-  for (const rule of result) if (rule.mode === 'pb_patch' && rule.patches.length === 0) throw new Error('PB scenario needs at least one typed field patch');
+  for (const rule of result) if ((rule.mode === 'pb_patch' || rule.mode === 'json_patch') && rule.patches.length === 0) throw new Error('Typed patch scenario needs at least one field patch');
   const content = { projectId, baselineHash: digest(baseline), rules: result, patches: changes, caseIds, strictHosts: [] as string[] };
   return ScenarioSchema.parse({ ...content, id: id('scene'), name, notes: '', createdAt: new Date().toISOString(), hash: digest(content) });
 }

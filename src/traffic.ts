@@ -1,7 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import type { NetworkFlow, RunEvent, RunRecord } from './contracts.js';
 import { Store } from './store.js';
-import { linkViewAdExposure } from './ad-exposure.js';
+import { linkViewAdExposure, linkFeedAdExposure } from './ad-exposure.js';
 
 function fieldPaths(value:unknown,prefix='',depth=0):string[]{
   if(depth>5||!value||typeof value!=='object')return [];
@@ -37,7 +37,7 @@ export function summarizeTraffic(flows:NetworkFlow[],events:RunEvent[]){
     group.flowIds.push(f.id);
     return{id:f.id,endpoint:key,startedAt:f.startedAt,durationMs,status:f.status,grpcStatus:f.grpcStatus,ruleId:f.ruleId,upstreamSha256:f.upstreamSha256,appliedPatchCount:f.appliedPatches?.length??0,patchSkipped:f.patchSkipped,complete:f.complete,truncated:f.truncated,decodeError:f.decodeError,requestError:f.requestError,error:f.error,actionEventId:action?.id,attribution:'temporal-correlation-only'};
   });
-  return{total:flows.length,endpoints:[...groups.values()],requests,adExposureLinks:linkViewAdExposure(flows),scope:'All HTTP(S) requests observed by this run proxy. Device-wide traffic; action correlation does not prove App ownership. Direct sockets, QUIC and pinned TLS can bypass or fail interception. Ad exposure links match View response identity to observed wise uploads; they are evidence, not a case verdict.'};
+  return{total:flows.length,endpoints:[...groups.values()],requests,adExposureLinks:linkViewAdExposure(flows),feedAdExposureLinks:linkFeedAdExposure(flows),scope:'All HTTP(S) requests observed by this run proxy. Device-wide traffic; action correlation does not prove App ownership. Direct sockets, QUIC and pinned TLS can bypass or fail interception. Ad exposure links match View or injected feed identity to observed wise uploads; they are evidence, not a case verdict.'};
 }
 
 export async function trafficReport(store:Store,runId:string){return summarizeTraffic(await readTraffic(store,runId),await store.events(runId));}

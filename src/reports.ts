@@ -15,3 +15,7 @@ export async function adExposurePage(store:Store,runId:string,offset:number,limi
  const report=await trafficReport(store,runId);
  return{total:report.adExposureLinks.length,offset,nextOffset:offset+limit<report.adExposureLinks.length?offset+limit:null,links:report.adExposureLinks.slice(offset,offset+limit),scope:'Read-only identity links from a complete View response to captured wise uploads. A case expectation and complete capture window are still required for a verdict.'};
 }
+export async function feedAdExposurePage(store:Store,runId:string,offset:number,limit:number){
+ const report=await trafficReport(store,runId);
+ return{total:report.feedAdExposureLinks.length,offset,nextOffset:offset+limit<report.feedAdExposureLinks.length?offset+limit:null,links:report.feedAdExposureLinks.slice(offset,offset+limit),scope:'Read-only identity links from injected Tianma feed cards to captured wise uploads. Frozen case expectations and a complete capture window determine the verdict.'};
+}

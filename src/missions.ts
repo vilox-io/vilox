@@ -77,7 +77,7 @@ export class Missions {
     else{
      await this.stage(m,'data','从实测响应提取基准，按字段依赖生成独立数据；正常流程保留真实请求');
      try{
-      const t=await phase('variants',m.request+'\n仅为 design.dataStrategy=generated 的用例生成场景。读取探索流量，调用 mtest_baseline_from_flow 固定实际响应，再用 mtest_read_baseline 查看相关字段。播放页 View/AIRelateAsync 只在完整 gRPC 请求、成功响应、已绑定描述符及明确视频身份时支持 PB 字段补丁；场景保留上游原始 PB 的其他字段。调用 mtest_create_scenario 时传 baselineIds 和最小字段补丁。无需用户预写 Mock；无法证明的字段关系不可猜测。live 用例不要绑定场景。',{suiteId:m.executionSuiteId,evidenceRunIds:m.discoveryRunIds});
+      const t=await phase('variants',m.request+'\n仅为 design.dataStrategy=generated 的用例生成场景。读取探索流量，调用 mtest_baseline_from_flow 固定实际响应，再用 mtest_read_baseline 查看相关字段。播放页 View/AIRelateAsync 只在完整 gRPC 请求、成功响应、已绑定描述符及明确视频身份时支持 PB 字段补丁；场景保留上游原始 PB 的其他字段。广告位无需刷线上广告：框下无广告 View 用 mtest_underplayer_fixture 注入具备字段来源的 PB 卡；天马已抓到的 feed 请求用 mtest_feed_ad_fixture 在无广告卡位注入单卡并保留当前分页 idx。每个字段变体独立成场景，绑定冻结用例；其他场景可用 mtest_create_scenario 的最小字段补丁。无法证明字段关系或缺少合格素材时记录具体缺口。live 用例不要绑定场景。',{suiteId:m.executionSuiteId,evidenceRunIds:m.discoveryRunIds});
       m.scenarioIds=t.scenarioIds??[];
      }catch(e:any){guard();m.gaps.push('数据准备受阻：'+e.message);}
     }

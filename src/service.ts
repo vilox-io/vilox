@@ -3,16 +3,18 @@ import {Missions} from './missions.js';
 import {Research,AnalysisSchema} from './research.js';
 import {baselineFromFlow,readBaseline,baselineSummary} from './baselines.js';
 import { parseMockJson } from './mock-intake.js';
-import { adExposurePage, compactReport, trafficPage } from './reports.js';
+import { adExposurePage, feedAdExposurePage, compactReport, trafficPage } from './reports.js';
 import { helperArtifact, installHelper } from './helper-install.js';
 import { Workflows } from './workflows.js';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { Store, id, digest } from './store.js';
-import { ProjectSchema, SuiteSchema, ScenarioSchema, DeviceSchema, aggregate, CheckSchema, RuleSchema, ActionSchema, type Project, type Suite, type Scenario, type RunRecord } from './contracts.js';
+import { ProjectSchema, SuiteSchema, ScenarioSchema, DeviceSchema, aggregate, CheckSchema, RuleSchema, PatchSchema, ActionSchema, type Project, type Suite, type Scenario, type RunRecord } from './contracts.js';
 import { devices } from './devices.js';
 import { parseSource, readSource } from './intake.js';
 import { createScenario, importHassan } from './scenarios.js';
+import { createUnderPlayerScenario, createFeedAdScenario } from './ad-fixtures.js';
+import { listAdFixtures, readAdFixture } from './ad-fixture-catalog.js';
 import { ModelGateway } from './model.js';
 import { Engine } from './engine.js';
 import { HostSessions } from './sessions.js';
@@ -37,7 +39,7 @@ export class Service {
     for(const w of workflows){const task=tasks.find(t=>t.id===w.activeTaskId);w.runIds=[...new Set([...w.runIds,...(task?.ownedRunIds??[])])];if(w.status==='running'&&w.runIds.length){const events=await this.store.events(w.runIds.at(-1));w.latestObservation=events.filter(e=>e.type==='observation'&&(e.data as any)?.screenshot).at(-1)?.data;}}
     const missions=await this.store.list<any>('missions');for(const m of missions){
       const task=tasks.find(t=>t.id===m.activeTaskId);m.liveRunIds=task?.ownedRunIds??[];
-      if(m.status==='running'&&task){const events=await this.store.events(task.id);const calls=events.filter(e=>e.type==='host_event'&&(e.data as any)?.item?.type==='mcp_tool_call');const last=calls.at(-1);const item=(last?.data as any)?.item;const labels:Record<string,string>={mtest_read_source:'阅读需求材料',mtest_source_image:'查看需求参考图',mtest_repository:'核对代码版本',mtest_search_code:'查找相关实现',mtest_read_code:'阅读代码与字段消费',mtest_save_analysis:'保存测试分析',mtest_save_suite:'保存测试设计',mtest_baseline_from_flow:'固定实测数据基准',mtest_create_scenario:'生成独立测试数据',mtest_observe:'观察当前界面',mtest_batch:'执行已明确的操作',mtest_check:'检查实际结果',mtest_ad_exposure:'关联框下展点证据'};m.activity=last?{at:last.at,label:labels[item?.tool]??'处理测试任务',completedCalls:calls.filter(e=>(e.data as any).type==='item.completed').length}:undefined;
+      if(m.status==='running'&&task){const events=await this.store.events(task.id);const calls=events.filter(e=>e.type==='host_event'&&(e.data as any)?.item?.type==='mcp_tool_call');const last=calls.at(-1);const item=(last?.data as any)?.item;const labels:Record<string,string>={mtest_read_source:'阅读需求材料',mtest_source_image:'查看需求参考图',mtest_repository:'核对代码版本',mtest_search_code:'查找相关实现',mtest_read_code:'阅读代码与字段消费',mtest_save_analysis:'保存测试分析',mtest_save_suite:'保存测试设计',mtest_baseline_from_flow:'固定实测数据基准',mtest_create_scenario:'生成独立测试数据',mtest_underplayer_fixture:'注入框下广告素材',mtest_feed_ad_fixture:'注入天马广告素材',mtest_observe:'观察当前界面',mtest_batch:'执行已明确的操作',mtest_check:'检查实际结果',mtest_ad_exposure:'关联框下展点证据',mtest_feed_ad_exposure:'关联天马展点证据'};m.activity=last?{at:last.at,label:labels[item?.tool]??'处理测试任务',completedCalls:calls.filter(e=>(e.data as any).type==='item.completed').length}:undefined;
        const currentRun=m.liveRunIds.at(-1);if(currentRun){const runEvents=await this.store.events(currentRun);m.latestObservation=(runEvents.filter(e=>e.type==='observation'&&(e.data as any)?.screenshot).at(-1)?.data);}
       }
     }
@@ -70,6 +72,8 @@ export class Service {
       case'research.save':{const task=scope??await this.store.get<any>('tasks',z.string().parse(input.taskId));this.context.assertContextAttempted(task);return this.research.save(task,input.analysis,this.context.summary(task));}
       case'baseline.from_flow':return baselineFromFlow(this.store,scope??await this.store.get('tasks',z.string().parse(input.taskId)),z.string().parse(input.runId),z.string().parse(input.flowId));
       case'baseline.read':return readBaseline(this.store,scope??await this.store.get('tasks',z.string().parse(input.taskId)),z.string().parse(input.baselineId),z.string().parse(input.field??''));
+      case'fixture.list':return listAdFixtures(await this.store.get<Project>('projects',scope?.projectId??z.string().parse(input.projectId)));
+      case'fixture.read':return readAdFixture(await this.store.get<Project>('projects',scope?.projectId??z.string().parse(input.projectId)),z.string().parse(input.fixtureId),z.enum(['view_under_player','tianma_feed']).parse(input.kind),z.number().int().min(0).parse(input.index));
       case'helper.info':return helperArtifact();
       case'helper.install':{if(input.allowInstall!==true)throw new Error('请确认在所选手机安装 MTest 助手');const device=DeviceSchema.parse(input.device);if(!(await devices()).some(d=>d.id===device.id&&d.platform===device.platform&&d.status==='device'))throw new Error('所选设备未连接');if((await this.store.list<RunRecord>('runs')).some(r=>r.device.id===device.id&&r.status==='running'))throw new Error('请先结束该手机的测试再安装助手');return installHelper(device,this.store);}
       case'mock.parse':return parseMockJson(z.string().parse(input.text));
@@ -83,7 +87,7 @@ export class Service {
       }
       case'workflow.cancel':return this.workflows.cancel(z.string().parse(input.workflowId));
       case'workflow.get':return this.store.get('workflows',z.string().parse(input.workflowId));
-      case'contracts':return{suite:z.toJSONSchema(SuiteSchema),scenario:z.toJSONSchema(ScenarioSchema),action:z.toJSONSchema(ActionSchema),analysis:z.toJSONSchema(AnalysisSchema),capabilities:{planningWithoutDevice:true,codeAccess:'task-bound readonly repository',automaticBaseline:'complete HTTP GET JSON or selected unary playback gRPC with a pinned descriptor and video identity',automaticGrpcBaseline:true,viewAdExposure:'sourceContentItem View-to-wise exact positive event counts with runtime ad identity; cmUnderPlayer is separate',visual:'single current screenshot against an explicit requirement; no timing, audio, or unseen history proof',matching:'host/path/method and typed unary gRPC request identity',unsupportedChecks:'continuous duration, audio, pixel parity without reference, encrypted adExtra contents without a company decoder'}};
+      case'contracts':return{suite:z.toJSONSchema(SuiteSchema),scenario:z.toJSONSchema(ScenarioSchema),action:z.toJSONSchema(ActionSchema),analysis:z.toJSONSchema(AnalysisSchema),capabilities:{planningWithoutDevice:true,codeAccess:'task-bound readonly repository',automaticBaseline:'complete HTTP GET JSON or selected unary playback gRPC with a pinned descriptor and video identity',automaticGrpcBaseline:true,viewAdExposure:'sourceContentItem View-to-wise exact positive event counts with runtime ad identity; cmUnderPlayer is separate',adFixtures:'View PB under-player and observed Tianma JSON request-class adapters inject a vetted card into an ad-free slot; other placements require an adapter',visual:'single current screenshot against an explicit requirement; no timing, audio, or unseen history proof',matching:'host/path/method and typed unary gRPC request identity',unsupportedChecks:'continuous duration, audio, pixel parity without reference, encrypted adExtra contents without a company decoder'}};
       case'state':{
         const state=await this.state(input.compact===true&&!scope);if(!scope)return state;
         return{missions:state.missions.filter(m=>m.id===scope.missionId),analyses:state.analyses.filter((a:any)=>a.id===scope.analysisId),baselines:(await this.store.list<any>('baselines')).filter(b=>b.taskId===scope.id).map(baselineSummary),projects:state.projects.filter(p=>p.id===scope.projectId),suites:state.suites.filter(s=>s.id===scope.suiteId),scenarios:state.scenarios.filter(s=>(scope.scenarioIds??[]).includes(s.id)),runs:state.runs.filter(r=>[...(scope.ownedRunIds??[]),...(scope.evidenceRunIds??[])].includes(r.id)),tasks:[scope],network:null};
@@ -168,6 +172,35 @@ export class Service {
         if(scope?.missionId)scenario.notes=JSON.stringify({taskId:scope.id,baselineIds:input.baselineIds??[],source:'captured-response-or-supplied-baseline'});
         await this.store.put('scenarios',scenario.id,scenario,true);if(scope){const task=await this.store.get<any>('tasks',scope.id);task.ownedScenarioIds=[...(task.ownedScenarioIds??[]),scenario.id];await this.store.put('tasks',task.id,task);}return scenario;
       }
+      case'scenario.underplayer':{
+        const project=await this.store.get<Project>('projects',z.string().parse(input.projectId));
+        const baseline=await this.store.get<any>('baselines',z.string().parse(input.baselineId));
+        if(baseline.projectId!==project.id || scope && baseline.taskId!==scope.id)throw new Error('View baseline does not belong to this task and project');
+        if(Boolean(input.fixtureId)===Boolean(input.fixtureItem))throw new Error('Select exactly one catalog fixture or a source-backed generated fixture');
+        const catalog=input.fixtureId?await readAdFixture(project,z.string().parse(input.fixtureId),'view_under_player',z.number().int().min(0).parse(input.fixtureIndex)):null;
+        const scenario=createUnderPlayerScenario({projectId:project.id,name:z.string().min(1).parse(input.name),baseline:baseline.rule,fixtureItem:catalog?.item??input.fixtureItem,fixtureSource:catalog?`${catalog.source}#sha256=${catalog.sha256}`:z.string().min(1).parse(input.fixtureSource),fieldBasis:z.string().min(1).parse(input.fieldBasis),variantPatches:z.array(PatchSchema).parse(input.variantPatches??[]),caseIds:z.array(z.string()).min(1).parse(input.caseIds)});
+        if(scope?.suiteId){const suite=await this.store.get<Suite>('suites',scope.suiteId);if(scenario.caseIds.some(key=>!suite.cases.some(c=>c.id===key)))throw new Error('Under-player scenario must bind to the selected suite');}
+        await this.store.put('scenarios',scenario.id,scenario,true);
+        if(scope){const task=await this.store.get<any>('tasks',scope.id);task.ownedScenarioIds=[...(task.ownedScenarioIds??[]),scenario.id];await this.store.put('tasks',task.id,task);}
+        return scenario;
+      }
+      case'scenario.feed_ad':{
+        const project=await this.store.get<Project>('projects',z.string().parse(input.projectId));
+        const baseline=await this.store.get<any>('baselines',z.string().parse(input.baselineId));
+        if(baseline.projectId!==project.id||scope&&baseline.taskId!==scope.id)throw new Error('Feed baseline does not belong to this task and project');
+        const flows=await readTraffic(this.store,baseline.runId);
+        const flow=flows.find(f=>f.id===baseline.flowId);if(!flow)throw new Error('Captured feed request is unavailable');
+        const queryFields=z.record(z.string(),z.string()).parse(input.queryFields);
+        const query=new URL(flow.url).searchParams;
+        if(Object.entries(queryFields).some(([key,value])=>query.getAll(key).length!==1||query.get(key)!==value))throw new Error('Feed page selectors do not match the captured request');
+        if(Boolean(input.fixtureId)===Boolean(input.fixtureItem))throw new Error('Select exactly one catalog fixture or a source-backed generated fixture');
+        const catalog=input.fixtureId?await readAdFixture(project,z.string().parse(input.fixtureId),'tianma_feed',z.number().int().min(0).parse(input.fixtureIndex)):null;
+        const scenario=createFeedAdScenario({projectId:project.id,name:z.string().min(1).parse(input.name),baseline:baseline.rule,fixtureItem:catalog?.item??input.fixtureItem,fixtureSource:catalog?`${catalog.source}#sha256=${catalog.sha256}`:z.string().min(1).parse(input.fixtureSource),fieldBasis:z.string().min(1).parse(input.fieldBasis),slotIndex:z.number().int().min(0).max(50).parse(input.slotIndex),queryFields,variantPatches:z.array(PatchSchema).parse(input.variantPatches??[]),caseIds:z.array(z.string()).min(1).parse(input.caseIds)});
+        if(scope?.suiteId){const suite=await this.store.get<Suite>('suites',scope.suiteId);if(scenario.caseIds.some(key=>!suite.cases.some(c=>c.id===key)))throw new Error('Feed scenario must bind to the selected suite');}
+        await this.store.put('scenarios',scenario.id,scenario,true);
+        if(scope){const task=await this.store.get<any>('tasks',scope.id);task.ownedScenarioIds=[...(task.ownedScenarioIds??[]),scenario.id];await this.store.put('tasks',task.id,task);}
+        return scenario;
+      }
       case'scenario.generate':{
         const p=await this.store.get<Project>('projects',z.string().parse(input.projectId));
         const rules=z.array(RuleSchema).parse(input.rules);
@@ -192,6 +225,7 @@ export class Service {
       case'run.summary':return compactReport(this.store,z.string().parse(input.runId));
       case'run.traffic.page':return trafficPage(this.store,z.string().parse(input.runId),z.number().int().min(0).parse(input.offset??0),z.number().int().min(1).max(50).parse(input.limit??25));
       case'run.ad-exposure':return adExposurePage(this.store,z.string().parse(input.runId),z.number().int().min(0).parse(input.offset??0),z.number().int().min(1).max(50).parse(input.limit??25));
+      case'run.feed-ad-exposure':return feedAdExposurePage(this.store,z.string().parse(input.runId),z.number().int().min(0).parse(input.offset??0),z.number().int().min(1).max(50).parse(input.limit??25));
       case'run.get':return{run:await this.store.get('runs',z.string().parse(input.runId)),events:await this.store.events(input.runId)};
       case'session.start':{
         const project=await this.store.get<Project>('projects',z.string().parse(input.projectId));if(scope?.kind==='discover')project.maxActions=Math.min(20,project.maxActions);

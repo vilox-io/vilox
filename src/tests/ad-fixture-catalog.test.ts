@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mkdtemp, writeFile, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ProjectSchema } from '../contracts.js';
+import { listAdFixtures, readAdFixture } from '../ad-fixture-catalog.js';
+
+test('configured fixture catalog extracts only advertising items and pins source hash',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'mtest-fixtures-'));
+ await writeFile(join(root,'feed.json'),JSON.stringify({data:{items:[{card_type:'organic'},{card_type:'cm_v2',ad_info:{card_type:3,creative_id:42}}]}}));
+ await writeFile(join(root,'plain.json'),JSON.stringify({data:{items:[{card_type:'organic'}]}}));
+ await symlink(join(root,'feed.json'),join(root,'alias.json'));
+ const project=ProjectSchema.parse({id:'p',name:'p',appId:'app.test',fixtureRoots:[root]});
+ const entries=await listAdFixtures(project);
+ assert.equal(entries.length,1);assert.equal(entries[0]!.id,'0:feed.json');
+ assert.deepEqual(entries[0]!.candidates,[{kind:'tianma_feed',index:1,cardType:'3'}]);
+ const item=await readAdFixture(project,'0:feed.json','tianma_feed',1);
+ assert.equal(item.item.ad_info.creative_id,42);assert.equal(item.sha256,entries[0]!.sha256);
+ await assert.rejects(readAdFixture(project,'0:../feed.json','tianma_feed',1),/Invalid fixture identifier/);
+ await assert.rejects(readAdFixture(project,'0:alias.json','tianma_feed',1),/symlink/);
+});
+
+test('catalog preserves an unsafe creative identifier as its original JSON number token',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'mtest-fixtures-'));
+ await writeFile(join(root,'large.json'),'{"data":{"items":[{"card_type":"cm_v2","ad_info":{"card_type":88,"creative_id":573250005689720801}}]}}');
+ const project=ProjectSchema.parse({id:'p',name:'p',appId:'app.test',fixtureRoots:[root]});
+ const item=await readAdFixture(project,'0:large.json','tianma_feed',0);
+ assert.deepEqual(item.item.ad_info.creative_id,{__mtest_exact_json_number__:'573250005689720801'});
+});

@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { Check, CheckResult, NetworkFlow, Observation } from './contracts.js';
 import { getField } from './scenarios.js';
-import { linkViewAdExposure } from './ad-exposure.js';
+import { linkViewAdExposure, linkFeedAdExposure } from './ad-exposure.js';
 
 export function compare(value:unknown,expected:unknown,operator:Check['operator']):boolean {
   if(operator==='equals')return isDeepStrictEqual(value,expected);
@@ -59,6 +59,26 @@ export function evaluate(check:Check,observation:Observation|undefined,network:{
     if(failedUploads.length)return{...base,actual,evidenceIds,verdict:'failed',reason:'目标广告展点请求已发出，但服务端返回失败'};
     const passed=Object.entries(expected).every(([event,count])=>counts[event]===count);
     return{...base,actual,evidenceIds,verdict:passed?'passed':'failed',reason:passed?'本次广告身份与展点次数均符合用例预期':'本次广告的展点次数不符合用例预期'};
+  }
+  if(check.kind==='feed_ad_exposure'){
+    if(network.archiveError||network.droppedFlows||network.observedRequestsComplete===false)return{...base,verdict:'inconclusive',reason:'网络归档不完整，不能验收天马展点'};
+    const feedUrl='https://app.bilibili.com/x/v2/feed/index',wiseUrl='https://cm.bilibili.com/cm/api/fees/wise';
+    const feeds=network.flows.filter(f=>f.method==='GET'&&f.url.split('?')[0]===feedUrl&&(!check.ruleId||f.ruleId===check.ruleId));
+    if(!feeds.length)return{...base,verdict:'blocked',reason:'未观察到目标天马请求'};
+    if(feeds.some(f=>!f.complete||f.truncated||f.error||f.decodeError||f.status!==200))return{...base,evidenceIds:feeds.map(f=>f.id),verdict:'inconclusive',reason:'目标天马响应未完整成功解码'};
+    const links=linkFeedAdExposure(feeds.concat(network.flows.filter(f=>f.method==='POST'&&f.url===wiseUrl))).filter(link=>(!check.ruleId||link.ruleId===check.ruleId)&&(check.adCardType===undefined||link.cardType===String(check.adCardType)));
+    if(links.length!==1)return{...base,evidenceIds:feeds.map(f=>f.id),verdict:'blocked',reason:links.length?'本观察窗注入广告不唯一':'未找到本次注入广告的唯一身份'};
+    const link=links[0]!;
+    const wise=network.flows.filter(f=>f.method==='POST'&&f.url===wiseUrl&&f.startedAt>=(feeds.find(f=>f.id===link.feedFlowId)?.endedAt??''));
+    if(!wise.length)return{...base,evidenceIds:[link.feedFlowId],verdict:'blocked',reason:'未观察到展点通道'};
+    const evidenceIds=[link.feedFlowId,...wise.map(f=>f.id)];
+    if(link.incompleteFlowIds.length)return{...base,evidenceIds,verdict:'inconclusive',reason:'本次广告的 wise 请求未完整采集'};
+    const expected=check.expected as Record<string,number>;
+    const counts=Object.fromEntries(Object.keys(expected).map(event=>[event,link.events.filter(e=>e.event===event).length]));
+    const actual={slotIndex:link.slotIndex,cardType:link.cardType,creativeId:link.creativeId,marker:link.marker,counts,eventRefs:link.events.filter(e=>Object.hasOwn(expected,e.event))};
+    if(wise.some(f=>link.events.some(e=>e.flowId===f.id)&&!(f.status>=200&&f.status<300)))return{...base,actual,evidenceIds,verdict:'failed',reason:'目标天马广告展点已发送，但服务端返回失败'};
+    const passed=Object.entries(expected).every(([event,count])=>counts[event]===count);
+    return{...base,actual,evidenceIds,verdict:passed?'passed':'failed',reason:passed?'天马广告身份和展点次数符合预期':'天马广告展点次数不符合冻结预期'};
   }
   const matching=network.flows.filter(f=>check.kind==='mock_hit'?f.ruleId===(check.ruleId??check.target):matchesEndpoint(f.url,check.target)&&(!check.ruleId||f.ruleId===check.ruleId));
   if(network.archiveError||network.droppedFlows||(network.inflight&&!network.observedRequestsComplete)||matching.some(f=>!f.complete||f.truncated||f.error))return{...base,verdict:'inconclusive',evidenceIds:matching.map(f=>f.id),reason:'网络观察窗口不完整、消息解析失败或请求尚未结束'};

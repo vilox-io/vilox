@@ -62,6 +62,18 @@ func validatePatches(patches []PBPatch) error {
 			}
 		}
 		switch p.Op {
+		case "inject_feed_item":
+			if len(p.Value) == 0 || p.Selector != nil || len(strings.Split(p.Path, "/")) != 4 || !strings.HasPrefix(p.Path, "/data/items/") || !json.Valid(p.Value) {
+				return fmt.Errorf("feed injection requires /data/items/index and an item value")
+			}
+		case "assert_no_view_ad":
+			if p.Path != "/cm" || len(p.Value) > 0 || p.Selector != nil {
+				return fmt.Errorf("View ad guard requires /cm and no value or selector")
+			}
+		case "assert_no_feed_ad":
+			if len(p.Value) > 0 || p.Selector != nil || len(strings.Split(p.Path, "/")) != 4 || !strings.HasPrefix(p.Path, "/data/items/") {
+				return fmt.Errorf("Feed ad guard requires /data/items/index and no value or selector")
+			}
 		case "remove":
 			if len(p.Value) > 0 {
 				return fmt.Errorf("remove has no value")
@@ -129,9 +141,25 @@ func (r *Registry) PatchUnary(method string, wire []byte, encoding string, patch
 	if e = (proto.UnmarshalOptions{Resolver: r.Types}).Unmarshal(body, msg); e != nil {
 		return nil, e
 	}
+	for _, p := range patches {
+		if p.Op == "assert_no_view_ad" {
+			if method != "/bilibili.app.viewunite.v1.View/View" {
+				return nil, fmt.Errorf("View ad guard requires View/View")
+			}
+			if e = r.assertNoViewAd(msg.ProtoReflect()); e != nil {
+				return nil, e
+			}
+		}
+	}
 	// This fresh message is isolated from upstream bytes. Untouched messages,
 	// unknown fields and opaque Any payloads stay in protobuf representation.
 	for _, p := range patches {
+		if p.Op == "assert_no_feed_ad" || p.Op == "inject_feed_item" {
+			return nil, fmt.Errorf("Feed JSON guard cannot apply to PB")
+		}
+		if p.Op == "assert_no_view_ad" {
+			continue
+		}
 		parts, _ := pointerTokens(p.Path)
 		if p.Selector != nil {
 			parts, e = r.resolvePBSelector(msg, p, parts)
@@ -168,6 +196,58 @@ func (r *Registry) PatchUnary(method string, wire []byte, encoding string, patch
 	result[0] = flag
 	binary.BigEndian.PutUint32(result[1:], uint32(len(body)))
 	return append(result, body...), nil
+}
+
+// Only seed a controlled under-player fixture when the current View response
+// has no competing ad. Unknown Any payloads fail closed.
+func (r *Registry) assertNoViewAd(view protoreflect.Message) error {
+	cmField := view.Descriptor().Fields().ByJSONName("cm")
+	if cmField == nil || cmField.Message() == nil {
+		return fmt.Errorf("View CM field is unavailable")
+	}
+	if !view.Has(cmField) {
+		return nil
+	}
+	cm := view.Get(cmField).Message()
+	for _, name := range []string{"cmUnderPlayer", "cmHalfPanel"} {
+		f := cm.Descriptor().Fields().ByJSONName(name)
+		if f != nil && cm.Has(f) {
+			return fmt.Errorf("View already has %s", name)
+		}
+	}
+	if f := cm.Descriptor().Fields().ByJSONName("sourceContent"); f != nil && f.IsList() && cm.Get(f).List().Len() > 0 {
+		return fmt.Errorf("View already has legacy sourceContent")
+	}
+	items := cm.Descriptor().Fields().ByJSONName("sourceContentItem")
+	if items == nil || !items.IsList() {
+		return fmt.Errorf("View sourceContentItem field is unavailable")
+	}
+	for i, list := 0, cm.Get(items).List(); i < list.Len(); i++ {
+		item := list.Get(i).Message()
+		field := item.Descriptor().Fields().ByJSONName("sourceContent")
+		if field == nil || !item.Has(field) {
+			continue
+		}
+		any := item.Get(field).Message()
+		urlField := any.Descriptor().Fields().ByName("type_url")
+		valueField := any.Descriptor().Fields().ByName("value")
+		if urlField == nil || valueField == nil {
+			return fmt.Errorf("View sourceContent Any cannot be inspected")
+		}
+		t, e := r.Types.FindMessageByURL(any.Get(urlField).String())
+		if e != nil {
+			return fmt.Errorf("View sourceContent Any type unavailable: %w", e)
+		}
+		child := t.New()
+		if e = (proto.UnmarshalOptions{Resolver: r.Types}).Unmarshal(any.Get(valueField).Bytes(), child.Interface()); e != nil {
+			return fmt.Errorf("View sourceContent Any invalid: %w", e)
+		}
+		ad := child.Descriptor().Fields().ByJSONName("adContent")
+		if ad == nil || child.Has(ad) {
+			return fmt.Errorf("View already has an ad or sourceContent type is unsupported")
+		}
+	}
+	return nil
 }
 
 func (r *Registry) patchMessage(m protoreflect.Message, parts []string, p PBPatch) error {
@@ -245,8 +325,14 @@ func (r *Registry) patchMessage(m protoreflect.Message, parts []string, p PBPatc
 	if f.IsMap() {
 		return r.patchMap(m, f, parts[1:], p)
 	}
-	if f.Message() == nil || !m.Has(f) {
-		return fmt.Errorf("missing message parent")
+	if f.Message() == nil {
+		return fmt.Errorf("field parent is not a message")
+	}
+	if !m.Has(f) {
+		if p.Op != "add" {
+			return fmt.Errorf("missing message parent")
+		}
+		m.Mutable(f)
 	}
 	return r.patchMessage(m.Mutable(f).Message(), parts[1:], p)
 }

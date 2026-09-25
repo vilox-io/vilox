@@ -36,6 +36,7 @@ type Rule struct {
 	Protocol      string                     `json:"protocol"`
 	Body          json.RawMessage            `json:"body"`
 	RequestFields map[string]json.RawMessage `json:"requestFields"`
+	QueryFields   map[string]string          `json:"queryFields,omitempty"`
 	Status        int                        `json:"status"`
 	GRPCStatus    int                        `json:"grpcStatus"`
 	Headers       map[string]string          `json:"headers"`
@@ -44,6 +45,16 @@ type Rule struct {
 	Required      bool                       `json:"required"`
 	encoded       []byte
 }
+
+func disjointQueryFields(a, b map[string]string) bool {
+	for key, value := range a {
+		if other, ok := b[key]; ok && other != value {
+			return true
+		}
+	}
+	return false
+}
+
 type Scene struct {
 	ID          string   `json:"id"`
 	Rules       []Rule   `json:"rules"`
@@ -191,7 +202,7 @@ func (s *Service) Activate(scene Scene) error {
 			return fmt.Errorf("missing or duplicate rule id")
 		}
 		seen[r.ID] = true
-		if r.Mode != "" && r.Mode != "replace" && r.Mode != "overlay" && r.Mode != "pb_patch" {
+		if r.Mode != "" && r.Mode != "replace" && r.Mode != "overlay" && r.Mode != "pb_patch" && r.Mode != "json_patch" {
 			return fmt.Errorf("unsupported mock mode")
 		}
 		if r.Mode == "overlay" && (r.Protocol != "json" || len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200)) {
@@ -207,11 +218,23 @@ func (s *Service) Activate(scene Scene) error {
 			if err := validatePatches(r.Patches); err != nil {
 				return err
 			}
+		} else if r.Mode == "json_patch" {
+			if r.Protocol != "json" || len(r.RequestFields) > 0 || r.SchemaHash != "" || len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) {
+				return fmt.Errorf("JSON patch requires JSON and preserves upstream response properties")
+			}
+			if err := validatePatches(r.Patches); err != nil {
+				return err
+			}
 		} else if len(r.Patches) > 0 || r.SchemaHash != "" {
 			return fmt.Errorf("PB patch metadata requires pb_patch mode")
 		}
 		if r.Host == "" || !strings.HasPrefix(r.Path, "/") || r.Method == "" {
 			return fmt.Errorf("rule requires exact host, path and method")
+		}
+		for key, value := range r.QueryFields {
+			if key == "" || len(key) > 128 || len(value) > 512 || strings.ContainsAny(key+value, "\r\n") {
+				return fmt.Errorf("invalid query-field matcher")
+			}
 		}
 		if r.Status == 0 {
 			r.Status = 200
@@ -280,7 +303,7 @@ func (s *Service) Activate(scene Scene) error {
 		}
 		for j := 0; j < i; j++ {
 			prev := scene.Rules[j]
-			if prev.Host == r.Host && prev.Path == r.Path && prev.Method == r.Method && !disjointRequestFields(prev.RequestFields, r.RequestFields) {
+			if prev.Host == r.Host && prev.Path == r.Path && prev.Method == r.Method && !disjointRequestFields(prev.RequestFields, r.RequestFields) && !disjointQueryFields(prev.QueryFields, r.QueryFields) {
 				return fmt.Errorf("ambiguous matching rules: %s, %s", prev.ID, r.ID)
 			}
 		}
@@ -341,6 +364,17 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 		if req.URL.Hostname() != r.Host || req.URL.Path != r.Path || req.Method != r.Method {
 			continue
 		}
+		matchedQuery := true
+		for key, value := range r.QueryFields {
+			values := req.URL.Query()[key]
+			if len(values) != 1 || values[0] != value {
+				matchedQuery = false
+				break
+			}
+		}
+		if !matchedQuery {
+			continue
+		}
 		if !requestRead && req.Body != nil && req.Body != http.NoBody {
 			original := req.Body
 			data, err := io.ReadAll(io.LimitReader(original, MaxMessage+1))
@@ -370,7 +404,7 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 				continue
 			}
 		}
-		if r.Mode == "overlay" || r.Mode == "pb_patch" {
+		if r.Mode == "overlay" || r.Mode == "pb_patch" || r.Mode == "json_patch" {
 			copy := r
 			tx.overlay = &copy
 			return req, nil
@@ -472,6 +506,8 @@ func (s *Service) response(res *http.Response, ctx *goproxy.ProxyCtx) *http.Resp
 	if tx.overlay != nil {
 		if tx.overlay.Mode == "pb_patch" {
 			res = s.patchPBResponse(res, tx, ctx)
+		} else if tx.overlay.Mode == "json_patch" {
+			res = s.patchJSONResponse(res, tx, ctx)
 		} else {
 			res = s.overlayResponse(res, tx, ctx)
 		}

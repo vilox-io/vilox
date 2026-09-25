@@ -145,6 +145,61 @@ func TestPBPatchSelectsUniqueCurrentListItem(t *testing.T) {
 	}
 }
 
+func TestViewFixtureGuardSeedsAdFreeResponseAndPreservesGateway(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "view.proto")
+	source := `syntax="proto3";package bilibili.app.viewunite.v1;import "google/protobuf/any.proto";message Request{int64 aid=1;}message AdContentDto{string creative_id=1;}message SourceContentDto{AdContentDto ad_content=1;}message Item{google.protobuf.Any source_content=1;}message Cm{repeated Item source_content_item=1;google.protobuf.Any cm_under_player=2;repeated google.protobuf.Any source_content=3;google.protobuf.Any cm_half_panel=4;string control=5;}message Reply{Cm cm=1;string gateway=2;}service View{rpc View(Request)returns(Reply);}`
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := LoadSchema(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	method := "/bilibili.app.viewunite.v1.View/View"
+	input := json.RawMessage(`{"cm":{"sourceContentItem":[{"sourceContent":{"@type":"type.googleapis.com/bilibili.app.viewunite.v1.SourceContentDto"}}],"control":"keep-cm"},"gateway":"keep"}`)
+	framed, err := r.Encode(method, input, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	framed = addUnknown(t, framed)
+	patches := []PBPatch{{Op: "assert_no_view_ad", Path: "/cm"}, {Op: "add", Path: "/cm/sourceContentItem", Value: json.RawMessage(`[{"sourceContent":{"@type":"type.googleapis.com/bilibili.app.viewunite.v1.SourceContentDto","adContent":{"creativeId":"42"}}}]`)}}
+	output, err := r.PatchUnary(method, framed, "", patches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasUnknown(t, output) {
+		t.Fatal("unknown gateway field lost")
+	}
+	decoded, err := r.Decode(method, output, "", false)
+	if err != nil || !bytes.Contains(decoded, []byte(`"creativeId":"42"`)) || !bytes.Contains(decoded, []byte(`"gateway":"keep"`)) || !bytes.Contains(decoded, []byte(`"control":"keep-cm"`)) {
+		t.Fatalf("fixture injection failed: %s %v", decoded, err)
+	}
+	withoutCM, err := r.Encode(method, json.RawMessage(`{"gateway":"keep"}`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded, err := r.PatchUnary(method, withoutCM, "", patches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded, err = r.Decode(method, seeded, "", false); err != nil || !bytes.Contains(decoded, []byte(`"creativeId":"42"`)) {
+		t.Fatalf("absent CM was not created: %s %v", decoded, err)
+	}
+	if _, err = r.PatchUnary(method, output, "", patches); err == nil || !strings.Contains(err.Error(), "already has an ad") {
+		t.Fatalf("existing ad was overwritten: %v", err)
+	}
+	if _, err = r.PatchUnary(method, output, "", []PBPatch{{Op: "remove", Path: "/cm/sourceContentItem"}, patches[0], patches[1]}); err == nil {
+		t.Fatal("removing ad before the guard bypassed the original-response check")
+	}
+	occupied, err := r.Encode(method, json.RawMessage(`{"cm":{"cmUnderPlayer":{"@type":"type.googleapis.com/bilibili.app.viewunite.v1.SourceContentDto"}}}`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.PatchUnary(method, occupied, "", patches); err == nil || !strings.Contains(err.Error(), "cmUnderPlayer") {
+		t.Fatalf("native card was overwritten: %v", err)
+	}
+}
+
 func TestPBRequestIdentityAndProxyPatch(t *testing.T) {
 	r := patchRegistry(t)
 	method := "/patch.View/Get"

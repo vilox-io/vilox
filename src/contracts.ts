@@ -17,6 +17,7 @@ export const ProjectSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]+$/), name: z.string().min(1),
   appId: z.string().min(1), platform: Platform.default('android'),
   repositoryPath:z.string().optional(),contextProvider:z.enum(['generic','kntr-oops']).default('generic'),
+  fixtureRoots:z.array(z.string()).max(8).default([]),
   deviceId: z.string().optional(), model: ModelConfigSchema.default(() => ModelConfigSchema.parse({})),
   schemaPath: z.string().optional(), schemaSnapshot:z.object({reference:z.string(),hash:z.string(),moduleCommits:z.record(z.string(),z.string()),failedModules:z.record(z.string(),z.string())}).optional(), context: z.string().default(''),
   maxActions: z.number().int().min(1).max(500).default(40),
@@ -28,15 +29,15 @@ export const JsonValue: z.ZodType<unknown> = z.lazy(() => z.union([
   z.null(), z.boolean(), z.number().finite(), z.string(), z.array(JsonValue), z.record(z.string(), JsonValue),
 ]));
 export const PatchSchema = z.object({
-  op: z.enum(['add', 'replace', 'remove', 'test']), path: z.string(), value: JsonValue.optional(),
+  op: z.enum(['add', 'replace', 'remove', 'test', 'assert_no_view_ad', 'assert_no_feed_ad', 'inject_feed_item']), path: z.string(), value: JsonValue.optional(),
   selector:z.object({collection:z.string().startsWith('/'),field:z.string().startsWith('/'),equals:z.union([z.string(),z.boolean(),z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER)])}).strict().optional(),
 });
 export type Patch = z.infer<typeof PatchSchema>;
 export const RuleSchema = z.object({
   id: z.string().min(1), host: z.string().min(1), path: z.string().startsWith('/'),
   method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']).default('POST'),
-  protocol: z.enum(['json', 'grpc']).default('json'), mode:z.enum(['replace','overlay','pb_patch']).optional(),
-  body: JsonValue, requestFields: z.record(z.string(), JsonValue).default({}),
+  protocol: z.enum(['json', 'grpc']).default('json'), mode:z.enum(['replace','overlay','pb_patch','json_patch']).optional(),
+  body: JsonValue, requestFields: z.record(z.string(), JsonValue).default({}), queryFields:z.record(z.string(),z.string()).default({}),
   schemaHash:z.string().optional(), patches:z.array(PatchSchema).default([]),
   status: z.number().int().min(100).max(599).default(200),
   grpcStatus: z.number().int().min(0).max(16).default(0),
@@ -48,7 +49,7 @@ export const RuleSchema = z.object({
 });
 export type MockRule = z.infer<typeof RuleSchema>;
 export const CheckSchema = z.object({
-  id: z.string(), kind: z.enum(['ui_text', 'ui_element', 'foreground', 'visual', 'network_count', 'network_field', 'event_count', 'view_ad_exposure', 'mock_hit']),
+  id: z.string(), kind: z.enum(['ui_text', 'ui_element', 'foreground', 'visual', 'network_count', 'network_field', 'event_count', 'view_ad_exposure', 'feed_ad_exposure', 'mock_hit']),
   elementSelector:z.object({resourceId:z.string().min(1).optional(),text:z.string().min(1).optional(),description:z.string().min(1).optional(),className:z.string().min(1).optional()}).strict().refine(s=>Object.keys(s).length>0).optional(),
   textSource:z.enum(['text','description','either']).optional(),
   description: z.string().min(1), target: z.string().default(''),
@@ -67,11 +68,12 @@ export const CheckSchema = z.object({
   adCardType:z.number().int().min(0).optional(),
   ruleId: z.string().optional(), sourceIds: z.array(z.string()).default([]),
 }).superRefine((check,ctx)=>{
-  if(check.kind!=='view_ad_exposure')return;
-  if(check.operator!=='equals')ctx.addIssue({code:'custom',message:'View ad exposure requires exact event counts',path:['operator']});
-  if(check.target&&!/^\d+$/.test(check.target))ctx.addIssue({code:'custom',message:'View ad exposure target must be a numeric aid',path:['target']});
+  if(check.kind!=='view_ad_exposure'&&check.kind!=='feed_ad_exposure')return;
+  if(check.operator!=='equals')ctx.addIssue({code:'custom',message:'Ad exposure requires exact event counts',path:['operator']});
+  if(check.kind==='view_ad_exposure'&&check.target&&!/^\d+$/.test(check.target))ctx.addIssue({code:'custom',message:'View ad exposure target must be a numeric aid',path:['target']});
+  if(check.kind==='feed_ad_exposure'&&(!check.ruleId||check.target))ctx.addIssue({code:'custom',message:'Feed ad exposure requires a ruleId and no target',path:['ruleId']});
   const expected=check.expected;
-  if(!expected||typeof expected!=='object'||Array.isArray(expected)||Object.keys(expected).length===0||Object.keys(expected).length>8||Object.entries(expected).some(([event,count])=>!/^[a-z][a-z0-9_]{0,63}$/.test(event)||typeof count!=='number'||!Number.isInteger(count)||count<1||count>100))ctx.addIssue({code:'custom',message:'View ad exposure requires 1..8 event names with positive exact counts',path:['expected']});
+  if(!expected||typeof expected!=='object'||Array.isArray(expected)||Object.keys(expected).length===0||Object.keys(expected).length>8||Object.entries(expected).some(([event,count])=>!/^[a-z][a-z0-9_]{0,63}$/.test(event)||typeof count!=='number'||!Number.isInteger(count)||count<1||count>100))ctx.addIssue({code:'custom',message:'Ad exposure requires 1..8 event names with positive exact counts',path:['expected']});
 });
 export type Check = z.infer<typeof CheckSchema>;
 export const CaseSchema = z.object({
