@@ -81,6 +81,9 @@ export type Check = z.infer<typeof CheckSchema>;
 export const CaseSchema = z.object({
   id: z.string(), title: z.string(), goal: z.string(),
   placementId:z.string().refine(id=>Boolean(placementById(id)),'Unknown advertising placement').optional(),
+  resourceKeys:z.array(z.string().min(1)).optional().describe('Explicit shared mutable resources. Empty means source-reviewed independent; omitted means unknown and runs exclusively.'),
+  resourceBasis:z.string().min(1).optional(),
+  fieldBindings:z.array(z.object({semanticKey:z.string().min(1),platform:Platform,protocol:z.enum(['http_json','grpc_pb']),wirePath:z.string().min(1),consumer:z.string().min(1),sourceIds:z.array(z.string()).min(1)})).default([]),
   design:z.object({category:z.enum(['normal','boundary','exception','state','regression','exploratory']),basis:z.enum(['requirement','invariant','hypothesis']),rationale:z.string().min(1),dataStrategy:z.enum(['live','generated']),dataGoal:z.string(),evidenceIds:z.array(z.string()).default([])}).optional(),
   preconditions: z.array(z.string()).default([]).describe('Unresolved prerequisites: any nonempty value blocks execution. Compile observable prerequisites into initial steps and checks. Put prohibitions and task restrictions in constraints instead.'), constraints:z.array(z.string()).default([]).describe('Restrictions that must be preserved during execution, such as no purchases or no text input.'), steps: z.array(z.string()).min(1),
   checks: z.array(CheckSchema).min(1), sourceIds: z.array(z.string()).default([]),
@@ -91,11 +94,14 @@ export const CaseSchema = z.object({
     if(seen.has(check.id))ctx.addIssue({code:'custom',message:'Duplicate check ID',path:['checks',i,'id']});seen.add(check.id);
     if(check.phase==='after_step'&&(check.stepIndex===undefined||check.stepIndex>=c.steps.length))ctx.addIssue({code:'custom',message:'Checkpoint must reference an existing step',path:['checks',i,'stepIndex']});
   }
+  for(const [i,binding] of c.fieldBindings.entries())if(binding.sourceIds.some(key=>!c.sourceIds.includes(key)))ctx.addIssue({code:'custom',message:'Field binding must cite a case source',path:['fieldBindings',i,'sourceIds']});
+  if(c.resourceKeys!==undefined&&!c.resourceBasis)ctx.addIssue({code:'custom',message:'Concurrent resource classification requires an evidence basis',path:['resourceBasis']});
 });
 export type TestCase = z.infer<typeof CaseSchema>;
 export const SuiteSchema = z.object({
   id: z.string(), title: z.string(), projectId: z.string(), cases: z.array(CaseSchema).min(1),
   sourceHash: z.string(), sourceName: z.string(), createdAt: z.string(),
+  campaignBatchOf:z.string().optional(),
   coverage: z.array(z.object({ sourceId: z.string(), caseIds: z.array(z.string()), reason: z.string(), disposition:z.enum(['covered','not_applicable','deferred']).optional() })),
 });
 export type Suite = z.infer<typeof SuiteSchema>;

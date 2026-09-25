@@ -1,5 +1,6 @@
 import {ContextBridge} from './context-bridge.js';
 import {Missions} from './missions.js';
+import {Campaigns} from './campaigns.js';
 import {Research,AnalysisSchema} from './research.js';
 import {baselineFromFlow,readBaseline,baselineSummary} from './baselines.js';
 import { parseMockJson } from './mock-intake.js';
@@ -29,9 +30,9 @@ import { placements,legacyReference } from './placements.js';
 
 export class Service {
   readonly credentials=new Map<string,string>();
-  readonly context=new ContextBridge(); readonly missions:Missions; readonly research:Research; readonly workflows:Workflows; readonly model:ModelGateway; readonly engine:Engine; readonly sessions:HostSessions; readonly network:NetworkWorker; readonly host:HostRunner;
-  constructor(readonly store:Store){this.research=new Research(store);this.missions=new Missions(store,{prepare:input=>this.call('host.prepare',input),start:taskId=>this.call('host.start',{taskId,authorizeTaskTools:true}),wait:taskId=>this.host.wait(taskId),cancel:taskId=>this.host.cancel(taskId),devices});this.model=new ModelGateway(id=>this.credentials.get(id));this.engine=new Engine(store,this.model);this.sessions=new HostSessions(store,(runId,project,check,obs)=>project.model.kind==='host'?new CodexVisualReviewer(store).judge(runId,check,obs):this.model.visual(project,check,obs));this.network=new NetworkWorker(store);this.host=new HostRunner(store,async taskId=>{const task=await store.get<any>('tasks',taskId);for(const runId of task.ownedRunIds??[])try{await this.sessions.cancel(runId,'执行者已退出');}catch{}});this.workflows=new Workflows(store,{prepare:input=>this.call('host.prepare',input),start:taskId=>this.call('host.start',{taskId,authorizeTaskTools:true}),wait:taskId=>this.host.wait(taskId),cancel:taskId=>this.host.cancel(taskId)});}
-  async init(){await this.store.init();await this.workflows.recoverInterrupted();await this.missions.recover();}
+  readonly context=new ContextBridge(); readonly missions:Missions; readonly campaigns:Campaigns; readonly research:Research; readonly workflows:Workflows; readonly model:ModelGateway; readonly engine:Engine; readonly sessions:HostSessions; readonly network:NetworkWorker; readonly host:HostRunner;
+  constructor(readonly store:Store){this.research=new Research(store);this.missions=new Missions(store,{prepare:input=>this.call('host.prepare',input),start:taskId=>this.call('host.start',{taskId,authorizeTaskTools:true}),wait:taskId=>this.host.wait(taskId),cancel:taskId=>this.host.cancel(taskId),devices});this.model=new ModelGateway(id=>this.credentials.get(id));this.engine=new Engine(store,this.model);this.sessions=new HostSessions(store,(runId,project,check,obs)=>project.model.kind==='host'?new CodexVisualReviewer(store).judge(runId,check,obs):this.model.visual(project,check,obs));this.network=new NetworkWorker(store);this.host=new HostRunner(store,async taskId=>{const task=await store.get<any>('tasks',taskId);for(const runId of task.ownedRunIds??[])try{await this.sessions.cancel(runId,'执行者已退出');}catch{}});this.workflows=new Workflows(store,{prepare:input=>this.call('host.prepare',input),start:taskId=>this.call('host.start',{taskId,authorizeTaskTools:true}),wait:taskId=>this.host.wait(taskId),cancel:taskId=>this.host.cancel(taskId)});this.campaigns=new Campaigns(store,this.workflows,devices);}
+  async init(){await this.store.init();await this.workflows.recoverInterrupted();await this.missions.recover();await this.campaigns.recover();}
   async state(compact=false){
     const [projects,suites,scenarios,runs]=await Promise.all([this.store.list<Project>('projects'),this.store.list<Suite>('suites'),this.store.list<Scenario>('scenarios'),this.store.list<RunRecord>('runs')]);
     suites.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));scenarios.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));runs.sort((a,b)=>b.startedAt.localeCompare(a.startedAt));
@@ -44,7 +45,8 @@ export class Service {
        const currentRun=m.liveRunIds.at(-1);if(currentRun){const runEvents=await this.store.events(currentRun);m.latestObservation=(runEvents.filter(e=>e.type==='observation'&&(e.data as any)?.screenshot).at(-1)?.data);}
       }
     }
-    return{product:{apiVersion:4,workbench:'intelligent'},placements,legacyReference,missions,analyses:await this.store.list('analyses'),projects:projects.map(p=>({...p,hasCredential:this.credentials.has(p.id)||Boolean(process.env[p.model.apiKeyEnv])})),suites,scenarios:compact?scenarios.map(s=>({id:s.id,projectId:s.projectId,name:s.name,hash:s.hash,caseIds:s.caseIds,createdAt:s.createdAt})):scenarios,runs,tasks,workflows,network:this.network.info??null};
+    const campaigns=(await this.store.list<any>('campaigns')).map(c=>({...c,lanes:c.lanes.map((lane:any)=>{const {rules,device,devices:assigned,...rest}=lane;return{...rest,ruleCount:rules?.length??0,devices:assigned?.map((d:any)=>({id:d.id,name:d.name,platform:d.platform,kind:d.kind,status:d.status}))??[]};})}));
+    return{product:{apiVersion:4,workbench:'intelligent'},placements,legacyReference,missions,campaigns,analyses:await this.store.list('analyses'),projects:projects.map(p=>({...p,hasCredential:this.credentials.has(p.id)||Boolean(process.env[p.model.apiKeyEnv])})),suites,scenarios:compact?scenarios.map(s=>({id:s.id,projectId:s.projectId,name:s.name,hash:s.hash,caseIds:s.caseIds,createdAt:s.createdAt})):scenarios,runs,tasks,workflows,network:this.network.info??null};
   }
   async call(method:string,input:any={}):Promise<any>{
     const scope=input._taskId?await authorizeTask(this.store,z.string().parse(input._taskId),method,input):undefined;
@@ -64,6 +66,14 @@ export class Service {
       case'mission.get':return this.store.get('missions',z.string().parse(input.missionId));
       case'mission.cancel':return this.missions.cancel(z.string().parse(input.missionId));
       case'mission.resume':return this.missions.resume(z.string().parse(input.missionId),DeviceSchema.parse(input.device));
+      case'campaign.start':{
+        if(input.authorizeTaskTools!==true)throw new Error('请授权本次并发测试工具');
+        const lanes=z.array(z.object({kind:z.enum(['android_regression','ios_regression','harmony_regression','daily_mock']),projectId:z.string(),sourceId:z.string(),request:z.string().min(1),device:DeviceSchema.optional(),devices:z.array(DeviceSchema).optional(),suiteIds:z.array(z.string()).optional(),expectedCaseIds:z.array(z.string()).optional(),rules:z.array(RuleSchema).optional(),scenarioId:z.string().optional()})).min(1).max(4).parse(input.lanes);
+        return this.campaigns.start(lanes);
+      }
+      case'campaign.get':return this.store.get('campaigns',z.string().parse(input.campaignId));
+      case'campaign.cancel':return this.campaigns.cancel(z.string().parse(input.campaignId));
+      case'campaign.sources':return Promise.all((await this.store.keys('sources')).map(async sourceId=>{const source=await this.store.get<{hash:string;name:string;topics:unknown[]}>('sources',sourceId);return{sourceId,name:source.name,hash:source.hash,topics:source.topics.length};}));
       case'context.contract':return this.context.contract(scope??await this.store.get<any>('projects',z.string().parse(input.projectId)),z.string().parse(input.file??'skills/ad-cyborg-query/SKILL.md'));
       case'context.route':return this.context.route(scope??await this.store.get<any>('projects',z.string().parse(input.projectId)),z.object({operation:z.enum(['route','search','source','diff']),query:z.string().optional(),paths:z.array(z.string()).optional(),base:z.string().optional(),head:z.string().optional(),expand:z.boolean().optional()}).parse(input));
       case'context.knowledge':return this.context.knowledge(scope??await this.store.get<any>('projects',z.string().parse(input.projectId)),z.object({operation:z.enum(['search','outline','blocks','get','documents']),folderId:z.string().optional(),query:z.string().optional(),documentId:z.string().optional(),range:z.string().optional(),limit:z.number().int().min(1).max(10).optional(),spaceId:z.string().optional()}).parse(input));
@@ -137,7 +147,10 @@ export class Service {
       case'host.tasks':return this.store.list('tasks');
       case'host.task':return this.store.get('tasks',z.string().parse(input.taskId));
       case'project.save':{
-        const p=ProjectSchema.parse({...input,id:input.id||id('project')});await this.store.put('projects',p.id,p);return p;
+        const p=ProjectSchema.parse({...input,id:input.id||id('project')});
+        let previous:Project|undefined;try{previous=await this.store.get<Project>('projects',p.id);}catch(e:any){if(e.code!=='ENOENT')throw e;}
+        if(previous&&previous.platform!==p.platform)throw new Error('已有项目的平台不能改写；请为另一个平台建立独立项目');
+        await this.store.put('projects',p.id,p);return p;
       }
       case'credential.set':{
         const v=z.object({projectId:z.string(),apiKey:z.string().min(1)}).parse(input);await this.store.get('projects',v.projectId);this.credentials.set(v.projectId,v.apiKey);return{stored:'session-only'};
@@ -297,5 +310,5 @@ export class Service {
       default:throw new Error('Unknown operation '+method);
     }
   }
-  async close(){await this.missions.close();await this.workflows.close();await this.host.close();await this.engine.close();await this.sessions.close();this.network.stop();}
+  async close(){await this.campaigns.close();await this.missions.close();await this.workflows.close();await this.host.close();await this.engine.close();await this.sessions.close();this.network.stop();}
 }

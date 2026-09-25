@@ -43,6 +43,10 @@ export class Store {
     try { names = await readdir(this.file(folder)); } catch (e: any) { if (e.code === 'ENOENT') return []; throw e; }
     return Promise.all(names.filter(n => n.endsWith('.json')).sort().reverse().map(n => this.get<T>(folder, n.slice(0, -5))));
   }
+  async keys(folder:string):Promise<string[]>{
+    try{return (await readdir(this.file(folder))).filter(name=>name.endsWith('.json')).map(name=>name.slice(0,-5)).sort();}
+    catch(e:any){if(e.code==='ENOENT')return [];throw e;}
+  }
   async blob(runId: string, name: string, data: string | Uint8Array): Promise<string> {
     if (!/^[a-zA-Z0-9_.-]+$/.test(runId) || !/^[a-zA-Z0-9_.-]+$/.test(name)) throw new Error('Invalid artifact path');
     const relative = `runs/${runId}/${name}`; const p = this.file(relative);

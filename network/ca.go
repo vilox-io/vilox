@@ -11,10 +11,23 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
 func LoadCA(dir string) (tls.Certificate, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return tls.Certificate{}, err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "ca.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return tls.Certificate{}, err
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	certPath, keyPath := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "ca-key.pem")
 	if _, err := os.Stat(certPath); err == nil {
 		return tls.LoadX509KeyPair(certPath, keyPath)
@@ -23,9 +36,6 @@ func LoadCA(dir string) (tls.Certificate, error) {
 	}
 	if _, err := os.Stat(keyPath); err == nil {
 		return tls.Certificate{}, fmt.Errorf("CA key exists without certificate; refusing to overwrite")
-	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return tls.Certificate{}, err
 	}
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
