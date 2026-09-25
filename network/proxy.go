@@ -1,0 +1,603 @@
+package network
+
+import (
+	"bytes"
+	"compress/gzip"
+	"compress/zlib"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mtest.local/network/providers/bilibili"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/andybalholm/brotli"
+	"github.com/elazarl/goproxy"
+)
+
+type Rule struct {
+	SchemaHash    string                     `json:"schemaHash,omitempty"`
+	Patches       []PBPatch                  `json:"patches,omitempty"`
+	Mode          string                     `json:"mode,omitempty"`
+	BiliStatus    int64                      `json:"biliStatus,omitempty"`
+	ID            string                     `json:"id"`
+	Host          string                     `json:"host"`
+	Path          string                     `json:"path"`
+	Method        string                     `json:"method"`
+	Protocol      string                     `json:"protocol"`
+	Body          json.RawMessage            `json:"body"`
+	RequestFields map[string]json.RawMessage `json:"requestFields"`
+	Status        int                        `json:"status"`
+	GRPCStatus    int                        `json:"grpcStatus"`
+	Headers       map[string]string          `json:"headers"`
+	Trailers      map[string]string          `json:"trailers"`
+	DelayMS       int                        `json:"delayMs"`
+	Required      bool                       `json:"required"`
+	encoded       []byte
+}
+type Scene struct {
+	ID          string   `json:"id"`
+	Rules       []Rule   `json:"rules"`
+	StrictHosts []string `json:"strictHosts"`
+}
+type Flow struct {
+	RequestMetadata  map[string]any  `json:"requestMetadata,omitempty"`
+	ResponseMetadata map[string]any  `json:"responseMetadata,omitempty"`
+	RequestHeaders   http.Header     `json:"requestHeaders,omitempty"`
+	ResponseHeaders  http.Header     `json:"responseHeaders,omitempty"`
+	ContentType      string          `json:"contentType,omitempty"`
+	Protocol         string          `json:"protocol,omitempty"`
+	DecodeError      string          `json:"decodeError,omitempty"`
+	ClientAddress    string          `json:"clientAddress,omitempty"`
+	ID               string          `json:"id"`
+	ScenarioID       string          `json:"scenarioId"`
+	SchemaHash       string          `json:"schemaHash,omitempty"`
+	RuleID           string          `json:"ruleId,omitempty"`
+	Method           string          `json:"method"`
+	URL              string          `json:"url"`
+	StartedAt        string          `json:"startedAt"`
+	EndedAt          string          `json:"endedAt,omitempty"`
+	Status           int             `json:"status"`
+	GRPCStatus       string          `json:"grpcStatus,omitempty"`
+	Trailers         http.Header     `json:"trailers,omitempty"`
+	UpstreamBytes    []byte          `json:"upstreamBytes,omitempty"`
+	AppliedPatches   []PBPatch       `json:"appliedPatches,omitempty"`
+	PatchSkipped     string          `json:"patchSkipped,omitempty"`
+	UpstreamJSON     json.RawMessage `json:"upstreamJson,omitempty"`
+	UpstreamSHA256   string          `json:"upstreamSha256,omitempty"`
+	RequestJSON      json.RawMessage `json:"requestJson,omitempty"`
+	RequestComplete  bool            `json:"requestComplete"`
+	RequestError     string          `json:"requestError,omitempty"`
+	ResponseJSON     json.RawMessage `json:"responseJson,omitempty"`
+	RequestBytes     []byte          `json:"requestBytes,omitempty"`
+	ResponseBytes    []byte          `json:"responseBytes,omitempty"`
+	Error            string          `json:"error,omitempty"`
+	Truncated        bool            `json:"truncated"`
+	Complete         bool            `json:"complete"`
+}
+type Service struct {
+	archiveDir   string
+	archiveError string
+	mu           sync.Mutex
+	Registry     *Registry
+	scene        Scene
+	flows        []*Flow
+	flowIDs      []string
+	inflight     int
+	dropped      int
+	captureLimit int
+	Proxy        *goproxy.ProxyHttpServer
+}
+type transaction struct {
+	overlay         *Rule
+	flow            *Flow
+	registry        *Registry
+	request         *captureReader
+	grpc            bool
+	method          string
+	requestEncoding string
+}
+type captureReader struct {
+	source    io.ReadCloser
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+	once      sync.Once
+	onEnd     func([]byte, bool, error)
+}
+
+func (r *captureReader) Read(p []byte) (int, error) {
+	n, e := r.source.Read(p)
+	if n > 0 {
+		keep := n
+		if keep > r.limit-r.buf.Len() {
+			keep = r.limit - r.buf.Len()
+			r.truncated = true
+		}
+		if keep > 0 {
+			r.buf.Write(p[:keep])
+		}
+	}
+	if e != nil {
+		r.finish(e)
+	}
+	return n, e
+}
+func (r *captureReader) finish(e error) {
+	r.once.Do(func() {
+		if r.onEnd != nil {
+			r.onEnd(append([]byte(nil), r.buf.Bytes()...), r.truncated, e)
+		}
+	})
+}
+func (r *captureReader) Close() error {
+	e := r.source.Close()
+	r.finish(fmt.Errorf("body closed before observed EOF"))
+	return e
+}
+func NewService(ca tls.Certificate) *Service {
+	s := &Service{captureLimit: 1 << 20}
+	p := goproxy.NewProxyHttpServer()
+	p.AllowHTTP2 = true
+	p.Tr = &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 90 * time.Second}
+	p.OnRequest().HandleConnect(goproxy.FuncHttpsHandler(func(host string, ctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
+		return &goproxy.ConnectAction{Action: goproxy.ConnectMitm, TLSConfig: goproxy.TLSConfigFromCA(&ca)}, host
+	}))
+	p.OnRequest().DoFunc(s.request)
+	p.OnResponse().DoFunc(s.response)
+	s.Proxy = p
+	return s
+}
+func (s *Service) LoadSchema(file string) error {
+	registry, err := LoadSchema(file)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inflight > 0 {
+		return fmt.Errorf("active requests prevent schema changes")
+	}
+	s.Registry = registry
+	return nil
+}
+func (s *Service) SchemaHash() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.Registry == nil {
+		return ""
+	}
+	return s.Registry.Hash
+}
+func (s *Service) Activate(scene Scene) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inflight > 0 {
+		return fmt.Errorf("%d requests still active", s.inflight)
+	}
+	seen := map[string]bool{}
+	for i := range scene.Rules {
+		r := &scene.Rules[i]
+		if r.ID == "" || seen[r.ID] {
+			return fmt.Errorf("missing or duplicate rule id")
+		}
+		seen[r.ID] = true
+		if r.Mode != "" && r.Mode != "replace" && r.Mode != "overlay" && r.Mode != "pb_patch" {
+			return fmt.Errorf("unsupported mock mode")
+		}
+		if r.Mode == "overlay" && (r.Protocol != "json" || len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200)) {
+			return fmt.Errorf("overlay supports JSON body only, preserving upstream response properties")
+		}
+		if r.Mode == "pb_patch" {
+			if r.Protocol != "grpc" || len(r.RequestFields) == 0 || r.SchemaHash == "" || s.Registry == nil || r.SchemaHash != s.Registry.Hash {
+				return fmt.Errorf("PB patch requires matching schema and unary request identity")
+			}
+			if len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) {
+				return fmt.Errorf("PB patch preserves upstream response properties")
+			}
+			if err := validatePatches(r.Patches); err != nil {
+				return err
+			}
+		} else if len(r.Patches) > 0 || r.SchemaHash != "" {
+			return fmt.Errorf("PB patch metadata requires pb_patch mode")
+		}
+		if r.Host == "" || !strings.HasPrefix(r.Path, "/") || r.Method == "" {
+			return fmt.Errorf("rule requires exact host, path and method")
+		}
+		if r.Status == 0 {
+			r.Status = 200
+		}
+		if r.Status < 100 || r.Status > 599 || r.DelayMS < 0 || r.DelayMS > 120000 || r.GRPCStatus < 0 || r.GRPCStatus > 16 {
+			return fmt.Errorf("invalid response parameters")
+		}
+		if r.Protocol == "grpc" {
+			if s.Registry == nil {
+				return fmt.Errorf("gRPC rule needs schema")
+			}
+			streaming, err := s.Registry.Streaming(r.Path)
+			if err != nil {
+				return err
+			}
+			if streaming {
+				return fmt.Errorf("streaming RPC mocks require an explicit message sequence; single-response mock refused")
+			}
+			var b []byte
+			var e error
+			if r.Mode != "pb_patch" {
+				b, e = s.Registry.Encode(r.Path, r.Body, false)
+			}
+			if e != nil {
+				return fmt.Errorf("%s: %w", r.ID, e)
+			}
+			r.encoded = b
+		} else if r.Protocol == "json" {
+			if !json.Valid(r.Body) {
+				return fmt.Errorf("invalid JSON rule")
+			}
+			r.encoded = append([]byte(nil), r.Body...)
+		} else {
+			return fmt.Errorf("unsupported protocol")
+		}
+		if r.BiliStatus != 0 {
+			if r.Protocol != "grpc" {
+				return fmt.Errorf("biliStatus requires a gRPC rule")
+			}
+			body, _ := json.Marshal(bilibili.ErrorBody(r.BiliStatus))
+			encoded, e := s.Registry.EncodeMessage("bilibili.rpc.Status", body)
+			if e != nil {
+				return fmt.Errorf("business status: %w", e)
+			}
+			r.GRPCStatus = bilibili.ErrorStatus(r.BiliStatus)
+			if r.Headers == nil {
+				r.Headers = map[string]string{}
+			}
+			if r.Trailers == nil {
+				r.Trailers = map[string]string{}
+			}
+			r.Headers["bili-status-code"] = fmt.Sprint(r.BiliStatus)
+			r.Trailers["grpc-status-details-bin"] = base64.StdEncoding.EncodeToString(encoded)
+			r.Trailers["grpc-message"] = fmt.Sprint(r.BiliStatus)
+		}
+		if len(r.RequestFields) > 0 {
+			if r.Protocol != "grpc" {
+				return fmt.Errorf("request-field matching currently requires unary gRPC")
+			}
+			if err := validateRequestFields(r.RequestFields); err != nil {
+				return err
+			}
+			if err := s.Registry.validateRequestPaths(r.Path, r.RequestFields); err != nil {
+				return err
+			}
+		}
+		for j := 0; j < i; j++ {
+			prev := scene.Rules[j]
+			if prev.Host == r.Host && prev.Path == r.Path && prev.Method == r.Method && !disjointRequestFields(prev.RequestFields, r.RequestFields) {
+				return fmt.Errorf("ambiguous matching rules: %s, %s", prev.ID, r.ID)
+			}
+		}
+	}
+	s.scene = scene
+	s.flows = nil
+	s.flowIDs = nil
+	s.dropped = 0
+	return nil
+}
+func randomID() string { b := make([]byte, 12); rand.Read(b); return hex.EncodeToString(b) }
+func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {
+	s.mu.Lock()
+	scene := s.scene
+	registry := s.Registry
+	f := &Flow{ID: randomID(), ScenarioID: scene.ID, Method: req.Method, URL: req.URL.String(), StartedAt: time.Now().UTC().Format(time.RFC3339Nano), RequestComplete: req.Body == nil || req.Body == http.NoBody, RequestHeaders: req.Header.Clone(), Protocol: req.Proto, ClientAddress: req.RemoteAddr}
+	if registry != nil {
+		f.SchemaHash = registry.Hash
+	}
+	if len(s.flows) >= 256 {
+		s.flows = s.flows[1:]
+		s.dropped++
+	}
+	f.RequestMetadata = registry.DecodeMetadata(req.Header, bilibili.HeaderTypes)
+	s.flows = append(s.flows, f)
+	s.flowIDs = append(s.flowIDs, f.ID)
+	s.persist(f)
+	s.inflight++
+	s.mu.Unlock()
+	tx := &transaction{flow: f, registry: registry, grpc: strings.Contains(req.Header.Get("Content-Type"), "application/grpc"), method: req.URL.Path, requestEncoding: req.Header.Get("grpc-encoding")}
+	if !tx.grpc {
+		tx.requestEncoding = req.Header.Get("Content-Encoding")
+	}
+	ctx.UserData = tx
+	if req.Body != nil {
+		tx.request = &captureReader{source: req.Body, limit: s.captureLimit, onEnd: func(b []byte, tr bool, e error) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			f.RequestBytes = b
+			f.Truncated = f.Truncated || tr
+			if e != io.EOF {
+				f.RequestError = e.Error()
+				return
+			}
+			var err error
+			f.RequestJSON, err = decode(registry, tx.grpc, tx.method, b, tx.requestEncoding, true)
+			f.RequestComplete = !tr
+			if err != nil {
+				f.RequestError = err.Error()
+			}
+			s.persist(f)
+		}}
+		req.Body = tx.request
+	}
+	var requestWire []byte
+	requestRead := false
+	for _, r := range scene.Rules {
+		if req.URL.Hostname() != r.Host || req.URL.Path != r.Path || req.Method != r.Method {
+			continue
+		}
+		if !requestRead && req.Body != nil && req.Body != http.NoBody {
+			original := req.Body
+			data, err := io.ReadAll(io.LimitReader(original, MaxMessage+1))
+			original.Close()
+			if err != nil || len(data) > MaxMessage {
+				return req, goproxy.NewResponse(req, "text/plain", 413, "Mock request body could not be captured within its limit")
+			}
+			req.Body = io.NopCloser(bytes.NewReader(data))
+			requestWire = data
+			requestRead = true
+		}
+		if len(r.RequestFields) > 0 {
+			if !tx.grpc {
+				s.mu.Lock()
+				f.Error = "gRPC request matcher received a different content type"
+				s.mu.Unlock()
+				return req, goproxy.NewResponse(req, "text/plain", 502, "Request identity unavailable")
+			}
+			match, err := registry.matchesRequest(tx.method, requestWire, tx.requestEncoding, r.RequestFields)
+			if err != nil {
+				s.mu.Lock()
+				f.Error = "request matching failed: " + err.Error()
+				s.mu.Unlock()
+				return req, goproxy.NewResponse(req, "text/plain", 502, "Request identity unavailable")
+			}
+			if !match {
+				continue
+			}
+		}
+		if r.Mode == "overlay" || r.Mode == "pb_patch" {
+			copy := r
+			tx.overlay = &copy
+			return req, nil
+		}
+		s.mu.Lock()
+		f.RuleID = r.ID
+		s.mu.Unlock()
+		select {
+		case <-time.After(time.Duration(r.DelayMS) * time.Millisecond):
+		case <-req.Context().Done():
+			return req, goproxy.NewResponse(req, "text/plain", 499, "cancelled")
+		}
+		headers := http.Header{}
+		for k, v := range r.Headers {
+			headers.Set(k, v)
+		}
+		trailers := http.Header{}
+		for k, v := range r.Trailers {
+			trailers.Set(k, v)
+		}
+		body := r.encoded
+		if r.Protocol == "grpc" {
+			headers.Set("Content-Type", "application/grpc")
+			headers.Del("grpc-encoding")
+			trailers.Set("grpc-status", fmt.Sprint(r.GRPCStatus))
+			if r.GRPCStatus != 0 {
+				body = nil
+			}
+		} else {
+			headers.Set("Content-Type", "application/json")
+		}
+		return req, &http.Response{StatusCode: r.Status, Status: fmt.Sprintf("%d %s", r.Status, http.StatusText(r.Status)), Header: headers, Trailer: trailers, Body: io.NopCloser(bytes.NewReader(body)), ContentLength: -1, Request: req}
+	}
+	for _, host := range scene.StrictHosts {
+		if req.URL.Hostname() == host {
+			return req, goproxy.NewResponse(req, "application/json", 502, `{"error":"required_mock_not_matched"}`)
+		}
+	}
+	return req, nil
+}
+func decode(r *Registry, grpc bool, method string, b []byte, enc string, request bool) (json.RawMessage, error) {
+	if len(b) == 0 {
+		return nil, nil
+	}
+	if grpc {
+		return r.Decode(method, b, enc, request)
+	}
+	if enc != "" && enc != "identity" {
+		var reader io.Reader
+		switch strings.ToLower(strings.TrimSpace(enc)) {
+		case "gzip":
+			gz, err := gzip.NewReader(bytes.NewReader(b))
+			if err != nil {
+				return nil, err
+			}
+			defer gz.Close()
+			reader = gz
+		case "deflate":
+			zr, err := zlib.NewReader(bytes.NewReader(b))
+			if err != nil {
+				return nil, err
+			}
+			defer zr.Close()
+			reader = zr
+		case "br":
+			reader = brotli.NewReader(bytes.NewReader(b))
+		default:
+			return nil, fmt.Errorf("unsupported HTTP content encoding: %s", enc)
+		}
+		decoded, err := io.ReadAll(io.LimitReader(reader, 8*1024*1024+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(decoded) > 8*1024*1024 {
+			return nil, fmt.Errorf("decoded HTTP body exceeds limit")
+		}
+		b = decoded
+	}
+	if !json.Valid(b) {
+		return nil, fmt.Errorf("body is not JSON")
+	}
+	return json.RawMessage(b), nil
+}
+func (s *Service) response(res *http.Response, ctx *goproxy.ProxyCtx) *http.Response {
+	tx, ok := ctx.UserData.(*transaction)
+	if !ok {
+		return res
+	}
+	f := tx.flow
+	if res == nil {
+		s.mu.Lock()
+		f.Error = fmt.Sprint(ctx.Error)
+		f.EndedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		s.persist(f)
+		s.inflight--
+		s.mu.Unlock()
+		return res
+	}
+	if tx.overlay != nil {
+		if tx.overlay.Mode == "pb_patch" {
+			res = s.patchPBResponse(res, tx, ctx)
+		} else {
+			res = s.overlayResponse(res, tx, ctx)
+		}
+	}
+	s.mu.Lock()
+	f.Status = res.StatusCode
+	f.ResponseHeaders = res.Header.Clone()
+	f.ContentType = res.Header.Get("Content-Type")
+	s.mu.Unlock()
+	source := res.Body
+	if source == nil {
+		source = io.NopCloser(bytes.NewReader(nil))
+	}
+	isgrpc := strings.Contains(res.Header.Get("Content-Type"), "application/grpc")
+	res.Body = &captureReader{source: source, limit: s.captureLimit, onEnd: func(b []byte, tr bool, e error) {
+		encoding := res.Header.Get("grpc-encoding")
+		if !isgrpc {
+			encoding = res.Header.Get("Content-Encoding")
+		}
+		decoded, decodeErr := decode(tx.registry, isgrpc, tx.method, b, encoding, false)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		f.ResponseBytes = b
+		f.ResponseJSON = decoded
+		f.Truncated = f.Truncated || tr
+		f.Trailers = res.Trailer.Clone()
+		metadataHeaders := res.Header.Clone()
+		for key, values := range res.Trailer {
+			metadataHeaders[key] = values
+		}
+		f.ResponseMetadata = tx.registry.DecodeMetadata(metadataHeaders, bilibili.HeaderTypes)
+		f.GRPCStatus = res.Trailer.Get("grpc-status")
+		if f.GRPCStatus == "" {
+			f.GRPCStatus = res.Header.Get("grpc-status")
+		}
+		f.Complete = e == io.EOF && !f.Truncated
+		f.EndedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		if e != io.EOF {
+			f.Error = e.Error()
+		}
+		if decodeErr != nil {
+			f.DecodeError = decodeErr.Error()
+		}
+		if isgrpc && f.GRPCStatus == "" {
+			f.Complete = false
+			f.Error = "missing gRPC completion status"
+		}
+		s.persist(f)
+		s.inflight--
+	}}
+	return res
+}
+func (s *Service) Snapshot() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, _ := json.Marshal(s.flows)
+	var flows []Flow
+	json.Unmarshal(b, &flows)
+	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": s.dropped, "scenarioId": s.scene.ID, "archiveError": s.archiveError}
+}
+
+// SnapshotFull uses one lock boundary for membership and body state. Archive
+// reads outside this boundary can otherwise include requests newer than /flows.
+func (s *Service) SnapshotFull() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	flows := make([]Flow, 0, len(s.flowIDs))
+	missing := 0
+	archiveError := s.archiveError
+	for _, id := range s.flowIDs[:s.dropped] {
+		var f Flow
+		b, err := os.ReadFile(filepath.Join(s.archiveDir, "flow_"+id+".json"))
+		if s.archiveDir == "" || err != nil || json.Unmarshal(b, &f) != nil || f.ID != id || f.ScenarioID != s.scene.ID {
+			missing++
+			archiveError = "evicted flow archive unavailable or invalid"
+			continue
+		}
+		flows = append(flows, f)
+	}
+	b, _ := json.Marshal(s.flows)
+	var live []Flow
+	json.Unmarshal(b, &live)
+	flows = append(flows, live...)
+	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": missing, "scenarioId": s.scene.ID, "archiveError": archiveError, "observedRequestsComplete": missing == 0 && archiveError == ""}
+}
+
+func JSONEqual(a, b json.RawMessage) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	return reflect.DeepEqual(x, y)
+}
+
+// SetArchive is called before the proxy listener starts. All flows are persisted,
+// including those evicted from the bounded live view. Bodies retain explicit limits.
+func (s *Service) SetArchive(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	s.archiveDir = dir
+	return nil
+}
+func (s *Service) persist(f *Flow) {
+	if s.archiveDir == "" {
+		return
+	}
+	b, err := json.Marshal(f)
+	if err == nil {
+		name := filepath.Join(s.archiveDir, "flow_"+f.ID+".json")
+		err = os.WriteFile(name+".tmp", b, 0600)
+		if err == nil {
+			err = os.Rename(name+".tmp", name)
+		}
+	}
+	if err != nil {
+		s.archiveError = err.Error()
+	}
+}
+
+func (s *Service) Decode(method string, b []byte, encoding string, request bool) (json.RawMessage, error) {
+	s.mu.Lock()
+	registry := s.Registry
+	s.mu.Unlock()
+	return registry.Decode(method, b, encoding, request)
+}

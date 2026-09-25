@@ -1,0 +1,194 @@
+package network
+
+import (
+	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func testService(t *testing.T) (*Service, *http.Client) {
+	t.Helper()
+	ca, err := LoadCA(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(ca)
+	proxy := httptest.NewServer(s.Proxy)
+	t.Cleanup(proxy.Close)
+	roots := x509.NewCertPool()
+	cert, e := x509.ParseCertificate(ca.Certificate[0])
+	if e != nil {
+		t.Fatal(e)
+	}
+	roots.AddCert(cert)
+	u, _ := url.Parse(proxy.URL)
+	transport := &http.Transport{Proxy: http.ProxyURL(u), TLSClientConfig: &tls.Config{RootCAs: roots}, ForceAttemptHTTP2: true}
+	t.Cleanup(transport.CloseIdleConnections)
+	return s, &http.Client{Transport: transport}
+}
+func TestSceneSelectionAndConflict(t *testing.T) {
+	s, client := testService(t)
+	scene := Scene{ID: "case-a", Rules: []Rule{{ID: "a", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"items":[]}`), Status: 200}}}
+	if err := s.Activate(scene); err != nil {
+		t.Fatal(err)
+	}
+	res, e := client.Get("http://fixture.invalid/items")
+	if e != nil {
+		t.Fatal(e)
+	}
+	body, e := io.ReadAll(res.Body)
+	res.Body.Close()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !bytes.Contains(body, []byte(`"items"`)) {
+		t.Fatal(string(body))
+	}
+	snapshot := s.Snapshot()
+	flows := snapshot["flows"].([]Flow)
+	if len(flows) != 1 || flows[0].RuleID != "a" || flows[0].ScenarioID != "case-a" || !flows[0].Complete {
+		t.Fatalf("missing activation provenance: %#v", snapshot)
+	}
+	scene.Rules = append(scene.Rules, scene.Rules[0])
+	scene.Rules[1].ID = "b"
+	if e = s.Activate(scene); e == nil {
+		t.Fatal("ambiguous rules accepted")
+	}
+	if s.Snapshot()["scenarioId"] != "case-a" {
+		t.Fatal("failed activation changed active scene")
+	}
+}
+func TestHTTPSHTTP2MockTrailers(t *testing.T) {
+	s, client := testService(t)
+	s.Registry = testRegistry(t)
+	scene := Scene{ID: "grpc", Rules: []Rule{{ID: "grpc-rule", Host: "fixture.invalid", Path: "/example.Search/Find", Method: "POST", Protocol: "grpc", Body: json.RawMessage(`{"title":"mock response"}`), Status: 200, Trailers: map[string]string{"grpc-message": "done"}}}}
+	if e := s.Activate(scene); e != nil {
+		t.Fatal(e)
+	}
+	request, _ := s.Registry.Encode("/example.Search/Find", json.RawMessage(`{"query":"hello"}`), true)
+	req, _ := http.NewRequest("POST", "https://fixture.invalid/example.Search/Find", bytes.NewReader(request))
+	req.Header.Set("Content-Type", "application/grpc")
+	res, e := client.Do(req)
+	if e != nil {
+		t.Fatal(e)
+	}
+	body, e := io.ReadAll(res.Body)
+	res.Body.Close()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if res.ProtoMajor != 2 {
+		t.Fatalf("not HTTP2: %s", res.Proto)
+	}
+	if res.Trailer.Get("grpc-status") != "0" {
+		t.Fatalf("lost trailers: %#v", res.Trailer)
+	}
+	decoded, e := s.Registry.Decode(req.URL.Path, body, "", false)
+	if e != nil || !bytes.Contains(decoded, []byte("mock response")) {
+		t.Fatalf("wrong PB %s %v", decoded, e)
+	}
+	flows := s.Snapshot()["flows"].([]Flow)
+	if len(flows) != 1 || flows[0].GRPCStatus != "0" || !flows[0].Complete || !flows[0].RequestComplete || !bytes.Contains(flows[0].RequestJSON, []byte("hello")) || flows[0].SchemaHash == "" {
+		t.Fatalf("bad capture: %#v", flows)
+	}
+}
+func TestRequiredHostUnmatched(t *testing.T) {
+	s, client := testService(t)
+	if e := s.Activate(Scene{ID: "strict", StrictHosts: []string{"fixture.invalid"}}); e != nil {
+		t.Fatal(e)
+	}
+	res, e := client.Get("http://fixture.invalid/missing")
+	if e != nil {
+		t.Fatal(e)
+	}
+	io.Copy(io.Discard, res.Body)
+	res.Body.Close()
+	if res.StatusCode != 502 {
+		t.Fatal("unexpected real upstream fallback")
+	}
+}
+
+func TestFullArchiveSurvivesLiveWindowEviction(t *testing.T) {
+	s, client := testService(t)
+	dir := t.TempDir()
+	if err := s.SetArchive(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Activate(Scene{ID: "capture", Rules: []Rule{{ID: "r", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"ok":true}`), Status: 200}}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 270; i++ {
+		res, err := client.Get(fmt.Sprintf("http://fixture.invalid/items?index=%d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+	}
+	snap := s.Snapshot()
+	if snap["droppedFlows"].(int) != 14 {
+		t.Fatal(snap["droppedFlows"])
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 270 {
+		t.Fatalf("archive lost requests: %d %v", len(files), err)
+	}
+	for _, file := range files {
+		b, err := os.ReadFile(filepath.Join(dir, file.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f Flow
+		if json.Unmarshal(b, &f) != nil || !f.Complete || f.ScenarioID != "capture" {
+			t.Fatalf("incomplete archive %s", file.Name())
+		}
+	}
+	full := s.SnapshotFull()
+	if full["droppedFlows"].(int) != 0 || !full["observedRequestsComplete"].(bool) || len(full["flows"].([]Flow)) != 270 {
+		t.Fatal("full snapshot must retain every request after eviction")
+	}
+	if err := os.Remove(filepath.Join(dir, "flow_"+s.flowIDs[0]+".json")); err != nil {
+		t.Fatal(err)
+	}
+	full = s.SnapshotFull()
+	if full["droppedFlows"].(int) != 1 || full["observedRequestsComplete"].(bool) {
+		t.Fatal("missing archived request must not pass completeness")
+	}
+}
+
+func TestFullSnapshotFreezesMembershipAndBody(t *testing.T) {
+	s, client := testService(t)
+	if err := s.Activate(Scene{ID: "capture", Rules: []Rule{{ID: "r", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"ok":true}`), Status: 200}}}); err != nil {
+		t.Fatal(err)
+	}
+	request := func() {
+		res, err := client.Get("http://fixture.invalid/items")
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+	}
+	request()
+	before := s.SnapshotFull()
+	request()
+	after := s.SnapshotFull()
+	if len(before["flows"].([]Flow)) != 1 || len(after["flows"].([]Flow)) != 2 || !before["observedRequestsComplete"].(bool) {
+		t.Fatal("later requests changed the prior snapshot")
+	}
+	s.mu.Lock()
+	s.flows[0].Complete = false
+	s.mu.Unlock()
+	if !before["flows"].([]Flow)[0].Complete {
+		t.Fatal("snapshot aliased mutable live flow")
+	}
+}

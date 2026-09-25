@@ -1,0 +1,75 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { Check, CheckResult, NetworkFlow, Observation } from './contracts.js';
+import { getField } from './scenarios.js';
+
+export function compare(value:unknown,expected:unknown,operator:Check['operator']):boolean {
+  if(operator==='equals')return isDeepStrictEqual(value,expected);
+  if(operator==='contains')return typeof value==='string'&&typeof expected==='string'?value.includes(expected):Array.isArray(value)&&value.some(v=>isDeepStrictEqual(v,expected));
+  if(operator==='gte'||operator==='lte')return typeof value==='number'&&typeof expected==='number'&&(operator==='gte'?value>=expected:value<=expected);
+  return false;
+}
+export function matchesEndpoint(raw:string,target:string):boolean {
+  if(!target)return true;
+  try{
+    const url=new URL(raw);
+    if(target.startsWith('/')){const wanted=new URL(target,'https://mtest.invalid');return url.pathname===wanted.pathname&&(!wanted.search||url.search===wanted.search);}
+    const wanted=new URL(target.includes('://')?target:'https://'+target);
+    return url.host===wanted.host&&url.pathname===wanted.pathname&&(!wanted.search||url.search===wanted.search);
+  }catch{return false;}
+}
+export function evaluate(check:Check,observation:Observation|undefined,network:{flows:NetworkFlow[];inflight:number;droppedFlows:number;observedRequestsComplete?:boolean;archiveError?:string}|undefined):CheckResult {
+  const base={checkId:check.id,description:check.description,expected:check.expected,evidenceIds:[] as string[]};
+  if(check.kind==='visual')return{...base,verdict:'inconclusive',reason:'需要独立视觉模型或人工证据审核'};
+  if(check.kind==='ui_text'||check.kind==='ui_element'||check.kind==='foreground'){
+    if(!observation)return{...base,verdict:'blocked',reason:'缺少设备观察'};
+    if((check.kind==='ui_text'||check.kind==='ui_element')&&observation.treeError)return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'UI 树采集失败，不能证明文本存在或缺失'};
+    if(check.kind==='ui_element'){
+      if(!check.elementSelector)return{...base,verdict:'blocked',reason:'缺少明确元素身份'};
+      const matches=observation.elements.filter(e=>Object.entries(check.elementSelector!).every(([k,v])=>e[k as keyof typeof e]===v));
+      const passed=compare(matches.length>0,check.expected,check.operator);return{...base,actual:{present:matches.length>0,count:matches.length},evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'元素存在性符合预期':'元素存在性不符合预期'};
+    }
+    const values=check.kind==='foreground'?[observation.appId]:observation.elements.flatMap(e=>check.textSource==='text'?[e.text]:check.textSource==='description'?[e.description]:[e.text,e.description]).filter(Boolean);
+    const matched=check.operator==='absent'?!values.some(v=>v.includes(check.target)):values.some(v=>compare(v,check.expected??check.target,check.operator));
+    return{...base,actual:values,evidenceIds:[observation.id],verdict:matched?'passed':'failed',reason:matched?'当前观察满足检查':'当前观察与预期不一致'};
+  }
+  if(!network)return{...base,verdict:'blocked',reason:'未接入本次运行的网络采集'};
+  const matching=network.flows.filter(f=>check.kind==='mock_hit'?f.ruleId===(check.ruleId??check.target):matchesEndpoint(f.url,check.target)&&(!check.ruleId||f.ruleId===check.ruleId));
+  if(network.archiveError||network.droppedFlows||(network.inflight&&!network.observedRequestsComplete)||matching.some(f=>!f.complete||f.truncated||f.error))return{...base,verdict:'inconclusive',evidenceIds:matching.map(f=>f.id),reason:'网络观察窗口不完整、消息解析失败或请求尚未结束'};
+  if(check.kind==='mock_hit'){
+    const found=network.flows.filter(f=>f.ruleId===(check.ruleId??check.target)&&f.complete&&!f.error);
+    if(!found.length)return{...base,actual:0,evidenceIds:[],verdict:'blocked',reason:'必需 Mock 未命中，不能验收对应行为'};
+    const passed=check.expected===undefined?true:compare(found.length,check.expected,check.operator);
+    return{...base,actual:found.length,evidenceIds:found.map(f=>f.id),verdict:passed?'passed':'failed',reason:passed?'已捕获对应 Mock 的实际命中':'Mock 命中次数与预期不符'};
+  }
+  if(check.kind==='network_count'){
+    const passed=compare(matching.length,check.expected,check.operator);
+    return{...base,actual:matching.length,evidenceIds:matching.map(f=>f.id),verdict:passed?'passed':'failed',reason:passed?'观察窗内数量满足预期':'观察窗内数量与预期不同'};
+  }
+  if(check.kind==='event_count'){
+    if(check.direction!=='request'||!check.field)return{...base,verdict:'blocked',reason:'事件检查需要明确请求方向与批次数组路径'};
+    if(!matching.length)return{...base,verdict:'blocked',reason:'未观测到事件通道，不能把缺少采集当成零事件'};
+    if(matching.some(f=>!f.requestComplete||f.requestError))return{...base,verdict:'inconclusive',evidenceIds:matching.map(f=>f.id),reason:'事件请求未完整解码'};
+    const selected:{flowId:string;index:number;event:unknown}[]=[];
+    for(const f of matching){
+      const batch=getField(f.requestJson,check.field);
+      if(!batch.exists||!Array.isArray(batch.value))return{...base,verdict:'inconclusive',evidenceIds:[f.id],reason:'事件批次结构与约定不符'};
+      for(const [index,event] of batch.value.entries())if(Object.entries(check.eventFilters??{}).every(([key,expected])=>{const actual=getField(event,key);return actual.exists&&isDeepStrictEqual(actual.value,expected)})&&(check.eventConditions??[]).every(cond=>{const value=getField(event,cond.field);if(cond.op==='exists')return value.exists;if(cond.op==='not_exists')return !value.exists;if(!value.exists)return false;if(cond.op==='not_equals')return !isDeepStrictEqual(value.value,cond.value);if(cond.op==='contains'||cond.op==='not_contains'){const matched=typeof value.value==='string'&&typeof cond.value==='string'&&value.value.includes(cond.value);return cond.op==='contains'?matched:typeof value.value==='string'&&!matched;}if(typeof value.value!=='number'||typeof cond.value!=='number')return false;return cond.op==='gt'?value.value>cond.value:cond.op==='lt'?value.value<cond.value:cond.op==='gte'?value.value>=cond.value:value.value<=cond.value;}))selected.push({flowId:f.id,index,event});
+    }
+    const asString=(v:unknown)=>typeof v==='boolean'?(v?'True':'False'):String(v);
+    const fieldErrors=selected.flatMap(item=>Object.entries(check.eventFields??{}).flatMap(([key,expected])=>{const actual=getField(item.event,key);const equal=actual.exists&&(check.eventFieldMode==='string'?asString(actual.value)===asString(expected):isDeepStrictEqual(actual.value,expected));return equal?[]:[{flowId:item.flowId,index:item.index,field:key,actual:actual.value,expected}]}));
+    for(const item of selected)for(const group of check.eventJsonFields??[]){
+      const outer=getField(item.event,group.field);let decoded:unknown;
+      try{if(typeof outer.value!=='string')throw new Error('not a JSON string');decoded=JSON.parse(outer.value);}catch{fieldErrors.push({flowId:item.flowId,index:item.index,field:group.field,actual:outer.value,expected:'valid JSON string'});continue;}
+      for(const [key,expected] of Object.entries(group.values)){const actual=getField(decoded,key);if(!actual.exists||!isDeepStrictEqual(actual.value,expected))fieldErrors.push({flowId:item.flowId,index:item.index,field:group.field+'#'+key,actual:actual.value,expected});}
+    }
+    const passed=compare(selected.length,check.expected,check.operator)&&!fieldErrors.length;
+    return{...base,actual:{count:selected.length,eventRefs:selected.map(e=>({flowId:e.flowId,index:e.index})),fieldErrors},evidenceIds:matching.map(f=>f.id),verdict:passed?'passed':'failed',reason:passed?'本观察窗内事件数量与字段满足预期':'事件数量或字段不符合预期'};
+  }
+  if(!matching.length)return{...base,verdict:'blocked',reason:'没有匹配的已捕获请求'};
+  if(check.direction==='request'&&matching.some(f=>!f.requestComplete||f.requestError))return{...base,verdict:'inconclusive',evidenceIds:matching.map(f=>f.id),reason:'请求消息没有完整采集或解码'};
+  if(matching.some(f=>f.decodeError))return{...base,verdict:'inconclusive',evidenceIds:matching.map(f=>f.id),reason:'响应尚未完成结构化解码，需匹配协议描述'};
+  const actual=matching.map(f=>({flowId:f.id,...getField(check.direction==='request'?f.requestJson:f.responseJson,check.field)}));
+  if(matching.some(f=>f.grpcStatus!==undefined)&&(check.operator==='absent'||actual.some(v=>!v.exists)))return{...base,actual,verdict:'inconclusive',evidenceIds:matching.map(f=>f.id),reason:'PB 缺失字段需要结合 descriptor 的默认值和 presence 判定，不能只靠 JSON 键缺失'};
+  const passed=actual.every(v=>check.operator==='absent'?!v.exists:v.exists&&compare(v.value,check.expected,check.operator));
+  return{...base,actual,evidenceIds:matching.map(f=>f.id),verdict:passed?'passed':'failed',reason:passed?'字段检查满足预期':'字段缺失或实际值不符合预期'};
+}

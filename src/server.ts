@@ -1,0 +1,48 @@
+import http from 'node:http';
+import path from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { Service } from './service.js';
+import { Store } from './store.js';
+
+const mime:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.json':'application/json','.xml':'text/plain','.log':'text/plain','.mp4':'video/mp4'};
+export async function startServer(root:string,port=0){
+  const service=new Service(new Store(root));await service.init();
+  const token=randomBytes(32).toString('hex');let address='';
+  const webRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../web-dist');
+  const json=(res:http.ServerResponse,status:number,v:unknown)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(v));};
+  const server=http.createServer(async(req,res)=>{
+    try{
+      const origin=req.headers.origin;
+      if(req.headers.host!==address||(origin&&origin!==`http://${address}`)){json(res,403,{error:'Invalid request origin'});return;}
+      const url=new URL(req.url??'/',`http://${address}`);
+      if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/artifact/')){
+        const auth=req.headers.authorization??'';const expected='Bearer '+token;
+        if(auth.length!==expected.length||!timingSafeEqual(Buffer.from(auth),Buffer.from(expected))){json(res,401,{error:'Unauthorized'});return;}
+      }
+      if(req.method==='POST'&&url.pathname==='/api/call'){
+        const chunks:Buffer[]=[];let total=0;
+        for await(const part of req){total+=part.length;if(total>48*1024*1024){json(res,413,{error:'Request too large'});return;}chunks.push(part);}
+        const {method,input}=JSON.parse(Buffer.concat(chunks).toString());
+        if(typeof method!=='string')throw new Error('Invalid operation');json(res,200,await service.call(method,input));return;
+      }
+      if(req.method==='GET'&&url.pathname.startsWith('/artifact/')){
+        const name=decodeURIComponent(url.pathname.slice('/artifact/'.length));
+        if(!/^runs\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(name))throw new Error('Invalid artifact path');
+        const data=await readFile(service.store.file(name));res.writeHead(200,{'Content-Type':mime[path.extname(name)]??'application/octet-stream','Cache-Control':'no-store'});res.end(data);return;
+      }
+      if(req.method==='GET'){
+        const relative=url.pathname==='/'?'index.html':decodeURIComponent(url.pathname.slice(1));const f=path.resolve(webRoot,relative);
+        if(!f.startsWith(webRoot+path.sep))throw new Error('Invalid asset path');
+        try{const data=await readFile(f);res.writeHead(200,{'Content-Type':mime[path.extname(f)]??'application/octet-stream','Content-Security-Policy':"default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'});res.end(data);}catch(e:any){if(e.code!=='ENOENT')throw e;json(res,404,{error:'Workbench assets are not built. Run npm run build:web.'});}return;
+      }
+      json(res,404,{error:'Not found'});
+    }catch(e:any){json(res,400,{error:e.message??String(e)});}
+  });
+  server.requestTimeout=120000;server.headersTimeout=10000;
+  await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',()=>resolve());});
+  const actual=(server.address() as import('node:net').AddressInfo).port;address=`127.0.0.1:${actual}`;
+  await service.store.put('runtime','service',{url:`http://${address}`,token,pid:process.pid});
+  return{service,server,token,url:`http://${address}`,launchUrl:`http://${address}/#token=${token}`,close:async()=>{await service.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}};
+}
