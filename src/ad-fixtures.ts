@@ -99,7 +99,7 @@ export function createStoryAdScenario(input:{
   const original=structuredClone(input.fixtureItem);
   if(!record(original)||!record(original.ad_info)||!record(original.player_args)||!original.card_goto||original.ad_info.creative_id===undefined)throw new Error('Fixture must contain a Story ad item with player args');
   const fixtureHash=digest(original);
-  if((input.variantPatches??[]).some(p=>!['/ad_info/','/title','/cover','/uri','/card_goto','/goto'].some(prefix=>p.path===prefix||p.path.startsWith(prefix+'/'))))throw new Error('Story variants must change only ad and card fields');
+  if((input.variantPatches??[]).some(p=>!['/ad_info','/ad_type','/player_args','/title','/cover','/uri','/card_goto','/goto'].some(prefix=>p.path===prefix||p.path.startsWith(prefix+'/'))))throw new Error('Story variants must change only ad and card fields');
   const candidate=patchValue(original,input.variantPatches??[]);
   if(!record(candidate)||!record(candidate.ad_info)||!record(candidate.player_args)||!candidate.card_goto||candidate.ad_info.creative_id===undefined)throw new Error('Variant removed the Story advertisement');
   const marker=input.marker??`mtest-${randomUUID()}`;

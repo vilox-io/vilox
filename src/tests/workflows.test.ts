@@ -17,7 +17,7 @@ async function fixture(outcome='passed',unresolved:string[]=[]){
 test('one request prepares immutable mock and executes after planning',async()=>{
  const {store,wf,input,phases}=await fixture();const w=await wf.start(input);await wf.wait(w.id);
  const result=await store.get<Workflow>('workflows',w.id);assert.equal(result.verdict,'passed');assert.deepEqual(phases,['plan','run']);
- const scene=await store.get<any>('scenarios',result.scenarioIds[0]!);assert.deepEqual(scene.caseIds,['c']);assert.deepEqual(scene.rules[0].body,{title:'wanted'});assert.equal(result.captureNetwork,true);assert.equal(result.coldStart,true);
+ const scene=await store.get<any>('scenarios',result.scenarioIds[0]!);assert.deepEqual(scene.caseIds,['c']);assert.deepEqual(scene.rules[0].body,{title:'wanted'});assert.equal(result.captureNetwork,true);assert.equal(result.coldStart,false);
 });
 test('completed execution with a failed assertion remains failed',async()=>{
  const {store,wf,input}=await fixture('failed');const w=await wf.start(input);await wf.wait(w.id);const r=await store.get<Workflow>('workflows',w.id);assert.equal(r.status,'completed');assert.equal(r.verdict,'failed');

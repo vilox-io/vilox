@@ -24,6 +24,12 @@ export function patchValue(input: unknown, patches: Patch[]): unknown {
   let output = structuredClone(input);
   for (const raw of patches) {
     const p = PatchSchema.parse(raw); const parts = pointerParts(p.path);
+    if(p.op==='assert_unset'){
+      if(!parts.length||p.value!==undefined||p.selector)throw Error('Unset guard requires a field path without value or selector');
+      const current=getField(input,p.path);
+      if(current.exists&&current.value!==null&&!(Array.isArray(current.value)&&current.value.length===0))throw Error('Ad target is occupied: '+p.path);
+      continue;
+    }
     if (p.op === 'assert_no_view_ad') { if (p.path !== '/cm' || p.value !== undefined) throw new Error('View ad guard requires /cm without a value'); continue; }
     if (p.op === 'assert_no_feed_ad') { if (!/^\/data\/items\/(0|[1-9]\d*)$/.test(p.path) || p.value !== undefined) throw new Error('Feed ad guard requires an item index without a value'); continue; }
     if (p.op === 'inject_feed_item') {

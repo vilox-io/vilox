@@ -32,7 +32,7 @@ test('complete membership ignores unrelated inflight traffic but preserves targe
  assert.equal(evaluate(check,undefined,snapshot).verdict,'passed');
  assert.equal(evaluate(check,undefined,{...snapshot,archiveError:'disk full'}).verdict,'inconclusive');
  assert.equal(evaluate(check,undefined,{...snapshot,droppedFlows:1}).verdict,'inconclusive');
- assert.equal(evaluate(check,undefined,{...snapshot,flows:[{...flow,complete:false}]}).verdict,'inconclusive');
+ assert.equal(evaluate(check,undefined,{...snapshot,flows:[{...flow,complete:false}]}).verdict,'passed');
  const hit=CheckSchema.parse({id:'hit',kind:'mock_hit',description:'exact mock count',target:'rule',expected:1});
  assert.equal(evaluate(hit,undefined,{...snapshot,flows:[{...flow,ruleId:'rule'},{...flow,id:'second',ruleId:'rule',complete:false}]}).verdict,'inconclusive');
 });
@@ -52,4 +52,24 @@ test('JSON encoded event attributes keep nested booleans, arrays and missing fie
  assert.equal(run(JSON.stringify({quality:[{icon:'true',text:'13.9万'}]})).verdict,'failed');
  assert.equal(run(JSON.stringify({quality:[{icon:true}]})).verdict,'failed');
  assert.equal(run('{invalid').verdict,'failed');
+});
+
+test('request event counts do not claim response success and never accept an incomplete request',()=>{
+ const flow={...base,status:0,complete:false,requestJson:{uploads:[{ad_cb:'case',event:'show',src_id:10}]}};
+ const snapshot={flows:[flow],inflight:1,droppedFlows:0,observedRequestsComplete:true};
+ assert.equal(evaluate(check,undefined,snapshot).verdict,'passed');
+ assert.equal(evaluate(check,undefined,{...snapshot,flows:[{...flow,requestComplete:false}]}).verdict,'inconclusive');
+ assert.equal(evaluate(check,undefined,{...snapshot,flows:[{...flow,requestError:'body incomplete'}]}).verdict,'inconclusive');
+ assert.equal(evaluate(check,undefined,{...snapshot,observedRequestsComplete:false}).verdict,'inconclusive');
+ const response=CheckSchema.parse({id:'response',kind:'network_field',description:'business response',target:'cm.test/wise',direction:'response',field:'/code',expected:0});
+ assert.equal(evaluate(response,undefined,snapshot).verdict,'inconclusive');
+});
+
+test('legacy scalar comparison preserves int64 identity and never stringifies objects into a false pass',()=>{
+ const exact=(s:string)=>({__mtest_exact_json_number__:s});
+ const run=(actual:unknown,expected:unknown)=>evaluate({...check,eventFields:{'/src_id':expected}},undefined,{flows:[{...base,requestJson:{uploads:[{ad_cb:'case',event:'show',src_id:actual}]}}],inflight:0,droppedFlows:0});
+ assert.equal(run(exact('9223372036854775807'),'9223372036854775807').verdict,'passed');
+ assert.equal(run(exact('9223372036854775807'),exact('9223372036854775806')).verdict,'failed');
+ assert.equal(run({value:1},{value:2}).verdict,'inconclusive');
+ assert.equal(run(null,'None').verdict,'passed');assert.equal(run(null,'null').verdict,'failed');
 });

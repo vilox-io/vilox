@@ -1,8 +1,9 @@
+import {exactNumberLiteral} from './exact-json.js';
 import type {NetworkFlow} from './contracts.js';
 
 type ObjectValue=Record<string,unknown>;
 const object=(value:unknown):ObjectValue|undefined=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as ObjectValue:undefined;
-const identity=(value:unknown):string|undefined=>typeof value==='string'||typeof value==='number'?String(value):undefined;
+const identity=(value:unknown):string|undefined=>typeof value==='string'||typeof value==='number'?String(value):exactNumberLiteral(value);
 const viewEndpoint='https://grpc.biliapi.net/bilibili.app.viewunite.v1.View/View';
 const wiseEndpoint='https://cm.bilibili.com/cm/api/fees/wise';
 const feedEndpoint='https://app.bilibili.com/x/v2/feed/index';

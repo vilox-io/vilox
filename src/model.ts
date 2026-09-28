@@ -1,3 +1,4 @@
+import {parseExactJSON} from './exact-json.js';
 import OpenAI from 'openai';
 import { zodTextFormat } from 'openai/helpers/zod';
 import { z } from 'zod';
@@ -53,7 +54,7 @@ export class ModelGateway {
         JSON.stringify({project:{appId:project.appId,platform:project.platform,context:project.context},placements:placements.map(p=>({id:p.id,name:p.name,kind:p.kind})),topics}),[],signal);
       for(const proposed of output.cases){
         if(!proposed.sourceIds.length||proposed.sourceIds.some(s=>!valid.has(s)))throw new Error('模型用例引用了不存在的来源');
-        const testCase=CaseSchema.parse({...proposed,placementId:proposed.placementId??undefined,id:id('case'),checks:proposed.checks.map(c=>({...c,id:id('check'),adCardType:c.adCardType??undefined,expected:JSON.parse(c.expectedJson)}))});
+        const testCase=CaseSchema.parse({...proposed,placementId:proposed.placementId??undefined,id:id('case'),checks:proposed.checks.map(c=>({...c,id:id('check'),adCardType:c.adCardType??undefined,expected:parseExactJSON(c.expectedJson)}))});
         for(const check of testCase.checks)if(check.sourceIds.some(s=>!valid.has(s)))throw new Error('断言引用了不存在的来源');
         suite.cases.push(testCase);
       }

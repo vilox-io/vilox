@@ -303,3 +303,85 @@ func TestPBRequestIdentityAndProxyPatch(t *testing.T) {
 		t.Fatalf("skipped selector counted as hit: %#v", flows)
 	}
 }
+
+func TestUnsetGuardPreservesUnknownFieldsAndRejectsPresence(t *testing.T) {
+	r := patchRegistry(t)
+	method := "/patch.View/Get"
+	empty, err := r.Encode(method, json.RawMessage(`{"aid":"9223372036854775807","gateway":"keep"}`), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty = addUnknown(t, empty)
+	patches := []PBPatch{{Op: "assert_unset", Path: "/card"}, {Op: "add", Path: "/card", Value: json.RawMessage(`{"@type":"type.googleapis.com/patch.Card","title":"ad","creativeId":"9223372036854775806"}`)}}
+	out, err := r.PatchUnary(method, empty, "", patches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasUnknown(t, out) {
+		t.Fatal("unknown gateway field lost")
+	}
+	decoded, err := r.Decode(method, out, "", false)
+	if err != nil || !bytes.Contains(decoded, []byte("keep")) || !bytes.Contains(decoded, []byte("9223372036854775807")) {
+		t.Fatalf("gateway changed: %s %v", decoded, err)
+	}
+	if _, err = r.PatchUnary(method, out, "", patches); err == nil {
+		t.Fatal("overwrote occupied Any")
+	}
+	for _, path := range []string{"/aid", "/missing", "/card/missing", "/cards/0/note"} {
+		if _, err = r.PatchUnary(method, empty, "", []PBPatch{{Op: "assert_unset", Path: path}}); err == nil {
+			t.Fatalf("accepted unprovable path %s", path)
+		}
+	}
+	absentNote, err := r.PatchUnary(method, out, "", []PBPatch{{Op: "assert_unset", Path: "/card/note"}, {Op: "add", Path: "/card/note", Value: json.RawMessage(`""`)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.PatchUnary(method, absentNote, "", []PBPatch{{Op: "assert_unset", Path: "/card/note"}}); err == nil {
+		t.Fatal("explicit empty optional scalar treated absent")
+	}
+}
+
+func TestPlacementPinnedDescriptor(t *testing.T) {
+	file := os.Getenv("MTEST_PLACEMENT_DESCRIPTOR")
+	if file == "" {
+		t.Skip("explicit local descriptor snapshot required")
+	}
+	r, err := LoadSchema(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ad := json.RawMessage(`{"list":[{"sourceContent":{"@type":"type.googleapis.com/bilibili.ad.v1.SourceContentDto","sourceId":1,"resourceId":2,"requestId":"mtest-local-12345678","adContent":{"creativeId":"9223372036854775807","cardType":706,"adCb":"mtest-local-12345678"}}}]}`)
+	for _, end := range []bool{false, true} {
+		method := "/bilibili.app.viewunite.v1.View/PlayPause"
+		body := json.RawMessage(`{"bar":{}}`)
+		prefix := ""
+		if end {
+			method = "/bilibili.app.viewunite.v1.View/ViewEndPage"
+			body = json.RawMessage(`{"relates":[]}`)
+			prefix = "/half"
+		}
+		wire, err := r.Encode(method, body, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire = addUnknown(t, wire)
+		patches := []PBPatch{{Op: "assert_unset", Path: prefix + "/ads/list"}, {Op: "add", Path: prefix + "/ads", Value: ad}, {Op: "add", Path: prefix + "/type", Value: json.RawMessage(`"PAUSE_TYPE_ADS"`)}}
+		if end {
+			patches = append(patches, PBPatch{Op: "add", Path: "/type", Value: json.RawMessage(`"END_CM_HALF"`)})
+		}
+		result, err := r.PatchUnary(method, wire, "", patches)
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		if !hasUnknown(t, result) {
+			t.Fatal("lost unknown gateway field")
+		}
+		decoded, err := r.Decode(method, result, "", false)
+		if err != nil || !bytes.Contains(decoded, []byte("9223372036854775807")) {
+			t.Fatalf("bad source identity: %s %v", decoded, err)
+		}
+		if _, err = r.PatchUnary(method, result, "", patches); err == nil {
+			t.Fatal("occupied live ad accepted")
+		}
+	}
+}

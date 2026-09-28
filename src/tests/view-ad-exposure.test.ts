@@ -15,7 +15,7 @@ test('freezes event expectations and binds the current View creative at runtime'
  assert.deepEqual(result.evidenceIds,['view','wise']);
 });
 test('missing or duplicate target events fail, but absent ads and channels block',()=>{
- assert.equal(run([view,{...wise,requestJson:{uploads:[]}}]).verdict,'failed');
+ const missing=run([view,{...wise,requestJson:{uploads:[]}}]);assert.equal(missing.verdict,'failed');assert.deepEqual(missing.evidenceIds,['view','wise']);
  assert.equal(run([view,{...wise,requestJson:{uploads:[...(wise.requestJson as any).uploads,(wise.requestJson as any).uploads[0]]}}]).verdict,'failed');
  assert.equal(run([view]).verdict,'blocked');
  assert.equal(run([{...view,responseJson:{arc:{aid:'42'},cm:{sourceContentItem:[]}}},wise]).verdict,'blocked');

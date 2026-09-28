@@ -5,7 +5,7 @@ import type { Device, MockRule, Project, Suite, Scenario, Verdict } from './cont
 
 export interface Workflow {
   id:string; ownerPid?:number; projectId:string; sourceId:string; request:string; device:Device;
-  preparedSuiteId?:string; rules:MockRule[]; generateVariants:boolean; captureNetwork:boolean; coldStart:boolean;
+  preparedSuiteId?:string; preparedScenarioIds?:string[]; executionPackageId?:string; queueJobId?:string; rules:MockRule[]; generateVariants:boolean; captureNetwork:boolean; coldStart:boolean;
   status:'running'|'completed'|'blocked'|'cancelled'; stage:'planning'|'preparing'|'executing'|'finished';
   createdAt:string; endedAt?:string; verdict:Verdict; summary?:string;
   taskIds:string[]; suiteIds:string[]; scenarioIds:string[]; runIds:string[]; activeTaskId?:string;
@@ -19,7 +19,7 @@ interface Executor {
 export class Workflows {
   private starting=new Set<string>();
   private active=new Map<string,{cancelled:boolean;done:Promise<void>;taskId?:string}>();
-  constructor(private store:Store,private executor:Executor){}
+  constructor(private store:Store,private executor:Executor,private deviceReserved:(deviceId:string,queueJobId?:string)=>boolean=()=>false){}
   async recoverInterrupted(){
     for(const w of await this.store.list<Workflow>('workflows')){
       if(w.status!=='running'||!w.ownerPid||w.ownerPid===process.pid)continue;
@@ -27,16 +27,18 @@ export class Workflows {
       w.status='blocked';w.verdict='blocked';w.endedAt=new Date().toISOString();w.summary='上次执行进程已中断；未声明通过。请检查运行证据和设备代理恢复状态后重新执行。';await this.save(w);
     }
   }
-  async start(input:{project:Project;sourceId:string;request:string;device:Device;suiteId?:string;rules:MockRule[];generateVariants:boolean;captureNetwork:boolean;coldStart:boolean}){
+  async start(input:{project:Project;sourceId:string;request:string;device:Device;suiteId?:string;scenarioIds?:string[];executionPackageId?:string;queueJobId?:string;rules:MockRule[];generateVariants:boolean;captureNetwork:boolean;coldStart:boolean}){
     if(input.project.model.kind!=='host')throw new Error('一键流程当前需要项目使用现有 Codex 入口');
-    if(input.device.platform!=='android'||input.project.platform!==input.device.platform)throw new Error('一键流程当前支持 Android');
-    if(input.device.status!=='device')throw new Error('设备未就绪');
+    if(!['android','ios'].includes(input.device.platform)||input.project.platform!==input.device.platform)throw new Error('一键流程当前支持 Android 与 iOS 模拟器 UI');
+    if(input.device.status!=='device'||input.device.platform==='ios'&&input.device.kind!=='simulator')throw new Error('设备未就绪');
+    if(input.device.platform==='ios'&&(input.captureNetwork||input.rules.length||input.scenarioIds?.length))throw new Error('iOS 模拟器仅支持无网络采集的界面用例；网络与 Mock 尚未接通');
+    if(this.deviceReserved(input.device.id,input.queueJobId))throw new Error('所选设备已由任务队列预留');
     if(this.starting.has(input.device.id))throw new Error('该设备的验证任务正在启动');
     this.starting.add(input.device.id);
     try{
     const existing=await this.store.list<Workflow>('workflows');
     if(existing.some(w=>w.status==='running'&&w.device.id===input.device.id))throw new Error('该设备已有验证任务，请等待或取消后再开始');
-    const w:Workflow={id:id('workflow'),ownerPid:process.pid,projectId:input.project.id,sourceId:input.sourceId,request:input.request,device:input.device,preparedSuiteId:input.suiteId,rules:input.rules,generateVariants:input.generateVariants,captureNetwork:input.captureNetwork||input.rules.length>0,coldStart:input.coldStart||input.rules.length>0,status:'running',stage:'planning',createdAt:new Date().toISOString(),verdict:'inconclusive',taskIds:[],suiteIds:[],scenarioIds:[],runIds:[]};
+    const w:Workflow={id:id('workflow'),ownerPid:process.pid,projectId:input.project.id,sourceId:input.sourceId,request:input.request,device:input.device,preparedSuiteId:input.suiteId,preparedScenarioIds:input.scenarioIds,executionPackageId:input.executionPackageId,queueJobId:input.queueJobId,rules:input.rules,generateVariants:input.generateVariants,captureNetwork:input.captureNetwork||input.rules.length>0||Boolean(input.scenarioIds?.length),coldStart:input.coldStart,status:'running',stage:'planning',createdAt:new Date().toISOString(),verdict:'inconclusive',taskIds:[],suiteIds:[],scenarioIds:[],runIds:[]};
     await this.store.put('workflows',w.id,w,true);
     const state={cancelled:false,done:Promise.resolve(),taskId:undefined as string|undefined};this.active.set(w.id,state);
     state.done=this.execute(w,state).finally(()=>this.active.delete(w.id));
@@ -47,7 +49,7 @@ export class Workflows {
   private async execute(w:Workflow,state:{cancelled:boolean;taskId?:string}){
     const guard=()=>{if(state.cancelled)throw new Error('用户已取消验证');};
     const task=async(kind:string,extra:any)=>{
-      guard();const t=await this.executor.prepare({projectId:w.projectId,sourceId:w.sourceId,device:w.device,rules:w.rules,kind,...extra});
+      guard();const t=await this.executor.prepare({projectId:w.projectId,sourceId:w.sourceId,device:w.device,rules:w.rules,queueJobId:w.queueJobId,startupPolicy:'case',kind,...extra});
       w.taskIds.push(t.id);w.activeTaskId=t.id;state.taskId=t.id;await this.save(w);
       if(state.cancelled){await this.store.put('tasks',t.id,{...t,status:'blocked',summary:'启动前已取消',endedAt:new Date().toISOString()});guard();}
       await this.executor.start(t.id);if(state.cancelled)this.executor.cancel(t.id);
@@ -63,10 +65,16 @@ export class Workflows {
       w.suiteIds=planned.suiteIds??[];await this.save(w);
       if(w.suiteIds.length!==1)throw new Error('自动流程需要一个包含全部用例的计划');
       const suite=await this.store.get<Suite>('suites',w.suiteIds[0]!);
+      if(w.preparedScenarioIds?.length){
+        const scenes=await Promise.all(w.preparedScenarioIds.map(key=>this.store.get<Scenario>('scenarios',key)));
+        if(scenes.some(scene=>scene.projectId!==suite.projectId||!scene.caseIds.length||scene.caseIds.some(key=>!suite.cases.some(testCase=>testCase.id===key))))throw new Error('冻结 Mock 场景与当前队列用例不匹配');
+        if(suite.cases.some(c=>c.design?.dataStrategy==='generated'&&!scenes.some(scene=>scene.caseIds.includes(c.id))))throw new Error('队列用例缺少冻结 Mock 数据');
+        w.scenarioIds=[...w.preparedScenarioIds];await this.save(w);
+      }
       const gaps=suite.cases.flatMap(c=>[...c.unresolved,...c.preconditions].map(g=>c.title+'：'+g));
       if(gaps.length)throw new Error('验收条件待确认：'+gaps.join('；'));
       guard();w.stage='preparing';await this.save(w);
-      if(w.rules.length){
+      if(w.rules.length&&!w.scenarioIds.length){
         if(w.generateVariants){
           const variants=await task('variants',{suiteId:suite.id,request:w.request+'\n为所有用例准备独立 Mock，并绑定对应 caseIds。只按明确要求改变字段；不得修改预期；无需变化的用例保留基准数据。'});
           w.scenarioIds=variants.scenarioIds??[];
@@ -78,7 +86,7 @@ export class Workflows {
         if(suite.cases.some(c=>!scenes.some(s=>s.caseIds.includes(c.id))))throw new Error('存在未绑定 Mock 的用例，未开始设备执行');
       }
       guard();w.stage='executing';await this.save(w);
-      const result=await task('run',{suiteId:suite.id,scenarioIds:w.scenarioIds,coldStart:w.coldStart,captureNetwork:w.captureNetwork,configureDeviceProxy:w.captureNetwork,request:w.request+'\n执行所有固定用例与绑定场景。未恢复的执行错误、Mock 未命中或缺少必要验收证据不得通过。动作在发送前被拒绝时，可重新观察后选择有效目标；只要后续满足全部冻结检查，允许完成，拒绝记录必须保留。不得修改预期来适配结果。'});
+      const result=await task('run',{startupPolicy:'case',suiteId:suite.id,scenarioIds:w.scenarioIds,executionPackageId:w.executionPackageId,coldStart:w.coldStart,captureNetwork:w.captureNetwork,configureDeviceProxy:w.captureNetwork,request:w.request+'\n执行所有固定用例与绑定场景。未恢复的执行错误、Mock 未命中或缺少必要验收证据不得通过。动作在发送前被拒绝时，可重新观察后选择有效目标；只要后续满足全部冻结检查，允许完成，拒绝记录必须保留。不得修改预期来适配结果。'});
       w.status='completed';w.verdict=result.verdict??'inconclusive';w.summary=result.summary;w.stage='finished';
     }catch(e:any){w.status=state.cancelled?'cancelled':'blocked';w.verdict='blocked';w.summary=e.message??String(e);
       if(w.activeTaskId){const t=await this.store.get<any>('tasks',w.activeTaskId);w.runIds=[...new Set([...w.runIds,...(t.ownedRunIds??[])])];}

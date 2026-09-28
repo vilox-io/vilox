@@ -1,10 +1,11 @@
+import {parseExactJSON} from './exact-json.js';
 import { z } from 'zod';
 import { RuleSchema } from './contracts.js';
 
 /** Raw response JSON remains raw; it never invents an endpoint or expected UI. */
 export function parseMockJson(text:string){
   if(Buffer.byteLength(text)>30*1024*1024)throw new Error('Mock JSON 超过 30 MB');
-  let value:any;try{value=JSON.parse(text);}catch{throw new Error('Mock 文件不是有效 JSON');}
+  let value:any;try{value=parseExactJSON(text,false);}catch{throw new Error('Mock 文件不是有效 JSON');}
   const looksLikeRule=(v:any)=>v&&typeof v==='object'&&!Array.isArray(v)&&typeof v.host==='string'&&typeof v.path==='string'&&Object.hasOwn(v,'body');
   let rules:any[]|undefined;
   if(looksLikeRule(value))rules=[value];

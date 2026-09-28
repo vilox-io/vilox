@@ -85,6 +85,37 @@ func patchJSONValue(root any, parts []string, p PBPatch) (any, error) {
 	if len(parts) == 0 {
 		return nil, fmt.Errorf("JSON root replacement is unsupported")
 	}
+	if p.Op == "assert_unset" {
+		if len(parts) == 0 {
+			return nil, fmt.Errorf("unset guard requires a field")
+		}
+		current := root
+		for _, part := range parts {
+			switch node := current.(type) {
+			case map[string]any:
+				next, exists := node[part]
+				if !exists {
+					return root, nil
+				}
+				current = next
+			case []any:
+				i, err := listIndex(part, len(node), false)
+				if err != nil {
+					return nil, err
+				}
+				current = node[i]
+			default:
+				return nil, fmt.Errorf("guard parent is not a container")
+			}
+		}
+		if current == nil {
+			return root, nil
+		}
+		if list, ok := current.([]any); ok && len(list) == 0 {
+			return root, nil
+		}
+		return nil, fmt.Errorf("field occupied")
+	}
 	if p.Op == "assert_no_view_ad" {
 		return nil, fmt.Errorf("View PB guard cannot apply to JSON")
 	}
@@ -241,6 +272,12 @@ func patchJSON(raw []byte, patches []PBPatch) ([]byte, error) {
 		return nil, err
 	}
 	for _, patch := range patches {
+		if patch.Op == "assert_unset" {
+			parts, _ := pointerTokens(patch.Path)
+			if _, err := patchJSONValue(root, parts, patch); err != nil {
+				return nil, err
+			}
+		}
 		if patch.Op == "assert_no_feed_ad" || patch.Op == "inject_feed_item" || patch.Op == "inject_story_item" {
 			parts, _ := pointerTokens(patch.Path)
 			if _, err := patchJSONValue(root, parts, PBPatch{Op: "assert_no_feed_ad", Path: patch.Path}); err != nil {
@@ -249,7 +286,7 @@ func patchJSON(raw []byte, patches []PBPatch) ([]byte, error) {
 		}
 	}
 	for _, patch := range patches {
-		if patch.Op == "assert_no_feed_ad" {
+		if patch.Op == "assert_no_feed_ad" || patch.Op == "assert_unset" {
 			continue
 		}
 		if patch.Selector != nil {
@@ -262,4 +299,20 @@ func patchJSON(raw []byte, patches []PBPatch) ([]byte, error) {
 		}
 	}
 	return json.Marshal(root)
+}
+
+// Resolve internal numeric transport tags before JSON or protobuf encoding.
+func exactJSONBytes(raw []byte) ([]byte, error) {
+	if !json.Valid(raw) {
+		return nil, fmt.Errorf("invalid JSON")
+	}
+	value, err := decodeJSONValue(raw)
+	if err != nil {
+		return nil, err
+	}
+	value, err = restoreExactJSONNumbers(value)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(value)
 }

@@ -1,3 +1,4 @@
+import {coldStartForCase} from './case-startup.js';
 import { EventEmitter } from 'node:events';
 import { aggregate, type CheckResult, type Device, type Observation, type Project, type RunRecord, type Scenario, type Suite, type TestCase } from './contracts.js';
 import { Store, digest, id } from './store.js';
@@ -80,7 +81,7 @@ export class Engine extends EventEmitter {
         await this.record(run.id,'scenario_activated',{id:scene.id,hash:scene.hash,proxy:net.info?.proxy});
       }
       stopCapture=await driver.startCapture(this.store,run.id);
-      await driver.launch(project.appId);obs=await this.capture(run.id,driver);
+      await driver.launch(project.appId,coldStartForCase(testCase));obs=await this.capture(run.id,driver);
       const history:unknown[]=[];let actions=0;
       for(let step=0;step<testCase.steps.length;step++){
         let complete=false;

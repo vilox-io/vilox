@@ -19,7 +19,7 @@ async function fixture(connected=true,withGap=false,dataFailure=false){
    if(t.kind==='analyze'){await store.put('analyses','analysis',{id:'analysis',summary:'fixture',requirements:[],risks:[],dataNeeds:[],questions:withGap?[{question:'设计预期？'}]:[]});result.analysisId='analysis';}
    if(t.kind==='plan'){await store.put('suites',suite.id,suite);result.suiteIds=[suite.id];}
    if(t.kind==='discover'){await store.put('runs','discovery',{id:'discovery',projectId:'p',suiteId:'host-session',status:'completed',verdict:'inconclusive',results:[]});result.ownedRunIds=['discovery'];result.runIds=['discovery'];}
-   if(t.kind==='variants'){assert.deepEqual(t.evidenceRunIds,['discovery']);if(dataFailure){await store.put('tasks',key,{...result,status:'blocked',summary:'fixture: unsupported protocol'});return;}const scene=createScenario('p','generated',[RuleSchema.parse({id:'r',host:'api.test',path:'/feed',method:'GET',body:{items:[]}})],[],['boundary']);await store.put('scenarios',scene.id,scene);result.scenarioIds=[scene.id];}
+   if(t.kind==='variants'){assert.deepEqual(t.evidenceRunIds,t.rules?.length?[]:['discovery']);if(dataFailure){await store.put('tasks',key,{...result,status:'blocked',summary:'fixture: unsupported protocol'});return;}const scene=createScenario('p','generated',[RuleSchema.parse({id:'r',host:'api.test',path:'/feed',method:'GET',body:{items:[]}})],[],['boundary']);await store.put('scenarios',scene.id,scene);result.scenarioIds=[scene.id];}
    if(t.kind==='run'){assert.equal(t.scenarioIds.length,dataFailure?0:1);const chosen=await store.get<any>('suites',t.suiteId);assert.deepEqual(chosen.cases.map((c:any)=>c.id),dataFailure?['live']:['live','boundary']);await store.put('runs','verified',{id:'verified',projectId:'p',suiteId:t.suiteId,status:'completed',verdict:'passed',results:[]});result.ownedRunIds=['verified'];result.runIds=['verified'];result.verdict='passed';}
    await store.put('tasks',key,result);
   },async wait(){},cancel(){},async devices(){return online?[currentDevice]:[];},
@@ -36,13 +36,27 @@ test('offline mission finishes design and resumes without repeating analysis or 
 test('simultaneous resume cannot create competing device executions',async()=>{
  const f=await fixture(false);const m=await f.missions.start(f.input);await f.missions.wait(m.id);f.online();const results=await Promise.allSettled([f.missions.resume(m.id,device),f.missions.resume(m.id,device)]);assert.equal(results.filter(x=>x.status==='fulfilled').length,1);await f.missions.wait(m.id);
 });
+test('direct replay executes a new run from a frozen live case without repeating analysis or planning',async()=>{
+ const store=await makeStore();await store.put('projects','p',ProjectSchema.parse({id:'p',name:'replay fixture',appId:'app.fixture'}));
+ const suite=SuiteSchema.parse({id:'frozen',projectId:'p',title:'visible entry',sourceName:'request',sourceHash:'hash',createdAt:'now',coverage:[{sourceId:'request',caseIds:['visible'],reason:'source'}],cases:[{id:'visible',title:'visible entry',goal:'entry visible',sourceIds:['request'],steps:['open'],checks:[{id:'entry',kind:'ui_text',description:'visible',expected:'entry',sourceIds:['request']}],design:{category:'normal',basis:'requirement',rationale:'source',dataStrategy:'live',dataGoal:'current UI'}}]});
+ await store.put('analyses','analysis',{id:'analysis',summary:'source requirement',requirements:[],risks:[],dataNeeds:[],questions:[]});await store.put('suites','frozen',suite);
+ const original={id:'original',projectId:'p',sourceId:'source',request:'entry visible',createdAt:'now',ownerPid:0,status:'completed',stage:'report',device,autoData:false,captureNetwork:false,allowAccountActions:false,maxCases:1,analysisId:'analysis',suiteId:'frozen',executionSuiteId:'frozen',taskIds:[],discoveryRunIds:[],runIds:['old-run'],scenarioIds:[],verdict:'passed',gaps:[],timeline:[]};await store.put('missions','original',original);
+ const phases:string[]=[];const missions=new Missions(store,{async prepare(input){const task={...input,id:id('task'),status:'pending'};await store.put('tasks',task.id,task);return task;},async start(key){const task=await store.get<any>('tasks',key);phases.push(task.kind);await store.put('runs','new-run',{id:'new-run',projectId:'p',suiteId:'frozen',status:'completed',verdict:'passed',results:[]});await store.put('tasks',key,{...task,status:'completed',summary:'new device result',ownedRunIds:['new-run'],verdict:'passed'});},async wait(){},cancel(){},async devices(){return[device];}});
+ const replay=await missions.replay('original',device);await missions.wait(replay.id);const done=await store.get<any>('missions',replay.id);
+ assert.deepEqual(phases,['run']);assert.deepEqual(done.runIds,['new-run']);assert.equal(done.verdict,'passed');assert.deepEqual((await store.get<any>('missions','original')).runIds,['old-run']);
+ await store.put('missions','unsafe',{...original,id:'unsafe',captureNetwork:true});await assert.rejects(missions.replay('unsafe',device),/不能直接复用/);
+ await assert.rejects(missions.replay('original',{...device,id:'other-phone'}),/原任务设备/);
+});
 test('actual response baseline retains gateway fields and removal cannot be resurrected by an overlay',async()=>{
  const store=await makeStore();const task={id:'variants',projectId:'p',evidenceRunIds:['discovery']};await store.put('runs','discovery',{id:'discovery',projectId:'p'});await mkdir(store.file('runs','discovery','network'),{recursive:true});
  const original={data:{gateway:{required:'keep'},ad_info:{title:'title',optional:1}}};const flow={id:'abcdef',scenarioId:'scene',method:'GET',url:'https://api.test/feed?request=first',status:200,complete:true,startedAt:'now',responseJson:original};await writeFile(store.file('runs','discovery','network','flow_abcdef.json'),JSON.stringify(flow));
  const summary=await baselineFromFlow(store,task,'discovery','abcdef');const b=await store.get<any>('baselines',summary.id);assert.equal(b.rule.mode,'replace');assert.equal(summary.matchScope.includes('query'),true);
  const scene=createScenario('p','missing field',[b.rule],[{ruleId:b.rule.id,patches:[{op:'test',path:'/data/ad_info/optional',value:1},{op:'remove',path:'/data/ad_info/optional'}]}],['case']);assert.deepEqual((scene.rules[0]!.body as any).data.gateway,{required:'keep'});assert.equal('optional' in (scene.rules[0]!.body as any).data.ad_info,false);assert.deepEqual((await store.get<any>('baselines',summary.id)).rule.body,original);
  const fields=await readBaseline(store,task,summary.id,'/data/gateway');assert.ok('value' in fields);assert.deepEqual(fields.value,{required:'keep'});await assert.rejects(readBaseline(store,{id:'other'},summary.id,''),/不属于/);
- for(const bad of [{complete:false},{decodeError:'bad'},{method:'POST'},{status:500},{url:'https://api.test:8443/feed'},{url:'https://api.test/login'},{responseJson:{id:100000000000000000}}]){await writeFile(store.file('runs','discovery','network','flow_abcdef.json'),JSON.stringify({...flow,...bad}));await assert.rejects(baselineFromFlow(store,task,'discovery','abcdef'));}
+ for(const bad of [{complete:false},{decodeError:'bad'},{method:'POST'},{status:500},{url:'https://api.test:8443/feed'},{url:'https://api.test/login'}]){await writeFile(store.file('runs','discovery','network','flow_abcdef.json'),JSON.stringify({...flow,...bad}));await assert.rejects(baselineFromFlow(store,task,'discovery','abcdef'));}
+ await writeFile(store.file('runs','discovery','network','flow_abcdef.json'),JSON.stringify({...flow,responseJson:{id:'EXACT'}}).replace('"EXACT"','9223372036854775807'));
+ const exact=await baselineFromFlow(store,task,'discovery','abcdef');assert.deepEqual((await store.get<any>('baselines',exact.id)).rule.body.id,{__mtest_exact_json_number__:'9223372036854775807'});
+
 });
 test('Tianma baseline with large gateway IDs is design-only and produces a live JSON patch',async()=>{
  const store=await makeStore(),task={id:'variants',projectId:'p',evidenceRunIds:['discovery']};
@@ -97,8 +111,18 @@ test('playback gRPC baseline binds descriptor and video identity before creating
 test('analysis separates quoted requirements from implementation guesses and rejects foreign evidence',async()=>{
  const store=await makeStore();const research=new Research(store);const task={id:'task',projectId:'p',sourceId:'s'};await store.put('sources','s',{hash:'h',topics:[{id:'r',text:'标题为空时隐藏标题区域。'}]});
  const input={summary:'source based',requirements:[{id:'r1',title:'空标题',basis:'specified',sourceId:'r',quote:'标题为空时隐藏标题区域。',expected:'隐藏标题区域'}]};assert.equal((await research.save(task,input)).requirements[0]!.basis,'specified');
+ const envelope={...input,requirements:[{...input.requirements[0],sourceId:'s'}]};assert.equal((await research.save(task,envelope)).requirements[0]!.sourceId,'r');
  await assert.rejects(research.save(task,{...input,requirements:[{...input.requirements[0],expected:'显示红色按钮'}]}),/摘自/);
  await store.put('research','foreign',{id:'foreign',taskId:'other',projectId:'p'});await assert.rejects(research.save(task,{...input,evidenceIds:['foreign']}),/其他任务/);
+});
+test('source envelope alias is rejected when a quote matches multiple topics',async()=>{
+ const store=await makeStore();const research=new Research(store);const task={id:'task',projectId:'p',sourceId:'s'};
+ await store.put('sources','s',{hash:'h',topics:[{id:'first',text:'显示推荐入口'},{id:'second',text:'显示推荐入口'}]});
+ await assert.rejects(research.save(task,{summary:'ambiguous',requirements:[{id:'r1',title:'推荐',basis:'specified',sourceId:'s',quote:'显示推荐入口',expected:'显示推荐入口'}]}),/唯一主题 ID/);
+});
+test('mission refuses an unavailable execution device before creating a source or task',async()=>{
+ const store=await makeStore();await store.put('projects','p',ProjectSchema.parse({id:'p',name:'test',appId:'app.fixture'}));const service=new Service(store);
+ try{await assert.rejects(service.call('mission.start',{projectId:'p',request:'verify UI',device,authorizeTaskTools:true}),/设备已离线/);assert.deepEqual(await store.keys('sources'),[]);assert.deepEqual(await store.keys('missions'),[]);}finally{await service.close();}
 });
 test('source reading rejects traversal, credential paths and symlink escape',async()=>{
  const store=await makeStore(),repo=await mkdtemp(path.join(os.tmpdir(),'mtest-repo-'));await writeFile(path.join(repo,'Feature.kt'),'val title = data.title\n');const outside=path.join(store.root,'outside.kt');await writeFile(outside,'private');await symlink(outside,path.join(repo,'Escape.kt'));
@@ -144,4 +168,33 @@ test('unavailable generated data does not prevent independently executable live 
 
 test('account permissions cannot silently move from the original phone to another device',async()=>{
  const f=await fixture(false);const m=await f.missions.start({...f.input,allowAccountActions:true});await f.missions.wait(m.id);const other={...device,id:'different-phone'};f.online(other);await assert.rejects(f.missions.resume(m.id,other),/不能自动转移/);const saved=await f.store.get<any>('missions',m.id);assert.equal(saved.status,'waiting_device');assert.equal(saved.device.id,device.id);assert.deepEqual(f.phases,['analyze','plan']);
+});
+
+test('design-only task cannot resume on a different platform',async()=>{
+ const f=await fixture(false);const m=await f.missions.start({...f.input,device:undefined});await f.missions.wait(m.id);
+ const wrong={...device,id:'other-platform',platform:'ios' as const};f.online(wrong);
+ await assert.rejects(f.missions.resume(m.id,wrong),/平台不一致/);
+ assert.equal((await f.store.get<any>('missions',m.id)).status,'waiting_device');
+ assert.deepEqual(f.phases,['analyze','plan']);
+});
+
+test('iOS design-only task rejects network and Mock options before persisting a mission',async()=>{
+ const f=await fixture(false);await f.store.put('projects','p',ProjectSchema.parse({id:'p',name:'iOS fixture',appId:'app.fixture',platform:'ios'}));
+ await assert.rejects(f.missions.start({...f.input,device:undefined}),/iOS 模拟器/);
+ assert.equal((await f.store.list<any>('missions')).length,0);
+});
+
+test('saved input scenes bypass online discovery but still generate case-bound variants',async()=>{
+ const f=await fixture();const scene=createScenario('p','saved data',[RuleSchema.parse({id:'seed',host:'api.test',path:'/feed',method:'GET',body:{title:'existing'}})]);await f.store.put('scenarios',scene.id,scene,true);
+ const m=await f.missions.start({...f.input,seedScenarioIds:[scene.id]});await f.missions.wait(m.id);const result=await f.store.get<any>('missions',m.id);
+ assert.deepEqual(f.phases,['analyze','plan','variants','run']);assert.equal(result.status,'completed');assert.equal(result.scenarioIds.length,1);assert.deepEqual(result.discoveryRunIds,[]);
+ const variant=(await f.store.list<any>('tasks')).find(t=>t.kind==='variants');assert.equal(variant.rules[0].id,'seed');assert.match(variant.request,/无需重新抓取/);
+});
+
+
+test('alternative supplied scenes stay separate instead of colliding as one active ruleset',async()=>{
+ const f=await fixture();const inputs=[];
+ for(const title of ['first','second']){const scene=createScenario('p',title,[RuleSchema.parse({id:'shared-rule',host:'api.test',path:'/feed',method:'GET',body:{title}})]);await f.store.put('scenarios',scene.id,scene,true);inputs.push(scene.id);}
+ const m=await f.missions.start({...f.input,seedScenarioIds:inputs});await f.missions.wait(m.id);
+ assert.deepEqual(f.phases,['analyze','plan','variants','run']);const variant=(await f.store.list<any>('tasks')).find(t=>t.kind==='variants');assert.deepEqual(variant.rules,[]);assert.deepEqual(variant.seedScenarioIds,inputs);assert.match(variant.request,/不要把不同变体/);
 });

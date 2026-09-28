@@ -51,7 +51,15 @@ export class Research {
  async save(task:any,input:unknown,context?:unknown){
   const analysis=AnalysisSchema.parse(input);const source=await this.store.get<any>('sources',task.sourceId);
   if(new Set(analysis.requirements.map(r=>r.id)).size!==analysis.requirements.length)throw new Error('要求编号重复');
-  for(const r of analysis.requirements){const topic=source.topics.find((t:any)=>t.id===r.sourceId);if(!topic||![topic.text,topic.notes??''].some(t=>t.includes(r.quote)))throw new Error('要求必须引用原文中实际存在的片段');if(r.basis==='specified'&&(!r.expected.trim()||!r.quote.includes(r.expected)))throw new Error('明确预期必须直接摘自引用原文；推导结果请标为假设');}
+  for(const r of analysis.requirements){
+   let topic=source.topics.find((t:any)=>t.id===r.sourceId);
+   if(!topic&&r.sourceId===task.sourceId){
+    const matches=source.topics.filter((t:any)=>[t.text,t.notes??''].some((text:string)=>text.includes(r.quote)));
+    if(matches.length===1){topic=matches[0];r.sourceId=topic.id;}
+   }
+   if(!topic||![topic.text,topic.notes??''].some((text:string)=>text.includes(r.quote)))throw new Error('要求必须引用原文中实际存在的片段及其唯一主题 ID');
+   if(r.basis==='specified'&&(!r.expected.trim()||!r.quote.includes(r.expected)))throw new Error('明确预期必须直接摘自引用原文；推导结果请标为假设');
+  }
   for(const q of analysis.questions)if(q.requirementIds.some(id=>!analysis.requirements.some(r=>r.id===id)))throw new Error('问题引用了未知要求');
   for(const key of new Set([...analysis.evidenceIds,...analysis.risks.flatMap(r=>r.evidenceIds),...analysis.dataNeeds.flatMap(r=>r.evidenceIds)])){const e=await this.store.get<any>('research',key);if(e.taskId!==task.id||e.projectId!==task.projectId)throw new Error('分析引用了其他任务的源码证据');}
   const report={...analysis,...(context?{context}:{}),id:id('analysis'),projectId:task.projectId,taskId:task.id,sourceId:task.sourceId,sourceHash:source.hash,createdAt:new Date().toISOString()};await this.store.put('analyses',report.id,report,true);return report;

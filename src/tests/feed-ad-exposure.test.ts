@@ -22,7 +22,7 @@ test('duplicate strict_show fails and unrelated uploads cannot make a missing ev
  const duplicated={...wise,requestJson:{uploads:[...(wise.requestJson as any).uploads,{event:'strict_show',ad_cb:marker,request_id:marker}]}};
  assert.equal(run([feed,duplicated]).verdict,'failed');
  const unrelated={...wise,requestJson:{uploads:[{event:'show',ad_cb:'other',request_id:'other'},{event:'strict_show',ad_cb:'other',request_id:'other'}]}};
- assert.equal(run([feed,unrelated]).verdict,'failed');
+ const missing=run([feed,unrelated]);assert.equal(missing.verdict,'failed');assert.deepEqual(missing.evidenceIds,['feed','wise']);
 });
 test('missing capture, ambiguous injection and failed upload never pass',()=>{
  assert.equal(run([feed]).verdict,'blocked');

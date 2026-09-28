@@ -1,3 +1,4 @@
+import {parseExactJSON} from './exact-json.js';
 import { readdir, readFile } from 'node:fs/promises';
 import type { NetworkFlow, RunEvent, RunRecord } from './contracts.js';
 import { Store } from './store.js';
@@ -16,7 +17,7 @@ export async function readTraffic(store:Store,runId:string):Promise<NetworkFlow[
   try{files=await readdir(store.file('runs',runId,'network'));}catch(e:any){if(e.code==='ENOENT')return [];throw e;}
   const flows:NetworkFlow[]=[];
   for(const file of files.filter(f=>/^flow_[a-f0-9]+\.json$/.test(f))){
-    flows.push(JSON.parse(await readFile(store.file('runs',runId,'network',file),'utf8')));
+    flows.push(parseExactJSON(await readFile(store.file('runs',runId,'network',file),'utf8')));
   }
   return flows.sort((a,b)=>a.startedAt.localeCompare(b.startedAt));
 }

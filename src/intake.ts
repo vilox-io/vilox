@@ -1,3 +1,4 @@
+import {parseCsv,parseXlsx} from './tabular-intake.js';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
@@ -12,8 +13,15 @@ export async function readSource(file: string): Promise<SourceDocument> {
 export function parseSource(name: string, bytes: Uint8Array): SourceDocument {
   if (bytes.byteLength > 30 * 1024 * 1024) throw new Error('Source exceeds 30 MB');
   const document: SourceDocument = { name, hash: bytesHash(bytes), topics: [], images: {} };
-  if (!name.toLowerCase().endsWith('.xmind')) {
-    document.topics.push({ id: 'text', text: strFromU8(bytes), path: [name] }); return document;
+  const extension=path.extname(name).toLowerCase();
+  if(extension==='.xlsx'){parseXlsx(document,bytes);return document;}
+  if(extension==='.docx'){parseDocx(document,bytes);return document;}
+  if(extension!=='.xmind'){
+    if(!['.md','.txt','.csv'].includes(extension))throw new Error('不支持此需求文件格式；请选择 XMind、XLSX、CSV、Markdown 或 TXT');
+    let text:string;try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw new Error('文本文件不是有效的 UTF-8，请先转换编码');}
+    if(text.includes('\u0000')||text.startsWith('PK\u0003\u0004'))throw new Error('不能将二进制文件作为文本需求导入');
+    if(extension==='.csv')parseCsv(document,text);else document.topics.push({id:'text',text,path:[name]});
+    return document;
   }
   let inflated = 0;
   const files = unzipSync(bytes, { filter: info => {
@@ -49,4 +57,32 @@ export function parseSource(name: string, bytes: Uint8Array): SourceDocument {
   }
   if (!document.topics.length) throw new Error('XMind contained no topics');
   return document;
+}
+
+function parseDocx(document:SourceDocument,bytes:Uint8Array){
+ let size=0;
+ const files=unzipSync(bytes,{filter:entry=>{if(entry.originalSize>30*1024*1024||(size+=entry.originalSize)>80*1024*1024)throw Error('Word 解压后超过限制');return true;}});
+ if(!files['word/document.xml'])throw Error('缺少 Word 正文');
+ const parser=new XMLParser({ignoreAttributes:false,attributeNamePrefix:'',processEntities:false,preserveOrder:true,trimValues:false,parseTagValue:false});
+ const data=parser.parse(strFromU8(files['word/document.xml']));
+ const decodeText=(text:string)=>text.replace(/&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos);/gi,(whole,part:string)=>{const common:Record<string,string>={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'"};if(common[part])return common[part]!;const code=part.startsWith('#x')?parseInt(part.slice(2),16):parseInt(part.slice(1),10);return Number.isInteger(code)&&code>0&&code<=0x10ffff?String.fromCodePoint(code):whole;});
+ const headings:string[]=[];
+ const styleLevels=new Map<string,number>();
+ if(files['word/styles.xml']){const styles=new XMLParser({ignoreAttributes:false,attributeNamePrefix:'',processEntities:false}).parse(strFromU8(files['word/styles.xml']));const raw=styles['w:styles']?.['w:style']??[];for(const style of Array.isArray(raw)?raw:[raw]){const level=Number(style['w:pPr']?.['w:outlineLvl']?.['w:val']);if(Number.isInteger(level)&&level>=0&&level<9)styleLevels.set(String(style['w:styleId']),level);}}
+ const attribute=(nodes:any[],tag:string):string|undefined=>{for(const node of nodes){if(node[tag])return node[':@']?.['w:val'];for(const child of Object.values(node))if(Array.isArray(child)){const result=attribute(child,tag);if(result!==undefined)return result;}}return undefined;};
+ const relationships=files['word/_rels/document.xml.rels']?new XMLParser({ignoreAttributes:false,attributeNamePrefix:'',processEntities:false}).parse(strFromU8(files['word/_rels/document.xml.rels'])):undefined;
+ const raw=relationships?.Relationships?.Relationship??[],links=new Map<string,string>();
+ for(const rel of Array.isArray(raw)?raw:[raw]){
+  if(rel.TargetMode==='External'||typeof rel.Target!=='string')continue;
+  const file=path.posix.normalize('word/'+rel.Target);
+  if(file.startsWith('word/media/')&&/\.(png|jpe?g|webp)$/i.test(file)&&files[file]){links.set(rel.Id,file);document.images[file]=Buffer.from(files[file]!).toString('base64');}
+ }
+ const values=(node:any,key:string):string[]=>Array.isArray(node)?node.flatMap(n=>values(n,key)):node&&typeof node==='object'?Object.entries(node).flatMap(([k,v])=>k===key?[typeof v==='string'?v:String(v)]:values(v,key)):[];
+ const visit=(nodes:any[],ancestry:string[])=>{for(const node of nodes){
+  if(node['w:p']){
+   const content=node['w:p'],text=decodeText(values(content,'#text').join('')),images=values(content,'r:embed').flatMap(k=>links.has(k)?[links.get(k)!]:[]);
+   if(text.trim()||images.length){const base={id:'paragraph_'+document.topics.length,text:text.trim(),path:[ancestry[0]!,...headings,...ancestry.slice(1),text.trim().slice(0,100)||'参考图片']};document.topics.push({...base,...(images[0]?{image:images[0]}:{})});for(const image of images.slice(1))document.topics.push({id:'image_'+document.topics.length,text:'参考图片',path:base.path,image});const style=attribute(content,'w:pStyle'),explicit=attribute(content,'w:outlineLvl');const level=explicit===undefined?styleLevels.get(style??''):Number(explicit);if(level!==undefined&&Number.isInteger(level)&&level>=0&&level<9){headings.splice(level);headings[level]=text.trim();}}
+  }else for(const [key,value] of Object.entries(node))if(Array.isArray(value))visit(value,key==='w:tbl'?[...ancestry,'表格']:key==='w:tr'?[...ancestry,'行']:ancestry);
+ }};
+ visit(data,[document.name]);if(!document.topics.length)throw Error('Word 正文没有可读取的文字或图片');
 }

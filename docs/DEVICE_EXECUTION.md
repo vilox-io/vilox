@@ -34,7 +34,7 @@ Portal 源码审计版本 `d4cb7d6657385488239812e776df584f890e32fd`：
 
 独立 `dev.mtest.helper` 0.1.0 已构建、签名并安装到本轮选定的 Vivo；检测到设备持有人已开启无障碍服务。Mac 打包包含相同 APK 与哈希清单。
 
-助手只读界面，不含触摸、网络、文件管理、代理或 App 内回调接口。使用自己的协议和包名，复用了 GoblinX 的常驻服务/树序列化实现模式，来源记录在 `android-helper/PROVENANCE.md`。本地 SDK 工具即可构建，不需要下载整套 Goblin/Portal 运行环境。
+助手现在提供带快照身份校验的界面读取、点击、滑动、长按、双击和文本填充；不包含代理或 App 内业务回调接口。使用自己的协议和包名，复用了 GoblinX 的常驻服务/树序列化实现模式，来源记录在 `android-helper/PROVENANCE.md`。本地 SDK 工具即可构建，不需要下载整套 Goblin/Portal 运行环境。
 
 主机端已有 MTest/Goblin/Portal/system 兼容适配；匹配 requestId、协议、时间跨度、屏幕尺寸、快照身份后才接受 MTest 快照，不再另抓窗口信息。42 项 Node 回归测试通过；真实手机已返回 MTest 快照。刚启用时有失败降级，稳态小样本语义观察57～330ms；不能等同于完整测试耗时。
 

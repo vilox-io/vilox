@@ -1,0 +1,246 @@
+import {androidScreenState} from './screen-state.js';
+import {targetRect} from './viewport.js';
+import {sameTargetRegion} from './pixels.js';
+import {startVideoHub} from './video-hub.js';
+import {AndroidWebViews,type WebViewAction} from './webview.js';
+import {resolveFresh} from './locator.js';
+import {normalizeTree,AndroidTreeReader} from './android-tree.js';
+import {IosDriver,wdaAvailable,discoverPhysicalIos} from './ios-wda.js';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { access, stat, chmod } from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { XMLParser } from 'fast-xml-parser';
+import { ActionSchema, type Action, type Device, type Element, type Observation, type CaptureSink } from './contracts.js';
+import { id } from './identity.js';
+import {ActionRejectedError,type Driver} from './driver.js';
+export {ActionSchema,DeviceSchema,Platform} from './contracts.js';
+export type {Action,Device,Element,Observation,CaptureSink} from './contracts.js';
+export {ActionRejectedError} from './driver.js';
+export type {Driver} from './driver.js';
+
+const exec = promisify(execFile);
+const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
+export async function runCommand(file: string, args: string[], timeout = 15000): Promise<Buffer> {
+  try { const r = await exec(file, args, { encoding: 'buffer', timeout, maxBuffer: 24 * 1024 * 1024 }); return r.stdout; }
+  catch (e: any) { throw new Error(`${path.basename(file)}: ${String(e.stderr || e.message).slice(0, 1500)}`); }
+}
+export async function adbPath() {
+  for (const p of [process.env.MTEST_ADB_PATH, path.join(os.homedir(), 'Android/sdk/platform-tools/adb'), path.join(os.homedir(), 'Library/Android/sdk/platform-tools/adb')]) {
+    if (p) try { await access(p); return p; } catch {}
+  }
+  return 'adb';
+}
+export async function devices(): Promise<Device[]> {
+  const out: Device[] = [];
+  try {
+    const lines = (await runCommand(await adbPath(), ['devices', '-l'])).toString().split('\n').slice(1);
+    for (const line of lines) {
+      const m = /^(\S+)\s+(device|offline|unauthorized)\b(.*)$/.exec(line); if (!m) continue;
+      out.push({ id: m[1]!, platform: 'android', status: m[2]!, name: /model:(\S+)/.exec(m[3]!)?.[1] ?? m[1]!, kind: m[1]!.startsWith('emulator-') ? 'simulator' : 'physical' });
+    }
+  } catch {}
+  try {
+    const helperReady=await wdaAvailable('simulator');
+    const all = JSON.parse((await runCommand('xcrun', ['simctl', 'list', 'devices', 'booted', '--json'])).toString());
+    for (const list of Object.values(all.devices ?? {}) as any[][]) for (const d of list) out.push({ id: d.udid, name: d.name, platform: 'ios', kind: 'simulator', status: d.state === 'Booted' ? (helperReady ? 'device' : 'driver_unavailable') : d.state.toLowerCase() });
+  } catch {}
+  try{out.push(...await discoverPhysicalIos());}catch{}
+  try {
+    for (const line of (await runCommand(process.env.MTEST_HDC_PATH ?? 'hdc', ['list', 'targets'])).toString().trim().split('\n'))
+      if (line && !line.startsWith('[')) out.push({ id: line, name: line, platform: 'harmony', status: 'connected', kind: 'physical' });
+  } catch {}
+  return out;
+}
+export function parseElements(xml: string): Element[] {
+  const root = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '', processEntities: true }).parse(xml);
+  const adapt=(n:any):any=>Array.isArray(n)?n.map(adapt):n&&typeof n==='object'?{...n,children:Object.values(n).filter(v=>v&&typeof v==='object').flatMap(v=>{const value=adapt(v);return Array.isArray(value)?value:[value];})}:n;
+  return normalizeTree(adapt(root));
+}
+
+export class AndroidDriver implements Driver {
+  private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;
+  async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action)}
+  async close(){try{await this.webviews.close();}finally{await this.treeReader.close();}}
+  async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id);this.webviews=new AndroidWebViews(this,this.device.id);}
+  constructor(readonly device: Device) {this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
+  async adb(args: string[], timeout = 15000) { return runCommand(await adbPath(), ['-s', this.device.id, ...args], timeout); }
+  async shell(args: string[], timeout = 15000) { return this.adb(['shell', args.map(quote).join(' ')], timeout); }
+  async appIdentity(appId:string){
+    if(!/^[A-Za-z0-9_.]+$/.test(appId))throw new Error('Invalid app ID');
+    const dump=(await this.shell(['dumpsys','package',appId])).toString();
+    const versionCode=/versionCode=(\d+)/.exec(dump)?.[1],versionName=/versionName=([^\n]+)/.exec(dump)?.[1];
+    if(!versionCode)throw new Error('Cannot identify installed App build');
+    return{appId,versionCode,versionName,lastUpdateTime:/lastUpdateTime=([^\n]+)/.exec(dump)?.[1],debuggable:/pkgFlags=.*DEBUGGABLE/.test(dump)};
+  }
+  async runtimeContext(){
+    const reads=[['os',['getprop','ro.build.fingerprint']],['display',['wm','size']],['density',['wm','density']],['font',['settings','get','system','font_scale']],['locale',['getprop','persist.sys.locale']],['theme',['cmd','uimode','night']]] as const;
+    return Object.fromEntries(await Promise.all(reads.map(async([key,args])=>[key,await this.shell([...args],5000).then(b=>b.toString().trim()).catch(()=>null)])));
+  }
+  async screenState(){return androidScreenState((await this.shell(['dumpsys','window','policy'],5000)).toString());}
+  private async assertUnlocked(){if((await this.screenState()).locked)throw new ActionRejectedError('设备已锁屏，请先解锁后继续验证');}
+  async launch(appId: string, coldStart=false) {
+    if (!/^[a-zA-Z0-9_.]+$/.test(appId)) throw new Error('Invalid app ID');
+    await this.assertUnlocked();
+    if(!coldStart){
+      const window=(await this.shell(['dumpsys','window'])).toString();
+      const focused=/mCurrentFocus=Window\{[^\n]*?\s(?:u\d+\s+)?([\w.]+)\//.exec(window)?.[1]??/mFocusedApp=.*?\s([\w.]+)\//.exec(window)?.[1];
+      if(focused===appId)return{mode:'reused' as const};
+    }
+    const user = (await this.shell(['am', 'get-current-user'])).toString().trim();
+    const resolved = (await this.shell(['cmd', 'package', 'resolve-activity', '--brief', '--user', user, '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', appId])).toString();
+    const activity = resolved.split('\n').map(x => x.trim()).find(x => x.startsWith(appId + '/'));
+    if (!activity) throw new Error('App launcher not found: ' + appId);
+    if(coldStart)await this.shell(['am','force-stop','--user',user,appId]);
+    const response = (await this.shell(['am', 'start', '-W', '--user', user, '-n', activity])).toString();
+    if (/Error:|Exception/.test(response)) throw new Error(response);
+    return{mode:coldStart?'restarted' as const:'activated' as const};
+  }
+  async observe(options:{screenshot?:boolean;tree?:boolean}={}): Promise<Observation> {
+    const started=performance.now(),timings:Record<string,number>={};
+    const timed=async<T>(key:string,call:()=>Promise<T>)=>{const t=performance.now();try{return await call();}finally{timings[key]=Math.round(performance.now()-t);}};
+    await timed('lockStateMs',()=>this.assertUnlocked());
+    let snapshot=options.tree===false?{value:undefined,error:'本观察仅采集截图，UI 树尚未采集'}:await timed('treeMs',()=>this.treeReader.read()).then(value=>({value,error:undefined as string|undefined})).catch(e=>({value:undefined,error:String(e.message)}));
+    let png=options.screenshot===false?undefined:await timed('screenshotMs',()=>this.adb(['exec-out','screencap','-p']));
+    if(png&&snapshot.value){
+      const before=snapshot.value;
+      const after=await timed('consistencyTreeMs',()=>this.treeReader.read()).then(value=>({value,error:undefined as string|undefined})).catch(e=>({value:undefined,error:String(e.message)}));
+      const signature=(tree:NonNullable<typeof snapshot.value>)=>JSON.stringify({state:tree.deviceState?{appId:tree.deviceState.appId,width:tree.deviceState.width,height:tree.deviceState.height,rotation:tree.deviceState.rotation}:undefined,elements:tree.elements??parseElements(tree.raw)});
+      if(!after.value){snapshot=after;png=undefined;}
+      else{
+        snapshot=after;
+        if(signature(before)!==signature(after.value)){
+          png=undefined;
+          after.value.warnings.push('截图期间界面树发生变化，已丢弃未对齐的截图；需要视觉证据时请重新观察');
+        }
+      }
+    }
+    const window=snapshot.value?.deviceState?'':(await timed('windowMs',()=>this.shell(['dumpsys','window']))).toString();
+    const sizes=[...window.matchAll(/\bcur=(\d+)x(\d+)/g)];
+    // Multiple displays or unknown geometry need a real current screenshot, never guessed bounds.
+    const helper=snapshot.value?.deviceState;
+    const geometry=helper?[helper.width,helper.height]:sizes.length===1?[Number(sizes[0]![1]),Number(sizes[0]![2])]:undefined;
+    if(!png&&!geometry)png=await timed('geometryScreenshotMs',()=>this.adb(['exec-out','screencap','-p']));
+    if(png&&(png.length<24||png.toString('hex',0,8)!=='89504e470d0a1a0a'))throw new Error('Invalid device screenshot');
+    const width=png?png.readUInt32BE(16):geometry![0]!,height=png?png.readUInt32BE(20):geometry![1]!;
+    if(width<=0||height<=0)throw new Error('Invalid screen geometry');
+    const focused=helper?.appId??/mCurrentFocus=Window\{[^\n]*?\s(?:u\d+\s+)?([\w.]+)\//.exec(window)?.[1]??/mFocusedApp=.*?\s([\w.]+)\//.exec(window)?.[1]??'';
+    timings.totalMs=Math.round(performance.now()-started);
+    const tree=snapshot.value;
+    for(const [key,value] of Object.entries(tree?.collectorTimings??{}))if(Number.isFinite(value)&&value>=0)timings['collector.'+key]=value;
+    return{treeComplete:tree?.treeComplete===true&&!snapshot.error,treeScope:tree?.treeScope??'unknown',captureStartedAt:new Date(Date.now()-(performance.now()-started)).toISOString(),captureEndedAt:new Date().toISOString(),rotation:helper?.rotation,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),appId:focused,width,height,screenshot:png?.toString('base64'),tree:tree?.raw??'',treeFormat:tree?.format,treeSource:tree?.source,deviceSnapshotId:helper?.snapshotId,deviceCapturedAtMs:helper?.capturedAtMs,elements:tree?.elements??(tree?parseElements(tree.raw):[]),treeError:snapshot.error,warnings:tree?.warnings,timings};
+  }
+  async act(input: Action, observed: Observation) {
+    const action = ActionSchema.parse(input);
+    if (action.type === 'observe') return;
+    if (action.type === 'wait') { await new Promise(r => setTimeout(r, action.milliseconds)); return; }
+    if (action.observationId !== observed.id || observed.deviceId !== this.device.id) throw new ActionRejectedError('Stale or foreign observation');
+    if (Date.now() - Date.parse(observed.at) > 30000) throw new ActionRejectedError('Observation expired; observe again');
+    if(action.type==='background'){
+      const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed before background transition');
+      const launcher=(await this.shell(['cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN','-c','android.intent.category.HOME'])).toString().trim().split('\n').at(-1)?.split('/')[0];
+      if(!launcher||!/^[A-Za-z0-9_.]+$/.test(launcher))throw new ActionRejectedError('无法确认桌面身份，未发送后台操作');
+      await this.shell(['input','keyevent','3']);await new Promise(r=>setTimeout(r,action.milliseconds));await this.assertUnlocked();
+      const now=await this.observe({screenshot:false});if(![launcher,observed.appId].includes(now.appId))throw Error('后台期间前台被其他应用接管，未自动抢回焦点');
+      await this.launch(observed.appId,false);return;
+    }
+    if(action.type==='switch_context'){const fresh=await this.observe({screenshot:false});if(fresh.appId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');return;}
+    if(action.type==='open_url'){const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');const result=(await this.shell(['am','start','-W','-a','android.intent.action.VIEW','-d',action.url,'-p',observed.appId])).toString();if(/Error:|Exception/.test(result))throw Error('URL navigation failed: '+result);return;}
+    if (action.type === 'tap'||action.type==='fill'||action.type==='long_press'||action.type==='double_tap') {
+      const target = observed.elements.find(e => e.id === action.elementId); if (!target) throw new ActionRejectedError('Unknown element');
+      const fresh = await this.observe({screenshot:false});
+      const chosen=resolveFresh(target,observed,fresh);
+      const [x1,y1,x2,y2]=targetRect(chosen,fresh)!;
+      const payload={snapshotId:fresh.deviceSnapshotId,type:action.type,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),nativeId:chosen.nativeId,bounds:chosen.bounds,resourceId:chosen.resourceId,...('text'in action?{text:action.text}:{}),...('durationMs'in action?{durationMs:action.durationMs}:{})};
+      if(await this.treeReader.action(payload))return;
+      if(action.type==='fill'||action.type==='double_tap')throw new ActionRejectedError('This action requires the current MTest helper');
+      if(action.type==='long_press')await this.shell(['input','swipe',String(payload.x),String(payload.y),String(payload.x),String(payload.y),String(action.durationMs)]);
+      else await this.shell(['input','tap',String(payload.x),String(payload.y)]);
+    } else if (action.type === 'tap_point') {
+      if(!observed.screenshot)throw new ActionRejectedError('Pixel target needs a fresh screenshot; request visual observation');
+      const fresh=await this.observe({screenshot:true,tree:false}).catch(()=>{throw new ActionRejectedError('Pixel target changed or unavailable; observe again')});
+      if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('Screen changed');
+      const png=Buffer.from(fresh.screenshot!,'base64');
+      if (!sameTargetRegion(Buffer.from(observed.screenshot,'base64'),png,action.x,action.y)) throw new ActionRejectedError('Pixel target changed; select an element or observe again');
+      await this.shell(['input', 'tap', String(Math.min(observed.width-1,Math.round(action.x*observed.width))), String(Math.min(observed.height-1,Math.round(action.y*observed.height)))]);
+    } else if (action.type === 'swipe') {
+      const fresh=await this.observe({screenshot:false});
+      if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('Screen changed');
+      if(await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'swipe',x:Math.min(observed.width-1,action.fromX*observed.width),y:Math.min(observed.height-1,action.fromY*observed.height),x2:Math.min(observed.width-1,action.toX*observed.width),y2:Math.min(observed.height-1,action.toY*observed.height),durationMs:action.durationMs}))return;
+      const xy = [action.fromX*observed.width,action.fromY*observed.height,action.toX*observed.width,action.toY*observed.height].map(n => String(Math.round(n)));
+      await this.shell(['input', 'swipe', ...xy, String(action.durationMs)]);
+    } else if (action.type === 'back') {const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');if(!await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'back'}))await this.shell(['input','keyevent','4']);}
+    else if (action.type === 'type') {
+      const fresh=await this.observe({screenshot:false});
+      if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');
+      const focused=fresh.elements.filter(e=>e.focused&&(e.editable||/EditText|TextField|SearchField/.test(e.className))&&e.enabled!==false&&e.visible!==false&&!e.password);
+      if(focused.length!==1)throw new ActionRejectedError('Typing requires one identified focused editable field');
+      if(focused.length===1&&focused[0]!.nativeId){const target=focused[0]!;if(await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'fill',nativeId:target.nativeId,bounds:target.bounds,resourceId:target.resourceId,text:target.text+action.text}))return;}
+      if (!/^[\x20-\x7e]*$/.test(action.text)) throw new ActionRejectedError('Unicode input requires an installed test IME; no text was sent');
+      await this.shell(['input', 'text', action.text.replaceAll('%', '\\%').replaceAll(' ', '%s')]);
+    }
+  }
+  async startCapture(store: CaptureSink, runId: string) {
+    await this.assertUnlocked();
+    const shared=await startVideoHub(await adbPath(),this.device.id,store,runId);
+    if(shared){
+      const logs=spawn(await adbPath(),['-s',this.device.id,'logcat','-v','threadtime','-T','1'],{stdio:['ignore','pipe','ignore']});
+      const parts:Buffer[]=[];let bytes=0,error='';logs.on('error',e=>{error=e.message});logs.stdout.on('data',chunk=>{if(bytes<2*1024*1024)parts.push(chunk);bytes+=chunk.length});
+      return async()=>{try{return[...await shared(),await store.blob(runId,id('logcat')+'.log',Buffer.concat(parts))]}finally{logs.kill('SIGTERM');if(error||bytes>2*1024*1024)await store.event(runId,'capture_warning',{message:error||'logcat truncated',evidenceTruncated:'logcat'})}};
+    }
+    const remote = `/sdcard/mtest-${runId}.mp4`;
+    const adb = await adbPath();
+    const startedAt = Date.now();
+    const script = `screenrecord --time-limit 180 --bit-rate 2000000 ${quote(remote)} & recording_pid=$!; echo MTEST_PID=$recording_pid; wait $recording_pid`;
+    const video = spawn(adb, ['-s', this.device.id, 'shell', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let error = '', pidOutput = '', remotePid: string | undefined;
+    video.stdout?.on('data', d => { pidOutput += d.toString(); remotePid = /MTEST_PID=(\d+)/.exec(pidOutput)?.[1]; });
+    video.stderr?.on('data', d => { error = (error + d.toString()).slice(-2000); });
+    video.on('error', e => { error = e.message; });
+    const logs = spawn(adb, ['-s', this.device.id, 'logcat', '-v', 'threadtime', '-T', '1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    logs.on('error', e => { error += `; logcat: ${e.message}`; });
+    const parts: Buffer[] = []; let size = 0, logTruncated = false;
+    logs.stdout?.on('data', d => { if (size < 2 * 1024 * 1024) { parts.push(d); size += d.length; } else logTruncated = true; });
+    await store.event(runId, 'capture_started', { recordingLimitSeconds: 180, logsLimitBytes: 2 * 1024 * 1024 });
+    return async () => {
+      if (remotePid && video.exitCode === null) await this.shell(['kill', '-INT', remotePid]).catch(e => { error += e.message; });
+      else if (video.exitCode === null) video.kill('SIGTERM');
+      logs.kill('SIGTERM');
+      if (video.exitCode === null) await Promise.race([new Promise<void>(r => video.once('exit', () => r())), new Promise<void>(r => setTimeout(r, 2500))]);
+      const paths: string[] = [];
+      const relative = `runs/${runId}/${id('recording')}.mp4`;
+      const local = store.file(relative);
+      try {
+        await this.adb(['pull', remote, local], 45000);
+        await chmod(local, 0o600);
+        const info = await stat(local);
+        if (info.size < 32) throw new Error('Recording file is empty');
+        paths.push(relative);
+        await store.event(runId, 'video_coverage', { path: relative, completeWindow: Date.now() - startedAt < 180000, bytes: info.size });
+      } catch (e: any) {
+        await store.event(runId, 'capture_warning', { message: error || e.message, evidenceMissing: 'video' });
+      }
+      paths.push(await store.blob(runId, id('logcat') + '.log', Buffer.concat(parts)));
+      if (logTruncated) await store.event(runId, 'capture_warning', { message: 'Log capture reached its size limit', evidenceTruncated: 'logcat' });
+      await this.shell(['rm', '-f', remote]).catch(() => {});
+      return paths;
+    };
+  }
+}
+
+export function driverFor(device: Device): Driver {
+  if (device.platform === 'android') return new AndroidDriver(device);
+  if (device.platform === 'ios' && device.status === 'device') return new IosDriver(device);
+  throw new Error(`${device.platform} execution is not yet implemented; this device cannot be marked verified`);
+}
+
+export {SelectorSchema,selectElements,waitForTarget,suggestSelector} from './locator.js';
+
+export {deviceCapabilities} from './capabilities.js';
+
+export {videoPreview,devicePreview} from './video-hub.js';
+export {WebViewAction} from './webview.js';
+
+export {scrollToTarget} from './scroll.js';
+export {targetRect,keyboardVisible} from './viewport.js';

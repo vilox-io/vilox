@@ -27,7 +27,20 @@ func main() {
 	adminAddr := flag.String("admin", "127.0.0.1:0", "admin bind address")
 	archive := flag.String("archive", "", "run-specific full flow archive")
 	data := flag.String("data", ".mtest/network", "private state directory")
+	describe := flag.String("describe-schema", "", "read a local schema without starting a proxy")
+	filter := flag.String("filter", "", "filter protocol symbol names")
+	symbol := flag.String("symbol", "", "RPC method or message full name")
+	offset := flag.Int("offset", 0, "schema result offset")
+	limit := flag.Int("limit", 40, "schema result page size")
 	flag.Parse()
+	if *describe != "" {
+		registry, err := network.LoadSchema(*describe)
+		fatal(err)
+		value, err := registry.Describe(*symbol, *offset, *limit, *filter)
+		fatal(err)
+		fatal(json.NewEncoder(os.Stdout).Encode(value))
+		return
+	}
 	token := os.Getenv("MTEST_NETWORK_TOKEN")
 	if len(token) < 24 {
 		fmt.Fprintln(os.Stderr, "MTEST_NETWORK_TOKEN must be set")

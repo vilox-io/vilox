@@ -7,7 +7,12 @@ artifacts/
 releases/
 release/
 *.log
+__pycache__/
+*.pyc
 .env
 .DS_Store
 
 android-helper/build/
+
+# Local device recordings and captured traffic are not source files.
+outputs/

@@ -12,7 +12,12 @@ import (
 	"testing"
 )
 
-func TestWiseAckOnlyForOneExactTestMarker(t *testing.T) {
+func TestEventAckOnlyForOneExactTestMarker(t *testing.T) {
+	for _, endpoint := range []string{"/cm/api/fees/wise", "/cm/api/conversion/mobile/v2"} {
+		t.Run(endpoint, func(t *testing.T) { testScopedEventAck(t, endpoint) })
+	}
+}
+func testScopedEventAck(t *testing.T, endpoint string) {
 	s, client := testService(t)
 	var upstreamCalls atomic.Int32
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -27,13 +32,13 @@ func TestWiseAckOnlyForOneExactTestMarker(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
 	}
 	marker := "mtest-ack-12345678"
-	rule := Rule{ID: "wise_ack", Host: "cm.bilibili.com", Path: "/cm/api/fees/wise", Method: "POST", Protocol: "json", Mode: "event_ack", Marker: marker, Body: json.RawMessage(`{"code":0}`), Status: 200}
+	rule := Rule{ID: "wise_ack", Host: "cm.bilibili.com", Path: endpoint, Method: "POST", Protocol: "json", Mode: "event_ack", Marker: marker, Body: json.RawMessage(`{"code":0}`), Status: 200}
 	if err := s.Activate(Scene{ID: "test", Rules: []Rule{rule}}); err != nil {
 		t.Fatal(err)
 	}
 	post := func(body string) (int, string) {
 		t.Helper()
-		res, err := client.Post("https://cm.bilibili.com/cm/api/fees/wise", "application/json", bytes.NewBufferString(body))
+		res, err := client.Post("https://cm.bilibili.com"+endpoint, "application/json", bytes.NewBufferString(body))
 		if err != nil {
 			t.Fatal(err)
 		}

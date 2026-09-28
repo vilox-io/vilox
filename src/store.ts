@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile, rename, readdir, appendFile, open } from 'node:fs/promises';
+import {parseExactJSON} from './exact-json.js';
+import { mkdir, readFile, writeFile, rename, readdir, appendFile, open, link, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { RunEvent } from './contracts.js';
@@ -27,8 +28,14 @@ export class Store {
     await mkdir(path.dirname(p), { recursive: true, mode: 0o700 });
     const data = JSON.stringify(value, null, 2) + '\n';
     if (immutable) {
-      const f = await open(p, 'wx', 0o600);
-      try { await f.writeFile(data); } finally { await f.close(); }
+      // Publish only after the immutable value is fully written. A concurrent
+      // reader must never observe an empty or partial new artifact.
+      const tmp = p + '.' + randomUUID() + '.tmp';
+      const f = await open(tmp, 'wx', 0o600);
+      try {
+        try { await f.writeFile(data); } finally { await f.close(); }
+        await link(tmp, p); // Fails atomically if another writer already owns p.
+      } finally { await unlink(tmp).catch(() => {}); }
     } else {
       const tmp = p + '.' + randomUUID() + '.tmp';
       await writeFile(tmp, data, { mode: 0o600 }); await rename(tmp, p);
@@ -36,7 +43,7 @@ export class Store {
   }
   async get<T>(folder: string, key: string): Promise<T> {
     if (!/^[a-zA-Z0-9_.-]+$/.test(key)) throw new Error('Invalid artifact identity');
-    return JSON.parse(await readFile(this.file(folder, key + '.json'), 'utf8')) as T;
+    return parseExactJSON(await readFile(this.file(folder, key + '.json'), 'utf8')) as T;
   }
   async list<T>(folder: string): Promise<T[]> {
     let names: string[];
@@ -60,7 +67,7 @@ export class Store {
     await appendFile(p, JSON.stringify(event) + '\n', { mode: 0o600 }); return event;
   }
   async events(runId: string): Promise<RunEvent[]> {
-    try { return (await readFile(this.file('runs', runId, 'events.jsonl'), 'utf8')).trim().split('\n').filter(Boolean).map(s => JSON.parse(s)); }
+    try { return (await readFile(this.file('runs', runId, 'events.jsonl'), 'utf8')).trim().split('\n').filter(Boolean).map(s => parseExactJSON(s)); }
     catch (e: any) { if (e.code === 'ENOENT') return []; throw e; }
   }
 }

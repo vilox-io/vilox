@@ -48,3 +48,24 @@ test('suite-driven variants cannot bind missing or unrelated cases',async()=>{
  await assert.rejects(authorizeTask(store,'task','research.save',{analysis:{}}),/授权范围/);
  await assert.rejects(authorizeTask(store,'task','session.act',{runId:'foreign'}),/授权范围/);
 });
+
+test('queue mutation requires the current attempt, workflow and active task',async()=>{
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-queue-scope-')));await store.init();
+ const device={id:'phone-a',platform:'android'},startedAt='2026-09-26T10:00:00.000Z';
+ const task={id:'task',status:'running',kind:'run',projectId:'p',suiteId:'suite',device,queueJobId:'job',ownedRunIds:[]};
+ const job={id:'job',status:'running',device,attemptIds:['attempt'],workflowId:'workflow'};
+ const workflow={id:'workflow',status:'running',queueJobId:'job',activeTaskId:'task',taskIds:['task'],device,projectId:'p',createdAt:startedAt};
+ await store.put('tasks','task',task);await store.put('queue-jobs','job',job);
+ await store.put('queue-attempts','attempt',{id:'attempt',jobId:'job',status:'running',number:1,deviceId:device.id,startedAt,workflowId:'workflow'});
+ await store.put('workflows','workflow',workflow);
+ const invoke=()=>authorizeTask(store,'task','session.case',{suiteId:'suite',device});
+ await invoke();
+ for(const status of ['needs_review','cancelled','queued']){
+  await store.put('queue-jobs','job',{...job,status});await assert.rejects(invoke(),/活动尝试/);
+ }
+ await store.put('queue-jobs','job',job);
+ await store.put('workflows','workflow',{...workflow,activeTaskId:'new-task'});await assert.rejects(invoke(),/活动任务/);
+ await store.put('workflows','workflow',workflow);
+ await store.put('queue-attempts','new-attempt',{id:'new-attempt',jobId:'job',status:'running',number:2,deviceId:device.id,startedAt:'2026-09-26T11:00:00.000Z'});
+ await store.put('queue-jobs','job',{...job,workflowId:undefined,attemptIds:['attempt','new-attempt']});await assert.rejects(invoke(),/活动任务/);
+});

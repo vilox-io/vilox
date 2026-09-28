@@ -1,0 +1,17 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,mkdir,writeFile} from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
+import {Store} from '../store.js';import {Service} from '../service.js';import {ProjectSchema,SuiteSchema} from '../contracts.js';
+async function fixture(){
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-placement-service-')));await store.init();await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test',schemaPath:'/explicit-test-descriptor',schemaSnapshot:{reference:'test',hash:'schema',moduleCommits:{},failedModules:{}}}));await store.put('runs','run',{id:'run',projectId:'p'});await mkdir(store.file('runs','run','network'),{recursive:true});await store.put('tasks','task',{id:'task',kind:'variants',status:'running',missionId:'m',projectId:'p',suiteId:'suite',evidenceRunIds:['run'],ownedScenarioIds:[]});await store.put('suites','suite',SuiteSchema.parse({id:'suite',projectId:'p',title:'fixture',sourceHash:'h',sourceName:'source',createdAt:'now',cases:[{id:'case',placementId:'pause_ad',title:'pause',goal:'fixture',steps:['pause'],checks:[{id:'check',kind:'ui_text',description:'title',expected:'title'}],sourceIds:['r']}],coverage:[{sourceId:'r',caseIds:['case'],reason:'test'}]}));return{store,service:new Service(store)};
+}
+test('placement API binds schema/request identity and refuses foreign or changed baseline evidence',async()=>{
+ const {store,service}=await fixture();const flow={id:'ab',method:'POST',url:'https://grpc.biliapi.net/bilibili.app.viewunite.v1.View/PlayPause',contentType:'application/grpc',status:200,grpcStatus:'0',schemaHash:'schema',complete:true,requestComplete:true,requestJson:{aid:'7',cid:'8',tabType:'TAB_INTRODUCTION'},responseJson:{bar:{title:'keep'}},startedAt:'now'};
+ const file=store.file('runs','run','network','flow_ab.json');await writeFile(file,JSON.stringify(flow));
+ try{const baseline=await service.call('baseline.from_flow',{_taskId:'task',runId:'run',flowId:'ab'});const saved=await store.get<any>('baselines',baseline.id);assert.deepEqual(saved.rule.requestFields,{'/aid':'7','/cid':'8','/tabType':'TAB_INTRODUCTION'});
+ const input={_taskId:'task',projectId:'p',baselineId:baseline.id,placementId:'pause_ad',name:'pause',fixtureItem:{sourceContent:{'@type':'type.googleapis.com/bilibili.ad.v1.SourceContentDto',sourceId:1,resourceId:2,adContent:{creativeId:3}}},fixtureSource:'source-backed fixture',fieldBasis:'explicit pause contract',caseIds:['case']};
+ const scene=await service.call('scenario.placement',input);assert.ok((await store.get<any>('tasks','task')).ownedScenarioIds.includes(scene.id));assert.deepEqual((scene.rules[0].body as any).bar,{title:'keep'});
+ await assert.rejects(service.call('scenario.placement',{...input,caseIds:['foreign']}),/selected|所选|绑定/);
+ await store.put('tasks','other',{id:'other',kind:'variants',status:'running',projectId:'p',suiteId:'suite'});await assert.rejects(service.call('scenario.placement',{...input,_taskId:'other'}),/belong/);
+ await writeFile(file,JSON.stringify({...flow,requestJson:{...flow.requestJson,cid:'999'}}));await assert.rejects(service.call('scenario.placement',input),/变化/);
+ await writeFile(file,JSON.stringify({...flow,responseJson:{bar:{title:'changed'}}}));await assert.rejects(service.call('scenario.placement',input),/变化/);
+ }finally{await service.close();}
+});

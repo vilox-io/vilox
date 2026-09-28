@@ -38,3 +38,11 @@ test('Story advertising item is distinct from Tianma fixture candidates',async()
  assert.equal((await readAdFixture(project,'0:story.json','story_feed',1)).item.ad_info.creative_id,77);
  await assert.rejects(readAdFixture(project,'0:story.json','tianma_feed',1),/not an advertisement/);
 });
+
+test('Search JSON payloads become explicit PB carriers without rounding IDs or reusing empty templates',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'mtest-search-fixtures-'));
+ await writeFile(join(root,'payload.json'),'{"goto":"video_ad","linktype":"video_ad","position":3,"param":9223372036854775807,"brand_ad":{"creative_id":9223372036854775806}}');
+ await writeFile(join(root,'empty.json'),'{"item":[{"cm":{"jsonStr":""}}]}');
+ const p=ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test',fixtureRoots:[root]});const files=await listAdFixtures(p);assert.equal(files.length,1);assert.equal(files[0]!.candidates[0]!.kind,'search');
+ const fixture=await readAdFixture(p,'0:payload.json','search',0);assert.equal(fixture.representation,'search-json-to-pb-carrier');assert.equal(fixture.item.param,'9223372036854775807');assert.equal(fixture.item.goto,'video_ad');assert.equal(fixture.item.position,3);assert.match(fixture.item.cm.jsonStr,/9223372036854775806/);
+});

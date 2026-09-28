@@ -192,3 +192,52 @@ func TestFullSnapshotFreezesMembershipAndBody(t *testing.T) {
 		t.Fatal("snapshot aliased mutable live flow")
 	}
 }
+
+func TestExactNumericMockOnHTTPAndProtobufWire(t *testing.T) {
+	s, client := testService(t)
+	scene := Scene{ID: "exact", Rules: []Rule{{ID: "json", Host: "fixture.invalid", Path: "/exact", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"creative_id":{"__mtest_exact_json_number__":"9223372036854775807"},"ratio":0.75}`)}}}
+	if err := s.Activate(scene); err != nil {
+		t.Fatal(err)
+	}
+	response, err := client.Get("http://fixture.invalid/exact")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != `{"creative_id":9223372036854775807,"ratio":0.75}` {
+		t.Fatalf("changed wire JSON: %s", body)
+	}
+	s.Registry = patchRegistry(t)
+	scene = Scene{ID: "pb-exact", Rules: []Rule{{ID: "pb", Host: "fixture.invalid", Path: "/patch.View/Get", Method: "POST", Protocol: "grpc", Body: json.RawMessage(`{"aid":{"__mtest_exact_json_number__":"9223372036854775807"}}`)}}}
+	if err := s.Activate(scene); err != nil {
+		t.Fatal(err)
+	}
+	request, _ := s.Registry.Encode("/patch.View/Get", json.RawMessage(`{"aid":"7"}`), true)
+	req, _ := http.NewRequest("POST", "https://fixture.invalid/patch.View/Get", bytes.NewReader(request))
+	req.Header.Set("Content-Type", "application/grpc")
+	response, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err = io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := s.Registry.Decode("/patch.View/Get", body, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(decoded)
+	if !bytes.Contains(encoded, []byte(`9223372036854775807`)) {
+		t.Fatalf("changed PB int64: %s", encoded)
+	}
+	scene.Rules[0].Body = json.RawMessage(`{"aid":{"__mtest_exact_json_number__":"1","extra":true}}`)
+	if err := s.Activate(scene); err == nil {
+		t.Fatal("accepted malformed marker")
+	}
+}

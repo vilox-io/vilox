@@ -1,3 +1,6 @@
+import {runtimeIdentity} from './runtime-identity.js';
+import {acquireServiceLease} from './service-lease.js';
+import {parseExactJSON} from './exact-json.js';
 import http from 'node:http';
 import path from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
@@ -6,9 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { Service } from './service.js';
 import { Store } from './store.js';
 
-const mime:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.json':'application/json','.xml':'text/plain','.log':'text/plain','.mp4':'video/mp4'};
+const mime:Record<string,string>={'.ttf':'font/ttf','.woff2':'font/woff2','.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.json':'application/json','.xml':'text/plain','.log':'text/plain','.mp4':'video/mp4'};
 export async function startServer(root:string,port=0){
-  const service=new Service(new Store(root));await service.init();
+  const store=new Store(root);await store.init();const releaseLease=await acquireServiceLease(store);
+  const service=new Service(store);try{await service.init();}catch(error){await releaseLease();throw error;}
+  const buildId=await runtimeIdentity();
   const token=randomBytes(32).toString('hex');let address='';
   const webRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../web-dist');
   const json=(res:http.ServerResponse,status:number,v:unknown)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(v));};
@@ -24,8 +29,8 @@ export async function startServer(root:string,port=0){
       if(req.method==='POST'&&url.pathname==='/api/call'){
         const chunks:Buffer[]=[];let total=0;
         for await(const part of req){total+=part.length;if(total>48*1024*1024){json(res,413,{error:'Request too large'});return;}chunks.push(part);}
-        const {method,input}=JSON.parse(Buffer.concat(chunks).toString());
-        if(typeof method!=='string')throw new Error('Invalid operation');json(res,200,await service.call(method,input));return;
+        const {method,input}=parseExactJSON(Buffer.concat(chunks).toString());
+        if(typeof method!=='string')throw new Error('Invalid operation');const result=await service.call(method,input);json(res,200,method==='service.info'?Object.assign({},result,{buildId}):result);return;
       }
       if(req.method==='GET'&&url.pathname.startsWith('/artifact/')){
         const name=decodeURIComponent(url.pathname.slice('/artifact/'.length));
@@ -41,8 +46,9 @@ export async function startServer(root:string,port=0){
     }catch(e:any){json(res,400,{error:e.message??String(e)});}
   });
   server.requestTimeout=120000;server.headersTimeout=10000;
-  await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',()=>resolve());});
+  try{await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',()=>resolve());});}catch(error){await service.close();await releaseLease();throw error;}
   const actual=(server.address() as import('node:net').AddressInfo).port;address=`127.0.0.1:${actual}`;
   await service.store.put('runtime','service',{url:`http://${address}`,token,pid:process.pid});
-  return{service,server,token,url:`http://${address}`,launchUrl:`http://${address}/#token=${token}`,close:async()=>{await service.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}};
+  let closing:Promise<void>|undefined;
+  return{service,server,token,url:`http://${address}`,launchUrl:`http://${address}/#token=${token}`,close:()=>closing??=(async()=>{try{await service.close();}finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await releaseLease();}})()};
 }

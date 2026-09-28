@@ -74,6 +74,10 @@ func validatePatches(patches []PBPatch) error {
 			if len(p.Value) > 0 || p.Selector != nil || len(strings.Split(p.Path, "/")) != 4 || !strings.HasPrefix(p.Path, "/data/items/") {
 				return fmt.Errorf("Feed ad guard requires /data/items/index and no value or selector")
 			}
+		case "assert_unset":
+			if p.Path == "" || len(p.Value) > 0 || p.Selector != nil {
+				return fmt.Errorf("unset guard requires field path without value or selector")
+			}
 		case "remove":
 			if len(p.Value) > 0 {
 				return fmt.Errorf("remove has no value")
@@ -142,6 +146,12 @@ func (r *Registry) PatchUnary(method string, wire []byte, encoding string, patch
 		return nil, e
 	}
 	for _, p := range patches {
+		if p.Op == "assert_unset" {
+			parts, _ := pointerTokens(p.Path)
+			if e = r.assertUnset(msg.ProtoReflect(), parts); e != nil {
+				return nil, fmt.Errorf("assert_unset %s: %w", p.Path, e)
+			}
+		}
 		if p.Op == "assert_no_view_ad" {
 			if method != "/bilibili.app.viewunite.v1.View/View" {
 				return nil, fmt.Errorf("View ad guard requires View/View")
@@ -157,7 +167,7 @@ func (r *Registry) PatchUnary(method string, wire []byte, encoding string, patch
 		if p.Op == "assert_no_feed_ad" || p.Op == "inject_feed_item" {
 			return nil, fmt.Errorf("Feed JSON guard cannot apply to PB")
 		}
-		if p.Op == "assert_no_view_ad" {
+		if p.Op == "assert_no_view_ad" || p.Op == "assert_unset" {
 			continue
 		}
 		parts, _ := pointerTokens(p.Path)
@@ -473,4 +483,72 @@ func mapKey(f protoreflect.FieldDescriptor, raw string) (protoreflect.MapKey, er
 		}
 	}
 	return protoreflect.MapKey{}, fmt.Errorf("invalid canonical map key %q", raw)
+}
+
+// Verify a live field is unoccupied without creating missing parents or decoding
+// unrelated Any values. Scalar defaults do not establish absence.
+func (r *Registry) assertUnset(m protoreflect.Message, parts []string) error {
+	if len(parts) == 0 {
+		return fmt.Errorf("field path required")
+	}
+	if m.Descriptor().FullName() == "google.protobuf.Any" {
+		fs := m.Descriptor().Fields()
+		url := m.Get(fs.ByName("type_url")).String()
+		if url == "" {
+			return fmt.Errorf("cannot traverse untyped Any")
+		}
+		typ, err := r.Types.FindMessageByURL(url)
+		if err != nil {
+			return err
+		}
+		child := typ.New()
+		if err = (proto.UnmarshalOptions{Resolver: r.Types}).Unmarshal(m.Get(fs.ByName("value")).Bytes(), child.Interface()); err != nil {
+			return err
+		}
+		return r.assertUnset(child, parts)
+	}
+	fields := m.Descriptor().Fields()
+	f := fields.ByJSONName(parts[0])
+	if f == nil {
+		f = fields.ByName(protoreflect.Name(parts[0]))
+	}
+	if f == nil {
+		return fmt.Errorf("unknown field %q", parts[0])
+	}
+	if len(parts) == 1 {
+		if f.IsList() {
+			if m.Get(f).List().Len() == 0 {
+				return nil
+			}
+			return fmt.Errorf("list occupied")
+		}
+		if f.IsMap() {
+			if m.Get(f).Map().Len() == 0 {
+				return nil
+			}
+			return fmt.Errorf("map occupied")
+		}
+		if !f.HasPresence() {
+			return fmt.Errorf("scalar without presence requires an explicit value test")
+		}
+		if m.Has(f) {
+			return fmt.Errorf("field occupied")
+		}
+		return nil
+	}
+	if f.IsList() {
+		index, err := strconv.Atoi(parts[1])
+		list := m.Get(f).List()
+		if err != nil || index < 0 || index >= list.Len() || f.Message() == nil {
+			return fmt.Errorf("invalid message-list slot")
+		}
+		return r.assertUnset(list.Get(index).Message(), parts[2:])
+	}
+	if f.IsMap() || f.Message() == nil {
+		return fmt.Errorf("parent is not a message")
+	}
+	if !m.Has(f) {
+		return r.assertUnset(dynamicpb.NewMessage(f.Message()).ProtoReflect(), parts[1:])
+	}
+	return r.assertUnset(m.Get(f).Message(), parts[1:])
 }

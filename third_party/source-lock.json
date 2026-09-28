@@ -1,0 +1,43 @@
+{
+  "formatVersion": 1,
+  "sources": [
+    {
+      "project": "google/artemis",
+      "url": "https://github.com/google/artemis",
+      "commit": "371aa6df56880643da57b30da936e9812fb0ec66",
+      "license": "Apache-2.0",
+      "files": [
+        {
+          "source": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/HierarchyDumper.java",
+          "vendored": "third_party/artemis/HierarchyDumper.java",
+          "sha256": "7b767da811a45d721334690f90542461b3b830dda583c3bd6218fc2c19e7aca3"
+        },
+        {
+          "source": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/A11yNode.java",
+          "vendored": "third_party/artemis/A11yNode.java",
+          "sha256": "fc5a5a5e209b0b21eba245d895d6f14a5ba5878105078c27c7a723cd6d481dd9"
+        },
+        {
+          "source": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/DisplayUtils.java",
+          "vendored": "third_party/artemis/DisplayUtils.java",
+          "sha256": "18e7dccbf410857d7a653df98244b4f5b106907f09be77f09eb723b4a0dc9a87"
+        },
+        {
+          "source": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/XmlUtils.java",
+          "vendored": "third_party/artemis/XmlUtils.java",
+          "sha256": "2b540b17f1c398836ad40a382f3f1632d4287e6203a71c8a6052e363a03e7b2f"
+        },
+        {
+          "source": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java",
+          "vendored": "third_party/artemis/GestureController.java",
+          "sha256": "bac64080d683677e446e52330f320575bc4f19239f9c0238167032785a73c3e9"
+        },
+        {
+          "source": "LICENSE",
+          "vendored": "third_party/artemis/LICENSE",
+          "sha256": "4fde6a96f857a2b976714d620efc29ccb7209810a36992a5343bcfe0240b6826"
+        }
+      ]
+    }
+  ]
+}

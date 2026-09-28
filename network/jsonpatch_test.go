@@ -108,3 +108,21 @@ func TestFeedPatchMatchesOnlySelectedFirstPage(t *testing.T) {
 		t.Fatalf("wrong mock attribution: %#v", flows)
 	}
 }
+
+func TestUnsetJSONGuardIsCheckedBeforeMutation(t *testing.T) {
+	raw := []byte(`{"data":{"owner":9223372036854775807,"ad":null,"other":{"keep":1}}}`)
+	patches := []PBPatch{{Op: "assert_unset", Path: "/data/ad"}, {Op: "add", Path: "/data/ad", Value: json.RawMessage(`{"creative_id":9223372036854775806}`)}}
+	out, err := patchJSON(raw, patches)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(out, []byte(`"owner":9223372036854775807`)) || !bytes.Contains(out, []byte(`"other":{"keep":1}`)) {
+		t.Fatalf("gateway changed: %s", out)
+	}
+	if _, err = patchJSON(out, patches); err == nil {
+		t.Fatal("occupied field accepted")
+	}
+	if _, err = patchJSON(out, []PBPatch{{Op: "remove", Path: "/data/ad"}, {Op: "assert_unset", Path: "/data/ad"}}); err == nil {
+		t.Fatal("guard ran after mutation")
+	}
+}

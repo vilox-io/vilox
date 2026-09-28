@@ -96,39 +96,42 @@ type Scene struct {
 	StrictHosts []string `json:"strictHosts"`
 }
 type Flow struct {
-	RequestMetadata  map[string]any  `json:"requestMetadata,omitempty"`
-	ResponseMetadata map[string]any  `json:"responseMetadata,omitempty"`
-	RequestHeaders   http.Header     `json:"requestHeaders,omitempty"`
-	ResponseHeaders  http.Header     `json:"responseHeaders,omitempty"`
-	ContentType      string          `json:"contentType,omitempty"`
-	Protocol         string          `json:"protocol,omitempty"`
-	DecodeError      string          `json:"decodeError,omitempty"`
-	ClientAddress    string          `json:"clientAddress,omitempty"`
-	ID               string          `json:"id"`
-	ScenarioID       string          `json:"scenarioId"`
-	SchemaHash       string          `json:"schemaHash,omitempty"`
-	RuleID           string          `json:"ruleId,omitempty"`
-	Method           string          `json:"method"`
-	URL              string          `json:"url"`
-	StartedAt        string          `json:"startedAt"`
-	EndedAt          string          `json:"endedAt,omitempty"`
-	Status           int             `json:"status"`
-	GRPCStatus       string          `json:"grpcStatus,omitempty"`
-	Trailers         http.Header     `json:"trailers,omitempty"`
-	UpstreamBytes    []byte          `json:"upstreamBytes,omitempty"`
-	AppliedPatches   []PBPatch       `json:"appliedPatches,omitempty"`
-	PatchSkipped     string          `json:"patchSkipped,omitempty"`
-	UpstreamJSON     json.RawMessage `json:"upstreamJson,omitempty"`
-	UpstreamSHA256   string          `json:"upstreamSha256,omitempty"`
-	RequestJSON      json.RawMessage `json:"requestJson,omitempty"`
-	RequestComplete  bool            `json:"requestComplete"`
-	RequestError     string          `json:"requestError,omitempty"`
-	ResponseJSON     json.RawMessage `json:"responseJson,omitempty"`
-	RequestBytes     []byte          `json:"requestBytes,omitempty"`
-	ResponseBytes    []byte          `json:"responseBytes,omitempty"`
-	Error            string          `json:"error,omitempty"`
-	Truncated        bool            `json:"truncated"`
-	Complete         bool            `json:"complete"`
+	WebSocketFrames  []WebSocketFrame `json:"webSocketFrames,omitempty"`
+	StreamState      string           `json:"streamState,omitempty"`
+	DroppedFrames    int              `json:"droppedFrames,omitempty"`
+	RequestMetadata  map[string]any   `json:"requestMetadata,omitempty"`
+	ResponseMetadata map[string]any   `json:"responseMetadata,omitempty"`
+	RequestHeaders   http.Header      `json:"requestHeaders,omitempty"`
+	ResponseHeaders  http.Header      `json:"responseHeaders,omitempty"`
+	ContentType      string           `json:"contentType,omitempty"`
+	Protocol         string           `json:"protocol,omitempty"`
+	DecodeError      string           `json:"decodeError,omitempty"`
+	ClientAddress    string           `json:"clientAddress,omitempty"`
+	ID               string           `json:"id"`
+	ScenarioID       string           `json:"scenarioId"`
+	SchemaHash       string           `json:"schemaHash,omitempty"`
+	RuleID           string           `json:"ruleId,omitempty"`
+	Method           string           `json:"method"`
+	URL              string           `json:"url"`
+	StartedAt        string           `json:"startedAt"`
+	EndedAt          string           `json:"endedAt,omitempty"`
+	Status           int              `json:"status"`
+	GRPCStatus       string           `json:"grpcStatus,omitempty"`
+	Trailers         http.Header      `json:"trailers,omitempty"`
+	UpstreamBytes    []byte           `json:"upstreamBytes,omitempty"`
+	AppliedPatches   []PBPatch        `json:"appliedPatches,omitempty"`
+	PatchSkipped     string           `json:"patchSkipped,omitempty"`
+	UpstreamJSON     json.RawMessage  `json:"upstreamJson,omitempty"`
+	UpstreamSHA256   string           `json:"upstreamSha256,omitempty"`
+	RequestJSON      json.RawMessage  `json:"requestJson,omitempty"`
+	RequestComplete  bool             `json:"requestComplete"`
+	RequestError     string           `json:"requestError,omitempty"`
+	ResponseJSON     json.RawMessage  `json:"responseJson,omitempty"`
+	RequestBytes     []byte           `json:"requestBytes,omitempty"`
+	ResponseBytes    []byte           `json:"responseBytes,omitempty"`
+	Error            string           `json:"error,omitempty"`
+	Truncated        bool             `json:"truncated"`
+	Complete         bool             `json:"complete"`
 }
 type Service struct {
 	archiveDir   string
@@ -230,13 +233,33 @@ func (s *Service) Activate(scene Scene) error {
 	if s.inflight > 0 {
 		return fmt.Errorf("%d requests still active", s.inflight)
 	}
+	// Validate a private copy; failed activation must not mutate the active scene.
+	scene.Rules = append([]Rule(nil), scene.Rules...)
 	seen := map[string]bool{}
 	for i := range scene.Rules {
 		r := &scene.Rules[i]
+		r.Patches = append([]PBPatch(nil), r.Patches...)
 		if r.ID == "" || seen[r.ID] {
 			return fmt.Errorf("missing or duplicate rule id")
 		}
 		seen[r.ID] = true
+		if len(r.Body) > 0 {
+			body, err := exactJSONBytes(r.Body)
+			if err != nil {
+				return fmt.Errorf("%s body: %w", r.ID, err)
+			}
+			r.Body = body
+		}
+		for j := range r.Patches {
+			if len(r.Patches[j].Value) == 0 {
+				continue
+			}
+			value, err := exactJSONBytes(r.Patches[j].Value)
+			if err != nil {
+				return fmt.Errorf("%s patch: %w", r.ID, err)
+			}
+			r.Patches[j].Value = value
+		}
 		if r.Mode != "" && r.Mode != "replace" && r.Mode != "overlay" && r.Mode != "pb_patch" && r.Mode != "json_patch" && r.Mode != "event_ack" {
 			return fmt.Errorf("unsupported mock mode")
 		}
@@ -264,8 +287,8 @@ func (s *Service) Activate(scene Scene) error {
 				return err
 			}
 		} else if r.Mode == "event_ack" {
-			if r.Host != "cm.bilibili.com" || r.Path != "/cm/api/fees/wise" || r.Method != "POST" || r.Protocol != "json" || !validTestMarker(r.Marker) || len(r.QueryFields) > 0 || len(r.RequestFields) > 0 || len(r.Headers) > 0 || len(r.Trailers) > 0 || len(r.Patches) > 0 || r.SchemaHash != "" || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) || string(r.Body) != `{"code":0}` {
-				return fmt.Errorf("event acknowledgement requires exact wise endpoint, test marker and code 0")
+			if r.Host != "cm.bilibili.com" || (r.Path != "/cm/api/fees/wise" && r.Path != "/cm/api/conversion/mobile/v2") || r.Method != "POST" || r.Protocol != "json" || !validTestMarker(r.Marker) || len(r.QueryFields) > 0 || len(r.RequestFields) > 0 || len(r.Headers) > 0 || len(r.Trailers) > 0 || len(r.Patches) > 0 || r.SchemaHash != "" || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) || string(r.Body) != `{"code":0}` {
+				return fmt.Errorf("event acknowledgement requires exact wise/mobile endpoint, test marker and code 0")
 			}
 		} else if len(r.Patches) > 0 || r.SchemaHash != "" || r.Marker != "" {
 			return fmt.Errorf("PB patch metadata requires pb_patch mode")
@@ -549,6 +572,9 @@ func (s *Service) response(res *http.Response, ctx *goproxy.ProxyCtx) *http.Resp
 		s.persist(f)
 		s.inflight--
 		s.mu.Unlock()
+		return res
+	}
+	if s.captureWebSocket(res, tx) {
 		return res
 	}
 	if tx.overlay != nil {

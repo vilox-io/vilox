@@ -1,3 +1,5 @@
+import {placementRecipes} from './placement-recipes.js';
+import {exactNumberLiteral} from './exact-json.js';
 import {Store,id,digest} from './store.js';
 import {readTraffic} from './traffic.js';
 import {getField} from './scenarios.js';
@@ -17,7 +19,16 @@ export async function baselineFromFlow(store:Store,task:any,runId:string,flowId:
   '/bilibili.app.viewunite.v1.View/View':'',
   '/bilibili.app.viewunite.v1.View/AIRelateAsync':'/req',
  };
- if(flow.method==='POST'&&url.hostname==='grpc.biliapi.net'&&Object.hasOwn(grpcRoutes,url.pathname)){
+ const recipe=Object.values(placementRecipes).find(r=>r.protocol==='grpc'&&r.host===url.hostname&&r.path===url.pathname);
+ if(recipe&&'requestKeys'in recipe&&flow.method==='POST'){
+  if(!flow.contentType?.includes('application/grpc')||flow.grpcStatus!=='0'||!flow.requestComplete||flow.requestError||!flow.schemaHash)throw Error('广告位 PB 基准需要完整成功的请求、响应及描述符');
+  const project=await store.get<any>('projects',task.projectId);if(!project.schemaPath||project.schemaSnapshot?.hash&&project.schemaSnapshot.hash!==flow.schemaHash)throw Error('抓包描述符与项目快照不一致');
+  const requestFields:Record<string,string>={};
+  for(const field of recipe.requestKeys){const found=getField(flow.requestJson,field);if(!found.exists)continue;const literal=exactNumberLiteral(found.value);if(typeof found.value==='string'||typeof found.value==='number'||typeof found.value==='boolean'||literal!==undefined)requestFields[field]=literal??String(found.value);}
+  if(recipe.requiredRequestKeys.some(field=>!Object.hasOwn(requestFields,field)))throw Error('实测请求缺少广告位身份字段：'+recipe.requiredRequestKeys.join(', '));
+  rule=RuleSchema.parse({id:id('rule'),host:url.hostname,path:url.pathname,method:'POST',protocol:'grpc',mode:'pb_patch',schemaHash:flow.schemaHash,requestFields,body:flow.responseJson,status:200,required:true});
+  matchScope='placement-specific unary gRPC request identity; guarded patch of the live response';
+ }else if(flow.method==='POST'&&url.hostname==='grpc.biliapi.net'&&Object.hasOwn(grpcRoutes,url.pathname)){
   if(!flow.contentType?.includes('application/grpc')||flow.grpcStatus!=='0'||!flow.requestComplete||flow.requestError||!flow.schemaHash)throw new Error('播放页 gRPC 基准需要完整请求、成功响应和已绑定描述符');
   const project=await store.get<any>('projects',task.projectId);if(!project.schemaPath)throw new Error('项目尚未绑定 PB 描述符快照');
   if(project.schemaSnapshot?.hash&&project.schemaSnapshot.hash!==flow.schemaHash)throw new Error('抓包描述符与项目快照不一致');
@@ -39,3 +50,19 @@ export async function baselineFromFlow(store:Store,task:any,runId:string,flowId:
 }
 export function baselineSummary(b:any){return{id:b.id,taskId:b.taskId,runId:b.runId,flowId:b.flowId,responseHash:b.responseHash,matchScope:b.matchScope,mode:b.rule.mode,ruleId:b.rule.id,host:b.rule.host,path:b.rule.path,method:b.rule.method,protocol:b.rule.protocol,schemaHash:b.rule.schemaHash,requestIdentityFields:Object.keys(b.rule.requestFields??{}),bodyKeys:Object.keys(b.rule.body??{}),createdAt:b.createdAt};}
 export async function readBaseline(store:Store,task:any,key:string,field:string){const b=await store.get<any>('baselines',key);if(b.taskId!==task.id)throw new Error('基准不属于当前任务');const selected=getField(b.rule.body,field);if(!selected.exists)throw new Error('基准字段不存在');const value=JSON.stringify(selected.value);return value.length<=48000?{...baselineSummary(b),field,value:selected.value}:{...baselineSummary(b),field,tooLarge:true,keys:Object.keys(selected.value as any),instruction:'请使用更具体的 JSON Pointer 读取子字段'};}
+
+/** Re-read the actual receipt, not only the saved response projection. */
+export async function verifyBaselineEvidence(store:Store,baseline:any){
+ const run=await store.get<any>('runs',baseline.runId);
+ const flow=(await readTraffic(store,baseline.runId)).find(f=>f.id===baseline.flowId);
+ if(run.projectId!==baseline.projectId||!flow||!flow.complete||flow.truncated||flow.error||flow.decodeError||flow.responseJson===undefined||digest(flow.responseJson)!==baseline.responseHash)throw Error('原始抓包基准证据缺失或变化');
+ const url=new URL(flow.url);
+ if(url.host!==baseline.rule.host||url.pathname!==baseline.rule.path||flow.method!==baseline.rule.method||flow.status!==baseline.rule.status)throw Error('原始请求身份已变化');
+ if(baseline.rule.protocol==='grpc'){
+  if(!flow.requestComplete||flow.requestError||flow.grpcStatus!=='0'||flow.schemaHash!==baseline.rule.schemaHash)throw Error('原始 PB 请求或描述符证据已变化');
+  for(const [field,expected] of Object.entries(baseline.rule.requestFields??{})){
+   const found=getField(flow.requestJson,field),literal=exactNumberLiteral(found.value);if(!found.exists||!['string','number','boolean'].includes(typeof found.value)&&literal===undefined||(literal??String(found.value))!==expected)throw Error('原始 PB 请求筛选值已变化');
+  }
+ }
+ return flow;
+}

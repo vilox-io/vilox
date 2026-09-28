@@ -1,0 +1,44 @@
+import {Store,id,digest} from './store.js';
+import {BatchStepsSchema,type BatchStep} from './batch.js';
+import {suggestSelector} from './device-kit/locator.js';
+import {readExecution,verifyExecution} from './execution-package.js';
+import {coldStartForCase} from './case-startup.js';
+import type {Device,Project,RunRecord} from './contracts.js';
+import type {HostSessions} from './sessions.js';
+export async function recordReplay(store:Store,runId:string){
+ const run=await store.get<RunRecord>('runs',runId),contract=await store.get<any>(`runs/${runId}`,'contract');
+ if(run.status!=='completed'||run.verdict!=='passed'||contract.debug||!contract.case||digest(contract)!==run.contractHash)throw Error('只能从完整通过、来源未变化的固定用例生成回放');
+ const owners=(await store.list<any>('tasks')).filter(t=>t.kind==='run'&&t.executionPackageId&&t.ownedRunIds?.includes(runId));if(owners.length!==1)throw Error('回放需要唯一的冻结执行包和操作授权');
+ const pkg=await readExecution(store,owners[0].executionPackageId),testCase=pkg.suite.cases.find(c=>c.id===run.caseId);
+ if(!testCase||digest(testCase)!==digest(contract.case))throw Error('用例与原执行包不一致');
+ const events=await store.events(runId),observations=new Map(events.filter(e=>e.type==='observation').map(e=>[(e.data as any).id,e.data as any]));const steps:any[]=[];const recordedChecks=new Set<string>();let batch:any[]|undefined;
+ for(const event of events){const d=event.data as any;
+  if(['action_error','batch_paused','webview_intent'].includes(event.type))throw Error('运行包含不确定操作或尚未支持的回放类型');
+  if(event.type==='batch_started'){if(batch)throw Error('批次记录嵌套');batch=BatchStepsSchema.parse(d.steps);continue}
+  if(event.type==='batch_completed'){if(!batch)throw Error('批次记录不完整');steps.push(...batch);for(const step of batch)if(step.type==='check')recordedChecks.add(step.checkId);batch=undefined;continue}
+  if(batch)continue;
+  if(event.type==='action'&&d.status==='dispatched'){
+   const a=d.action,o=observations.get(a.observationId);
+   if(['tap','fill','long_press','double_tap'].includes(a.type)){
+    const element=o?.elements.find((e:any)=>e.id===a.elementId),selector=element?suggestSelector(element,o.elements):undefined;if(!selector)throw Error('操作无法提取唯一语义定位器');
+    steps.push({type:a.type,selector,...(a.text!==undefined?{text:a.text}:{}),...(a.durationMs!==undefined?{durationMs:a.durationMs}:{})});
+   }else if(a.type==='swipe'){const {observationId,...step}=a;steps.push(step)}
+   else if(a.type==='back')steps.push({type:'back'});
+   else if(a.type==='wait'||a.type==='background')steps.push({type:a.type,milliseconds:a.milliseconds});
+   else throw Error('操作 '+a.type+' 需要重新规划，不能机械回放');
+  }
+  if(event.type==='check'&&!recordedChecks.has(d.checkId)&&testCase.checks.some(c=>c.id===d.checkId&&c.phase==='after_step')){steps.push({type:'check',checkId:d.checkId});recordedChecks.add(d.checkId);}
+ }
+ if(batch)throw Error('批次缺少完成记录');if(!steps.length)steps.push({type:'observe',screenshot:false});
+ for(let i=0;i<steps.length;i+=12)BatchStepsSchema.parse(steps.slice(i,i+12));
+ const value={version:1,name:testCase.title,sourceRunId:runId,sourceContractHash:run.contractHash,executionPackageId:pkg.id,executionHash:pkg.hash,projectId:run.projectId,caseId:testCase.id,scenarioId:contract.scenario?.id,steps,allowAccountActions:pkg.allowAccountActions};const replay={...value,id:id('replay'),hash:digest(value),createdAt:new Date().toISOString()};await store.put('verified-replays',replay.id,replay,true);return replay;
+}
+export async function runReplay(store:Store,sessions:HostSessions,key:string,device:Device,allowAccountActions=false,onStart?:(run:RunRecord)=>Promise<void>){
+ const replay=await store.get<any>('verified-replays',key),{id:_,hash,createdAt,...value}=replay;if(digest(value)!==hash)throw Error('回放记录校验失败');
+ const project=await store.get<Project>('projects',replay.projectId),pkg=await verifyExecution(store,replay.executionPackageId,project);if(pkg.hash!==replay.executionHash)throw Error('原执行包改变');
+ if(pkg.allowAccountActions&&!allowAccountActions)throw Error('本次回放包含账号操作，需要当前设备的明确授权');
+ const testCase=pkg.suite.cases.find(c=>c.id===replay.caseId);if(!testCase)throw Error('用例不存在');const scenario=pkg.scenarios.find(s=>s.id===replay.scenarioId);
+ if(replay.scenarioId&&!scenario)throw Error('原始数据版本不在执行包中');
+ const session=await sessions.create(project,device,testCase.checks,{suiteId:pkg.suite.id,testCase},pkg.captureNetwork?{scenario,configureDeviceProxy:true}:undefined,coldStartForCase(testCase,{scoped:true}));
+ try{await onStart?.(session.run);for(let i=0;i<replay.steps.length;i+=12){const result=await sessions.batch(session.run.id,replay.steps.slice(i,i+12));if(result.status!=='completed'){await sessions.cancel(session.run.id,'语义回放受阻，未重复不确定操作');return store.get<RunRecord>('runs',session.run.id)}}return await sessions.finish(session.run.id)}catch(error){await sessions.cancel(session.run.id,'回放中断：'+String(error)).catch(()=>{});throw error}
+}

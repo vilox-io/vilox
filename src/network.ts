@@ -1,3 +1,4 @@
+import {parseExactJSON} from './exact-json.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -59,7 +60,7 @@ export class NetworkWorker {
   async call<T>(route:string, body?:unknown):Promise<T> {
     if(!this.info) throw new Error('Network worker not started');
     const res=await fetch(`http://${this.info.admin}${route}`,{method:body===undefined?'GET':'POST',headers:{Authorization:`Bearer ${this.token}`,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(route.startsWith('/bsr/')?120000:15000)});
-    const value:any=await res.json();if(!res.ok)throw new Error(value.error || `Network error ${res.status}`);return value;
+    const value:any=parseExactJSON(await res.text());if(!res.ok)throw new Error(value.error || `Network error ${res.status}`);return value;
   }
   async activate(scenario:Scenario,schemaPath?:string) {
     validateScenario(scenario);await this.start();
