@@ -7,6 +7,9 @@ import {fileURLToPath} from 'node:url';
 export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.meta.url)),nativeFiles:Record<string,string>={
  network:process.env.MTEST_NETWORK_BINARY??path.resolve(dist,'../bin/mtest-network'),
  helper:process.env.MTEST_HELPER_APK??path.resolve(dist,'../bin/mtest-helper.apk'),
+},packageDirectories:Record<string,string>={
+ device:path.dirname(fileURLToPath(import.meta.resolve('@vela/device'))),
+ wright:path.dirname(fileURLToPath(import.meta.resolve('@vela/wright'))),
 }){
  const hash=createHash('sha256');
  async function walk(directory:string,relative=''){
@@ -18,6 +21,7 @@ export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.met
   }
  }
  await walk(dist);
+ for(const name of Object.keys(packageDirectories).sort())await walk(packageDirectories[name]!,`packages/${name}`);
  for(const name of Object.keys(nativeFiles).sort()){
   hash.update('native/'+name+'\0');
   try{hash.update(await readFile(nativeFiles[name]!));}catch(error:any){if(error.code!=='ENOENT')throw error;hash.update('MISSING');}

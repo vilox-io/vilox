@@ -1,4 +1,4 @@
-import {deviceCapabilities} from './device-kit/capabilities.js';
+import {deviceCapabilities} from '@vela/device/integration';
 import {aggregate,type Device,type MockRule,type Project,type Scenario,type Suite,type Verdict} from './contracts.js';
 import {createScenario} from './scenarios.js';
 import {freezeExecution} from './execution-package.js';

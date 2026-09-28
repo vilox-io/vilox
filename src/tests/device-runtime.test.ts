@@ -2,14 +2,32 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp} from 'node:fs/promises';
 import os from 'node:os';import path from 'node:path';
-import {DeviceRuntime} from '../device-kit/runtime.js';
-import type {Driver} from '../device-kit/driver.js';
-import type {Action,Device,Observation,Element} from '../device-kit/contracts.js';
-import {ActionRejectedError} from '../device-kit/errors.js';
+import {DeviceRuntime} from '../../packages/device/dist/runtime.js';
+import type {Driver} from '../../packages/device/dist/driver.js';
+import type {Action,Device,Observation,Element} from '@vela/device/protocol';
+import {ActionRejectedError} from '../../packages/device/dist/errors.js';
 import {DeviceLock} from '../devices.js';
-import {id} from '../device-kit/identity.js';
+import {id} from '../../packages/device/dist/identity.js';
 
 import {runtimeFixture} from './support/device-runtime-fixture.js';
+import {DeviceRuntimeError} from '@vela/device/protocol';
+
+test('a wait budget expiring before native dispatch is not an unknown earlier mutation',async t=>{
+ const f=await runtimeFixture();
+ const native=(f.runtime as any).native.bind(f.runtime);
+ t.mock.method(f.runtime as any,'native',async(...args:any[])=>{
+  if(args[1]==='等待目标状态'&&f.driver.actions.length){
+   await new Promise(resolve=>setTimeout(resolve,125));
+   throw new DeviceRuntimeError('BUDGET_EXHAUSTED','No new native call dispatched',true);
+  }
+  return native(...args);
+ });
+ try{
+  const result=await f.runtime.execute(f.session.id,'budget-edge','batch',{timeoutMs:10000,steps:[{kind:'tap',selector:{text:'下载'},timeoutMs:5000},{kind:'wait',condition:{selector:{text:'missing'},timeoutMs:100,stableMs:0}},{kind:'back'}]});
+  assert.equal(result.status,'rejected');assert.equal(result.errorCode,'WAIT_TIMEOUT');assert.equal(f.driver.actions.length,1);
+  assert.equal((result.result as any).nextStep,1);
+ }finally{await f.runtime.shutdown();}
+});
 
 test('snapshot delta survives backend node-ID churn, and old refs cannot be rebound to a new observation',async()=>{
   const f=await runtimeFixture();
@@ -213,4 +231,15 @@ test('failed recovery never returns a ready session or replays prior actions',as
     f.driver.observe=original;
     const recovered=await f.runtime.execute(f.session.id,'recover-ready','recover',{timeoutMs:500});assert.equal(recovered.status,'completed');assert.equal((await f.runtime.listSessions())[0]!.state,'ready');assert.equal(f.driver.actions.length,0);
   }finally{await f.runtime.shutdown();}
+});
+
+test('context-validating driver skips a duplicate pre-read but still rejects changed foreground',async()=>{
+ const f=await runtimeFixture();let validations=0;
+ Object.defineProperty(f.driver,'validatesCurrentContext',{value:true});
+ f.driver.act=async()=>{validations++;throw new ActionRejectedError('Foreground changed during native validation');};
+ try{
+  const reads=f.driver.reads;
+  const result=await f.runtime.execute(f.session.id,'context-guard','batch',{steps:[{kind:'back'}]});
+  assert.equal(result.status,'rejected');assert.equal(validations,1);assert.equal(f.driver.reads,reads);assert.equal(f.driver.actions.length,0);
+ }finally{await f.runtime.shutdown();}
 });

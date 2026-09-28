@@ -1,6 +1,6 @@
 import {Store,id,digest} from './store.js';
 import {BatchStepsSchema,type BatchStep} from './batch.js';
-import {suggestSelector} from './device-kit/locator.js';
+import {suggestSelector} from '@vela/device/selectors';
 import {readExecution,verifyExecution} from './execution-package.js';
 import {coldStartForCase} from './case-startup.js';
 import type {Device,Project,RunRecord} from './contracts.js';

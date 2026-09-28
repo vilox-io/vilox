@@ -16,3 +16,6 @@ android-helper/build/
 
 # Local device recordings and captured traffic are not source files.
 outputs/
+
+# Generated bundled helper; rebuild and stage from authoritative native sources.
+packages/device/assets/

@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile,writeFile} from 'node:fs/promises';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import path from 'node:path';
+import os from 'node:os';
+import {startDeviceDaemon} from '../../packages/device/dist/daemon.js';
+import {DeviceClient} from '@vela/device/client';
+import {DeviceSessionClient} from '@vela/device';
+import {LocalDriver} from './support/device-runtime-fixture.js';
+import {executeCase} from '@vela/wright';
+import {RegressionSuite} from '@vela/wright';
+const exec=promisify(execFile);
+const check={id:'target',description:'下载按钮存在',source:'test-only expected fixture',condition:{selector:{text:'下载'},state:'visible' as const,stableMs:0,timeoutMs:100}};
+const caseInput={id:'visible',title:'visible',steps:[],checks:[check]};
+const suite={schemaVersion:1,kind:'vela.device-regression',id:'local-proof',appId:'tv.danmaku.bili',platform:'android',cases:[caseInput]};
+test('case validation rejects unknown keys, missing expectations, duplicate cases, and non-Bilibili targets',()=>{
+ assert.ok(RegressionSuite.safeParse(suite).success);
+ for(const bad of [{...suite,platform:'other'},{...suite,appId:'com.example.test'},{...suite,cases:[caseInput,caseInput]},{...suite,magic:true},{...suite,cases:[{...caseInput,checks:[]}]}])assert.equal(RegressionSuite.safeParse(bad).success,false);
+});
+test('headless Playwright runner reuses one device session and reports independent check evidence',async t=>{
+ const directory=await mkdtemp(path.join(os.tmpdir(),'mtest-pw-run-')),root=path.join(directory,'runtime'),file=path.join(directory,'suite.json');
+ const device={id:'runner-'+path.basename(directory),name:'local',platform:'android' as const,kind:'physical' as const,status:'device'};
+ const driver=new LocalDriver(device);driver.appId='tv.danmaku.bili';
+ const daemon=await startDeviceDaemon(root,{discover:async()=>[device],makeDriver:()=>driver});t.after(()=>daemon.close());
+ await writeFile(file,JSON.stringify({...suite,cases:[caseInput,{...caseInput,id:'second',title:'second'}]}));
+ const child=await exec(process.execPath,['dist/cli.js','test','--file',file,'--device',device.id,'--home',root,'--output',path.join(directory,'run')],{timeout:30000,maxBuffer:2*1024*1024});
+ const result=JSON.parse(child.stdout);assert.equal(result.verdict,'passed',child.stderr);assert.equal(result.cases.length,2);assert.equal(driver.launches,1);assert.equal(driver.actions.length,0);
+ assert.equal(result.cases[0].result.checks[0].source,check.source);assert.ok(result.cases[0].result.checks[0].snapshotId);
+ const manifest=JSON.parse(await readFile(path.join(directory,'run','manifest.json'),'utf8'));assert.equal(manifest.agentMode,'off');
+ assert.equal(daemon.runtime.activeSessionCount,0);
+});
+test('missing UI becomes failed only with complete evidence; partial evidence remains uncertain',async t=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'mtest-pw-evidence-'));
+ const device={id:path.basename(root),name:'local',platform:'android' as const,kind:'physical' as const,status:'device'};
+ const driver=new LocalDriver(device),daemon=await startDeviceDaemon(root,{discover:async()=>[device],makeDriver:()=>driver});
+ const client=new DeviceClient(root);t.after(async()=>{client.close();await daemon.close();});
+ const info=await client.call('open',{deviceId:device.id,appId:driver.appId,owner:'test'}),session=new DeviceSessionClient(client,info);
+ const input={...caseInput,checks:[{...check,condition:{...check.condition,selector:{text:'missing'}}}]};
+ const complete=await executeCase(session,input);assert.equal(complete.verdict,'failed');assert.ok(complete.checks[0]!.snapshotId);
+ const original=driver.observe.bind(driver);driver.observe=async()=>({...await original(),treeComplete:false});
+ assert.equal((await executeCase(session,input)).verdict,'uncertain');assert.equal(driver.actions.length,0);
+ await session.close();
+});

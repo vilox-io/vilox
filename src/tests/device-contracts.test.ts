@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeTree} from '../device-kit/android-tree.js';
-import {parseElements} from '../device-kit/index.js';
-import {selectElements,resolveFresh,waitForTarget} from '../device-kit/locator.js';
+import {normalizeTree} from '../../packages/device/dist/android-tree.js';
+import {parseElements} from '../../packages/device/dist/index.js';
+import {selectElements,resolveFresh,waitForTarget} from '@vela/device/selectors';
 import {evaluate} from '../oracles.js';
 import {CheckSchema,type Observation} from '../contracts.js';
-import {deviceCapabilities} from '../device-kit/capabilities.js';
+import {deviceCapabilities} from '../../packages/device/dist/capabilities.js';
 const raw={text:'卡片',enabled:true,visible:true,bounds:[0,0,200,300],children:[{text:'下载',enabled:false,visible:true,bounds:[0,0,100,40],selected:false},{text:'隐藏',enabled:true,visible:false,bounds:[0,50,100,80]}]};
 const observation=():Observation=>({id:'obs',deviceId:'test',at:new Date().toISOString(),appId:'app.test',width:200,height:300,tree:'',treeComplete:true,treeScope:'visible-accessibility-windows',elements:normalizeTree(raw)});
 test('disabled control exists; unknown or truncated snapshots cannot prove absence',()=>{
@@ -44,7 +44,7 @@ test('prepared iOS devices support UI while network and physical recording stay 
 });
 
 test('unchanged local target tolerates unrelated screen animation but not local drift',async()=>{
- const {deflateSync}=await import('node:zlib');const {sameTargetRegion}=await import('../device-kit/pixels.js');
+ const {deflateSync}=await import('node:zlib');const {sameTargetRegion}=await import('../../packages/device/dist/pixels.js');
  function png(change:number){const header=Buffer.alloc(13);header.writeUInt32BE(200,0);header.writeUInt32BE(200,4);header[8]=8;header[9]=6;const rows=Buffer.alloc(200*801);if(change>=0)rows[Math.floor(change/200)*801+1+(change%200)*4]=255;const chunk=(name:string,data:Buffer)=>{const b=Buffer.alloc(data.length+12);b.writeUInt32BE(data.length,0);b.write(name,4);data.copy(b,8);return b};return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(rows)),chunk('IEND',Buffer.alloc(0))]);}
  assert.equal(sameTargetRegion(png(-1),png(0),.5,.5),true);
  assert.equal(sameTargetRegion(png(-1),png(20100),.5,.5),false);

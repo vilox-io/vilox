@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {IosDriver,wdaElements,physicalIosDevices,type WdaTransport} from '../device-kit/ios-wda.js';import {runtimeCapabilities} from '../device-kit/runtime-capabilities.js';import {runtimeProtocolVersion} from '../device-kit/runtime-contract.js';
+import {IosDriver,wdaElements,physicalIosDevices,type WdaTransport} from '../../packages/device/dist/ios-wda.js';import {runtimeCapabilities} from '../../packages/device/dist/runtime-capabilities.js';import {runtimeProtocolVersion} from '@vela/device/protocol';
 const device={id:'fixture-iphone',name:'fixture',platform:'ios' as const,kind:'physical' as const,status:'device'};
 function fixture(){let value='old',x=10;const calls:{method:string;route:string;body:any}[]=[];let closed=false;
 const field=()=>({type:'TextView',rawIdentifier:null,label:'search placeholder',value,rect:{x,y:100,width:100,height:40},isEnabled:'1',isVisible:'1'});
@@ -14,7 +14,24 @@ test('iOS discovery excludes simulator duplication and reports missing driver ex
 test('capabilities match protocol and do not invent an iOS back button',()=>{const c=runtimeCapabilities();assert.equal(c.protocolVersion,runtimeProtocolVersion);const commands:string[]=c.platforms.find(p=>p.platform==='ios')!.commands;assert.equal(commands.includes('back'),false);});
 
 test('iOS per-node visibility does not hide a visible child under a nonvisible AX container',async()=>{
- const {targetRect}=await import('../device-kit/viewport.js');const root:any={id:'root',visible:false,className:'Other',bounds:[0,0,390,844],clickable:false};const child:any={id:'field',parentId:'root',visible:true,enabled:true,className:'TextField',bounds:[32,278,370,313],clickable:true};const o:any={visibilityModel:'per-node',width:390,height:844,elements:[root,child]};assert.deepEqual(targetRect(child,o),child.bounds);assert.equal(targetRect(child,{...o,visibilityModel:'ancestor-clipped'}),undefined);
+ const {targetRect}=await import('../../packages/device/dist/viewport.js');const root:any={id:'root',visible:false,className:'Other',bounds:[0,0,390,844],clickable:false};const child:any={id:'field',parentId:'root',visible:true,enabled:true,className:'TextField',bounds:[32,278,370,313],clickable:true};const o:any={visibilityModel:'per-node',width:390,height:844,elements:[root,child]};assert.deepEqual(targetRect(child,o),child.bounds);assert.equal(targetRect(child,{...o,visibilityModel:'ancestor-clipped'}),undefined);
 });
 
 test('iOS URL navigation is bound to the observed App, rather than a system-wide open',async()=>{const f=fixture();await f.driver.launch('app.test');const o=await f.driver.observe({screenshot:false});await f.driver.act({type:'open_url',url:'bilibili://search',observationId:o.id},o);const request=f.calls.find(c=>c.route.endsWith('/url'));assert.deepEqual(request?.body,{url:'bilibili://search',bundleId:'app.test'});await f.driver.close();});
+
+test('iOS swipe duration controls pointer movement, not a long press; viewport endpoints stay in bounds',async()=>{
+ const f=fixture();await f.driver.launch('app.test');const o=await f.driver.observe({screenshot:false});
+ await f.driver.act({type:'swipe',observationId:o.id,fromX:1,fromY:1,toX:0,toY:0,durationMs:300},o);
+ const mutations=f.calls.filter(c=>c.route.endsWith('/actions'));assert.equal(mutations.length,1);
+ assert.deepEqual(mutations[0]!.body.actions[0].actions,[
+  {type:'pointerMove',duration:0,origin:'viewport',x:389,y:843},
+  {type:'pointerDown',button:0},
+  {type:'pointerMove',duration:300,origin:'viewport',x:0,y:0},
+  {type:'pointerUp',button:0},
+ ]);assert.equal(f.calls.some(c=>c.route.includes('dragfromtoforduration')),false);await f.driver.close();
+});
+test('iOS display changes reject coordinate gestures before dispatch',async()=>{
+ const f=fixture();await f.driver.launch('app.test');const o=await f.driver.observe({screenshot:false});
+ await assert.rejects(f.driver.act({type:'swipe',observationId:o.id,fromX:.5,fromY:.8,toX:.5,toY:.2,durationMs:300},{...o,width:844,height:390}),/display geometry changed/);
+ assert.equal(f.calls.some(c=>c.route.endsWith('/actions')),false);await f.driver.close();
+});

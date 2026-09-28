@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {selectElements,SelectorSchema} from '../device-kit/locator.js';
-import {scrollToTarget} from '../device-kit/scroll.js';
-import {targetRect} from '../device-kit/viewport.js';
+import {selectElements,SelectorSchema} from '@vela/device/selectors';
+import {scrollToTarget} from '../../packages/device/dist/scroll.js';
+import {targetRect} from '../../packages/device/dist/viewport.js';
 import type {Element,Observation} from '../contracts.js';
 const element=(id:string,parentId?:string,extra:Partial<Element>={}):Element=>({id,parentId,text:id,description:'',resourceId:id,className:'View',clickable:true,bounds:[0,0,100,100],...extra});
 const obs=(elements:Element[]):Observation=>({id:'o',deviceId:'d',appId:'a',at:new Date().toISOString(),width:100,height:200,elements,tree:''});
@@ -29,7 +29,7 @@ test('stuck list, cancellation and changed foreground never produce successful d
 });
 
 test('preview coalesces readers, caches frames, and rejects obsolete ownership',async()=>{
- const {registerPreview,simulatorPreview}=await import('../device-kit/preview.js');let captures=0;let resolve!:(b:Buffer)=>void;
+ const {registerPreview,simulatorPreview}=await import('../../packages/device/dist/preview.js');let captures=0;let resolve!:(b:Buffer)=>void;
  const close=registerPreview('preview-test','run',()=>{captures++;return new Promise(r=>{resolve=r})});
  const a=simulatorPreview('preview-test','run'),b=simulatorPreview('preview-test','run');assert.equal(captures,1);resolve(Buffer.from([255,216,255,217]));await Promise.all([a,b]);await simulatorPreview('preview-test','run');assert.equal(captures,1);assert.deepEqual(await simulatorPreview('preview-test','other'),{available:false});close();assert.deepEqual(await simulatorPreview('preview-test','run'),{available:false});
 });
@@ -40,12 +40,12 @@ test('machine device lease prevents two workspace roots claiming the same phone'
 });
 
 test('inspector derives a card-scoped selector instead of an arbitrary index',async()=>{
- const {suggestSelector}=await import('../device-kit/locator.js');const e=[element('card1',undefined,{text:'第一卡'}),element('card2',undefined,{text:'第二卡'}),element('b1','card1',{resourceId:'button',text:'下载'}),element('b2','card2',{resourceId:'button',text:'下载'})];
+ const {suggestSelector}=await import('@vela/device/selectors');const e=[element('card1',undefined,{text:'第一卡'}),element('card2',undefined,{text:'第二卡'}),element('b1','card1',{resourceId:'button',text:'下载'}),element('b2','card2',{resourceId:'button',text:'下载'})];
  const suggested=suggestSelector(e[3]!,e);assert.ok(suggested?.within);assert.deepEqual(selectElements(e,suggested).map(e=>e.id),['b2']);
 });
 
 test('WebView discovery includes same-UID App subprocesses but excludes name lookalikes',async()=>{
- const {createServer}=await import('node:http');const {AndroidWebViews}=await import('../device-kit/webview.js');
+ const {createServer}=await import('node:http');const {AndroidWebViews}=await import('../../packages/device/dist/webview.js');
  const server=createServer((_q,r)=>{r.setHeader('content-type','application/json');r.end(JSON.stringify([{type:'page',id:'page',url:'https://fixture.test',webSocketDebuggerUrl:'ws://localhost/devtools/page/page'}]));});await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const address=server.address() as {port:number};const forwarded:string[]=[];
  const transport={adb:async(args:string[])=>{if(args[0]==='forward'&&args[1]==='tcp:0'){forwarded.push(args[2]!);return Buffer.from(String(address.port));}return Buffer.from('');},shell:async(args:string[])=>Buffer.from(args[0]==='pidof'?'10':args[0]==='ps'?'PID UID NAME\n10 10001 app.test\n11 10001 app.test:ads\n12 10002 app.test:other\n13 10001 app.testing':'@webview_devtools_remote_10\n@webview_devtools_remote_11\n@webview_devtools_remote_12\n@webview_devtools_remote_13')};
  const view=new AndroidWebViews(transport,'device');try{assert.equal((await view.list('app.test')).length,2);assert.deepEqual(forwarded,['localabstract:webview_devtools_remote_10','localabstract:webview_devtools_remote_11']);}finally{await view.close();await new Promise<void>((r,j)=>server.close(e=>e?j(e):r()));}

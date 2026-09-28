@@ -1,0 +1,9 @@
+/** Capture integrations and adapter extension API. New test execution uses the root session SDK. */
+export * from './index.js';
+export * from './android-tree.js';
+export * from './ios-simulator.js';
+export * from './errors.js';
+export * from './screen-state.js';
+export * from './video-hub.js';
+export {DeviceLock} from './lease.js';
+export {wdaAvailable} from './ios-wda.js';

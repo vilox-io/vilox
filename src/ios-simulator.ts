@@ -1,1 +1,1 @@
-export * from './device-kit/ios-simulator.js';
+export * from '@vela/device/integration';

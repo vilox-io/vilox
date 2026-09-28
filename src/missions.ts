@@ -152,7 +152,7 @@ export class Missions {
    const unambiguousSeedRules=seedScenes.length===1?seedRules:[];
    if(m.autoData&&!m.discoveryRunIds.length&&!seedScenes.length){
     await this.stage(m,'exploring','探索实际功能，观察页面与接口，采集构造测试数据所需的真实响应');
-    await phase('discover',m.request+'\n围绕可执行设计探索一条代表性路径，记录真实页面、请求和响应。用 mtest_session_start 开始无验收结论的探索会话，最多 20 次操作。不要将当前实现当作预期。结束所有会话并提交 runIds。',{suiteId:m.executionSuiteId,captureNetwork:m.captureNetwork,configureDeviceProxy:m.captureNetwork});
+    await phase('discover',m.request+'\n围绕可执行设计探索一条代表性路径，记录真实页面、请求和响应。用 vela_session_start 开始无验收结论的探索会话，最多 20 次操作。不要将当前实现当作预期。结束所有会话并提交 runIds。',{suiteId:m.executionSuiteId,captureNetwork:m.captureNetwork,configureDeviceProxy:m.captureNetwork});
    }
    const generated=ready.filter(c=>c.design?.dataStrategy==='generated');
    if(generated.length&&!m.scenarioIds.length){
@@ -160,7 +160,7 @@ export class Missions {
     else{
      await this.stage(m,'data','从实测响应提取基准，按字段依赖生成独立数据；正常流程保留真实请求');
      try{
-      const t=await phase('variants',seedScenes.length?m.request+'\n本任务已有 task.seedInputs。不要把不同变体的规则拼成一个场景；按每个用例选择适用输入，用 mtest_read_seed 查看所需字段，再用 mtest_scenario_from_seed 为它生成独立场景。互补接口可组合，无需重新抓取或等待线上广告。也可根据固定用例和来源字段依据，用 mtest_create_scenario 为 generated 用例生成独立变体并绑定 caseIds；不得修改冻结预期。PB 保留原规则描述符和字段补丁语义；无法证明兼容时记录缺口。live 用例不绑定场景。':m.request+'\n仅为 design.dataStrategy=generated 的用例生成场景。读取探索流量，调用 mtest_baseline_from_flow 固定实际响应，再用 mtest_read_baseline 查看相关字段。播放页 View/AIRelateAsync 只在完整 gRPC 请求、成功响应、已绑定描述符及明确视频身份时支持 PB 字段补丁；场景保留上游原始 PB 的其他字段。广告位无需刷线上广告：框下无广告 View 用 mtest_underplayer_fixture 注入具备字段来源的 PB 卡；天马已抓到的 feed 请求用 mtest_feed_ad_fixture 在无广告卡位注入单卡并保留当前分页 idx；Story 已抓到的 pull=1、aid/cid 视频身份请求用 mtest_story_ad_fixture 在无广告 item 注入，不伪造 idx。每个字段变体独立成场景，绑定冻结用例；暂停、结束半屏、搜索、热门、动态、评论主列表、空间、PGC、Story 优选/子卡、已触发的 UGC 弹幕和已捕获的直播 banner_v1 请先读取 contracts.placementRecipes，再按范围调用 mtest_placement_fixture。开屏/TopView 使用 mtest_splash_fixture 配对同一次探索的 list/show 数据，明确测试订单 ID 和秒级窗口；不要假装已处理素材下载或本地频控。其他场景不能用无依据的补丁冒充已支持。无法证明字段关系或缺少合格素材时记录具体缺口。live 用例不要绑定场景。',{suiteId:m.executionSuiteId,evidenceRunIds:m.discoveryRunIds,rules:unambiguousSeedRules});
+      const t=await phase('variants',seedScenes.length?m.request+'\n本任务已有 task.seedInputs。不要把不同变体的规则拼成一个场景；按每个用例选择适用输入，用 vela_read_seed 查看所需字段，再用 vela_scenario_from_seed 为它生成独立场景。互补接口可组合，无需重新抓取或等待线上广告。也可根据固定用例和来源字段依据，用 vela_create_scenario 为 generated 用例生成独立变体并绑定 caseIds；不得修改冻结预期。PB 保留原规则描述符和字段补丁语义；无法证明兼容时记录缺口。live 用例不绑定场景。':m.request+'\n仅为 design.dataStrategy=generated 的用例生成场景。读取探索流量，调用 vela_baseline_from_flow 固定实际响应，再用 vela_read_baseline 查看相关字段。播放页 View/AIRelateAsync 只在完整 gRPC 请求、成功响应、已绑定描述符及明确视频身份时支持 PB 字段补丁；场景保留上游原始 PB 的其他字段。广告位无需刷线上广告：框下无广告 View 用 vela_underplayer_fixture 注入具备字段来源的 PB 卡；天马已抓到的 feed 请求用 vela_feed_ad_fixture 在无广告卡位注入单卡并保留当前分页 idx；Story 已抓到的 pull=1、aid/cid 视频身份请求用 vela_story_ad_fixture 在无广告 item 注入，不伪造 idx。每个字段变体独立成场景，绑定冻结用例；暂停、结束半屏、搜索、热门、动态、评论主列表、空间、PGC、Story 优选/子卡、已触发的 UGC 弹幕和已捕获的直播 banner_v1 请先读取 contracts.placementRecipes，再按范围调用 vela_placement_fixture。开屏/TopView 使用 vela_splash_fixture 配对同一次探索的 list/show 数据，明确测试订单 ID 和秒级窗口；不要假装已处理素材下载或本地频控。其他场景不能用无依据的补丁冒充已支持。无法证明字段关系或缺少合格素材时记录具体缺口。live 用例不要绑定场景。',{suiteId:m.executionSuiteId,evidenceRunIds:m.discoveryRunIds,rules:unambiguousSeedRules});
       m.scenarioIds=t.scenarioIds??[];
      }catch(e:any){guard();m.gaps.push('数据准备受阻：'+e.message);}
     }

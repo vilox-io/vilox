@@ -4,7 +4,7 @@ import {AndroidDriver} from '../devices.js';
 const device={id:'fake',name:'fixture',platform:'android' as const,kind:'physical' as const,status:'device'};
 const xml='<?xml version="1.0"?><hierarchy><node text="Search" class="Button" resource-id="search" clickable="true" bounds="[0,0][100,40]"/></hierarchy>';
 function png(){const b=Buffer.alloc(24);Buffer.from('89504e470d0a1a0a','hex').copy(b);b.writeUInt32BE(100,16);b.writeUInt32BE(200,20);return b;}
-function unlockedDriver(){const driver=new AndroidDriver(device);driver.screenState=async()=>({locked:false});return driver;}
+function unlockedDriver(){const driver=new AndroidDriver(device,'legacy-system');driver.screenState=async()=>({locked:false});return driver;}
 test('Portal and helper node formats preserve target identity and explicit hidden state',()=>{
  const nodes=[{text:'搜索',resourceId:'search',className:'Button',isClickable:true,boundsInScreen:{left:0,top:0,right:100,bottom:40}},{text:'hidden',visible:false,rect:{x:0,y:0,width:20,height:20}}];
  const tree=portalTree('Row: 0 result='+JSON.stringify({data:{a11y_tree:nodes}}));
@@ -13,7 +13,7 @@ test('Portal and helper node formats preserve target identity and explicit hidde
 test('stream fallback never installs helpers or changes accessibility settings',async()=>{
  const commands:string[][]=[];
  const transport={async adb(args:string[]){commands.push(args);throw new Error('No adb fallback expected')},async shell(args:string[]){commands.push(args);return Buffer.from(args[0]==='pm'?'package:app.test':xml+'\nUI hierarchy dumped');}};
- const reader=new AndroidTreeReader(transport,'fake');const result=await reader.read();assert.equal(result.source,'uiautomator-stream');assert.equal(result.raw,xml);
+ const reader=new AndroidTreeReader(transport,'fake',false,'legacy-system');const result=await reader.read();assert.equal(result.source,'uiautomator-stream');assert.equal(result.raw,xml);
  assert.ok(commands.every(c=>!c.includes('install')&&!c.includes('put')));await reader.close();
 });
 test('ordinary semantic observation skips screenshot when current display geometry is available',async()=>{
@@ -57,7 +57,7 @@ test('explicit external helper socket returns tree and removes only its own forw
 test('confirmed nonstreaming devices do not pay for a second dump every observation',async()=>{
  let stream=0,files=0;
  const transport={async adb(args:string[]){if(args[0]==='exec-out')return Buffer.from(xml);throw new Error('Unexpected adb')},async shell(args:string[]){if(args[0]==='pm')return Buffer.from('');if(args.includes('/dev/tty')){stream++;return Buffer.from('UI hierchary dumped to: /dev/tty');}if(args[0]==='uiautomator')files++;return Buffer.alloc(0)}};
- const reader=new AndroidTreeReader(transport,'fake');await reader.read();const second=await reader.read();assert.equal(stream,1);assert.equal(files,2);assert.equal(second.source,'uiautomator-file');assert.ok(second.warnings.some(w=>w.includes('已确认')));
+ const reader=new AndroidTreeReader(transport,'fake',false,'legacy-system');await reader.read();const second=await reader.read();assert.equal(stream,1);assert.equal(files,2);assert.equal(second.source,'uiautomator-file');assert.ok(second.warnings.some(w=>w.includes('已确认')));
 });
 
 test('Portal cached degraded snapshots cannot become current device evidence',()=>{
@@ -89,7 +89,7 @@ test('MTest helper supplies window and geometry without extra dumpsys or screens
 
 test('failed streaming collection never starts a second idle-dependent dump',async()=>{
  const calls:string[][]=[];
- const reader=new AndroidTreeReader({async adb(){throw Error('Unexpected adb')},async shell(args,timeout){calls.push(args);if(args[0]==='pm')return Buffer.from('');assert.equal(timeout,6000);throw Error('timeout');}},'fake');
+ const reader=new AndroidTreeReader({async adb(){throw Error('Unexpected adb')},async shell(args,timeout){calls.push(args);if(args[0]==='pm')return Buffer.from('');assert.equal(timeout,6000);throw Error('timeout');}},'fake',false,'legacy-system');
  await assert.rejects(reader.read(),/不重复启动/);
  assert.equal(calls.filter(args=>args[0]==='uiautomator').length,1);
 });
@@ -132,6 +132,6 @@ test('default device backend never silently uses Goblin or Portal collectors',as
  const calls:string[][]=[];
  const transport={async adb(args:string[]){calls.push(args);throw Error('unexpected external socket');},async shell(args:string[]){calls.push(args);if(args[0]==='pm')return Buffer.from('package:com.bilibili.goblinx\npackage:com.mobilerun.portal');if(args[0]==='uiautomator')return Buffer.from(xml);throw Error('unexpected external collector probe');}};
  const reader=new AndroidTreeReader(transport,'independent');
- const result=await reader.read();assert.equal(result.source,'uiautomator-stream');
+ await assert.rejects(reader.read(),/no automatic backend switch/);
  assert.ok(calls.every(args=>!['content','settings','forward'].includes(args[0]!)));await reader.close();
 });

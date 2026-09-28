@@ -1,0 +1,12 @@
+import {mkdir,writeFile} from 'node:fs/promises';
+import {z} from 'zod';
+import {rpcOperations,RpcResponse} from '@vela/device/protocol';
+import {runtimeProtocolVersion} from '@vela/device/protocol';
+import {RegressionSuite} from '@vela/wright';
+import {ProxyRule} from '../dist/traffic/managed-proxy.js';
+const directory=new URL('../packages/contracts/',import.meta.url);
+await mkdir(directory,{recursive:true});
+const schema={$schema:'https://json-schema.org/draft/2020-12/schema',title:`Vela Device Protocol v${runtimeProtocolVersion}`,oneOf:Object.entries(rpcOperations).map(([method,operation])=>({type:'object',additionalProperties:false,required:['jsonrpc','id','method',...(operation.schema.safeParse({}).success?[]:['params'])],properties:{jsonrpc:{const:'2.0'},id:{anyOf:[{type:'string',minLength:1,maxLength:160},{type:'integer',minimum:-9007199254740991,maximum:9007199254740991},{type:'null'}]},method:{const:method},params:z.toJSONSchema(operation.schema,{io:'input'})}}))};
+await writeFile(new URL('device-protocol.schema.json',directory),JSON.stringify(schema,null,2)+'\n');
+await writeFile(new URL('device-response.schema.json',directory),JSON.stringify(z.toJSONSchema(RpcResponse),null,2)+'\n');
+for(const [name,contract] of [['regression-suite',RegressionSuite],['proxy-rule',ProxyRule]])await writeFile(new URL(name+'.schema.json',directory),JSON.stringify(z.toJSONSchema(contract,{io:'input'}),null,2)+'\n');

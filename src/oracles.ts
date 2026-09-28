@@ -1,5 +1,5 @@
 import {parseExactJSON,exactNumberLiteral} from './exact-json.js';
-import {selectElements} from './device-kit/locator.js';
+import {selectElements} from '@vela/device/selectors';
 import { isDeepStrictEqual } from 'node:util';
 import type { Check, CheckResult, NetworkFlow, Observation } from './contracts.js';
 import { getField } from './scenarios.js';

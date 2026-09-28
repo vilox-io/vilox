@@ -1,1 +1,1 @@
-export * from './device-kit/android-tree.js';
+export * from '@vela/device/integration';

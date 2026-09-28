@@ -1,9 +1,9 @@
-import {SelectorSchema} from './device-kit/locator.js';
+import {SelectorSchema} from '@vela/device/selectors';
 import { z } from 'zod';
 import { placementById } from './placements.js';
-import {Platform,type Device} from './device-kit/contracts.js';
-export {Platform,DeviceSchema,ActionSchema} from './device-kit/contracts.js';
-export type {Device,Element,Observation,Action} from './device-kit/contracts.js';
+import {Platform,type Device} from '@vela/device/protocol';
+export {Platform,DeviceSchema,ActionSchema} from '@vela/device/protocol';
+export type {Device,Element,Observation,Action} from '@vela/device/protocol';
 
 export const ModelConfigSchema = z.object({
   kind: z.enum(['host', 'openai']).default('host'),

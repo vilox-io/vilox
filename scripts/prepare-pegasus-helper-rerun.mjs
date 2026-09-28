@@ -1,5 +1,5 @@
 import {readFile,writeFile} from 'node:fs/promises';import path from 'node:path';import {id} from '../dist/store.js';
-const home=process.env.MTEST_HOME;if(!home)throw new Error('MTEST_HOME required');
+const home=process.env.VELA_HOME;if(!home)throw new Error('VELA_HOME required');
 const files=['artifacts/pegasus-full-results.json','artifacts/pegasus-full-followup-results.json'];
 const previous=await Promise.all(files.map(async f=>JSON.parse(await readFile(f,'utf8'))));
 if(previous.some(m=>m.status==='running'||!m.executionEndedAt))throw new Error('Device campaign still active');

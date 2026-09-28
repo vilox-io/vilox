@@ -8,3 +8,12 @@ test('unchanged frontend cannot conceal changed backend or device executables',a
  await writeFile(path.join(root,'server.js'),'v1');await writeFile(path.join(root,'helper.apk'),'helper2');assert.notEqual(await runtimeIdentity(root,native),original);
  assert.notEqual(await runtimeIdentity(root,{helper:path.join(root,'missing.apk')}),original);
 });
+test('split device and Wright implementations participate in the service identity',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-build-layers-'));
+ const dist=path.join(root,'app'),device=path.join(root,'device'),wright=path.join(root,'wright');
+ for(const dir of [dist,device,wright])await mkdir(dir);
+ await writeFile(path.join(dist,'server.js'),'app');await writeFile(path.join(device,'sdk.js'),'device1');await writeFile(path.join(wright,'execute.js'),'wright1');
+ const packages={device,wright},original=await runtimeIdentity(dist,{},packages);
+ await writeFile(path.join(device,'sdk.js'),'device2');assert.notEqual(await runtimeIdentity(dist,{},packages),original);
+ await writeFile(path.join(device,'sdk.js'),'device1');await writeFile(path.join(wright,'execute.js'),'wright2');assert.notEqual(await runtimeIdentity(dist,{},packages),original);
+});

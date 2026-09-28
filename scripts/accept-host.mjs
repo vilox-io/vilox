@@ -1,5 +1,5 @@
 import {startServer} from '../dist/server.js';import {Store} from '../dist/store.js';import {writeFile} from 'node:fs/promises';
-const root=process.env.MTEST_HOME;if(!root)throw new Error('Set MTEST_HOME explicitly');
+const root=process.env.VELA_HOME;if(!root)throw new Error('Set VELA_HOME explicitly');
 const serial=process.env.MTEST_DEVICE;if(!serial)throw new Error('Set MTEST_DEVICE explicitly');
 const store=new Store(root),previous=await store.get('runtime','service').catch(()=>null);
 const app=await startServer(root),service=app.service;

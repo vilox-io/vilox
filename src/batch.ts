@@ -1,8 +1,8 @@
 import {z} from 'zod';
 import type {Element} from './contracts.js';
-import {SelectorSchema} from './device-kit/locator.js';
-export {SelectorSchema,selectElements} from './device-kit/locator.js';
-export type {Selector} from './device-kit/locator.js';
+import {SelectorSchema} from '@vela/device/selectors';
+export {SelectorSchema,selectElements} from '@vela/device/selectors';
+export type {Selector} from '@vela/device/selectors';
 const target={selector:SelectorSchema,timeoutMs:z.number().int().min(0).max(10000).default(3000)};
 export const BatchStepsSchema=z.array(z.discriminatedUnion('type',[
  z.object({type:z.literal('scroll_to'),selector:SelectorSchema,container:SelectorSchema,direction:z.enum(['up','down','left','right']).default('up'),maxSwipes:z.number().int().min(0).max(20).default(8),timeoutMs:z.number().int().min(1).max(40000).default(20000)}).strict(),

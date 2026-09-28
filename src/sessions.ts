@@ -1,11 +1,11 @@
 import {bindChecks} from './check-bindings.js';
-import {videoFrameWindow} from './device-kit/video-hub.js';
+import {videoFrameWindow} from '@vela/device/integration';
 import {checkWindow,windowFlows} from './check-window.js';
 import {setTimeout as delay} from 'node:timers/promises';
-import {TargetChangedError} from './device-kit/errors.js';
-import {scrollToTarget} from './device-kit/scroll.js';
-import {WebViewAction} from './device-kit/webview.js';
-import {waitForTarget} from './device-kit/locator.js';
+import {TargetChangedError} from '@vela/device/integration';
+import {scrollToTarget} from '@vela/device/integration';
+import {WebViewAction} from '@vela/device/integration';
+import {waitForTarget} from '@vela/device/selectors';
 import {BatchStepsSchema} from './batch.js';
 import type { Element, Action, Check, CheckResult, Device, Observation, Project, RunRecord, TestCase, Scenario } from './contracts.js';
 import { aggregate } from './contracts.js';

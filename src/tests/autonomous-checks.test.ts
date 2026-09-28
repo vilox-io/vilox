@@ -36,6 +36,6 @@ test('timed visual checks use observation time rather than delayed model complet
  const value=checkWindow(check,'2026-09-27T00:00:00Z',events,Date.parse('2026-09-27T00:00:21Z'))!;assert.equal(value.start,Date.parse('2026-09-27T00:00:01Z'));assert.equal(value.elapsedMs,20000);
 });
 test('timed video evidence refuses missing windows, gaps and recording epochs',async()=>{
- const {selectVideoWindow}=await import('../device-kit/video-hub.js');const start=Date.parse('2026-09-27T00:00:00Z');const frames=Array.from({length:28},(_,i)=>({image:Buffer.from('test'),at:new Date(start+i*200).toISOString(),mime:'image/jpeg',epoch:1}));
+ const {selectVideoWindow}=await import('../../packages/device/dist/video-hub.js');const start=Date.parse('2026-09-27T00:00:00Z');const frames=Array.from({length:28},(_,i)=>({image:Buffer.from('test'),at:new Date(start+i*200).toISOString(),mime:'image/jpeg',epoch:1}));
  assert.equal(selectVideoWindow(frames,start,start+5000).available,true);assert.equal(selectVideoWindow(frames.slice(10),start,start+5000).available,false);assert.equal(selectVideoWindow(frames.map((f,i)=>({...f,epoch:i>20?2:1})),start,start+5000).available,false);assert.equal(selectVideoWindow(frames.filter((_,i)=>i<3||i>15),start,start+5000).available,false);
 });

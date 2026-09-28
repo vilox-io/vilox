@@ -1,10 +1,10 @@
 import {mkdtemp} from 'node:fs/promises';
 import os from 'node:os';import path from 'node:path';
-import {DeviceRuntime} from '../../device-kit/runtime.js';
-import type {Driver} from '../../device-kit/driver.js';
-import type {Action,Device,Observation,Element} from '../../device-kit/contracts.js';
-import {ActionRejectedError} from '../../device-kit/errors.js';
-import {id} from '../../device-kit/identity.js';
+import {DeviceRuntime} from '../../../packages/device/dist/runtime.js';
+import type {Driver} from '../../../packages/device/dist/driver.js';
+import type {Action,Device,Observation,Element} from '@vela/device/protocol';
+import {ActionRejectedError} from '../../../packages/device/dist/errors.js';
+import {id} from '../../../packages/device/dist/identity.js';
 
 export class LocalDriver implements Driver {
   actions:Action[]=[];reads=0;launches=0;closed=false;appId='tv.danmaku.bili';complete=true;enabled=true;

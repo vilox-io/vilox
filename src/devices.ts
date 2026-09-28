@@ -1,2 +1,2 @@
-export * from './device-kit/index.js';
-export {DeviceLock} from './device-kit/lease.js';
+export * from '@vela/device/integration';
+export {DeviceLock} from '@vela/device/integration';

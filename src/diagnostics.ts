@@ -1,8 +1,8 @@
 import {AndroidTreeReader} from './android-tree.js';
 import {AndroidDriver} from './devices.js';
 import {devices,adbPath,runCommand} from './devices.js';
-import {deviceCapabilities} from './device-kit/capabilities.js';
-import {iosHelperAvailable} from './device-kit/ios-simulator.js';
+import {deviceCapabilities} from '@vela/device/integration';
+import {wdaAvailable} from '@vela/device/integration';
 export async function doctor(){
  const tools=await Promise.all(([
   ['ffmpeg',process.env.MTEST_FFMPEG_PATH??'ffmpeg',['-version']],['adb',await adbPath(),['version']],['xcode','xcodebuild',['-version']],['hdc',process.env.MTEST_HDC_PATH??'hdc',['-v']],
@@ -19,7 +19,7 @@ export async function doctor(){
    catch(error){checks.push({name:'collector',status:'unavailable',detail:error instanceof Error?error.message:String(error)});}
    finally{await reader.close().catch(()=>{});await driver.close();}
    checks.push({name:'certificate' ,status:'not_checked',detail:'是否可信需通过本次代理 HTTPS 试验验证，不能由已安装证书推断'});
-  }else if(device.platform==='ios')checks.push({name:'runner',status:await iosHelperAvailable()?'ready':'unavailable',detail:'模拟器 Runner 构建产物；真机签名与连接另行验证'});
+  }else if(device.platform==='ios')checks.push({name:'runner',status:await wdaAvailable(device.kind)?'ready':'unavailable',detail:'WDA 构建产物；实际签名、信任与连接需单独验证'});
   return{device,capabilities:deviceCapabilities(device),checks};
  }));
  return{schema:'mtest-doctor-v1',at:new Date().toISOString(),tools,devices:details};

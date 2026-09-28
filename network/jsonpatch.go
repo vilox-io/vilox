@@ -316,3 +316,9 @@ func exactJSONBytes(raw []byte) ([]byte, error) {
 	}
 	return json.Marshal(value)
 }
+
+// PatchJSON applies a validated immutable patch for independent proxy workers.
+// It returns new bytes and preserves JSON numeric values without float conversion.
+func PatchJSON(raw []byte, patches []PBPatch) ([]byte, error) {
+	return patchJSON(raw, patches)
+}

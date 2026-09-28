@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,readFile} from 'node:fs/promises';
+import {createServer,request} from 'node:http';
+import {gzipSync} from 'node:zlib';
+import path from 'node:path';
+import os from 'node:os';
+import {ManagedProxy} from '../traffic/managed-proxy.js';
+const python=process.env.MTEST_PROXY_PYTHON;
+function through(port:number,url:string){return new Promise<{status:number;body:string}>((resolve,reject)=>{const req=request({host:'127.0.0.1',port,path:url,headers:{host:new URL(url).host}},res=>{const parts:Buffer[]=[];res.on('data',b=>parts.push(b));res.on('end',()=>resolve({status:res.statusCode!,body:Buffer.concat(parts).toString()}));});req.on('error',reject);req.end();});}
+test('two managed proxy processes isolate rules, preserve exact JSON integers, and capture original and patched bodies',{skip:!python?'Set MTEST_PROXY_PYTHON to a Python 3.12 environment with services/proxy/requirements.txt':false},async t=>{
+ const directory=await mkdtemp(path.join(os.tmpdir(),'mtest-proxy-real-'));let upstreamCalls=0;
+ const origin=createServer((_req,res)=>{upstreamCalls++;res.setHeader('content-type','application/json');res.end('{"id":9007199254740993,"title":"original"}');});
+ await new Promise<void>(r=>origin.listen(0,'127.0.0.1',r));t.after(()=>new Promise<void>(r=>origin.close(()=>r())));
+ const originPort=(origin.address() as import('node:net').AddressInfo).port;
+ const common={pythonPath:python!,codecPath:path.resolve('bin/mtest-codec'),caDirectory:path.join(directory,'ca')};
+ const a=await ManagedProxy.start({...common,directory:path.join(directory,'a'),scope:{deviceId:'device-a',runId:'run-a',attemptId:'a1'},rulesJSON:'[{"id":"patch","host":"127.0.0.1","method":"GET","path":"/data","kind":"json.patch","patches":[{"op":"replace","path":"/title","value":"changed"},{"op":"replace","path":"/id","value":9007199254740995}]}]'});
+ t.after(()=>a.close());
+ const b=await ManagedProxy.start({...common,directory:path.join(directory,'b'),scope:{deviceId:'device-b',runId:'run-b',attemptId:'b1'},rulesJSON:JSON.stringify([{id:'local',host:'127.0.0.1',method:'GET',path:'/data',kind:'respond',bodyBase64:Buffer.from('{"title":"local"}').toString('base64')}])});
+ t.after(()=>b.close());
+ const url=`http://127.0.0.1:${originPort}/data`;
+ const [ra,rb]=await Promise.all([through(a.port,url),through(b.port,url)]);
+ assert.equal(ra.status,200);assert.match(ra.body,/9007199254740995/);assert.match(ra.body,/changed/);
+ assert.equal(rb.body,'{"title":"local"}');assert.equal(upstreamCalls,1);
+ const ea=await a.events(),eb=await b.events();assert.ok(ea.every(e=>e.scope.runId==='run-a'));assert.ok(eb.every(e=>e.scope.runId==='run-b'));
+ const hit=ea.find(e=>e.kind==='mock_hit');assert.ok(hit.original.sha256);assert.notEqual(hit.original.sha256,hit.body.sha256);
+ const original=await readFile(path.join(a.directory,'blobs',hit.original.sha256),'utf8');assert.match(original,/9007199254740993/);
+ assert.ok(ea.some(e=>e.kind==='response'&&e.captureComplete));assert.ok(eb.some(e=>e.kind==='mock_hit'&&e.local));
+ await a.close();await b.close();assert.equal((await a.events()).at(-1).kind,'stopped');
+});
+
+test('TLS HTTP2 unary gRPC patch preserves trailers and records schema-bound evidence',{skip:!python?'Requires pinned proxy Python environment':false},async t=>{
+ const {writeFile}=await import('node:fs/promises');const {execFile,spawn}=await import('node:child_process');const {promisify}=await import('node:util');const {createSecureServer,connect}=await import('node:http2');const tls=await import('node:tls');
+ const directory=await mkdtemp(path.join(os.tmpdir(),'mtest-proxy-h2-')),key=path.join(directory,'server.key'),cert=path.join(directory,'server.crt');
+ await promisify(execFile)('/usr/bin/openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=localhost','-addext','subjectAltName=IP:127.0.0.1,DNS:localhost']);
+ const schema=path.join(directory,'test.proto');await writeFile(schema,'syntax="proto3";package fixture;message Msg{string label=1;}service API{rpc Get(Msg)returns(Msg);}');
+ const hash=await new Promise<string>((resolve,reject)=>{const child=spawn(path.resolve('bin/mtest-codec'),['--schema',schema]);let data='';child.stdout.on('data',b=>data+=b);child.once('error',reject);child.once('exit',code=>{if(code!==0)reject(Error('codec failed'));else resolve(JSON.parse(data).schemaHash);});child.stdin.end('{"version":1,"id":"probe","operation":"health"}\n');});
+ const origin=createSecureServer({key:await readFile(key),cert:await readFile(cert)});
+ origin.on('stream',raw=>{const stream=raw as import('node:http2').ServerHttp2Stream;stream.respond({':status':200,'content-type':'application/grpc'},{waitForTrailers:true});stream.on('wantTrailers',()=>stream.sendTrailers({'grpc-status':'0'}));stream.end(Buffer.from([0,0,0,0,3,10,1,97]));});
+ await new Promise<void>(r=>origin.listen(0,'127.0.0.1',r));t.after(()=>new Promise<void>(r=>origin.close(()=>r())));
+ const originPort=(origin.address() as import('node:net').AddressInfo).port;
+ const proxy=await ManagedProxy.start({pythonPath:python!,codecPath:path.resolve('bin/mtest-codec'),caDirectory:path.join(directory,'ca'),upstreamCAPath:cert,schemaPath:schema,directory:path.join(directory,'run'),scope:{deviceId:'fixture',runId:'h2',attemptId:'one'},rulesJSON:JSON.stringify([{id:'grpc',host:'127.0.0.1',method:'POST',path:'/fixture.API/Get',kind:'grpc.patch',schemaHash:hash,patches:[{op:'replace',path:'/label',value:'b'}]}])});t.after(()=>proxy.close());
+ const ca=await readFile(path.join(directory,'ca','mitmproxy-ca-cert.pem'));
+ const socket=await new Promise<import('node:net').Socket>((resolve,reject)=>{const req=request({host:'127.0.0.1',port:proxy.port,method:'CONNECT',path:`127.0.0.1:${originPort}`});req.on('connect',(res,socket)=>res.statusCode===200?resolve(socket):reject(Error('CONNECT failed')));req.on('error',reject);req.end();});
+ const secure=tls.connect({socket,ca,servername:'localhost',ALPNProtocols:['h2']});
+ const client=connect(`https://localhost:${originPort}`,{createConnection:()=>secure});t.after(()=>client.destroy());
+ const outcome=await new Promise<{body:Buffer;status:unknown;trailers:unknown}>((resolve,reject)=>{const stream=client.request({':method':'POST',':path':'/fixture.API/Get','content-type':'application/grpc'});const chunks:Buffer[]=[];let status:unknown,trailers:unknown;stream.on('response',headers=>status=headers[':status']);stream.on('trailers',headers=>trailers=headers['grpc-status']);stream.on('data',b=>chunks.push(Buffer.from(b)));stream.once('error',reject);client.once('error',reject);stream.on('end',()=>resolve({body:Buffer.concat(chunks),status,trailers}));stream.end(Buffer.from([0,0,0,0,0]));});
+ assert.equal(outcome.status,200);assert.deepEqual(outcome.body,Buffer.from([0,0,0,0,3,10,1,98]));assert.equal(outcome.trailers,'0');
+ const events=await proxy.events();assert.ok(events.some(e=>e.kind==='mock_hit'&&e.ruleId==='grpc'));assert.ok(events.some(e=>e.kind==='response'&&e.trailers.some((x:string[])=>x[0]==='grpc-status'&&x[1]==='0')));
+ client.destroy();await proxy.close();
+});

@@ -1,7 +1,7 @@
 // Extract selected case semantics and clone fixtures; never import or execute legacy pytest.
 import {readFile,writeFile,mkdir} from 'node:fs/promises';import path from 'node:path';import {fileURLToPath} from 'node:url';
 import {Store,id,bytesHash} from '../dist/store.js';import {ProjectSchema,SuiteSchema} from '../dist/contracts.js';import {parseSource} from '../dist/intake.js';import {createScenario} from '../dist/scenarios.js';
-const root=process.env.MTEST_HOME;if(!root)throw new Error('Set MTEST_HOME');const store=new Store(root);await store.init();
+const root=process.env.VELA_HOME;if(!root)throw new Error('Set VELA_HOME');const store=new Store(root);await store.init();
 const legacy=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../work/gradation-air-audit');
 const project=ProjectSchema.parse({id:'bilibili-pegasus-ten',name:'哔哩哔哩 · 天马10例',appId:'tv.danmaku.bili',context:'从 gradation_air ca0208e 的十条 Android 天马 case 提取。保留原业务断言，独立 Mock 和本地计费回执。仅客户端验证；旧 fixture 与当前包兼容性须运行确认。',timeoutSeconds:180,maxActions:30});await store.put('projects',project.id,project);
 const sourceCode=await readFile(path.join(legacy,'tests/ad/Android/test_feed_Android.py'),'utf8');

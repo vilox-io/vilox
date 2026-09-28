@@ -3,11 +3,11 @@ import {mkdtemp} from 'node:fs/promises';import path from 'node:path';import os 
 import {execFile} from 'node:child_process';import {promisify} from 'node:util';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-import {startDeviceDaemon} from '../device-kit/daemon.js';
-import {DeviceClient} from '../device-kit/client.js';
-import {DeviceSessionClient} from '../device-kit/sdk.js';
-import {id} from '../device-kit/identity.js';
-import type {Device} from '../device-kit/contracts.js';
+import {startDeviceDaemon} from '../../packages/device/dist/daemon.js';
+import {DeviceClient} from '@vela/device/client';
+import {DeviceSessionClient} from '@vela/device';
+import {id} from '../../packages/device/dist/identity.js';
+import type {Device} from '@vela/device/protocol';
 import {LocalDriver} from './support/device-runtime-fixture.js';
 const exec=promisify(execFile);
 
@@ -18,7 +18,7 @@ test('SDK, CLI and MCP connect to the same runtime without a test project or mod
   const sdk=new DeviceClient(root);let mcp:Client|undefined;
   try{
     const opened=await sdk.call('open',{deviceId:device.id,appId:driver.appId,owner:'SDK fixture'});
-    const cli=path.resolve('dist/device-kit/device-cli.js');
+    const cli=path.resolve('packages/device/dist/device-cli.js');
     const result=await exec(process.execPath,[cli,'sessions','--home',root]);
     assert.equal(JSON.parse(result.stdout).result[0].id,opened.id);
     mcp=new Client({name:'local-device-test',version:'1'});
@@ -34,7 +34,7 @@ test('SDK, CLI and MCP connect to the same runtime without a test project or mod
     const history=await sdk.call('history',{sessionId:opened.id});assert.equal(history.length,2);
     const session=new DeviceSessionClient(sdk,opened);
     await session.locator({text:'下载',within:{text:'测试卡片'}}).tap();assert.equal(driver.actions.length,2);
-    const direct=await exec(process.execPath,[cli,'tap','--home',root,'--session',opened.id,'--text','下载','--within','{"text":"测试卡片"}','--request','cli-direct']);
+    const direct=await exec(process.execPath,[cli,'click','--home',root,'--session-id',opened.id,'--text','下载','--within','{"text":"测试卡片"}','--request','cli-direct']);
     const directResult=JSON.parse(direct.stdout);assert.equal(directResult.status,'completed');assert.equal(directResult.requestId,'cli-direct');assert.equal(driver.actions.length,3);
     const failed=await mcp.callTool({name:'device_wait',arguments:{sessionId:opened.id,selector:{text:'missing'},timeoutMs:100}});
     assert.equal(failed.isError,true);assert.equal(JSON.parse((failed.content as any[])[0].text).status,'rejected');assert.equal(driver.actions.length,3);

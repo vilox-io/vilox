@@ -11,13 +11,13 @@ import {proposeReference,approveReference,compareVersion,reviewComparisonFrame} 
 import {ensureBilibiliWorkspace,configureBilibili,requireBilibili} from './bilibili-workspace.js';
 import {saveSceneAsset,sceneAsset,libraryBundle,importLibraryBundle} from './scene-library.js';
 import {capturedMock} from './debug-mock.js';
-import {androidScreenState} from './device-kit/screen-state.js';
+import {androidScreenState} from '@vela/device/integration';
 import {coldStartForCase} from './case-startup.js';
 import {createSplashScenario,splashRecipeContract} from './splash-recipes.js';
 import {placementRecipes,createPlacementScenario,type RecipePlacement} from './placement-recipes.js';
 import {PlanningBatchSchema,validatePlanningBatch} from './planning.js';
 import {parseExactJSON,stringifyExactJSON} from './exact-json.js';
-import {devicePreview} from './device-kit/video-hub.js';
+import {devicePreview} from '@vela/device/integration';
 import {doctor,timingReport} from './diagnostics.js';
 import {ContextBridge} from './context-bridge.js';
 import {Missions,type Mission} from './missions.js';
@@ -92,7 +92,7 @@ export class Service {
     for(const w of workflows){const task=tasks.find(t=>t.id===w.activeTaskId);w.runIds=[...new Set([...w.runIds,...(task?.ownedRunIds??[])])];if(w.status==='running'&&w.runIds.length){const events=await this.store.events(w.runIds.at(-1));w.latestObservation=events.filter(e=>e.type==='observation'&&(e.data as any)?.screenshot).at(-1)?.data;}}
     const missions=await this.store.list<any>('missions');for(const m of missions){
       const task=tasks.find(t=>t.id===m.activeTaskId);m.liveRunIds=task?.ownedRunIds??[];
-      if(m.status==='running'&&task){const events=await this.store.events(task.id);const calls=events.filter(e=>e.type==='host_event'&&(e.data as any)?.item?.type==='mcp_tool_call');const last=calls.at(-1);const item=(last?.data as any)?.item;const labels:Record<string,string>={mtest_read_source:'阅读需求材料',mtest_source_image:'查看需求参考图',mtest_repository:'核对代码版本',mtest_search_code:'查找相关实现',mtest_read_code:'阅读代码与字段消费',mtest_save_analysis:'保存测试分析',mtest_save_suite:'保存测试设计',mtest_baseline_from_flow:'固定实测数据基准',mtest_create_scenario:'生成独立测试数据',mtest_underplayer_fixture:'注入框下广告素材',mtest_feed_ad_fixture:'注入天马广告素材',mtest_story_ad_fixture:'注入 Story 广告素材',mtest_placement_fixture:'按广告位构造受保护数据',mtest_splash_fixture:'配对开屏预加载与展示数据',mtest_observe:'观察当前界面',mtest_batch:'执行已明确的操作',mtest_check:'检查实际结果',mtest_ad_exposure:'关联框下展点证据',mtest_feed_ad_exposure:'关联天马展点证据'};m.activity=last?{at:last.at,label:labels[item?.tool]??'处理测试任务',completedCalls:calls.filter(e=>(e.data as any).type==='item.completed').length}:undefined;
+      if(m.status==='running'&&task){const events=await this.store.events(task.id);const calls=events.filter(e=>e.type==='host_event'&&(e.data as any)?.item?.type==='mcp_tool_call');const last=calls.at(-1);const item=(last?.data as any)?.item;const labels:Record<string,string>={vela_read_source:'阅读需求材料',vela_source_image:'查看需求参考图',vela_repository:'核对代码版本',vela_search_code:'查找相关实现',vela_read_code:'阅读代码与字段消费',vela_save_analysis:'保存测试分析',vela_save_suite:'保存测试设计',vela_baseline_from_flow:'固定实测数据基准',vela_create_scenario:'生成独立测试数据',vela_underplayer_fixture:'注入框下广告素材',vela_feed_ad_fixture:'注入天马广告素材',vela_story_ad_fixture:'注入 Story 广告素材',vela_placement_fixture:'按广告位构造受保护数据',vela_splash_fixture:'配对开屏预加载与展示数据',vela_observe:'观察当前界面',vela_batch:'执行已明确的操作',vela_check:'检查实际结果',vela_ad_exposure:'关联框下展点证据',vela_feed_ad_exposure:'关联天马展点证据'};m.activity=last?{at:last.at,label:labels[item?.tool]??'处理测试任务',completedCalls:calls.filter(e=>(e.data as any).type==='item.completed').length}:undefined;
        const currentRun=m.liveRunIds.at(-1);if(currentRun){const runEvents=await this.store.events(currentRun);m.latestObservation=(runEvents.filter(e=>e.type==='observation'&&(e.data as any)?.screenshot).at(-1)?.data);}
       }
     }

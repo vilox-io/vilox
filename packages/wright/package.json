@@ -1,0 +1,41 @@
+{
+  "name": "@vela/wright",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "description": "Device test execution, fixtures, independent assertions and evidence reports",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.ts",
+      "default": "./dist/cli.js"
+    },
+    "./test": {
+      "types": "./dist/fixtures.d.ts",
+      "default": "./dist/fixtures.js"
+    },
+    "./strategy": {
+      "types": "./dist/strategy.d.ts",
+      "default": "./dist/strategy.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@vela/device": "0.3.0",
+    "@playwright/test": "1.63.0",
+    "zod": "4.6.5"
+  }
+}

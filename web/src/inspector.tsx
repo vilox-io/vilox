@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {api,token} from './api';
-import {suggestSelector} from '../../src/device-kit/locator.js';
+import {suggestSelector} from '@vela/device/selectors';
 function Recording({path}:{path:string}){
  const [url,setUrl]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(false);
  useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url]);

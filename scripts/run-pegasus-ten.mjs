@@ -1,5 +1,5 @@
 import {startServer} from '../dist/server.js';import {Store} from '../dist/store.js';import {devices} from '../dist/devices.js';import {readFile,writeFile} from 'node:fs/promises';
-const root=process.env.MTEST_HOME,serial=process.env.MTEST_DEVICE;if(!root||!serial)throw new Error('Set explicit MTEST_HOME and MTEST_DEVICE');
+const root=process.env.VELA_HOME,serial=process.env.MTEST_DEVICE;if(!root||!serial)throw new Error('Set explicit VELA_HOME and MTEST_DEVICE');
 const plan=JSON.parse(await readFile('artifacts/pegasus-ten-plan.json','utf8'));
 const result={suiteId:plan.suiteId,deviceId:serial,startedAt:new Date().toISOString(),status:'running',results:plan.records.map(r=>({caseId:r.caseId,title:r.name,status:'not_started',verdict:null}))};
 const save=()=>writeFile('artifacts/pegasus-ten-results.json',JSON.stringify(result,null,2));await save();

@@ -85,7 +85,7 @@ test('reconnection verifies frozen App identity and never replays a failed actio
 });
 
 test('Android tap relocates once only when the driver proves that no input was dispatched',async()=>{
- const {TargetChangedError}=await import('../device-kit/errors.js');
+ const {TargetChangedError}=await import('../../packages/device/dist/errors.js');
  for(const uncertain of [false,true]){
   const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-relocate-')));await store.init();
   const device:Device={id:'relocate-'+uncertain,name:'fixture',platform:'android',kind:'simulator',status:'device'};let attempts=0,inputs=0,moved=false;const observed:string[]=[];

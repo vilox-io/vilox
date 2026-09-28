@@ -177,7 +177,7 @@ export class ExecutionQueue {
   if(proxyLeases.some(lease=>lease.state!=='restored'&&(!lease.deviceId||lease.deviceId===device.id)))return '设备代理恢复待人工处理：核对并恢复 MTest 代理租约记录中的原设置与专属反向隧道，再对中断队列项明确复核';
   const local=this.store.file('locks',bytesHash(Buffer.from(device.id))+'.json');
   try{const lease=JSON.parse(await readFile(local,'utf8'));let alive=true;try{process.kill(lease.pid,0);}catch(e:any){alive=e.code!=='ESRCH';}if(alive)return '设备租约由其他执行持有';}catch(e:any){if(e.code!=='ENOENT'&&e.code!=='EISDIR')return '设备租约状态不可确认';}
-  const global=path.join(process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.mtest','device-locks'),bytesHash(Buffer.from(device.id))+'.json');
+  const global=path.join(process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),bytesHash(Buffer.from(device.id))+'.json');
   try{const lease=JSON.parse(await readFile(global,'utf8'));let alive=true;try{process.kill(lease.pid,0);}catch(e:any){alive=e.code!=='ESRCH';}if(alive)return '设备被其他 MTest 工作空间占用';}catch(e:any){if(e.code!=='ENOENT'&&e.code!=='EISDIR')return '全局设备租约状态不可确认';}
   return undefined;
  }
