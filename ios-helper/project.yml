@@ -1,0 +1,40 @@
+name: MTestBridge
+options:
+  minimumXcodeGenVersion: 2.40.0
+  deploymentTarget:
+    iOS: '16.0'
+settings:
+  base:
+    SWIFT_VERSION: 5.0
+    DEVELOPMENT_TEAM: ''
+targets:
+  MTestBridgeHost:
+    type: application
+    platform: iOS
+    sources: [Host]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.mtest.bridge.host
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        CODE_SIGNING_ALLOWED: NO
+  MTestBridgeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: MTestBridgeHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.mtest.bridge.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+schemes:
+  MTestBridge:
+    build:
+      targets:
+        MTestBridgeHost: all
+        MTestBridgeUITests: all
+    test:
+      targets:
+        - MTestBridgeUITests

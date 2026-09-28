@@ -1,6 +1,6 @@
 {
   "name": "mtest-mobile",
-  "version": "0.1.0",
+  "version": "0.3.0-preview.1",
   "private": true,
   "type": "module",
   "description": "Local-first autonomous mobile verification workbench",
@@ -13,15 +13,17 @@
   "scripts": {
     "build": "tsc && npm run build:web && npm run build:network",
     "build:ts": "tsc",
+    "build:device-kit": "tsc -p src/device-kit/tsconfig.json",
     "build:network": "cd network && go build -o ../bin/mtest-network ./cmd/mtest-network",
-    "test": "tsc && node --test dist/tests/*.test.js",
+    "test": "tsc && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js",
     "test:network": "cd network && go test ./...",
     "start": "node dist/cli.js ui",
     "check": "tsc --noEmit && tsc -p tsconfig.web.json",
     "package:mac": "npm run build && npm run build:icon && npm run build:helper && electron-builder --mac --dir",
     "build:web": "vite build",
     "desktop": "electron .",
-    "build:helper": "python3 scripts/build-helper.py",
+    "build:helper": "python3.12 scripts/build-helper.py",
+    "build:ios-helper": "node scripts/build-ios-helper.mjs",
     "build:icon": "swift scripts/build-icon.swift"
   },
   "files": [
@@ -37,6 +39,7 @@
     "@modelcontextprotocol/sdk": "1.30.0",
     "fast-xml-parser": "5.11.1",
     "fflate": "0.8.3",
+    "looks-same": "10.0.1",
     "openai": "7.23.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -49,6 +52,7 @@
     "@vitejs/plugin-react": "6.1.1",
     "electron": "44.4.5",
     "electron-builder": "26.15.3",
+    "monaco-editor": "0.57.0",
     "typescript": "7.0.2",
     "vite": "8.3.0"
   },
