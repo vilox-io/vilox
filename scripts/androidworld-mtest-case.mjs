@@ -7,7 +7,7 @@ import { devices } from '../dist/devices.js';
 // The frozen MTest check is diagnostic; AndroidWorld supplies the final reward.
 const [taskName, goal, home, serial, appId, expectedText] = process.argv.slice(2);
 if (!taskName || !goal || !home || !serial || !appId)
-  throw new Error('usage: node androidworld-mtest-case.mjs TASK GOAL MTEST_HOME DEVICE_SERIAL APP_ID [EXPECTED_TEXT]');
+  throw new Error('usage: node androidworld-mtest-case.mjs TASK GOAL VELA_HOME DEVICE_SERIAL APP_ID [EXPECTED_TEXT]');
 
 const store = new Store(resolve(home));
 await store.init();

@@ -10,7 +10,7 @@ export default function Workbench(p:Props){
  const attention=p.missions.filter(m=>['blocked','needs_input','waiting_device'].includes(m.status));
  function submit(plan:boolean){setConfirm(false);plan?p.onPlanAll():p.onStart()}
  return <div className="launchpad">
- <header className="lp-heading"><div><span className="lp-eyebrow">测试工作台</span><h1>这次，要验证什么？</h1><p>交给 MTest 一个目标，或一份测试用例。</p></div><button className="lp-quiet" onClick={p.onOpenCampaign}>运行已有用例 ↗</button></header>
+ <header className="lp-heading"><div><span className="lp-eyebrow">测试工作台</span><h1>这次，要验证什么？</h1><p>交给 Vela 一个目标，或一份测试用例。</p></div><button className="lp-quiet" onClick={p.onOpenCampaign}>运行已有用例 ↗</button></header>
  {p.liveCount>0&&<button className="lp-live" onClick={p.onOpenTasks}><i/><strong>{p.liveCount} 个任务正在执行</strong><span>查看进度 →</span></button>}
  <section className="lp-composer" aria-label="新建测试">
  <div className="lp-context"><span className="lp-appmark">{p.project?.name?.slice(0,1)||'＋'}</span><strong>{p.project?.name||'尚未接入 App'}</strong>{!p.project&&<button onClick={p.onCreateProject}>接入 App</button>}<span className="lp-context-divider"/><label><span className={'lp-dot '+(ready?'online':'')}/><select aria-label="执行设备" value={p.deviceId} onChange={e=>p.onDevice(e.target.value)}><option value="">选择执行设备</option>{p.deviceId&&!fleet.some(d=>d.id===p.deviceId)&&<option value={p.deviceId} disabled>{p.deviceId} · 离线</option>}{fleet.map(d=><option key={d.id} value={d.id} disabled={d.status!=='device'}>{d.name} · {d.kind==='physical'?'真机':'模拟器'}{d.status!=='device'?' · 离线':''}</option>)}</select></label><button className="lp-quiet" aria-label="刷新设备" onClick={p.onCheckDevice}>刷新</button></div>

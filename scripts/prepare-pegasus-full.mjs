@@ -2,7 +2,7 @@ import {isolateCompiledCase} from './pegasus-isolation.mjs';
 import {parseExactJSON,stringifyExactJSON} from '../dist/exact-json.js';
 import {readFile,writeFile} from 'node:fs/promises';import path from 'node:path';import {fileURLToPath} from 'node:url';
 import {Store,id} from '../dist/store.js';import {ProjectSchema,SuiteSchema} from '../dist/contracts.js';import {parseSource} from '../dist/intake.js';import {createScenario} from '../dist/scenarios.js';
-const root=process.env.MTEST_HOME;if(!root)throw new Error('MTEST_HOME required');const store=new Store(root);await store.init();const workspace=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
+const root=process.env.VELA_HOME;if(!root)throw new Error('VELA_HOME required');const store=new Store(root);await store.init();const workspace=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const inventory=JSON.parse(await readFile(path.join(workspace,'outputs/天马用例全量盘点-2026-09-24.json'),'utf8'));
 const compiled=parseExactJSON(await readFile(path.join(workspace,'work/full-pegasus/compiled-android.json'),'utf8'));
 const manifest={id:id('campaign'),createdAt:new Date().toISOString(),sourceRevision:inventory.sourceRevision,platform:'android',status:'prepared',cases:[]};

@@ -1,7 +1,7 @@
 import {Store,id} from '../dist/store.js';
 import {readFile,writeFile,readdir} from 'node:fs/promises';
 import path from 'node:path';
-const home=process.env.MTEST_HOME;if(!home)throw new Error('MTEST_HOME required');
+const home=process.env.VELA_HOME;if(!home)throw new Error('VELA_HOME required');
 const manifests=await Promise.all(process.argv.slice(2).map(async p=>JSON.parse(await readFile(p,'utf8'))));
 if(!manifests.length||manifests.some(m=>m.status==='running'))throw new Error('Only completed campaign manifests can be reported');
 manifests.sort((a,b)=>String(a.executionStartedAt).localeCompare(String(b.executionStartedAt)));

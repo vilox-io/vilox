@@ -1,6 +1,6 @@
 // Product self-test: deliberate bad expectation and deliberately unmatched fixture.
 import {startServer} from '../dist/server.js';import {Store} from '../dist/store.js';import assert from 'node:assert/strict';import {writeFile} from 'node:fs/promises';
-const root=process.env.MTEST_HOME,serial=process.env.MTEST_DEVICE;if(!root||!serial)throw new Error('Set explicit test home and device');
+const root=process.env.VELA_HOME,serial=process.env.MTEST_DEVICE;if(!root||!serial)throw new Error('Set explicit test home and device');
 const store=new Store(root),previous=await store.get('runtime','service').catch(()=>null),app=await startServer(root),api=app.service;
 const results=[];
 try{

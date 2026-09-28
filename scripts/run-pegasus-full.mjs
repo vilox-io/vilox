@@ -1,6 +1,6 @@
 import {coldStartForCase} from '../dist/case-startup.js';
 import {readFile,writeFile} from 'node:fs/promises';import {performance} from 'node:perf_hooks';import {Store} from '../dist/store.js';import {devices} from '../dist/devices.js';import {startServer} from '../dist/server.js';
-const root=process.env.MTEST_HOME,serial=process.env.MTEST_DEVICE;if(!root||!serial)throw new Error('Explicit home and device required');
+const root=process.env.VELA_HOME,serial=process.env.MTEST_DEVICE;if(!root||!serial)throw new Error('Explicit home and device required');
 const plan=JSON.parse(await readFile(process.env.MTEST_FULL_PLAN_PATH||'artifacts/pegasus-full-plan.json','utf8'));const result=structuredClone(plan);result.status='running';result.executionStartedAt=new Date().toISOString();const save=()=>writeFile(process.env.MTEST_FULL_RESULTS_PATH||'artifacts/pegasus-full-results.json',JSON.stringify(result,null,2));await save();
 const device=(await devices()).find(d=>d.id===serial&&d.platform==='android'&&d.status==='device');if(!device)throw new Error('Selected Android device is not ready');
 const store=new Store(root),previous=await store.get('runtime','service').catch(()=>null),app=await startServer(root);const api=app.service;

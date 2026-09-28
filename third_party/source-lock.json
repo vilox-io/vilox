@@ -38,6 +38,39 @@
           "sha256": "4fde6a96f857a2b976714d620efc29ccb7209810a36992a5343bcfe0240b6826"
         }
       ]
+    },
+    {
+      "project": "droidrun/mobile-jev",
+      "url": "https://github.com/droidrun/mobile-jev",
+      "commit": "395fc222beac4f059f9a0beb337d114a2b066e99",
+      "license": "MIT",
+      "files": [
+        {
+          "source": "scripts/mobile-agent/policy.mjs",
+          "vendored": "third_party/mobile-jev/policy.mjs",
+          "sha256": "dd65ae96e0e5c25d1fb3185619cb232899e5e68f75d5413f3af59ece96aa3d69"
+        },
+        {
+          "source": "scripts/mobile-agent/actions.mjs",
+          "vendored": "third_party/mobile-jev/actions.mjs",
+          "sha256": "2de3e1fc7186e8659f0f751953dba034b022038fe03465b210821567a911f9bd"
+        },
+        {
+          "source": "scripts/mobile-agent/http.mjs",
+          "vendored": "third_party/mobile-jev/http.mjs",
+          "sha256": "bff69791f7f78f1518a8faa06aa9c890ef41839c3d075f985eddc51ad9937ea9"
+        },
+        {
+          "source": "scripts/mobile-agent/text.mjs",
+          "vendored": "third_party/mobile-jev/text.mjs",
+          "sha256": "59607a4bbc44b69787202cc03791fbd62a220732fa6a2b990ff63b30ce844167"
+        },
+        {
+          "source": "LICENSE",
+          "vendored": "third_party/mobile-jev/LICENSE",
+          "sha256": "f16d9ff9e172fdb15bed06bbe47cc68b59309fcfc392ef945a68c66e5f150d36"
+        }
+      ]
     }
   ]
 }

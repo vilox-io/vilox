@@ -1,49 +1,57 @@
 {
-  "name": "mtest-mobile",
+  "name": "@vela/workbench",
   "version": "0.3.0-preview.1",
   "private": true,
   "type": "module",
-  "description": "Local-first autonomous mobile verification workbench",
+  "description": "Vela — autonomous Bilibili verification workbench",
   "bin": {
-    "mtest": "dist/cli.js"
+    "vela": "dist/cli.js"
   },
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc && npm run build:web && npm run build:network",
-    "build:ts": "tsc",
-    "build:device-kit": "tsc -p src/device-kit/tsconfig.json",
-    "build:network": "cd network && go build -o ../bin/mtest-network ./cmd/mtest-network",
-    "test": "tsc && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js",
+    "build": "npm run build:ts && npm run build:web && npm run build:network",
+    "build:ts": "npm run build:packages && tsc",
+    "build:network": "cd network && go build -o ../bin/mtest-network ./cmd/mtest-network && go build -o ../bin/mtest-codec ./cmd/mtest-codec",
+    "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js",
     "test:network": "cd network && go test ./...",
     "start": "node dist/cli.js ui",
-    "check": "tsc --noEmit && tsc -p tsconfig.web.json",
-    "package:mac": "npm run build && npm run build:icon && npm run build:helper && electron-builder --mac --dir",
+    "check": "npm run build:packages && tsc --noEmit && tsc -p tsconfig.web.json",
+    "package:mac": "npm run build && npm run build:icon && npm run build:helper && npm run stage:device && electron-builder --mac --dir",
     "build:web": "vite build",
     "desktop": "electron .",
     "build:helper": "python3.12 scripts/build-helper.py",
     "build:ios-helper": "node scripts/build-ios-helper.mjs",
-    "build:icon": "swift scripts/build-icon.swift"
+    "build:icon": "swift scripts/build-icon.swift",
+    "build:device": "npm run build -w @vela/device",
+    "build:wright": "npm run build -w @vela/wright",
+    "build:packages": "npm run build:device && npm run build:wright",
+    "stage:device": "node scripts/stage-device-assets.mjs"
   },
   "files": [
     "dist",
     "web-dist",
     "bin",
     "electron",
+    "services",
+    "third_party",
     "README.md",
     "examples",
     "docs"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
+    "@playwright/test": "1.63.0",
     "fast-xml-parser": "5.11.1",
     "fflate": "0.8.3",
     "looks-same": "10.0.1",
     "openai": "7.23.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "zod": "4.6.5"
+    "zod": "4.6.5",
+    "@vela/device": "0.3.0",
+    "@vela/wright": "0.3.0"
   },
   "devDependencies": {
     "@types/node": "26.6.2",
@@ -56,5 +64,9 @@
     "typescript": "7.0.2",
     "vite": "8.3.0"
   },
-  "main": "electron/main.cjs"
+  "main": "electron/main.cjs",
+  "workspaces": [
+    "packages/device",
+    "packages/wright"
+  ]
 }

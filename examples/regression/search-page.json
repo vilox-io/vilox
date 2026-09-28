@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "kind": "vela.device-regression",
+  "id": "bilibili-search-smoke",
+  "appId": "tv.danmaku.bili",
+  "platform": "android",
+  "cases": [
+    {
+      "id": "search-input-visible",
+      "title": "已进入搜索页时，搜索输入框可见",
+      "steps": [],
+      "checks": [
+        {
+          "id": "input",
+          "description": "搜索页存在唯一可见输入框",
+          "source": "本示例前置条件：人工或上游步骤已进入搜索页；不证明搜索业务正确",
+          "condition": {"selector": {"className": "android.widget.EditText"}, "state": "visible", "timeoutMs": 3000}
+        }
+      ]
+    }
+  ]
+}

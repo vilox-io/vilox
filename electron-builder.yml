@@ -1,5 +1,5 @@
-appId: dev.mtest.desktop
-productName: MTest
+appId: dev.vela.desktop
+productName: Vela
 electronDist: node_modules/electron/dist
 directories:
   output: releases

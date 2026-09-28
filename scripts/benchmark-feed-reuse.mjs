@@ -10,7 +10,7 @@ import {patchValue,createScenario} from '../dist/scenarios.js';
 import {readTraffic} from '../dist/traffic.js';
 import {linkFeedAdExposure} from '../dist/ad-exposure.js';
 const required=name=>{if(!process.env[name])throw Error(name+' required');return process.env[name]};
-const home=required('MTEST_HOME'),serial=required('MTEST_DEVICE'),baseHome=required('MTEST_BASELINE_HOME'),ruleId=required('MTEST_BASELINE_RULE'),fixtureFile=required('MTEST_FIXTURE'),caHome=required('MTEST_CA_HOME');
+const home=required('VELA_HOME'),serial=required('MTEST_DEVICE'),baseHome=required('MTEST_BASELINE_HOME'),ruleId=required('MTEST_BASELINE_RULE'),fixtureFile=required('MTEST_FIXTURE'),caHome=required('MTEST_CA_HOME');
 await mkdir(home,{recursive:true});await symlink(caHome,path.join(home,'network')).catch(e=>{if(e.code!=='EEXIST')throw e});
 const baseline=(await new Store(baseHome).list('baselines')).find(b=>b.rule.id===ruleId);if(!baseline)throw Error('Pinned baseline missing');
 const fixture=parseExactJSON(await readFile(fixtureFile,'utf8')).data.items[0];const store=new Store(home),app=await startServer(home),service=app.service;
