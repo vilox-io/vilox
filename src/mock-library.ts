@@ -3,6 +3,8 @@ import { RuleSchema, type MockRule, type Scenario } from './contracts.js';
 import { Store, digest } from './store.js';
 import { createScenario, validateScenario } from './scenarios.js';
 import { WorkspaceDatabase } from './workspace-db.js';
+import { isDeepStrictEqual } from 'node:util';
+import { documentFieldPatches } from './pb-document-edit.js';
 
 import {DocumentContentSchema, type DocumentContent, type MockDocument, type DocumentSelection} from './mock-document-contract.js';
 export {DocumentContentSchema, type DocumentContent, type MockDocument, type DocumentSelection} from './mock-document-contract.js';
@@ -52,7 +54,18 @@ export class MockLibrary {
   }
 
   save(id: string, revision: number, input: unknown): MockDocument {
-    const content = validated(input);
+    const edited = DocumentContentSchema.parse(input), base = this.get(id, revision);
+    // The editor changes the displayed body. For live patches the wire executor
+    // consumes operations instead: derive guarded edits from this exact version.
+    for (const rule of edited.rules) {
+      if (rule.mode !== 'pb_patch' && rule.mode !== 'json_patch') continue;
+      const previous = base.rules.find(r => r.id === rule.id && r.mode === rule.mode);
+      if (!previous || !isDeepStrictEqual(rule.patches, previous.patches) || isDeepStrictEqual(rule.body, previous.body)) continue;
+      const changes = documentFieldPatches(previous.body, rule.body, previous.patches);
+      rule.patches.push(...changes);
+      if (rule.patches.length > 256) throw Error('字段补丁超过 256 条，请从新的抓包响应建立规则');
+    }
+    const content = validated(edited);
     const conflict = this.database.transaction(() => {
       const before = this.get(id);
       if (before.revision !== revision) {

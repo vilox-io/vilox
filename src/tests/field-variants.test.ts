@@ -35,3 +35,12 @@ test('exact numbers remain leaves and field traversal has explicit truncation', 
   assert.equal(inspectInput(input).fields[0]!.kind, 'int64');
   assert.equal(inspectInput(input, '', 1).truncated, true);
 });
+
+test('equals constraints require a value and distinguish explicit null from absent fields', () => {
+  const axes = [{ address: ['/a'], basis: 'nullable field contract', choices: [{ label: 'null', value: null }, { label: 'zero', value: 0 }, { label: 'absent', remove: true }] }];
+  const constraint = { address: ['/a'], operator: 'equals', reason: 'nullable branch' };
+  assert.throws(() => generateInputVariants({ a: 1 }, { axes, constraints: [constraint] }), /必须显式提供/);
+  const result = generateInputVariants({ a: 1 }, { axes, constraints: [{ ...constraint, value: null }] });
+  assert.deepEqual(result.variants.map(v => v.body), [{ a: null }]);
+  assert.deepEqual(result.excluded.map(v => v.title), ['zero', 'absent']);
+});

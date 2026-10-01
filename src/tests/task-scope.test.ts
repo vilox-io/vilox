@@ -25,14 +25,20 @@ test('scoped state hides unrelated projects, tasks and run evidence',async()=>{
  const service=new Service(store);
  await service.call('project.save',{id:'p',name:'own',appId:'app.own'});
  await service.call('project.save',{id:'other',name:'other',appId:'app.other'});
- await store.put('tasks','task',{id:'task',status:'running',kind:'run',projectId:'p',ownedRunIds:['own']});
+ await store.put('tasks','task',{id:'task',status:'running',kind:'run',projectId:'p',suiteId:'suite',ownedRunIds:['own'],scenarioIds:['scene']});
  await store.put('tasks','other',{id:'other',status:'running',projectId:'other'});
+ await store.put('suites','suite',{id:'suite',projectId:'p',cases:[{id:'case'}]});
+ await store.put('scenarios','scene',{id:'scene',projectId:'p',name:'assigned',hash:'hash',caseIds:['case'],rules:[{id:'rule',body:{payload:'x'.repeat(20000)}}]});
  await store.put('runs','own',{id:'own',startedAt:'2026-09-23'});
  await store.put('runs','foreign',{id:'foreign',startedAt:'2026-09-23'});
  const result=await service.call('state',{_taskId:'task'});
  assert.deepEqual(result.projects.map((p:any)=>p.id),['p']);
  assert.deepEqual(result.runs.map((r:any)=>r.id),['own']);
  assert.deepEqual(result.tasks.map((t:any)=>t.id),['task']);
+ assert.deepEqual(result.scenarios[0].caseIds,['case']);
+ assert.equal(result.scenarios[0].ruleCount,1);
+ assert.equal(JSON.stringify(result).includes('x'.repeat(20000)),false);
+ assert.deepEqual(result.suites[0].cases.map((c:any)=>c.id),['case']);
  assert.equal(result.network,null);
 });
 

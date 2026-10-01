@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {AndroidTreeReader,normalizeTree,portalTree} from '../android-tree.js';
+import {AndroidTreeReader,HelperReadError,normalizeTree,portalTree,redactAndroidTree} from '../android-tree.js';
 import {AndroidDriver} from '../devices.js';
 const device={id:'fake',name:'fixture',platform:'android' as const,kind:'physical' as const,status:'device'};
 const xml='<?xml version="1.0"?><hierarchy><node text="Search" class="Button" resource-id="search" clickable="true" bounds="[0,0][100,40]"/></hierarchy>';
@@ -10,10 +10,22 @@ test('Portal and helper node formats preserve target identity and explicit hidde
  const tree=portalTree('Row: 0 result='+JSON.stringify({data:{a11y_tree:nodes}}));
  const result=normalizeTree(tree);assert.equal(result.length,2);assert.equal(result[1]!.visible,false);assert.deepEqual(result[0]!.bounds,[0,0,100,40]);assert.equal(result[0]!.resourceId,'search');assert.equal(result[0]!.clickable,true);
 });
+test('Portal native editability and focus aliases retain explicit false with nullish precedence',()=>{
+ const nodes=[
+  {className:'android.widget.EditText',resourceId:'readonly',isEditable:false,isFocused:true,isEnabled:true,boundsInScreen:{left:0,top:0,right:100,bottom:30}},
+  {className:'android.widget.EditText',resourceId:'precedence',editable:false,isEditable:true,focused:false,isFocused:true,isEnabled:true,boundsInScreen:{left:0,top:40,right:100,bottom:70}},
+  {className:'com.example.CustomInput',resourceId:'custom',isEditable:true,isFocused:true,isEnabled:true,boundsInScreen:{left:0,top:80,right:100,bottom:110}},
+ ];
+ const elements=normalizeTree(portalTree(JSON.stringify({data:{a11y_tree:nodes}})));
+ const readonly=elements.find(element=>element.resourceId==='readonly')!,precedence=elements.find(element=>element.resourceId==='precedence')!,custom=elements.find(element=>element.resourceId==='custom')!;
+ assert.equal(readonly.editable,false);assert.equal(readonly.focused,true);
+ assert.equal(precedence.editable,false);assert.equal(precedence.focused,false);
+ assert.equal(custom.editable,true);assert.equal(custom.focused,true);assert.equal(custom.role,undefined);
+});
 test('stream fallback never installs helpers or changes accessibility settings',async()=>{
  const commands:string[][]=[];
  const transport={async adb(args:string[]){commands.push(args);throw new Error('No adb fallback expected')},async shell(args:string[]){commands.push(args);return Buffer.from(args[0]==='pm'?'package:app.test':xml+'\nUI hierarchy dumped');}};
- const reader=new AndroidTreeReader(transport,'fake',false,'legacy-system');const result=await reader.read();assert.equal(result.source,'uiautomator-stream');assert.equal(result.raw,xml);
+ const reader=new AndroidTreeReader(transport,'fake',false,'legacy-system');const result=await reader.read();assert.equal(result.source,'uiautomator-stream');assert.equal(result.format,'xml');assert.ok(result.raw.includes('text="Search"'));assert.ok(result.raw.includes('resource-id="search"'));assert.ok(result.raw.includes('class="Button"'));
  assert.ok(commands.every(c=>!c.includes('install')&&!c.includes('put')));await reader.close();
 });
 test('ordinary semantic observation skips screenshot when current display geometry is available',async()=>{
@@ -66,6 +78,57 @@ test('Portal cached degraded snapshots cannot become current device evidence',()
  assert.throws(()=>portalTree(JSON.stringify({data:JSON.stringify(response)})),/valid accessibility tree/);
 });
 
+test('cache-clear diagnostics retain helper errors without retry, unsupported fallback, or action dispatch',async()=>{
+ const {createServer}=await import('node:net');
+ const timings={rootMs:3,traversalMs:0,validationMs:0,scrollSettleMs:0};
+ const exercise=async(errorCode:'CACHE_CLEAR_UNSUPPORTED'|'CACHE_CLEAR_FAILED',backend:'helper'|'legacy-system')=>{
+  const requests:any[]=[],shellCalls:string[][]=[];
+  const server=createServer(socket=>socket.once('data',bytes=>{
+   const request=JSON.parse(bytes.toString());requests.push(request);
+   const response=request.command==='health'
+    ?{ok:true,connected:true,busy:false,instance:'fixture',collectorRevision:15,phase:'idle',operationAgeMs:0}
+    :{ok:false,error:errorCode,phase:'idle',failurePhase:'cache-clear',collectorTimings:timings};
+   socket.end(JSON.stringify({protocol:1,requestId:request.requestId,...response})+'\n');
+  }));
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const port=(server.address() as import('node:net').AddressInfo).port;
+  const transport={
+   async adb(args:string[]){
+    if(args[1]==='tcp:0')return Buffer.from(String(port));
+    if(args[1]==='--list')return Buffer.from(`fake tcp:${port} localabstract:mtest_a11y_v1`);
+    if(args[1]==='--remove')return Buffer.alloc(0);
+    throw new Error('Unexpected adb command '+args.join(' '));
+   },
+   async shell(args:string[]){
+    shellCalls.push(args);
+    if(args[0]==='pm')return Buffer.from('package:dev.mtest.helper');
+    if(args[0]==='settings')return Buffer.from('dev.mtest.helper/.TreeService');
+    if(args[0]==='uiautomator')return Buffer.from(xml+'\nUI hierarchy dumped');
+    return Buffer.alloc(0);
+   }
+  };
+  const reader=new AndroidTreeReader(transport,'fake',false,backend);
+  try{
+   await assert.rejects(reader.read({clearCache:true}),(error:unknown)=>{
+    assert.ok(error instanceof HelperReadError);
+    assert.equal(error.code,errorCode);assert.equal(error.phase,'cache-clear');assert.deepEqual(error.timings,timings);
+    return true;
+   });
+   assert.deepEqual(requests.map(request=>request.command),['snapshot']);
+   assert.equal(requests[0]?.clearCache,true);
+   assert.equal(requests.filter(request=>request.command==='health').length,0);
+   assert.equal(await reader.action({type:'back'}),false);
+   assert.deepEqual(requests.map(request=>request.command),['snapshot']);
+   if(errorCode==='CACHE_CLEAR_UNSUPPORTED')assert.equal(shellCalls.some(args=>args[0]==='uiautomator'),false);
+  }finally{
+   await reader.close();
+   await new Promise<void>(resolve=>server.close(()=>resolve()));
+  }
+ };
+ await exercise('CACHE_CLEAR_UNSUPPORTED','legacy-system');
+ await exercise('CACHE_CLEAR_FAILED','helper');
+});
+
 test('MTest helper requires matching request identity and bounded fresh capture',async()=>{
  const {validateMtestSnapshot}=await import('../android-tree.js');
  const value={ok:true,protocol:1,requestId:'r',snapshotId:'instance:1',appId:'app.test',capturedAtMs:Date.now(),captureStartedElapsedMs:100,captureFinishedElapsedMs:120,screen:{width:100,height:200,rotation:0},activeWindowId:1,hierarchy:[{windowId:1,package:'app.test'}]};
@@ -108,6 +171,20 @@ test('active-window snapshots cannot prove screen-wide absence',async()=>{
  assert.equal(evaluate(CheckSchema.parse({id:'absent',kind:'ui_element',description:'absent',elementSelector:{text:'dialog'},expected:false}),observation,undefined).verdict,'inconclusive');
 });
 
+test('window boundaries never imply complete subtrees and absence reads explicitly request all windows',async()=>{
+ const {validateMtestSnapshot}=await import('../android-tree.js');
+ const value={protocol:1,requestId:'r',ok:true,snapshotId:'instance:1',appId:'app.test',capturedAtMs:Date.now(),captureStartedElapsedMs:1,captureFinishedElapsedMs:2,activeWindowId:1,hierarchy:[{windowId:1,package:'app.test'}],screen:{width:100,height:200,rotation:0},treeComplete:true,treeScope:'active-window-and-ime-with-occluders'};
+ assert.equal(validateMtestSnapshot(value,'r').treeComplete,false);
+ const requests:any[]=[];
+ const reader=new AndroidTreeReader({async adb(){return Buffer.alloc(0);},async shell(args){return Buffer.from(args[0]==='pm'?'package:dev.mtest.helper':'dev.mtest.helper/.TreeService');}},'fake');
+ (reader as any).exchange=async(_socket:string,text:string)=>{const request=JSON.parse(text);requests.push(request);return{...value,requestId:request.requestId,treeScope:request.scope==='all'?'all-interactive-windows':value.treeScope};};
+ try{
+  assert.equal((await reader.read()).treeComplete,false);
+  assert.equal((await reader.read({includeInvisible:true})).treeComplete,true);
+  assert.deepEqual(requests.map(r=>[r.includeInvisible,r.scope]),[[false,'active'],[true,'all']]);
+ }finally{await reader.close();}
+});
+
 test('a completed timed-out read can be observed once more without replaying an action',async()=>{
  const {createServer}=await import('node:net');let snapshots=0;const commands:string[]=[];
  const server=createServer(socket=>socket.once('data',bytes=>{const r=JSON.parse(bytes.toString());commands.push(r.command);const value=r.command==='health'?{ok:true,connected:true,busy:false,instance:'test',collectorRevision:2,phase:'idle',operationAgeMs:0}:++snapshots===1?{ok:false,error:'READ_TIMEOUT'}:{ok:true,snapshotId:'new:1',appId:'app.test',capturedAtMs:Date.now(),captureStartedElapsedMs:1,captureFinishedElapsedMs:2,screen:{width:100,height:200,rotation:0},activeWindowId:1,hierarchy:[{windowId:1,package:'app.test'}],treeScope:'active-window',treeComplete:false};socket.end(JSON.stringify({protocol:1,requestId:r.requestId,...value})+'\n');}));
@@ -134,4 +211,102 @@ test('default device backend never silently uses Goblin or Portal collectors',as
  const reader=new AndroidTreeReader(transport,'independent');
  await assert.rejects(reader.read(),/no automatic backend switch/);
  assert.ok(calls.every(args=>!['content','settings','forward'].includes(args[0]!)));await reader.close();
+});
+test('Android secure subtree publication agrees across raw and elements and blocks descendant fill',async()=>{
+ const privateText='fixture-private-secure-value',privateDescription='fixture-private-secure-description',privateHint='fixture-private-secure-hint';
+ const tree:any={appId:'app.test',snapshotId:'snapshot:1',capturedAtMs:Date.now(),screen:{width:100,height:200,rotation:0},hierarchy:[
+  {className:'android.widget.FrameLayout',password:1,text:privateText,contentDescription:privateDescription,hint:privateHint,children:[
+   {className:'android.widget.TextView',text:privateText,contentDescription:privateDescription,hint:privateHint,bounds:[0,0,80,30]},
+   {className:'android.widget.EditText',nodeId:'protected-input',text:privateText,contentDescription:privateDescription,hint:privateHint,editable:true,focused:true,enabled:true,bounds:[0,40,80,80]}
+  ]},
+  {className:'android.widget.FrameLayout',password:'1',children:[{className:'android.widget.TextView',text:privateText,bounds:[0,90,80,120]}]},
+  {className:'android.widget.TextView',text:'ordinary-sibling',contentDescription:'ordinary-description',hint:'ordinary-hint',bounds:[0,130,80,160]}
+ ]};
+ const reader=new AndroidTreeReader({async adb(){return Buffer.alloc(0);},async shell(){return Buffer.alloc(0);}},'fixture');
+ (reader as any).discover=async()=>{(reader as any).mtestEnabled=true;};(reader as any).mtest=async()=>tree;
+ const snapshot=await reader.read(),raw=JSON.parse(snapshot.raw),elements=snapshot.elements!;
+ assert.equal(raw.hierarchy[0].text,'');assert.equal(raw.hierarchy[0].children[0].contentDescription,'');assert.equal(raw.hierarchy[0].children[1].hint,'');
+ assert.equal(raw.hierarchy[2].text,'ordinary-sibling');assert.ok(!snapshot.raw.includes(privateText));assert.ok(!snapshot.raw.includes(privateDescription));assert.ok(!snapshot.raw.includes(privateHint));
+ const protectedNodes=elements.filter(element=>element.className==='android.widget.TextView'&&element.password||element.nativeId==='protected-input');
+ assert.equal(protectedNodes.length,3);assert.ok(protectedNodes.every(element=>element.password&&element.text===''&&element.description===''&&element.hint===''));
+ const ordinary=elements.find(element=>element.text==='ordinary-sibling')!;assert.equal(ordinary.password,false);assert.equal(ordinary.description,'ordinary-description');assert.equal(ordinary.hint,'ordinary-hint');
+ const driver=unlockedDriver();let dispatches=0;driver.observe=async()=>({id:'obs',deviceId:'fake',at:new Date().toISOString(),appId:'app.test',width:100,height:200,tree:'',elements});
+ (driver as any).treeReader.action=async()=>{dispatches++;return true;};driver.shell=async()=>{dispatches++;return Buffer.alloc(0);};
+ const input=elements.find(element=>element.nativeId==='protected-input')!;
+ await assert.rejects(driver.act({type:'fill',observationId:'obs',elementId:input.id,text:'new'},await driver.observe({screenshot:false})),/password-protected subtree/);assert.equal(dispatches,0);
+ assert.throws(()=>redactAndroidTree('{','json'),/Invalid Android JSON tree/);
+ assert.throws(()=>redactAndroidTree('<hierarchy><node></hierarchy>','xml'),/Invalid Android XML tree/);
+ await reader.close();await driver.close();
+});
+
+test('Android type action refuses explicit read-only inputs before dispatch and accepts custom editable nodes',async()=>{
+ const make=async(className:string,editable:boolean)=>{
+  const driver=unlockedDriver();let mutations=0;
+  const observation:any={id:'obs',deviceId:'fake',at:new Date().toISOString(),appId:'app.test',width:100,height:200,elements:[{id:'field',nativeId:'node-1',className,editable,focused:true,enabled:true,visible:true,password:false,text:'a',description:'',resourceId:'',clickable:false,bounds:[0,0,100,40]}]};
+  driver.observe=async()=>observation;
+  (driver as any).treeReader.action=async(payload:any)=>{mutations++;assert.equal(payload.text,'ab');return true;};
+  driver.shell=async()=>{mutations++;return Buffer.alloc(0)};
+  if(!editable){await assert.rejects(driver.act({type:'type',observationId:observation.id,text:'b'},observation),/one identified focused editable field/);assert.equal(mutations,0);}
+  else{await driver.act({type:'type',observationId:observation.id,text:'b'},observation);assert.equal(mutations,1);}
+ };
+ await make('android.widget.EditText',false);
+ await make('android.widget.TextView',false);
+ await make('com.example.CustomInput',true);
+});
+
+test('Android fill rejects Portal read-only and password inputs before helper dispatch without role-gating editable custom classes',async()=>{
+ const elements=normalizeTree([
+  {className:'android.widget.EditText',resourceId:'readonly',nodeId:'readonly',isEditable:false,isEnabled:true,boundsInScreen:{left:0,top:0,right:100,bottom:30}},
+  {className:'android.widget.EditText',resourceId:'secret',nodeId:'secret',isEditable:true,isEnabled:true,password:true,text:'private',boundsInScreen:{left:0,top:40,right:100,bottom:70}},
+  {className:'com.example.CustomInput',resourceId:'custom',nodeId:'custom',isEditable:true,isEnabled:true,boundsInScreen:{left:0,top:80,right:100,bottom:110}},
+ ]);
+ const custom=elements.find(element=>element.resourceId==='custom')!;assert.equal(custom.editable,true);assert.equal(custom.role,undefined);
+ const driver=unlockedDriver();let dispatches=0;
+ const observation:any={id:'obs',deviceId:'fake',at:new Date().toISOString(),appId:'app.test',width:100,height:200,elements};driver.observe=async()=>observation;
+ (driver as any).treeReader.action=async()=>{dispatches++;return true;};driver.shell=async()=>{dispatches++;return Buffer.alloc(0);};
+ const readonly=elements.find(element=>element.resourceId==='readonly')!,secret=elements.find(element=>element.resourceId==='secret')!;
+ await assert.rejects(driver.act({type:'fill',observationId:observation.id,elementId:readonly.id,text:'new'},observation),/read-only/);assert.equal(dispatches,0);
+ await assert.rejects(driver.act({type:'fill',observationId:observation.id,elementId:secret.id,text:'new'},observation),/password-protected subtree/);assert.equal(dispatches,0);
+ await driver.act({type:'fill',observationId:observation.id,elementId:custom.id,text:'new'},observation);assert.equal(dispatches,1);
+ await driver.close();
+});
+
+test('closed helper transport reports bounded diagnostics without replaying a read or leaking partial payload',async()=>{
+ const {createServer}=await import('node:net');
+ for(const partial of ['', '{"secret":"private partial tree"']){
+  let requests=0;
+  const server=createServer(socket=>socket.once('data',()=>{requests++;socket.end(partial)}));
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const port=(server.address() as import('node:net').AddressInfo).port;
+  const reader=new AndroidTreeReader({
+   adb:async args=>Buffer.from(args[1]==='tcp:0'?String(port):args[1]==='--list'?`fake tcp:${port} localabstract:mtest_a11y_v1`:''),
+   shell:async args=>Buffer.from(args[0]==='pm'?'package:dev.mtest.helper':'dev.mtest.helper/.TreeService'),
+  },'fake');
+  try{
+   await assert.rejects(reader.read(),(error:any)=>{
+    assert.equal(error.code,'HELPER_CONNECTION_CLOSED');assert.equal(error.receivedBytes,Buffer.byteLength(partial));
+    assert.match(error.message,/操作结果未知/);assert.ok(!error.message.includes('private partial tree'));return true;
+   });
+   assert.equal(requests,1);assert.equal(await reader.action({type:'back'}),false);
+  }finally{await reader.close();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+ }
+});
+
+
+test('ARTEMIS root consistency evidence must agree with the serialized active root',async()=>{
+ const {validateMtestSnapshot}=await import('../android-tree.js');
+ const b=[0,0,100,200],root={windowId:1,package:'app.test',rawBounds:b};
+ const value={ok:true,protocol:1,requestId:'r',snapshotId:'instance:1',appId:'app.test',capturedAtMs:Date.now(),captureStartedElapsedMs:100,captureFinishedElapsedMs:120,screen:{width:100,height:200,rotation:0},activeWindowId:1,hierarchy:[root],collector:'artemis',collectorRevision:22,unlocked:true,visibilityModel:'ancestor-clipped',treeScope:'active-window-and-ime-with-occluders',rootGeometry:{before:b,collected:b,after:b,consistent:true}};
+ assert.equal(validateMtestSnapshot(value,'r').snapshotId,'instance:1');
+ for(const collectorRevision of [undefined,'23',23.5])assert.throws(()=>validateMtestSnapshot({...value,collectorRevision,rootGeometry:undefined},'r'),/Unsupported ARTEMIS/);
+ for(const geometry of [undefined,{...value.rootGeometry,consistent:false},{...value.rootGeometry,after:[0,2,100,202]},{...value.rootGeometry,before:[0,0,100.5,200]},{before:[0,0,0,0],collected:[0,0,0,0],after:[0,0,0,0],consistent:true}])assert.throws(()=>validateMtestSnapshot({...value,rootGeometry:geometry},'r'),/root geometry/);
+ assert.throws(()=>validateMtestSnapshot({...value,hierarchy:[{...root,rawBounds:[0,2,100,202]}]},'r'),/root geometry/);
+ assert.equal(validateMtestSnapshot({...value,collectorRevision:19,rootGeometry:undefined},'r').snapshotId,'instance:1');
+});
+
+test('contradictory root evidence cannot authorize a helper action or trigger a read retry',async()=>{
+ const requests:any[]=[],b=[0,0,100,200];
+ const reader=new AndroidTreeReader({async adb(){return Buffer.alloc(0)},async shell(args){return Buffer.from(args[0]==='pm'?'package:dev.mtest.helper':'dev.mtest.helper/.TreeService')}},'fake');
+ (reader as any).exchange=async(_socket:string,text:string)=>{const request=JSON.parse(text);requests.push(request);return{ok:true,protocol:1,requestId:request.requestId,snapshotId:'instance:1',appId:'app.test',capturedAtMs:Date.now(),captureStartedElapsedMs:100,captureFinishedElapsedMs:120,screen:{width:100,height:200,rotation:0},activeWindowId:1,hierarchy:[{windowId:1,package:'app.test',rawBounds:b}],collector:'artemis',collectorRevision:22,unlocked:true,visibilityModel:'ancestor-clipped',treeScope:'active-window-and-ime-with-occluders',rootGeometry:{before:b,collected:b,after:[0,2,100,202],consistent:true}};};
+ try{await assert.rejects(reader.read(),/root geometry/);assert.equal(await reader.action({type:'tap'}),false);assert.deepEqual(requests.map(r=>r.command),['snapshot']);}finally{await reader.close();}
 });

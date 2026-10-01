@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "experimental-dist"
+  },
+  "include": [
+    "src/harmony-runner.ts"
+  ],
+  "exclude": []
+}

@@ -41,12 +41,17 @@ test('model DONE is not a pass; independent missing state still fails',async t=>
  const result=await executeCase(session,{id:'done',title:'done',goal:'显示不存在的结果',steps:[],checks:[{id:'state',description:'结果',source:'independent fixture',condition:{selector:{text:'missing'},timeoutMs:100,stableMs:0}}]},undefined,strategy);
  assert.equal(result.verdict,'failed');assert.equal(driver.actions.length,0);assert.equal(result.decisions?.length,1);
 });
-test('incomplete observation never reaches model and cancellation stays cancelled',async t=>{
+test('unavailable observation never reaches model and cancellation stays cancelled',async t=>{
  const {session}=await fixture(t);let calls=0;
  const strategy=await createJevStrategy({request:async()=>{calls++;throw Error('must not call');}});
  const snapshot=await session.snapshot({compact:false});
- await assert.rejects(strategy.decide('test',{...snapshot,treeComplete:false},[],[]),/complete/);assert.equal(calls,0);
+ await assert.rejects(strategy.decide('test',{...snapshot,treeError:'collector failed'},[],[]),/usable/);assert.equal(calls,0);
  session.wait=async()=>{throw new DeviceOperationError({id:'cancel',sessionId:session.info.id,method:'wait',requestHash:'test',startedAt:new Date().toISOString(),status:'cancelled'});};
  const result=await executeCase(session,{id:'cancel',title:'cancel',steps:[],checks:[{id:'state',description:'state',source:'fixture',condition:{selector:{text:'下载'}}}]});
  assert.equal(result.verdict,'cancelled');
+});
+
+test('partial native trees can provide guarded action candidates without becoming success evidence',async t=>{
+ const {session}=await fixture(t);const strategy=await createJevStrategy({request:async({body})=>answer(body,'TAP')});const snapshot=await session.snapshot({compact:false});
+ const decision=await strategy.decide('click download',{...snapshot,treeComplete:false},[],[]);assert.equal(decision.status,'action');assert.equal(decision.action?.type,'tap');
 });

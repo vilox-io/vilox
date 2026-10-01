@@ -1,4 +1,4 @@
-import {simulatorPreview} from './preview.js';
+import {sharedPreview} from './preview.js';
 import {spawn,execFile,type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';
 import {stat,chmod} from 'node:fs/promises';
@@ -23,7 +23,7 @@ export function selectVideoWindow(history:PreviewFrame[],start:number,end:number
  return{available:true,frames:selected,maxGapMs:sampleGapMs,timestampSource:'host-receive',start,end};
 }
 export function videoPreview(deviceId:string,runId:string){const hub=hubs.get(deviceId);if(!hub||hub.runId!==runId||!hub.frame)return{available:false};return{available:true,image:hub.frame.toString('base64'),at:hub.at,epoch:hub.epoch,mime:hub.mime??'image/jpeg'};}
-export async function devicePreview(deviceId:string,runId:string){const frame=videoPreview(deviceId,runId);return frame.available?frame:simulatorPreview(deviceId,runId);}
+export async function devicePreview(deviceId:string,runId:string){const frame=videoPreview(deviceId,runId);return frame.available?frame:sharedPreview(deviceId,runId);}
 export async function startVideoHub(adb:string,serial:string,sink:CaptureSink,runId:string){
  const ffmpeg=process.env.MTEST_FFMPEG_PATH??'ffmpeg';
  try{await exec(ffmpeg,['-version'],{timeout:3000,maxBuffer:64000});}catch{return undefined;}

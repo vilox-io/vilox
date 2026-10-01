@@ -20,6 +20,18 @@ test('ambiguous target pauses without tapping and retains a live session for rec
  const f=await fixture(true);const result=await f.sessions.batch(f.runId,[{type:'tap',selector:{resourceId:'target'}},{type:'wait_for',selector:{text:'arrived'}}],true);
  assert.equal(result.status,'paused');assert.match(result.reason!,/不唯一/);assert.equal(f.taps(),0);assert.equal(f.sessions.get(f.runId).run.status,'running');await f.sessions.cancel(f.runId);
 });
+test('blocked targets expose scoped evidence to the executor without dispatching a tap',async()=>{
+ const f=await fixture(),read=f.driver.observe;
+ f.driver.observe=async options=>{const obs=await read(options);return{...obs,elements:obs.elements.map(e=>({...e,enabled:false}))};};
+ try{
+ const result=await f.sessions.batch(f.runId,[{type:'tap',selector:{resourceId:'target'},timeoutMs:100}]);
+ assert.equal(result.status,'paused');assert.equal(f.taps(),0);assert.equal(result.failure?.dispatched,false);
+ assert.equal(result.failure?.diagnostic.reason,'disabled');assert.equal(result.failure?.diagnostic.observationId,result.observation?.id);
+ assert.deepEqual(result.failure?.diagnostic.candidateIds,['0']);
+ const event=(await f.store.events(f.runId)).find(e=>e.type==='batch_paused');
+ assert.deepEqual((event?.data as {failure:unknown}).failure,result.failure);
+ }finally{await f.sessions.cancel(f.runId);}
+});
 test('failed checkpoint cannot be hidden by later actions in the same batch',async()=>{
  const f=await fixture();const result=await f.sessions.batch(f.runId,[{type:'check',checkId:'arrival'},{type:'tap',selector:{resourceId:'target'}},{type:'wait_for',selector:{text:'arrived'}}],true);
  assert.equal(result.status,'paused');assert.equal(f.taps(),0);const run=await f.sessions.finish(f.runId);assert.equal(run.verdict,'failed');
@@ -39,4 +51,11 @@ test('another caller cannot interleave an action during a batch; cancellation st
 
 test('finishing immediately after a mutation is rejected before any tap',async()=>{
  const f=await fixture();await assert.rejects(f.sessions.batch(f.runId,[{type:'tap',selector:{resourceId:'target'}}],true),/页面就绪/);assert.equal(f.taps(),0);await f.sessions.cancel(f.runId);
+});
+
+test('final checkpoint misuse explains finish semantics and dispatches no preceding action',async()=>{
+ const f=await fixture();try{
+  await assert.rejects(f.sessions.batch(f.runId,[{type:'tap',selector:{resourceId:'target'}},{type:'check',checkId:'final'}]),/结束检查.*finish=true/);
+  assert.equal(f.taps(),0);
+ }finally{await f.sessions.cancel(f.runId);}
 });

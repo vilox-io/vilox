@@ -5,6 +5,8 @@ import {Platform,type Device} from '@vela/device/protocol';
 export {Platform,DeviceSchema,ActionSchema} from '@vela/device/protocol';
 export type {Device,Element,Observation,Action} from '@vela/device/protocol';
 
+export const ContractSectionsSchema=z.array(z.enum(['analysis','suite','planningBatch','scenario','action','placementRecipes','splashRecipeContract','placements','capabilities'])).min(1).max(9).refine(items=>new Set(items).size===items.length,'Contract sections must be unique').optional();
+
 export const ModelConfigSchema = z.object({
   kind: z.enum(['host', 'openai']).default('host'),
   model: z.string().optional(), baseUrl: z.string().url().optional(),
@@ -23,6 +25,10 @@ export const ProjectSchema = z.object({
   timeoutSeconds: z.number().min(10).max(7200).default(600),
 });
 export type Project = z.infer<typeof ProjectSchema>;
+
+export const InterceptionFailureSchema=z.object({id:z.string().regex(/^[a-f0-9]{24}$/),scenarioId:z.string(),attribution:z.literal('failure_time_only').optional(),host:z.string().max(260),kind:z.literal('tls_handshake'),reason:z.enum(['certificate_rejected','handshake_failed','diagnostic_limit']),firstAt:z.string().datetime(),lastAt:z.string().datetime(),count:z.number().int().positive()}).strict();
+export type InterceptionFailure=z.infer<typeof InterceptionFailureSchema>;
+export interface NetworkObservation {flows:NetworkFlow[];inflight:number;droppedFlows:number;observedRequestsComplete?:boolean;archiveError?:string;interceptionFailures?:InterceptionFailure[];droppedInterceptionFailures?:number;}
 
 export const JsonValue: z.ZodType<unknown> = z.lazy(() => z.union([
   z.null(), z.boolean(), z.number().finite(), z.string(), z.array(JsonValue), z.record(z.string(), JsonValue),
@@ -55,12 +61,12 @@ export const CheckSchema = z.object({
   fieldRefs:z.array(z.object({into:z.enum(['eventFilters','eventFields']),field:z.string().startsWith('/'),fromRule:z.string().min(1),inputField:z.string(),jsonField:z.string().optional(),asString:z.boolean().optional()}).strict()).max(20).optional(),
   requiresMock:z.boolean().optional().describe('True for a business assertion that requires the generated input to have been delivered; false for setup or an independent outgoing-request check.'),
   elementSelector:SelectorSchema.optional(),
-  elementState:z.enum(['enabled','visible','selected','checked','focused']).optional(),
+  elementState:z.enum(['enabled','visible','selected','checked','focused','editable']).optional(),
   textSource:z.enum(['text','description','either']).optional(),
   description: z.string().min(1), target: z.string().default(''),
   direction: z.enum(['request','response']).default('response'),
   operator: z.enum(['equals', 'contains', 'absent', 'gte', 'lte']).default('equals'),
-  expected: JsonValue.optional(), field: z.string().default(''),
+  expected: JsonValue.optional().describe('For ui_text and foreground, use the literal string to match (for example "For You"), never true/false. For ui_element presence or elementState, use a boolean. Network field values retain their actual JSON type.'), field: z.string().default(''),
   phase: z.enum(['final', 'after_step']).default('final'), stepIndex: z.number().int().min(0).optional(),
   eventConditions:z.array(z.object({field:z.string().startsWith('/'),op:z.enum(['exists','not_exists','not_equals','contains','not_contains','gte','lte','gt','lt']),value:JsonValue.optional()}).strict().superRefine((c,ctx)=>{
     if(c.op==='exists'||c.op==='not_exists'){if(c.value!==undefined)ctx.addIssue({code:'custom',message:'Existence conditions have no comparison value',path:['value']});}
@@ -73,6 +79,12 @@ export const CheckSchema = z.object({
   adCardType:z.number().int().min(0).optional(),
   ruleId: z.string().optional(), ruleRef:z.literal('scenario').optional(), sourceIds: z.array(z.string()).default([]),
 }).superRefine((check,ctx)=>{
+  if(['ui_text','foreground'].includes(check.kind)){
+    if(check.expected!==undefined&&typeof check.expected!=='string')ctx.addIssue({code:'custom',message:'Text/foreground checks require a string expected value, not a presence boolean. Use the exact required text, or use ui_element with an explicit selector for a boolean state.',path:['expected']});
+    if(!['equals','contains','absent'].includes(check.operator))ctx.addIssue({code:'custom',message:'Text/foreground checks support equals, contains or absent; numeric comparisons require a numeric check.',path:['operator']});
+  }
+  if(check.kind==='ui_element'&&check.expected!==undefined&&typeof check.expected!=='boolean')ctx.addIssue({code:'custom',message:'Element presence/state checks require a boolean expected value.',path:['expected']});
+  if(check.kind==='ui_element'&&!check.elementSelector)ctx.addIssue({code:'custom',message:'UI element checks require an explicit elementSelector; target prose is not a selector. Use a supported semantic selector or leave the requirement unresolved.',path:['elementSelector']});
   if(check.kind==='ui_geometry'&&(!check.elementSelector||!check.geometry))ctx.addIssue({code:'custom',message:'Geometry check requires two explicit selectors and a relation'});
   if(check.window&&!['visual','network_count','network_field','event_count','mock_hit','view_ad_exposure','feed_ad_exposure'].includes(check.kind))ctx.addIssue({code:'custom',message:'Observation windows require network or timed visual evidence'});
   if(check.window?.afterCheckId&&check.window.afterAction)ctx.addIssue({code:'custom',message:'An observation window needs one explicit anchor'});
@@ -115,6 +127,7 @@ export const SuiteSchema = z.object({
   id: z.string(), title: z.string(), projectId: z.string(), cases: z.array(CaseSchema).min(1),
   sourceHash: z.string(), sourceName: z.string(), createdAt: z.string(),
   campaignBatchOf:z.string().optional(),
+  requirementCoverage:z.array(z.object({requirementId:z.string().min(1),disposition:z.enum(['covered','deferred']),reason:z.string().min(1),checks:z.array(z.object({caseId:z.string(),checkId:z.string()}).strict())}).strict()).optional().describe('Map each specified analysis requirement to concrete checks, or explicitly defer it. Source topic coverage alone is insufficient.'),
   coverage: z.array(z.object({ sourceId: z.string(), caseIds: z.array(z.string()), reason: z.string(), disposition:z.enum(['covered','not_applicable','deferred']).optional() })),
 });
 export type Suite = z.infer<typeof SuiteSchema>;
@@ -131,7 +144,7 @@ export type Verdict = 'passed' | 'failed' | 'blocked' | 'inconclusive';
 export interface CheckResult { observedAt?:string;checkId: string; verdict: Verdict; description: string; expected?: unknown; actual?: unknown; evidenceIds: string[]; reason: string; }
 export interface RunEvent { id: string; at: string; type: string; data: unknown; }
 export interface CaseResult { caseId: string; scenarioId: string | null; status: 'completed' | 'blocked' | 'cancelled'; verdict: Verdict; checks: CheckResult[]; error?: string; }
-export interface RunRecord { id: string; projectId: string; suiteId: string; caseId?:string; executionMode?:'host'|'model'; device: Device; startedAt: string; endedAt?: string; status: 'running' | 'completed' | 'blocked' | 'cancelled'; verdict: Verdict; contractHash: string; results: CaseResult[]; error?: string; }
+export interface RunRecord { id: string; projectId: string; suiteId: string; caseId?:string; executionMode?:'host'|'model'; device: Device; startedAt: string; endedAt?: string; status: 'running' | 'completed' | 'blocked' | 'cancelled'; verdict: Verdict; contractHash: string; results: CaseResult[]; error?: string; cleanup?:{status:'complete'|'failed';resources?:string[];reason?:string;evidenceError?:string;updatedAt:string}; }
 export interface NetworkFlow { streamState?:string;droppedFrames?:number;webSocketFrames?:{sequence:number;direction:string;at:string;opcode:number;final:boolean;compressed:boolean;length:number;text?:string;payload?:string;truncated:boolean;warning?:string}[]; schemaHash?:string; upstreamSha256?:string; upstreamJson?:unknown; appliedPatches?:Patch[]; patchSkipped?:string; decodeError?:string; contentType?:string; protocol?:string; requestHeaders?:Record<string,string[]>; responseHeaders?:Record<string,string[]>; id: string; scenarioId: string; ruleId?: string; method: string; url: string; startedAt: string; endedAt?: string; status: number; grpcStatus?: string; requestJson?: unknown; requestComplete?:boolean;requestError?:string; responseJson?: unknown; error?: string; truncated?: boolean; complete: boolean; }
 
 export function aggregate(results: Pick<CheckResult, 'verdict'>[]): Verdict {

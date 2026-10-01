@@ -1,3 +1,4 @@
+import {operationInputs} from './operations.js';
 import net from 'node:net';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
@@ -36,8 +37,10 @@ export class DeviceClient {
     try{await ready;}catch(error){this.socket?.destroy();this.fail(error as Error);throw error;}finally{this.connecting=undefined;}
   }
   private fail(error:Error){for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(error);}this.pending.clear();this.buffer='';}
-  async call<T=any>(method:string,params:Record<string,unknown>={},timeoutMs=150000):Promise<T>{
-    await this.connect();return this.send<T>(method,params,timeoutMs);
+  async call<T=any>(method:string,params:Record<string,unknown>={},timeoutMs?:number):Promise<T>{
+    const pullBudget=method==='files_pull'?operationInputs.files_pull.parse(params.input).request.timeoutMs:undefined;
+    const timeout=timeoutMs??(pullBudget===undefined?150000:pullBudget+150000);
+    await this.connect();return this.send<T>(method,params,timeout);
   }
   private send<T>(method:string,params:Record<string,unknown>,timeoutMs:number):Promise<T>{
     const requestId=id('rpc');

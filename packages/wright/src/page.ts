@@ -15,7 +15,7 @@ export function createPage(session:DeviceSessionClient){
   locator:(selector:Selector)=>new Locator(session,selector),
   getByText:(text:string,within?:Selector['within'])=>new Locator(session,{text,within}),
   getById:(resourceId:string,within?:Selector['within'])=>new Locator(session,{resourceId,within}),
-  getByRole:(role:string,within?:Selector['within'])=>new Locator(session,{role,within}),
+  getByRole:(role:NonNullable<Selector['role']>,within?:Selector['within'])=>new Locator(session,{role,within}),
  };
 }
 export class AssertionError extends Error {

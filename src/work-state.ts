@@ -8,7 +8,10 @@ const stages: Record<string, string> = { understanding: '正在理解要求', de
 export function workPresentation(work: { control?: string; error?: string; device?: unknown }, current?: any): WorkPresentation {
   const message = work.error || current?.summary || current?.error || '';
   if (work.control === 'finished') return { state: 'finished', title: '工作已结束', message: message || '数据和全部尝试已保留，可重新验证。', action: current?.executionPackageId ? 'rerun' : undefined, actionLabel: '原条件复测' };
-  if (work.control === 'paused') return { state: 'paused', title: '工作已暂停', message: message || '现场已释放，准备好的数据和检查仍保留。', action: 'continue', actionLabel: '继续未完成工作' };
+  if (work.control === 'paused') {
+    const missingApp = /目标.*App.*未安装|目标 App 尚未安装/.test(message);
+    return { state: 'paused', title: missingApp ? '目标 App 尚未就绪' : '工作已暂停', message: message || '现场已释放，准备好的数据和检查仍保留。', action: 'continue', actionLabel: missingApp ? '安装后继续' : '继续未完成工作' };
+  }
   if (current?.status === 'running') return { state: 'running', title: work.control === 'manual' ? '正在采集现场' : stages[current.stage] || '正在执行', message: current?.activity?.label || message || '操作与证据将持续记录。' };
   if (current?.status === 'waiting_device') return { state: 'waiting_device', title: '准备已保存，等待设备', message: '连接并选择设备后执行；未进行手机业务验证。', action: 'continue', actionLabel: '连接设备后执行' };
   if (['blocked', 'cancelled', 'needs_input'].includes(current?.status) || work.error) {

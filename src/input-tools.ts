@@ -34,7 +34,7 @@ export async function generateAssignedVariants(store: Store, task: any, input: a
   const scenarios = [];
   for (const binding of bindings) {
     const variant = generated.variants[binding.index]!;
-    const next = createScenario(scene.projectId, scene.name + ' · ' + variant.title, scene.rules.map((r, i) => i === index ? { ...r, body: variant.body } : r), [], binding.caseIds);
+    const next = createScenario(scene.projectId, scene.name + ' · ' + variant.title, scene.rules.map((r, i) => i === index ? { ...r, body: variant.body } : r), [], binding.caseIds, scene.strictHosts);
     next.notes = JSON.stringify({ source: 'task-input-variants', seedId: scene.id, seedHash: scene.hash, changes: variant.changes, acceptance: generated.acceptance });
     await store.put('scenarios', next.id, next, true);
     scenarios.push({ id: next.id, name: next.name, hash: next.hash, caseIds: next.caseIds });

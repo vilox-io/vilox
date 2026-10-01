@@ -15,9 +15,10 @@ const exec=promisify(execFile);
 const check={id:'target',description:'下载按钮存在',source:'test-only expected fixture',condition:{selector:{text:'下载'},state:'visible' as const,stableMs:0,timeoutMs:100}};
 const caseInput={id:'visible',title:'visible',steps:[],checks:[check]};
 const suite={schemaVersion:1,kind:'vela.device-regression',id:'local-proof',appId:'tv.danmaku.bili',platform:'android',cases:[caseInput]};
-test('case validation rejects unknown keys, missing expectations, duplicate cases, and non-Bilibili targets',()=>{
+test('public case validation accepts independent apps and rejects invalid contracts',()=>{
  assert.ok(RegressionSuite.safeParse(suite).success);
- for(const bad of [{...suite,platform:'other'},{...suite,appId:'com.example.test'},{...suite,cases:[caseInput,caseInput]},{...suite,magic:true},{...suite,cases:[{...caseInput,checks:[]}]}])assert.equal(RegressionSuite.safeParse(bad).success,false);
+ assert.ok(RegressionSuite.safeParse({...suite,appId:'dev.vela.demo'}).success);
+ for(const bad of [{...suite,platform:'other'},{...suite,appId:'app; command'},{...suite,cases:[caseInput,caseInput]},{...suite,magic:true},{...suite,cases:[{...caseInput,checks:[]}]}])assert.equal(RegressionSuite.safeParse(bad).success,false);
 });
 test('headless Playwright runner reuses one device session and reports independent check evidence',async t=>{
  const directory=await mkdtemp(path.join(os.tmpdir(),'mtest-pw-run-')),root=path.join(directory,'runtime'),file=path.join(directory,'suite.json');

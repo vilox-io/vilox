@@ -1,8 +1,8 @@
 import type {Element, Observation} from './contracts.js';
-import {selectElements, actionable, SelectorScopeMissingError, type Selector} from './locator.js';
+import {selectElements, actionable, SelectorScopeMissingError, SelectorSchema, type Selector} from './locator.js';
 
 export type ConditionState = 'visible' | 'absent' | 'enabled' | 'disabled' | 'checked' | 'unchecked' | 'actionable';
-export type ConditionObservation = Pick<Observation, 'elements' | 'width' | 'height' | 'treeComplete' | 'treeError' | 'visibilityModel'> & {omittedElements?: number};
+export type ConditionObservation = Pick<Observation, 'elements' | 'width' | 'height' | 'treeComplete' | 'treeError' | 'visibilityModel' | 'absenceProof'> & {omittedElements?: number; filteredElements?: number};
 export interface ConditionEvaluation {
   status: 'matched' | 'unmatched' | 'inconclusive' | 'ambiguous';
   reason: string;
@@ -21,13 +21,19 @@ export function evaluateCondition(observation: ConditionObservation, condition: 
   }
   if (targets.length > 1) return {status: 'ambiguous', reason: 'multiple_targets'};
   const target = targets[0];
-  const complete = observation.treeComplete === true && (observation.omittedElements ?? 0) === 0;
+  const complete = observation.treeComplete === true && (observation.omittedElements ?? 0) === 0 && (observation.filteredElements ?? 0) === 0;
   if (condition.state === 'absent') {
     if (target) return {status: 'unmatched', reason: 'target_present', target};
-    return complete ? {status: 'matched', reason: 'target_absent', key: 'absent'} : {status: 'inconclusive', reason: 'incomplete_tree'};
+    const proved=['xctest-native-query','uitest-native-query'].includes(observation.absenceProof?.source??'')&&JSON.stringify(SelectorSchema.parse(observation.absenceProof!.selector))===JSON.stringify(SelectorSchema.parse(condition.selector));
+    return complete||proved ? {status: 'matched', reason: 'target_absent', key: 'absent'} : {status: 'inconclusive', reason: 'incomplete_tree'};
   }
   if (!target) return {status: complete ? 'unmatched' : 'inconclusive', reason: 'target_missing'};
   const visible = isVisible(target, observation);
+  // Compact snapshots omit layout ancestors and possible occluders. A known
+  // disabled/hidden target is still not actionable; otherwise ask the daemon.
+  if(condition.state==='actionable'&&visible!==false&&target.enabled!==false&&
+     ((observation.filteredElements??0)>0||(observation.omittedElements??0)>0))
+    return {status:'inconclusive',reason:'partial_geometry',target};
   const value = condition.state === 'visible' ? visible
     : condition.state === 'actionable' ? (visible === true && target.enabled === true ? actionable(target, observation) : visible === false || target.enabled === false ? false : undefined)
     : condition.state === 'enabled' ? target.enabled

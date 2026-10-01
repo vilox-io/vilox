@@ -24,3 +24,15 @@ test('PB editing retains typed patches and rejects unbound request identities',(
  assert.equal(scene.rules[0]!.mode,'pb_patch');assert.deepEqual(scene.rules[0]!.patches.map(p=>[p.op,p.path]),[['test','/card/title'],['replace','/card/title']]);
  assert.throws(()=>capturedMock('p','r',f,'pb','{}',[],{schemaHash:'wrong',requestFields:{'/aid':'42'}}),/描述符/);
 });
+
+test('captured PB card changes require explicit unique identity and keep leaf patches bound to it',()=>{
+ const f={...flow,method:'POST',url:'https://grpc.biliapi.net/test.Service/Get',grpcStatus:'0',contentType:'application/grpc',schemaHash:'h',requestComplete:true,requestJson:{aid:'42'},responseJson:{cards:[{id:'42',title:'old'},{id:'11',title:'other'}],gateway:'keep'}};
+ const text=JSON.stringify({...f.responseJson,cards:[{id:'42',title:'new'},{id:'11',title:'other'}]});
+ const options={schemaHash:'h',requestFields:{'/aid':'42'},listIdentities:[{collection:'/cards',field:'/id'}]};
+ const rule=capturedMock('p','r',f,'pb',text,[],options).rules[0]!;
+ assert.deepEqual(rule.patches,[{op:'test',path:'/cards/0/title',value:'old',selector:{collection:'/cards',field:'/id',equals:'42'}},{op:'replace',path:'/cards/0/title',value:'new',selector:{collection:'/cards',field:'/id',equals:'42'}}]);
+ assert.throws(()=>capturedMock('p','r',f,'pb',text,[],{...options,listIdentities:[]}),/卡片身份/);
+ assert.throws(()=>capturedMock('p','r',{...f,responseJson:{...f.responseJson,cards:[{id:'42',title:'old'},{id:'42',title:'other'}]}},'pb',text,[],options),/身份重复/);
+ assert.throws(()=>capturedMock('p','r',f,'pb',text,[],{...options,listIdentities:[...options.listIdentities,...options.listIdentities]}),/只能选择一个/);
+ assert.throws(()=>capturedMock('p','r',f,'pb',JSON.stringify({gateway:'keep'}),[],options),/不能移除动态卡片的身份范围/);
+});

@@ -8,17 +8,29 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Service } from './service.js';
 import { Store } from './store.js';
+import {ActionRejectedError} from '@vela/device/integration';
+import type {Socket} from 'node:net';
+import {Readable} from 'node:stream';
+import {pipeline} from 'node:stream/promises';
 
 const mime:Record<string,string>={'.ttf':'font/ttf','.woff2':'font/woff2','.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.json':'application/json','.xml':'text/plain','.log':'text/plain','.mp4':'video/mp4'};
-export async function startServer(root:string,port=0){
+export interface ServerOptions {requestDrainTimeoutMs?:number;}
+export async function startServer(root:string,port=0,options:ServerOptions={}){
+  const requestDrainTimeoutMs=options.requestDrainTimeoutMs??5000;
+  if(!Number.isFinite(requestDrainTimeoutMs)||requestDrainTimeoutMs<=0)throw new Error('requestDrainTimeoutMs must be a positive finite number');
   const store=new Store(root);await store.init();const releaseLease=await acquireServiceLease(store);
   const service=new Service(store);try{await service.init();}catch(error){await releaseLease();throw error;}
   const buildId=await runtimeIdentity();
   const token=randomBytes(32).toString('hex');let address='';
   const webRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../web-dist');
   const json=(res:http.ServerResponse,status:number,v:unknown)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(v));};
+  let shutdownRequested=false,inFlight=0,drainRequests:(()=>void)|undefined;
+  const preconnections=new Set<Socket>();
   const server=http.createServer(async(req,res)=>{
+    preconnections.delete(req.socket);
+    inFlight++;
     try{
+      if(shutdownRequested){json(res,503,{error:'Service shutdown in progress'});return;}
       const origin=req.headers.origin;
       if(req.headers.host!==address||(origin&&origin!==`http://${address}`)){json(res,403,{error:'Invalid request origin'});return;}
       const url=new URL(req.url??'/',`http://${address}`);
@@ -32,6 +44,15 @@ export async function startServer(root:string,port=0){
         const {method,input}=parseExactJSON(Buffer.concat(chunks).toString());
         if(typeof method!=='string')throw new Error('Invalid operation');const result=await service.call(method,input);json(res,200,method==='service.info'?Object.assign({},result,{buildId}):result);return;
       }
+      if(req.method==='POST'&&url.pathname==='/api/files/pull/export'){
+        const parts:Buffer[]=[];let total=0;for await(const part of req){total+=part.length;if(total>8192){json(res,413,{error:'Export request too large'});return;}parts.push(part);}
+        const input=parseExactJSON(Buffer.concat(parts).toString('utf8')),abort=new AbortController(),cancel=()=>{if(!res.writableFinished)abort.abort(Error('Export client disconnected'));};
+        res.once('close',cancel);
+        try{await service.exportFilePull(input,async(outcome,chunks,signal)=>{
+          res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':outcome.artifact.bytes,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Vela-Transfer-Id':outcome.request.transferId,'X-Vela-File-Sha256':outcome.artifact.sha256});
+          await pipeline(Readable.from(chunks),res,{signal});
+        },abort.signal);}finally{res.removeListener('close',cancel);}return;
+      }
       if(req.method==='GET'&&url.pathname.startsWith('/artifact/')){
         const name=decodeURIComponent(url.pathname.slice('/artifact/'.length));
         if(!/^runs\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(name))throw new Error('Invalid artifact path');
@@ -43,12 +64,44 @@ export async function startServer(root:string,port=0){
         try{const data=await readFile(f);res.writeHead(200,{'Content-Type':mime[path.extname(f)]??'application/octet-stream','Content-Security-Policy':"default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",'X-Content-Type-Options':'nosniff'});res.end(data);}catch(e:any){if(e.code!=='ENOENT')throw e;json(res,404,{error:'Workbench assets are not built. Run npm run build:web.'});}return;
       }
       json(res,404,{error:'Not found'});
-    }catch(e:any){json(res,400,{error:e.message??String(e)});}
+    }catch(e:any){if(res.headersSent||res.destroyed)res.destroy(e);else json(res,400,{error:e.message??String(e),...(e instanceof ActionRejectedError?{code:'ACTION_REJECTED',dispatched:false}:{})});}
+    finally{inFlight--;if(!inFlight){drainRequests?.();drainRequests=undefined;}}
   });
+  server.on('connection',socket=>{preconnections.add(socket);socket.once('close',()=>preconnections.delete(socket));});
   server.requestTimeout=120000;server.headersTimeout=10000;
   try{await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',()=>resolve());});}catch(error){await service.close();await releaseLease();throw error;}
   const actual=(server.address() as import('node:net').AddressInfo).port;address=`127.0.0.1:${actual}`;
   await service.store.put('runtime','service',{url:`http://${address}`,token,pid:process.pid});
-  let closing:Promise<void>|undefined;
-  return{service,server,token,url:`http://${address}`,launchUrl:`http://${address}/#token=${token}`,close:()=>closing??=(async()=>{try{await service.close();}finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await releaseLease();}})()};
+  let closing:Promise<void>|undefined,serviceClosed=false,leaseReleased=false;
+  const close=():Promise<void>=>{
+    if(closing)return closing;
+    const attempt=(async()=>{
+      if(!serviceClosed){
+        shutdownRequested=true;
+        try{
+          if(inFlight)await new Promise<void>((resolve,reject)=>{
+            let settled=false;let timer:ReturnType<typeof setTimeout>;
+            const drained=()=>{if(settled)return;settled=true;clearTimeout(timer);if(drainRequests===drained)drainRequests=undefined;resolve();};
+            drainRequests=drained;
+            timer=setTimeout(()=>{if(settled)return;settled=true;if(drainRequests===drained)drainRequests=undefined;reject(new Error(`Timed out waiting ${requestDrainTimeoutMs}ms for ${inFlight} in-flight request(s) to drain; listener and workspace lease are retained`));},requestDrainTimeoutMs);
+          });
+          await service.close();serviceClosed=true;
+        }catch(error){shutdownRequested=false;throw error;}
+      }
+      if(server.listening){
+        await new Promise<void>((resolve,reject)=>{
+          server.close(error=>error?reject(error):resolve());
+          // Embedded Node 24 does not close accepted sockets with no HTTP request.
+          // Requests already admitted remain protected by the drain above.
+          for(const socket of preconnections)socket.destroy();
+        });
+      }
+      if(server.listening)throw new Error('HTTP server listener did not confirm close');
+      if(!leaseReleased){await releaseLease();leaseReleased=true;}
+    })();
+    closing=attempt;
+    void attempt.then(()=>{if(closing===attempt)closing=undefined;},()=>{if(closing===attempt)closing=undefined;});
+    return attempt;
+  };
+  return{service,server,token,url:`http://${address}`,launchUrl:`http://${address}/#token=${token}`,close};
 }

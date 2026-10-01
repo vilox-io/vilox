@@ -12,7 +12,7 @@ export const RegressionCase=z.object({
 }).strict().superRefine((v,ctx)=>{if(new Set(v.checks.map(c=>c.id)).size!==v.checks.length)ctx.addIssue({code:'custom',message:'Check IDs must be unique'});});
 export const RegressionSuite=z.object({
  schemaVersion:z.literal(1),kind:z.literal('vela.device-regression'),id:identity,
- appId:z.string().regex(/^(tv\.danmaku\.|com\.bilibili\.)[A-Za-z0-9_.]+$/),
+ appId:z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/).max(250),
  platform:z.enum(['android','ios','harmony']),
  cases:z.array(RegressionCase).min(1).max(10000),
 }).strict().superRefine((v,ctx)=>{if(new Set(v.cases.map(c=>c.id)).size!==v.cases.length)ctx.addIssue({code:'custom',message:'Case IDs must be unique'});});

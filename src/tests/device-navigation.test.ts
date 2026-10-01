@@ -29,9 +29,34 @@ test('stuck list, cancellation and changed foreground never produce successful d
 });
 
 test('preview coalesces readers, caches frames, and rejects obsolete ownership',async()=>{
- const {registerPreview,simulatorPreview}=await import('../../packages/device/dist/preview.js');let captures=0;let resolve!:(b:Buffer)=>void;
+ const {registerPreview,sharedPreview}=await import('../../packages/device/dist/preview.js');let captures=0;let resolve!:(b:Buffer)=>void;
  const close=registerPreview('preview-test','run',()=>{captures++;return new Promise(r=>{resolve=r})});
- const a=simulatorPreview('preview-test','run'),b=simulatorPreview('preview-test','run');assert.equal(captures,1);resolve(Buffer.from([255,216,255,217]));await Promise.all([a,b]);await simulatorPreview('preview-test','run');assert.equal(captures,1);assert.deepEqual(await simulatorPreview('preview-test','other'),{available:false});close();assert.deepEqual(await simulatorPreview('preview-test','run'),{available:false});
+ const a=sharedPreview('preview-test','run'),b=sharedPreview('preview-test','run');assert.equal(captures,1);resolve(Buffer.from([255,216,255,217]));await Promise.all([a,b]);await sharedPreview('preview-test','run');assert.equal(captures,1);assert.deepEqual(await sharedPreview('preview-test','other'),{available:false});close();assert.deepEqual(await sharedPreview('preview-test','run'),{available:false});
+});
+
+test('closing preview retains ownership until a pending read settles and cannot publish that frame',async()=>{
+ const {registerPreview,sharedPreview}=await import('../../packages/device/dist/preview.js');let resolve!:(b:Buffer)=>void;
+ const close=registerPreview('preview-closing','old',()=>new Promise(r=>{resolve=r}));
+ const pending=sharedPreview('preview-closing','old'),closing=close();
+ assert.throws(()=>registerPreview('preview-closing','new',async()=>Buffer.alloc(0)),/owned/);
+ assert.deepEqual(await sharedPreview('preview-closing','old'),{available:false});
+ resolve(Buffer.from([255,216,255,217]));assert.deepEqual(await pending,{available:false});await closing;
+ const next=registerPreview('preview-closing','new',async()=>Buffer.from([255,216,255,217]));
+ try{assert.equal((await sharedPreview('preview-closing','new')).available,true);await close();assert.equal((await sharedPreview('preview-closing','new')).available,true);}finally{await next();}
+});
+
+test('PNG preview exposes acquisition metadata and clears failed stale frames before recovery',async t=>{
+ const {registerPreview,sharedPreview}=await import('../../packages/device/dist/preview.js');
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1X8AAAAASUVORK5CYII=','base64');
+ let reads=0;const close=registerPreview('preview-png','run',async()=>{reads++;if(reads===2)throw Error('capture unavailable');return reads===3?Buffer.from('corrupt'):png;},{mime:'image/png',source:'android-screencap'});
+ t.mock.timers.enable({apis:['Date'],now:10000});
+ try{
+  assert.deepEqual(await sharedPreview('preview-png','foreign'),{available:false});assert.equal(reads,0);
+  const first=await sharedPreview('preview-png','run');assert.equal(first.available,true);assert.ok('mime' in first);assert.equal(first.mime,'image/png');assert.equal(first.mode,'on-demand');assert.equal(first.timestampSource,'host-receive');assert.equal(first.sharedWithRecording,false);
+  t.mock.timers.tick(1001);const failed=await sharedPreview('preview-png','run');assert.equal(failed.available,false);assert.ok('reason' in failed);assert.match(failed.reason!,/capture unavailable/);assert.equal('image' in failed,false);
+  const corrupt=await sharedPreview('preview-png','run');assert.equal(corrupt.available,false);assert.ok('reason' in corrupt);assert.match(corrupt.reason!,/Invalid preview/);
+  assert.equal((await sharedPreview('preview-png','run')).available,true);assert.equal(reads,4);
+ }finally{await close();t.mock.timers.reset();}
 });
 
 test('machine device lease prevents two workspace roots claiming the same phone',async()=>{

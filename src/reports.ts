@@ -9,7 +9,7 @@ export async function compactReport(store:Store,runId:string){
 }
 export async function trafficPage(store:Store,runId:string,offset:number,limit:number){
  const report=await trafficReport(store,runId);
- return{total:report.total,totalEndpoints:report.endpoints.length,scope:report.scope,offset,nextOffset:offset+limit<report.endpoints.length?offset+limit:null,endpoints:report.endpoints.slice(offset,offset+limit),counts:{incomplete:report.requests.filter(r=>r.complete===false).length,decodeErrors:report.requests.filter(r=>r.decodeError).length}};
+ return{total:report.total,totalEndpoints:report.endpoints.length,totalInterceptionFailureGroups:report.interceptionFailures.length,scope:report.scope,offset,nextOffset:offset+limit<Math.max(report.endpoints.length,report.interceptionFailures.length)?offset+limit:null,endpoints:report.endpoints.slice(offset,offset+limit),interceptionFailures:report.interceptionFailures.slice(offset,offset+limit),counts:{incomplete:report.requests.filter(r=>r.complete===false).length,decodeErrors:report.requests.filter(r=>r.decodeError).length,tlsHandshakeFailures:report.interceptionFailures.reduce((count,f)=>count+f.count,0)}};
 }
 export async function adExposurePage(store:Store,runId:string,offset:number,limit:number){
  const report=await trafficReport(store,runId);

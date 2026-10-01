@@ -1,3 +1,5 @@
+import {requirementGaps,subsetRequirementCoverage} from './requirement-coverage.js';
+import {needsNetworkEvidence} from './evidence-capabilities.js';
 import {planningGroups,combinePlanningBatches,validatePlanningBatch} from './planning.js';
 import type {SourceDocument} from './contracts.js';
 import {Store,id,digest} from './store.js';
@@ -17,7 +19,7 @@ export class Missions {
   const project=await this.store.get<Project>('projects',input.projectId);if(project.model.kind!=='host')throw new Error('智能任务使用已接入的编码入口，请将项目执行方式设为 Codex');
   if(input.device&&input.device.platform!==project.platform)throw new Error('任务 App 与设备平台不一致');
   if(input.device&&this.deviceReserved(input.device.id,input.workId))throw new Error('设备已由其他任务预留，请排队或选择其他设备');
-  if(project.platform==='ios'&&(input.autoData||input.captureNetwork))throw new Error('iOS 模拟器仅支持无网络采集的界面用例；Mock 与代理尚未接通');
+  if(project.platform!=='android'&&(input.autoData||input.captureNetwork||input.seedScenarioIds?.length||input.sampleIds?.length))throw new Error(`${project.platform} 当前仅支持无网络采集、无 Mock 的界面用例`);
   if(input.device&&this.starting.has(input.device.id))throw new Error('设备任务正在启动');
   if(input.device)this.starting.add(input.device.id);
   try{
@@ -49,7 +51,7 @@ export class Missions {
    if(original.allowAccountActions&&options.allowAccountActions!==true)throw Error('本次复测包含账号操作，请确认当前测试账号与操作条件');
    const keys=options.caseIds??original.suite.cases.map(c=>c.id);
    if(!keys.length||new Set(keys).size!==keys.length||keys.some(k=>!original.suite.cases.some(c=>c.id===k)))throw Error('复测用例不属于原冻结执行范围');
-   const suite:Suite={...original.suite,id:id('suite'),createdAt:new Date().toISOString(),title:original.suite.title+' · 复测',cases:original.suite.cases.filter(c=>keys.includes(c.id)),coverage:original.suite.coverage.map(c=>({...c,caseIds:c.caseIds.filter(k=>keys.includes(k)),...(c.caseIds.some(k=>!keys.includes(k))?{disposition:'deferred' as const,reason:'本次仅复测所选用例，其余范围保留在原任务'}:{})}))};
+   const suite:Suite={...original.suite,id:id('suite'),createdAt:new Date().toISOString(),title:original.suite.title+' · 复测',cases:original.suite.cases.filter(c=>keys.includes(c.id)),requirementCoverage:subsetRequirementCoverage(original.suite,keys),coverage:original.suite.coverage.map(c=>({...c,caseIds:c.caseIds.filter(k=>keys.includes(k)),...(c.caseIds.some(k=>!keys.includes(k))?{disposition:'deferred' as const,reason:'本次仅复测所选用例，其余范围保留在原任务'}:{})}))};
    const scenes:Scenario[]=[];
    for(const s of original.scenarios){const caseIds=s.caseIds.filter(k=>keys.includes(k));if(!caseIds.length)continue;if(caseIds.length===s.caseIds.length){scenes.push(s);continue;}
     const scene={...s,id:id('scene'),caseIds,createdAt:new Date().toISOString(),notes:s.notes+'\n复测绑定源场景：'+s.id};
@@ -57,7 +59,7 @@ export class Missions {
    }
    await this.store.put('suites',suite.id,suite,true);
    const pkg=await freezeExecution(this.store,project,original.sourceId,suite,scenes,original.captureNetwork,original.allowAccountActions,original.id);
-   return this.start({workId:options.workId??previous.workId,projectId:previous.projectId,sourceId:original.sourceId,request:previous.request,device,autoData:false,captureNetwork:pkg.captureNetwork,allowAccountActions:pkg.allowAccountActions,maxCases:suite.cases.length,analysisId:previous.analysisId,suiteId:suite.id,executionSuiteId:suite.id,executionPackageId:pkg.id,parentMissionId:previous.id,replayCaseIds:keys,attachmentSourceIds:previous.attachmentSourceIds});
+   return this.start({workId:options.workId??previous.workId,inheritedGaps:previous.gaps,projectId:previous.projectId,sourceId:original.sourceId,request:previous.request,device,autoData:false,captureNetwork:pkg.captureNetwork,allowAccountActions:pkg.allowAccountActions,maxCases:suite.cases.length,analysisId:previous.analysisId,suiteId:suite.id,executionSuiteId:suite.id,executionPackageId:pkg.id,parentMissionId:previous.id,replayCaseIds:keys,attachmentSourceIds:previous.attachmentSourceIds});
   }
   if(previous.status!=='completed'||!previous.analysisId||!previous.suiteId||!previous.executionSuiteId)throw new Error('原任务没有可复测的完整冻结用例');
   if(previous.autoData||previous.captureNetwork||previous.allowAccountActions||previous.scenarioIds.length)throw new Error('历史任务未保存冻结执行包，不能直接复用；请按原目标重新准备一次');
@@ -81,7 +83,7 @@ export class Missions {
   try{
   const m=await this.store.get<Mission>('missions',key);if(this.active.has(key)||m.status!=='waiting_device')throw new Error('仅等待设备的任务可以继续');
   const project=await this.store.get<Project>('projects',m.projectId);if(project.platform!==device.platform)throw new Error('任务 App 与设备平台不一致');if(this.deviceReserved(device.id,m.workId))throw new Error('设备已由任务队列预留，请排队或选择其他设备');
-  const connected=(await this.executor.devices()).find(d=>d.id===device.id&&d.status==='device'&&d.platform===device.platform);if(!connected)throw new Error('所选设备未连接或驱动未就绪');if(m.device?.platform&&m.device.platform!==connected.platform)throw new Error('任务平台与设备不匹配');if(connected.platform==='ios'&&(m.autoData||m.captureNetwork))throw new Error('iOS 模拟器暂不支持网络采集与 Mock');if(m.allowAccountActions&&m.device?.id!==connected.id)throw new Error('账号操作授权绑定原测试设备，不能自动转移到另一台手机；请为新设备单独建立任务范围');
+  const connected=(await this.executor.devices()).find(d=>d.id===device.id&&d.status==='device'&&d.platform===device.platform);if(!connected)throw new Error('所选设备未连接或驱动未就绪');if(m.device?.platform&&m.device.platform!==connected.platform)throw new Error('任务平台与设备不匹配');if(connected.platform!=='android'&&(m.autoData||m.captureNetwork||m.seedScenarioIds?.length))throw new Error(`${connected.platform} 当前不支持网络采集与 Mock`);if(m.allowAccountActions&&m.device?.id!==connected.id)throw new Error('账号操作授权绑定原测试设备，不能自动转移到另一台手机；请为新设备单独建立任务范围');
   if((await this.store.list<Mission>('missions')).some(x=>x.id!==key&&x.status==='running'&&x.device?.id===connected.id))throw new Error('设备已有智能测试任务');
   m.device=connected;m.status='running';m.ownerPid=process.pid;delete m.endedAt;await this.save(m);this.launch(m);return m;
   }finally{this.starting.delete('resume:'+key);this.starting.delete(device.id);}
@@ -100,11 +102,12 @@ export class Missions {
    if(m.parentMissionId&&m.executionPackageId){
     const pkg=await verifyExecution(this.store,m.executionPackageId,await this.store.get<Project>('projects',m.projectId));
     m.scenarioIds=pkg.scenarios.map(s=>s.id);
+    m.gaps=[...new Set([...m.gaps,...requirementGaps(pkg.suite)])];
     const connected=(await this.executor.devices()).find(d=>d.id===m.device?.id&&d.platform===m.device?.platform&&d.status==='device');
     if(!connected)throw Error('原复测设备已离线；冻结数据保留，请重新连接后复测');
     await this.stage(m,'verifying','复用冻结用例与独立数据，重新核对现场并保存新证据');
     const done=await phase('run',m.request+'\n这是原数据复测。保持冻结预期与场景，不重新规划或生成 Mock。先核对前置状态，不盲目重复已发生的账号操作。',{suiteId:pkg.suite.id,scenarioIds:m.scenarioIds,executionPackageId:pkg.id,captureNetwork:pkg.captureNetwork,configureDeviceProxy:pkg.captureNetwork,coldStart:false});
-    await this.stage(m,'report','本次复测独立归档，原任务及首次失败保持可查');m.verdict=done.verdict??'inconclusive';m.status='completed';m.summary=done.summary;return;
+    await this.stage(m,'report','本次复测独立归档，原任务及首次失败保持可查');m.verdict=done.verdict??'inconclusive';if(m.gaps.length&&m.verdict==='passed')m.verdict='inconclusive';m.status=m.gaps.length?'partial':'completed';m.summary=done.summary;return;
    }
    if(!m.analysisId){await this.stage(m,'understanding','阅读需求与所选代码，区分明确要求、测试风险和待确认问题');const t=await phase('analyze',m.request);m.analysisId=t.analysisId;await this.save(m);}
    const analysis=await this.store.get<Analysis>('analyses',m.analysisId!);
@@ -123,7 +126,7 @@ export class Missions {
     const batches=await Promise.all(m.planningSuiteIds.map(key=>this.store.get('suites',key)));
     const suite=combinePlanningBatches(source,m.projectId,batches,m.planningBatchSize??12);await this.store.put('suites',suite.id,suite,true);m.suiteId=suite.id;
     const deferred=suite.coverage.filter(row=>row.disposition==='deferred');
-    m.gaps=[...deferred.map(row=>row.sourceId+'：'+row.reason),...analysis.questions.map(q=>q.question),...suite.cases.flatMap(c=>c.unresolved.map(reason=>c.title+'：'+reason))];m.verdict='inconclusive';m.status='planned';
+    m.gaps=[...requirementGaps(suite),...deferred.map(row=>row.sourceId+'：'+row.reason),...analysis.questions.map(q=>q.question),...suite.cases.flatMap(c=>c.unresolved.map(reason=>c.title+'：'+reason))];m.verdict='inconclusive';m.status='planned';
     await this.stage(m,'report',`已逐项处理 ${source.topics.length} 个来源，生成 ${suite.cases.length} 个用例；${deferred.length} 项仍待补充。尚未执行设备验证。`);
     m.summary='全量设计已保存；规划完成不等于业务验收通过。';
     if(m.autoExecute){m.status='running';await this.save(m);}
@@ -135,12 +138,13 @@ export class Missions {
     if(t.suiteIds?.length!==1)throw new Error('需要一个完整、来源可追溯的测试设计');m.suiteId=t.suiteIds[0];await this.save(m);
    }
    const suite=await this.store.get<Suite>('suites',m.suiteId!);
-   const ready=suite.cases.filter(c=>!c.unresolved.length&&!c.preconditions.length&&c.design?.basis!=='hypothesis');
+   const project=await this.store.get<Project>('projects',m.projectId);
+   const ready=suite.cases.filter(c=>!c.unresolved.length&&!c.preconditions.length&&c.design?.basis!=='hypothesis'&&(project.platform==='android'||!c.checks.some(needsNetworkEvidence)));
    const deferred=suite.coverage.filter(c=>c.disposition==='deferred');
-   m.gaps=[...(m.inheritedGaps??[]),...(deferred.length?['本轮未覆盖：'+deferred.length+' 个来源节点，完整范围清单保留在测试设计中。']:[]),...analysis.questions.map(q=>q.question),...suite.cases.filter(c=>!ready.includes(c)).map(c=>c.title+'：'+[...c.unresolved,...c.preconditions,c.design?.basis==='hypothesis'?'验收预期仍是假设':''].filter(Boolean).join('；'))];
-   if(!ready.length){m.status='needs_input';m.summary='已完成测试设计；目前没有验收依据完整的用例。请补充待确认要求。';return;}
+   m.gaps=[...requirementGaps(suite),...(m.inheritedGaps??[]),...(deferred.length?['本轮未覆盖：'+deferred.length+' 个来源节点，完整范围清单保留在测试设计中。']:[]),...analysis.questions.map(q=>q.question),...suite.cases.filter(c=>!ready.includes(c)).map(c=>c.title+'：'+[...c.unresolved,...c.preconditions,c.design?.basis==='hypothesis'?'验收预期仍是假设':'',project.platform!=='android'&&c.checks.some(needsNetworkEvidence)?`${project.platform} 尚未接通网络证据`:'' ].filter(Boolean).join('；'))];
+   if(!ready.length){const unsupported=project.platform!=='android'&&suite.cases.some(c=>c.checks.some(needsNetworkEvidence));m.status=unsupported?'blocked':'needs_input';m.summary=unsupported?`已完成测试设计；${project.platform} 的网络证据与 Mock 尚未接通，当前没有可执行的界面用例。`:'已完成测试设计；目前没有验收依据完整的用例。请补充待确认要求。';return;}
    if(!m.executionSuiteId){
-    const execution={...suite,id:id('suite'),title:suite.title+' · 可执行部分',cases:ready,coverage:suite.coverage.map(c=>({...c,caseIds:c.caseIds.filter(k=>ready.some(r=>r.id===k)),reason:c.caseIds.some(k=>!ready.some(r=>r.id===k))?'部分要求待确认；完整设计保留在 '+suite.id:c.reason}))};
+    const execution={...suite,id:id('suite'),title:suite.title+' · 可执行部分',cases:ready,requirementCoverage:subsetRequirementCoverage(suite,ready.map(c=>c.id)),coverage:suite.coverage.map(c=>({...c,caseIds:c.caseIds.filter(k=>ready.some(r=>r.id===k)),reason:c.caseIds.some(k=>!ready.some(r=>r.id===k))?'部分要求待确认；完整设计保留在 '+suite.id:c.reason}))};
     await this.store.put('suites',execution.id,execution,true);m.executionSuiteId=execution.id;
    }
    const connected=m.device?(await this.executor.devices()).find(d=>d.id===m.device!.id&&d.status==='device'&&d.platform===m.device!.platform):undefined;
@@ -170,7 +174,7 @@ export class Missions {
    for(const c of ready.filter(c=>!executable.includes(c)))m.gaps.push(c.title+'：未准备出符合契约的数据，本轮未执行');
    if(!executable.length){m.status='blocked';m.verdict='blocked';m.summary='测试设计已保存，所需数据尚未准备完成。';return;}
    if(executable.length!==ready.length){
-    const partial={...suite,id:id('suite'),title:suite.title+' · 已具备执行条件',cases:executable,coverage:suite.coverage.map(c=>({...c,caseIds:c.caseIds.filter(k=>executable.some(r=>r.id===k)),reason:c.caseIds.some(k=>!executable.some(r=>r.id===k))?'原设计保留；部分数据准备受阻':c.reason}))};
+    const partial={...suite,id:id('suite'),title:suite.title+' · 已具备执行条件',cases:executable,requirementCoverage:subsetRequirementCoverage(suite,executable.map(c=>c.id)),coverage:suite.coverage.map(c=>({...c,caseIds:c.caseIds.filter(k=>executable.some(r=>r.id===k)),reason:c.caseIds.some(k=>!executable.some(r=>r.id===k))?'原设计保留；部分数据准备受阻':c.reason}))};
     await this.store.put('suites',partial.id,partial,true);m.executionSuiteId=partial.id;await this.save(m);
    }
    await this.stage(m,'verifying','执行冻结要求；在界面、请求与事件之间交叉检查，异常保留原始证据');

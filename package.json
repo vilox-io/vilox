@@ -3,7 +3,7 @@
   "version": "0.3.0-preview.1",
   "private": true,
   "type": "module",
-  "description": "Vela — autonomous Bilibili verification workbench",
+  "description": "Vela \u2014 autonomous Bilibili verification workbench",
   "bin": {
     "vela": "dist/cli.js"
   },
@@ -12,13 +12,16 @@
   },
   "scripts": {
     "build": "npm run build:ts && npm run build:web && npm run build:network",
+    "prebuild:ts": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build:ts": "npm run build:packages && tsc",
     "build:network": "cd network && go build -o ../bin/mtest-network ./cmd/mtest-network && go build -o ../bin/mtest-codec ./cmd/mtest-codec",
     "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js",
     "test:network": "cd network && go test ./...",
     "start": "node dist/cli.js ui",
     "check": "npm run build:packages && tsc --noEmit && tsc -p tsconfig.web.json",
-    "package:mac": "npm run build && npm run build:icon && npm run build:helper && npm run stage:device && electron-builder --mac --dir",
+    "package:mac": "npm run build && npm run stage:device && electron-builder --mac --dir",
+    "test:desktop-package": "node scripts/test-desktop-package.mjs",
+    "test:native-staging": "node scripts/test-native-staging.mjs",
     "build:web": "vite build",
     "desktop": "electron .",
     "build:helper": "python3.12 scripts/build-helper.py",
@@ -27,7 +30,11 @@
     "build:device": "npm run build -w @vela/device",
     "build:wright": "npm run build -w @vela/wright",
     "build:packages": "npm run build:device && npm run build:wright",
-    "stage:device": "node scripts/stage-device-assets.mjs"
+    "stage:device": "node scripts/stage-device-assets.mjs",
+    "build:demo": "python3.12 scripts/build-helper.py --demo",
+    "pack:foundation": "node scripts/pack-foundation.mjs",
+    "build:harmony": "npm run build:experimental-harmony -w @vela/device && node scripts/build-harmony-runner.mjs",
+    "test:experimental-harmony": "npm run build:device && npm run build:experimental-harmony -w @vela/device && node --test experiments/harmony-testkit/host.test.mjs"
   },
   "files": [
     "dist",
@@ -67,6 +74,7 @@
   "main": "electron/main.cjs",
   "workspaces": [
     "packages/device",
-    "packages/wright"
+    "packages/wright",
+    "packages/cli"
   ]
 }

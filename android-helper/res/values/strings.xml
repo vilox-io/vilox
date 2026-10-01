@@ -1,1 +1,1 @@
-<resources><string name="service_description">允许 MTest 通过已授权的 USB 调试读取控件与窗口状态，用于手机测试。不会自动点击、返回密码节点的文本、连接网络或上传数据。可随时在无障碍设置中关闭。</string></resources>
+<resources><string name="service_description">允许 Vela 通过已授权的 USB 调试读取控件与窗口状态，用于手机测试。不会自动点击、返回密码节点的文本、连接网络或上传数据。可随时在无障碍设置中关闭。</string></resources>

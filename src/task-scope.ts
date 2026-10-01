@@ -1,5 +1,6 @@
 import { Store } from './store.js';
 import type { RunRecord, Suite } from './contracts.js';
+import {taskMethods} from './task-methods.js';
 
 const readonlyMethods=new Set(['contracts','state','host.task','devices','run.get','run.inspector','run.preview','run.metrics','run.summary','run.traffic','run.traffic.page','run.ad-exposure','run.feed-ad-exposure','run.flow']);
 
@@ -26,15 +27,7 @@ export async function authorizeTask(store:Store,taskId:string,method:string,inpu
   if(mission.status!=='running'||mission.activeTaskId!==task.id)throw Error('规划任务不是当前活动执行者');
  }
  if(task.queueJobId&&!readonlyMethods.has(method))await assertCurrentQueueTask(store,taskId,task);
- const common=['contracts','state','host.task','host.complete'];
- const deviceOps=['devices','session.observe','session.act','session.batch','session.webview','session.recover','session.finish','session.cancel','run.get','run.inspector','run.preview','run.metrics','run.summary','run.traffic','run.traffic.page','run.ad-exposure','run.feed-ad-exposure','run.flow'];
- const allowed=task.kind==='analyze'?['seed.read','protocol.describe','sample.read','source.read','context.contract','context.route','context.knowledge','research.snapshot','research.search','research.read','research.save']:
-  task.kind==='plan'?['seed.read','protocol.describe','sample.read','source.read','suite.import','context.contract','context.route','context.knowledge','research.snapshot','research.search','research.read']:
-  task.kind==='variants'?['seed.read','scenario.seed','protocol.describe','scenario.sample','sample.read','source.read','context.contract','context.route','context.knowledge','research.snapshot','research.search','research.read','scenario.create','scenario.underplayer','scenario.feed_ad','scenario.story_ad','scenario.placement','scenario.splash','fixture.list','fixture.read','baseline.from_flow','baseline.read','run.traffic.page','run.ad-exposure','run.feed-ad-exposure','run.flow']:
-  task.kind==='discover'?['source.read','session.start',...deviceOps]:['source.read','session.case','session.check',...deviceOps];
- if(['analyze','plan','variants'].includes(task.kind))allowed.push('input.fields');
- if(task.kind==='variants')allowed.push('input.variants');
- if(![...common,...allowed].includes(method))throw new Error('该操作不在当前任务授权范围内');
+ if(!taskMethods(task.kind).has(method))throw new Error('该操作不在当前任务授权范围内');
  if(method==='input.fields'){
   if(!['sample','seed'].includes(input.source)||!(input.source==='sample'?task.sampleIds:task.seedScenarioIds)?.includes(input.id))throw Error('输入不属于当前任务');
  }

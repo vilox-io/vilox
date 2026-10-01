@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.js';
 import { validateScenario } from './scenarios.js';
-import type { NetworkFlow, Scenario } from './contracts.js';
+import type { NetworkObservation, Scenario } from './contracts.js';
 
 const exec = promisify(execFile);
 export function parseMacSystemProxy(raw:string, env:NodeJS.ProcessEnv=process.env):NodeJS.ProcessEnv {
@@ -31,34 +31,157 @@ async function macSystemProxyEnv(){
   try{const {stdout}=await exec('/usr/sbin/scutil',['--proxy'],{timeout:3000});return parseMacSystemProxy(stdout);}catch{return {};}
 }
 
+type WorkerInfo={proxy:string;admin:string;ca:string};
+type SpawnWorker=(binary:string,args:string[],options:Parameters<typeof spawn>[2])=>ChildProcess;
+export interface NetworkWorkerOptions {
+  spawn?:SpawnWorker;
+  binary?:string;
+  args?:string[];
+  upstreamEnv?:()=>Promise<NodeJS.ProcessEnv>;
+  startupTimeoutMs?:number;
+  terminateTimeoutMs?:number;
+  killTimeoutMs?:number;
+  maxReadyBytes?:number;
+}
+interface OwnedChild {
+  child:ChildProcess;
+  generation:number;
+  closed:boolean;
+  closePromise:Promise<void>;
+  resolveClose:()=>void;
+  shutdown?:Promise<void>;
+}
+
+const workerInfo=(value:unknown):WorkerInfo=>{
+  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Network worker readiness must be a JSON object');
+  const v=value as Record<string,unknown>;
+  const address=(key:string)=>{
+    const raw=v[key];
+    if(typeof raw!=='string'||raw.length>128||!/^(?:127\.0\.0\.1|\[::1\]):[1-9]\d{0,4}$/.test(raw)||Number(raw.slice(raw.lastIndexOf(':')+1))>65535)throw new Error(`Network worker readiness has invalid ${key}`);
+    return raw;
+  };
+  const ca=v.ca;
+  if(typeof ca!=='string'||!ca||ca.length>4096||/[\r\n\0]/.test(ca))throw new Error('Network worker readiness has invalid ca');
+  return{proxy:address('proxy'),admin:address('admin'),ca};
+};
+
+/** Owns exactly one spawned child and never reports stopped before its close event. */
 export class NetworkWorker {
-  private child?: ChildProcess;
   private token = randomBytes(32).toString('hex');
-  info?: { proxy: string; admin: string; ca: string };
-  private starting?:Promise<{proxy:string;admin:string;ca:string}>;
-  constructor(readonly store: Store, readonly runId?:string) {}
-  async start() {
-    if (this.info) return this.info;
+  private owned?:OwnedChild;
+  private generation=0;
+  private starting?:Promise<WorkerInfo>;
+  private stopping?:Promise<void>;
+  info?:WorkerInfo;
+  constructor(readonly store: Store, readonly runId?:string,private options:NetworkWorkerOptions={}) {}
+
+  start():Promise<WorkerInfo> {
+    if(this.stopping)return Promise.reject(new Error('Network worker shutdown is still in progress'));
     if(this.starting)return this.starting;
-    this.starting=this.launch();
-    try{return await this.starting;}finally{this.starting=undefined;}
+    if(this.owned&&!this.owned.closed){
+      if(this.info)return Promise.resolve(this.info);
+      return Promise.reject(new Error('Network worker startup or cleanup is unresolved'));
+    }
+    const generation=++this.generation;
+    const starting=this.launch(generation);
+    this.starting=starting;
+    void starting.then(()=>{if(this.starting===starting)this.starting=undefined;},()=>{if(this.starting===starting)this.starting=undefined;});
+    return starting;
   }
-  private async launch() {
-    const binary = process.env.MTEST_NETWORK_BINARY ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/mtest-network');
-    const upstreamEnv=await macSystemProxyEnv();
-    const child = spawn(binary, ['--data', this.store.file('network'),...(this.runId?['--archive',this.store.file('runs',this.runId,'network')]:[])], { env: { ...process.env,...upstreamEnv, MTEST_NETWORK_TOKEN: this.token }, stdio: ['ignore','pipe','pipe'] });
-    this.child=child;
-    const info = await new Promise<{proxy:string;admin:string;ca:string}>((resolve,reject)=>{
-      let output='',errors=''; const timeout=setTimeout(()=>{child.kill();reject(new Error('Network worker startup timeout'));},20000);
-      child.stderr?.on('data',b=>{errors=(errors+b.toString()).slice(-2000);});
-      child.once('error',e=>{clearTimeout(timeout);reject(e);});
-      child.once('exit',code=>{clearTimeout(timeout);this.info=undefined;reject(new Error(`Network worker exited ${code}: ${errors}`));});
-      child.stdout?.on('data',b=>{output+=b.toString();if(output.includes('\n')){clearTimeout(timeout);try{resolve(JSON.parse(output.split('\n')[0]!));}catch(e){reject(e);}}});
+
+  private async launch(generation:number):Promise<WorkerInfo>{
+    const binary=this.options.binary??process.env.MTEST_NETWORK_BINARY??path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/mtest-network');
+    const args=this.options.args??['--data',this.store.file('network'),...(this.runId?['--archive',this.store.file('runs',this.runId,'network')]:[])];
+    const upstreamEnv=await (this.options.upstreamEnv??macSystemProxyEnv)();
+    if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled before spawn');
+    const child=(this.options.spawn??spawn)(binary,args,{env:{...process.env,...upstreamEnv,MTEST_NETWORK_TOKEN:this.token},stdio:['ignore','pipe','pipe']});
+    let resolveClose!:()=>void;
+    const owned:OwnedChild={child,generation,closed:false,closePromise:new Promise<void>(resolve=>{resolveClose=resolve;}),resolveClose:()=>resolveClose()};
+    this.owned=owned;child.stderr?.resume();
+    child.once('exit',()=>{
+      if(this.owned===owned&&this.generation===generation)this.info=undefined;
     });
-    this.info=info;return info;
+    child.once('close',()=>{
+      owned.closed=true;
+      if(this.owned===owned){this.owned=undefined;this.info=undefined;}
+      owned.resolveClose();
+    });
+
+    try{
+      const info=await this.readiness(owned);
+      if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled during readiness');
+      this.info=info;
+      return info;
+    }catch(error){
+      try{await this.terminate(owned);}catch(cleanup){throw new AggregateError([error,cleanup],`Network worker startup failed and child cleanup is unconfirmed: ${String(cleanup)}`);}
+      throw error;
+    }
   }
+
+  private readiness(owned:OwnedChild):Promise<WorkerInfo>{
+    const child=owned.child,limit=this.options.maxReadyBytes??16*1024;
+    return new Promise((resolve,reject)=>{
+      let output='';let settled=false;
+      const timeout=setTimeout(()=>finish(new Error('Network worker startup timeout')),this.options.startupTimeoutMs??20000);
+      const finish=(error?:unknown,value?:WorkerInfo)=>{
+        if(settled)return;settled=true;clearTimeout(timeout);
+        child.stdout?.removeListener('data',onData);
+        error?reject(error):resolve(value!);
+      };
+      const onData=(chunk:Buffer|string)=>{
+        output+=chunk.toString();
+        if(Buffer.byteLength(output)>limit){finish(new Error('Network worker readiness exceeds size limit'));return;}
+        const end=output.indexOf('\n');if(end<0)return;
+        try{finish(undefined,workerInfo(parseExactJSON(output.slice(0,end))));}catch(error){finish(error);}
+      };
+      child.stdout?.on('data',onData);
+      child.once('error',error=>finish(error));
+      void owned.closePromise.then(()=>finish(new Error(`Network worker exited before readiness (code ${child.exitCode}, signal ${child.signalCode})`)));
+    });
+  }
+
+  private terminate(owned:OwnedChild):Promise<void>{
+    if(owned.shutdown)return owned.shutdown;
+    const shutdown=(async()=>{
+      if(owned.closed)return;
+      try{owned.child.kill('SIGTERM');}catch{}
+      if(await this.waitClosed(owned,this.options.terminateTimeoutMs??4000))return;
+      try{owned.child.kill('SIGKILL');}catch{}
+      if(await this.waitClosed(owned,this.options.killTimeoutMs??1000))return;
+      throw new Error('Network worker child did not confirm termination after SIGTERM and SIGKILL');
+    })();
+    owned.shutdown=shutdown;
+    void shutdown.then(()=>{if(owned.shutdown===shutdown)owned.shutdown=undefined;},()=>{if(owned.shutdown===shutdown)owned.shutdown=undefined;});
+    return shutdown;
+  }
+
+  private async waitClosed(owned:OwnedChild,milliseconds:number){
+    if(owned.closed)return true;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const timed=new Promise<boolean>(resolve=>{timer=setTimeout(()=>resolve(false),milliseconds);});
+    const closed=owned.closePromise.then(()=>true);
+    const result=await Promise.race([closed,timed]);if(timer)clearTimeout(timer);return result;
+  }
+
+  stop():Promise<void>{
+    if(this.stopping)return this.stopping;
+    const pending=this.starting,owned=this.owned;
+    this.generation++;this.info=undefined;
+    const stopping=this.stopOwned(owned,pending);
+    this.stopping=stopping;
+    void stopping.then(()=>{if(this.stopping===stopping)this.stopping=undefined;},()=>{if(this.stopping===stopping)this.stopping=undefined;});
+    return stopping;
+  }
+
+  private async stopOwned(owned:OwnedChild|undefined,pending:Promise<WorkerInfo>|undefined){
+    if(owned)await this.terminate(owned);
+    else if(pending){try{await pending;}catch{}const appeared=this.owned;if(appeared)await this.terminate(appeared);}
+    if(this.owned&&!this.owned.closed)throw new Error('Network worker child remains owned after shutdown');
+    this.info=undefined;
+  }
+
   async call<T>(route:string, body?:unknown):Promise<T> {
-    if(!this.info) throw new Error('Network worker not started');
+    if(this.stopping||!this.info) throw new Error('Network worker not started or is shutting down');
     const res=await fetch(`http://${this.info.admin}${route}`,{method:body===undefined?'GET':'POST',headers:{Authorization:`Bearer ${this.token}`,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(route.startsWith('/bsr/')?120000:15000)});
     const value:any=parseExactJSON(await res.text());if(!res.ok)throw new Error(value.error || `Network error ${res.status}`);return value;
   }
@@ -67,7 +190,6 @@ export class NetworkWorker {
     if(schemaPath)await this.call('/schema',{path:schemaPath});
     return this.call('/activate',{id:scenario.id,rules:scenario.rules,strictHosts:scenario.strictHosts});
   }
-  flows(){return this.call<{flows:NetworkFlow[];inflight:number;droppedFlows:number;scenarioId:string;archiveError?:string}>('/flows');}
-  snapshot(){return this.call<{flows:NetworkFlow[];inflight:number;droppedFlows:number;scenarioId:string;archiveError?:string;observedRequestsComplete:boolean}>('/flows/full');}
-  stop(){this.child?.kill('SIGTERM');this.child=undefined;this.info=undefined;}
+  flows(){return this.call<NetworkObservation&{scenarioId:string}>('/flows');}
+  snapshot(){return this.call<NetworkObservation&{scenarioId:string;observedRequestsComplete:boolean}>('/flows/full');}
 }

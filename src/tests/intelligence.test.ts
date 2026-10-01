@@ -157,6 +157,8 @@ test('visual evidence carries actual earlier frames and frozen input facts, neve
  await store.event('run','observation',{id:'before',at:'before',screenshot:'runs/run/before.png'});await store.event('run','observation',{id:'foreign',screenshot:'runs/another/foreign.png'});await store.event('run','decision',{claimedVerdict:'passed',message:'operator claim'});
  const packet=await visualEvidence(store,'run',{id:'now',at:'now',deviceId:'d',appId:'app',width:100,height:100,tree:'',elements:[],screenshot:'image'});
  assert.deepEqual(packet.previous.map(x=>x.id),['before']);assert.equal(packet.facts[0].body.subcard.url,'bilibili://video/123');assert.equal(packet.scenarioHash,'frozen');assert.equal(JSON.stringify(packet).includes('operator claim'),false);
+ assert.equal('dataGoal' in packet,false,'case preparation and later checkpoints cannot extend a visual assertion');
+ assert.equal(JSON.stringify(packet).includes('match the frozen target'),false);
 });
 
 
@@ -180,7 +182,7 @@ test('design-only task cannot resume on a different platform',async()=>{
 
 test('iOS design-only task rejects network and Mock options before persisting a mission',async()=>{
  const f=await fixture(false);await f.store.put('projects','p',ProjectSchema.parse({id:'p',name:'iOS fixture',appId:'app.fixture',platform:'ios'}));
- await assert.rejects(f.missions.start({...f.input,device:undefined}),/iOS 模拟器/);
+ await assert.rejects(f.missions.start({...f.input,device:undefined}),/无网络采集、无 Mock/);
  assert.equal((await f.store.list<any>('missions')).length,0);
 });
 

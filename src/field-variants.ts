@@ -70,7 +70,9 @@ export const VariantDesign = z.object({
   axes: z.array(z.object({ address: FieldAddress, choices: z.array(Choice).min(1).max(20), basis: z.string().min(1) }).strict()).min(1).max(12),
   mode: z.enum(['individual', 'combinations']).default('individual'),
   limit: z.number().int().min(1).max(200).default(40),
-  constraints: z.array(z.object({ address: FieldAddress, operator: z.enum(['equals', 'exists', 'absent']), value: z.unknown().optional(), reason: z.string().min(1) }).strict()).max(40).default([]),
+  constraints: z.array(z.object({ address: FieldAddress, operator: z.enum(['equals', 'exists', 'absent']), value: z.unknown().optional(), reason: z.string().min(1) }).strict().superRefine((constraint, ctx) => {
+    if (constraint.operator === 'equals' && constraint.value === undefined) ctx.addIssue({ code: 'custom', path: ['value'], message: '等值约束必须显式提供 value；测试空值请填写 null' });
+  })).max(40).default([]),
 }).strict();
 
 /** Produces data candidates only. No generated input or schema check is a business pass. */
@@ -101,7 +103,7 @@ export function generateInputVariants(input: unknown, raw: unknown) {
     const title = names.join(' · ');
     const reasons = design.constraints.filter(c => {
       const field = readInputField(body, c.address);
-      return c.operator === 'exists' ? !field.exists : c.operator === 'absent' ? field.exists : !field.exists || digest(field.value) !== digest(c.value ?? null);
+      return c.operator === 'exists' ? !field.exists : c.operator === 'absent' ? field.exists : !field.exists || digest(field.value) !== digest(c.value);
     }).map(c => c.reason);
     if (reasons.length) excluded.push({ title, reasons });
     else variants.push({ title, body, hash: digest(body), changes });

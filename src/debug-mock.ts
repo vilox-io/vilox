@@ -3,6 +3,8 @@ import {isDeepStrictEqual} from 'node:util';
 import {RuleSchema,type NetworkFlow,type Patch} from './contracts.js';
 import {parseExactJSON,exactNumberLiteral} from './exact-json.js';
 import {createScenario} from './scenarios.js';
+import {captureFieldPatches} from './pb-document-edit.js';
+export {fieldPatches} from './pb-document-edit.js';
 import {digest,id} from './store.js';
 export function changedFields(before:unknown,after:unknown,path=''):string[]{
  if(isDeepStrictEqual(before,after))return [];
@@ -10,7 +12,7 @@ export function changedFields(before:unknown,after:unknown,path=''):string[]{
  if(object(before)&&object(after))return [...new Set([...Object.keys(before),...Object.keys(after)])].flatMap(k=>changedFields(before[k],after[k],path+'/'+k.replaceAll('~','~0').replaceAll('/','~1')));
  return[path||'/'];
 }
-export function capturedMock(projectId:string,runId:string,flow:NetworkFlow,name:string,text:string,queryKeys:string[],options:{schemaHash?:string;requestFields?:Record<string,unknown>}={}){
+export function capturedMock(projectId:string,runId:string,flow:NetworkFlow,name:string,text:string,queryKeys:string[],options:{schemaHash?:string;requestFields?:Record<string,unknown>;listIdentities?:{collection:string;field:string}[]}={}){
  if(!flow.complete||flow.error||flow.decodeError||flow.truncated||flow.responseJson===undefined)throw Error('需要完整、成功解码的响应，不能从不完整流量创建 Mock');
  const grpc=flow.grpcStatus!==undefined||flow.contentType?.includes('application/grpc');
  if(grpc&&(!flow.schemaHash||flow.schemaHash!==options.schemaHash||flow.grpcStatus!=='0'||!flow.requestComplete))throw Error('PB 编辑需要与抓包一致的描述符，以及完整成功的 unary 请求和响应');
@@ -21,23 +23,10 @@ export function capturedMock(projectId:string,runId:string,flow:NetworkFlow,name
  const requestFields=options.requestFields??{};
  for(const [field,value] of Object.entries(requestFields)){const found=getField(flow.requestJson,field);if(!found.exists||!isDeepStrictEqual(found.value,value))throw Error('请求匹配字段必须来自这次抓包');}
  if(grpc&&!Object.keys(requestFields).length)throw Error('PB 规则需要至少一个明确的请求身份字段');
- const patches:Patch[]=grpc?fieldPatches(flow.responseJson,body):[];
+ const patches:Patch[]=grpc?captureFieldPatches(flow.responseJson,body,options.listIdentities??[]):[];
  if(grpc&&!patches.length)throw Error('PB 响应没有字段修改');
  const rule=RuleSchema.parse({id:id('rule'),host:url.hostname,path:url.pathname,method:flow.method,protocol:grpc?'grpc':'json',mode:grpc?'pb_patch':'replace',body,status:flow.status,headers:grpc?{}:{'Content-Type':'application/json'},queryFields,requestFields,schemaHash:grpc?flow.schemaHash:undefined,patches,required:true});
  const scene=createScenario(projectId,name,[rule]);
  scene.notes=JSON.stringify({source:'manual-captured-response',runId,flowId:flow.id,responseHash:digest(flow.responseJson),changedFields:changedFields(flow.responseJson,body),queryKeys,scope:grpc?'device-session; descriptor-checked live PB field patch; not a test verdict':'device-session; local response replacement; not a test verdict'});
  return scene;
-}
-
-export function fieldPatches(before:unknown,after:unknown,path=''):Patch[]{
- if(isDeepStrictEqual(before,after))return [];
- const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&exactNumberLiteral(v)===undefined;
- if(object(before)&&object(after))return [...new Set([...Object.keys(before),...Object.keys(after)])].flatMap(k=>{
-  const field=path+'/'+k.replaceAll('~','~0').replaceAll('/','~1');
-  if(!Object.hasOwn(after,k))return[{op:'test',path:field,value:before[k]},{op:'remove',path:field}] as Patch[];
-  if(!Object.hasOwn(before,k))return[{op:'add',path:field,value:after[k]}] as Patch[];
-  return fieldPatches(before[k],after[k],field);
- });
- if(!path)throw Error('PB 字段补丁不能替换整个消息');
- return[{op:'test',path,value:before},{op:'replace',path,value:after}];
 }

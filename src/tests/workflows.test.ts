@@ -22,6 +22,17 @@ test('one request prepares immutable mock and executes after planning',async()=>
 test('completed execution with a failed assertion remains failed',async()=>{
  const {store,wf,input}=await fixture('failed');const w=await wf.start(input);await wf.wait(w.id);const r=await store.get<Workflow>('workflows',w.id);assert.equal(r.status,'completed');assert.equal(r.verdict,'failed');
 });
+test('Harmony one-click execution accepts UI-only cases and rejects network input before creating a workflow',async()=>{
+ const {store,wf,input,phases}=await fixture();
+ const project=ProjectSchema.parse({...input.project,platform:'harmony',appId:'yylx.danmaku.bili'});
+ const selected:Device={...device,platform:'harmony',kind:'simulator'};
+ await assert.rejects(wf.start({...input,project,device:selected}),/无网络采集/);
+ assert.deepEqual(await store.list('workflows'),[]);
+ const w=await wf.start({...input,project,device:selected,rules:[],generateVariants:false,captureNetwork:false});
+ await wf.wait(w.id);
+ assert.equal((await store.get<Workflow>('workflows',w.id)).verdict,'passed');
+ assert.deepEqual(phases,['plan','run']);
+});
 test('unresolved requirements stop before scenes or devices',async()=>{
  const {store,wf,input,phases}=await fixture('passed',['unknown expected']);const w=await wf.start(input);await wf.wait(w.id);const r=await store.get<Workflow>('workflows',w.id);assert.equal(r.status,'blocked');assert.match(r.summary!,/unknown expected/);assert.deepEqual(phases,['plan']);assert.deepEqual(await store.list('scenarios'),[]);
 });

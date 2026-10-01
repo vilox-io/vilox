@@ -1,15 +1,19 @@
 import { z } from 'zod';
-import { readFile } from 'node:fs/promises';
 import { WorkspaceDatabase } from './workspace-db.js';
 import { MockLibrary, DocumentContentSchema, type DocumentSelection } from './mock-library.js';
 import { inspectInput, generateInputVariants } from './field-variants.js';
 import { readTraffic } from './traffic.js';
 import { RuleSchema, type Project, type RunRecord, type Scenario } from './contracts.js';
-import { Store, bytesHash, digest } from './store.js';
+import { Store, digest } from './store.js';
 import { parseExactJSON } from './exact-json.js';
 import { requireBilibili } from './bilibili-workspace.js';
+import { protocolQuery } from './protocol-query.js';
+import { capturedMock } from './debug-mock.js';
+import { getField } from './scenarios.js';
+import { isDeepStrictEqual } from 'node:util';
 
 type Call = (method: string, input: any) => Promise<any>;
+type ReadInput = (runId: string) => Promise<{scenarioId: string; observedAt: string}>;
 const selectionSchema = z.array(z.object({ documentId: z.string(), revision: z.number().int().positive() }).strict()).max(80);
 
 /** Shared editor/automation service. It never controls a phone except through the session owner. */
@@ -17,7 +21,7 @@ export class Lab {
   readonly database: WorkspaceDatabase;
   readonly library: MockLibrary;
   private activating = new Set<string>();
-  constructor(private store: Store, private call: Call) {
+  constructor(private store: Store, private call: Call, private readInput: ReadInput) {
     this.database = new WorkspaceDatabase(store.root);
     this.library = new MockLibrary(this.database, store);
   }
@@ -86,16 +90,30 @@ export class Lab {
     const url = new URL(flow.url);
     if (url.port) throw Error('当前代理规则不支持独立端口');
     const grpc = flow.grpcStatus !== undefined || flow.contentType?.includes('application/grpc');
-    if (grpc && (!flow.requestComplete || flow.requestError || flow.grpcStatus !== '0' || !project.schemaPath || flow.schemaHash !== bytesHash(await readFile(project.schemaPath)))) throw Error('PB 规则需要完整请求与一致的描述符');
-    const queryKeys = z.array(z.string()).max(30).parse(input.queryKeys ?? []), queryFields: Record<string, string> = {};
+    if (grpc && (!flow.requestComplete || flow.requestError || flow.grpcStatus !== '0' || !project.schemaPath || !flow.schemaHash)) throw Error('PB 规则需要完整请求与一致的描述符');
+    if (grpc && flow.schemaHash !== (await protocolQuery(this.store, project, {symbol: url.pathname})).schemaHash) throw Error('PB 规则需要完整请求与一致的描述符');
+    const mode = z.enum(['replace','pb_patch']).parse(input.mode ?? 'replace');
+    const requestFields = z.record(z.string().startsWith('/'), z.unknown()).refine(v => Object.keys(v).length <= 30).parse(input.requestFields ?? {});
+    if (!grpc && (mode === 'pb_patch' || Object.keys(requestFields).length)) throw Error('PB 字段补丁与请求身份条件只适用于已解码的 gRPC 请求');
+    for (const [pointer, value] of Object.entries(requestFields)) {
+      if (!isDeepStrictEqual(getField(flow.requestJson, pointer), {exists:true, value})) throw Error('请求条件必须来自本次抓包，不能填写其他请求的值');
+    }
+    const title = z.string().trim().min(1).parse(input.title ?? url.pathname);
+    const queryKeysInput = z.array(z.string()).max(30).parse(input.queryKeys ?? []);
+    if (mode === 'pb_patch') {
+      const listIdentities=z.array(z.object({collection:z.string().startsWith('/'),field:z.string().startsWith('/')}).strict()).max(30).parse(input.listIdentities??[]);
+      const scene = capturedMock(project.id, run.id, flow, title, z.string().parse(input.text), queryKeysInput, {schemaHash:flow.schemaHash, requestFields,listIdentities});
+      return this.library.create(project.id, {title, folder:input.folder ?? '日常调试', rules:scene.rules, source:{kind:'capture', runId:run.id, flowId:flow.id}});
+    }
+    const queryKeys = queryKeysInput, queryFields: Record<string, string> = {};
     for (const key of queryKeys) {
       if (url.searchParams.getAll(key).length !== 1 || ['__proto__', 'constructor', 'prototype'].includes(key)) throw Error('请选择原请求中唯一的查询条件');
       queryFields[key] = url.searchParams.get(key)!;
     }
     const rule = RuleSchema.parse({ id: this.database.key('rule'), host: url.hostname, path: url.pathname, method: flow.method,
-      protocol: grpc ? 'grpc' : 'json', mode: 'replace', body: flow.responseJson, status: flow.status, queryFields,
+      protocol: grpc ? 'grpc' : 'json', mode: 'replace', body: input.text === undefined ? flow.responseJson : parseExactJSON(z.string().max(8*1024*1024).parse(input.text), false), status: flow.status, queryFields, requestFields,
       schemaHash: grpc ? flow.schemaHash : undefined, headers: grpc ? {} : { 'Content-Type': 'application/json' } });
-    return this.library.create(project.id, { title: z.string().trim().min(1).parse(input.title ?? url.pathname), folder: input.folder ?? '日常调试',
+    return this.library.create(project.id, { title, folder: input.folder ?? '日常调试',
       rules: [rule], source: { kind: 'capture', runId: run.id, flowId: flow.id } });
   }
 
@@ -137,7 +155,7 @@ export class Lab {
         this.database.db.prepare("UPDATE activations SET status='active',updated_at=? WHERE id=?").run(new Date().toISOString(), activationId!);
         this.database.event(runId, 'activation.applied', { activationId, scenarioId: scene.id, selections });
       });
-      return this.activation(runId);
+      return await this.activation(runId);
     } catch (error) {
       if (activationId) this.database.transaction(() => {
         this.database.db.prepare("UPDATE activations SET status='failed',error=?,updated_at=? WHERE id=?").run(String(error), new Date().toISOString(), activationId!);
@@ -148,15 +166,31 @@ export class Lab {
   }
 
   async activation(runId: string) {
-    const row = this.database.db.prepare("SELECT * FROM activations WHERE run_id=? ORDER BY rowid DESC LIMIT 1").get(runId);
-    if (!row) return null;
+    const latest = this.database.db.prepare("SELECT * FROM activations WHERE run_id=? ORDER BY rowid DESC LIMIT 1").get(runId);
     const run = await this.store.get<RunRecord>('runs', runId);
+    const lastAttempt = latest ? {id: latest.id, scenarioId: latest.scenario_id, status: latest.status, error: latest.error,
+      selections: JSON.parse(String(latest.selections)), createdAt: latest.created_at} : undefined;
+    const base = {sessionActive: run.status === 'running', lastAttempt};
+    if (run.status !== 'running') return {...base, status: 'ended', selections: [], hits: 0, hitFlowIds: [], display: '会话已结束'};
+    let current: Awaited<ReturnType<ReadInput>>;
+    try { current = await this.readInput(runId); }
+    catch (error) { return {...base, status: 'unknown', selections: [], hits: 0, hitFlowIds: [],
+      error: String(error), display: '当前生效数据待核对 · 代理状态不可读'}; }
+    const row = this.database.db.prepare('SELECT * FROM activations WHERE run_id=? AND scenario_id=? ORDER BY rowid DESC LIMIT 1').get(runId, current.scenarioId);
+    if (!row) {
+      // An initial capture-only scene has no document activation row. Establish
+      // that from the frozen contract, never infer "no Mock" from missing rows.
+      const contract = await this.store.get<any>(`runs/${runId}`, 'contract');
+      if (contract.debug && contract.scenario?.id === current.scenarioId && contract.scenario.rules?.length === 0)
+        return {...base, ...current, status: 'active', selections: [], hits: 0, hitFlowIds: [], display: '仅抓包 · 原始响应'};
+      return {...base, ...current, status: 'unknown', selections: [], hits: 0, hitFlowIds: [], display: '当前生效数据待核对 · 未找到对应版本'};
+    }
     const traffic = await readTraffic(this.store, runId);
     const hits = traffic.filter(f => f.scenarioId === row.scenario_id && f.ruleId && f.complete && !f.error && !f.patchSkipped);
-    return { id: row.id, scenarioId: row.scenario_id, status: row.status, sessionActive: run.status === 'running',
-      selections: JSON.parse(String(row.selections)), createdAt: row.created_at, error: row.error,
+    const selections = JSON.parse(String(row.selections));
+    return { ...base, ...current, id: row.id, status: 'active', selections, createdAt: row.created_at,
       hits: hits.length, hitFlowIds: hits.map(f => f.id), lastHitAt: hits.at(-1)?.endedAt,
-      display: row.status !== 'active' ? String(row.status) : run.status !== 'running' ? '会话已结束' : hits.length ? '已命中 · 页面待检查' : '已激活 · 等待请求' };
+      display: selections.length === 0 ? '仅抓包 · 原始响应' : hits.length ? '已命中 · 页面待检查' : '已激活 · 等待请求' };
   }
 
   close() { this.database.close(); }

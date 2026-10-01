@@ -24,6 +24,11 @@ test('SDK, CLI and MCP connect to the same runtime without a test project or mod
     mcp=new Client({name:'local-device-test',version:'1'});
     await mcp.connect(new StdioClientTransport({command:process.execPath,args:[cli,'mcp','--home',root],stderr:'pipe',env:Object.fromEntries(Object.entries(process.env).filter((entry):entry is [string,string]=>entry[1]!==undefined))}));
     const tools=await mcp.listTools();assert.ok(tools.tools.some(t=>t.name==='device_batch'));
+    assert.equal(tools.tools.find(t=>t.name==='device_act')!.annotations!.destructiveHint,true);
+    const invalid=await mcp.callTool({name:'device_capabilities',arguments:{unexpected:true}});
+    assert.equal(invalid.isError,true,'MCP must preserve strict unknown-key rejection');
+    const typo=await mcp.callTool({name:'device_snapshot',arguments:{sessionId:opened.id,screenshoot:true}});
+    assert.equal(typo.isError,true,'a misspelled option must never be silently ignored');
     const call=await mcp.callTool({name:'device_snapshot',arguments:{sessionId:opened.id,requestId:'mcp-snapshot'}});
     assert.equal(call.isError,undefined,JSON.stringify(call));
     const text=(call.content as any[]).find(x=>x.type==='text')?.text;const receipt=JSON.parse(text);

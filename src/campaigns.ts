@@ -1,4 +1,5 @@
 import {deviceCapabilities} from '@vela/device/integration';
+import {suiteNeedsNetworkEvidence} from './evidence-capabilities.js';
 import {aggregate,type Device,type MockRule,type Project,type Scenario,type Suite,type Verdict} from './contracts.js';
 import {createScenario} from './scenarios.js';
 import {freezeExecution} from './execution-package.js';
@@ -80,8 +81,8 @@ export class Campaigns {
     const dailyRules=rules;
     if(input.kind==='daily_mock'&&(!suiteIds.length||!dailyRules.length))throw new Error('日常 Mock 需要冻结用例和已保存的独立场景');
     if(input.kind==='daily_mock'&&!selected.length)throw new Error('日常 Mock 需要明确选择一台设备；分配不会自动迁移账号授权');
-    const needsNetwork=rules.length>0||boundScenes.length>0||suites.some(s=>s.cases.some(c=>c.checks.some(check=>!['ui_text','ui_element','foreground','visual'].includes(check.kind))));
-    if(project.platform==='ios'&&(needsNetwork||input.captureNetwork===true))throw new Error('iOS 模拟器仅支持无网络采集的界面用例；网络、Mock 与代理尚未接通');
+    const needsNetwork=rules.length>0||boundScenes.length>0||suites.some(suiteNeedsNetworkEvidence);
+    if(project.platform!=='android'&&(needsNetwork||input.captureNetwork===true))throw new Error(`${project.platform} 当前仅支持无网络采集的界面用例；网络、Mock 与代理尚未接通`);
     if(input.captureNetwork===false&&needsNetwork)throw new Error('用例需要网络证据，不能关闭网络采集');
     const captureNetwork=input.captureNetwork??(needsNetwork||project.platform==='android');
     const scene=boundScenes[0]??(input.kind==='daily_mock'&&dailyRules.length?createScenario(project.id,'队列冻结 Mock',dailyRules,[],actualIds):undefined);

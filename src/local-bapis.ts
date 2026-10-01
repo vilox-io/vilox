@@ -40,7 +40,7 @@ export async function importLocalBapis(store:Store,project:Project,rootInput?:st
  const protoc=path.join(root,'protoc','protoc');
  const version=await command(protoc,['--version']);
  const temp=await mkdtemp(path.join(os.tmpdir(),'mtest-bapis-'));
- let worker:NetworkWorker|undefined;
+ let worker:NetworkWorker|undefined;let snapshot:Record<string,unknown>|undefined;let failure:unknown;
  try{
   const generated=path.join(temp,'view-ad.pb');
   await command(protoc,[`--proto_path=${bapis}`,`--proto_path=${path.join(bapis,'third_party')}`,`--descriptor_set_out=${generated}`,'--include_imports',...entries],root);
@@ -57,11 +57,17 @@ export async function importLocalBapis(store:Store,project:Project,rootInput?:st
   await worker.start();
   const validated=await worker.call<{loaded:boolean;hash:string}>('/schema',{path:selected});
   if(!validated.loaded||!validated.hash)throw new Error('MTest 不能加载本机 descriptor');
-  const snapshot={source:'goblin-local-bapis',root,bapisCommit:commit,protocVersion:version,files:entries,path:selected,hash:validated.hash,fileSha256:fileHash,selectedAt:new Date().toISOString()};
+  snapshot={source:'goblin-local-bapis',root,bapisCommit:commit,protocVersion:version,files:entries,path:selected,hash:validated.hash,fileSha256:fileHash,selectedAt:new Date().toISOString()};
   await store.put('schemas',id('snapshot'),snapshot,true);
   project.schemaPath=selected;
   project.schemaSnapshot={reference:`git:${commit}`,hash:validated.hash,moduleCommits:{bapis:commit},failedModules:{}};
   await store.put('projects',project.id,project);
-  return snapshot;
- }finally{worker?.stop();await rm(temp,{recursive:true,force:true});}
+ }catch(error){failure=error;}
+ const cleanupErrors:unknown[]=[];
+ try{await worker?.stop();}catch(error){cleanupErrors.push(error);}
+ try{await rm(temp,{recursive:true,force:true});}catch(error){cleanupErrors.push(error);}
+ if(failure&&cleanupErrors.length)throw new AggregateError([failure,...cleanupErrors],`Local bapis import failed and cleanup was incomplete: ${String(failure)}`);
+ if(failure)throw failure;
+ if(cleanupErrors.length)throw new AggregateError(cleanupErrors,'Local bapis import cleanup failed');
+ return snapshot!;
 }

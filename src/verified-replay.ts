@@ -15,7 +15,7 @@ export async function recordReplay(store:Store,runId:string){
  for(const event of events){const d=event.data as any;
   if(['action_error','batch_paused','webview_intent'].includes(event.type))throw Error('运行包含不确定操作或尚未支持的回放类型');
   if(event.type==='batch_started'){if(batch)throw Error('批次记录嵌套');batch=BatchStepsSchema.parse(d.steps);continue}
-  if(event.type==='batch_completed'){if(!batch)throw Error('批次记录不完整');steps.push(...batch);for(const step of batch)if(step.type==='check')recordedChecks.add(step.checkId);batch=undefined;continue}
+  if(event.type==='batch_completed'){if(!batch)throw Error('批次记录不完整');if(d.completedSteps!==batch.length)throw Error('批次完成步数与记录不一致，不能生成回放');steps.push(...batch);for(const step of batch)if(step.type==='check')recordedChecks.add(step.checkId);batch=undefined;continue}
   if(batch)continue;
   if(event.type==='action'&&d.status==='dispatched'){
    const a=d.action,o=observations.get(a.observationId);
@@ -39,6 +39,38 @@ export async function runReplay(store:Store,sessions:HostSessions,key:string,dev
  if(pkg.allowAccountActions&&!allowAccountActions)throw Error('本次回放包含账号操作，需要当前设备的明确授权');
  const testCase=pkg.suite.cases.find(c=>c.id===replay.caseId);if(!testCase)throw Error('用例不存在');const scenario=pkg.scenarios.find(s=>s.id===replay.scenarioId);
  if(replay.scenarioId&&!scenario)throw Error('原始数据版本不在执行包中');
+ // Validate the entire saved path before opening an App or attaching a proxy.
+ // Per-batch validation alone can discover a bad later chunk after earlier actions.
+ if(!Array.isArray(replay.steps)||!replay.steps.length)throw Error('回放步骤为空或格式无效');
+ const steps:BatchStep[]=[];
+ for(let i=0;i<replay.steps.length;i+=12)steps.push(...BatchStepsSchema.parse(replay.steps.slice(i,i+12)));
+ for(const step of steps)if(step.type==='check'&&!testCase.checks.some(c=>c.id===step.checkId&&c.phase==='after_step'))throw Error('回放步骤引用了不属于原用例的步骤检查');
  const session=await sessions.create(project,device,testCase.checks,{suiteId:pkg.suite.id,testCase},pkg.captureNetwork?{scenario,configureDeviceProxy:true}:undefined,coldStartForCase(testCase,{scoped:true}));
- try{await onStart?.(session.run);for(let i=0;i<replay.steps.length;i+=12){const result=await sessions.batch(session.run.id,replay.steps.slice(i,i+12));if(result.status!=='completed'){await sessions.cancel(session.run.id,'语义回放受阻，未重复不确定操作');return store.get<RunRecord>('runs',session.run.id)}}return await sessions.finish(session.run.id)}catch(error){await sessions.cancel(session.run.id,'回放中断：'+String(error)).catch(()=>{});throw error}
+ try{await onStart?.(session.run);for(let i=0;i<steps.length;i+=12){const result=await sessions.batch(session.run.id,steps.slice(i,i+12));if(result.status!=='completed'){
+   // A failed resolution can follow successful mutations in this batch. Keep
+   // the absolute cursor and original diagnostics; never replay the batch.
+   await store.event(session.run.id,'replay_paused',{replayId:replay.id,sourceRunId:replay.sourceRunId,batchOffset:i,completedSteps:i+result.completedSteps,totalSteps:replay.steps.length,reason:result.reason,failure:result.failure,observationId:result.observation?.id});
+   await sessions.cancel(session.run.id,'语义回放受阻：'+result.reason+'；未重复已执行或结果不确定的操作');
+   return store.get<RunRecord>('runs',session.run.id);
+  }}return await sessions.finish(session.run.id)}catch(error){await sessions.cancel(session.run.id,'回放中断：'+String(error)).catch(()=>{});throw error}
+}
+
+/** Completion and verdict are separate: a stopped replay is not a finished test. */
+export function replayOutcome(runs:Pick<RunRecord,'status'|'verdict'|'error'>[],expected:number,cancelled:boolean){
+ const failed=runs.some(r=>r.verdict==='failed');
+ const complete=runs.length===expected&&expected>0&&runs.every(r=>r.status==='completed'&&['passed','failed'].includes(r.verdict));
+ const verdict=failed?'failed':!cancelled&&complete&&runs.every(r=>r.verdict==='passed')?'passed':'inconclusive';
+ const status=cancelled?'cancelled':complete?'completed':'blocked';
+ const reason=runs.find(r=>r.status!=='completed'||!['passed','failed'].includes(r.verdict))?.error;
+ const summary=cancelled?'用户已取消，保留已完成检查与现场':!complete?'快速复测未完成：'+(reason||'部分用例未执行或检查证据不足'):failed?'快速复测已结束，存在未通过的检查':'快速复测已完成，全部冻结检查通过';
+ return{status:status as 'cancelled'|'completed'|'blocked',verdict,summary};
+}
+
+/** A fresh planner may start only when the fast path never dispatched an action. */
+export function canReplanUnstartedReplay(run:Pick<RunRecord,'status'|'verdict'|'cleanup'>,events:Awaited<ReturnType<Store['events']>>){
+ if(run.status!=='cancelled'||run.verdict!=='blocked'||run.cleanup?.status!=='complete')return false;
+ if(events.some(e=>['action','action_intent','action_error'].includes(e.type)))return false;
+ const pauses=events.filter(e=>e.type==='replay_paused');if(pauses.length!==1)return false;
+ const pause=pauses[0]!.data as any;
+ return pause.completedSteps===0&&pause.batchOffset===0&&pause.failure?.code==='TARGET_NOT_READY'&&pause.failure.dispatched===false;
 }

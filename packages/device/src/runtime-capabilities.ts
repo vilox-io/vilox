@@ -1,15 +1,18 @@
 import {runtimeProtocolVersion} from './runtime-contract.js';
 /** Implementation matrix, not a claim that a particular device has passed a live probe. */
 export function runtimeCapabilities(){
-  const commands=['snapshot','open_url','tap','long_press','double_tap','fill','tap_point','swipe','back','wait','batch','recover'];
+  const commands=['snapshot','open_url','tap','long_press','double_tap','fill','tap_point','swipe','back','wait','batch','recover','logs'];
   return{
     protocolVersion:runtimeProtocolVersion,
     hostTransports:['unix-domain-socket'],
     platforms:[
-      {platform:'android',kinds:['physical','simulator'],implementation:'implemented',commands,requirements:['ADB connection','unlocked screen','supported tree/input helper'],verifiedHere:'local-contract-tests-only'},
+      {platform:'android',kinds:['physical','simulator'],implementation:'implemented',commands:[...commands,'webview'],requirements:['ADB connection','unlocked screen','supported tree/input helper','WebView operations require a debuggable App WebView'],verifiedHere:'local-contract-tests-only'},
       {platform:'ios',kinds:['physical','simulator'],implementation:'implemented',commands:commands.filter(c=>c!=='back'),requirements:['macOS and Xcode','MTest vendored WDA build','physical: signed runner, trusted developer, USB and iproxy'],verifiedHere:'see per-device acceptance evidence'},
-      {platform:'harmony',kinds:['physical','simulator'],implementation:'not_implemented',commands:[],requirements:['HDC','version-matched UiTest service'],reason:'接口预留，尚未接通常驻鸿蒙驱动'},
+      {platform:'harmony',kinds:['physical','simulator'],implementation:'implemented',commands,requirements:['HDC and system UiTest'],verifiedHere:'official UiTest was exercised on phone and simulator; video/network not implemented'},
     ],
+    appLogs:{mode:'bounded-recent-main-process',channelComplete:false,iosKinds:['simulator'],privacySettingsChanged:false},
+    appFiles:{operations:['list','read'],platforms:['android','ios','harmony'],androidKinds:['simulator'],iosKinds:['simulator'],harmonyKinds:['simulator'],iosHost:'darwin-arm64',requiresVerifiedNativeAsset:true,atomic:false,
+      android:'explicit files_prepare/files_release; run-as current user, admitted code_cache inode and revocable native gate; uncertain preparation retains ownership',harmony:'explicit files_prepare/files_release; official debug sharefs/lower bind/UID/EL2 identity and shell-owned staging gate; uncertain preparation retains ownership',mutations:{operations:['mkdir','remove'],method:'files_mutate',pending:'files_pending',outcome:'files_outcome',ack:'files_ack',kinds:['simulator'],explicitMutationId:true,explicitOptionsAndTimeout:true,unknownReplay:false,retainedUnknownAfterAck:true,nativeResourceRevocationRequired:true,ios:'private durable host gate and tool; no App staging'},completePull:{method:'files_pull',pending:'files_pull_pending',outcome:'files_pull_outcome',ack:'files_pull_ack',chunk:'files_pull_chunk',remove:'files_pull_remove',explicitTransferId:true,explicitTimeoutMs:[100,600000],artifactChunkBytes:65536,fullResultBuffered:false,normalExitAndNativeDrainRequired:true,unknownReplay:false,atomicSnapshot:false},completePush:'not public yet'},
     scope:'Device operations and evidence only; no advertising rules, network proxy, model calls or business verdicts.',
   };
 }

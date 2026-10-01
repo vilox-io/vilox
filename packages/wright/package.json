@@ -1,7 +1,6 @@
 {
   "name": "@vela/wright",
   "version": "0.3.0",
-  "private": true,
   "type": "module",
   "description": "Device test execution, fixtures, independent assertions and evidence reports",
   "files": [
@@ -37,5 +36,6 @@
     "@vela/device": "0.3.0",
     "@playwright/test": "1.63.0",
     "zod": "4.6.5"
-  }
+  },
+  "license": "UNLICENSED"
 }

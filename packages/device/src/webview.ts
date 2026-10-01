@@ -1,25 +1,93 @@
 import {ActionRejectedError} from './errors.js';
+import {AndroidForwardOwnershipError} from './android-forwards.js';
 import {z} from 'zod';
-const rootPath=z.array(z.discriminatedUnion('kind',[z.object({kind:z.literal('shadow'),selector:z.string().min(1).max(1000)}),z.object({kind:z.literal('frame'),selector:z.string().min(1).max(1000),expectedUrl:z.string().url()})])).max(8).optional();
+import type {Buffer} from 'node:buffer';
+const rootSteps=z.array(z.discriminatedUnion('kind',[z.object({kind:z.literal('shadow'),selector:z.string().min(1).max(1000)}).strict(),z.object({kind:z.literal('frame'),selector:z.string().min(1).max(1000),expectedUrl:z.string().url()}).strict()])).max(8);
+const rootPath=rootSteps.optional();
 export const WebViewAction=z.discriminatedUnion('type',[
- z.object({type:z.literal('list')}),
- z.object({type:z.literal('inspect'),rootPath,targetId:z.string().min(1)}),
- z.object({type:z.literal('click'),rootPath,targetId:z.string().min(1),selector:z.string().min(1).max(1000),expectedUrl:z.string().url()}),
- z.object({type:z.literal('fill'),rootPath,targetId:z.string().min(1),selector:z.string().min(1).max(1000),expectedUrl:z.string().url(),text:z.string().max(4000)}),
+ z.object({type:z.literal('list')}).strict(),
+ z.object({type:z.literal('inspect'),rootPath,targetId:z.string().min(1)}).strict(),
+ z.object({type:z.literal('click'),rootPath,targetId:z.string().min(1),selector:z.string().min(1).max(1000),expectedUrl:z.string().url()}).strict(),
+ z.object({type:z.literal('fill'),rootPath,targetId:z.string().min(1),selector:z.string().min(1).max(1000),expectedUrl:z.string().url(),text:z.string().max(4000)}).strict(),
 ]);
 export type WebViewAction=z.infer<typeof WebViewAction>;
+export const WebViewTargets=z.object({targets:z.array(z.object({id:z.string().min(1),title:z.string(),url:z.string().url()}).strict()),reason:z.string().optional()}).strict();
+export const webViewElementQuery='input,button,a,[role],textarea,select,h1,h2,h3,p,iframe';
+export const WebViewInspection=z.object({scope:z.enum(['main-document','selected-root']),rootPath:rootSteps,url:z.string().url(),contextUrl:z.string().url(),title:z.string(),elementQuery:z.literal(webViewElementQuery),totalElements:z.number().int().nonnegative(),complete:z.boolean(),elements:z.array(z.object({
+ tag:z.string().min(1),id:z.string(),role:z.string().nullable(),text:z.string(),value:z.string().optional(),enabled:z.boolean(),readOnly:z.boolean().optional(),editable:z.boolean(),focused:z.boolean(),visible:z.boolean(),
+ bounds:z.object({x:z.number().finite(),y:z.number().finite(),width:z.number().finite(),height:z.number().finite(),top:z.number().finite(),right:z.number().finite(),bottom:z.number().finite(),left:z.number().finite()}).strict(),
+}).strict()).max(1000)}).strict().refine(value=>value.elements.length===Math.min(value.totalElements,1000)&&value.complete===(value.totalElements<=1000),'WebView inventory completeness does not match its count');
+export const WebViewMutation=z.object({dispatched:z.literal(true),value:z.string().optional()}).strict();
+export const WebViewResult=z.union([WebViewTargets,WebViewInspection,WebViewMutation]);
+export type WebViewResult=z.infer<typeof WebViewResult>;
+export type WebViewResultFor<A extends WebViewAction>=A extends{type:'list'}?z.infer<typeof WebViewTargets>:A extends{type:'inspect'}?z.infer<typeof WebViewInspection>:A extends{type:'fill'}?z.infer<typeof WebViewMutation>&{value:string}:z.infer<typeof WebViewMutation>;
+export function parseWebViewResult(action:WebViewAction,value:unknown):WebViewResult{
+ const schema=action.type==='list'?WebViewTargets:action.type==='inspect'?WebViewInspection:WebViewMutation;
+ const result=schema.parse(value);
+ if(action.type==='fill'&&(!('value'in result)||result.value!==action.text))throw new Error('WebView fill value was not confirmed');
+ if(action.type==='inspect'&&'rootPath'in result){
+  const path=action.rootPath??[],frame=[...path].reverse().find(step=>step.kind==='frame');
+  if(result.scope!==(path.length?'selected-root':'main-document')||JSON.stringify(result.rootPath)!==JSON.stringify(path)||result.contextUrl!==(frame?.expectedUrl??result.url))throw new Error('WebView inspection root was not confirmed');
+ }
+ return result;
+}
 interface Transport {adb(args:string[]):Promise<Buffer>;shell(args:string[]):Promise<Buffer>}
 interface Target {id:string;title:string;url:string;socket:string;port:number;path:string}
-async function evaluate(port:number,path:string,expression:string){
- const socket=new WebSocket(`ws://127.0.0.1:${port}${path}`);
- try{return await new Promise<unknown>((resolve,reject)=>{
-  const timer=setTimeout(()=>{socket.close();reject(new Error('WebView response timed out; mutation outcome unknown'));},8000);
-  const fail=(error:Error)=>{clearTimeout(timer);reject(error)};
-  socket.addEventListener('error',()=>fail(new Error('WebView connection failed')));
-  socket.addEventListener('close',()=>fail(new Error('WebView disconnected')));
-  socket.addEventListener('open',()=>socket.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression,returnByValue:true,awaitPromise:true}})));
-  socket.addEventListener('message',event=>{try{const value=JSON.parse(String(event.data));if(value.id!==1)return;clearTimeout(timer);if(value.error||value.result?.exceptionDetails){const description=String(value.result?.exceptionDetails?.exception?.description??'');const reason=['Page changed','Target missing or ambiguous','Target not actionable','Target changed','Not editable','Value not confirmed','Root missing or ambiguous','Frame unavailable or URL changed','Shadow root unavailable','Target covered'].find(message=>description.startsWith('Error: '+message));reject(reason&&reason!=='Value not confirmed'?new ActionRejectedError('WebView rejected: '+reason):new Error('WebView evaluation failed; mutation outcome unknown'));}else resolve(value.result?.result?.value);}catch(e){fail(new Error('Invalid WebView response'));}});
- });}finally{socket.close();}
+interface RendererDeadline {timeOrigin:number;expiresAt:number}
+async function evaluate(port:number,path:string,expression:(deadline?:RendererDeadline)=>string,mutation:boolean){
+ const expiresAt=performance.now()+8000,socket=new WebSocket(`ws://127.0.0.1:${port}${path}`);
+ let nextId=0,dispatched=false;
+ const pending=new Map<number,{resolve:(result:any)=>void;reject:(error:Error)=>void}>(),contexts=new Map<number,any>();
+ const failure=(message:string)=>dispatched?new Error(message+'; mutation outcome unknown'):new ActionRejectedError(message+'; no mutation dispatched');
+ const fail=(error:Error)=>{for(const waiter of pending.values())waiter.reject(error);pending.clear();};
+ let rejectOpen!:(error:Error)=>void;
+ const opened=new Promise<void>((resolve,reject)=>{rejectOpen=reject;socket.addEventListener('open',()=>resolve());});
+ const abort=(message:string)=>{const error=failure(message);rejectOpen(error);fail(error);};
+ const timer=setTimeout(()=>{abort('WebView response timed out');socket.close();},8000);
+ socket.addEventListener('error',()=>abort('WebView connection failed'));
+ socket.addEventListener('close',()=>abort('WebView disconnected'));
+ socket.addEventListener('message',event=>{
+  try{
+   const value=JSON.parse(String(event.data));
+   if(value.method==='Runtime.executionContextCreated'){const context=value.params?.context;if(context)contexts.set(context.id,context);}
+   if(value.method==='Runtime.executionContextDestroyed')contexts.delete(value.params?.executionContextId);
+   if(value.method==='Runtime.executionContextsCleared')contexts.clear();
+   const waiter=pending.get(value.id);if(!waiter)return;pending.delete(value.id);
+   if(value.error)waiter.reject(failure('WebView protocol request failed'));else waiter.resolve(value.result);
+  }catch{abort('Invalid WebView response');}
+ });
+ const request=(method:string,params:unknown={},mutating=false)=>new Promise<any>((resolve,reject)=>{
+  if(performance.now()>=expiresAt||socket.readyState!==WebSocket.OPEN){reject(failure('WebView request expired or disconnected'));return;}
+  const id=++nextId;pending.set(id,{resolve,reject});
+  try{const message=JSON.stringify({id,method,params});if(mutating)dispatched=true;socket.send(message);}catch{pending.delete(id);reject(failure('WebView request could not be sent'));}
+ });
+ try{
+  await opened;
+  const tree=await request('Page.getFrameTree');await request('Runtime.enable');
+  const frameId=tree?.frameTree?.frame?.id;
+  const main=[...contexts.values()].filter(context=>context.auxData?.frameId===frameId&&context.auxData?.isDefault===true);
+  if(!frameId||main.length!==1||typeof main[0]?.uniqueId!=='string'||!main[0].uniqueId)throw new ActionRejectedError('WebView main-document context unavailable; no mutation dispatched');
+  // A system-unique context cannot silently resolve to a replacement document after navigation.
+  const params={uniqueContextId:main[0].uniqueId,returnByValue:true,awaitPromise:true,allowUnsafeEvalBlockedByCSP:false};
+  let deadline:RendererDeadline|undefined;
+  if(mutation){
+   const sample=await request('Runtime.evaluate',{...params,expression:'({timeOrigin:performance.timeOrigin,now:performance.now()})'});
+   const clock=sample?.result?.value,remaining=expiresAt-performance.now();
+   if(sample?.exceptionDetails||!Number.isFinite(clock?.timeOrigin)||!Number.isFinite(clock?.now)||remaining<=0)throw new ActionRejectedError('WebView renderer clock unavailable or request expired; no mutation dispatched');
+   // The sampled renderer clock precedes receipt, so this deadline conservatively shortens the host budget.
+   deadline={timeOrigin:clock.timeOrigin,expiresAt:clock.now+remaining};
+  }
+  const source=expression(deadline);
+  // Set uncertainty only at the actual mutation-command send boundary.
+  if(performance.now()>=expiresAt||socket.readyState!==WebSocket.OPEN)throw new ActionRejectedError('WebView request expired or disconnected; no mutation dispatched');
+  const result=await request('Runtime.evaluate',{...params,expression:source},mutation);
+  if(result?.exceptionDetails){
+   const description=String(result.exceptionDetails?.exception?.description??'');
+   const reason=['Page changed','Target missing or ambiguous','Target not actionable','Target changed','Not editable','Root missing or ambiguous','Frame unavailable or URL changed','Shadow root unavailable','Target covered','Request expired'].find(message=>description.startsWith('Error: '+message));
+   throw reason?new ActionRejectedError('WebView rejected: '+reason):failure('WebView evaluation failed');
+  }
+  return result?.result?.value;
+ }finally{clearTimeout(timer);socket.close();}
 }
 /** Debuggable WebViews only. No app injection, no implicit first-target selection. */
 export class AndroidWebViews{
@@ -44,11 +112,13 @@ export class AndroidWebViews{
   return[...this.targets.values()].map(({id,title,url})=>({id,title,url}));
  }
  async execute(appId:string,input:WebViewAction){
-  const action=WebViewAction.parse(input);const list=await this.list(appId);if(action.type==='list')return{targets:list,reason:list.length?undefined:'当前 App 未暴露可调试 WebView；未注入或更改 App'};
-  const target=this.targets.get(action.targetId);if(!target)throw new Error('WebView target changed or does not belong to this App');
+  const action=WebViewAction.parse(input);let list:Awaited<ReturnType<AndroidWebViews['list']>>;
+  try{list=await this.list(appId);}catch(error){if(error instanceof AndroidForwardOwnershipError)throw error;throw new ActionRejectedError('WebView target discovery failed; no mutation dispatched');}
+  if(action.type==='list')return parseWebViewResult(action,{targets:list,reason:list.length?undefined:'当前 App 未暴露可调试 WebView；未注入或更改 App'});
+  const target=this.targets.get(action.targetId);if(!target)throw new ActionRejectedError('WebView target changed or does not belong to this App; no mutation dispatched');
   const config=JSON.stringify(action);
-  const expression=`(async()=>{const a=${config};if(a.expectedUrl&&location.href!==a.expectedUrl)throw Error('Page changed');let roots=[];const resolveRoot=()=>{roots=[];let root=document;for(const step of a.rootPath||[]){const matches=[...root.querySelectorAll(step.selector)];if(matches.length!==1)throw Error('Root missing or ambiguous');const host=matches[0];roots.push({host,parent:root,kind:step.kind});if(step.kind==='shadow'){if(!host.shadowRoot)throw Error('Shadow root unavailable');root=host.shadowRoot;}else{if(!host.contentDocument||host.contentDocument.URL!==step.expectedUrl)throw Error('Frame unavailable or URL changed');root=host.contentDocument;}}return root};const root=resolveRoot();const visible=e=>{const r=e.getBoundingClientRect(),s=e.ownerDocument.defaultView.getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'};if(a.type==='inspect'){const all=[...root.querySelectorAll('input,button,a,[role],textarea,select,h1,h2,h3,p,iframe')];return{scope:a.rootPath?.length?'selected-root':'main-document',rootPath:a.rootPath??[],url:location.href,contextUrl:(root.ownerDocument||root).URL,title:document.title,complete:all.length<=1000,elements:all.slice(0,1000).map(e=>({tag:e.tagName,id:e.id,role:e.getAttribute('role'),text:(e.innerText||'').slice(0,500),value:['password','hidden'].includes(e.type)?'':e.value,enabled:!e.disabled,visible:visible(e),bounds:e.getBoundingClientRect().toJSON()}))}}const matches=[...root.querySelectorAll(a.selector)];if(matches.length!==1)throw Error('Target missing or ambiguous');const e=matches[0];if(!visible(e)||e.disabled||e.getAttribute('aria-disabled')==='true'||e.type==='password'||(a.type==='fill'&&e.readOnly))throw Error('Target not actionable');const r=e.getBoundingClientRect();await new Promise(requestAnimationFrame);const q=e.getBoundingClientRect();if(resolveRoot()!==root||!e.isConnected||root.querySelectorAll(a.selector).length!==1||root.querySelector(a.selector)!==e||e.disabled||e.getAttribute('aria-disabled')==='true'||(a.type==='fill'&&e.readOnly)||r.x!==q.x||r.y!==q.y||r.width!==q.width||r.height!==q.height||location.href!==a.expectedUrl)throw Error('Target changed');const owner=e.ownerDocument;const cx=(q.left+q.right)/2,cy=(q.top+q.bottom)/2;const hit=(root.elementFromPoint?root:owner).elementFromPoint(cx,cy);if(!hit||!(hit===e||e.contains(hit)))throw Error('Target covered');let px=cx,py=cy;for(const step of [...roots].reverse()){if(step.kind==='frame'){const b=step.host.getBoundingClientRect();if(!step.host.offsetWidth||!step.host.offsetHeight)throw Error('Target covered');for(let node=step.host;node;node=node.parentElement){if(node.ownerDocument.defaultView.getComputedStyle(node).transform!=='none')throw Error('Target covered');}px=b.left+(px+step.host.clientLeft)*b.width/step.host.offsetWidth;py=b.top+(py+step.host.clientTop)*b.height/step.host.offsetHeight;}const top=step.parent.elementFromPoint(px,py);if(top!==step.host)throw Error('Target covered');}if(a.type==='click'){e.click();return{dispatched:true}}if(!(e instanceof owner.defaultView.HTMLInputElement||e instanceof owner.defaultView.HTMLTextAreaElement))throw Error('Not editable');e.focus();const setter=Object.getOwnPropertyDescriptor(e instanceof owner.defaultView.HTMLInputElement?owner.defaultView.HTMLInputElement.prototype:owner.defaultView.HTMLTextAreaElement.prototype,'value').set;setter.call(e,a.text);e.dispatchEvent(new owner.defaultView.Event('input',{bubbles:true}));e.dispatchEvent(new owner.defaultView.Event('change',{bubbles:true}));if(e.value!==a.text)throw Error('Value not confirmed');return{dispatched:true,value:e.value}})()`;
-  return evaluate(target.port,target.path,expression);
+  const expression=(deadline?:RendererDeadline)=>`(async()=>{const a=${config},deadline=${JSON.stringify(deadline??null)};const timely=()=>{if(deadline&&(performance.timeOrigin!==deadline.timeOrigin||!Number.isFinite(performance.now())||performance.now()>=deadline.expiresAt))throw Error('Request expired')};timely();if(a.expectedUrl&&location.href!==a.expectedUrl)throw Error('Page changed');let roots=[];const resolveRoot=()=>{roots=[];let root=document;for(const step of a.rootPath||[]){const matches=[...root.querySelectorAll(step.selector)];if(matches.length!==1)throw Error('Root missing or ambiguous');const host=matches[0];roots.push({host,parent:root,kind:step.kind});if(step.kind==='shadow'){if(!host.shadowRoot)throw Error('Shadow root unavailable');root=host.shadowRoot;}else{if(!host.contentDocument||host.contentDocument.URL!==step.expectedUrl)throw Error('Frame unavailable or URL changed');root=host.contentDocument;}}return root};const root=resolveRoot();const visible=e=>{const r=e.getBoundingClientRect(),w=e.ownerDocument.defaultView;if(!(r.width>0&&r.height>0)||r.right<=0||r.bottom<=0||r.left>=w.innerWidth||r.top>=w.innerHeight)return false;for(let node=e;node;node=node.parentElement||node.getRootNode().host){const s=node.ownerDocument.defaultView.getComputedStyle(node);if(s.visibility==='hidden'||s.display==='none'||!(Number(s.opacity)>0))return false;}return true};const editable=e=>e instanceof e.ownerDocument.defaultView.HTMLTextAreaElement||e instanceof e.ownerDocument.defaultView.HTMLInputElement&&!['button','checkbox','color','file','hidden','image','password','radio','range','reset','submit'].includes(e.type);if(a.type==='inspect'){const all=[...root.querySelectorAll(${JSON.stringify(webViewElementQuery)})];return{scope:a.rootPath?.length?'selected-root':'main-document',rootPath:a.rootPath??[],url:location.href,contextUrl:(root.ownerDocument||root).URL,title:document.title,elementQuery:${JSON.stringify(webViewElementQuery)},totalElements:all.length,complete:all.length<=1000,elements:all.slice(0,1000).map(e=>({tag:e.tagName,id:e.id,role:e.getAttribute('role'),text:(e.innerText||'').slice(0,500),value:['password','hidden'].includes(e.type)?'':typeof e.value==='string'?e.value:undefined,enabled:!e.disabled,readOnly:editable(e)?e.readOnly:undefined,editable:editable(e)&&!e.disabled&&!e.readOnly,focused:root.activeElement===e&&e.ownerDocument.hasFocus(),visible:visible(e)&&roots.every(step=>visible(step.host)),bounds:e.getBoundingClientRect().toJSON()}))}}const matches=[...root.querySelectorAll(a.selector)];if(matches.length!==1)throw Error('Target missing or ambiguous');const e=matches[0];if(!visible(e)||roots.some(step=>!visible(step.host))||e.disabled||e.getAttribute('aria-disabled')==='true'||e.type==='password'||(a.type==='fill'&&e.readOnly))throw Error('Target not actionable');const r=e.getBoundingClientRect();await new Promise(requestAnimationFrame);timely();const q=e.getBoundingClientRect();if(resolveRoot()!==root||!e.isConnected||root.querySelectorAll(a.selector).length!==1||root.querySelector(a.selector)!==e||!visible(e)||roots.some(step=>!visible(step.host))||e.disabled||e.getAttribute('aria-disabled')==='true'||(a.type==='fill'&&e.readOnly)||r.x!==q.x||r.y!==q.y||r.width!==q.width||r.height!==q.height||location.href!==a.expectedUrl)throw Error('Target changed');const owner=e.ownerDocument;const cx=(q.left+q.right)/2,cy=(q.top+q.bottom)/2;const hit=(root.elementFromPoint?root:owner).elementFromPoint(cx,cy);if(!hit||!(hit===e||e.contains(hit)))throw Error('Target covered');let px=cx,py=cy;for(const step of [...roots].reverse()){if(step.kind==='frame'){const b=step.host.getBoundingClientRect();if(!step.host.offsetWidth||!step.host.offsetHeight)throw Error('Target covered');for(let node=step.host;node;node=node.parentElement){if(node.ownerDocument.defaultView.getComputedStyle(node).transform!=='none')throw Error('Target covered');}px=b.left+(px+step.host.clientLeft)*b.width/step.host.offsetWidth;py=b.top+(py+step.host.clientTop)*b.height/step.host.offsetHeight;}const top=step.parent.elementFromPoint(px,py);if(top!==step.host)throw Error('Target covered');}if(a.type==='click'){timely();try{e.click();return{dispatched:true}}catch(error){throw Error('Mutation outcome unknown: '+String(error))}}if(!editable(e))throw Error('Not editable');const current=focused=>{if(resolveRoot()!==root||!e.isConnected||root.querySelectorAll(a.selector).length!==1||root.querySelector(a.selector)!==e||location.href!==a.expectedUrl)throw Error('Target changed after dispatch');if(focused&&(!visible(e)||roots.some(step=>!visible(step.host))||e.disabled||e.getAttribute('aria-disabled')==='true'||e.readOnly||!editable(e)||root.activeElement!==e||!owner.hasFocus()))throw Error('Input state changed after focus')};timely();try{e.focus();current(true);timely();const setter=Object.getOwnPropertyDescriptor(e instanceof owner.defaultView.HTMLInputElement?owner.defaultView.HTMLInputElement.prototype:owner.defaultView.HTMLTextAreaElement.prototype,'value').set;timely();setter.call(e,a.text);current(false);timely();e.dispatchEvent(new owner.defaultView.Event('input',{bubbles:true}));current(false);timely();e.dispatchEvent(new owner.defaultView.Event('change',{bubbles:true}));current(false);if(!editable(e)||e.value!==a.text)throw Error('Value not confirmed');return{dispatched:true,value:e.value}}catch(error){throw Error('Mutation outcome unknown: '+String(error))}})()`;
+  return parseWebViewResult(action,await evaluate(target.port,target.path,expression,action.type!=='inspect'));
  }
  async close(){const list=(await this.transport.adb(['forward','--list'])).toString().split('\n').map(l=>l.trim().split(/\s+/));for(const [socket,port] of this.forwards)if(list.some(row=>row[0]===this.serial&&row[1]===`tcp:${port}`&&row[2]===`localabstract:${socket}`))await this.transport.adb(['forward','--remove',`tcp:${port}`]);this.forwards.clear();}
 }

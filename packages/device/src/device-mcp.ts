@@ -9,8 +9,9 @@ import {id} from './identity.js';
 export async function serveDeviceMcp(root:string){
   const server=new McpServer({name:'vela-device',version:'0.3.0'});let client:DeviceClient|undefined;
   for(const [method,definition] of Object.entries(deviceOperations)){
-    const schema=isOperation(method)?z.object({sessionId:z.string(),requestId:z.string().optional(),...operationInputs[method].shape}):definition.schema;
-    server.registerTool('device_'+method,{description:definition.description,inputSchema:schema.shape,annotations:{readOnlyHint:definition.readOnly,destructiveHint:false,openWorldHint:false}},async(input:any)=>{
+    const schema=isOperation(method)?z.object({sessionId:z.string(),requestId:z.string().optional(),...operationInputs[method].shape}).strict():definition.schema;
+    const externalAction=['open','act','batch','webview','files_mutate'].includes(method);
+    server.registerTool('device_'+method,{description:definition.description,inputSchema:schema,annotations:{readOnlyHint:definition.readOnly,destructiveHint:externalAction||method==='files_pull_remove',openWorldHint:externalAction}},async(input:any)=>{
       try{
         const {sessionId,requestId,...args}=input;
         const params=validateDeviceCall(method,isOperation(method)?{sessionId,requestId:requestId??id('request'),input:args}:input);
@@ -18,7 +19,7 @@ export async function serveDeviceMcp(root:string){
         const result=await client.call(method,params);
         if(method==='image')return{content:[{type:'text' as const,text:JSON.stringify({snapshotId:result.snapshotId,coordinates:result.coordinates,instruction:'tap_point uses normalized coordinates: divide image x/y by original imageWidth/imageHeight; do not pass image pixels as screen points.'})},{type:'image' as const,mimeType:result.mimeType,data:result.data}]};
         return{...(result?.status&&result.status!=='completed'?{isError:true}:{}),content:[{type:'text' as const,text:JSON.stringify(result)}]};
-      }catch(error){return{isError:true,content:[{type:'text' as const,text:JSON.stringify({code:(error as any).code??'DEVICE_ERROR',message:String(error)})}]};}
+      }catch(error){const failure=error as {code?:string;dispatched?:boolean;rpcCode?:number};return{isError:true,content:[{type:'text' as const,text:JSON.stringify({code:failure.code??'DEVICE_ERROR',message:String(error),...(typeof failure.dispatched==='boolean'?{dispatched:failure.dispatched}:{}),...(typeof failure.rpcCode==='number'?{rpcCode:failure.rpcCode}:{}),...(input.requestId?{requestId:input.requestId}:{})})}]};}
     });
   }
   await server.connect(new StdioServerTransport());

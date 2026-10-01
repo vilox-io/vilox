@@ -25,12 +25,13 @@ export function validatePlanningBatch(source:SourceDocument,scope:string[],input
 }
 export function combinePlanningBatches(source:SourceDocument,projectId:string,batches:unknown[],batchSize=12):Suite{
  const groups=planningGroups(source,batchSize);if(batches.length!==groups.length)throw Error('全量规划仍有未完成批次');
- const cases:Suite['cases']=[],coverage:Suite['coverage']=[];
+ const cases:Suite['cases']=[],coverage:Suite['coverage']=[],requirementCoverage:NonNullable<Suite['requirementCoverage']>=[];
  for(const [index,batch] of batches.entries()){
   const parsed=validatePlanningBatch(source,groups[index]!,batch,projectId),rename=new Map(parsed.cases.map(c=>[c.id,`batch${index+1}_${c.id}`]));
   cases.push(...parsed.cases.map(c=>({...c,id:rename.get(c.id)!})));
+  requirementCoverage.push(...(parsed.requirementCoverage??[]).map(row=>({...row,checks:row.checks.map(ref=>({...ref,caseId:rename.get(ref.caseId)!}))})));
   coverage.push(...parsed.coverage.map(c=>({...c,caseIds:c.caseIds.map(k=>rename.get(k)!)})));
  }
  if(!cases.length)throw Error('全部来源已分类，但没有可验证用例；不能生成空的回归计划');
- return SuiteSchema.parse({id:id('suite'),projectId,title:source.name+' · 全量设计',sourceHash:source.hash,sourceName:source.name,createdAt:new Date().toISOString(),cases,coverage});
+ return SuiteSchema.parse({id:id('suite'),projectId,title:source.name+' · 全量设计',sourceHash:source.hash,sourceName:source.name,createdAt:new Date().toISOString(),cases,coverage,...(requirementCoverage.length?{requirementCoverage}:{})});
 }

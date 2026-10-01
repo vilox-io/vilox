@@ -1,0 +1,179 @@
+package network
+
+import (
+	"bufio"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDelayedTLSRejectionIsObservedAtFailureTimeAcrossActivation(t *testing.T) {
+	s, trusted := testService(t)
+	if err := s.Activate(Scene{ID: "before-handshake"}); err != nil {
+		t.Fatal(err)
+	}
+	transport := trusted.Transport.(*http.Transport)
+	proxy, err := transport.Proxy(&http.Request{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := net.DialTimeout("tcp", proxy.Host, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err = fmt.Fprint(conn, "CONNECT fixture.invalid:443 HTTP/1.1\r\nHost: fixture.invalid:443\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT failed: %v %#v", err, response)
+	}
+	verified, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	config := transport.TLSClientConfig.Clone()
+	config.ServerName = "fixture.invalid"
+	// Native root/hostname verification succeeds first; an additional client
+	// certificate policy waits until activation changes and then rejects.
+	config.VerifyConnection = func(tls.ConnectionState) error {
+		close(verified)
+		<-release
+		return fmt.Errorf("controlled certificate policy rejection")
+	}
+	client := tls.Client(conn, config)
+	go func() { done <- client.Handshake() }()
+	select {
+	case <-verified:
+	case err := <-done:
+		t.Fatalf("TLS did not reach verified policy gate: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("TLS did not reach policy gate")
+	}
+	if err := s.Activate(Scene{ID: "after-handshake-start"}); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("client certificate policy rejection was ignored")
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		failures := s.SnapshotFull()["interceptionFailures"].([]InterceptionFailure)
+		if len(failures) != 0 {
+			if len(failures) != 1 || failures[0].ScenarioID != "after-handshake-start" || failures[0].Reason != "certificate_rejected" || failures[0].Attribution != "failure_time_only" {
+				t.Fatalf("failure observation has wrong time attribution: %#v", failures)
+			}
+			if len(s.SnapshotFull()["flows"].([]Flow)) != 0 {
+				t.Fatal("TLS policy rejection became an HTTP request")
+			}
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("delayed TLS policy rejection was not recorded")
+}
+
+func TestRejectedTLSIsArchivedBeforeAnyHTTPFlow(t *testing.T) {
+	s, trusted := testService(t)
+	dir := t.TempDir()
+	if err := s.SetArchive(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Activate(Scene{ID: "tls-rejected", Rules: []Rule{{ID: "mock", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{}`), Status: 200}}}); err != nil {
+		t.Fatal(err)
+	}
+	transport := trusted.Transport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{RootCAs: x509.NewCertPool()}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
+	if response, err := client.Get("https://fixture.invalid/items?secret=not-to-retain"); err == nil {
+		response.Body.Close()
+		t.Fatal("untrusted CA was accepted")
+	}
+	deadline := time.Now().Add(time.Second)
+	var failures []InterceptionFailure
+	for time.Now().Before(deadline) {
+		failures = s.SnapshotFull()["interceptionFailures"].([]InterceptionFailure)
+		if len(failures) != 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(failures) != 1 || failures[0].Count != 1 || failures[0].Reason != "certificate_rejected" || failures[0].Host != "fixture.invalid:443" || failures[0].Attribution != "failure_time_only" {
+		t.Fatalf("TLS rejection diagnostic missing: %#v", failures)
+	}
+	if len(s.SnapshotFull()["flows"].([]Flow)) != 0 {
+		t.Fatal("a failed handshake became a fabricated HTTP request")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "intercept_"+failures[0].ID+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "secret") || strings.Contains(string(b), "/items") || strings.Contains(string(b), "remote error") {
+		t.Fatal("raw TLS error or request detail leaked into diagnostic")
+	}
+	var archived InterceptionFailure
+	if err := json.Unmarshal(b, &archived); err != nil || archived != failures[0] {
+		t.Fatalf("archive did not preserve diagnostic: %s", b)
+	}
+	copy := s.SnapshotFull()["interceptionFailures"].([]InterceptionFailure)
+	copy[0].Count = 999
+	if s.SnapshotFull()["interceptionFailures"].([]InterceptionFailure)[0].Count != 1 {
+		t.Fatal("snapshot aliases mutable service state")
+	}
+	if err := s.Activate(Scene{ID: "next"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Snapshot()["interceptionFailures"].([]InterceptionFailure)) != 0 {
+		t.Fatal("old activation failure tainted new activation")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "intercept_"+archived.ID+".json")); err != nil {
+		t.Fatal("activation erased historical failure evidence")
+	}
+}
+
+func TestInterceptionDiagnosticsAggregateAndRetainOverflow(t *testing.T) {
+	s, _ := testService(t)
+	dir := t.TempDir()
+	if err := s.SetArchive(dir); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 128; i++ {
+		s.recordInterceptionFailure(fmt.Sprintf("h%d.invalid:443", i), "handshake_failed")
+	}
+	s.recordInterceptionFailure("h0.invalid:443", "handshake_failed")
+	s.recordInterceptionFailure("overflow1.invalid:443", "handshake_failed")
+	s.recordInterceptionFailure("overflow2.invalid:443", "certificate_rejected")
+	failures := s.SnapshotFull()["interceptionFailures"].([]InterceptionFailure)
+	if len(failures) != 129 || failures[0].Count != 2 || failures[128].Reason != "diagnostic_limit" || failures[128].Host != "" || failures[128].Count != 2 {
+		t.Fatalf("unbounded or silently dropped diagnostic: %#v", failures)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "intercept_"+failures[128].ID+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var overflow InterceptionFailure
+	if err = json.Unmarshal(b, &overflow); err != nil || overflow.Count != 2 {
+		t.Fatal("overflow not durably retained")
+	}
+	for _, raw := range []string{"user:password@host.invalid", "host.invalid/path?token=secret", "host.invalid#secret", "host.invalid\nsecret"} {
+		if interceptionHost(raw) != "" {
+			t.Fatalf("unsafe host retained: %q", raw)
+		}
+	}
+}

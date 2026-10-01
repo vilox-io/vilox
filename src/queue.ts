@@ -140,7 +140,7 @@ export class ExecutionQueue {
    const attemptId=job.attemptIds.at(-1);if(attemptId){let attempt:QueueAttempt|undefined;try{attempt=await this.store.get<QueueAttempt>('queue-attempts',attemptId);}catch{}if(attempt?.status==='running'){attempt.status='interrupted';attempt.endedAt=now;attempt.summary??=interrupted;if(knownFailure)attempt.verdict='failed';await this.writeAttempt(attempt);}}
    const proxyLeases=leases.filter(lease=>runIds.has(lease.runId)&&lease.state!=='restored');
    job.status='needs_review';job.updatedAt=now;job.waitReason=knownFailure?'执行中断且已有失败证据：保留失败结论；核对设备副作用后明确选择跳过或安全重试':'执行中断：先检查设备与该用例的副作用，再明确选择跳过或安全重试';
-   if(proxyLeases.length)job.waitReason+='。网络环境需人工恢复：查看 proxy-leases/'+proxyLeases.map(lease=>lease.id).join(', ')+'，核对并恢复记录中的 previous 代理设置，只移除记录的 remote -> target 反向隧道；软件不会自动恢复或验证。';
+   if(proxyLeases.length)job.waitReason+='。网络环境需人工恢复：查看 proxy-leases/'+proxyLeases.map(lease=>lease.id).join(', ')+'，核对并恢复记录中的 previous 代理设置，只移除记录的 remote -> target 反向隧道；可通过 proxy.recover 恢复带有本机已退出进程标识的新租约；缺少所有权信息的旧租约仍需人工核对。软件不会自动重放测试。';
    job.summary=job.waitReason;if(knownFailure)job.verdict='failed';delete job.workflowId;await this.persist(job);
   }
  }

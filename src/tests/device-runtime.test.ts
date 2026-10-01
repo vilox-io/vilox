@@ -10,7 +10,67 @@ import {DeviceLock} from '../devices.js';
 import {id} from '../../packages/device/dist/identity.js';
 
 import {runtimeFixture} from './support/device-runtime-fixture.js';
+import {LocalDriver} from './support/device-runtime-fixture.js';
 import {DeviceRuntimeError} from '@vela/device/protocol';
+
+test('iOS no-launch mode fails before driver creation or device mutation', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vela-ios-no-launch-'));
+  const device:Device = {id:'ios-fixture',platform:'ios',kind:'physical',name:'iPhone',status:'device'};
+  let created = 0;
+  const runtime = new DeviceRuntime(root,{discover:async()=>[device],makeDriver:()=>{created++;throw Error('driver must not start');}});
+  try {
+    await assert.rejects(runtime.open({deviceId:device.id,appId:'com.bilibili.bilianime',launch:'none',owner:'test'}),/不支持 --launch none/);
+    assert.equal(created,0);
+    assert.deepEqual(await runtime.listSessions(),[]);
+  } finally { await runtime.shutdown(); }
+});
+
+test('device sessions reject a second Harmony control path before driver creation',async()=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'vela-harmony-control-'));
+  const device:Device={id:'android-fixture',platform:'android',kind:'simulator',name:'Android',status:'device'};
+  let created=0;
+  const runtime=new DeviceRuntime(root,{discover:async()=>[device],makeDriver:()=>{created++;throw Error('driver must not start');}});
+  try{
+    await assert.rejects(runtime.open({deviceId:device.id,appId:'dev.vela.demo',owner:'test',harmonyControl:'testkit'}));
+    assert.equal(created,0);
+    assert.deepEqual(await runtime.listSessions(),[]);
+  }finally{await runtime.shutdown();}
+});
+
+test('Harmony sessions use the same official driver contract',async()=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'vela-harmony-sessions-'));
+  const device:Device={id:'harmony-fixture',platform:'harmony',kind:'simulator',name:'Harmony',status:'device'};
+  let created=0;
+  const runtime=new DeviceRuntime(root,{discover:async()=>[device],makeDriver:selected=>{created++;return new LocalDriver(selected);}});
+  try{
+    const first=await runtime.open({deviceId:device.id,appId:'dev.vela.demo',owner:'first'});
+    assert.equal('harmonyControl' in first,false);
+    await runtime.close(first.id);
+    const second=await runtime.open({deviceId:device.id,appId:'dev.vela.demo',owner:'second'});
+    assert.equal('harmonyControl' in second,false);
+    await runtime.close(second.id);
+    assert.equal(created,2);
+  }finally{await runtime.shutdown();}
+});
+
+test('driver-side target revalidation avoids a redundant pre-action tree read', async () => {
+  const f=await runtimeFixture();
+  (f.driver as any).validatesCurrentContext=true;
+  const originalAct=f.driver.act.bind(f.driver);
+  f.driver.act=(async(action:Action,observed:Observation)=>{
+    const fresh=await f.driver.observe();
+    assert.equal(fresh.appId,observed.appId);
+    assert.equal(fresh.elements.find(e=>e.resourceId==='download')?.text,'下载');
+    await originalAct(action);
+  }) as typeof f.driver.act;
+  try {
+    const before=f.driver.reads;
+    const receipt=await f.runtime.execute(f.session.id,'tap-with-revalidation','batch',{steps:[{kind:'tap',selector:{text:'下载'},timeoutMs:5000}]});
+    assert.equal(receipt.status,'completed');
+    assert.equal(f.driver.reads-before,3); // Selector read, driver recheck, final batch evidence.
+    assert.equal(f.driver.actions.length,1);
+  }finally{await f.runtime.shutdown();}
+});
 
 test('a wait budget expiring before native dispatch is not an unknown earlier mutation',async t=>{
  const f=await runtimeFixture();
@@ -115,6 +175,30 @@ test('a second runtime cannot rewrite a live session journal and can initialize 
     await f.runtime.shutdown();await second.initialize();
     assert.equal((await second.listSessions())[0]!.state,'closed');
   }finally{await f.runtime.shutdown();await second.shutdown();}
+});
+
+test('restart resolves an unpersisted terminal receipt even after its session closed without replay',async()=>{
+ const f=await runtimeFixture();let created=0;
+ const next=new DeviceRuntime(f.root,{discover:async()=>[f.device],makeDriver:()=>{created++;return f.driver;}});
+ const persist=f.runtime.journal.operation.bind(f.runtime.journal);
+ try{
+  f.runtime.journal.operation=async receipt=>{
+   if(receipt.id==='lost-final'&&receipt.status!=='started')throw Object.assign(Error('terminal receipt write failed'),{code:'EIO'});
+   return persist(receipt);
+  };
+  await assert.rejects(f.runtime.execute(f.session.id,'lost-final','batch',{steps:[{kind:'tap',selector:{text:'下载'}}]}),error=>error instanceof DeviceRuntimeError&&error.code==='RECEIPT_UNAVAILABLE'&&error.dispatched);
+  assert.equal(f.driver.actions.length,1);
+  const intent=await f.runtime.journal.receipt(f.session.id,'lost-final');assert.equal(intent!.status,'started');
+  f.runtime.journal.operation=persist;
+  assert.equal((await f.runtime.close(f.session.id)).state,'closed');await f.runtime.shutdown();
+  await next.initialize();
+  const saved=(await next.listSessions()).find(session=>session.id===f.session.id)!;
+  assert.equal(saved.state,'closed');assert.equal(saved.active,false);assert.equal(created,0);
+  const receipt=await next.journal.receipt(f.session.id,'lost-final');
+  assert.equal(receipt!.status,'unknown');assert.equal(receipt!.requestHash,intent!.requestHash);assert.ok(receipt!.endedAt);assert.equal(receipt!.result,undefined);
+  await assert.rejects(next.execute(f.session.id,'lost-final','batch',{steps:[{kind:'tap',selector:{text:'下载'}}]}),error=>error instanceof DeviceRuntimeError&&error.code==='SESSION_NOT_ACTIVE');
+  assert.equal(f.driver.actions.length,1);
+ }finally{f.runtime.journal.operation=persist;await f.runtime.shutdown();await next.shutdown();}
 });
 
 test('a stopped batch returns completed steps and never executes after a failed wait',async()=>{
@@ -242,4 +326,56 @@ test('context-validating driver skips a duplicate pre-read but still rejects cha
   const result=await f.runtime.execute(f.session.id,'context-guard','batch',{steps:[{kind:'back'}]});
   assert.equal(result.status,'rejected');assert.equal(validations,1);assert.equal(f.driver.reads,reads);assert.equal(f.driver.actions.length,0);
  }finally{await f.runtime.shutdown();}
+});
+
+test('failed startup retains the device lease when native cleanup is unconfirmed',async()=>{
+ const f=await runtimeFixture();await f.runtime.close(f.session.id);const originalClose=f.driver.close.bind(f.driver);
+ f.driver.launch=async()=>{throw Error('startup failure');};f.driver.close=async()=>{throw Error('native daemon still running');};
+ try{
+  await assert.rejects(f.runtime.open({deviceId:f.device.id,appId:f.driver.appId,owner:'cleanup-failure'}),/OPEN|建立设备会话失败/);
+  const active=(await f.runtime.listSessions()).find(s=>s.active);assert.equal(active?.state,'needs_recovery');assert.match(active!.error!,/cleanup unconfirmed/);
+  const lock=new DeviceLock();await assert.rejects(lock.acquire(f.runtime.journal,f.device.id),/owned/);
+ }finally{f.driver.close=originalClose;await f.runtime.shutdown();}
+});
+test('explicit transient window reads can settle inside the wait budget without replaying actions',async()=>{
+ const {ObservationUnavailableError}=await import('../../packages/device/dist/errors.js');const f=await runtimeFixture();const read=f.driver.observe.bind(f.driver);let calls=0;
+ f.driver.observe=async()=>{if(++calls<3)throw new ObservationUnavailableError('window transition');return read();};
+ try{const r=await f.runtime.execute(f.session.id,'transition-wait','wait',{selector:{resourceId:'download'},state:'visible',timeoutMs:1000,stableMs:0});assert.equal(r.status,'completed');assert.equal(calls,3);assert.equal(f.driver.actions.length,0);}finally{await f.runtime.shutdown();}
+});
+
+test('startup observes the launch transition without acting on the previous app',async()=>{
+ const f=await runtimeFixture();await f.runtime.close(f.session.id);
+ const read=f.driver.observe.bind(f.driver);let calls=0;
+ f.driver.observe=async()=>{const obs=await read();return ++calls<3?{...obs,appId:'previous.app'}:obs;};
+ try{
+  const session=await f.runtime.open({deviceId:f.device.id,appId:f.driver.appId,owner:'launch-transition',startupTimeoutMs:1000});
+  assert.equal(session.observation!.appId,f.driver.appId);assert.equal(calls,3);assert.equal(f.driver.actions.length,0);
+ }finally{await f.runtime.shutdown();}
+});
+
+test('close allows a timed-out read to settle before releasing its lease',async()=>{
+ const f=await runtimeFixture(40);let release!:()=>void;let timer:NodeJS.Timeout|undefined;
+ try{
+  f.driver.pendingRead=new Promise<void>(r=>{release=r;});
+  const receipt=await f.runtime.execute(f.session.id,'pending-read','snapshot',{});
+  assert.equal(receipt.status,'unknown');
+  const closing=f.runtime.close(f.session.id),lock=new DeviceLock();
+  await assert.rejects(lock.acquire(f.runtime.journal,f.device.id),/owned/);
+  timer=setTimeout(release,20);await closing;
+  assert.equal(f.driver.closed,true);await lock.acquire(f.runtime.journal,f.device.id);await lock.release();
+ }finally{if(timer)clearTimeout(timer);release?.();await f.runtime.shutdown();}
+});
+
+test('late Harmony absence proof cannot pass a timed-out batch or dispatch its next action',async()=>{
+ const f=await runtimeFixture(),observe=f.driver.observe.bind(f.driver);
+ let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve});
+ f.driver.observe=async()=>{await gate;return{...await observe(),elements:[],treeComplete:false,absenceProof:{source:'uitest-native-query',selector:{text:'missing'}}}};
+ try{
+  const receipt=await f.runtime.execute(f.session.id,'late-harmony-proof','batch',{timeoutMs:1000,steps:[{kind:'wait',condition:{selector:{text:'missing'},state:'absent',timeoutMs:100,stableMs:0}},{kind:'back'}]});
+  assert.notEqual(receipt.status,'completed');assert.equal(f.driver.actions.length,0);
+  release();await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(f.driver.actions.length,0);
+  const recorded=await f.runtime.journal.receipt(f.session.id,'late-harmony-proof');
+  assert.ok(recorded);assert.notEqual(recorded.status,'completed');
+ }finally{release();await f.runtime.shutdown()}
 });

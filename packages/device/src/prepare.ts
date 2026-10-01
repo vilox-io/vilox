@@ -1,3 +1,4 @@
+import {hdcPath} from './harmony-transport.js';
 import {readFile,access} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
@@ -16,7 +17,10 @@ export async function androidHelperAsset(){
 /** Host-only inspection. It never enables permissions or sends operations to a phone. */
 export async function deviceDoctor(platform:'android'|'ios'|'harmony',kind:'simulator'|'physical'='simulator'){
  const checks:Array<{name:string;status:'ready'|'missing'|'not_implemented';detail:string}>=[];
- if(platform==='harmony')return{platform,ready:false,checks:[{name:'driver',status:'not_implemented',detail:'HDC discovery exists; the product UiTest execution adapter is not implemented.'}]};
+ if(platform==='harmony'){
+  try{await runCommand(await hdcPath(),['-v']);checks.push({name:'hdc',status:'ready',detail:'Host HDC is available; device UiTest readiness requires a session probe'});}catch(error){checks.push({name:'hdc',status:'missing',detail:String(error)});}
+  return{platform,ready:checks.every(c=>c.status==='ready'),scope:'host prerequisites only; not device acceptance',checks};
+ }
  const tools=platform==='android'?[[await adbPath(),['version']]] as const:[['xcodebuild',['-version']],['xcrun',['--version']],...(kind==='physical'?[['iproxy',['--version']] as const]:[])] as const;
  for(const [file,args] of tools){try{await runCommand(file,[...args],10000);checks.push({name:path.basename(file),status:'ready',detail:'Host tool available'});}catch(error){checks.push({name:path.basename(file),status:'missing',detail:String(error)});}}
  try{
@@ -36,6 +40,6 @@ export async function prepareAndroidDevice(root:string,deviceId:string){
   if(!/\bSuccess\b/.test(installed))throw Error('Helper installation did not report success: '+installed);
   const enabled=(await runCommand(adb,['-s',deviceId,'shell','settings','get','secure','enabled_accessibility_services'],5000)).toString().trim().split(':');
   const accessible=enabled.some(s=>s==='dev.mtest.helper/.TreeService'||s==='dev.mtest.helper/dev.mtest.helper.TreeService');
-  return{deviceId,installed:true,accessibilityEnabled:accessible,status:accessible?'installed':'needs_user_action',next:accessible?'Open a device session to verify helper protocol and tree readiness':'Enable Vela Device Helper in Android Accessibility settings',collectorRevision:asset.collectorRevision};
+  return{deviceId,installed:true,accessibilityEnabled:accessible,status:accessible?'installed':'needs_user_action',next:accessible?'Open a device session to verify helper protocol and tree readiness':'Enable Vela Run in Android Accessibility settings',collectorRevision:asset.collectorRevision};
  }finally{await lock.release();}
 }

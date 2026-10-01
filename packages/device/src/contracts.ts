@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {SelectorSchema} from './locator.js';
+import {SelectorSchema,type Selector} from './locator.js';
 
 export const Platform=z.enum(['android','ios','harmony']);
 export const DeviceSchema=z.object({
@@ -9,8 +9,10 @@ export const DeviceSchema=z.object({
 });
 export type Device=z.infer<typeof DeviceSchema>;
 
-export interface Element {windowId?:number;windowLayer?:number;stateDescription?:string;hint?:string;errorText?:string;paneTitle?:string;heading?:boolean;rawBounds?:[number,number,number,number];drawingOrder?:number;windowType?:number;password?:boolean;placeholder?:string;nativeId?:string;parentId?:string;enabled?:boolean;visible?:boolean;selected?:boolean;checked?:boolean;focused?:boolean;editable?:boolean;role?:string;packageName?:string;scrollable?:boolean;id:string;text:string;description:string;resourceId:string;className:string;clickable:boolean;bounds:[number,number,number,number]}
-export interface Observation {visibilityModel?:'per-node'|'ancestor-clipped';treeComplete?:boolean;treeScope?:string;captureStartedAt?:string;captureEndedAt?:string;screenshotWidth?:number;screenshotHeight?:number;rotation?:number;id:string;deviceId:string;at:string;width:number;height:number;appId:string;screenshot?:string;tree:string;treeFormat?:'xml'|'json';treeSource?:string;deviceSnapshotId?:string;deviceCapturedAtMs?:number;timings?:Record<string,number>;warnings?:string[];elements:Element[];treeError?:string}
+// Explicit false means native text was unavailable or redacted, not proven empty.
+export interface Element {windowId?:number;windowLayer?:number;zIndex?:number;stateDescription?:string;hint?:string;errorText?:string;paneTitle?:string;heading?:boolean;rawBounds?:[number,number,number,number];drawingOrder?:number;windowType?:number;password?:boolean;placeholder?:string;nativeId?:string;parentId?:string;enabled?:boolean;visible?:boolean;selected?:boolean;checked?:boolean;focused?:boolean;editable?:boolean;role?:string;packageName?:string;scrollable?:boolean;id:string;text:string;textAvailable?:boolean;description:string;resourceId:string;className:string;clickable:boolean;bounds:[number,number,number,number]}
+export interface AbsenceProof {selector:Selector;source:"xctest-native-query"|"uitest-native-query"}
+export interface Observation {absenceProof?:AbsenceProof;visibilityModel?:'per-node'|'ancestor-clipped';treeComplete?:boolean;treeScope?:string;captureStartedAt?:string;captureEndedAt?:string;screenshotWidth?:number;screenshotHeight?:number;rotation?:number;id:string;deviceId:string;at:string;width:number;height:number;appId:string;screenshot?:string;tree:string;treeFormat?:'xml'|'json';treeSource?:string;deviceSnapshotId?:string;deviceCapturedAtMs?:number;timings?:Record<string,number>;warnings?:string[];elements:Element[];treeError?:string}
 
 export const ActionSchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('open_url'),observationId:z.string(),url:z.string().max(4096).regex(/^[A-Za-z][A-Za-z0-9+.-]*:/)}),

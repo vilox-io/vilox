@@ -202,7 +202,10 @@
   if (snapshot.elementType == XCUIElementTypeSecureTextField) {
     return FBResponseWithStatus([FBCommandStatus invalidArgumentErrorWithMessage:@"Password value is not exposed" traceback:nil]);
   }
-  return FBResponseWithObject(@{@"value": snapshot.value ?: [NSNull null]});
+  return FBResponseWithObject(@{@"value": snapshot.value ?: [NSNull null],
+                                @"identifier": snapshot.identifier ?: @"",
+                                @"label": snapshot.label ?: @"",
+                                @"type": element.wdType});
 }
 
 + (id<FBResponsePayload>)handleSetValue:(FBRouteRequest *)request

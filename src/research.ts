@@ -8,10 +8,10 @@ import {Store,id,bytesHash} from './store.js';
 import {runCommand} from './devices.js';
 import type {Project} from './contracts.js';
 
-const evidenceRef=z.array(z.string()).default([]);
+const evidenceRef=z.array(z.string()).default([]).describe('IDs of source-code evidence records returned by vela_search_code or vela_read_code for this task only. Do not use requirement IDs, source topic IDs or source document IDs here. Use [] for analysis based only on user requirements; quote those in requirements.sourceId and requirements.quote.');
 export const AnalysisSchema=z.object({
  summary:z.string().min(1).max(1600).refine(s=>!s.trim().startsWith('{')&&!s.trim().startsWith('['),'Summary must be concise prose, not an embedded JSON document'),
- requirements:z.array(z.object({id:z.string(),title:z.string().max(160),expected:z.string().max(1200),basis:z.enum(['specified','hypothesis','question']),sourceId:z.string(),quote:z.string().min(1).max(1600)}).strict()).min(1).max(40),
+ requirements:z.array(z.object({id:z.string(),title:z.string().max(160),expected:z.string().max(1200).describe('One independently falsifiable expected outcome. Split conjunctions such as visible and editable into separate requirements with their own IDs; do not merge distinct UI, network or event assertions.'),basis:z.enum(['specified','hypothesis','question']),sourceId:z.string().describe('Topic ID from vela_read_source, not a source-code evidence ID.'),quote:z.string().min(1).max(1600)}).strict()).min(1).max(40),
  risks:z.array(z.object({title:z.string(),reason:z.string(),category:z.enum(['normal','boundary','exception','state','regression']),evidenceIds:evidenceRef})).max(16).default([]),
  dataNeeds:z.array(z.object({goal:z.string(),strategy:z.enum(['live','generated']),fields:z.array(z.string()),dependencies:z.array(z.string()),evidenceIds:evidenceRef})).max(16).default([]),
  questions:z.array(z.object({question:z.string().max(400),reason:z.string().max(1000),requirementIds:z.array(z.string())})).max(12).default([]),
@@ -61,7 +61,11 @@ export class Research {
    if(r.basis==='specified'&&(!r.expected.trim()||!r.quote.includes(r.expected)))throw new Error('明确预期必须直接摘自引用原文；推导结果请标为假设');
   }
   for(const q of analysis.questions)if(q.requirementIds.some(id=>!analysis.requirements.some(r=>r.id===id)))throw new Error('问题引用了未知要求');
-  for(const key of new Set([...analysis.evidenceIds,...analysis.risks.flatMap(r=>r.evidenceIds),...analysis.dataNeeds.flatMap(r=>r.evidenceIds)])){const e=await this.store.get<any>('research',key);if(e.taskId!==task.id||e.projectId!==task.projectId)throw new Error('分析引用了其他任务的源码证据');}
+  for(const key of new Set([...analysis.evidenceIds,...analysis.risks.flatMap(r=>r.evidenceIds),...analysis.dataNeeds.flatMap(r=>r.evidenceIds)])){
+   if(key===task.sourceId||source.topics.some((topic:any)=>topic.id===key))throw new Error(`evidenceIds 中的 ${key} 是需求来源 ID，不是源码证据。需求依据应保留在 requirements.sourceId/quote；未读取源码时，各 evidenceIds 填 []，然后重新保存分析。`);
+   let e:any;try{e=await this.store.get('research',key);}catch(error:any){if(error.code!=='ENOENT')throw error;throw new Error(`源码证据 ${key} 不存在于本地记录。evidenceIds 只能引用本任务读取源码后返回的记录 ID；仅依据需求时填写 []，不要伪造证据。`);}
+   if(e.taskId!==task.id||e.projectId!==task.projectId)throw new Error('分析引用了其他任务的源码证据');
+  }
   const report={...analysis,...(context?{context}:{}),id:id('analysis'),projectId:task.projectId,taskId:task.id,sourceId:task.sourceId,sourceHash:source.hash,createdAt:new Date().toISOString()};await this.store.put('analyses',report.id,report,true);return report;
  }
 }

@@ -71,7 +71,7 @@ export function patchValue(input: unknown, patches: Patch[]): unknown {
   }
   return output;
 }
-export function createScenario(projectId: string, name: string, rules: MockRule[], changes: { ruleId: string; patches: Patch[] }[] = [], caseIds: string[] = []): Scenario {
+export function createScenario(projectId: string, name: string, rules: MockRule[], changes: { ruleId: string; patches: Patch[] }[] = [], caseIds: string[] = [], strictHosts: string[] = []): Scenario {
   const baseline = rules.map(r => RuleSchema.parse(r));
   const result = structuredClone(baseline);
   const seen = new Set<string>();
@@ -96,7 +96,7 @@ export function createScenario(projectId: string, name: string, rules: MockRule[
     }
   }
   for (const rule of result) if ((rule.mode === 'pb_patch' || rule.mode === 'json_patch') && rule.patches.length === 0) throw new Error('Typed patch scenario needs at least one field patch');
-  const content = { projectId, baselineHash: digest(baseline), rules: result, patches: changes, caseIds, strictHosts: [] as string[] };
+  const content = { projectId, baselineHash: digest(baseline), rules: result, patches: changes, caseIds, strictHosts };
   return ScenarioSchema.parse({ ...content, id: id('scene'), name, notes: '', createdAt: new Date().toISOString(), hash: digest(content) });
 }
 export function validateScenario(scenario: Scenario) {

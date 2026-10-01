@@ -134,17 +134,20 @@ type Flow struct {
 	Complete         bool             `json:"complete"`
 }
 type Service struct {
-	archiveDir   string
-	archiveError string
-	mu           sync.Mutex
-	Registry     *Registry
-	scene        Scene
-	flows        []*Flow
-	flowIDs      []string
-	inflight     int
-	dropped      int
-	captureLimit int
-	Proxy        *goproxy.ProxyHttpServer
+	archiveDir                  string
+	archiveError                string
+	mu                          sync.Mutex
+	Registry                    *Registry
+	scene                       Scene
+	flows                       []*Flow
+	flowIDs                     []string
+	inflight                    int
+	dropped                     int
+	captureLimit                int
+	Proxy                       *goproxy.ProxyHttpServer
+	interceptionFailures        []InterceptionFailure
+	interceptionOverflow        *InterceptionFailure
+	droppedInterceptionFailures int
 }
 type transaction struct {
 	overlay         *Rule
@@ -196,6 +199,7 @@ func (r *captureReader) Close() error {
 func NewService(ca tls.Certificate) *Service {
 	s := &Service{captureLimit: 1 << 20}
 	p := goproxy.NewProxyHttpServer()
+	p.Logger = interceptionLogger{service: s, delegate: p.Logger}
 	p.AllowHTTP2 = true
 	p.Tr = &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 90 * time.Second}
 	p.OnRequest().HandleConnect(goproxy.FuncHttpsHandler(func(host string, ctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
@@ -213,8 +217,18 @@ func (s *Service) LoadSchema(file string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.Registry != nil && registry.Hash == s.Registry.Hash {
+		return nil // No registry mutation: requests may keep using the same snapshot.
+	}
 	if s.inflight > 0 {
 		return fmt.Errorf("active requests prevent schema changes")
+	}
+	if s.Registry != nil && registry.Hash != s.Registry.Hash {
+		for _, rule := range s.scene.Rules {
+			if rule.Protocol == "grpc" {
+				return fmt.Errorf("deactivate gRPC rules before changing their schema")
+			}
+		}
 	}
 	s.Registry = registry
 	return nil
@@ -290,8 +304,11 @@ func (s *Service) Activate(scene Scene) error {
 			if r.Host != "cm.bilibili.com" || (r.Path != "/cm/api/fees/wise" && r.Path != "/cm/api/conversion/mobile/v2") || r.Method != "POST" || r.Protocol != "json" || !validTestMarker(r.Marker) || len(r.QueryFields) > 0 || len(r.RequestFields) > 0 || len(r.Headers) > 0 || len(r.Trailers) > 0 || len(r.Patches) > 0 || r.SchemaHash != "" || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) || string(r.Body) != `{"code":0}` {
 				return fmt.Errorf("event acknowledgement requires exact wise/mobile endpoint, test marker and code 0")
 			}
-		} else if len(r.Patches) > 0 || r.SchemaHash != "" || r.Marker != "" {
+		} else if len(r.Patches) > 0 || r.Marker != "" {
 			return fmt.Errorf("PB patch metadata requires pb_patch mode")
+		}
+		if r.SchemaHash != "" && (r.Protocol != "grpc" || s.Registry == nil || r.SchemaHash != s.Registry.Hash) {
+			return fmt.Errorf("rule schema hash does not match the active protobuf descriptor")
 		}
 		if r.Host == "" || !strings.HasPrefix(r.Path, "/") || r.Method == "" {
 			return fmt.Errorf("rule requires exact host, path and method")
@@ -377,6 +394,9 @@ func (s *Service) Activate(scene Scene) error {
 	s.flows = nil
 	s.flowIDs = nil
 	s.dropped = 0
+	s.interceptionFailures = nil
+	s.interceptionOverflow = nil
+	s.droppedInterceptionFailures = 0
 	return nil
 }
 func randomID() string { b := make([]byte, 12); rand.Read(b); return hex.EncodeToString(b) }
@@ -640,7 +660,7 @@ func (s *Service) Snapshot() map[string]any {
 	b, _ := json.Marshal(s.flows)
 	var flows []Flow
 	json.Unmarshal(b, &flows)
-	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": s.dropped, "scenarioId": s.scene.ID, "archiveError": s.archiveError}
+	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": s.dropped, "scenarioId": s.scene.ID, "archiveError": s.archiveError, "interceptionFailures": s.interceptionSnapshot(), "droppedInterceptionFailures": s.droppedInterceptionFailures}
 }
 
 // SnapshotFull uses one lock boundary for membership and body state. Archive
@@ -665,7 +685,7 @@ func (s *Service) SnapshotFull() map[string]any {
 	var live []Flow
 	json.Unmarshal(b, &live)
 	flows = append(flows, live...)
-	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": missing, "scenarioId": s.scene.ID, "archiveError": archiveError, "observedRequestsComplete": missing == 0 && archiveError == ""}
+	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": missing, "scenarioId": s.scene.ID, "archiveError": archiveError, "observedRequestsComplete": missing == 0 && archiveError == "", "interceptionFailures": s.interceptionSnapshot(), "droppedInterceptionFailures": s.droppedInterceptionFailures}
 }
 
 func JSONEqual(a, b json.RawMessage) bool {

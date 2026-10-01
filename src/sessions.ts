@@ -1,11 +1,22 @@
+import {AppFilePullRequest,AppFileTransferId,AppFilePullChunkRequest} from '@vela/device/protocol';
+import type {AppFilePullOutcome} from '@vela/device/protocol';
+import {createHash} from 'node:crypto';
+import {validateAppFilePullOutcome,validateAppFilePullChunk,validatePendingAppFilePullOutcomes} from '@vela/device/integration';
+import {AppLogRequest} from '@vela/device/protocol';
+import {validateAppLogCapture} from '@vela/device/integration';
+import {AppFileRequest,AppFilePreparationOptions,AppFilePreparation,AppFileRelease} from '@vela/device/protocol';
+import {validateAppFileCapture} from '@vela/device/integration';
+import {AppFileMutationRequest,AppFileMutationId} from '@vela/device/protocol';
+import {validateAppFileMutationOutcome} from '@vela/device/integration';
 import {bindChecks} from './check-bindings.js';
+import {needsNetworkEvidence} from './evidence-capabilities.js';
 import {videoFrameWindow} from '@vela/device/integration';
-import {checkWindow,windowFlows} from './check-window.js';
+import {checkWindow,windowNetwork} from './check-window.js';
 import {setTimeout as delay} from 'node:timers/promises';
 import {TargetChangedError} from '@vela/device/integration';
 import {scrollToTarget} from '@vela/device/integration';
 import {WebViewAction} from '@vela/device/integration';
-import {waitForTarget} from '@vela/device/selectors';
+import {waitForTarget,TargetWaitError} from '@vela/device/selectors';
 import {BatchStepsSchema} from './batch.js';
 import type { Element, Action, Check, CheckResult, Device, Observation, Project, RunRecord, TestCase, Scenario } from './contracts.js';
 import { aggregate } from './contracts.js';
@@ -14,12 +25,14 @@ import { Store, digest, id } from './store.js';
 import { evaluate } from './oracles.js';
 import { NetworkWorker } from './network.js';
 import { createScenario } from './scenarios.js';
-import { AndroidProxyLease } from './proxy-lease.js';
+import { AndroidProxyLease,ProxyEvidenceError } from './proxy-lease.js';
 
-interface Session { debug?:boolean; recoveryRequired?:boolean; batchToken?:symbol; done:Promise<RunRecord>; resolveDone:(run:RunRecord)=>void; actions:number; timer?:ReturnType<typeof setTimeout>; cancelReason?:string; network?:NetworkWorker; proxy?:AndroidProxyLease; scenario?:Scenario; run:RunRecord; project:Project; driver:Driver; lock:DeviceLock; observation:Observation; checks:Check[]; checkResults:CheckResult[]; stopCapture:()=>Promise<string[]>; busy:boolean; }
+interface Session { filePullActive?:string; readAbort?:AbortController; visualAbort:AbortController; debug?:boolean; recoveryRequired?:boolean; cleanupOnly?:boolean; adjudicated?:boolean; executionError?:string; cleanupTargetStatus?:RunRecord['status']; cleanupTargetVerdict?:RunRecord['verdict']; driverClosed?:boolean; batchToken?:symbol; finalizing?:Promise<RunRecord>; done:Promise<RunRecord>; resolveDone:(run:RunRecord)=>void; rejectDone:(error:unknown)=>void; doneSettled:boolean; actions:number; timer?:ReturnType<typeof setTimeout>; cancelReason?:string; network?:NetworkWorker; proxy?:AndroidProxyLease; scenario?:Scenario; run:RunRecord; project:Project; driver:Driver; lock:DeviceLock; observation?:Observation; checks:Check[]; checkResults:CheckResult[]; stopCapture?:()=>Promise<string[]>; busy:boolean; }
+type CleanupAttempt={resources:string[];evidenceErrors:string[];files:string[]};
+export type AppFilePullConsumer<T>=(outcome:Extract<AppFilePullOutcome,{state:'completed'}>,chunks:AsyncIterable<Buffer>,signal:AbortSignal)=>Promise<T>;
 export class HostSessions {
   private items=new Map<string,Session>();
-  constructor(readonly store:Store,private visual?:(runId:string,project:Project,check:Check,obs:Observation)=>Promise<CheckResult>,private makeDriver:(device:Device)=>Driver=driverFor){}
+  constructor(readonly store:Store,private visual?:(runId:string,project:Project,check:Check,obs:Observation,signal?:AbortSignal)=>Promise<CheckResult>,private makeDriver:(device:Device)=>Driver=driverFor,private makeNetwork:(store:Store,runId:string)=>NetworkWorker=(store,runId)=>new NetworkWorker(store,runId),private makeProxyLease:(store:Store,device:Device)=>AndroidProxyLease=(store,device)=>new AndroidProxyLease(store,device)){}
   private async capture(runId:string,driver:Driver,screenshotRequested=false,treeRequested=true){
     const obs=await driver.observe({screenshot:screenshotRequested,tree:treeRequested});const screenshot=obs.screenshot?await this.store.blob(runId,obs.id+'.png',Buffer.from(obs.screenshot,'base64')):undefined;
     const tree=await this.store.blob(runId,obs.id+(obs.treeFormat==='json'?'.json':'.xml'),obs.tree);
@@ -28,44 +41,77 @@ export class HostSessions {
   publicObservation(obs:Observation,runId:string){const elements=obs.elements.filter(e=>(!e.packageName||e.packageName===obs.appId)&&(e.clickable||e.scrollable||e.text||e.description));return{...obs,totalElements:obs.elements.length,elements,screenshot:obs.screenshot?`runs/${runId}/${obs.id}.png`:undefined,tree:`runs/${runId}/${obs.id}.${obs.treeFormat==='json'?'json':'xml'}`};}
   async create(project:Project,device:Device,checks:Check[]=[],binding?:{suiteId:string;testCase:TestCase},networkSetup?:{scenario?:Scenario;configureDeviceProxy:boolean},coldStart=false,debug=false){
     if(project.platform!==device.platform)throw new Error('设备平台与项目不匹配');
-    if(networkSetup&&device.platform!=='android')throw new Error('iOS 模拟器暂不支持网络代理与 Mock；请关闭网络采集后执行界面用例');
+    if(binding&&(binding.testCase.unresolved.length||binding.testCase.preconditions.length))throw new Error('存在未验证的前提：应由 AI 将可观察前提编译为初始步骤与固定检查，无法证明的条件保持阻塞。');
+    if(networkSetup&&device.platform!=='android')throw new Error(`${device.platform} 当前不支持网络代理与 Mock；请关闭网络采集后执行界面用例`);
+    if(!networkSetup&&checks.some(needsNetworkEvidence))throw new Error('用例需要网络证据，当前会话没有抓包；不能以空流量判定通过');
     if(networkSetup&&!networkSetup.configureDeviceProxy)throw new Error('需要明确选择为本次测试配置并恢复设备代理');
     if(networkSetup?.scenario&&networkSetup.scenario.projectId!==project.id)throw new Error('Mock 场景不属于当前项目');
     const scene=networkSetup?(networkSetup.scenario??createScenario(project.id,'全程网络采集',[])):undefined;
-    const resolvedChecks=bindChecks(checks,scene);
-    const driver=this.makeDriver(device),lock=new DeviceLock();await lock.acquire(this.store,device.id);
+    const resolvedChecks=bindChecks(checks,scene),driver=this.makeDriver(device),lock=new DeviceLock();
     const frozen=structuredClone({project,checks,resolvedChecks,case:binding?.testCase,scenario:scene,executionMode:'host-driven',coldStart,debug});
     const run:RunRecord={id:id('session'),projectId:project.id,suiteId:binding?.suiteId??(debug?'debug-session':'host-session'),caseId:binding?.testCase.id,executionMode:'host',device,startedAt:new Date().toISOString(),status:'running',verdict:'inconclusive',contractHash:digest(frozen),results:[]};
-    let network:NetworkWorker|undefined,proxy:AndroidProxyLease|undefined;
-    let stopCapture:(()=>Promise<string[]>)|undefined;
+    let resolveDone!:(run:RunRecord)=>void,rejectDone!:(error:unknown)=>void;const done=new Promise<RunRecord>((resolve,reject)=>{resolveDone=resolve;rejectDone=reject;});void done.catch(()=>{});
+    const s:Session={visualAbort:new AbortController(),debug,cleanupOnly:true,adjudicated:true,done,resolveDone,rejectDone,doneSettled:false,run,project,driver,lock,checks:resolvedChecks,checkResults:[],busy:true,actions:0,scenario:scene};
+    let deviceLeaseAcquired=false;
     try{
-      const appIdentity=driver.appIdentity?await driver.appIdentity(project.appId):{status:'not_provided'};const runtimeContext=driver.runtimeContext?await driver.runtimeContext():null;run.contractHash=digest({...frozen,appIdentity,runtimeContext});
+      await this.store.put('runs',run.id,run);
+      await lock.acquire(this.store,device.id);
+      deviceLeaseAcquired=true;
+      await driver.recoverFileResources?.();
+      driver.assertQuiescent?.();
+      const appIdentity=driver.appIdentity?await driver.appIdentity(project.appId):{status:'not_provided'};const runtimeContext=driver.runtimeContext?await driver.runtimeContext(project.appId):null;run.contractHash=digest({...frozen,appIdentity,runtimeContext});
       await this.store.put('runs',run.id,run);await this.store.put(`runs/${run.id}`,'contract',{...frozen,appIdentity,runtimeContext},true);await this.store.event(run.id,'app_identity',appIdentity);
       if(networkSetup){
-        network=new NetworkWorker(this.store,run.id);await network.activate(scene!,project.schemaPath);
-        proxy=new AndroidProxyLease(this.store,device);await proxy.attach(run.id,network.info!.proxy);
+        s.network=this.makeNetwork(this.store,run.id);await s.network.activate(scene!,project.schemaPath);
+        s.proxy=this.makeProxyLease(this.store,device);await s.proxy.attach(run.id,s.network.info!.proxy);
         await this.store.event(run.id,'scenario_activated',{id:scene!.id,hash:scene!.hash});
       }
-      if(debug){stopCapture=async()=>[];await this.store.event(run.id,'debug_capture_started',{appId:project.appId,launchPerformed:false});}
+      if(debug){
+        const stopPreview=await driver.startPreview?.(run.id);
+        s.stopCapture=async()=>{await stopPreview?.();return[];};
+        await this.store.event(run.id,'debug_capture_started',{appId:project.appId,launchPerformed:false,preview:stopPreview?'on-demand':'unavailable',recording:false});
+      }
       else{
-        stopCapture=await driver.startCapture(this.store,run.id);await this.store.event(run.id,'app_launch_requested',{appId:project.appId,coldStart,clearsData:false});
+        s.stopCapture=await driver.startCapture(this.store,run.id);await this.store.event(run.id,'app_launch_requested',{appId:project.appId,coldStart,clearsData:false});
         const launch=await driver.launch(project.appId,coldStart);await this.store.event(run.id,'app_launched',{appId:project.appId,coldStart,mode:launch?.mode??'driver_completed',clearsData:false,driverCommandCompleted:launch?.mode!=='reused'});
       }
       // Cold launch can leave the UI thread busy. Preserve an initial frame;
       // source-directed waits happen before a fresh semantic action/check read.
-      const observation=await this.capture(run.id,driver,coldStart,!coldStart);
-      let resolveDone!:(run:RunRecord)=>void;const done=new Promise<RunRecord>(resolve=>{resolveDone=resolve;});
-      this.items.set(run.id,{debug,done,resolveDone,run,project,driver,lock,checks:resolvedChecks,network,proxy,scenario:scene,checkResults:[],observation,stopCapture,busy:false,actions:0});
-      if(!debug)this.get(run.id).timer=setTimeout(()=>{void this.cancel(run.id,'运行超过时间预算').catch(()=>{});},project.timeoutSeconds*1000);
+      s.observation=await this.capture(run.id,driver,coldStart,!coldStart);
+      s.cleanupOnly=false;s.adjudicated=false;s.busy=false;
+      if(!debug)s.timer=setTimeout(()=>{void this.cancel(run.id,'运行超过时间预算').catch(()=>{});},project.timeoutSeconds*1000);
       await this.store.event(run.id,'host_session_started',{appId:project.appId,checks});
-      return{run,observation:this.publicObservation(observation,run.id)};
-    }catch(e:any){
-      await stopCapture?.().catch(()=>{});await proxy?.restore().catch(async err=>{await this.store.event(run.id,'cleanup_error',{message:String(err)});});network?.stop();await driver.close?.().catch(()=>{});await lock.release();run.status='blocked';run.verdict='blocked';run.error=e.message;run.endedAt=new Date().toISOString();await this.store.put('runs',run.id,run);throw e;
+      this.items.set(run.id,s);
+      return{run,observation:this.publicObservation(s.observation!,run.id)};
+    }catch(error){
+      // Constructors have not acquired native resources. Without the device
+      // lease, close must not claim/revoke another driver's retained file tools.
+      if(!deviceLeaseAcquired)s.driverClosed=true;
+      const original=error instanceof Error?error.message:String(error);
+      s.cleanupOnly=true;s.adjudicated=true;s.executionError=original;s.run.status='blocked';s.run.verdict='blocked';s.run.error=original;
+      const result=await this.cleanupResources(run.id,s);
+      this.applyCleanupResult(s,result);
+      s.busy=false;
+      if(result.resources.length)this.items.set(run.id,s);
+      else s.run.endedAt=new Date().toISOString();
+      try{await this.store.put('runs',run.id,s.run);}catch(saveError){result.evidenceErrors.push(String(saveError));s.run.cleanup={...s.run.cleanup!,evidenceError:result.evidenceErrors.join('; ')};}
+      this.settleDone(s);
+      const reported=Object.assign(new Error(result.resources.length?`${original}; resource cleanup requires retry (${run.id}): ${result.resources.join('; ')}`:`${original} [runId: ${run.id}]`,{cause:error}),{runId:run.id});
+      throw reported;
     }
   }
-  debugSessions(projectId:string){return [...this.items.values()].filter(s=>s.debug&&s.project.id===projectId).map(s=>({run:s.run,scenario:s.scenario,busy:s.busy,observation:this.publicObservation(s.observation,s.run.id)}));}
+  debugSessions(projectId:string){return [...this.items.values()].filter(s=>s.debug&&s.project.id===projectId&&s.observation).map(s=>({run:s.run,scenario:s.scenario,busy:s.busy,observation:this.publicObservation(s.observation!,s.run.id)}));}
+  async debugInputState(id:string){
+    const s=this.get(id);this.assertObservable(s);
+    if(!s.debug||!s.network||!s.proxy)throw Error('没有可核对的实时抓包代理');
+    await s.proxy.verify();
+    const state=await s.network.flows();
+    // The worker owns actual activation. A lost apply reply or evidence-write
+    // failure can leave the host's last acknowledged scenario out of date.
+    return{scenarioId:state.scenarioId,observedAt:new Date().toISOString()};
+  }
   async applyDebug(id:string,scenario:Scenario){
-    const s=this.get(id);if(!s.debug)throw Error('只能修改实时调试会话，不能修改固定测试');
+    const s=this.get(id);this.assertObservable(s);if(!s.debug)throw Error('只能修改实时调试会话，不能修改固定测试');
     if(s.busy||s.cancelReason)throw Error('会话正在处理操作或结束，请稍后重试');
     if(!s.network||!s.proxy)throw Error('该会话没有网络采集');
     if(s.project.id!==scenario.projectId)throw Error('场景不属于当前项目');
@@ -73,16 +119,31 @@ export class HostSessions {
     try{
       await s.proxy.verify();
       await this.store.event(id,'debug_apply_requested',{scenarioId:scenario.id,hash:scenario.hash});
-      try{await s.network.activate(scenario,s.project.schemaPath)}catch(e){if(e instanceof Error&&/requests still active/.test(e.message))throw Error('仍有请求未结束，已保留当前 Mock；请求结束后可重新应用');throw e}
+      try{await s.network.activate(scenario,s.project.schemaPath)}catch(e){
+        // Read back once while holding the session owner. A lost response is
+        // not proof of rejection, and must never cause an activation replay.
+        let retained=false;
+        try{
+          const actual=await s.network.flows();
+          if(actual.scenarioId===scenario.id){
+            s.scenario=scenario;
+            await this.store.event(id,'debug_scenario_readback',{scenarioId:scenario.id,hash:scenario.hash,replyFailed:true,replayed:false});
+          }else if(actual.scenarioId===s.scenario?.id)retained=true;
+          else throw Error('代理返回了未确认的场景身份');
+        }catch(readback){throw new AggregateError([e,readback],`Mock 切换回执异常，状态核对未完成：${String(e)}；${String(readback)}`);}
+        if(retained&&e instanceof Error&&/requests still active/.test(e.message))throw Error('仍有请求未结束，已保留当前 Mock；请求结束后可重新应用');throw e;
+      }
       s.scenario=scenario;
       await this.store.event(id,'debug_scenario_applied',{scenarioId:scenario.id,hash:scenario.hash});
       return{scenarioId:scenario.id,hash:scenario.hash};
     }finally{this.release(id,s);}
   }
+  has(id:string){return this.items.has(id);}
   get(id:string){const s=this.items.get(id);if(!s)throw new Error('会话不存在或已结束');return s;}
-  async observe(id:string,screenshot=true,owner?:symbol){const s=this.get(id);this.assertOwner(s,owner);if(s.busy)throw new Error('设备正在执行动作');s.busy=true;try{s.observation=await this.capture(id,s.driver,screenshot);return this.publicObservation(s.observation,id);}finally{this.release(id,s);}}
+  private assertObservable(s:Session):asserts s is Session&{observation:Observation}{s.driver.assertQuiescent?.();if(s.cleanupOnly||!s.observation)throw new Error(`Session ${s.run.id} has no live observation; retry cleanup instead of replaying actions`);}
+  async observe(id:string,screenshot=true,owner?:symbol){const s=this.get(id);this.assertOwner(s,owner);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');s.busy=true;try{const observation=await this.capture(id,s.driver,screenshot);s.observation=observation;return this.publicObservation(observation,id);}finally{this.release(id,s);}}
   async act(id:string,action:Action,owner?:symbol){
-    const s=this.get(id);this.assertOwner(s,owner);if(s.busy)throw new Error('设备正在执行动作');s.busy=true;
+    const s=this.get(id);this.assertOwner(s,owner);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');s.busy=true;
     try{
       if(s.recoveryRequired)throw new ActionRejectedError('设备连接或上次动作结果不确定；先恢复连接并核对现场');
       if(s.cancelReason)throw new ActionRejectedError(s.cancelReason);
@@ -113,50 +174,131 @@ export class HostSessions {
     }finally{this.release(id,s);}
   }
   private release(id:string,s:Session){s.busy=false;if(s.cancelReason&&!s.batchToken)void this.finish(id).catch(()=>{});}
-  async cancel(id:string,reason='用户停止执行'){const s=this.get(id);s.cancelReason=reason;if(!s.busy&&!s.batchToken)return this.finish(id);return s.done;}
-  async finish(id:string,owner?:symbol){
-    const s=this.get(id);this.assertOwner(s,owner);if(s.busy)throw new Error('设备正在执行动作');s.busy=true;
-    try{
+  private settleDone(s:Session,error?:unknown){if(s.doneSettled)return;s.doneSettled=true;if(error!==undefined)s.rejectDone(error);else s.resolveDone(s.run);}
+  cancel(id:string,reason='用户停止执行'):Promise<RunRecord>{
+    const s=this.get(id);s.cancelReason=reason;s.visualAbort.abort();s.readAbort?.abort();
+    if(s.finalizing)return s.finalizing;
+    if(!s.busy&&!s.batchToken)return this.finish(id);
+    return s.done;
+  }
+  finish(id:string,owner?:symbol):Promise<RunRecord>{
+    const s=this.get(id);this.assertOwner(s,owner);
+    if(s.finalizing)return s.finalizing;
+    if(s.busy)throw new Error('设备正在执行动作');
+    s.busy=true;
+    const attempt=this.finalize(s);s.finalizing=attempt;return attempt;
+  }
+  private async finalize(s:Session):Promise<RunRecord>{
+    const id=s.run.id,evidenceErrors:string[]=[];
+    if(!s.adjudicated&&!s.cleanupOnly){
+      s.cleanupOnly=true;s.adjudicated=true;
+      const checks=[...s.checkResults];let adjudicationError:unknown;
       if(s.recoveryRequired)s.cancelReason??='设备连接或动作结果尚未核对';
-      if(!s.debug)s.observation=await this.capture(id,s.driver,true);
-      const traffic=await this.traffic(s);
-      const checks=[...s.checkResults];
-      for(const c of s.checks.filter(c=>c.phase==='final'))checks.push(await this.judge(s,c,traffic));
-      if(s.scenario&&!s.debug){
-        for(const rule of s.scenario.rules.filter(r=>r.required))checks.push(evaluate({id:'required_'+rule.id,kind:'mock_hit',direction:'response',description:'必需 Mock 命中 '+rule.id,target:rule.id,operator:'gte',expected:1,field:'',phase:'final',sourceIds:[],ruleId:rule.id},s.observation,traffic));
+      try{
+        const finalChecks=s.checks.filter(c=>c.phase==='final');
+        const needsVisual=finalChecks.some(c=>c.kind==='visual');
+        // Semantic verdicts must not depend on a second tree read for screenshot alignment.
+        if(!s.debug&&finalChecks.some(c=>c.kind.startsWith('ui_')||c.kind==='foreground'||c.kind==='visual'))
+          s.observation=await this.capture(id,s.driver,needsVisual);
+        const observation=s.observation;
+        if(!observation)throw new Error('Run ended before an observation was available');
+        const traffic=await this.traffic(s);
+        for(const c of finalChecks)checks.push(await this.judge(s,c,traffic));
+        if(s.scenario&&!s.debug){
+          for(const rule of s.scenario.rules.filter(r=>r.required))checks.push(evaluate({id:'required_'+rule.id,kind:'mock_hit',direction:'response',description:'必需 Mock 命中 '+rule.id,target:rule.id,operator:'gte',expected:1,field:'',phase:'final',sourceIds:[],ruleId:rule.id},observation,traffic));
+        }
+        if(!s.debug&&!needsVisual){
+          // A later frame is context only, never substituted for the adjudicated tree.
+          try{
+            const context=await this.capture(id,s.driver,true,false);
+            await this.store.event(id,'final_context',{observationId:context.id,checkObservationId:observation.id,note:'判定后的辅助画面，不替代各检查引用的原始证据'});
+          }catch(error){await this.store.event(id,'capture_warning',{message:String(error),evidenceMissing:'final_context',checksRetained:true});}
+        }
+      }catch(error){adjudicationError=error;}
+      if(adjudicationError){
+        const reason=adjudicationError instanceof Error?adjudicationError.message:String(adjudicationError);
+        for(const c of s.checks)if(!checks.some(r=>r.checkId===c.id))checks.push({checkId:c.id,description:c.description,verdict:'blocked',evidenceIds:[],reason:'最终检查未完成：'+reason});
+        s.cleanupTargetStatus='blocked';s.cleanupTargetVerdict=checks.some(c=>c.verdict==='failed')?'failed':'blocked';s.executionError=reason;
+      }else{
+        for(const c of s.checks)if(!checks.some(r=>r.checkId===c.id))checks.push({checkId:c.id,description:c.description,verdict:'blocked',evidenceIds:[],reason:'未执行要求的检查点'});
+        s.cleanupTargetStatus=s.cancelReason?'cancelled':'completed';s.cleanupTargetVerdict=aggregate(checks);
+        if(s.cancelReason&&s.cleanupTargetVerdict!=='failed')s.cleanupTargetVerdict='blocked';
+        s.executionError=s.cancelReason;
       }
-      for(const c of s.checks)if(!checks.some(r=>r.checkId===c.id))checks.push({checkId:c.id,description:c.description,verdict:'blocked',evidenceIds:[],reason:'未执行要求的检查点'});
-      for(const result of checks)await this.store.event(id,'check',result);
-      s.run.results=[{caseId:s.run.caseId??'host-session',scenarioId:s.scenario?.id??null,status:'completed',checks,verdict:aggregate(checks)}];
-      s.run.status=s.cancelReason?'cancelled':'completed';s.run.verdict=aggregate(checks);
-      if(s.cancelReason){s.run.error=s.cancelReason;if(s.run.verdict!=='failed')s.run.verdict='blocked';}
-    }catch(e:any){s.run.status='blocked';s.run.verdict=s.checkResults.some(c=>c.verdict==='failed')?'failed':'blocked';s.run.error=e.message;}
-    finally{
-      clearTimeout(s.timer);
-      const cleanupFailure=(e:unknown)=>{s.run.status='blocked';if(s.run.verdict!=='failed')s.run.verdict='blocked';s.run.error=String(e);};
-      const record=async(type:string,data:unknown)=>{try{await this.store.event(id,type,data);}catch(e){cleanupFailure(e);}};
-      // Each release must run even when evidence storage itself is unavailable.
-      const files=await s.stopCapture().catch(async e=>{cleanupFailure(e);await record('capture_error',{message:String(e)});return[];});
-      await record('capture_finished',{files});
-      try{await s.proxy?.restore();}catch(e){cleanupFailure(e);await record('cleanup_error',{message:String(e)});}
-      s.network?.stop();
-      try{await s.driver.close?.();}catch(e){cleanupFailure(e);await record('cleanup_error',{message:String(e)});}
-      try{await s.lock.release();}catch(e){cleanupFailure(e);await record('cleanup_error',{message:String(e)});}
-      this.items.delete(id);
-      if(s.cancelReason){s.run.status='cancelled';s.run.error=s.cancelReason;if(s.run.verdict!=='failed')s.run.verdict='blocked';}
-      s.run.endedAt=new Date().toISOString();try{await this.store.put('runs',id,s.run);await this.store.event(id,'run_finished',s.run);}finally{s.resolveDone(s.run);}
+      s.run.results=[{caseId:s.run.caseId??'host-session',scenarioId:s.scenario?.id??null,status:adjudicationError?'blocked':'completed',checks,verdict:aggregate(checks),error:adjudicationError instanceof Error?adjudicationError.message:adjudicationError===undefined?undefined:String(adjudicationError)}];
+      s.run.verdict=s.cleanupTargetVerdict??aggregate(checks);
+      // Preserve computed checks/verdict even if appending their event evidence fails.
+      for(const result of checks)try{await this.store.event(id,'check',result);}catch(error){evidenceErrors.push(`check ${result.checkId}: ${String(error)}`);}
     }
-    return s.run;
+    clearTimeout(s.timer);
+    const cleanup=await this.cleanupResources(id,s);cleanup.evidenceErrors.unshift(...evidenceErrors);evidenceErrors.splice(0,evidenceErrors.length,...cleanup.evidenceErrors);
+    this.applyCleanupResult(s,cleanup);
+    if(evidenceErrors.length){
+      s.run.cleanup={...s.run.cleanup!,evidenceError:evidenceErrors.join('; ')};
+      s.cleanupTargetStatus='blocked';if(s.cleanupTargetVerdict!=='failed')s.cleanupTargetVerdict='blocked';
+      s.executionError=[s.executionError,evidenceErrors.join('; ')].filter(Boolean).join('; ');
+      s.run.status='blocked';if(s.run.verdict!=='failed')s.run.verdict='blocked';s.run.error=s.executionError;
+    }
+    if(cleanup.resources.length){
+      s.run.status='blocked';if(s.run.verdict!=='failed')s.run.verdict='blocked';
+      s.run.error=[s.executionError,`Resource cleanup requires retry: ${cleanup.resources.join('; ')}`].filter(Boolean).join('; ');
+      delete s.run.endedAt;
+    }else{
+      s.run.status=s.cleanupTargetStatus??'blocked';s.run.verdict=s.cleanupTargetVerdict??'blocked';s.run.error=s.executionError;
+      s.run.endedAt=new Date().toISOString();this.items.delete(id);
+    }
+    const persistErrors:string[]=[];
+    try{await this.store.event(id,cleanup.resources.length?'run_cleanup_required':'run_finished',s.run);}catch(error){persistErrors.push(String(error));s.run.status='blocked';if(s.run.verdict!=='failed')s.run.verdict='blocked';s.run.error=[s.run.error,String(error)].filter(Boolean).join('; ');if(s.run.cleanup){s.run.cleanup.evidenceError=[s.run.cleanup.evidenceError,String(error)].filter(Boolean).join('; ');}}
+    try{await this.store.put('runs',id,s.run);}catch(error){persistErrors.push(String(error));}
+    s.busy=false;s.finalizing=undefined;
+    if(cleanup.resources.length){
+      const error=Object.assign(new Error(`Run ${id} cleanup requires retry: ${cleanup.resources.join('; ')}`),{runId:id});this.settleDone(s,error);throw error;
+    }
+    if(persistErrors.length){const error=new AggregateError(persistErrors,`Run ${id} cleanup evidence could not be fully persisted: ${persistErrors.map(item=>String(item)).join('; ')}`);this.settleDone(s,error);throw error;}
+    this.settleDone(s);return s.run;
+  }
+  private async cleanupResources(id:string,s:Session):Promise<CleanupAttempt>{
+    const attempt:CleanupAttempt={resources:[],evidenceErrors:[],files:[]};
+    const evidence=async(type:string,data:unknown)=>{try{await this.store.event(id,type,data);}catch(error){attempt.evidenceErrors.push(`${type}: ${String(error)}`);}};
+    if(s.stopCapture){
+      try{attempt.files=await s.stopCapture();s.stopCapture=undefined;await evidence('capture_finished',{files:attempt.files});}
+      catch(error){attempt.resources.push(`capture: ${String(error)}`);await evidence('capture_error',{message:String(error)});}
+    }
+    if(s.proxy){
+      try{await s.proxy.restore();s.proxy=undefined;}
+      catch(error){if(error instanceof ProxyEvidenceError){attempt.evidenceErrors.push(String(error));s.proxy=undefined;}else{attempt.resources.push(`proxy: ${String(error)}`);await evidence('cleanup_error',{resource:'proxy',message:String(error)});}}
+    }
+    // Keep the worker alive while a failed proxy restore could still route device traffic through it.
+    if(s.network&&!s.proxy){
+      try{await s.network.stop();s.network=undefined;}
+      catch(error){attempt.resources.push(`network: ${String(error)}`);await evidence('cleanup_error',{resource:'network',message:String(error)});}
+    }
+    if(!s.driverClosed){
+      try{await s.driver.close?.();s.driverClosed=true;}
+      catch(error){attempt.resources.push(`driver: ${String(error)}`);await evidence('cleanup_error',{resource:'driver',message:String(error)});}
+    }
+    if(!attempt.resources.length&&!s.stopCapture&&!s.proxy&&!s.network&&s.driverClosed){
+      try{await s.lock.release();}
+      catch(error){attempt.resources.push(`device_lock: ${String(error)}`);await evidence('cleanup_error',{resource:'device_lock',message:String(error)});}
+    }
+    return attempt;
+  }
+  private applyCleanupResult(s:Session,attempt:CleanupAttempt){
+    const reason=attempt.resources.join('; '),evidenceError=attempt.evidenceErrors.join('; ');
+    s.run.cleanup={status:attempt.resources.length?'failed':'complete',resources:attempt.resources.length?attempt.resources:undefined,reason:reason||undefined,evidenceError:evidenceError||undefined,updatedAt:new Date().toISOString()};
+    if(attempt.resources.length){s.run.status='blocked';if(s.run.verdict!=='failed')s.run.verdict='blocked';s.run.error=[s.executionError,`Resource cleanup requires retry: ${reason}`].filter(Boolean).join('; ');}
   }
   async checkpoint(id:string,checkId:string,owner?:symbol){
-    const s=this.get(id);this.assertOwner(s,owner);if(s.busy)throw new Error('设备正在执行动作');
+    const s=this.get(id);this.assertOwner(s,owner);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');
     const check=s.checks.find(c=>c.id===checkId);if(!check)throw new Error('检查项没有在会话开始前冻结');
     if(check.phase!=='after_step')throw new Error('最终检查在会话结束时执行');
-    s.busy=true;try{s.observation=await this.capture(id,s.driver,check.kind==='visual');const result=await this.judge(s,check,await this.traffic(s));s.checkResults.push(result);await this.store.event(id,'check',result);if(result.verdict!=='passed'&&!s.observation.screenshot){const evidence=await this.capture(id,s.driver,true).catch(()=>undefined);if(evidence)await this.store.event(id,'failure_context',{checkId:check.id,observationId:evidence.id,note:'判定后的补充现场，不替代原判定时刻的证据'});}return result;}finally{this.release(id,s);}
+    s.busy=true;try{const observation=await this.capture(id,s.driver,check.kind==='visual');s.observation=observation;const result=await this.judge(s,check,await this.traffic(s));s.checkResults.push(result);await this.store.event(id,'check',result);if(result.verdict!=='passed'&&!observation.screenshot){const evidence=await this.capture(id,s.driver,true).catch(()=>undefined);if(evidence)await this.store.event(id,'failure_context',{checkId:check.id,observationId:evidence.id,note:'判定后的补充现场，不替代原判定时刻的证据'});}return result;}finally{this.release(id,s);}
   }
   private async judge(s:Session,check:Check,traffic:Awaited<ReturnType<HostSessions['traffic']>>){
+    const observation=s.observation;
+    if(!observation)return{checkId:check.id,description:check.description,expected:check.expected,verdict:'blocked' as const,evidenceIds:[],reason:'缺少设备观察'};
     try{
-      let visualObservedAt=s.observation.at;
+      let visualObservedAt=observation.at;
       const outgoing=['network_field','network_count','event_count'].includes(check.kind)&&check.direction==='request';
       const needsInput=check.requiresMock===true||check.requiresMock!==false&&check.phase==='final'&&!outgoing&&check.kind!=='mock_hit';
       if(needsInput&&s.scenario?.rules.some(rule=>rule.required&&!traffic?.flows.some(flow=>flow.ruleId===rule.id&&flow.complete&&!flow.error)))return{checkId:check.id,description:check.description,expected:check.expected,verdict:'blocked' as const,evidenceIds:[],reason:'所需 Mock 尚未实际命中，不能把未建立的数据条件当作界面验收；请求参数检查仍独立保留。'};
@@ -172,18 +314,22 @@ export class HostSessions {
           for(const f of series.frames){const path=await this.store.blob(s.run.id,id('frame')+(f.mime==='image/png'?'.png':'.jpg'),f.image);frames.push({path,at:f.at,offsetMs:Date.parse(f.at)-window.start,epoch:f.epoch});}
           visualObservedAt=frames.at(-1)!.at;
           await this.store.event(s.run.id,'visual_window',{checkId:check.id,start:window.start,end:boundary,anchorId:window.anchorId,frames,maxGapMs:series.maxGapMs,timestampSource:series.timestampSource,sampled:true});
-        }else{traffic=await this.traffic(s);if(traffic)traffic={...traffic,flows:windowFlows(traffic.flows,window.start)};}
+        }else{traffic=await this.traffic(s);if(traffic)traffic=windowNetwork(traffic,window.start);}
         await this.store.event(s.run.id,'check_window',{checkId:check.id,...window});
       }
-      const observedAt=check.kind==='visual'?visualObservedAt:check.kind.startsWith('ui_')||check.kind==='foreground'?s.observation.at:new Date().toISOString();
-      const result=check.kind==='visual'&&this.visual?await this.visual(s.run.id,s.project,check,s.observation):evaluate(check,s.observation,traffic);
+      const observedAt=check.kind==='visual'?visualObservedAt:check.kind.startsWith('ui_')||check.kind==='foreground'?observation.at:new Date().toISOString();
+      const result=check.kind==='visual'&&this.visual?await this.visual(s.run.id,s.project,check,observation,s.visualAbort.signal):evaluate(check,observation,traffic);
       return{...result,observedAt};
     }catch(error){return{checkId:check.id,description:check.description,expected:check.expected,verdict:'inconclusive' as const,evidenceIds:[],reason:error instanceof Error?error.message:String(error)};}
   }
   private assertOwner(s:Session,owner?:symbol){if(s.batchToken&&s.batchToken!==owner)throw new Error('受控步骤正在执行，请先等待完成或取消');}
   async batch(id:string,input:unknown,finish=false){
-    const steps=BatchStepsSchema.parse(input),s=this.get(id);this.assertOwner(s);if(s.busy)throw new Error('设备正在执行动作');
-    for(const step of steps)if(step.type==='check'&&!s.checks.some(c=>c.id===step.checkId&&c.phase==='after_step'))throw new Error('步骤引用了未冻结的检查点');
+    const steps=BatchStepsSchema.parse(input),s=this.get(id);this.assertOwner(s);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');
+    for(const step of steps)if(step.type==='check'){
+      const check=s.checks.find(c=>c.id===step.checkId);
+      if(!check)throw new Error(`步骤引用了未冻结的检查点 ${step.checkId}；可用步骤检查：${s.checks.filter(c=>c.phase==='after_step').map(c=>c.id).join(', ')||'无'}`);
+      if(check.phase!=='after_step')throw new Error(`检查点 ${step.checkId} 是结束检查，不可作为步骤执行；请保留检查并使用 finish=true，由结束流程执行。`);
+    }
     const lastAction=steps.findLastIndex(step=>['tap','type','fill','long_press','double_tap','back','swipe','scroll_to'].includes(step.type));
     if(finish&&lastAction>=0&&!steps.slice(lastAction+1).some(step=>step.type==='wait_for'))throw new Error('自动结束前必须包含动作后的 wait_for 页面就绪条件；应选择能识别目标页面的元素，不是点击前已有的相同文案。未知时先执行动作并返回观察，再决定就绪条件。');
     const token=Symbol('batch');s.batchToken=token;let completedSteps=0;const started=performance.now();
@@ -233,15 +379,21 @@ export class HostSessions {
       const run=finish?await this.finish(id,token):undefined;
       return{status:'completed',completedSteps,results,run,observation:run?undefined:this.publicObservation(s.observation,id)};
     }catch(e:any){
-      await this.store.event(id,'batch_paused',{completedSteps,reason:e.message,elapsedMs:Math.round(performance.now()-started)});
-      return{status:'paused',completedSteps,reason:e.message,results,observation:this.publicObservation(s.observation,id)};
+      let deviceEvidence:Record<string,unknown>|undefined,diagnosticError:string|undefined;
+      if(e instanceof TargetWaitError&&e.diagnostic.reason==='foreground_changed'&&s.driver.diagnoseForeground){
+        try{deviceEvidence=await s.driver.diagnoseForeground(e.diagnostic.expectedAppId??s.project.appId,s.run.startedAt);}
+        catch(error){diagnosticError=String(error);}
+      }
+      const failure=e instanceof TargetWaitError?{code:e.code,dispatched:false,diagnostic:{...e.diagnostic,...(deviceEvidence?{deviceEvidence}:{}),...(diagnosticError?{diagnosticError}:{})}}:undefined;
+      await this.store.event(id,'batch_paused',{completedSteps,reason:e.message,failure,elapsedMs:Math.round(performance.now()-started)});
+      return{status:'paused',completedSteps,reason:e.message,failure,results,observation:this.publicObservation(s.observation,id)};
     }finally{
       delete s.batchToken;
       if(s.cancelReason&&this.items.has(id))await this.finish(id).catch(()=>{});
     }
   }
   async recover(id:string){
-    const s=this.get(id);this.assertOwner(s);if(s.busy)throw new Error('设备正在执行动作');s.busy=true;
+    const s=this.get(id);this.assertOwner(s);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');s.busy=true;
     try{
       if(s.cancelReason)throw new Error(s.cancelReason);
       const frozen=await this.store.get<any>(`runs/${id}`,'contract');
@@ -258,8 +410,162 @@ export class HostSessions {
       return{observation:this.publicObservation(fresh,id),needsPostconditionCheck:true,message:'仅恢复连接并重新取证。检查上次动作结果，再决定后续步骤；没有重放动作。'};
     }catch(e){await this.store.event(id,'recovery_failed',{error:String(e),replaysActions:false});throw e;}finally{this.release(id,s);}
   }
+  async logs(id:string,input:unknown){
+    const s=this.get(id);this.assertOwner(s);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行操作');
+    const options=AppLogRequest.parse(input);if(!s.driver.logs)throw new ActionRejectedError('当前设备没有可用的 App 日志通道');
+    if(s.cancelReason)throw new Error(s.cancelReason);
+    const abort=new AbortController();s.readAbort=abort;s.busy=true;
+    try{await this.store.event(id,'app_logs_intent',{options});const result=validateAppLogCapture(await s.driver.logs(s.project.appId,options,abort.signal),s.project.appId,s.driver.device.platform,options);await this.store.event(id,'app_logs_result',{options,result});return result;}
+    catch(error){await this.store.event(id,'app_logs_error',{error:String(error),dispatched:false});throw error;}
+    finally{if(s.readAbort===abort)s.readAbort=undefined;this.release(id,s);}
+  }
+  async files(id:string,input:unknown){
+    const s=this.get(id);this.assertOwner(s);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行操作');
+    const request=AppFileRequest.parse(input);if(!s.driver.files)throw new ActionRejectedError('当前设备没有可用的 App 文件通道');
+    if(s.cancelReason)throw new Error(s.cancelReason);
+    const abort=new AbortController();s.readAbort=abort;s.busy=true;
+    try{await this.store.event(id,'app_files_intent',{request});const result=validateAppFileCapture(await s.driver.files(s.project.appId,request,abort.signal),s.project.appId,s.driver.device.id,s.driver.device.platform,request);await this.store.event(id,'app_files_result',{request,result});return result;}
+    catch(error){await this.store.event(id,'app_files_error',{error:String(error),dispatched:false});throw error;}
+    finally{if(s.readAbort===abort)s.readAbort=undefined;this.release(id,s);}
+  }
+  prepareFiles(id:string,input:unknown={}){return this.fileLifecycle(id,true,input);}
+  async mutateFiles(id:string,input:unknown){
+    const s=this.get(id);this.assertOwner(s);
+    if(s.busy||s.finalizing||s.cleanupOnly||!s.observation)throw new ActionRejectedError('设备正在执行操作或结束，没有可用现场');
+    if(s.cancelReason||s.recoveryRequired)throw new ActionRejectedError(s.cancelReason??'先检查上次文件修改并恢复连接，不会重放');
+    const request=AppFileMutationRequest.parse(input);if(!s.driver.mutateFiles)throw new ActionRejectedError('当前设备没有 App 文件修改通道');
+    const abort=new AbortController();s.readAbort=abort;s.busy=true;let invoked=false;
+    try{
+      await this.store.event(id,'app_files_mutation_intent',{request});invoked=true;
+      const outcome=validateAppFileMutationOutcome(await s.driver.mutateFiles(s.project.appId,request,abort.signal),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform},request);
+      if(outcome.state==='intent'||outcome.state==='unknown')s.recoveryRequired=true;
+      await this.store.event(id,'app_files_mutation_result',{outcome});return outcome;
+    }catch(error){
+      const uncertain=invoked&&!(error instanceof ActionRejectedError);if(uncertain)s.recoveryRequired=true;
+      await this.store.event(id,'app_files_mutation_error',{mutationId:request.mutationId,error:String(error),dispatched:uncertain?'unknown':false});throw error;
+    }finally{if(s.readAbort===abort)s.readAbort=undefined;this.release(id,s);}
+  }
+  async pendingFileMutations(id:string){
+    const s=this.get(id);this.assertOwner(s);if(!s.driver.pendingFileMutations)throw new ActionRejectedError('当前设备没有持久文件修改回执');
+    const outcomes=(await s.driver.pendingFileMutations(s.project.appId)).map(value=>validateAppFileMutationOutcome(value,{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform}));
+    return{outcomes};
+  }
+  async fileMutationOutcome(id:string,mutationId:string){
+    const s=this.get(id);this.assertOwner(s);AppFileMutationId.parse(mutationId);if(!s.driver.fileMutationOutcome)throw new ActionRejectedError('当前设备没有单项文件修改回执查询');
+    const raw=await s.driver.fileMutationOutcome(s.project.appId,mutationId),outcome=raw?validateAppFileMutationOutcome(raw,{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform}):undefined;
+    if(outcome&&outcome.request.mutationId!==mutationId)throw Error('文件修改回执不属于所查编号');return{outcome};
+  }
+  async acknowledgeFileMutation(id:string,mutationId:string,acceptUnknown:true){
+    const s=this.get(id);this.assertOwner(s);AppFileMutationId.parse(mutationId);
+    if(acceptUnknown!==true)throw new ActionRejectedError('确认需明确 acceptUnknown:true');
+    if(s.busy||s.finalizing||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');
+    if(!s.driver.acknowledgeFileMutation)throw new ActionRejectedError('当前设备没有文件修改撤销确认通道');s.busy=true;
+    try{
+      await this.store.event(id,'app_files_ack_intent',{mutationId,acceptUnknown});
+      const outcome=validateAppFileMutationOutcome(await s.driver.acknowledgeFileMutation(s.project.appId,mutationId,acceptUnknown),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform});
+      if(outcome.request.mutationId!==mutationId||!outcome.acknowledgedAt)throw Error('文件确认回执不匹配或未保留原结果');
+      await this.store.event(id,'app_files_ack_result',{outcome});return outcome;
+    }catch(error){if(!(error instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,'app_files_ack_error',{mutationId,error:String(error)});throw error;}
+    finally{this.release(id,s);}
+  }
+  async pullFile(id:string,input:unknown){
+    const s=this.get(id);this.assertOwner(s);
+    if(s.busy||s.finalizing||s.cleanupOnly||!s.observation)throw new ActionRejectedError('设备正在执行操作或结束，没有可用现场');
+    if(s.cancelReason||s.recoveryRequired)throw new ActionRejectedError(s.cancelReason??'先检查原拉取结果并恢复现场，不会重放');
+    const request=AppFilePullRequest.parse(input);if(!s.driver.pullFile)throw new ActionRejectedError('当前设备没有完整 App 文件拉取通道');
+    const abort=new AbortController();s.readAbort=abort;s.filePullActive=request.transferId;s.busy=true;let invoked=false;
+    try{
+      await this.store.event(id,'app_file_pull_intent',{request});invoked=true;
+      const outcome=validateAppFilePullOutcome(await s.driver.pullFile(s.project.appId,request,abort.signal),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform},request);
+      if(outcome.state!=='completed')s.recoveryRequired=true;await this.store.event(id,'app_file_pull_result',{outcome});return outcome;
+    }catch(error){const uncertain=invoked&&!(error instanceof ActionRejectedError);if(uncertain)s.recoveryRequired=true;await this.store.event(id,'app_file_pull_error',{transferId:request.transferId,error:String(error),dispatched:uncertain?'unknown':false});throw error;}
+    finally{if(s.readAbort===abort){s.readAbort=undefined;s.filePullActive=undefined;}this.release(id,s);}
+  }
+  async cancelFilePull(id:string,transferId:string){
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);const abort=s.readAbort;
+    if(!s.busy||s.filePullActive!==transferId||!abort)throw new ActionRejectedError('本次完整下载当前没有可取消操作');
+    await this.store.event(id,'app_file_pull_cancel_intent',{transferId});
+    if(s.filePullActive!==transferId||s.readAbort!==abort)return{cancelRequested:false};abort.abort(Error('用户取消完整下载'));return{cancelRequested:true};
+  }
+  async pendingFilePulls(id:string){
+    const s=this.get(id);this.assertOwner(s);if(!s.driver.pendingFilePulls)throw new ActionRejectedError('当前设备没有持久完整拉取回执');
+    return{outcomes:validatePendingAppFilePullOutcomes(await s.driver.pendingFilePulls(s.project.appId),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform})};
+  }
+  async filePullOutcome(id:string,transferId:string){
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(!s.driver.filePullOutcome)throw new ActionRejectedError('当前设备没有持久完整拉取回执');
+    const raw=await s.driver.filePullOutcome(s.project.appId,transferId),outcome=raw?validateAppFilePullOutcome(raw,{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform}):undefined;
+    if(outcome&&outcome.request.transferId!==transferId)throw Error('完整拉取回执不属于所查编号');return{outcome};
+  }
+  async readFilePullChunk(id:string,input:unknown){
+    const s=this.get(id);this.assertOwner(s);const options=AppFilePullChunkRequest.parse(input);if(!s.driver.readFilePullChunk)throw new ActionRejectedError('当前设备没有有界完整文件导出通道');
+    if(s.busy||s.finalizing||s.cleanupOnly||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');s.busy=true;
+    try{const {outcome}=await this.filePullOutcome(id,options.transferId);if(!outcome||outcome.state!=='completed'||outcome.artifactRemovedAt)throw new ActionRejectedError('没有保留的完整拉取产物');
+      return validateAppFilePullChunk(await s.driver.readFilePullChunk(s.project.appId,options.transferId,options.offset,options.maxBytes),options,outcome);
+    }finally{this.release(id,s);}
+  }
+  async acknowledgeFilePull(id:string,transferId:string,acceptUnknown:true){
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(acceptUnknown!==true)throw new ActionRejectedError('确认需明确 acceptUnknown:true');
+    if(s.busy||s.finalizing||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.acknowledgeFilePull)throw new ActionRejectedError('当前设备没有完整拉取撤销确认通道');s.busy=true;
+    try{await this.store.event(id,'app_file_pull_ack_intent',{transferId,acceptUnknown});const outcome=validateAppFilePullOutcome(await s.driver.acknowledgeFilePull(s.project.appId,transferId,acceptUnknown),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform});
+      if(outcome.request.transferId!==transferId||!outcome.acknowledgedAt)throw Error('拉取确认回执不匹配或未保留原结果');await this.store.event(id,'app_file_pull_ack_result',{outcome});return outcome;
+    }catch(error){if(!(error instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,'app_file_pull_ack_error',{transferId,error:String(error)});throw error;}finally{this.release(id,s);}
+  }
+  async exportFilePull<T>(id:string,transferId:string,consume:AppFilePullConsumer<T>,signal?:AbortSignal):Promise<T>{
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);
+    if(s.busy||s.finalizing||s.cleanupOnly||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');
+    if(!s.driver.readFilePullChunk)throw new ActionRejectedError('当前设备没有完整文件导出通道');
+    const abort=new AbortController(),cancel=()=>abort.abort(signal?.reason);signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();
+    s.readAbort=abort;s.busy=true;
+    try{
+      abort.signal.throwIfAborted();const {outcome}=await this.filePullOutcome(id,transferId);abort.signal.throwIfAborted();
+      if(!outcome||outcome.state!=='completed'||outcome.artifactRemovedAt)throw new ActionRejectedError('没有保留的完整拉取产物');
+      await this.store.event(id,'app_file_pull_export_intent',{transferId,artifact:outcome.artifact});
+      let verified=false;const hash=createHash('sha256'),driver=s.driver,appId=s.project.appId;
+      const chunks=(async function*(){
+        let offset='0';for(;;){
+          abort.signal.throwIfAborted();const options={transferId,offset,maxBytes:65536};
+          const chunk=validateAppFilePullChunk(await driver.readFilePullChunk!(appId,transferId,offset,65536),options,outcome);abort.signal.throwIfAborted();
+          const data=Buffer.from(chunk.data,'base64');hash.update(data);offset=chunk.nextOffset;if(data.length)yield data;
+          abort.signal.throwIfAborted();if(chunk.eof)break;
+        }
+        if(offset!==outcome.artifact.bytes||hash.digest('hex')!==outcome.artifact.sha256)throw Error('完整导出字节或 SHA256 与原产物不符');verified=true;
+      })();
+      try{
+        const result=await consume(outcome,chunks,abort.signal);abort.signal.throwIfAborted();if(!verified)throw Error('完整导出消费者未读取并核验所有字节');
+        await this.store.event(id,'app_file_pull_export_result',{transferId,artifact:outcome.artifact});return result;
+      }finally{await chunks.return(undefined);}
+    }catch(error){await this.store.event(id,'app_file_pull_export_error',{transferId,error:String(error)});throw error;}
+    finally{signal?.removeEventListener('abort',cancel);if(s.readAbort===abort)s.readAbort=undefined;this.release(id,s);}
+  }
+  async removeFilePullArtifact(id:string,transferId:string){
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(s.busy||s.finalizing||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.removeFilePullArtifact)throw new ActionRejectedError('当前设备没有完整拉取产物清理通道');s.busy=true;
+    try{await this.store.event(id,'app_file_pull_remove_intent',{transferId});const outcome=validateAppFilePullOutcome(await s.driver.removeFilePullArtifact(s.project.appId,transferId),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform});
+      if(outcome.request.transferId!==transferId||!outcome.artifactRemovedAt)throw Error('拉取清理回执不匹配或未保留原结果');await this.store.event(id,'app_file_pull_remove_result',{outcome});return outcome;
+    }catch(error){if(!(error instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,'app_file_pull_remove_error',{transferId,error:String(error)});throw error;}finally{this.release(id,s);}
+  }
+  releaseFiles(id:string){return this.fileLifecycle(id,false,{});}
+  private async fileLifecycle(id:string,preparing:boolean,input:unknown){
+    const s=this.get(id);this.assertOwner(s);
+    if(preparing)this.assertObservable(s);
+    if(s.busy||s.finalizing)throw new ActionRejectedError('设备正在执行操作或结束');
+    if(s.cancelReason)throw new ActionRejectedError(s.cancelReason);
+    if(preparing&&s.recoveryRequired)throw new ActionRejectedError('先释放文件工具，再恢复连接并核对现场');
+    const options=AppFilePreparationOptions.parse(input);
+    if(preparing?!s.driver.prepareFiles:!s.driver.releaseFiles)throw new ActionRejectedError('当前设备没有显式 App 文件工具生命周期');
+    const abort=new AbortController(),event=preparing?'app_files_prepare':'app_files_release';s.readAbort=abort;s.busy=true;let invoked=false;
+    try{
+      await this.store.event(id,event+'_intent',preparing?{options}:{});invoked=true;
+      const raw=preparing?await s.driver.prepareFiles!(s.project.appId,options,abort.signal):await s.driver.releaseFiles!(s.project.appId);
+      const result=(preparing?AppFilePreparation:AppFileRelease).parse(raw),source=({android:'android-run-as',harmony:'harmony-debug-bundle'} as Record<string,string>)[s.driver.device.platform];
+      if(result.appId!==s.project.appId||result.deviceId!==s.driver.device.id||result.source!==source)throw Error('App 文件工具结果不属于当前会话');
+      await this.store.event(id,event+'_result',{result});return result;
+    }catch(error){
+      const uncertain=invoked&&!(error instanceof ActionRejectedError);if(uncertain)s.recoveryRequired=true;
+      await this.store.event(id,event+'_error',{error:String(error),dispatched:uncertain?'unknown':false});throw error;
+    }finally{if(s.readAbort===abort)s.readAbort=undefined;this.release(id,s);}
+  }
   async webview(id:string,input:unknown){
-    const s=this.get(id);this.assertOwner(s);if(s.busy)throw new Error('设备正在执行动作');
+    const s=this.get(id);this.assertOwner(s);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');
     const action=WebViewAction.parse(input);if(!s.driver.webview)throw new Error('该设备没有可用的 WebView DOM 通道');
     s.busy=true;const mutation=action.type==='click'||action.type==='fill';
     try{if(mutation&&s.recoveryRequired)throw new ActionRejectedError('先恢复连接并核对上次动作结果');if(s.cancelReason)throw new Error(s.cancelReason);if(mutation&&s.actions>=s.project.maxActions)throw new Error('达到动作预算');
@@ -276,8 +582,15 @@ export class HostSessions {
     await this.store.blob(s.run.id,id('traffic')+'.json',JSON.stringify(traffic,null,2));
     // Unmatched requests are evidence too: a wrong request parameter can explain a missed Mock.
     // Input-dependent checks and the required-hit checks enforce the scene separately.
-    if(!traffic.flows.length)return undefined;
+    if(!traffic.flows.length&&!traffic.interceptionFailures?.length&&!traffic.droppedInterceptionFailures)return undefined;
     return traffic;
   }
-  async close(){for(const id of this.items.keys())await this.cancel(id,'应用退出，运行被中断').catch(()=>{});}
+  async close(){
+    const failures:string[]=[];
+    for(const id of [...this.items.keys()]){
+      try{const run=await this.cancel(id,'应用退出，运行被中断');if(run.cleanup?.status==='failed')failures.push(`${id}: ${run.cleanup.reason??'resource cleanup remains incomplete'}`);}
+      catch(error){failures.push(`${id}: ${String(error)}`);}
+    }
+    if(failures.length)throw new AggregateError(failures,`Host session shutdown incomplete: ${failures.join('; ')}`);
+  }
 }

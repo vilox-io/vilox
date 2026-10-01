@@ -1,3 +1,4 @@
+import {RegressionDevicesSchema} from './regression-devices.js';
 import {z} from 'zod';
 import {workPresentation} from './work-state.js';
 import {installAppBuild} from './app-builds.js';
@@ -15,7 +16,7 @@ export interface TestWork {
  error?:string;events:{at:string;message:string}[];
 }
 type Call=(method:string,input:any,workId?:string)=>Promise<any>;
-const NewWork=z.object({projectId:z.string(),kind:z.enum(['verify','mock','regression']).default('verify'),goal:z.string().max(24000).default(''),device:DeviceSchema.optional(),sourceIds:z.array(z.string()).max(12).default([]),sampleIds:z.array(z.string()).max(500).default([]),seedScenarioIds:z.array(z.string()).max(500).default([]),captureNetwork:z.boolean().default(true),allowAccountActions:z.boolean().default(false),buildId:z.string().optional(),candidateBuildId:z.string().optional(),planOnly:z.boolean().default(false),authorizeTaskTools:z.literal(true)}).strict();
+const NewWork=z.object({projectId:z.string(),kind:z.enum(['verify','mock','regression']).default('verify'),goal:z.string().max(24000).default(''),device:DeviceSchema.optional(),sourceIds:z.array(z.string()).max(12).default([]),sampleIds:z.array(z.string()).max(500).default([]),seedScenarioIds:z.array(z.string()).max(500).default([]),captureNetwork:z.boolean().optional(),allowAccountActions:z.boolean().default(false),buildId:z.string().optional(),candidateBuildId:z.string().optional(),planOnly:z.boolean().default(false),authorizeTaskTools:z.literal(true)}).strict();
 
 /** One user-visible job; execution artifacts remain immutable and independently inspectable. */
 export class TestWorks {
@@ -34,10 +35,12 @@ export class TestWorks {
  private async reserve(work:TestWork){
   if(!work.device)return;
   if(this.reserved(work.device.id,work.id))throw Error('设备正由另一项工作使用');
-  // A completed mission no longer owns the device. Active sessions also enforce the global device lease.
-  for(const other of await this.store.list<TestWork>('test-works'))if(other.id!==work.id&&other.device?.id===work.device.id){
+  // A terminal verdict does not prove that its device resources have been released.
+  for(const other of await this.store.list<TestWork>('test-works'))if(other.id!==work.id){
    const current=await this.current(other);
-   if(current?.status==='running')throw Error('设备正由「'+other.title+'」使用，请先暂停或选择其他设备');
+   const usesDevice=other.device?.id===work.device.id||(other.entries.at(-1)?.kind==='regression'&&current?.devices?.some((device:Device)=>device.id===work.device!.id));
+   if(!usesDevice)continue;
+   if(current?.status==='running'||(await this.cleanupIssues(other,current)).length)throw Error('设备正由「'+other.title+'」使用或仍有资源待清理，请先恢复清理');
   }
   this.reservations.set(work.device.id,work.id);
  }
@@ -46,9 +49,35 @@ export class TestWorks {
   const entry=work.entries.at(-1);if(!entry)return;
   return this.store.get(entry.kind==='mission'?'missions':entry.kind==='debug'?'runs':'version-runs',entry.id);
  }
+ private async cleanupIssues(work:TestWork,current?:any):Promise<{runId:string;reason:string}[]>{
+  const entry=work.entries.at(-1);if(!entry)return[];
+  const runIds=new Set<string>();
+  if(entry.kind==='debug')runIds.add(entry.id);
+  const owners=[current];
+  if(entry.kind==='regression')for(const missionId of current?.missionIds??[])owners.push(await this.store.get<Mission>('missions',missionId));
+  for(const owner of owners){
+   for(const ids of [owner?.runIds,owner?.discoveryRunIds])if(Array.isArray(ids))for(const id of ids)if(typeof id==='string')runIds.add(id);
+   if(typeof owner?.activeTaskId==='string'){
+    try{const task=await this.store.get<any>('tasks',owner.activeTaskId);for(const id of Array.isArray(task.ownedRunIds)?task.ownedRunIds:[])if(typeof id==='string')runIds.add(id);}
+    catch(error:any){if(error.code!=='ENOENT')throw error;}
+   }
+  }
+  const issues:{runId:string;reason:string}[]=[];
+  for(const runId of runIds){
+   let run:any;try{run=await this.store.get('runs',runId);}catch(error:any){if(error.code==='ENOENT')continue;throw error;}
+   if(run.cleanup?.status==='failed')issues.push({runId,reason:run.cleanup.reason??'resource cleanup remains incomplete'});
+  }
+  return issues;
+ }
  async create(input:unknown){
   const v=NewWork.parse(input),project=requireBilibili(await this.store.get<Project>('projects',v.projectId));
-  if(project.platform!=='android')throw Error('当前产品交付 Android，其他平台暂不启动');
+  const captureNetwork=v.captureNetwork??project.platform==='android';
+  if(v.kind==='mock'&&v.captureNetwork===false)throw Error('日常 Mock 必须开启本次抓包与代理');
+  if(project.platform!=='android'){
+   if(v.kind==='mock')throw Error('当前仅 Android 支持实时抓包与 Mock 现场');
+   if(captureNetwork||v.seedScenarioIds.length||v.sampleIds.length)throw Error(`${project.platform} 当前仅支持无抓包、无 Mock 的界面验证；请移除测试数据并关闭网络采集`);
+   if(v.buildId||v.candidateBuildId)throw Error('当前仅 Android 支持从工作台安装测试包');
+  }
   if(v.device?.platform&&v.device.platform!==project.platform)throw Error('设备平台不匹配');
   if(v.kind!=='mock'&&!v.goal.trim()&&!v.sourceIds.length)throw Error('请描述要验证的行为，或添加需求材料');
   if(v.allowAccountActions&&!v.device)throw Error('账号操作需要明确的测试设备');
@@ -56,7 +85,7 @@ export class TestWorks {
   for(const key of v.sampleIds)if((await this.store.get<any>('samples',key)).projectId!==v.projectId)throw Error('样本不属于当前环境');
   for(const key of v.seedScenarioIds)if((await this.store.get<Scenario>('scenarios',key)).projectId!==v.projectId)throw Error('数据不属于当前环境');
   const now=new Date().toISOString(),goal=v.goal.trim()||(v.kind==='mock'?'哔哩哔哩日常调试':'验证附件中的全部要求');
-  const work:TestWork={id:id('work'),projectId:v.projectId,title:goal.split(/[\n。]/)[0]!.slice(0,64),kind:v.kind,goal,createdAt:now,updatedAt:now,control:v.kind==='mock'?'manual':'automatic',device:v.device,buildId:v.buildId,candidateBuildId:v.candidateBuildId,sourceIds:v.sourceIds,sampleIds:v.sampleIds,seedScenarioIds:v.seedScenarioIds,captureNetwork:v.kind==='mock'?true:v.captureNetwork,allowAccountActions:v.allowAccountActions,entries:[],events:[]};
+  const work:TestWork={id:id('work'),projectId:v.projectId,title:goal.split(/[\n。]/)[0]!.slice(0,64),kind:v.kind,goal,createdAt:now,updatedAt:now,control:v.kind==='mock'?'manual':'automatic',device:v.device,buildId:v.buildId,candidateBuildId:v.candidateBuildId,sourceIds:v.sourceIds,sampleIds:v.sampleIds,seedScenarioIds:v.seedScenarioIds,captureNetwork,allowAccountActions:v.allowAccountActions,entries:[],events:[]};
   await this.store.put('test-works',work.id,work,true);
   try{if(v.kind==='mock')await this.openDebug(work);else await this.launch(work,v.planOnly);}
   catch(e){work.control='paused';work.error=e instanceof Error?e.message:String(e);await this.save(work,'启动受阻，目标与材料已保留');}
@@ -85,6 +114,10 @@ export class TestWorks {
   try{
    const session=await this.call('debug.start',{projectId:work.projectId,device:work.device,configureDeviceProxy:true},work.id);
    work.entries.push({kind:'debug',id:session.run.id,at:new Date().toISOString(),label:'手动现场'});work.control='manual';work.captureNetwork=true;delete work.error;await this.save(work,'已交接为手动操作，流量保存在同一项工作');
+  }catch(error){
+   const runId=(error as any)?.runId??/\[runId: (session_[a-f0-9]+)\]/.exec(String(error))?.[1];
+   if(runId&&!work.entries.some(entry=>entry.kind==='debug'&&entry.id===runId)){work.entries.push({kind:'debug',id:runId,at:new Date().toISOString(),label:'启动失败后的资源恢复'});work.control='paused';work.error=String(error);await this.save(work,'启动未完成；保留可恢复的会话资源所有权');}
+   throw error;
   }finally{this.release(work);}
  }
  async list(projectId?:string){
@@ -95,7 +128,20 @@ export class TestWorks {
  }
  async get(key:string){
   const work=await this.store.get<TestWork>('test-works',key),current=await this.current(work),entry=work.entries.at(-1);
-  if(current?.activeTaskId){try{current.activity=await this.store.get('task-progress',current.activeTaskId)}catch(e:any){if(e.code!=='ENOENT')throw e;}}
+  if(current?.activeTaskId){
+   try{
+    const task=await this.store.get<any>('tasks',current.activeTaskId);
+    // Live runs are registered before mission completion. Only expose this work's task.
+    if(entry?.kind==='mission'&&task.missionId===current.id&&task.workId===work.id&&task.projectId===work.projectId){
+     current.liveRunIds=[];
+     for(const runId of task.ownedRunIds??[]){
+      try{const run=await this.store.get<RunRecord>('runs',runId);if(run.projectId===work.projectId&&run.device.id===work.device?.id)current.liveRunIds.push(runId);}
+      catch(e:any){if(e.code!=='ENOENT')throw e;}
+     }
+     try{current.activity=await this.store.get('task-progress',current.activeTaskId)}catch(e:any){if(e.code!=='ENOENT')throw e;}
+    }
+   }catch(e:any){if(e.code!=='ENOENT')throw e;}
+  }
   const review=entry?.kind==='mission'?await missionReview(this.store,entry.id):undefined;
   const previousFailures=[];
   const compatibleReviews=[];
@@ -122,15 +168,23 @@ export class TestWorks {
   return{...work,status:work.control==='paused'?'paused':current?.status??'draft',verdict:current?.verdict??'inconclusive',presentation:workPresentation(work,current),current,review,coverage,previousFailures};
  }
  private async stop(work:TestWork){
-  const current=await this.current(work),entry=work.entries.at(-1);
+  let current=await this.current(work);const entry=work.entries.at(-1);
   if(current?.status==='running'&&entry){
    if(entry.kind==='mission')await this.call('mission.cancel',{missionId:entry.id},work.id);
    else if(entry.kind==='debug')await this.call('session.cancel',{runId:entry.id},work.id);
    else await this.call('version.run.cancel',{id:entry.id},work.id);
   }
+  current=await this.current(work);
+  let issues=await this.cleanupIssues(work,current);
+  for(const issue of issues){
+   if(entry?.kind==='debug')await this.call('session.cancel',{runId:issue.runId},work.id);
+   else await this.call('run.cancel',{runId:issue.runId},work.id);
+  }
+  current=await this.current(work);issues=await this.cleanupIssues(work,current);
+  if(current?.status==='running'||issues.length)throw new Error(`Cannot release work ${work.id}; lifecycle cleanup is incomplete${issues.length?`: ${issues.map(i=>`${i.runId}: ${i.reason}`).join('; ')}`:''}`);
  }
  async pause(key:string){return this.change(key,async w=>{await this.stop(w);w.control='paused';await this.save(w,'已暂停并释放设备；原数据和证据保留');return this.get(key);});}
- async takeover(key:string){return this.change(key,async w=>{await this.stop(w);
+ async takeover(key:string){return this.change(key,async w=>{if(w.device?.platform!=='android')throw Error('当前仅 Android 支持手动抓包接管');await this.stop(w);
   const stopped=await this.current(w);let scene:Scenario|undefined;
   if(w.entries.at(-1)?.kind==='mission'&&stopped?.runIds?.length){const runId=stopped.runIds.at(-1);const contract=await this.store.get<any>(`runs/${runId}`,'contract');if(contract.scenario?.rules?.length){scene=await this.store.get<Scenario>('scenarios',contract.scenario.id);}}
   w.control='paused';await this.save(w,'正在交接设备');try{await this.openDebug(w);if(scene){await this.call('debug.apply',{runId:w.entries.at(-1)!.id,scenarioId:scene.id},w.id);w.seedScenarioIds=[scene.id];await this.save(w,'继续使用刚才的测试数据');}}catch(e){w.error=String(e);await this.save(w);throw e;}return this.get(key);});}
@@ -138,15 +192,17 @@ export class TestWorks {
  async verify(key:string,input:any){return this.change(key,async w=>{
   const goal=z.string().trim().min(1).max(24000).parse(input.goal);
   const seeds=z.array(z.string()).max(30).parse(input.seedScenarioIds??w.seedScenarioIds);
+  if((await this.store.get<Project>('projects',w.projectId)).platform!=='android'&&seeds.length)throw Error('该平台尚未接通 Mock；不能将规则当作已激活数据验证');
   for(const id of seeds)if((await this.store.get<Scenario>('scenarios',id)).projectId!==w.projectId)throw Error('数据不属于当前工作');
   const evidence=w.entries.filter(e=>e.kind==='debug').map(e=>e.id);
   await this.stop(w);w.goal=goal;w.seedScenarioIds=seeds;await this.save(w,'补充目标已保存，原运行保持可查');await this.launch(w,false,evidence);return this.get(key);
  });}
  async continue(key:string,input:any={}){return this.change(key,async w=>{
-  if(input.device){const selected=DeviceSchema.parse(input.device);if(w.allowAccountActions&&w.device?.id!==selected.id)throw Error('不能把测试账号授权转移到其他设备');w.device=selected;}
-  const current=await this.current(w),entry=w.entries.at(-1);
+  if(input.device){const selected=DeviceSchema.parse(input.device),project=await this.store.get<Project>('projects',w.projectId);if(selected.platform!==project.platform)throw Error('设备平台与当前哔哩哔哩客户端不匹配');if(w.allowAccountActions&&w.device?.id!==selected.id)throw Error('不能把测试账号授权转移到其他设备');w.device=selected;}
+  let current=await this.current(w);const entry=w.entries.at(-1);
   if(!w.device)throw Error('请选择测试设备');
   if(current?.status==='running')throw Error('工作仍在运行');
+  if((await this.cleanupIssues(w,current)).length){await this.stop(w);current=await this.current(w);}
   await this.reserve(w);
   try{
    if(entry?.kind==='mission'&&current?.status==='waiting_device'){if(w.buildId)await installAppBuild(this.store,w.buildId,w.projectId,w.device);await this.call('mission.resume',{missionId:entry.id,device:w.device},w.id);this.follow(w.id,entry.id);}
@@ -168,7 +224,8 @@ export class TestWorks {
  });}
  async rerun(key:string,input:any){return this.change(key,async w=>{
   const requested=input.missionId===undefined?undefined:z.string().parse(input.missionId);const entry=requested?w.entries.find(e=>e.kind==='mission'&&e.id===requested):[...w.entries].reverse().find(e=>e.kind==='mission');if(!entry||!w.device)throw Error('当前没有可复测的用例或设备');
-  if((await this.current(w))?.status==='running')throw Error('请先暂停当前设备操作');
+  const current=await this.current(w);if(current?.status==='running')throw Error('请先暂停当前设备操作');
+  if((await this.cleanupIssues(w,current)).length)await this.stop(w);
   const caseIds=input.caseIds===undefined?undefined:z.array(z.string()).min(1).parse(input.caseIds);
   await this.reserve(w);try{const next=await this.call('mission.replay',{missionId:entry.id,device:w.device,caseIds,allowAccountActions:w.allowAccountActions,authorizeTaskTools:true},w.id);w.entries.push({kind:'mission',id:next.id,at:new Date().toISOString(),label:'原条件复测'});w.control='automatic';delete w.error;await this.save(w,'新一次复测已启动');return this.get(key);}finally{this.release(w);}
  });}
@@ -188,10 +245,11 @@ export class TestWorks {
   w.entries.push({kind:'mission',id:next.id,at:new Date().toISOString(),label:'重新准备原始要求'});w.definitionStart=next.id;w.control='automatic';delete w.error;await this.save(w,'重新准备当前要求；旧设计与结果保留在历史中');if(w.candidateBuildId)this.follow(w.id,next.id);return this.get(key);
  });}
  async regress(input:any){
-  const v=z.object({referenceMissionId:z.string(),candidateBuildId:z.string().optional(),devices:z.array(DeviceSchema).min(1).max(20),allowAccountActions:z.boolean().default(false),authorizeTaskTools:z.literal(true)}).strict().parse(input);
+  const v=z.object({referenceMissionId:z.string(),candidateBuildId:z.string().optional(),devices:RegressionDevicesSchema,allowAccountActions:z.boolean().default(false),authorizeTaskTools:z.literal(true)}).strict().parse(input);
   const m=await this.store.get<Mission>('missions',v.referenceMissionId);
   requireBilibili(await this.store.get<Project>('projects',m.projectId));
   if(!m.executionPackageId)throw Error('请先选一项已完成数据准备的验证任务');
+  if(v.candidateBuildId&&(await this.store.get<Project>('projects',m.projectId)).platform!=='android')throw Error('当前仅 Android 支持从工作台安装待测版本');
   const now=new Date().toISOString(),work:TestWork={id:id('work'),projectId:m.projectId,title:'回归 · '+m.request.slice(0,48),goal:m.request,kind:'regression',createdAt:now,updatedAt:now,control:'automatic',device:v.devices[0],sourceIds:m.attachmentSourceIds??[],sampleIds:m.sampleIds??[],seedScenarioIds:m.scenarioIds,captureNetwork:m.captureNetwork,allowAccountActions:v.allowAccountActions,entries:[],events:[]};
   await this.store.put('test-works',work.id,work,true);
   try{const next=await this.call('version.run.start',{workId:work.id,referenceMissionId:m.id,devices:v.devices,candidateBuildId:v.candidateBuildId,allowAccountActions:v.allowAccountActions},work.id);work.entries.push({kind:'regression',id:next.id,at:now,label:'原条件版本回归'});await this.save(work,'自动复用原要求与数据，按检查点比较新结果');}

@@ -129,5 +129,5 @@ export async function missionReview(store:Store,key:string):Promise<MissionRevie
  const relatives=(await store.list<Mission>('missions')).filter(m=>m.projectId===mission.projectId&&(m.id===mission.parentMissionId||m.parentMissionId===mission.id)).map(m=>({id:m.id,createdAt:m.createdAt,status:m.status,verdict:m.verdict,parentMissionId:m.parentMissionId}));
  const analysis=mission.analysisId?await optional<MissionReview['analysis']>(store,'analyses',mission.analysisId):undefined;
  if(mission.analysisId&&!analysis)addGap(`需求分析 ${mission.analysisId} 缺失`);
- return{mission,analysis,items,counts,gaps:[...new Set([...gaps,...(suite?.coverage?.filter(c=>c.disposition==='deferred').map(c=>c.sourceId+'：'+c.reason)??[])])],explorationRuns:runs.filter(r=>(mission.discoveryRunIds??[]).includes(r.id)&&r.projectId===mission.projectId).map(r=>({id:r.id,at:r.startedAt,verdict:r.verdict})),replay,related:relatives};
+ return{mission,analysis,requirementCoverage:suite?.requirementCoverage,items,counts,gaps:[...new Set([...gaps,...(suite?.coverage?.filter(c=>c.disposition==='deferred').map(c=>c.sourceId+'：'+c.reason)??[])])],explorationRuns:runs.filter(r=>(mission.discoveryRunIds??[]).includes(r.id)&&r.projectId===mission.projectId).map(r=>({id:r.id,at:r.startedAt,verdict:r.verdict})),replay,related:relatives};
 }

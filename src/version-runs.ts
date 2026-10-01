@@ -1,14 +1,15 @@
+import {RegressionDevicesSchema} from './regression-devices.js';
 import {z} from 'zod';
 import {CodexVisualReviewer} from './visual-review.js';
 import {installAppBuild} from './app-builds.js';
 import {readFile} from 'node:fs/promises';
 import {Store,id,digest,bytesHash} from './store.js';
-import {DeviceSchema,type Device,type Project,type RunRecord,type CheckResult} from './contracts.js';
+import {type Device,type Project,type RunRecord,type CheckResult} from './contracts.js';
 import {readExecution} from './execution-package.js';
 import type {Mission} from './mission-contract.js';
 import type {Missions} from './missions.js';
 import type {HostSessions} from './sessions.js';
-import {recordReplay,runReplay} from './verified-replay.js';
+import {recordReplay,runReplay,replayOutcome,canReplanUnstartedReplay} from './verified-replay.js';
 
 export interface VersionRun {
  id:string;workId:string;projectId:string;referenceMissionId:string;devices:Device[];candidateBuildId?:string;gaps:string[];
@@ -83,8 +84,7 @@ export class VersionRuns {
  private active=new Map<string,{cancelled:boolean;done:Promise<void>;missions:Set<string>;runs:Set<string>;review?:AbortController}>();
  constructor(private store:Store,private missions:Missions,private sessions?:HostSessions){}
  async start(input:any){
-  const v=z.object({workId:z.string(),referenceMissionId:z.string(),candidateBuildId:z.string().optional(),devices:z.array(DeviceSchema).min(1).max(20),allowAccountActions:z.boolean().default(false)}).strict().parse(input);
-  if(new Set(v.devices.map(d=>d.id)).size!==v.devices.length)throw Error('不能重复分配同一台设备');
+  const v=z.object({workId:z.string(),referenceMissionId:z.string(),candidateBuildId:z.string().optional(),devices:RegressionDevicesSchema,allowAccountActions:z.boolean().default(false)}).strict().parse(input);
   const reference=await snapshots(this.store,v.referenceMissionId);
   if(['running','waiting_device'].includes(reference.mission.status))throw Error('参考任务仍在执行');
   if(v.devices.some(d=>d.platform!==reference.package.target.platform||d.status!=='device'))throw Error('回归设备的平台或连接状态不匹配');
@@ -112,18 +112,21 @@ export class VersionRuns {
      if(paths.length===reference.rows.filter(r=>caseIds.includes(r.caseId)).length&&paths.length){
       const fast:Mission={...reference.mission,id:id('mission'),workId:record.workId,ownerPid:process.pid,device,createdAt:new Date().toISOString(),status:'running',stage:'verifying',taskIds:[],discoveryRunIds:[],runIds:[],timeline:[],parentMissionId:reference.mission.id,summary:'直接执行已验证的语义路径，重新核对全部检查',verdict:'inconclusive'};delete fast.endedAt;delete fast.activeTaskId;
       record.missionIds.push(fast.id);await this.store.put('missions',fast.id,fast,true);await save();
+      let replan=false;
       try{
        for(const replay of paths){
         if(state.cancelled)break;
         const run=await runReplay(this.store,this.sessions,replay.id,device,false,async r=>{state.runs.add(r.id);fast.runIds.push(r.id);await this.store.put('missions',fast.id,fast);if(state.cancelled)throw Error('用户已暂停');});state.runs.delete(run.id);
+        if(fast.runIds.length===1&&!state.cancelled&&canReplanUnstartedReplay(run,await this.store.events(run.id))){replan=true;await this.store.event(run.id,'replay_handoff',{reason:'初始定位未派发动作，清理完成，转入原冻结用例的智能执行',referenceMissionId:record.referenceMissionId,caseIds});break;}
        }
        const results=await Promise.all(fast.runIds.map(k=>this.store.get<RunRecord>('runs',k)));
-       fast.verdict=results.some(r=>r.verdict==='failed')?'failed':results.length===paths.length&&results.every(r=>r.verdict==='passed')?'passed':'inconclusive';fast.status=state.cancelled?'cancelled':'completed';
+       Object.assign(fast,replayOutcome(results,paths.length,state.cancelled));
       }catch(error){fast.status='blocked';fast.summary='快速路径中断，保留现场：'+String(error);const results=await Promise.all(fast.runIds.map(k=>this.store.get<RunRecord>('runs',k)));fast.verdict=results.some(r=>r.verdict==='failed')?'failed':'inconclusive';}
       finally{if(caseIds.length!==cases.length&&fast.verdict==='passed'){fast.verdict='inconclusive';fast.summary='本设备只执行分配的检查；完整结果见版本回归任务';}fast.endedAt=new Date().toISOString();await this.store.put('missions',fast.id,fast);}
-      return;
+      if(!replan||state.cancelled)return;
      }
     }
+    if(state.cancelled)return;
     const child=await this.missions.replay(record.referenceMissionId,device,{caseIds,allowAccountActions,workId:record.workId});
     record.missionIds.push(child.id);state.missions.add(child.id);await save();
     if(state.cancelled)await this.missions.cancel(child.id).catch(()=>{});
@@ -132,7 +135,12 @@ export class VersionRuns {
    if(record.candidateBuildId){record.stage='installing';await save();for(const device of record.devices){if(state.cancelled)break;const busy=(await this.store.list<Mission>('missions')).some(m=>m.status==='running'&&m.device?.id===device.id);if(busy)throw Error('设备仍有其他自动验证，未安装测试包');await installAppBuild(this.store,record.candidateBuildId,record.projectId,device);}}
    record.stage='executing';await save();
    await execute(record.devices[0]!,exclusive.map(c=>c.id));
-   if(!state.cancelled)await Promise.all(record.devices.map((device,index)=>execute(device,independent.filter((_,i)=>i%record.devices.length===index).map(c=>c.id))));
+   if(!state.cancelled){
+    // Independent lanes may finish after a sibling fails. Keep ownership until all settle.
+    const outcomes=await Promise.allSettled(record.devices.map((device,index)=>execute(device,independent.filter((_,i)=>i%record.devices.length===index).map(c=>c.id))));
+    const failures=outcomes.flatMap((outcome,index)=>outcome.status==='rejected'?[`${record.devices[index]!.id}: ${outcome.reason instanceof Error?outcome.reason.message:String(outcome.reason)}`]:[]);
+    if(failures.length)throw Error('回归设备执行失败：'+failures.join('；'));
+   }
    record.stage='comparing';record.rows=await compareMissionRuns(this.store,record.referenceMissionId,record.missionIds);await save();
    for(const row of record.rows){
     if(state.cancelled)break;

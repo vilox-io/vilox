@@ -2,6 +2,7 @@ import {parseExactJSON} from './exact-json.js';
 import { readdir, readFile } from 'node:fs/promises';
 import type { NetworkFlow, RunEvent, RunRecord } from './contracts.js';
 import { Store } from './store.js';
+import {InterceptionFailureSchema,type InterceptionFailure} from './contracts.js';
 import { linkViewAdExposure, linkFeedAdExposure } from './ad-exposure.js';
 
 function fieldPaths(value:unknown,prefix='',depth=0):string[]{
@@ -20,6 +21,12 @@ export async function readTraffic(store:Store,runId:string):Promise<NetworkFlow[
     flows.push(parseExactJSON(await readFile(store.file('runs',runId,'network',file),'utf8')));
   }
   return flows.sort((a,b)=>a.startedAt.localeCompare(b.startedAt));
+}
+export async function readInterceptionFailures(store:Store,runId:string):Promise<InterceptionFailure[]>{
+ await store.get<RunRecord>('runs',runId);
+ let files:string[];
+ try{files=await readdir(store.file('runs',runId,'network'));}catch(e:any){if(e.code==='ENOENT')return [];throw e;}
+ return Promise.all(files.filter(f=>/^intercept_[a-f0-9]{24}\.json$/.test(f)).map(async file=>{const failure=InterceptionFailureSchema.parse(parseExactJSON(await readFile(store.file('runs',runId,'network',file),'utf8')));if(file!==`intercept_${failure.id}.json`)throw Error('TLS 诊断归档身份不匹配');return failure;}));
 }
 export function summarizeTraffic(flows:NetworkFlow[],events:RunEvent[]){
   const actions=events.filter(e=>['action_intent','host_session_started','case_started'].includes(e.type));
@@ -41,4 +48,4 @@ export function summarizeTraffic(flows:NetworkFlow[],events:RunEvent[]){
   return{total:flows.length,endpoints:[...groups.values()],requests,adExposureLinks:linkViewAdExposure(flows),feedAdExposureLinks:linkFeedAdExposure(flows),scope:'All HTTP(S) requests observed by this run proxy. Device-wide traffic; action correlation does not prove App ownership. Direct sockets, QUIC and pinned TLS can bypass or fail interception. Ad exposure links match View or injected feed identity to observed wise uploads; they are evidence, not a case verdict.'};
 }
 
-export async function trafficReport(store:Store,runId:string){return summarizeTraffic(await readTraffic(store,runId),await store.events(runId));}
+export async function trafficReport(store:Store,runId:string){const report=summarizeTraffic(await readTraffic(store,runId),await store.events(runId));return{...report,scope:report.scope+' TLS diagnostics record failure observations: scenarioId is active at failure-record time, not proof of the CONNECT origin scene or App ownership; legacy records without attribution do not establish origin either.',interceptionFailures:await readInterceptionFailures(store,runId)};}

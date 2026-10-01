@@ -16,6 +16,8 @@
 
 基础能力栈包含 Device 与 Wright，设备控制本身不依赖模型。当前完成度、源码对照和遗留平台问题见 [两层复核](docs/foundation/VELA-DEVICE-WRIGHT-REVIEW-20260928.md)。
 
+最新[进程崩溃与转发恢复验收](docs/foundation/DEVICE-CRASH-ACCEPTANCE-20260930.md)记录了 Android helper/WebView 转发的持久化所有权、接管时的精确清理，以及分配结果未确认时的明确阻断；旧会话不能恢复旧控件引用，未确认动作不会重放。
+
 ## 启动
 
 桌面用户打开 `Vela.app`。首次关联本地代码、所需 PB 描述文件和测试设备；使用已有 Codex CLI 登录，无需为宿主模式重复填写模型密钥。
@@ -39,6 +41,8 @@ node dist/cli.js mcp
 
 日常 Mock 不修改原始输入文件。版本回归保持原检查和数据条件，按实际检查点对照；共享参照不会被新结果自动覆盖。
 
+手动现场右侧的“WebView 页面”可读取当前 Android App 暴露的可调试页面。先明确选择页面、读取节点，再使用 CSS 定位条件点击或填写；空内容会清空文本。修改结果不确定时先受控恢复并核对当前页面，恢复不会重放动作。Shadow/iframe 使用明确的根路径；iOS/Harmony 当前没有此通道。源码、独立 SDK/CLI/MCP 与桌面包的实际验收及限制见 [共享接口](docs/foundation/WEBVIEW-PARITY-ACCEPTANCE-20260929.md)和[桌面面板](docs/foundation/DESKTOP-WEBVIEW-ACCEPTANCE-20260929.md)。
+
 ## 验证与打包
 
 ```sh
@@ -47,6 +51,8 @@ npm test
 npm run test:network
 npm run package:mac
 ```
+
+Mac 构建产物写入 `release/desktop/`。`npm run test:desktop-package` 验收该目录中的包；也可使用 `npm run test:desktop-package -- /absolute/path/Vela.app` 指定产物，使用 `VELA_DESKTOP_PACKAGE_REPORT` 指定报告路径。历史验收目录不会被默认打包命令覆盖。
 
 助手构建使用 Python 3.12、Android SDK 和 JDK。源码没有变化时无需反复更新手机助手。打包携带自己的设备助手、网络核心和编辑器资源，不要求启动旧自动化、Goblin、bmitmproxy 或 mobile-next。
 

@@ -117,6 +117,93 @@ func TestRequiredHostUnmatched(t *testing.T) {
 	}
 }
 
+func TestPinnedReplacementAndSchemaReloadKeepActiveRulesConsistent(t *testing.T) {
+	s, client := testService(t)
+	s.Registry = testRegistry(t)
+	hash := s.Registry.Hash
+	scene := Scene{ID: "pinned", Rules: []Rule{{ID: "pb", Host: "fixture.invalid", Path: "/example.Search/Find", Method: "POST", Protocol: "grpc", Mode: "replace", SchemaHash: hash, Body: json.RawMessage(`{"title":"pinned reply","count":"9223372036854775807"}`)}}}
+	if err := s.Activate(scene); err != nil {
+		t.Fatal(err)
+	}
+	wrong := scene
+	wrong.Rules = append([]Rule(nil), scene.Rules...)
+	wrong.Rules[0].SchemaHash = "stale"
+	if err := s.Activate(wrong); err == nil {
+		t.Fatal("stale schema accepted")
+	}
+	if s.Snapshot()["scenarioId"] != "pinned" {
+		t.Fatal("failed activation changed active scene")
+	}
+	file := filepath.Join(t.TempDir(), "changed.proto")
+	if err := os.WriteFile(file, []byte(`syntax="proto3";package other;message Msg{string value=1;}service Service{rpc Get(Msg)returns(Msg);}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LoadSchema(file); err == nil {
+		t.Fatal("active PB rules silently rebound to another schema")
+	}
+	if s.SchemaHash() != hash {
+		t.Fatal("rejected schema load changed registry")
+	}
+	request, err := s.Registry.Encode("/example.Search/Find", json.RawMessage(`{"query":"check"}`), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest("POST", "https://fixture.invalid/example.Search/Find", bytes.NewReader(request))
+	req.Header.Set("Content-Type", "application/grpc")
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := s.Registry.Decode(req.URL.Path, body, "", false)
+	if err != nil || !bytes.Contains(decoded, []byte(`"count":"9223372036854775807"`)) || res.ProtoMajor != 2 || res.Trailer.Get("grpc-status") != "0" {
+		t.Fatalf("pinned TLS/H2 replacement failed: %s %v", decoded, err)
+	}
+	if err := s.Activate(Scene{ID: "empty"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LoadSchema(file); err != nil {
+		t.Fatal(err)
+	}
+	if s.SchemaHash() == hash {
+		t.Fatal("schema did not change after deactivation")
+	}
+}
+
+func TestIdenticalSchemaLoadDoesNotMutateInflightRegistry(t *testing.T) {
+	s, _ := testService(t)
+	file := filepath.Join(t.TempDir(), "same.proto")
+	source := `syntax="proto3";package same;message Msg{string value=1;}service Service{rpc Get(Msg)returns(Msg);}`
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LoadSchema(file); err != nil {
+		t.Fatal(err)
+	}
+	registry := s.Registry
+	s.inflight = 1
+	defer func() { s.inflight = 0 }()
+	if err := s.LoadSchema(file); err != nil {
+		t.Fatal(err)
+	}
+	if s.Registry != registry {
+		t.Fatal("same descriptor replaced an in-use registry")
+	}
+	if err := os.WriteFile(file, []byte(source+`message Added{string other=1;}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LoadSchema(file); err == nil {
+		t.Fatal("different schema replaced an in-flight registry")
+	}
+	if s.Registry != registry {
+		t.Fatal("failed schema load mutated registry")
+	}
+}
+
 func TestFullArchiveSurvivesLiveWindowEviction(t *testing.T) {
 	s, client := testService(t)
 	dir := t.TempDir()

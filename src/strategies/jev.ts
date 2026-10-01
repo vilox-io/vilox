@@ -12,7 +12,8 @@ export async function createJevStrategy(options:JevOptions):Promise<ExecutionStr
  const url=new URL('../../services/strategies/jev/policy.mjs',import.meta.url).href;
  const {TypeSafePolicy}=await import(url),policy=new TypeSafePolicy(options);
  return {async decide(goal,snapshot,history,texts){
-  if(!snapshot.treeComplete||snapshot.treeError||snapshot.omittedElements)throw Error('Jev requires a complete, unomitted observation');
+  // Partial trees can supply positive action candidates; independent checks own absence/completion.
+  if(snapshot.treeError||snapshot.omittedElements||!snapshot.elements.length)throw Error('Jev requires usable, unomitted action candidates');
   const all=new Map(snapshot.elements.map(e=>[e.id,e])),paths=new Map<string,string>();
   const nodePath=(e:RuntimeElement,seen=new Set<string>()):string=>{
    if(paths.has(e.id))return paths.get(e.id)!;

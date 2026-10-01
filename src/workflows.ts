@@ -1,6 +1,7 @@
 import { aggregate, type RunRecord } from './contracts.js';
 import { Store, id } from './store.js';
 import { createScenario } from './scenarios.js';
+import {suiteNeedsNetworkEvidence} from './evidence-capabilities.js';
 import type { Device, MockRule, Project, Suite, Scenario, Verdict } from './contracts.js';
 
 export interface Workflow {
@@ -29,9 +30,9 @@ export class Workflows {
   }
   async start(input:{project:Project;sourceId:string;request:string;device:Device;suiteId?:string;scenarioIds?:string[];executionPackageId?:string;queueJobId?:string;rules:MockRule[];generateVariants:boolean;captureNetwork:boolean;coldStart:boolean}){
     if(input.project.model.kind!=='host')throw new Error('一键流程当前需要项目使用现有 Codex 入口');
-    if(!['android','ios'].includes(input.device.platform)||input.project.platform!==input.device.platform)throw new Error('一键流程当前支持 Android 与 iOS 模拟器 UI');
+    if(input.project.platform!==input.device.platform)throw new Error('设备与项目平台不匹配');
     if(input.device.status!=='device'||input.device.platform==='ios'&&input.device.kind!=='simulator')throw new Error('设备未就绪');
-    if(input.device.platform==='ios'&&(input.captureNetwork||input.rules.length||input.scenarioIds?.length))throw new Error('iOS 模拟器仅支持无网络采集的界面用例；网络与 Mock 尚未接通');
+    if(input.device.platform!=='android'&&(input.captureNetwork||input.rules.length||input.scenarioIds?.length||input.generateVariants))throw new Error(`${input.device.platform} 当前仅支持无网络采集的界面用例；网络与 Mock 尚未接通`);
     if(this.deviceReserved(input.device.id,input.queueJobId))throw new Error('所选设备已由任务队列预留');
     if(this.starting.has(input.device.id))throw new Error('该设备的验证任务正在启动');
     this.starting.add(input.device.id);
@@ -65,6 +66,7 @@ export class Workflows {
       w.suiteIds=planned.suiteIds??[];await this.save(w);
       if(w.suiteIds.length!==1)throw new Error('自动流程需要一个包含全部用例的计划');
       const suite=await this.store.get<Suite>('suites',w.suiteIds[0]!);
+      if(!w.captureNetwork&&suiteNeedsNetworkEvidence(suite))throw new Error('固定用例需要网络证据，当前执行未启用抓包；不能以空流量判定通过');
       if(w.preparedScenarioIds?.length){
         const scenes=await Promise.all(w.preparedScenarioIds.map(key=>this.store.get<Scenario>('scenarios',key)));
         if(scenes.some(scene=>scene.projectId!==suite.projectId||!scene.caseIds.length||scene.caseIds.some(key=>!suite.cases.some(testCase=>testCase.id===key))))throw new Error('冻结 Mock 场景与当前队列用例不匹配');

@@ -5,6 +5,46 @@ import os from 'node:os';
 import path from 'node:path';
 import {Store} from '../store.js';
 import { startServer } from '../server.js';
+import {ActionRejectedError} from '@vela/device/integration';
+import net from 'node:net';
+
+for(const prefix of ['', 'GET / HTTP/1.1\r\nHost:'])test(`server closes an accepted connection before any HTTP request (${prefix?'partial headers':'preconnect'})`,async()=>{
+ const app=await startServer(await mkdtemp(path.join(os.tmpdir(),'vela-http-preconnect-')));
+ const accepted=new Promise<void>(resolve=>app.server.once('connection',()=>resolve()));
+ const socket=net.connect(Number(new URL(app.url).port),'127.0.0.1');let stopping:Promise<void>|undefined;
+ try{
+  await new Promise<void>((resolve,reject)=>{socket.once('connect',resolve);socket.once('error',reject);});await accepted;
+  if(prefix)socket.write(prefix);
+  let closed=false;stopping=app.close().then(()=>{closed=true;});
+  const deadline=Date.now()+1000;while(!closed&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(closed,true,'unused HTTP connections must not hold desktop shutdown or its workspace lease');
+  assert.equal(app.server.listening,false);
+ }finally{socket.destroy();await(stopping??app.close());}
+});
+
+test('HTTP actions expose proven pre-dispatch rejection without classifying uncertain errors by message',async()=>{
+ const app=await startServer(await mkdtemp(path.join(os.tmpdir(),'vela-http-action-outcome-')));
+ const original=app.service.call.bind(app.service);
+ try{
+  app.service.call=async(method,input)=>{if(method==='fixture.reject')throw new ActionRejectedError('Target changed');if(method==='fixture.unknown')throw Error('ACTION_REJECTED no mutation dispatched');return original(method,input);};
+  const call=async(method:string)=>{const response=await fetch(app.url+'/api/call',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+app.token},body:JSON.stringify({method})});assert.equal(response.status,400);return await response.json() as any;};
+  assert.deepEqual(await call('fixture.reject'),{error:'Target changed',code:'ACTION_REJECTED',dispatched:false});
+  assert.deepEqual(await call('fixture.unknown'),{error:'ACTION_REJECTED no mutation dispatched'});
+ }finally{app.service.call=original;await app.close();}
+});
+
+test('contract section reads preserve exact schemas and reject unknown or empty selections',async()=>{
+ const app=await startServer(await mkdtemp(path.join(os.tmpdir(),'vela-contract-sections-')));
+ try{
+  const call=async(sections?:unknown)=>{const response=await fetch(app.url+'/api/call',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+app.token},body:JSON.stringify({method:'contracts',input:sections===undefined?{}:{sections}})});return{status:response.status,data:await response.json() as any};};
+  const full=await call();assert.equal(full.status,200);
+  for(const key of Object.keys(full.data)){
+   const selected=await call([key]);assert.equal(selected.status,200);assert.deepEqual(selected.data,{[key]:full.data[key]});
+  }
+  assert.deepEqual((await call(['suite','analysis'])).data,{suite:full.data.suite,analysis:full.data.analysis});
+  for(const invalid of [[],['invented'],['suite','suite'],'suite'])assert.equal((await call(invalid)).status,400);
+ }finally{await app.close();}
+});
 
 test('local service requires token, rejects foreign origins and preserves source coverage',async()=>{
  const app=await startServer(await mkdtemp(path.join(os.tmpdir(),'mtest-api-')));
@@ -20,6 +60,10 @@ test('local service requires token, rejects foreign origins and preserves source
   const suite={id:'s',title:'s',projectId:'p',sourceHash:source.hash,sourceName:source.name,createdAt:new Date().toISOString(),cases:[{id:'c',title:'c',goal:'open',steps:['open'],sourceIds:['text'],checks:[{id:'check',kind:'ui_text',description:'show title'}]}],coverage:[]};
   assert.equal((await call('suite.import',{sourceId:source.sourceId,suite})).status,400);
   suite.coverage=[{sourceId:'text',caseIds:['c'],reason:'mapped'}] as any;
+  const invalid={...suite,id:'missing-selector',cases:[{...suite.cases[0],checks:[{id:'input',kind:'ui_element',description:'search is editable',target:'search input',elementState:'editable',expected:true}]}]};
+  const rejected=await call('suite.import',{sourceId:source.sourceId,suite:invalid});
+  assert.equal(rejected.status,400);assert.match(rejected.data.error,/explicit elementSelector/);
+  assert.equal((await app.service.store.list('suites')).some((item:any)=>item.id===invalid.id),false);
   assert.equal((await call('suite.import',{sourceId:source.sourceId,suite})).status,200);
   assert.equal((await call('suite.import',{sourceId:source.sourceId,suite})).status,400);
  }finally{await app.close();}

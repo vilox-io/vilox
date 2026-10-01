@@ -3,6 +3,10 @@ import {Store} from '../store.js';import {ProjectSchema,RuleSchema} from '../con
 async function setup(){const s=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-library-')));await s.init();const w=await ensureBilibiliWorkspace(s);return{s,p:w.projects[0]!}}
 test('Bilibili workspace creates known clients without touching historical generic projects',async()=>{
  const {s,p}=await setup();assert.equal(p.appId,'tv.danmaku.bili');await s.put('projects','other',ProjectSchema.parse({id:'other',name:'old',appId:'other.app'}));assert.equal((await ensureBilibiliWorkspace(s)).projects.length,1);assert.ok(await s.get('projects','other'));await assert.rejects(configureBilibili(s,{projectId:p.id,targetId:'ios'}),/客户端身份/);
+ const harmony=await configureBilibili(s,{targetId:'harmony'});assert.equal(harmony.appId,'yylx.danmaku.bili');assert.equal(harmony.platform,'harmony');
+ assert.equal((await ensureBilibiliWorkspace(s)).projects.length,2);
+ await assert.rejects(configureBilibili(s,{targetId:'harmony',context:'overwrite'}),/已存在/);
+ assert.equal((await s.get<any>('projects',harmony.id)).context,'');
 });
 test('scene versions and verified bundles survive another local workspace without rewriting originals',async()=>{
  const {s,p}=await setup();const scene=createScenario(p.id,'title',[RuleSchema.parse({id:'rule',host:'app.bilibili.com',path:'/x/v2/feed/index',method:'GET',body:{data:{items:[]}}})]);await s.put('scenarios',scene.id,scene,true);

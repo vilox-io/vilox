@@ -1,7 +1,7 @@
 import {parseExactJSON,exactNumberLiteral} from './exact-json.js';
 import {selectElements} from '@vela/device/selectors';
 import { isDeepStrictEqual } from 'node:util';
-import type { Check, CheckResult, NetworkFlow, Observation } from './contracts.js';
+import type { Check, CheckResult, NetworkObservation, Observation } from './contracts.js';
 import { getField } from './scenarios.js';
 import { linkViewAdExposure, linkFeedAdExposure } from './ad-exposure.js';
 
@@ -20,7 +20,7 @@ export function matchesEndpoint(raw:string,target:string):boolean {
     return url.host===wanted.host&&url.pathname===wanted.pathname&&(!wanted.search||url.search===wanted.search);
   }catch{return false;}
 }
-export function evaluate(check:Check,observation:Observation|undefined,network:{flows:NetworkFlow[];inflight:number;droppedFlows:number;observedRequestsComplete?:boolean;archiveError?:string}|undefined):CheckResult {
+export function evaluate(check:Check,observation:Observation|undefined,network:NetworkObservation|undefined):CheckResult {
   const base={checkId:check.id,description:check.description,expected:check.expected,evidenceIds:[] as string[]};
   if(check.kind==='visual')return{...base,verdict:'inconclusive',reason:'需要独立视觉模型或人工证据审核'};
   if(check.kind==='ui_geometry'){
@@ -34,6 +34,11 @@ export function evaluate(check:Check,observation:Observation|undefined,network:{
     return{...base,actual:{bounds:a,relativeBounds:b,relation,tolerancePx:t},evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'可见控件边界满足指定几何关系':'控件边界不满足指定几何关系'};
   }
   if(check.kind==='ui_text'||check.kind==='ui_element'||check.kind==='foreground'){
+    if(check.kind!=='ui_element'){
+      const expected=check.operator==='absent'?check.target:check.expected??check.target;
+      if(check.expected!==undefined&&typeof check.expected!=='string'||typeof expected!=='string'||!expected.trim()||!['equals','contains','absent'].includes(check.operator))return{...base,verdict:'blocked',reason:'检查定义有误：文本/前台检查需要非空字符串与文本运算符，不能以布尔值代替文本预期'};
+    }
+    if(check.kind==='ui_element'&&check.expected!==undefined&&typeof check.expected!=='boolean')return{...base,verdict:'blocked',reason:'检查定义有误：元素存在性或状态预期必须是布尔值'};
     if(!observation)return{...base,verdict:'blocked',reason:'缺少设备观察'};
     if((check.kind==='ui_text'||check.kind==='ui_element')&&observation.treeError)return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'UI 树采集失败，不能证明文本存在或缺失'};
     const negative=check.operator==='absent'||(check.kind==='ui_element'&&!check.elementState&&check.expected===false);
@@ -46,9 +51,18 @@ export function evaluate(check:Check,observation:Observation|undefined,network:{
     }
     const values=check.kind==='foreground'?[observation.appId]:observation.elements.filter(e=>e.visible!==false).flatMap(e=>check.textSource==='text'?[e.text]:check.textSource==='description'?[e.description]:[e.text,e.description]).filter(Boolean);
     const matched=check.operator==='absent'?!values.some(v=>v.includes(check.target)):values.some(v=>compare(v,check.expected??check.target,check.operator));
+    if(check.kind==='ui_text'&&check.textSource!=='description'&&(check.operator==='absent'?matched:!matched)&&observation.elements.some(e=>e.visible!==false&&e.textAvailable===false&&!e.password))
+      return{...base,actual:values,evidenceIds:[observation.id],verdict:'inconclusive',reason:'部分可见控件的原生文本不可读取，不能据此断言所需文本缺失'};
     return{...base,actual:values,evidenceIds:[observation.id],verdict:matched?'passed':'failed',reason:matched?'当前观察满足检查':'当前观察与预期不一致'};
   }
   if(!network)return{...base,verdict:'blocked',reason:'未接入本次运行的网络采集'};
+  const failureHosts=check.kind==='view_ad_exposure'?['grpc.biliapi.net','cm.bilibili.com']:check.kind==='feed_ad_exposure'?['app.bilibili.com','cm.bilibili.com']:check.target.startsWith('/')||!check.target||check.kind==='mock_hit'?undefined:(()=>{try{return[new URL(check.target.includes('://')?check.target:'https://'+check.target).host]}catch{return undefined}})();
+  const failures=network.interceptionFailures?.filter(f=>{if(!f.host||!failureHosts)return true;try{return failureHosts.includes(new URL('https://'+f.host).host)}catch{return true}})??[];
+  // Missing connections can invalidate exact/upper counts and field assertions,
+  // but cannot undo a lower bound already proved by captured evidence.
+  const provedLowerBound=check.kind==='mock_hit'&&(check.operator==='gte'||check.expected===undefined)&&network.flows.some(f=>f.ruleId===(check.ruleId??check.target)&&f.complete&&!f.error)&&(check.expected===undefined||compare(network.flows.filter(f=>f.ruleId===(check.ruleId??check.target)&&f.complete&&!f.error).length,check.expected,check.operator))
+    ||check.kind==='network_count'&&check.operator==='gte'&&compare(network.flows.filter(f=>matchesEndpoint(f.url,check.target)&&(!check.ruleId||f.ruleId===check.ruleId)).length,check.expected,check.operator);
+  if((network.droppedInterceptionFailures||failures.length)&&!provedLowerBound)return{...base,actual:{interceptionFailures:failures,droppedInterceptionFailures:network.droppedInterceptionFailures},evidenceIds:failures.map(f=>'intercept_'+f.id),verdict:'inconclusive',reason:'相关 TLS 连接在请求解码前失败，不能用缺失流量验收网络或广告事件；请核对证书信任与连接诊断'};
   if(check.kind==='view_ad_exposure'){
     const viewUrl='https://grpc.biliapi.net/bilibili.app.viewunite.v1.View/View';
     const wiseUrl='https://cm.bilibili.com/cm/api/fees/wise';

@@ -1,0 +1,11 @@
+{
+  "name": "@vela/cli",
+  "version": "0.3.0",
+  "type": "module",
+  "description": "Vela device control and test CLI, independent of the desktop workbench",
+  "license": "UNLICENSED",
+  "bin": {"vela": "bin/vela.mjs"},
+  "files": ["bin", "README.md"],
+  "engines": {"node": ">=22"},
+  "dependencies": {"@vela/device": "0.3.0", "@vela/wright": "0.3.0"}
+}

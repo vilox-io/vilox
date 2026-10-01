@@ -15,6 +15,9 @@ test('CLI human commands preserve explicit waits, launch policy and bounded swip
  const clear=await compileDeviceCommand(['clear','--session-id','s','--class','android.widget.EditText']);assert.equal(clear.params?.input.steps[0].text,'');
  const swipe=await compileDeviceCommand(['swipe','--session-id','s','--direction','up']);assert.equal(swipe.params?.input.steps[0].fromY,.75);assert.equal(swipe.params?.input.steps[0].toY,.25);
  const open=await compileDeviceCommand(['open','--device','phone','--app','tv.danmaku.bili','--timeout','2500']);assert.equal(open.params?.startupTimeoutMs,2500);assert.equal(open.params?.launch,'reuse');
+ const harmony=await compileDeviceCommand(['open','--device','harmony-sim','--app','dev.vela.demo']);assert.equal(harmony.params?.appId,'dev.vela.demo');
+ await assert.rejects(compileDeviceCommand(['open','--device','harmony-sim','--app','dev.vela.demo','--harmony-control','unknown']));
+ await assert.rejects(compileDeviceCommand(['open','--device','harmony-sim','--app','dev.vela.demo','--harmony-control','testkit']));
  const wait=await compileDeviceCommand(['wait','--session-id','s','--text','完成','--timeout','700']);assert.equal(wait.params?.input.timeoutMs,700);
 });
 test('structured CLI results distinguish unknown mutations from rejection and completion',async()=>{
