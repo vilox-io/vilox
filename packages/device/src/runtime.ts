@@ -1,7 +1,10 @@
+import {AppFileSourceStore} from './app-file-sources.js';
+import {AppFilePushLedger,validateAppFilePushOutcome} from './app-file-push-ledger.js';
+import {NativeAppFilePushRejected} from './app-file-push-contract.js';
 import {validateAppFilePullOutcome,validateAppFilePullChunk,validatePendingAppFilePullOutcomes} from './app-file-pull-store.js';
 import {validateAppFileMutationOutcome} from './app-file-mutation-ledger.js';
 import {NativeAppFileMutationRejected} from './app-file-mutations.js';
-import {AppLogRequest,AppLogCancelledError,validateAppLogCapture} from './app-logs.js';
+import {AppLogRequest,AppLogCancelledError,validateAppLogCapture,AppLogCaptureId} from './app-logs.js';
 import {AppFileCancelledError,validateAppFileCapture} from './app-files.js';
 import {AppFilePreparation,AppFileRelease} from './app-files-contract.js';
 import {createHash} from 'node:crypto';
@@ -29,7 +32,7 @@ interface SnapshotRecord {native:Observation;public:RuntimeSnapshot;refs:Map<str
 interface RuntimeSession {
   info:DeviceSessionInfo;driver:Driver;lock:DeviceLock;tail:Promise<unknown>;
   snapshots:Map<string,SnapshotRecord>;current?:SnapshotRecord;nextRef:number;
-  readAbort?:AbortController;cancelled:boolean;cancelEpoch:number;closing:boolean;dispatchStarted:boolean;pendingNative:Set<Promise<unknown>>;nativeCalls:number;deadline?:number;closingPromise?:Promise<DeviceSessionInfo>;
+  readAbort?:AbortController;activeLogCapture?:string;cancelled:boolean;cancelEpoch:number;closing:boolean;dispatchStarted:boolean;pendingNative:Set<Promise<unknown>>;nativeCalls:number;deadline?:number;closingPromise?:Promise<DeviceSessionInfo>;
 }
 export interface RuntimeOptions {
   discover?:()=>Promise<Device[]>;
@@ -301,10 +304,10 @@ export class DeviceRuntime {
       if(previous){if(previous.requestHash!==requestHash)throw new DeviceRuntimeError('REQUEST_REUSED','同一请求编号不能更换操作内容');return previous;}
       if(cancelEpoch!==s.cancelEpoch)throw new DeviceRuntimeError('CANCELLED','排队操作已取消，未派发新的设备指令');
       if(s.closing||s.info.state==='closed'||s.info.state==='closing')throw new DeviceRuntimeError('SESSION_CLOSED','设备会话正在结束或已结束');
-      if(s.pendingNative.size&&!['files_pending','files_outcome','files_pull_pending','files_pull_outcome','files_pull_chunk'].includes(method))throw new DeviceRuntimeError('NATIVE_PENDING','上次底层操作尚未返回，禁止发起新的设备指令');
-      if(!['files_release','files_mutate','files_pending','files_outcome','files_ack','files_pull','files_pull_pending','files_pull_outcome','files_pull_chunk','files_pull_ack','files_pull_remove'].includes(method))s.driver.assertQuiescent?.();
-      if(s.info.state==='needs_recovery'&&!['recover','files_release','files_pending','files_outcome','files_ack','files_pull_pending','files_pull_outcome','files_pull_chunk','files_pull_ack','files_pull_remove'].includes(method))throw new DeviceRuntimeError('RECOVERY_REQUIRED','上次结果未确认，请先恢复并重新观察');
-      const previousRecovery=['files_release','files_pending','files_outcome','files_ack','files_pull_pending','files_pull_outcome','files_pull_chunk','files_pull_ack','files_pull_remove'].includes(method)&&s.info.state==='needs_recovery',previousError=s.info.error;
+      if(s.pendingNative.size&&!['files_pending','files_outcome','files_push_pending','files_push_outcome','files_source_status','files_pull_pending','files_pull_outcome','files_pull_chunk'].includes(method))throw new DeviceRuntimeError('NATIVE_PENDING','上次底层操作尚未返回，禁止发起新的设备指令');
+      if(!['files_release','files_mutate','files_pending','files_outcome','files_ack','files_pull','files_push_pending','files_push_outcome','files_source_status','files_pull_pending','files_pull_outcome','files_pull_chunk','files_pull_ack','files_pull_remove','files_push','files_push_ack','files_push_cleanup','files_source_begin','files_source_write','files_source_seal','files_source_remove'].includes(method))s.driver.assertQuiescent?.();
+      if(s.info.state==='needs_recovery'&&!['recover','files_release','files_pending','files_outcome','files_ack','files_push_pending','files_push_outcome','files_source_status','files_pull_pending','files_pull_outcome','files_pull_chunk','files_pull_ack','files_pull_remove','files_push_ack','files_push_cleanup','files_source_begin','files_source_write','files_source_seal','files_source_remove'].includes(method))throw new DeviceRuntimeError('RECOVERY_REQUIRED','上次结果未确认，请先恢复并重新观察');
+      const previousRecovery=['files_release','files_pending','files_outcome','files_ack','files_push_pending','files_push_outcome','files_source_status','files_pull_pending','files_pull_outcome','files_pull_chunk','files_pull_ack','files_pull_remove','files_push_ack','files_push_cleanup','files_source_begin','files_source_write','files_source_seal','files_source_remove'].includes(method)&&s.info.state==='needs_recovery',previousError=s.info.error;
       s.cancelled=false;s.dispatchStarted=false;s.nativeCalls=0;s.deadline=undefined;s.info.state='busy';s.info.operation=method;s.info.updatedAt=timestamp();
       const receipt:OperationReceipt={id:requestId,sessionId,method,requestHash,status:'started',startedAt:timestamp()};
       try{await this.journal.session(s.info);await this.journal.operation(receipt);}
@@ -318,11 +321,11 @@ export class DeviceRuntime {
         else if(method==='webview')receipt.result=await this.webview(s,input);
         else if(method==='logs'){
           const options=AppLogRequest.parse(input);if(!s.driver.logs)throw new ActionRejectedError('当前驱动没有 App 日志通道');
-          const abort=new AbortController();s.readAbort=abort;
+          const abort=new AbortController();s.readAbort=abort;s.activeLogCapture=options.captureId;
           try{receipt.result=await this.native(s,'App 日志读取',async()=>{
             try{return validateAppLogCapture(await s.driver.logs!(s.info.appId,options,abort.signal),s.info.appId,s.info.device.platform,options);}
-            finally{if(s.readAbort===abort)s.readAbort=undefined;}
-          });}
+            finally{if(s.readAbort===abort){s.readAbort=undefined;s.activeLogCapture=undefined;}}
+          },performance.now()+options.timeoutMs,options.mode==='follow'?options.timeoutMs:this.nativeTimeoutMs);}
           catch(error){abort.abort();if(!s.pendingNative.size&&s.readAbort===abort)s.readAbort=undefined;if(error instanceof AppLogCancelledError)throw new DeviceRuntimeError('CANCELLED',error.message);throw error;}
         }
         else if(method==='files'){
@@ -393,6 +396,32 @@ export class DeviceRuntime {
             }catch(error){abort.abort();if(!s.pendingNative.size&&s.readAbort===abort)s.readAbort=undefined;throw error;}
           }
         }
+        else if(method.startsWith('files_source_')){
+          const scope={deviceId:s.info.device.id,appId:s.info.appId,platform:s.info.device.platform as 'android'|'ios'|'harmony'},store=new AppFileSourceStore(scope);
+          if(method==='files_source_begin')receipt.result=await store.begin(operationInputs.files_source_begin.parse(input));
+          else if(method==='files_source_write')receipt.result=await store.write(operationInputs.files_source_write.parse(input));
+          else if(method==='files_source_seal')receipt.result=await store.seal(operationInputs.files_source_seal.parse(input).sourceId);
+          else if(method==='files_source_status')receipt.result={source:await store.status(operationInputs.files_source_status.parse(input).sourceId)};
+          else if(method==='files_source_remove'){
+            const {sourceId}=operationInputs.files_source_remove.parse(input);if((await new AppFilePushLedger(scope).pending()).some(v=>v.request.sourceId===sourceId))throw new ActionRejectedError('A retained upload still owns this source; inspect and acknowledge first');receipt.result=await store.remove(sourceId);
+          }
+        }
+        else if(['files_push','files_push_pending','files_push_outcome','files_push_ack','files_push_cleanup'].includes(method)){
+          const scope={deviceId:s.info.device.id,appId:s.info.appId,platform:s.info.device.platform as 'android'|'ios'|'harmony'};
+          if(method==='files_push_pending'){
+            operationInputs.files_push_pending.parse(input);if(!s.driver.pendingFilePushes)throw new ActionRejectedError('当前驱动没有上传回执');const values=(await s.driver.pendingFilePushes(s.info.appId)).map(v=>validateAppFilePushOutcome(v,scope));if(values.some(v=>!['intent','unknown'].includes(v.state)||v.acknowledgedAt)||new Set(values.map(v=>v.request.transferId)).size!==values.length)throw Error('Invalid pending upload inventory');receipt.result={outcomes:values};
+          }else if(method==='files_push_outcome'){
+            const {transferId}=operationInputs.files_push_outcome.parse(input);if(!s.driver.filePushOutcome)throw new ActionRejectedError('当前驱动没有上传回执查询');const raw=await s.driver.filePushOutcome(s.info.appId,transferId),outcome=raw?validateAppFilePushOutcome(raw,scope):undefined;if(outcome&&outcome.request.transferId!==transferId)throw Error('Foreign upload outcome');receipt.result={outcome};
+          }else if(method==='files_push_cleanup'){
+            const {transferId}=operationInputs.files_push_cleanup.parse(input);if(!s.driver.cleanupFilePush)throw new ActionRejectedError('当前驱动没有上传产物清理');s.dispatchStarted=true;const value=validateAppFilePushOutcome(await this.native(s,'清理原上传产物',()=>s.driver.cleanupFilePush!(s.info.appId,transferId)),scope);if(value.request.transferId!==transferId||!value.artifactsRemovedAt)throw Error('Upload cleanup did not retain original outcome');receipt.result=value;
+          }else if(method==='files_push_ack'){
+            const {transferId,acceptUnknown}=operationInputs.files_push_ack.parse(input);if(!s.driver.acknowledgeFilePush)throw new ActionRejectedError('当前驱动没有上传撤销确认');s.dispatchStarted=true;const value=validateAppFilePushOutcome(await this.native(s,'确认原上传资源撤销',()=>s.driver.acknowledgeFilePush!(s.info.appId,transferId,acceptUnknown)),scope);if(value.request.transferId!==transferId||!value.acknowledgedAt)throw Error('Upload acknowledgment did not retain original result');receipt.result=value;
+          }else{
+            const {request}=operationInputs.files_push.parse(input);if(!s.driver.pushFile)throw new ActionRejectedError('当前驱动没有 App 上传通道');const abort=new AbortController();s.readAbort=abort;s.dispatchStarted=true;
+            try{const outcome=validateAppFilePushOutcome(await this.native(s,'主机到 App 文件上传',async()=>{try{return await s.driver.pushFile!(s.info.appId,request,abort.signal);}finally{if(s.readAbort===abort)s.readAbort=undefined;}},performance.now()+request.timeoutMs,request.timeoutMs),scope,request);receipt.result=outcome;if(outcome.state==='rejected')throw new NativeAppFilePushRejected(outcome.nativeCode);if(outcome.state!=='completed')throw new DeviceRuntimeError('FILE_PUSH_OUTCOME_UNKNOWN','上传结果未确认；按原编号查回并确认，不会重复上传',true);}
+            catch(error){abort.abort();if(!s.pendingNative.size&&s.readAbort===abort)s.readAbort=undefined;throw error;}
+          }
+        }
         else if(method==='files_prepare'||method==='files_release'){
           const preparing=method==='files_prepare',options=operationInputs[method].parse(input);
           if(preparing?!s.driver.prepareFiles:!s.driver.releaseFiles)throw new ActionRejectedError('当前驱动没有显式 App 文件工具生命周期');
@@ -432,6 +461,7 @@ export class DeviceRuntime {
     try{return await run;}finally{this.requests.delete(key);}
   }
 
+  cancelLogs(sessionId:string,captureId:string){const s=this.session(sessionId);AppLogCaptureId.parse(captureId);if(s.info.operation!=='logs'||s.activeLogCapture!==captureId||!s.readAbort)throw new DeviceRuntimeError('LOG_CAPTURE_NOT_ACTIVE','该编号没有活跃日志采集，未取消其他操作');s.readAbort.abort();return{captureId,cancelRequested:true};}
   cancel(sessionId:string){const s=this.session(sessionId);s.cancelEpoch++;s.cancelled=true;s.readAbort?.abort();return{sessionId,cancelRequested:true,operation:s.info.operation,note:'已派发的系统动作不能撤销；后续步骤停止'};}
   async close(sessionId:string){
     if(!this.sessions.has(sessionId)){

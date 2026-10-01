@@ -26,8 +26,9 @@ const commands:Record<string,{options:string[];usage:string}>={
  batch:{options:[...sessionOptions,'request','file'],usage:'batch [--session NAME] --file plan.json'},
  act:{options:[...sessionOptions,'request','file'],usage:'act [--session NAME] --file action.json (snapshot-bound low-level action)'},
  webview:{options:[...sessionOptions,'request','target','expected-url','selector','value','root-path'],usage:'webview list|inspect|click|fill [--session NAME] [--target ID] [--expected-url URL --selector CSS] [--value TEXT] [--root-path JSON] (debuggable Android App WebView)'},
- logs:{options:[...sessionOptions,'request','seconds','timeout','max-bytes','max-entries'],usage:'logs [--session NAME] [--seconds 10] [--timeout 5000] [--max-bytes 65536] [--max-entries 200] (selected App main process only)'},
- files:{options:[...sessionOptions,'request','path','timeout','max-bytes','max-entries','mutation-id','parents','recursive','accept-unknown','transfer-id','offset'],usage:'files prepare|release|list|read|mkdir|remove|pending|outcome|ack|pull|pull-pending|pull-outcome|pull-ack|pull-chunk|pull-remove [--path RELATIVE_PATH] [--mutation-id ID --timeout MS --parents true|false or --recursive true|false; ack requires --accept-unknown true] [--transfer-id ID; pull requires --path RELATIVE_PATH --timeout MS; pull-chunk requires --offset DECIMAL --max-bytes 1..65536; pull-ack requires --accept-unknown true] [--session NAME] [--timeout MS] [--max-bytes 65536] [--max-entries 200] (Android/Harmony Simulator requires explicit prepare; iOS Simulator needs no App staging)'},
+ 'logs-cancel':{options:[...sessionOptions,'capture-id'],usage:'logs-cancel --capture-id logs_HEX [--session NAME]'},
+ logs:{options:[...sessionOptions,'request','mode','capture-id','duration','seconds','timeout','max-bytes','max-entries'],usage:'logs [--session NAME] [--mode recent|follow; follow requires --capture-id ID --duration 1000..120000 --timeout MS] [--seconds 10] [--timeout 5000] [--max-bytes 65536] [--max-entries 200] (selected App main process only)'},
+ files:{options:[...sessionOptions,'request','path','timeout','max-bytes','max-entries','mutation-id','parents','recursive','accept-unknown','transfer-id','offset','source-id','source-file','mode','publication','bytes','sha256'],usage:'files prepare|release|list|read|mkdir|remove|pending|outcome|ack|pull|pull-pending|pull-outcome|pull-ack|pull-chunk|pull-remove|push|push-pending|push-outcome|push-ack|push-cleanup|source-import|source-status|source-remove [--source-id ID --source-file HOST_FILE; push requires --source-id ID --bytes DECIMAL --sha256 HEX --mode create|replace --publication atomic|direct --transfer-id ID --path RELATIVE --timeout MS] [--path RELATIVE_PATH] [--mutation-id ID --timeout MS --parents true|false or --recursive true|false; ack requires --accept-unknown true] [--transfer-id ID; pull requires --path RELATIVE_PATH --timeout MS; pull-chunk requires --offset DECIMAL --max-bytes 1..65536; pull-ack requires --accept-unknown true] [--session NAME] [--timeout MS] [--max-bytes 65536] [--max-entries 200] (Android/Harmony Simulator requires explicit prepare; iOS Simulator needs no App staging)'},
  recover:{options:[...sessionOptions,'request','timeout'],usage:'recover [--session NAME] [--timeout MS]'},cancel:{options:[...sessionOptions],usage:'cancel [--session NAME]'},
  close:{options:[...sessionOptions],usage:'close [--session NAME]'},history:{options:[...sessionOptions],usage:'history [--session NAME]'},
  daemon:{options:[],usage:'daemon start|stop'},mcp:{options:[],usage:'mcp'},help:{options:[],usage:'help [COMMAND]'},
@@ -35,7 +36,7 @@ const commands:Record<string,{options:string[];usage:string}>={
 const globalOptions=['home','format','json','help'];
 const stringOptions=[...new Set([...globalOptions,...Object.values(commands).flatMap(c=>c.options)])].filter(x=>!['help','image','full','json'].includes(x));
 export interface SessionBinding {name:string;owner:string}
-export interface DeviceCommand {binding?:SessionBinding;daemonAction?:'start'|'stop';output?:string;command:string;root:string;format:'json'|'text';method?:string;params?:Record<string,any>;help?:string}
+export interface DeviceCommand {binding?:SessionBinding;daemonAction?:'start'|'stop';output?:string;sourceFile?:string;command:string;root:string;format:'json'|'text';method?:string;params?:Record<string,any>;help?:string}
 export function deviceHelp(command?:string){
  if(command&&command!=='help'){
   if(!commands[command])throw Error('Unknown device command: '+command);
@@ -80,9 +81,24 @@ export async function compileDeviceCommand(args:string[]):Promise<DeviceCommand>
   params.sessionId=v['session-id']??'cli-bound-session';let input:any={};
   if(command==='screenshot'){if(v.output&&positionals[1])throw Error('Choose positional screenshot path or --output');method='snapshot';input={screenshot:true,compact:true};}
   else if(command==='snapshot')input={screenshot:!!v.image,compact:!v.full,...(v.since?{since:v.since}:{})};
-  else if(command==='logs')input={seconds:number('seconds',10),timeoutMs:number('timeout',5000),maxBytes:number('max-bytes',65536),maxEntries:number('max-entries',200)};
+  else if(command==='logs-cancel'){method='logs_cancel';params.captureId=required('capture-id');}
+  else if(command==='logs')input={mode:v.mode??'recent',...(v['capture-id']?{captureId:v['capture-id']}:{}),...(v.duration?{durationMs:number('duration',NaN)}:{}),seconds:number('seconds',10),timeoutMs:number('timeout',5000),maxBytes:number('max-bytes',65536),maxEntries:number('max-entries',200)};
   else if(command==='files'){
    const mode=positionals[1],mutationKeys=['mutation-id','parents','recursive','accept-unknown'];
+   const uploadKeys=['source-id','source-file','mode','publication','bytes','sha256'];
+   const uploadModes=['push','push-pending','push-outcome','push-ack','push-cleanup','source-import','source-status','source-remove'];
+   if(uploadModes.includes(mode??'')){
+    const allowed=mode==='push'?['source-id','mode','publication','bytes','sha256','transfer-id','path','timeout']:mode==='push-pending'?[]:['push-outcome','push-cleanup'].includes(mode??'')?['transfer-id']:mode==='push-ack'?['transfer-id','accept-unknown']:mode==='source-import'?['source-id','source-file']:['source-id'];
+    if([...commands.files!.options].filter(k=>!sessionOptions.includes(k)&&k!=='request').some(k=>v[k]!==undefined&&!allowed.includes(k)))throw Error('Option does not belong to this upload/source mode');
+    if(mode==='push'){required('timeout');method='files_push';input={request:{operation:'push',sourceId:required('source-id'),bytes:required('bytes'),sha256:required('sha256'),mode:required('mode'),publication:required('publication'),transferId:required('transfer-id'),path:required('path'),timeoutMs:number('timeout',NaN)}};}
+    else if(mode==='push-pending'){method='files_push_pending';input={};}
+    else if(mode==='push-outcome'){method='files_push_outcome';input={transferId:required('transfer-id')};}
+    else if(mode==='push-cleanup'){method='files_push_cleanup';input={transferId:required('transfer-id')};}
+    else if(mode==='push-ack'){method='files_push_ack';input={transferId:required('transfer-id'),acceptUnknown:required('accept-unknown')==='true'};}
+    else{method=mode==='source-remove'?'files_source_remove':'files_source_status';input={sourceId:required('source-id')};if(mode==='source-import'){required('source-file');if(v.request!==undefined)throw Error('Source import has multiple receipts; use its stable --source-id instead of --request');}}
+   }else{
+    if(uploadKeys.some(k=>v[k]!==undefined))throw Error('Upload source options do not belong to this file mode');
+
    const pullModes=['pull','pull-pending','pull-outcome','pull-ack','pull-chunk','pull-remove'];
    if(!pullModes.includes(mode??'')&&['transfer-id','offset'].some(key=>v[key]!==undefined))throw Error('Transfer options do not belong to this file mode');
    if(pullModes.includes(mode??'')){
@@ -109,6 +125,7 @@ export async function compileDeviceCommand(args:string[]):Promise<DeviceCommand>
     if(positionals[1]==='read'&&v['max-entries']!==undefined)throw Error('--max-entries is only valid for directory listing');
     input={request:{operation:positionals[1],path:required('path'),timeoutMs:number('timeout',5000),maxBytes:number('max-bytes',65536),...(positionals[1]==='list'?{maxEntries:number('max-entries',200)}:{})}};
    }
+   }
   }
   else if(command==='recover')input={timeoutMs:number('timeout',10000)};
   else if(command==='webview')input={action:Object.fromEntries(Object.entries({type:positionals[1],targetId:v.target,expectedUrl:v['expected-url'],selector:v.selector,text:v.value,rootPath:v['root-path']===undefined?undefined:JSON.parse(v['root-path'])}).filter(([,value])=>value!==undefined))};
@@ -131,7 +148,7 @@ export async function compileDeviceCommand(args:string[]):Promise<DeviceCommand>
   }
   if(isOperation(method)){params.requestId=v.request??id('request');params.input=input;}
  }
- return{...base,binding,output:command==='screenshot'?path.resolve(v.output??positionals[1]??'screenshot.png'):undefined,method,params:validateDeviceCall(method,params)};
+ return{...base,binding,sourceFile:command==='files'&&positionals[1]==='source-import'?path.resolve(v['source-file']):undefined,output:command==='screenshot'?path.resolve(v.output??positionals[1]??'screenshot.png'):undefined,method,params:validateDeviceCall(method,params)};
 }
 
 export interface CommandResult {version:1;command:string;status:string;sessionId?:string;requestId?:string;sessionName?:string;result?:unknown;error?:{code:string;message:string};next?:string}

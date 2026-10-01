@@ -1,3 +1,4 @@
+import {DeviceSessionClient} from './sdk.js';
 import {realpath,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {bytesHash} from './identity.js';
@@ -25,6 +26,7 @@ export async function executeCliCommand(client:DeviceClient,command:DeviceComman
   params.sessionId=candidates[0]!.id;
  }
  command.params=params;
+ if(command.sourceFile){const sessions=await client.call<Array<DeviceSessionInfo&{active:boolean}>>('sessions'),session=sessions.find(s=>s.id===params.sessionId&&s.active);if(!session)throw Error('Selected upload session is not active');const source=await new DeviceSessionClient(client,session).stageFile(command.sourceFile,{sourceId:params.input.sourceId});delete params.requestId;return{status:'completed',sessionId:session.id,result:source};}
  const result=await client.call(command.method!,params);
  if(command.command!=='screenshot'||result.status!=='completed')return result;
  const observation=(result as OperationReceipt).result as RuntimeSnapshot;

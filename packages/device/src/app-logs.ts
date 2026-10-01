@@ -1,5 +1,5 @@
 import {AppLogResult,type AppLogOptions,type AppLogCapture} from './app-logs-contract.js';
-export {AppLogRequest,AppLogResult} from './app-logs-contract.js';
+export {AppLogRequest,AppLogResult,AppLogCaptureId} from './app-logs-contract.js';
 export type {AppLogOptions,AppLogCapture} from './app-logs-contract.js';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -30,10 +30,12 @@ export class AppLogBudget {
 
 export function validateAppLogCapture(value:unknown,appId:string,platform:string,options:AppLogOptions):AppLogCapture{
  const result=AppLogResult.parse(value),text=result.entries.map(entry=>entry.text).join('\n');
- if(result.appId!==appId||result.source!==({android:'android-logcat',ios:'ios-log-show',harmony:'harmony-hilog'} as Record<string,string>)[platform]||
+ if(result.appId!==appId||result.source!==({android:'android-logcat',ios:options.mode==='follow'?'ios-log-stream':'ios-log-show',harmony:'harmony-hilog'} as Record<string,string>)[platform]||
+  (options.mode==='follow'&&(result.mode!=='follow'||result.captureId!==options.captureId||result.durationMs!==options.durationMs||result.endReason==='source-exit'))||
+  (options.mode!=='follow'&&result.endReason==='duration')||result.captureId!==options.captureId||
   result.entries.length>options.maxEntries||result.bytes>options.maxBytes||result.bytes!==Buffer.byteLength(text)||
   result.sha256!==createHash('sha256').update(text).digest('hex')||Date.parse(result.endedAt)<Date.parse(result.startedAt)||
-  result.entries.some(entry=>entry.pid!==result.pid||!Number.isFinite(result.source==='ios-log-show'?Date.parse(entry.timestamp):Number(entry.timestamp))))
+  result.entries.some(entry=>entry.pid!==result.pid||!Number.isFinite(result.source.startsWith('ios-log-')?Date.parse(entry.timestamp):Number(entry.timestamp))))
   throw new ActionRejectedError('App 日志结果不符合当前会话的归属或有界完整性契约');
  return result;
 }
@@ -44,24 +46,26 @@ const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 export async function captureLogProcess(file:string,args:string[],options:AppLogOptions,signal?:AbortSignal){
  if(process.platform==='win32')throw new ActionRejectedError('Bounded log capture requires a Unix process group');
  if(signal?.aborted)throw new AppLogCancelledError('日志采集已取消，未启动进程');
- let reason:'limit'|'source-exit'='source-exit',cancelled=false,timedOut=false,stopping=false,error:Error|undefined,stderr='',bytes=0,truncated=false;
+ if(options.mode==='follow'&&options.timeoutMs<=options.durationMs!+300)throw new ActionRejectedError('日志跟随剩余预算不足以完成时长和进程清理，未启动通道');
+ let reason:'limit'|'source-exit'|'duration'='source-exit',cancelled=false,timedOut=false,stopping=false,error:Error|undefined,stderr='',bytes=0,truncated=false;
  const parts:Buffer[]=[],startedAt=new Date().toISOString(),child=spawn(file,args,{detached:true,stdio:['ignore','pipe','pipe']});
  const groupAlive=()=>{if(!child.pid)return false;try{process.kill(-child.pid,0);return true;}catch(e:any){if(e.code==='ESRCH')return false;throw e;}};
  const kill=(kind:'SIGTERM'|'SIGKILL')=>{if(child.pid)try{process.kill(-child.pid,kind);}catch(e:any){if(e.code!=='ESRCH')throw e;}};
- let killTimer:ReturnType<typeof setTimeout>|undefined,durationTimer:ReturnType<typeof setTimeout>|undefined;
- const stop=()=>{if(stopping)return;stopping=true;if(durationTimer)clearTimeout(durationTimer);kill('SIGTERM');killTimer=setTimeout(()=>kill('SIGKILL'),300);};
- const abort=()=>{cancelled=true;stop();};signal?.addEventListener('abort',abort,{once:true});
- child.once('spawn',()=>{durationTimer=setTimeout(()=>{timedOut=true;stop();},options.timeoutMs);if(signal?.aborted)abort();});
+ let killTimer:ReturnType<typeof setTimeout>|undefined,durationTimer:ReturnType<typeof setTimeout>|undefined,followTimer:ReturnType<typeof setTimeout>|undefined;
+ const stop=()=>{if(stopping)return;stopping=true;if(durationTimer)clearTimeout(durationTimer);if(followTimer)clearTimeout(followTimer);kill('SIGTERM');killTimer=setTimeout(()=>kill('SIGKILL'),300);};
+ const abort=()=>{if(stopping)return;cancelled=true;stop();};signal?.addEventListener('abort',abort,{once:true});
+ child.once('spawn',()=>{durationTimer=setTimeout(()=>{timedOut=true;stop();},options.timeoutMs);if(options.mode==='follow')followTimer=setTimeout(()=>{reason='duration';stop();},options.durationMs!);if(signal?.aborted)abort();});
  child.once('error',e=>{error=e;});
- child.stdout.on('data',(part:Buffer)=>{const room=options.maxBytes-bytes;if(part.length>room){truncated=true;reason='limit';if(room)parts.push(part.subarray(0,room));bytes+=room;stop();}else{parts.push(part);bytes+=part.length;}});
+ child.stdout.on('data',(part:Buffer)=>{if(stopping)return;const room=options.maxBytes-bytes;if(part.length>room){truncated=true;reason='limit';if(room)parts.push(part.subarray(0,room));bytes+=room;stop();}else{parts.push(part);bytes+=part.length;}});
  child.stderr.on('data',(part:Buffer)=>{stderr=(stderr+part.toString()).slice(-1000);});
  const closed=await new Promise<{code:number|null;signal:NodeJS.Signals|null}>(resolve=>child.once('close',(code,signal)=>resolve({code,signal})));
- if(durationTimer)clearTimeout(durationTimer);if(killTimer)clearTimeout(killTimer);signal?.removeEventListener('abort',abort);
+ if(durationTimer)clearTimeout(durationTimer);if(followTimer)clearTimeout(followTimer);if(killTimer)clearTimeout(killTimer);signal?.removeEventListener('abort',abort);
  // A descendant can close its pipes but stay alive after its parent exits.
  if(groupAlive()){kill('SIGKILL');const until=Date.now()+1000;while(groupAlive()&&Date.now()<until)await sleep(10);if(groupAlive())throw Error('App log process group cleanup is unconfirmed');}
  if(cancelled)throw new AppLogCancelledError('日志采集已取消，所属进程已结束');
  if(timedOut)throw new ActionRejectedError('App 日志读取超过预算，所属主机进程已结束，未把部分读取当作完整结果');
  if(error)throw new ActionRejectedError('无法启动 App 日志通道：'+error.message);
+ if(options.mode==='follow'&&reason==='source-exit')throw new ActionRejectedError('App 日志跟随通道提前结束，未把短读取当作持续采集完成');
  if(reason==='source-exit'&&closed.code!==0)throw new ActionRejectedError(`App 日志通道退出 code=${closed.code}, signal=${closed.signal}: ${stderr}`);
  return{raw:Buffer.concat(parts),startedAt,endedAt:new Date().toISOString(),endReason:reason,truncated};
 }
@@ -126,12 +130,12 @@ export function decodeAppLogs(capture:Awaited<ReturnType<typeof captureLogProces
  let unparsedLines=0,excludedLines=0,truncated=capture.truncated;const entries:AppLogCapture['entries']=[];
  const lines=(text??'').split('\n');if(lines.at(-1))truncated=true;lines.pop();
  for(const line of lines){if(!line.trim())continue;let timestamp:string|undefined,recordPid:number|undefined,epoch:number|undefined;
-  if(source==='ios-log-show')try{const v=JSON.parse(line);recordPid=v.processID;timestamp=v.timestamp;epoch=Date.parse(timestamp!)/1000;}catch{}
+  if(source.startsWith('ios-log-'))try{const v=JSON.parse(line);recordPid=v.processID;timestamp=v.timestamp;epoch=Date.parse(timestamp!)/1000;}catch{}
   else{const match=/^\s*(\d+\.\d+)\s+(\d+)\s+/.exec(line);if(match){timestamp=match[1];recordPid=Number(match[2]);epoch=Number(timestamp);}}
   if(!timestamp||!Number.isInteger(recordPid)||!Number.isFinite(epoch)){unparsedLines++;continue;}
   if(recordPid!==pid||epoch!<sinceEpoch){excludedLines++;continue;}entries.push({timestamp,pid,text:line});
  }
  if(entries.length>options.maxEntries){entries.splice(0,entries.length-options.maxEntries);truncated=true;}
  const bytes=Buffer.from(entries.map(entry=>entry.text).join('\n'));
- return{appId,pid,source,startedAt:capture.startedAt,endedAt:capture.endedAt,endReason:capture.endReason,entries,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),truncated,unparsedLines,excludedLines,complete:false,warnings:['日志只覆盖本次所选 App 主进程的有界采集，不能证明事件通道完整或事件不存在。',...(unparsedLines?['部分通道输出不是可归属的日志记录，未纳入结果。']:[])]};
+ return{appId,pid,source,mode:options.mode,...(options.captureId?{captureId:options.captureId}:{}),...(options.mode==='follow'?{durationMs:options.durationMs}:{}),startedAt:capture.startedAt,endedAt:capture.endedAt,endReason:capture.endReason,entries,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),truncated,unparsedLines,excludedLines,complete:false,warnings:['日志只覆盖本次所选 App 主进程的有界采集，不能证明事件通道完整或事件不存在。',...(unparsedLines?['部分通道输出不是可归属的日志记录，未纳入结果。']:[])]};
 }

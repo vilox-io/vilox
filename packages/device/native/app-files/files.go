@@ -25,11 +25,14 @@ type request struct {
 	Parents     *bool  `json:"parents,omitempty"`
 	Recursive   *bool  `json:"recursive,omitempty"`
 	SourcePath  string `json:"sourcePath,omitempty"`
+	SourceID    string `json:"sourceId,omitempty"`
+	ParentID    string `json:"parentIdentity,omitempty"`
 	Bytes       string `json:"bytes,omitempty"`
 	SHA256      string `json:"sha256,omitempty"`
 	Mode        string `json:"mode,omitempty"`
 	Publication string `json:"publication,omitempty"`
 	TransferID  string `json:"transferId,omitempty"`
+	InputPort   int    `json:"inputPort,omitempty"`
 }
 type entry struct {
 	Name       string `json:"name"`
@@ -75,7 +78,7 @@ func decodeRequest(data []byte) (request, error) {
 			return request{}, fmt.Errorf("duplicate request field")
 		}
 		switch key {
-		case "operation", "path", "maxBytes", "maxEntries", "timeoutMs", "parents", "recursive", "sourcePath", "bytes", "sha256", "mode", "publication", "transferId":
+		case "operation", "path", "maxBytes", "maxEntries", "timeoutMs", "parents", "recursive", "sourcePath", "sourceId", "parentIdentity", "bytes", "sha256", "mode", "publication", "transferId", "inputPort":
 		default:
 			return request{}, fmt.Errorf("unknown request field")
 		}
@@ -100,7 +103,7 @@ func decodeRequest(data []byte) (request, error) {
 		if key == "operation" || key == "path" || key == "timeoutMs" {
 			continue
 		}
-		if !(input.Operation == "list" && (key == "maxBytes" || key == "maxEntries") || input.Operation == "read" && key == "maxBytes" || input.Operation == "mkdir" && key == "parents" || input.Operation == "remove" && key == "recursive" || input.Operation == "push" && (key == "sourcePath" || key == "bytes" || key == "sha256" || key == "mode" || key == "publication" || key == "transferId")) {
+		if !(input.Operation == "list" && (key == "maxBytes" || key == "maxEntries") || input.Operation == "read" && key == "maxBytes" || input.Operation == "mkdir" && key == "parents" || input.Operation == "remove" && key == "recursive" || input.Operation == "push" && key == "sourcePath" || (input.Operation == "push-stream" || input.Operation == "push-cleanup") && (key == "sourceId" || key == "parentIdentity" || key == "inputPort") || (input.Operation == "push" || input.Operation == "push-stream" || input.Operation == "push-cleanup") && (key == "bytes" || key == "sha256" || key == "mode" || key == "publication" || key == "transferId")) {
 			return request{}, fmt.Errorf("field does not belong to operation")
 		}
 	}
@@ -148,7 +151,7 @@ func canonicalJSONString(raw []byte) bool {
 
 func (r request) validate() error {
 	maximumTimeout := 10000
-	if r.Operation == "pull" || r.Operation == "push" {
+	if r.Operation == "pull" || r.Operation == "push" || r.Operation == "push-stream" {
 		maximumTimeout = 600000
 	}
 	if r.TimeoutMs < 100 || r.TimeoutMs > maximumTimeout {
@@ -164,7 +167,7 @@ func (r request) validate() error {
 			}
 		}
 	}
-	if r.Operation != "push" && (r.SourcePath != "" || r.Bytes != "" || r.SHA256 != "" || r.Mode != "" || r.Publication != "" || r.TransferID != "") {
+	if r.Operation != "push" && r.Operation != "push-stream" && r.Operation != "push-cleanup" && (r.SourcePath != "" || r.SourceID != "" || r.ParentID != "" || r.Bytes != "" || r.SHA256 != "" || r.Mode != "" || r.Publication != "" || r.TransferID != "") {
 		return fmt.Errorf("push fields on another operation")
 	}
 	switch r.Operation {
@@ -180,7 +183,7 @@ func (r request) validate() error {
 		if r.Path == "." || r.MaxBytes != 0 || r.MaxEntries != 0 || r.Parents != nil || r.Recursive != nil {
 			return fmt.Errorf("invalid file transfer request")
 		}
-	case "push":
+	case "push", "push-stream", "push-cleanup":
 		if r.Path == "." || r.MaxBytes != 0 || r.MaxEntries != 0 || r.Parents != nil || r.Recursive != nil {
 			return fmt.Errorf("invalid push request")
 		}

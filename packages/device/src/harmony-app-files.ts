@@ -1,3 +1,9 @@
+import {AppFilePushRequest,AppFilePushResult,type AppFilePushOptions} from './app-file-upload-contract.js';
+import {AppFilePushLedger} from './app-file-push-ledger.js';
+import {AppFileSourceStore} from './app-file-sources.js';
+import {NativeAppFilePushRejected,NativeAppFileStreamPushRequest,parseAppFilePushCleanup} from './app-file-push-contract.js';
+import {sendAppFilePush} from './app-file-push-transport.js';
+import {HarmonyUploadForward,harmonyForwardInventory,harmonyUploadInput} from './harmony-upload-input.js';
 import {AppFilePullStore} from './app-file-pull-store.js';
 import {AppFilePullRequest,type AppFilePullOptions} from './app-file-pull-contract.js';
 import {receiveAppFilePull} from './app-file-pull-stream.js';
@@ -6,7 +12,7 @@ import {AppFileMutationLedger,type AppFileMutationOutcome} from './app-file-muta
 import {AppFileMutationRequest,parseAppFileMutationFrames,NativeAppFileMutationRejected,type AppFileMutationOptions,type AppFileMutationOwner} from './app-file-mutations.js';
 import {mkdir,open,rename,unlink} from 'node:fs/promises';
 import {readdirSync,readFileSync,lstatSync} from 'node:fs';
-import {randomUUID,createHash} from 'node:crypto';import os from 'node:os';import path from 'node:path';import {z} from 'zod';
+import {randomUUID,randomInt,createHash} from 'node:crypto';import os from 'node:os';import path from 'node:path';import {z} from 'zod';
 import type {Device} from './contracts.js';import {hdcPath} from './harmony-transport.js';import {bytesHash} from './identity.js';
 import {ActionRejectedError} from './errors.js';
 import {AppFileRequest,AppFilePreparationOptions,AppFilePreparation,AppFileRelease,type AppFileOptions} from './app-files-contract.js';
@@ -33,7 +39,7 @@ export function harmonyFileRootProof(bundle:any,appId:string,cwd:string,stat:str
 const Ownership=z.object({version:z.literal(1),id:z.string().regex(/^files_[a-f0-9]{32}$/),serial:z.string().min(1),pid:z.number().int().positive(),appId:bundleId,
  appUid:z.number().int().positive(),debugCwd:z.string().regex(/^\/mnt\/debug\/\d+\/debug_hap\/[A-Za-z0-9_.-]+$/),rootIdentity:identity,mountProof:z.string().regex(/^[a-f0-9]{64}$/),
  toolUid:z.number().int().positive(),baseIdentity:identity,sha256:z.string().regex(/^[a-f0-9]{64}$/),gateToken:z.string().regex(/^[a-f0-9]{32}$/),
- directoryIdentity:identity.optional(),helperIdentity:identity.optional(),gateIdentity:identity.optional(),state:z.enum(['preparing','ready','reading','revoking','cleanup'])}).strict()
+ directoryIdentity:identity.optional(),helperIdentity:identity.optional(),gateIdentity:identity.optional(),uploadForward:HarmonyUploadForward.optional(),state:z.enum(['preparing','ready','reading','revoking','cleanup'])}).strict()
  .refine(value=>value.state==='preparing'||!!(value.directoryIdentity&&value.helperIdentity&&value.gateIdentity));
 type OwnedFiles=z.infer<typeof Ownership>;
 const directory=(record:OwnedFiles)=>'vela-'+record.id;
@@ -68,6 +74,13 @@ export class HarmonyAppFiles {
   if(this.device.platform!=='harmony'||this.device.kind!=='simulator'||!match||Number(match[2])<1||Number(match[2])>65535)throw new ActionRejectedError('Harmony App 文件公共通道当前只支持明确的本机模拟器');
  }
  private async capture(args:string[],timeout:number,maxBytes=131072,signal?:AbortSignal){return this.host.capture(await this.transport(),['-t',this.device.id,...args],timeout,maxBytes,signal);}
+ private async forwards(){const captured=await this.capture(['fport','ls'],5000);if(captured.code!==0||captured.signal)throw new AppFileOwnershipError('HDC forward inventory did not finish');return harmonyForwardInventory(captured.raw.toString('utf8'));}
+ private async removeUploadForward(record:OwnedFiles){
+  if(!record.uploadForward)return;const pair=record.uploadForward,from='tcp:'+pair.remote,to='tcp:'+pair.local,rows=await this.forwards(),matching=rows.filter(row=>row.deviceId===this.device.id&&row.direction==='Reverse'&&(row.from===from||row.to===to));
+  if(matching.length>1||matching.some(row=>row.from!==from||row.to!==to))throw new AppFileOwnershipError('Original upload reverse-forward ownership changed');
+  if(matching.length){const removed=await this.capture(['fport','rm',from,to],5000);if(removed.code!==0||removed.signal||!removed.raw.toString('utf8').includes('Remove forward ruler success'))throw new AppFileOwnershipError('Original upload reverse-forward removal is unconfirmed');}
+  if((await this.forwards()).some(row=>row.deviceId===this.device.id&&row.direction==='Reverse'&&(row.from===from||row.to===to)))throw new AppFileOwnershipError('Original upload reverse-forward remains');delete record.uploadForward;await this.save(record);
+ }
  private async shell(args:string[],timeout:number,signal?:AbortSignal,appId?:string){
   const output=await this.capture(['shell',...(appId?['-b',appId]:[]),args.map(quote).join(' ')],timeout,131072,signal);
   if(output.code!==0||output.signal)throw new ActionRejectedError('Harmony 文件元数据命令未正常结束');
@@ -158,7 +171,7 @@ export class HarmonyAppFiles {
  }
  async mutate(appId:string,input:AppFileMutationOptions,signal?:AbortSignal):Promise<AppFileMutationOutcome>{
   this.validate(appId);const request=AppFileMutationRequest.parse(input),ledger=this.ledger(appId),existing=await ledger.existing(request);if(existing)return existing;
-  if((await this.pullStore(appId).pending()).length)throw new ActionRejectedError('Unresolved pull must be acknowledged before a new file mutation');
+  if((await this.pushLedger(appId).pending()).length||(await this.pullStore(appId).pending()).length)throw new ActionRejectedError('Unresolved pull must be acknowledged before a new file mutation');
   this.assertQuiescent();const matches=this.records().filter(record=>record.appId===appId&&this.owned.has(record.id));if(matches.length!==1)throw new ActionRejectedError('Harmony mutation requires explicit file tool preparation');
   const record=matches[0]!,budget=new AppFileBudget(request.timeoutMs,signal),nativeOwner='files_'+randomUUID().replaceAll('-','');let started:Awaited<ReturnType<AppFileMutationLedger['begin']>>|undefined;
   try{
@@ -190,7 +203,7 @@ export class HarmonyAppFiles {
  }
  private async receivePull(appId:string,request:AppFilePullOptions,budget:AppFileBudget){
   const store=this.pullStore(appId),existing=await budget.read(()=>store.existing(request));if(existing)return existing;
-  if((await budget.read(()=>this.ledger(appId).pending())).length||(await budget.read(()=>store.pending())).length)throw new ActionRejectedError('Unresolved file outcome must be acknowledged before a new pull');
+  if((await budget.read(()=>this.pushLedger(appId).pending())).length||(await budget.read(()=>this.ledger(appId).pending())).length||(await budget.read(()=>store.pending())).length)throw new ActionRejectedError('Unresolved file outcome must be acknowledged before a new pull');
   this.assertQuiescent();const matches=this.records().filter(record=>record.appId===appId&&this.owned.has(record.id));if(matches.length!==1)throw new ActionRejectedError('harmony pull requires explicit file tool preparation');
   const record=matches[0]!,nativeOwner='files_'+randomUUID().replaceAll('-','');let started:Awaited<ReturnType<AppFilePullStore['begin']>>|undefined;
   this.pulling=true;try{
@@ -210,11 +223,54 @@ export class HarmonyAppFiles {
    }throw error;
   }finally{this.pulling=false;}
  }
+
+ private pushLedger(appId:string){return new AppFilePushLedger({deviceId:this.device.id,appId,platform:'harmony'});}
+ async pushOutcome(appId:string,transferId:string){this.validate(appId);return this.pushLedger(appId).outcome(transferId);}
+ async pendingPushes(appId:string){this.validate(appId);return this.pushLedger(appId).pending();}
+ async acknowledgePush(appId:string,transferId:string,acceptUnknown:true){this.validate(appId);this.assertNoPull();return this.pushLedger(appId).acknowledge(transferId,acceptUnknown,owner=>this.confirmMutationQuiescence(owner));}
+ async push(appId:string,input:AppFilePushOptions,signal?:AbortSignal){
+  this.validate(appId);const request=AppFilePushRequest.parse(input),ledger=this.pushLedger(appId),budget=new AppFileBudget(request.timeoutMs,signal);
+  try{const existing=await budget.read(()=>ledger.existing(request));if(existing){budget.close();return existing;}
+   if(request.publication==='atomic')throw new ActionRejectedError('Harmony 官方 debug sharefs 不支持原子 rename/link 发布；本通道仅支持显式 publication=direct，未派发上传');
+   if((await budget.read(()=>this.ledger(appId).pending())).length||(await budget.read(()=>this.pullStore(appId).pending())).length)throw new ActionRejectedError('Unresolved file outcome must be acknowledged before upload');this.assertQuiescent();
+  }catch(error){budget.close();throw error;}
+  const matches=this.records().filter(record=>record.appId===appId&&this.owned.has(record.id));if(matches.length!==1){budget.close();throw new ActionRejectedError('harmony upload requires explicit file preparation');}
+  const record=matches[0]!,nativeOwner='files_'+randomUUID().replaceAll('-','');let started:Awaited<ReturnType<AppFilePushLedger['begin']>>|undefined,inputChannel:Awaited<ReturnType<typeof harmonyUploadInput>>|undefined;
+  this.pulling=true;try{
+   const asset=await verifiedAppFileAsset('linux-arm64',budget,true,undefined,false,true,true);if(asset.sha256!==record.sha256)throw new ActionRejectedError('Prepared helper does not support the admitted streamed upload');
+   this.sameRoot(record,await this.root(appId,budget));await this.confirmTool(record,budget);const parentIdentity=await budget.read((timeout,signal)=>this.shell(['stat','-c','%u:%d:%i',dataRegion+'/'+path.posix.dirname(request.path)],timeout,signal,appId));identity.parse(parentIdentity);
+   const source=await new AppFileSourceStore({deviceId:this.device.id,appId,platform:'harmony'}).producer(request.sourceId,request.bytes,request.sha256);budget.check();
+   started=await ledger.begin(request,{...this.resource(record),nativeOwner},parentIdentity);if(!started.created)return started.outcome;record.state='reading';await this.save(record);budget.check();
+   inputChannel=await harmonyUploadInput(request.transferId.slice(9),source,{owner:nativeOwner,uid:record.toolUid,sourceId:request.sourceId,parentIdentity,rootIdentity:record.rootIdentity});const rows=await this.forwards();let remote=randomInt(32768,60000);while(rows.some(row=>row.deviceId===this.device.id&&row.direction==='Reverse'&&row.from==='tcp:'+remote))remote=randomInt(32768,60000);
+   if(rows.some(row=>row.deviceId===this.device.id&&row.direction==='Reverse'&&row.to==='tcp:'+inputChannel!.localPort))throw new AppFileOwnershipError('Upload local endpoint already has an owner');record.uploadForward={local:inputChannel.localPort,remote};await this.save(record);budget.check();
+   const forwarded=await budget.read((timeout,signal)=>this.capture(['rport','tcp:'+remote,'tcp:'+inputChannel!.localPort],timeout,4096,signal));if(forwarded.code!==0||forwarded.signal||forwarded.raw.toString('utf8').trim()!=='Forwardport result:OK')throw new AppFileOwnershipError('Upload reverse-forward assignment is unconfirmed');
+   const confirmed=(await this.forwards()).filter(row=>row.deviceId===this.device.id&&row.direction==='Reverse'&&row.from==='tcp:'+remote);if(confirmed.length!==1||confirmed[0]!.to!=='tcp:'+inputChannel.localPort)throw new AppFileOwnershipError('Upload reverse-forward binding changed');budget.check();
+   const nativeRequest=NativeAppFileStreamPushRequest.parse({...request,operation:'push-stream',inputPort:remote,transferId:request.transferId.slice(9),parentIdentity,timeoutMs:await budget.read(async timeout=>Math.max(100,Math.min(600000,timeout)))}),file=await this.transport();budget.check();
+   let parsed:Awaited<ReturnType<typeof sendAppFilePush>>|undefined,refused:NativeAppFilePushRejected|undefined;
+   try{parsed=await sendAppFilePush(this.host,budget,file,['-t',this.device.id,'shell','-b',appId,this.tool(record,['./vela-app-files','--root',record.debugCwd+'/'+dataRegion,'--owner',nativeOwner,'--request-b64',Buffer.from(JSON.stringify(nativeRequest)).toString('base64'),'--root-id',record.rootIdentity,'--gate','gate','--gate-id',record.gateIdentity!,'--gate-token',record.gateToken]).map(quote).join(' ')],nativeRequest,{owner:nativeOwner,uid:record.toolUid,networkInput:true},inputChannel.produce);}catch(error){if(error instanceof NativeAppFilePushRejected)refused=error;else throw error;}
+   if(parsed&&parsed.pid!==inputChannel.nativePid)throw new AppFileOwnershipError('Upload receipt and input endpoint native PID differ');await inputChannel.close();inputChannel=undefined;await this.removeUploadForward(record);await this.control(record,'drain');this.sameRoot(record,await this.root(appId,budget));budget.check();record.state='ready';await this.save(record);budget.check();
+   return refused?await ledger.reject(request.transferId,started.ownerToken,refused.nativeCode):await ledger.complete(request.transferId,started.ownerToken,AppFilePushResult.parse(parsed!.result));
+  }catch(error){
+   if(started?.created){let reason=String(error);try{record.state='revoking';await this.save(record);await this.control(record,'revoke');record.state='cleanup';await this.save(record);}catch(cleanup){reason+='; upload resource revocation unconfirmed: '+String(cleanup);}return ledger.unknown(request.transferId,started.ownerToken,reason);}throw error;
+  }finally{try{await inputChannel?.close();await this.removeUploadForward(record);}finally{budget.close();this.pulling=false;}}
+ }
+
+ async cleanupPush(appId:string,transferId:string){
+  this.validate(appId);const ledger=this.pushLedger(appId),outcome=await ledger.outcome(transferId);if(!outcome)throw new ActionRejectedError('No retained upload exists');if(outcome.artifactsRemovedAt)return outcome;if(['intent','unknown'].includes(outcome.state)&&!outcome.acknowledgedAt)throw new ActionRejectedError('Explicit unknown acknowledgment must precede cleanup');this.assertQuiescent();
+  const matches=this.records().filter(record=>record.appId===appId&&this.owned.has(record.id));if(matches.length!==1)throw new ActionRejectedError('harmony upload artifact cleanup requires explicit file preparation');const record=matches[0]!,budget=new AppFileBudget(15000),nativeOwner='files_'+randomUUID().replaceAll('-','');
+  this.pulling=true;try{
+   const asset=await verifiedAppFileAsset('linux-arm64',budget,true,undefined,false,true,true);if(asset.sha256!==record.sha256)throw new ActionRejectedError('Prepared cleanup helper does not match manifest');this.sameRoot(record,await this.root(appId,budget));await this.confirmTool(record,budget);if(record.rootIdentity!==outcome.binding.containerIdentity)throw new AppFileOwnershipError('Original upload container changed');
+   if(record.id===outcome.binding.resourceId){if(Object.entries(this.resource(record)).some(([key,value])=>(outcome.binding as any)[key]!==value))throw new AppFileOwnershipError('Original upload resource binding changed');await this.control(record,'drain');}else await this.revocations.confirm(outcome.binding);
+   record.state='reading';await this.save(record);const nativeRequest=NativeAppFileStreamPushRequest.parse({...outcome.request,operation:'push-stream',inputPort:1,transferId:transferId.slice(9),parentIdentity:outcome.parentIdentity,timeoutMs:10000}),output=await budget.read((timeout,signal)=>this.capture(['shell','-b',appId,this.tool(record,['./vela-app-files','--root',record.debugCwd+'/'+dataRegion,'--owner',nativeOwner,'--request-b64',Buffer.from(JSON.stringify({...nativeRequest,operation:'push-cleanup'})).toString('base64'),'--root-id',record.rootIdentity,'--gate','gate','--gate-id',record.gateIdentity!,'--gate-token',record.gateToken]).map(quote).join(' ')],timeout,16384,signal));
+   parseAppFilePushCleanup(output.raw,nativeRequest,{owner:nativeOwner,uid:record.toolUid},{code:output.code,signal:output.signal});await this.control(record,'drain');this.sameRoot(record,await this.root(appId,budget));budget.check();record.state='ready';await this.save(record);budget.check();return ledger.artifactsRemoved(transferId,outcome);
+  }catch(error){if(record.state==='reading')try{record.state='revoking';await this.save(record);await this.control(record,'revoke');record.state='cleanup';await this.save(record);}catch(cleanup){throw new AppFileOwnershipError('Upload cleanup resource revocation unconfirmed: '+String(cleanup));}throw error;}finally{budget.close();this.pulling=false;}
+ }
  private async remove(record:OwnedFiles){
   if(record.state==='preparing'||!record.gateIdentity)throw new AppFileOwnershipError('Harmony tool preparation is uncertain; delayed writes cannot be excluded, cleanup/handoff blocked');
   const budget=new AppFileBudget(15000);
   try{
    if(record.state!=='cleanup'){await this.confirmTool(record,budget);record.state='revoking';await this.save(record);await this.control(record,'revoke');record.state='cleanup';await this.save(record);}
+   await this.removeUploadForward(record);
    const name=directory(record),checks=[['vela-app-files',record.helperIdentity],['gate',record.gateIdentity]].map(([name,id])=>'if [ -e '+quote(name!)+' ] || [ -L '+quote(name!)+' ]; then [ "$(stat -c %u:%d:%i '+quote(name!)+')" = '+quote(id!)+' ] && rm '+quote(name!)+' || exit 1; fi').join('; ');
    const command='cd '+quote(toolBase)+' && [ "$(stat -c %u:%d:%i .)" = '+quote(record.baseIdentity)+' ] || exit 1; if [ -e '+quote(name)+' ] || [ -L '+quote(name)+' ]; then cd '+quote(name)+' && [ "$(stat -c %u:%d:%i .)" = '+quote(record.directoryIdentity!)+' ] || exit 1; '+checks+'; cd .. && [ "$(stat -c %u:%d:%i .)" = '+quote(record.baseIdentity)+' ] && rmdir '+quote(name)+' || exit 1; fi; printf removed';
    const removed=await budget.read((timeout,signal)=>this.shell(['sh','-c',command],timeout,signal));if(removed!=='removed')throw new AppFileOwnershipError('Harmony tool removal is unconfirmed');await unlink(path.join(this.recordDirectory,record.id+'.json'));this.owned.delete(record.id);

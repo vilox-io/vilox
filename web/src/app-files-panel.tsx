@@ -3,17 +3,19 @@ import {AppFileRequest,AppFileResult,AppFilePreparation,AppFileRelease,type AppF
 import {api,ApiError} from './api';
 import AppFileMutationsPanel from './app-file-mutations-panel';
 import AppFilePullsPanel from './app-file-pulls-panel';
+import AppFilePushesPanel from './app-file-pushes-panel';
 
 export default function AppFilesPanel({runId,platform,kind,manual,disabled}:{runId?:string;platform?:string;kind?:string;manual:boolean;disabled:boolean}){
  const [path,setPath]=useState('.'),[value,setValue]=useState<AppFileCapture>(),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [mutationBusy,setMutationBusy]=useState(false);
  const [pullBusy,setPullBusy]=useState(false);
+ const [pushBusy,setPushBusy]=useState(false);
  const [prepared,setPrepared]=useState<AppFilePrepared>(),[uncertain,setUncertain]=useState(false),[lifecycleMessage,setLifecycleMessage]=useState('');
  const mounted=useRef(true),inFlight=useRef(false),scopeRef=useRef('');
  const scope=JSON.stringify([runId,manual,platform,kind]);scopeRef.current=scope;
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
- useEffect(()=>{setMutationBusy(false);setPullBusy(false);setPath('.');setValue(undefined);setError('');setPrepared(undefined);setUncertain(false);setLifecycleMessage('');},[scope]);
- const supported=['android','ios','harmony'].includes(platform??'')&&kind==='simulator',requiresTool=platform==='android'||platform==='harmony',blocked=!supported||!runId||!manual||disabled||busy||mutationBusy||pullBusy,
+ useEffect(()=>{setMutationBusy(false);setPullBusy(false);setPushBusy(false);setPath('.');setValue(undefined);setError('');setPrepared(undefined);setUncertain(false);setLifecycleMessage('');},[scope]);
+ const supported=['android','ios','harmony'].includes(platform??'')&&kind==='simulator',requiresTool=platform==='android'||platform==='harmony',blocked=!supported||!runId||!manual||disabled||busy||mutationBusy||pullBusy||pushBusy,
   readBlocked=blocked||requiresTool&&(!prepared||uncertain);
  async function lifecycle(preparing:boolean){
   if(blocked||inFlight.current||preparing&&(!!prepared||uncertain))return;
@@ -48,6 +50,7 @@ export default function AppFilesPanel({runId,platform,kind,manual,disabled}:{run
    <button disabled={readBlocked} onClick={()=>void read('list')}>{busy?'正在处理 App 文件…':'列出目录'}</button><button disabled={readBlocked} onClick={()=>void read('read')}>读取文件</button>
    <AppFileMutationsPanel key={scope} runId={runId} path={path} requiresTool={requiresTool} prepared={!!prepared&&!uncertain} blocked={blocked} onBusy={setMutationBusy} onMutation={()=>setValue(undefined)} onToolsRemoved={()=>{setPrepared(undefined);setValue(undefined);setLifecycleMessage('');if(requiresTool)setUncertain(true);}}/>
    <AppFilePullsPanel key={'pull:'+scope} runId={runId} path={path} platform={platform} requiresTool={requiresTool} prepared={!!prepared&&!uncertain} blocked={blocked} onBusy={setPullBusy} onToolsRemoved={()=>{setPrepared(undefined);setValue(undefined);setLifecycleMessage('');if(requiresTool)setUncertain(true);}} onRecovered={()=>{setPrepared(undefined);setValue(undefined);setLifecycleMessage('');if(requiresTool)setUncertain(false);}}/>
+   <AppFilePushesPanel key={'push:'+scope} runId={runId} path={path} platform={platform} requiresTool={requiresTool} prepared={!!prepared&&!uncertain} blocked={blocked} onBusy={setPushBusy} onMutation={()=>setValue(undefined)} onToolsRemoved={()=>{setPrepared(undefined);setValue(undefined);setLifecycleMessage('');if(requiresTool)setUncertain(true);}} onRecovered={()=>{setPrepared(undefined);setValue(undefined);setLifecycleMessage('');if(requiresTool)setUncertain(false);}}/>
    {error&&<p role="alert">{error}</p>}
    {value&&<div aria-label="App 文件结果"><p>{value.path}{value.truncated?' · 已截断':''}</p><p>文件与目录不是原子快照，空列表不能证明文件不存在。</p>
     {value.operation==='list'?<><p>{value.entries.length} 个条目</p><ul>{value.entries.map(entry=><li key={entry.name}><span>{entry.name} · {entry.kind} · {entry.size} 字节</span>{['file','directory'].includes(entry.kind)&&<button disabled={readBlocked} onClick={()=>{setPath(entry.path);void read(entry.kind==='directory'?'list':'read',entry.path);}}>{entry.kind==='directory'?'打开目录':'读取此文件'}</button>}</li>)}</ul></>:

@@ -6,12 +6,13 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium, expect} from '@playwright/test';
 import {startServer} from '../dist/server.js';
+import {ObservationUnavailableError} from '../packages/device/dist/errors.js';
 import {adbPath} from '../packages/device/dist/index.js';
 import {readInterceptionFailures} from '../dist/traffic.js';
 
 const serial=process.argv[2];assert.match(serial??'',/^emulator-\d+$/,'An explicit Android emulator is required');
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const output=path.resolve(repo,'../work/vela-enterprise-goal/bili-network',`run-${Date.now()}`);
+const output=process.env.VELA_BILI_NETWORK_OUTPUT?path.resolve(process.env.VELA_BILI_NETWORK_OUTPUT):path.resolve(repo,'../work/vela-enterprise-goal/bili-network',`run-${Date.now()}`);
 await mkdir(output,{recursive:true,mode:0o700});
 const adb=await adbPath(),exec=promisify(execFile);
 const adbCall=async args=>(await exec(adb,['-s',serial,...args],{timeout:20000,maxBuffer:4<<20})).stdout.trim();
@@ -44,7 +45,7 @@ try{
  report.phases.push('Desktop capture entry configured the owned simulator route');
  await session.driver.launch(project.appId,true);
  report.phases.push('Controlled cold restart through the already owned driver; app data preserved');
- const observed=await backend.service.call('session.observe',{runId,screenshot:true});
+ let observed;const startupDeadline=Date.now()+30000;for(;;){try{observed=await backend.service.call('session.observe',{runId,screenshot:true});break;}catch(error){if(!(error instanceof ObservationUnavailableError)||Date.now()>=startupDeadline)throw error;await new Promise(resolve=>setTimeout(resolve,100));}}
  assert.equal(observed.appId,project.appId);
  const navigated=await backend.service.call('session.batch',{runId,steps:[{type:'wait_for',selector:{resourceId:'tv.danmaku.bili:id/expand_search'},timeoutMs:10000},{type:'tap',selector:{resourceId:'tv.danmaku.bili:id/expand_search'},timeoutMs:5000},{type:'wait_for',selector:{role:'textbox'},timeoutMs:10000}]});
  report.navigation={status:navigated.status,reason:navigated.reason};assert.equal(navigated.status,'completed',navigated.reason);
@@ -59,20 +60,26 @@ try{
   await expect(page.getByRole('status',{name:'抓包诊断'})).toBeVisible({timeout:15000});
   report.desktopDiagnosticVisible=true;
   const archived=await backend.service.call('debug.traffic',{runId});
-  assert.ok(archived.interceptionFailures.some(f=>f.reason==='certificate_rejected'));
+  for(const failure of snapshot.interceptionFailures)assert.ok(archived.interceptionFailures.some(f=>f.id===failure.id&&f.host===failure.host&&f.reason===failure.reason&&f.count>=failure.count),'The actual captured diagnostic must remain available');
   report.archivedDiagnosticsObserved=true;
   await page.getByRole('textbox',{name:'搜索流量'}).fill('vela-no-matching-flow');
   await expect(page.locator('.lab-flows > button')).toHaveCount(0,{timeout:15000});
   await expect(page.getByRole('status',{name:'抓包诊断'})).toBeVisible();
   await page.getByRole('textbox',{name:'搜索流量'}).fill('');
   await page.getByText('查看连接诊断',{exact:true}).click();
-  await expect(page.getByRole('status',{name:'抓包诊断'})).toContainText('grpc.biliapi.net:443');
+  for(const failure of snapshot.interceptionFailures)await expect(page.getByRole('status',{name:'抓包诊断'})).toContainText(failure.host||'无法限定域名');
   report.filteredDiagnosticVisible=true;
  }
  await page.screenshot({path:path.join(output,'capture.png'),fullPage:true});
  const back=await backend.service.call('session.batch',{runId,steps:[{type:'back'}]});assert.equal(back.status,'completed',back.reason);
- if(!back.observation.elements.some(e=>e.text==='For You')){
-  assert.ok(back.observation.elements.some(e=>e.role==='textbox'),'Another back requires freshly confirmed search state');
+ let afterBack=back.observation;const transitionDeadline=Date.now()+10000;
+ while(!afterBack.elements.some(e=>e.text==='For You'||e.role==='textbox')){
+  assert.ok(Date.now()<transitionDeadline,'The back transition did not reach a confirmed home or search page');
+  await new Promise(resolve=>setTimeout(resolve,100));
+  afterBack=await backend.service.call('session.observe',{runId});
+ }
+ if(!afterBack.elements.some(e=>e.text==='For You')){
+  assert.ok(afterBack.elements.some(e=>e.role==='textbox'),'Another back requires freshly confirmed search state');
   const second=await backend.service.call('session.batch',{runId,steps:[{type:'back'}]});assert.equal(second.status,'completed',second.reason);
  }
  const home=await backend.service.call('session.batch',{runId,steps:[{type:'wait_for',selector:{text:'For You'},timeoutMs:10000}]});assert.equal(home.status,'completed',home.reason);

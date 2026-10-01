@@ -1,3 +1,4 @@
+import type {AppFilePushOptions,AppFilePushOutcome} from './app-file-upload-contract.js';
 import type {AppFilePullOptions,AppFilePullOutcome,AppFilePullChunk} from './app-file-pull-contract.js';
 import type {AppFileMutationOptions} from './app-file-mutations.js';
 import type {AppFileMutationOutcome} from './app-file-mutation-ledger.js';
@@ -20,6 +21,11 @@ export interface Driver {
   fileMutationOutcome?(appId:string,mutationId:string):Promise<AppFileMutationOutcome|undefined>;
   pendingFileMutations?(appId:string):Promise<AppFileMutationOutcome[]>;
   acknowledgeFileMutation?(appId:string,mutationId:string,acceptUnknown:true):Promise<AppFileMutationOutcome>;
+  cleanupFilePush?(appId:string,transferId:string):Promise<AppFilePushOutcome>;
+  pushFile?(appId:string,request:AppFilePushOptions,signal?:AbortSignal):Promise<AppFilePushOutcome>;
+  filePushOutcome?(appId:string,transferId:string):Promise<AppFilePushOutcome|undefined>;
+  pendingFilePushes?(appId:string):Promise<AppFilePushOutcome[]>;
+  acknowledgeFilePush?(appId:string,transferId:string,acceptUnknown:true):Promise<AppFilePushOutcome>;
   pullFile?(appId:string,request:AppFilePullOptions,signal?:AbortSignal):Promise<AppFilePullOutcome>;
   filePullOutcome?(appId:string,transferId:string):Promise<AppFilePullOutcome|undefined>;
   pendingFilePulls?(appId:string):Promise<AppFilePullOutcome[]>;

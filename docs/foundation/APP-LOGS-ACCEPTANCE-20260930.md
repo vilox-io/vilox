@@ -1,3 +1,21 @@
+# App 日志当前验收状态（2026-10-01）
+
+三平台主进程日志现在同时支持 recent 和有明确时长／captureId 的 bounded follow。当前使用入口及业务限制见 [CMP 自动化说明](CMP-AUTOMATION-READY-20261001.md)。
+
+| 当前证据 | 结果 | 报告（/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/work/vela-enterprise-goal/app-files/public-push-integration/） |
+| --- | --- | --- |
+| Android／iOS／Harmony 的 SDK、CLI、MCP、精确取消、恢复读取和关闭 | 各 5 阶段 passed/closed，cleanupErrors=[] | android-logs-follow-real-cancel、ios-logs-follow-real-cancel、harmony-logs-follow-real-cancel 的 report.json |
+| 完整 Node 回归 | 623/623，零跳过 | cmp-whole-node-delivery-final.log |
+| 固定分发入口 | 以独立入口终态为准 | /Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/work/vela-enterprise-goal/READY/acceptance.json |
+
+请求 follow 必须给出 logs_32hex captureId、1–120s durationMs 及至少多 1000ms 的 timeout；近期模式保持最多 10s 读取预算。第一停止原因不会被 SIGTERM 后追加 stdout 改写；精确取消只中断相同 captureId，原进程实际结束后才复用现场。App 进程／启动身份变化拒绝，未回退全局日志。
+
+complete:false 始终保留；空日志不是事件不存在的证据。任意主机崩溃后的日志通道恢复、长耐久、业务事件完整性未因此通过。Android 临时 USER CA 已移除，各 CMP 的真实包和业务证据条件独立记录。分发产物已包含文件／follow 接口；旧文档中的“仅日志查询、没有文件”属于旧快照。
+
+以下为历史原始记录，其中 HEAD、测试数和缺口均是当时状态，不覆盖本页当前状态。
+
+## 历史验收过程（原文保留）
+
 # App 近期日志验收 — 2026-09-30
 
 本轮完成所选 App 主进程的有界近期日志查询，覆盖 Android、iOS Simulator、Harmony 的 SDK／CLI／MCP 和真实 Mac 桌面面板。当前 Codex 直接实现并复核最终源码。完整企业级产品目标仍 ACTIVE；本轮不代表文件 API、持续日志流、真实哔哩哔哩广告链或上游全面对等已经完成。
