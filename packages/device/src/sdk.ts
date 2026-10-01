@@ -1,9 +1,15 @@
+import {AppFilePullRequest,type AppFilePullOutcome,type AppFilePullChunk} from './app-file-pull-contract.js';
+import {AppFileMutationRequest} from './app-file-mutations.js';
+import type {AppFileMutationOutcome} from './app-file-mutation-ledger.js';
+import {AppLogRequest,type AppLogCapture} from './app-logs-contract.js';
+import {AppFileRequest,type AppFileCapture,type AppFilePrepared,type AppFileReleased} from './app-files-contract.js';
 import type {z} from 'zod';
 import {DeviceClient,connectDeviceRuntime} from './client.js';
 import {id} from './identity.js';
 import {validateDeviceCall} from './operations.js';
 import {SelectorSchema,type Selector} from './locator.js';
 import type {OpenDeviceSession,SnapshotOptions,WaitCondition,BatchRequest,SemanticAction,DeviceSessionInfo,OperationReceipt,RuntimeSnapshot} from './runtime-contract.js';
+import type {WebViewAction,WebViewResultFor} from './webview.js';
 
 export class DeviceOperationError extends Error {
   constructor(readonly receipt:OperationReceipt){super(receipt.error??`Device operation ${receipt.status}`);this.name='DeviceOperationError';}
@@ -25,6 +31,21 @@ export class DeviceSessionClient {
   }
   async wait(condition:z.input<typeof WaitCondition>){return(await this.execute<RuntimeSnapshot>('wait',condition)).value;}
   async batch(request:z.input<typeof BatchRequest>,requestId?:string){return this.execute<{steps:unknown[];observation:RuntimeSnapshot}>('batch',request,requestId);}
+  async webview<A extends WebViewAction>(action:A,options:{requestId?:string}={}){return this.execute<WebViewResultFor<A>>('webview',{action},options.requestId);}
+  async logs(options:Partial<z.input<typeof AppLogRequest>>={},requestId?:string){return this.execute<AppLogCapture>('logs',options,requestId);}
+  async files(request:z.input<typeof AppFileRequest>,requestId?:string){return this.execute<AppFileCapture>('files',{request},requestId);}
+  async mutateFiles(request:z.input<typeof AppFileMutationRequest>,requestId?:string){return this.execute<AppFileMutationOutcome>('files_mutate',{request},requestId);}
+  async pendingFileMutations(requestId?:string){return this.execute<{outcomes:AppFileMutationOutcome[]}>('files_pending',{},requestId);}
+  async fileMutationOutcome(mutationId:string,requestId?:string){return this.execute<{outcome?:AppFileMutationOutcome}>('files_outcome',{mutationId},requestId);}
+  async acknowledgeFileMutation(mutationId:string,acceptUnknown:true,requestId?:string){return this.execute<AppFileMutationOutcome>('files_ack',{mutationId,acceptUnknown},requestId);}
+  async pullFile(request:z.input<typeof AppFilePullRequest>,requestId?:string){return this.execute<AppFilePullOutcome>('files_pull',{request},requestId);}
+  async pendingFilePulls(requestId?:string){return this.execute<{outcomes:AppFilePullOutcome[]}>('files_pull_pending',{},requestId);}
+  async filePullOutcome(transferId:string,requestId?:string){return this.execute<{outcome?:AppFilePullOutcome}>('files_pull_outcome',{transferId},requestId);}
+  async acknowledgeFilePull(transferId:string,acceptUnknown:true,requestId?:string){return this.execute<AppFilePullOutcome>('files_pull_ack',{transferId,acceptUnknown},requestId);}
+  async readFilePullChunk(transferId:string,offset:string,maxBytes:number,requestId?:string){return this.execute<AppFilePullChunk>('files_pull_chunk',{transferId,offset,maxBytes},requestId);}
+  async removeFilePullArtifact(transferId:string,requestId?:string){return this.execute<AppFilePullOutcome>('files_pull_remove',{transferId},requestId);}
+  async prepareFiles(options:{timeoutMs?:number}={},requestId?:string){return this.execute<AppFilePrepared>('files_prepare',options,requestId);}
+  async releaseFiles(requestId?:string){return this.execute<AppFileReleased>('files_release',{},requestId);}
   locator(selector:Selector){return new DeviceLocator(this,SelectorSchema.parse(selector));}
   async recover(options:{timeoutMs?:number}={}){return(await this.execute<{observation:RuntimeSnapshot;replayedActions:0}>('recover',options)).value;}
   async image(snapshotId:string){return this.client.call<{mimeType:'image/png';data:string;sha256:string}>('image',{sessionId:this.info.id,snapshotId});}
@@ -59,3 +80,17 @@ export async function openDeviceSession(root:string,input:z.input<typeof OpenDev
 }
 
 export {deviceDoctor,prepareAndroidDevice} from './prepare.js';
+export {WebViewAction,WebViewResult} from './webview.js';
+export type {WebViewResultFor} from './webview.js';
+
+export {AppLogRequest} from './app-logs-contract.js';
+export type {AppLogOptions,AppLogCapture} from './app-logs-contract.js';
+export {AppFileRequest,AppFileResult,AppFilePreparationOptions,AppFilePreparation,AppFileRelease} from './app-files-contract.js';
+export type {AppFileOptions,AppFileCapture,AppFilePrepared,AppFileReleased} from './app-files-contract.js';
+
+export {AppFileMutationRequest,AppFileMutationId} from './app-file-mutations.js';
+export type {AppFileMutationOptions} from './app-file-mutations.js';
+export {AppFileMutationOutcome} from './app-file-mutations.js';
+
+export {AppFileTransferId,AppFileByteCount,AppFilePullRequest,AppFilePullOutcome,AppFilePullChunkRequest,AppFilePullChunk} from './app-file-pull-contract.js';
+export type {AppFilePullOptions} from './app-file-pull-contract.js';

@@ -1,7 +1,6 @@
 {
   "name": "@vela/device",
   "version": "0.3.0",
-  "private": true,
   "type": "module",
   "description": "Shared Vela device sessions, observations, guarded actions and receipts",
   "files": [
@@ -39,12 +38,16 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "prebuild": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "tsc -p tsconfig.json && npm run build:app-files",
+    "build:app-files": "node ../../scripts/build-app-files.mjs",
+    "build:experimental-harmony": "node -e \"require('node:fs').rmSync('experimental-dist',{recursive:true,force:true})\" && tsc -p tsconfig.experimental-harmony.json",
     "check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "fast-xml-parser": "5.11.1",
     "zod": "4.6.5",
     "@modelcontextprotocol/sdk": "1.30.0"
-  }
+  },
+  "license": "UNLICENSED"
 }

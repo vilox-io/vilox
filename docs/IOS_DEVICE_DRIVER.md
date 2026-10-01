@@ -1,5 +1,7 @@
 # MTest iOS 设备驱动
 
+> 以下保留早期 MTest 方案与当时的验证记录，不代表当前实现。现行 iOS 真机和模拟器共用 `IosDriver` 与 WDA/XCTest；`ios-helper` 仅保留为本地诊断 Demo，不再是运行时依赖或桌面包资源。当前架构与限制见 [`@vela/device` 文档](../packages/device/README.md)。
+
 ## 源码研究与选型
 
 核对了 `mobile-next/mobilecli`、`mobile-next/mobilewright` 和 `mobile-next/devicekit-ios` 的源码。`mobilecli` 是设备进程与命令入口；`mobilewright` 提供定位、等待和设备池抽象；iOS 控制核心是 `devicekit-ios` 的常驻 XCUITest runner。模拟器由 `simctl` 管理生命周期，UI 树、触摸和截图由 runner 完成。真机另有 `testmanagerd`、iOS 17+ 隧道与端口转发。因此不能把它概括为“用 simctl 点击”，也不能把 `mobilewright` 当成设备驱动。

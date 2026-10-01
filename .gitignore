@@ -19,3 +19,10 @@ outputs/
 
 # Generated bundled helper; rebuild and stage from authoritative native sources.
 packages/device/assets/
+
+android-demo/build/
+
+# Local verification output and compiled experimental adapters.
+/.playwright-cli/
+/output/
+/packages/device/experimental-dist/

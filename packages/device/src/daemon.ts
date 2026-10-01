@@ -1,5 +1,5 @@
 import net from 'node:net';
-import {rpcOperations} from './operations.js';
+import {rpcOperations,isOperation} from './operations.js';
 import {RpcRequest,RpcError,rpcFailure,rpcSuccess} from './wire.js';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,7 +31,7 @@ export async function startDeviceDaemon(root:string,options:DeviceDaemonOptions=
       socket.on('error',()=>{});
       socket.on('close',()=>{
         connections.delete(socket);
-        for(const task of pending.values())if(task.sessionId&&['act','batch','wait'].includes(task.method))try{runtime.cancel(task.sessionId);}catch{}
+        for(const task of pending.values())if(task.sessionId&&['act','batch','wait','webview','logs','files','files_prepare','files_release'].includes(task.method))try{runtime.cancel(task.sessionId);}catch{}
       });
       socket.on('data',chunk=>{
         buffer+=chunk.toString('utf8');if(Buffer.byteLength(buffer)>4*1024*1024){send(rpcFailure(null,new RpcError(-32600,'FRAME_TOO_LARGE','Device request exceeds 4 MB')));socket.destroy();return;}
@@ -62,7 +62,7 @@ export async function startDeviceDaemon(root:string,options:DeviceDaemonOptions=
               else if(method==='image')result=await runtime.journal.image(params.sessionId,params.snapshotId);
               else if(method==='cancel')result=runtime.cancel(params.sessionId);
               else if(method==='close')result=await runtime.close(params.sessionId);
-              else if(['snapshot','act','wait','batch','recover'].includes(method))result=await runtime.execute(params.sessionId,params.requestId,method,params.input??{});
+              else if(isOperation(method))result=await runtime.execute(params.sessionId,params.requestId,method,params.input??{});
               else if(method==='shutdown'){
                 closeRequested=true;
                 const stopped=await runtime.shutdown(false);

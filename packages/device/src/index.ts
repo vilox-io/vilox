@@ -1,10 +1,22 @@
+import type {AppFilePullOptions} from './app-file-pull-contract.js';
+import type {AppFileMutationOptions} from './app-file-mutations.js';
+import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,linuxAppLogIdentity,linuxAppLogWindow,type AppLogOptions} from './app-logs.js';
+import {AndroidAppFiles} from './android-app-files.js';
+import type {AppFileOptions} from './app-files-contract.js';
+import {HarmonyDriver} from './harmony.js';
+import {hdcPath,harmonyShell} from './harmony-transport.js';
 import {androidScreenState} from './screen-state.js';
+import {androidLaunchWindowState} from './android-launch.js';
+import {ObservationUnavailableError} from './errors.js';
 import {targetRect} from './viewport.js';
 import {sameTargetRegion} from './pixels.js';
 import {startVideoHub} from './video-hub.js';
+import {registerPreview} from './preview.js';
 import {AndroidWebViews,type WebViewAction} from './webview.js';
-import {resolveFresh} from './locator.js';
+import {AndroidForwardOwner,AndroidForwardOwnershipError} from './android-forwards.js';
+import {resolveFresh,type Selector} from './locator.js';
 import {normalizeTree,AndroidTreeReader} from './android-tree.js';
+import {roleFor} from './roles.js';
 import {IosDriver,wdaAvailable,discoverPhysicalIos} from './ios-wda.js';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -24,7 +36,11 @@ const exec = promisify(execFile);
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 export async function runCommand(file: string, args: string[], timeout = 15000): Promise<Buffer> {
   try { const r = await exec(file, args, { encoding: 'buffer', timeout, maxBuffer: 24 * 1024 * 1024 }); return r.stdout; }
-  catch (e: any) { throw new Error(`${path.basename(file)}: ${String(e.stderr || e.message).slice(0, 1500)}`); }
+  catch (e: any) {
+    const stderr=String(e.stderr??'').trim();
+    const outcome=`code=${String(e.code??'unknown')}, signal=${String(e.signal??'none')}, killed=${e.killed===true}`;
+    throw new Error(`${path.basename(file)}: ${outcome}${stderr?'; '+stderr.slice(0,1500):'; no stderr'}`);
+  }
 }
 export async function adbPath() {
   for (const p of [process.env.MTEST_ADB_PATH, path.join(os.homedir(), 'Android/sdk/platform-tools/adb'), path.join(os.homedir(), 'Library/Android/sdk/platform-tools/adb')]) {
@@ -48,8 +64,14 @@ export async function devices(): Promise<Device[]> {
   } catch {}
   try{out.push(...await discoverPhysicalIos());}catch{}
   try {
-    for (const line of (await runCommand(process.env.MTEST_HDC_PATH ?? 'hdc', ['list', 'targets'])).toString().trim().split('\n'))
-      if (line && !line.startsWith('[')) out.push({ id: line, name: line, platform: 'harmony', status: 'connected', kind: 'physical' });
+    for (const line of (await runCommand(await hdcPath(), ['list', 'targets', '-v'])).toString().trim().split('\n')) {
+      const [serial,transport,state]=line.trim().split(/\s+/);
+      if (!serial || !['TCP','USB'].includes(transport??'') || state!=='Connected') continue;
+      const name=await harmonyShell(serial,['param','get','const.product.model'],3000).then(value=>value.trim(),()=>'');
+      const kind=transport==='TCP'&&/^(127\.0\.0\.1|localhost):\d+$/.test(serial)?'simulator' as const:'physical' as const;
+      const uitest=await harmonyShell(serial,['uitest','--version'],3000).then(value=>value.trim(),()=>"");
+      out.push({id:serial,name:name||serial,platform:'harmony',status:uitest?'device':'driver_unavailable',kind});
+    }
   } catch {}
   return out;
 }
@@ -60,14 +82,45 @@ export function parseElements(xml: string): Element[] {
 }
 
 export class AndroidDriver implements Driver {
+  private launchPendingApp?:string;
   readonly validatesCurrentContext=true as const;
-  private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private helperChecksLock=false;
+  private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private fileOwner:AndroidAppFiles;private helperChecksLock=false;
+  assertQuiescent(){this.fileOwner.assertQuiescent();}
+  async files(appId:string,options:AppFileOptions,signal?:AbortSignal){return this.fileOwner.files(appId,options,signal);}
+ async mutateFiles(appId:string,options:AppFileMutationOptions,signal?:AbortSignal){return this.fileOwner.mutate(appId,options,signal);}
+ async fileMutationOutcome(appId:string,mutationId:string){return this.fileOwner.mutationOutcome(appId,mutationId);}
+ async pendingFileMutations(appId:string){return this.fileOwner.pendingMutations(appId);}
+ async acknowledgeFileMutation(appId:string,mutationId:string,acceptUnknown:true){return this.fileOwner.acknowledgeMutation(appId,mutationId,acceptUnknown);}
+ async pullFile(appId:string,request:AppFilePullOptions,signal?:AbortSignal){return this.fileOwner.pull(appId,request,signal);}
+ async filePullOutcome(appId:string,transferId:string){return this.fileOwner.pullOutcome(appId,transferId);}
+ async pendingFilePulls(appId:string){return this.fileOwner.pendingPulls(appId);}
+ async acknowledgeFilePull(appId:string,transferId:string,acceptUnknown:true){return this.fileOwner.acknowledgePull(appId,transferId,acceptUnknown);}
+ async readFilePullChunk(appId:string,transferId:string,offset:string,maxBytes:number){return this.fileOwner.readPullChunk(appId,transferId,offset,maxBytes);}
+ async removeFilePullArtifact(appId:string,transferId:string){return this.fileOwner.removePullArtifact(appId,transferId);}
+ async recoverFileResources(){await this.fileOwner.close();}
+ async prepareFiles(appId:string,options:{timeoutMs?:number},signal?:AbortSignal){return this.fileOwner.prepare(appId,options,signal);}
+  async releaseFiles(appId:string){return this.fileOwner.release(appId);}
   async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action)}
-  async close(){try{await this.webviews.close();}finally{await this.treeReader.close();}}
+  async close(){await this.fileOwner.close();try{await this.webviews.close();}finally{try{await this.treeReader.close();}finally{await this.forwardOwner.close();}}}
   async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id,false,this.androidBackend);this.webviews=new AndroidWebViews(this,this.device.id);}
-  constructor(readonly device: Device,private androidBackend:'helper'|'legacy-system'='helper') {this.treeReader=new AndroidTreeReader(this,device.id,false,androidBackend);this.webviews=new AndroidWebViews(this,device.id);}
-  async adb(args: string[], timeout = 15000) { return runCommand(await adbPath(), ['-s', this.device.id, ...args], timeout); }
+  constructor(readonly device: Device,private androidBackend:'helper'|'legacy-system'='helper') {this.fileOwner=new AndroidAppFiles(device,adbPath);this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id,false,androidBackend);this.webviews=new AndroidWebViews(this,device.id);}
+  private async rawAdb(args:string[],timeout=15000){return runCommand(await adbPath(),['-s',this.device.id,...args],timeout);}
+  async adb(args: string[], timeout = 15000) {
+    if(args[0]==='forward'&&args[1]==='tcp:0'&&args.length===3)return this.forwardOwner.allocate(args[2]!,timeout);
+    if(args[0]==='forward'&&args[1]==='--remove'&&args.length===3){await this.forwardOwner.release(args[2]!);return Buffer.alloc(0);}
+    return this.rawAdb(args,timeout);
+  }
   async shell(args: string[], timeout = 15000) { return this.adb(['shell', args.map(quote).join(' ')], timeout); }
+  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
+    const options=AppLogRequest.parse(input),budget=new AppLogBudget(options.timeoutMs,signal),shell=(args:string[],timeout?:number)=>budget.read(ms=>this.shell(args,ms),timeout);
+    try{
+    const before=await linuxAppLogIdentity(shell,appId,true),since=await linuxAppLogWindow(shell,before.start,options.seconds);
+    const file=await budget.read(()=>adbPath());
+    const captured=await budget.read((timeoutMs,signal)=>captureLogProcess(file,['-s',this.device.id,'logcat','-d','-v','epoch','--pid='+before.pid,'-t',since.toFixed(6)],{...options,timeoutMs},signal));
+    const after=await linuxAppLogIdentity(shell,appId,true);if(JSON.stringify(after)!==JSON.stringify(before))throw new ActionRejectedError('日志读取期间 App 进程已更换，结果未归属到当前进程');
+    return decodeAppLogs(captured,appId,before.pid,'android-logcat',since,options);
+    }finally{budget.close();}
+  }
   async appIdentity(appId:string){
     if(!/^[A-Za-z0-9_.]+$/.test(appId))throw new Error('Invalid app ID');
     const dump=(await this.shell(['dumpsys','package',appId])).toString();
@@ -75,9 +128,49 @@ export class AndroidDriver implements Driver {
     if(!versionCode)throw new Error('Cannot identify installed App build');
     return{appId,versionCode,versionName,lastUpdateTime:/lastUpdateTime=([^\n]+)/.exec(dump)?.[1],debuggable:/pkgFlags=.*DEBUGGABLE/.test(dump)};
   }
-  async runtimeContext(){
-    const reads=[['os',['getprop','ro.build.fingerprint']],['display',['wm','size']],['density',['wm','density']],['font',['settings','get','system','font_scale']],['locale',['getprop','persist.sys.locale']],['theme',['cmd','uimode','night']]] as const;
-    return Object.fromEntries(await Promise.all(reads.map(async([key,args])=>[key,await this.shell([...args],5000).then(b=>b.toString().trim()).catch(()=>null)])));
+  async runtimeContext(appId?:string){
+    if(appId&&!/^[A-Za-z0-9_.]+$/.test(appId))throw new Error('Invalid app ID');
+    const reads=[['os',['getprop','ro.build.fingerprint']],['display',['wm','size']],['density',['wm','density']],['theme',['cmd','uimode','night']]] as const;
+    const read=async(args:string[])=>this.shell(args,5000).then(b=>{const value=b.toString().trim();return value&&value!=='null'?value:null;}).catch(()=>null);
+    const [entries,dump,appLocales]=await Promise.all([Promise.all(reads.map(async([key,args])=>[key,await read([...args])])),read(['dumpsys','window']),appId?read(['cmd','locale','get-app-locales',appId]):null]);
+    // Settings overrides can be unset while Android has an effective value.
+    // Read WindowManager's global Configuration, not a guessed default.
+    const configuration=/^\s*mGlobalConfiguration[=:]\s*\{([^\n]+)/m.exec(dump??'')?.[1];
+    const scale=/^(\d+(?:\.\d+)?)\s/.exec(configuration??'')?.[1];
+    const locales=/\[([^\]]+)\]/.exec(configuration??'')?.[1]?.trim();
+    const override=/^Locales for ([A-Za-z0-9_.]+) for user \d+ are \[([^\]]*)\]$/.exec(appLocales??'');
+    return {...Object.fromEntries(entries),font:scale&&Number(scale)>0?scale:null,locale:locales||null,...(appId?{appLocale:override?.[1]===appId?(override[2]||'system'):null}:{})};
+  }
+  async diagnoseForeground(expectedAppId:string,since:string){
+    if(!/^[A-Za-z0-9_.]+$/.test(expectedAppId)||!Number.isFinite(Date.parse(since)))throw Error('Invalid foreground diagnostic scope');
+    const [windowResult,exitResult]=await Promise.allSettled([
+      this.shell(['dumpsys','window'],5000),this.shell(['dumpsys','activity','exit-info',expectedAppId],5000),
+    ]);
+    const clockStart=Date.now();
+    const clockResult=await this.shell(['date','+%s%z'],5000).then(value=>value.toString().trim(),()=>null);
+    const clockEnd=Date.now();
+    const window=windowResult.status==='fulfilled'?windowResult.value.toString():'';
+    const actualAppId=/mCurrentFocus=Window\{[^\n]*?\s(?:u\d+\s+)?([\w.]+)\//.exec(window)?.[1]??/mFocusedApp=.*?\s([\w.]+)\//.exec(window)?.[1]??null;
+    const clock=/^(\d{10,})([+-])(\d{2})(\d{2})$/.exec(clockResult??'');
+    const deviceNow=clock?Number(clock[1])*1000:null;
+    const zone=clock?`${clock[2]}${clock[3]}:${clock[4]}`:null;
+    const offset=deviceNow===null?null:deviceNow-(clockStart+clockEnd)/2;
+    const records:Array<{timestamp:string;pid:number;process:string;reason:string;subreason:string}>=[];
+    if(exitResult.status==='fulfilled'&&zone&&offset!==null){
+      const raw=exitResult.value.toString();
+      const pattern=/timestamp=([0-9-]+ [0-9:.]+) pid=(\d+)[^\n]*\n\s*process=([^\s]+) reason=\d+ \(([^)]*)\) subreason=\d+ \(([^)]*)\)/g;
+      for(const match of raw.matchAll(pattern)){
+        if(match[3]!==expectedAppId&&!match[3]!.startsWith(expectedAppId+':'))continue;
+        const timestamp=Date.parse(match[1]!.replace(' ','T')+zone);
+        if(!Number.isFinite(timestamp)||timestamp<Date.parse(since)+offset-3000||timestamp>deviceNow!+2000)continue;
+        records.push({timestamp:match[1]!,pid:Number(match[2]),process:match[3]!,reason:match[4]!,subreason:match[5]!});
+        if(records.length===5)break;
+      }
+    }
+    return{expectedAppId,actualAppId,observedAt:new Date().toISOString(),focusStatus:windowResult.status==='fulfilled'?'observed':'unavailable',
+      exitInfoStatus:exitResult.status==='rejected'?'unavailable':!clock?'clock_unavailable':records.length?'matching_record':'no_matching_record',
+      processExits:records,deviceTime:deviceNow===null?null:new Date(deviceNow).toISOString(),since,
+      note:'Only process records within this run window are shown. No matching record does not prove that the App process survived.'};
   }
   async screenState(){return androidScreenState((await this.shell(['dumpsys','window','policy'],5000)).toString());}
   private async assertUnlocked(){if((await this.screenState()).locked)throw new ActionRejectedError('设备已锁屏，请先解锁后继续验证');}
@@ -96,20 +189,28 @@ export class AndroidDriver implements Driver {
     if(coldStart)await this.shell(['am','force-stop','--user',user,appId]);
     const response = (await this.shell(['am', 'start', '-W', '--user', user, '-n', activity])).toString();
     if (/Error:|Exception/.test(response)) throw new Error(response);
+    this.launchPendingApp=appId;
     return{mode:coldStart?'restarted' as const:'activated' as const};
   }
-  async observe(options:{screenshot?:boolean;tree?:boolean}={}): Promise<Observation> {
+  async observe(options:{screenshot?:boolean;tree?:boolean;query?:Selector}={}): Promise<Observation> {
     const started=performance.now(),timings:Record<string,number>={};
     const timed=async<T>(key:string,call:()=>Promise<T>)=>{const t=performance.now();try{return await call();}finally{timings[key]=Math.round(performance.now()-t);}};
     const checkedLock=!this.helperChecksLock||options.tree===false;
     if(checkedLock)await timed('lockStateMs',()=>this.assertUnlocked());
-    let snapshot=options.tree===false?{value:undefined,error:'本观察仅采集截图，UI 树尚未采集'}:await timed('treeMs',()=>this.treeReader.read()).then(value=>({value,error:undefined as string|undefined})).catch(e=>({value:undefined,error:String(e.message)}));
+    const treeFailure=(error:Error)=>{if(error instanceof AndroidForwardOwnershipError)throw error;return{value:undefined,error:String(error.message)};};
+    if(this.launchPendingApp&&options.tree!==false){
+      const window=(await timed('launchWindowMs',()=>this.shell(['dumpsys','window','-a'],5000))).toString();
+      const state=androidLaunchWindowState(window,this.launchPendingApp);
+      if(state!=='ready')throw new ObservationUnavailableError(state==='pending'?'Android 启动窗口仍在变化；尚未开放语义操作':'Android 启动窗口就绪证据不完整；尚未开放语义操作');
+      this.launchPendingApp=undefined;
+    }
+    let snapshot=options.tree===false?{value:undefined,error:'本观察仅采集截图，UI 树尚未采集'}:await timed('treeMs',()=>this.treeReader.read({includeInvisible:options.query!==undefined})).then(value=>({value,error:undefined as string|undefined})).catch(treeFailure);
     this.helperChecksLock=snapshot.value?.unlocked===true;
     if(!this.helperChecksLock&&!checkedLock)await timed('lockStateMs',()=>this.assertUnlocked());
     let png=options.screenshot===false?undefined:await timed('screenshotMs',()=>this.adb(['exec-out','screencap','-p']));
     if(png&&snapshot.value){
       const before=snapshot.value;
-      const after=await timed('consistencyTreeMs',()=>this.treeReader.read()).then(value=>({value,error:undefined as string|undefined})).catch(e=>({value:undefined,error:String(e.message)}));
+      const after=await timed('consistencyTreeMs',()=>this.treeReader.read({includeInvisible:options.query!==undefined})).then(value=>({value,error:undefined as string|undefined})).catch(treeFailure);
       const signature=(tree:NonNullable<typeof snapshot.value>)=>JSON.stringify({state:tree.deviceState?{appId:tree.deviceState.appId,width:tree.deviceState.width,height:tree.deviceState.height,rotation:tree.deviceState.rotation}:undefined,elements:tree.elements??parseElements(tree.raw)});
       if(!after.value){snapshot=after;png=undefined;}
       else{
@@ -155,6 +256,8 @@ export class AndroidDriver implements Driver {
       const target = observed.elements.find(e => e.id === action.elementId); if (!target) throw new ActionRejectedError('Unknown element');
       const fresh = await this.observe({screenshot:false});
       const chosen=resolveFresh(target,observed,fresh);
+      if(action.type==='fill'&&chosen.password)throw new ActionRejectedError('Cannot fill a password-protected subtree');
+      if(action.type==='fill'&&chosen.editable===false)throw new ActionRejectedError('Cannot fill a read-only element');
       const [x1,y1,x2,y2]=targetRect(chosen,fresh)!;
       const payload={snapshotId:fresh.deviceSnapshotId,type:action.type,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),nativeId:chosen.nativeId,bounds:chosen.bounds,resourceId:chosen.resourceId,...('text'in action?{text:action.text}:{}),...('durationMs'in action?{durationMs:action.durationMs}:{})};
       if(await this.treeReader.action(payload))return;
@@ -178,12 +281,19 @@ export class AndroidDriver implements Driver {
     else if (action.type === 'type') {
       const fresh=await this.observe({screenshot:false});
       if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');
-      const focused=fresh.elements.filter(e=>e.focused&&(e.editable||/EditText|TextField|SearchField/.test(e.className))&&e.enabled!==false&&e.visible!==false&&!e.password);
+      const focused=fresh.elements.filter(e=>e.focused&&(e.editable===true||(e.editable===undefined&&roleFor('android',e.className)==='textbox'))&&e.enabled!==false&&e.visible!==false&&!e.password);
       if(focused.length!==1)throw new ActionRejectedError('Typing requires one identified focused editable field');
       if(focused.length===1&&focused[0]!.nativeId){const target=focused[0]!;if(await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'fill',nativeId:target.nativeId,bounds:target.bounds,resourceId:target.resourceId,text:target.text+action.text}))return;}
       if (!/^[\x20-\x7e]*$/.test(action.text)) throw new ActionRejectedError('Unicode input requires an installed test IME; no text was sent');
       await this.shell(['input', 'text', action.text.replaceAll('%', '\\%').replaceAll(' ', '%s')]);
     }
+  }
+  async startPreview(runId:string){
+    await this.assertUnlocked();
+    return registerPreview(this.device.id,runId,async()=>{
+      await this.assertUnlocked();
+      return this.adb(['exec-out','screencap','-p'],5000);
+    },{mime:'image/png',source:'android-screencap'});
   }
   async startCapture(store: CaptureSink, runId: string) {
     await this.assertUnlocked();
@@ -236,6 +346,7 @@ export class AndroidDriver implements Driver {
 export function driverFor(device: Device): Driver {
   if (device.platform === 'android') return new AndroidDriver(device);
   if (device.platform === 'ios' && device.status === 'device') return new IosDriver(device);
+  if (device.platform === 'harmony' && device.status === 'device') return new HarmonyDriver(device);
   throw new Error(`${device.platform} execution is not yet implemented; this device cannot be marked verified`);
 }
 
@@ -248,3 +359,6 @@ export {WebViewAction} from './webview.js';
 
 export {scrollToTarget} from './scroll.js';
 export {targetRect,keyboardVisible} from './viewport.js';
+
+export {validateAppLogCapture} from './app-logs.js';
+export {validateAppFileCapture,AppFileCancelledError} from './app-files.js';

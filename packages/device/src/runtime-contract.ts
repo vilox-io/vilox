@@ -1,7 +1,8 @@
 import {z} from 'zod';
 import {ActionSchema, DeviceSchema} from './contracts.js';
 import {SelectorSchema} from './locator.js';
-import type {Element, Observation} from './contracts.js';
+import {WebViewAction} from './webview.js';
+import type {Element, Observation, AbsenceProof} from './contracts.js';
 
 export const runtimeProtocolVersion = 3;
 const identity = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$/);
@@ -22,6 +23,7 @@ export const SnapshotOptions = z.object({
 }).strict();
 
 export const RecoveryOptions=z.object({timeoutMs:z.number().int().min(100).max(60000).default(10000)}).strict();
+export const WebViewOperation=z.object({action:WebViewAction}).strict();
 
 export const SemanticAction = z.discriminatedUnion('type', [
   z.object({type:z.literal('open_url'),url:z.string().max(4096).regex(/^[A-Za-z][A-Za-z0-9+.-]*:/)}).strict(),
@@ -54,6 +56,7 @@ export const BatchRequest = z.object({steps:z.array(DeviceBatchStep).min(1).max(
 
 export interface RuntimeElement extends Omit<Element,'nativeId'|'password'> {ref:string; password?:boolean}
 export interface RuntimeSnapshot {
+  absenceProof?:AbsenceProof;
   visibilityModel?:'per-node'|'ancestor-clipped';
   id:string; sessionId:string; deviceId:string; appId:string; at:string;
   width:number; height:number; rotation?:number; treeComplete:boolean; treeScope:string;

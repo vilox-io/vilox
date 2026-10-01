@@ -25,6 +25,9 @@ const commands:Record<string,{options:string[];usage:string}>={
  wait:{options:[...sessionOptions,'request',...selectorOptions,'state','timeout'],usage:'wait [--session NAME] --text TEXT [--state visible|absent|enabled|disabled|checked|unchecked|actionable]'},
  batch:{options:[...sessionOptions,'request','file'],usage:'batch [--session NAME] --file plan.json'},
  act:{options:[...sessionOptions,'request','file'],usage:'act [--session NAME] --file action.json (snapshot-bound low-level action)'},
+ webview:{options:[...sessionOptions,'request','target','expected-url','selector','value','root-path'],usage:'webview list|inspect|click|fill [--session NAME] [--target ID] [--expected-url URL --selector CSS] [--value TEXT] [--root-path JSON] (debuggable Android App WebView)'},
+ logs:{options:[...sessionOptions,'request','seconds','timeout','max-bytes','max-entries'],usage:'logs [--session NAME] [--seconds 10] [--timeout 5000] [--max-bytes 65536] [--max-entries 200] (selected App main process only)'},
+ files:{options:[...sessionOptions,'request','path','timeout','max-bytes','max-entries','mutation-id','parents','recursive','accept-unknown','transfer-id','offset'],usage:'files prepare|release|list|read|mkdir|remove|pending|outcome|ack|pull|pull-pending|pull-outcome|pull-ack|pull-chunk|pull-remove [--path RELATIVE_PATH] [--mutation-id ID --timeout MS --parents true|false or --recursive true|false; ack requires --accept-unknown true] [--transfer-id ID; pull requires --path RELATIVE_PATH --timeout MS; pull-chunk requires --offset DECIMAL --max-bytes 1..65536; pull-ack requires --accept-unknown true] [--session NAME] [--timeout MS] [--max-bytes 65536] [--max-entries 200] (Android/Harmony Simulator requires explicit prepare; iOS Simulator needs no App staging)'},
  recover:{options:[...sessionOptions,'request','timeout'],usage:'recover [--session NAME] [--timeout MS]'},cancel:{options:[...sessionOptions],usage:'cancel [--session NAME]'},
  close:{options:[...sessionOptions],usage:'close [--session NAME]'},history:{options:[...sessionOptions],usage:'history [--session NAME]'},
  daemon:{options:[],usage:'daemon start|stop'},mcp:{options:[],usage:'mcp'},help:{options:[],usage:'help [COMMAND]'},
@@ -46,7 +49,7 @@ export async function compileDeviceCommand(args:string[]):Promise<DeviceCommand>
  for(const [key,short] of Object.entries({device:'d',session:'s',output:'o',help:'h'}))options[key].short=short;
  const {values,positionals}=parseArgs({args,allowPositionals:true,options});const v=values as Record<string,any>;
  const command=positionals[0]??'help';if(!Object.hasOwn(commands,command))throw Error('Unknown device command: '+command);
- if(positionals.length>(['help','open','screenshot','daemon'].includes(command)?2:1))throw Error('Unexpected positional arguments');
+ if(positionals.length>(['help','open','screenshot','daemon','webview','files'].includes(command)?2:1))throw Error('Unexpected positional arguments');
  for(const key of Object.keys(v))if(!globalOptions.includes(key)&&!commands[command]!.options.includes(key))throw Error('--'+key+' is not valid for '+command);
  const root=path.resolve(v.home??process.env.VELA_DEVICE_HOME??path.join(process.env.VELA_HOME??path.join(os.homedir(),'.vela'),'device-runtime'));
  if(v.json&&v.format&&v.format!=='json')throw Error('--json conflicts with --format text');
@@ -77,7 +80,38 @@ export async function compileDeviceCommand(args:string[]):Promise<DeviceCommand>
   params.sessionId=v['session-id']??'cli-bound-session';let input:any={};
   if(command==='screenshot'){if(v.output&&positionals[1])throw Error('Choose positional screenshot path or --output');method='snapshot';input={screenshot:true,compact:true};}
   else if(command==='snapshot')input={screenshot:!!v.image,compact:!v.full,...(v.since?{since:v.since}:{})};
+  else if(command==='logs')input={seconds:number('seconds',10),timeoutMs:number('timeout',5000),maxBytes:number('max-bytes',65536),maxEntries:number('max-entries',200)};
+  else if(command==='files'){
+   const mode=positionals[1],mutationKeys=['mutation-id','parents','recursive','accept-unknown'];
+   const pullModes=['pull','pull-pending','pull-outcome','pull-ack','pull-chunk','pull-remove'];
+   if(!pullModes.includes(mode??'')&&['transfer-id','offset'].some(key=>v[key]!==undefined))throw Error('Transfer options do not belong to this file mode');
+   if(pullModes.includes(mode??'')){
+    const common=['transfer-id'],allowed=mode==='pull'?[...common,'path','timeout']:mode==='pull-chunk'?[...common,'offset','max-bytes']:mode==='pull-ack'?[...common,'accept-unknown']:mode==='pull-pending'?[]:common;
+    if(['path','timeout','max-bytes','max-entries',...mutationKeys,'transfer-id','offset'].some(key=>v[key]!==undefined&&!allowed.includes(key)))throw Error('Option does not belong to this complete pull mode');
+    if(mode==='pull'){required('timeout');method='files_pull';input={request:{transferId:required('transfer-id'),operation:'pull',path:required('path'),timeoutMs:number('timeout',NaN)}};}
+    else if(mode==='pull-pending'){method='files_pull_pending';input={};}
+    else if(mode==='pull-chunk'){required('max-bytes');method='files_pull_chunk';input={transferId:required('transfer-id'),offset:required('offset'),maxBytes:number('max-bytes',NaN)};}
+    else if(mode==='pull-ack'){method='files_pull_ack';input={transferId:required('transfer-id'),acceptUnknown:required('accept-unknown')==='true'?true:required('accept-unknown')==='false'?false:undefined};}
+    else{method=mode==='pull-outcome'?'files_pull_outcome':'files_pull_remove';input={transferId:required('transfer-id')};}
+   }else if(['mkdir','remove','pending','outcome','ack'].includes(mode??'')){
+    if(['max-bytes','max-entries'].some(key=>v[key]!==undefined))throw Error('File mutation/inspection does not accept read bounds');
+    const boolean=(key:string)=>{const value=required(key);if(!['true','false'].includes(value))throw Error('--'+key+' requires explicit true or false');return value==='true';};
+    if(mode==='pending'){if(['path','timeout',...mutationKeys].some(key=>v[key]!==undefined))throw Error('pending does not accept mutation options');method='files_pending';input={};}
+    else if(mode==='outcome'){if(['path','timeout','parents','recursive','accept-unknown'].some(key=>v[key]!==undefined))throw Error('outcome does not accept mutation options');method='files_outcome';input={mutationId:required('mutation-id')};}
+    else if(mode==='ack'){if(['path','timeout','parents','recursive'].some(key=>v[key]!==undefined))throw Error('ack does not accept file mutation options');method='files_ack';input={mutationId:required('mutation-id'),acceptUnknown:boolean('accept-unknown')};}
+    else{if(v['accept-unknown']!==undefined||v[mode==='mkdir'?'recursive':'parents']!==undefined)throw Error('Option does not belong to this mutation');required('timeout');method='files_mutate';input={request:{operation:mode,mutationId:required('mutation-id'),path:required('path'),timeoutMs:number('timeout',NaN),...(mode==='mkdir'?{parents:boolean('parents')}:{recursive:boolean('recursive')})}};}
+   }else if(['prepare','release'].includes(mode??'')){
+    if(mutationKeys.some(key=>v[key]!==undefined))throw Error('Tool lifecycle does not accept mutation options');
+    if(['path','max-bytes','max-entries'].some(key=>v[key]!==undefined)||positionals[1]==='release'&&v.timeout!==undefined)throw Error('File tool lifecycle does not accept read bounds or paths');
+    method=positionals[1]==='prepare'?'files_prepare':'files_release';input=positionals[1]==='prepare'?{timeoutMs:number('timeout',15000)}:{};
+   }else{
+    if(mutationKeys.some(key=>v[key]!==undefined))throw Error('Readonly files does not accept mutation options');
+    if(positionals[1]==='read'&&v['max-entries']!==undefined)throw Error('--max-entries is only valid for directory listing');
+    input={request:{operation:positionals[1],path:required('path'),timeoutMs:number('timeout',5000),maxBytes:number('max-bytes',65536),...(positionals[1]==='list'?{maxEntries:number('max-entries',200)}:{})}};
+   }
+  }
   else if(command==='recover')input={timeoutMs:number('timeout',10000)};
+  else if(command==='webview')input={action:Object.fromEntries(Object.entries({type:positionals[1],targetId:v.target,expectedUrl:v['expected-url'],selector:v.selector,text:v.value,rootPath:v['root-path']===undefined?undefined:JSON.parse(v['root-path'])}).filter(([,value])=>value!==undefined))};
   else if(command==='act'||command==='batch'){input=await fromFile();}
   else if(command==='wait')input={selector:selector(),state:v.state??'visible',timeoutMs:number('timeout',10000)};
   else if(['click','fill','clear','back','swipe','open-url'].includes(command)){
@@ -118,7 +152,8 @@ export function renderCommand(output:CommandResult,format:'json'|'text'){
  const receipt=output.result as any,value=receipt?.status?receipt.result:receipt,observation=value?.observation??value;
  if(receipt?.durationMs!==undefined)lines.push(`duration: ${Math.round(receipt.durationMs)} ms`);
  if(receipt?.error)lines.push(receipt.error);
- if(observation?.elements){
+ if(['webview','files'].includes(output.command)&&value)lines.push(JSON.stringify(value,null,2));
+ else if(observation?.elements){
   lines.push(`snapshot: ${observation.id} | ${observation.appId} | ${observation.source??'unavailable'} | ${observation.elements.length}/${observation.totalElements} nodes`);
   if(observation.treeError)lines.push('tree error: '+observation.treeError);
   for(const e of observation.elements.slice(0,60))lines.push(`${e.ref} ${e.role??e.className} ${JSON.stringify(e.text||e.description||e.resourceId)}${e.enabled===false?' [disabled]':''}`);

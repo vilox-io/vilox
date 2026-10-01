@@ -1,3 +1,9 @@
+import {validateAppFilePullOutcome,validateAppFilePullChunk,validatePendingAppFilePullOutcomes} from './app-file-pull-store.js';
+import {validateAppFileMutationOutcome} from './app-file-mutation-ledger.js';
+import {NativeAppFileMutationRejected} from './app-file-mutations.js';
+import {AppLogRequest,AppLogCancelledError,validateAppLogCapture} from './app-logs.js';
+import {AppFileCancelledError,validateAppFileCapture} from './app-files.js';
+import {AppFilePreparation,AppFileRelease} from './app-files-contract.js';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {devices,driverFor} from './index.js';
@@ -5,8 +11,9 @@ import type {Driver} from './driver.js';
 import type {Action,Device,Element,Observation} from './contracts.js';
 import {DeviceLock} from './lease.js';
 import {DeviceJournal} from './runtime-store.js';
-import {ActionRejectedError} from './errors.js';
+import {ActionRejectedError,ObservationUnavailableError} from './errors.js';
 import {operationInputs} from './operations.js';
+import {parseWebViewResult} from './webview.js';
 import {selectElements} from './locator.js';
 import {evaluateCondition} from './condition.js';
 import {bytesHash,id,stableJson} from './identity.js';
@@ -22,7 +29,7 @@ interface SnapshotRecord {native:Observation;public:RuntimeSnapshot;refs:Map<str
 interface RuntimeSession {
   info:DeviceSessionInfo;driver:Driver;lock:DeviceLock;tail:Promise<unknown>;
   snapshots:Map<string,SnapshotRecord>;current?:SnapshotRecord;nextRef:number;
-  cancelled:boolean;cancelEpoch:number;closing:boolean;dispatchStarted:boolean;pendingNative:Set<Promise<unknown>>;nativeCalls:number;deadline?:number;closingPromise?:Promise<DeviceSessionInfo>;
+  readAbort?:AbortController;cancelled:boolean;cancelEpoch:number;closing:boolean;dispatchStarted:boolean;pendingNative:Set<Promise<unknown>>;nativeCalls:number;deadline?:number;closingPromise?:Promise<DeviceSessionInfo>;
 }
 export interface RuntimeOptions {
   discover?:()=>Promise<Device[]>;
@@ -54,11 +61,15 @@ export class DeviceRuntime {
       await this.runtimeOwner.acquire(this.journal,'runtime:'+await this.journal.canonicalRoot());
       try{
         await this.journal.init();
-        for(const saved of await this.journal.sessions())if(saved.state!=='closed') {
+        for(const saved of await this.journal.sessions()) {
+          if(saved.state!=='closed') {
           saved.state='needs_recovery';saved.error='原运行时已退出；旧控件引用无效。请建立新会话并重新观察，不自动重放未确认动作。';
           saved.updatedAt=timestamp();await this.journal.session(saved);
+          }
+          // Closing a session can succeed after its terminal receipt write failed.
+          // The durable intent remains uncertain even when its device lease is released.
           for(const receipt of await this.journal.operations(saved.id))if(receipt.status==='started'){
-            receipt.status='unknown';receipt.error='原运行时中断，未确认动作派发结果；没有自动重放';receipt.endedAt=timestamp();
+            receipt.status='unknown';receipt.error='原运行时已结束，未确认动作派发结果；没有自动重放';receipt.endedAt=timestamp();
             await this.journal.operation(receipt);
           }
         }
@@ -74,11 +85,11 @@ export class DeviceRuntime {
     if(observation.deviceId!==s.info.device.id)throw new DeviceRuntimeError('FOREIGN_OBSERVATION','观察来自其他设备');
     if(!s.info.allowedAppIds.includes(observation.appId))throw new DeviceRuntimeError('FOREGROUND_CHANGED','前台已离开会话允许的应用范围');
   }
-  private async native<T>(s:RuntimeSession,name:string,fn:()=>Promise<T>,readDeadline=Infinity):Promise<T> {
+  private async native<T>(s:RuntimeSession,name:string,fn:()=>Promise<T>,readDeadline=Infinity,timeoutLimit=this.nativeTimeoutMs):Promise<T> {
     this.guard(s);
     const deadline=Math.min(s.deadline??Infinity,readDeadline);
     if(performance.now()>=deadline)throw new DeviceRuntimeError('BUDGET_EXHAUSTED','操作预算已耗尽，未派发新的设备指令',s.dispatchStarted);
-    const timeout=Math.min(this.nativeTimeoutMs,Math.max(1,deadline-performance.now()));
+    const timeout=Math.min(timeoutLimit,Math.max(1,deadline-performance.now()));
     let timer:ReturnType<typeof setTimeout>|undefined;
     s.nativeCalls++;
     const pending=Promise.resolve().then(fn);
@@ -94,7 +105,10 @@ export class DeviceRuntime {
     const v=OpenDeviceSession.parse(input),found=(await this.discover()).filter(d=>d.id===v.deviceId);
     if(this.stopping)throw new DeviceRuntimeError('RUNTIME_CLOSED','运行时已停止，未连接设备');
     if(found.length!==1||found[0]!.status!=='device')throw new DeviceRuntimeError('DEVICE_UNAVAILABLE','指定设备未唯一连接或驱动不可用');
-    const device=found[0]!,driver=this.makeDriver(device),lock=new DeviceLock();
+    if(found[0]!.platform==='ios'&&v.launch==='none')throw new DeviceRuntimeError('UNSUPPORTED_LAUNCH_MODE','iOS 需要先建立 XCTest 会话；当前不支持 --launch none，请选择 reuse 或 restart');
+    const device=found[0]!;
+    const driver=this.makeDriver(device),lock=new DeviceLock();
+    if(v.launch==='none'&&driver.requiresLaunchForSession)throw new DeviceRuntimeError('UNSUPPORTED_LAUNCH_MODE','设备测试组件启动时可能改变前台；请选择 reuse 或 restart 来恢复目标 App');
     await lock.acquire(this.journal,device.id);
     if(this.stopping){await lock.release();throw new DeviceRuntimeError('RUNTIME_CLOSED','运行时已停止，未启动设备操作');}
     const now=timestamp(),info:DeviceSessionInfo={id:id('device_session'),device,appId:v.appId,allowedAppIds:[...new Set([v.appId,...v.allowedAppIds])],owner:v.owner,createdAt:now,updatedAt:now,state:'opening'};
@@ -102,12 +116,17 @@ export class DeviceRuntime {
     this.sessions.set(info.id,s);
     try {
       await this.journal.session(info);
+      if(driver.recoverFileResources)await this.native(s,'清理原文件工具',()=>driver.recoverFileResources!());
+      driver.assertQuiescent?.();
       if(v.launch!=='none'){s.dispatchStarted=true;await this.native(s,'启动应用',()=>driver.launch(v.appId,v.launch==='restart'));}
       const observation=await this.readyObservation(s,v.startupTimeoutMs);
       info.state='ready';info.updatedAt=timestamp();await this.journal.session(info);return{...structuredClone(info),observation};
     }catch(error){
       info.error=String(error);info.state='needs_recovery';await this.journal.session(info).catch(()=>{});
-      if(!s.pendingNative.size){try{await driver.close?.();}finally{await lock.release();this.sessions.delete(info.id);}}
+      if(!s.pendingNative.size){
+        try{await driver.close?.();await lock.release();this.sessions.delete(info.id);}
+        catch(cleanup){info.error+='; cleanup unconfirmed: '+String(cleanup);await this.journal.session(info).catch(()=>{});}
+      }
       throw new DeviceRuntimeError('OPEN_FAILED',`建立设备会话失败（${info.id}）：${String(error)}`,s.dispatchStarted);
     }
   }
@@ -115,7 +134,14 @@ export class DeviceRuntime {
   private async readyObservation(s:RuntimeSession,timeoutMs:number){
     const deadline=performance.now()+timeoutMs;let lastError='尚无有效控件树';
     while(performance.now()<deadline){
-      const obs=await this.native(s,'就绪观察',()=>s.driver.observe({screenshot:false}),deadline);this.context(s,obs);
+      let obs:Observation;
+      try{obs=await this.native(s,'就绪观察',()=>s.driver.observe({screenshot:false}),deadline);}
+      catch(error){if(!(error instanceof ObservationUnavailableError))throw error;lastError=error.message;await new Promise(r=>setTimeout(r,Math.min(80,Math.max(0,deadline-performance.now()))));continue;}
+      if(!s.info.allowedAppIds.includes(obs.appId)){
+        lastError='启动期间前台尚未进入指定应用：'+obs.appId;
+        await new Promise(r=>setTimeout(r,Math.min(80,Math.max(0,deadline-performance.now()))));continue;
+      }
+      this.context(s,obs);
       const observation=await this.publish(s,obs,SnapshotOptions.parse({}));
       if(!obs.treeError&&obs.elements.length>0&&performance.now()<deadline)return observation;
       lastError=obs.treeError??'控件树为空';
@@ -145,7 +171,7 @@ export class DeviceRuntime {
     });
     for(const e of all)if(e.parentId)e.parentId=nativeRefs.get(e.parentId);
     const visible=options.compact?all.filter(e=>e.clickable||e.scrollable||e.editable||e.text||e.description):all;
-    const result:RuntimeSnapshot={visibilityModel:obs.visibilityModel,id:snapshotId,sessionId:s.info.id,deviceId:obs.deviceId,appId:obs.appId,at:obs.at,width:obs.width,height:obs.height,rotation:obs.rotation,
+    const result:RuntimeSnapshot={absenceProof:obs.absenceProof,visibilityModel:obs.visibilityModel,id:snapshotId,sessionId:s.info.id,deviceId:obs.deviceId,appId:obs.appId,at:obs.at,width:obs.width,height:obs.height,rotation:obs.rotation,
       treeComplete:obs.treeComplete===true,treeScope:obs.treeScope??'unknown',source:obs.treeSource,treeError:obs.treeError,warnings:obs.warnings??[],
       captureStartedAt:obs.captureStartedAt,captureEndedAt:obs.captureEndedAt,deviceCapturedAtMs:obs.deviceCapturedAtMs,view:options.compact?'compact':'full',filteredElements:all.length-visible.length,
       elements:visible.slice(0,options.maxElements),totalElements:obs.elements.length,omittedElements:visible.length-Math.min(visible.length,options.maxElements),durationMs:obs.timings?.totalMs??0,
@@ -177,8 +203,9 @@ export class DeviceRuntime {
     while(performance.now()<deadline){
       this.guard(s);
       let obs:Observation;
-      try{obs=await this.native(s,'等待目标状态',()=>s.driver.observe({screenshot:false}),deadline);}
+      try{obs=await this.native(s,'等待目标状态',()=>s.driver.observe({screenshot:false,...(condition.state==='absent'?{query:condition.selector}:{})}),deadline);}
       catch(error){
+        if(error instanceof ObservationUnavailableError){lastKey='';stableSince=0;await new Promise(r=>setTimeout(r,Math.min(80,Math.max(0,deadline-performance.now()))));continue;}
         // The budget may expire between the loop guard and the native guard.
         // No new read was dispatched in this case; retain a wait timeout, not an unknown mutation.
         if(error instanceof DeviceRuntimeError&&error.code==='BUDGET_EXHAUSTED'&&!s.pendingNative.size&&performance.now()>=deadline)break;
@@ -216,6 +243,20 @@ export class DeviceRuntime {
     return{dispatched,observation,verification:'action-dispatched; business assertions are separate'};
   }
 
+  private async webview(s:RuntimeSession,input:unknown){
+    const {action}=operationInputs.webview.parse(input);
+    if(!s.driver.webview)throw new DeviceRuntimeError('UNSUPPORTED_OPERATION','当前驱动没有可用的 WebView DOM 通道，未派发修改');
+    const foreground=await this.native(s,'WebView 前台验证',()=>s.driver.observe({screenshot:false}));
+    this.context(s,foreground);s.current=undefined;
+    if(foreground.appId!==s.info.appId)throw new DeviceRuntimeError('FOREGROUND_CHANGED','WebView 必须属于当前前台会话 App，未派发修改');
+    this.guard(s);
+    const mutation=action.type==='click'||action.type==='fill';
+    s.dispatchStarted=mutation;
+    const result=await this.native(s,'WebView DOM 操作',()=>s.driver.webview!(s.info.appId,action));
+    this.guard(s);
+    return parseWebViewResult(action,result);
+  }
+
   private async batch(s:RuntimeSession,input:unknown){
     const v=BatchRequest.parse(input),deadline=performance.now()+v.timeoutMs,steps:unknown[]=[];
     s.deadline=deadline;
@@ -226,7 +267,10 @@ export class DeviceRuntime {
       if(step.kind==='observe')result=await this.observe(s,{screenshot:step.screenshot});
       else if(step.kind==='wait')result=await this.wait(s,step.condition,deadline);
       else if(step.kind==='tap'||step.kind==='fill'){
-        const snapshot=await this.wait(s,{selector:step.selector,state:'actionable',timeoutMs:step.timeoutMs,stableMs:150},deadline);
+        // Drivers with current-context validation take another fresh observation
+        // before dispatch. Repeating a stability observation here adds latency
+        // without protecting the action against a later UI change.
+        const snapshot=await this.wait(s,{selector:step.selector,state:'actionable',timeoutMs:step.timeoutMs,stableMs:s.driver.validatesCurrentContext?0:150},deadline);
         const target=selectElements(s.current!.native.elements,step.selector)[0]!;
         const ref=[...s.current!.refs].find(([,e])=>e.id===target.id)?.[0];if(!ref)throw new DeviceRuntimeError('TARGET_LOST','目标已变化');
         if(performance.now()>=deadline)throw new DeviceRuntimeError('BATCH_TIMEOUT','批次预算已耗尽，未派发下一动作');
@@ -247,7 +291,7 @@ export class DeviceRuntime {
     }catch(error){throw new BatchInterrupted(error,{steps,nextStep:steps.length});}
   }
 
-  async execute(sessionId:string,requestId:string,method:'snapshot'|'act'|'wait'|'batch'|'recover',input:unknown={}):Promise<OperationReceipt>{
+  async execute(sessionId:string,requestId:string,method:keyof typeof operationInputs,input:unknown={}):Promise<OperationReceipt>{
     if(!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$/.test(requestId))throw new DeviceRuntimeError('INVALID_REQUEST_ID','每次操作需要有效的唯一请求编号');
     const key=sessionId+'/'+requestId,requestHash=hash({method,input}),pending=this.requests.get(key);
     if(pending){if(pending.hash!==requestHash)throw new DeviceRuntimeError('REQUEST_REUSED','同一请求编号不能更换操作内容');return pending.promise;}
@@ -257,8 +301,10 @@ export class DeviceRuntime {
       if(previous){if(previous.requestHash!==requestHash)throw new DeviceRuntimeError('REQUEST_REUSED','同一请求编号不能更换操作内容');return previous;}
       if(cancelEpoch!==s.cancelEpoch)throw new DeviceRuntimeError('CANCELLED','排队操作已取消，未派发新的设备指令');
       if(s.closing||s.info.state==='closed'||s.info.state==='closing')throw new DeviceRuntimeError('SESSION_CLOSED','设备会话正在结束或已结束');
-      if(s.pendingNative.size)throw new DeviceRuntimeError('NATIVE_PENDING','上次底层操作尚未返回，禁止发起新的设备指令');
-      if(s.info.state==='needs_recovery'&&method!=='recover')throw new DeviceRuntimeError('RECOVERY_REQUIRED','上次结果未确认，请先恢复并重新观察');
+      if(s.pendingNative.size&&!['files_pending','files_outcome','files_pull_pending','files_pull_outcome','files_pull_chunk'].includes(method))throw new DeviceRuntimeError('NATIVE_PENDING','上次底层操作尚未返回，禁止发起新的设备指令');
+      if(!['files_release','files_mutate','files_pending','files_outcome','files_ack','files_pull','files_pull_pending','files_pull_outcome','files_pull_chunk','files_pull_ack','files_pull_remove'].includes(method))s.driver.assertQuiescent?.();
+      if(s.info.state==='needs_recovery'&&!['recover','files_release','files_pending','files_outcome','files_ack','files_pull_pending','files_pull_outcome','files_pull_chunk','files_pull_ack','files_pull_remove'].includes(method))throw new DeviceRuntimeError('RECOVERY_REQUIRED','上次结果未确认，请先恢复并重新观察');
+      const previousRecovery=['files_release','files_pending','files_outcome','files_ack','files_pull_pending','files_pull_outcome','files_pull_chunk','files_pull_ack','files_pull_remove'].includes(method)&&s.info.state==='needs_recovery',previousError=s.info.error;
       s.cancelled=false;s.dispatchStarted=false;s.nativeCalls=0;s.deadline=undefined;s.info.state='busy';s.info.operation=method;s.info.updatedAt=timestamp();
       const receipt:OperationReceipt={id:requestId,sessionId,method,requestHash,status:'started',startedAt:timestamp()};
       try{await this.journal.session(s.info);await this.journal.operation(receipt);}
@@ -269,11 +315,102 @@ export class DeviceRuntime {
         else if(method==='act')receipt.result=await this.act(s,input);
         else if(method==='wait')receipt.result=await this.wait(s,input);
         else if(method==='batch')receipt.result=await this.batch(s,input);
+        else if(method==='webview')receipt.result=await this.webview(s,input);
+        else if(method==='logs'){
+          const options=AppLogRequest.parse(input);if(!s.driver.logs)throw new ActionRejectedError('当前驱动没有 App 日志通道');
+          const abort=new AbortController();s.readAbort=abort;
+          try{receipt.result=await this.native(s,'App 日志读取',async()=>{
+            try{return validateAppLogCapture(await s.driver.logs!(s.info.appId,options,abort.signal),s.info.appId,s.info.device.platform,options);}
+            finally{if(s.readAbort===abort)s.readAbort=undefined;}
+          });}
+          catch(error){abort.abort();if(!s.pendingNative.size&&s.readAbort===abort)s.readAbort=undefined;if(error instanceof AppLogCancelledError)throw new DeviceRuntimeError('CANCELLED',error.message);throw error;}
+        }
+        else if(method==='files'){
+          const {request}=operationInputs.files.parse(input);if(!s.driver.files)throw new ActionRejectedError('当前驱动没有 App 文件通道');
+          const abort=new AbortController();s.readAbort=abort;
+          try{receipt.result=await this.native(s,'App 文件读取',async()=>{
+            try{return validateAppFileCapture(await s.driver.files!(s.info.appId,request,abort.signal),s.info.appId,s.info.device.id,s.info.device.platform,request);}
+            finally{if(s.readAbort===abort)s.readAbort=undefined;}
+          });}
+          catch(error){abort.abort();if(!s.pendingNative.size&&s.readAbort===abort)s.readAbort=undefined;if(error instanceof AppFileCancelledError)throw new DeviceRuntimeError('CANCELLED',error.message);throw error;}
+        }
+        else if(method==='files_mutate'||method==='files_pending'||method==='files_outcome'||method==='files_ack'){
+          const scope={deviceId:s.info.device.id,appId:s.info.appId,platform:s.info.device.platform as 'android'|'ios'|'harmony'};
+          if(method==='files_pending'){
+            operationInputs.files_pending.parse(input);if(!s.driver.pendingFileMutations)throw new ActionRejectedError('当前驱动没有持久文件修改回执');
+            receipt.result={outcomes:(await s.driver.pendingFileMutations(s.info.appId)).map(value=>validateAppFileMutationOutcome(value,scope))};
+          }else if(method==='files_outcome'){
+            const {mutationId}=operationInputs.files_outcome.parse(input);if(!s.driver.fileMutationOutcome)throw new ActionRejectedError('当前驱动没有单项文件修改回执查询');
+            const outcome=await s.driver.fileMutationOutcome(s.info.appId,mutationId);
+            receipt.result={outcome:outcome?validateAppFileMutationOutcome(outcome,scope):undefined};
+            if(outcome&&outcome.request.mutationId!==mutationId)throw new Error('File outcome does not match the requested mutation ID');
+          }else if(method==='files_ack'){
+            const options=operationInputs.files_ack.parse(input);if(!s.driver.acknowledgeFileMutation)throw new ActionRejectedError('当前驱动没有文件修改确认与撤销通道');
+            receipt.result=validateAppFileMutationOutcome(await this.native(s,'确认文件修改资源撤销',()=>s.driver.acknowledgeFileMutation!(s.info.appId,options.mutationId,options.acceptUnknown)),scope);
+            if((receipt.result as any).request.mutationId!==options.mutationId||!(receipt.result as any).acknowledgedAt)throw new Error('File acknowledgment did not retain the requested outcome');
+          }else{
+            const {request}=operationInputs.files_mutate.parse(input);if(!s.driver.mutateFiles)throw new ActionRejectedError('当前驱动没有 App 文件修改通道');
+            const abort=new AbortController();s.readAbort=abort;s.dispatchStarted=true;
+            try{
+              const outcome=validateAppFileMutationOutcome(await this.native(s,'App 文件修改',async()=>{
+                try{return await s.driver.mutateFiles!(s.info.appId,request,abort.signal);}finally{if(s.readAbort===abort)s.readAbort=undefined;}
+              }),scope,request);receipt.result=outcome;
+              if(outcome.state==='rejected')throw new NativeAppFileMutationRejected(outcome.nativeCode);
+              if(outcome.state!=='completed')throw new DeviceRuntimeError('FILE_MUTATION_OUTCOME_UNKNOWN','文件修改结果未确认，持久回执保留；检查 pending 后显式确认，不会重放',true);
+            }catch(error){abort.abort();if(!s.pendingNative.size&&s.readAbort===abort)s.readAbort=undefined;throw error;}
+          }
+        }
+        else if(['files_pull','files_pull_pending','files_pull_outcome','files_pull_chunk','files_pull_ack','files_pull_remove'].includes(method)){
+          const scope={deviceId:s.info.device.id,appId:s.info.appId,platform:s.info.device.platform as 'android'|'ios'|'harmony'};
+          const outcome=async(transferId:string)=>{
+            if(!s.driver.filePullOutcome)throw new ActionRejectedError('当前驱动没有持久完整拉取回执');
+            const raw=await s.driver.filePullOutcome(s.info.appId,transferId),value=raw?validateAppFilePullOutcome(raw,scope):undefined;
+            if(value&&value.request.transferId!==transferId)throw Error('Pull outcome belongs to another transfer ID');return value;
+          };
+          if(method==='files_pull_pending'){
+            operationInputs.files_pull_pending.parse(input);if(!s.driver.pendingFilePulls)throw new ActionRejectedError('当前驱动没有持久完整拉取回执');
+            receipt.result={outcomes:validatePendingAppFilePullOutcomes(await s.driver.pendingFilePulls(s.info.appId),scope)};
+          }else if(method==='files_pull_outcome'){
+            const {transferId}=operationInputs.files_pull_outcome.parse(input);receipt.result={outcome:await outcome(transferId)};
+          }else if(method==='files_pull_chunk'){
+            const options=operationInputs.files_pull_chunk.parse(input);if(!s.driver.readFilePullChunk)throw new ActionRejectedError('当前驱动没有有界完整文件导出通道');
+            const retained=await outcome(options.transferId);if(!retained||retained.state!=='completed'||retained.artifactRemovedAt)throw new ActionRejectedError('没有保留的完整拉取产物');
+            receipt.result=validateAppFilePullChunk(await this.native(s,'读取完整拉取产物分块',()=>s.driver.readFilePullChunk!(s.info.appId,options.transferId,options.offset,options.maxBytes)),options,retained);
+          }else if(method==='files_pull_ack'||method==='files_pull_remove'){
+            const options=method==='files_pull_ack'?operationInputs.files_pull_ack.parse(input):operationInputs.files_pull_remove.parse(input);
+            if(method==='files_pull_ack'?!s.driver.acknowledgeFilePull:!s.driver.removeFilePullArtifact)throw new ActionRejectedError('当前驱动没有完整拉取撤销确认或产物清理通道');
+            s.dispatchStarted=true;
+            const raw=await this.native(s,'确认完整拉取资源或清理私有产物',()=>method==='files_pull_ack'?s.driver.acknowledgeFilePull!(s.info.appId,options.transferId,true):s.driver.removeFilePullArtifact!(s.info.appId,options.transferId));
+            const value=validateAppFilePullOutcome(raw,scope);if(value.request.transferId!==options.transferId||method==='files_pull_ack'&&!value.acknowledgedAt||method==='files_pull_remove'&&!value.artifactRemovedAt)throw Error('Pull acknowledgment/cleanup did not retain the requested outcome');receipt.result=value;
+          }else{
+            const {request}=operationInputs.files_pull.parse(input);if(!s.driver.pullFile)throw new ActionRejectedError('当前驱动没有完整 App 文件拉取通道');
+            const abort=new AbortController();s.readAbort=abort;s.dispatchStarted=true;
+            try{
+              const value=validateAppFilePullOutcome(await this.native(s,'完整 App 文件拉取',async()=>{
+                try{return await s.driver.pullFile!(s.info.appId,request,abort.signal);}finally{if(s.readAbort===abort)s.readAbort=undefined;}
+              },performance.now()+request.timeoutMs,request.timeoutMs),scope,request);receipt.result=value;
+              if(value.state!=='completed')throw new DeviceRuntimeError('FILE_PULL_OUTCOME_UNKNOWN','完整拉取结果未确认；按原编号检查回执，撤销确认前不得重新拉取',true);
+            }catch(error){abort.abort();if(!s.pendingNative.size&&s.readAbort===abort)s.readAbort=undefined;throw error;}
+          }
+        }
+        else if(method==='files_prepare'||method==='files_release'){
+          const preparing=method==='files_prepare',options=operationInputs[method].parse(input);
+          if(preparing?!s.driver.prepareFiles:!s.driver.releaseFiles)throw new ActionRejectedError('当前驱动没有显式 App 文件工具生命周期');
+          const abort=new AbortController();s.readAbort=abort;s.dispatchStarted=true;
+          try{receipt.result=await this.native(s,preparing?'准备 App 文件工具':'释放 App 文件工具',async()=>{
+            try{
+              const result=preparing?await s.driver.prepareFiles!(s.info.appId,options,abort.signal):await s.driver.releaseFiles!(s.info.appId);
+              const value=(preparing?AppFilePreparation:AppFileRelease).parse(result);
+              const expected=({android:'android-run-as',harmony:'harmony-debug-bundle'} as Record<string,string>)[s.info.device.platform];
+              if(value.appId!==s.info.appId||value.deviceId!==s.info.device.id||value.source!==expected)throw new Error('App file lifecycle result belongs to another App/device');return value;
+            }finally{if(s.readAbort===abort)s.readAbort=undefined;}
+          });}catch(error){abort.abort();if(!s.pendingNative.size&&s.readAbort===abort)s.readAbort=undefined;if(error instanceof AppFileCancelledError)throw new DeviceRuntimeError('CANCELLED',error.message);throw error;}
+        }
         else if(method==='recover'){
           s.current=undefined;s.snapshots.clear();if(s.driver.reconnect)await this.native(s,'恢复连接',()=>s.driver.reconnect!(s.info.appId));
           receipt.result={observation:await this.readyObservation(s,operationInputs.recover.parse(input).timeoutMs),replayedActions:0};
         }else throw new DeviceRuntimeError('UNKNOWN_METHOD','不支持的设备操作');
-        receipt.status='completed';receipt.dispatched=s.dispatchStarted;s.info.state='ready';delete s.info.error;
+        receipt.status='completed';receipt.dispatched=s.dispatchStarted;s.info.state=previousRecovery?'needs_recovery':'ready';if(previousRecovery)s.info.error=previousError;else delete s.info.error;
       }catch(error){
         const failure=error instanceof BatchInterrupted?error.failure:error;
         if(error instanceof BatchInterrupted)receipt.result=error.partial;
@@ -281,7 +418,9 @@ export class DeviceRuntime {
         const cancelled=failure instanceof DeviceRuntimeError&&failure.code==='CANCELLED';
         receipt.status=cancelled?'cancelled':rejected?'rejected':'unknown';receipt.dispatched=failure instanceof ActionRejectedError&&!(error instanceof BatchInterrupted)?false:s.dispatchStarted;
         receipt.error=String(error);if(failure instanceof DeviceRuntimeError)receipt.errorCode=failure.code;s.info.error=receipt.error;
-        s.info.state=method==='recover'||receipt.status==='unknown'||receipt.dispatched?'needs_recovery':'ready';if(s.nativeCalls||s.dispatchStarted)s.current=undefined;
+        s.info.state=method==='recover'||receipt.status==='unknown'||receipt.dispatched?'needs_recovery':'ready';
+        if(previousRecovery){s.info.state='needs_recovery';s.info.error=previousError;}
+        if(s.nativeCalls||s.dispatchStarted)s.current=undefined;
       }
       if(s.closing)s.info.state='closing';
       receipt.nativeCalls=s.nativeCalls;receipt.endedAt=timestamp();receipt.durationMs=performance.now()-start;delete s.info.operation;s.info.updatedAt=timestamp();
@@ -293,7 +432,7 @@ export class DeviceRuntime {
     try{return await run;}finally{this.requests.delete(key);}
   }
 
-  cancel(sessionId:string){const s=this.session(sessionId);s.cancelEpoch++;s.cancelled=true;return{sessionId,cancelRequested:true,operation:s.info.operation,note:'已派发的系统动作不能撤销；后续步骤停止'};}
+  cancel(sessionId:string){const s=this.session(sessionId);s.cancelEpoch++;s.cancelled=true;s.readAbort?.abort();return{sessionId,cancelRequested:true,operation:s.info.operation,note:'已派发的系统动作不能撤销；后续步骤停止'};}
   async close(sessionId:string){
     if(!this.sessions.has(sessionId)){
       const saved=(await this.journal.sessions()).find(s=>s.id===sessionId);
@@ -302,8 +441,13 @@ export class DeviceRuntime {
     const s=this.session(sessionId);
     if(s.closingPromise)return s.closingPromise;
     s.closingPromise=(async()=>{
-      s.cancelled=true;s.closing=true;s.info.state='closing';await s.tail.catch(()=>{});
+      s.cancelled=true;s.closing=true;s.readAbort?.abort();s.info.state='closing';await s.tail.catch(()=>{});
     s.info.state='closing';
+    if(s.pendingNative.size){
+      let timer:NodeJS.Timeout|undefined;
+      try{await Promise.race([Promise.allSettled([...s.pendingNative]),new Promise<void>(resolve=>{timer=setTimeout(resolve,1000);})]);}
+      finally{if(timer)clearTimeout(timer);}
+    }
     if(s.pendingNative.size){await this.journal.session(s.info);throw new DeviceRuntimeError('NATIVE_PENDING','底层调用尚未结束，设备占用保持，不能让另一任务接管');}
     try{await s.driver.close?.();await s.lock.release();s.info.state='closed';delete s.info.error;}
     catch(error){s.info.state='needs_recovery';s.info.error=String(error);await this.journal.session(s.info);throw error;}

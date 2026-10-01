@@ -55,7 +55,10 @@ public final class HierarchyDumper {
     private static final ExecutorService SCREENSHOT_EXECUTOR = Executors.newSingleThreadExecutor();
 
     /** Prefetch strategy for API 33+ ({@code AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID}). */
-    private static final int PREFETCH_DESCENDANTS_HYBRID = AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID;
+    // Complete the bounded batch before returning its root. Android's interruptible
+    // prefetch can satisfy a later refresh with the previous viewport transform.
+    private static final int COMPLETE_DESCENDANT_PREFETCH = AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID
+            | AccessibilityNodeInfo.FLAG_PREFETCH_UNINTERRUPTIBLE;
 
     private HierarchyDumper() {}
 
@@ -64,6 +67,9 @@ public final class HierarchyDumper {
      */
     public static final class DumpOptions {
         public long deadlineElapsedMs = Long.MAX_VALUE;
+        /** -1 enumerates all trees; otherwise other windows are occlusion metadata only. */
+        public int activeWindowId = -1;
+        public boolean prefetchChildren = true;
         public boolean includeInvisible = false;
         public boolean wantXml = true;
         public boolean wantElements = false;
@@ -395,7 +401,7 @@ public final class HierarchyDumper {
             DumpStats stats
     ) {
         // A single observation does not hide root failures behind fixed sleeps.
-        List<RawRootEntry> rawRoots = getActiveRawRoots(service, stats);
+        List<RawRootEntry> rawRoots = getActiveRawRoots(service, stats, options);
 
         Rect displayRect = new Rect(0, 0, displayInfo.width, displayInfo.height);
         List<A11yNode> snapshots = new ArrayList<>(rawRoots.size());
@@ -409,7 +415,13 @@ public final class HierarchyDumper {
                     // display rect so the root still serializes with sane bounds.
                     clip.setEmpty();
                 }
-                A11yNode snapshot = snapshotNode(entry.root, 0, i, "w" + entry.windowId, clip, options, stats);
+                A11yNode snapshot;
+                if (entry.root == null) {
+                    snapshot = new A11yNode(); snapshot.nodeId = "w" + entry.windowId;
+                    snapshot.className = "VelaWindowBoundary"; snapshot.visibleToUser = true;
+                    snapshot.left=clip.left; snapshot.top=clip.top; snapshot.right=clip.right; snapshot.bottom=clip.bottom;
+                    snapshot.enabled=false;
+                } else snapshot = snapshotNode(entry.root, 0, i, "w" + entry.windowId, clip, options, stats);
                 if (snapshot != null) {
                     snapshot.windowId = entry.windowId;
                     snapshot.windowType = entry.windowType;
@@ -429,19 +441,19 @@ public final class HierarchyDumper {
         return snapshots;
     }
 
-    private static AccessibilityNodeInfo windowRoot(AccessibilityWindowInfo window) {
+    private static AccessibilityNodeInfo windowRoot(AccessibilityWindowInfo window, DumpOptions options) {
         if (Build.VERSION.SDK_INT >= 33) {
             try {
-                return window.getRoot(PREFETCH_DESCENDANTS_HYBRID);
+                return window.getRoot(options.prefetchChildren ? COMPLETE_DESCENDANT_PREFETCH : 0);
             } catch (Throwable ignored) {}
         }
         return window.getRoot();
     }
 
-    private static AccessibilityNodeInfo childOf(AccessibilityNodeInfo node, int index) {
+    private static AccessibilityNodeInfo childOf(AccessibilityNodeInfo node, int index, DumpOptions options) {
         if (Build.VERSION.SDK_INT >= 33) {
             try {
-                return node.getChild(index, PREFETCH_DESCENDANTS_HYBRID);
+                return node.getChild(index, options.prefetchChildren ? COMPLETE_DESCENDANT_PREFETCH : 0);
             } catch (Throwable ignored) {}
         }
         return node.getChild(index);
@@ -454,10 +466,10 @@ public final class HierarchyDumper {
      * Tier 3: Focused input / accessibility node backtracking (walks up parent chain to top root).
      */
     private static List<RawRootEntry> getActiveRawRoots(AccessibilityService service) {
-        return getActiveRawRoots(service, new DumpStats());
+        return getActiveRawRoots(service, new DumpStats(), new DumpOptions());
     }
 
-    private static List<RawRootEntry> getActiveRawRoots(AccessibilityService service, DumpStats stats) {
+    private static List<RawRootEntry> getActiveRawRoots(AccessibilityService service, DumpStats stats, DumpOptions options) {
         List<RawRootEntry> roots = new ArrayList<>();
         Set<Integer> seenHashes = new HashSet<>();
         boolean hasAppWindow = false;
@@ -476,7 +488,14 @@ public final class HierarchyDumper {
 
                 for (AccessibilityWindowInfo window : sortedWindows) {
                     try {
-                        AccessibilityNodeInfo root = windowRoot(window);
+                        if (SystemClock.elapsedRealtime() >= options.deadlineElapsedMs) { stats.truncated=true; continue; }
+                        if (options.activeWindowId >= 0 && window.getId() != options.activeWindowId
+                                && window.getType() != AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                            Rect boundary=new Rect(); window.getBoundsInScreen(boundary);
+                            roots.add(new RawRootEntry(null,window.getId(),resolveWindowType(window.getType()),window.getLayer(),window.isActive(),window.isFocused(),boundary));
+                            continue;
+                        }
+                        AccessibilityNodeInfo root = windowRoot(window, options);
                         if (root != null) {
                             int hash = window.getId();
                             if (seenHashes.add(hash)) {
@@ -506,9 +525,11 @@ public final class HierarchyDumper {
         } catch (Throwable ignored) { stats.incomplete = true; }
 
         // Tier 2: Active window fallback (if getWindows() returned empty or lacked active app window)
-        if (!hasAppWindow) {
+        if (!hasAppWindow && SystemClock.elapsedRealtime() < options.deadlineElapsedMs) {
             try {
-                AccessibilityNodeInfo activeRoot = service.getRootInActiveWindow();
+                AccessibilityNodeInfo activeRoot = Build.VERSION.SDK_INT >= 33
+                        ? service.getRootInActiveWindow(options.prefetchChildren ? COMPLETE_DESCENDANT_PREFETCH : 0)
+                        : service.getRootInActiveWindow();
                 if (activeRoot != null) {
                     int hash = activeRoot.getWindowId();
                     if (seenHashes.add(hash)) {
@@ -530,7 +551,7 @@ public final class HierarchyDumper {
         }
 
         // Tier 3: Focused node backtracking (recovers window tree during transient transitions)
-        if (roots.isEmpty()) {
+        if (roots.isEmpty() && SystemClock.elapsedRealtime() < options.deadlineElapsedMs) {
             AccessibilityNodeInfo focused = null;
             try {
                 focused = service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
@@ -545,7 +566,7 @@ public final class HierarchyDumper {
                 try {
                     AccessibilityNodeInfo current = focused;
                     AccessibilityNodeInfo parent = current.getParent();
-                    while (parent != null) {
+                    while (parent != null && SystemClock.elapsedRealtime() < options.deadlineElapsedMs) {
                         if (current != focused) {
                             safeRecycle(current);
                         }
@@ -749,7 +770,7 @@ public final class HierarchyDumper {
                 }
                 AccessibilityNodeInfo childNode = null;
                 try {
-                    childNode = childOf(node, i);
+                    childNode = childOf(node, i, options);
                     if (childNode != null) {
                         A11yNode childSnapshot = snapshotNode(childNode, depth + 1, i, nodePath + "/" + i, childClip, options, stats);
                         if (childSnapshot != null) {
@@ -828,7 +849,7 @@ public final class HierarchyDumper {
             }
             int count = node.getChildCount();
             for (int i = 0; i < count; i++) {
-                AccessibilityNodeInfo child = childOf(node, i);
+                AccessibilityNodeInfo child = childOf(node, i, new DumpOptions());
                 if (child != null) {
                     AccessibilityNodeInfo res = findFirstEditable(child, depth + 1);
                     if (res != null) return res;

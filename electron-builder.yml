@@ -2,19 +2,28 @@ appId: dev.vela.desktop
 productName: Vela
 electronDist: node_modules/electron/dist
 directories:
-  output: releases
+  output: release/desktop
 files:
   - dist/**/*
   - web-dist/**/*
   - electron/**/*
   - package.json
+  - '!node_modules/@vela/device/assets/**'
+  - '!node_modules/@vela/device/src/**'
+  - '!node_modules/@vela/device/experimental-dist/**'
+  - '!node_modules/@vela/device/tsconfig*.json'
 extraResources:
   - from: bin/mtest-network
     to: bin/mtest-network
-  - from: bin/mtest-helper.apk
-    to: bin/mtest-helper.apk
-  - from: bin/mtest-helper.json
-    to: bin/mtest-helper.json
+  - from: packages/device/assets
+    to: native-assets
+    filter:
+      - inventory.json
+      - mtest-helper.apk
+      - mtest-helper.json
+      - ios-wda/simulator/**
+      - app-files/**
+      - notices/**
 mac:
   icon: assets/MTest.icns
   target:

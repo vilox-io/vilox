@@ -1,13 +1,22 @@
-import {targetRect,inside} from './viewport.js';
+import {targetRect,targetGeometry,inside,type TargetGeometry} from './viewport.js';
 import {z} from 'zod';
+import {deviceRoles} from './roles.js';
 import type {Element,Observation} from './contracts.js';
 import {ActionRejectedError,TargetChangedError} from './errors.js';
-const identity={resourceId:z.string().min(1).optional(),text:z.string().min(1).optional(),description:z.string().min(1).optional(),className:z.string().min(1).optional(),role:z.string().min(1).optional()};
+const identity={resourceId:z.string().min(1).optional(),text:z.string().min(1).optional(),description:z.string().min(1).optional(),className:z.string().min(1).optional(),role:z.enum(deviceRoles).optional().describe('Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.')};
 const fields=z.object(identity).strict().refine(s=>Object.values(s).some(v=>v!==undefined),'Selector requires an identity');
 export const SelectorSchema=z.object({...identity,within:z.union([fields,z.array(fields).min(1).max(8)]).optional()}).strict().refine(s=>Object.entries(s).some(([k,v])=>k!=='within'&&v!==undefined),'Selector requires an identity');
 export type Selector=z.infer<typeof SelectorSchema>;
 function matches(e:Element,s:Record<string,unknown>){return Object.entries(s).every(([k,v])=>v===undefined||e[k as keyof Element]===v);}
 export class SelectorScopeMissingError extends ActionRejectedError {}
+export interface TargetWaitDiagnostic {
+ reason:NonNullable<TargetGeometry['reason']>|'not_found'|'scope_missing'|'ambiguous'|'unstable'|'tree_unavailable'|'foreground_changed'|'deadline';
+ selector:Selector;observationId:string;candidateIds:string[];blockerIds?:string[];treeError?:string;treeComplete?:boolean;expectedAppId?:string;actualAppId?:string;
+}
+export class TargetWaitError extends ActionRejectedError {
+ readonly code='TARGET_NOT_READY';
+ constructor(message:string,readonly diagnostic:TargetWaitDiagnostic){super(message);this.name='TargetWaitError';}
+}
 export function selectElements(elements:Element[],selector:Selector):Element[]{
  const {within,...target}=selector;
  let scoped:Element|undefined;
@@ -34,22 +43,27 @@ export async function waitForTarget(read:()=>Promise<Observation>,selector:Selec
  while(true){
   if(options.cancelled?.())throw new ActionRejectedError('Execution cancelled');
   const observation=await read();
-  if(options.appId&&observation.appId!==options.appId)throw new ActionRejectedError('Unexpected foreground App');
+  if(options.cancelled?.())throw new ActionRejectedError('Execution cancelled');
+  const detail=(reason:TargetWaitDiagnostic['reason'],matches:Element[]=[],extra:Partial<TargetWaitDiagnostic>={}):TargetWaitDiagnostic=>({reason,selector:structuredClone(selector),observationId:observation.id,candidateIds:matches.slice(0,16).map(e=>e.id),...(observation.treeComplete===undefined?{}:{treeComplete:observation.treeComplete}),...extra});
+  if(options.appId&&observation.appId!==options.appId)throw new TargetWaitError(`Foreground App changed: expected ${options.appId}, observed ${observation.appId||'(unknown)'}. No action dispatched.`,detail('foreground_changed',[],{expectedAppId:options.appId,actualAppId:observation.appId,treeError:observation.treeError}));
   // Reads do not dispatch actions. A cold launch can temporarily time out the
   // accessibility collector; remain inside the caller's existing wait budget.
   if(observation.treeError){
    last=undefined;
-   if(performance.now()>=deadline)throw new ActionRejectedError('Tree unavailable within wait budget: '+observation.treeError);
+   if(performance.now()>=deadline)throw new TargetWaitError('Tree unavailable within wait budget: '+observation.treeError,detail('tree_unavailable',[],{treeError:observation.treeError}));
    await new Promise(r=>setTimeout(r,Math.min(100,Math.max(0,deadline-performance.now()))));
    continue;
   }
-  if(performance.now()>=deadline)throw new ActionRejectedError('Timed out waiting for a unique stable target');
-  let matches:Element[];try{matches=selectElements(observation.elements,selector);}catch(e){if(e instanceof SelectorScopeMissingError)matches=[];else throw e;}
-  if(matches.length>1)throw new ActionRejectedError('目标不唯一 (ambiguous); narrow the selector');
+  let scopeMissing=false;
+  let matches:Element[];try{matches=selectElements(observation.elements,selector);}catch(e){if(e instanceof SelectorScopeMissingError){matches=[];scopeMissing=true;}else throw e;}
+  if(matches.length>1)throw new TargetWaitError('目标不唯一 (ambiguous); narrow the selector',detail('ambiguous',matches));
   const element=matches[0];
-  if(element&&element.visible!==false&&(!options.actionable||(actionable(element,observation)&&last&&element.bounds.every((v,i)=>Math.abs(v-last!.bounds[i]!)<2))))return{element,observation};
+  const geometry=element&&options.actionable?targetGeometry(element,observation):undefined;
+  const ready=element&&element.visible!==false&&(!options.actionable||(geometry?.rect&&last&&element.bounds.every((v,i)=>Math.abs(v-last!.bounds[i]!)<2)));
+  const reason:TargetWaitDiagnostic['reason']=!element?(scopeMissing?'scope_missing':'not_found'):element.visible===false?'hidden':geometry?.reason??(ready?'deadline':'unstable');
+  if(performance.now()>=deadline)throw new TargetWaitError(`Timed out waiting for a unique stable target: ${reason}${geometry?.blockerIds?.length?'; blocked by '+geometry.blockerIds.join(','):''}. No action dispatched; inspect the current observation before choosing another operation.`,detail(reason,matches,{...(geometry?.blockerIds?{blockerIds:geometry.blockerIds}:{})}));
+  if(ready)return{element:element!,observation};
   last=element;
-  if(performance.now()>=deadline)throw new ActionRejectedError('Timed out waiting for a unique stable target');
   await new Promise(r=>setTimeout(r,Math.min(100,Math.max(0,deadline-performance.now()))));
  }
 }
