@@ -1,3 +1,4 @@
+import type {AppFilePushOptions} from './app-file-upload-contract.js';
 import type {AppFilePullOptions} from './app-file-pull-contract.js';
 import type {AppFileMutationOptions} from './app-file-mutations.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,linuxAppLogIdentity,harmonyAppLogWindow,type AppLogOptions} from './app-logs.js';
@@ -57,6 +58,11 @@ export class HarmonyDriver implements Driver {
  async fileMutationOutcome(appId:string,mutationId:string){return this.fileOwner.mutationOutcome(appId,mutationId);}
  async pendingFileMutations(appId:string){return this.fileOwner.pendingMutations(appId);}
  async acknowledgeFileMutation(appId:string,mutationId:string,acceptUnknown:true){return this.fileOwner.acknowledgeMutation(appId,mutationId,acceptUnknown);}
+ async cleanupFilePush(appId:string,transferId:string){return this.fileOwner.cleanupPush(appId,transferId);}
+ async pushFile(appId:string,request:AppFilePushOptions,signal?:AbortSignal){return this.fileOwner.push(appId,request,signal);}
+ async filePushOutcome(appId:string,transferId:string){return this.fileOwner.pushOutcome(appId,transferId);}
+ async pendingFilePushes(appId:string){return this.fileOwner.pendingPushes(appId);}
+ async acknowledgeFilePush(appId:string,transferId:string,acceptUnknown:true){return this.fileOwner.acknowledgePush(appId,transferId,acceptUnknown);}
  async pullFile(appId:string,request:AppFilePullOptions,signal?:AbortSignal){return this.fileOwner.pull(appId,request,signal);}
  async filePullOutcome(appId:string,transferId:string){return this.fileOwner.pullOutcome(appId,transferId);}
  async pendingFilePulls(appId:string){return this.fileOwner.pendingPulls(appId);}
@@ -72,9 +78,9 @@ export class HarmonyDriver implements Driver {
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
   const options=AppLogRequest.parse(input),budget=new AppLogBudget(options.timeoutMs,signal),shell=(args:string[],timeout?:number)=>budget.read(ms=>this.shell(args,ms),timeout);
   try{
-  const before=await linuxAppLogIdentity(shell,appId,false),since=await harmonyAppLogWindow(shell,before.pid,options.seconds);
+  const before=await linuxAppLogIdentity(shell,appId,false),since=await harmonyAppLogWindow(shell,before.pid,options.mode==='follow'?0:options.seconds);
   const file=await budget.read(()=>hdcPath());
-  const captured=await budget.read((timeoutMs,signal)=>captureLogProcess(file,['-t',this.device.id,'shell',`hilog -x -P ${before.pid} -v epoch -v nsec`],{...options,timeoutMs},signal));
+  const captured=await budget.read((timeoutMs,signal)=>captureLogProcess(file,['-t',this.device.id,'shell',`hilog ${options.mode==='follow'?'':'-x '}-P ${before.pid} -v epoch -v nsec`],{...options,timeoutMs},signal));
   const after=await linuxAppLogIdentity(shell,appId,false);if(JSON.stringify(after)!==JSON.stringify(before))throw new ActionRejectedError('日志读取期间 App 进程已更换');
   return decodeAppLogs(captured,appId,before.pid,'harmony-hilog',since,options);
   }finally{budget.close();}

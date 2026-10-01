@@ -12,12 +12,13 @@ export type {AppFileOptions,AppFileCapture} from './app-files-contract.js';
 
 export class AppFileCancelledError extends ActionRejectedError {}
 export class AppFileOwnershipError extends Error {}
-export async function verifiedAppFileAsset(key:'darwin-arm64'|'linux-arm64'|'linux-amd64',budget:AppFileBudget,requireGate=false,mutation?:'mutation'|'protected-mutation',transfer=false,push=false){
+export async function verifiedAppFileAsset(key:'darwin-arm64'|'linux-arm64'|'linux-amd64',budget:AppFileBudget,requireGate=false,mutation?:'mutation'|'protected-mutation',transfer=false,push=false,streamPush=false){
  const base=nativeAsset('app-files'),manifest=JSON.parse(await budget.read(()=>readFile(path.join(base,'manifest.json'),'utf8'))),target=manifest.targets?.[key];
  if(manifest.protocol!==1||requireGate&&manifest.gateProtocol!==1||manifest.kind!=='vela-app-files'||target?.file!==key+'/vela-app-files'||!Number.isSafeInteger(target.bytes)||target.bytes<=0||!/^[a-f0-9]{64}$/.test(target.sha256))throw new ActionRejectedError('App 文件工具 manifest 或 gate 协议无效');
  if(mutation&&(manifest.mutationProtocol!==1||mutation==='protected-mutation'&&manifest.protectionProtocol!==1))throw new ActionRejectedError('App file mutation/protection protocol is unavailable');
  if(transfer&&manifest.transferProtocol!==1)throw new ActionRejectedError('Complete App file transfer protocol is unavailable');
  if(push&&(manifest.pushProtocol!==1||manifest.pushProtectionProtocol!==1))throw new ActionRejectedError('Protected App file push protocol is unavailable');
+ if(streamPush&&(!push||manifest.pushStreamProtocol!==1||manifest.pushCleanupProtocol!==1))throw new ActionRejectedError('Streamed App file upload protocol is unavailable');
  const file=path.join(base,target.file),info=await budget.read(()=>lstat(file));if(!info.isFile()||info.isSymbolicLink())throw new ActionRejectedError('App 文件工具不是普通文件');
  const bytes=await budget.read(()=>readFile(file));if(bytes.length!==target.bytes||createHash('sha256').update(bytes).digest('hex')!==target.sha256)throw new ActionRejectedError('App 文件工具完整性校验失败');
  return{file,sha256:target.sha256 as string,bytes:target.bytes as number};

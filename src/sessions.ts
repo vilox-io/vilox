@@ -1,8 +1,11 @@
+import {AppFilePushRequest,AppFileSourceSpec,AppFileSourceChunk,AppFileSourceId} from '@vela/device/protocol';
+import {AppFileSourceStore,AppFilePushLedger,validateAppFilePushOutcome} from '@vela/device/integration';
 import {AppFilePullRequest,AppFileTransferId,AppFilePullChunkRequest} from '@vela/device/protocol';
 import type {AppFilePullOutcome} from '@vela/device/protocol';
 import {createHash} from 'node:crypto';
+import {z} from 'zod';
 import {validateAppFilePullOutcome,validateAppFilePullChunk,validatePendingAppFilePullOutcomes} from '@vela/device/integration';
-import {AppLogRequest} from '@vela/device/protocol';
+import {AppLogRequest,AppLogCaptureId} from '@vela/device/protocol';
 import {validateAppLogCapture} from '@vela/device/integration';
 import {AppFileRequest,AppFilePreparationOptions,AppFilePreparation,AppFileRelease} from '@vela/device/protocol';
 import {validateAppFileCapture} from '@vela/device/integration';
@@ -27,7 +30,7 @@ import { NetworkWorker } from './network.js';
 import { createScenario } from './scenarios.js';
 import { AndroidProxyLease,ProxyEvidenceError } from './proxy-lease.js';
 
-interface Session { filePullActive?:string; readAbort?:AbortController; visualAbort:AbortController; debug?:boolean; recoveryRequired?:boolean; cleanupOnly?:boolean; adjudicated?:boolean; executionError?:string; cleanupTargetStatus?:RunRecord['status']; cleanupTargetVerdict?:RunRecord['verdict']; driverClosed?:boolean; batchToken?:symbol; finalizing?:Promise<RunRecord>; done:Promise<RunRecord>; resolveDone:(run:RunRecord)=>void; rejectDone:(error:unknown)=>void; doneSettled:boolean; actions:number; timer?:ReturnType<typeof setTimeout>; cancelReason?:string; network?:NetworkWorker; proxy?:AndroidProxyLease; scenario?:Scenario; run:RunRecord; project:Project; driver:Driver; lock:DeviceLock; observation?:Observation; checks:Check[]; checkResults:CheckResult[]; stopCapture?:()=>Promise<string[]>; busy:boolean; }
+interface Session { filePushActive?:string; filePullActive?:string; readAbort?:AbortController; logCaptureActive?:string; visualAbort:AbortController; debug?:boolean; recoveryRequired?:boolean; cleanupOnly?:boolean; adjudicated?:boolean; executionError?:string; cleanupTargetStatus?:RunRecord['status']; cleanupTargetVerdict?:RunRecord['verdict']; driverClosed?:boolean; batchToken?:symbol; finalizing?:Promise<RunRecord>; done:Promise<RunRecord>; resolveDone:(run:RunRecord)=>void; rejectDone:(error:unknown)=>void; doneSettled:boolean; actions:number; timer?:ReturnType<typeof setTimeout>; cancelReason?:string; network?:NetworkWorker; proxy?:AndroidProxyLease; scenario?:Scenario; run:RunRecord; project:Project; driver:Driver; lock:DeviceLock; observation?:Observation; checks:Check[]; checkResults:CheckResult[]; stopCapture?:()=>Promise<string[]>; busy:boolean; }
 type CleanupAttempt={resources:string[];evidenceErrors:string[];files:string[]};
 export type AppFilePullConsumer<T>=(outcome:Extract<AppFilePullOutcome,{state:'completed'}>,chunks:AsyncIterable<Buffer>,signal:AbortSignal)=>Promise<T>;
 export class HostSessions {
@@ -414,11 +417,12 @@ export class HostSessions {
     const s=this.get(id);this.assertOwner(s);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行操作');
     const options=AppLogRequest.parse(input);if(!s.driver.logs)throw new ActionRejectedError('当前设备没有可用的 App 日志通道');
     if(s.cancelReason)throw new Error(s.cancelReason);
-    const abort=new AbortController();s.readAbort=abort;s.busy=true;
+    const abort=new AbortController();s.readAbort=abort;s.logCaptureActive=options.captureId;s.busy=true;
     try{await this.store.event(id,'app_logs_intent',{options});const result=validateAppLogCapture(await s.driver.logs(s.project.appId,options,abort.signal),s.project.appId,s.driver.device.platform,options);await this.store.event(id,'app_logs_result',{options,result});return result;}
     catch(error){await this.store.event(id,'app_logs_error',{error:String(error),dispatched:false});throw error;}
-    finally{if(s.readAbort===abort)s.readAbort=undefined;this.release(id,s);}
+    finally{if(s.readAbort===abort){s.readAbort=undefined;s.logCaptureActive=undefined;}this.release(id,s);}
   }
+  async cancelLogs(id:string,captureId:string){const s=this.get(id);this.assertOwner(s);AppLogCaptureId.parse(captureId);const abort=s.readAbort;if(!s.busy||s.logCaptureActive!==captureId||!abort)throw new ActionRejectedError('该编号没有活跃日志采集，未取消其他操作');await this.store.event(id,'app_logs_cancel_intent',{captureId});if(s.logCaptureActive!==captureId||s.readAbort!==abort)return{captureId,cancelRequested:false};abort.abort();return{captureId,cancelRequested:true};}
   async files(id:string,input:unknown){
     const s=this.get(id);this.assertOwner(s);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行操作');
     const request=AppFileRequest.parse(input);if(!s.driver.files)throw new ActionRejectedError('当前设备没有可用的 App 文件通道');
@@ -467,6 +471,39 @@ export class HostSessions {
       await this.store.event(id,'app_files_ack_result',{outcome});return outcome;
     }catch(error){if(!(error instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,'app_files_ack_error',{mutationId,error:String(error)});throw error;}
     finally{this.release(id,s);}
+  }
+  async fileSource(id:string,operation:'begin'|'write'|'seal'|'status'|'remove',input:unknown){
+    const s=this.get(id);this.assertOwner(s);const scope={deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform},store=new AppFileSourceStore(scope);
+    const request=operation==='begin'?AppFileSourceSpec.parse(input):operation==='write'?AppFileSourceChunk.parse(input):z.object({sourceId:AppFileSourceId}).strict().parse(input);
+    if(operation==='status')return{source:await store.status(request.sourceId)};
+    if(s.busy||s.finalizing||s.cleanupOnly||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');s.busy=true;
+    try{await this.store.event(id,'app_file_source_intent',{operation,sourceId:request.sourceId});
+      const source=operation==='begin'?await store.begin(AppFileSourceSpec.parse(request)):operation==='write'?await store.write(AppFileSourceChunk.parse(request)):operation==='seal'?await store.seal(request.sourceId):await(async()=>{if((await new AppFilePushLedger(scope).pending()).some(v=>v.request.sourceId===request.sourceId))throw new ActionRejectedError('先核对并确认使用此源文件的未知上传');return store.remove(request.sourceId);})();
+      await this.store.event(id,'app_file_source_result',{operation,source});return source;
+    }catch(error){await this.store.event(id,'app_file_source_error',{operation,sourceId:request.sourceId,error:String(error)});throw error;}finally{this.release(id,s);}
+  }
+  async pushFile(id:string,input:unknown){
+    const s=this.get(id);this.assertOwner(s);if(s.busy||s.finalizing||s.cleanupOnly||!s.observation)throw new ActionRejectedError('设备正在执行操作或结束，没有可用现场');if(s.cancelReason||s.recoveryRequired)throw new ActionRejectedError(s.cancelReason??'先核对原上传结果并恢复现场，不会重发');const request=AppFilePushRequest.parse(input);if(!s.driver.pushFile)throw new ActionRejectedError('当前设备没有 App 上传通道');
+    const abort=new AbortController();s.readAbort=abort;s.filePushActive=request.transferId;s.busy=true;let invoked=false;
+    try{await this.store.event(id,'app_file_push_intent',{request});invoked=true;const outcome=validateAppFilePushOutcome(await s.driver.pushFile(s.project.appId,request,abort.signal),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform},request);if(['intent','unknown'].includes(outcome.state))s.recoveryRequired=true;await this.store.event(id,'app_file_push_result',{outcome});return outcome;}
+    catch(error){const uncertain=invoked&&!(error instanceof ActionRejectedError);if(uncertain)s.recoveryRequired=true;await this.store.event(id,'app_file_push_error',{transferId:request.transferId,error:String(error),dispatched:uncertain?'unknown':false});throw error;}finally{if(s.readAbort===abort){s.readAbort=undefined;s.filePushActive=undefined;}this.release(id,s);}
+  }
+  async cancelFilePush(id:string,transferId:string){
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);const abort=s.readAbort;if(!s.busy||s.filePushActive!==transferId||!abort)throw new ActionRejectedError('本次上传当前没有可取消操作');await this.store.event(id,'app_file_push_cancel_intent',{transferId});if(s.filePushActive!==transferId||s.readAbort!==abort)return{cancelRequested:false};abort.abort(Error('用户取消上传'));return{cancelRequested:true};
+  }
+  async pendingFilePushes(id:string){
+    const s=this.get(id);this.assertOwner(s);if(!s.driver.pendingFilePushes)throw new ActionRejectedError('当前设备没有上传回执');const outcomes=(await s.driver.pendingFilePushes(s.project.appId)).map(v=>validateAppFilePushOutcome(v,{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform}));if(outcomes.some(v=>!['intent','unknown'].includes(v.state)||v.acknowledgedAt)||new Set(outcomes.map(v=>v.request.transferId)).size!==outcomes.length)throw Error('上传待确认列表不合法');return{outcomes};
+  }
+  async filePushOutcome(id:string,transferId:string){
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(!s.driver.filePushOutcome)throw new ActionRejectedError('当前设备没有上传回执查询');const raw=await s.driver.filePushOutcome(s.project.appId,transferId),outcome=raw?validateAppFilePushOutcome(raw,{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform}):undefined;if(outcome&&outcome.request.transferId!==transferId)throw Error('上传回执编号不匹配');return{outcome};
+  }
+  async acknowledgeFilePush(id:string,transferId:string,acceptUnknown:true){
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(acceptUnknown!==true)throw new ActionRejectedError('确认需明确 acceptUnknown:true');if(s.busy||s.finalizing||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.acknowledgeFilePush)throw new ActionRejectedError('当前设备没有上传撤销确认');s.busy=true;
+    try{await this.store.event(id,'app_file_push_ack_intent',{transferId,acceptUnknown});const outcome=validateAppFilePushOutcome(await s.driver.acknowledgeFilePush(s.project.appId,transferId,acceptUnknown),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform});if(outcome.request.transferId!==transferId||!outcome.acknowledgedAt)throw Error('上传确认回执不匹配');await this.store.event(id,'app_file_push_ack_result',{outcome});return outcome;}catch(error){if(!(error instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,'app_file_push_ack_error',{transferId,error:String(error)});throw error;}finally{this.release(id,s);}
+  }
+  async cleanupFilePush(id:string,transferId:string){
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(s.busy||s.finalizing||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.cleanupFilePush)throw new ActionRejectedError('当前设备没有上传产物清理');s.busy=true;
+    try{await this.store.event(id,'app_file_push_cleanup_intent',{transferId});const outcome=validateAppFilePushOutcome(await s.driver.cleanupFilePush(s.project.appId,transferId),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform});if(outcome.request.transferId!==transferId||!outcome.artifactsRemovedAt)throw Error('上传清理回执不匹配');await this.store.event(id,'app_file_push_cleanup_result',{outcome});return outcome;}catch(error){if(!(error instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,'app_file_push_cleanup_error',{transferId,error:String(error)});throw error;}finally{this.release(id,s);}
   }
   async pullFile(id:string,input:unknown){
     const s=this.get(id);this.assertOwner(s);

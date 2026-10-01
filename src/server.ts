@@ -48,10 +48,23 @@ export async function startServer(root:string,port=0,options:ServerOptions={}){
         const parts:Buffer[]=[];let total=0;for await(const part of req){total+=part.length;if(total>8192){json(res,413,{error:'Export request too large'});return;}parts.push(part);}
         const input=parseExactJSON(Buffer.concat(parts).toString('utf8')),abort=new AbortController(),cancel=()=>{if(!res.writableFinished)abort.abort(Error('Export client disconnected'));};
         res.once('close',cancel);
-        try{await service.exportFilePull(input,async(outcome,chunks,signal)=>{
-          res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':outcome.artifact.bytes,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Vela-Transfer-Id':outcome.request.transferId,'X-Vela-File-Sha256':outcome.artifact.sha256});
-          await pipeline(Readable.from(chunks),res,{signal});
-        },abort.signal);}finally{res.removeListener('close',cancel);}return;
+        try{
+          let headers:Record<string,string>|undefined;
+          const finalChunk=await service.exportFilePull(input,async(outcome,chunks,signal)=>{
+            headers={'Content-Type':'application/octet-stream','Content-Length':outcome.artifact.bytes,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Vela-Transfer-Id':outcome.request.transferId,'X-Vela-File-Sha256':outcome.artifact.sha256};
+            if(outcome.artifact.bytes!=='0')res.writeHead(200,headers);
+            // Content-Length readers finish as soon as the last byte arrives.
+            // Keep one bounded chunk until the hash, evidence and session owner
+            // settle, so a following request never races the export's release.
+            let last:Buffer|undefined;
+            const preceding=(async function*(){for await(const chunk of chunks){if(last)yield last;last=chunk;}})();
+            await pipeline(Readable.from(preceding),res,{signal,end:false});
+            return last??Buffer.alloc(0);
+          },abort.signal);
+          abort.signal.throwIfAborted();
+          if(!res.headersSent)res.writeHead(200,headers!);
+          res.end(finalChunk);
+        }finally{res.removeListener('close',cancel);}return;
       }
       if(req.method==='GET'&&url.pathname.startsWith('/artifact/')){
         const name=decodeURIComponent(url.pathname.slice('/artifact/'.length));

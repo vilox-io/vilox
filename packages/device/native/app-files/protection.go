@@ -163,7 +163,7 @@ func (p *toolProtection) checkEntry(root *os.Root, name string, target bool) err
 }
 
 func (p *toolProtection) admit(root *os.Root, r request) error {
-	if r.Operation != "mkdir" && r.Operation != "remove" && r.Operation != "push" {
+	if r.Operation != "mkdir" && r.Operation != "remove" && r.Operation != "push" && r.Operation != "push-stream" && r.Operation != "push-cleanup" {
 		return fmt.Errorf("unsupported protected operation")
 	}
 	if err := p.confirm(root); err != nil {

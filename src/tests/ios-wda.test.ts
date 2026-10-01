@@ -1,6 +1,14 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {IosDriver,wdaElements,physicalIosDevices,type WdaTransport} from '../../packages/device/dist/ios-wda.js';import {selectElements} from '@vela/device/selectors';import {runtimeCapabilities} from '../../packages/device/dist/runtime-capabilities.js';import {runtimeProtocolVersion} from '@vela/device/protocol';
 const device={id:'fixture-iphone',name:'fixture',platform:'ios' as const,kind:'physical' as const,status:'device'};
+test('installed build and environment probes are Simulator-only and select the primary display',async()=>{
+ const {iosSimulatorDisplay}=await import('../ios-simulator.js');
+ assert.equal(new IosDriver(device).appIdentity,undefined);assert.equal(new IosDriver(device).runtimeContext,undefined);
+ assert.equal(typeof new IosDriver({...device,kind:'simulator'}).appIdentity,'function');
+ const primary='\nPort:\n Class: Display\n Display class: 0\n Default width: 1206\n Default height: 2622\n';
+ const external='\nPort:\n Class: Display\n Display class: 1\n Default width: 720\n Default height: 480\n';
+ assert.equal(iosSimulatorDisplay(external+primary),'1206x2622');assert.equal(iosSimulatorDisplay(external),null);assert.equal(iosSimulatorDisplay(primary+primary),null);
+});
 test('iOS session disables quiescence waiting while retaining explicit observation checks',async()=>{
  const f=fixture();await f.driver.launch('app.test');
  const session=f.calls.find(call=>call.route==='/session');

@@ -113,3 +113,28 @@ test('Runtime logs share ownership, cancellation and receipts without sending UI
   await runtime.close(session.id);await assert.rejects(runtime.execute(session.id,'closed-logs','logs',{}),/closed|结束|会话/);
  }finally{await runtime.shutdown();}
 });
+
+test('follow owns a real continuous child for its duration and refuses early EOF or invalid budgets',async()=>{
+ const captureId='logs_'+'4'.repeat(32),options=AppLogRequest.parse({mode:'follow',captureId,durationMs:1000,timeoutMs:3000});
+ for(const bad of [{mode:'follow'},{mode:'follow',captureId,durationMs:1000,timeoutMs:1000},{mode:'recent',durationMs:1000},{captureId:'foreign'}])assert.equal(AppLogRequest.safeParse(bad).success,false);
+ const before=performance.now(),capture=await captureLogProcess(process.execPath,['-e',"process.stdout.write('101.0 20 21 I tag: begun\\n');setInterval(()=>{},1000)"],options);
+ assert.equal(capture.endReason,'duration');assert.ok(performance.now()-before>=1000);assert.equal(capture.truncated,false);
+ const result=decodeAppLogs(capture,'app.test',20,'android-logcat',100,options);assert.equal(validateAppLogCapture(result,'app.test','android',options).captureId,captureId);assert.equal(result.complete,false);
+ assert.throws(()=>validateAppLogCapture({...result,captureId:'logs_'+'5'.repeat(32)},'app.test','android',options));
+ await assert.rejects(captureLogProcess(process.execPath,['-e','process.exit()'],options),/提前结束/);
+});
+
+test('exact log cancellation rejects a different capture without touching the owned read',async()=>{
+ const {runtime,driver,session}=await runtimeFixture(5000),captureId='logs_'+'6'.repeat(32);let entered!:()=>void;const started=new Promise<void>(r=>{entered=r;});let signal!:AbortSignal;
+ try{(driver as any).logs=async(_app:string,_options:any,owned:AbortSignal)=>{signal=owned;entered();await new Promise<void>(r=>owned.addEventListener('abort',()=>r(),{once:true}));throw new AppLogCancelledError('exact capture stopped');};
+  const pending=runtime.execute(session.id,'owned-follow','logs',{mode:'follow',captureId,durationMs:1000,timeoutMs:4000});await started;
+  assert.throws(()=>runtime.cancelLogs(session.id,'logs_'+'7'.repeat(32)),/没有活跃日志采集/);assert.equal(signal.aborted,false);
+  assert.equal(runtime.cancelLogs(session.id,captureId).cancelRequested,true);assert.equal((await pending).status,'cancelled');assert.throws(()=>runtime.cancelLogs(session.id,captureId),/没有活跃日志采集/);await runtime.close(session.id);
+ }finally{await runtime.shutdown();}
+});
+
+test('follow duration remains the first stop reason when a terminating child emits more output',async()=>{
+ const options=AppLogRequest.parse({mode:'follow',captureId:'logs_'+'8'.repeat(32),durationMs:1000,timeoutMs:3000,maxBytes:1024});
+ const capture=await captureLogProcess(process.execPath,['-e',"process.on('SIGTERM',()=>{process.stdout.write('x'.repeat(2048));process.exit(0)});setInterval(()=>{},1000)"],options);
+ assert.equal(capture.endReason,'duration');assert.equal(capture.truncated,false);assert.equal(capture.raw.length,0);
+});

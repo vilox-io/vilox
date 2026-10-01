@@ -38,7 +38,7 @@ export class DeviceClient {
   }
   private fail(error:Error){for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(error);}this.pending.clear();this.buffer='';}
   async call<T=any>(method:string,params:Record<string,unknown>={},timeoutMs?:number):Promise<T>{
-    const pullBudget=method==='files_pull'?operationInputs.files_pull.parse(params.input).request.timeoutMs:undefined;
+    const pullBudget=method==='files_pull'?operationInputs.files_pull.parse(params.input).request.timeoutMs:method==='files_push'?operationInputs.files_push.parse(params.input).request.timeoutMs:undefined;
     const timeout=timeoutMs??(pullBudget===undefined?150000:pullBudget+150000);
     await this.connect();return this.send<T>(method,params,timeout);
   }

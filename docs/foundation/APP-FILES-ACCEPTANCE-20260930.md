@@ -1,3 +1,27 @@
+# App 文件当前验收状态（2026-10-01）
+
+当前执行／复核为本会话 Codex。三平台完整传输的 SDK／CLI／MCP 和 HTTP 路径均已完成基础模拟器验收；不是四个 CMP 业务通过证明。当前使用入口、包条件及平台限制见 [CMP 自动化说明](CMP-AUTOMATION-READY-20261001.md)。
+
+| 当前证据 | 结果 | 报告（/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/work/vela-enterprise-goal/app-files/public-push-integration/） |
+| --- | --- | --- |
+| 配置完整环境 Node 最终回归 | 623/623，零跳过，29.998s | cmp-whole-node-delivery-final.log |
+| 原生引擎 race／vet | 通过，race 非缓存 13.405s | cmp-native-race-final.log、cmp-native-vet-final.log |
+| Android 完整 HTTP 上传／独立全量下载／精确取消／原回执／清理／后继租约 | 9 阶段 passed/closed，cleanupErrors=[] | android-http-export-stable-reviewed/report.json |
+| iOS 同项 | 9 阶段 passed/closed，cleanupErrors=[] | ios-http-export-reviewed/report.json |
+| Harmony 同项 | 9 阶段 passed/closed，cleanupErrors=[] | harmony-http-export-final-reviewed/report.json |
+| 中断 Harmony 原资源恢复 | passed/closed；原未完成 run 未伪造成功 | harmony-http-interruption-recovery/report.json |
+| iOS 基础换包链 | 旧→新→旧，实际版本／可执行文件哈希回读；自有临时模拟器已删除 | cmp-ios-install-reviewed-v3/report.json |
+
+HTTP export 的最后一个有界 chunk 等到内容哈希、证据及会话 ownership 释放后发送；空文件同样延后响应。客户端断连在原证据／资源结束前保持 busy。三项时序回归包含在最终完整 Node 回归中。
+
+Harmony sharefs 不支持已要求的原子发布，验收明确选 direct；没有改权限或静默回退。日志 follow 与文件全部接口已进入独立分发产物；固定入口的终态／指纹以 `/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/work/vela-enterprise-goal/READY/acceptance.json` 和 `release-ready.json` 为准。包检查新增实际 workbench CLI 启动，避免只核对 Device/Wright 导出而遗漏服务依赖。
+
+Android 临时 USER CA 已移除；不存在“还在等待此前 CA 授权”的当前阻塞。iOS/Harmony 真实 Bilibili 模拟器应用、各场景对应最新源码的新老包及业务覆盖仍缺。广泛故障／耐久／上游 P95、完整桌面业务保留在 ACCEPTANCE-LEDGER，不阻挡当前四会话使用 CLI/MCP。
+
+以下是历史原始记录，包含当时的 HEAD、测试数字、产物和缺口，只供追溯，不能覆盖上面当前状态。历史失败报告未删除或改写。
+
+## 历史验收过程（原文保留）
+
 # App 文件验收记录（2026-09-30）
 
 完整 Vela 企业级、上游对等、电脑版和 Bilibili 业务目标仍未完成。当前 Codex 直接实现并复核；main@714da0703fffb76b58dea3bf2af9c0d5b791d8ea，保留既有 dirty。没有 Pi、新代理、Git 交付、物理设备、CA/权限变更、部署或替换 Applications。

@@ -1,3 +1,4 @@
+import {AppFilePushRequest,AppFileSourceSpec,AppFileSourceChunk,type AppFilePushOutcome,type AppFileSourceStatus} from './app-file-upload-contract.js';
 import {AppFilePullRequest,type AppFilePullOutcome,type AppFilePullChunk} from './app-file-pull-contract.js';
 import {AppFileMutationRequest} from './app-file-mutations.js';
 import type {AppFileMutationOutcome} from './app-file-mutation-ledger.js';
@@ -33,11 +34,23 @@ export class DeviceSessionClient {
   async batch(request:z.input<typeof BatchRequest>,requestId?:string){return this.execute<{steps:unknown[];observation:RuntimeSnapshot}>('batch',request,requestId);}
   async webview<A extends WebViewAction>(action:A,options:{requestId?:string}={}){return this.execute<WebViewResultFor<A>>('webview',{action},options.requestId);}
   async logs(options:Partial<z.input<typeof AppLogRequest>>={},requestId?:string){return this.execute<AppLogCapture>('logs',options,requestId);}
+  async cancelLogs(captureId:string){return this.client.call<{captureId:string;cancelRequested:true}>('logs_cancel',{sessionId:this.info.id,captureId});}
   async files(request:z.input<typeof AppFileRequest>,requestId?:string){return this.execute<AppFileCapture>('files',{request},requestId);}
   async mutateFiles(request:z.input<typeof AppFileMutationRequest>,requestId?:string){return this.execute<AppFileMutationOutcome>('files_mutate',{request},requestId);}
   async pendingFileMutations(requestId?:string){return this.execute<{outcomes:AppFileMutationOutcome[]}>('files_pending',{},requestId);}
   async fileMutationOutcome(mutationId:string,requestId?:string){return this.execute<{outcome?:AppFileMutationOutcome}>('files_outcome',{mutationId},requestId);}
   async acknowledgeFileMutation(mutationId:string,acceptUnknown:true,requestId?:string){return this.execute<AppFileMutationOutcome>('files_ack',{mutationId,acceptUnknown},requestId);}
+  async stageFile(file:string,options:{sourceId?:string;signal?:AbortSignal}={}){return(await import('./app-file-source-client.js')).stageAppFileSource(this,file,options);}
+  async beginFileSource(input:z.input<typeof AppFileSourceSpec>,requestId?:string){return this.execute<AppFileSourceStatus>('files_source_begin',input,requestId);}
+  async writeFileSource(input:z.input<typeof AppFileSourceChunk>,requestId?:string){return this.execute<AppFileSourceStatus>('files_source_write',input,requestId);}
+  async sealFileSource(sourceId:string,requestId?:string){return this.execute<AppFileSourceStatus>('files_source_seal',{sourceId},requestId);}
+  async fileSourceStatus(sourceId:string,requestId?:string){return this.execute<{source?:AppFileSourceStatus}>('files_source_status',{sourceId},requestId);}
+  async removeFileSource(sourceId:string,requestId?:string){return this.execute<AppFileSourceStatus>('files_source_remove',{sourceId},requestId);}
+  async pushFile(request:z.input<typeof AppFilePushRequest>,requestId?:string){return this.execute<AppFilePushOutcome>('files_push',{request},requestId);}
+  async pendingFilePushes(requestId?:string){return this.execute<{outcomes:AppFilePushOutcome[]}>('files_push_pending',{},requestId);}
+  async filePushOutcome(transferId:string,requestId?:string){return this.execute<{outcome?:AppFilePushOutcome}>('files_push_outcome',{transferId},requestId);}
+  async cleanupFilePush(transferId:string,requestId?:string){return this.execute<AppFilePushOutcome>('files_push_cleanup',{transferId},requestId);}
+  async acknowledgeFilePush(transferId:string,acceptUnknown:true,requestId?:string){return this.execute<AppFilePushOutcome>('files_push_ack',{transferId,acceptUnknown},requestId);}
   async pullFile(request:z.input<typeof AppFilePullRequest>,requestId?:string){return this.execute<AppFilePullOutcome>('files_pull',{request},requestId);}
   async pendingFilePulls(requestId?:string){return this.execute<{outcomes:AppFilePullOutcome[]}>('files_pull_pending',{},requestId);}
   async filePullOutcome(transferId:string,requestId?:string){return this.execute<{outcome?:AppFilePullOutcome}>('files_pull_outcome',{transferId},requestId);}
@@ -94,3 +107,6 @@ export {AppFileMutationOutcome} from './app-file-mutations.js';
 
 export {AppFileTransferId,AppFileByteCount,AppFilePullRequest,AppFilePullOutcome,AppFilePullChunkRequest,AppFilePullChunk} from './app-file-pull-contract.js';
 export type {AppFilePullOptions} from './app-file-pull-contract.js';
+
+export {AppFilePushRequest,AppFilePushOutcome,AppFileSourceSpec,AppFileSourceChunk,AppFileSourceStatus,AppFileSourceId} from './app-file-upload-contract.js';
+export type {AppFilePushOptions} from './app-file-upload-contract.js';

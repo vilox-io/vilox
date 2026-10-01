@@ -1,3 +1,4 @@
+import {AppFilePushRequest,AppFileSourceSpec,AppFileSourceChunk,AppFileSourceId} from '@vela/device/protocol';
 import {AppFilePullRequest,AppFileTransferId,AppFilePullChunkRequest} from '@vela/device/protocol';
 import {AppFileMutationRequest,AppFileMutationId} from '@vela/device/protocol';
 import {validateRequirementCoverage} from './requirement-coverage.js';
@@ -634,12 +635,22 @@ export class Service {
         return result;
       }
       case'session.recover':return this.sessions.recover(z.string().parse(input.runId));
+      case'session.logs.cancel':return this.sessions.cancelLogs(z.string().parse(input.runId),z.string().parse(input.captureId));
       case'session.logs':return this.sessions.logs(z.string().parse(input.runId),input.options??{});
       case'session.files':return this.sessions.files(z.string().parse(input.runId),input.request);
       case'session.files.mutate':{const {_taskId,...payload}=input;const v=z.object({runId:z.string(),request:AppFileMutationRequest}).strict().parse(payload);return this.sessions.mutateFiles(v.runId,v.request);}
       case'session.files.pending':{const {_taskId,...payload}=input;const v=z.object({runId:z.string()}).strict().parse(payload);return this.sessions.pendingFileMutations(v.runId);}
       case'session.files.outcome':{const {_taskId,...payload}=input;const v=z.object({runId:z.string(),mutationId:AppFileMutationId}).strict().parse(payload);return this.sessions.fileMutationOutcome(v.runId,v.mutationId);}
       case'session.files.ack':{const {_taskId,...payload}=input;const v=z.object({runId:z.string(),mutationId:AppFileMutationId,acceptUnknown:z.literal(true)}).strict().parse(payload);return this.sessions.acknowledgeFileMutation(v.runId,v.mutationId,v.acceptUnknown);}
+      case'session.files.source.begin':{const {_taskId,...payload}=input;const v=AppFileSourceSpec.extend({runId:z.string()}).strict().parse(payload);const {runId,...request}=v;return this.sessions.fileSource(runId,'begin',request);}
+      case'session.files.source.write':{const {_taskId,...payload}=input;const v=AppFileSourceChunk.extend({runId:z.string()}).strict().parse(payload);const {runId,...request}=v;return this.sessions.fileSource(runId,'write',request);}
+      case'session.files.source.seal':case'session.files.source.status':case'session.files.source.remove':{const {_taskId,...payload}=input;const v=z.object({runId:z.string(),sourceId:AppFileSourceId}).strict().parse(payload);return this.sessions.fileSource(v.runId,method==='session.files.source.seal'?'seal':method==='session.files.source.status'?'status':'remove',{sourceId:v.sourceId});}
+      case'session.files.push':{const {_taskId,...payload}=input;const v=z.object({runId:z.string(),request:AppFilePushRequest}).strict().parse(payload);return this.sessions.pushFile(v.runId,v.request);}
+      case'session.files.push.cancel':{const {_taskId,...payload}=input;const v=z.object({runId:z.string(),transferId:AppFileTransferId}).strict().parse(payload);return this.sessions.cancelFilePush(v.runId,v.transferId);}
+      case'session.files.push.pending':{const {_taskId,...payload}=input;const v=z.object({runId:z.string()}).strict().parse(payload);return this.sessions.pendingFilePushes(v.runId);}
+      case'session.files.push.outcome':{const {_taskId,...payload}=input;const v=z.object({runId:z.string(),transferId:AppFileTransferId}).strict().parse(payload);return this.sessions.filePushOutcome(v.runId,v.transferId);}
+      case'session.files.push.ack':{const {_taskId,...payload}=input;const v=z.object({runId:z.string(),transferId:AppFileTransferId,acceptUnknown:z.literal(true)}).strict().parse(payload);return this.sessions.acknowledgeFilePush(v.runId,v.transferId,v.acceptUnknown);}
+      case'session.files.push.cleanup':{const {_taskId,...payload}=input;const v=z.object({runId:z.string(),transferId:AppFileTransferId}).strict().parse(payload);return this.sessions.cleanupFilePush(v.runId,v.transferId);}
       case'session.files.pull':{const {_taskId,...payload}=input;const v=z.object({runId:z.string(),request:AppFilePullRequest}).strict().parse(payload);return this.sessions.pullFile(v.runId,v.request);}
       case'session.files.pull.cancel':{const {_taskId,...payload}=input;const v=z.object({runId:z.string(),transferId:AppFileTransferId}).strict().parse(payload);return this.sessions.cancelFilePull(v.runId,v.transferId);}
       case'session.files.pull.pending':{const {_taskId,...payload}=input;const v=z.object({runId:z.string()}).strict().parse(payload);return this.sessions.pendingFilePulls(v.runId);}

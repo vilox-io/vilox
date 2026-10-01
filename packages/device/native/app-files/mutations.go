@@ -16,7 +16,7 @@ type mutationResult struct {
 }
 
 func (r request) isMutation() bool {
-	return r.Operation == "mkdir" || r.Operation == "remove" || r.Operation == "push"
+	return r.Operation == "mkdir" || r.Operation == "remove" || r.Operation == "push" || r.Operation == "push-stream" || r.Operation == "push-cleanup"
 }
 
 // The caller admits the root and records dispatch before entering this path.

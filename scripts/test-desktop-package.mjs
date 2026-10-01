@@ -210,6 +210,9 @@ try{
     await writeFile(runner,runnerSource,{flag:'wx',mode:0o600});
     const electron=path.join(app,'Contents/MacOS',executableName);
     const env={...process.env,ELECTRON_RUN_AS_NODE:'1',VELA_ACCEPTANCE_ASAR:appAsar,VELA_HOME:home,MTEST_NETWORK_BINARY:networkBinary,VELA_DEVICE_ASSETS:nativeRoot};
+    const {stdout:help,stderr:helpError}=await execFile(electron,[path.join(appAsar,'dist/cli.js'),'--home',home,'help'],{cwd:temporary,env,timeout:30000,maxBuffer:1024*1024});
+    if(!help.includes('vela call OPERATION')||!help.includes('vela mcp'))fail('packaged workbench CLI did not load its actual command/service dependency graph');
+    check('packaged-workbench-cli-startup',{entry:'dist/cli.js',stderr:helpError.trim()||undefined,velaHomeWasTemporary:true});
     const {stdout,stderr}=await execFile(electron,[runner],{cwd:temporary,env,timeout:120000,maxBuffer:8*1024*1024});
     let runtime;
     try{runtime=JSON.parse(stdout.trim());}catch{fail(`packaged Electron runtime check did not emit valid JSON; stdout=${stdout.slice(0,2000)} stderr=${stderr.slice(0,2000)}`);}

@@ -60,6 +60,7 @@ export async function startDeviceDaemon(root:string,options:DeviceDaemonOptions=
               }
               else if(method==='history')result=await runtime.journal.operations(params.sessionId);
               else if(method==='image')result=await runtime.journal.image(params.sessionId,params.snapshotId);
+              else if(method==='logs_cancel')result=runtime.cancelLogs(params.sessionId,params.captureId);
               else if(method==='cancel')result=runtime.cancel(params.sessionId);
               else if(method==='close')result=await runtime.close(params.sessionId);
               else if(isOperation(method))result=await runtime.execute(params.sessionId,params.requestId,method,params.input??{});

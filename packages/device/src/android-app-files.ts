@@ -1,3 +1,8 @@
+import {AppFilePushRequest,AppFilePushResult,type AppFilePushOptions} from './app-file-upload-contract.js';
+import {AppFilePushLedger} from './app-file-push-ledger.js';
+import {AppFileSourceStore} from './app-file-sources.js';
+import {NativeAppFilePushRejected,NativeAppFileStreamPushRequest,parseAppFilePushCleanup} from './app-file-push-contract.js';
+import {sendAppFilePush} from './app-file-push-transport.js';
 import {AppFilePullStore} from './app-file-pull-store.js';
 import {AppFilePullRequest,type AppFilePullOptions} from './app-file-pull-contract.js';
 import {receiveAppFilePull} from './app-file-pull-stream.js';
@@ -83,10 +88,10 @@ export class AndroidAppFiles {
  private sameRoot(record:OwnedFiles,current:Awaited<ReturnType<AndroidAppFiles['root']>>){
   if(record.user!==current.user||record.uid!==current.uid||record.rootIdentity!==current.rootIdentity)throw new AppFileOwnershipError('Android current user/App container changed; tool cleanup ownership retained');
  }
- private async asset(budget:AppFileBudget,mutation=false,transfer=false){
+ private async asset(budget:AppFileBudget,mutation=false,transfer=false,push=false){
   const abi=await budget.read((timeout,signal)=>this.shell(['getprop','ro.product.cpu.abi'],timeout,signal)),key=({ 'arm64-v8a':'linux-arm64',x86_64:'linux-amd64'} as Record<string,string>)[abi];
   if(!key)throw new ActionRejectedError('当前 Android ABI 没有已验证的 App 文件工具');
-  const asset=await verifiedAppFileAsset(key as 'linux-arm64'|'linux-amd64',budget,true,mutation?'protected-mutation':undefined,transfer);return{local:asset.file,sha256:asset.sha256};
+  const asset=await verifiedAppFileAsset(key as 'linux-arm64'|'linux-amd64',budget,true,mutation?'protected-mutation':undefined,transfer,push,push);return{local:asset.file,sha256:asset.sha256};
  }
  private async confirmTool(record:OwnedFiles,budget:AppFileBudget){
   this.sameRoot(record,await this.root(record.appId,budget));
@@ -171,7 +176,7 @@ export class AndroidAppFiles {
  }
  async mutate(appId:string,input:AppFileMutationOptions,signal?:AbortSignal):Promise<AppFileMutationOutcome>{
   this.validate(appId);const request=AppFileMutationRequest.parse(input),ledger=this.ledger(appId),existing=await ledger.existing(request);if(existing)return existing;
-  if((await this.pullStore(appId).pending()).length)throw new ActionRejectedError('Unresolved pull must be acknowledged before a new file mutation');
+  if((await this.pushLedger(appId).pending()).length||(await this.pullStore(appId).pending()).length)throw new ActionRejectedError('Unresolved pull must be acknowledged before a new file mutation');
   this.assertQuiescent();const matches=this.records().filter(record=>record.appId===appId&&this.owned.has(record.id));if(matches.length!==1)throw new ActionRejectedError('Android mutation requires explicit file tool preparation');
   const record=matches[0]!,budget=new AppFileBudget(request.timeoutMs,signal),nativeOwner='files_'+randomUUID().replaceAll('-','');let started:Awaited<ReturnType<AppFileMutationLedger['begin']>>|undefined;
   try{
@@ -203,7 +208,7 @@ export class AndroidAppFiles {
  }
  private async receivePull(appId:string,request:AppFilePullOptions,budget:AppFileBudget){
   const store=this.pullStore(appId),existing=await budget.read(()=>store.existing(request));if(existing)return existing;
-  if((await budget.read(()=>this.ledger(appId).pending())).length||(await budget.read(()=>store.pending())).length)throw new ActionRejectedError('Unresolved file outcome must be acknowledged before a new pull');
+  if((await budget.read(()=>this.pushLedger(appId).pending())).length||(await budget.read(()=>this.ledger(appId).pending())).length||(await budget.read(()=>store.pending())).length)throw new ActionRejectedError('Unresolved file outcome must be acknowledged before a new pull');
   this.assertQuiescent();const matches=this.records().filter(record=>record.appId===appId&&this.owned.has(record.id));if(matches.length!==1)throw new ActionRejectedError('android pull requires explicit file tool preparation');
   const record=matches[0]!,nativeOwner='files_'+randomUUID().replaceAll('-','');let started:Awaited<ReturnType<AppFilePullStore['begin']>>|undefined;
   this.pulling=true;try{
@@ -222,6 +227,43 @@ export class AndroidAppFiles {
     const retained=await store.outcome(request.transferId);if(retained?.state==='intent')return store.unknown(request.transferId,started.ownerToken,reason);if(retained)return retained;
    }throw error;
   }finally{this.pulling=false;}
+ }
+
+ private pushLedger(appId:string){return new AppFilePushLedger({deviceId:this.device.id,appId,platform:'android'});}
+ async pushOutcome(appId:string,transferId:string){this.validate(appId);return this.pushLedger(appId).outcome(transferId);}
+ async pendingPushes(appId:string){this.validate(appId);return this.pushLedger(appId).pending();}
+ async acknowledgePush(appId:string,transferId:string,acceptUnknown:true){this.validate(appId);this.assertNoPull();return this.pushLedger(appId).acknowledge(transferId,acceptUnknown,owner=>this.confirmMutationQuiescence(owner));}
+ async push(appId:string,input:AppFilePushOptions,signal?:AbortSignal){
+  this.validate(appId);const request=AppFilePushRequest.parse(input),ledger=this.pushLedger(appId),budget=new AppFileBudget(request.timeoutMs,signal);
+  try{const existing=await budget.read(()=>ledger.existing(request));if(existing){budget.close();return existing;}
+   if((await budget.read(()=>this.ledger(appId).pending())).length||(await budget.read(()=>this.pullStore(appId).pending())).length)throw new ActionRejectedError('Unresolved file outcome must be acknowledged before upload');this.assertQuiescent();
+  }catch(error){budget.close();throw error;}
+  const matches=this.records().filter(record=>record.appId===appId&&this.owned.has(record.id));if(matches.length!==1){budget.close();throw new ActionRejectedError('android upload requires explicit file preparation');}
+  const record=matches[0]!,nativeOwner='files_'+randomUUID().replaceAll('-','');let started:Awaited<ReturnType<AppFilePushLedger['begin']>>|undefined;
+  this.pulling=true;try{
+   const asset=await this.asset(budget,false,false,true);if(asset.sha256!==record.sha256)throw new ActionRejectedError('Prepared helper does not support the admitted streamed upload');
+   this.sameRoot(record,await this.root(appId,budget));await this.confirmTool(record,budget);const parentIdentity=await budget.read((timeout,signal)=>this.shell(this.app(record,['stat','-c','%u:%d:%i',path.posix.dirname(request.path)]),timeout,signal));identity.parse(parentIdentity);
+   const source=await new AppFileSourceStore({deviceId:this.device.id,appId,platform:'android'}).producer(request.sourceId,request.bytes,request.sha256);budget.check();
+   started=await ledger.begin(request,{...this.resource(record),nativeOwner},parentIdentity);if(!started.created)return started.outcome;record.state='reading';await this.save(record);budget.check();
+   const nativeRequest=NativeAppFileStreamPushRequest.parse({...request,operation:'push-stream',transferId:request.transferId.slice(9),parentIdentity,timeoutMs:await budget.read(async timeout=>Math.max(100,Math.min(600000,timeout)))}),file=await this.adb();budget.check();
+   let parsed:Awaited<ReturnType<typeof sendAppFilePush>>|undefined,refused:NativeAppFilePushRejected|undefined;
+   try{parsed=await sendAppFilePush(this.host,budget,file,['-s',this.device.id,'shell','-T',this.tool(record,['./vela-app-files','--root','/data/user/'+record.user+'/'+record.appId,'--owner',nativeOwner,'--request-b64',Buffer.from(JSON.stringify(nativeRequest)).toString('base64'),'--root-id',record.rootIdentity,'--gate','gate','--gate-id',record.gateIdentity!,'--gate-token',record.gateToken,'--protected-path',directory(record),'--protected-id',record.toolDirectoryIdentity!]).map(quote).join(' ')],nativeRequest,{owner:nativeOwner,uid:record.uid},source);}catch(error){if(error instanceof NativeAppFilePushRejected)refused=error;else throw error;}
+   await this.control(record,'drain');this.sameRoot(record,await this.root(appId,budget));budget.check();record.state='ready';await this.save(record);budget.check();
+   return refused?await ledger.reject(request.transferId,started.ownerToken,refused.nativeCode):await ledger.complete(request.transferId,started.ownerToken,AppFilePushResult.parse(parsed!.result));
+  }catch(error){
+   if(started?.created){let reason=String(error);try{record.state='revoking';await this.save(record);await this.control(record,'revoke');record.state='revoked';await this.save(record);}catch(cleanup){reason+='; upload resource revocation unconfirmed: '+String(cleanup);}return ledger.unknown(request.transferId,started.ownerToken,reason);}throw error;
+  }finally{budget.close();this.pulling=false;}
+ }
+
+ async cleanupPush(appId:string,transferId:string){
+  this.validate(appId);const ledger=this.pushLedger(appId),outcome=await ledger.outcome(transferId);if(!outcome)throw new ActionRejectedError('No retained upload exists');if(outcome.artifactsRemovedAt)return outcome;if(['intent','unknown'].includes(outcome.state)&&!outcome.acknowledgedAt)throw new ActionRejectedError('Explicit unknown acknowledgment must precede cleanup');this.assertQuiescent();
+  const matches=this.records().filter(record=>record.appId===appId&&this.owned.has(record.id));if(matches.length!==1)throw new ActionRejectedError('android upload artifact cleanup requires explicit file preparation');const record=matches[0]!,budget=new AppFileBudget(15000),nativeOwner='files_'+randomUUID().replaceAll('-','');
+  this.pulling=true;try{
+   const asset=await this.asset(budget,false,false,true);if(asset.sha256!==record.sha256)throw new ActionRejectedError('Prepared cleanup helper does not match manifest');this.sameRoot(record,await this.root(appId,budget));await this.confirmTool(record,budget);if(record.rootIdentity!==outcome.binding.containerIdentity)throw new AppFileOwnershipError('Original upload container changed');
+   if(record.id===outcome.binding.resourceId){if(Object.entries(this.resource(record)).some(([key,value])=>(outcome.binding as any)[key]!==value))throw new AppFileOwnershipError('Original upload resource binding changed');await this.control(record,'drain');}else await this.revocations.confirm(outcome.binding);
+   record.state='reading';await this.save(record);const nativeRequest=NativeAppFileStreamPushRequest.parse({...outcome.request,operation:'push-stream',transferId:transferId.slice(9),parentIdentity:outcome.parentIdentity,timeoutMs:10000}),output=await budget.read((timeout,signal)=>this.capture(['exec-out',this.tool(record,['./vela-app-files','--root','/data/user/'+record.user+'/'+record.appId,'--owner',nativeOwner,'--request-b64',Buffer.from(JSON.stringify({...nativeRequest,operation:'push-cleanup'})).toString('base64'),'--root-id',record.rootIdentity,'--gate','gate','--gate-id',record.gateIdentity!,'--gate-token',record.gateToken,'--protected-path',directory(record),'--protected-id',record.toolDirectoryIdentity!]).map(quote).join(' ')],timeout,16384,signal));
+   parseAppFilePushCleanup(output.raw,nativeRequest,{owner:nativeOwner,uid:record.uid},{code:output.code,signal:output.signal});await this.control(record,'drain');this.sameRoot(record,await this.root(appId,budget));budget.check();record.state='ready';await this.save(record);budget.check();return ledger.artifactsRemoved(transferId,outcome);
+  }catch(error){if(record.state==='reading')try{record.state='revoking';await this.save(record);await this.control(record,'revoke');record.state='revoked';await this.save(record);}catch(cleanup){throw new AppFileOwnershipError('Upload cleanup resource revocation unconfirmed: '+String(cleanup));}throw error;}finally{budget.close();this.pulling=false;}
  }
  private async remove(record:OwnedFiles){
   if(record.state==='preparing'||!record.gateIdentity)throw new AppFileOwnershipError('Android tool preparation is uncertain; delayed writes cannot be excluded, so cleanup/lease release is blocked');

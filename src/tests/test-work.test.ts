@@ -45,6 +45,16 @@ test('iOS and Harmony create UI-only Bilibili work without silently enabling net
  }
  assert.equal((await store.list('test-works')).length,2);
 });
+test('iOS build preparation requires an explicit Simulator and preserves the UI-only mission contract',async()=>{
+ const {store,works,calls}=await fixture();await store.put('projects','ios',ProjectSchema.parse({id:'ios',name:'Bilibili iOS',appId:'com.bilibili.bilianime',platform:'ios'}));
+ const input={projectId:'ios',goal:'版本对照',buildId:'imported-build',planOnly:true,authorizeTaskTools:true};
+ await assert.rejects(works.create(input),/明确选择/);
+ await assert.rejects(works.create({...input,device:{...device,platform:'ios'}}),/模拟器/);
+ const work=await works.create({...input,device:{...device,platform:'ios',kind:'simulator'}});
+ assert.equal(work.current.status,'running');assert.equal(work.buildId,'imported-build');
+ assert.equal(calls[0]!.input.captureNetwork,false);assert.equal(calls[0]!.input.fullSourcePlan,true);
+ assert.equal(calls[0]!.owner,work.id);
+});
 test('manual to automatic handoff closes its session and passes independent data and captured evidence',async()=>{
  const {store,works,calls}=await fixture();const scene=createScenario('bili','input',[RuleSchema.parse({id:'r',host:'app.bilibili.com',path:'/feed',body:{title:'source data'}})]);await store.put('scenarios',scene.id,scene);
  const w=await works.create({projectId:'bili',kind:'mock',device,goal:'daily',authorizeTaskTools:true});const runId=w.entries[0]!.id;

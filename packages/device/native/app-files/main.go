@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"runtime"
@@ -94,7 +95,7 @@ func main() {
 	}
 	var protection *toolProtection
 	if len(os.Args) == 19 {
-		if os.Args[15] != "--protected-path" || os.Args[17] != "--protected-id" || (input.Operation != "mkdir" && input.Operation != "remove" && input.Operation != "push") {
+		if os.Args[15] != "--protected-path" || os.Args[17] != "--protected-id" || (input.Operation != "mkdir" && input.Operation != "remove" && input.Operation != "push" && input.Operation != "push-stream" && input.Operation != "push-cleanup") {
 			fail("INVALID_INVOCATION")
 		}
 		protection, err = admitProtection(root, os.Args[16], os.Args[18])
@@ -109,17 +110,56 @@ func main() {
 			fail("PROTECTION_UNAVAILABLE")
 		}
 	}
-	if input.Operation == "push" {
+	if input.Operation == "push-cleanup" {
+		plan, err := preparePushCleanup(root, input)
+		if err != nil {
+			fail("PUSH_ADMISSION_REJECTED")
+		}
+		defer plan.plan.close()
+		plan.plan.protection = protection
+		if json.NewEncoder(os.Stdout).Encode(map[string]any{"protocol": 1, "operation": "push-cleanup", "path": input.Path, "dispatched": true}) != nil {
+			os.Exit(1)
+		}
+		if cleanupPush(plan) != nil {
+			fail("MUTATION_OUTCOME_UNKNOWN")
+		}
+		if json.NewEncoder(os.Stdout).Encode(map[string]any{"protocol": 1, "operation": "push-cleanup", "path": input.Path, "transferId": input.TransferID, "parentIdentity": input.ParentID, "cleaned": true}) != nil {
+			os.Exit(1)
+		}
+		runtime.KeepAlive(gate)
+		os.Exit(0)
+	}
+	if input.Operation == "push" || input.Operation == "push-stream" {
 		plan, err := preparePush(root, input)
 		if err != nil {
 			fail("PUSH_ADMISSION_REJECTED")
 		}
 		defer plan.close()
+		if input.Operation == "push-stream" {
+			plan.stream = os.Stdin
+		}
 		plan.protection, plan.root = protection, root
 		if json.NewEncoder(os.Stdout).Encode(map[string]any{"protocol": 1, "operation": input.Operation, "path": input.Path, "dispatched": true}) != nil {
 			os.Exit(1)
 		}
-		if err := push(plan, input, os.Stdout); err != nil {
+		var networkInput io.ReadWriteCloser
+		if input.Operation == "push-stream" && input.InputPort != 0 {
+			var err error
+			networkInput, err = openPushInput(input.InputPort, time.Duration(input.TimeoutMs)*time.Millisecond)
+			if err != nil {
+				fail("MUTATION_OUTCOME_UNKNOWN")
+			}
+			if err = json.NewEncoder(networkInput).Encode(map[string]any{"protocol": 1, "operation": "push-stream", "owner": os.Args[4], "pid": os.Getpid(), "uid": os.Getuid(), "transferId": input.TransferID, "sourceId": input.SourceID, "parentIdentity": plan.parentIdentity, "rootIdentity": plan.rootIdentity}); err != nil {
+				networkInput.Close()
+				fail("MUTATION_OUTCOME_UNKNOWN")
+			}
+			plan.stream = networkInput
+		}
+		err = push(plan, input, os.Stdout)
+		if networkInput != nil {
+			networkInput.Close()
+		}
+		if err != nil {
 			failure := map[string]any{"protocol": 1, "error": "MUTATION_OUTCOME_UNKNOWN"}
 			if plan.phase != "" {
 				failure["phase"] = plan.phase

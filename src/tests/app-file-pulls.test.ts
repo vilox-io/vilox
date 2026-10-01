@@ -93,6 +93,29 @@ test('actual HTTP export and native writer save exact whole bytes and refuse exi
 test('HTTP and native export preserve exact empty-file completion',()=>fixture(async f=>{
  const outcome=await f.sessions.pullFile(f.runId,request),target=path.join(f.root,'empty.bin');await saveFilePull({backend:{url:f.app.url,token:f.app.token},runId:f.runId,outcome,destination:target});assert.equal((await readFile(target)).length,0);assert.equal(sha(await readFile(target)),outcome.artifact.sha256);
 },Buffer.alloc(0)));
+for(const bytes of [randomBytes(65537),Buffer.alloc(0)])test(`HTTP ${bytes.length?'nonempty':'empty'} export completes only after evidence and operation ownership settle`,()=>fixture(async f=>{
+ await f.sessions.pullFile(f.runId,request);const event=f.store.event.bind(f.store);let enter!:()=>void,release!:()=>void,response:any,finishedBusy:boolean|undefined,completed=false;
+ const entered=new Promise<void>(resolve=>{enter=resolve;}),held=new Promise<void>(resolve=>{release=resolve;});
+ f.store.event=async(runId:string,type:string,data:unknown)=>{if(type==='app_file_pull_export_result'){enter();await held;}return event(runId,type,data);};
+ f.app.server.prependListener('request',(req:any,res:any)=>{if(req.url==='/api/files/pull/export'){response=res;res.once('finish',()=>{finishedBusy=f.sessions.get(f.runId).busy;});}});
+ const exporting=fetch(f.app.url+'/api/files/pull/export',{method:'POST',headers:{Authorization:'Bearer '+f.app.token,'Content-Type':'application/json'},body:JSON.stringify({runId:f.runId,transferId:request.transferId})}).then(async res=>{assert.equal(res.status,200);const result=Buffer.from(await res.arrayBuffer());completed=true;return result;});
+ try{await entered;assert.equal(f.sessions.get(f.runId).busy,true);assert.equal(response.writableEnded,false,'HTTP completion must wait for the paused evidence write');assert.equal(completed,false);}
+ finally{release();}
+ assert.deepEqual(await exporting,bytes);assert.equal(finishedBusy,false);assert.equal(f.sessions.get(f.runId).busy,false);
+ assert.equal((await f.call('session.files.pull.remove',{runId:f.runId,transferId:request.transferId})).status,200,'immediate successor request must see the released owner');
+},bytes));
+test('HTTP client disconnect retains export ownership until its paused evidence settles',()=>fixture(async f=>{
+ await f.sessions.pullFile(f.runId,request);const event=f.store.event.bind(f.store),exportFilePull=f.app.service.exportFilePull.bind(f.app.service),abort=new AbortController();let enter!:()=>void,release!:()=>void,closed!:()=>void,settled!:()=>void;
+ const entered=new Promise<void>(resolve=>{enter=resolve;}),held=new Promise<void>(resolve=>{release=resolve;}),disconnected=new Promise<void>(resolve=>{closed=resolve;}),done=new Promise<void>(resolve=>{settled=resolve;});
+ f.store.event=async(runId:string,type:string,data:unknown)=>{if(type==='app_file_pull_export_result'){enter();await held;}return event(runId,type,data);};
+ f.app.service.exportFilePull=(...args:any[])=>{const pending=exportFilePull(...args);void pending.finally(settled).catch(()=>{});return pending;};
+ f.app.server.prependListener('request',(req:any,res:any)=>{if(req.url==='/api/files/pull/export')res.once('close',closed);});
+ const rejected=assert.rejects(fetch(f.app.url+'/api/files/pull/export',{method:'POST',headers:{Authorization:'Bearer '+f.app.token},body:JSON.stringify({runId:f.runId,transferId:request.transferId}),signal:abort.signal}).then(res=>res.arrayBuffer()));
+ try{await entered;abort.abort();await disconnected;assert.equal(f.sessions.get(f.runId).busy,true);await assert.rejects(f.sessions.removeFilePullArtifact(f.runId,request.transferId),/正在执行/);}
+ finally{abort.abort();release();}
+ await done;await rejected;assert.equal(f.sessions.get(f.runId).busy,false);assert.equal((await f.sessions.filePullOutcome(f.runId,request.transferId)).outcome.state,'completed');
+ assert.equal((await f.call('session.files.pull.remove',{runId:f.runId,transferId:request.transferId})).status,200);
+},randomBytes(65537)));
 test('native export removes its empty temporary directory when file creation fails',()=>fixture(async f=>{
  const outcome=await f.sessions.pullFile(f.runId,request),open=fsPromises.open,target=path.join(f.root,'must-not-create.bin');
  fsPromises.open=(async(...args:Parameters<typeof open>)=>{if(String(args[0]).includes(path.sep+'.vela-export-')&&path.basename(String(args[0]))==='data')throw Object.assign(Error('controlled file creation failure'),{code:'ENOSPC'});return open(...args);}) as typeof open;

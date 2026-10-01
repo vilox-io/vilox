@@ -76,7 +76,7 @@ export class TestWorks {
   if(project.platform!=='android'){
    if(v.kind==='mock')throw Error('当前仅 Android 支持实时抓包与 Mock 现场');
    if(captureNetwork||v.seedScenarioIds.length||v.sampleIds.length)throw Error(`${project.platform} 当前仅支持无抓包、无 Mock 的界面验证；请移除测试数据并关闭网络采集`);
-   if(v.buildId||v.candidateBuildId)throw Error('当前仅 Android 支持从工作台安装测试包');
+   if((v.buildId||v.candidateBuildId)&&(project.platform!=='ios'||v.device?.kind!=='simulator'))throw Error('测试包安装只支持 Android 或明确选择的 iOS 模拟器');
   }
   if(v.device?.platform&&v.device.platform!==project.platform)throw Error('设备平台不匹配');
   if(v.kind!=='mock'&&!v.goal.trim()&&!v.sourceIds.length)throw Error('请描述要验证的行为，或添加需求材料');
@@ -249,7 +249,8 @@ export class TestWorks {
   const m=await this.store.get<Mission>('missions',v.referenceMissionId);
   requireBilibili(await this.store.get<Project>('projects',m.projectId));
   if(!m.executionPackageId)throw Error('请先选一项已完成数据准备的验证任务');
-  if(v.candidateBuildId&&(await this.store.get<Project>('projects',m.projectId)).platform!=='android')throw Error('当前仅 Android 支持从工作台安装待测版本');
+  const project=await this.store.get<Project>('projects',m.projectId);
+  if(v.candidateBuildId&&project.platform!=='android'&&(project.platform!=='ios'||v.devices.some(device=>device.platform!=='ios'||device.kind!=='simulator')))throw Error('测试包安装只支持 Android 或明确选择的 iOS 模拟器');
   const now=new Date().toISOString(),work:TestWork={id:id('work'),projectId:m.projectId,title:'回归 · '+m.request.slice(0,48),goal:m.request,kind:'regression',createdAt:now,updatedAt:now,control:'automatic',device:v.devices[0],sourceIds:m.attachmentSourceIds??[],sampleIds:m.sampleIds??[],seedScenarioIds:m.scenarioIds,captureNetwork:m.captureNetwork,allowAccountActions:v.allowAccountActions,entries:[],events:[]};
   await this.store.put('test-works',work.id,work,true);
   try{const next=await this.call('version.run.start',{workId:work.id,referenceMissionId:m.id,devices:v.devices,candidateBuildId:v.candidateBuildId,allowAccountActions:v.allowAccountActions},work.id);work.entries.push({kind:'regression',id:next.id,at:now,label:'原条件版本回归'});await this.save(work,'自动复用原要求与数据，按检查点比较新结果');}

@@ -1,3 +1,4 @@
+import type {AppFilePushOptions} from './app-file-upload-contract.js';
 import type {AppFilePullOptions} from './app-file-pull-contract.js';
 import {IosAppFileMutations} from './ios-app-file-mutations.js';
 import type {AppFileMutationOptions} from './app-file-mutations.js';
@@ -11,7 +12,7 @@ import {promisify} from 'node:util';import {createServer} from 'node:net';
 import {mkdtemp,readFile,writeFile,access,mkdir,chmod,rm} from 'node:fs/promises';
 import {existsSync,openSync,closeSync} from 'node:fs';import path from 'node:path';import os from 'node:os';import {randomUUID,createHash} from 'node:crypto';import {fileURLToPath} from 'node:url';
 import {roleFor} from './roles.js';
-import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError} from './errors.js';import {resolveFresh,selectElements,type Selector} from './locator.js';import {sameTargetRegion} from './pixels.js';import {id} from './identity.js';import {startIosSimulatorCapture} from './ios-simulator.js';
+import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError} from './errors.js';import {resolveFresh,selectElements,type Selector} from './locator.js';import {sameTargetRegion} from './pixels.js';import {id} from './identity.js';import {startIosSimulatorCapture,iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';
 const exec=promisify(execFile),sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 function products(device:Pick<Device,'kind'>){return path.join(process.env.MTEST_IOS_WDA_ROOT??nativeAsset('ios-wda'),device.kind);}
 export async function wdaAvailable(kind:Device['kind']){try{const root=products({kind}),m=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));await access(path.join(root,'Products',m.xctestrun));return true;}catch{return false;}}
@@ -118,7 +119,8 @@ export class IosDriver implements Driver{
  private fileOwner=new AppFileProcessOwner();private mutationOwner:IosAppFileMutations;
  readonly validatesCurrentContext=true as const;
  private transport?:WdaTransport;private session='';private appId='';
- constructor(readonly device:Device,private factory:(device:Device)=>Promise<WdaTransport>=startWda){this.mutationOwner=new IosAppFileMutations(device,this.fileOwner);}
+ readonly appIdentity?:Driver['appIdentity'];readonly runtimeContext?:Driver['runtimeContext'];
+ constructor(readonly device:Device,private factory:(device:Device)=>Promise<WdaTransport>=startWda){this.mutationOwner=new IosAppFileMutations(device,this.fileOwner);if(device.kind==='simulator'){this.appIdentity=appId=>iosSimulatorAppIdentity(device.id,appId);this.runtimeContext=()=>iosSimulatorRuntimeContext(device.id);}}
  private async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(!this.transport)throw Error('iOS session not opened');return(await this.transport.call(method,route,body,signal)).value;}
  private route(suffix:string){if(!this.session)throw Error('iOS session missing');return'/session/'+encodeURIComponent(this.session)+suffix;}
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
@@ -131,11 +133,11 @@ export class IosDriver implements Driver{
   const processStart=()=>budget.read((timeout,signal)=>exec('ps',['-p',String(before.pid),'-o','lstart='],{timeout,signal}),3000);
   const start=(await processStart()).stdout.trim(),epoch=Date.parse(start)/1000;
   if(!Number.isFinite(epoch))throw new ActionRejectedError('iOS 主进程启动时间不可用');
-  const since=Math.max(Date.now()/1000-options.seconds,epoch+1);
-  const captured=await budget.read((timeoutMs,signal)=>captureLogProcess('xcrun',['simctl','spawn',this.device.id,'log','show','--style','ndjson','--last',options.seconds+'s','--info','--debug','--predicate','processID == '+before.pid],{...options,timeoutMs},signal));
+  const since=Math.max(Date.now()/1000-(options.mode==='follow'?0:options.seconds),epoch+1);
+  const captured=await budget.read((timeoutMs,signal)=>captureLogProcess('xcrun',['simctl','spawn',this.device.id,'log',...(options.mode==='follow'?['stream','--style','ndjson','--level','debug']:['show','--style','ndjson','--last',options.seconds+'s','--info','--debug']),'--predicate','processID == '+before.pid],{...options,timeoutMs},signal));
   const after=await active(),end=(await processStart()).stdout.trim();
   if(after.bundleId!==appId||after.pid!==before.pid||end!==start)throw new ActionRejectedError('日志读取期间 iOS App 主进程已更换');
-  return decodeAppLogs(captured,appId,before.pid,'ios-log-show',since,options);
+  return decodeAppLogs(captured,appId,before.pid,options.mode==='follow'?'ios-log-stream':'ios-log-show',since,options);
   }finally{budget.close();}
  }
  files(appId:string,input:AppFileOptions,signal?:AbortSignal){return iosAppFiles(this.device,appId,input,this.fileOwner,signal);}
@@ -143,6 +145,11 @@ export class IosDriver implements Driver{
  async fileMutationOutcome(appId:string,mutationId:string){return this.mutationOwner.mutationOutcome(appId,mutationId);}
  pendingFileMutations(appId:string){return this.mutationOwner.pendingMutations(appId);}
  acknowledgeFileMutation(appId:string,mutationId:string,acceptUnknown:true){return this.mutationOwner.acknowledgeMutation(appId,mutationId,acceptUnknown);}
+ async cleanupFilePush(appId:string,transferId:string){return this.mutationOwner.cleanupPush(appId,transferId);}
+ async pushFile(appId:string,request:AppFilePushOptions,signal?:AbortSignal){return this.mutationOwner.push(appId,request,signal);}
+ async filePushOutcome(appId:string,transferId:string){return this.mutationOwner.pushOutcome(appId,transferId);}
+ async pendingFilePushes(appId:string){return this.mutationOwner.pendingPushes(appId);}
+ async acknowledgeFilePush(appId:string,transferId:string,acceptUnknown:true){return this.mutationOwner.acknowledgePush(appId,transferId,acceptUnknown);}
  async pullFile(appId:string,request:AppFilePullOptions,signal?:AbortSignal){return this.mutationOwner.pull(appId,request,signal);}
  async filePullOutcome(appId:string,transferId:string){return this.mutationOwner.pullOutcome(appId,transferId);}
  async pendingFilePulls(appId:string){return this.mutationOwner.pendingPulls(appId);}

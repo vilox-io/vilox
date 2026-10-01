@@ -1,3 +1,8 @@
+import {AppFilePushRequest,AppFilePushResult,type AppFilePushOptions} from './app-file-upload-contract.js';
+import {AppFilePushLedger} from './app-file-push-ledger.js';
+import {AppFileSourceStore} from './app-file-sources.js';
+import {NativeAppFilePushRejected,NativeAppFileStreamPushRequest,parseAppFilePushCleanup} from './app-file-push-contract.js';
+import {sendAppFilePush} from './app-file-push-transport.js';
 import {AppFilePullStore} from './app-file-pull-store.js';
 import {AppFilePullRequest,type AppFilePullOptions} from './app-file-pull-contract.js';
 import {receiveAppFilePull} from './app-file-pull-stream.js';
@@ -92,7 +97,7 @@ export class IosAppFileMutations {
  }
  private async receivePull(appId:string,request:AppFilePullOptions,budget:AppFileBudget){
   const store=this.pullStore(appId),existing=await budget.read(()=>store.existing(request));if(existing)return existing;
-  if((await budget.read(()=>this.ledger(appId).pending())).length||(await budget.read(()=>store.pending())).length)throw new ActionRejectedError('Unresolved file outcome must be acknowledged before a new pull');this.assertQuiescent();
+  if((await budget.read(()=>this.pushLedger(appId).pending())).length||(await budget.read(()=>this.ledger(appId).pending())).length||(await budget.read(()=>store.pending())).length)throw new ActionRejectedError('Unresolved file outcome must be acknowledged before a new pull');this.assertQuiescent();
   const nativeOwner='files_'+randomUUID().replaceAll('-','');let record:Owned|undefined,started:Awaited<ReturnType<AppFilePullStore['begin']>>|undefined;
   this.pulling=true;try{
    const prepared=await this.prepareResource(appId,budget,true);record=prepared.record;const before=prepared.before,files=this.paths(record);
@@ -109,8 +114,8 @@ export class IosAppFileMutations {
    if(record&&this.owned.has(record.id))throw new AppFileOwnershipError(reason);throw error;
   }finally{this.pulling=false;}
  }
- private async prepareResource(appId:string,budget:AppFileBudget,transfer=false){
-   const before=await iosAppFileRoot(this.device,appId,budget,this.host),asset=await verifiedAppFileAsset('darwin-arm64',budget,true,transfer?undefined:'mutation',transfer);
+ private async prepareResource(appId:string,budget:AppFileBudget,transfer=false,push=false){
+   const before=await iosAppFileRoot(this.device,appId,budget,this.host),asset=await verifiedAppFileAsset('darwin-arm64',budget,true,transfer||push?undefined:'mutation',transfer,push,push);
    const record:Owned={version:1,id:'files_'+randomUUID().replaceAll('-',''),deviceId:this.device.id,appId,hostPid:process.pid,container:before.container,containerIdentity:before.identity,helperSha256:asset.sha256,helperBytes:asset.bytes,uid:process.getuid!(),gateToken:randomUUID().replaceAll('-',''),state:'preparing'};
    await this.save(record);this.owned.add(record.id);try{const files=this.paths(record);await mkdir(files.root,{mode:0o700});record.directoryIdentity=inode(await lstat(files.root));await this.save(record);
    const helper=await open(files.helper,'wx',0o700);try{record.helperIdentity=inode(await helper.stat());await this.save(record);await helper.writeFile(await budget.read(()=>readFile(asset.file)));await helper.sync();}finally{await helper.close();}
@@ -119,8 +124,40 @@ export class IosAppFileMutations {
    return{record,before};
    }catch(error){let reason=String(error);try{await this.remove(record);}catch(cleanup){reason+='; private file preparation cleanup unconfirmed: '+String(cleanup);}if(this.owned.has(record.id))throw new AppFileOwnershipError(reason);throw error;}
  }
+
+ private pushLedger(appId:string){return new AppFilePushLedger({deviceId:this.device.id,appId,platform:'ios'});}
+ async pushOutcome(appId:string,transferId:string){this.validate(appId);return this.pushLedger(appId).outcome(transferId);}
+ async pendingPushes(appId:string){this.validate(appId);return this.pushLedger(appId).pending();}
+ async acknowledgePush(appId:string,transferId:string,acceptUnknown:true){this.validate(appId);this.assertNoPull();return this.pushLedger(appId).acknowledge(transferId,acceptUnknown,owner=>this.confirmMutationQuiescence(appId,owner));}
+ async push(appId:string,input:AppFilePushOptions,signal?:AbortSignal){
+  this.validate(appId);const request=AppFilePushRequest.parse(input),ledger=this.pushLedger(appId),budget=new AppFileBudget(request.timeoutMs,signal);
+  try{const existing=await budget.read(()=>ledger.existing(request));if(existing){budget.close();return existing;}
+   if((await budget.read(()=>this.ledger(appId).pending())).length||(await budget.read(()=>this.pullStore(appId).pending())).length)throw new ActionRejectedError('Unresolved file outcome must be acknowledged before upload');this.assertQuiescent();
+  }catch(error){budget.close();throw error;}
+  const nativeOwner='files_'+randomUUID().replaceAll('-','');let record:Owned|undefined,started:Awaited<ReturnType<AppFilePushLedger['begin']>>|undefined;
+  this.pulling=true;try{
+   const source=await new AppFileSourceStore({deviceId:this.device.id,appId,platform:'ios'}).producer(request.sourceId,request.bytes,request.sha256),prepared=await this.prepareResource(appId,budget,false,true);record=prepared.record;const before=prepared.before,files=this.paths(record);
+   const parent=await budget.read(()=>lstat(path.join(before.container,path.posix.dirname(request.path)),{bigint:true}));if(!parent.isDirectory()||parent.isSymbolicLink())throw new ActionRejectedError('Upload parent must be an admitted ordinary directory');const parentIdentity=parent.uid+':'+parent.dev+':'+parent.ino;
+   started=await ledger.begin(request,{...this.resource(record),nativeOwner},parentIdentity);if(!started.created){await this.remove(record);return started.outcome;}record.state='running';await this.save(record);budget.check();
+   const nativeRequest=NativeAppFileStreamPushRequest.parse({...request,operation:'push-stream',transferId:request.transferId.slice(9),parentIdentity,timeoutMs:await budget.read(async timeout=>Math.max(100,Math.min(600000,timeout)))});
+   let parsed:Awaited<ReturnType<typeof sendAppFilePush>>|undefined,refused:NativeAppFilePushRejected|undefined;
+   try{parsed=await sendAppFilePush(this.host,budget,files.helper,['--root',before.container,'--owner',nativeOwner,'--request-b64',Buffer.from(JSON.stringify(nativeRequest)).toString('base64'),'--root-id',before.identity,'--gate',files.gate,'--gate-id',record.gateIdentity!,'--gate-token',record.gateToken],nativeRequest,{owner:nativeOwner,uid:record.uid,localProcess:true},source);}catch(error){if(error instanceof NativeAppFilePushRejected)refused=error;else throw error;}
+   const after=await iosAppFileRoot(this.device,appId,budget,this.host);if(before.container!==after.container||before.identity!==after.identity)throw new AppFileOwnershipError('Upload App container changed');budget.check();await this.remove(record);budget.check();
+   return refused?await ledger.reject(request.transferId,started.ownerToken,refused.nativeCode):await ledger.complete(request.transferId,started.ownerToken,AppFilePushResult.parse(parsed!.result));
+  }catch(error){let reason=String(error);if(record)try{await this.remove(record);}catch(cleanup){reason+='; upload resource revocation unconfirmed: '+String(cleanup);}if(started?.created)return ledger.unknown(request.transferId,started.ownerToken,reason);throw error;
+  }finally{budget.close();this.pulling=false;}
+ }
+
+ async cleanupPush(appId:string,transferId:string){
+  this.validate(appId);const ledger=this.pushLedger(appId),outcome=await ledger.outcome(transferId);if(!outcome)throw new ActionRejectedError('No retained upload exists');if(outcome.artifactsRemovedAt)return outcome;if(['intent','unknown'].includes(outcome.state)&&!outcome.acknowledgedAt)throw new ActionRejectedError('Explicit unknown acknowledgment must precede cleanup');this.assertQuiescent();await this.revocations.confirm(outcome.binding);
+  const budget=new AppFileBudget(15000),nativeOwner='files_'+randomUUID().replaceAll('-','');let record:Owned|undefined;this.pulling=true;
+  try{const prepared=await this.prepareResource(appId,budget,false,true);record=prepared.record;const before=prepared.before,files=this.paths(record);if(before.identity!==outcome.binding.containerIdentity)throw new AppFileOwnershipError('Original upload container changed');record.state='running';await this.save(record);
+   const nativeRequest=NativeAppFileStreamPushRequest.parse({...outcome.request,operation:'push-stream',transferId:transferId.slice(9),parentIdentity:outcome.parentIdentity,timeoutMs:10000}),output=await budget.read((timeout,signal)=>this.host.capture(files.helper,['--root',before.container,'--owner',nativeOwner,'--request-b64',Buffer.from(JSON.stringify({...nativeRequest,operation:'push-cleanup'})).toString('base64'),'--root-id',before.identity,'--gate',files.gate,'--gate-id',record!.gateIdentity!,'--gate-token',record!.gateToken],timeout,16384,signal));
+   parseAppFilePushCleanup(output.raw,nativeRequest,{owner:nativeOwner,uid:record.uid,pid:output.pid},{code:output.code,signal:output.signal});const after=await iosAppFileRoot(this.device,appId,budget,this.host);if(after.container!==before.container||after.identity!==before.identity)throw new AppFileOwnershipError('Upload cleanup container changed');budget.check();await this.remove(record);budget.check();record=undefined;return ledger.artifactsRemoved(transferId,outcome);
+  }finally{try{if(record)await this.remove(record);}finally{budget.close();this.pulling=false;}}
+ }
  async mutate(appId:string,input:AppFileMutationOptions,signal?:AbortSignal):Promise<AppFileMutationOutcome>{
-  this.validate(appId);const request=AppFileMutationRequest.parse(input),ledger=this.ledger(appId),existing=await ledger.existing(request);if(existing)return existing;if((await this.pullStore(appId).pending()).length)throw new ActionRejectedError('Unresolved pull must be acknowledged before a new file mutation');this.assertQuiescent();
+  this.validate(appId);const request=AppFileMutationRequest.parse(input),ledger=this.ledger(appId),existing=await ledger.existing(request);if(existing)return existing;if((await this.pushLedger(appId).pending()).length||(await this.pullStore(appId).pending()).length)throw new ActionRejectedError('Unresolved pull must be acknowledged before a new file mutation');this.assertQuiescent();
   const budget=new AppFileBudget(request.timeoutMs,signal),nativeOwner='files_'+randomUUID().replaceAll('-','');let record:Owned|undefined,started:Awaited<ReturnType<AppFileMutationLedger['begin']>>|undefined;
   try{
    const prepared=await this.prepareResource(appId,budget);record=prepared.record;const before=prepared.before,files=this.paths(record);

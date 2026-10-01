@@ -20,6 +20,7 @@ test('MCP advertises phase tools while backend authorization still checks every 
  try{
   const full=await connect(root);clients.push(full);const all=(await full.listTools()).tools;
   assert.equal(all.find(t=>t.name==='vela_files')?.annotations?.readOnlyHint,true);for(const name of ['vela_files_prepare','vela_files_release'])assert.equal(all.find(t=>t.name===name)?.annotations?.readOnlyHint,false);
+  assert.equal(all.find(t=>t.name==='vela_import_app_build')?.annotations?.readOnlyHint,false);
   const stats:{kind:string;count:number;bytes:number}[]=[{kind:'unscoped',count:all.length,bytes:Buffer.byteLength(JSON.stringify(all))}];
   const expected={
    analyze:{yes:['vela_save_analysis','vela_read_source','vela_source_image'],no:['vela_save_suite','vela_start_case','vela_batch','vela_image','vela_files_prepare','vela_files_release']},
@@ -32,13 +33,14 @@ test('MCP advertises phase tools while backend authorization still checks every 
    await store.put('tasks',kind,{id:kind,ownerPid:process.pid,status:'running',kind,sourceId:'source',projectId:'project',ownedRunIds:['own']});
    const client=await connect(root,kind);clients.push(client);const catalog=(await client.listTools()).tools,names=new Set(catalog.map(t=>t.name));
    for(const name of yes)assert.ok(names.has(name),kind+' requires '+name);
-   for(const name of [...no,'vela_start_work','vela_tasks'])assert.ok(!names.has(name),kind+' must not advertise '+name);
+   for(const name of [...no,'vela_start_work','vela_tasks','vela_import_app_build'])assert.ok(!names.has(name),kind+' must not advertise '+name);
    const result=await client.callTool({name:'vela_task',arguments:{taskId:'foreign'}});
    assert.equal(JSON.parse((result.content as any[])[0].text).id,kind,'server binds the call to the active task');
    stats.push({kind,count:catalog.length,bytes:Buffer.byteLength(JSON.stringify(catalog))});
    assert.ok(catalog.length<all.length);
   }
   await assert.rejects(app.service.call('session.act',{_taskId:'plan',runId:'own'}),/授权范围/,'hiding a tool is not the authorization guard');
+  await assert.rejects(app.service.call('app.build.import',{_taskId:'plan',projectId:'project',path:'/must-not-read.app'}),/授权范围/,'analysis/planning cannot import packages through a hidden method');
   await store.put('sources','source',{images:{'fixture.png':Buffer.from('owned source image').toString('base64')}});
   const plan=clients[2]!;
   assert.equal((await plan.callTool({name:'vela_source_image',arguments:{sourceId:'source',image:'fixture.png'}})).isError,undefined);

@@ -9,15 +9,26 @@ import (
 	"io"
 	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
 )
 
 func validatePushFields(r request) error {
-	source := request{Operation: "pull", Path: r.SourcePath, TimeoutMs: 100}
-	if source.validate() != nil || r.SourcePath == r.Path {
-		return fmt.Errorf("invalid App-relative push source")
+	if r.InputPort < 0 || r.InputPort > 65535 || r.InputPort != 0 && r.Operation != "push-stream" && r.Operation != "push-cleanup" {
+		return fmt.Errorf("invalid upload input endpoint")
+	}
+	if r.Operation == "push-stream" || r.Operation == "push-cleanup" {
+		id, err := hex.DecodeString(strings.TrimPrefix(r.SourceID, "source_"))
+		if r.SourcePath != "" || !strings.HasPrefix(r.SourceID, "source_") || err != nil || len(id) != 16 || strings.ToLower(r.SourceID) != r.SourceID || !regexp.MustCompile(`^\d+:\d+:\d+$`).MatchString(r.ParentID) {
+			return fmt.Errorf("invalid admitted stream source")
+		}
+	} else {
+		source := request{Operation: "pull", Path: r.SourcePath, TimeoutMs: 100}
+		if r.SourceID != "" || r.ParentID != "" || source.validate() != nil || r.SourcePath == r.Path {
+			return fmt.Errorf("invalid App-relative push source")
+		}
 	}
 	size, err := strconv.ParseInt(r.Bytes, 10, 64)
 	if err != nil || size < 0 || strconv.FormatInt(size, 10) != r.Bytes {
@@ -46,6 +57,7 @@ type pushPlan struct {
 	phase                                                                    string
 	input                                                                    request
 	source                                                                   *os.File
+	stream                                                                   io.Reader
 	parent                                                                   *os.Root
 	directory                                                                *os.File
 	before                                                                   os.FileInfo
@@ -56,18 +68,23 @@ type pushPlan struct {
 // Recheck both the protected ancestry and the pinned publication directory at
 // each write boundary. Same-UID adversarial namespace CAS is not promised.
 func (p *pushPlan) confirmProtection() error {
-	if p.protection == nil {
+	if p.protection == nil && p.input.Operation != "push-stream" && p.input.Operation != "push-cleanup" {
 		return nil
 	}
-	if err := p.protection.admit(p.root, p.input); err != nil {
-		return err
+	if p.protection != nil {
+		if err := p.protection.admit(p.root, p.input); err != nil {
+			return err
+		}
 	}
 	opened, err := p.directory.Stat()
 	current, statErr := p.root.Stat(path.Dir(p.input.Path))
 	if err != nil || statErr != nil || !os.SameFile(opened, current) || fileIdentity(opened) != p.parentIdentity {
 		return fmt.Errorf("protected push parent changed")
 	}
-	return p.protection.check(opened, false)
+	if p.protection != nil {
+		return p.protection.check(opened, false)
+	}
+	return nil
 }
 
 func (p *pushPlan) close() {
@@ -88,10 +105,10 @@ func preparePush(root *os.Root, r request) (p *pushPlan, err error) {
 	if err = r.validate(); err != nil {
 		return nil, err
 	}
-	if r.Operation != "push" {
+	if r.Operation != "push" && r.Operation != "push-stream" {
 		return nil, fmt.Errorf("push request required")
 	}
-	p = &pushPlan{input: r, target: path.Base(r.Path), temporary: ".vela-push-" + r.TransferID + ".part", journal: ".vela-push-" + r.TransferID + ".json"}
+	p = &pushPlan{input: r, root: root, target: path.Base(r.Path), temporary: ".vela-push-" + r.TransferID + ".part", journal: ".vela-push-" + r.TransferID + ".json"}
 	admitted := p
 	defer func() {
 		if err != nil {
@@ -101,18 +118,22 @@ func preparePush(root *os.Root, r request) (p *pushPlan, err error) {
 	if p.target == p.temporary || p.target == p.journal {
 		return nil, fmt.Errorf("reserved transfer target")
 	}
-	p.source, err = root.OpenFile(r.SourcePath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
+	if r.Operation == "push-stream" {
+		p.sourceIdentity = pushSourceIdentity(r)
+	} else {
+		p.source, err = root.OpenFile(r.SourcePath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return nil, err
+		}
+		p.before, err = p.source.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if !p.before.Mode().IsRegular() || strconv.FormatInt(p.before.Size(), 10) != r.Bytes || fileIdentity(p.before) == "" {
+			return nil, fmt.Errorf("push source type/size identity mismatch")
+		}
+		p.sourceIdentity = fileIdentity(p.before)
 	}
-	p.before, err = p.source.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !p.before.Mode().IsRegular() || strconv.FormatInt(p.before.Size(), 10) != r.Bytes || fileIdentity(p.before) == "" {
-		return nil, fmt.Errorf("push source type/size identity mismatch")
-	}
-	p.sourceIdentity = fileIdentity(p.before)
 	info, err := root.Stat(".")
 	if err != nil {
 		return nil, err
@@ -131,6 +152,9 @@ func preparePush(root *os.Root, r request) (p *pushPlan, err error) {
 		return nil, err
 	}
 	p.parentIdentity = fileIdentity(info)
+	if r.Operation == "push-stream" && p.parentIdentity != r.ParentID {
+		return nil, fmt.Errorf("admitted upload parent changed")
+	}
 	if p.parentIdentity == "" || p.rootIdentity == "" {
 		return nil, fmt.Errorf("push directory identity unavailable")
 	}
@@ -234,8 +258,11 @@ func push(p *pushPlan, r request, output io.Writer) error {
 	if err := r.validate(); err != nil {
 		return err
 	}
-	if r.Operation != "push" || p == nil || p.input != r {
+	if (r.Operation != "push" && r.Operation != "push-stream") || p == nil || p.input != r {
 		return fmt.Errorf("push request required")
+	}
+	if r.Operation == "push-stream" && p.stream == nil {
+		return fmt.Errorf("stream source not bound")
 	}
 	if err := p.confirmProtection(); err != nil {
 		return err
@@ -252,7 +279,7 @@ func push(p *pushPlan, r request, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	value := pushJournal{Protocol: 1, Operation: "push", TransferID: r.TransferID, Path: r.Path, SourcePath: r.SourcePath, Mode: r.Mode, Publication: r.Publication, AdmittedTargetIdentity: p.expectedTargetIdentity, Bytes: r.Bytes, SHA256: r.SHA256, RootIdentity: p.rootIdentity, ParentIdentity: p.parentIdentity, SourceIdentity: p.sourceIdentity, TemporaryName: p.temporary, JournalIdentity: fileIdentity(info), State: "intent"}
+	value := pushJournal{Protocol: 1, Operation: r.Operation, TransferID: r.TransferID, Path: r.Path, SourcePath: r.SourcePath, Mode: r.Mode, Publication: r.Publication, AdmittedTargetIdentity: p.expectedTargetIdentity, Bytes: r.Bytes, SHA256: r.SHA256, RootIdentity: p.rootIdentity, ParentIdentity: p.parentIdentity, SourceIdentity: p.sourceIdentity, TemporaryName: p.temporary, JournalIdentity: fileIdentity(info), State: "intent"}
 	if err = savePushJournal(p, journal, value); err != nil {
 		return err
 	}
@@ -280,14 +307,21 @@ func push(p *pushPlan, r request, output io.Writer) error {
 		return err
 	}
 	encoder := json.NewEncoder(completeFrameWriter{output})
-	if err = encoder.Encode(map[string]any{"protocol": 1, "operation": "push", "phase": "writing", "transferId": r.TransferID, "temporaryName": p.temporary, "temporaryIdentity": value.TemporaryIdentity, "journalName": p.journal, "journalIdentity": value.JournalIdentity, "parentIdentity": p.parentIdentity, "sourceIdentity": p.sourceIdentity}); err != nil {
+	if err = encoder.Encode(map[string]any{"protocol": 1, "operation": r.Operation, "phase": "writing", "transferId": r.TransferID, "temporaryName": p.temporary, "temporaryIdentity": value.TemporaryIdentity, "journalName": p.journal, "journalIdentity": value.JournalIdentity, "parentIdentity": p.parentIdentity, "sourceIdentity": p.sourceIdentity}); err != nil {
 		return err
 	}
 	buffer, sum := make([]byte, transferChunkBytes), sha256.New()
 	expected, _ := strconv.ParseInt(r.Bytes, 10, 64)
+	var source io.Reader = p.source
+	if r.Operation == "push-stream" {
+		source = p.stream
+		if source == nil {
+			return fmt.Errorf("stream source not bound")
+		}
+	}
 	var total int64
 	for {
-		n, readErr := p.source.Read(buffer)
+		n, readErr := source.Read(buffer)
 		if n > 0 {
 			if int64(n) > expected-total {
 				return fmt.Errorf("push source exceeded expected bytes")
@@ -312,12 +346,14 @@ func push(p *pushPlan, r request, output io.Writer) error {
 			return io.ErrNoProgress
 		}
 	}
-	after, err := p.source.Stat()
-	if err != nil {
-		return err
-	}
-	if total != expected || hex.EncodeToString(sum.Sum(nil)) != r.SHA256 || after.Size() != p.before.Size() || !after.ModTime().Equal(p.before.ModTime()) {
+	if total != expected || hex.EncodeToString(sum.Sum(nil)) != r.SHA256 {
 		return fmt.Errorf("push source changed or bytes/hash mismatch")
+	}
+	if p.source != nil {
+		after, err := p.source.Stat()
+		if err != nil || after.Size() != p.before.Size() || !after.ModTime().Equal(p.before.ModTime()) {
+			return fmt.Errorf("push source metadata changed")
+		}
 	}
 	if err = temporary.Sync(); err != nil {
 		return err
@@ -332,7 +368,7 @@ func push(p *pushPlan, r request, output io.Writer) error {
 	if err = savePushJournal(p, journal, value); err != nil {
 		return err
 	}
-	if err = encoder.Encode(map[string]any{"protocol": 1, "operation": "push", "phase": "staged", "transferId": r.TransferID, "bytes": r.Bytes, "sha256": r.SHA256}); err != nil {
+	if err = encoder.Encode(map[string]any{"protocol": 1, "operation": r.Operation, "phase": "staged", "transferId": r.TransferID, "bytes": r.Bytes, "sha256": r.SHA256}); err != nil {
 		return err
 	}
 	value.State = "committing"
@@ -381,11 +417,45 @@ func push(p *pushPlan, r request, output io.Writer) error {
 	if err = p.directory.Sync(); err != nil {
 		return err
 	}
+	if r.Operation == "push-stream" {
+		if err = verifyPushDestination(p, r, value.TargetIdentity); err != nil {
+			return err
+		}
+	}
 	value.State = "committed"
 	if err = savePushJournal(p, journal, value); err != nil {
 		return err
 	}
-	return encoder.Encode(pushResult{Protocol: 1, Operation: "push", Path: r.Path, Phase: "end", TransferID: r.TransferID, Mode: r.Mode, Publication: r.Publication, Bytes: r.Bytes, SHA256: r.SHA256, ParentIdentity: p.parentIdentity, SourceIdentity: p.sourceIdentity, TargetIdentity: value.TargetIdentity, JournalName: p.journal, JournalIdentity: value.JournalIdentity, Atomic: false, NamespaceAtomic: r.Publication == "atomic", SyncConfirmed: true, Completed: true})
+	return encoder.Encode(pushResult{Protocol: 1, Operation: r.Operation, Path: r.Path, Phase: "end", TransferID: r.TransferID, Mode: r.Mode, Publication: r.Publication, Bytes: r.Bytes, SHA256: r.SHA256, ParentIdentity: p.parentIdentity, SourceIdentity: p.sourceIdentity, TargetIdentity: value.TargetIdentity, JournalName: p.journal, JournalIdentity: value.JournalIdentity, Atomic: false, NamespaceAtomic: r.Publication == "atomic", SyncConfirmed: true, Completed: true})
+}
+
+// Independently reread the published inode before claiming a streamed upload.
+// A receipt cannot promote a partial/changed destination to a completion.
+func verifyPushDestination(p *pushPlan, r request, targetIdentity string) error {
+	file, err := p.parent.OpenFile(p.target, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	before, err := file.Stat()
+	expected, _ := strconv.ParseInt(r.Bytes, 10, 64)
+	if err != nil || !before.Mode().IsRegular() || fileIdentity(before) != targetIdentity || before.Size() != expected {
+		return fmt.Errorf("published upload identity/size changed")
+	}
+	sum := sha256.New()
+	if _, err = io.CopyN(sum, file, expected); err != nil {
+		return err
+	}
+	var extra [1]byte
+	n, readErr := file.Read(extra[:])
+	after, err := file.Stat()
+	if err != nil || n != 0 || readErr != io.EOF || after.Size() != expected || !after.ModTime().Equal(before.ModTime()) || hex.EncodeToString(sum.Sum(nil)) != r.SHA256 {
+		return fmt.Errorf("published upload bytes/hash changed")
+	}
+	if err = samePushFile(p.parent, p.target, targetIdentity); err != nil {
+		return err
+	}
+	return p.confirmProtection()
 }
 
 // Direct publication is requested explicitly. It exposes a possibly partial
@@ -444,7 +514,7 @@ func publishDirect(p *pushPlan, r request, journal *os.File, value *pushJournal,
 	if err = p.directory.Sync(); err != nil {
 		return err
 	}
-	if err = encoder.Encode(map[string]any{"protocol": 1, "operation": "push", "phase": "publishing", "transferId": r.TransferID, "publication": "direct", "targetIdentity": value.TargetIdentity}); err != nil {
+	if err = encoder.Encode(map[string]any{"protocol": 1, "operation": r.Operation, "phase": "publishing", "transferId": r.TransferID, "publication": "direct", "targetIdentity": value.TargetIdentity}); err != nil {
 		return err
 	}
 	if err = p.confirmProtection(); err != nil {
@@ -496,4 +566,11 @@ func publishDirect(p *pushPlan, r request, journal *os.File, value *pushJournal,
 		return err
 	}
 	return destination.Close()
+}
+
+func pushSourceIdentity(r request) string {
+	if r.InputPort != 0 {
+		return "tcp:" + r.SourceID
+	}
+	return "stdin:" + r.SourceID
 }
