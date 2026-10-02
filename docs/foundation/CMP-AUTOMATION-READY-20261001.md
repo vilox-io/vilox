@@ -1,30 +1,26 @@
-# CMP 自动化入口（2026-10-02）
+# CMP 自动化入口（2026-10-01 本地统一接入）
 
 本页是 cmp search、cmp reward、cmp vod、cmp comment 当前编码会话的唯一推荐 CLI/MCP 接入说明。业务范围保持哔哩哔哩；四个场景共用包导入、设备租约、冻结用例、操作、截图、日志与版本回归接口，三卡曝光点击链不是场景限制。
 
-**当前交付为隔离的 `READY/vela-cmp`，不是重新分发的 Mac 桌面包。** Stage 1/2/3 的新源码已正常编译到 `stage3-artifacts`，使用既有 Vela 内嵌 Node、打包设备资源和网络 worker。`READY/vela`、旧 Mac 包及其历史验收清单保持不变；它们没有因本次源码更新而获得新 claim 或 selected-build 保证。下面的入口已通过合成夹具和真实 stdio/HTTP 生命周期验证，**不代表真实设备、新老 Bilibili 包、四个 CMP 场景或桌面/UI 已验收**。
+**当前交付已接回原 MTest 插件和 `READY/vela`。** 已验收的运行代码发布到仓库 `release/host/` 下独立固定目录，包含新 workbench/device/Wright 代码；复用现有 Vela 内嵌 Node 和原生资源。运行入口不依赖测试 `stage3-artifacts`，也不要求使用 `vela-cmp`。既有 Mac 桌面包及其历史设备验收不是本次重新构建的产物。CLI/MCP 通过合成夹具和真实 stdio/HTTP 验证，**不代表四个 CMP 场景的真实包业务验收已经完成**。
 
-## 1. 新建独立工作目录并连接当前入口
+## 1. 使用已有 MTest 插件与原 vela 入口
+
+已更新原插件 `mtest-mobile@mtest-local` 到 `0.3.0+codex.20261001`。插件源在 `/Users/aeatho/plugins/mtest-mobile`，通过 `codex plugin add mtest-mobile@mtest-local` 安装，缓存由 Codex 生成。原 `.mcp.json` 现在指向 `READY/vela`，继续使用 `/Users/aeatho/.mtest`；不需建立另一个插件或逐个会话填写新路径。
+
+直接调用当前已安装的 MTest `vela_*` 工具。若已打开的会话仍只有旧工具目录（没有 `vela_claim_task` 或 `_taskClaimToken`），重连/刷新该插件后再执行；安装更新不能据此宣称每个在途会话已经热切换。也可从安装配置读取相同 CLI/home 调用，不要绕过版本校验或另起同 home 的替代服务。
+
+需要 CLI 时，继续使用原入口：
 
 ```sh
-VELA='/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/work/vela-enterprise-goal/READY/vela-cmp'
-# 每次接入新建目录；不要复用仍运行旧版服务的 home。
-CASE_HOME="$(mktemp -d /tmp/vela-cmp-search.XXXXXX)"
+VELA='/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/work/vela-enterprise-goal/READY/vela'
+CASE_HOME='/Users/aeatho/.mtest'
 "$VELA" --home "$CASE_HOME" mcp
+# 已有同版本后端时会附着；单次 CLI 操作也使用同一个 home。
+# "$VELA" --home "$CASE_HOME" call OPERATION --file /absolute/private-input.json
 ```
 
-`--home` 必须是绝对路径。另三个会话分别创建 reward、vod、comment 的新目录，不共用历史工作目录或其他会话的服务。新目录不改变机器设备租约：同一设备被其他会话持有时仍拒绝。入口拒绝 `ui`／`desktop`，只交付 CLI/MCP。
-
-MCP 配置使用以下结构；将 home 换成上面实际创建的目录。已打开的会话不会自动刷新旧工具目录，必须显式接入新入口；没有修改既有插件配置。
-
-```json
-{
-  "command": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/work/vela-enterprise-goal/READY/vela-cmp",
-  "args": ["--home", "/absolute/actual/new/CASE_HOME", "mcp"]
-}
-```
-
-CLI/API 操作使用同一个 home：`"$VELA" --home "$CASE_HOME" call OPERATION --file /absolute/private-input.json`。不要在另一个终端启动同 home 的替代服务。MCP 自建后端在 EOF／SIGTERM／SIGINT 时等待自身资源清理并释放租约；附着到已存在后端的 MCP 只关闭自身，独立 home 的 peer 仍可使用。
+每个会话持有自己的 work/task/claim；同设备仍受机器租约约束。需要隔离工作空间时可显式使用独立 home，不能悄悄换目录丢掉原证据。MCP 自建后端在 EOF／SIGTERM／SIGINT 时清理自身资源；附着 MCP 不关闭现有后端。CLI/MCP 现在检查后端实际 runtime 指纹，不能只因 API 版本相同就接入旧代码。
 
 ## 2. 显式选择当前会话执行，而不是托管 worker
 
@@ -125,8 +121,8 @@ API 为同服务 `POST /api/call`，Bearer 使用工作空间服务令牌，正�
 
 ## 5. 指纹与证据
 
-当前入口清单：`../work/vela-enterprise-goal/READY/cmp-ready.json`（绝对路径与上述 VELA 同目录），包含最终源码／输出／launcher／内嵌 runtime 指纹、普通文件依赖解析、检查命令与结果，不含 token。最终 GPT 复核与测试记录：`../work/vela-cmp-closure-20261002/final-parent-review.md`；本轮测试日志与清单保存在同目录下的 `stage3-artifacts`。
+当前入口清单：`../work/vela-enterprise-goal/READY/release-ready.json`（绝对路径与上述 VELA 同目录），包含最终源码／输出／launcher／内嵌 runtime 指纹、普通文件依赖解析、检查命令与结果，不含 token。本轮统一接入记录：`../work/vela-unified-entry-20261001/`；既有三项底层收尾复核仍见 `../work/vela-cmp-closure-20261002/final-parent-review.md`。
 
-此前普通 Node 回归为 166/166；本轮最终 TypeScript 检查及内嵌 Vela Node 的 168/168 项回归通过。exact-launcher 测试覆盖工具目录、external planOnly pending/零 worker、claim/凭据、CLI 同后端读取、EOF/信号及附着/独立 peer 存活。strong identity 和 cleanup 由合成 driver、fake Android SDK 和有界系统导入工具夹具验证，不是硬件/业务接受。当前 GPT 已完成最终源码、测试证据及交付入口复核；本地提交信息见当前入口清单。
+此前底层回归为 168/168；统一入口新增版本不匹配拒绝用例，TypeScript 检查及发布候选入口的 169/169 项回归通过。已从实际安装缓存启动，验证默认 home、新工具目录、external 独占领取、带凭据 CLI 读取与 EOF 清理。exact-launcher 测试覆盖工具目录、external planOnly pending/零 worker、claim/凭据、CLI 同后端读取、EOF/信号及附着/独立 peer 存活。strong identity 和 cleanup 由合成 driver、fake Android SDK 和有界系统导入工具夹具验证，不是硬件/业务接受。当前 GPT 已完成最终源码、测试证据及交付入口复核；本地提交信息见当前入口清单。
 
-历史 `READY/release-ready.json`、`READY/acceptance.json` 只对应原 Mac 交付，不证明本次新入口；历史文件、日志和失败证据均保留，不覆盖。更广验收继续在 ACCEPTANCE-LEDGER 中保留。
+`READY/release-ready.json` 记录当前 CLI/MCP 发布；原桌面发布收据及临时 CMP 入口收据保存在历史记录中，`READY/acceptance.json` 仍只对应原 Mac 交付。更广验收继续在 ACCEPTANCE-LEDGER 中保留。
