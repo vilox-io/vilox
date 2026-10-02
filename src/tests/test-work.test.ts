@@ -6,15 +6,19 @@ import {Store,id} from '../store.js';
 import {ProjectSchema,RuleSchema,type Device} from '../contracts.js';
 import {createScenario} from '../scenarios.js';
 import {TestWorks} from '../test-work.js';
+import {importAppBuild} from '../app-builds.js';
+import {freezeBuildSelection,sameBuildSelection} from '../app-build-binding.js';
+import {importedBuildFixture,simulatorBundle,simulatorManifest} from './support/selected-build-fixtures.js';
 const device:Device={id:'test-device',name:'test phone',platform:'android',kind:'physical',status:'device'};
-async function fixture(){
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-work-')));await store.init();await store.put('projects','bili',ProjectSchema.parse({id:'bili',name:'Bilibili',appId:'tv.danmaku.bili'}));await store.put('sources','source',{name:'requirements',hash:'source',topics:[],images:{}});
+async function fixture(existing?:Store){
+ const store=existing??new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-work-')));if(!existing){await store.init();await store.put('projects','bili',ProjectSchema.parse({id:'bili',name:'Bilibili',appId:'tv.danmaku.bili'}));await store.put('sources','source',{name:'requirements',hash:'source',topics:[],images:{}});}
  const calls:{method:string;input:any;owner?:string}[]=[];
  const works=new TestWorks(store,async(method,input,owner)=>{
   calls.push({method,input,owner});
   if(method==='mission.start'){
-   const m={...input,id:id('mission'),createdAt:'now',ownerPid:process.pid,status:input.device?'running':'waiting_device',stage:'understanding',taskIds:[],runIds:[],discoveryRunIds:[],scenarioIds:[],gaps:[],timeline:[],verdict:'inconclusive'};await store.put('missions',m.id,m);return m;
+   const m={...input,id:id('mission'),createdAt:'now',ownerPid:process.pid,status:input.device?'running':'waiting_device',stage:'understanding',taskIds:[],runIds:[],discoveryRunIds:[],scenarioIds:[],gaps:[],timeline:[],verdict:'inconclusive'};if(m.buildId)await freezeBuildSelection(store,m.id,m);await store.put('missions',m.id,m);return m;
   }
+  if(method==='mission.plan.resume'){const original=await store.get<any>('missions',input.missionId),child={...original,status:'running'};await store.put('missions',child.id,child);return child;}
   if(method==='debug.start'){const run={id:id('run'),projectId:input.projectId,device:input.device,status:'running',verdict:'inconclusive',startedAt:'now',results:[]};await store.put('runs',run.id,run);return{run};}
   if(method==='session.cancel'){const run=await store.get<any>('runs',input.runId);run.status='cancelled';await store.put('runs',run.id,run);return run;}
   if(method==='mission.cancel'){const m=await store.get<any>('missions',input.missionId);m.status='cancelled';await store.put('missions',m.id,m);return m;}
@@ -45,16 +49,34 @@ test('iOS and Harmony create UI-only Bilibili work without silently enabling net
  }
  assert.equal((await store.list('test-works')).length,2);
 });
-test('iOS build preparation requires an explicit Simulator and preserves the UI-only mission contract',async()=>{
- const {store,works,calls}=await fixture();await store.put('projects','ios',ProjectSchema.parse({id:'ios',name:'Bilibili iOS',appId:'com.bilibili.bilianime',platform:'ios'}));
- const input={projectId:'ios',goal:'版本对照',buildId:'imported-build',planOnly:true,authorizeTaskTools:true};
+test('iOS build preparation requires an explicit Simulator and preserves the UI-only mission contract',{skip:process.platform!=='darwin'},async()=>{
+ const {store,works,calls}=await fixture();await store.put('projects','ios',ProjectSchema.parse({id:'ios',name:'Synthetic iOS fixture',appId:simulatorManifest.CFBundleIdentifier,platform:'ios'}));
+ const build=await importAppBuild(store,'ios',await simulatorBundle(store.root));
+ const input={projectId:'ios',goal:'版本对照',buildId:build.id,planOnly:true,authorizeTaskTools:true};
  await assert.rejects(works.create(input),/明确选择/);
  await assert.rejects(works.create({...input,device:{...device,platform:'ios'}}),/模拟器/);
  const work=await works.create({...input,device:{...device,platform:'ios',kind:'simulator'}});
- assert.equal(work.current.status,'running');assert.equal(work.buildId,'imported-build');
+ assert.equal(work.current.status,'running');assert.equal(work.buildId,build.id);
  assert.equal(calls[0]!.input.captureNetwork,false);assert.equal(calls[0]!.input.fullSourcePlan,true);
  assert.equal(calls[0]!.owner,work.id);
 });
+test('TestWorks.continue retains a bound external planning owner and rejects tampering before child calls or saved work changes',async()=>{
+ const f=await importedBuildFixture();try{
+  const {store,works,calls}=await fixture(f.store),work=await works.create({projectId:f.project.id,buildId:f.build.id,device,goal:'Resume the original fixed plan',executionMode:'external',captureNetwork:false,planOnly:true,authorizeTaskTools:true});
+  const original=await store.get<any>('test-works',work.id),mission={...await store.get<any>('missions',work.entries[0]!.id),status:'blocked'};await store.put('missions',mission.id,mission);
+  sameBuildSelection(original,f.selected);sameBuildSelection(mission,f.selected);assert.equal(mission.fullSourcePlan,true);assert.equal(mission.suiteId,undefined);assert.equal(calls.length,1);
+  for(const [folder,key,owner] of [['test-works',original.id,original],['missions',mission.id,mission]] as const){
+   const tampered={...owner,...f.candidate};await store.put(folder,key,tampered);await assert.rejects(works.continue(work.id),/binding is missing or changed/);
+   assert.equal(calls.length,1);assert.deepEqual(await store.get(folder,key),tampered);if(folder==='missions')assert.deepEqual(await store.get('test-works',work.id),original);await store.put(folder,key,owner);
+  }
+  await assert.rejects(works.continue(work.id,{executionMode:'managed'}),/cannot change/);assert.equal(calls.length,1);assert.deepEqual(await store.get('test-works',work.id),original);
+  const resumed=await works.continue(work.id);assert.equal(calls.length,2);assert.deepEqual(calls[1],{method:'mission.plan.resume',input:{executionMode:'external',missionId:mission.id},owner:work.id});
+  sameBuildSelection(calls[0]!.input,f.selected);assert.equal(calls[0]!.input.executionMode,'external');sameBuildSelection(resumed,f.selected);sameBuildSelection(resumed.current,f.selected);
+  assert.equal(resumed.current.executionMode,'external');assert.equal(resumed.current.id,mission.id);assert.equal(resumed.current.request,mission.request);assert.deepEqual(resumed.entries,original.entries);
+  assert.deepEqual(await store.get('missions',mission.id),{...mission,status:'running'});assert.deepEqual(await store.get('build-selections',work.id),f.selected);assert.deepEqual(await store.get('build-selections',mission.id),f.selected);
+ }finally{await f.close();}
+});
+
 test('manual to automatic handoff closes its session and passes independent data and captured evidence',async()=>{
  const {store,works,calls}=await fixture();const scene=createScenario('bili','input',[RuleSchema.parse({id:'r',host:'app.bilibili.com',path:'/feed',body:{title:'source data'}})]);await store.put('scenarios',scene.id,scene);
  const w=await works.create({projectId:'bili',kind:'mock',device,goal:'daily',authorizeTaskTools:true});const runId=w.entries[0]!.id;

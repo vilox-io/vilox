@@ -126,7 +126,7 @@ test('TestWorks retries cleanup listed by mission runIds from its task-owned run
 });
 
 test('TestWorks retries failed discovery cleanup and blocks finish, takeover, and rerun while unresolved',async()=>{
- const {store}=await fixture();const runId='failed-discovery-run';
+ const {store}=await fixture();const runId='failed-discovery-run';await store.put('projects','project',project());
  await store.put('runs',runId,{id:runId,status:'blocked',cleanup:{status:'failed',reason:'exploration proxy restore pending'}});
  await store.put('missions','mission',{id:'mission',status:'blocked',runIds:[],discoveryRunIds:[runId]});
  await store.put('test-works','work',{id:'work',projectId:'project',title:'cleanup fixture',kind:'verify',goal:'test cleanup',createdAt:'now',updatedAt:'now',control:'automatic',device,sourceIds:[],sampleIds:[],seedScenarioIds:[],captureNetwork:true,allowAccountActions:false,entries:[{kind:'mission',id:'mission',at:'now',label:'fixture'}],events:[]});

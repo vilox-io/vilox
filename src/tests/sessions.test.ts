@@ -125,13 +125,14 @@ test('reconnection verifies frozen App identity and never replays a failed actio
  const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-recover-')));await store.init();const device:Device={id:'recover-device',name:'test',platform:'android',kind:'simulator',status:'device'};
  let version=1,reconnections=0,actions=0;
  const driver:Driver={device,appIdentity:async()=>({version}),reconnect:async()=>{reconnections++},launch:async()=>{},observe:async()=>({id:id('obs'),deviceId:device.id,at:new Date().toISOString(),appId:'app.test',width:100,height:200,tree:'',elements:[]}),act:async()=>{actions++;throw Error('transport interrupted; outcome unknown')},startCapture:async()=>async()=>[]};
- const sessions=new HostSessions(store,undefined,()=>driver);const created=await sessions.create(ProjectSchema.parse({id:'p',name:'p',appId:'app.test'}),device);
+ const project=ProjectSchema.parse({id:'p',name:'p',appId:'app.test'});await store.put('projects','p',project);
+ const sessions=new HostSessions(store,undefined,()=>driver);const created=await sessions.create(project,device);
  await assert.rejects(sessions.act(created.run.id,{type:'wait',milliseconds:0}),/transport interrupted/);const recovered=await sessions.recover(created.run.id);assert.equal(recovered.needsPostconditionCheck,true);assert.equal(reconnections,1);assert.equal(actions,1);
- version=2;await assert.rejects(sessions.recover(created.run.id),/版本发生变化/);assert.equal(reconnections,1);await sessions.finish(created.run.id);
+ version=2;await assert.rejects(sessions.recover(created.run.id),/身份发生变化/);assert.equal(reconnections,1);await sessions.finish(created.run.id);
 });
 
 test('Android tap relocates once only when the driver proves that no input was dispatched',async()=>{
- const {TargetChangedError}=await import('../../packages/device/dist/errors.js');
+ const {TargetChangedError}=await import('@vela/device/integration');
  for(const uncertain of [false,true]){
   const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-relocate-')));await store.init();
   const device:Device={id:'relocate-'+uncertain,name:'fixture',platform:'android',kind:'simulator',status:'device'};let attempts=0,inputs=0,moved=false;const observed:string[]=[];

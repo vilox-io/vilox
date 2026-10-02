@@ -1,3 +1,4 @@
+import {ExternalHost} from './external-host.js';
 import {taskBootstrap} from './task-bootstrap.js';
 import {hostPrompt} from './host-prompt.js';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -23,7 +24,9 @@ export class HostRunner {
   private finalizers=new Map<string,()=>Promise<void>>();
   private cancelled=new Set<string>();
   private stopping=false;private closing?:Promise<void>;
-  constructor(private store:Store,private cleanup?:(taskId:string)=>Promise<void>,private options:HostRunnerOptions={}){}
+  readonly external:ExternalHost;
+  constructor(private store:Store,private cleanup?:(taskId:string)=>Promise<void>,private options:HostRunnerOptions={}){this.external=new ExternalHost(store,async taskId=>{await this.cleanup?.(taskId);});}
+  stopAdmission(){this.stopping=true;this.external.stopAdmission();}
   start(taskId:string):Promise<any>{
     if(this.stopping)return Promise.reject(new Error('执行器正在关闭，不能启动新任务'));
     if(this.starting.has(taskId))return Promise.reject(new Error('任务正在启动'));
@@ -40,6 +43,10 @@ export class HostRunner {
     if(this.running.has(taskId))throw new Error('任务已在运行');
     const task=await this.store.get<any>('tasks',taskId);
     if(task.status!=='pending')throw new Error('仅待执行任务可以启动；重试请创建新任务以保留原结果');
+    if(task.executionMode==='external'){
+      if(!this.external.has(taskId)||task.externalOwnerId!==this.external.ownerId||task.externalClaim)throw Error('External task has no unclaimed current owner');
+      return task; // Tool authorization is not permission to launch a worker.
+    }
     const workspace=this.store.file('host-workspace');await mkdir(workspace,{recursive:true,mode:0o700});
     await runCommand('git',['init','--quiet',workspace]);
     const cli=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'cli.js');
@@ -125,22 +132,24 @@ export class HostRunner {
     try{await this.finalizers.get(taskId)?.();this.finalizers.delete(taskId);this.failures.delete(taskId);}
     catch(error){this.failures.set(taskId,error);throw error;}
   }
-  async wait(taskId:string){await this.starting.get(taskId);await this.settled.get(taskId);if(this.failures.has(taskId))throw this.failures.get(taskId);}
+  async wait(taskId:string){await this.starting.get(taskId);if(this.external.has(taskId)){await this.external.wait(taskId);return;}await this.settled.get(taskId);if(this.failures.has(taskId))throw this.failures.get(taskId);}
   cancel(taskId:string){
+    if(this.external.has(taskId))return this.external.cancel(taskId);
     const stop=this.stops.get(taskId);if(stop){stop('用户停止执行');return;}
     if(this.starting.has(taskId)){this.cancelled.add(taskId);return;}
     if(this.settled.has(taskId)||this.finalizers.has(taskId))return;
     throw new Error('任务未在运行');
   }
   close():Promise<void>{
-    if(this.closing)return this.closing;this.stopping=true;
+    if(this.closing)return this.closing;this.stopAdmission();
     const closing=(async()=>{
+      let externalFailure:unknown;try{await this.external.close();}catch(error){externalFailure=error;}
       const retry=[...this.finalizers.keys()].filter(key=>!this.settled.has(key));
       await Promise.allSettled([...this.starting.values()]);
       for(const stop of this.stops.values())stop('应用关闭，停止执行');
       await Promise.allSettled([...this.settled.values()]);
       await Promise.allSettled(retry.map(key=>this.finalize(key)));
-      if(this.failures.size)throw new AggregateError([...this.failures.values()],`执行器清理未完成：${[...this.failures.values()].map(String).join('; ')}`);
+      if(externalFailure||this.failures.size)throw new AggregateError([...(externalFailure?[externalFailure]:[]),...this.failures.values()],`执行器清理未完成：${[externalFailure,...this.failures.values()].filter(Boolean).map(String).join('; ')}`);
     })();
     this.closing=closing;void closing.then(()=>{this.closing=undefined;},()=>{this.closing=undefined;});return closing;
   }

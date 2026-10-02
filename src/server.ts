@@ -15,12 +15,18 @@ import {pipeline} from 'node:stream/promises';
 
 const mime:Record<string,string>={'.ttf':'font/ttf','.woff2':'font/woff2','.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.json':'application/json','.xml':'text/plain','.log':'text/plain','.mp4':'video/mp4'};
 export interface ServerOptions {requestDrainTimeoutMs?:number;}
+export interface OwnedServer {service:Service;server:http.Server;token:string;url:string;launchUrl:string;close:()=>Promise<void>;}
+/** Startup rejected, but cleanup failed too: the caller must retain and retry this owner. */
+export class ServerStartupError extends AggregateError {
+  constructor(error:unknown,cleanupError:unknown,readonly cleanup:OwnedServer){
+    super([error,cleanupError],`Service startup failed (${String(error)}); cleanup requires retry (${String(cleanupError)})`);
+  }
+}
 export async function startServer(root:string,port=0,options:ServerOptions={}){
   const requestDrainTimeoutMs=options.requestDrainTimeoutMs??5000;
   if(!Number.isFinite(requestDrainTimeoutMs)||requestDrainTimeoutMs<=0)throw new Error('requestDrainTimeoutMs must be a positive finite number');
   const store=new Store(root);await store.init();const releaseLease=await acquireServiceLease(store);
-  const service=new Service(store);try{await service.init();}catch(error){await releaseLease();throw error;}
-  const buildId=await runtimeIdentity();
+  const service=new Service(store);let buildId='';
   const token=randomBytes(32).toString('hex');let address='';
   const webRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../web-dist');
   const json=(res:http.ServerResponse,status:number,v:unknown)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(v));};
@@ -82,9 +88,6 @@ export async function startServer(root:string,port=0,options:ServerOptions={}){
   });
   server.on('connection',socket=>{preconnections.add(socket);socket.once('close',()=>preconnections.delete(socket));});
   server.requestTimeout=120000;server.headersTimeout=10000;
-  try{await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',()=>resolve());});}catch(error){await service.close();await releaseLease();throw error;}
-  const actual=(server.address() as import('node:net').AddressInfo).port;address=`127.0.0.1:${actual}`;
-  await service.store.put('runtime','service',{url:`http://${address}`,token,pid:process.pid});
   let closing:Promise<void>|undefined,serviceClosed=false,leaseReleased=false;
   const close=():Promise<void>=>{
     if(closing)return closing;
@@ -116,5 +119,19 @@ export async function startServer(root:string,port=0,options:ServerOptions={}){
     void attempt.then(()=>{if(closing===attempt)closing=undefined;},()=>{if(closing===attempt)closing=undefined;});
     return attempt;
   };
-  return{service,server,token,url:`http://${address}`,launchUrl:`http://${address}/#token=${token}`,close};
+  const owner=():OwnedServer=>({service,server,token,url:`http://${address}`,launchUrl:`http://${address}/#token=${token}`,close});
+  try{
+    await service.init();
+    buildId=await runtimeIdentity();
+    await new Promise<void>((resolve,reject)=>{
+      const failed=(error:Error)=>reject(error);server.once('error',failed);
+      server.listen(port,'127.0.0.1',()=>{server.off('error',failed);resolve();});
+    });
+    const actual=(server.address() as import('node:net').AddressInfo).port;address=`127.0.0.1:${actual}`;
+    await service.store.put('runtime','service',{url:`http://${address}`,token,pid:process.pid});
+    return owner();
+  }catch(error){
+    try{await close();}catch(cleanupError){throw new ServerStartupError(error,cleanupError,owner());}
+    throw error;
+  }
 }

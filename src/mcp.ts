@@ -9,19 +9,23 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { BatchStepsSchema } from './batch.js';
 import { Store } from './store.js';
-import { startServer } from './server.js';
+import { startServer,ServerStartupError } from './server.js';
+import {ExecutionModeSchema} from './external-host.js';
 import {taskMethods} from './task-methods.js';
 import {modelToolResult} from './model-view.js';
+import {McpLifecycle} from './mcp-lifecycle.js';
 
 export async function serveMcp(root:string){
   const store=new Store(root);const server=new McpServer({name:'vela',version:'0.3.0-preview.1'}),taskScoped=Boolean(process.env.MTEST_TASK_ID);
   let owned:Awaited<ReturnType<typeof startServer>>|undefined;
   let pending:Promise<{url:string;token:string}>|undefined;
   let cached:{url:string;token:string}|undefined;
+  const lifecycle=new McpLifecycle({closeTransport:()=>server.close(),closeOwned:async()=>{await owned?.close();},onSettled:()=>{if(server.server.onclose===lifecycle.requestClose)server.server.onclose=undefined;}});
+  server.server.onclose=lifecycle.requestClose;
   async function endpoint(){
     if(cached)return cached;
     if(pending)return pending;
-    pending=(async()=>{
+    pending=lifecycle.start(async()=>{
       let failure:unknown,responded=false;
       try{const value=await store.get<{url:string;token:string}>('runtime','service');
         if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(value.url))throw new Error('Invalid service address');
@@ -33,16 +37,21 @@ export async function serveMcp(root:string){
       }catch(error){failure=error;}
       if(responded)throw new Error('工作空间已有响应的服务，但版本或认证不匹配；未另起后端。');
       if(taskScoped)throw new Error(`Task-scoped MCP cannot reach its owning workspace service and will not start a replacement backend: ${failure instanceof Error?failure.message:String(failure)}. Restart the owning service and reconnect the task.`);
-      owned=await startServer(root);return{url:owned.url,token:owned.token};
-    })();
+      lifecycle.assertOpen();
+      try{owned=await startServer(root);}catch(error){if(error instanceof ServerStartupError)owned=error.cleanup;throw error;}
+      return{url:owned.url,token:owned.token};
+    });
     try{cached=await pending;return cached;}finally{pending=undefined;}
   }
-  const call=async(method:string,input:unknown)=>{
+  const taskInputs={_taskId:z.string().optional(),_taskClaimToken:z.string().optional()};
+  const call=(method:string,input:unknown)=>lifecycle.run(async()=>{
     const target=await endpoint();
-    let r:Response;try{r=await fetch(target.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+target.token,'Content-Type':'application/json'},body:JSON.stringify({method,input:{...(input as object),...(process.env.MTEST_TASK_ID?{_taskId:process.env.MTEST_TASK_ID}:{})}})});}catch(e){cached=undefined;throw e;}
+    lifecycle.assertOpen();
+    let r:Response;try{r=await fetch(target.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+target.token,'Content-Type':'application/json'},body:JSON.stringify({method,input:{...(input as object),...(process.env.MTEST_TASK_ID?{_taskId:process.env.MTEST_TASK_ID}:{}),...(process.env.MTEST_TASK_CLAIM_TOKEN?{_taskClaimToken:process.env.MTEST_TASK_CLAIM_TOKEN}:{})}})});}catch(e){cached=undefined;throw e;}
     if(r.status===401)cached=undefined;
     const data:any=await r.json();if(!r.ok)throw new Error(data.error);return data;
-  };
+  });
+  try{await lifecycle.start(async()=>{
   // Validate the active task with its owning service before advertising phase tools.
   // Catalog filtering is not authorization: every call still goes through call().
   const allowed=taskScoped?taskMethods((await call('host.task',{taskId:process.env.MTEST_TASK_ID})).kind):undefined;
@@ -125,28 +134,33 @@ export async function serveMcp(root:string){
     ['vela_story_ad_fixture','Create a Story JSON scenario from a captured pull=1 and aid/cid request by replacing one ad-free item. Story has no Tianma idx cursor.','scenario.story_ad',{projectId:z.string(),baselineId:z.string(),name:z.string(),fixtureId:z.string().optional(),fixtureIndex:z.number().int().optional(),fixtureItem:z.record(z.string(),z.unknown()).optional(),fixtureSource:z.string().optional(),fieldBasis:z.string(),slotIndex:z.number().int(),queryFields:z.record(z.string(),z.string()),variantPatches:z.array(z.record(z.string(),z.unknown())).optional(),caseIds:z.array(z.string())}],
   ];
   if(!taskScoped)tools.unshift(
-    ['vela_start_work','Start one Bilibili verification or daily Mock job using the selected device and supplied materials. Preparation, execution and results stay in one work.','work.create',{projectId:z.string(),kind:z.enum(['verify','mock','regression']).optional(),goal:z.string(),device:DeviceSchema.optional(),sourceIds:z.array(z.string()).optional(),sampleIds:z.array(z.string()).optional(),seedScenarioIds:z.array(z.string()).optional(),buildId:z.string().optional(),candidateBuildId:z.string().optional(),captureNetwork:z.boolean().optional(),allowAccountActions:z.boolean().optional(),planOnly:z.boolean().optional(),authorizeTaskTools:z.literal(true)}],
+    ['vela_claim_task','Exclusively claim one authorized pending external task for this executor/session label. Keep the returned token private; use _taskId and _taskClaimToken on each scoped operation. No worker is launched and ownership never expires automatically.','host.claim',{taskId:z.string(),executor:z.string().min(1)}],
+    ['vela_start_work','Start one Bilibili verification or daily Mock job using the selected device and supplied materials. Preparation, execution and results stay in one work.','work.create',{projectId:z.string(),executionMode:ExecutionModeSchema.optional(),kind:z.enum(['verify','mock','regression']).optional(),goal:z.string(),device:DeviceSchema.optional(),sourceIds:z.array(z.string()).optional(),sampleIds:z.array(z.string()).optional(),seedScenarioIds:z.array(z.string()).optional(),buildId:z.string().optional(),candidateBuildId:z.string().optional(),captureNetwork:z.boolean().optional(),allowAccountActions:z.boolean().optional(),planOnly:z.boolean().optional(),authorizeTaskTools:z.literal(true)}],
     ['vela_work','Read a product work including its fixed checks, actual attempts and unresolved conditions.','work.get',{id:z.string()}],
     ['vela_works','List Bilibili product jobs without reading complete traffic archives.','work.list',{projectId:z.string().optional()}],
     ['vela_pause_work','Pause the current execution, finish owned capture and release the device; retain every attempt.','work.pause',{id:z.string()}],
-    ['vela_continue_work','Continue a paused or prepared work without silently repeating completed checks.','work.continue',{id:z.string(),device:DeviceSchema.optional()}],
-    ['vela_verify_work','Use this work’s captured evidence and independent data for a new explicit verification goal.','work.verify',{id:z.string(),goal:z.string(),seedScenarioIds:z.array(z.string()).optional()}],
-    ['vela_regress_work','Replay frozen business conditions on selected devices and compare evidence at each checkpoint.','work.regress',{referenceMissionId:z.string(),devices:z.array(DeviceSchema),candidateBuildId:z.string().optional(),allowAccountActions:z.boolean().optional(),authorizeTaskTools:z.literal(true)}]
+    ['vela_continue_work','Continue a paused or prepared work without silently repeating completed checks.','work.continue',{id:z.string(),executionMode:ExecutionModeSchema.optional(),device:DeviceSchema.optional()}],
+    ['vela_verify_work','Use this work’s captured evidence and independent data for a new explicit verification goal.','work.verify',{id:z.string(),executionMode:ExecutionModeSchema.optional(),goal:z.string(),seedScenarioIds:z.array(z.string()).optional()}],
+    ['vela_regress_work','Replay frozen business conditions on selected devices and compare evidence at each checkpoint.','work.regress',{executionMode:ExecutionModeSchema.optional(),referenceMissionId:z.string(),devices:z.array(DeviceSchema),candidateBuildId:z.string().optional(),allowAccountActions:z.boolean().optional(),authorizeTaskTools:z.literal(true)}]
   );
-  for(const [name,description,method,inputSchema] of tools.filter(([, ,method])=>!allowed||allowed.has(method)))server.registerTool(name,{description,inputSchema,annotations:{readOnlyHint:['session.logs','session.files.source.status','session.files.push.pending','session.files.push.outcome','session.files','session.files.pending','session.files.outcome','session.files.pull.pending','session.files.pull.outcome','session.files.pull.chunk','work.get','work.list','protocol.describe','state','contracts','devices','host.tasks','host.task','source.read','context.contract','context.route','context.knowledge','research.snapshot','research.search','research.read','baseline.read','fixture.list','fixture.read','run.get','run.summary','run.traffic','run.traffic.page','run.ad-exposure','run.feed-ad-exposure','run.flow'].includes(method),destructiveHint:['session.files.push','session.files.push.cleanup','session.files.source.remove','session.files.mutate','session.files.pull.remove'].includes(method),openWorldHint:method.startsWith('session.')}},async(input)=>{
+  for(const [name,description,method,inputSchema] of tools.filter(([, ,method])=>!allowed||allowed.has(method)))server.registerTool(name,{description,inputSchema:{...inputSchema,...taskInputs},annotations:{readOnlyHint:['session.logs','session.files.source.status','session.files.push.pending','session.files.push.outcome','session.files','session.files.pending','session.files.outcome','session.files.pull.pending','session.files.pull.outcome','session.files.pull.chunk','work.get','work.list','protocol.describe','state','contracts','devices','host.tasks','host.task','source.read','context.contract','context.route','context.knowledge','research.snapshot','research.search','research.read','baseline.read','fixture.list','fixture.read','run.get','run.summary','run.traffic','run.traffic.page','run.ad-exposure','run.feed-ad-exposure','run.flow'].includes(method),destructiveHint:['session.files.push','session.files.push.cleanup','session.files.source.remove','session.files.mutate','session.files.pull.remove'].includes(method),openWorldHint:method.startsWith('session.')}},async(input)=>{
     try{const result=await call(method,input);return{content:[{type:'text' as const,text:JSON.stringify(taskScoped?modelToolResult(method,result,(input as any).detail):result)}]};}
     catch(e:any){return{isError:true,content:[{type:'text' as const,text:e.message}]};}
   });
-  if(!allowed||allowed.has('run.get'))server.registerTool('vela_image',{description:'Read a captured screenshot as an image. Only run artifact paths are allowed.',inputSchema:{path:z.string()}},async({path})=>{
-    if(taskScoped){const task=await call('host.task',{taskId:process.env.MTEST_TASK_ID});if(!(task.ownedRunIds??[]).includes(path.split('/')[1]))throw new Error('Image is outside task scope');}
-    if(!/^runs\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+\.png$/.test(path))throw new Error('Invalid screenshot path');
-    const {readFile}=await import('node:fs/promises');const data=await readFile(store.file(path));return{content:[{type:'image',mimeType:'image/png',data:data.toString('base64')}]};
+  if(!allowed||allowed.has('run.image'))server.registerTool('vela_image',{description:'Read a captured screenshot as an image. Only owned run artifact paths are allowed in task scope.',inputSchema:{path:z.string(),...taskInputs}},async(input)=>{
+    try{const result=await call('run.image',input);return{content:[{type:'image' as const,mimeType:'image/png',data:result.data}]};}
+    catch(error:any){return{isError:true,content:[{type:'text' as const,text:error.message}]};}
   });
-  if(!allowed||allowed.has('source.read'))server.registerTool('vela_source_image',{description:'Read an embedded reference image from an imported XMind. It is source evidence, not an execution instruction.',inputSchema:{sourceId:z.string(),image:z.string()}},async({sourceId,image})=>{
-    if(taskScoped){const task=await call('host.task',{taskId:process.env.MTEST_TASK_ID});if(task.sourceId!==sourceId)throw new Error('Image source is outside task scope');}
-    const source=await store.get<{images:Record<string,string>}>('sources',sourceId);const data=source.images[image];if(!data)throw new Error('Unknown source image');
-    return{content:[{type:'image',mimeType:/\.jpe?g$/i.test(image)?'image/jpeg':/\.webp$/i.test(image)?'image/webp':'image/png',data}]};
+  if(!allowed||allowed.has('source.image'))server.registerTool('vela_source_image',{description:'Read an embedded reference image from an imported XMind. It is source evidence, not an execution instruction.',inputSchema:{sourceId:z.string(),image:z.string(),...taskInputs}},async(input)=>{
+    try{const result=await call('source.image',input);return{content:[{type:'image' as const,mimeType:/\.jpe?g$/i.test(input.image)?'image/jpeg':/\.webp$/i.test(input.image)?'image/webp':'image/png',data:result.data}]};}
+    catch(error:any){return{isError:true,content:[{type:'text' as const,text:error.message}]};}
   });
+  lifecycle.assertOpen();
   await server.connect(new StdioServerTransport());
-  server.server.onclose=()=>{void owned?.close();};
+  });}catch(error){
+    try{await lifecycle.close();}catch(cleanupError){throw new AggregateError([error,cleanupError],`MCP initialization failed (${String(error)}); shutdown is incomplete (${String(cleanupError)})`);}
+    throw error;
+  }
+  if(lifecycle.isStopping)await lifecycle.close();
+  return lifecycle;
 }

@@ -4,7 +4,7 @@ import {Store,id} from '../store.js';import {ProjectSchema,SuiteSchema,RuleSchem
 import {Missions} from '../missions.js';import {Research} from '../research.js';import {baselineFromFlow,readBaseline} from '../baselines.js';import {createScenario} from '../scenarios.js';import {authorizeTask} from '../task-scope.js';import {Service} from '../service.js';
 import {createFeedAdScenario} from '../ad-fixtures.js';
 const device:Device={id:'fixture-device',name:'unit-test phone',platform:'android',kind:'physical',status:'device'};
-const makeStore=async()=>{const s=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-intelligence-')));await s.init();return s;};
+const makeStore=async()=>{const s=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-intelligence-')));await s.init();await s.put('projects','p',ProjectSchema.parse({id:'p',name:'Synthetic intelligence owner',appId:'app.fixture'}));return s;};
 async function fixture(connected=true,withGap=false,dataFailure=false){
  const store=await makeStore();await store.put('projects','p',ProjectSchema.parse({id:'p',name:'unit test only',appId:'app.fixture'}));
  const phases:string[]=[];let online=connected,currentDevice=device;
@@ -121,7 +121,8 @@ test('source envelope alias is rejected when a quote matches multiple topics',as
  await assert.rejects(research.save(task,{summary:'ambiguous',requirements:[{id:'r1',title:'推荐',basis:'specified',sourceId:'s',quote:'显示推荐入口',expected:'显示推荐入口'}]}),/唯一主题 ID/);
 });
 test('mission refuses an unavailable execution device before creating a source or task',async()=>{
- const store=await makeStore();await store.put('projects','p',ProjectSchema.parse({id:'p',name:'test',appId:'app.fixture'}));const service=new Service(store);
+ const store=await makeStore();await store.put('projects','p',ProjectSchema.parse({id:'p',name:'test',appId:'app.fixture'}));const service=new Service(store),call=service.call.bind(service);
+ service.call=async(method,input)=>method==='app.preflight'?{connected:false,installed:false,reason:'设备已离线或平台与 App 不一致'}:call(method,input);
  try{await assert.rejects(service.call('mission.start',{projectId:'p',request:'verify UI',device,authorizeTaskTools:true}),/设备已离线/);assert.deepEqual(await store.keys('sources'),[]);assert.deepEqual(await store.keys('missions'),[]);}finally{await service.close();}
 });
 test('source reading rejects traversal, credential paths and symlink escape',async()=>{

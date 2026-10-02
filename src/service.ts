@@ -10,6 +10,7 @@ import {completedTaskVerdict} from './task-result.js';
 import {inspectAssignedInput,generateAssignedVariants} from './input-tools.js';
 import {protocolQuery} from './protocol-query.js';
 import {importAppBuild} from './app-builds.js';
+import {resolveBuildSelection,freezeBuildSelection,validateOwnerBuild,taskBuildSelection,sameBuildSelection,assertRunBuild,type BuildSelection} from './app-build-binding.js';
 import {VersionRuns} from './version-runs.js';
 import {TestWorks} from './test-work.js';
 import {readDraft,saveDraft} from './drafts.js';
@@ -57,6 +58,7 @@ import { prepareCertificate } from './certificates.js';
 import { CodexVisualReviewer } from './visual-review.js';
 import { authorizeTask } from './task-scope.js';
 import { HostRunner } from './host-runner.js';
+import {executionMode,assertExecutionMode} from './external-host.js';
 import { readTraffic, readInterceptionFailures, trafficReport } from './traffic.js';
 import { importLocalBapis } from './local-bapis.js';
 import { placements,legacyReference } from './placements.js';
@@ -64,6 +66,9 @@ import { placements,legacyReference } from './placements.js';
 const internalPlanningScope=Symbol('internal planning scope');
 const internalWork=Symbol('internal work owner');
 const internalQueueJob=Symbol('internal queue job');
+// The server's existing bearer authentication remains the recovery boundary.
+// No task claim or general admission is revived after a failed shutdown.
+const shutdownRecoveryMethods=new Set(['service.info','host.task','run.get','run.inspector','run.metrics','run.summary','run.image','run.traffic','run.traffic.page','run.flow','session.files.pending','session.files.outcome','session.files.ack','session.files.source.status','session.files.source.remove','session.files.push.pending','session.files.push.outcome','session.files.push.ack','session.files.push.cleanup','session.files.pull.pending','session.files.pull.outcome','session.files.pull.ack','session.files.pull.remove','session.files.release','session.cancel','session.finish','run.cancel']);
 const hasRunFailure=(run:any)=>run?.verdict==='failed'||(run?.results??[]).some((result:any)=>result.verdict==='failed'||(result.checks??[]).some((check:any)=>check.verdict==='failed'));
 async function verifyTaskExecution(store:Store,task:any,project:Project){
  const pkg=await verifyExecution(store,task.executionPackageId,project);
@@ -73,7 +78,7 @@ async function verifyTaskExecution(store:Store,task:any,project:Project){
 }
 
 export class Service {
-  private closing?:Promise<void>;private closed=false;
+  private closing?:Promise<void>;private closed=false;private stopping=false;private shutdownFailed=false;
   readonly lab:Lab;
   readonly works:TestWorks;
   readonly versions:VersionRuns;
@@ -92,7 +97,7 @@ export class Service {
       workflow.status='blocked';workflow.verdict=knownFailure?'failed':'blocked';workflow.summary??=interrupted;workflow.endedAt??=now;await this.store.put('workflows',workflow.id,workflow);
     }
   }
-  async init(){await this.store.init();this.lab.recover();await this.queue.initialize(false);await this.recoverInterruptedWorkflowEvidence();await this.workflows.recoverInterrupted();await this.missions.recover();await this.campaigns.recover();await this.versions.recover();}
+  async init(){await this.store.init();await this.host.external.recover();this.lab.recover();await this.queue.initialize(false);await this.recoverInterruptedWorkflowEvidence();await this.workflows.recoverInterrupted();await this.missions.recover();await this.campaigns.recover();await this.versions.recover();}
   async state(compact=false){
     const [projects,suites,scenarios,runs]=await Promise.all([this.store.list<Project>('projects'),this.store.list<Suite>('suites'),this.store.list<Scenario>('scenarios'),this.store.list<RunRecord>('runs')]);
     suites.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));scenarios.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));runs.sort((a,b)=>b.startedAt.localeCompare(a.startedAt));
@@ -110,13 +115,47 @@ export class Service {
     return{product:{apiVersion:4,workbench:'autonomous'},works:await this.works.list(),regressionReports,placements,legacyReference,missions,campaigns,queue:await this.queue.list(),queueAttempts:await this.queue.attempts(),queueError:this.queue.error,analyses:await this.store.list('analyses'),projects:projects.map(p=>({...p,hasCredential:this.credentials.has(p.id)||Boolean(process.env[p.model.apiKeyEnv])})),suites:suites.filter(s=>!(s as any).planningBatch),scenarios:compact?scenarios.map(s=>({id:s.id,projectId:s.projectId,name:s.name,hash:s.hash,caseIds:s.caseIds,ruleCount:s.rules?.length??0,createdAt:s.createdAt})):scenarios,runs,tasks,workflows,network:this.network.info??null};
   }
   private assertQueueDevice(deviceId:string,queueJobId?:string){if(this.queue.isDeviceReserved(deviceId,queueJobId))throw new Error('所选设备已由另一个任务队列项预留');}
+  private assertSelectionInput(input:any,selected:BuildSelection){
+    if(input.buildId!==undefined&&input.buildId!==selected.buildId)throw Error('Owning selected App build cannot be overridden');
+    if(input.buildBinding!==undefined)sameBuildSelection({buildId:input.buildId??selected.buildId,buildBinding:input.buildBinding},selected);
+  }
+  private async selectedBuild(project:Project,input:any,scope?:any,workId?:string):Promise<BuildSelection>{
+    let selected:BuildSelection;
+    if(scope){if(scope.projectId!==project.id)throw Error('Task App build project mismatch');selected=await taskBuildSelection(this.store,scope);}
+    else if(workId){const work=await this.store.get<any>('test-works',workId);if(work.projectId!==project.id)throw Error('Work App build project mismatch');selected=await validateOwnerBuild(this.store,work);}
+    else selected=await resolveBuildSelection(this.store,project,z.string().optional().parse(input.buildId),input.buildBinding);
+    this.assertSelectionInput(input,selected);return selected;
+  }
   async exportFilePull<T>(input:unknown,consume:import('./sessions.js').AppFilePullConsumer<T>,signal?:AbortSignal):Promise<T>{
-    const v=z.object({runId:z.string(),transferId:AppFileTransferId,_taskId:z.string().optional()}).strict().parse(input);
-    if(v._taskId)await authorizeTask(this.store,v._taskId,'session.files.pull.chunk',{...v,offset:'0',maxBytes:65536});
-    return this.sessions.exportFilePull(v.runId,v.transferId,consume,signal);
+    if(this.closed||this.stopping)throw Error('Service shutdown in progress');
+    const v=z.object({runId:z.string(),transferId:AppFileTransferId,_taskId:z.string().optional(),_taskClaimToken:z.string().optional()}).strict().parse(input);
+    const task=v._taskId?await authorizeTask(this.store,v._taskId,'session.files.pull.chunk',{...v,offset:'0',maxBytes:65536}):undefined;
+    const operation=()=>this.sessions.exportFilePull(v.runId,v.transferId,consume,signal);
+    return task?.executionMode==='external'?this.host.external.operation(task.id,v._taskClaimToken,operation):operation();
   }
   async call(method:string,input:any={}):Promise<any>{
+    if(this.closed)throw Error('Service shutdown in progress');
+    input={...input};
+    if(method==='run.image'){
+      if(!/^runs\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+\.png$/.test(input.path))throw Error('Invalid screenshot path');
+      input.runId=input.path.split('/')[1];
+    }
+    if(this.stopping){
+      if(!this.shutdownFailed||this.closing||!shutdownRecoveryMethods.has(method))throw Error('Service shutdown in progress');
+      if(input._taskId||input._taskClaimToken)throw Error('Scoped task claims remain revoked during shutdown recovery');
+      if(method.startsWith('session.')||method==='run.cancel')this.sessions.assertRetainedCleanup(z.string().parse(input.runId));
+    }
+    // Direct task-targeting calls must not bypass an external claim by omitting _taskId.
+    if(!input._taskId&&input.taskId&&['host.complete','research.snapshot','research.search','research.read','research.save','baseline.from_flow','baseline.read'].includes(method)){
+      const task=await this.store.get<any>('tasks',z.string().parse(input.taskId));if(task.executionMode==='external')input._taskId=task.id;
+    }
     const scope=input._taskId?await authorizeTask(this.store,z.string().parse(input._taskId),method,input):undefined;
+    const token=input._taskClaimToken;delete input._taskClaimToken;
+    const operation=()=>this.dispatch(method,input,scope);
+    if(scope?.executionMode==='external')return method==='host.complete'?this.host.external.complete(scope.id,token,operation):this.host.external.operation(scope.id,token,operation);
+    return operation();
+  }
+  private async dispatch(method:string,input:any,scope?:any):Promise<any>{
     const workId=input[internalWork]??scope?.workId;
     if(input.device?.id&&this.works.reserved(input.device.id,workId)&&['mission.start','mission.resume','mission.replay','mission.plan.execute','replay.run','debug.start','session.start','session.case'].includes(method))throw Error('设备正在交接给另一项工作');
     if(method.startsWith('lab.'))return this.lab.handle(method,input);
@@ -137,7 +176,7 @@ export class Service {
       case'mission.wait':if(!workId)throw Error('仅内部任务衔接可等待');await this.missions.wait(z.string().parse(input.missionId));return{settled:true};
       case'work.create':return this.works.create(input);
       case'work.regress':return this.works.regress(input);
-      case'version.run.start':if(!workId||workId!==input.workId)throw Error('版本执行必须属于明确的测试工作');return this.versions.start({workId,referenceMissionId:input.referenceMissionId,devices:input.devices,candidateBuildId:input.candidateBuildId,allowAccountActions:input.allowAccountActions});
+      case'version.run.start':if(!workId||workId!==input.workId)throw Error('版本执行必须属于明确的测试工作');return this.versions.start({workId,executionMode:input.executionMode,referenceMissionId:input.referenceMissionId,devices:input.devices,candidateBuildId:input.candidateBuildId,allowAccountActions:input.allowAccountActions});
       case'version.run.cancel':return this.versions.cancel(z.string().parse(input.id));
       case'work.list':return this.works.list(input.projectId);
       case'work.open_capture':return this.works.openCapture(z.string().parse(input.runId));
@@ -151,18 +190,21 @@ export class Service {
       case'work.reprepare':return this.works.reprepare(z.string().parse(input.id));
       case'mission.reprepare':{
         const previous=await this.store.get<Mission>('missions',z.string().parse(input.missionId));if(!workId||previous.workId!==workId)throw Error('只能在原工作中重新准备');
-        return this.missions.start({workId,projectId:previous.projectId,sourceId:previous.sourceId,request:previous.request,device:input.device?DeviceSchema.parse(input.device):undefined,captureNetwork:input.captureNetwork===true,autoData:input.captureNetwork===true,allowAccountActions:input.allowAccountActions===true,analysisId:previous.analysisId,fullSourcePlan:previous.fullSourcePlan,planningBatchSize:24,autoExecute:true,maxCases:48,seedScenarioIds:previous.seedScenarioIds,sampleIds:previous.sampleIds,attachmentSourceIds:previous.attachmentSourceIds,parentMissionId:previous.id});
+        const selected=await validateOwnerBuild(this.store,previous);this.assertSelectionInput(input,selected);
+        sameBuildSelection(selected,await this.selectedBuild(await this.store.get<Project>('projects',previous.projectId),{},undefined,workId));
+        return this.missions.start({...selected,workId,executionMode:assertExecutionMode(input.executionMode,previous.executionMode),projectId:previous.projectId,sourceId:previous.sourceId,request:previous.request,device:input.device?DeviceSchema.parse(input.device):undefined,captureNetwork:input.captureNetwork===true,autoData:input.captureNetwork===true,allowAccountActions:input.allowAccountActions===true,analysisId:previous.analysisId,fullSourcePlan:previous.fullSourcePlan,planningBatchSize:24,autoExecute:true,maxCases:48,seedScenarioIds:previous.seedScenarioIds,sampleIds:previous.sampleIds,attachmentSourceIds:previous.attachmentSourceIds,parentMissionId:previous.id});
       }
       case'protocol.describe':return protocolQuery(this.store,await this.store.get<Project>('projects',scope?.projectId??z.string().parse(input.projectId)),input);
       case'doctor':return doctor();
       case'regression.get':return this.store.get('regression-reports',z.string().regex(/^[a-zA-Z0-9_-]+$/).parse(input.reportId));
       case'run.preview':{const run=await this.store.get<RunRecord>('runs',z.string().parse(input.runId));return devicePreview(run.device.id,run.id);}
-      case'run.inspector':{const runId=z.string().regex(/^[a-zA-Z0-9_-]+$/).parse(input.runId);const contract=await this.store.get<any>(`runs/${runId}`,'contract');return{contract:{appIdentity:contract.appIdentity,case:contract.case,checks:contract.checks,scenario:contract.scenario,executionMode:contract.executionMode},metrics:timingReport(await this.store.events(runId))};}
+      case'run.inspector':{const runId=z.string().regex(/^[a-zA-Z0-9_-]+$/).parse(input.runId);const contract=await this.store.get<any>(`runs/${runId}`,'contract');return{contract:{buildId:contract.buildId,buildBinding:contract.buildBinding,intendedAppIdentity:contract.intendedAppIdentity,appIdentity:contract.appIdentity,buildAdmission:contract.buildAdmission,case:contract.case,checks:contract.checks,scenario:contract.scenario,executionMode:contract.executionMode},metrics:timingReport(await this.store.events(runId))};}
       case'run.metrics':return timingReport(await this.store.events(z.string().regex(/^[a-zA-Z0-9_-]+$/).parse(input.runId)));
       case'service.info':return{product:{apiVersion:4,workbench:'intelligent'},pid:process.pid};
       case'mission.start':{
         if(input.authorizeTaskTools!==true)throw new Error('请授权本任务的测试工具');
         const project=await this.store.get<Project>('projects',z.string().parse(input.projectId));
+        const buildSelection=await this.selectedBuild(project,input,scope,workId);
         const request=z.string().min(1).max(24000).parse(input.request);if(input.allowAccountActions===true&&!input.device)throw new Error('允许账号操作前需要明确选择测试设备');
         const selected=input.fullSourcePlan===true?undefined:input.device?DeviceSchema.parse(input.device):undefined;
         const captureNetwork=input.fullSourcePlan===true?false:input.captureNetwork!==false,autoData=input.fullSourcePlan===true?false:input.autoData===undefined?captureNetwork:input.autoData===true;
@@ -175,34 +217,36 @@ export class Service {
         const source={name:request.slice(0,60),topics,images,hash:digest({topics,images})};const sourceId=id('source');await this.store.put('sources',sourceId,source,true);
         const seedScenarioIds=z.array(z.string()).max(30).parse(input.seedScenarioIds??[]);
         for(const key of seedScenarioIds){const scene=await this.store.get<Scenario>('scenarios',key);if(scene.projectId!==project.id)throw Error('数据场景不属于当前客户端环境');}
-        return this.missions.start({projectId:project.id,sourceId,request,device:selected,seedScenarioIds,sampleIds:z.array(z.string()).max(500).parse(input.sampleIds??[]),planningBatchSize:workId?24:undefined,workId,initialEvidenceRunIds:input[internalWork]?z.array(z.string()).parse(input.evidenceRunIds??[]):undefined,autoExecute:input.completeSource===true,fullSourcePlan:input.fullSourcePlan===true||input.completeSource===true,autoData,captureNetwork,allowAccountActions:input.fullSourcePlan===true?false:input.allowAccountActions===true,maxCases:z.number().int().min(1).max(24).parse(input.maxCases??12),attachmentSourceIds:attachments.map(({key})=>key)});
+        return this.missions.start({...buildSelection,executionMode:executionMode(input.executionMode),projectId:project.id,sourceId,request,device:selected,seedScenarioIds,sampleIds:z.array(z.string()).max(500).parse(input.sampleIds??[]),planningBatchSize:workId?24:undefined,workId,initialEvidenceRunIds:input[internalWork]?z.array(z.string()).parse(input.evidenceRunIds??[]):undefined,autoExecute:input.completeSource===true,fullSourcePlan:input.fullSourcePlan===true||input.completeSource===true,autoData,captureNetwork,allowAccountActions:input.fullSourcePlan===true?false:input.allowAccountActions===true,maxCases:z.number().int().min(1).max(24).parse(input.maxCases??12),attachmentSourceIds:attachments.map(({key})=>key)});
       }
       case'mission.plan.execute':{
         if(input.authorizeTaskTools!==true)throw Error('请授权本任务的测试工具');
         const previous=await this.store.get<Mission>('missions',z.string().parse(input.missionId));
         if(previous.status!=='planned'||!previous.fullSourcePlan)throw Error('当前任务还没有完成全量设计');
+        this.assertSelectionInput(input,await validateOwnerBuild(this.store,previous));
         const device=DeviceSchema.parse(input.device);this.assertQueueDevice(device.id);
         const project=await this.store.get<Project>('projects',previous.projectId);
         if(device.platform!==project.platform)throw Error('设备平台与原计划不一致');
         const ready=await this.call('app.preflight',{projectId:previous.projectId,deviceId:device.id});
         if(!ready.installed||ready.operable===false)throw Error(ready.reason||'目标 App 尚未就绪');
-        return this.missions.executePlan(previous.id,device,{captureNetwork:input.captureNetwork===true,autoData:input.autoData===true,allowAccountActions:input.allowAccountActions===true});
+        return this.missions.executePlan(previous.id,device,{executionMode:assertExecutionMode(input.executionMode,previous.executionMode),captureNetwork:input.captureNetwork===true,autoData:input.autoData===true,allowAccountActions:input.allowAccountActions===true});
       }
-      case'mission.plan.resume':return this.missions.resumePlanning(z.string().parse(input.missionId));
+      case'mission.plan.resume':{const previous=await this.store.get<Mission>('missions',z.string().parse(input.missionId));this.assertSelectionInput(input,await validateOwnerBuild(this.store,previous));assertExecutionMode(input.executionMode,previous.executionMode);return this.missions.resumePlanning(previous.id);}
       case'mission.get':return this.store.get('missions',z.string().parse(input.missionId));
       case'mission.review':return missionReview(this.store,z.string().parse(input.missionId));
       case'mission.replay':{
         if(input.authorizeTaskTools!==true)throw new Error('请授权本任务的测试工具');
         const previous=await this.store.get<Mission>('missions',z.string().parse(input.missionId));
+        this.assertSelectionInput(input,await validateOwnerBuild(this.store,previous));
         const selected=DeviceSchema.parse(input.device);
         if(previous.device?.platform!==selected.platform)throw new Error('复测设备平台不一致');
         const ready=await this.call('app.preflight',{projectId:previous.projectId,deviceId:selected.id});
         if(!ready.installed||ready.operable===false)throw new Error(ready.reason||'所选设备未准备好执行目标 App');
-        return this.missions.replay(previous.id,selected,{caseIds:input.caseIds===undefined?undefined:z.array(z.string()).min(1).parse(input.caseIds),workId,allowAccountActions:input.allowAccountActions===true});
+        return this.missions.replay(previous.id,selected,{executionMode:executionMode(input.executionMode,previous.executionMode),caseIds:input.caseIds===undefined?undefined:z.array(z.string()).min(1).parse(input.caseIds),workId,allowAccountActions:input.allowAccountActions===true});
       }
       case'mission.cancel':return this.missions.cancel(z.string().parse(input.missionId));
       case'mission.resume':{
-        const mission=await this.store.get<Mission>('missions',z.string().parse(input.missionId));const selected=DeviceSchema.parse(input.device);
+        const mission=await this.store.get<Mission>('missions',z.string().parse(input.missionId));this.assertSelectionInput(input,await validateOwnerBuild(this.store,mission));assertExecutionMode(input.executionMode,mission.executionMode);const selected=DeviceSchema.parse(input.device);
         const ready=await this.call('app.preflight',{projectId:mission.projectId,deviceId:selected.id});
         if(!ready.installed||ready.operable===false)throw new Error(ready.reason||'所选设备未准备好执行目标 App');
         return this.missions.resume(mission.id,selected);
@@ -274,7 +318,11 @@ export class Service {
       case'replay.list':return (await this.store.list<any>('verified-replays')).filter(r=>r.projectId===input.projectId);
       case'replay.record':return recordReplay(this.store,z.string().parse(input.runId));
       case'replay.run':{
-        const device=DeviceSchema.parse(input.device);this.assertQueueDevice(device.id);if(input.authorizeTaskTools!==true)throw Error('请明确启动本次回放');return runReplay(this.store,this.sessions,z.string().parse(input.id),device,input.allowAccountActions===true);
+        const device=DeviceSchema.parse(input.device);this.assertQueueDevice(device.id);if(input.authorizeTaskTools!==true)throw Error('请明确启动本次回放');
+        const key=z.string().parse(input.id),replay=await this.store.get<any>('verified-replays',key),project=await this.store.get<Project>('projects',replay.projectId);
+        const candidateSelection=scope||workId||input.buildId!==undefined||input.buildBinding!==undefined?await this.selectedBuild(project,input,scope,workId):undefined;
+        const onStart=scope?async(run:RunRecord)=>{await this.retainFailedSession({runId:run.id},scope.id);const task=await this.store.get<any>('tasks',scope.id);if(task.status!=='running')throw Error('执行者已结束');}:undefined;
+        try{return await runReplay(this.store,this.sessions,key,device,input.allowAccountActions===true,onStart,{executionMode:input.executionMode===undefined?undefined:executionMode(input.executionMode),candidateSelection});}catch(error){await this.retainFailedSession(error,scope?.id);throw error;}
       }
       case'reference.list':return {references:await this.store.list('references'),approvals:await this.store.list('reference-approvals'),comparisons:await this.store.list('comparisons'),reviews:await this.store.list('comparison-reviews')};
       case'reference.propose':return proposeReference(this.store,input);
@@ -359,7 +407,14 @@ export class Service {
       case'host.prepare':{
         const p=await this.store.get<Project>('projects',z.string().parse(input.projectId));
         const kind=z.enum(['analyze','discover','plan','run','variants']).parse(input.kind);
-        const task={id:id('task'),ownerPid:process.pid,projectId:p.id,target:{appId:p.appId,platform:p.platform},kind,workId,sampleIds:z.array(z.string()).parse(input.sampleIds??[]),seedScenarioIds:z.array(z.string()).parse(input.seedScenarioIds??[]),repositoryPath:p.repositoryPath,contextProvider:p.contextProvider,missionId:input.missionId,queueJobId:input[internalQueueJob]===true?input.queueJobId:undefined,analysisId:input.analysisId,analysis:input.analysisId?await this.store.get('analyses',z.string().parse(input.analysisId)):undefined,evidenceRunIds:z.array(z.string()).parse(input.evidenceRunIds??[]),maxCases:input.maxCases,planningSourceIds:input[internalPlanningScope]===true&&kind==='plan'?input.planningSourceIds:undefined,planningContext:input[internalPlanningScope]===true&&kind==='plan'?input.planningContext:undefined,allowAccountActions:input.allowAccountActions===true,createdAt:new Date().toISOString(),status:'pending',captureNetwork:input.captureNetwork===true,configureDeviceProxy:input.configureDeviceProxy===true,sourceId:input.sourceId??null,suiteId:input.suiteId??null,request:String(input.request??''),scenarioIds:z.array(z.string()).parse(input.scenarioIds??[]),coldStart:input.coldStart===true,startupPolicy:input.startupPolicy==='case'?'case':undefined,rules:input.rules?z.array(RuleSchema).parse(input.rules):[],device:input.device?DeviceSchema.parse(input.device):null};
+        const mode=executionMode(input.executionMode);
+        let selected:BuildSelection;
+        if(input.missionId){
+          const mission=await this.store.get<Mission>('missions',z.string().parse(input.missionId));
+          if(mission.projectId!==p.id||workId&&mission.workId!==workId)throw Error('Task App build mission/project/work mismatch');
+          selected=await validateOwnerBuild(this.store,mission);this.assertSelectionInput(input,selected);
+        }else selected=await this.selectedBuild(p,input,scope,workId);
+        const task={...selected,id:id('task'),executionMode:mode,...(mode==='external'?{externalOwnerId:this.host.external.ownerId}:{}),ownerPid:process.pid,projectId:p.id,target:{appId:p.appId,platform:p.platform},kind,workId,sampleIds:z.array(z.string()).parse(input.sampleIds??[]),seedScenarioIds:z.array(z.string()).parse(input.seedScenarioIds??[]),repositoryPath:p.repositoryPath,contextProvider:p.contextProvider,missionId:input.missionId,queueJobId:input[internalQueueJob]===true?input.queueJobId:undefined,analysisId:input.analysisId,analysis:input.analysisId?await this.store.get('analyses',z.string().parse(input.analysisId)):undefined,evidenceRunIds:z.array(z.string()).parse(input.evidenceRunIds??[]),maxCases:input.maxCases,planningSourceIds:input[internalPlanningScope]===true&&kind==='plan'?input.planningSourceIds:undefined,planningContext:input[internalPlanningScope]===true&&kind==='plan'?input.planningContext:undefined,allowAccountActions:input.allowAccountActions===true,createdAt:new Date().toISOString(),status:'pending',captureNetwork:input.captureNetwork===true,configureDeviceProxy:input.configureDeviceProxy===true,sourceId:input.sourceId??null,suiteId:input.suiteId??null,request:String(input.request??''),scenarioIds:z.array(z.string()).parse(input.scenarioIds??[]),coldStart:input.coldStart===true,startupPolicy:input.startupPolicy==='case'?'case':undefined,rules:input.rules?z.array(RuleSchema).parse(input.rules):[],device:input.device?DeviceSchema.parse(input.device):null};
         if(p.platform!=='android'&&(task.captureNetwork||task.configureDeviceProxy||task.scenarioIds.length))throw new Error(`${p.platform} 当前仅支持无网络采集的界面任务`);
         for(const sceneId of task.scenarioIds){const scene=await this.store.get<Scenario>('scenarios',sceneId);if(scene.projectId!==p.id)throw new Error('场景不属于当前项目');if(!task.captureNetwork||!task.configureDeviceProxy)throw new Error('Mock 任务需要开启抓包与临时代理');}
         if(task.sourceId)await this.store.get('sources',task.sourceId);
@@ -376,20 +431,27 @@ export class Service {
         }
         const seeds=await Promise.all(task.seedScenarioIds.map(k=>this.store.get<Scenario>('scenarios',k)));for(const scene of seeds){validateScenario(scene);if(scene.projectId!==p.id)throw Error('输入场景不属于当前项目');}
         const frozenTask={...task,seedInputs:seeds.map(s=>({id:s.id,name:s.name,hash:s.hash,rules:s.rules.map(r=>({id:r.id,endpoint:r.host+r.path,protocol:r.protocol,mode:r.mode}))})),...(executionPackageId?{executionPackageId}:{})};
+        await freezeBuildSelection(this.store,task.id,selected);
         await this.store.put('tasks',task.id,frozenTask,true);
+        if(mode==='external')try{this.host.external.register(task.id);}catch(error){await this.store.put('tasks',task.id,{...frozenTask,status:'blocked',summary:'External execution stopped before registration',endedAt:new Date().toISOString()});throw error;}
         return{...frozenTask,prompt:`请使用 MTest 执行任务 ${task.id}（项目：${p.name}）。先读取任务与原始来源，保留固定预期，按设备证据验收。`};
       }
       case'host.start':{
         if(input.authorizeTaskTools!==true)throw new Error('启动前需要同意本任务范围内的 MTest 工具调用');
         const taskId=z.string().parse(input.taskId),task=await this.store.get<any>('tasks',taskId);
+        await taskBuildSelection(this.store,task);
+        if(task.executionMode==='external'&&(task.status!=='pending'||task.externalClaim))throw Error('Cannot start a claimed or terminal external task');
         if(task.executionPackageId){const project=await this.store.get<Project>('projects',z.string().parse(task.projectId));await verifyTaskExecution(this.store,task,project);}
+        if(task.executionMode==='external')return this.host.external.authorize(taskId);
         task.toolsAuthorizedAt=new Date().toISOString();await this.store.put('tasks',taskId,task);return this.host.start(taskId);
       }
-      case'host.cancel':this.host.cancel(z.string().parse(input.taskId));return{cancelRequested:true};
+      case'host.claim':return this.host.external.claim(z.string().parse(input.taskId),input.executor);
+      case'host.cancel':await this.host.cancel(z.string().parse(input.taskId));return{cancelRequested:true};
       case'host.complete':{
         const task=await this.store.get<any>('tasks',z.string().parse(input.taskId));
         if(!['running','pending'].includes(task.status))throw new Error('任务已经结束');
-        if(input.outcome==='blocked'){task.status='blocked';task.summary=z.string().min(1).parse(input.summary);task.endedAt=new Date().toISOString();await this.store.put('tasks',task.id,task);return task;}
+        const selected=await taskBuildSelection(this.store,task);
+        if(input.outcome==='blocked'){task.status='blocked';task.summary=z.string().min(1).parse(input.summary);task.endedAt=new Date().toISOString();if(task.executionMode!=='external')await this.store.put('tasks',task.id,task);return task;}
         const suiteIds=z.array(z.string()).parse(input.suiteIds??[]),scenarioIds=z.array(z.string()).parse(input.scenarioIds??[]),runIds=z.array(z.string()).parse(input.runIds??[]);
         const suites=await Promise.all(suiteIds.map(id=>this.store.get<Suite>('suites',id)));
         if(task.planningSourceIds&&suiteIds.some(key=>!task.ownedSuiteIds?.includes(key)))throw Error('全量规划只能提交本批次保存的计划');
@@ -397,7 +459,10 @@ export class Service {
         const runs=await Promise.all(runIds.map(id=>this.store.get<RunRecord>('runs',id)));
         if([...suites,...scenarios,...runs].some(v=>v.projectId!==task.projectId))throw new Error('结果引用了其他项目');
         if(task.kind==='analyze'){const analysis=await this.store.get<any>('analyses',z.string().parse(input.analysisId));if(analysis.taskId!==task.id||analysis.sourceId!==task.sourceId)throw new Error('分析不属于本任务');task.analysisId=analysis.id;}
-        if(task.kind==='discover'){if(!runIds.length||(task.ownedRunIds??[]).some((key:string)=>!runIds.includes(key))||runs.some(r=>!(task.ownedRunIds??[]).includes(r.id)||r.status==='running'))throw new Error('探索会话尚未全部结束');}
+        if(task.kind==='discover'){
+          if(!runIds.length||(task.ownedRunIds??[]).some((key:string)=>!runIds.includes(key))||runs.some(r=>!(task.ownedRunIds??[]).includes(r.id)||r.status==='running'))throw new Error('探索会话尚未全部结束');
+          for(const run of runs){let contract:any;try{contract=await this.store.get(`runs/${run.id}`,'contract');}catch(error:any){if(error.code!=='ENOENT'||selected.buildBinding||run.results.length)throw error;}await assertRunBuild(this.store,selected,run,contract??{},!run.results.length);}
+        }
         if(task.kind==='plan'){
           const source=await this.store.get<any>('sources',task.sourceId);
           if(!suites.length||suites.some(s=>s.sourceHash!==source.hash))throw new Error('缺少与原始要求绑定的用例');
@@ -417,8 +482,10 @@ export class Service {
           verifiedVerdict=await completedTaskVerdict(this.store,task,pkg?.suite??suite,scenes,runs);
         }
         task.status='completed';task.endedAt=new Date().toISOString();task.suiteIds=suiteIds;if(task.kind!=='run')task.scenarioIds=scenarioIds;task.runIds=runIds;task.summary=z.string().parse(input.summary);
-        task.verdict=verifiedVerdict;await this.store.put('tasks',task.id,task);return task;
+        task.verdict=verifiedVerdict;if(task.executionMode!=='external')await this.store.put('tasks',task.id,task);return task;
       }
+      case'run.image':return{data:(await readFile(this.store.file(input.path))).toString('base64')};
+      case'source.image':{const source=await this.store.get<{images:Record<string,string>}>('sources',z.string().parse(input.sourceId));const data=source.images[z.string().parse(input.image)];if(!data)throw Error('Unknown source image');return{data};}
       case'host.tasks':return this.store.list('tasks');
       case'host.task':return this.store.get('tasks',z.string().parse(input.taskId));
       case'project.save':{
@@ -587,9 +654,11 @@ export class Service {
       case'debug.start':{
         const project=await this.store.get<Project>('projects',z.string().parse(input.projectId)),device=DeviceSchema.parse(input.device);
         if(device.platform!=='android'||input.configureDeviceProxy!==true)throw Error('实时抓包需要 Android 设备和本次代理配置授权');
+        const selected=await this.selectedBuild(project,input,scope,workId);
         const ready=await this.call('app.preflight',{projectId:project.id,deviceId:device.id});if(!ready.installed||ready.operable===false)throw Error(ready.reason||'设备尚未就绪');
         this.assertQueueDevice(device.id);
-        return this.sessions.create(project,device,[],undefined,{configureDeviceProxy:true},false,true);
+        let result;try{result=await this.sessions.create(project,device,[],undefined,{configureDeviceProxy:true},false,true,{...selected,executionMode:executionMode(input.executionMode)});}catch(error){await this.retainFailedSession(error,scope?.id);throw error;}
+        if(scope){await this.retainFailedSession({runId:result.run.id},scope.id);const task=await this.store.get<any>('tasks',scope.id);if(task.status!=='running')await this.sessions.cancel(result.run.id,'执行者已结束');}return result;
       }
       case'debug.traffic':{
         const runId=z.string().parse(input.runId),contract=await this.store.get<any>(`runs/${runId}`,'contract');if(!contract.debug)throw Error('不是实时调试会话');
@@ -619,18 +688,20 @@ export class Service {
       }
       case'session.start':{
         const project=await this.store.get<Project>('projects',z.string().parse(input.projectId));if(scope?.kind==='discover')project.maxActions=Math.min(20,project.maxActions);this.assertQueueDevice(DeviceSchema.parse(input.device).id,scope?.queueJobId);
+        const selected=await this.selectedBuild(project,input,scope,workId);
         const network=input.captureNetwork||input.scenarioId?{scenario:input.scenarioId?await this.store.get<Scenario>('scenarios',z.string().parse(input.scenarioId)):undefined,configureDeviceProxy:input.configureDeviceProxy===true}:undefined;
-        let result;try{result=await this.sessions.create(project,DeviceSchema.parse(input.device),z.array(CheckSchema).parse(input.checks??[]),undefined,network);}catch(error){await this.retainFailedSession(error,scope?.id);throw error;}
+        let result;try{result=await this.sessions.create(project,DeviceSchema.parse(input.device),z.array(CheckSchema).parse(input.checks??[]),undefined,network,false,false,{...selected,executionMode:executionMode(input.executionMode)});}catch(error){await this.retainFailedSession(error,scope?.id);throw error;}
         if(scope){const task=await this.store.get<any>('tasks',scope.id);task.ownedRunIds=[...(task.ownedRunIds??[]),result.run.id];await this.store.put('tasks',task.id,task);if(task.status!=='running')await this.sessions.cancel(result.run.id,'执行者已结束');}return result;
       }
       case'session.case':{
         const suite=await this.store.get<Suite>('suites',z.string().parse(input.suiteId));
         const project=await this.store.get<Project>('projects',suite.projectId);
         if(scope?.executionPackageId)await verifyTaskExecution(this.store,scope,project);
+        const selected=await this.selectedBuild(project,input,scope,workId);
         const c=suite.cases.find(c=>c.id===input.caseId);if(!c)throw new Error('用例不存在');this.assertQueueDevice(DeviceSchema.parse(input.device).id,scope?.queueJobId);
         const network=input.captureNetwork||input.scenarioId?{scenario:input.scenarioId?await this.store.get<Scenario>('scenarios',z.string().parse(input.scenarioId)):undefined,configureDeviceProxy:input.configureDeviceProxy===true}:undefined;
         if(network?.scenario&&!network.scenario.caseIds.includes(c.id))throw new Error('场景未绑定到该用例，请先固化场景与预期的对应关系');
-        let result;try{result=await this.sessions.create(project,DeviceSchema.parse(input.device),c.checks,{suiteId:suite.id,testCase:c},network,coldStartForCase(c,{requested:input.coldStart===true,scoped:Boolean(scope),legacyColdStart:scope?.startupPolicy==='case'?true:input.coldStart===true}));}catch(error){await this.retainFailedSession(error,scope?.id);throw error;}
+        let result;try{result=await this.sessions.create(project,DeviceSchema.parse(input.device),c.checks,{suiteId:suite.id,testCase:c},network,coldStartForCase(c,{requested:input.coldStart===true,scoped:Boolean(scope),legacyColdStart:scope?.startupPolicy==='case'?true:input.coldStart===true}),false,{...selected,executionMode:executionMode(input.executionMode)});}catch(error){await this.retainFailedSession(error,scope?.id);throw error;}
         if(input._taskId){const task=await this.store.get<any>('tasks',input._taskId);task.ownedRunIds=[...(task.ownedRunIds??[]),result.run.id];await this.store.put('tasks',task.id,task);if(task.status!=='running')await this.sessions.cancel(result.run.id,'执行者已结束');}
         return result;
       }
@@ -713,6 +784,7 @@ export class Service {
   }
   close():Promise<void>{
     if(this.closed)return Promise.resolve();if(this.closing)return this.closing;
+    this.stopping=true;this.shutdownFailed=false;this.host.stopAdmission();
     const closing=(async()=>{
       this.works.stopFollowing();const errors:unknown[]=[];
       const attempts:[string,()=>unknown][]=[
@@ -724,7 +796,7 @@ export class Service {
       if(errors.length)throw new AggregateError(errors,`Service shutdown incomplete: ${errors.map(error=>String(error)).join('; ')}`);
     })();
     this.closing=closing;
-    void closing.then(()=>{this.closed=true;if(this.closing===closing)this.closing=undefined;},()=>{if(this.closing===closing)this.closing=undefined;});
+    void closing.then(()=>{this.closed=true;if(this.closing===closing)this.closing=undefined;},()=>{this.shutdownFailed=true;if(this.closing===closing)this.closing=undefined;});
     return closing;
   }
 }

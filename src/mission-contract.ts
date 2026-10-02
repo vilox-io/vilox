@@ -1,6 +1,8 @@
 import type {Device} from './contracts.js';
-export interface Mission {
- id:string;projectId:string;sourceId:string;request:string;createdAt:string;ownerPid:number;endedAt?:string;
+import type {BuildSelection} from './app-build-binding.js';
+import type {ExecutionMode} from './external-host.js';
+export interface Mission extends BuildSelection {
+ id:string;projectId:string;sourceId:string;request:string;createdAt:string;ownerPid:number;endedAt?:string;executionMode?:ExecutionMode;
  status:'planned'|'running'|'waiting_device'|'needs_input'|'partial'|'completed'|'blocked'|'cancelled';
  stage:'understanding'|'designing'|'exploring'|'data'|'verifying'|'report';
  device?:Device;autoData:boolean;captureNetwork:boolean;allowAccountActions:boolean;maxCases:number;attachmentSourceIds?:string[];

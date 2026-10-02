@@ -4,9 +4,11 @@ import {mkdtemp} from 'node:fs/promises';
 import os from 'node:os';import path from 'node:path';
 import {Store} from '../store.js';import {authorizeTask} from '../task-scope.js';
 import {Service} from '../service.js';
+import {ProjectSchema} from '../contracts.js';
 
 test('task scope rejects foreign devices, runs and unapproved proxy changes',async()=>{
  const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-scope-')));await store.init();
+ await store.put('projects','p',ProjectSchema.parse({id:'p',name:'Synthetic task owner',appId:'app.fixture'}));
  const device={id:'phone-a',platform:'android'};
  await store.put('tasks','task',{id:'task',status:'running',kind:'run',projectId:'p',suiteId:'suite',device,captureNetwork:false,configureDeviceProxy:false,coldStart:false,ownedRunIds:['own']});
  await store.put('runs','foreign',{id:'foreign',projectId:'p'});
@@ -57,6 +59,7 @@ test('suite-driven variants cannot bind missing or unrelated cases',async()=>{
 
 test('queue mutation requires the current attempt, workflow and active task',async()=>{
  const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-queue-scope-')));await store.init();
+ await store.put('projects','p',ProjectSchema.parse({id:'p',name:'Synthetic queue owner',appId:'app.fixture'}));
  const device={id:'phone-a',platform:'android'},startedAt='2026-09-26T10:00:00.000Z';
  const task={id:'task',status:'running',kind:'run',projectId:'p',suiteId:'suite',device,queueJobId:'job',ownedRunIds:[]};
  const job={id:'job',status:'running',device,attemptIds:['attempt'],workflowId:'workflow'};

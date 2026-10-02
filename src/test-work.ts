@@ -1,3 +1,5 @@
+import {resolveBuildSelection,freezeBuildSelection,validateOwnerBuild,readBuildSelection,sameBuildSelection,assertRunBuild,type BuildSelection,type AppBuildBinding} from './app-build-binding.js';
+import {ExecutionModeSchema,executionMode,assertExecutionMode,type ExecutionMode} from './external-host.js';
 import {RegressionDevicesSchema} from './regression-devices.js';
 import {z} from 'zod';
 import {workPresentation} from './work-state.js';
@@ -9,14 +11,14 @@ import {missionReview} from './mission-review.js';
 import type {Mission} from './mission-contract.js';
 
 export interface TestWork {
- id:string;projectId:string;title:string;kind:'verify'|'mock'|'regression';goal:string;
+ id:string;projectId:string;title:string;kind:'verify'|'mock'|'regression';goal:string;executionMode?:ExecutionMode;
  createdAt:string;updatedAt:string;control:'automatic'|'manual'|'paused'|'finished';
- device?:Device;buildId?:string;candidateBuildId?:string;definitionStart?:string;sourceIds:string[];sampleIds:string[];seedScenarioIds:string[];captureNetwork:boolean;allowAccountActions:boolean;
+ device?:Device;buildId?:string;buildBinding?:AppBuildBinding;candidateBuildId?:string;candidateBuildBinding?:AppBuildBinding;referenceMissionId?:string;definitionStart?:string;sourceIds:string[];sampleIds:string[];seedScenarioIds:string[];captureNetwork:boolean;allowAccountActions:boolean;
  entries:{kind:'mission'|'debug'|'regression';id:string;at:string;label:string}[];
  error?:string;events:{at:string;message:string}[];
 }
 type Call=(method:string,input:any,workId?:string)=>Promise<any>;
-const NewWork=z.object({projectId:z.string(),kind:z.enum(['verify','mock','regression']).default('verify'),goal:z.string().max(24000).default(''),device:DeviceSchema.optional(),sourceIds:z.array(z.string()).max(12).default([]),sampleIds:z.array(z.string()).max(500).default([]),seedScenarioIds:z.array(z.string()).max(500).default([]),captureNetwork:z.boolean().optional(),allowAccountActions:z.boolean().default(false),buildId:z.string().optional(),candidateBuildId:z.string().optional(),planOnly:z.boolean().default(false),authorizeTaskTools:z.literal(true)}).strict();
+const NewWork=z.object({projectId:z.string(),executionMode:ExecutionModeSchema.default('managed'),kind:z.enum(['verify','mock','regression']).default('verify'),goal:z.string().max(24000).default(''),device:DeviceSchema.optional(),sourceIds:z.array(z.string()).max(12).default([]),sampleIds:z.array(z.string()).max(500).default([]),seedScenarioIds:z.array(z.string()).max(500).default([]),captureNetwork:z.boolean().optional(),allowAccountActions:z.boolean().default(false),buildId:z.string().optional(),candidateBuildId:z.string().optional(),planOnly:z.boolean().default(false),authorizeTaskTools:z.literal(true)}).strict();
 
 /** One user-visible job; execution artifacts remain immutable and independently inspectable. */
 export class TestWorks {
@@ -57,8 +59,8 @@ export class TestWorks {
   if(entry.kind==='regression')for(const missionId of current?.missionIds??[])owners.push(await this.store.get<Mission>('missions',missionId));
   for(const owner of owners){
    for(const ids of [owner?.runIds,owner?.discoveryRunIds])if(Array.isArray(ids))for(const id of ids)if(typeof id==='string')runIds.add(id);
-   if(typeof owner?.activeTaskId==='string'){
-    try{const task=await this.store.get<any>('tasks',owner.activeTaskId);for(const id of Array.isArray(task.ownedRunIds)?task.ownedRunIds:[])if(typeof id==='string')runIds.add(id);}
+   for(const taskId of new Set([...(owner?.taskIds??[]),...(typeof owner?.activeTaskId==='string'?[owner.activeTaskId]:[])])){
+    try{const task=await this.store.get<any>('tasks',taskId);for(const id of Array.isArray(task.ownedRunIds)?task.ownedRunIds:[])if(typeof id==='string')runIds.add(id);}
     catch(error:any){if(error.code!=='ENOENT')throw error;}
    }
   }
@@ -84,18 +86,26 @@ export class TestWorks {
   for(const key of v.sourceIds)await this.store.get('sources',key);
   for(const key of v.sampleIds)if((await this.store.get<any>('samples',key)).projectId!==v.projectId)throw Error('样本不属于当前环境');
   for(const key of v.seedScenarioIds)if((await this.store.get<Scenario>('scenarios',key)).projectId!==v.projectId)throw Error('数据不属于当前环境');
+  const selected=await resolveBuildSelection(this.store,project,v.buildId),candidate=await resolveBuildSelection(this.store,project,v.candidateBuildId);
   const now=new Date().toISOString(),goal=v.goal.trim()||(v.kind==='mock'?'哔哩哔哩日常调试':'验证附件中的全部要求');
-  const work:TestWork={id:id('work'),projectId:v.projectId,title:goal.split(/[\n。]/)[0]!.slice(0,64),kind:v.kind,goal,createdAt:now,updatedAt:now,control:v.kind==='mock'?'manual':'automatic',device:v.device,buildId:v.buildId,candidateBuildId:v.candidateBuildId,sourceIds:v.sourceIds,sampleIds:v.sampleIds,seedScenarioIds:v.seedScenarioIds,captureNetwork,allowAccountActions:v.allowAccountActions,entries:[],events:[]};
+  const work:TestWork={id:id('work'),executionMode:v.executionMode,projectId:v.projectId,title:goal.split(/[\n。]/)[0]!.slice(0,64),kind:v.kind,goal,createdAt:now,updatedAt:now,control:v.kind==='mock'?'manual':'automatic',device:v.device,...selected,candidateBuildId:v.candidateBuildId,candidateBuildBinding:candidate.buildBinding,sourceIds:v.sourceIds,sampleIds:v.sampleIds,seedScenarioIds:v.seedScenarioIds,captureNetwork,allowAccountActions:v.allowAccountActions,entries:[],events:[]};
+  await freezeBuildSelection(this.store,work.id,work);await freezeBuildSelection(this.store,work.id+'_candidate',candidate);
   await this.store.put('test-works',work.id,work,true);
   try{if(v.kind==='mock')await this.openDebug(work);else await this.launch(work,v.planOnly);}
   catch(e){work.control='paused';work.error=e instanceof Error?e.message:String(e);await this.save(work,'启动受阻，目标与材料已保留');}
   return this.get(work.id);
  }
+ private async validateBuilds(work:TestWork){
+  const selected=await validateOwnerBuild(this.store,work);
+  await readBuildSelection(this.store,{id:work.id+'_candidate',buildId:work.candidateBuildId,buildBinding:work.candidateBuildBinding});
+  if(work.candidateBuildId)await resolveBuildSelection(this.store,await this.store.get<Project>('projects',work.projectId),work.candidateBuildId,work.candidateBuildBinding);
+  return selected;
+ }
  private async launch(work:TestWork,planOnly=false,evidenceRunIds:string[]=[]){
-  await this.reserve(work);
+  const selected=await this.validateBuilds(work);await this.reserve(work);
   try{
    if(work.buildId&&work.device&&!planOnly)await installAppBuild(this.store,work.buildId,work.projectId,work.device);
-   const m=await this.call('mission.start',{projectId:work.projectId,request:work.goal,sourceIds:work.sourceIds,sampleIds:work.sampleIds,seedScenarioIds:work.seedScenarioIds,device:work.device,completeSource:work.sourceIds.length>0&&!planOnly,fullSourcePlan:planOnly,captureNetwork:work.captureNetwork,autoData:work.captureNetwork,allowAccountActions:work.allowAccountActions,maxCases:24,evidenceRunIds,authorizeTaskTools:true},work.id);
+   const m=await this.call('mission.start',{...selected,executionMode:executionMode(work.executionMode),projectId:work.projectId,request:work.goal,sourceIds:work.sourceIds,sampleIds:work.sampleIds,seedScenarioIds:work.seedScenarioIds,device:work.device,completeSource:work.sourceIds.length>0&&!planOnly,fullSourcePlan:planOnly,captureNetwork:work.captureNetwork,autoData:work.captureNetwork,allowAccountActions:work.allowAccountActions,maxCases:24,evidenceRunIds,authorizeTaskTools:true},work.id);
    work.entries.push({kind:'mission',id:m.id,at:new Date().toISOString(),label:evidenceRunIds.length?'由调试继续验证':planOnly?'仅设计':'自动验证'});work.control='automatic';delete work.error;await this.save(work,'系统接手准备、执行与判定');if(work.candidateBuildId)this.follow(work.id,m.id);
   }finally{this.release(work);}
  }
@@ -103,16 +113,18 @@ export class TestWorks {
   void (async()=>{
    await this.call('mission.wait',{missionId},workId);
    if(this.closing)return;
-   const latest=await this.store.get<TestWork>('test-works',workId),m=await this.store.get<Mission>('missions',missionId);
+   const latest=await this.store.get<TestWork>('test-works',workId),m=await this.store.get<Mission>('missions',missionId);await this.validateBuilds(latest);
    if(!latest.candidateBuildId||latest.control!=='automatic'||latest.entries.at(-1)?.id!==missionId||!['completed','partial'].includes(m.status)||!m.executionPackageId||!latest.device)return;
-   await this.change(workId,async w=>{if(this.closing||w.control!=='automatic'||w.entries.at(-1)?.id!==missionId)return;const next=await this.call('version.run.start',{workId,referenceMissionId:missionId,devices:[w.device],candidateBuildId:w.candidateBuildId,allowAccountActions:w.allowAccountActions},workId);w.entries.push({kind:'regression',id:next.id,at:new Date().toISOString(),label:'安装待测版本并自动对照'});w.kind='regression';await this.save(w,'参考版本已验证，继续待测版本');});
+   await this.change(workId,async w=>{if(this.closing||w.control!=='automatic'||w.entries.at(-1)?.id!==missionId)return;await this.validateBuilds(w);const next=await this.call('version.run.start',{executionMode:executionMode(w.executionMode),workId,referenceMissionId:missionId,devices:[w.device],candidateBuildId:w.candidateBuildId,allowAccountActions:w.allowAccountActions},workId);w.entries.push({kind:'regression',id:next.id,at:new Date().toISOString(),label:'安装待测版本并自动对照'});w.kind='regression';w.referenceMissionId=missionId;await this.save(w,'参考版本已验证，继续待测版本');});
   })().catch(async error=>{const w=await this.store.get<TestWork>('test-works',workId);w.error=String(error);await this.save(w,'自动衔接受阻，原始运行已保留');});
  }
  private async openDebug(work:TestWork){
+  const selected=await this.validateBuilds(work);
   if(!work.device)throw Error('开始抓包前请选择设备');
   await this.reserve(work);
   try{
-   const session=await this.call('debug.start',{projectId:work.projectId,device:work.device,configureDeviceProxy:true},work.id);
+   if(selected.buildId)await installAppBuild(this.store,selected.buildId,work.projectId,work.device);
+   const session=await this.call('debug.start',{...selected,executionMode:executionMode(work.executionMode),projectId:work.projectId,device:work.device,configureDeviceProxy:true},work.id);
    work.entries.push({kind:'debug',id:session.run.id,at:new Date().toISOString(),label:'手动现场'});work.control='manual';work.captureNetwork=true;delete work.error;await this.save(work,'已交接为手动操作，流量保存在同一项工作');
   }catch(error){
    const runId=(error as any)?.runId??/\[runId: (session_[a-f0-9]+)\]/.exec(String(error))?.[1];
@@ -184,12 +196,14 @@ export class TestWorks {
   if(current?.status==='running'||issues.length)throw new Error(`Cannot release work ${work.id}; lifecycle cleanup is incomplete${issues.length?`: ${issues.map(i=>`${i.runId}: ${i.reason}`).join('; ')}`:''}`);
  }
  async pause(key:string){return this.change(key,async w=>{await this.stop(w);w.control='paused';await this.save(w,'已暂停并释放设备；原数据和证据保留');return this.get(key);});}
- async takeover(key:string){return this.change(key,async w=>{if(w.device?.platform!=='android')throw Error('当前仅 Android 支持手动抓包接管');await this.stop(w);
+ async takeover(key:string){return this.change(key,async w=>{await this.validateBuilds(w);if(w.device?.platform!=='android')throw Error('当前仅 Android 支持手动抓包接管');await this.stop(w);
   const stopped=await this.current(w);let scene:Scenario|undefined;
   if(w.entries.at(-1)?.kind==='mission'&&stopped?.runIds?.length){const runId=stopped.runIds.at(-1);const contract=await this.store.get<any>(`runs/${runId}`,'contract');if(contract.scenario?.rules?.length){scene=await this.store.get<Scenario>('scenarios',contract.scenario.id);}}
   w.control='paused';await this.save(w,'正在交接设备');try{await this.openDebug(w);if(scene){await this.call('debug.apply',{runId:w.entries.at(-1)!.id,scenarioId:scene.id},w.id);w.seedScenarioIds=[scene.id];await this.save(w,'继续使用刚才的测试数据');}}catch(e){w.error=String(e);await this.save(w);throw e;}return this.get(key);});}
  async finish(key:string){return this.change(key,async w=>{await this.stop(w);w.control='finished';delete w.error;await this.save(w,'本次工作已结束');return this.get(key);});}
  async verify(key:string,input:any){return this.change(key,async w=>{
+  await this.validateBuilds(w);
+  assertExecutionMode(input.executionMode,w.executionMode);
   const goal=z.string().trim().min(1).max(24000).parse(input.goal);
   const seeds=z.array(z.string()).max(30).parse(input.seedScenarioIds??w.seedScenarioIds);
   if((await this.store.get<Project>('projects',w.projectId)).platform!=='android'&&seeds.length)throw Error('该平台尚未接通 Mock；不能将规则当作已激活数据验证');
@@ -198,64 +212,83 @@ export class TestWorks {
   await this.stop(w);w.goal=goal;w.seedScenarioIds=seeds;await this.save(w,'补充目标已保存，原运行保持可查');await this.launch(w,false,evidence);return this.get(key);
  });}
  async continue(key:string,input:any={}){return this.change(key,async w=>{
+  await this.validateBuilds(w);
+  assertExecutionMode(input.executionMode,w.executionMode);
   if(input.device){const selected=DeviceSchema.parse(input.device),project=await this.store.get<Project>('projects',w.projectId);if(selected.platform!==project.platform)throw Error('设备平台与当前哔哩哔哩客户端不匹配');if(w.allowAccountActions&&w.device?.id!==selected.id)throw Error('不能把测试账号授权转移到其他设备');w.device=selected;}
   let current=await this.current(w);const entry=w.entries.at(-1);
   if(!w.device)throw Error('请选择测试设备');
   if(current?.status==='running')throw Error('工作仍在运行');
   if((await this.cleanupIssues(w,current)).length){await this.stop(w);current=await this.current(w);}
+  if(entry?.kind==='mission')sameBuildSelection(await validateOwnerBuild(this.store,current),w);
   await this.reserve(w);
   try{
-   if(entry?.kind==='mission'&&current?.status==='waiting_device'){if(w.buildId)await installAppBuild(this.store,w.buildId,w.projectId,w.device);await this.call('mission.resume',{missionId:entry.id,device:w.device},w.id);this.follow(w.id,entry.id);}
-   else if(entry?.kind==='mission'&&current?.fullSourcePlan&&!current?.suiteId&&['cancelled','blocked'].includes(current.status))await this.call('mission.plan.resume',{missionId:entry.id},w.id);
+   if(entry?.kind==='mission'&&current?.status==='waiting_device'){if(w.buildId)await installAppBuild(this.store,w.buildId,w.projectId,w.device);await this.call('mission.resume',{executionMode:executionMode(w.executionMode),missionId:entry.id,device:w.device},w.id);}
+   else if(entry?.kind==='mission'&&current?.fullSourcePlan&&!current?.suiteId&&['cancelled','blocked'].includes(current.status))await this.call('mission.plan.resume',{executionMode:executionMode(w.executionMode),missionId:entry.id},w.id);
    else if(entry?.kind==='mission'&&current?.status==='planned'){
-    const next=await this.call('mission.plan.execute',{missionId:entry.id,device:w.device,captureNetwork:w.captureNetwork,autoData:w.captureNetwork,allowAccountActions:w.allowAccountActions,authorizeTaskTools:true},w.id);
+    sameBuildSelection(current,w);if(w.buildId)await installAppBuild(this.store,w.buildId,w.projectId,w.device);
+    const next=await this.call('mission.plan.execute',{executionMode:executionMode(w.executionMode),missionId:entry.id,device:w.device,captureNetwork:w.captureNetwork,autoData:w.captureNetwork,allowAccountActions:w.allowAccountActions,authorizeTaskTools:true},w.id);
     w.entries.push({kind:'mission',id:next.id,at:new Date().toISOString(),label:'执行已准备条件'});
    }else if(entry?.kind==='mission'&&current?.executionPackageId){
     const review=await missionReview(this.store,entry.id);
     const pending=[...new Set(review.items.filter(i=>!['passed','failed'].includes(i.state)).map(i=>i.caseId))];
     if(!pending.length)throw Error('所有检查已有结果；需要重验时请选择复测');
     if(w.allowAccountActions&&review.items.some(i=>pending.includes(i.caseId)&&i.attempts.length))throw Error('中断用例包含账号状态操作，请先接管核对实际状态，再明确选择该用例复测');
-    const next=await this.call('mission.replay',{missionId:entry.id,device:w.device,caseIds:pending,allowAccountActions:w.allowAccountActions,authorizeTaskTools:true},w.id);
+    if(w.buildId)await installAppBuild(this.store,w.buildId,w.projectId,w.device);
+    const next=await this.call('mission.replay',{executionMode:executionMode(w.executionMode),missionId:entry.id,device:w.device,caseIds:pending,allowAccountActions:w.allowAccountActions,authorizeTaskTools:true},w.id);
     w.entries.push({kind:'mission',id:next.id,at:new Date().toISOString(),label:'继续未完成检查'});
+   }else if(entry?.kind==='regression'){
+    const referenceMissionId=w.referenceMissionId??current.referenceMissionId,reference=await this.store.get<Mission>('missions',referenceMissionId);
+    sameBuildSelection(await validateOwnerBuild(this.store,reference),w);
+    const next=await this.call('version.run.start',{executionMode:executionMode(w.executionMode),workId:w.id,referenceMissionId,devices:input.device?[w.device]:current.devices,candidateBuildId:w.candidateBuildId,allowAccountActions:w.allowAccountActions},w.id);
+    w.referenceMissionId=referenceMissionId;w.entries.push({kind:'regression',id:next.id,at:new Date().toISOString(),label:'继续原条件版本回归'});
    }else if(w.kind==='mock'){await this.openDebug(w);return this.get(key);}
    else{await this.launch(w);return this.get(key);}
-   w.control='automatic';delete w.error;await this.save(w,'继续执行，历史失败不覆盖');return this.get(key);
+   w.control='automatic';delete w.error;await this.save(w,'继续执行，历史失败不覆盖');const nextEntry=w.entries.at(-1);if(w.candidateBuildId&&nextEntry?.kind==='mission')this.follow(w.id,nextEntry.id);return this.get(key);
   }finally{this.release(w);}
  });}
  async rerun(key:string,input:any){return this.change(key,async w=>{
+  await this.validateBuilds(w);
+  assertExecutionMode(input.executionMode,w.executionMode);
   const requested=input.missionId===undefined?undefined:z.string().parse(input.missionId);const entry=requested?w.entries.find(e=>e.kind==='mission'&&e.id===requested):[...w.entries].reverse().find(e=>e.kind==='mission');if(!entry||!w.device)throw Error('当前没有可复测的用例或设备');
   const current=await this.current(w);if(current?.status==='running')throw Error('请先暂停当前设备操作');
   if((await this.cleanupIssues(w,current)).length)await this.stop(w);
   const caseIds=input.caseIds===undefined?undefined:z.array(z.string()).min(1).parse(input.caseIds);
-  await this.reserve(w);try{const next=await this.call('mission.replay',{missionId:entry.id,device:w.device,caseIds,allowAccountActions:w.allowAccountActions,authorizeTaskTools:true},w.id);w.entries.push({kind:'mission',id:next.id,at:new Date().toISOString(),label:'原条件复测'});w.control='automatic';delete w.error;await this.save(w,'新一次复测已启动');return this.get(key);}finally{this.release(w);}
+  sameBuildSelection(await validateOwnerBuild(this.store,await this.store.get<Mission>('missions',entry.id)),w);
+  await this.reserve(w);try{if(w.buildId)await installAppBuild(this.store,w.buildId,w.projectId,w.device);const next=await this.call('mission.replay',{executionMode:executionMode(w.executionMode),missionId:entry.id,device:w.device,caseIds,allowAccountActions:w.allowAccountActions,authorizeTaskTools:true},w.id);w.entries.push({kind:'mission',id:next.id,at:new Date().toISOString(),label:'原条件复测'});w.control='automatic';delete w.error;await this.save(w,'新一次复测已启动');if(w.candidateBuildId)this.follow(w.id,next.id);return this.get(key);}finally{this.release(w);}
  });}
  async ownSession(key:string,runId:string){const w=await this.store.get<TestWork>('test-works',key);if(w.entries.at(-1)?.kind!=='debug'||w.entries.at(-1)?.id!==runId||w.control!=='manual')throw Error('该手动会话不属于当前工作');return w;}
  async openCapture(runId:string){
   const run=await this.store.get<RunRecord>('runs',runId),contract=await this.store.get<any>(`runs/${runId}`,'contract');
   requireBilibili(await this.store.get<Project>('projects',run.projectId));
   if(run.status==='running'||!contract.debug||digest(contract)!==run.contractHash)throw Error('请选择完整归档的日常抓包；活动会话从原工作继续');
-  const existing=(await this.store.list<TestWork>('test-works')).find(w=>w.entries.some(e=>e.kind==='debug'&&e.id===run.id));if(existing)return this.get(existing.id);
-  const now=new Date().toISOString(),work:TestWork={id:id('work'),projectId:run.projectId,kind:'mock',title:'抓包回看 · '+new Date(run.startedAt).toLocaleDateString(),goal:'从已保存流量继续调试和验证',createdAt:now,updatedAt:now,control:'finished',device:run.device,sourceIds:[],sampleIds:[],seedScenarioIds:[],captureNetwork:true,allowAccountActions:false,entries:[{kind:'debug',id:run.id,at:run.startedAt,label:'已归档的日常抓包'}],events:[]};
-  await this.store.put('test-works',work.id,work,true);return this.get(work.id);
+  const selected=await validateOwnerBuild(this.store,run as RunRecord&BuildSelection);await assertRunBuild(this.store,selected,run,contract,!run.results.length);
+  const existing=(await this.store.list<TestWork>('test-works')).find(w=>w.entries.some(e=>e.kind==='debug'&&e.id===run.id));if(existing){await this.validateBuilds(existing);sameBuildSelection(existing,selected);return this.get(existing.id);}
+  const now=new Date().toISOString(),work:TestWork={id:id('work'),executionMode:executionMode(contract.hostExecutionMode),buildId:contract.buildId,buildBinding:contract.buildBinding,projectId:run.projectId,kind:'mock',title:'抓包回看 · '+new Date(run.startedAt).toLocaleDateString(),goal:'从已保存流量继续调试和验证',createdAt:now,updatedAt:now,control:'finished',device:run.device,sourceIds:[],sampleIds:[],seedScenarioIds:[],captureNetwork:true,allowAccountActions:false,entries:[{kind:'debug',id:run.id,at:run.startedAt,label:'已归档的日常抓包'}],events:[]};
+  await freezeBuildSelection(this.store,work.id,work);await freezeBuildSelection(this.store,work.id+'_candidate',{});await this.store.put('test-works',work.id,work,true);return this.get(work.id);
  }
  async reprepare(key:string){return this.change(key,async w=>{
-  await this.stop(w);const entry=[...w.entries].reverse().find(e=>e.kind==='mission');
+  await this.validateBuilds(w);await this.stop(w);const entry=[...w.entries].reverse().find(e=>e.kind==='mission');
   if(!entry){await this.launch(w);return this.get(key);}
-  const next=await this.call('mission.reprepare',{missionId:entry.id,device:w.device,captureNetwork:w.captureNetwork,allowAccountActions:w.allowAccountActions},w.id);
+  sameBuildSelection(await validateOwnerBuild(this.store,await this.store.get<Mission>('missions',entry.id)),w);
+  await this.reserve(w);try{
+  if(w.buildId&&w.device)await installAppBuild(this.store,w.buildId,w.projectId,w.device);
+  const next=await this.call('mission.reprepare',{executionMode:executionMode(w.executionMode),missionId:entry.id,device:w.device,captureNetwork:w.captureNetwork,allowAccountActions:w.allowAccountActions},w.id);
   w.entries.push({kind:'mission',id:next.id,at:new Date().toISOString(),label:'重新准备原始要求'});w.definitionStart=next.id;w.control='automatic';delete w.error;await this.save(w,'重新准备当前要求；旧设计与结果保留在历史中');if(w.candidateBuildId)this.follow(w.id,next.id);return this.get(key);
+  }finally{this.release(w);}
  });}
  async regress(input:any){
-  const v=z.object({referenceMissionId:z.string(),candidateBuildId:z.string().optional(),devices:RegressionDevicesSchema,allowAccountActions:z.boolean().default(false),authorizeTaskTools:z.literal(true)}).strict().parse(input);
+  const v=z.object({executionMode:ExecutionModeSchema.optional(),referenceMissionId:z.string(),candidateBuildId:z.string().optional(),devices:RegressionDevicesSchema,allowAccountActions:z.boolean().default(false),authorizeTaskTools:z.literal(true)}).strict().parse(input);
   const m=await this.store.get<Mission>('missions',v.referenceMissionId);
   requireBilibili(await this.store.get<Project>('projects',m.projectId));
   if(!m.executionPackageId)throw Error('请先选一项已完成数据准备的验证任务');
   const project=await this.store.get<Project>('projects',m.projectId);
   if(v.candidateBuildId&&project.platform!=='android'&&(project.platform!=='ios'||v.devices.some(device=>device.platform!=='ios'||device.kind!=='simulator')))throw Error('测试包安装只支持 Android 或明确选择的 iOS 模拟器');
-  const now=new Date().toISOString(),work:TestWork={id:id('work'),projectId:m.projectId,title:'回归 · '+m.request.slice(0,48),goal:m.request,kind:'regression',createdAt:now,updatedAt:now,control:'automatic',device:v.devices[0],sourceIds:m.attachmentSourceIds??[],sampleIds:m.sampleIds??[],seedScenarioIds:m.scenarioIds,captureNetwork:m.captureNetwork,allowAccountActions:v.allowAccountActions,entries:[],events:[]};
-  await this.store.put('test-works',work.id,work,true);
-  try{const next=await this.call('version.run.start',{workId:work.id,referenceMissionId:m.id,devices:v.devices,candidateBuildId:v.candidateBuildId,allowAccountActions:v.allowAccountActions},work.id);work.entries.push({kind:'regression',id:next.id,at:now,label:'原条件版本回归'});await this.save(work,'自动复用原要求与数据，按检查点比较新结果');}
+  const selected=await validateOwnerBuild(this.store,m),candidate=await resolveBuildSelection(this.store,project,v.candidateBuildId);
+  const now=new Date().toISOString(),work:TestWork={id:id('work'),...selected,referenceMissionId:m.id,candidateBuildId:v.candidateBuildId,candidateBuildBinding:candidate.buildBinding,executionMode:executionMode(v.executionMode,m.executionMode),projectId:m.projectId,title:'回归 · '+m.request.slice(0,48),goal:m.request,kind:'regression',createdAt:now,updatedAt:now,control:'automatic',device:v.devices[0],sourceIds:m.attachmentSourceIds??[],sampleIds:m.sampleIds??[],seedScenarioIds:m.scenarioIds,captureNetwork:m.captureNetwork,allowAccountActions:v.allowAccountActions,entries:[],events:[]};
+  await freezeBuildSelection(this.store,work.id,work);await freezeBuildSelection(this.store,work.id+'_candidate',candidate);await this.store.put('test-works',work.id,work,true);
+  try{const next=await this.call('version.run.start',{executionMode:executionMode(work.executionMode),workId:work.id,referenceMissionId:m.id,devices:v.devices,candidateBuildId:v.candidateBuildId,allowAccountActions:v.allowAccountActions},work.id);work.entries.push({kind:'regression',id:next.id,at:now,label:'原条件版本回归'});await this.save(work,'自动复用原要求与数据，按检查点比较新结果');}
   catch(e){work.control='paused';work.error=e instanceof Error?e.message:String(e);await this.save(work);}
   return this.get(work.id);
  }
- async attachVersion(key:string,runId:string){return this.change(key,async w=>{if((await this.current(w))?.status==='running')throw Error('请先结束当前执行');w.kind='regression';w.control='automatic';w.entries.push({kind:'regression',id:runId,at:new Date().toISOString(),label:'版本回归'});await this.save(w);return this.get(key);});}
+ async attachVersion(key:string,runId:string){return this.change(key,async w=>{await this.validateBuilds(w);if((await this.current(w))?.status==='running')throw Error('请先结束当前执行');const record=await this.store.get<any>('version-runs',runId);if(record.workId!==w.id||record.projectId!==w.projectId)throw Error('版本运行不属于当前工作');sameBuildSelection(await validateOwnerBuild(this.store,await this.store.get<Mission>('missions',record.referenceMissionId)),w);sameBuildSelection(await validateOwnerBuild(this.store,record),{buildId:w.candidateBuildId,buildBinding:w.candidateBuildBinding});w.kind='regression';w.referenceMissionId=record.referenceMissionId;w.control='automatic';w.entries.push({kind:'regression',id:runId,at:new Date().toISOString(),label:'版本回归'});await this.save(w);return this.get(key);});}
 }

@@ -1,3 +1,5 @@
+import {resolveBuildSelection,freezeBuildSelection,validateOwnerBuild} from './app-build-binding.js';
+import {executionMode,assertExecutionMode,type ExecutionMode} from './external-host.js';
 import {requirementGaps,subsetRequirementCoverage} from './requirement-coverage.js';
 import {needsNetworkEvidence} from './evidence-capabilities.js';
 import {planningGroups,combinePlanningBatches,validatePlanningBatch} from './planning.js';
@@ -9,14 +11,30 @@ import type {Analysis} from './research.js';
 import type {Mission} from './mission-contract.js';
 export type {Mission} from './mission-contract.js';
 
-interface Executor {prepare(input:any):Promise<any>;start(id:string):Promise<any>;wait(id:string):Promise<void>;cancel(id:string):void;devices():Promise<Device[]>;}
+interface Executor {prepare(input:any):Promise<any>;start(id:string):Promise<any>;wait(id:string):Promise<void>;cancel(id:string):void|Promise<void>;devices():Promise<Device[]>;}
 export class Missions {
  private active=new Map<string,{cancelled:boolean;done:Promise<void>;taskId?:string}>();
  private starting=new Set<string>();
  constructor(private store:Store,private executor:Executor,private deviceReserved:(deviceId:string,workId?:string)=>boolean=()=>false){}
- async recover(){for(const m of await this.store.list<Mission>('missions'))if(m.status==='running'&&m.ownerPid!==process.pid){try{process.kill(m.ownerPid,0);}catch(e:any){if(e.code==='ESRCH'){m.status='blocked';m.summary='执行进程中断，已有证据保留；未声明通过。';await this.save(m);}}}}
+ async recover(){for(const m of await this.store.list<Mission>('missions'))if(m.status==='running'){
+  if(m.executionMode==='external'){
+   // Collect authoritative task ownership before revoking the interrupted phase.
+   const taskIds=new Set([...m.taskIds,...(m.activeTaskId?[m.activeTaskId]:[])]);
+   let failed=m.verdict==='failed';
+   for(const taskId of taskIds){
+    let task:any;try{task=await this.store.get('tasks',taskId);}catch(error:any){if(error.code==='ENOENT')continue;throw error;}
+    if(task.missionId!==m.id||task.projectId!==m.projectId)continue;
+    const field=task.kind==='discover'?'discoveryRunIds':'runIds';m[field]=[...new Set([...m[field],...(task.ownedRunIds??[])])];failed ||= task.verdict==='failed';
+   }
+   for(const runId of [...m.runIds,...m.discoveryRunIds])try{const run=await this.store.get<RunRecord>('runs',runId);failed ||= run.verdict==='failed'||run.results.some(r=>r.verdict==='failed'||r.checks.some(c=>c.verdict==='failed'));}catch(error:any){if(error.code!=='ENOENT')throw error;}
+   m.status='blocked';m.verdict=failed?'failed':'blocked';m.summary='External owner interrupted; previous claim revoked, evidence and cleanup ownership retained';delete m.activeTaskId;await this.save(m);
+  }
+  else if(m.ownerPid!==process.pid){try{process.kill(m.ownerPid,0);}catch(e:any){if(e.code==='ESRCH'){m.status='blocked';m.summary='执行进程中断，已有证据保留；未声明通过。';await this.save(m);}}}
+ }}
  async start(input:Omit<Mission,'id'|'createdAt'|'ownerPid'|'status'|'stage'|'taskIds'|'discoveryRunIds'|'runIds'|'scenarioIds'|'verdict'|'gaps'|'timeline'>){
-  const project=await this.store.get<Project>('projects',input.projectId);if(project.model.kind!=='host')throw new Error('智能任务使用已接入的编码入口，请将项目执行方式设为 Codex');
+  const project=await this.store.get<Project>('projects',input.projectId);
+  const selected=await resolveBuildSelection(this.store,project,input.buildId,input.buildBinding);
+  if(project.model.kind!=='host')throw new Error('智能任务使用已接入的编码入口，请将项目执行方式设为 Codex');
   if(input.device&&input.device.platform!==project.platform)throw new Error('任务 App 与设备平台不一致');
   if(input.device&&this.deviceReserved(input.device.id,input.workId))throw new Error('设备已由其他任务预留，请排队或选择其他设备');
   if(project.platform!=='android'&&(input.autoData||input.captureNetwork||input.seedScenarioIds?.length||input.sampleIds?.length))throw new Error(`${project.platform} 当前仅支持无网络采集、无 Mock 的界面用例`);
@@ -24,22 +42,24 @@ export class Missions {
   if(input.device)this.starting.add(input.device.id);
   try{
    if(input.device&&(await this.store.list<Mission>('missions')).some(m=>m.status==='running'&&m.device?.id===input.device!.id))throw new Error('设备已有智能测试任务');
-   const m:Mission={...input,id:id('mission'),createdAt:new Date().toISOString(),ownerPid:process.pid,status:'running',stage:'understanding',taskIds:[],discoveryRunIds:[...(input.initialEvidenceRunIds??[])],runIds:[],scenarioIds:[],verdict:'inconclusive',gaps:[...(input.inheritedGaps??[])],timeline:[]};
-   await this.store.put('missions',m.id,m,true);this.launch(m);return structuredClone(m);
+   const m:Mission={...input,...selected,executionMode:executionMode(input.executionMode),id:id('mission'),createdAt:new Date().toISOString(),ownerPid:process.pid,status:'running',stage:'understanding',taskIds:[],discoveryRunIds:[...(input.initialEvidenceRunIds??[])],runIds:[],scenarioIds:[],verdict:'inconclusive',gaps:[...(input.inheritedGaps??[])],timeline:[]};
+   await freezeBuildSelection(this.store,m.id,m);await this.store.put('missions',m.id,m,true);this.launch(m);return structuredClone(m);
   }finally{if(input.device)this.starting.delete(input.device.id);}
  }
- async executePlan(key:string,device:Device,options:{captureNetwork:boolean;autoData:boolean;allowAccountActions:boolean}){
-  const previous=await this.store.get<Mission>('missions',key);
+ async executePlan(key:string,device:Device,options:{executionMode?:ExecutionMode;captureNetwork:boolean;autoData:boolean;allowAccountActions:boolean}){
+  const previous=await this.store.get<Mission>('missions',key);const selected=await validateOwnerBuild(this.store,previous);
   if(previous.status!=='planned'||!previous.fullSourcePlan||!previous.suiteId||!previous.analysisId)throw Error('仅可执行已保存完成的全量设计');
   const suite=await this.store.get<Suite>('suites',previous.suiteId),source=await this.store.get<SourceDocument>('sources',previous.sourceId);
   if(suite.projectId!==previous.projectId||suite.sourceHash!==source.hash)throw Error('计划与原始项目或来源不一致');
   if(options.autoData&&!options.captureNetwork)throw Error('自动准备 Mock 需要开启本次网络采集');
-  return this.start({projectId:previous.projectId,sourceId:previous.sourceId,request:previous.request,device,
+  return this.start({...selected,workId:previous.workId,executionMode:assertExecutionMode(options.executionMode,previous.executionMode),projectId:previous.projectId,sourceId:previous.sourceId,request:previous.request,device,
    inheritedGaps:previous.gaps,seedScenarioIds:previous.seedScenarioIds,fullSourcePlan:false,autoData:options.autoData&&suite.cases.some(c=>c.design?.dataStrategy==='generated'),captureNetwork:options.captureNetwork,allowAccountActions:options.allowAccountActions,
    maxCases:suite.cases.length,analysisId:previous.analysisId,suiteId:suite.id,parentMissionId:previous.id,parentRelation:'plan',attachmentSourceIds:previous.attachmentSourceIds});
  }
- async replay(key:string,device:Device,options:{caseIds?:string[];allowAccountActions?:boolean;workId?:string}={}){
-  const previous=await this.store.get<Mission>('missions',key);
+ async replay(key:string,device:Device,options:{executionMode?:ExecutionMode;caseIds?:string[];allowAccountActions?:boolean;workId?:string;buildId?:string|null}={}){
+  const previous=await this.store.get<Mission>('missions',key),originalSelection=await validateOwnerBuild(this.store,previous);
+  // null explicitly selects an unbound candidate; undefined preserves a continuation.
+  const selected=options.buildId===undefined?originalSelection:await resolveBuildSelection(this.store,await this.store.get<Project>('projects',previous.projectId),options.buildId??undefined);
   if(this.deviceReserved(device.id,options.workId??previous.workId))throw new Error('设备已由其他任务预留，请排队或选择其他设备');
   if(previous.device?.platform!==device.platform)throw new Error('复测设备与原任务平台不一致');
   if(previous.device?.id!==device.id&&(!options.workId||previous.allowAccountActions))throw new Error('需要原任务设备；跨设备回归仅允许已授权工作中的独立状态用例');
@@ -59,12 +79,12 @@ export class Missions {
    }
    await this.store.put('suites',suite.id,suite,true);
    const pkg=await freezeExecution(this.store,project,original.sourceId,suite,scenes,original.captureNetwork,original.allowAccountActions,original.id);
-   return this.start({workId:options.workId??previous.workId,inheritedGaps:previous.gaps,projectId:previous.projectId,sourceId:original.sourceId,request:previous.request,device,autoData:false,captureNetwork:pkg.captureNetwork,allowAccountActions:pkg.allowAccountActions,maxCases:suite.cases.length,analysisId:previous.analysisId,suiteId:suite.id,executionSuiteId:suite.id,executionPackageId:pkg.id,parentMissionId:previous.id,replayCaseIds:keys,attachmentSourceIds:previous.attachmentSourceIds});
+   return this.start({...selected,executionMode:executionMode(options.executionMode,previous.executionMode),workId:options.workId??previous.workId,inheritedGaps:previous.gaps,projectId:previous.projectId,sourceId:original.sourceId,request:previous.request,device,autoData:false,captureNetwork:pkg.captureNetwork,allowAccountActions:pkg.allowAccountActions,maxCases:suite.cases.length,analysisId:previous.analysisId,suiteId:suite.id,executionSuiteId:suite.id,executionPackageId:pkg.id,parentMissionId:previous.id,replayCaseIds:keys,attachmentSourceIds:previous.attachmentSourceIds});
   }
   if(previous.status!=='completed'||!previous.analysisId||!previous.suiteId||!previous.executionSuiteId)throw new Error('原任务没有可复测的完整冻结用例');
   if(previous.autoData||previous.captureNetwork||previous.allowAccountActions||previous.scenarioIds.length)throw new Error('历史任务未保存冻结执行包，不能直接复用；请按原目标重新准备一次');
   if(options.caseIds)throw Error('历史任务仅支持整套界面用例复测');
-  return this.start({projectId:previous.projectId,sourceId:previous.sourceId,request:previous.request,device,autoData:false,captureNetwork:false,allowAccountActions:false,maxCases:previous.maxCases,analysisId:previous.analysisId,suiteId:previous.suiteId,executionSuiteId:previous.executionSuiteId,parentMissionId:previous.id,attachmentSourceIds:previous.attachmentSourceIds});
+  return this.start({...selected,workId:options.workId??previous.workId,executionMode:executionMode(options.executionMode,previous.executionMode),projectId:previous.projectId,sourceId:previous.sourceId,request:previous.request,device,autoData:false,captureNetwork:false,allowAccountActions:false,maxCases:previous.maxCases,analysisId:previous.analysisId,suiteId:previous.suiteId,executionSuiteId:previous.executionSuiteId,parentMissionId:previous.id,attachmentSourceIds:previous.attachmentSourceIds});
  }
  private launch(m:Mission){const state={cancelled:false,done:Promise.resolve(),taskId:undefined as string|undefined};this.active.set(m.id,state);state.done=this.execute(m,state).finally(()=>this.active.delete(m.id));}
  private save(m:Mission){return this.store.put('missions',m.id,m);}
@@ -72,7 +92,7 @@ export class Missions {
  async resumePlanning(key:string){
   if(this.starting.has('plan:'+key)||this.active.has(key))throw Error('全量规划正在执行');this.starting.add('plan:'+key);
   try{
-   const m=await this.store.get<Mission>('missions',key);
+   const m=await this.store.get<Mission>('missions',key);await validateOwnerBuild(this.store,m);
    if(!m.fullSourcePlan||!['blocked','cancelled'].includes(m.status))throw Error('只能继续中断的全量规划');
    for(const taskId of m.taskIds){const task=await this.store.get<any>('tasks',taskId);if(['pending','running'].includes(task.status)){task.status='blocked';task.summary='规划继续前已撤销旧执行者';await this.store.put('tasks',taskId,task);}}
    m.status='running';m.ownerPid=process.pid;delete m.endedAt;delete m.activeTaskId;await this.save(m);this.launch(m);return m;
@@ -81,7 +101,7 @@ export class Missions {
  async resume(key:string,device:Device){
   if(this.starting.has('resume:'+key)||this.starting.has(device.id))throw new Error('任务或设备正在恢复');this.starting.add('resume:'+key);this.starting.add(device.id);
   try{
-  const m=await this.store.get<Mission>('missions',key);if(this.active.has(key)||m.status!=='waiting_device')throw new Error('仅等待设备的任务可以继续');
+  const m=await this.store.get<Mission>('missions',key);await validateOwnerBuild(this.store,m);if(this.active.has(key)||m.status!=='waiting_device')throw new Error('仅等待设备的任务可以继续');
   const project=await this.store.get<Project>('projects',m.projectId);if(project.platform!==device.platform)throw new Error('任务 App 与设备平台不一致');if(this.deviceReserved(device.id,m.workId))throw new Error('设备已由任务队列预留，请排队或选择其他设备');
   const connected=(await this.executor.devices()).find(d=>d.id===device.id&&d.status==='device'&&d.platform===device.platform);if(!connected)throw new Error('所选设备未连接或驱动未就绪');if(m.device?.platform&&m.device.platform!==connected.platform)throw new Error('任务平台与设备不匹配');if(connected.platform!=='android'&&(m.autoData||m.captureNetwork||m.seedScenarioIds?.length))throw new Error(`${connected.platform} 当前不支持网络采集与 Mock`);if(m.allowAccountActions&&m.device?.id!==connected.id)throw new Error('账号操作授权绑定原测试设备，不能自动转移到另一台手机；请为新设备单独建立任务范围');
   if((await this.store.list<Mission>('missions')).some(x=>x.id!==key&&x.status==='running'&&x.device?.id===connected.id))throw new Error('设备已有智能测试任务');
@@ -91,9 +111,9 @@ export class Missions {
  private async execute(m:Mission,state:{cancelled:boolean;taskId?:string}){
   const guard=()=>{if(state.cancelled)throw new Error('用户停止了本次测试');};
   const phase=async(kind:string,request:string,extra:any={})=>{
-   guard();const seedData=await Promise.all((m.seedScenarioIds??[]).map(k=>this.store.get<Scenario>('scenarios',k)));if(seedData.some(s=>s.projectId!==m.projectId))throw Error('保存数据越过当前环境');const t=await this.executor.prepare({workId:m.workId,sampleIds:m.sampleIds,seedScenarioIds:m.seedScenarioIds,rules:seedData.length===1?seedData[0]!.rules:[],projectId:m.projectId,sourceId:m.sourceId,missionId:m.id,device:m.device,captureNetwork:m.captureNetwork,configureDeviceProxy:m.captureNetwork,kind,request,analysisId:m.analysisId,maxCases:m.maxCases,allowAccountActions:m.allowAccountActions,startupPolicy:'case',coldStart:false,...extra});
+   guard();const seedData=await Promise.all((m.seedScenarioIds??[]).map(k=>this.store.get<Scenario>('scenarios',k)));if(seedData.some(s=>s.projectId!==m.projectId))throw Error('保存数据越过当前环境');const t=await this.executor.prepare({buildId:m.buildId,buildBinding:m.buildBinding,executionMode:executionMode(m.executionMode),workId:m.workId,sampleIds:m.sampleIds,seedScenarioIds:m.seedScenarioIds,rules:seedData.length===1?seedData[0]!.rules:[],projectId:m.projectId,sourceId:m.sourceId,missionId:m.id,device:m.device,captureNetwork:m.captureNetwork,configureDeviceProxy:m.captureNetwork,kind,request,analysisId:m.analysisId,maxCases:m.maxCases,allowAccountActions:m.allowAccountActions,startupPolicy:'case',coldStart:false,...extra});
    if(kind==='run'&&t.executionPackageId)m.executionPackageId=t.executionPackageId;
-   m.taskIds.push(t.id);m.activeTaskId=t.id;state.taskId=t.id;await this.save(m);if(state.cancelled){await this.store.put('tasks',t.id,{...t,status:'blocked',summary:'任务在启动前已取消',endedAt:new Date().toISOString()});guard();}await this.executor.start(t.id);if(state.cancelled)this.executor.cancel(t.id);await this.executor.wait(t.id);
+   m.taskIds.push(t.id);m.activeTaskId=t.id;state.taskId=t.id;await this.save(m);if(state.cancelled){try{await this.executor.cancel(t.id);}catch{}await this.store.put('tasks',t.id,{...await this.store.get<any>('tasks',t.id),status:'blocked',summary:'任务在启动前已取消',endedAt:new Date().toISOString()});guard();}await this.executor.start(t.id);if(state.cancelled)this.executor.cancel(t.id);await this.executor.wait(t.id);
    const result=await this.store.get<any>('tasks',t.id);
    if(kind==='discover')m.discoveryRunIds.push(...(result.ownedRunIds??[]));if(kind==='run')m.runIds.push(...(result.ownedRunIds??[]));
    delete m.activeTaskId;delete state.taskId;await this.save(m);guard();if(result.status!=='completed')throw new Error(result.summary||result.error||'执行阶段没有提交结果');return result;
@@ -186,7 +206,7 @@ export class Missions {
    const runs=await Promise.all(m.runIds.map(k=>this.store.get<RunRecord>('runs',k)));if(aggregate(runs)==='failed')m.verdict='failed';
   }finally{if(m.status!=='waiting_device')m.endedAt=new Date().toISOString();delete m.activeTaskId;await this.save(m);}
  }
- async cancel(key:string){const state=this.active.get(key);if(!state)throw new Error('该任务没有正在运行的执行者');state.cancelled=true;if(state.taskId)try{this.executor.cancel(state.taskId);}catch{}await state.done;return this.store.get<Mission>('missions',key);}
+ async cancel(key:string){const state=this.active.get(key);if(!state)throw new Error('该任务没有正在运行的执行者');state.cancelled=true;if(state.taskId)try{await this.executor.cancel(state.taskId);}catch{}await state.done;return this.store.get<Mission>('missions',key);}
  async wait(key:string){await this.active.get(key)?.done;}
  async close(){await Promise.all([...this.active.keys()].map(k=>this.cancel(k)));}
 }

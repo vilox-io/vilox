@@ -3,11 +3,11 @@ import {access,readdir,stat,lstat,copyFile,mkdir,mkdtemp,cp,rm,rename} from 'nod
 import {createHash} from 'node:crypto';
 import path from 'node:path';import os from 'node:os';
 import {constants} from 'node:fs';
-import {Store} from './store.js';
+import {Store,digest} from './store.js';
 import {adbPath,runCommand,DeviceLock,driverFor} from './devices.js';
 import {requireBilibili} from './bilibili-workspace.js';
 import type {Device,Project} from './contracts.js';
-export interface AppBuild {id:string;projectId:string;appId:string;versionCode:string;versionName:string;name:string;hash:string;path:string;createdAt:string;platform?:'android'|'ios';format?:'apk'|'simulator-app';architectures?:string[];}
+export interface AppBuild {id:string;projectId:string;appId:string;versionCode:string;versionName:string;name:string;hash:string;path:string;createdAt:string;platform?:'android'|'ios';format?:'apk'|'simulator-app';architectures?:string[];binarySha256?:string;}
 async function hashFile(file:string){const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');}
 async function manifestTool(){
  const sdkRoots=[process.env.ANDROID_HOME,process.env.ANDROID_SDK_ROOT,path.join(os.homedir(),'Android/sdk'),path.join(os.homedir(),'Library/Android/sdk')].filter((v):v is string=>!!v);
@@ -58,7 +58,7 @@ async function importSimulatorApp(store:Store,project:Project,file:string){
   }finally{await rm(temporary,{recursive:true,force:true});}
  }
  if(await simulatorAppHash(target)!==hash)throw Error('已暂存的 Simulator App 内容不一致');const copied=await simulatorAppIdentity(target);if(JSON.stringify(copied)!==JSON.stringify(identity))throw Error('暂存后 App 构建身份变化');
- const build:AppBuild={id:key+'_'+project.id,projectId:project.id,appId:identity.appId,versionCode:identity.versionCode,versionName:identity.versionName,name:path.basename(file),hash,path:target,platform:'ios',format:'simulator-app',architectures:identity.architectures,createdAt:new Date().toISOString()};
+ const build:AppBuild={id:key+'_'+project.id,projectId:project.id,appId:identity.appId,versionCode:identity.versionCode,versionName:identity.versionName,name:path.basename(file),hash,path:target,platform:'ios',format:'simulator-app',architectures:identity.architectures,binarySha256:await hashFile(path.join(target,identity.executable)),createdAt:new Date().toISOString()};
  try{await store.put('app-builds',build.id,build,true);}catch(error:any){if(error.code!=='EEXIST')throw error;return store.get<AppBuild>('app-builds',build.id);}return build;
 }
 export async function importAppBuild(store:Store,projectId:string,file:string){
@@ -72,11 +72,39 @@ export async function importAppBuild(store:Store,projectId:string,file:string){
  if(await hashFile(target)!==hash)throw Error('复制后的 APK 内容不一致');
  const identity=parseApkManifest((await runCommand(await manifestTool(),['dump','badging',target],30000)).toString());
  if(identity.appId!==project.appId)throw Error('所选 APK 不属于当前哔哩哔哩客户端');
- const build:AppBuild={id:key,projectId, ...identity,name:path.basename(file),hash,path:target,createdAt:new Date().toISOString()};
+ const build:AppBuild={id:key,projectId,...identity,name:path.basename(file),hash,path:target,platform:'android',format:'apk',binarySha256:hash,createdAt:new Date().toISOString()};
  const id=key+'_'+projectId;build.id=id;try{await store.put('app-builds',id,build,true);}catch(e:any){if(e.code!=='EEXIST')throw e;return store.get<AppBuild>('app-builds',id);}return build;
 }
+/** Resolve the original imported receipt and revalidate its staged content and manifest.
+ * Receipt identity alone (or a caller's expected hash) never authorizes execution. */
+export async function validatedAppBuild(store:Store,buildId:string,project:Project){
+ const build=await store.get<AppBuild>('app-builds',buildId),platform=build.platform??'android';
+ if(build.id!==buildId||build.projectId!==project.id||build.appId!==project.appId||platform!==project.platform||!/^([a-f0-9]{64})$/.test(build.hash)||typeof build.versionCode!=='string'||!build.versionCode||typeof build.versionName!=='string')throw Error('Imported App receipt project/app/platform/version mismatch');
+ const key=(platform==='ios'?'ios_app_':'apk_')+build.hash;
+ const expectedPath=store.file('builds',key+(platform==='ios'?'.app':'.apk'));
+ if(buildId!==key+'_'+project.id||build.path!==expectedPath)throw Error('Imported App receipt storage identity mismatch');
+ let binarySha256:string;
+ if(platform==='ios'){
+  if(build.format!=='simulator-app'||await simulatorAppHash(build.path)!==build.hash)throw Error('测试包内容与导入回执不一致');
+  const identity=await simulatorAppIdentity(build.path);
+  if(identity.appId!==build.appId||identity.versionCode!==build.versionCode||identity.versionName!==build.versionName||digest(identity.architectures)!==digest(build.architectures??[]))throw Error('Imported App manifest differs from original receipt');
+  binarySha256=await hashFile(path.join(build.path,identity.executable));
+  if(await simulatorAppHash(build.path)!==build.hash)throw Error('Imported App content changed during validation');
+ }else if(platform==='android'){
+  if(build.format!==undefined&&build.format!=='apk')throw Error('Imported APK receipt format mismatch');
+  const before=await lstat(build.path,{bigint:true});
+  if(!before.isFile()||before.isSymbolicLink()||before.size>2147483648n||await hashFile(build.path)!==build.hash)throw Error('测试包内容与导入回执不一致');
+  const identity=parseApkManifest((await runCommand(await manifestTool(),['dump','badging',build.path],30000)).toString());
+  if(identity.appId!==build.appId||identity.versionCode!==build.versionCode||identity.versionName!==build.versionName)throw Error('Imported APK manifest differs from original receipt');
+  const after=await lstat(build.path,{bigint:true});
+  if(before.dev!==after.dev||before.ino!==after.ino||before.mtimeNs!==after.mtimeNs||before.ctimeNs!==after.ctimeNs||before.size!==after.size||await hashFile(build.path)!==build.hash)throw Error('Imported APK changed during validation');
+  binarySha256=build.hash;
+ }else throw Error('Unsupported selected App build platform');
+ if(build.binarySha256!==undefined&&build.binarySha256!==binarySha256)throw Error('Imported binary differs from original receipt');
+ return{build,platform,binarySha256,receiptHash:digest(build)};
+}
 export async function installAppBuild(store:Store,buildId:string,projectId:string,device:Device){
- const project=requireBilibili(await store.get<Project>('projects',projectId)),build=await store.get<AppBuild>('app-builds',buildId);
+ const project=requireBilibili(await store.get<Project>('projects',projectId)),{build,binarySha256}=await validatedAppBuild(store,buildId,project);
  if(project.platform==='ios'){
   if(device.platform!=='ios'||device.kind!=='simulator'||build.projectId!==projectId||build.appId!==project.appId||build.platform!=='ios'||build.format!=='simulator-app')throw Error('iOS 测试包与明确的模拟器或客户端身份不一致');
   if(path.dirname(build.path)!==store.file('builds')||await simulatorAppHash(build.path)!==build.hash)throw Error('测试包内容或存储位置已变化');const identity=await simulatorAppIdentity(build.path);
@@ -86,7 +114,7 @@ export async function installAppBuild(store:Store,buildId:string,projectId:strin
    const listed=JSON.parse((await runCommand('xcrun',['simctl','list','devices','booted','--json'],10000)).toString());if(!Object.values(listed.devices??{}).flat().some((value:any)=>value.udid===device.id&&value.state==='Booted'))throw Error('所选 iOS 模拟器未启动');
    const architectures=(await runCommand('xcrun',['simctl','getenv',device.id,'SIMULATOR_ARCHS'],10000)).toString().trim().split(/\s+/);if(architectures.some(arch=>!['arm64','x86_64'].includes(arch))||!architectures.some(arch=>identity.architectures.includes(arch)))throw Error('Simulator App 架构与所选模拟器不匹配');
    await runCommand('xcrun',['simctl','install',device.id,build.path],180000);
-   const actual=await driver.appIdentity?.(project.appId),expected={appId:build.appId,versionCode:build.versionCode,versionName:build.versionName,executableSha256:await hashFile(path.join(build.path,identity.executable))};if(actual?.appId!==expected.appId||String(actual?.versionCode??'')!==expected.versionCode||String(actual?.versionName??'')!==expected.versionName||actual.executableSha256!==expected.executableSha256)throw Error('安装后 iOS 包、版本或可执行文件回读不一致：'+JSON.stringify({expected,actual}));
+   const actual=await driver.appIdentity?.(project.appId,{strong:true}),expected={appId:build.appId,versionCode:build.versionCode,versionName:build.versionName,executableSha256:binarySha256};if(actual?.appId!==expected.appId||String(actual?.versionCode??'')!==expected.versionCode||String(actual?.versionName??'')!==expected.versionName||actual.executableSha256!==expected.executableSha256)throw Error('安装后 iOS 包、版本或可执行文件回读不一致：'+JSON.stringify({expected,actual}));
    return{buildId,deviceId:device.id,actual,clearedData:false};
   }finally{try{await driver.close?.();}finally{await lock.release();}}
  }
@@ -97,8 +125,8 @@ export async function installAppBuild(store:Store,buildId:string,projectId:strin
  try{
   const output=(await runCommand(await adbPath(),['-s',device.id,'install','-r','-d','-t',build.path],180000)).toString();
   if(!/(^|\n)Success\s*($|\n)/.test(output))throw Error('测试包安装未成功：'+output.slice(-600));
-  const actual=await driver.appIdentity?.(project.appId);
-  if(String(actual?.versionCode??'')!==build.versionCode)throw Error('安装后版本回读与所选 APK 不一致');
+  const actual=await driver.appIdentity?.(project.appId,{strong:true});
+  if(actual?.appId!==build.appId||String(actual?.versionCode??'')!==build.versionCode||String(actual?.versionName??'')!==build.versionName||actual.apkSha256!==binarySha256)throw Error('安装后 APK 字节或身份回读与导入回执不一致');
   return{buildId,deviceId:device.id,actual,clearedData:false};
  }finally{try{await driver.close?.();}finally{await lock.release();}}
 }

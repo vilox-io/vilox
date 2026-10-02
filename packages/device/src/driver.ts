@@ -40,7 +40,8 @@ export interface Driver {
   runtimeContext?(appId?:string):Promise<Record<string,unknown>>;
   /** Read-only failure evidence; historical exit records are attributed only with device-clock alignment. */
   diagnoseForeground?(expectedAppId:string,since:string):Promise<Record<string,unknown>>;
-  appIdentity?(appId:string):Promise<Record<string,unknown>>;
+  /** strong requests installed binary bytes; unsupported proof must not fall back to versions. */
+  appIdentity?(appId:string,options?:{strong?:boolean}):Promise<Record<string,unknown>>;
   launch(appId:string,coldStart?:boolean):Promise<void|{mode:'reused'|'activated'|'restarted'}>;
   observe(options?:{screenshot?:boolean;tree?:boolean;query?:Selector}):Promise<Observation>;
   close?():Promise<void>;

@@ -6,20 +6,13 @@ import {Store} from '../store.js';
 import {ProjectSchema} from '../contracts.js';
 import {importAppBuild,installAppBuild,parseApkManifest,parseSimulatorAppManifest,simulatorAppHash} from '../app-builds.js';
 
-const manifest={CFBundleIdentifier:'com.bilibili.bilianime',CFBundleVersion:'123',CFBundleShortVersionString:'1.2.3',CFBundleExecutable:'Fixture',CFBundleSupportedPlatforms:['iPhoneSimulator'],DTPlatformName:'iphonesimulator'};
+import {simulatorManifest as manifest,simulatorBundle as bundle} from './support/selected-build-fixtures.js';
 test('App imports retain APK identity parsing and require explicit Simulator manifest identity',()=>{
  assert.deepEqual(parseApkManifest("package: name='tv.danmaku.bili' versionCode='42' versionName='1.2'"),{appId:'tv.danmaku.bili',versionCode:'42',versionName:'1.2'});
  assert.equal(parseSimulatorAppManifest(manifest).versionCode,'123');
  for(const extra of [{CFBundleVersion:123},{CFBundleExecutable:'../outside'},{CFBundleExecutable:'a\\b'},{CFBundleSupportedPlatforms:['iPhoneOS']},{CFBundleSupportedPlatforms:['iPhoneSimulator','iPhoneOS']},{DTPlatformName:'macosx'},{CFBundleShortVersionString:''}])assert.throws(()=>parseSimulatorAppManifest({...manifest,...extra}));
 });
 
-// Real Mach-O header and LC_BUILD_VERSION; lipo/vtool, not mocked parsers,
-// decide whether this bounded fixture declares a supported simulator target.
-async function bundle(root:string,info=manifest,platform=7){
- const app=path.join(root,'Fixture.app');await mkdir(app,{mode:0o755});
- const binary=Buffer.alloc(56);[0xfeedfacf,0x100000c,0,2,1,24,0,0,0x32,24,platform,0x100000,0x100000,0].forEach((value,index)=>binary.writeUInt32LE(value,index*4));
- await writeFile(path.join(app,'Fixture'),binary,{mode:0o755});await writeFile(path.join(app,'Info.plist'),JSON.stringify(info),{mode:0o644});return app;
-}
 test('Simulator content fingerprints cover bytes, permissions, empty directories and reject links',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-app-hash-'));
  try{const app=await bundle(root),first=await simulatorAppHash(app),file=path.join(app,'Fixture');

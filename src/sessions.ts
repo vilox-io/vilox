@@ -11,7 +11,9 @@ import {AppFileRequest,AppFilePreparationOptions,AppFilePreparation,AppFileRelea
 import {validateAppFileCapture} from '@vela/device/integration';
 import {AppFileMutationRequest,AppFileMutationId} from '@vela/device/protocol';
 import {validateAppFileMutationOutcome} from '@vela/device/integration';
+import {resolveBuildSelection,freezeBuildSelection,validateOwnerBuild,assertInstalledBuild,assertRunBuild,buildProofScope,type BuildSelection} from './app-build-binding.js';
 import {bindChecks} from './check-bindings.js';
+import {executionMode,type ExecutionMode} from './external-host.js';
 import {needsNetworkEvidence} from './evidence-capabilities.js';
 import {videoFrameWindow} from '@vela/device/integration';
 import {checkWindow,windowNetwork} from './check-window.js';
@@ -30,7 +32,7 @@ import { NetworkWorker } from './network.js';
 import { createScenario } from './scenarios.js';
 import { AndroidProxyLease,ProxyEvidenceError } from './proxy-lease.js';
 
-interface Session { filePushActive?:string; filePullActive?:string; readAbort?:AbortController; logCaptureActive?:string; visualAbort:AbortController; debug?:boolean; recoveryRequired?:boolean; cleanupOnly?:boolean; adjudicated?:boolean; executionError?:string; cleanupTargetStatus?:RunRecord['status']; cleanupTargetVerdict?:RunRecord['verdict']; driverClosed?:boolean; batchToken?:symbol; finalizing?:Promise<RunRecord>; done:Promise<RunRecord>; resolveDone:(run:RunRecord)=>void; rejectDone:(error:unknown)=>void; doneSettled:boolean; actions:number; timer?:ReturnType<typeof setTimeout>; cancelReason?:string; network?:NetworkWorker; proxy?:AndroidProxyLease; scenario?:Scenario; run:RunRecord; project:Project; driver:Driver; lock:DeviceLock; observation?:Observation; checks:Check[]; checkResults:CheckResult[]; stopCapture?:()=>Promise<string[]>; busy:boolean; }
+interface Session { hostExecutionMode:ExecutionMode; filePushActive?:string; filePullActive?:string; readAbort?:AbortController; logCaptureActive?:string; visualAbort:AbortController; debug?:boolean; recoveryRequired?:boolean; cleanupOnly?:boolean; adjudicated?:boolean; executionError?:string; cleanupTargetStatus?:RunRecord['status']; cleanupTargetVerdict?:RunRecord['verdict']; driverClosed?:boolean; batchToken?:symbol; finalizing?:Promise<RunRecord>; done:Promise<RunRecord>; resolveDone:(run:RunRecord)=>void; rejectDone:(error:unknown)=>void; doneSettled:boolean; actions:number; timer?:ReturnType<typeof setTimeout>; cancelReason?:string; network?:NetworkWorker; proxy?:AndroidProxyLease; scenario?:Scenario; run:RunRecord; project:Project; driver:Driver; lock:DeviceLock; observation?:Observation; checks:Check[]; checkResults:CheckResult[]; stopCapture?:()=>Promise<string[]>; busy:boolean; }
 type CleanupAttempt={resources:string[];evidenceErrors:string[];files:string[]};
 export type AppFilePullConsumer<T>=(outcome:Extract<AppFilePullOutcome,{state:'completed'}>,chunks:AsyncIterable<Buffer>,signal:AbortSignal)=>Promise<T>;
 export class HostSessions {
@@ -42,7 +44,8 @@ export class HostSessions {
     await this.store.event(runId,'observation',{...obs,screenshot,tree});return obs;
   }
   publicObservation(obs:Observation,runId:string){const elements=obs.elements.filter(e=>(!e.packageName||e.packageName===obs.appId)&&(e.clickable||e.scrollable||e.text||e.description));return{...obs,totalElements:obs.elements.length,elements,screenshot:obs.screenshot?`runs/${runId}/${obs.id}.png`:undefined,tree:`runs/${runId}/${obs.id}.${obs.treeFormat==='json'?'json':'xml'}`};}
-  async create(project:Project,device:Device,checks:Check[]=[],binding?:{suiteId:string;testCase:TestCase},networkSetup?:{scenario?:Scenario;configureDeviceProxy:boolean},coldStart=false,debug=false){
+  async create(project:Project,device:Device,checks:Check[]=[],binding?:{suiteId:string;testCase:TestCase},networkSetup?:{scenario?:Scenario;configureDeviceProxy:boolean},coldStart=false,debug=false,options:BuildSelection&{executionMode?:ExecutionMode}={}){
+    const selected=await resolveBuildSelection(this.store,project,options.buildId,options.buildBinding);
     if(project.platform!==device.platform)throw new Error('设备平台与项目不匹配');
     if(binding&&(binding.testCase.unresolved.length||binding.testCase.preconditions.length))throw new Error('存在未验证的前提：应由 AI 将可观察前提编译为初始步骤与固定检查，无法证明的条件保持阻塞。');
     if(networkSetup&&device.platform!=='android')throw new Error(`${device.platform} 当前不支持网络代理与 Mock；请关闭网络采集后执行界面用例`);
@@ -51,35 +54,54 @@ export class HostSessions {
     if(networkSetup?.scenario&&networkSetup.scenario.projectId!==project.id)throw new Error('Mock 场景不属于当前项目');
     const scene=networkSetup?(networkSetup.scenario??createScenario(project.id,'全程网络采集',[])):undefined;
     const resolvedChecks=bindChecks(checks,scene),driver=this.makeDriver(device),lock=new DeviceLock();
-    const frozen=structuredClone({project,checks,resolvedChecks,case:binding?.testCase,scenario:scene,executionMode:'host-driven',coldStart,debug});
-    const run:RunRecord={id:id('session'),projectId:project.id,suiteId:binding?.suiteId??(debug?'debug-session':'host-session'),caseId:binding?.testCase.id,executionMode:'host',device,startedAt:new Date().toISOString(),status:'running',verdict:'inconclusive',contractHash:digest(frozen),results:[]};
+    const hostExecutionMode=executionMode(options.executionMode);
+    const frozen=structuredClone({...selected,project,checks,resolvedChecks,case:binding?.testCase,scenario:scene,executionMode:'host-driven',hostExecutionMode,coldStart,debug});
+    const run:RunRecord&BuildSelection&{hostExecutionMode:ExecutionMode}={...selected,hostExecutionMode,id:id('session'),projectId:project.id,suiteId:binding?.suiteId??(debug?'debug-session':'host-session'),caseId:binding?.testCase.id,executionMode:'host',device,startedAt:new Date().toISOString(),status:'running',verdict:'inconclusive',contractHash:digest(frozen),results:[]};
     let resolveDone!:(run:RunRecord)=>void,rejectDone!:(error:unknown)=>void;const done=new Promise<RunRecord>((resolve,reject)=>{resolveDone=resolve;rejectDone=reject;});void done.catch(()=>{});
-    const s:Session={visualAbort:new AbortController(),debug,cleanupOnly:true,adjudicated:true,done,resolveDone,rejectDone,doneSettled:false,run,project,driver,lock,checks:resolvedChecks,checkResults:[],busy:true,actions:0,scenario:scene};
-    let deviceLeaseAcquired=false;
+    const s:Session={hostExecutionMode,visualAbort:new AbortController(),debug,cleanupOnly:true,adjudicated:true,done,resolveDone,rejectDone,doneSettled:false,run,project,driver,lock,checks:resolvedChecks,checkResults:[],busy:true,actions:0,scenario:scene};
+    let nativeResourcesAcquired=false;
     try{
+      await freezeBuildSelection(this.store,run.id,selected);
       await this.store.put('runs',run.id,run);
       await lock.acquire(this.store,device.id);
-      deviceLeaseAcquired=true;
-      await driver.recoverFileResources?.();
+      // Admission is read-only under the device lease. In particular, do not
+      // recover/close preexisting native file tools until the bytes are accepted.
+      let appIdentity:Record<string,unknown>={status:'not_provided'},identityError:unknown;
+      try{
+        if(driver.appIdentity)appIdentity=await driver.appIdentity(project.appId,selected.buildBinding?{strong:true}:undefined)??{status:'not_provided'};
+        if(selected.buildBinding)assertInstalledBuild(selected.buildBinding,device,appIdentity);
+      }catch(error){identityError=error;if(appIdentity.status==='not_provided')appIdentity={status:'unavailable',appId:project.appId,error:String(error)};}
+      const buildAdmission=selected.buildBinding?{accepted:identityError===undefined,proofScope:buildProofScope(selected.buildBinding),...(identityError===undefined?{}:{reason:String(identityError)})}:undefined;
+      const runtimeContext=identityError===undefined&&driver.runtimeContext?await driver.runtimeContext(project.appId):null;
+      const contract={...frozen,appIdentity,runtimeContext,...(selected.buildBinding?{intendedAppIdentity:selected.buildBinding,buildAdmission}:{})};
+      run.contractHash=digest(contract);
+      await this.store.put('runs',run.id,run);await this.store.put(`runs/${run.id}`,'contract',contract,true);
+      if(buildAdmission)await this.store.put('build-admissions',run.id,{...selected,runId:run.id,contractHash:run.contractHash,appIdentity,...buildAdmission},true);
+      await this.store.event(run.id,'app_identity',appIdentity);
+      if(identityError!==undefined)throw identityError;
+      if(driver.recoverFileResources){nativeResourcesAcquired=true;await driver.recoverFileResources();}
       driver.assertQuiescent?.();
-      const appIdentity=driver.appIdentity?await driver.appIdentity(project.appId):{status:'not_provided'};const runtimeContext=driver.runtimeContext?await driver.runtimeContext(project.appId):null;run.contractHash=digest({...frozen,appIdentity,runtimeContext});
-      await this.store.put('runs',run.id,run);await this.store.put(`runs/${run.id}`,'contract',{...frozen,appIdentity,runtimeContext},true);await this.store.event(run.id,'app_identity',appIdentity);
       if(networkSetup){
         s.network=this.makeNetwork(this.store,run.id);await s.network.activate(scene!,project.schemaPath);
         s.proxy=this.makeProxyLease(this.store,device);await s.proxy.attach(run.id,s.network.info!.proxy);
         await this.store.event(run.id,'scenario_activated',{id:scene!.id,hash:scene!.hash});
       }
       if(debug){
+        if(driver.startPreview)nativeResourcesAcquired=true;
         const stopPreview=await driver.startPreview?.(run.id);
         s.stopCapture=async()=>{await stopPreview?.();return[];};
         await this.store.event(run.id,'debug_capture_started',{appId:project.appId,launchPerformed:false,preview:stopPreview?'on-demand':'unavailable',recording:false});
       }
       else{
+        nativeResourcesAcquired=true;
         s.stopCapture=await driver.startCapture(this.store,run.id);await this.store.event(run.id,'app_launch_requested',{appId:project.appId,coldStart,clearsData:false});
         const launch=await driver.launch(project.appId,coldStart);await this.store.event(run.id,'app_launched',{appId:project.appId,coldStart,mode:launch?.mode??'driver_completed',clearsData:false,driverCommandCompleted:launch?.mode!=='reused'});
       }
       // Cold launch can leave the UI thread busy. Preserve an initial frame;
       // source-directed waits happen before a fresh semantic action/check read.
+      // observe may acquire native resources even for a debug driver without
+      // recoverFileResources/startPreview. A throwing read still owns cleanup.
+      nativeResourcesAcquired=true;
       s.observation=await this.capture(run.id,driver,coldStart,!coldStart);
       s.cleanupOnly=false;s.adjudicated=false;s.busy=false;
       if(!debug)s.timer=setTimeout(()=>{void this.cancel(run.id,'运行超过时间预算').catch(()=>{});},project.timeoutSeconds*1000);
@@ -87,9 +109,9 @@ export class HostSessions {
       this.items.set(run.id,s);
       return{run,observation:this.publicObservation(s.observation!,run.id)};
     }catch(error){
-      // Constructors have not acquired native resources. Without the device
-      // lease, close must not claim/revoke another driver's retained file tools.
-      if(!deviceLeaseAcquired)s.driverClosed=true;
+      // A lease/identity read is not native-resource ownership. Closing this
+      // driver after rejected admission would revoke preexisting device tools.
+      if(!nativeResourcesAcquired)s.driverClosed=true;
       const original=error instanceof Error?error.message:String(error);
       s.cleanupOnly=true;s.adjudicated=true;s.executionError=original;s.run.status='blocked';s.run.verdict='blocked';s.run.error=original;
       const result=await this.cleanupResources(run.id,s);
@@ -99,7 +121,7 @@ export class HostSessions {
       else s.run.endedAt=new Date().toISOString();
       try{await this.store.put('runs',run.id,s.run);}catch(saveError){result.evidenceErrors.push(String(saveError));s.run.cleanup={...s.run.cleanup!,evidenceError:result.evidenceErrors.join('; ')};}
       this.settleDone(s);
-      const reported=Object.assign(new Error(result.resources.length?`${original}; resource cleanup requires retry (${run.id}): ${result.resources.join('; ')}`:`${original} [runId: ${run.id}]`,{cause:error}),{runId:run.id});
+      const reported=Object.assign(new Error(result.resources.length?`${original}; resource cleanup requires retry (${run.id}): ${result.resources.join('; ')}`:`${original} [runId: ${run.id}]`,{cause:error}),{runId:run.id,run:structuredClone(s.run)});
       throw reported;
     }
   }
@@ -142,6 +164,7 @@ export class HostSessions {
     }finally{this.release(id,s);}
   }
   has(id:string){return this.items.has(id);}
+  assertRetainedCleanup(id:string){const s=this.get(id);this.assertOwner(s);if(!s.cleanupOnly||s.run.cleanup?.status!=='failed')throw Error('Only a retained cleanup owner may recover resources after shutdown failure');}
   get(id:string){const s=this.items.get(id);if(!s)throw new Error('会话不存在或已结束');return s;}
   private assertObservable(s:Session):asserts s is Session&{observation:Observation}{s.driver.assertQuiescent?.();if(s.cleanupOnly||!s.observation)throw new Error(`Session ${s.run.id} has no live observation; retry cleanup instead of replaying actions`);}
   async observe(id:string,screenshot=true,owner?:symbol){const s=this.get(id);this.assertOwner(s,owner);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');s.busy=true;try{const observation=await this.capture(id,s.driver,screenshot);s.observation=observation;return this.publicObservation(observation,id);}finally{this.release(id,s);}}
@@ -321,6 +344,10 @@ export class HostSessions {
         await this.store.event(s.run.id,'check_window',{checkId:check.id,...window});
       }
       const observedAt=check.kind==='visual'?visualObservedAt:check.kind.startsWith('ui_')||check.kind==='foreground'?observation.at:new Date().toISOString();
+      if(check.kind==='visual'&&s.hostExecutionMode==='external'){
+        const result:CheckResult={checkId:check.id,description:check.description,expected:check.expected,verdict:'inconclusive',evidenceIds:[observation.id],observedAt,reason:'External visual review required: evidence captured; no authorized same-host verdict interface, no managed reviewer invoked'};
+        await this.store.event(s.run.id,'visual_review_required',result);return result;
+      }
       const result=check.kind==='visual'&&this.visual?await this.visual(s.run.id,s.project,check,observation,s.visualAbort.signal):evaluate(check,observation,traffic);
       return{...result,observedAt};
     }catch(error){return{checkId:check.id,description:check.description,expected:check.expected,verdict:'inconclusive' as const,evidenceIds:[],reason:error instanceof Error?error.message:String(error)};}
@@ -399,16 +426,21 @@ export class HostSessions {
     const s=this.get(id);this.assertOwner(s);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');s.busy=true;
     try{
       if(s.cancelReason)throw new Error(s.cancelReason);
-      const frozen=await this.store.get<any>(`runs/${id}`,'contract');
+      const frozen=await this.store.get<any>(`runs/${id}`,'contract'),selected=await validateOwnerBuild(this.store,s.run as RunRecord&BuildSelection);
+      if(digest(frozen)!==s.run.contractHash||frozen.project?.id!==s.project.id||frozen.project.appId!==s.project.appId)throw Error('Frozen recovery contract changed');
+      await assertRunBuild(this.store,selected,s.run,frozen);
       if(!s.driver.reconnect)throw new Error('该驱动不支持受控重连');
       s.recoveryRequired=true;await this.store.event(id,'recovery_started',{replaysActions:false});
-      const before=await s.driver.appIdentity?.(s.project.appId);
-      if(before&&digest(before)!==digest(frozen.appIdentity))throw new Error('被测 App 版本发生变化；必须创建新运行');
-      await s.driver.reconnect(s.project.appId);await s.proxy?.verify();
+      const verifyIdentity=async()=>{
+        const actual=await s.driver.appIdentity?.(s.project.appId,selected.buildBinding?{strong:true}:undefined);
+        if(selected.buildBinding)assertInstalledBuild(selected.buildBinding,s.run.device,actual);
+        if(actual&&digest(actual)!==digest(frozen.appIdentity))throw new Error('被测 App 身份发生变化；必须创建新运行');
+      };
+      await verifyIdentity();
+      await s.driver.reconnect(s.project.appId);
+      await verifyIdentity();await s.proxy?.verify();
       const fresh=await this.capture(id,s.driver,true);
       if(![s.project.appId,...(s.project.allowedAppIds??[])].includes(fresh.appId)||fresh.treeError)throw new Error('重连后页面身份或界面树无法确认');
-      const after=await s.driver.appIdentity?.(s.project.appId);
-      if(after&&digest(after)!==digest(frozen.appIdentity))throw new Error('重连期间 App 版本变化；必须创建新运行');
       s.observation=fresh;await this.store.event(id,'recovery_observed',{observationId:fresh.id,replaysActions:false,needsPostconditionCheck:true});s.recoveryRequired=false;
       return{observation:this.publicObservation(fresh,id),needsPostconditionCheck:true,message:'仅恢复连接并重新取证。检查上次动作结果，再决定后续步骤；没有重放动作。'};
     }catch(e){await this.store.event(id,'recovery_failed',{error:String(e),replaysActions:false});throw e;}finally{this.release(id,s);}
@@ -462,7 +494,7 @@ export class HostSessions {
   async acknowledgeFileMutation(id:string,mutationId:string,acceptUnknown:true){
     const s=this.get(id);this.assertOwner(s);AppFileMutationId.parse(mutationId);
     if(acceptUnknown!==true)throw new ActionRejectedError('确认需明确 acceptUnknown:true');
-    if(s.busy||s.finalizing||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');
+    if(s.busy||s.finalizing||s.cancelReason&&!s.cleanupOnly)throw new ActionRejectedError('设备正在执行操作或结束');
     if(!s.driver.acknowledgeFileMutation)throw new ActionRejectedError('当前设备没有文件修改撤销确认通道');s.busy=true;
     try{
       await this.store.event(id,'app_files_ack_intent',{mutationId,acceptUnknown});
@@ -476,7 +508,7 @@ export class HostSessions {
     const s=this.get(id);this.assertOwner(s);const scope={deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform},store=new AppFileSourceStore(scope);
     const request=operation==='begin'?AppFileSourceSpec.parse(input):operation==='write'?AppFileSourceChunk.parse(input):z.object({sourceId:AppFileSourceId}).strict().parse(input);
     if(operation==='status')return{source:await store.status(request.sourceId)};
-    if(s.busy||s.finalizing||s.cleanupOnly||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');s.busy=true;
+    if(s.busy||s.finalizing||(s.cleanupOnly||s.cancelReason)&&!(s.cleanupOnly&&operation==='remove'))throw new ActionRejectedError('设备正在执行操作或结束');s.busy=true;
     try{await this.store.event(id,'app_file_source_intent',{operation,sourceId:request.sourceId});
       const source=operation==='begin'?await store.begin(AppFileSourceSpec.parse(request)):operation==='write'?await store.write(AppFileSourceChunk.parse(request)):operation==='seal'?await store.seal(request.sourceId):await(async()=>{if((await new AppFilePushLedger(scope).pending()).some(v=>v.request.sourceId===request.sourceId))throw new ActionRejectedError('先核对并确认使用此源文件的未知上传');return store.remove(request.sourceId);})();
       await this.store.event(id,'app_file_source_result',{operation,source});return source;
@@ -498,11 +530,11 @@ export class HostSessions {
     const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(!s.driver.filePushOutcome)throw new ActionRejectedError('当前设备没有上传回执查询');const raw=await s.driver.filePushOutcome(s.project.appId,transferId),outcome=raw?validateAppFilePushOutcome(raw,{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform}):undefined;if(outcome&&outcome.request.transferId!==transferId)throw Error('上传回执编号不匹配');return{outcome};
   }
   async acknowledgeFilePush(id:string,transferId:string,acceptUnknown:true){
-    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(acceptUnknown!==true)throw new ActionRejectedError('确认需明确 acceptUnknown:true');if(s.busy||s.finalizing||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.acknowledgeFilePush)throw new ActionRejectedError('当前设备没有上传撤销确认');s.busy=true;
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(acceptUnknown!==true)throw new ActionRejectedError('确认需明确 acceptUnknown:true');if(s.busy||s.finalizing||s.cancelReason&&!s.cleanupOnly)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.acknowledgeFilePush)throw new ActionRejectedError('当前设备没有上传撤销确认');s.busy=true;
     try{await this.store.event(id,'app_file_push_ack_intent',{transferId,acceptUnknown});const outcome=validateAppFilePushOutcome(await s.driver.acknowledgeFilePush(s.project.appId,transferId,acceptUnknown),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform});if(outcome.request.transferId!==transferId||!outcome.acknowledgedAt)throw Error('上传确认回执不匹配');await this.store.event(id,'app_file_push_ack_result',{outcome});return outcome;}catch(error){if(!(error instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,'app_file_push_ack_error',{transferId,error:String(error)});throw error;}finally{this.release(id,s);}
   }
   async cleanupFilePush(id:string,transferId:string){
-    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(s.busy||s.finalizing||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.cleanupFilePush)throw new ActionRejectedError('当前设备没有上传产物清理');s.busy=true;
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(s.busy||s.finalizing||s.cancelReason&&!s.cleanupOnly)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.cleanupFilePush)throw new ActionRejectedError('当前设备没有上传产物清理');s.busy=true;
     try{await this.store.event(id,'app_file_push_cleanup_intent',{transferId});const outcome=validateAppFilePushOutcome(await s.driver.cleanupFilePush(s.project.appId,transferId),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform});if(outcome.request.transferId!==transferId||!outcome.artifactsRemovedAt)throw Error('上传清理回执不匹配');await this.store.event(id,'app_file_push_cleanup_result',{outcome});return outcome;}catch(error){if(!(error instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,'app_file_push_cleanup_error',{transferId,error:String(error)});throw error;}finally{this.release(id,s);}
   }
   async pullFile(id:string,input:unknown){
@@ -542,7 +574,7 @@ export class HostSessions {
   }
   async acknowledgeFilePull(id:string,transferId:string,acceptUnknown:true){
     const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(acceptUnknown!==true)throw new ActionRejectedError('确认需明确 acceptUnknown:true');
-    if(s.busy||s.finalizing||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.acknowledgeFilePull)throw new ActionRejectedError('当前设备没有完整拉取撤销确认通道');s.busy=true;
+    if(s.busy||s.finalizing||s.cancelReason&&!s.cleanupOnly)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.acknowledgeFilePull)throw new ActionRejectedError('当前设备没有完整拉取撤销确认通道');s.busy=true;
     try{await this.store.event(id,'app_file_pull_ack_intent',{transferId,acceptUnknown});const outcome=validateAppFilePullOutcome(await s.driver.acknowledgeFilePull(s.project.appId,transferId,acceptUnknown),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform});
       if(outcome.request.transferId!==transferId||!outcome.acknowledgedAt)throw Error('拉取确认回执不匹配或未保留原结果');await this.store.event(id,'app_file_pull_ack_result',{outcome});return outcome;
     }catch(error){if(!(error instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,'app_file_pull_ack_error',{transferId,error:String(error)});throw error;}finally{this.release(id,s);}
@@ -575,7 +607,7 @@ export class HostSessions {
     finally{signal?.removeEventListener('abort',cancel);if(s.readAbort===abort)s.readAbort=undefined;this.release(id,s);}
   }
   async removeFilePullArtifact(id:string,transferId:string){
-    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(s.busy||s.finalizing||s.cancelReason)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.removeFilePullArtifact)throw new ActionRejectedError('当前设备没有完整拉取产物清理通道');s.busy=true;
+    const s=this.get(id);this.assertOwner(s);AppFileTransferId.parse(transferId);if(s.busy||s.finalizing||s.cancelReason&&!s.cleanupOnly)throw new ActionRejectedError('设备正在执行操作或结束');if(!s.driver.removeFilePullArtifact)throw new ActionRejectedError('当前设备没有完整拉取产物清理通道');s.busy=true;
     try{await this.store.event(id,'app_file_pull_remove_intent',{transferId});const outcome=validateAppFilePullOutcome(await s.driver.removeFilePullArtifact(s.project.appId,transferId),{deviceId:s.driver.device.id,appId:s.project.appId,platform:s.driver.device.platform});
       if(outcome.request.transferId!==transferId||!outcome.artifactRemovedAt)throw Error('拉取清理回执不匹配或未保留原结果');await this.store.event(id,'app_file_pull_remove_result',{outcome});return outcome;
     }catch(error){if(!(error instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,'app_file_pull_remove_error',{transferId,error:String(error)});throw error;}finally{this.release(id,s);}
@@ -585,7 +617,7 @@ export class HostSessions {
     const s=this.get(id);this.assertOwner(s);
     if(preparing)this.assertObservable(s);
     if(s.busy||s.finalizing)throw new ActionRejectedError('设备正在执行操作或结束');
-    if(s.cancelReason)throw new ActionRejectedError(s.cancelReason);
+    if(s.cancelReason&&(preparing||!s.cleanupOnly))throw new ActionRejectedError(s.cancelReason);
     if(preparing&&s.recoveryRequired)throw new ActionRejectedError('先释放文件工具，再恢复连接并核对现场');
     const options=AppFilePreparationOptions.parse(input);
     if(preparing?!s.driver.prepareFiles:!s.driver.releaseFiles)throw new ActionRejectedError('当前设备没有显式 App 文件工具生命周期');

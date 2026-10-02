@@ -1,3 +1,5 @@
+import {ExecutionModeSchema,executionMode,type ExecutionMode} from './external-host.js';
+import {resolveBuildSelection,freezeBuildSelection,validateOwnerBuild,readBuildSelection,sameBuildSelection,assertRunBuild,type BuildSelection} from './app-build-binding.js';
 import {RegressionDevicesSchema} from './regression-devices.js';
 import {z} from 'zod';
 import {CodexVisualReviewer} from './visual-review.js';
@@ -11,14 +13,19 @@ import type {Missions} from './missions.js';
 import type {HostSessions} from './sessions.js';
 import {recordReplay,runReplay,replayOutcome,canReplanUnstartedReplay} from './verified-replay.js';
 
-export interface VersionRun {
- id:string;workId:string;projectId:string;referenceMissionId:string;devices:Device[];candidateBuildId?:string;gaps:string[];
+export interface VersionRun extends BuildSelection {
+ id:string;workId:string;projectId:string;executionMode?:ExecutionMode;referenceMissionId:string;devices:Device[];candidateBuildId?:string;gaps:string[];
  createdAt:string;endedAt?:string;status:'running'|'completed'|'blocked'|'cancelled';
  stage:string;verdict:string;summary?:string;missionIds:string[];rows:any[];
 }
-async function snapshots(store:Store,missionId:string){
+async function snapshots(store:Store,missionId:string,expected?:BuildSelection){
  const m=await store.get<Mission>('missions',missionId);if(!m.executionPackageId)throw Error('参考任务还没有固定用例和数据');
+ const selected=await validateOwnerBuild(store,m);if(expected)sameBuildSelection(selected,expected);
  const pkg=await readExecution(store,m.executionPackageId),rows=[],allRuns=await Promise.all(m.runIds.map(k=>store.get<RunRecord>('runs',k)));
+ for(const run of allRuns){
+  if(run.projectId!==m.projectId)throw Error('Mission run App build project mismatch');
+  await assertRunBuild(store,selected,run,await store.get(`runs/${run.id}`,'contract'),!run.results.length);
+ }
  for(const caseDef of pkg.suite.cases){
   const variants=pkg.scenarios.filter(s=>s.caseIds.includes(caseDef.id));
   for(const scenario of variants.length?variants:[undefined]){
@@ -50,8 +57,8 @@ async function snapshots(store:Store,missionId:string){
  }
  return{mission:m,package:pkg,rows};
 }
-export async function compareMissionRuns(store:Store,referenceMissionId:string,candidateIds:string[]){
- const reference=await snapshots(store,referenceMissionId),candidates=await Promise.all(candidateIds.map(k=>snapshots(store,k)));
+export async function compareMissionRuns(store:Store,referenceMissionId:string,candidateIds:string[],candidateSelection?:BuildSelection){
+ const reference=await snapshots(store,referenceMissionId),candidates=await Promise.all(candidateIds.map(k=>snapshots(store,k,candidateSelection)));
  const rows=[];
  for(const old of reference.rows){
   const matches=candidates.flatMap(c=>c.rows.filter(row=>row.key===old.key&&row.caseHash===old.caseHash));
@@ -83,13 +90,28 @@ export async function compareMissionRuns(store:Store,referenceMissionId:string,c
 export class VersionRuns {
  private active=new Map<string,{cancelled:boolean;done:Promise<void>;missions:Set<string>;runs:Set<string>;review?:AbortController}>();
  constructor(private store:Store,private missions:Missions,private sessions?:HostSessions){}
+ private async candidateSelection(record:VersionRun){
+  const selected=await validateOwnerBuild(this.store,record);
+  sameBuildSelection({buildId:record.candidateBuildId,buildBinding:record.buildBinding},selected);
+  const work=await this.store.get<any>('test-works',record.workId);
+  if(work.projectId!==record.projectId)throw Error('Candidate work/project mismatch');
+  const candidate=await validateOwnerBuild(this.store,{id:work.id+'_candidate',projectId:work.projectId,buildId:work.candidateBuildId,buildBinding:work.candidateBuildBinding});
+  sameBuildSelection(candidate,selected);return selected;
+ }
  async start(input:any){
-  const v=z.object({workId:z.string(),referenceMissionId:z.string(),candidateBuildId:z.string().optional(),devices:RegressionDevicesSchema,allowAccountActions:z.boolean().default(false)}).strict().parse(input);
+  const v=z.object({workId:z.string(),executionMode:ExecutionModeSchema.optional(),referenceMissionId:z.string(),candidateBuildId:z.string().optional(),devices:RegressionDevicesSchema,allowAccountActions:z.boolean().default(false)}).strict().parse(input);
   const reference=await snapshots(this.store,v.referenceMissionId);
   if(['running','waiting_device'].includes(reference.mission.status))throw Error('参考任务仍在执行');
   if(v.devices.some(d=>d.platform!==reference.package.target.platform||d.status!=='device'))throw Error('回归设备的平台或连接状态不匹配');
   if(reference.package.allowAccountActions&&(!v.allowAccountActions||v.devices.some(d=>d.id!==reference.mission.device?.id)))throw Error('账号操作只能在原先授权的测试设备复测');
-  const record:VersionRun={id:id('versions'),workId:v.workId,projectId:reference.mission.projectId,referenceMissionId:v.referenceMissionId,devices:v.devices,candidateBuildId:v.candidateBuildId,gaps:reference.mission.gaps??[],createdAt:new Date().toISOString(),status:'running',stage:'preparing',verdict:'inconclusive',missionIds:[],rows:[]};
+  const project=await this.store.get<Project>('projects',reference.mission.projectId),selected=await resolveBuildSelection(this.store,project,v.candidateBuildId);
+  const work=await this.store.get<any>('test-works',v.workId);
+  if(work.projectId!==project.id)throw Error('Version work/project mismatch');
+  sameBuildSelection(await validateOwnerBuild(this.store,work),await validateOwnerBuild(this.store,reference.mission));
+  sameBuildSelection(selected,await validateOwnerBuild(this.store,{id:work.id+'_candidate',projectId:work.projectId,buildId:work.candidateBuildId,buildBinding:work.candidateBuildBinding}));
+  const record:VersionRun={...selected,executionMode:executionMode(v.executionMode,reference.mission.executionMode),id:id('versions'),workId:v.workId,projectId:reference.mission.projectId,referenceMissionId:v.referenceMissionId,devices:v.devices,candidateBuildId:v.candidateBuildId,gaps:reference.mission.gaps??[],createdAt:new Date().toISOString(),status:'running',stage:'preparing',verdict:'inconclusive',missionIds:[],rows:[]};
+  await freezeBuildSelection(this.store,record.id,selected);
+  for(let index=0;index<record.devices.length;index++)await freezeBuildSelection(this.store,record.id+'-lane-'+index,selected);
   await this.store.put('version-runs',record.id,record,true);
   const state={cancelled:false,done:Promise.resolve(),missions:new Set<string>(),runs:new Set<string>()};this.active.set(record.id,state);
   state.done=this.execute(record,state,v.allowAccountActions).finally(()=>this.active.delete(record.id));return structuredClone(record);
@@ -98,11 +120,15 @@ export class VersionRuns {
   let writes=Promise.resolve();
   const save=()=>{const snapshot=structuredClone(record);const next=writes.then(()=>this.store.put('version-runs',record.id,snapshot));writes=next.catch(()=>{});return next;};
   try{
+   await this.candidateSelection(record);
    const reference=await snapshots(this.store,record.referenceMissionId),cases=reference.package.suite.cases;
+   sameBuildSelection(await validateOwnerBuild(this.store,await this.store.get<any>('test-works',record.workId)),await validateOwnerBuild(this.store,reference.mission));
    // Unknown or shared state stays exclusive. Only proven independent cases are distributed.
    const independent=cases.filter(c=>c.resourceKeys?.length===0&&c.resourceBasis),exclusive=cases.filter(c=>!independent.includes(c));
    const execute=async(device:Device,caseIds:string[])=>{
     if(!caseIds.length||state.cancelled)return;
+    const candidate=await this.candidateSelection(record);
+    await readBuildSelection(this.store,{...candidate,id:record.id+'-lane-'+record.devices.findIndex(d=>d.id===device.id)});
     if(this.sessions&&!allowAccountActions){
      const paths=[];
      for(const row of reference.rows.filter(r=>caseIds.includes(r.caseId))){
@@ -110,16 +136,19 @@ export class VersionRuns {
       try{paths.push(await recordReplay(this.store,previous.runId));}catch{break;}
      }
      if(paths.length===reference.rows.filter(r=>caseIds.includes(r.caseId)).length&&paths.length){
-      const fast:Mission={...reference.mission,id:id('mission'),workId:record.workId,ownerPid:process.pid,device,createdAt:new Date().toISOString(),status:'running',stage:'verifying',taskIds:[],discoveryRunIds:[],runIds:[],timeline:[],parentMissionId:reference.mission.id,summary:'直接执行已验证的语义路径，重新核对全部检查',verdict:'inconclusive'};delete fast.endedAt;delete fast.activeTaskId;
+      const {buildId:_referenceBuildId,buildBinding:_referenceBuildBinding,...referenceMission}=reference.mission;
+      const fast:Mission={...referenceMission,...candidate,executionMode:executionMode(record.executionMode),id:id('mission'),workId:record.workId,ownerPid:process.pid,device,createdAt:new Date().toISOString(),status:'running',stage:'verifying',taskIds:[],discoveryRunIds:[],runIds:[],timeline:[],parentMissionId:reference.mission.id,summary:'直接执行已验证的语义路径，重新核对全部检查',verdict:'inconclusive'};delete fast.endedAt;delete fast.activeTaskId;
+      await freezeBuildSelection(this.store,fast.id,candidate);
       record.missionIds.push(fast.id);await this.store.put('missions',fast.id,fast,true);await save();
       let replan=false;
       try{
        for(const replay of paths){
         if(state.cancelled)break;
-        const run=await runReplay(this.store,this.sessions,replay.id,device,false,async r=>{state.runs.add(r.id);fast.runIds.push(r.id);await this.store.put('missions',fast.id,fast);if(state.cancelled)throw Error('用户已暂停');});state.runs.delete(run.id);
+        const run=await runReplay(this.store,this.sessions,replay.id,device,false,async r=>{state.runs.add(r.id);fast.runIds.push(r.id);await this.store.put('missions',fast.id,fast);if(state.cancelled)throw Error('用户已暂停');},{executionMode:executionMode(record.executionMode),candidateSelection:candidate});state.runs.delete(run.id);
         if(fast.runIds.length===1&&!state.cancelled&&canReplanUnstartedReplay(run,await this.store.events(run.id))){replan=true;await this.store.event(run.id,'replay_handoff',{reason:'初始定位未派发动作，清理完成，转入原冻结用例的智能执行',referenceMissionId:record.referenceMissionId,caseIds});break;}
        }
        const results=await Promise.all(fast.runIds.map(k=>this.store.get<RunRecord>('runs',k)));
+       for(const run of results)await assertRunBuild(this.store,candidate,run,await this.store.get(`runs/${run.id}`,'contract'),!run.results.length);
        Object.assign(fast,replayOutcome(results,paths.length,state.cancelled));
       }catch(error){fast.status='blocked';fast.summary='快速路径中断，保留现场：'+String(error);const results=await Promise.all(fast.runIds.map(k=>this.store.get<RunRecord>('runs',k)));fast.verdict=results.some(r=>r.verdict==='failed')?'failed':'inconclusive';}
       finally{if(caseIds.length!==cases.length&&fast.verdict==='passed'){fast.verdict='inconclusive';fast.summary='本设备只执行分配的检查；完整结果见版本回归任务';}fast.endedAt=new Date().toISOString();await this.store.put('missions',fast.id,fast);}
@@ -127,12 +156,15 @@ export class VersionRuns {
      }
     }
     if(state.cancelled)return;
-    const child=await this.missions.replay(record.referenceMissionId,device,{caseIds,allowAccountActions,workId:record.workId});
+    const child=await this.missions.replay(record.referenceMissionId,device,{executionMode:executionMode(record.executionMode),caseIds,allowAccountActions,workId:record.workId,buildId:candidate.buildId??null});
+    // Child creation has already started work. Own it before any fallible
+    // receipt/selection validation so the error path can cancel and drain it.
     record.missionIds.push(child.id);state.missions.add(child.id);await save();
+    sameBuildSelection(await validateOwnerBuild(this.store,child),candidate);
     if(state.cancelled)await this.missions.cancel(child.id).catch(()=>{});
     await this.missions.wait(child.id);state.missions.delete(child.id);
    };
-   if(record.candidateBuildId){record.stage='installing';await save();for(const device of record.devices){if(state.cancelled)break;const busy=(await this.store.list<Mission>('missions')).some(m=>m.status==='running'&&m.device?.id===device.id);if(busy)throw Error('设备仍有其他自动验证，未安装测试包');await installAppBuild(this.store,record.candidateBuildId,record.projectId,device);}}
+   if(record.candidateBuildId){record.stage='installing';await save();for(const device of record.devices){if(state.cancelled)break;const busy=(await this.store.list<Mission>('missions')).some(m=>m.status==='running'&&m.device?.id===device.id);if(busy)throw Error('设备仍有其他自动验证，未安装测试包');const candidate=await this.candidateSelection(record);await installAppBuild(this.store,candidate.buildId!,record.projectId,device);}}
    record.stage='executing';await save();
    await execute(record.devices[0]!,exclusive.map(c=>c.id));
    if(!state.cancelled){
@@ -141,10 +173,14 @@ export class VersionRuns {
     const failures=outcomes.flatMap((outcome,index)=>outcome.status==='rejected'?[`${record.devices[index]!.id}: ${outcome.reason instanceof Error?outcome.reason.message:String(outcome.reason)}`]:[]);
     if(failures.length)throw Error('回归设备执行失败：'+failures.join('；'));
    }
-   record.stage='comparing';record.rows=await compareMissionRuns(this.store,record.referenceMissionId,record.missionIds);await save();
+   record.stage='comparing';record.rows=await compareMissionRuns(this.store,record.referenceMissionId,record.missionIds,await this.candidateSelection(record));await save();
    for(const row of record.rows){
     if(state.cancelled)break;
     if(row.status!=='review_required')continue;
+    if(record.executionMode==='external'){
+     row.reasons.push('External visual review required; no managed reviewer invoked');
+     await save();continue;
+    }
     for(const check of row.checkpoints){
      if(state.cancelled)break;
      if(!check.visual||!check.comparable||!check.changed)continue;
@@ -164,7 +200,7 @@ export class VersionRuns {
   }catch(e){
    for(const key of state.missions)await this.missions.cancel(key).catch(()=>{});
    record.status=state.cancelled?'cancelled':'blocked';record.summary=e instanceof Error?e.message:String(e);
-   try{record.rows=await compareMissionRuns(this.store,record.referenceMissionId,record.missionIds);if(record.rows.some(r=>r.status==='failed'))record.verdict='failed';}catch{}
+   try{record.rows=await compareMissionRuns(this.store,record.referenceMissionId,record.missionIds,await this.candidateSelection(record));if(record.rows.some(r=>r.status==='failed'))record.verdict='failed';}catch{}
   }finally{record.endedAt=new Date().toISOString();record.stage='finished';await save();}
  }
  async cancel(key:string){const state=this.active.get(key);if(!state)throw Error('版本任务已经结束');state.cancelled=true;state.review?.abort();await Promise.all([...state.missions].map(k=>this.missions.cancel(k).catch(()=>{})).concat([...state.runs].map(k=>this.sessions?.cancel(k,'用户停止版本回归').then(()=>{}).catch(()=>{})??Promise.resolve())));await state.done;return this.store.get('version-runs',key);}

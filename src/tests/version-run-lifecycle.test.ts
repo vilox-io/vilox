@@ -7,6 +7,7 @@ import {Store} from '../store.js';
 import {ProjectSchema,SuiteSchema} from '../contracts.js';
 import {freezeExecution} from '../execution-package.js';
 import {VersionRuns} from '../version-runs.js';
+import {seedVersionWork} from './support/selected-build-fixtures.js';
 const gate=()=>{let release!:()=>void;const promise=new Promise<void>(resolve=>{release=resolve});return{promise,release}};
 async function fixture(){
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-version-lifecycle-')),store=new Store(root);
@@ -18,6 +19,7 @@ async function fixture(){
  const pkg=await freezeExecution(store,project,'s',suite,[],false,false);
  const reference={id:'reference',projectId:'p',executionPackageId:pkg.id,runIds:[],status:'completed',gaps:[]};
  await store.put('missions','reference',reference);
+ await seedVersionWork(store,'w',project.id);
  return{root,store,reference};
 }
 test('a failed lane cannot finish the regression while another independent lane still owns work',async()=>{
@@ -25,7 +27,7 @@ test('a failed lane cannot finish the regression while another independent lane 
  const failed=gate(),started=gate(),finish=gate();let finished=false;
  const missions={replay:async(_key:string,device:any)=>{
   if(device.id==='sim-a'){failed.release();throw Error('first lane failure')}
-  await store.put('missions','child',{...reference,id:'child'});return{id:'child'};
+  const child={...reference,id:'child'};await store.put('missions','child',child);return child;
  },wait:async()=>{started.release();await finish.promise;finished=true},cancel:async()=>{finish.release()}};
  const versions=new VersionRuns(store,missions as any);
  try{
@@ -48,7 +50,7 @@ test('stop during child creation waits for registration and child cleanup before
  const launching=gate(),launch=gate(),cancelling=gate(),cleanup=gate();let cancelCalls=0;
  const missions={replay:async()=>{
   launching.release();await launch.promise;
-  await store.put('missions','late-child',{...reference,id:'late-child',status:'running'});return{id:'late-child'};
+  const child={...reference,id:'late-child',status:'running'};await store.put('missions','late-child',child);return child;
  },cancel:async(key:string)=>{assert.equal(key,'late-child');cancelCalls++;cancelling.release();await cleanup.promise;await store.put('missions','late-child',{...reference,id:'late-child',status:'cancelled'})},wait:async()=>{await cleanup.promise}};
  const versions=new VersionRuns(store,missions as any);
  try{
