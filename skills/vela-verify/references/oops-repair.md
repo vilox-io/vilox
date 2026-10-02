@@ -1,0 +1,10 @@
+## Source repair and regression
+
+When the user asks to fix a failed verification, use `vela_repair` outside all verification task claims. Its `request.operation: "prepare"` takes the original `workId`, owned `referenceMissionId`, and `authorizeSourceEdits: true` only for an authorized source repair. Keep the returned `repairClaimToken` private and separate from test claims. Load and execute the exact installed OOPS `ad-cyborg-fix-bug` owner in this conversation; do not launch a different model. The returned dispatch is an instruction to invoke that owner, not evidence that it ran.
+
+Follow the installed runtime's `docs/OOPS_REPAIR.md` and returned contracts. Diagnose from original evidence, repair only the authorized checkout, and review the final diff. Use `get.currentSource` to bind the repair report to the actual after-source fingerprint. Write reports outside the source checkout. Return the OOPS Artifact Handoff with `input_refs[].content_sha256` bound to the prepare input; submit it through `record`. A blocked/non-product diagnosis is valid and must not be converted into a fake patch.
+
+Obtain the candidate through the authorized repository/build workflow, import the exact artifact, and bind its hash/source fingerprint to the actual build evidence. With package/device installation and execution authorization, call `verify` using the repair token, candidate ID, build receipt, selected devices and `authorizeInstallAndRun: true`. Continue the returned regression work in external mode, claiming each new task separately. It reuses the original frozen checks; do not change them to fit the repair. Repeated verify must inspect the original work, never replay an uncertain install. Build provenance remains host-attested; only actual regression results can establish device acceptance. Git delivery and publication are separate.
+
+If this connected runtime does not advertise `vela_repair`, it has not been upgraded to the repair interface. Do not pretend the loop is active or bypass the runtime identity check.
+

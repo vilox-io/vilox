@@ -1,0 +1,4 @@
+interface:
+  display_name: "移动验证流程"
+  short_description: "根据需求准备并执行移动 App 验证、对比版本、保留证据和衔接问题回归"
+  default_prompt: "使用 $vela-verify 验证我的移动 App，保留原始预期、版本信息和设备证据。"
