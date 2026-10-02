@@ -7,11 +7,11 @@ import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {startServer} from '../server.js';
 import {taskMethods} from '../task-methods.js';
 
-async function connect(root:string,taskId?:string){
+async function connect(root:string,taskId?:string,profile='generic'){
  const env=Object.fromEntries(Object.entries(process.env).filter((entry):entry is [string,string]=>entry[1]!==undefined&&entry[0]!=='MTEST_TASK_ID'));
  if(taskId)env.MTEST_TASK_ID=taskId;
  const client=new Client({name:'vela-task-catalog-test',version:'1'});
- try{await client.connect(new StdioClientTransport({command:process.execPath,args:[path.resolve(import.meta.dirname,'../cli.js'),'--home',root,'mcp'],env,stderr:'pipe'}));return client;}
+ try{await client.connect(new StdioClientTransport({command:process.execPath,args:[path.resolve(import.meta.dirname,'../cli.js'),'--home',root,'mcp','--profile',profile],env,stderr:'pipe'}));return client;}
  catch(error){await client.close();throw error;}
 }
 test('MCP advertises phase tools while backend authorization still checks every request',async()=>{
@@ -19,15 +19,20 @@ test('MCP advertises phase tools while backend authorization still checks every 
  const clients:Client[]=[];
  try{
   const full=await connect(root);clients.push(full);const all=(await full.listTools()).tools;
-  assert.equal(all.find(t=>t.name==='vela_files')?.annotations?.readOnlyHint,true);for(const name of ['vela_files_prepare','vela_files_release'])assert.equal(all.find(t=>t.name===name)?.annotations?.readOnlyHint,false);
+  const domain=await connect(root,undefined,'bilibili');
+  try{const expanded=(await domain.listTools()).tools;assert.equal(expanded.length,65);assert.ok(expanded.some(t=>t.name==='vela_placement_fixture'));}finally{await domain.close();}
+  assert.ok(!all.some(t=>t.name.includes('_ad_')||t.name.endsWith('_fixture')));
+  assert.equal(all.length,56,'generic catalog: context proxies removed, files consolidated, business adapter opt-in');
+  assert.ok(!all.some(t=>t.name.startsWith('vela_context_')||t.name.startsWith('vela_files_')));
+  assert.equal(all.find(t=>t.name==='vela_files')?.annotations?.readOnlyHint,true);for(const name of ['vela_file_control','vela_file_source','vela_file_upload','vela_file_download'])assert.equal(all.find(t=>t.name===name)?.annotations?.readOnlyHint,false);
   assert.equal(all.find(t=>t.name==='vela_import_app_build')?.annotations?.readOnlyHint,false);
   const stats:{kind:string;count:number;bytes:number}[]=[{kind:'unscoped',count:all.length,bytes:Buffer.byteLength(JSON.stringify(all))}];
   const expected={
-   analyze:{yes:['vela_save_analysis','vela_read_source','vela_source_image'],no:['vela_save_suite','vela_start_case','vela_batch','vela_image','vela_files_prepare','vela_files_release']},
-   plan:{yes:['vela_save_suite','vela_read_source','vela_source_image'],no:['vela_save_analysis','vela_start_case','vela_batch','vela_image','vela_files_prepare','vela_files_release']},
-   variants:{yes:['vela_create_scenario','vela_read_source'],no:['vela_save_analysis','vela_save_suite','vela_start_case','vela_batch','vela_files_prepare','vela_files_release']},
-   discover:{yes:['vela_observe','vela_batch','vela_image','vela_files_prepare','vela_files_release'],no:['vela_save_analysis','vela_save_suite','vela_start_case']},
-   run:{yes:['vela_start_case','vela_check','vela_batch','vela_image','vela_files_prepare','vela_files_release'],no:['vela_save_analysis','vela_save_suite','vela_create_scenario']},
+   analyze:{yes:['vela_save_analysis','vela_read_source','vela_source_image'],no:['vela_save_suite','vela_start_case','vela_batch','vela_image','vela_file_control','vela_file_source','vela_file_upload','vela_file_download']},
+   plan:{yes:['vela_save_suite','vela_read_source','vela_source_image'],no:['vela_save_analysis','vela_start_case','vela_batch','vela_image','vela_file_control','vela_file_source','vela_file_upload','vela_file_download']},
+   variants:{yes:['vela_create_scenario','vela_read_source'],no:['vela_save_analysis','vela_save_suite','vela_start_case','vela_batch','vela_file_control','vela_file_source','vela_file_upload','vela_file_download']},
+   discover:{yes:['vela_observe','vela_batch','vela_image','vela_file_control','vela_file_source','vela_file_upload','vela_file_download'],no:['vela_save_analysis','vela_save_suite','vela_start_case']},
+   run:{yes:['vela_start_case','vela_check','vela_batch','vela_image','vela_file_control','vela_file_source','vela_file_upload','vela_file_download'],no:['vela_save_analysis','vela_save_suite','vela_create_scenario']},
   };
   for(const [kind,{yes,no}] of Object.entries(expected)){
    await store.put('tasks',kind,{id:kind,ownerPid:process.pid,status:'running',kind,sourceId:'source',projectId:'project',ownedRunIds:['own']});
@@ -41,6 +46,25 @@ test('MCP advertises phase tools while backend authorization still checks every 
   }
   await assert.rejects(app.service.call('session.act',{_taskId:'plan',runId:'own'}),/授权范围/,'hiding a tool is not the authorization guard');
   await assert.rejects(app.service.call('app.build.import',{_taskId:'plan',projectId:'project',path:'/must-not-read.app'}),/授权范围/,'analysis/planning cannot import packages through a hidden method');
+  const run=clients[5]!,calls:string[]=[];
+  await store.put('runs','own',{id:'own',projectId:'project'});
+  await store.put('runs','foreign',{id:'foreign',projectId:'project'});
+  app.service.sessions.pendingFileMutations=async runId=>{calls.push(runId);return [] as any;};
+  const pending={operation:'session.files.pending',runId:'own'};
+  const inspected=await run.callTool({name:'vela_file_control',arguments:{request:pending}});
+  assert.equal(inspected.isError,undefined,JSON.stringify(inspected));
+  assert.deepEqual(calls,['own']);
+  for(const request of [
+    {...pending,runId:'foreign'},
+    {...pending,operation:'session.files.push.pending'},
+    {...pending,_taskId:'another'},
+    {...pending,unexpected:'must-not-strip'},
+    {operation:'session.files.ack',runId:'own',mutationId:'mutation_'+'a'.repeat(32),acceptUnknown:false},
+  ])assert.equal((await run.callTool({name:'vela_file_control',arguments:{request}})).isError,true);
+  assert.deepEqual(calls,['own'],'invalid and cross-run operations must not reach the original backend');
+  await store.put('tasks','run',{...(await store.get<any>('tasks','run')),status:'completed'});
+  assert.equal((await run.callTool({name:'vela_file_control',arguments:{request:pending}})).isError,true);
+  assert.deepEqual(calls,['own'],'closed tasks cannot use the merged entry');
   await store.put('sources','source',{images:{'fixture.png':Buffer.from('owned source image').toString('base64')}});
   const plan=clients[2]!;
   assert.equal((await plan.callTool({name:'vela_source_image',arguments:{sourceId:'source',image:'fixture.png'}})).isError,undefined);

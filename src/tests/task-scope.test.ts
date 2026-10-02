@@ -52,7 +52,7 @@ test('suite-driven variants cannot bind missing or unrelated cases',async()=>{
  await assert.rejects(authorizeTask(store,'task','scenario.create',{projectId:'p',caseIds:['other']}),/绑定/);
  const input:any={projectId:'p',caseIds:['c'],rules:[{id:'changed'}]};await authorizeTask(store,'task','scenario.create',input);assert.deepEqual(input.rules,[{id:'baseline'}]);
  await authorizeTask(store,'task','research.snapshot',{});
- await authorizeTask(store,'task','context.route',{operation:'route',query:'框下'});
+ await assert.rejects(authorizeTask(store,'task','context.route',{operation:'route',query:'框下'}),/授权范围/);
  await assert.rejects(authorizeTask(store,'task','research.save',{analysis:{}}),/授权范围/);
  await assert.rejects(authorizeTask(store,'task','session.act',{runId:'foreign'}),/授权范围/);
 });

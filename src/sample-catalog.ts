@@ -6,7 +6,7 @@ import type {Project} from './contracts.js';
 import {getField} from './scenarios.js';
 import {stringifyExactJSON} from './exact-json.js';
 export async function importSample(store:Store,input:any){
- const v=z.object({projectId:z.string(),name:z.string().min(1),text:z.string(),source:z.string().default('local-file')}).strict().parse(input);const project=requireBilibili(await store.get<Project>('projects',v.projectId));
+ const v=z.object({projectId:z.string(),name:z.string().min(1),text:z.string(),source:z.string().default('local-file')}).strict().parse(input);const project=await store.get<Project>('projects',v.projectId);
  if(Buffer.byteLength(v.text)>16*1024*1024)throw Error('单个样本超过16 MB');const body=parseExactJSON(v.text,false);if(!body||typeof body!=='object')throw Error('样本需要 JSON 对象或数组');
  const hash=bytesHash(Buffer.from(v.text));const previous=(await listSamples(store,v.projectId)).find(s=>s.projectId===v.projectId&&s.hash===hash&&s.name===v.name);if(previous)return summary(previous);
  const labels=v.name.replace(/\.(json|png|jpe?g)$/i,'').split('+');const card=/^card_type(\d+)$/.exec(labels[0]??'')?.[1];const declaredPlatform=labels[1];

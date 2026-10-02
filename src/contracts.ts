@@ -17,7 +17,7 @@ export const ProjectSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]+$/), name: z.string().min(1),
   appId: z.string().min(1), platform: Platform.default('android'),
   allowedAppIds:z.array(z.string().regex(/^[A-Za-z0-9_.-]+$/)).max(20).optional(),
-  repositoryPath:z.string().optional(),contextProvider:z.enum(['generic','kntr-oops']).default('generic'),
+  repositoryPath:z.string().optional(),businessProfile:z.enum(['generic','bilibili']).default('generic'),
   fixtureRoots:z.array(z.string()).max(8).default([]),
   deviceId: z.string().optional(), model: ModelConfigSchema.default(() => ModelConfigSchema.parse({})),
   schemaPath: z.string().optional(), schemaSnapshot:z.object({reference:z.string(),hash:z.string(),moduleCommits:z.record(z.string(),z.string()),failedModules:z.record(z.string(),z.string())}).optional(), context: z.string().default(''),

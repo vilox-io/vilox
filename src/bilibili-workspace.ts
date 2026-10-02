@@ -11,7 +11,7 @@ export function bilibiliTarget(project:Pick<Project,'platform'|'appId'>){return 
 export function requireBilibili(project:Project){if(!bilibiliTarget(project))throw Error('当前工作空间只支持哔哩哔哩已登记的客户端');return project}
 export async function ensureBilibiliWorkspace(store:Store){
  const projects=(await store.list<Project>('projects')).filter(bilibiliTarget);
- if(!projects.length){const p=ProjectSchema.parse({id:'bilibili-android',name:'哔哩哔哩 Android',appId:'tv.danmaku.bili',platform:'android',contextProvider:'kntr-oops'});await store.put('projects',p.id,p,true);projects.push(p)}
+ if(!projects.length){const p=ProjectSchema.parse({id:'bilibili-android',name:'哔哩哔哩 Android',appId:'tv.danmaku.bili',platform:'android',businessProfile:'bilibili'});await store.put('projects',p.id,p,true);projects.push(p)}
  return {name:'哔哩哔哩广告验证',targets:bilibiliTargets,projects};
 }
 export async function configureBilibili(store:Store,input:unknown){
@@ -20,6 +20,6 @@ export async function configureBilibili(store:Store,input:unknown){
  const existing=v.projectId?requireBilibili(await store.get<Project>('projects',v.projectId)):undefined;
  if(existing&&(existing.appId!==target.appId||existing.platform!==target.platform))throw Error('不能改变已有运行的客户端身份，请添加对应平台环境');
  if(!existing&&(await store.list<Project>('projects')).some(project=>project.platform===target.platform&&project.appId===target.appId))throw Error('该哔哩哔哩客户端环境已存在，请选择现有环境编辑');
- const project=ProjectSchema.parse({...existing,id:existing?.id??'bilibili-'+target.id,name:target.name,appId:target.appId,platform:target.platform,contextProvider:'kntr-oops',...(v.repositoryPath!==undefined?{repositoryPath:v.repositoryPath}:{}),...(v.fixtureRoots?{fixtureRoots:v.fixtureRoots}:{}),...(v.schemaPath?{schemaPath:v.schemaPath,...(v.schemaPath!==existing?.schemaPath?{schemaSnapshot:undefined}:{})}:{}),...(v.context!==undefined?{context:v.context}:{})});
+ const project=ProjectSchema.parse({...existing,id:existing?.id??'bilibili-'+target.id,name:target.name,appId:target.appId,platform:target.platform,businessProfile:'bilibili',...(v.repositoryPath!==undefined?{repositoryPath:v.repositoryPath}:{}),...(v.fixtureRoots?{fixtureRoots:v.fixtureRoots}:{}),...(v.schemaPath?{schemaPath:v.schemaPath,...(v.schemaPath!==existing?.schemaPath?{schemaSnapshot:undefined}:{})}:{}),...(v.context!==undefined?{context:v.context}:{})});
  await store.put('projects',project.id,project);return project;
 }

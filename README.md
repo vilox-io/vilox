@@ -20,6 +20,10 @@
 
 ## 启动
 
+Vela 必须搭配 OOPS 使用；OOPS 可以单独安装和使用，不依赖 Vela。先在所用编码宿主中安装并启用 `ad-cyborg-oops@personal`。Vela 桌面、工作台 CLI 和独立 CLI 在启动操作前读取宿主的实际插件状态；缺失、禁用或读取失败会阻止启动。帮助命令可在未安装 OOPS 时查看。
+
+默认检查 Codex（与托管执行器共用 `MTEST_CODEX_PATH`）；外部 Claude Code 调用方设置 `VELA_OOPS_HOST=claude`，可用 `VELA_CLAUDE_PATH` 指定其命令。不会跨宿主寻找替代安装。托管任务仍使用 Codex，并在启动执行器前重新检查 Codex 中的 OOPS；Claude Code 仅支持外部执行模式。安装检查只确认依赖状态；实际修复使用下述当前会话交接入口，测试任务不会因此获得修改源码的权限。
+
 桌面用户打开 `Vela.app`。首次关联本地代码、所需 PB 描述文件和测试设备；使用已有 Codex CLI 登录，无需为宿主模式重复填写模型密钥。
 
 源码运行：
@@ -42,6 +46,12 @@ node dist/cli.js mcp
 日常 Mock 不修改原始输入文件。版本回归保持原检查和数据条件，按实际检查点对照；共享参照不会被新结果自动覆盖。
 
 手动现场右侧的“WebView 页面”可读取当前 Android App 暴露的可调试页面。先明确选择页面、读取节点，再使用 CSS 定位条件点击或填写；空内容会清空文本。修改结果不确定时先受控恢复并核对当前页面，恢复不会重放动作。Shadow/iframe 使用明确的根路径；iOS/Harmony 当前没有此通道。源码、独立 SDK/CLI/MCP 与桌面包的实际验收及限制见 [共享接口](docs/foundation/WEBVIEW-PARITY-ACCEPTANCE-20260929.md)和[桌面面板](docs/foundation/DESKTOP-WEBVIEW-ACCEPTANCE-20260929.md)。
+
+原 86 项 MCP 工具的逐项处理见 [工具清单](docs/MCP_TOOL_INVENTORY.md)：默认 56 项，Bilibili 业务配置 65 项。当前会话技能源码见 [mobile-verify](skills/mobile-verify/SKILL.md)。
+
+## 失败后的源码修复
+
+在当前编码会话调用 `vela_repair`：`prepare` 冻结原失败与源码状态并交给已安装的 OOPS Fix Bug；当前 GPT 完成诊断、修复和最终差异审查后，通过 `record` 绑定报告与源码指纹；`verify` 将明确授权安装的候选包交给现有外部回归执行器。原用例与期望保持冻结，修复与回归使用不同令牌，重复提交不会重复安装。完整输入与证据格式见 [OOPS 修复接口](docs/OOPS_REPAIR.md)。构建来源保留为宿主声明的凭据，不等于 Vela 独立证明包由该源码构建。
 
 ## 验证与打包
 

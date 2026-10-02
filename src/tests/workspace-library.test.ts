@@ -60,7 +60,7 @@ test('PB card editor preserves other cards and rejects reordered, duplicated and
 async function setup() {
   const store = new Store(await mkdtemp(path.join(os.tmpdir(), 'mtest-library-')));
   await store.init();
-  await store.put('projects', 'bilibili', ProjectSchema.parse({ id: 'bilibili', name: 'Bilibili', appId: 'tv.danmaku.bili' }));
+  await store.put('projects', 'bilibili', ProjectSchema.parse({ id: 'bilibili', name: 'Bilibili', appId: 'example.generic.application' }));
   const database = new WorkspaceDatabase(store.root), library = new MockLibrary(database, store);
   const content = { title: '评论下载页', folder: '评论', rules: [RuleSchema.parse({ id: 'rule', host: 'app.bilibili.com', path: '/reply', method: 'GET', mode: 'replace', body: { layout: 1 } })] };
   return { store, database, library, content };

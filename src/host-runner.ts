@@ -1,8 +1,9 @@
 import {ExternalHost} from './external-host.js';
 import {taskBootstrap} from './task-bootstrap.js';
 import {hostPrompt} from './host-prompt.js';
+import {codexExecutable,requireOops} from '@vela/cli/oops';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdir, access } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.js';
@@ -10,6 +11,7 @@ import { runCommand } from './devices.js';
 import {workActivity} from './work-activity.js';
 
 interface HostRunnerOptions {
+  checkDependency?:()=>Promise<unknown>;
   spawn?:(binary:string,args:string[],options:Parameters<typeof spawn>[2])=>ChildProcess;
   terminateTimeoutMs?:number;killTimeoutMs?:number;idleTimeoutMs?:number;idlePollMs?:number;taskTimeoutMs?:number;
 }
@@ -47,21 +49,23 @@ export class HostRunner {
       if(!this.external.has(taskId)||task.externalOwnerId!==this.external.ownerId||task.externalClaim)throw Error('External task has no unclaimed current owner');
       return task; // Tool authorization is not permission to launch a worker.
     }
+    await (this.options.checkDependency??(()=>requireOops({host:'codex'})))();
     const workspace=this.store.file('host-workspace');await mkdir(workspace,{recursive:true,mode:0o700});
     await runCommand('git',['init','--quiet',workspace]);
     const cli=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'cli.js');
+    const executable=await codexExecutable();
     const toml=(v:unknown)=>JSON.stringify(v);
     const args=['exec','--json','--sandbox','read-only','-C',workspace,
       '-c',`mcp_servers.vela.command=${toml(process.execPath)}`,
-      '-c',`mcp_servers.vela.args=${toml([cli,'--home',this.store.root,'mcp'])}`,
+      '-c',`mcp_servers.vela.args=${toml([cli,'--home',this.store.root,'mcp','--profile',task.businessProfile??'generic'])}`,
       '-c','mcp_servers.vela.required=true',
       '-c','mcp_servers.vela.tool_timeout_sec=180',
       '-c',`mcp_servers.vela.env.MTEST_TASK_ID=${toml(taskId)}`,
+      '-c','mcp_servers.vela.env.VELA_OOPS_HOST="codex"',
+      '-c',`mcp_servers.vela.env.MTEST_CODEX_PATH=${toml(executable)}`,
       '-c','mcp_servers.vela.default_tools_approval_mode="approve"',
       '-c','mcp_servers.vela.env.ELECTRON_RUN_AS_NODE="1"','-'];
-    const prompt=hostPrompt(task.kind,taskId);
-    let executable=process.env.MTEST_CODEX_PATH??'codex';
-    if(!process.env.MTEST_CODEX_PATH)for(const candidate of ['/opt/homebrew/bin/codex','/usr/local/bin/codex']){try{await access(candidate);executable=candidate;break;}catch{}}
+    const prompt=hostPrompt(task.kind,taskId,task.businessProfile);
     task.status='running';task.startedAt=new Date().toISOString();await this.store.put('tasks',taskId,task);
     if(this.stopping||this.cancelled.has(taskId))throw Error('执行任务在进程启动前已停止');
     // A dedicated process group confines termination to this executor and its MCP children.
@@ -95,7 +99,7 @@ export class HostRunner {
     const fail=(reason:string)=>{fatalReason||=reason;stop(reason);};
     const idleWatch=setInterval(()=>{if(Date.now()-lastProgress>(this.options.idleTimeoutMs??180000))fail('执行器超过空闲期限没有可见进展；已请求停止，请检查模型连接');},this.options.idlePollMs??10000);
     const record=(type:string,data:unknown)=>{writes=writes.then(async()=>{await this.store.event(taskId,type,data);const activity=workActivity(data);if(activity)await this.store.put('task-progress',taskId,activity);}).catch(()=>{fail('Executor event archive failed');});};
-    const consume=(line:string)=>{try{const event=JSON.parse(line);if(event.item?.type!=='reasoning'){lastProgress=Date.now();const logged=structuredClone(event);if(logged.item?.type==='mcp_tool_call'&&['vela_context_contract','vela_context_knowledge','vela_context_route'].includes(logged.item.tool)&&logged.item.result)logged.item.result={omittedFromArchive:true,reason:'Live upstream contract/knowledge content is not copied into a persistent context cache'};record('host_event',logged);}}catch{record('host_protocol_error',{message:'Malformed executor event'});}};
+    const consume=(line:string)=>{try{const event=JSON.parse(line);if(event.item?.type!=='reasoning'){lastProgress=Date.now();const logged=structuredClone(event);record('host_event',logged);}}catch{record('host_protocol_error',{message:'Malformed executor event'});}};
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data',chunk=>{
       if(fatalReason)return;

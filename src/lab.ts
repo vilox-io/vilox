@@ -6,7 +6,6 @@ import { readTraffic } from './traffic.js';
 import { RuleSchema, type Project, type RunRecord, type Scenario } from './contracts.js';
 import { Store, digest } from './store.js';
 import { parseExactJSON } from './exact-json.js';
-import { requireBilibili } from './bilibili-workspace.js';
 import { protocolQuery } from './protocol-query.js';
 import { capturedMock } from './debug-mock.js';
 import { getField } from './scenarios.js';
@@ -40,12 +39,12 @@ export class Lab {
   async handle(method: string, input: any): Promise<unknown> {
     switch (method) {
       case 'lab.documents': {
-        requireBilibili(await this.store.get<Project>('projects', z.string().parse(input.projectId)));
+        await this.store.get<Project>('projects', z.string().parse(input.projectId));
         return this.library.list(input.projectId, z.string().max(500).parse(input.query ?? ''));
       }
       case 'lab.document': return this.library.get(z.string().parse(input.id), input.revision === undefined ? undefined : z.number().int().positive().parse(input.revision));
       case 'lab.create': {
-        requireBilibili(await this.store.get<Project>('projects', z.string().parse(input.projectId)));
+        await this.store.get<Project>('projects', z.string().parse(input.projectId));
         return this.library.create(input.projectId, input.content);
       }
       case 'lab.save': return this.library.save(z.string().parse(input.id), z.number().int().positive().parse(input.revision), input.content);
@@ -55,12 +54,12 @@ export class Lab {
       case 'lab.publish': return this.library.publish(z.string().parse(input.id), z.number().int().positive().parse(input.revision));
       case 'lab.export': return this.library.export(selectionSchema.parse(input.selections));
       case 'lab.import': {
-        requireBilibili(await this.store.get<Project>('projects', z.string().parse(input.projectId)));
+        await this.store.get<Project>('projects', z.string().parse(input.projectId));
         return this.library.import(input.projectId, input.bundle);
       }
       case 'lab.from_scenario': {
         const scenario = await this.store.get<Scenario>('scenarios', z.string().parse(input.scenarioId));
-        requireBilibili(await this.store.get<Project>('projects', scenario.projectId));
+        await this.store.get<Project>('projects', scenario.projectId);
         return this.library.create(scenario.projectId, { title: input.title ?? scenario.name, folder: input.folder ?? '导入数据', rules: scenario.rules, source: { kind: 'import' } });
       }
       case 'lab.from_flow': return this.fromFlow(input);
@@ -73,7 +72,7 @@ export class Lab {
       case 'lab.variants': return this.variants(input);
       case 'lab.activate': return this.activate(z.string().parse(input.runId), selectionSchema.parse(input.selections));
       case 'lab.materialize': {
-        const project = requireBilibili(await this.store.get<Project>('projects', z.string().parse(input.projectId)));
+        const project = await this.store.get<Project>('projects', z.string().parse(input.projectId));
         return this.library.materialize(project.id, selectionSchema.parse(input.selections));
       }
       case 'lab.activation': return this.activation(z.string().parse(input.runId));
@@ -84,7 +83,7 @@ export class Lab {
 
   private async fromFlow(input: any) {
     const run = await this.store.get<RunRecord>('runs', z.string().parse(input.runId));
-    const project = requireBilibili(await this.store.get<Project>('projects', run.projectId));
+    const project = await this.store.get<Project>('projects', run.projectId);
     const flow = (await readTraffic(this.store, run.id)).find(f => f.id === input.flowId);
     if (!flow || !flow.complete || flow.error || flow.truncated || flow.decodeError || flow.responseJson === undefined) throw Error('需要完整解码的响应，不能从缺失数据建立规则');
     const url = new URL(flow.url);

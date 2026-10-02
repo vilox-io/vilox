@@ -2,6 +2,8 @@
 
 A headless entry point to `@vela/device` and `@vela/wright`. The desktop workbench is not required. The SDK and deterministic test runner do not use a model.
 
+The Vela product requires OOPS (`ad-cyborg-oops@personal`) installed and enabled in the selected coding host. OOPS can be used without Vela. Commands check the host's installed plugin inventory before device or test operations; root help remains available without OOPS. The host defaults to Codex (`MTEST_CODEX_PATH` can select its executable). External Claude Code callers must set `VELA_OOPS_HOST=claude` (`VELA_CLAUDE_PATH` selects its executable); there is no cross-host fallback. This installation check does not invoke a workflow or grant source-edit permission. Internal Device/Wright libraries remain reusable execution components.
+
 ```
 vela devices
 vela device doctor --platform android

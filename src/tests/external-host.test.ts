@@ -16,7 +16,7 @@ function deferred(){let resolve!:()=>void;const promise=new Promise<void>(done=>
 async function until<T>(read:()=>Promise<T>,ready:(value:T)=>boolean){for(let i=0;i<300;i++){const value=await read();if(ready(value))return value;await new Promise(r=>setTimeout(r,10));}throw Error('Fixture did not reach expected state');}
 async function fixture(){
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-stage2-external-')),store=new Store(root),service=new Service(store);await service.init();
- const project=await service.call('project.save',{name:'external fixture',platform:'android',appId:'tv.danmaku.bili'});
+ const project=await service.call('project.save',{name:'external fixture',platform:'android',appId:'example.generic.application'});
  let spawns=0;(service.host as any).options.spawn=()=>{spawns++;throw Error('Unexpected managed worker')};
  return{root,store,service,project,get spawns(){return spawns},async close(){await service.close();await rm(root,{recursive:true,force:true});}};
 }

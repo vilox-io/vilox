@@ -98,7 +98,7 @@ export class VersionRuns {
   const candidate=await validateOwnerBuild(this.store,{id:work.id+'_candidate',projectId:work.projectId,buildId:work.candidateBuildId,buildBinding:work.candidateBuildBinding});
   sameBuildSelection(candidate,selected);return selected;
  }
- async start(input:any){
+ async start(input:any,reservedRunId?:string){
   const v=z.object({workId:z.string(),executionMode:ExecutionModeSchema.optional(),referenceMissionId:z.string(),candidateBuildId:z.string().optional(),devices:RegressionDevicesSchema,allowAccountActions:z.boolean().default(false)}).strict().parse(input);
   const reference=await snapshots(this.store,v.referenceMissionId);
   if(['running','waiting_device'].includes(reference.mission.status))throw Error('参考任务仍在执行');
@@ -109,7 +109,7 @@ export class VersionRuns {
   if(work.projectId!==project.id)throw Error('Version work/project mismatch');
   sameBuildSelection(await validateOwnerBuild(this.store,work),await validateOwnerBuild(this.store,reference.mission));
   sameBuildSelection(selected,await validateOwnerBuild(this.store,{id:work.id+'_candidate',projectId:work.projectId,buildId:work.candidateBuildId,buildBinding:work.candidateBuildBinding}));
-  const record:VersionRun={...selected,executionMode:executionMode(v.executionMode,reference.mission.executionMode),id:id('versions'),workId:v.workId,projectId:reference.mission.projectId,referenceMissionId:v.referenceMissionId,devices:v.devices,candidateBuildId:v.candidateBuildId,gaps:reference.mission.gaps??[],createdAt:new Date().toISOString(),status:'running',stage:'preparing',verdict:'inconclusive',missionIds:[],rows:[]};
+  const record:VersionRun={...selected,executionMode:executionMode(v.executionMode,reference.mission.executionMode),id:reservedRunId??id('versions'),workId:v.workId,projectId:reference.mission.projectId,referenceMissionId:v.referenceMissionId,devices:v.devices,candidateBuildId:v.candidateBuildId,gaps:reference.mission.gaps??[],createdAt:new Date().toISOString(),status:'running',stage:'preparing',verdict:'inconclusive',missionIds:[],rows:[]};
   await freezeBuildSelection(this.store,record.id,selected);
   for(let index=0;index<record.devices.length;index++)await freezeBuildSelection(this.store,record.id+'-lane-'+index,selected);
   await this.store.put('version-runs',record.id,record,true);

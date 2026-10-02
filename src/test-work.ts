@@ -6,7 +6,6 @@ import {workPresentation} from './work-state.js';
 import {installAppBuild} from './app-builds.js';
 import {Store,id,digest} from './store.js';
 import {DeviceSchema,type Device,type Project,type RunRecord,type Scenario} from './contracts.js';
-import {requireBilibili} from './bilibili-workspace.js';
 import {missionReview} from './mission-review.js';
 import type {Mission} from './mission-contract.js';
 
@@ -72,7 +71,7 @@ export class TestWorks {
   return issues;
  }
  async create(input:unknown){
-  const v=NewWork.parse(input),project=requireBilibili(await this.store.get<Project>('projects',v.projectId));
+  const v=NewWork.parse(input),project=await this.store.get<Project>('projects',v.projectId);
   const captureNetwork=v.captureNetwork??project.platform==='android';
   if(v.kind==='mock'&&v.captureNetwork===false)throw Error('日常 Mock 必须开启本次抓包与代理');
   if(project.platform!=='android'){
@@ -87,7 +86,7 @@ export class TestWorks {
   for(const key of v.sampleIds)if((await this.store.get<any>('samples',key)).projectId!==v.projectId)throw Error('样本不属于当前环境');
   for(const key of v.seedScenarioIds)if((await this.store.get<Scenario>('scenarios',key)).projectId!==v.projectId)throw Error('数据不属于当前环境');
   const selected=await resolveBuildSelection(this.store,project,v.buildId),candidate=await resolveBuildSelection(this.store,project,v.candidateBuildId);
-  const now=new Date().toISOString(),goal=v.goal.trim()||(v.kind==='mock'?'哔哩哔哩日常调试':'验证附件中的全部要求');
+  const now=new Date().toISOString(),goal=v.goal.trim()||(v.kind==='mock'?'App 日常调试':'验证附件中的全部要求');
   const work:TestWork={id:id('work'),executionMode:v.executionMode,projectId:v.projectId,title:goal.split(/[\n。]/)[0]!.slice(0,64),kind:v.kind,goal,createdAt:now,updatedAt:now,control:v.kind==='mock'?'manual':'automatic',device:v.device,...selected,candidateBuildId:v.candidateBuildId,candidateBuildBinding:candidate.buildBinding,sourceIds:v.sourceIds,sampleIds:v.sampleIds,seedScenarioIds:v.seedScenarioIds,captureNetwork,allowAccountActions:v.allowAccountActions,entries:[],events:[]};
   await freezeBuildSelection(this.store,work.id,work);await freezeBuildSelection(this.store,work.id+'_candidate',candidate);
   await this.store.put('test-works',work.id,work,true);
@@ -214,7 +213,7 @@ export class TestWorks {
  async continue(key:string,input:any={}){return this.change(key,async w=>{
   await this.validateBuilds(w);
   assertExecutionMode(input.executionMode,w.executionMode);
-  if(input.device){const selected=DeviceSchema.parse(input.device),project=await this.store.get<Project>('projects',w.projectId);if(selected.platform!==project.platform)throw Error('设备平台与当前哔哩哔哩客户端不匹配');if(w.allowAccountActions&&w.device?.id!==selected.id)throw Error('不能把测试账号授权转移到其他设备');w.device=selected;}
+  if(input.device){const selected=DeviceSchema.parse(input.device),project=await this.store.get<Project>('projects',w.projectId);if(selected.platform!==project.platform)throw Error('设备平台与当前 App 不匹配');if(w.allowAccountActions&&w.device?.id!==selected.id)throw Error('不能把测试账号授权转移到其他设备');w.device=selected;}
   let current=await this.current(w);const entry=w.entries.at(-1);
   if(!w.device)throw Error('请选择测试设备');
   if(current?.status==='running')throw Error('工作仍在运行');
@@ -259,7 +258,7 @@ export class TestWorks {
  async ownSession(key:string,runId:string){const w=await this.store.get<TestWork>('test-works',key);if(w.entries.at(-1)?.kind!=='debug'||w.entries.at(-1)?.id!==runId||w.control!=='manual')throw Error('该手动会话不属于当前工作');return w;}
  async openCapture(runId:string){
   const run=await this.store.get<RunRecord>('runs',runId),contract=await this.store.get<any>(`runs/${runId}`,'contract');
-  requireBilibili(await this.store.get<Project>('projects',run.projectId));
+  await this.store.get<Project>('projects',run.projectId);
   if(run.status==='running'||!contract.debug||digest(contract)!==run.contractHash)throw Error('请选择完整归档的日常抓包；活动会话从原工作继续');
   const selected=await validateOwnerBuild(this.store,run as RunRecord&BuildSelection);await assertRunBuild(this.store,selected,run,contract,!run.results.length);
   const existing=(await this.store.list<TestWork>('test-works')).find(w=>w.entries.some(e=>e.kind==='debug'&&e.id===run.id));if(existing){await this.validateBuilds(existing);sameBuildSelection(existing,selected);return this.get(existing.id);}
@@ -276,17 +275,17 @@ export class TestWorks {
   w.entries.push({kind:'mission',id:next.id,at:new Date().toISOString(),label:'重新准备原始要求'});w.definitionStart=next.id;w.control='automatic';delete w.error;await this.save(w,'重新准备当前要求；旧设计与结果保留在历史中');if(w.candidateBuildId)this.follow(w.id,next.id);return this.get(key);
   }finally{this.release(w);}
  });}
- async regress(input:any){
+ async regress(input:any,reservedWorkId?:string,reservedVersionRunId?:string){
   const v=z.object({executionMode:ExecutionModeSchema.optional(),referenceMissionId:z.string(),candidateBuildId:z.string().optional(),devices:RegressionDevicesSchema,allowAccountActions:z.boolean().default(false),authorizeTaskTools:z.literal(true)}).strict().parse(input);
   const m=await this.store.get<Mission>('missions',v.referenceMissionId);
-  requireBilibili(await this.store.get<Project>('projects',m.projectId));
+  await this.store.get<Project>('projects',m.projectId);
   if(!m.executionPackageId)throw Error('请先选一项已完成数据准备的验证任务');
   const project=await this.store.get<Project>('projects',m.projectId);
   if(v.candidateBuildId&&project.platform!=='android'&&(project.platform!=='ios'||v.devices.some(device=>device.platform!=='ios'||device.kind!=='simulator')))throw Error('测试包安装只支持 Android 或明确选择的 iOS 模拟器');
   const selected=await validateOwnerBuild(this.store,m),candidate=await resolveBuildSelection(this.store,project,v.candidateBuildId);
-  const now=new Date().toISOString(),work:TestWork={id:id('work'),...selected,referenceMissionId:m.id,candidateBuildId:v.candidateBuildId,candidateBuildBinding:candidate.buildBinding,executionMode:executionMode(v.executionMode,m.executionMode),projectId:m.projectId,title:'回归 · '+m.request.slice(0,48),goal:m.request,kind:'regression',createdAt:now,updatedAt:now,control:'automatic',device:v.devices[0],sourceIds:m.attachmentSourceIds??[],sampleIds:m.sampleIds??[],seedScenarioIds:m.scenarioIds,captureNetwork:m.captureNetwork,allowAccountActions:v.allowAccountActions,entries:[],events:[]};
+  const now=new Date().toISOString(),work:TestWork={id:reservedWorkId??id('work'),...selected,referenceMissionId:m.id,candidateBuildId:v.candidateBuildId,candidateBuildBinding:candidate.buildBinding,executionMode:executionMode(v.executionMode,m.executionMode),projectId:m.projectId,title:'回归 · '+m.request.slice(0,48),goal:m.request,kind:'regression',createdAt:now,updatedAt:now,control:'automatic',device:v.devices[0],sourceIds:m.attachmentSourceIds??[],sampleIds:m.sampleIds??[],seedScenarioIds:m.scenarioIds,captureNetwork:m.captureNetwork,allowAccountActions:v.allowAccountActions,entries:[],events:[]};
   await freezeBuildSelection(this.store,work.id,work);await freezeBuildSelection(this.store,work.id+'_candidate',candidate);await this.store.put('test-works',work.id,work,true);
-  try{const next=await this.call('version.run.start',{executionMode:executionMode(work.executionMode),workId:work.id,referenceMissionId:m.id,devices:v.devices,candidateBuildId:v.candidateBuildId,allowAccountActions:v.allowAccountActions},work.id);work.entries.push({kind:'regression',id:next.id,at:now,label:'原条件版本回归'});await this.save(work,'自动复用原要求与数据，按检查点比较新结果');}
+  try{const next=await this.call('version.run.start',{reservedVersionRunId,executionMode:executionMode(work.executionMode),workId:work.id,referenceMissionId:m.id,devices:v.devices,candidateBuildId:v.candidateBuildId,allowAccountActions:v.allowAccountActions},work.id);work.entries.push({kind:'regression',id:next.id,at:now,label:'原条件版本回归'});await this.save(work,'自动复用原要求与数据，按检查点比较新结果');}
   catch(e){work.control='paused';work.error=e instanceof Error?e.message:String(e);await this.save(work);}
   return this.get(work.id);
  }

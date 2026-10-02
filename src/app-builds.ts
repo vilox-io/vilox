@@ -5,7 +5,6 @@ import path from 'node:path';import os from 'node:os';
 import {constants} from 'node:fs';
 import {Store,digest} from './store.js';
 import {adbPath,runCommand,DeviceLock,driverFor} from './devices.js';
-import {requireBilibili} from './bilibili-workspace.js';
 import type {Device,Project} from './contracts.js';
 export interface AppBuild {id:string;projectId:string;appId:string;versionCode:string;versionName:string;name:string;hash:string;path:string;createdAt:string;platform?:'android'|'ios';format?:'apk'|'simulator-app';architectures?:string[];binarySha256?:string;}
 async function hashFile(file:string){const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');}
@@ -62,7 +61,7 @@ async function importSimulatorApp(store:Store,project:Project,file:string){
  try{await store.put('app-builds',build.id,build,true);}catch(error:any){if(error.code!=='EEXIST')throw error;return store.get<AppBuild>('app-builds',build.id);}return build;
 }
 export async function importAppBuild(store:Store,projectId:string,file:string){
- const project=requireBilibili(await store.get<Project>('projects',projectId));
+ const project=await store.get<Project>('projects',projectId);
  if(project.platform==='ios')return importSimulatorApp(store,project,file);
  if(project.platform!=='android'||!path.isAbsolute(file)||path.extname(file).toLowerCase()!=='.apk')throw Error('请选择本机 Android APK');
  const info=await stat(file);if(!info.isFile()||info.size>2*1024*1024*1024)throw Error('APK 文件无效或超过 2 GB');
@@ -104,7 +103,7 @@ export async function validatedAppBuild(store:Store,buildId:string,project:Proje
  return{build,platform,binarySha256,receiptHash:digest(build)};
 }
 export async function installAppBuild(store:Store,buildId:string,projectId:string,device:Device){
- const project=requireBilibili(await store.get<Project>('projects',projectId)),{build,binarySha256}=await validatedAppBuild(store,buildId,project);
+ const project=await store.get<Project>('projects',projectId),{build,binarySha256}=await validatedAppBuild(store,buildId,project);
  if(project.platform==='ios'){
   if(device.platform!=='ios'||device.kind!=='simulator'||build.projectId!==projectId||build.appId!==project.appId||build.platform!=='ios'||build.format!=='simulator-app')throw Error('iOS 测试包与明确的模拟器或客户端身份不一致');
   if(path.dirname(build.path)!==store.file('builds')||await simulatorAppHash(build.path)!==build.hash)throw Error('测试包内容或存储位置已变化');const identity=await simulatorAppIdentity(build.path);

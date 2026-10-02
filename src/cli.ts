@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {requireOops} from '@vela/cli/oops';
 // One user-facing CLI; lazily load only the layer selected by the command.
 async function main(){
 const argv=process.argv.slice(2),prefix:string[]=[];
@@ -11,6 +12,7 @@ const argv=process.argv.slice(2),prefix:string[]=[];
  }
  const [command,...remaining]=argv;
  const args=remaining.length?[remaining[0]!,...prefix,...remaining.slice(1)]:prefix;
+ if(['devices','device','test','case'].includes(command??''))await requireOops();
  if(command==='devices'){const {deviceMain}=await import('@vela/device/cli');await deviceMain(['list',...args]);return;}
  if(command==='device'){const {deviceMain}=await import('@vela/device/cli');await deviceMain(args);return;}
  if(command==='test'||command==='case'){

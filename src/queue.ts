@@ -47,7 +47,7 @@ function executionProjectHash(project:Project){
  return digest({
   id:project.id,appId:project.appId,platform:project.platform,
   allowedAppIds:[...new Set(project.allowedAppIds??[])].sort(),schemaPath:project.schemaPath,
-  schemaSnapshot:project.schemaSnapshot,repositoryPath:project.repositoryPath,contextProvider:project.contextProvider,
+  schemaSnapshot:project.schemaSnapshot,repositoryPath:project.repositoryPath,businessProfile:project.businessProfile,
   fixtureRoots:project.fixtureRoots,model:project.model,context:project.context,
   maxActions:project.maxActions,timeoutSeconds:project.timeoutSeconds,
  });

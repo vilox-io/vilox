@@ -47,7 +47,8 @@ async function fixture(run:(f:any)=>Promise<void>){
    if(mode==='unknown'){unresolved=true;return ledger.unknown(input.mutationId,first.ownerToken,'native completion unavailable');}
    return ledger.complete(input.mutationId,first.ownerToken,{protocol:1,operation:'mkdir',path:input.path,parents:false,atomic:false,completed:true});},
   fileMutationOutcome:async(_app,id)=>ledger.outcome(id),pendingFileMutations:async()=>ledger.pending(),acknowledgeFileMutation:async(_app,id,accept)=>ledger.acknowledge(id,accept,async()=>{unresolved=false;})};
- const sessions=new HostSessions(store,undefined,()=>driver),created=await sessions.create(ProjectSchema.parse({id:'p',name:'p',appId,maxActions:100,timeoutSeconds:600}),device,[],undefined,undefined,false,true),runId=created.run.id;
+ const project=ProjectSchema.parse({id:'p',name:'p',appId,maxActions:100,timeoutSeconds:600});await store.put('projects',project.id,project);
+ const sessions=new HostSessions(store,undefined,()=>driver),created=await sessions.create(project,device,[],undefined,undefined,false,true),runId=created.run.id;
  try{await run({sessions,runId,store,ledger,driver,set mode(value:string){mode=value;},get launches(){return launches;},get closed(){return closed;},wait:()=>new Promise<void>(resolve=>{entered=resolve;}),release:()=>release(),clear:()=>{unresolved=false;}});}finally{unresolved=false;release();await sessions.close();await rm(root,{recursive:true,force:true});}
 }
 test('lost completed host result is inspected by original ID without dispatch or recovery erasure',()=>fixture(async f=>{

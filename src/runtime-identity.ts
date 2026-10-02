@@ -8,6 +8,7 @@ export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.met
  network:process.env.MTEST_NETWORK_BINARY??path.resolve(dist,'../bin/mtest-network'),
  helper:process.env.MTEST_HELPER_APK??path.resolve(dist,'../bin/mtest-helper.apk'),
 },packageDirectories:Record<string,string>={
+ cli:path.dirname(fileURLToPath(import.meta.resolve('@vela/cli/oops'))),
  device:path.dirname(fileURLToPath(import.meta.resolve('@vela/device'))),
  wright:path.dirname(fileURLToPath(import.meta.resolve('@vela/wright'))),
 }){
@@ -17,7 +18,7 @@ export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.met
    if(!relative&&entry.name==='tests')continue;
    const name=path.posix.join(relative,entry.name),file=path.join(directory,entry.name);
    if(entry.isDirectory())await walk(file,name);
-   else if(entry.isFile()&&entry.name.endsWith('.js')){hash.update(name+'\0');hash.update(await readFile(file));hash.update('\0');}
+   else if(entry.isFile()&&/\.(?:js|mjs|cjs)$/.test(entry.name)){hash.update(name+'\0');hash.update(await readFile(file));hash.update('\0');}
   }
  }
  await walk(dist);

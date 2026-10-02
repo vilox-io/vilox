@@ -1,12 +1,31 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,writeFile,chmod,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,chmod,rm,access} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {Store} from '../store.js';
-import {HostRunner} from '../host-runner.js';
+import {HostRunner as ProductHostRunner} from '../host-runner.js';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {Service} from '../service.js';
+
+// Process-lifecycle fixtures do not query an installed coding host.
+class HostRunner extends ProductHostRunner {
+ constructor(...[store,cleanup,options]:ConstructorParameters<typeof ProductHostRunner>){
+  super(store,cleanup,{checkDependency:async()=>{},...options});
+ }
+}
+
+test('missing OOPS blocks managed execution before workspace creation or spawn',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-host-oops-')),store=new Store(root);await store.init();
+ await store.put('tasks','task',{id:'task',kind:'plan',status:'pending'});
+ let spawns=0;
+ const host=new HostRunner(store,undefined,{checkDependency:async()=>{throw Error('VELA_OOPS_REQUIRED');},spawn:()=>{spawns++;throw Error('must not spawn');}});
+ try{
+  await assert.rejects(host.start('task'),/VELA_OOPS_REQUIRED/);
+  assert.equal(spawns,0);assert.equal((await store.get<any>('tasks','task')).status,'pending');
+  await assert.rejects(access(store.file('host-workspace')),{code:'ENOENT'});
+ }finally{await host.close();await rm(root,{recursive:true,force:true});}
+});
 
 test('executor cleanup failure is reported and cannot leave a task running after process exit',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-host-exit-')),store=new Store(root);await store.init();

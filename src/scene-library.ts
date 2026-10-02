@@ -2,7 +2,6 @@ import {z} from 'zod';
 import {Store,digest,id} from './store.js';
 import {ScenarioSchema,SuiteSchema,type Project,type Scenario,type Suite} from './contracts.js';
 import {validateScenario,createScenario} from './scenarios.js';
-import {requireBilibili} from './bilibili-workspace.js';
 export const SceneAssetSchema=z.object({
  schema:z.literal('mtest-scene-v1'),id:z.string(),familyId:z.string(),previousId:z.string().optional(),name:z.string().min(1),projectId:z.string(),platform:z.enum(['android','ios','harmony']),appId:z.string(),placementId:z.string().optional(),tags:z.array(z.string()),description:z.string(),
  scenarioIds:z.array(z.string()).min(1),suiteId:z.string().optional(),sourceId:z.string().optional(),source:z.object({kind:z.enum(['manual','catalog','legacy','generated']),reference:z.string(),hash:z.string().optional()}),createdAt:z.string(),hash:z.string(),
@@ -12,7 +11,7 @@ const content=(a:SceneAsset)=>{const {id,hash,createdAt,...data}=a;return data};
 export async function sceneAsset(store:Store,key:string){const a=SceneAssetSchema.parse(await store.get('scene-assets',key));if(digest(content(a))!==a.hash)throw Error('场景资产校验失败');return a}
 export async function saveSceneAsset(store:Store,input:any){
  const v=z.object({projectId:z.string(),name:z.string().trim().min(1),description:z.string().default(''),placementId:z.string().optional(),tags:z.array(z.string()).default([]),scenarioIds:z.array(z.string()).min(1),suiteId:z.string().optional(),sourceId:z.string().optional(),previousId:z.string().optional(),source:z.object({kind:z.enum(['manual','catalog','legacy','generated']),reference:z.string(),hash:z.string().optional()}).default({kind:'manual',reference:'local'})}).strict().parse(input);
- const p=requireBilibili(await store.get<Project>('projects',v.projectId));const prior=v.previousId?await sceneAsset(store,v.previousId):undefined;
+ const p=await store.get<Project>('projects',v.projectId);const prior=v.previousId?await sceneAsset(store,v.previousId):undefined;
  if(prior&&prior.projectId!==p.id)throw Error('不能跨工作环境覆盖场景');
  if(new Set(v.scenarioIds).size!==v.scenarioIds.length)throw Error('场景版本引用重复');
  const scenes=await Promise.all(v.scenarioIds.map(k=>store.get<Scenario>('scenarios',k)));
@@ -31,7 +30,7 @@ export async function libraryBundle(store:Store,ids:string[]){
  const data={format:'mtest-team-bundle-v1' as const,assets,scenarios,suites,sources};return{...data,hash:digest(data)};
 }
 export async function importLibraryBundle(store:Store,projectId:string,input:any){
- const p=requireBilibili(await store.get<Project>('projects',projectId));
+ const p=await store.get<Project>('projects',projectId);
  const b=z.object({format:z.literal('mtest-team-bundle-v1'),assets:z.array(SceneAssetSchema).min(1).max(500),scenarios:z.array(ScenarioSchema).max(1000),suites:z.array(SuiteSchema).max(500),sources:z.array(z.object({id:z.string(),value:z.unknown()})).max(500),hash:z.string()}).strict().parse(input);
  const {hash,...data}=b;if(digest(data)!==hash)throw Error('团队包哈希不一致');
  const available=new Map(b.scenarios.map(s=>[s.id,s]));if(available.size!==b.scenarios.length||new Set(b.assets.map(a=>a.id)).size!==b.assets.length)throw Error('团队包有重复身份');

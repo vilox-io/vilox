@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {requireOops} from '@vela/cli/oops';
 import {fileURLToPath} from 'node:url';
 import {parseExactJSON} from './exact-json.js';
 import {doctor} from './diagnostics.js';
@@ -14,7 +15,7 @@ import { devices, adbPath, runCommand } from './devices.js';
 import { startServer } from './server.js';
 import {assertServiceRuntime} from './runtime-identity.js';
 
-const {values,positionals}=parseArgs({args:process.argv.slice(2),allowPositionals:true,options:{home:{type:'string'},port:{type:'string'},file:{type:'string'},device:{type:'string'},apk:{type:'string'},'no-network':{type:'boolean'},'allow-account-actions':{type:'boolean'},name:{type:'string'},'app-id':{type:'string'},'project-id':{type:'string'},'no-open':{type:'boolean'},help:{type:'boolean'}}});
+const {values,positionals}=parseArgs({args:process.argv.slice(2),allowPositionals:true,options:{profile:{type:'string'},home:{type:'string'},port:{type:'string'},file:{type:'string'},device:{type:'string'},apk:{type:'string'},'no-network':{type:'boolean'},'allow-account-actions':{type:'boolean'},name:{type:'string'},'app-id':{type:'string'},'project-id':{type:'string'},'no-open':{type:'boolean'},help:{type:'boolean'}}});
 process.env.VELA_DEVICE_ASSETS??=fileURLToPath(new URL('../bin/',import.meta.url));
 const root=path.resolve(values.home??process.env.VELA_HOME??path.join(os.homedir(),'.vela'));
 const command=positionals[0]??'help';
@@ -50,7 +51,8 @@ async function awaitWork(call:(method:string,input:any)=>Promise<any>,workId:str
   return current;
 }
 async function main(){
-  if(command==='help'||values.help){console.log(`Vela — 哔哩哔哩智能验证工作台\n\nvela ui [--home PATH] [--port 4210] [--no-open]\nvela inspect [--home PATH] [--port 4210] [--no-open]\nvela task \"验证目标\" [--project-id ID] [--file 用例.xmind] [--device SERIAL] [--apk APP.apk] [--no-network]\nvela work WORK_ID\nvela doctor\nvela devices\nvela init --name 项目 --app-id tv.danmaku.bili\nvela call OPERATION --file input.json\nvela report RUN_ID\nvela mcp\nvela device help\nvela test suite.json --devices SERIAL1,SERIAL2\n\n桌面用户直接打开 Vela.app。CLI 与桌面使用同一项目与证据格式。`);return;}
+  if(command==='help'||values.help){console.log(`Vela — 移动自动化与验证\n\nvela ui [--home PATH] [--port 4210] [--no-open]\nvela inspect [--home PATH] [--port 4210] [--no-open]\nvela task \"验证目标\" [--project-id ID] [--file 用例.xmind] [--device SERIAL] [--apk APP.apk] [--no-network]\nvela work WORK_ID\nvela doctor\nvela devices\nvela init --name 项目 --app-id tv.danmaku.bili\nvela call OPERATION --file input.json\nvela report RUN_ID\nvela mcp [--profile generic|bilibili]\nvela device help\nvela test suite.json --devices SERIAL1,SERIAL2\n\n桌面用户直接打开 Vela.app。CLI 与桌面使用同一项目与证据格式。`);return;}
+  await requireOops();
   if(command==='devices'){print(await devices());return;}
   if(command==='doctor'){print(await doctor());return;}
   if(command==='ui'||command==='inspect'){
@@ -63,7 +65,7 @@ async function main(){
     let closing=false;const close=async()=>{if(closing)return;closing=true;await app.close();process.exit(0);};process.on('SIGINT',close);process.on('SIGTERM',close);return;
   }
   const store=new Store(root);await store.init();
-  if(command==='mcp'){const {serveMcp}=await import('./mcp.js');await serveMcp(root);return;}
+  if(command==='mcp'){const {serveMcp}=await import('./mcp.js');await serveMcp(root,values.profile as 'generic'|'bilibili'|undefined);return;}
   if(command==='init'){
     const service=new Service(store);print(await service.call('project.save',{id:values['project-id'],name:values.name??'移动应用',appId:values['app-id'],platform:'android'}));return;
   }
