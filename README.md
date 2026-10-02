@@ -8,7 +8,7 @@
 
 ## 产品与底座
 
-- **Vela**：哔哩哔哩智能验证工作台，私有包 `@vela/workbench`，命令 `vela`。
+- **Vela**：移动 App 验证工作台（通用工具与按项目选择的 Bilibili 扩展），私有包 `@vela/workbench`，命令 `vela`。
 - **`@vela/device`**：设备库；会话、观察、动作和回执，内部维护常驻 daemon。不是独立品牌。
 - **`@vela/wright`**：测试库；用例执行、定位等待、独立断言、每设备 worker 和结果报告。只通过设备 SDK 执行。
 - **`vela`**：唯一命令入口；`vela device` 操作设备，`vela test` 跑用例，`vela mcp` 接入工作台，`vela device mcp` 只开放设备能力。不需要打开 App。
@@ -21,6 +21,17 @@
 ## 启动
 
 Vela 必须搭配 OOPS 使用；OOPS 可以单独安装和使用，不依赖 Vela。先在所用编码宿主中安装并启用 `ad-cyborg-oops@personal`。Vela 桌面、工作台 CLI 和独立 CLI 在启动操作前读取宿主的实际插件状态；缺失、禁用或读取失败会阻止启动。帮助命令可在未安装 OOPS 时查看。
+
+本地插件统一使用以下名称：
+
+| 层级 | 显示名称 | 标识 |
+| --- | --- | --- |
+| 插件 | Vela 移动验证 | `vela@vela-local` |
+| MCP 连接 | Vela | `vela` |
+| Skill | 移动验证流程 | `vela-verify` |
+| 工具 | 按功能显示 | 保留 `vela_devices`、`vela_state` 等 `vela_*` 名称 |
+
+Skill 的通用入口按实际 App 配置执行验证；Bilibili 业务规则按项目加载。当前源码修复交接仍受已安装 OOPS Fix Bug 的 KNTR 广告范围约束，不代表所有 App 的修复已通用化。升级插件标识时沿用原 home 和运行入口，不通过建立空工作空间隐藏历史任务；已有安装可能仍使用 `~/.mtest` 数据目录。
 
 默认检查 Codex（与托管执行器共用 `MTEST_CODEX_PATH`）；外部 Claude Code 调用方设置 `VELA_OOPS_HOST=claude`，可用 `VELA_CLAUDE_PATH` 指定其命令。不会跨宿主寻找替代安装。托管任务仍使用 Codex，并在启动执行器前重新检查 Codex 中的 OOPS；Claude Code 仅支持外部执行模式。安装检查只确认依赖状态；实际修复使用下述当前会话交接入口，测试任务不会因此获得修改源码的权限。
 
@@ -47,7 +58,7 @@ node dist/cli.js mcp
 
 手动现场右侧的“WebView 页面”可读取当前 Android App 暴露的可调试页面。先明确选择页面、读取节点，再使用 CSS 定位条件点击或填写；空内容会清空文本。修改结果不确定时先受控恢复并核对当前页面，恢复不会重放动作。Shadow/iframe 使用明确的根路径；iOS/Harmony 当前没有此通道。源码、独立 SDK/CLI/MCP 与桌面包的实际验收及限制见 [共享接口](docs/foundation/WEBVIEW-PARITY-ACCEPTANCE-20260929.md)和[桌面面板](docs/foundation/DESKTOP-WEBVIEW-ACCEPTANCE-20260929.md)。
 
-原 86 项 MCP 工具的逐项处理见 [工具清单](docs/MCP_TOOL_INVENTORY.md)：默认 56 项，Bilibili 业务配置 65 项。当前会话技能源码见 [mobile-verify](skills/mobile-verify/SKILL.md)。
+原 86 项 MCP 工具的逐项处理见 [工具清单](docs/MCP_TOOL_INVENTORY.md)：默认 56 项，Bilibili 业务配置 65 项。当前会话技能源码见 [移动验证流程](skills/vela-verify/SKILL.md)。
 
 ## 失败后的源码修复
 
