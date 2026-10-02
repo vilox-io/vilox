@@ -33,6 +33,8 @@ export type {Action,Device,Element,Observation,CaptureSink} from './contracts.js
 export {ActionRejectedError} from './driver.js';
 export type {Driver} from './driver.js';
 
+import {androidInstalledApkIdentity} from './android-app-identity.js';
+
 const exec = promisify(execFile);
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 export async function runCommand(file: string, args: string[], timeout = 15000): Promise<Buffer> {
@@ -127,7 +129,8 @@ export class AndroidDriver implements Driver {
     return decodeAppLogs(captured,appId,before.pid,'android-logcat',since,options);
     }finally{budget.close();}
   }
-  async appIdentity(appId:string){
+  async appIdentity(appId:string,options?:{strong?:boolean}){
+    if(options?.strong)return androidInstalledApkIdentity((args,timeout)=>this.shell(args,timeout),appId);
     if(!/^[A-Za-z0-9_.]+$/.test(appId))throw new Error('Invalid app ID');
     const dump=(await this.shell(['dumpsys','package',appId])).toString();
     const versionCode=/versionCode=(\d+)/.exec(dump)?.[1],versionName=/versionName=([^\n]+)/.exec(dump)?.[1];
