@@ -12,6 +12,7 @@ import { Store } from './store.js';
 import { Service } from './service.js';
 import { devices, adbPath, runCommand } from './devices.js';
 import { startServer } from './server.js';
+import {assertServiceRuntime} from './runtime-identity.js';
 
 const {values,positionals}=parseArgs({args:process.argv.slice(2),allowPositionals:true,options:{home:{type:'string'},port:{type:'string'},file:{type:'string'},device:{type:'string'},apk:{type:'string'},'no-network':{type:'boolean'},'allow-account-actions':{type:'boolean'},name:{type:'string'},'app-id':{type:'string'},'project-id':{type:'string'},'no-open':{type:'boolean'},help:{type:'boolean'}}});
 process.env.VELA_DEVICE_ASSETS??=fileURLToPath(new URL('../bin/',import.meta.url));
@@ -28,7 +29,7 @@ async function workbenchConnection(store:Store){
     catch(error:any){if(error?.cause?.code!=='ECONNREFUSED')throw new Error('现有 Vela 服务状态无法确认，请先检查它再运行任务',{cause:error});}
     if(response){
       if(!response.ok)throw Error(`现有 Vela 服务拒绝连接 (${response.status})`);
-      const info:any=await response.json();if(info?.product?.apiVersion!==4)throw Error('现有 Vela 服务版本与此 CLI 不兼容');
+      await assertServiceRuntime(await response.json());
     const call=async(method:string,input:any={})=>{
       const response=await fetch(endpoint.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+endpoint.token,'Content-Type':'application/json'},body:JSON.stringify({method,input}),signal:AbortSignal.timeout(30000)});
       const data:any=await response.json();if(!response.ok)throw Error(data.error);return data;
@@ -53,7 +54,8 @@ async function main(){
   if(command==='devices'){print(await devices());return;}
   if(command==='doctor'){print(await doctor());return;}
   if(command==='ui'||command==='inspect'){
-    try{const info=JSON.parse(await readFile(path.join(root,'runtime/service.json'),'utf8'));if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(info.url))throw Error('Invalid service');const r=await fetch(info.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+info.token,'Content-Type':'application/json'},body:JSON.stringify({method:'service.info'}),signal:AbortSignal.timeout(1500)});if(r.ok){const url=info.url+'/?view='+(command==='inspect'?'inspector':'work')+'#token='+info.token;if(!values['no-open']&&process.platform==='darwin')spawn('open',[url],{stdio:'ignore'}).unref();print({connected:true,url:info.url,sharedWorkspace:true});return;}}catch{}
+    let responded=false;
+    try{const info=JSON.parse(await readFile(path.join(root,'runtime/service.json'),'utf8'));if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(info.url))throw Error('Invalid service');const r=await fetch(info.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+info.token,'Content-Type':'application/json'},body:JSON.stringify({method:'service.info'}),signal:AbortSignal.timeout(1500)});responded=true;if(!r.ok)throw Error(`现有 Vela 服务拒绝连接 (${r.status})`);await assertServiceRuntime(await r.json());if(r.ok){const url=info.url+'/?view='+(command==='inspect'?'inspector':'work')+'#token='+info.token;if(!values['no-open']&&process.platform==='darwin')spawn('open',[url],{stdio:'ignore'}).unref();print({connected:true,url:info.url,sharedWorkspace:true});return;}}catch(error){if(responded)throw error;}
     const app=await startServer(root,Number(values.port??0));
     const launchUrl=command==='inspect'?`${app.url}/?view=inspector#token=${app.token}`:app.launchUrl;
     console.log(`Vela ${command==='inspect'?'实时检查器':'工作台'}: ${launchUrl}`);
@@ -95,6 +97,10 @@ async function main(){
     const method=positionals[1];if(!method)throw new Error('需要操作名称');
     const input=values.file?parseExactJSON(await readFile(values.file,'utf8')):{};
     const endpoint=await store.get<{url:string;token:string}>('runtime','service');
+    if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint.url))throw Error('Invalid local service address');
+    const status=await fetch(endpoint.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+endpoint.token,'Content-Type':'application/json'},body:JSON.stringify({method:'service.info',input:{}}),signal:AbortSignal.timeout(3000)});
+    if(!status.ok)throw Error(`现有 Vela 服务拒绝连接 (${status.status})`);
+    await assertServiceRuntime(await status.json());
     const response=await fetch(endpoint.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+endpoint.token,'Content-Type':'application/json'},body:JSON.stringify({method,input})});
     const data:any=await response.json();if(!response.ok)throw new Error(data.error);print(data);return;
   }

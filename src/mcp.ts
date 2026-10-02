@@ -14,6 +14,7 @@ import {ExecutionModeSchema} from './external-host.js';
 import {taskMethods} from './task-methods.js';
 import {modelToolResult} from './model-view.js';
 import {McpLifecycle} from './mcp-lifecycle.js';
+import {assertServiceRuntime} from './runtime-identity.js';
 
 export async function serveMcp(root:string){
   const store=new Store(root);const server=new McpServer({name:'vela',version:'0.3.0-preview.1'}),taskScoped=Boolean(process.env.MTEST_TASK_ID);
@@ -31,11 +32,10 @@ export async function serveMcp(root:string){
         if(!/^http:\/\/127\.0\.0\.1:\d+$/.test(value.url))throw new Error('Invalid service address');
         const check=await fetch(value.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+value.token,'Content-Type':'application/json'},body:JSON.stringify({method:'service.info'}),signal:AbortSignal.timeout(1500)});
         responded=true;
-        if(check.ok&&(await check.json() as any).product?.apiVersion===4)return value;
-        if(check.ok)throw new Error('已有不同版本的服务，请先完成版本切换');
+        if(check.ok){await assertServiceRuntime(await check.json());return value;}
         failure=new Error('Owning workspace service did not validate');
       }catch(error){failure=error;}
-      if(responded)throw new Error('工作空间已有响应的服务，但版本或认证不匹配；未另起后端。');
+      if(responded)throw new Error('工作空间已有响应的服务，但版本或认证不匹配；未另起后端。 '+String(failure));
       if(taskScoped)throw new Error(`Task-scoped MCP cannot reach its owning workspace service and will not start a replacement backend: ${failure instanceof Error?failure.message:String(failure)}. Restart the owning service and reconnect the task.`);
       lifecycle.assertOpen();
       try{owned=await startServer(root);}catch(error){if(error instanceof ServerStartupError)owned=error.cleanup;throw error;}

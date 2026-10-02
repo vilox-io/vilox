@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn,execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import http from 'node:http';
 import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
-import {mkdtemp,readFile} from 'node:fs/promises';
+import {mkdtemp,readFile,mkdir,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {McpLifecycle} from '../mcp-lifecycle.js';
@@ -166,4 +168,22 @@ test('failed close retains the real listener and lease, reports failure, and per
     signals.emit('SIGTERM');await bounded(lifecycle.close(),'signal retry');assert.equal(transportCloses,1);assert.equal(errors.length,1);
     await leaseAbsent(root);assert.equal(app.server.listening,false);assert.equal(signals.listenerCount('SIGTERM'),0);assert.equal(stdin.listenerCount('end'),0);
   }finally{await lifecycle.close();await app.close();}
+});
+
+test('same API version with a different runtime rejects MCP and CLI attachment without replacing the peer',async()=>{
+ const root=await freshHome();let calls=0;
+ const peer=http.createServer((_req,res)=>{calls++;res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({product:{apiVersion:4},buildId:'older-runtime'}));});
+ await new Promise<void>(resolve=>peer.listen(0,'127.0.0.1',resolve));
+ const url=`http://127.0.0.1:${(peer.address() as import('node:net').AddressInfo).port}`;
+ await mkdir(path.join(root,'runtime'),{recursive:true});await writeFile(path.join(root,'runtime/service.json'),JSON.stringify({url,token:'synthetic-peer-token'}));
+ const mcp=mcpChild(root);
+ try{
+  await mcp.initialize();const response=await mcp.request('tools/call',{name:'vela_works',arguments:{}});
+  assert.equal(response.isError,true);assert.match(response.content[0].text,/different Vela runtime/);assert.equal(calls,1);
+  const launcher=process.env.MTEST_LIFECYCLE_LAUNCHER;
+  await assert.rejects(promisify(execFile)(launcher??process.execPath,[...(launcher?[]:[cli]),'--home',root,'call','work.list']),error=>/different Vela runtime/.test(String((error as any).stderr)));
+  await assert.rejects(promisify(execFile)(launcher??process.execPath,[...(launcher?[]:[cli]),'--home',root,'ui','--no-open']),error=>/different Vela runtime/.test(String((error as any).stderr)));
+  assert.equal(calls,3,'only service.info probes reached the older peer');assert.equal(peer.listening,true);await leaseAbsent(root);
+  mcp.stop();assert.deepEqual(await bounded(mcp.exited,'mismatched attachment EOF'),{code:0,signal:null});assert.equal(peer.listening,true);
+ }finally{await mcp.cleanup();await new Promise<void>((resolve,reject)=>peer.close(error=>error?reject(error):resolve()));}
 });

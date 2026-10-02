@@ -29,3 +29,8 @@ export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.met
  }
  return hash.digest('hex');
 }
+
+/** A matching API number does not prove an attached service runs this release. */
+export async function assertServiceRuntime(info:{product?:{apiVersion?:number};buildId?:string}){
+ if(info?.product?.apiVersion!==4||info.buildId!==await runtimeIdentity())throw Error('Existing workspace service runs a different Vela runtime; finish its work and reconnect before switching releases');
+}
