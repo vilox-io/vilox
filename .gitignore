@@ -2,6 +2,8 @@ node_modules/
 dist/
 web-dist/
 bin/
+!packages/cli/bin/
+!packages/cli/bin/vela.mjs
 .mtest/
 artifacts/
 releases/

@@ -1,9 +1,9 @@
 {
   "name": "@vela/workbench",
-  "version": "0.3.0-preview.1",
+  "version": "0.4.0-preview.1",
   "private": true,
   "type": "module",
-  "description": "Vela \u2014 autonomous Bilibili verification workbench",
+  "description": "Vela — autonomous Bilibili verification workbench",
   "bin": {
     "vela": "dist/cli.js"
   },
@@ -15,7 +15,7 @@
     "prebuild:ts": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build:ts": "npm run build:packages && tsc",
     "build:network": "cd network && go build -o ../bin/mtest-network ./cmd/mtest-network && go build -o ../bin/mtest-codec ./cmd/mtest-codec",
-    "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js",
+    "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js && npm run test -w @vela/cli",
     "test:network": "cd network && go test ./...",
     "start": "node dist/cli.js ui",
     "check": "npm run build:packages && tsc --noEmit && tsc -p tsconfig.web.json",
@@ -45,9 +45,11 @@
     "third_party",
     "README.md",
     "examples",
-    "docs"
+    "docs",
+    "skills"
   ],
   "dependencies": {
+    "@vela/cli": "0.4.0",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@playwright/test": "1.63.0",
     "fast-xml-parser": "5.11.1",
