@@ -11,8 +11,8 @@ import test from 'node:test';
 const execFile=promisify(execFileCallback);
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const manifests=['bin/mtest-helper.json','bin/ios-wda/simulator/manifest.json','bin/app-files/manifest.json'];
-const noticeSources=['third_party/artemis/LICENSE','agents/android/PROVENANCE.md','vendor/WebDriverAgent/LICENSE','vendor/WebDriverAgent/MTEST_PATCHES.md'];
+const manifests=['bin/vela-helper.json','bin/ios-wda/simulator/manifest.json','bin/app-files/manifest.json'];
+const noticeSources=['third_party/artemis/LICENSE','agents/android/PROVENANCE.md','vendor/WebDriverAgent/LICENSE','vendor/WebDriverAgent/VELA_PATCHES.md'];
 
 async function copyRelative(sourceRoot,destinationRoot,relative){
   const source=path.join(sourceRoot,...relative.split('/')),destination=path.join(destinationRoot,...relative.split('/'));
@@ -24,7 +24,7 @@ async function makeFixture(directory){
   await mkdir(path.join(fixture,'scripts'),{recursive:true});
   await mkdir(path.join(fixture,'node_modules'),{recursive:true});
   await copyFile(path.join(root,'scripts/stage-device-assets.mjs'),path.join(fixture,'scripts/stage-device-assets.mjs'));
-  for(const relative of ['bin/mtest-helper.apk','bin/mtest-helper.json'])await copyRelative(root,fixture,relative);
+  for(const relative of ['bin/vela-helper.apk','bin/vela-helper.json'])await copyRelative(root,fixture,relative);
   await cp(path.join(root,'bin/ios-wda/simulator'),path.join(fixture,'bin/ios-wda/simulator'),{recursive:true});
   await cp(path.resolve(process.env.VELA_FILES_NATIVE_ASSETS??path.join(root,'bin/app-files')),path.join(fixture,'bin/app-files'),{recursive:true});
   const sourceFiles=new Set();

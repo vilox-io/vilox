@@ -17,7 +17,7 @@ async function cli(name,args,commandHome=home){
  const value=JSON.parse(stdout);await writeFile(path.join(output,name+'.json'),stdout);assert.equal(value.status,'completed',name);
  return{value,start,end:performance.now()};
 }
-const lanes=[{id:android,platform:'android',app:'dev.vela.demo'},{id:ios,platform:'ios',app:'dev.mtest.bridge.host'},{id:harmony,platform:'harmony',app:'dev.vela.demo'}];
+const lanes=[{id:android,platform:'android',app:'dev.vela.demo'},{id:ios,platform:'ios',app:'dev.vela.bridge.host'},{id:harmony,platform:'harmony',app:'dev.vela.demo'}];
 let failure;const released=new Set();
 try{
  const {value}=await cli('devices',['list']);
@@ -54,7 +54,7 @@ try{
  report.inputRounds=[];
  for(const clear of [false,true]){
   const inputs=await Promise.allSettled(lanes.map(async lane=>{
-   const session='concurrent-'+lane.platform,field=lane.platform==='harmony'?'vela-input':'mtest-input',value=clear?'':lane.platform+' 中文 42';
+   const session='concurrent-'+lane.platform,field=lane.platform==='harmony'?'vela-input':'vela-input',value=clear?'':lane.platform+' 中文 42';
    const fill=await cli(lane.platform+'-'+(clear?'clear':'fill'),['fill','--session',session,lane.platform==='android'?'--description':'--id',field,'--value',value]);
    const read=await cli(lane.platform+'-'+(clear?'cleared':'filled'),['snapshot','--session',session]);
    const snapshot=read.value.result.result;assert.equal(snapshot.deviceId,lane.id);assert.equal(snapshot.appId,lane.app);

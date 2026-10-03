@@ -12,7 +12,7 @@ import {LocalDriver} from './support/device-runtime-fixture.js';
 const exec=promisify(execFile);
 
 test('SDK, CLI and MCP connect to the same runtime without a test project or model',async()=>{
-  const root=await mkdtemp(path.join(os.tmpdir(),'mtest-device-daemon-'));
+  const root=await mkdtemp(path.join(os.tmpdir(),'vela-device-daemon-'));
   const device:Device={id:id('local-fixture'),platform:'android',kind:'physical',name:'Local protocol fixture',status:'device'};
   const driver=new LocalDriver(device),daemon=await startDeviceDaemon(root,{discover:async()=>[device],makeDriver:()=>driver});
   const sdk=new DeviceClient(root);let mcp:Client|undefined;
@@ -49,7 +49,7 @@ test('SDK, CLI and MCP connect to the same runtime without a test project or mod
 });
 
 test('an owned device keeps an otherwise idle daemon alive; an empty daemon can exit',async()=>{
-  const root=await mkdtemp(path.join(os.tmpdir(),'mtest-device-idle-'));
+  const root=await mkdtemp(path.join(os.tmpdir(),'vela-device-idle-'));
   const device:Device={id:id('local-fixture'),platform:'android',kind:'physical',name:'Local idle fixture',status:'device'};
   const driver=new LocalDriver(device),daemon=await startDeviceDaemon(root,{discover:async()=>[device],makeDriver:()=>driver,idleTimeoutMs:120});
   const client=new DeviceClient(root);

@@ -7,7 +7,7 @@ export function runtimeCapabilities(){
     hostTransports:['unix-domain-socket'],
     platforms:[
       {platform:'android',kinds:['physical','simulator'],implementation:'implemented',commands:[...commands,'webview'],requirements:['ADB connection','unlocked screen','supported tree/input helper','WebView operations require a debuggable App WebView'],verifiedHere:'local-contract-tests-only'},
-      {platform:'ios',kinds:['physical','simulator'],implementation:'implemented',commands:commands.filter(c=>c!=='back'),requirements:['macOS and Xcode','MTest vendored WDA build','physical: signed runner, trusted developer, USB and iproxy'],verifiedHere:'see per-device acceptance evidence'},
+      {platform:'ios',kinds:['physical','simulator'],implementation:'implemented',commands:commands.filter(c=>c!=='back'),requirements:['macOS and Xcode','Vela vendored WDA build','physical: signed runner, trusted developer, USB and iproxy'],verifiedHere:'see per-device acceptance evidence'},
       {platform:'harmony',kinds:['physical','simulator'],implementation:'implemented',commands,requirements:['HDC and system UiTest'],verifiedHere:'official UiTest was exercised on phone and simulator; video/network not implemented'},
     ],
     appLogs:{modes:['recent','follow'],followDurationMs:[1000,120000],exactCancellation:'logs_cancel',channelScope:'main-process',channelComplete:false,iosKinds:['simulator'],privacySettingsChanged:false},

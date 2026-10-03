@@ -14,7 +14,7 @@ import {validateAppFileMutationOutcome} from '@vela/device/integration';
 import {resolveBuildSelection,freezeBuildSelection,validateOwnerBuild,assertInstalledBuild,assertRunBuild,buildProofScope,type BuildSelection} from './app-build-binding.js';
 import {bindChecks} from './check-bindings.js';
 import {executionMode,type ExecutionMode} from './external-host.js';
-import {needsNetworkEvidence} from './evidence-capabilities.js';
+import {needsNetworkEvidence,needsMockInput} from './evidence-capabilities.js';
 import {videoFrameWindow} from '@vela/device/integration';
 import {checkWindow,windowNetwork} from './check-window.js';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -22,7 +22,8 @@ import {TargetChangedError} from '@vela/device/integration';
 import {scrollToTarget} from '@vela/device/integration';
 import {WebViewAction} from '@vela/device/integration';
 import {waitForTarget,TargetWaitError} from '@vela/device/selectors';
-import {BatchStepsSchema} from './batch.js';
+import {BatchStepsSchema,VisualAnchorRequest,BatchVisualTargetsSchema} from './batch.js';
+import {sameTargetRegion,findTargetRegion} from '@vela/device/integration';
 import type { Element, Action, Check, CheckResult, Device, Observation, Project, RunRecord, TestCase, Scenario } from './contracts.js';
 import { aggregate } from './contracts.js';
 import { ActionRejectedError, DeviceLock, driverFor, type Driver } from './devices.js';
@@ -34,9 +35,17 @@ import { AndroidProxyLease,ProxyEvidenceError } from './proxy-lease.js';
 
 interface Session { hostExecutionMode:ExecutionMode; filePushActive?:string; filePullActive?:string; readAbort?:AbortController; logCaptureActive?:string; visualAbort:AbortController; debug?:boolean; recoveryRequired?:boolean; cleanupOnly?:boolean; adjudicated?:boolean; executionError?:string; cleanupTargetStatus?:RunRecord['status']; cleanupTargetVerdict?:RunRecord['verdict']; driverClosed?:boolean; batchToken?:symbol; finalizing?:Promise<RunRecord>; done:Promise<RunRecord>; resolveDone:(run:RunRecord)=>void; rejectDone:(error:unknown)=>void; doneSettled:boolean; actions:number; timer?:ReturnType<typeof setTimeout>; cancelReason?:string; network?:NetworkWorker; proxy?:AndroidProxyLease; scenario?:Scenario; run:RunRecord; project:Project; driver:Driver; lock:DeviceLock; observation?:Observation; checks:Check[]; checkResults:CheckResult[]; stopCapture?:()=>Promise<string[]>; busy:boolean; }
 type CleanupAttempt={resources:string[];evidenceErrors:string[];files:string[]};
+interface BatchStepResult {index:number;type:string;elapsedMs?:number;check?:CheckResult}
+export interface BatchResult {
+  status:'completed'|'paused';completedSteps:number;results:BatchStepResult[];run?:RunRecord;
+  reason?:string;failure?:{code:string;dispatched:boolean;diagnostic:TargetWaitError['diagnostic']&{deviceEvidence?:Record<string,unknown>;diagnosticError?:string}};
+  observation?:ReturnType<HostSessions['publicObservation']>;observationError?:string;pendingReviewCheckIds?:string[];
+  preparedVisualTargets?:Array<{name:string;anchorId:string;observationId:string;validatedObservationId:string}>;targetPreparationMs?:number;
+}
 export type AppFilePullConsumer<T>=(outcome:Extract<AppFilePullOutcome,{state:'completed'}>,chunks:AsyncIterable<Buffer>,signal:AbortSignal)=>Promise<T>;
 export class HostSessions {
   private items=new Map<string,Session>();
+  private visualAnchors=new Map<string,Map<string,{observation:Observation;x:number;y:number;searchRadiusPx:number}>>();
   constructor(readonly store:Store,private visual?:(runId:string,project:Project,check:Check,obs:Observation,signal?:AbortSignal)=>Promise<CheckResult>,private makeDriver:(device:Device)=>Driver=driverFor,private makeNetwork:(store:Store,runId:string)=>NetworkWorker=(store,runId)=>new NetworkWorker(store,runId),private makeProxyLease:(store:Store,device:Device)=>AndroidProxyLease=(store,device)=>new AndroidProxyLease(store,device)){}
   private async capture(runId:string,driver:Driver,screenshotRequested=false,treeRequested=true){
     const obs=await driver.observe({screenshot:screenshotRequested,tree:treeRequested});const screenshot=obs.screenshot?await this.store.blob(runId,obs.id+'.png',Buffer.from(obs.screenshot,'base64')):undefined;
@@ -167,8 +176,12 @@ export class HostSessions {
   assertRetainedCleanup(id:string){const s=this.get(id);this.assertOwner(s);if(!s.cleanupOnly||s.run.cleanup?.status!=='failed')throw Error('Only a retained cleanup owner may recover resources after shutdown failure');}
   get(id:string){const s=this.items.get(id);if(!s)throw new Error('会话不存在或已结束');return s;}
   private assertObservable(s:Session):asserts s is Session&{observation:Observation}{s.driver.assertQuiescent?.();if(s.cleanupOnly||!s.observation)throw new Error(`Session ${s.run.id} has no live observation; retry cleanup instead of replaying actions`);}
-  async observe(id:string,screenshot=true,owner?:symbol){const s=this.get(id);this.assertOwner(s,owner);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');s.busy=true;try{const observation=await this.capture(id,s.driver,screenshot);s.observation=observation;return this.publicObservation(observation,id);}finally{this.release(id,s);}}
+  async observe(id:string,screenshot=true,owner?:symbol,tree=true){const s=this.get(id);this.assertOwner(s,owner);this.assertObservable(s);if(!tree&&!screenshot)throw new Error('截图观察必须请求 screenshot=true');if(s.busy)throw new Error('设备正在执行动作');s.busy=true;try{const observation=await this.capture(id,s.driver,screenshot,tree);s.observation=observation;return this.publicObservation(observation,id);}finally{this.release(id,s);}}
   async act(id:string,action:Action,owner?:symbol){
+    return (await this.actOwned(id,action,owner,true))!;
+  }
+  /** Only an owned batch may defer its intermediate read to the next evidence boundary. */
+  private async actOwned(id:string,action:Action,owner:symbol|undefined,observeAfter:boolean){
     const s=this.get(id);this.assertOwner(s,owner);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');s.busy=true;
     try{
       if(s.recoveryRequired)throw new ActionRejectedError('设备连接或上次动作结果不确定；先恢复连接并核对现场');
@@ -196,6 +209,7 @@ export class HostSessions {
       try{const started=performance.now();await s.driver.act(action,s.observation);await this.store.event(id,'action',{action,status:'dispatched',timings:{actionMs:Math.round(performance.now()-started)}});}
       catch(e:any){if(!(e instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,e instanceof ActionRejectedError?'action_rejected':'action_error',{action,error:e.message,dispatched:e instanceof ActionRejectedError?false:'unknown'});
         if(!(e instanceof ActionRejectedError))await this.capture(id,s.driver,true).catch(()=>{});throw e;}
+      if(!observeAfter)return;
       try{s.observation=await this.capture(id,s.driver);}catch(error){s.recoveryRequired=true;await this.store.event(id,'post_action_observation_error',{dispatched:true,error:String(error)});throw error;}return this.publicObservation(s.observation,id);
     }finally{this.release(id,s);}
   }
@@ -228,7 +242,7 @@ export class HostSessions {
           s.observation=await this.capture(id,s.driver,needsVisual);
         const observation=s.observation;
         if(!observation)throw new Error('Run ended before an observation was available');
-        const traffic=await this.traffic(s);
+        const traffic=await this.trafficForChecks(s,finalChecks,true);
         for(const c of finalChecks)checks.push(await this.judge(s,c,traffic));
         if(s.scenario&&!s.debug){
           for(const rule of s.scenario.rules.filter(r=>r.required))checks.push(evaluate({id:'required_'+rule.id,kind:'mock_hit',direction:'response',description:'必需 Mock 命中 '+rule.id,target:rule.id,operator:'gte',expected:1,field:'',phase:'final',sourceIds:[],ruleId:rule.id},observation,traffic));
@@ -271,7 +285,7 @@ export class HostSessions {
       delete s.run.endedAt;
     }else{
       s.run.status=s.cleanupTargetStatus??'blocked';s.run.verdict=s.cleanupTargetVerdict??'blocked';s.run.error=s.executionError;
-      s.run.endedAt=new Date().toISOString();this.items.delete(id);
+      s.run.endedAt=new Date().toISOString();this.items.delete(id);this.visualAnchors.delete(id);
     }
     const persistErrors:string[]=[];
     try{await this.store.event(id,cleanup.resources.length?'run_cleanup_required':'run_finished',s.run);}catch(error){persistErrors.push(String(error));s.run.status='blocked';if(s.run.verdict!=='failed')s.run.verdict='blocked';s.run.error=[s.run.error,String(error)].filter(Boolean).join('; ');if(s.run.cleanup){s.run.cleanup.evidenceError=[s.run.cleanup.evidenceError,String(error)].filter(Boolean).join('; ');}}
@@ -314,20 +328,42 @@ export class HostSessions {
     s.run.cleanup={status:attempt.resources.length?'failed':'complete',resources:attempt.resources.length?attempt.resources:undefined,reason:reason||undefined,evidenceError:evidenceError||undefined,updatedAt:new Date().toISOString()};
     if(attempt.resources.length){s.run.status='blocked';if(s.run.verdict!=='failed')s.run.verdict='blocked';s.run.error=[s.executionError,`Resource cleanup requires retry: ${reason}`].filter(Boolean).join('; ');}
   }
-  async checkpoint(id:string,checkId:string,owner?:symbol){
+  private async saveVisualAnchor(runId:string,observation:Observation,target:{x:number;y:number;searchRadiusPx:number},validatedObservationId?:string){
+    const anchorId=id('anchor'),scope=target.searchRadiusPx?'same-run-bounded-search':'same-run-fixed-position',anchors=this.visualAnchors.get(runId)??new Map();
+    await this.store.event(runId,'visual_anchor_saved',{anchorId,observationId:observation.id,...(validatedObservationId?{validatedObservationId}:{}),appId:observation.appId,width:observation.width,height:observation.height,rotation:observation.rotation,x:target.x,y:target.y,searchRadiusPx:target.searchRadiusPx,scope});
+    anchors.set(anchorId,{observation,x:target.x,y:target.y,searchRadiusPx:target.searchRadiusPx});this.visualAnchors.set(runId,anchors);
+    return{anchorId,observationId:observation.id,scope,...(target.searchRadiusPx?{searchRadiusPx:target.searchRadiusPx}:{}),screenshot:this.publicObservation(observation,runId).screenshot};
+  }
+  async rememberVisualTarget(runId:string,input:unknown){
+    const request=VisualAnchorRequest.parse(input),s=this.get(runId);this.assertOwner(s);this.assertObservable(s);
+    if(s.busy||s.cancelReason||s.recoveryRequired)throw new ActionRejectedError('会话正在操作、停止或等待恢复，不能记录目标');
+    if(s.driver.device.platform!=='android')throw new ActionRejectedError('视觉锚点暂仅支持 Android');
+    const observation=s.observation,age=Date.now()-Date.parse(observation.at);
+    if(request.observationId!==observation.id||!observation.screenshot||!Number.isFinite(age)||age<0||age>30000)throw new ActionRejectedError('视觉目标需要当前会话30秒内的真实截图');
+    if(![s.project.appId,...(s.project.allowedAppIds??[])].includes(observation.appId))throw new ActionRejectedError('目标不属于允许的 App');
+    if(observation.rotation===undefined)throw new ActionRejectedError('截图缺少明确的显示旋转状态，不能记录复用目标');
+    const anchors=this.visualAnchors.get(runId)??new Map();
+    if(anchors.size>=12)throw new ActionRejectedError('当前会话最多记录12个视觉目标');
+    const image=Buffer.from(observation.screenshot,'base64');
+    if(!sameTargetRegion(image,Buffer.from(image),request.x,request.y)||image.readUInt32BE(16)!==observation.width||image.readUInt32BE(20)!==observation.height)throw new ActionRejectedError('视觉目标截图编码不受支持');
+    if(request.searchRadiusPx&&!findTargetRegion(image,image,request.x,request.y,request.searchRadiusPx))throw new ActionRejectedError('范围内视觉目标不唯一或靠近截图边缘，不能记录移动目标');
+    s.busy=true;
+    try{
+      return await this.saveVisualAnchor(runId,observation,request);
+    }finally{this.release(runId,s);}
+  }
+  async checkpoint(id:string,checkId:string,owner?:symbol,reuseObservationId?:string){
     const s=this.get(id);this.assertOwner(s,owner);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');
     const check=s.checks.find(c=>c.id===checkId);if(!check)throw new Error('检查项没有在会话开始前冻结');
     if(check.phase!=='after_step')throw new Error('最终检查在会话结束时执行');
-    s.busy=true;try{const observation=await this.capture(id,s.driver,check.kind==='visual');s.observation=observation;const result=await this.judge(s,check,await this.traffic(s));s.checkResults.push(result);await this.store.event(id,'check',result);if(result.verdict!=='passed'&&!observation.screenshot){const evidence=await this.capture(id,s.driver,true).catch(()=>undefined);if(evidence)await this.store.event(id,'failure_context',{checkId:check.id,observationId:evidence.id,note:'判定后的补充现场，不替代原判定时刻的证据'});}return result;}finally{this.release(id,s);}
+    s.busy=true;try{const age=Date.now()-Date.parse(s.observation.at);const reusable=reuseObservationId===s.observation.id&&Number.isFinite(age)&&age>=0&&age<=1000&&(check.kind==='visual'?Boolean(s.observation.screenshot):!s.observation.treeError);const observation=reusable?s.observation:await this.capture(id,s.driver,check.kind==='visual',!(check.kind==='visual'&&s.hostExecutionMode==='external'));s.observation=observation;const result=await this.judge(s,check,await this.trafficForChecks(s,[check]));s.checkResults.push(result);await this.store.event(id,'check',result);if(result.verdict!=='passed'&&!observation.screenshot){const evidence=await this.capture(id,s.driver,true).catch(()=>undefined);if(evidence)await this.store.event(id,'failure_context',{checkId:check.id,observationId:evidence.id,note:'判定后的补充现场，不替代原判定时刻的证据'});}return result;}finally{this.release(id,s);}
   }
   private async judge(s:Session,check:Check,traffic:Awaited<ReturnType<HostSessions['traffic']>>){
     const observation=s.observation;
     if(!observation)return{checkId:check.id,description:check.description,expected:check.expected,verdict:'blocked' as const,evidenceIds:[],reason:'缺少设备观察'};
     try{
       let visualObservedAt=observation.at;
-      const outgoing=['network_field','network_count','event_count'].includes(check.kind)&&check.direction==='request';
-      const needsInput=check.requiresMock===true||check.requiresMock!==false&&check.phase==='final'&&!outgoing&&check.kind!=='mock_hit';
-      if(needsInput&&s.scenario?.rules.some(rule=>rule.required&&!traffic?.flows.some(flow=>flow.ruleId===rule.id&&flow.complete&&!flow.error)))return{checkId:check.id,description:check.description,expected:check.expected,verdict:'blocked' as const,evidenceIds:[],reason:'所需 Mock 尚未实际命中，不能把未建立的数据条件当作界面验收；请求参数检查仍独立保留。'};
+      if(needsMockInput(check)&&s.scenario?.rules.some(rule=>rule.required&&!traffic?.flows.some(flow=>flow.ruleId===rule.id&&flow.complete&&!flow.error)))return{checkId:check.id,description:check.description,expected:check.expected,verdict:'blocked' as const,evidenceIds:[],reason:'所需 Mock 尚未实际命中，不能把未建立的数据条件当作界面验收；请求参数检查仍独立保留。'};
       if(check.window){
         let window=checkWindow(check,s.run.startedAt,await this.store.events(s.run.id))!;
         const boundary=window.start+check.window.minDurationMs;
@@ -344,8 +380,11 @@ export class HostSessions {
         await this.store.event(s.run.id,'check_window',{checkId:check.id,...window});
       }
       const observedAt=check.kind==='visual'?visualObservedAt:check.kind.startsWith('ui_')||check.kind==='foreground'?observation.at:new Date().toISOString();
+      if(check.kind==='visual'&&!check.window&&!observation.screenshot){
+        return{checkId:check.id,description:check.description,expected:check.expected,verdict:'blocked' as const,evidenceIds:[observation.id],observedAt,reason:'Visual evidence missing: no screenshot was captured for this check; a UI tree cannot establish appearance. A later contextual screenshot does not replace this checkpoint.'};
+      }
       if(check.kind==='visual'&&s.hostExecutionMode==='external'){
-        const result:CheckResult={checkId:check.id,description:check.description,expected:check.expected,verdict:'inconclusive',evidenceIds:[observation.id],observedAt,reason:'External visual review required: evidence captured; no authorized same-host verdict interface, no managed reviewer invoked'};
+        const result:CheckResult={checkId:check.id,description:check.description,expected:check.expected,verdict:'inconclusive',reviewRequired:true,evidenceIds:[observation.id],observedAt,reason:'External visual review required: evidence captured; no authorized same-host verdict interface, no managed reviewer invoked'};
         await this.store.event(s.run.id,'visual_review_required',result);return result;
       }
       const result=check.kind==='visual'&&this.visual?await this.visual(s.run.id,s.project,check,observation,s.visualAbort.signal):evaluate(check,observation,traffic);
@@ -353,62 +392,152 @@ export class HostSessions {
     }catch(error){return{checkId:check.id,description:check.description,expected:check.expected,verdict:'inconclusive' as const,evidenceIds:[],reason:error instanceof Error?error.message:String(error)};}
   }
   private assertOwner(s:Session,owner?:symbol){if(s.batchToken&&s.batchToken!==owner)throw new Error('受控步骤正在执行，请先等待完成或取消');}
-  async batch(id:string,input:unknown,finish=false){
+  async batch(id:string,input:unknown,finish=false,options:{continueOnVisualReview?:boolean;visualTargets?:unknown}={}):Promise<BatchResult>{
     const steps=BatchStepsSchema.parse(input),s=this.get(id);this.assertOwner(s);this.assertObservable(s);if(s.busy)throw new Error('设备正在执行动作');
+    const visualTargets=options.visualTargets===undefined?[]:BatchVisualTargetsSchema.parse(options.visualTargets),targetNames=new Set(visualTargets.map(target=>target.name));
+    if(options.continueOnVisualReview&&s.hostExecutionMode!=='external')throw new Error('仅当前会话的外部视觉待审证据可继续采集');
+    for(const step of steps)if((step.type==='tap_visual'||step.type==='wait_for_visual')&&!targetNames.has(step.anchorId)&&!this.visualAnchors.get(id)?.has(step.anchorId))throw new ActionRejectedError('视觉锚点不属于当前运行；请先从当前截图记录目标');
     for(const step of steps)if(step.type==='check'){
       const check=s.checks.find(c=>c.id===step.checkId);
       if(!check)throw new Error(`步骤引用了未冻结的检查点 ${step.checkId}；可用步骤检查：${s.checks.filter(c=>c.phase==='after_step').map(c=>c.id).join(', ')||'无'}`);
       if(check.phase!=='after_step')throw new Error(`检查点 ${step.checkId} 是结束检查，不可作为步骤执行；请保留检查并使用 finish=true，由结束流程执行。`);
     }
-    const lastAction=steps.findLastIndex(step=>['tap','type','fill','long_press','double_tap','back','swipe','scroll_to'].includes(step.type));
-    if(finish&&lastAction>=0&&!steps.slice(lastAction+1).some(step=>step.type==='wait_for'))throw new Error('自动结束前必须包含动作后的 wait_for 页面就绪条件；应选择能识别目标页面的元素，不是点击前已有的相同文案。未知时先执行动作并返回观察，再决定就绪条件。');
+    const lastAction=steps.findLastIndex(step=>['tap','tap_visual','open_url','type','fill','long_press','double_tap','back','swipe','scroll_to'].includes(step.type));
+    if(finish&&lastAction>=0&&!steps.slice(lastAction+1).some(step=>step.type==='wait_for'||step.type==='wait_for_visual'))throw new Error('自动结束前必须包含动作后的 wait_for 页面就绪条件；应选择能识别目标页面的元素，不是点击前已有的相同文案。未知时先执行动作并返回观察，再决定就绪条件。');
+    const reference=s.observation;
+    if(visualTargets.length){
+      if(s.driver.device.platform!=='android'||s.cancelReason||s.recoveryRequired)throw new ActionRejectedError('视觉目标准备需要可操作的 Android 会话');
+      const age=Date.now()-Date.parse(reference.at);
+      if(!reference.screenshot||reference.rotation===undefined||!Number.isFinite(age)||age<0||![s.project.appId,...(s.project.allowedAppIds??[])].includes(reference.appId))throw new ActionRejectedError('视觉目标准备需要当前运行中已观察的截图、App 和明确旋转');
+      if((this.visualAnchors.get(id)?.size??0)+visualTargets.length>12)throw new ActionRejectedError('当前会话最多记录12个视觉目标');
+      const image=Buffer.from(reference.screenshot,'base64');
+      for(const target of visualTargets){
+        if(target.observationId!==reference.id)throw new ActionRejectedError('视觉目标参考不是当前运行持有的观察；请核对当前截图');
+        if(this.visualAnchors.get(id)?.has(target.name)||!steps.some(step=>(step.type==='tap_visual'||step.type==='wait_for_visual')&&step.anchorId===target.name))throw new ActionRejectedError('视觉目标名称必须被本批次使用，且不能覆盖已有锚点');
+        if(!sameTargetRegion(image,image,target.x,target.y)||image.readUInt32BE(16)!==reference.width||image.readUInt32BE(20)!==reference.height)throw new ActionRejectedError('视觉目标参考截图编码不受支持');
+        if(target.searchRadiusPx&&!findTargetRegion(image,image,target.x,target.y,target.searchRadiusPx))throw new ActionRejectedError('范围内视觉目标不唯一或靠近截图边缘，不能记录移动目标');
+      }
+    }
     const token=Symbol('batch');s.batchToken=token;let completedSteps=0;const started=performance.now();
-    const results:{index:number;type:string;check?:CheckResult}[]=[];
+    let pendingObservationId:string|undefined;
+    const readEvidence=async<T>(operation:()=>Promise<T>)=>{
+      try{const result=await operation();pendingObservationId=undefined;return result;}
+      catch(error){
+        if(pendingObservationId&&s.observation.id===pendingObservationId){s.recoveryRequired=true;await this.store.event(id,'post_action_observation_error',{dispatched:true,error:String(error)});}
+        else if(pendingObservationId)pendingObservationId=undefined;
+        throw error;
+      }
+    };
+    const read=(screenshot=false,tree=true)=>readEvidence(async()=>{await this.observe(id,screenshot,token,tree);return s.observation;});
+    const act=async(action:Action,observeAfter:boolean)=>{
+      pendingObservationId=s.observation.id;
+      const result=await this.actOwned(id,action,token,observeAfter);
+      if(result)pendingObservationId=undefined;
+    };
+    const results:BatchStepResult[]=[];
+    const pendingReviewCheckIds:string[]=[];
+    const aliases=new Map<string,string>(),preparedVisualTargets:NonNullable<BatchResult['preparedVisualTargets']>=[];
+    let targetPreparationMs:number|undefined;
+    const readVisual=async(anchorId:string)=>{
+      const anchor=this.visualAnchors.get(id)!.get(anchorId)!;
+      const fresh=await read(true,false),reference=anchor.observation;
+      if(fresh.appId!==reference.appId||fresh.width!==reference.width||fresh.height!==reference.height||fresh.rotation!==reference.rotation)throw new ActionRejectedError('视觉目标上下文变化；未重放旧坐标');
+      const target=fresh.screenshot?(anchor.searchRadiusPx?findTargetRegion(Buffer.from(reference.screenshot!,'base64'),Buffer.from(fresh.screenshot,'base64'),anchor.x,anchor.y,anchor.searchRadiusPx):sameTargetRegion(Buffer.from(reference.screenshot!,'base64'),Buffer.from(fresh.screenshot,'base64'),anchor.x,anchor.y)?{x:anchor.x,y:anchor.y}:undefined):undefined;
+      return{fresh,anchor,target};
+    };
     try{
-      await this.store.event(id,'batch_started',{steps,finish});
-      for(const [index,step] of steps.entries()){
+      await this.store.event(id,'batch_started',{steps,finish,...(visualTargets.length?{visualTargets}:{})});
+      if(visualTargets.length){
+        const preparationStarted=performance.now(),fresh=await read(true,false);
+        if(s.cancelReason)throw new ActionRejectedError(s.cancelReason);
+        const age=Date.now()-Date.parse(fresh.at);
+        if(!fresh.screenshot||!Number.isFinite(age)||age<0||age>30000||fresh.appId!==reference.appId||fresh.width!==reference.width||fresh.height!==reference.height||fresh.rotation!==reference.rotation)throw new ActionRejectedError('视觉目标准备时上下文或截图新鲜度变化；未派发动作');
+        const original=Buffer.from(reference.screenshot!,'base64'),current=Buffer.from(fresh.screenshot,'base64');
+        for(const target of visualTargets){
+          const matches=target.searchRadiusPx?findTargetRegion(original,current,target.x,target.y,target.searchRadiusPx):sameTargetRegion(original,current,target.x,target.y);
+          if(!matches)throw new ActionRejectedError('视觉目标准备时像素变化、匹配不唯一或超出位置范围；未派发动作');
+        }
+        if(performance.now()-started>45000)throw new ActionRejectedError('视觉目标准备已超过45秒批次预算；未派发动作');
+        for(const target of visualTargets){
+          if(s.cancelReason)throw new ActionRejectedError(s.cancelReason);
+          const {anchorId}=await this.saveVisualAnchor(id,reference,target,fresh.id);aliases.set(target.name,anchorId);
+          preparedVisualTargets.push({name:target.name,anchorId,observationId:reference.id,validatedObservationId:fresh.id});
+        }
+        targetPreparationMs=Math.round(performance.now()-preparationStarted);
+        await this.store.event(id,'batch_visual_targets_prepared',{targets:preparedVisualTargets,elapsedMs:targetPreparationMs});
+      }
+      for(const [index,requestedStep] of steps.entries()){
+        const step=(requestedStep.type==='tap_visual'||requestedStep.type==='wait_for_visual')&&aliases.has(requestedStep.anchorId)?{...requestedStep,anchorId:aliases.get(requestedStep.anchorId)!}:requestedStep;
         if(s.cancelReason)throw new Error(s.cancelReason);
         if(performance.now()-started>45000)throw new Error('本次批量执行超过45秒预算');
+        const stepStarted=performance.now(),observeAfter=index===steps.length-1;
         if(step.type==='check'){
-          const check=await this.checkpoint(id,step.checkId,token);results.push({index,type:step.type,check});
-          if(check.verdict!=='passed')throw new Error('冻结检查未通过：'+check.checkId+'（'+check.verdict+'）');
+          const reuseId=!pendingObservationId&&step.reuseObservation?s.observation.id:undefined;
+          const check=await readEvidence(()=>this.checkpoint(id,step.checkId,token,reuseId));results.push({index,type:step.type,check});
+          if(options.continueOnVisualReview&&check.reviewRequired===true&&check.verdict==='inconclusive'&&check.evidenceIds.length){
+            pendingReviewCheckIds.push(check.checkId);
+          }else if(check.verdict!=='passed')throw new Error('冻结检查未通过：'+check.checkId+'（'+check.verdict+'）');
+        }else if(step.type==='tap_visual'||step.type==='wait_for_visual'){
+          const deadline=performance.now()+(step.type==='wait_for_visual'?step.timeoutMs:0);
+          while(true){
+            if(s.cancelReason)throw new ActionRejectedError(s.cancelReason);
+            const {fresh,anchor,target}=await readVisual(step.anchorId);
+            if(step.type==='wait_for_visual'&&performance.now()>=deadline)throw new ActionRejectedError('视觉目标等待已超过预算；未继续派发动作');
+            if(target){
+              if(step.type==='tap_visual'){
+                if(target.x!==anchor.x||target.y!==anchor.y)await this.store.event(id,'visual_target_relocated',{anchorId:step.anchorId,referenceObservationId:anchor.observation.id,observationId:fresh.id,searchRadiusPx:anchor.searchRadiusPx,x:target.x,y:target.y});
+                await act({type:'tap_point',observationId:fresh.id,...target},observeAfter);
+              }
+              break;
+            }
+            if(performance.now()>=deadline)throw new ActionRejectedError('视觉目标像素变化、匹配不唯一或超出位置范围；请重新观察定位');
+            await delay(Math.min(100,Math.max(1,deadline-performance.now())));
+          }
+          results.push({index,type:step.type});
+        }else if(step.type==='open_url'){
+          await read();await act({type:'open_url',url:step.url,observationId:s.observation.id},observeAfter);results.push({index,type:step.type});
         }else if(step.type==='scroll_to'){
-          await scrollToTarget(async()=>{await this.observe(id,false,token);return s.observation;},async action=>this.act(id,action,token),step.selector,{...step,timeoutMs:Math.min(step.timeoutMs,Math.max(1,45000-(performance.now()-started))),cancelled:()=>Boolean(s.cancelReason),progress:async data=>{await this.store.event(id,'scroll_progress',data);}});results.push({index,type:step.type});
-        }else if(step.type==='wait'){await this.act(id,{type:'wait',milliseconds:step.milliseconds},token);results.push({index,type:step.type});
+          await scrollToTarget(()=>read(),action=>act(action,false),step.selector,{...step,timeoutMs:Math.min(step.timeoutMs,Math.max(1,45000-(performance.now()-started))),cancelled:()=>Boolean(s.cancelReason),progress:async data=>{await this.store.event(id,'scroll_progress',data);}});results.push({index,type:step.type});
+        }else if(step.type==='wait'){await act({type:'wait',milliseconds:step.milliseconds},observeAfter);results.push({index,type:step.type});
         }else if(step.type==='observe'){
-          await this.observe(id,step.screenshot,token);results.push({index,type:step.type});
+          await read(step.screenshot,step.tree);results.push({index,type:step.type});
         }else{
           const targetDeadline=performance.now()+('timeoutMs'in step?step.timeoutMs:0);
           let target:Element|undefined;
           if('selector'in step){
-            const resolved=await waitForTarget(async()=>{await this.observe(id,false,token);return s.observation;},step.selector,{timeoutMs:step.timeoutMs,actionable:step.type!=='wait_for',cancelled:()=>Boolean(s.cancelReason),appId:s.observation.appId});
+            const resolved=await waitForTarget(()=>read(),step.selector,{timeoutMs:step.timeoutMs,actionable:step.type!=='wait_for',cancelled:()=>Boolean(s.cancelReason),appId:s.observation.appId,...(!pendingObservationId&&!s.recoveryRequired?{initialObservation:s.observation}:{})});
             target=resolved.element;
           }else{
-            await this.observe(id,false,token);
+            await read();
             if(![s.project.appId,...(s.project.allowedAppIds??[])].includes(s.observation.appId))throw new Error('已离开允许的测试 App 范围');
           }
           if(step.type==='tap'||step.type==='type'){
-            try{await this.act(id,{type:'tap',observationId:s.observation.id,elementId:target!.id},token);}
+            try{await act({type:'tap',observationId:s.observation.id,elementId:target!.id},step.type==='type'||observeAfter);}
             catch(error){
               const remaining=targetDeadline-performance.now();
               if(step.type!=='tap'||s.driver.device.platform!=='android'||!(error instanceof TargetChangedError)||remaining<=0)throw error;
               await this.store.event(id,'target_relocation',{selector:step.selector,reason:error.message,dispatched:false,remainingMs:Math.floor(remaining)});
-              const resolved=await waitForTarget(async()=>{await this.observe(id,false,token);return s.observation;},step.selector,{timeoutMs:remaining,actionable:true,cancelled:()=>Boolean(s.cancelReason),appId:s.observation.appId});
-              await this.act(id,{type:'tap',observationId:s.observation.id,elementId:resolved.element.id},token);
+              const resolved=await waitForTarget(()=>read(),step.selector,{timeoutMs:remaining,actionable:true,cancelled:()=>Boolean(s.cancelReason),appId:s.observation.appId});
+              await act({type:'tap',observationId:s.observation.id,elementId:resolved.element.id},observeAfter);
             }
-            if(step.type==='type')await this.act(id,{type:'type',observationId:s.observation.id,text:step.text},token);
-          }else if(step.type==='fill'||step.type==='long_press'||step.type==='double_tap')await this.act(id,{...step,observationId:s.observation.id,elementId:target!.id},token);
-          else if(step.type==='background')await this.act(id,{...step,observationId:s.observation.id},token);
-          else if(step.type==='back')await this.act(id,{type:'back',observationId:s.observation.id},token);
-          else if(step.type==='swipe')await this.act(id,{...step,observationId:s.observation.id},token);
+            if(step.type==='type')await act({type:'type',observationId:s.observation.id,text:step.text},observeAfter);
+          }else if(step.type==='fill'||step.type==='long_press'||step.type==='double_tap')await act({...step,observationId:s.observation.id,elementId:target!.id},observeAfter);
+          else if(step.type==='background')await act({...step,observationId:s.observation.id},observeAfter);
+          else if(step.type==='back')await act({type:'back',observationId:s.observation.id},observeAfter);
+          else if(step.type==='swipe')await act({...step,observationId:s.observation.id},observeAfter);
           results.push({index,type:step.type});
         }
         completedSteps++;
+        const elapsedMs=Math.round(performance.now()-stepStarted);results.at(-1)!.elapsedMs=elapsedMs;
+        await this.store.event(id,'batch_step_completed',{index,type:step.type,elapsedMs,observationId:pendingObservationId?undefined:s.observation.id,observationDeferred:Boolean(pendingObservationId)});
       }
       await this.store.event(id,'batch_completed',{completedSteps,elapsedMs:Math.round(performance.now()-started)});
       const run=finish?await this.finish(id,token):undefined;
-      return{status:'completed',completedSteps,results,run,observation:run?undefined:this.publicObservation(s.observation,id)};
+      return{status:'completed',completedSteps,results,run,pendingReviewCheckIds,observation:run?undefined:this.publicObservation(s.observation,id),...(visualTargets.length?{preparedVisualTargets,targetPreparationMs}:{})};
     }catch(e:any){
+      // A paused batch must not present a pre-dispatch tree as its current state.
+      if(pendingObservationId&&s.observation.id!==pendingObservationId)pendingObservationId=undefined;
+      if(pendingObservationId&&!s.cancelReason&&!s.recoveryRequired)await read().catch(()=>{});
       let deviceEvidence:Record<string,unknown>|undefined,diagnosticError:string|undefined;
       if(e instanceof TargetWaitError&&e.diagnostic.reason==='foreground_changed'&&s.driver.diagnoseForeground){
         try{deviceEvidence=await s.driver.diagnoseForeground(e.diagnostic.expectedAppId??s.project.appId,s.run.startedAt);}
@@ -416,7 +545,7 @@ export class HostSessions {
       }
       const failure=e instanceof TargetWaitError?{code:e.code,dispatched:false,diagnostic:{...e.diagnostic,...(deviceEvidence?{deviceEvidence}:{}),...(diagnosticError?{diagnosticError}:{})}}:undefined;
       await this.store.event(id,'batch_paused',{completedSteps,reason:e.message,failure,elapsedMs:Math.round(performance.now()-started)});
-      return{status:'paused',completedSteps,reason:e.message,failure,results,observation:this.publicObservation(s.observation,id)};
+      return{status:'paused',completedSteps,reason:e.message,failure,results,pendingReviewCheckIds,observation:pendingObservationId?undefined:this.publicObservation(s.observation,id),...(visualTargets.length?{preparedVisualTargets,targetPreparationMs}:{}),...(pendingObservationId?{observationError:'Post-action state unavailable; recover and observe before any further action'}:{})};
     }finally{
       delete s.batchToken;
       if(s.cancelReason&&this.items.has(id))await this.finish(id).catch(()=>{});
@@ -437,7 +566,7 @@ export class HostSessions {
         if(actual&&digest(actual)!==digest(frozen.appIdentity))throw new Error('被测 App 身份发生变化；必须创建新运行');
       };
       await verifyIdentity();
-      await s.driver.reconnect(s.project.appId);
+      await s.driver.reconnect(s.project.appId);this.visualAnchors.delete(id);
       await verifyIdentity();await s.proxy?.verify();
       const fresh=await this.capture(id,s.driver,true);
       if(![s.project.appId,...(s.project.allowedAppIds??[])].includes(fresh.appId)||fresh.treeError)throw new Error('重连后页面身份或界面树无法确认');
@@ -642,6 +771,12 @@ export class HostSessions {
       if(mutation)s.actions++;await this.store.event(id,'webview_intent',{action});
       const result=await s.driver.webview(s.project.appId,action);await this.store.event(id,'webview_result',{action,result});return result;
     }catch(e){if(mutation&&!(e instanceof ActionRejectedError))s.recoveryRequired=true;await this.store.event(id,'webview_error',{action,error:String(e),dispatched:mutation&&!(e instanceof ActionRejectedError)?'unknown':false});throw e;}finally{this.release(id,s);}
+  }
+  private async trafficForChecks(s:Session,checks:Check[],final=false){
+    const requiredMock=s.scenario?.rules.some(rule=>rule.required);
+    if(checks.some(needsNetworkEvidence)||requiredMock&&(final||checks.some(needsMockInput)))return this.traffic(s);
+    // Keep proxy ownership validation even when no check consumes a full export.
+    await s.proxy?.verify();return undefined;
   }
   async traffic(s:Session){
     if(!s.network)return undefined;

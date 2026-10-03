@@ -14,10 +14,10 @@ const installed={pluginId:'ad-cyborg-oops@personal',installed:true,enabled:true,
 async function fixture(fn){
   const root=await mkdtemp(path.join(os.tmpdir(),'vela-oops-'));
   const binary=path.join(root,'host'),data=path.join(root,'inventory.json'),calls=path.join(root,'calls');
-  const env={...process.env,MTEST_CODEX_PATH:binary,VELA_CLAUDE_PATH:binary,VELA_OOPS_HOST:'codex',VELA_OOPS_FIXTURE:data,VELA_OOPS_CALLS:calls};
+  const env={...process.env,VELA_CODEX_PATH:binary,VELA_CLAUDE_PATH:binary,VELA_OOPS_HOST:'codex',VELA_OOPS_FIXTURE:data,VELA_OOPS_CALLS:calls};
   await writeFile(binary,'#!/usr/bin/env node\n'+
     'const fs=require("node:fs");fs.appendFileSync(process.env.VELA_OOPS_CALLS,JSON.stringify(process.argv.slice(2))+"\\n");process.stdout.write(fs.readFileSync(process.env.VELA_OOPS_FIXTURE));\n',{mode:0o700});
-  const old=Object.fromEntries(Object.keys(env).filter(key=>key.startsWith('VELA_OOPS_')||['MTEST_CODEX_PATH','VELA_CLAUDE_PATH'].includes(key)).map(key=>[key,process.env[key]]));
+  const old=Object.fromEntries(Object.keys(env).filter(key=>key.startsWith('VELA_OOPS_')||['VELA_CODEX_PATH','VELA_CLAUDE_PATH'].includes(key)).map(key=>[key,process.env[key]]));
   Object.assign(process.env,Object.fromEntries(Object.keys(old).map(key=>[key,env[key]])));
   try{await fn({root,env,data,calls,binary,inventory:value=>writeFile(data,JSON.stringify(value))});}
   finally{
@@ -47,7 +47,7 @@ test('only an installed, enabled, unambiguous OOPS in the selected host satisfie
 test('host failures and malformed output fail closed without exposing output',async()=>fixture(async f=>{
   await writeFile(f.data,'private-value-not-json');
   await assert.rejects(requireOops(),error=>error.code==='VELA_OOPS_REQUIRED'&&!error.message.includes('private-value'));
-  process.env.MTEST_CODEX_PATH=path.join(f.root,'missing');
+  process.env.VELA_CODEX_PATH=path.join(f.root,'missing');
   await assert.rejects(requireOops(),{code:'VELA_OOPS_REQUIRED'});
   await assert.rejects(requireOops({host:'unknown'}),{code:'VELA_OOPS_REQUIRED'});
 }));

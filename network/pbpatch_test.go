@@ -342,7 +342,7 @@ func TestUnsetGuardPreservesUnknownFieldsAndRejectsPresence(t *testing.T) {
 }
 
 func TestPlacementPinnedDescriptor(t *testing.T) {
-	file := os.Getenv("MTEST_PLACEMENT_DESCRIPTOR")
+	file := os.Getenv("VELA_PLACEMENT_DESCRIPTOR")
 	if file == "" {
 		t.Skip("explicit local descriptor snapshot required")
 	}
@@ -350,7 +350,7 @@ func TestPlacementPinnedDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ad := json.RawMessage(`{"list":[{"sourceContent":{"@type":"type.googleapis.com/bilibili.ad.v1.SourceContentDto","sourceId":1,"resourceId":2,"requestId":"mtest-local-12345678","adContent":{"creativeId":"9223372036854775807","cardType":706,"adCb":"mtest-local-12345678"}}}]}`)
+	ad := json.RawMessage(`{"list":[{"sourceContent":{"@type":"type.googleapis.com/bilibili.ad.v1.SourceContentDto","sourceId":1,"resourceId":2,"requestId":"vela-local-12345678","adContent":{"creativeId":"9223372036854775807","cardType":706,"adCb":"vela-local-12345678"}}}]}`)
 	for _, end := range []bool{false, true} {
 		method := "/bilibili.app.viewunite.v1.View/PlayPause"
 		body := json.RawMessage(`{"bar":{}}`)

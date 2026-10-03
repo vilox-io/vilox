@@ -11,7 +11,7 @@ import {driverFor,adbPath} from '@vela/device/integration';
 import {hdc} from '../packages/device/dist/harmony-transport.js';
 import {startDeviceDaemon} from '../packages/device/dist/daemon.js';
 
-const selected={android:{id:'emulator-5560',appId:'dev.vela.demo'},ios:{id:'C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',appId:'dev.mtest.bridge.host'},harmony:{id:'127.0.0.1:5555',appId:'dev.vela.demo'}};
+const selected={android:{id:'emulator-5560',appId:'dev.vela.demo'},ios:{id:'C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',appId:'dev.vela.bridge.host'},harmony:{id:'127.0.0.1:5555',appId:'dev.vela.demo'}};
 const platform=process.argv[2];assert.ok(Object.hasOwn(selected,platform));assert.equal(process.argv.length,3);
 const target=selected[platform],repo=path.resolve(import.meta.dirname,'..'),output=path.resolve(repo,'../work/vela-enterprise-goal/app-diagnostics',platform+'-'+Date.now()),home=path.join(output,'home');await mkdir(output,{recursive:true,mode:0o700});
 const report={platform,deviceId:target.id,appId:target.appId,scope:'Selected simulator and separate Demo foundation fixture. No Bilibili business claim, physical device, global logs, log clear, privacy change, account action or CA change.',startedAt:new Date().toISOString(),passed:false,closed:false,cleanupErrors:[],phases:[]};let daemon,client,session,mcp,entered;let reads=0,actions=0;

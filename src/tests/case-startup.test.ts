@@ -13,7 +13,7 @@ test('old scoped plans retain isolation without adding fields or changing their 
 
 test('new product planning tasks must declare lifecycle while legacy imports stay compatible',async()=>{
  const {mkdtemp}=await import('node:fs/promises'),os=await import('node:os'),path=await import('node:path');const {Store}=await import('../store.js'),{Service}=await import('../service.js');
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-case-policy-'))),service=new Service(store);await service.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-case-policy-'))),service=new Service(store);await service.init();
  try{await service.call('project.save',{id:'p',name:'fixture',appId:'app.test'});await store.put('sources','source',{name:'fixture',hash:'hash',topics:[{id:'requirement',text:'展示'}],images:{}});await store.put('tasks','task',{id:'task',status:'running',kind:'plan',projectId:'p',sourceId:'source',startupPolicy:'case'});
  const suite={id:'suite',projectId:'p',title:'fixture',sourceHash:'hash',sourceName:'fixture',createdAt:'2026-09-27',cases:[base],coverage:[{sourceId:'requirement',caseIds:['c'],reason:'fixture'}]};
  await assert.rejects(service.call('suite.import',{_taskId:'task',sourceId:'source',suite}),/启动策略/);

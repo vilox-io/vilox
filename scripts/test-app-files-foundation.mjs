@@ -5,7 +5,7 @@ const load=name=>import(pathToFileURL(path.join(base,name+'.js')).href);
 const {AppFileRequest,AppFileResult,AppFilePreparation}=await load('app-files-contract'),{parseAppFileFrames,validateAppFileCapture,AppFileBudget,AppFileProcessOwner,AppFileCancelledError,AppFileOwnershipError}=await load('app-files'),
  {compileDeviceCommand}=await load('command'),{DeviceRuntime}=await load('runtime'),{startDeviceDaemon}=await load('daemon'),{DeviceClient}=await load('client'),
  {parseAppFileGateFrames}=await load('app-files'),{AndroidAppFiles}=await load('android-app-files'),{HarmonyAppFiles,harmonyFileRootProof}=await load('harmony-app-files');
-process.env.MTEST_DEVICE_LOCK_ROOT=path.join(os.tmpdir(),'vela-files-contract-locks-'+process.pid);
+process.env.VELA_DEVICE_LOCK_ROOT=path.join(os.tmpdir(),'vela-files-contract-locks-'+process.pid);
 const digest=data=>createHash('sha256').update(data).digest('hex'),at=()=>new Date().toISOString(),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const options=AppFileRequest.parse({operation:'read',path:'cache/fixture.bin',maxBytes:1024});
 const native=(bytes=Buffer.from([0,255,10,128]))=>({protocol:1,operation:'read',path:options.path,atomic:false,truncated:false,data:bytes.toString('base64'),bytes:bytes.length,sha256:digest(bytes),observedSize:bytes.length,changedDuringRead:false});

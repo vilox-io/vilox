@@ -21,7 +21,7 @@ const command=async(file:string,args:string[],cwd?:string)=>(await exec(file,arg
 
 export async function discoverGoblinRoot(explicit?:string){
  if(explicit)return realpath(path.resolve(explicit));
- if(process.env.MTEST_GOBLIN_ROOT)return realpath(path.resolve(process.env.MTEST_GOBLIN_ROOT));
+ if(process.env.VELA_GOBLIN_ROOT)return realpath(path.resolve(process.env.VELA_GOBLIN_ROOT));
  for(const candidate of ['/opt/homebrew/bin/gcli','/usr/local/bin/gcli']){
   try{const resolved=await realpath(candidate);return path.dirname(resolved);}catch{}
  }
@@ -39,7 +39,7 @@ export async function importLocalBapis(store:Store,project:Project,rootInput?:st
  if(info.commit!==commit)throw new Error('哥布林 pb 编译产物与 bapis 源码不是同一提交，请先核对版本');
  const protoc=path.join(root,'protoc','protoc');
  const version=await command(protoc,['--version']);
- const temp=await mkdtemp(path.join(os.tmpdir(),'mtest-bapis-'));
+ const temp=await mkdtemp(path.join(os.tmpdir(),'vela-bapis-'));
  let worker:NetworkWorker|undefined;let snapshot:Record<string,unknown>|undefined;let failure:unknown;
  try{
   const generated=path.join(temp,'view-ad.pb');
@@ -56,7 +56,7 @@ export async function importLocalBapis(store:Store,project:Project,rootInput?:st
   worker=new NetworkWorker(store);
   await worker.start();
   const validated=await worker.call<{loaded:boolean;hash:string}>('/schema',{path:selected});
-  if(!validated.loaded||!validated.hash)throw new Error('MTest 不能加载本机 descriptor');
+  if(!validated.loaded||!validated.hash)throw new Error('Vela 不能加载本机 descriptor');
   snapshot={source:'goblin-local-bapis',root,bapisCommit:commit,protocVersion:version,files:entries,path:selected,hash:validated.hash,fileSha256:fileHash,selectedAt:new Date().toISOString()};
   await store.put('schemas',id('snapshot'),snapshot,true);
   project.schemaPath=selected;

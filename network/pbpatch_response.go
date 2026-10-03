@@ -18,7 +18,7 @@ func (s *Service) patchPBResponse(res *http.Response, tx *transaction, ctx *gopr
 		s.mu.Lock()
 		tx.flow.Error = "PB patch not applied: " + err.Error()
 		s.mu.Unlock()
-		return goproxy.NewResponse(ctx.Req, "application/json", http.StatusBadGateway, `{"error":"MTest PB patch could not be applied"}`)
+		return goproxy.NewResponse(ctx.Req, "application/json", http.StatusBadGateway, `{"error":"Vela PB patch could not be applied"}`)
 	}
 	if res == nil || res.Body == nil || res.StatusCode != http.StatusOK || !strings.Contains(res.Header.Get("Content-Type"), "application/grpc") {
 		return fail(fmt.Errorf("upstream is not a successful gRPC response"))

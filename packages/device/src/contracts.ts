@@ -12,7 +12,7 @@ export type Device=z.infer<typeof DeviceSchema>;
 // Explicit false means native text was unavailable or redacted, not proven empty.
 export interface Element {windowId?:number;windowLayer?:number;zIndex?:number;stateDescription?:string;hint?:string;errorText?:string;paneTitle?:string;heading?:boolean;rawBounds?:[number,number,number,number];drawingOrder?:number;windowType?:number;password?:boolean;placeholder?:string;nativeId?:string;parentId?:string;enabled?:boolean;visible?:boolean;selected?:boolean;checked?:boolean;focused?:boolean;editable?:boolean;role?:string;packageName?:string;scrollable?:boolean;id:string;text:string;textAvailable?:boolean;description:string;resourceId:string;className:string;clickable:boolean;bounds:[number,number,number,number]}
 export interface AbsenceProof {selector:Selector;source:"xctest-native-query"|"uitest-native-query"}
-export interface Observation {absenceProof?:AbsenceProof;visibilityModel?:'per-node'|'ancestor-clipped';treeComplete?:boolean;treeScope?:string;captureStartedAt?:string;captureEndedAt?:string;screenshotWidth?:number;screenshotHeight?:number;rotation?:number;id:string;deviceId:string;at:string;width:number;height:number;appId:string;screenshot?:string;tree:string;treeFormat?:'xml'|'json';treeSource?:string;deviceSnapshotId?:string;deviceCapturedAtMs?:number;timings?:Record<string,number>;warnings?:string[];elements:Element[];treeError?:string}
+export interface Observation {absenceProof?:AbsenceProof;visibilityModel?:'per-node'|'ancestor-clipped';treeComplete?:boolean;treeScope?:string;captureStartedAt?:string;captureEndedAt?:string;screenshotWidth?:number;screenshotHeight?:number;rotation?:number;id:string;deviceId:string;at:string;width:number;height:number;appId:string;screenshot?:string;tree:string;treeFormat?:'xml'|'json';treeSource?:string;deviceSnapshotId?:string;deviceCapturedAtMs?:number;timings?:Record<string,number>;warnings?:string[];elements:Element[];treeError?:string;treeErrorCode?:string}
 
 export const ActionSchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('open_url'),observationId:z.string(),url:z.string().max(4096).regex(/^[A-Za-z][A-Za-z0-9+.-]*:/)}),
@@ -31,7 +31,7 @@ export const ActionSchema=z.discriminatedUnion('type',[
 ]);
 export type Action=z.infer<typeof ActionSchema>;
 
-// The device layer knows how to capture, but MTest owns artifact storage and verdicts.
+// The device layer knows how to capture, but Vela owns artifact storage and verdicts.
 export interface CaptureSink {
   file(...parts:string[]):string;
   event(runId:string,type:string,data:unknown):Promise<unknown>;

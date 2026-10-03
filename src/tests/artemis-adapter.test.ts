@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer,type AddressInfo} from 'node:net';
-import {AndroidTreeReader,normalizeTree,validateMtestSnapshot} from '../../packages/device/dist/android-tree.js';
+import {AndroidTreeReader,normalizeTree,validateVelaSnapshot} from '../../packages/device/dist/android-tree.js';
 import {AndroidDriver} from '../../packages/device/dist/index.js';
 import {ActionRejectedError} from '../../packages/device/dist/errors.js';
 import {targetRect} from '../../packages/device/dist/viewport.js';
@@ -23,7 +23,7 @@ async function fixture(t:test.TestContext,reply:(request:any)=>unknown){
  }));
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
  const port=(server.address() as AddressInfo).port;
- const transport={async adb(args:string[]){if(args[1]==='tcp:0')return Buffer.from(String(port));if(args[1]==='--list')return Buffer.from(`${device.id} tcp:${port} localabstract:mtest_a11y_v1`);if(args[1]==='--remove')return Buffer.alloc(0);throw Error('Unexpected ADB command');},async shell(args:string[]){shellCalls.push(args);if(args[0]==='pm')return Buffer.from('package:dev.mtest.helper');if(args[0]==='settings')return Buffer.from('dev.mtest.helper/.TreeService');throw Error('Unexpected slow-path shell call');}};
+ const transport={async adb(args:string[]){if(args[1]==='tcp:0')return Buffer.from(String(port));if(args[1]==='--list')return Buffer.from(`${device.id} tcp:${port} localabstract:vela_a11y_v1`);if(args[1]==='--remove')return Buffer.alloc(0);throw Error('Unexpected ADB command');},async shell(args:string[]){shellCalls.push(args);if(args[0]==='pm')return Buffer.from('package:dev.vela.helper');if(args[0]==='settings')return Buffer.from('dev.vela.helper/.TreeService');throw Error('Unexpected slow-path shell call');}};
  const reader=new AndroidTreeReader(transport,device.id);
  t.after(async()=>{await reader.close();await new Promise<void>(resolve=>server.close(()=>resolve()));});
  return{reader,transport,requests,shellCalls};
@@ -37,8 +37,8 @@ test('Compose semantics preserve native child paths, clipped/raw geometry and wi
 });
 test('truncated or partial trees cannot claim complete observation',()=>{
  for(const changes of [{truncated:true},{incomplete:true},{unlocked:false},{treeScope:'unknown'}])
-  assert.throws(()=>validateMtestSnapshot({...snapshot('r'),...changes},'r'));
- assert.equal(validateMtestSnapshot({...snapshot('r'),truncated:true,treeComplete:false},'r').treeComplete,false);
+  assert.throws(()=>validateVelaSnapshot({...snapshot('r'),...changes},'r'));
+ assert.equal(validateVelaSnapshot({...snapshot('r'),truncated:true,treeComplete:false},'r').treeComplete,false);
 });
 test('ARTEMIS observation avoids per-step dumpsys, screenshots, and system tree fallback',async t=>{
  const f=await fixture(t,r=>snapshot(r.requestId));const driver=new AndroidDriver(device);

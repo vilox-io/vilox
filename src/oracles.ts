@@ -15,7 +15,7 @@ export function matchesEndpoint(raw:string,target:string):boolean {
   if(!target)return true;
   try{
     const url=new URL(raw);
-    if(target.startsWith('/')){const wanted=new URL(target,'https://mtest.invalid');return url.pathname===wanted.pathname&&(!wanted.search||url.search===wanted.search);}
+    if(target.startsWith('/')){const wanted=new URL(target,'https://vela.invalid');return url.pathname===wanted.pathname&&(!wanted.search||url.search===wanted.search);}
     const wanted=new URL(target.includes('://')?target:'https://'+target);
     return url.host===wanted.host&&url.pathname===wanted.pathname&&(!wanted.search||url.search===wanted.search);
   }catch{return false;}

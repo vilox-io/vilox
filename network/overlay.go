@@ -64,7 +64,7 @@ func (s *Service) overlayResponse(res *http.Response, tx *transaction, ctx *gopr
 	tx.flow.UpstreamJSON = original
 	if err != nil {
 		tx.flow.Error = "overlay not applied: " + err.Error()
-		return goproxy.NewResponse(ctx.Req, "application/json", 502, `{"error":"MTest overlay could not be applied"}`)
+		return goproxy.NewResponse(ctx.Req, "application/json", 502, `{"error":"Vela overlay could not be applied"}`)
 	}
 	tx.flow.RuleID = tx.overlay.ID
 	res.Header.Del("Content-Encoding")

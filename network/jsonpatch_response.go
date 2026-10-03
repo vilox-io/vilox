@@ -17,7 +17,7 @@ func (s *Service) patchJSONResponse(res *http.Response, tx *transaction, ctx *go
 		s.mu.Lock()
 		tx.flow.Error = "JSON patch not applied: " + err.Error()
 		s.mu.Unlock()
-		return goproxy.NewResponse(ctx.Req, "application/json", http.StatusBadGateway, `{"error":"MTest JSON patch could not be applied"}`)
+		return goproxy.NewResponse(ctx.Req, "application/json", http.StatusBadGateway, `{"error":"Vela JSON patch could not be applied"}`)
 	}
 	if res == nil || res.Body == nil || res.StatusCode != http.StatusOK || !strings.Contains(res.Header.Get("Content-Type"), "json") {
 		return fail(fmt.Errorf("upstream is not successful JSON"))

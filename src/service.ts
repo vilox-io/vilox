@@ -1,4 +1,5 @@
 import {RepairWorks} from './repair-work.js';
+import {ObservationOutputOptions,observationToolChanges} from './model-view.js';
 import {AppFilePushRequest,AppFileSourceSpec,AppFileSourceChunk,AppFileSourceId} from '@vela/device/protocol';
 import {AppFilePullRequest,AppFileTransferId,AppFilePullChunkRequest} from '@vela/device/protocol';
 import {AppFileMutationRequest,AppFileMutationId} from '@vela/device/protocol';
@@ -25,6 +26,7 @@ import {androidScreenState} from '@vela/device/integration';
 import {coldStartForCase} from './case-startup.js';
 import {createSplashScenario,splashRecipeContract} from './splash-recipes.js';
 import {placementRecipes,createPlacementScenario,type RecipePlacement} from './placement-recipes.js';
+import {blueLinkCycle} from './extensions/bilibili/blue-link-cycle.js';
 import {PlanningBatchSchema,validatePlanningBatch} from './planning.js';
 import {parseExactJSON,stringifyExactJSON} from './exact-json.js';
 import {devicePreview} from '@vela/device/integration';
@@ -105,15 +107,33 @@ export class Service {
     const tasks=await this.store.list<any>('tasks');
     const workflows=await this.store.list<any>('workflows');
     for(const w of workflows){const task=tasks.find(t=>t.id===w.activeTaskId);w.runIds=[...new Set([...w.runIds,...(task?.ownedRunIds??[])])];if(w.status==='running'&&w.runIds.length){const events=await this.store.events(w.runIds.at(-1));w.latestObservation=events.filter(e=>e.type==='observation'&&(e.data as any)?.screenshot).at(-1)?.data;}}
-    const missions=await this.store.list<any>('missions');for(const m of missions){
-      const task=tasks.find(t=>t.id===m.activeTaskId);m.liveRunIds=task?.ownedRunIds??[];
-      if(m.status==='running'&&task){const events=await this.store.events(task.id);const calls=events.filter(e=>e.type==='host_event'&&(e.data as any)?.item?.type==='mcp_tool_call');const last=calls.at(-1);const item=(last?.data as any)?.item;const labels:Record<string,string>={vela_read_source:'阅读需求材料',vela_source_image:'查看需求参考图',vela_repository:'核对代码版本',vela_search_code:'查找相关实现',vela_read_code:'阅读代码与字段消费',vela_save_analysis:'保存测试分析',vela_save_suite:'保存测试设计',vela_baseline_from_flow:'固定实测数据基准',vela_create_scenario:'生成独立测试数据',vela_underplayer_fixture:'注入框下广告素材',vela_feed_ad_fixture:'注入天马广告素材',vela_story_ad_fixture:'注入 Story 广告素材',vela_placement_fixture:'按广告位构造受保护数据',vela_splash_fixture:'配对开屏预加载与展示数据',vela_observe:'观察当前界面',vela_batch:'执行已明确的操作',vela_check:'检查实际结果',vela_ad_exposure:'关联框下展点证据',vela_feed_ad_exposure:'关联天马展点证据'};m.activity=last?{at:last.at,label:labels[item?.tool]??'处理测试任务',completedCalls:calls.filter(e=>(e.data as any).type==='item.completed').length}:undefined;
-       const currentRun=m.liveRunIds.at(-1);if(currentRun){const runEvents=await this.store.events(currentRun);m.latestObservation=(runEvents.filter(e=>e.type==='observation'&&(e.data as any)?.screenshot).at(-1)?.data);}
-      }
-    }
+    const missions=await this.store.list<any>('missions');for(const m of missions)await this.addMissionState(m,tasks.find(t=>t.id===m.activeTaskId));
     const campaigns=(await this.store.list<any>('campaigns')).map(c=>({...c,lanes:c.lanes.map((lane:any)=>{const {rules,device,devices:assigned,...rest}=lane;return{...rest,ruleCount:rules?.length??0,devices:assigned?.map((d:any)=>({id:d.id,name:d.name,platform:d.platform,kind:d.kind,status:d.status}))??[]};})}));
     const regressionReports=(await this.store.list<any>('regression-reports')).map(({cases,...summary})=>summary).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
     return{product:{apiVersion:4,workbench:'autonomous'},works:await this.works.list(),regressionReports,placements,legacyReference,missions,campaigns,queue:await this.queue.list(),queueAttempts:await this.queue.attempts(),queueError:this.queue.error,analyses:await this.store.list('analyses'),projects:projects.map(p=>({...p,hasCredential:this.credentials.has(p.id)||Boolean(process.env[p.model.apiKeyEnv])})),suites:suites.filter(s=>!(s as any).planningBatch),scenarios:compact?scenarios.map(s=>({id:s.id,projectId:s.projectId,name:s.name,hash:s.hash,caseIds:s.caseIds,ruleCount:s.rules?.length??0,createdAt:s.createdAt})):scenarios,runs,tasks,workflows,network:this.network.info??null};
+  }
+  private async addMissionState(m:any,task?:any){
+    m.liveRunIds=task?.ownedRunIds??[];
+    if(m.status==='running'&&task){const events=await this.store.events(task.id);const calls=events.filter(e=>e.type==='host_event'&&(e.data as any)?.item?.type==='mcp_tool_call');const last=calls.at(-1);const item=(last?.data as any)?.item;const labels:Record<string,string>={vela_read_source:'阅读需求材料',vela_source_image:'查看需求参考图',vela_repository:'核对代码版本',vela_search_code:'查找相关实现',vela_read_code:'阅读代码与字段消费',vela_save_analysis:'保存测试分析',vela_save_suite:'保存测试设计',vela_baseline_from_flow:'固定实测数据基准',vela_create_scenario:'生成独立测试数据',vela_underplayer_fixture:'注入框下广告素材',vela_feed_ad_fixture:'注入天马广告素材',vela_story_ad_fixture:'注入 Story 广告素材',vela_placement_fixture:'按广告位构造受保护数据',vela_splash_fixture:'配对开屏预加载与展示数据',vela_observe:'观察当前界面',vela_batch:'执行已明确的操作',vela_check:'检查实际结果',vela_ad_exposure:'关联框下展点证据',vela_feed_ad_exposure:'关联天马展点证据'};m.activity=last?{at:last.at,label:labels[item?.tool]??'处理测试任务',completedCalls:calls.filter(e=>(e.data as any).type==='item.completed').length}:undefined;
+      const currentRun=m.liveRunIds.at(-1);if(currentRun){const runEvents=await this.store.events(currentRun);m.latestObservation=(runEvents.filter(e=>e.type==='observation'&&(e.data as any)?.screenshot).at(-1)?.data);}
+    }
+  }
+  private async taskState(scope:any){
+    const read=async(folder:string,key?:string)=>{
+      if(!key)return undefined;
+      try{return await this.store.get<any>(folder,key);}catch(error:any){if(error.code==='ENOENT')return undefined;throw error;}
+    };
+    const selected=async(folder:string,keys:string[])=>
+      (await Promise.all([...new Set(keys)].map(key=>read(folder,key)))).filter(value=>value!==undefined);
+    const [mission,analysis,project,suite,scenarios,runs,baselines]=await Promise.all([
+      read('missions',scope.missionId),read('analyses',scope.analysisId),read('projects',scope.projectId),read('suites',scope.suiteId),
+      selected('scenarios',scope.scenarioIds??[]),selected('runs',[...(scope.ownedRunIds??[]),...(scope.evidenceRunIds??[])]),this.store.list<any>('baselines'),
+    ]);
+    if(mission)await this.addMissionState(mission,mission.activeTaskId===scope.id?scope:await read('tasks',mission.activeTaskId));
+    scenarios.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));runs.sort((a,b)=>b.startedAt.localeCompare(a.startedAt));
+    return{missions:mission?[mission]:[],analyses:analysis?[analysis]:[],baselines:baselines.filter(b=>b.taskId===scope.id).map(baselineSummary),
+      projects:project?[{...project,hasCredential:this.credentials.has(project.id)||Boolean(process.env[project.model.apiKeyEnv])}]:[],
+      suites:suite&&!suite.planningBatch?[suite]:[],scenarios,runs,tasks:[scope],network:null};
   }
   private assertQueueDevice(deviceId:string,queueJobId?:string){if(this.queue.isDeviceReserved(deviceId,queueJobId))throw new Error('所选设备已由另一个任务队列项预留');}
   private assertSelectionInput(input:any,selected:BuildSelection){
@@ -274,7 +294,7 @@ export class Service {
       case'fixture.read':return readAdFixture(await this.store.get<Project>('projects',scope?.projectId??z.string().parse(input.projectId)),z.string().parse(input.fixtureId),z.enum(['view_under_player','tianma_feed','story_feed','pause_ad','end_page','comment','dynamic','search','popular','personal_space','pgc_page','story_selection','story_subcard','splash','topview','video_dm','live_tab']).parse(input.kind),z.number().int().min(0).parse(input.index));
       case'helper.info':return helperArtifact();
       case'helper.status':return helperStatus(DeviceSchema.parse(input.device));
-      case'helper.install':{if(input.allowInstall!==true)throw new Error('请确认在所选手机安装 MTest 助手');const device=DeviceSchema.parse(input.device);this.assertQueueDevice(device.id);if((await this.store.list<RunRecord>('runs')).some(r=>r.device?.id===device.id&&r.status==='running'))throw new Error('请先结束该手机的测试再安装助手');if(!(await devices()).some(d=>d.id===device.id&&d.platform===device.platform&&d.status==='device'))throw new Error('所选设备未连接');return installHelper(device,this.store);}
+      case'helper.install':{if(input.allowInstall!==true)throw new Error('请确认在所选手机安装 Vela 助手');const device=DeviceSchema.parse(input.device);this.assertQueueDevice(device.id);if((await this.store.list<RunRecord>('runs')).some(r=>r.device?.id===device.id&&r.status==='running'))throw new Error('请先结束该手机的测试再安装助手');if(!(await devices()).some(d=>d.id===device.id&&d.platform===device.platform&&d.status==='device'))throw new Error('所选设备未连接');return installHelper(device,this.store);}
       case'mock.parse':return parseMockJson(z.string().parse(input.text));
       case'workflow.start':{
         if(input.authorizeTaskTools!==true)throw new Error('需要授权本任务的自动测试工具');
@@ -311,8 +331,7 @@ export class Service {
             network:null,
           };
         }
-        const state=await this.state(input.compact===true&&!scope);if(!scope)return state;
-        return{missions:state.missions.filter(m=>m.id===scope.missionId),analyses:state.analyses.filter((a:any)=>a.id===scope.analysisId),baselines:(await this.store.list<any>('baselines')).filter(b=>b.taskId===scope.id).map(baselineSummary),projects:state.projects.filter(p=>p.id===scope.projectId),suites:state.suites.filter(s=>s.id===scope.suiteId),scenarios:state.scenarios.filter(s=>(scope.scenarioIds??[]).includes(s.id)),runs:state.runs.filter(r=>[...(scope.ownedRunIds??[]),...(scope.evidenceRunIds??[])].includes(r.id)),tasks:[scope],network:null};
+        return scope?this.taskState(scope):this.state(input.compact===true);
       }
       case'replay.list':return (await this.store.list<any>('verified-replays')).filter(r=>r.projectId===input.projectId);
       case'replay.record':return recordReplay(this.store,z.string().parse(input.runId));
@@ -433,10 +452,10 @@ export class Service {
         await freezeBuildSelection(this.store,task.id,selected);
         await this.store.put('tasks',task.id,frozenTask,true);
         if(mode==='external')try{this.host.external.register(task.id);}catch(error){await this.store.put('tasks',task.id,{...frozenTask,status:'blocked',summary:'External execution stopped before registration',endedAt:new Date().toISOString()});throw error;}
-        return{...frozenTask,prompt:`请使用 MTest 执行任务 ${task.id}（项目：${p.name}）。先读取任务与原始来源，保留固定预期，按设备证据验收。`};
+        return{...frozenTask,prompt:`请使用 Vela 执行任务 ${task.id}（项目：${p.name}）。先读取任务与原始来源，保留固定预期，按设备证据验收。`};
       }
       case'host.start':{
-        if(input.authorizeTaskTools!==true)throw new Error('启动前需要同意本任务范围内的 MTest 工具调用');
+        if(input.authorizeTaskTools!==true)throw new Error('启动前需要同意本任务范围内的 Vela 工具调用');
         const taskId=z.string().parse(input.taskId),task=await this.store.get<any>('tasks',taskId);
         await taskBuildSelection(this.store,task);
         if(task.executionMode==='external'&&(task.status!=='pending'||task.externalClaim))throw Error('Cannot start a claimed or terminal external task');
@@ -731,9 +750,22 @@ export class Service {
       case'session.files.prepare':return this.sessions.prepareFiles(z.string().parse(input.runId),input.options??{});
       case'session.files.release':return this.sessions.releaseFiles(z.string().parse(input.runId));
       case'session.webview':return this.sessions.webview(z.string().parse(input.runId),input.action);
-      case'session.batch':return this.sessions.batch(z.string().parse(input.runId),input.steps,input.finish===true);
-      case'session.observe':return this.sessions.observe(z.string().parse(input.runId),input.screenshot!==false);
-      case'session.act':return this.sessions.act(z.string().parse(input.runId),ActionSchema.parse(input.action));
+      case'session.visual_anchor':return this.sessions.rememberVisualTarget(z.string().parse(input.runId),input.target);
+      case'session.batch':case'session.observe':case'session.act':{
+        const runId=z.string().parse(input.runId),output=ObservationOutputOptions.parse({detail:input.detail,baseObservationId:input.baseObservationId});
+        const session=output.detail==='changes'?this.sessions.get(runId):undefined,previous=session?.observation;
+        let cycle:ReturnType<typeof blueLinkCycle>|undefined;
+        if(method==='session.batch'&&input.blueLinkCycle!==undefined){
+          if(input.steps!==undefined||input.visualTargets!==undefined)throw Error('蓝链固定流程不能同时传入自由步骤或视觉目标');
+          const owner=session??this.sessions.get(runId);
+          if(owner.project.businessProfile!=='bilibili'||owner.driver.device.platform!=='android')throw Error('蓝链固定流程需要 Android Bilibili 运行');
+          cycle=blueLinkCycle(input.blueLinkCycle);
+        }
+        const result=method==='session.batch'?await this.sessions.batch(runId,cycle?.steps??input.steps,input.finish===true,{continueOnVisualReview:z.boolean().default(false).parse(input.continueOnVisualReview),visualTargets:cycle?.visualTargets??input.visualTargets}):method==='session.observe'?await this.sessions.observe(runId,input.screenshot!==false,undefined,z.boolean().default(true).parse(input.tree)):await this.sessions.act(runId,ActionSchema.parse(input.action));
+        if(cycle){const batch=result as Awaited<ReturnType<HostSessions['batch']>>;await this.store.event(runId,'blue_link_cycle_result',{...cycle.recipe,status:batch.status,completedSteps:batch.completedSteps,pendingReviewCheckIds:batch.pendingReviewCheckIds});}
+        const receipt=cycle?{...result,recipe:cycle.recipe}:result;
+        return output.detail==='changes'?observationToolChanges(method,receipt,previous?this.sessions.publicObservation(previous,runId):undefined,output.baseObservationId,Boolean(previous?.tree&&session?.observation?.tree)):receipt;
+      }
       case'session.cancel':return this.sessions.cancel(z.string().parse(input.runId));
       case'session.finish':return this.sessions.finish(z.string().parse(input.runId));
       case'session.check':return this.sessions.checkpoint(z.string().parse(input.runId),z.string().parse(input.checkId));

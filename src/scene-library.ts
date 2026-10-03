@@ -3,7 +3,7 @@ import {Store,digest,id} from './store.js';
 import {ScenarioSchema,SuiteSchema,type Project,type Scenario,type Suite} from './contracts.js';
 import {validateScenario,createScenario} from './scenarios.js';
 export const SceneAssetSchema=z.object({
- schema:z.literal('mtest-scene-v1'),id:z.string(),familyId:z.string(),previousId:z.string().optional(),name:z.string().min(1),projectId:z.string(),platform:z.enum(['android','ios','harmony']),appId:z.string(),placementId:z.string().optional(),tags:z.array(z.string()),description:z.string(),
+ schema:z.literal('vela-scene-v1'),id:z.string(),familyId:z.string(),previousId:z.string().optional(),name:z.string().min(1),projectId:z.string(),platform:z.enum(['android','ios','harmony']),appId:z.string(),placementId:z.string().optional(),tags:z.array(z.string()),description:z.string(),
  scenarioIds:z.array(z.string()).min(1),suiteId:z.string().optional(),sourceId:z.string().optional(),source:z.object({kind:z.enum(['manual','catalog','legacy','generated']),reference:z.string(),hash:z.string().optional()}),createdAt:z.string(),hash:z.string(),
 });
 export type SceneAsset=z.infer<typeof SceneAssetSchema>;
@@ -18,7 +18,7 @@ export async function saveSceneAsset(store:Store,input:any){
  for(const s of scenes){validateScenario(s);if(s.projectId!==p.id)throw Error('Mock 数据属于其他工作环境')}
  if(Boolean(v.suiteId)!==Boolean(v.sourceId))throw Error('固定用例与需求来源必须同时绑定');
  if(v.suiteId){const suite=SuiteSchema.parse(await store.get('suites',v.suiteId!));const source=await store.get<any>('sources',v.sourceId!);if(suite.projectId!==p.id||suite.sourceHash!==source.hash)throw Error('用例或需求版本不一致');if(scenes.some(s=>s.caseIds.some(k=>!suite.cases.some(c=>c.id===k))))throw Error('Mock 引用了套件以外的用例')}
- const a=SceneAssetSchema.parse({...v,schema:'mtest-scene-v1',id:id('asset'),familyId:prior?.familyId??id('family'),platform:p.platform,appId:p.appId,createdAt:new Date().toISOString(),hash:''});a.hash=digest(content(a));await store.put('scene-assets',a.id,a,true);return a;
+ const a=SceneAssetSchema.parse({...v,schema:'vela-scene-v1',id:id('asset'),familyId:prior?.familyId??id('family'),platform:p.platform,appId:p.appId,createdAt:new Date().toISOString(),hash:''});a.hash=digest(content(a));await store.put('scene-assets',a.id,a,true);return a;
 }
 export async function libraryBundle(store:Store,ids:string[]){
  if(!ids.length||new Set(ids).size!==ids.length)throw Error('请选择不重复的场景版本');
@@ -27,11 +27,11 @@ export async function libraryBundle(store:Store,ids:string[]){
  const scenarios=await Promise.all(scenarioIds.map(k=>store.get<Scenario>('scenarios',k)));
  const suiteIds=[...new Set(assets.flatMap(a=>a.suiteId?[a.suiteId]:[]))];const suites=await Promise.all(suiteIds.map(k=>store.get<Suite>('suites',k)));
  const sources=await Promise.all([...new Set(assets.flatMap(a=>a.sourceId?[a.sourceId]:[]))].map(async key=>({id:key,value:await store.get('sources',key)})));
- const data={format:'mtest-team-bundle-v1' as const,assets,scenarios,suites,sources};return{...data,hash:digest(data)};
+ const data={format:'vela-team-bundle-v1' as const,assets,scenarios,suites,sources};return{...data,hash:digest(data)};
 }
 export async function importLibraryBundle(store:Store,projectId:string,input:any){
  const p=await store.get<Project>('projects',projectId);
- const b=z.object({format:z.literal('mtest-team-bundle-v1'),assets:z.array(SceneAssetSchema).min(1).max(500),scenarios:z.array(ScenarioSchema).max(1000),suites:z.array(SuiteSchema).max(500),sources:z.array(z.object({id:z.string(),value:z.unknown()})).max(500),hash:z.string()}).strict().parse(input);
+ const b=z.object({format:z.literal('vela-team-bundle-v1'),assets:z.array(SceneAssetSchema).min(1).max(500),scenarios:z.array(ScenarioSchema).max(1000),suites:z.array(SuiteSchema).max(500),sources:z.array(z.object({id:z.string(),value:z.unknown()})).max(500),hash:z.string()}).strict().parse(input);
  const {hash,...data}=b;if(digest(data)!==hash)throw Error('团队包哈希不一致');
  const available=new Map(b.scenarios.map(s=>[s.id,s]));if(available.size!==b.scenarios.length||new Set(b.assets.map(a=>a.id)).size!==b.assets.length)throw Error('团队包有重复身份');
  for(const s of b.scenarios)validateScenario(s);

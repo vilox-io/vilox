@@ -3,8 +3,8 @@ import React, {useEffect,useState,useRef} from 'react';
 import LiveInspector from './live-inspector';
 import './legacy.css';
 
-const token=new URLSearchParams(location.hash.slice(1)).get('token')||sessionStorage.getItem('mtest-token')||'';
-if(token){sessionStorage.setItem('mtest-token',token);history.replaceState(null,'',location.pathname+location.search);}
+const token=new URLSearchParams(location.hash.slice(1)).get('token')||sessionStorage.getItem('vela-token')||'';
+if(token){sessionStorage.setItem('vela-token',token);history.replaceState(null,'',location.pathname+location.search);}
 async function api(method:string,input:unknown={}){const r=await fetch('/api/call',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({method,input})});const data=await r.json();if(!r.ok)throw new Error(data.error);return data;}
 const names:Record<string,string>={passed:'通过',failed:'失败',blocked:'待处理',inconclusive:'证据不足',running:'运行中',completed:'已完成',cancelled:'已取消'};
 function Badge({value}:{value:string}){return <span className={'badge '+value}><i/>{names[value]||value}</span>}

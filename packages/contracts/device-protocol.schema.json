@@ -494,8 +494,18 @@
                               "minLength": 1
                             },
                             "role": {
+                              "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                               "type": "string",
-                              "minLength": 1
+                              "enum": [
+                                "button",
+                                "textbox",
+                                "checkbox",
+                                "switch",
+                                "link",
+                                "image",
+                                "list",
+                                "text"
+                              ]
                             },
                             "within": {
                               "anyOf": [
@@ -519,8 +529,18 @@
                                       "minLength": 1
                                     },
                                     "role": {
+                                      "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                       "type": "string",
-                                      "minLength": 1
+                                      "enum": [
+                                        "button",
+                                        "textbox",
+                                        "checkbox",
+                                        "switch",
+                                        "link",
+                                        "image",
+                                        "list",
+                                        "text"
+                                      ]
                                     }
                                   },
                                   "additionalProperties": false
@@ -549,8 +569,18 @@
                                         "minLength": 1
                                       },
                                       "role": {
+                                        "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                         "type": "string",
-                                        "minLength": 1
+                                        "enum": [
+                                          "button",
+                                          "textbox",
+                                          "checkbox",
+                                          "switch",
+                                          "link",
+                                          "image",
+                                          "list",
+                                          "text"
+                                        ]
                                       }
                                     },
                                     "additionalProperties": false
@@ -741,8 +771,18 @@
                       "minLength": 1
                     },
                     "role": {
+                      "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                       "type": "string",
-                      "minLength": 1
+                      "enum": [
+                        "button",
+                        "textbox",
+                        "checkbox",
+                        "switch",
+                        "link",
+                        "image",
+                        "list",
+                        "text"
+                      ]
                     },
                     "within": {
                       "anyOf": [
@@ -766,8 +806,18 @@
                               "minLength": 1
                             },
                             "role": {
+                              "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                               "type": "string",
-                              "minLength": 1
+                              "enum": [
+                                "button",
+                                "textbox",
+                                "checkbox",
+                                "switch",
+                                "link",
+                                "image",
+                                "list",
+                                "text"
+                              ]
                             }
                           },
                           "additionalProperties": false
@@ -796,8 +846,18 @@
                                 "minLength": 1
                               },
                               "role": {
+                                "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                 "type": "string",
-                                "minLength": 1
+                                "enum": [
+                                  "button",
+                                  "textbox",
+                                  "checkbox",
+                                  "switch",
+                                  "link",
+                                  "image",
+                                  "list",
+                                  "text"
+                                ]
                               }
                             },
                             "additionalProperties": false
@@ -969,8 +1029,18 @@
                                     "minLength": 1
                                   },
                                   "role": {
+                                    "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                     "type": "string",
-                                    "minLength": 1
+                                    "enum": [
+                                      "button",
+                                      "textbox",
+                                      "checkbox",
+                                      "switch",
+                                      "link",
+                                      "image",
+                                      "list",
+                                      "text"
+                                    ]
                                   },
                                   "within": {
                                     "anyOf": [
@@ -994,8 +1064,18 @@
                                             "minLength": 1
                                           },
                                           "role": {
+                                            "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                             "type": "string",
-                                            "minLength": 1
+                                            "enum": [
+                                              "button",
+                                              "textbox",
+                                              "checkbox",
+                                              "switch",
+                                              "link",
+                                              "image",
+                                              "list",
+                                              "text"
+                                            ]
                                           }
                                         },
                                         "additionalProperties": false
@@ -1024,8 +1104,18 @@
                                               "minLength": 1
                                             },
                                             "role": {
+                                              "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                               "type": "string",
-                                              "minLength": 1
+                                              "enum": [
+                                                "button",
+                                                "textbox",
+                                                "checkbox",
+                                                "switch",
+                                                "link",
+                                                "image",
+                                                "list",
+                                                "text"
+                                              ]
                                             }
                                           },
                                           "additionalProperties": false
@@ -1101,8 +1191,18 @@
                                 "minLength": 1
                               },
                               "role": {
+                                "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                 "type": "string",
-                                "minLength": 1
+                                "enum": [
+                                  "button",
+                                  "textbox",
+                                  "checkbox",
+                                  "switch",
+                                  "link",
+                                  "image",
+                                  "list",
+                                  "text"
+                                ]
                               },
                               "within": {
                                 "anyOf": [
@@ -1126,8 +1226,18 @@
                                         "minLength": 1
                                       },
                                       "role": {
+                                        "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                         "type": "string",
-                                        "minLength": 1
+                                        "enum": [
+                                          "button",
+                                          "textbox",
+                                          "checkbox",
+                                          "switch",
+                                          "link",
+                                          "image",
+                                          "list",
+                                          "text"
+                                        ]
                                       }
                                     },
                                     "additionalProperties": false
@@ -1156,8 +1266,18 @@
                                           "minLength": 1
                                         },
                                         "role": {
+                                          "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                           "type": "string",
-                                          "minLength": 1
+                                          "enum": [
+                                            "button",
+                                            "textbox",
+                                            "checkbox",
+                                            "switch",
+                                            "link",
+                                            "image",
+                                            "list",
+                                            "text"
+                                          ]
                                         }
                                       },
                                       "additionalProperties": false
@@ -1208,8 +1328,18 @@
                                 "minLength": 1
                               },
                               "role": {
+                                "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                 "type": "string",
-                                "minLength": 1
+                                "enum": [
+                                  "button",
+                                  "textbox",
+                                  "checkbox",
+                                  "switch",
+                                  "link",
+                                  "image",
+                                  "list",
+                                  "text"
+                                ]
                               },
                               "within": {
                                 "anyOf": [
@@ -1233,8 +1363,18 @@
                                         "minLength": 1
                                       },
                                       "role": {
+                                        "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                         "type": "string",
-                                        "minLength": 1
+                                        "enum": [
+                                          "button",
+                                          "textbox",
+                                          "checkbox",
+                                          "switch",
+                                          "link",
+                                          "image",
+                                          "list",
+                                          "text"
+                                        ]
                                       }
                                     },
                                     "additionalProperties": false
@@ -1263,8 +1403,18 @@
                                           "minLength": 1
                                         },
                                         "role": {
+                                          "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                           "type": "string",
-                                          "minLength": 1
+                                          "enum": [
+                                            "button",
+                                            "textbox",
+                                            "checkbox",
+                                            "switch",
+                                            "link",
+                                            "image",
+                                            "list",
+                                            "text"
+                                          ]
                                         }
                                       },
                                       "additionalProperties": false
@@ -1405,6 +1555,2224 @@
           ]
         },
         "method": {
+          "const": "webview"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "list"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "inspect"
+                        },
+                        "rootPath": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "shadow"
+                                  },
+                                  "selector": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 1000
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "selector"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "frame"
+                                  },
+                                  "selector": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 1000
+                                  },
+                                  "expectedUrl": {
+                                    "type": "string",
+                                    "format": "uri"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "selector",
+                                  "expectedUrl"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        },
+                        "targetId": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "targetId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "click"
+                        },
+                        "rootPath": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "shadow"
+                                  },
+                                  "selector": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 1000
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "selector"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "frame"
+                                  },
+                                  "selector": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 1000
+                                  },
+                                  "expectedUrl": {
+                                    "type": "string",
+                                    "format": "uri"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "selector",
+                                  "expectedUrl"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        },
+                        "targetId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "selector": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        },
+                        "expectedUrl": {
+                          "type": "string",
+                          "format": "uri"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "targetId",
+                        "selector",
+                        "expectedUrl"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "type": "string",
+                          "const": "fill"
+                        },
+                        "rootPath": {
+                          "maxItems": 8,
+                          "type": "array",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "shadow"
+                                  },
+                                  "selector": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 1000
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "selector"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "frame"
+                                  },
+                                  "selector": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 1000
+                                  },
+                                  "expectedUrl": {
+                                    "type": "string",
+                                    "format": "uri"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "selector",
+                                  "expectedUrl"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        },
+                        "targetId": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "selector": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        },
+                        "expectedUrl": {
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "text": {
+                          "type": "string",
+                          "maxLength": 4000
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "targetId",
+                        "selector",
+                        "expectedUrl",
+                        "text"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "logs"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "default": "recent",
+                  "type": "string",
+                  "enum": [
+                    "recent",
+                    "follow"
+                  ]
+                },
+                "captureId": {
+                  "type": "string",
+                  "pattern": "^logs_[a-f0-9]{32}$"
+                },
+                "durationMs": {
+                  "type": "integer",
+                  "minimum": 1000,
+                  "maximum": 120000
+                },
+                "seconds": {
+                  "default": 10,
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 120
+                },
+                "timeoutMs": {
+                  "default": 5000,
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 130000
+                },
+                "maxBytes": {
+                  "default": 65536,
+                  "type": "integer",
+                  "minimum": 1024,
+                  "maximum": 262144
+                },
+                "maxEntries": {
+                  "default": 200,
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "request": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "timeoutMs": {
+                          "default": 5000,
+                          "type": "integer",
+                          "minimum": 100,
+                          "maximum": 10000
+                        },
+                        "operation": {
+                          "type": "string",
+                          "const": "list"
+                        },
+                        "maxBytes": {
+                          "default": 65536,
+                          "type": "integer",
+                          "minimum": 1024,
+                          "maximum": 1048576
+                        },
+                        "maxEntries": {
+                          "default": 200,
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "operation"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "timeoutMs": {
+                          "default": 5000,
+                          "type": "integer",
+                          "minimum": 100,
+                          "maximum": 10000
+                        },
+                        "operation": {
+                          "type": "string",
+                          "const": "read"
+                        },
+                        "maxBytes": {
+                          "default": 65536,
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1048576
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "operation"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "request"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_mutate"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "request": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "mutationId": {
+                          "type": "string",
+                          "pattern": "^mutation_[a-f0-9]{32}$"
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "timeoutMs": {
+                          "type": "integer",
+                          "minimum": 100,
+                          "maximum": 10000
+                        },
+                        "operation": {
+                          "type": "string",
+                          "const": "mkdir"
+                        },
+                        "parents": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "mutationId",
+                        "path",
+                        "timeoutMs",
+                        "operation",
+                        "parents"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "mutationId": {
+                          "type": "string",
+                          "pattern": "^mutation_[a-f0-9]{32}$"
+                        },
+                        "path": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "timeoutMs": {
+                          "type": "integer",
+                          "minimum": 100,
+                          "maximum": 10000
+                        },
+                        "operation": {
+                          "type": "string",
+                          "const": "remove"
+                        },
+                        "recursive": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "mutationId",
+                        "path",
+                        "timeoutMs",
+                        "operation",
+                        "recursive"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "request"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_pending"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_outcome"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "mutationId": {
+                  "type": "string",
+                  "pattern": "^mutation_[a-f0-9]{32}$"
+                }
+              },
+              "required": [
+                "mutationId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_ack"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "mutationId": {
+                  "type": "string",
+                  "pattern": "^mutation_[a-f0-9]{32}$"
+                },
+                "acceptUnknown": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "mutationId",
+                "acceptUnknown"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_source_begin"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "sourceId": {
+                  "type": "string",
+                  "pattern": "^source_[a-f0-9]{32}$"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                "bytes": {
+                  "type": "string",
+                  "maxLength": 19,
+                  "pattern": "^(0|[1-9]\\d*)$"
+                }
+              },
+              "required": [
+                "sourceId",
+                "name",
+                "bytes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_source_write"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "sourceId": {
+                  "type": "string",
+                  "pattern": "^source_[a-f0-9]{32}$"
+                },
+                "offset": {
+                  "type": "string",
+                  "maxLength": 19,
+                  "pattern": "^(0|[1-9]\\d*)$"
+                },
+                "data": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 87384
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                }
+              },
+              "required": [
+                "sourceId",
+                "offset",
+                "data",
+                "sha256"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_source_seal"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "sourceId": {
+                  "type": "string",
+                  "pattern": "^source_[a-f0-9]{32}$"
+                }
+              },
+              "required": [
+                "sourceId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_source_status"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "sourceId": {
+                  "type": "string",
+                  "pattern": "^source_[a-f0-9]{32}$"
+                }
+              },
+              "required": [
+                "sourceId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_source_remove"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "sourceId": {
+                  "type": "string",
+                  "pattern": "^source_[a-f0-9]{32}$"
+                }
+              },
+              "required": [
+                "sourceId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_push"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "request": {
+                  "type": "object",
+                  "properties": {
+                    "transferId": {
+                      "type": "string",
+                      "pattern": "^transfer_[a-f0-9]{32}$"
+                    },
+                    "operation": {
+                      "type": "string",
+                      "const": "push"
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "pattern": "^source_[a-f0-9]{32}$"
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "bytes": {
+                      "type": "string",
+                      "maxLength": 19,
+                      "pattern": "^(0|[1-9]\\d*)$"
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "create",
+                        "replace"
+                      ]
+                    },
+                    "publication": {
+                      "type": "string",
+                      "enum": [
+                        "atomic",
+                        "direct"
+                      ]
+                    },
+                    "timeoutMs": {
+                      "type": "integer",
+                      "minimum": 100,
+                      "maximum": 600000
+                    }
+                  },
+                  "required": [
+                    "transferId",
+                    "operation",
+                    "sourceId",
+                    "path",
+                    "bytes",
+                    "sha256",
+                    "mode",
+                    "publication",
+                    "timeoutMs"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "request"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_push_pending"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_push_outcome"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "transferId": {
+                  "type": "string",
+                  "pattern": "^transfer_[a-f0-9]{32}$"
+                }
+              },
+              "required": [
+                "transferId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_push_cleanup"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "transferId": {
+                  "type": "string",
+                  "pattern": "^transfer_[a-f0-9]{32}$"
+                }
+              },
+              "required": [
+                "transferId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_push_ack"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "transferId": {
+                  "type": "string",
+                  "pattern": "^transfer_[a-f0-9]{32}$"
+                },
+                "acceptUnknown": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "transferId",
+                "acceptUnknown"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_pull"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "request": {
+                  "type": "object",
+                  "properties": {
+                    "transferId": {
+                      "type": "string",
+                      "pattern": "^transfer_[a-f0-9]{32}$"
+                    },
+                    "operation": {
+                      "type": "string",
+                      "const": "pull"
+                    },
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "timeoutMs": {
+                      "type": "integer",
+                      "minimum": 100,
+                      "maximum": 600000
+                    }
+                  },
+                  "required": [
+                    "transferId",
+                    "operation",
+                    "path",
+                    "timeoutMs"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "request"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_pull_pending"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_pull_outcome"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "transferId": {
+                  "type": "string",
+                  "pattern": "^transfer_[a-f0-9]{32}$"
+                }
+              },
+              "required": [
+                "transferId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_pull_chunk"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "transferId": {
+                  "type": "string",
+                  "pattern": "^transfer_[a-f0-9]{32}$"
+                },
+                "offset": {
+                  "type": "string",
+                  "maxLength": 19,
+                  "pattern": "^(0|[1-9]\\d*)$"
+                },
+                "maxBytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65536
+                }
+              },
+              "required": [
+                "transferId",
+                "offset",
+                "maxBytes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_pull_ack"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "transferId": {
+                  "type": "string",
+                  "pattern": "^transfer_[a-f0-9]{32}$"
+                },
+                "acceptUnknown": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "transferId",
+                "acceptUnknown"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_pull_remove"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "transferId": {
+                  "type": "string",
+                  "pattern": "^transfer_[a-f0-9]{32}$"
+                }
+              },
+              "required": [
+                "transferId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_prepare"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {
+                "timeoutMs": {
+                  "default": 15000,
+                  "type": "integer",
+                  "minimum": 100,
+                  "maximum": 60000
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "files_release"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "requestId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "input": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
           "const": "recover"
         },
         "params": {
@@ -1436,6 +3804,60 @@
             "sessionId",
             "requestId",
             "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jsonrpc",
+        "id",
+        "method",
+        "params"
+      ],
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "method": {
+          "const": "logs_cancel"
+        },
+        "params": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$"
+            },
+            "captureId": {
+              "type": "string",
+              "pattern": "^logs_[a-f0-9]{32}$"
+            }
+          },
+          "required": [
+            "sessionId",
+            "captureId"
           ],
           "additionalProperties": false
         }

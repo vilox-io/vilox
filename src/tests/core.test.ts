@@ -40,7 +40,7 @@ test('business failure remains sticky and empty checklists cannot pass',()=>{
   assert.equal(aggregate([{verdict:'passed'},{verdict:'blocked'}]),'blocked');
 });
 test('artifact store prevents traversal and overwriting immutable evidence',async()=>{
-  const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-store-')));await store.init();
+  const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-store-')));await store.init();
   await store.put('scenarios','one',{v:1},true);
   await assert.rejects(store.put('scenarios','one',{v:2},true));
   assert.throws(()=>store.file('../outside'),/outside/);

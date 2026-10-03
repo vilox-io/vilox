@@ -35,7 +35,7 @@ const staging=(record:OwnedFiles)=>'/data/local/tmp/vela-'+record.id;
  */
 export class AndroidAppFiles {
  private pulling=false;private host=new AppFileProcessOwner();private owned=new Set<string>();private recordDirectory:string;private revocations:AppFileRevocations;
- constructor(private device:Device,private adb:()=>Promise<string>,root=path.join(process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'android-files')){
+ constructor(private device:Device,private adb:()=>Promise<string>,root=path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'android-files')){
   this.recordDirectory=path.join(root,bytesHash(Buffer.from(device.id)));this.revocations=new AppFileRevocations(path.join(root,'revocations'));
  }
  private records(){

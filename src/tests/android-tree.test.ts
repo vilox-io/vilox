@@ -95,14 +95,14 @@ test('cache-clear diagnostics retain helper errors without retry, unsupported fa
   const transport={
    async adb(args:string[]){
     if(args[1]==='tcp:0')return Buffer.from(String(port));
-    if(args[1]==='--list')return Buffer.from(`fake tcp:${port} localabstract:mtest_a11y_v1`);
+    if(args[1]==='--list')return Buffer.from(`fake tcp:${port} localabstract:vela_a11y_v1`);
     if(args[1]==='--remove')return Buffer.alloc(0);
     throw new Error('Unexpected adb command '+args.join(' '));
    },
    async shell(args:string[]){
     shellCalls.push(args);
-    if(args[0]==='pm')return Buffer.from('package:dev.mtest.helper');
-    if(args[0]==='settings')return Buffer.from('dev.mtest.helper/.TreeService');
+    if(args[0]==='pm')return Buffer.from('package:dev.vela.helper');
+    if(args[0]==='settings')return Buffer.from('dev.vela.helper/.TreeService');
     if(args[0]==='uiautomator')return Buffer.from(xml+'\nUI hierarchy dumped');
     return Buffer.alloc(0);
    }
@@ -129,25 +129,25 @@ test('cache-clear diagnostics retain helper errors without retry, unsupported fa
  await exercise('CACHE_CLEAR_FAILED','helper');
 });
 
-test('MTest helper requires matching request identity and bounded fresh capture',async()=>{
- const {validateMtestSnapshot}=await import('../android-tree.js');
+test('Vela helper requires matching request identity and bounded fresh capture',async()=>{
+ const {validateVelaSnapshot}=await import('../android-tree.js');
  const value={ok:true,protocol:1,requestId:'r',snapshotId:'instance:1',appId:'app.test',capturedAtMs:Date.now(),captureStartedElapsedMs:100,captureFinishedElapsedMs:120,screen:{width:100,height:200,rotation:0},activeWindowId:1,hierarchy:[{windowId:1,package:'app.test'}]};
- assert.equal(validateMtestSnapshot(value,'r').snapshotId,'instance:1');
- assert.throws(()=>validateMtestSnapshot({...value,hierarchy:[{windowId:1,package:'dev.mtest.helper'}]},'r'),/active App/);
- assert.throws(()=>validateMtestSnapshot(value,'other'),/fresh matching/);
- assert.throws(()=>validateMtestSnapshot({...value,degraded:true},'r'),/fresh matching/);
- assert.throws(()=>validateMtestSnapshot({...value,captureFinishedElapsedMs:3000},'r'),/fresh matching/);
- assert.throws(()=>validateMtestSnapshot({...value,screen:{width:0,height:200,rotation:0}},'r'),/display/);
+ assert.equal(validateVelaSnapshot(value,'r').snapshotId,'instance:1');
+ assert.throws(()=>validateVelaSnapshot({...value,hierarchy:[{windowId:1,package:'dev.vela.helper'}]},'r'),/active App/);
+ assert.throws(()=>validateVelaSnapshot(value,'other'),/fresh matching/);
+ assert.throws(()=>validateVelaSnapshot({...value,degraded:true},'r'),/fresh matching/);
+ assert.throws(()=>validateVelaSnapshot({...value,captureFinishedElapsedMs:3000},'r'),/fresh matching/);
+ assert.throws(()=>validateVelaSnapshot({...value,screen:{width:0,height:200,rotation:0}},'r'),/display/);
 });
 
-test('MTest helper supplies window and geometry without extra dumpsys or screenshots',async()=>{
+test('Vela helper supplies window and geometry without extra dumpsys or screenshots',async()=>{
  const {createServer}=await import('node:net');
  const server=createServer(socket=>socket.once('data',bytes=>{const request=JSON.parse(bytes.toString());socket.end(JSON.stringify({ok:true,protocol:1,requestId:request.requestId,snapshotId:'instance:1',appId:'app.test',capturedAtMs:Date.now(),captureStartedElapsedMs:100,captureFinishedElapsedMs:110,screen:{width:100,height:200,rotation:0},activeWindowId:1,hierarchy:[{windowId:1,package:'app.test',text:'搜索',class:'Button','resource-id':'search',clickable:true,bounds:[0,0,100,40]}]})+'\n')}));
  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const port=(server.address() as import('node:net').AddressInfo).port;
  const driver=unlockedDriver();const calls:string[][]=[];
- driver.shell=async(args)=>{calls.push(args);if(args[0]==='pm')return Buffer.from('package:dev.mtest.helper');if(args[0]==='settings')return Buffer.from('dev.mtest.helper/.TreeService');throw new Error('Unexpected shell command')};
- driver.adb=async(args)=>{calls.push(args);if(args[1]==='tcp:0')return Buffer.from(String(port));if(args[1]==='--list')return Buffer.from(`fake tcp:${port} localabstract:mtest_a11y_v1`);if(args[1]==='--remove')return Buffer.alloc(0);throw new Error('Unexpected adb command')};
- try{const obs=await driver.observe({screenshot:false});assert.equal(obs.treeSource,'mtest-helper');assert.equal(obs.appId,'app.test');assert.equal(obs.height,200);assert.equal(obs.deviceSnapshotId,'instance:1');assert.equal(obs.screenshot,undefined);assert.equal(obs.elements[0]?.text,'搜索');assert.ok(calls.every(c=>!c.includes('dumpsys')&&!c.includes('screencap')));}finally{await driver.close();await new Promise<void>(r=>server.close(()=>r()));}
+ driver.shell=async(args)=>{calls.push(args);if(args[0]==='pm')return Buffer.from('package:dev.vela.helper');if(args[0]==='settings')return Buffer.from('dev.vela.helper/.TreeService');throw new Error('Unexpected shell command')};
+ driver.adb=async(args)=>{calls.push(args);if(args[1]==='tcp:0')return Buffer.from(String(port));if(args[1]==='--list')return Buffer.from(`fake tcp:${port} localabstract:vela_a11y_v1`);if(args[1]==='--remove')return Buffer.alloc(0);throw new Error('Unexpected adb command')};
+ try{const obs=await driver.observe({screenshot:false});assert.equal(obs.treeSource,'vela-helper');assert.equal(obs.appId,'app.test');assert.equal(obs.height,200);assert.equal(obs.deviceSnapshotId,'instance:1');assert.equal(obs.screenshot,undefined);assert.equal(obs.elements[0]?.text,'搜索');assert.ok(calls.every(c=>!c.includes('dumpsys')&&!c.includes('screencap')));}finally{await driver.close();await new Promise<void>(r=>server.close(()=>r()));}
 });
 
 test('failed streaming collection never starts a second idle-dependent dump',async()=>{
@@ -161,7 +161,7 @@ test('busy helper remains diagnosable and never stacks system collection or stal
  const {createServer}=await import('node:net');
  const server=createServer(socket=>socket.once('data',bytes=>{const request=JSON.parse(bytes.toString());socket.end(JSON.stringify({protocol:1,requestId:request.requestId,...(request.command==='health'?{ok:true,connected:true,busy:true,instance:'instance',collectorRevision:2,phase:'active-tree',operationAgeMs:6000}:{ok:false,error:'READ_BUSY'})})+'\n');}));
  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const port=(server.address() as import('node:net').AddressInfo).port;
- const reader=new AndroidTreeReader({async adb(args){if(args[1]==='tcp:0')return Buffer.from(String(port));if(args[1]==='--list')return Buffer.from(`fake tcp:${port} localabstract:mtest_a11y_v1`);if(args[1]==='--remove')return Buffer.alloc(0);throw Error('Unexpected adb');},async shell(args){if(args[0]==='pm')return Buffer.from('package:dev.mtest.helper');if(args[0]==='settings')return Buffer.from('dev.mtest.helper/.TreeService');throw Error('Unexpected fallback');}},'fake');
+ const reader=new AndroidTreeReader({async adb(args){if(args[1]==='tcp:0')return Buffer.from(String(port));if(args[1]==='--list')return Buffer.from(`fake tcp:${port} localabstract:vela_a11y_v1`);if(args[1]==='--remove')return Buffer.alloc(0);throw Error('Unexpected adb');},async shell(args){if(args[0]==='pm')return Buffer.from('package:dev.vela.helper');if(args[0]==='settings')return Buffer.from('dev.vela.helper/.TreeService');throw Error('Unexpected fallback');}},'fake');
  try{await assert.rejects(reader.read(),/READ_BUSY/);assert.equal((await reader.health()).phase,'active-tree');assert.equal(await reader.action({type:'back'}),false);}finally{await reader.close();await new Promise<void>(r=>server.close(()=>r()));}
 });
 
@@ -172,11 +172,11 @@ test('active-window snapshots cannot prove screen-wide absence',async()=>{
 });
 
 test('window boundaries never imply complete subtrees and absence reads explicitly request all windows',async()=>{
- const {validateMtestSnapshot}=await import('../android-tree.js');
+ const {validateVelaSnapshot}=await import('../android-tree.js');
  const value={protocol:1,requestId:'r',ok:true,snapshotId:'instance:1',appId:'app.test',capturedAtMs:Date.now(),captureStartedElapsedMs:1,captureFinishedElapsedMs:2,activeWindowId:1,hierarchy:[{windowId:1,package:'app.test'}],screen:{width:100,height:200,rotation:0},treeComplete:true,treeScope:'active-window-and-ime-with-occluders'};
- assert.equal(validateMtestSnapshot(value,'r').treeComplete,false);
+ assert.equal(validateVelaSnapshot(value,'r').treeComplete,false);
  const requests:any[]=[];
- const reader=new AndroidTreeReader({async adb(){return Buffer.alloc(0);},async shell(args){return Buffer.from(args[0]==='pm'?'package:dev.mtest.helper':'dev.mtest.helper/.TreeService');}},'fake');
+ const reader=new AndroidTreeReader({async adb(){return Buffer.alloc(0);},async shell(args){return Buffer.from(args[0]==='pm'?'package:dev.vela.helper':'dev.vela.helper/.TreeService');}},'fake');
  (reader as any).exchange=async(_socket:string,text:string)=>{const request=JSON.parse(text);requests.push(request);return{...value,requestId:request.requestId,treeScope:request.scope==='all'?'all-interactive-windows':value.treeScope};};
  try{
   assert.equal((await reader.read()).treeComplete,false);
@@ -189,14 +189,14 @@ test('a completed timed-out read can be observed once more without replaying an 
  const {createServer}=await import('node:net');let snapshots=0;const commands:string[]=[];
  const server=createServer(socket=>socket.once('data',bytes=>{const r=JSON.parse(bytes.toString());commands.push(r.command);const value=r.command==='health'?{ok:true,connected:true,busy:false,instance:'test',collectorRevision:2,phase:'idle',operationAgeMs:0}:++snapshots===1?{ok:false,error:'READ_TIMEOUT'}:{ok:true,snapshotId:'new:1',appId:'app.test',capturedAtMs:Date.now(),captureStartedElapsedMs:1,captureFinishedElapsedMs:2,screen:{width:100,height:200,rotation:0},activeWindowId:1,hierarchy:[{windowId:1,package:'app.test'}],treeScope:'active-window',treeComplete:false};socket.end(JSON.stringify({protocol:1,requestId:r.requestId,...value})+'\n');}));
  await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const port=(server.address() as import('node:net').AddressInfo).port;
- const reader=new AndroidTreeReader({async adb(args){if(args[1]==='tcp:0')return Buffer.from(String(port));if(args[1]==='--list')return Buffer.from(`fake tcp:${port} localabstract:mtest_a11y_v1`);return Buffer.alloc(0);},async shell(args){return Buffer.from(args[0]==='pm'?'package:dev.mtest.helper':'dev.mtest.helper/.TreeService');}},'fake');
+ const reader=new AndroidTreeReader({async adb(args){if(args[1]==='tcp:0')return Buffer.from(String(port));if(args[1]==='--list')return Buffer.from(`fake tcp:${port} localabstract:vela_a11y_v1`);return Buffer.alloc(0);},async shell(args){return Buffer.from(args[0]==='pm'?'package:dev.vela.helper':'dev.vela.helper/.TreeService');}},'fake');
  try{const tree=await reader.read();assert.deepEqual(commands,['snapshot','health','snapshot']);assert.equal(tree.treeComplete,false);assert.equal(tree.treeScope,'active-window');assert.equal(tree.warnings.length,1);}finally{await reader.close();await new Promise<void>(r=>server.close(()=>r()));}
 });
 
 test('visual observations bracket screenshots with fresh trees and discard mismatched frames',async()=>{
  for(const changed of [false,true]){
   const driver=unlockedDriver(),calls:string[]=[];let reads=0;
-  (driver as any).treeReader.read=async()=>{calls.push('tree');reads++;return{source:'mtest-helper',raw:'{}',format:'json',treeComplete:false,treeScope:'active-window',warnings:[],deviceState:{appId:'app.test',width:100,height:200,rotation:0,snapshotId:'s'+reads,capturedAtMs:Date.now()},elements:[{id:'0',text:changed&&reads===2?'new page':'old page',description:'',resourceId:'label',className:'Text',clickable:false,bounds:[0,0,80,30]}]};};
+  (driver as any).treeReader.read=async()=>{calls.push('tree');reads++;return{source:'vela-helper',raw:'{}',format:'json',treeComplete:false,treeScope:'active-window',warnings:[],deviceState:{appId:'app.test',width:100,height:200,rotation:0,snapshotId:'s'+reads,capturedAtMs:Date.now()},elements:[{id:'0',text:changed&&reads===2?'new page':'old page',description:'',resourceId:'label',className:'Text',clickable:false,bounds:[0,0,80,30]}]};};
   driver.adb=async args=>{if(args[0]==='forward'&&args[1]==='--list')return Buffer.alloc(0);assert.deepEqual(args,['exec-out','screencap','-p']);calls.push('shot');return png();};
   driver.shell=async()=>{throw Error('Fresh helper geometry should avoid fallback');};
   const observation=await driver.observe({screenshot:true});assert.deepEqual(calls,['tree','shot','tree']);assert.equal(Boolean(observation.screenshot),!changed);assert.equal(observation.treeError,undefined);assert.equal(observation.elements[0]!.text,changed?'new page':'old page');
@@ -223,7 +223,7 @@ test('Android secure subtree publication agrees across raw and elements and bloc
   {className:'android.widget.TextView',text:'ordinary-sibling',contentDescription:'ordinary-description',hint:'ordinary-hint',bounds:[0,130,80,160]}
  ]};
  const reader=new AndroidTreeReader({async adb(){return Buffer.alloc(0);},async shell(){return Buffer.alloc(0);}},'fixture');
- (reader as any).discover=async()=>{(reader as any).mtestEnabled=true;};(reader as any).mtest=async()=>tree;
+ (reader as any).discover=async()=>{(reader as any).velaEnabled=true;};(reader as any).vela=async()=>tree;
  const snapshot=await reader.read(),raw=JSON.parse(snapshot.raw),elements=snapshot.elements!;
  assert.equal(raw.hierarchy[0].text,'');assert.equal(raw.hierarchy[0].children[0].contentDescription,'');assert.equal(raw.hierarchy[0].children[1].hint,'');
  assert.equal(raw.hierarchy[2].text,'ordinary-sibling');assert.ok(!snapshot.raw.includes(privateText));assert.ok(!snapshot.raw.includes(privateDescription));assert.ok(!snapshot.raw.includes(privateHint));
@@ -279,34 +279,52 @@ test('closed helper transport reports bounded diagnostics without replaying a re
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   const port=(server.address() as import('node:net').AddressInfo).port;
   const reader=new AndroidTreeReader({
-   adb:async args=>Buffer.from(args[1]==='tcp:0'?String(port):args[1]==='--list'?`fake tcp:${port} localabstract:mtest_a11y_v1`:''),
-   shell:async args=>Buffer.from(args[0]==='pm'?'package:dev.mtest.helper':'dev.mtest.helper/.TreeService'),
+   adb:async args=>Buffer.from(args[1]==='tcp:0'?String(port):args[1]==='--list'?`fake tcp:${port} localabstract:vela_a11y_v1`:''),
+   shell:async args=>Buffer.from(args[0]==='pm'?'package:dev.vela.helper':'dev.vela.helper/.TreeService'),
   },'fake');
   try{
    await assert.rejects(reader.read(),(error:any)=>{
     assert.equal(error.code,'HELPER_CONNECTION_CLOSED');assert.equal(error.receivedBytes,Buffer.byteLength(partial));
     assert.match(error.message,/操作结果未知/);assert.ok(!error.message.includes('private partial tree'));return true;
    });
-   assert.equal(requests,1);assert.equal(await reader.action({type:'back'}),false);
+   await assert.rejects(reader.read(),(error:any)=>error.code==='HELPER_CONNECTION_CLOSED');
+   assert.equal(requests,1,'a closed connection stays unavailable until explicit device recovery');assert.equal(await reader.action({type:'back'}),false);
   }finally{await reader.close();await new Promise<void>(resolve=>server.close(()=>resolve()));}
  }
 });
 
 
 test('ARTEMIS root consistency evidence must agree with the serialized active root',async()=>{
- const {validateMtestSnapshot}=await import('../android-tree.js');
+ const {validateVelaSnapshot}=await import('../android-tree.js');
  const b=[0,0,100,200],root={windowId:1,package:'app.test',rawBounds:b};
  const value={ok:true,protocol:1,requestId:'r',snapshotId:'instance:1',appId:'app.test',capturedAtMs:Date.now(),captureStartedElapsedMs:100,captureFinishedElapsedMs:120,screen:{width:100,height:200,rotation:0},activeWindowId:1,hierarchy:[root],collector:'artemis',collectorRevision:22,unlocked:true,visibilityModel:'ancestor-clipped',treeScope:'active-window-and-ime-with-occluders',rootGeometry:{before:b,collected:b,after:b,consistent:true}};
- assert.equal(validateMtestSnapshot(value,'r').snapshotId,'instance:1');
- for(const collectorRevision of [undefined,'23',23.5])assert.throws(()=>validateMtestSnapshot({...value,collectorRevision,rootGeometry:undefined},'r'),/Unsupported ARTEMIS/);
- for(const geometry of [undefined,{...value.rootGeometry,consistent:false},{...value.rootGeometry,after:[0,2,100,202]},{...value.rootGeometry,before:[0,0,100.5,200]},{before:[0,0,0,0],collected:[0,0,0,0],after:[0,0,0,0],consistent:true}])assert.throws(()=>validateMtestSnapshot({...value,rootGeometry:geometry},'r'),/root geometry/);
- assert.throws(()=>validateMtestSnapshot({...value,hierarchy:[{...root,rawBounds:[0,2,100,202]}]},'r'),/root geometry/);
- assert.equal(validateMtestSnapshot({...value,collectorRevision:19,rootGeometry:undefined},'r').snapshotId,'instance:1');
+ assert.equal(validateVelaSnapshot(value,'r').snapshotId,'instance:1');
+ for(const collectorRevision of [undefined,'23',23.5])assert.throws(()=>validateVelaSnapshot({...value,collectorRevision,rootGeometry:undefined},'r'),/Unsupported ARTEMIS/);
+ for(const geometry of [undefined,{...value.rootGeometry,consistent:false},{...value.rootGeometry,after:[0,2,100,202]},{...value.rootGeometry,before:[0,0,100.5,200]},{before:[0,0,0,0],collected:[0,0,0,0],after:[0,0,0,0],consistent:true}])assert.throws(()=>validateVelaSnapshot({...value,rootGeometry:geometry},'r'),/root geometry/);
+ assert.throws(()=>validateVelaSnapshot({...value,hierarchy:[{...root,rawBounds:[0,2,100,202]}]},'r'),/root geometry/);
+ assert.equal(validateVelaSnapshot({...value,collectorRevision:19,rootGeometry:undefined},'r').snapshotId,'instance:1');
 });
 
 test('contradictory root evidence cannot authorize a helper action or trigger a read retry',async()=>{
  const requests:any[]=[],b=[0,0,100,200];
- const reader=new AndroidTreeReader({async adb(){return Buffer.alloc(0)},async shell(args){return Buffer.from(args[0]==='pm'?'package:dev.mtest.helper':'dev.mtest.helper/.TreeService')}},'fake');
+ const reader=new AndroidTreeReader({async adb(){return Buffer.alloc(0)},async shell(args){return Buffer.from(args[0]==='pm'?'package:dev.vela.helper':'dev.vela.helper/.TreeService')}},'fake');
  (reader as any).exchange=async(_socket:string,text:string)=>{const request=JSON.parse(text);requests.push(request);return{ok:true,protocol:1,requestId:request.requestId,snapshotId:'instance:1',appId:'app.test',capturedAtMs:Date.now(),captureStartedElapsedMs:100,captureFinishedElapsedMs:120,screen:{width:100,height:200,rotation:0},activeWindowId:1,hierarchy:[{windowId:1,package:'app.test',rawBounds:b}],collector:'artemis',collectorRevision:22,unlocked:true,visibilityModel:'ancestor-clipped',treeScope:'active-window-and-ime-with-occluders',rootGeometry:{before:b,collected:b,after:[0,2,100,202],consistent:true}};};
  try{await assert.rejects(reader.read(),/root geometry/);assert.equal(await reader.action({type:'tap'}),false);assert.deepEqual(requests.map(r=>r.command),['snapshot']);}finally{await reader.close();}
+});
+
+
+test('screenshot-only observations retain one explicit rotation without another tree or shell read',async()=>{
+ for(const [state,rotation] of [
+  ['Display: mDisplayId=0 cur=100x200\nmRotation=ROTATION_180',2],
+  ['Display: mDisplayId=0 cur=100x200\nmRotation=3',3],
+  ['Display: mDisplayId=0 cur=100x200',undefined],
+  ['Display: mDisplayId=0 cur=100x200\nmRotation=0\nDisplay: mDisplayId=1 cur=100x200\nmRotation=0',undefined],
+ ] as const){
+  const driver=unlockedDriver();let reads=0;
+  (driver as any).treeReader.read=async()=>{throw Error('screenshot-only must not read a tree');};
+  driver.shell=async args=>{reads++;assert.deepEqual(args,['dumpsys','window']);return Buffer.from(state+'\nmCurrentFocus=Window{a u0 app.test/Main}');};
+  driver.adb=async()=>png();
+  const observation=await driver.observe({screenshot:true,tree:false});assert.equal(observation.rotation,rotation);assert.equal(reads,1);
+  await driver.close();
+ }
 });

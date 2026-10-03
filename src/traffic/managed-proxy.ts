@@ -39,7 +39,7 @@ export class ManagedProxy{
   const configPath=path.join(directory,'config.json');await writeFile(configPath,config,{mode:0o600});
   if(input.upstreamCAPath)await access(input.upstreamCAPath);
   const port=await freePort(),addon=fileURLToPath(new URL('../../services/proxy/addon.py',import.meta.url));
-  const child=spawn(input.pythonPath,['-c','from mitmproxy.tools.main import mitmdump; mitmdump()','-q','--listen-host','127.0.0.1','--listen-port',String(port),'--set',`confdir=${caDirectory}`,'--set','stream_large_bodies=8m','--set','connection_strategy=lazy',...(input.upstreamCAPath?['--set',`ssl_verify_upstream_trusted_ca=${path.resolve(input.upstreamCAPath)}`]:[]),'-s',addon],{stdio:['ignore','ignore','pipe'],env:{...process.env,MTEST_PROXY_CONFIG:configPath}});
+  const child=spawn(input.pythonPath,['-c','from mitmproxy.tools.main import mitmdump; mitmdump()','-q','--listen-host','127.0.0.1','--listen-port',String(port),'--set',`confdir=${caDirectory}`,'--set','stream_large_bodies=8m','--set','connection_strategy=lazy',...(input.upstreamCAPath?['--set',`ssl_verify_upstream_trusted_ca=${path.resolve(input.upstreamCAPath)}`]:[]),'-s',addon],{stdio:['ignore','ignore','pipe'],env:{...process.env,VELA_PROXY_CONFIG:configPath}});
   let startupError:Error|undefined,stderr='';child.on('error',error=>{startupError=error;});child.stderr?.on('data',b=>{stderr=(stderr+b.toString()).slice(-8000);});
   try{
    const deadline=performance.now()+20000;

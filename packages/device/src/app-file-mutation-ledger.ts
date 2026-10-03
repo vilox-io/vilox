@@ -37,7 +37,7 @@ export function validateAppFileMutationOutcome(value:unknown,scope:Pick<AppFileM
 export class AppFileMutationLedger {
  readonly directory:string;
  private tail:Promise<unknown>=Promise.resolve();
- constructor(readonly scope:Pick<AppFileMutationOwner,'deviceId'|'appId'|'platform'>,root=process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks')){
+ constructor(readonly scope:Pick<AppFileMutationOwner,'deviceId'|'appId'|'platform'>,root=process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks')){
   this.directory=path.join(root,'file-mutations',digest(JSON.stringify([scope.platform,scope.deviceId,scope.appId])));
  }
  private serial<T>(run:()=>Promise<T>){const next=this.tail.catch(()=>{}).then(run);this.tail=next;return next;}

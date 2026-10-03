@@ -47,7 +47,7 @@ test('contract section reads preserve exact schemas and reject unknown or empty 
 });
 
 test('local service requires token, rejects foreign origins and preserves source coverage',async()=>{
- const app=await startServer(await mkdtemp(path.join(os.tmpdir(),'mtest-api-')));
+ const app=await startServer(await mkdtemp(path.join(os.tmpdir(),'vela-api-')));
  try{
   const raw=(body:unknown,headers:Record<string,string>={})=>fetch(app.url+'/api/call',{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body)});
   assert.equal((await raw({method:'state'})).status,401);
@@ -70,7 +70,7 @@ test('local service requires token, rejects foreign origins and preserves source
 });
 
 test('task completion requires every selected mock and case pair',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'mtest-matrix-'));const app=await startServer(root),store=new Store(root);
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-matrix-'));const app=await startServer(root),store=new Store(root);
  try{
   const api=app.service;await api.call('project.save',{id:'p',name:'p',appId:'app.test'});
   const source=await api.call('source.import',{name:'case.txt',base64:Buffer.from('show').toString('base64')});

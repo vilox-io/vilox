@@ -9,7 +9,7 @@ import { AndroidProxyLease, proxyRecoveryStatus, type ProxyTransport } from '../
 import { Store } from '../store.js';
 
 async function fixture(){
-  const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-proxy-')));await store.init();
+  const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-proxy-')));await store.init();
   const state={proxy:':0',mapping:'tcp:38001 tcp:41000',removes:0,retainMapping:false};
   const transport:ProxyTransport={
     async shell(args){

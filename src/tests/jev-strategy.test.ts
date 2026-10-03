@@ -10,7 +10,7 @@ import {DeviceSessionClient,DeviceOperationError} from '@vela/device';
 import {LocalDriver} from './support/device-runtime-fixture.js';
 import {executeCase} from '@vela/wright';
 async function fixture(t:any){
- const root=await mkdtemp(path.join(os.tmpdir(),'mtest-jev-'));
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-jev-'));
  const device={id:path.basename(root),name:'local fake driver',platform:'android' as const,kind:'physical' as const,status:'device'};
  const driver=new LocalDriver(device),daemon=await startDeviceDaemon(root,{discover:async()=>[device],makeDriver:()=>driver}),client=new DeviceClient(root);
  t.after(async()=>{client.close();await daemon.close();});

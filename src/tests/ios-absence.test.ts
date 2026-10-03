@@ -9,7 +9,7 @@ test('XCTest native absence proof supports scoped queries without pretending sou
  const absent=await iosAbsent(async(method,route)=>{
   calls.push(route);
   if(route==='/elements')return[{ELEMENT:'container'}];
-  if(route.includes('/mtest/'))return{type:'Other',identifier:'card',label:'Card',value:null};
+  if(route.includes('/vela/'))return{type:'Other',identifier:'card',label:'Card',value:null};
   if(route==='/element/container/elements')return[];
   throw Error('Unexpected query');
  },{text:'Loading',within:{resourceId:'card'}});
@@ -45,7 +45,7 @@ test('native XCTest CheckBox role agrees between WDA normalization and absence q
 
 test('secure native absence uses type only, remains redacted and never guesses missing identity',async()=>{
  const routes:string[]=[];
- const call=async(_method:string,route:string)=>{routes.push(route);if(route==='/elements')return[{ELEMENT:'secure-uuid'}];if(route==='/mtest/element/secure-uuid/value')throw Error('Password value is not exposed');if(route==='/element/secure-uuid/name')return'XCUIElementTypeSecureTextField';throw Error('Unexpected query');};
+ const call=async(_method:string,route:string)=>{routes.push(route);if(route==='/elements')return[{ELEMENT:'secure-uuid'}];if(route==='/vela/element/secure-uuid/value')throw Error('Password value is not exposed');if(route==='/element/secure-uuid/name')return'XCUIElementTypeSecureTextField';throw Error('Unexpected query');};
  assert.equal(await iosAbsent(call,{role:'textbox'}),false,'secure field is present under its semantic role');
  assert.equal(await iosAbsent(call,{role:'text'}),true,'secure field does not acquire the label role');
  assert.equal(await iosAbsent(call,{className:'SecureTextField'}),false);

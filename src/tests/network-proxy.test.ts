@@ -7,7 +7,7 @@ import {spawn,type ChildProcess} from 'node:child_process';
 import {NetworkWorker,parseMacSystemProxy} from '../network.js';
 import {Store} from '../store.js';
 
-async function fixture(){const root=await mkdtemp(path.join(os.tmpdir(),'mtest-network-worker-'));const store=new Store(root);await store.init();return{root,store};}
+async function fixture(){const root=await mkdtemp(path.join(os.tmpdir(),'vela-network-worker-'));const store=new Store(root);await store.init();return{root,store};}
 
 const config=`<dictionary> {
   ExceptionsList : <array> {

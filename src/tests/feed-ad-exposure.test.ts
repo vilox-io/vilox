@@ -4,7 +4,7 @@ import {CheckSchema,type NetworkFlow} from '../contracts.js';
 import {linkFeedAdExposure} from '../ad-exposure.js';
 import {evaluate} from '../oracles.js';
 
-const marker='mtest-current';
+const marker='vela-current';
 const feed:NetworkFlow={id:'feed',scenarioId:'scene',ruleId:'feed-rule',method:'GET',url:'https://app.bilibili.com/x/v2/feed/index?pull=true&flush=6',startedAt:'2026-01-01T00:00:00Z',endedAt:'2026-01-01T00:00:01Z',status:200,complete:true,responseJson:{data:{items:[{}, {ad_info:{ad_cb:marker,request_id:marker,card_type:88,creative_id:123}}]}}};
 const wise:NetworkFlow={id:'wise',scenarioId:'scene',method:'POST',url:'https://cm.bilibili.com/cm/api/fees/wise',startedAt:'2026-01-01T00:00:02Z',status:200,complete:true,requestComplete:true,responseJson:{code:0},requestJson:{uploads:[{event:'show',ad_cb:marker,request_id:marker},{event:'strict_show',ad_cb:marker,request_id:marker},{event:'show',ad_cb:'other',request_id:'other'}]}};
 const check=CheckSchema.parse({id:'feed-exposure',kind:'feed_ad_exposure',description:'天马卡展点',ruleId:'feed-rule',adCardType:88,expected:{show:1,strict_show:1}});

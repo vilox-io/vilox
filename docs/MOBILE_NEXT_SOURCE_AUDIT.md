@@ -1,14 +1,14 @@
-# Mobile Next 源码复核与 MTest 改造顺序
+# Mobile Next 源码复核与 Vela 改造顺序
 
 审计日期：2026-09-25。本文是设计与源码审计结果，**不是已交付功能清单**。审计阶段只新增本文；随后实施的实际状态见 [实施与验收](DEVICE_UPGRADE_DELIVERY.md)。下方“当前状态”保留审计时点，不能作为改造后的状态。
 
 ## 结论
 
-独立设备库只是第一步。MTest 下一步应补强“观察是否完整、目标是否唯一、动作是否生效、证据是否足够”这条链，然后优化常驻通信、批量执行和调试体验。继续增加截图工具或模型提示词，不能代替这些工作。
+独立设备库只是第一步。Vela 下一步应补强“观察是否完整、目标是否唯一、动作是否生效、证据是否足够”这条链，然后优化常驻通信、批量执行和调试体验。继续增加截图工具或模型提示词，不能代替这些工作。
 
-Mobile Next 值得借鉴四层分工：mobilecli 负责设备通信，devicekit-ios 负责 iOS runner，mobilewright 负责定位与执行语义，mobile-mcp 面向 AI 提供精简入口。MTest 保持自己的实现与运行时，不要求用户额外安装这些产品。
+Mobile Next 值得借鉴四层分工：mobilecli 负责设备通信，devicekit-ios 负责 iOS runner，mobilewright 负责定位与执行语义，mobile-mcp 面向 AI 提供精简入口。Vela 保持自己的实现与运行时，不要求用户额外安装这些产品。
 
-它们不能代替广告测试设计：广告位、网关字段、PB/DTO 映射、Mock 约束、展点关联、平台差异和业务预期，仍由 MTest 的广告测试层处理。OOPS 继续负责知识与源码查询的编排和来源规则。
+它们不能代替广告测试设计：广告位、网关字段、PB/DTO 映射、Mock 约束、展点关联、平台差异和业务预期，仍由 Vela 的广告测试层处理。OOPS 继续负责知识与源码查询的编排和来源规则。
 
 ## 审计范围与版本
 
@@ -23,11 +23,11 @@ Mobile Next 值得借鉴四层分工：mobilecli 负责设备通信，devicekit-
 | mobile-next/mobilecli | `8fccb4d8462ad3146ab812f0321688631f299de7` |
 | mobile-next/devicekit-ios | `158bf7feae57c45dce7243b9722c310977bcaf4b` |
 
-MTest：`main`，HEAD `2cf3ac5b35f45f7956cdfaf76ddc1faa74d53975`，以本轮读取的未提交工作区为准。之前的设备库、iOS、界面改动均保留。
+Vela：`main`，HEAD `2cf3ac5b35f45f7956cdfaf76ddc1faa74d53975`，以本轮读取的未提交工作区为准。之前的设备库、iOS、界面改动均保留。
 
 ## 优先级与具体收益
 
-| 优先级 | 借鉴点 | MTest 当前状态 | 应怎样落地 |
+| 优先级 | 借鉴点 | Vela 当前状态 | 应怎样落地 |
 | --- | --- | --- | --- |
 | P0 | 完整树与状态 | Android/iOS 都过滤 disabled；统一 Element 丢失层级、选中等状态 | 保留父子关系及 enabled/visible/selected/checked/focused；未知状态不能默认为 false；原始树和 AI 精简视图分开 |
 | P0 | 有作用域的语义定位 | 已有唯一性检查、刷新取树与批量等待，但选择器偏扁平 | 支持“指定广告卡内的下载按钮”；唯一性、可见性、可操作性、局部稳定性由统一执行层检查 |
@@ -52,7 +52,7 @@ P0 表示应先处理的正确性或架构断点；不是声称本轮已修复�
 - [iOS elements](../src/device-kit/ios-simulator.ts#L118) 同样排除禁用节点。
 - [Element/Observation](../src/device-kit/contracts.ts#L11) 没有表达完整状态和范围的字段。
 - [UI 判定](../src/oracles.ts#L25) 在无 treeError 时，直接根据归一化元素判定文本不存在。
-- Android [TreeSerializer](../android-helper/src/dev/mtest/helper/TreeSerializer.java#L29) 原本已提供 enabled/checked/selected，信息主要丢在宿主归一化和合同层，不需要为此再造取树服务。
+- Android [TreeSerializer](../android-helper/src/dev/vela/helper/TreeSerializer.java#L29) 原本已提供 enabled/checked/selected，信息主要丢在宿主归一化和合同层，不需要为此再造取树服务。
 
 本轮将当前 TypeScript 纯函数去除类型后在内存执行；没有改源文件或操作手机。输入：
 
@@ -91,29 +91,29 @@ P0 表示应先处理的正确性或架构断点；不是声称本轮已修复�
 以下链接固定在本轮审计提交；结论来自实现，不把 README 的口号当保证。
 
 1. **定位器和输入回读。** [locator.ts](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/mobilewright-core/src/locator.ts#L164) 组合定位、等待、clear/fill 并验证清空。适用于重复卡片中的按钮、搜索输入、滚动后重新定位。
-2. **常驻 Android 动作服务。** [DeviceServer.java](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/agents/android/java/DeviceServer.java#L18) 用 localabstract socket 提供取树、截图、文本、手势等 JSON-RPC；[daemon/server.go](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/daemon/server.go#L19) 管理取消、在途请求和空闲退出。MTest 借鉴生命周期，不需要把 TypeScript 核心全部改成 Go。
-3. **中文输入需要完整链路。** Android [Input.java](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/agents/android/java/Input.java#L72) 本身也不能键入任意字符；宿主 [android.go](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/devices/android.go#L977) 负责剪贴板粘贴路径。MTest 应明确选择可用输入能力、确认目标焦点并回读文本，不能只复制设备侧函数。
+2. **常驻 Android 动作服务。** [DeviceServer.java](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/agents/android/java/DeviceServer.java#L18) 用 localabstract socket 提供取树、截图、文本、手势等 JSON-RPC；[daemon/server.go](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/daemon/server.go#L19) 管理取消、在途请求和空闲退出。Vela 借鉴生命周期，不需要把 TypeScript 核心全部改成 Go。
+3. **中文输入需要完整链路。** Android [Input.java](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/agents/android/java/Input.java#L72) 本身也不能键入任意字符；宿主 [android.go](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/devices/android.go#L977) 负责剪贴板粘贴路径。Vela 应明确选择可用输入能力、确认目标焦点并回读文本，不能只复制设备侧函数。
 4. **丰富状态和系统窗口。** [DumpUI.swift](https://github.com/mobile-next/devicekit-ios/blob/158bf7feae57c45dce7243b9722c310977bcaf4b/DeviceKitTests/JSONRPC/Handlers/DumpUI.swift#L163) 保留状态，处理键盘/弹窗等上下文；[UiTreeSerializer.java](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/agents/android/java/UiTreeSerializer.java#L121) 保留 checked/enabled/selected/visible 和子节点。
 5. **WebView 身份明确。** [webview-locator.ts](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/mobilewright-core/src/webview-locator.ts#L51) 在多目标不能消歧时拒绝。Android [android_webview.go](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/devices/android_webview.go#L204) 的注入要求 debug 包；iOS [ios_webview.go](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/devices/ios_webview.go#L137) 有 LLDB 注入路径。不是普通 XCTest 自动具备 DOM 控制。
-6. **Inspector 自动解释定位。** [locator-derivation.ts](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/inspector/src/lib/locator-derivation.ts#L1) 综合 testId、role、label、text，并处理重复 testId。MTest 借鉴屏幕与树联动，再扩展广告证据链。
-7. **共享视频采集。** [avc_hub.go](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/devices/avc_hub.go#L25) 通过订阅队列、关键帧等待和 epoch 处理预览、录像、重连。MTest 应单独记录录像缺段，不能因预览正常就认定证据完整。
+6. **Inspector 自动解释定位。** [locator-derivation.ts](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/inspector/src/lib/locator-derivation.ts#L1) 综合 testId、role、label、text，并处理重复 testId。Vela 借鉴屏幕与树联动，再扩展广告证据链。
+7. **共享视频采集。** [avc_hub.go](https://github.com/mobile-next/mobilecli/blob/8fccb4d8462ad3146ab812f0321688631f299de7/devices/avc_hub.go#L25) 通过订阅队列、关键帧等待和 epoch 处理预览、录像、重连。Vela 应单独记录录像缺段，不能因预览正常就认定证据完整。
 8. **设备分配与会话分离。** [driver.ts](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/protocol/src/driver.ts) 分开 allocator 与 session；[device-pool.ts](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/mobilewright/src/device-pool/application/device-pool.ts#L160) 处理分配超时和迟到设备归还。借鉴状态机，不照搬其调度公平性假设。
-9. **环境问题能解释。** [doctor.ts](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/mobilewright/src/commands/doctor.ts#L9) 提供结构化检查和修复建议。MTest 应额外覆盖 helper、目标包、代理、证书与描述文件，区分“未检查”和“检查失败”。
-10. **AI 输入紧凑且明确。** mobile-mcp [format-elements.ts](https://github.com/mobile-next/mobile-mcp/blob/18d0e8c44ef4dbc4113d57ee917c51f2da5678d4/src/format-elements.ts) 精简元素展示但仍保留 disabled 等状态；[coordinate-mapping.ts](https://github.com/mobile-next/mobile-mcp/blob/18d0e8c44ef4dbc4113d57ee917c51f2da5678d4/src/coordinate-mapping.ts) 明示图像与屏幕坐标关系。MTest 应由程序转换坐标，不把精确计算只交给模型。
+9. **环境问题能解释。** [doctor.ts](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/mobilewright/src/commands/doctor.ts#L9) 提供结构化检查和修复建议。Vela 应额外覆盖 helper、目标包、代理、证书与描述文件，区分“未检查”和“检查失败”。
+10. **AI 输入紧凑且明确。** mobile-mcp [format-elements.ts](https://github.com/mobile-next/mobile-mcp/blob/18d0e8c44ef4dbc4113d57ee917c51f2da5678d4/src/format-elements.ts) 精简元素展示但仍保留 disabled 等状态；[coordinate-mapping.ts](https://github.com/mobile-next/mobile-mcp/blob/18d0e8c44ef4dbc4113d57ee917c51f2da5678d4/src/coordinate-mapping.ts) 明示图像与屏幕坐标关系。Vela 应由程序转换坐标，不把精确计算只交给模型。
 
 ## 不照搬的行为
 
-- mobilewright [resolveActionable](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/mobilewright-core/src/locator.ts#L356) 取匹配的第一个节点；稳定性等待到期仍可能返回节点。MTest 应保留严格消歧和超时失败，避免点错重复广告按钮。
-- Inspector [attemptWithRetry](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/inspector/src/routes/inspect.ts#L79) 保留已成功的截图/树，只补取失败项。即便注释说“同一时刻”，实现也可能拼接不同时刻的数据。MTest 要记录时间窗和快照身份；变化时整组重取或标为不可用于精确对应。
-- [applyDeviceSettings](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/protocol/src/driver.ts#L133) 注释声明设置不会在断开时恢复。MTest 的代理、输入法等变更需要有归属的租约和恢复结果。
-- devicekit-ios 包含 XCTest 内部 quiescence 方法 swizzling；MTest 公开 XCTest runner 不自动具有同样速度和兼容性。只在测量证明瓶颈后评估，不能简单关闭等待来宣称提速。
+- mobilewright [resolveActionable](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/mobilewright-core/src/locator.ts#L356) 取匹配的第一个节点；稳定性等待到期仍可能返回节点。Vela 应保留严格消歧和超时失败，避免点错重复广告按钮。
+- Inspector [attemptWithRetry](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/inspector/src/routes/inspect.ts#L79) 保留已成功的截图/树，只补取失败项。即便注释说“同一时刻”，实现也可能拼接不同时刻的数据。Vela 要记录时间窗和快照身份；变化时整组重取或标为不可用于精确对应。
+- [applyDeviceSettings](https://github.com/mobile-next/mobilewright/blob/32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c/packages/protocol/src/driver.ts#L133) 注释声明设置不会在断开时恢复。Vela 的代理、输入法等变更需要有归属的租约和恢复结果。
+- devicekit-ios 包含 XCTest 内部 quiescence 方法 swizzling；Vela 公开 XCTest runner 不自动具有同样速度和兼容性。只在测量证明瓶颈后评估，不能简单关闭等待来宣称提速。
 - 自动关闭权限弹窗、清空 App 数据、重试有副作用动作可能改变被测路径。执行策略必须来自用例与会话许可，不能为了“跑通”悄悄改变。
 
-## MTest 应形成的整体结构
+## Vela 应形成的整体结构
 
 ```mermaid
 flowchart TB
-    UI[Mac 工作台] --> Service[MTest 本地服务]
+    UI[Mac 工作台] --> Service[Vela 本地服务]
     CLI[CLI / MCP] --> Service
     OOPS[OOPS 来源与知识查询] --> Domain[广告测试设计与判定]
     Service --> Domain
@@ -128,7 +128,7 @@ flowchart TB
     Evidence --> Domain
 ```
 
-近期只保留一个独立 device-kit 包和现有 MTest 服务。定位/等待属于设备库内部通用模块；case、广告 Mock、PB、报告与业务结论不进入设备库。CLI/MCP/Mac UI 使用同一个服务与设备租约，不分别持有三套执行状态。
+近期只保留一个独立 device-kit 包和现有 Vela 服务。定位/等待属于设备库内部通用模块；case、广告 Mock、PB、报告与业务结论不进入设备库。CLI/MCP/Mac UI 使用同一个服务与设备租约，不分别持有三套执行状态。
 
 AI 负责理解需求、生成覆盖/数据设计、选择或修复路径和解释失败；已明确且经过验证的步骤由确定性执行器批量完成。页面偏离时暂停并返回新鲜证据，AI 可以重规划操作，但不能修改冻结预期把失败变通过。
 
@@ -176,7 +176,7 @@ AndroidWorld 另设同版本环境、任务清单、次数和预算报告，不�
 ## 本轮验证边界
 
 - 已核对四个上游仓库的本地/远端 HEAD 与上述关键源码路径。
-- 已静态追踪 MTest 设备、MCP 共享服务、批量等待、UI 判定和回归调度消费者。
+- 已静态追踪 Vela 设备、MCP 共享服务、批量等待、UI 判定和回归调度消费者。
 - 已运行禁用节点消失导致 absent 判定通过的合成复现。
 - 本轮不改产品代码，不运行真机/模拟器、不重打安装包、不做新性能或全量回归声明。
 - 以上问题需要后续实施并重新验证；上一轮设备库 smoke 和构建成功不能覆盖这些缺口。

@@ -1,6 +1,6 @@
 # Android / iOS / Harmony 官方自动化复核
 
-日期：2026-09-28。范围：MTest 的哔哩哔哩设备控制底座选型。此次只核对文档、源码、SDK 和工具声明，没有替换驱动或执行新一轮设备操作。
+日期：2026-09-28。范围：Vela 的哔哩哔哩设备控制底座选型。此次只核对文档、源码、SDK 和工具声明，没有替换驱动或执行新一轮设备操作。
 
 ## 结论
 
@@ -8,7 +8,7 @@
 
 确定采用统一设备会话、平台适配器和显式能力声明。实际默认适配器要由同设备、同页面、同动作的正确性及耗时对照决定，不能从“官方”或“常驻”两个词直接推导最快。
 
-| 平台 | 本次核实的官方能力 | 对 MTest 的决策 |
+| 平台 | 本次核实的官方能力 | 对 Vela 的决策 |
 | --- | --- | --- |
 | Android | UI Automator 2.4.0 稳定版，Instrumentation / UiAutomation、条件查询、多窗口、定向等待 | 常驻 UI Automator 2.4 Runner 成为正式对照候选；现有 Accessibility Helper 在验证替代方案之前保留 |
 | iOS | XCUIAutomation / XCTest；Xcode 27 新增 DeviceInteraction MCP 工具 | 先评估官方 DeviceInteraction 对独立运行和取树的适配程度；保留已接入的 WDA，不再把 WDA 视为唯一候选 |
@@ -41,7 +41,7 @@ Compose 可暴露语义；testTagsAsResourceId 可以改善定位稳定性，但
 
 [XCUIAutomation](https://developer.apple.com/documentation/xcuiautomation)仍是官方 UI 测试框架；已核对本机公开 SDK 中元素查询、快照、等待、坐标手势接口。Apple 内部实现闭源，没有声称读过其完整源码。WDA 是第三方协议封装；自己重写整个 XCTest Runner 未必比维护已有 WDA 更可靠。
 
-MTest 当前 iOS 路径存在全量观察和多次 RPC 的潜在开销。应先分离查找、动作、后置条件等待成本，再决定用官方 DeviceInteraction，还是继续优化 WDA 的查询和等待策略。simctl 的管理/截图能力不能单独当成完整 UI 驱动。
+Vela 当前 iOS 路径存在全量观察和多次 RPC 的潜在开销。应先分离查找、动作、后置条件等待成本，再决定用官方 DeviceInteraction，还是继续优化 WDA 的查询和等待策略。simctl 的管理/截图能力不能单独当成完整 UI 驱动。
 
 ## Harmony：官方 Hypium 已经可以只作为驱动使用
 
@@ -78,6 +78,6 @@ MTest 当前 iOS 路径存在全量观察和多次 RPC 的潜在开销。应先�
 
 ## 本次证据与限制
 
-证据目录：工作区 work/mtest-official-automation-audit-20260928，包含官方 Android source jar、Apple DocC JSON、本机 Xcode MCP 工具清单、OpenHarmony 文档、Hypium wheel 和抽取的源码。Hypium wheel SHA256：cb85939bfb9f459fb61d0067108ef7aae15c7ca54fc095b42f64b05b9d247af5。
+证据目录：工作区 work/vela-official-automation-audit-20260928，包含官方 Android source jar、Apple DocC JSON、本机 Xcode MCP 工具清单、OpenHarmony 文档、Hypium wheel 和抽取的源码。Hypium wheel SHA256：cb85939bfb9f459fb61d0067108ef7aae15c7ca54fc095b42f64b05b9d247af5。
 
 主线程已复核官方契约与当前驱动关键调用路径。只新增本报告和研究证据，保留现有工作区改动；未进行新一轮设备性能验证、未替换驱动、未提交 Git。

@@ -60,9 +60,9 @@ export class HostRunner {
       '-c',`mcp_servers.vela.args=${toml([cli,'--home',this.store.root,'mcp','--profile',task.businessProfile??'generic'])}`,
       '-c','mcp_servers.vela.required=true',
       '-c','mcp_servers.vela.tool_timeout_sec=180',
-      '-c',`mcp_servers.vela.env.MTEST_TASK_ID=${toml(taskId)}`,
+      '-c',`mcp_servers.vela.env.VELA_TASK_ID=${toml(taskId)}`,
       '-c','mcp_servers.vela.env.VELA_OOPS_HOST="codex"',
-      '-c',`mcp_servers.vela.env.MTEST_CODEX_PATH=${toml(executable)}`,
+      '-c',`mcp_servers.vela.env.VELA_CODEX_PATH=${toml(executable)}`,
       '-c','mcp_servers.vela.default_tools_approval_mode="approve"',
       '-c','mcp_servers.vela.env.ELECTRON_RUN_AS_NODE="1"','-'];
     const prompt=hostPrompt(task.kind,taskId,task.businessProfile);

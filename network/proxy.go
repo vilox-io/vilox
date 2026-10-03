@@ -11,7 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"mtest.local/network/providers/bilibili"
+	"vela.local/network/providers/bilibili"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -48,7 +48,7 @@ type Rule struct {
 	encoded       []byte
 }
 
-var testMarkerPattern = regexp.MustCompile(`^mtest-[a-zA-Z0-9-]{8,80}$`)
+var testMarkerPattern = regexp.MustCompile(`^vela-[a-zA-Z0-9-]{8,80}$`)
 
 func validTestMarker(marker string) bool { return testMarkerPattern.MatchString(marker) }
 

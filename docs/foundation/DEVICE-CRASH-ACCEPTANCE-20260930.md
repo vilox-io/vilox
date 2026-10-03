@@ -6,7 +6,7 @@
 
 原 DeviceRuntime 已将重启前 started 回执转为 unknown，并保留 completed 回执、禁用旧会话与控件引用。真实进程故障验收发现另一个问题：helper 和 CDP 转发只存在 AndroidTreeReader/AndroidWebViews 的内存中。原 daemon 被 SIGKILL 后，接管会话正常关闭仍留下 6 条 ADB 转发，不能把功能断言通过当作资源验收通过。
 
-新 packages/device/src/android-forwards.ts 为同一个 AndroidDriver 的 helper/CDP 转发记录本机持久化所有权：设备 hash 目录、记录 ID、owner PID、remote socket、分配状态和确认后的 local port。默认位于既有设备锁根目录下 android-forwards；沿用 MTEST_DEVICE_LOCK_ROOT 配置。分配前先写 allocating 意图，ADB 返回合法端口后原子更新为 owned，再将结果提供给原调用者。记录目录/文件使用 0700/0600；同设备资源登记沿用 DeviceLock 排他合同。没有第二个执行后端，也没有改变公开动作或请求 ID 的含义。
+新 packages/device/src/android-forwards.ts 为同一个 AndroidDriver 的 helper/CDP 转发记录本机持久化所有权：设备 hash 目录、记录 ID、owner PID、remote socket、分配状态和确认后的 local port。默认位于既有设备锁根目录下 android-forwards；沿用 VELA_DEVICE_LOCK_ROOT 配置。分配前先写 allocating 意图，ADB 返回合法端口后原子更新为 owned，再将结果提供给原调用者。记录目录/文件使用 0700/0600；同设备资源登记沿用 DeviceLock 排他合同。没有第二个执行后端，也没有改变公开动作或请求 ID 的含义。
 
 新分配前，仅恢复已通过零信号检查确认退出的 owner。清理先核对持久化身份，再核对完整 serial/local/remote 三元组；不同设备、存活 owner 和被替换的映射不删除。删除失败保留记录和内存所有权，后续 close 只重试清理，不重放动作；持久化身份被改变则阻断清理。正常 close/reconnect 沿用原 helper/CDP 生命周期并清理本 Driver 的记录。
 

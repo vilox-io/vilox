@@ -31,22 +31,22 @@ test('Wright fluent assertions preserve snapshot evidence and uncertainty on inc
 test('Android preparation verifies assets and respects active device ownership before installation',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-prepare-fixture-')),log=path.join(root,'calls.jsonl'),adb=path.join(root,'adb');
  const bytes=Buffer.from('test-only APK fixture');
- const manifest={package:'dev.mtest.helper',protocol:1,collectorRevision:10,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
- await writeFile(path.join(root,'mtest-helper.apk'),bytes);await writeFile(path.join(root,'mtest-helper.json'),JSON.stringify(manifest));
- await writeFile(adb,`#!${process.execPath}\nconst fs=require('node:fs');fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(process.argv.slice(2))+'\\n');console.log(process.argv.includes('install')?'Success':'dev.mtest.helper/.TreeService');`,{mode:0o700});
- const oldAssets=process.env.VELA_DEVICE_ASSETS,oldAdb=process.env.MTEST_ADB_PATH;
- process.env.VELA_DEVICE_ASSETS=root;process.env.MTEST_ADB_PATH=adb;
+ const manifest={package:'dev.vela.helper',protocol:1,collectorRevision:10,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
+ await writeFile(path.join(root,'vela-helper.apk'),bytes);await writeFile(path.join(root,'vela-helper.json'),JSON.stringify(manifest));
+ await writeFile(adb,`#!${process.execPath}\nconst fs=require('node:fs');fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(process.argv.slice(2))+'\\n');console.log(process.argv.includes('install')?'Success':'dev.vela.helper/.TreeService');`,{mode:0o700});
+ const oldAssets=process.env.VELA_DEVICE_ASSETS,oldAdb=process.env.VELA_ADB_PATH;
+ process.env.VELA_DEVICE_ASSETS=root;process.env.VELA_ADB_PATH=adb;
  try{
   const lock=new DeviceLock(),serial='fake-'+path.basename(root);
   await lock.acquire({file:(...p)=>path.join(root,...p)},serial);
   try{await assert.rejects(prepareAndroidDevice(root,serial),/owned by another run/);await assert.rejects(readFile(log),{code:'ENOENT'});}finally{await lock.release();}
   const result=await prepareAndroidDevice(root,serial);assert.equal(result.status,'installed');assert.equal(result.accessibilityEnabled,true);
   const calls=(await readFile(log,'utf8')).trim().split('\n').map(x=>JSON.parse(x));assert.equal(calls.length,2);assert.deepEqual(calls[0].slice(0,4),['-s',serial,'install','-r']);
-  await writeFile(path.join(root,'mtest-helper.apk'),'corrupt');await assert.rejects(prepareAndroidDevice(root,serial),/checksum mismatch/);
+  await writeFile(path.join(root,'vela-helper.apk'),'corrupt');await assert.rejects(prepareAndroidDevice(root,serial),/checksum mismatch/);
   assert.equal((await readFile(log,'utf8')).trim().split('\n').length,2);
  }finally{
   if(oldAssets===undefined)delete process.env.VELA_DEVICE_ASSETS;else process.env.VELA_DEVICE_ASSETS=oldAssets;
-  if(oldAdb===undefined)delete process.env.MTEST_ADB_PATH;else process.env.MTEST_ADB_PATH=oldAdb;
+  if(oldAdb===undefined)delete process.env.VELA_ADB_PATH;else process.env.VELA_ADB_PATH=oldAdb;
  }
 });
 

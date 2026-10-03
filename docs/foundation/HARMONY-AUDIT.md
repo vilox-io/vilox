@@ -5,7 +5,7 @@
 可复用的是 HDC 设备通道、UiTest API 映射及节点操作概念。直接接入上游默认生命周期目前不合适：
 
 - `_client.py` 只做一次 `recv(4096)`，响应可能分包、截断中文。
-- `_UITestService.init()` 会终止所有 `uitest start-daemon singleness` 进程，并覆盖共用 `/data/local/tmp/agent.so`；MTest 必须只管理自己拥有的资源。
+- `_UITestService.init()` 会终止所有 `uitest start-daemon singleness` 进程，并覆盖共用 `/data/local/tmp/agent.so`；Vela 必须只管理自己拥有的资源。
 - 上游动作装饰器带固定 0.6 秒等待，不能作为本产品的完成条件。
 - `dump_hierarchy` 当前走 HDC `uitest dumpLayout` 和文件传输，不能称为已实现快速 Socket 取树。
 - 需要核实 native agent 的帧协议与所有权机制，再做有界分包读取、失联结果判定和实际 NEXT 设备验收。

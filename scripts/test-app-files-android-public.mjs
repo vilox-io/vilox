@@ -9,7 +9,7 @@ const report={deviceId,appId,scope:'Actual selected Android simulator Compose De
 let daemon,client,session,mcp,prepared,actions=0;const holders=[];
 const phase=name=>{report.phases.push(name);console.log(JSON.stringify({phase:name}));};
 const shell=async args=>(await exec(adb,['-s',deviceId,'shell',args.map(quote).join(' ')],{timeout:15000,maxBuffer:1024*1024})).stdout.trim();
-const recordDirectory=path.join(process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'android-files',createHash('sha256').update(deviceId).digest('hex'));
+const recordDirectory=path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'android-files',createHash('sha256').update(deviceId).digest('hex'));
 async function record(){return JSON.parse(await readFile(path.join(recordDirectory,prepared.preparationId+'.json'),'utf8'));}
 async function holdGate(){
  const r=await record(),command='exec 3<'+quote(prepared.temporaryDirectory+'/gate')+'; flock -x 3 3<&3 || exit 1; printf "locked\\n"; sleep 2; exec 3<&-; printf "closed\\n"';

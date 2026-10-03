@@ -18,7 +18,7 @@ export async function recordReplay(store:Store,runId:string){
  for(const event of events){const d=event.data as any;
   if(['action_error','batch_paused','webview_intent'].includes(event.type))throw Error('运行包含不确定操作或尚未支持的回放类型');
   if(event.type==='batch_started'){if(batch)throw Error('批次记录嵌套');batch=BatchStepsSchema.parse(d.steps);continue}
-  if(event.type==='batch_completed'){if(!batch)throw Error('批次记录不完整');if(d.completedSteps!==batch.length)throw Error('批次完成步数与记录不一致，不能生成回放');steps.push(...batch);for(const step of batch)if(step.type==='check')recordedChecks.add(step.checkId);batch=undefined;continue}
+  if(event.type==='batch_completed'){if(!batch)throw Error('批次记录不完整');if(d.completedSteps!==batch.length)throw Error('批次完成步数与记录不一致，不能生成回放');if(batch.some(step=>step.type==='tap_visual'||step.type==='wait_for_visual'))throw Error('视觉锚点仅在原会话有效，不能作为跨运行回放保存');steps.push(...batch);for(const step of batch)if(step.type==='check')recordedChecks.add(step.checkId);batch=undefined;continue}
   if(batch)continue;
   if(event.type==='action'&&d.status==='dispatched'){
    const a=d.action,o=observations.get(a.observationId);
@@ -54,6 +54,7 @@ export async function runReplay(store:Store,sessions:HostSessions,key:string,dev
  if(!Array.isArray(replay.steps)||!replay.steps.length)throw Error('回放步骤为空或格式无效');
  const steps:BatchStep[]=[];
  for(let i=0;i<replay.steps.length;i+=12)steps.push(...BatchStepsSchema.parse(replay.steps.slice(i,i+12)));
+ if(steps.some(step=>step.type==='tap_visual'||step.type==='wait_for_visual'))throw Error('视觉锚点仅在原会话有效，必须重新观察定位');
  for(const step of steps)if(step.type==='check'&&!testCase.checks.some(c=>c.id===step.checkId&&c.phase==='after_step'))throw Error('回放步骤引用了不属于原用例的步骤检查');
  let session:Awaited<ReturnType<HostSessions['create']>>;
  try{session=await sessions.create(project,device,testCase.checks,{suiteId:pkg.suite.id,testCase},pkg.captureNetwork?{scenario,configureDeviceProxy:true}:undefined,coldStartForCase(testCase,{scoped:true}),false,{...selected,executionMode:executionMode(options.executionMode,replay.executionMode)});}

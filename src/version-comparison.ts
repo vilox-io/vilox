@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {Store,digest,id,bytesHash} from './store.js';
 import type {RunRecord,Scenario} from './contracts.js';
 import {sceneAsset} from './scene-library.js';
-const ReferenceSchema=z.object({schema:z.literal('mtest-reference-v1'),id:z.string(),name:z.string(),assetId:z.string(),assetHash:z.string(),platform:z.string(),appId:z.string(),runIds:z.array(z.string()).min(1),samples:z.array(z.any()),status:z.enum(['candidate','approved']),createdAt:z.string(),approvedAt:z.string().optional(),hash:z.string()});
+const ReferenceSchema=z.object({schema:z.literal('vela-reference-v1'),id:z.string(),name:z.string(),assetId:z.string(),assetHash:z.string(),platform:z.string(),appId:z.string(),runIds:z.array(z.string()).min(1),samples:z.array(z.any()),status:z.enum(['candidate','approved']),createdAt:z.string(),approvedAt:z.string().optional(),hash:z.string()});
 function body(r:any){const {id,hash,status,approvedAt,createdAt,...data}=r;return data}
 async function samples(store:Store,assetId:string,runIds:string[]){
  const asset=await sceneAsset(store,assetId);if(!asset.suiteId)throw Error('先给场景绑定固定用例和检查');
@@ -35,7 +35,7 @@ async function samples(store:Store,assetId:string,runIds:string[]){
 export async function proposeReference(store:Store,input:any){
  const v=z.object({assetId:z.string(),name:z.string().trim().min(1),runIds:z.array(z.string()).min(1)}).strict().parse(input);
  const result=await samples(store,v.assetId,v.runIds);if(result.samples.some(s=>s.runVerdict!=='passed'||s.verdict!=='passed'||s.checks.some((c:any)=>c.verdict!=='passed')))throw Error('基准候选要求全部原始检查通过；不能将失败或未知提升为参照');
- const r=ReferenceSchema.parse({schema:'mtest-reference-v1',id:id('reference'),name:v.name,assetId:result.asset.id,assetHash:result.asset.hash,platform:result.asset.platform,appId:result.asset.appId,runIds:v.runIds,samples:result.samples,status:'candidate',createdAt:new Date().toISOString(),hash:''});r.hash=digest(body(r));await store.put('references',r.id,r,true);return r;
+ const r=ReferenceSchema.parse({schema:'vela-reference-v1',id:id('reference'),name:v.name,assetId:result.asset.id,assetHash:result.asset.hash,platform:result.asset.platform,appId:result.asset.appId,runIds:v.runIds,samples:result.samples,status:'candidate',createdAt:new Date().toISOString(),hash:''});r.hash=digest(body(r));await store.put('references',r.id,r,true);return r;
 }
 export async function approveReference(store:Store,key:string){
  const r=ReferenceSchema.parse(await store.get('references',key));if(digest(body(r))!==r.hash)throw Error('基准已损坏');

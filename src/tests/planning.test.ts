@@ -18,7 +18,7 @@ test('metadata-only batch is explicit and cannot manufacture a covered case',()=
  assert.throws(()=>validatePlanningBatch(source,ids,{...empty,coverage:empty.coverage.map(c=>({...c,disposition:'covered'}))},'p'),/状态/);
 });
 test('interrupted full planning resumes only unfinished batches without device operations or verification claims',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-plan-all-')));await store.init();await store.put('sources','source',source);await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test'}));
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-plan-all-')));await store.init();await store.put('sources','source',source);await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test'}));
  const seen:string[][]=[];let fail=true;
  const missions=new Missions(store,{async prepare(input){const task={...input,id:id('task'),status:'pending'};await store.put('tasks',task.id,task);return task;},async start(key){const task=await store.get<any>('tasks',key);
   if(task.kind==='analyze'){await store.put('analyses','analysis',{id:'analysis',projectId:'p',questions:[]});await store.put('tasks',key,{...task,status:'completed',analysisId:'analysis'});return;}
@@ -32,7 +32,7 @@ test('interrupted full planning resumes only unfinished batches without device o
  assert.equal(result.status,'planned');assert.equal(result.verdict,'inconclusive');assert.equal(result.planningProcessed,29);assert.deepEqual(seen.map(ids=>ids[0]),['r0','r12','r12','r24']);assert.equal((await store.get<any>('suites',result.suiteId)).cases.length,29);assert.deepEqual(result.runIds,[]);const review=await missionReview(store,mission.id);assert.equal(review.counts.not_run,29);assert.equal(review.counts.blocked,0);assert.equal(review.counts.passed,0);await missions.close();
 });
 test('public preparation cannot forge internal batch scope and stale planning tasks cannot save',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-plan-scope-')));await store.init();await store.put('sources','source',source);await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test'}));const service=new Service(store);
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-plan-scope-')));await store.init();await store.put('sources','source',source);await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test'}));const service=new Service(store);
  try{const task=await service.call('host.prepare',{projectId:'p',sourceId:'source',kind:'plan',planningSourceIds:['r0']});assert.equal(task.planningSourceIds,undefined);
  await store.put('tasks','stale',{id:'stale',status:'running',kind:'plan',missionId:'m',projectId:'p',sourceId:'source',planningSourceIds:['r0']});await store.put('missions','m',{id:'m',status:'running',activeTaskId:'current'});
  await assert.rejects(authorizeTask(store,'stale','suite.import',{sourceId:'source',suite:{projectId:'p'}}),/当前活动/);
@@ -40,9 +40,9 @@ test('public preparation cannot forge internal batch scope and stale planning ta
 });
 
 test('service accepts only an owned current batch, including explicit metadata-only scope',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-plan-import-')));await store.init();await store.put('sources','source',source);await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test'}));const service=new Service(store);
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-plan-import-')));await store.init();await store.put('sources','source',source);await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test'}));const service=new Service(store);
  const ids=planningGroups(source)[0]!,suite=batch(ids),task={id:'plan',kind:'plan',status:'running',missionId:'m',projectId:'p',sourceId:'source',planningSourceIds:ids,maxCases:24};
- await store.put('missions','m',{id:'m',status:'running',activeTaskId:'plan'});await store.put('tasks','plan',task);
+ await store.put('missions','m',{id:'m',projectId:'p',status:'running',activeTaskId:'plan'});await store.put('tasks','plan',task);
  try{
   await assert.rejects(service.call('suite.import',{_taskId:'plan',sourceId:'source',suite:{...suite,coverage:suite.coverage.slice(1)}}),/指定范围/);
   await service.call('suite.import',{_taskId:'plan',sourceId:'source',suite});
@@ -53,7 +53,7 @@ test('service accepts only an owned current batch, including explicit metadata-o
 });
 
 test('saved full design starts a new execution without replanning or mutating original requirements',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-plan-execute-')));await store.init();await store.put('sources','source',source);await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test'}));await store.put('analyses','a',{id:'a',projectId:'p',questions:[]});
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-plan-execute-')));await store.init();await store.put('sources','source',source);await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test'}));await store.put('analyses','a',{id:'a',projectId:'p',questions:[]});
  const suite=combinePlanningBatches(source,'p',planningGroups(source).map(batch));await store.put('suites',suite.id,suite,true);
  const original={id:'original-plan',status:'planned',fullSourcePlan:true,projectId:'p',sourceId:'source',suiteId:suite.id,analysisId:'a',request:'preserve every requirement',runIds:[],scenarioIds:[],taskIds:[],gaps:[],timeline:[]};await store.put('missions',original.id,original);
  const device={id:'fixture',platform:'android' as const,name:'unit-test phone',kind:'physical' as const,status:'device'},phases:string[]=[];
@@ -67,7 +67,7 @@ test('saved full design starts a new execution without replanning or mutating or
 });
 
 test('full-material execution carries deferred coverage into the child result',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-plan-gaps-')));await store.init();await store.put('sources','source',source);await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test'}));await store.put('analyses','a',{id:'a',projectId:'p',questions:[]});
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-plan-gaps-')));await store.init();await store.put('sources','source',source);await store.put('projects','p',ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test'}));await store.put('analyses','a',{id:'a',projectId:'p',questions:[]});
  const suite=combinePlanningBatches(source,'p',planningGroups(source).map(batch));await store.put('suites',suite.id,suite,true);await store.put('missions','plan',{id:'plan',status:'planned',fullSourcePlan:true,projectId:'p',sourceId:'source',suiteId:suite.id,analysisId:'a',request:'all',gaps:['一项来源仍待确认'],runIds:[],scenarioIds:[],taskIds:[],timeline:[]});
  const device={id:'fixture',platform:'android' as const,name:'fixture',kind:'physical' as const,status:'device'};
  const missions=new Missions(store,{prepare:async input=>{const t={...input,id:id('task')};await store.put('tasks',t.id,t);return t},start:async key=>{const t=await store.get<any>('tasks',key);await store.put('tasks',key,{...t,status:'completed',verdict:'passed',ownedRunIds:[]})},wait:async()=>{},cancel:()=>{},devices:async()=>[device]});

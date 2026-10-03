@@ -4,7 +4,7 @@ import {Store,id} from '../store.js';import {Workflows,type Workflow} from '../w
 import {ProjectSchema,SuiteSchema,RuleSchema,type Device} from '../contracts.js';import {parseMockJson} from '../mock-intake.js';
 const device:Device={id:'fake',name:'test',platform:'android',kind:'physical',status:'device'};
 async function fixture(outcome='passed',unresolved:string[]=[]){
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-workflow-')));await store.init();const phases:string[]=[];
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-workflow-')));await store.init();const phases:string[]=[];
  const suite=SuiteSchema.parse({id:'suite',title:'case',projectId:'p',sourceHash:'h',sourceName:'case',createdAt:'now',coverage:[],cases:[{id:'c',title:'c',goal:'show',steps:['show'],unresolved,checks:[{id:'v',kind:'ui_text',description:'show',expected:'wanted'}]}]});await store.put('suites','suite',suite);
  const wf=new Workflows(store,{
   async prepare(input){const t={...input,id:id('task'),status:'pending'};await store.put('tasks',t.id,t);return t;},
@@ -50,7 +50,7 @@ test('simultaneous starts on one device cannot create two workflows',async()=>{
 });
 
 test('cancellation during planning prevents downstream execution',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-workflow-stop-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-workflow-stop-')));await store.init();
  let unblock!:()=>void;let entered!:()=>void;let calls=0;
  const barrier=new Promise<void>(r=>{unblock=r});const ready=new Promise<void>(r=>{entered=r});
  const wf=new Workflows(store,{async prepare(input){const t={...input,id:'task',status:'pending'};await store.put('tasks','task',t);return t;},async start(){calls++;entered();},async wait(){await barrier},cancel(){unblock();}});

@@ -8,12 +8,16 @@ import (
 	"strings"
 )
 
-const exactJSONNumberKey = "__mtest_exact_json_number__"
+const exactJSONNumberKey = "__vela_exact_json_number__"
 
 func restoreExactJSONNumbers(value any) (any, error) {
 	switch node := value.(type) {
 	case map[string]any:
-		if raw, ok := node[exactJSONNumberKey]; ok {
+		raw, ok := node[exactJSONNumberKey]
+		if !ok {
+			raw, ok = node[legacyExactJSONNumberKey]
+		}
+		if ok {
 			literal, valid := raw.(string)
 			if !valid || len(node) != 1 || len(literal) > 128 || !json.Valid([]byte(literal)) || len(literal) == 0 || !strings.ContainsAny(literal[:1], "-0123456789") {
 				return nil, fmt.Errorf("invalid exact JSON number")

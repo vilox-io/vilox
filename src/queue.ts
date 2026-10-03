@@ -174,11 +174,11 @@ export class ExecutionQueue {
   if(missions.some(m=>m.status==='running'))return '存在设备或账号资源范围未知的活动智能任务；请先结束外部任务';
   if(workflows.some(w=>w.status==='running'&&!(w.queueJobId&&this.active.has(w.queueJobId))))return '存在设备或账号资源范围未知的外部验证任务；请先结束外部任务';
   if(runs.some(r=>r.status==='running'&&!ownedRunIds.has(r.id)))return '存在设备或账号资源范围未知的活动会话；请先结束外部会话';
-  if(proxyLeases.some(lease=>lease.state!=='restored'&&(!lease.deviceId||lease.deviceId===device.id)))return '设备代理恢复待人工处理：核对并恢复 MTest 代理租约记录中的原设置与专属反向隧道，再对中断队列项明确复核';
+  if(proxyLeases.some(lease=>lease.state!=='restored'&&(!lease.deviceId||lease.deviceId===device.id)))return '设备代理恢复待人工处理：核对并恢复 Vela 代理租约记录中的原设置与专属反向隧道，再对中断队列项明确复核';
   const local=this.store.file('locks',bytesHash(Buffer.from(device.id))+'.json');
   try{const lease=JSON.parse(await readFile(local,'utf8'));let alive=true;try{process.kill(lease.pid,0);}catch(e:any){alive=e.code!=='ESRCH';}if(alive)return '设备租约由其他执行持有';}catch(e:any){if(e.code!=='ENOENT'&&e.code!=='EISDIR')return '设备租约状态不可确认';}
-  const global=path.join(process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),bytesHash(Buffer.from(device.id))+'.json');
-  try{const lease=JSON.parse(await readFile(global,'utf8'));let alive=true;try{process.kill(lease.pid,0);}catch(e:any){alive=e.code!=='ESRCH';}if(alive)return '设备被其他 MTest 工作空间占用';}catch(e:any){if(e.code!=='ENOENT'&&e.code!=='EISDIR')return '全局设备租约状态不可确认';}
+  const global=path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),bytesHash(Buffer.from(device.id))+'.json');
+  try{const lease=JSON.parse(await readFile(global,'utf8'));let alive=true;try{process.kill(lease.pid,0);}catch(e:any){alive=e.code!=='ESRCH';}if(alive)return '设备被其他 Vela 工作空间占用';}catch(e:any){if(e.code!=='ENOENT'&&e.code!=='EISDIR')return '全局设备租约状态不可确认';}
   return undefined;
  }
  private async pumpOnce(){

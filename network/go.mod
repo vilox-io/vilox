@@ -1,4 +1,4 @@
-module mtest.local/network
+module vela.local/network
 
 go 1.27.1
 

@@ -7,7 +7,7 @@ import {Service} from '../service.js';
 import {ProjectSchema} from '../contracts.js';
 
 test('task scope rejects foreign devices, runs and unapproved proxy changes',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-scope-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-scope-')));await store.init();
  await store.put('projects','p',ProjectSchema.parse({id:'p',name:'Synthetic task owner',appId:'app.fixture'}));
  const device={id:'phone-a',platform:'android'};
  await store.put('tasks','task',{id:'task',status:'running',kind:'run',projectId:'p',suiteId:'suite',device,captureNetwork:false,configureDeviceProxy:false,coldStart:false,ownedRunIds:['own']});
@@ -23,7 +23,7 @@ test('task scope rejects foreign devices, runs and unapproved proxy changes',asy
 });
 
 test('scoped state hides unrelated projects, tasks and run evidence',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-state-scope-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-state-scope-')));await store.init();
  const service=new Service(store);
  await service.call('project.save',{id:'p',name:'own',appId:'app.own'});
  await service.call('project.save',{id:'other',name:'other',appId:'app.other'});
@@ -45,7 +45,7 @@ test('scoped state hides unrelated projects, tasks and run evidence',async()=>{
 });
 
 test('suite-driven variants cannot bind missing or unrelated cases',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-variant-scope-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-variant-scope-')));await store.init();
  await store.put('tasks','task',{id:'task',status:'running',kind:'variants',projectId:'p',suiteId:'s',rules:[{id:'baseline'}]});
  await store.put('suites','s',{id:'s',cases:[{id:'c'}]});
  await assert.rejects(authorizeTask(store,'task','scenario.create',{projectId:'p',caseIds:[]}),/绑定/);
@@ -58,7 +58,7 @@ test('suite-driven variants cannot bind missing or unrelated cases',async()=>{
 });
 
 test('queue mutation requires the current attempt, workflow and active task',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-queue-scope-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-queue-scope-')));await store.init();
  await store.put('projects','p',ProjectSchema.parse({id:'p',name:'Synthetic queue owner',appId:'app.fixture'}));
  const device={id:'phone-a',platform:'android'},startedAt='2026-09-26T10:00:00.000Z';
  const task={id:'task',status:'running',kind:'run',projectId:'p',suiteId:'suite',device,queueJobId:'job',ownedRunIds:[]};

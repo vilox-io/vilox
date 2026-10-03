@@ -21,7 +21,7 @@ test('public case validation accepts independent apps and rejects invalid contra
  for(const bad of [{...suite,platform:'other'},{...suite,appId:'app; command'},{...suite,cases:[caseInput,caseInput]},{...suite,magic:true},{...suite,cases:[{...caseInput,checks:[]}]}])assert.equal(RegressionSuite.safeParse(bad).success,false);
 });
 test('headless Playwright runner reuses one device session and reports independent check evidence',async t=>{
- const directory=await mkdtemp(path.join(os.tmpdir(),'mtest-pw-run-')),root=path.join(directory,'runtime'),file=path.join(directory,'suite.json');
+ const directory=await mkdtemp(path.join(os.tmpdir(),'vela-pw-run-')),root=path.join(directory,'runtime'),file=path.join(directory,'suite.json');
  const device={id:'runner-'+path.basename(directory),name:'local',platform:'android' as const,kind:'physical' as const,status:'device'};
  const driver=new LocalDriver(device);driver.appId='tv.danmaku.bili';
  const daemon=await startDeviceDaemon(root,{discover:async()=>[device],makeDriver:()=>driver});t.after(()=>daemon.close());
@@ -33,7 +33,7 @@ test('headless Playwright runner reuses one device session and reports independe
  assert.equal(daemon.runtime.activeSessionCount,0);
 });
 test('missing UI becomes failed only with complete evidence; partial evidence remains uncertain',async t=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'mtest-pw-evidence-'));
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-pw-evidence-'));
  const device={id:path.basename(root),name:'local',platform:'android' as const,kind:'physical' as const,status:'device'};
  const driver=new LocalDriver(device),daemon=await startDeviceDaemon(root,{discover:async()=>[device],makeDriver:()=>driver});
  const client=new DeviceClient(root);t.after(async()=>{client.close();await daemon.close();});

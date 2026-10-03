@@ -19,8 +19,8 @@ assert.equal(await adbCall(['shell','getprop','ro.kernel.qemu']),'1');assert.mat
 const originalForwards=await adbCall(['forward','--list']),originalProxy=await adbCall(['shell','settings','get','global','http_proxy']);
 const installed=(await adbCall(['shell','pm','path','dev.vela.demo'])).replace(/^package:/,'');assert.match(installed,/^\/data\/app\/.+\/base\.apk$/);await adbCall(['pull',installed,path.join(output,'installed-demo.apk')]);
 const sha=b=>createHash('sha256').update(b).digest('hex'),apkSha256=sha(await readFile(path.join(output,'installed-demo.apk')));assert.equal(apkSha256,sha(await readFile(path.join(repo,'bin/vela-demo.apk'))));
-const helperManifest=JSON.parse(await readFile(path.join(repo,'bin/mtest-helper.json'),'utf8'));
-const helperPath=(await adbCall(['shell','pm','path','dev.mtest.helper'])).replace(/^package:/,'');assert.match(helperPath,/^\/data\/app\/.+\/base\.apk$/);await adbCall(['pull',helperPath,path.join(output,'installed-helper.apk')]);
+const helperManifest=JSON.parse(await readFile(path.join(repo,'bin/vela-helper.json'),'utf8'));
+const helperPath=(await adbCall(['shell','pm','path','dev.vela.helper'])).replace(/^package:/,'');assert.match(helperPath,/^\/data\/app\/.+\/base\.apk$/);await adbCall(['pull',helperPath,path.join(output,'installed-helper.apk')]);
 const helperSha256=sha(await readFile(path.join(output,'installed-helper.apk')));assert.equal(helperSha256,helperManifest.sha256);
 for(const [file,expected] of Object.entries(helperManifest.sourceFiles))assert.equal(sha(await readFile(path.join(repo,file))),expected,file);
 const report={serial,rounds,cacheMode,helperSha256,helperRevision:helperManifest.collectorRevision,apkSha256,node:process.version,scope:'Separate cold Demo menu trials with fresh public SDK sessions; actual Driver observation instrumentation only. Each mutation sent once. No business verdict, physical device, CA, recovery retry or global timeout change.',trials:[],cleanupErrors:[],passed:false};

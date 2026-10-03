@@ -1,7 +1,7 @@
 const {app,BrowserWindow}=require('electron');
 const fs=require('node:fs/promises');const os=require('node:os');const path=require('node:path');
 app.whenReady().then(async()=>{
- const {startServer}=await import('../dist/server.js');const root=await fs.mkdtemp(path.join(os.tmpdir(),'mtest-studio-ui-'));const backend=await startServer(root);const errors=[];
+ const {startServer}=await import('../dist/server.js');const root=await fs.mkdtemp(path.join(os.tmpdir(),'vela-studio-ui-'));const backend=await startServer(root);const errors=[];
  await backend.service.call('project.save',{id:'bilibili',name:'哔哩哔哩',appId:'tv.danmaku.bili',repositoryPath:'/workspace/kntr',context:'界面验收用隔离项目，不连接手机、不运行模型。'});
  const window=new BrowserWindow({width:1440,height:1020,show:false,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
  window.webContents.on('console-message',(_event,level,message)=>{if(level>=3)errors.push(message)});

@@ -30,13 +30,13 @@ test('missing OOPS blocks managed execution before workspace creation or spawn',
 test('executor cleanup failure is reported and cannot leave a task running after process exit',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-host-exit-')),store=new Store(root);await store.init();
  const script=path.join(root,'fixture-executor');await writeFile(script,'#!/usr/bin/env node\nprocess.stdin.resume();process.stdin.on("end",()=>process.exit(0));\n');await chmod(script,0o700);
- const previous=process.env.MTEST_CODEX_PATH;process.env.MTEST_CODEX_PATH=script;
+ const previous=process.env.VELA_CODEX_PATH;process.env.VELA_CODEX_PATH=script;
  let fail=true;const host=new HostRunner(store,async()=>{if(fail)throw Error('fixture proxy restore failed')});
  await store.put('tasks','task',{id:'task',kind:'run',status:'pending'});
  try{
   await host.start('task');await assert.rejects(host.wait('task'),/proxy restore failed/);
   const task=await store.get<any>('tasks','task');assert.equal(task.status,'blocked');assert.match(task.error,/proxy restore failed/);
- }finally{fail=false;await host.close();if(previous===undefined)delete process.env.MTEST_CODEX_PATH;else process.env.MTEST_CODEX_PATH=previous;await rm(root,{recursive:true,force:true})}
+ }finally{fail=false;await host.close();if(previous===undefined)delete process.env.VELA_CODEX_PATH;else process.env.VELA_CODEX_PATH=previous;await rm(root,{recursive:true,force:true})}
 });
 
 async function processFixture(code:string,options:ConstructorParameters<typeof HostRunner>[2]={},cleanup?:()=>Promise<void>){

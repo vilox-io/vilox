@@ -159,7 +159,7 @@ test('server drain timeout preserves listener and lease and allows a later close
  app.service.call=async()=>{enter();await gate;return{ok:true};};
  const request=fetch(app.url+'/api/call',{method:'POST',headers:{authorization:'Bearer '+app.token,'content-type':'application/json'},body:JSON.stringify({method:'synthetic.hang',input:{}})});await entered;
  await assert.rejects(app.close(),/listener and workspace lease are retained/);assert.equal(app.server.listening,true);
- const second=new Store(root);await second.init();await assert.rejects(acquireServiceLease(second),/已有 MTest 服务正在使用/);
+ const second=new Store(root);await second.init();await assert.rejects(acquireServiceLease(second),/已有 Vela 服务正在使用/);
  const ping=await fetch(app.url);assert.notEqual(ping.status,503);
  release();assert.equal((await request).status,200);await app.close();assert.equal(app.server.listening,false);
  const reopened=await startServer(root,0,{requestDrainTimeoutMs:200});await reopened.close();

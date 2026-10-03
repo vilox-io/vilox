@@ -9,7 +9,7 @@ import {bytesHash} from './identity.js';
 import {runtimeProtocolVersion} from './runtime-contract.js';
 import {runtimeCapabilities} from './runtime-capabilities.js';
 
-export function deviceSocketPath(root:string){return path.join('/tmp','mtest-device-'+String(process.getuid?.()??'local')+'-'+bytesHash(Buffer.from(path.resolve(root))).slice(0,16),'rpc.sock');}
+export function deviceSocketPath(root:string){return path.join('/tmp','vela-device-'+String(process.getuid?.()??'local')+'-'+bytesHash(Buffer.from(path.resolve(root))).slice(0,16),'rpc.sock');}
 export interface DeviceDaemon {runtime:DeviceRuntime;socketPath:string;close():Promise<void>}
 export interface DeviceDaemonOptions extends RuntimeOptions {idleTimeoutMs?:number}
 

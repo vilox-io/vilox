@@ -1,4 +1,4 @@
-/* MTest Studio — test-operator interface. Applied after the legacy layout rules. */
+/* Vela Studio — test-operator interface. Applied after the legacy layout rules. */
 :root{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;background:#0d131a;color:#e9eef5;color-scheme:dark}
 body{background:#0d131a}
 .studio{--pro-bg:#0d131a;--pro-rail:#0b1017;--pro-surface:#151d27;--pro-raised:#1b2632;--pro-field:#101821;--pro-line:#2a3644;--pro-ink:#e9eef5;--pro-muted:#a1afbf;--pro-subtle:#77889a;--pro-accent:#8cb2ff;--w-ink:#e9eef5;--w-muted:#a1afbf;--w-soft:#77889a;--w-line:#2a3644;--w-accent:#8cb2ff;--w-canvas:#0d131a;color:var(--pro-ink);background:var(--pro-bg);font-size:15px;line-height:1.58;color-scheme:dark}

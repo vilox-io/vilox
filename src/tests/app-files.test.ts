@@ -28,7 +28,8 @@ for(const platform of ['android','harmony'] as const)test(`HostSessions ${platfo
   prepareFiles:async()=>{prepareCount++;if(mode==='unknown'){unresolved=true;throw new Error('delayed prepare unresolved');}if(mode==='hold'){entered();await new Promise<void>(resolve=>{resolveHeld=resolve;});}return{...prepared,appId:mode==='foreign'?'foreign':appId} as any;},
   releaseFiles:async()=>{releaseCount++;unresolved=false;return{protocol:1,appId,deviceId:device.id,source,preparationIds:[prepared.preparationId],released:true};}
  };
- const sessions=new HostSessions(store,undefined,()=>driver),created=await sessions.create(ProjectSchema.parse({id:'p',name:'p',appId,platform}),device,[],undefined,undefined,false,true),runId=created.run.id;
+ const project=ProjectSchema.parse({id:'p',name:'p',appId,platform});await store.put('projects',project.id,project);
+ const sessions=new HostSessions(store,undefined,()=>driver),created=await sessions.create(project,device,[],undefined,undefined,false,true),runId=created.run.id;
  try{
   assert.equal((await sessions.prepareFiles(runId)).source,source);
   mode='foreign';await assert.rejects(sessions.prepareFiles(runId),/不属于/);assert.equal(sessions.get(runId).recoveryRequired,true);

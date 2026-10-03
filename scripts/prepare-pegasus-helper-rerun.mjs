@@ -3,7 +3,7 @@ const home=process.env.VELA_HOME;if(!home)throw new Error('VELA_HOME required');
 const files=['artifacts/pegasus-full-results.json','artifacts/pegasus-full-followup-results.json'];
 const previous=await Promise.all(files.map(async f=>JSON.parse(await readFile(f,'utf8'))));
 if(previous.some(m=>m.status==='running'||!m.executionEndedAt))throw new Error('Device campaign still active');
-const next=JSON.parse(await readFile('artifacts/pegasus-full-expanded-plan.json','utf8'));next.id=id('campaign');next.status='prepared';next.createdAt=new Date().toISOString();next.helperArtifact=JSON.parse(await readFile('bin/mtest-helper.json','utf8'));
+const next=JSON.parse(await readFile('artifacts/pegasus-full-expanded-plan.json','utf8'));next.id=id('campaign');next.status='prepared';next.createdAt=new Date().toISOString();next.helperArtifact=JSON.parse(await readFile('bin/vela-helper.json','utf8'));
 for(const c of next.cases){
  if(c.status!=='ready')continue;
  const old=previous.flatMap(m=>m.cases.filter(x=>x.file===c.file&&x.name===c.name&&x.runId)).at(-1);

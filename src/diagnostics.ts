@@ -5,14 +5,14 @@ import {deviceCapabilities} from '@vela/device/integration';
 import {wdaAvailable} from '@vela/device/integration';
 export async function doctor(){
  const tools=await Promise.all(([
-  ['ffmpeg',process.env.MTEST_FFMPEG_PATH??'ffmpeg',['-version']],['adb',await adbPath(),['version']],['xcode','xcodebuild',['-version']],['hdc',process.env.MTEST_HDC_PATH??'hdc',['-v']],
+  ['ffmpeg',process.env.VELA_FFMPEG_PATH??'ffmpeg',['-version']],['adb',await adbPath(),['version']],['xcode','xcodebuild',['-version']],['hdc',process.env.VELA_HDC_PATH??'hdc',['-v']],
  ] as const).map(async([name,file,args])=>{try{return{name,status:'ready',detail:(await runCommand(file,[...args],10000)).toString().trim()};}catch(e){return{name,status:'unavailable',detail:String(e)};}}));
  const connected=await devices();
  const details=await Promise.all(connected.map(async device=>{
   const checks:{name:string;status:string;detail:string}[]=[];
   if(device.platform==='android'&&device.status==='device'){
    for(const [name,args] of [['helper',['shell','settings','get','secure','enabled_accessibility_services']],['proxy',['shell','settings','get','global','http_proxy']]] as const){
-    try{const result=(await runCommand(await adbPath(),['-s',device.id,...args],5000)).toString().trim();checks.push({name,status:name==='helper'?result.includes('dev.mtest.helper')?'ready':'unavailable':'observed',detail:name==='helper'?'MTest 无障碍助手 '+(result.includes('dev.mtest.helper')?'已启用':'未启用'):result});}catch(e){checks.push({name,status:'failed',detail:String(e)});}
+    try{const result=(await runCommand(await adbPath(),['-s',device.id,...args],5000)).toString().trim();checks.push({name,status:name==='helper'?result.includes('dev.vela.helper')?'ready':'unavailable':'observed',detail:name==='helper'?'Vela 无障碍助手 '+(result.includes('dev.vela.helper')?'已启用':'未启用'):result});}catch(e){checks.push({name,status:'failed',detail:String(e)});}
    }
    const driver=new AndroidDriver(device),reader=new AndroidTreeReader(driver,device.id);
    try{const health=await reader.health();checks.push({name:'collector',status:health.busy?'busy':'ready',detail:`采集器版本 ${health.collectorRevision}；${health.phase}；当前操作 ${health.operationAgeMs} ms`});}
@@ -22,7 +22,7 @@ export async function doctor(){
   }else if(device.platform==='ios')checks.push({name:'runner',status:await wdaAvailable(device.kind)?'ready':'unavailable',detail:'WDA 构建产物；实际签名、信任与连接需单独验证'});
   return{device,capabilities:deviceCapabilities(device),checks};
  }));
- return{schema:'mtest-doctor-v1',at:new Date().toISOString(),tools,devices:details};
+ return{schema:'vela-doctor-v1',at:new Date().toISOString(),tools,devices:details};
 }
 export function timingReport(events:{type:string;data:unknown}[]){
  const samples:Record<string,number[]>={};

@@ -19,7 +19,7 @@
 
 ## 具体变化
 
-- 新增 scenario.placement / mtest_placement_fixture，scenario.splash / mtest_splash_fixture，并接入任务权限、原始抓包重读、用例归属、独立场景保存和现有编码入口。
+- 新增 scenario.placement / vela_placement_fixture，scenario.splash / vela_splash_fixture，并接入任务权限、原始抓包重读、用例归属、独立场景保存和现有编码入口。
 - PB 基准不再只认识播放页 View；新增端点仍必须有匹配描述符、完整请求/响应及实测筛选字段。缺字段会明确拒绝，不猜默认分页、视频或账号身份。
 - assert_unset 在实际响应修改前检查占用情况；不以 PB 普通标量默认值证明缺失。失败不会覆盖已有广告。专用开屏库存是显式 list/show 配对，不借此修改频控策略或清除 App 数据。
 - 不替换整份网关响应；仅改声明的广告载体/字段，载体之外的数据及 PB 未知字段保留。完整卡位替换不保证该被替换卡内部旧字段保留。
@@ -30,7 +30,7 @@
 
 ## 源码和证据范围
 
-使用既有 OOPS 查询入口定位源码，没有建立第二套知识索引。MTest 的 placement-contracts 是执行时端点/字段契约，不承担知识检索。
+使用既有 OOPS 查询入口定位源码，没有建立第二套知识索引。Vela 的 placement-contracts 是执行时端点/字段契约，不承担知识检索。
 
 KNTR 本地 master：8c54830c96548202005ae7f21868e452532f124c，当时落后 origin/master 1094 个提交；没有宣称这是最新端代码。依据包括 AdPausedPageApi、BrpcSearchResultConverter、SearchAdItem.getAdInfoByGoto、AdSearchGoto、KAdInfoWrapper、AdHotTopicDataConverterProvider、SplashApiService/SplashOrder/SplashShowStrategy、VideoAdDanmakuApiService，以及对应静态测试数据。知了索引 outline 请求返回 EOF，本轮没有宣称完成在线知识核对。
 
@@ -40,10 +40,10 @@ KNTR 本地 master：8c54830c96548202005ae7f21868e452532f124c，当时落后 ori
 
 - Node：212 项通过、1 项跳过，共 213 项。覆盖 14 个构造入口、作用域/归属、旧素材格式、变体耦合、占用保护、订单/时间窗与精度。
 - Go 网络测试通过；显式传入本地真实 descriptor 执行了 TestPlacementPinnedDescriptor，暂停与结束半屏编码/注入/解码成功，64 位 ID 与未知字段保留，重复覆盖被拒绝。其他 PB 端点没有冒充已经用该 View 快照做了完整真实描述符验证。
-- 14/14 类实际旧广告素材通过离线构造兼容检查。网关空位包络是模拟的，未激活网络规则，不是 14 条真机业务通过。结果：/tmp/mtest-product-completion/placement-real-fixtures-final.json。
+- 14/14 类实际旧广告素材通过离线构造兼容检查。网关空位包络是模拟的，未激活网络规则，不是 14 条真机业务通过。结果：/tmp/vela-product-completion/placement-real-fixtures-final.json。
 - 类型检查、构建、打包和 git diff --check 通过；父任务检查实际代码及上下游，并按真实样本暴露的问题修复。
 - 打开确切候选包，在独立工作空间核对目录：17 项具备部分数据能力、0 项有通过运行；iOS 过滤后数据能力计数为 0。候选窗口已关闭，原用户工作空间未迁移。
 
-候选包：releases/placement-recipes-20260926/mac-arm64/MTest.app。
+候选包：releases/placement-recipes-20260926/mac-arm64/Vela.app。
 
 全量真机业务回归、上述范围外的卡型/旅程、iOS/Harmony，以及完整产品验收仍未完成。没有 95% 自动化或 Artemis 基准成功率结论。Git 未提交、未推送。

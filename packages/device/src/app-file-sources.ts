@@ -16,7 +16,7 @@ const specification=(status:AppFileSourceStatus)=>({sourceId:status.sourceId,nam
  * the service. Each chunk is bounded; only sealed content can reach a device. */
 export class AppFileSourceStore {
  readonly directory:string;
- constructor(readonly scope:Scope,root=process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks')){this.directory=path.join(root,'file-sources',hash(JSON.stringify([scope.platform,scope.deviceId,scope.appId])));}
+ constructor(readonly scope:Scope,root=process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks')){this.directory=path.join(root,'file-sources',hash(JSON.stringify([scope.platform,scope.deviceId,scope.appId])));}
  private serial<T>(fn:()=>Promise<T>){const next=(tails.get(this.directory)??Promise.resolve()).catch(()=>{}).then(fn);tails.set(this.directory,next);void next.finally(()=>{if(tails.get(this.directory)===next)tails.delete(this.directory);}).catch(()=>{});return next;}
  private location(id:string){return path.join(this.directory,AppFileSourceId.parse(id));}
  private async sync(dir:string){const fd=await open(dir,constants.O_RDONLY|constants.O_NOFOLLOW);try{await fd.sync();}finally{await fd.close();}}

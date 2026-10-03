@@ -43,7 +43,7 @@ export const RuleSchema = z.object({
   method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']).default('POST'),
   protocol: z.enum(['json', 'grpc']).default('json'), mode:z.enum(['replace','overlay','pb_patch','json_patch','event_ack']).optional(),
   body: JsonValue, requestFields: z.record(z.string(), JsonValue).default({}), queryFields:z.record(z.string(),z.string()).default({}),
-  marker:z.string().regex(/^mtest-[a-zA-Z0-9-]{8,80}$/).optional(),
+  marker:z.string().regex(/^vela-[a-zA-Z0-9-]{8,80}$/).optional(),
   schemaHash:z.string().optional(), patches:z.array(PatchSchema).default([]),
   status: z.number().int().min(100).max(599).default(200),
   grpcStatus: z.number().int().min(0).max(16).default(0),
@@ -141,7 +141,7 @@ export type Scenario = z.infer<typeof ScenarioSchema>;
 export interface SourceTopic { id: string; text: string; path: string[]; notes?: string; image?: string; locator?: {sheet:string;row:number}; cells?: {ref:string;value:string;kind?:string;formula?:string}[]; links?: {ref:string;target:string}[]; }
 export interface SourceDocument { name: string; hash: string; topics: SourceTopic[]; images: Record<string, string>; }
 export type Verdict = 'passed' | 'failed' | 'blocked' | 'inconclusive';
-export interface CheckResult { observedAt?:string;checkId: string; verdict: Verdict; description: string; expected?: unknown; actual?: unknown; evidenceIds: string[]; reason: string; }
+export interface CheckResult { reviewRequired?:boolean;observedAt?:string;checkId: string; verdict: Verdict; description: string; expected?: unknown; actual?: unknown; evidenceIds: string[]; reason: string; }
 export interface RunEvent { id: string; at: string; type: string; data: unknown; }
 export interface CaseResult { caseId: string; scenarioId: string | null; status: 'completed' | 'blocked' | 'cancelled'; verdict: Verdict; checks: CheckResult[]; error?: string; }
 export interface RunRecord { id: string; projectId: string; suiteId: string; caseId?:string; executionMode?:'host'|'model'; device: Device; startedAt: string; endedAt?: string; status: 'running' | 'completed' | 'blocked' | 'cancelled'; verdict: Verdict; contractHash: string; results: CaseResult[]; error?: string; cleanup?:{status:'complete'|'failed';resources?:string[];reason?:string;evidenceError?:string;updatedAt:string}; }

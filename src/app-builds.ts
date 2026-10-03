@@ -74,14 +74,23 @@ export async function importAppBuild(store:Store,projectId:string,file:string){
  const build:AppBuild={id:key,projectId,...identity,name:path.basename(file),hash,path:target,platform:'android',format:'apk',binarySha256:hash,createdAt:new Date().toISOString()};
  const id=key+'_'+projectId;build.id=id;try{await store.put('app-builds',id,build,true);}catch(e:any){if(e.code!=='EEXIST')throw e;return store.get<AppBuild>('app-builds',id);}return build;
 }
+/** Only an explicit, receipt-bound home migration can relocate immutable imported storage. */
+export async function importedStoragePath(store:Store,receipt:AppBuild,expected:string){
+ if(receipt.path===expected)return expected;
+ let relocation:{version:number;from:string;to:string;receipts:Record<string,string>};
+ try{relocation=await store.get('runtime','home-relocation');}catch(error:any){if(error.code==='ENOENT')throw Error('Imported App receipt storage identity mismatch');throw error;}
+ if(relocation.version!==1||!path.isAbsolute(relocation.from)||path.resolve(relocation.to)!==path.resolve(store.root)||receipt.path!==path.join(relocation.from,'builds',path.basename(expected))||relocation.receipts[receipt.id]!==digest(receipt))throw Error('Imported App receipt relocation does not match the preserved original');
+ return expected;
+}
 /** Resolve the original imported receipt and revalidate its staged content and manifest.
  * Receipt identity alone (or a caller's expected hash) never authorizes execution. */
 export async function validatedAppBuild(store:Store,buildId:string,project:Project){
- const build=await store.get<AppBuild>('app-builds',buildId),platform=build.platform??'android';
+ const receipt=await store.get<AppBuild>('app-builds',buildId),build={...receipt},platform=build.platform??'android';
  if(build.id!==buildId||build.projectId!==project.id||build.appId!==project.appId||platform!==project.platform||!/^([a-f0-9]{64})$/.test(build.hash)||typeof build.versionCode!=='string'||!build.versionCode||typeof build.versionName!=='string')throw Error('Imported App receipt project/app/platform/version mismatch');
  const key=(platform==='ios'?'ios_app_':'apk_')+build.hash;
  const expectedPath=store.file('builds',key+(platform==='ios'?'.app':'.apk'));
- if(buildId!==key+'_'+project.id||build.path!==expectedPath)throw Error('Imported App receipt storage identity mismatch');
+ if(buildId!==key+'_'+project.id)throw Error('Imported App receipt storage identity mismatch');
+ build.path=await importedStoragePath(store,receipt,expectedPath);
  let binarySha256:string;
  if(platform==='ios'){
   if(build.format!=='simulator-app'||await simulatorAppHash(build.path)!==build.hash)throw Error('测试包内容与导入回执不一致');
@@ -100,7 +109,7 @@ export async function validatedAppBuild(store:Store,buildId:string,project:Proje
   binarySha256=build.hash;
  }else throw Error('Unsupported selected App build platform');
  if(build.binarySha256!==undefined&&build.binarySha256!==binarySha256)throw Error('Imported binary differs from original receipt');
- return{build,platform,binarySha256,receiptHash:digest(build)};
+ return{build,platform,binarySha256,receiptHash:digest(receipt)};
 }
 export async function installAppBuild(store:Store,buildId:string,projectId:string,device:Device){
  const project=await store.get<Project>('projects',projectId),{build,binarySha256}=await validatedAppBuild(store,buildId,project);

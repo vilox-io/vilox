@@ -9,7 +9,7 @@ const report={deviceId,appId,scope:'Selected local Harmony simulator Demo SDK/CL
 let daemon,client,session,mcp,prepared,actions=0,fixtureIdentity,rootIdentity;const holders=[],fixture='cache/vela-files-fixture-'+randomUUID().replaceAll('-',''),filename='二进制 ; $(literal).bin',fixtureFiles=[],lock=new DeviceLock();
 const phase=name=>{report.phases.push(name);console.log(JSON.stringify({phase:name}));};
 const shell=async(args,app=false)=>{const raw=(await exec(hdc,['-t',deviceId,'shell',...(app?['-b',appId]:[]),args.map(quote).join(' ')],{timeout:15000,maxBuffer:1024*1024})).stdout.trim();assert.ok(!raw.startsWith('[Fail]'),raw);return raw;},appShell=args=>shell(args,true),dataRegion='data/storage/el2/base';
-const recordDirectory=path.join(process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'harmony-files',digest(Buffer.from(deviceId)));
+const recordDirectory=path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'harmony-files',digest(Buffer.from(deviceId)));
 async function record(){return JSON.parse(await readFile(path.join(recordDirectory,prepared.preparationId+'.json'),'utf8'));}
 async function holdGate(){
  const r=await record(),command='exec 3<'+quote('/data/local/tmp/'+prepared.temporaryDirectory+'/gate')+'; flock -x 3 3<&3 || exit 1; printf "locked\\n"; sleep 4; exec 3<&-; printf "closed\\n"';

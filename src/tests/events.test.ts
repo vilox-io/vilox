@@ -66,7 +66,7 @@ test('request event counts do not claim response success and never accept an inc
 });
 
 test('legacy scalar comparison preserves int64 identity and never stringifies objects into a false pass',()=>{
- const exact=(s:string)=>({__mtest_exact_json_number__:s});
+ const exact=(s:string)=>({__vela_exact_json_number__:s});
  const run=(actual:unknown,expected:unknown)=>evaluate({...check,eventFields:{'/src_id':expected}},undefined,{flows:[{...base,requestJson:{uploads:[{ad_cb:'case',event:'show',src_id:actual}]}}],inflight:0,droppedFlows:0});
  assert.equal(run(exact('9223372036854775807'),'9223372036854775807').verdict,'passed');
  assert.equal(run(exact('9223372036854775807'),exact('9223372036854775806')).verdict,'failed');

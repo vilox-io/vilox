@@ -16,7 +16,7 @@ export function createSplashScenario(input:{projectId:string;platform:string;pla
  const order=patchValue(input.fixtureItem,input.variantPatches??[]);
  if(!object(order)||(input.placementId==='topview'?order.type!==4:![0,1].includes(order.type))||![14,39].includes(order.card_type))throw Error('Recipe supports explicit normal/TopView preload image or video orders only');
  if(order.card_type===14&&(!order.thumb||!order.hash)||order.card_type===39&&(!order.video_url||!order.video_hash))throw Error('Fixture must identify its actual asset URL and hash; no invented media defaults');
- const marker=input.marker??`mtest-${randomUUID()}`;if(!/^mtest-[a-zA-Z0-9-]{8,80}$/.test(marker))throw Error('Invalid test marker');
+ const marker=input.marker??`vela-${randomUUID()}`;if(!/^vela-[a-zA-Z0-9-]{8,80}$/.test(marker))throw Error('Invalid test marker');
  order.id=parseExactJSON(input.testOrderId,false);order.begin_time=input.window.start;order.end_time=input.window.end;order.ad_cb=marker;order.request_id=marker;
  const strategy={id:order.id,stime:input.window.start,etime:input.window.end,ad_cb:marker};
  const baselines=[RuleSchema.parse(input.listBaseline),RuleSchema.parse(input.showBaseline)],queries=[input.listQuery,input.showQuery];

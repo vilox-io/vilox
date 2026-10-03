@@ -9,7 +9,7 @@ import JsonWorker from 'monaco-editor/languages/features/json/json.worker.js?wor
 
 (self as any).MonacoEnvironment = { getWorker: (_id: string, label: string) => label === 'json' ? new JsonWorker() : new EditorWorker() };
 jsonDefaults.setDiagnosticsOptions({ validate: true, allowComments: false, enableSchemaRequest: false, schemas: [] });
-monaco.editor.defineTheme('mtest-json', { base: 'vs', inherit: true, rules: [], colors: { 'editor.background': '#f8faff', 'editorLineNumber.foreground': '#b3bfd0', 'editorGutter.background': '#f8faff', 'editor.lineHighlightBackground': '#edf3fc', 'editor.selectionBackground': '#dce9ff' } });
+monaco.editor.defineTheme('vela-json', { base: 'vs', inherit: true, rules: [], colors: { 'editor.background': '#f8faff', 'editorLineNumber.foreground': '#b3bfd0', 'editorGutter.background': '#f8faff', 'editor.lineHighlightBackground': '#edf3fc', 'editor.selectionBackground': '#dce9ff' } });
 
 type Props = {
   value: string;
@@ -39,7 +39,7 @@ export default function JsonEditor(p: Props) {
     const current = managed?.model ?? monaco.editor.createModel(p.value, 'json');
     model.current = current;
     const options = {
-      theme: 'mtest-json', automaticLayout: true, minimap: { enabled: false }, fontSize: 12,
+      theme: 'vela-json', automaticLayout: true, minimap: { enabled: false }, fontSize: 12,
       lineNumbersMinChars: 3, scrollBeyondLastLine: false, wordWrap: 'on' as const, tabSize: 2,
       readOnly: !!p.readOnly, ariaLabel: p.label ?? 'JSON 编辑器', padding: { top: 12, bottom: 12 },
       renderValidationDecorations: 'on' as const,

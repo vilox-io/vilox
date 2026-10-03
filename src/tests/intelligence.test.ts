@@ -4,7 +4,7 @@ import {Store,id} from '../store.js';import {ProjectSchema,SuiteSchema,RuleSchem
 import {Missions} from '../missions.js';import {Research} from '../research.js';import {baselineFromFlow,readBaseline} from '../baselines.js';import {createScenario} from '../scenarios.js';import {authorizeTask} from '../task-scope.js';import {Service} from '../service.js';
 import {createFeedAdScenario} from '../ad-fixtures.js';
 const device:Device={id:'fixture-device',name:'unit-test phone',platform:'android',kind:'physical',status:'device'};
-const makeStore=async()=>{const s=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-intelligence-')));await s.init();await s.put('projects','p',ProjectSchema.parse({id:'p',name:'Synthetic intelligence owner',appId:'app.fixture'}));return s;};
+const makeStore=async()=>{const s=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-intelligence-')));await s.init();await s.put('projects','p',ProjectSchema.parse({id:'p',name:'Synthetic intelligence owner',appId:'app.fixture'}));return s;};
 async function fixture(connected=true,withGap=false,dataFailure=false){
  const store=await makeStore();await store.put('projects','p',ProjectSchema.parse({id:'p',name:'unit test only',appId:'app.fixture'}));
  const phases:string[]=[];let online=connected,currentDevice=device;
@@ -55,7 +55,7 @@ test('actual response baseline retains gateway fields and removal cannot be resu
  const fields=await readBaseline(store,task,summary.id,'/data/gateway');assert.ok('value' in fields);assert.deepEqual(fields.value,{required:'keep'});await assert.rejects(readBaseline(store,{id:'other'},summary.id,''),/不属于/);
  for(const bad of [{complete:false},{decodeError:'bad'},{method:'POST'},{status:500},{url:'https://api.test:8443/feed'},{url:'https://api.test/login'}]){await writeFile(store.file('runs','discovery','network','flow_abcdef.json'),JSON.stringify({...flow,...bad}));await assert.rejects(baselineFromFlow(store,task,'discovery','abcdef'));}
  await writeFile(store.file('runs','discovery','network','flow_abcdef.json'),JSON.stringify({...flow,responseJson:{id:'EXACT'}}).replace('"EXACT"','9223372036854775807'));
- const exact=await baselineFromFlow(store,task,'discovery','abcdef');assert.deepEqual((await store.get<any>('baselines',exact.id)).rule.body.id,{__mtest_exact_json_number__:'9223372036854775807'});
+ const exact=await baselineFromFlow(store,task,'discovery','abcdef');assert.deepEqual((await store.get<any>('baselines',exact.id)).rule.body.id,{__vela_exact_json_number__:'9223372036854775807'});
 
 });
 test('Tianma baseline with large gateway IDs is design-only and produces a live JSON patch',async()=>{
@@ -66,7 +66,7 @@ test('Tianma baseline with large gateway IDs is design-only and produces a live 
  const summary=await baselineFromFlow(store,task,'discovery','abc123');
  const baseline=await store.get<any>('baselines',summary.id);
  assert.equal(baseline.rule.mode,'json_patch');assert.match(summary.matchScope,/current upstream JSON/);
- const scene=createFeedAdScenario({projectId:'p',name:'Tianma',baseline:baseline.rule,fixtureItem:{card_type:'cm_v2',ad_info:{creative_id:42,card_type:3}},fixtureSource:'source hash',fieldBasis:'case field basis',slotIndex:0,queryFields:{idx:'0',pull:'true'},caseIds:['case'],marker:'mtest-feed-12345678'});
+ const scene=createFeedAdScenario({projectId:'p',name:'Tianma',baseline:baseline.rule,fixtureItem:{card_type:'cm_v2',ad_info:{creative_id:42,card_type:3}},fixtureSource:'source hash',fieldBasis:'case field basis',slotIndex:0,queryFields:{idx:'0',pull:'true'},caseIds:['case'],marker:'vela-feed-12345678'});
  assert.equal(scene.rules[0]?.mode,'json_patch');assert.equal(scene.rules[0]?.patches[0]?.op,'inject_feed_item');
 });
 test('Story service binds the captured video query before saving an independent mock',async()=>{
@@ -126,7 +126,7 @@ test('mission refuses an unavailable execution device before creating a source o
  try{await assert.rejects(service.call('mission.start',{projectId:'p',request:'verify UI',device,authorizeTaskTools:true}),/设备已离线/);assert.deepEqual(await store.keys('sources'),[]);assert.deepEqual(await store.keys('missions'),[]);}finally{await service.close();}
 });
 test('source reading rejects traversal, credential paths and symlink escape',async()=>{
- const store=await makeStore(),repo=await mkdtemp(path.join(os.tmpdir(),'mtest-repo-'));await writeFile(path.join(repo,'Feature.kt'),'val title = data.title\n');const outside=path.join(store.root,'outside.kt');await writeFile(outside,'private');await symlink(outside,path.join(repo,'Escape.kt'));
+ const store=await makeStore(),repo=await mkdtemp(path.join(os.tmpdir(),'vela-repo-'));await writeFile(path.join(repo,'Feature.kt'),'val title = data.title\n');const outside=path.join(store.root,'outside.kt');await writeFile(outside,'private');await symlink(outside,path.join(repo,'Escape.kt'));
  const research=new Research(store);research.snapshot=async()=>({root:await realpath(repo),head:'fixture-head',branch:'fixture',changedFiles:[],scope:'unit-test'});
  const task={id:'task',projectId:'p'};const result=await research.read(task,'Feature.kt');assert.match(result.text,/data.title/);assert.ok(result.hash);
  for(const file of ['../outside.kt','.env.json','credentials.json','Escape.kt'])await assert.rejects(research.read(task,file));

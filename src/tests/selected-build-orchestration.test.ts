@@ -235,7 +235,7 @@ test('actual server close failure retains file ownership until authenticated HTT
   const claim=await ok('host.claim',{taskId:task.id,executor:'Synthetic retained-file owner'}),taskScope={_taskId:task.id,_taskClaimToken:claim.taskClaimToken};
   const created=await ok('session.start',{...taskScope,projectId:f.project.id,device});runId=created.run.id;await ok('session.files.prepare',{...taskScope,runId});const unknown=await ok('session.files.push',{...taskScope,runId,request});assert.equal(unknown.state,'unknown');
   await assert.rejects(app.close(),/retained|incomplete|retry/i);assert.equal(app.server.listening,true);assert.equal(app.service.sessions.has(runId),true);const retained=app.service.sessions.get(runId);assert.equal(retained.cleanupOnly,true);assert.ok(retained.cancelReason);assert.equal(retained.run.cleanup?.status,'failed');
-  const contender=new Store(f.store.root);await contender.init();await assert.rejects(acquireServiceLease(contender),/已有 MTest 服务/);const lock=new DeviceLock();await assert.rejects(lock.acquire(f.store,device.id),/owned/);
+  const contender=new Store(f.store.root);await contender.init();await assert.rejects(acquireServiceLease(contender),/已有 Vela 服务/);const lock=new DeviceLock();await assert.rejects(lock.acquire(f.store,device.id),/owned/);
   const before={observations,actions,pushes,prepares,launches,driverCreations},ackInput={runId,transferId:request.transferId,acceptUnknown:true};
   assert.equal((await call('session.files.push.ack',ackInput,'wrong')).status,401);assert.equal((await ledger.outcome(request.transferId))!.acknowledgedAt,undefined);
   const stale=await call('session.files.push.pending',{...taskScope,runId});assert.equal(stale.status,400);assert.match(stale.body.error,/claims remain revoked/);

@@ -38,17 +38,21 @@ export function resolveFresh(target:Element,previous:Observation,fresh:Observati
  if(exact.length!==1||!actionable(exact[0]!,fresh))throw new TargetChangedError('Target moved or is ambiguous, disabled or hidden');
  return exact[0]!;
 }
-export async function waitForTarget(read:()=>Promise<Observation>,selector:Selector,options:{timeoutMs:number;actionable?:boolean;cancelled?:()=>boolean;appId?:string}){
+export async function waitForTarget(read:()=>Promise<Observation>,selector:Selector,options:{timeoutMs:number;actionable?:boolean;cancelled?:()=>boolean;appId?:string;initialObservation?:Observation}){
  const deadline=performance.now()+options.timeoutMs;let last:Element|undefined;
+ let initial=options.initialObservation;
  while(true){
   if(options.cancelled?.())throw new ActionRejectedError('Execution cancelled');
-  const observation=await read();
+  const age=initial?Date.now()-Date.parse(initial.at):NaN;
+  const reusable=initial&&Number.isFinite(age)&&age>=0&&age<=1000&&initial.tree&&!initial.treeError&&!initial.treeErrorCode&&(!options.appId||initial.appId===options.appId);
+  const observation=reusable?initial!:await read();initial=undefined;
   if(options.cancelled?.())throw new ActionRejectedError('Execution cancelled');
   const detail=(reason:TargetWaitDiagnostic['reason'],matches:Element[]=[],extra:Partial<TargetWaitDiagnostic>={}):TargetWaitDiagnostic=>({reason,selector:structuredClone(selector),observationId:observation.id,candidateIds:matches.slice(0,16).map(e=>e.id),...(observation.treeComplete===undefined?{}:{treeComplete:observation.treeComplete}),...extra});
   if(options.appId&&observation.appId!==options.appId)throw new TargetWaitError(`Foreground App changed: expected ${options.appId}, observed ${observation.appId||'(unknown)'}. No action dispatched.`,detail('foreground_changed',[],{expectedAppId:options.appId,actualAppId:observation.appId,treeError:observation.treeError}));
   // Reads do not dispatch actions. A cold launch can temporarily time out the
   // accessibility collector; remain inside the caller's existing wait budget.
   if(observation.treeError){
+   if(observation.treeErrorCode==='HELPER_CONNECTION_CLOSED')throw new TargetWaitError('Tree connection closed; recover the owned device transport before retrying.',detail('tree_unavailable',[],{treeError:observation.treeError}));
    last=undefined;
    if(performance.now()>=deadline)throw new TargetWaitError('Tree unavailable within wait budget: '+observation.treeError,detail('tree_unavailable',[],{treeError:observation.treeError}));
    await new Promise(r=>setTimeout(r,Math.min(100,Math.max(0,deadline-performance.now()))));

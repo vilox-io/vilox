@@ -58,7 +58,7 @@ test('PB card editor preserves other cards and rejects reordered, duplicated and
 });
 
 async function setup() {
-  const store = new Store(await mkdtemp(path.join(os.tmpdir(), 'mtest-library-')));
+  const store = new Store(await mkdtemp(path.join(os.tmpdir(), 'vela-library-')));
   await store.init();
   await store.put('projects', 'bilibili', ProjectSchema.parse({ id: 'bilibili', name: 'Bilibili', appId: 'example.generic.application' }));
   const database = new WorkspaceDatabase(store.root), library = new MockLibrary(database, store);

@@ -25,7 +25,7 @@ assert.equal(await adbCall(['shell','getprop','ro.kernel.qemu']),'1');
 const originalProxy=await adbCall(['shell','settings','get','global','http_proxy']);
 assert.ok(['null',':0',''].includes(originalProxy),'An existing proxy owner must not be replaced');
 const reverses=async()=>(await adbCall(['reverse','--list'])).split('\n').filter(Boolean).sort(),originalReverse=await reverses();
-const marker='mtest-'+randomUUID(),title='MTest 三卡验收 '+marker.slice(-8),caseId='feed-card-ui-events',sourceId='source-feed-contract';
+const marker='vela-'+randomUUID(),title='Vela 三卡验收 '+marker.slice(-8),caseId='feed-card-ui-events',sourceId='source-feed-contract';
 const report={scope:'Actual Bilibili Android simulator: frozen source-backed three-card Mock, native UI, owned local H5 destination and exact wise show/strict_show/click. No account, purchase, physical device, trust installation or full-placement verdict.',serial,baselineRunId,marker,title,phases:[],cleanupErrors:[],passed:false,closed:false};
 let backend,runId,landing,port,reverseOwned=false;const landingRequests=[];
 const phase=text=>{report.phases.push(text);console.log(JSON.stringify({phase:text}));};

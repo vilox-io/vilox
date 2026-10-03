@@ -11,7 +11,7 @@ import {freezeBuildSelection,sameBuildSelection} from '../app-build-binding.js';
 import {importedBuildFixture,simulatorBundle,simulatorManifest} from './support/selected-build-fixtures.js';
 const device:Device={id:'test-device',name:'test phone',platform:'android',kind:'physical',status:'device'};
 async function fixture(existing?:Store){
- const store=existing??new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-work-')));if(!existing){await store.init();await store.put('projects','bili',ProjectSchema.parse({id:'bili',name:'Bilibili',appId:'tv.danmaku.bili'}));await store.put('sources','source',{name:'requirements',hash:'source',topics:[],images:{}});}
+ const store=existing??new Store(await mkdtemp(path.join(os.tmpdir(),'vela-work-')));if(!existing){await store.init();await store.put('projects','bili',ProjectSchema.parse({id:'bili',name:'Bilibili',appId:'tv.danmaku.bili'}));await store.put('sources','source',{name:'requirements',hash:'source',topics:[],images:{}});}
  const calls:{method:string;input:any;owner?:string}[]=[];
  const works=new TestWorks(store,async(method,input,owner)=>{
   calls.push({method,input,owner});

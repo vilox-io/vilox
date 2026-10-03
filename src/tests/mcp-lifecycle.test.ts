@@ -22,9 +22,9 @@ async function bounded<T>(operation:Promise<T>,label:string,ms=5000):Promise<T>{
 }
 function deferred(){let resolve!:()=>void;const promise=new Promise<void>(done=>{resolve=done;});return{promise,resolve};}
 function mcpChild(root:string,taskId?:string){
-  if(process.env.MTEST_LIFECYCLE_BUILD_ROOT)assert.equal(path.dirname(cli),process.env.MTEST_LIFECYCLE_BUILD_ROOT,'spawn the actual isolated compile, not canonical dist');
-  const env={...process.env};delete env.MTEST_TASK_ID;if(taskId)env.MTEST_TASK_ID=taskId;
-  const launcher=process.env.MTEST_LIFECYCLE_LAUNCHER;
+  if(process.env.VELA_LIFECYCLE_BUILD_ROOT)assert.equal(path.dirname(cli),process.env.VELA_LIFECYCLE_BUILD_ROOT,'spawn the actual isolated compile, not canonical dist');
+  const env={...process.env};delete env.VELA_TASK_ID;if(taskId)env.VELA_TASK_ID=taskId;
+  const launcher=process.env.VELA_LIFECYCLE_LAUNCHER;
   if(launcher)assert.ok(path.isAbsolute(launcher),'exact launcher must be absolute');
   const child=spawn(launcher??process.execPath,[...(launcher?[]:[cli]),'--home',root,'mcp'],{env,stdio:'pipe'});
   const waiting=new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void}>();
@@ -180,7 +180,7 @@ test('same API version with a different runtime rejects MCP and CLI attachment w
  try{
   await mcp.initialize();const response=await mcp.request('tools/call',{name:'vela_works',arguments:{}});
   assert.equal(response.isError,true);assert.match(response.content[0].text,/different Vela runtime/);assert.equal(calls,1);
-  const launcher=process.env.MTEST_LIFECYCLE_LAUNCHER;
+  const launcher=process.env.VELA_LIFECYCLE_LAUNCHER;
   await assert.rejects(promisify(execFile)(launcher??process.execPath,[...(launcher?[]:[cli]),'--home',root,'call','work.list']),error=>/different Vela runtime/.test(String((error as any).stderr)));
   await assert.rejects(promisify(execFile)(launcher??process.execPath,[...(launcher?[]:[cli]),'--home',root,'ui','--no-open']),error=>/different Vela runtime/.test(String((error as any).stderr)));
   assert.equal(calls,3,'only service.info probes reached the older peer');assert.equal(peer.listening,true);await leaseAbsent(root);

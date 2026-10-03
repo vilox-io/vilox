@@ -24,7 +24,7 @@ export class LocalDriver implements Driver {
   async startCapture(){return async()=>[];}
 }
 export async function runtimeFixture(timeout=1000){
-  const root=await mkdtemp(path.join(os.tmpdir(),'mtest-runtime-'));
+  const root=await mkdtemp(path.join(os.tmpdir(),'vela-runtime-'));
   const device:Device={id:id('local-fixture'),platform:'android',kind:'physical',name:'Local fake driver; no phone',status:'device'};
   const driver=new LocalDriver(device);
   const runtime=new DeviceRuntime(root,{discover:async()=>[device],makeDriver:()=>driver,nativeTimeoutMs:timeout});await runtime.initialize();

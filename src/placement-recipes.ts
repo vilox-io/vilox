@@ -37,7 +37,7 @@ export function createPlacementScenario(input:{
   const cfg=recipe as Extract<typeof recipe,{protocol:'grpc'}>;
   if(cfg.requiredRequestKeys.some(k=>!Object.hasOwn(baseline.requestFields,k)))throw Error('Captured request identity is incomplete');
  }
- const marker=input.marker??`mtest-${randomUUID()}`;if(!/^mtest-[a-zA-Z0-9-]{8,80}$/.test(marker))throw Error('Invalid test marker');
+ const marker=input.marker??`vela-${randomUUID()}`;if(!/^vela-[a-zA-Z0-9-]{8,80}$/.test(marker))throw Error('Invalid test marker');
  if(input.placementId==='search'&&(input.variantPatches??[]).some(p=>p.op!=='test'&&['/goto','/linktype','/cm/jsonStr','/cm'].includes(p.path)))throw Error('Use jsonPatches for Search routing and inner data; coupled outer fields are not silently overridden');
  let fixture=patchValue(input.fixtureItem,standardPatches(input.variantPatches??[]));if(!object(fixture))throw Error('Fixture must be an object');
  if(input.jsonPatches?.length&&!['search','popular'].includes(input.placementId))throw Error('Embedded JSON variants require Search cm.jsonStr or Popular base64 JSON extra');

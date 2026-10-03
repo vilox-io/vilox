@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {mkdtemp,rm} from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import {randomUUID,createHash} from 'node:crypto';import {pathToFileURL} from 'node:url';
 const base=path.resolve(process.env.VELA_FILES_VALIDATION),load=name=>import(pathToFileURL(path.join(base,name+'.js')).href),{DeviceRuntime}=await load('runtime'),{DeviceLock}=await load('lease'),{DeviceClient}=await load('client'),{AppFilePullStore}=await load('app-file-pull-store'),{receiveAppFilePull}=await load('app-file-pull-stream'),{compileDeviceCommand}=await load('command'),{deviceOperations,validateDeviceCall}=await load('operations');
-process.env.MTEST_DEVICE_LOCK_ROOT=path.join(os.tmpdir(),'vela-pull-runtime-locks-'+process.pid);
+process.env.VELA_DEVICE_LOCK_ROOT=path.join(os.tmpdir(),'vela-pull-runtime-locks-'+process.pid);
 const transferId=()=> 'transfer_'+randomUUID().replaceAll('-',''),request=(patch={})=>({transferId:transferId(),operation:'pull',path:'cache/二进制 ; $(literal).bin',timeoutMs:5000,...patch}),bytes=Buffer.from([0,255,128,10,13]),sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 test('complete pull CLI has explicit modes, canonical offsets and no preview/mutation/lifecycle option bleed',async()=>{
  const r=request(),full=['files','pull','--transfer-id',r.transferId,'--path',r.path,'--timeout','5000'];assert.deepEqual((await compileDeviceCommand(full)).params.input.request,r);

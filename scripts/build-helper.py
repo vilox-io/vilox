@@ -22,21 +22,21 @@ with zipfile.ZipFile(out/'base.apk','a') as z:
  entry=zipfile.ZipInfo('classes.dex',date_time=(1980,1,1,0,0,0))
  z.writestr(entry,(out/'classes.dex').read_bytes())
 run([bt/'zipalign','-f','4',out/'base.apk',out/'aligned.apk'])
-key=out/'development.keystore'
+key=out/'vela-development.keystore'
 if not key.exists():
- run([java/'bin/keytool','-genkeypair','-keystore',key,'-storepass','android','-keypass','android','-alias','mtest-development','-keyalg','RSA','-keysize','2048','-validity','3650','-dname','CN=MTest Development'])
+ run([java/'bin/keytool','-genkeypair','-keystore',key,'-storepass','android','-keypass','android','-alias','vela-development','-keyalg','RSA','-keysize','2048','-validity','3650','-dname','CN=Vela Development'])
  key.chmod(0o600)
 # Public development signing password, never a user's credential.
-bin_dir=root/'bin';bin_dir.mkdir(exist_ok=True);stem='vela-demo' if is_demo else 'mtest-helper';apk=bin_dir/(stem+'.apk')
-run([bt/'apksigner','sign','--ks',key,'--ks-key-alias','mtest-development','--ks-pass','pass:android','--key-pass','pass:android','--out',apk,out/'aligned.apk'])
+bin_dir=root/'bin';bin_dir.mkdir(exist_ok=True);stem='vela-demo' if is_demo else 'vela-helper';apk=bin_dir/(stem+'.apk')
+run([bt/'apksigner','sign','--ks',key,'--ks-key-alias','vela-development','--ks-pass','pass:android','--key-pass','pass:android','--out',apk,out/'aligned.apk'])
 run([bt/'apksigner','verify',apk])
 helper_sources=sorted(source.rglob('*'))+([] if is_demo else sorted((root/'agents/android').rglob('*')))
 collector_revision=None
 if not is_demo:
- revisions=re.findall(r'\bCOLLECTOR_REVISION\s*=\s*(\d+)\s*;', (source/'src/dev/mtest/helper/TreeService.java').read_text())
+ revisions=re.findall(r'\bCOLLECTOR_REVISION\s*=\s*(\d+)\s*;', (source/'src/dev/vela/helper/TreeService.java').read_text())
  if len(revisions)!=1:raise RuntimeError('Expected exactly one TreeService collector revision constant')
  collector_revision=int(revisions[0])
-record={'package':'dev.vela.demo' if is_demo else 'dev.mtest.helper','version':'0.1.0','protocol':1,'collectorRevision':collector_revision,'sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),'bytes':apk.stat().st_size,'signing':'development, not release-distribution signing','sourceFiles':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in helper_sources if p.is_file() and 'build' not in p.relative_to(root).parts}}
+record={'package':'dev.vela.demo' if is_demo else 'dev.vela.helper','version':'0.1.0','protocol':1,'collectorRevision':collector_revision,'sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),'bytes':apk.stat().st_size,'signing':'development, not release-distribution signing','sourceFiles':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in helper_sources if p.is_file() and 'build' not in p.relative_to(root).parts}}
 if is_demo:
  record.pop('protocol');record.pop('collectorRevision')
 (bin_dir/(stem+'.json')).write_text(json.dumps(record,indent=2)+'\n')

@@ -42,7 +42,7 @@ export class CodexVisualReviewer {
       const workspace=this.store.file('visual-review');await mkdir(workspace,{recursive:true,mode:0o700});await runCommand('git',['init','--quiet',workspace]);
       const schema={type:'object',properties:{verdict:{type:'string',enum:['passed','failed','inconclusive']},reason:{type:'string'},observations:{type:'array',items:{type:'string'}}},required:['verdict','reason','observations'],additionalProperties:false};
       const schemaPath=await this.store.blob(runId,reviewId+'.schema.json',JSON.stringify(schema));
-      let binary=process.env.MTEST_CODEX_PATH??'codex';if(!process.env.MTEST_CODEX_PATH)for(const p of ['/opt/homebrew/bin/codex','/usr/local/bin/codex'])try{await access(p);binary=p;break;}catch{}
+      let binary=process.env.VELA_CODEX_PATH??'codex';if(!process.env.VELA_CODEX_PATH)for(const p of ['/opt/homebrew/bin/codex','/usr/local/bin/codex'])try{await access(p);binary=p;break;}catch{}
       const evidence=await visualEvidence(this.store,runId,obs);base.evidenceIds=[...evidence.previous.map(o=>o.id),obs.id];
       if(reference){if(!/^runs\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\.png$/.test(reference.path)||bytesHash(await readFile(this.store.file(reference.path)))!==reference.hash)throw Error('参照图证据校验失败');base.evidenceIds=[reference.path,obs.id]}
       const sequence=check.window?(await this.store.events(runId)).filter(e=>e.type==='visual_window'&&(e.data as any)?.checkId===check.id).at(-1)?.data as any:undefined;

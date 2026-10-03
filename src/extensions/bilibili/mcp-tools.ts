@@ -1,8 +1,11 @@
 import {z} from 'zod';
 import type {McpToolDefinition} from '../../mcp-file-tools.js';
+import {BlueLinkCycleSchema} from './blue-link-cycle.js';
+import {ObservationOutputOptions} from '../../model-view.js';
 
 /** Optional Bilibili business adapter. Not part of the default Vela catalog. */
 export const bilibiliMcpTools:McpToolDefinition[]=[
+    ['vela_blue_link_cycle','Execute the fixed 评论蓝链广告 / 蓝链广告 open-close-reopen-close cycle in one guarded batch for an owned Android Bilibili run. Supply the observed link, explicit close action, opened/returned/reopened readiness and three distinct frozen after-step check IDs. Return readiness must identify the restored page separately from the link; local pixels alone do not prove complete closure. New inline visual references must come from the current held screenshot. For an unknown close control, inspect the first opening before this known cycle. Never replace required X close with Back or guess page content. finish=true runs final checks and cleanup; continueOnVisualReview=true retains pending visual verdicts. Unknown actions stop without replay.','session.batch',{runId:z.string(),blueLinkCycle:BlueLinkCycleSchema,finish:z.boolean().default(false),continueOnVisualReview:z.boolean().default(false),...ObservationOutputOptions.shape}],
     ['vela_list_ad_fixtures','List candidate advertising items in project-configured local JSON fixture roots. Candidates are examples, not accepted behavior.','fixture.list',{projectId:z.string()}],
     ['vela_read_ad_fixture','Read one candidate advertising item and its source hash from a configured fixture root.','fixture.read',{projectId:z.string(),fixtureId:z.string(),kind:z.enum(['view_under_player','tianma_feed','story_feed','pause_ad','end_page','comment','dynamic','search','popular','personal_space','pgc_page','story_selection','story_subcard','splash','topview','video_dm','live_tab']),index:z.number().int()}],
     ['vela_ad_exposure','Read paged identity links from a captured View ad to observed wise uploads. This is evidence, not a passing verdict; follow nextOffset for more ads.','run.ad-exposure',{runId:z.string(),offset:z.number().optional(),limit:z.number().optional()}],

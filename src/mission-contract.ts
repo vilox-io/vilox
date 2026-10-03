@@ -1,6 +1,6 @@
 import type {Device} from './contracts.js';
-import type {BuildSelection} from './app-build-binding.js';
-import type {ExecutionMode} from './external-host.js';
+import type {BuildSelection} from './app-build-contract.js';
+import type {ExecutionMode} from './execution-mode.js';
 export interface Mission extends BuildSelection {
  id:string;projectId:string;sourceId:string;request:string;createdAt:string;ownerPid:number;endedAt?:string;executionMode?:ExecutionMode;
  status:'planned'|'running'|'waiting_device'|'needs_input'|'partial'|'completed'|'blocked'|'cancelled';

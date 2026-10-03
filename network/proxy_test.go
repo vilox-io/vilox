@@ -282,7 +282,7 @@ func TestFullSnapshotFreezesMembershipAndBody(t *testing.T) {
 
 func TestExactNumericMockOnHTTPAndProtobufWire(t *testing.T) {
 	s, client := testService(t)
-	scene := Scene{ID: "exact", Rules: []Rule{{ID: "json", Host: "fixture.invalid", Path: "/exact", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"creative_id":{"__mtest_exact_json_number__":"9223372036854775807"},"ratio":0.75}`)}}}
+	scene := Scene{ID: "exact", Rules: []Rule{{ID: "json", Host: "fixture.invalid", Path: "/exact", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"creative_id":{"__vela_exact_json_number__":"9223372036854775807"},"ratio":0.75}`)}}}
 	if err := s.Activate(scene); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestExactNumericMockOnHTTPAndProtobufWire(t *testing.T) {
 		t.Fatalf("changed wire JSON: %s", body)
 	}
 	s.Registry = patchRegistry(t)
-	scene = Scene{ID: "pb-exact", Rules: []Rule{{ID: "pb", Host: "fixture.invalid", Path: "/patch.View/Get", Method: "POST", Protocol: "grpc", Body: json.RawMessage(`{"aid":{"__mtest_exact_json_number__":"9223372036854775807"}}`)}}}
+	scene = Scene{ID: "pb-exact", Rules: []Rule{{ID: "pb", Host: "fixture.invalid", Path: "/patch.View/Get", Method: "POST", Protocol: "grpc", Body: json.RawMessage(`{"aid":{"__vela_exact_json_number__":"9223372036854775807"}}`)}}}
 	if err := s.Activate(scene); err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +323,7 @@ func TestExactNumericMockOnHTTPAndProtobufWire(t *testing.T) {
 	if !bytes.Contains(encoded, []byte(`9223372036854775807`)) {
 		t.Fatalf("changed PB int64: %s", encoded)
 	}
-	scene.Rules[0].Body = json.RawMessage(`{"aid":{"__mtest_exact_json_number__":"1","extra":true}}`)
+	scene.Rules[0].Body = json.RawMessage(`{"aid":{"__vela_exact_json_number__":"1","extra":true}}`)
 	if err := s.Activate(scene); err == nil {
 		t.Fatal("accepted malformed marker")
 	}

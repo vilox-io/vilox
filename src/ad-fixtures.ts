@@ -40,8 +40,8 @@ export function createUnderPlayerScenario(input: {
   const ad = source.adContent as Record<string, unknown>;
   for (const key of ['creativeId', 'cardType']) if (ad[key] === undefined || ad[key] === null || ad[key] === '') throw new Error(`Fixture is missing ${key}`);
   for (const key of ['sourceId', 'resourceId']) if (source[key] === undefined || source[key] === null || source[key] === '') throw new Error(`Fixture is missing ${key}`);
-  const marker = input.marker ?? `mtest-${randomUUID()}`;
-  if (!/^mtest-[a-zA-Z0-9-]{8,80}$/.test(marker)) throw new Error('Invalid MTest marker');
+  const marker = input.marker ?? `vela-${randomUUID()}`;
+  if (!/^vela-[a-zA-Z0-9-]{8,80}$/.test(marker)) throw new Error('Invalid Vela marker');
   source.requestId = marker;
   ad.adCb = marker;
   const rule: MockRule = RuleSchema.parse({ ...baseline, body:cm===undefined?{...body,cm:{}}:body, patches: [{ op: 'assert_no_view_ad', path: '/cm' }] });
@@ -71,8 +71,8 @@ export function createFeedAdScenario(input: {
   if((input.variantPatches??[]).some(p=>!p.path.startsWith('/ad_info/')&&!p.path.startsWith('/card_type')))throw new Error('Feed variants must change only ad fields');
   const candidate=patchValue(original,input.variantPatches??[]);
   if(!record(candidate)||!record(candidate.ad_info))throw new Error('Variant removed the advertisement');
-  const marker=input.marker??`mtest-${randomUUID()}`;
-  if(!/^mtest-[a-zA-Z0-9-]{8,80}$/.test(marker))throw new Error('Invalid MTest marker');
+  const marker=input.marker??`vela-${randomUUID()}`;
+  if(!/^vela-[a-zA-Z0-9-]{8,80}$/.test(marker))throw new Error('Invalid Vela marker');
   candidate.request_id=marker;
   candidate.ad_info.ad_cb=marker;
   candidate.ad_info.request_id=marker;
@@ -102,8 +102,8 @@ export function createStoryAdScenario(input:{
   if((input.variantPatches??[]).some(p=>!['/ad_info','/ad_type','/player_args','/title','/cover','/uri','/card_goto','/goto'].some(prefix=>p.path===prefix||p.path.startsWith(prefix+'/'))))throw new Error('Story variants must change only ad and card fields');
   const candidate=patchValue(original,input.variantPatches??[]);
   if(!record(candidate)||!record(candidate.ad_info)||!record(candidate.player_args)||!candidate.card_goto||candidate.ad_info.creative_id===undefined)throw new Error('Variant removed the Story advertisement');
-  const marker=input.marker??`mtest-${randomUUID()}`;
-  if(!/^mtest-[a-zA-Z0-9-]{8,80}$/.test(marker))throw new Error('Invalid MTest marker');
+  const marker=input.marker??`vela-${randomUUID()}`;
+  if(!/^vela-[a-zA-Z0-9-]{8,80}$/.test(marker))throw new Error('Invalid Vela marker');
   candidate.ad_info.ad_cb=marker;
   candidate.ad_info.request_id=marker;
   const rule=RuleSchema.parse({...baseline,mode:'json_patch',queryFields:input.queryFields,patches:[]});

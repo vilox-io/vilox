@@ -12,7 +12,7 @@ import (
 
 func TestFeedInjectionPreservesCurrentCursorAndOtherItems(t *testing.T) {
 	current := []byte(`{"code":0,"data":{"items":[{"card_type":"organic","idx":9007199254740993},{"card_type":"organic","idx":2}],"gateway":"keep"}}`)
-	patches := []PBPatch{{Op: "inject_feed_item", Path: "/data/items/0", Value: json.RawMessage(`{"card_type":"cm_v2","idx":1,"request_id":"mtest-test","ad_info":{"creative_id":42,"ad_cb":"mtest-test"}}`)}}
+	patches := []PBPatch{{Op: "inject_feed_item", Path: "/data/items/0", Value: json.RawMessage(`{"card_type":"cm_v2","idx":1,"request_id":"vela-test","ad_info":{"creative_id":42,"ad_cb":"vela-test"}}`)}}
 	got, err := patchJSON(current, patches)
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestFeedInjectionPreservesCurrentCursorAndOtherItems(t *testing.T) {
 
 func TestStoryInjectionGuardsOriginalSlotAndPreservesSiblings(t *testing.T) {
 	current := []byte(`{"code":0,"data":{"items":[{"title":"organic"},{"title":"keep"}],"config":{"gateway":"keep"}}}`)
-	patch := PBPatch{Op: "inject_story_item", Path: "/data/items/0", Value: json.RawMessage(`{"title":"Story ad","card_goto":"av","player_args":{"aid":42},"ad_info":{"creative_id":{"__mtest_exact_json_number__":"573250005689720801"},"ad_cb":"mtest-story-12345678"}}`)}
+	patch := PBPatch{Op: "inject_story_item", Path: "/data/items/0", Value: json.RawMessage(`{"title":"Story ad","card_goto":"av","player_args":{"aid":42},"ad_info":{"creative_id":{"__vela_exact_json_number__":"573250005689720801"},"ad_cb":"vela-story-12345678"}}`)}
 	got, err := patchJSON(current, []PBPatch{patch})
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestStoryInjectionGuardsOriginalSlotAndPreservesSiblings(t *testing.T) {
 
 func TestFeedInjectionRestoresExactLargeFixtureNumbers(t *testing.T) {
 	current := []byte(`{"data":{"items":[{"card_type":"organic","idx":1}]}}`)
-	patch := PBPatch{Op: "inject_feed_item", Path: "/data/items/0", Value: json.RawMessage(`{"card_type":"cm_v2","ad_info":{"creative_id":{"__mtest_exact_json_number__":"573250005689720801"}}}`)}
+	patch := PBPatch{Op: "inject_feed_item", Path: "/data/items/0", Value: json.RawMessage(`{"card_type":"cm_v2","ad_info":{"creative_id":{"__vela_exact_json_number__":"573250005689720801"}}}`)}
 	got, err := patchJSON(current, []PBPatch{patch})
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestFeedInjectionRestoresExactLargeFixtureNumbers(t *testing.T) {
 	if !bytes.Contains(got, []byte(`"creative_id":573250005689720801`)) {
 		t.Fatalf("creative identifier was rounded: %s", got)
 	}
-	patch.Value = json.RawMessage(`{"card_type":"cm_v2","ad_info":{"creative_id":{"__mtest_exact_json_number__":"not-a-number"}}}`)
+	patch.Value = json.RawMessage(`{"card_type":"cm_v2","ad_info":{"creative_id":{"__vela_exact_json_number__":"not-a-number"}}}`)
 	if _, err := patchJSON(current, []PBPatch{patch}); err == nil {
 		t.Fatal("invalid exact number was accepted")
 	}
@@ -124,5 +124,19 @@ func TestUnsetJSONGuardIsCheckedBeforeMutation(t *testing.T) {
 	}
 	if _, err = patchJSON(out, []PBPatch{{Op: "remove", Path: "/data/ad"}, {Op: "assert_unset", Path: "/data/ad"}}); err == nil {
 		t.Fatal("guard ran after mutation")
+	}
+}
+
+func TestHistoricalExactNumberTagRemainsReadable(t *testing.T) {
+	value := map[string]any{legacyExactJSONNumberKey: "9223372036854775807"}
+	restored, err := restoreExactJSONNumbers(value)
+	if err != nil || restored.(json.Number).String() != "9223372036854775807" {
+		t.Fatalf("historical numeric identity changed: %v %v", restored, err)
+	}
+	if value[legacyExactJSONNumberKey] != "9223372036854775807" {
+		t.Fatal("historical input was rewritten")
+	}
+	if _, err = restoreExactJSONNumbers(map[string]any{legacyExactJSONNumberKey: "x"}); err == nil {
+		t.Fatal("invalid historical numeric tag accepted")
 	}
 }

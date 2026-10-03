@@ -1,4 +1,4 @@
-name: MTestBridge
+name: VelaBridge
 options:
   minimumXcodeGenVersion: 2.40.0
   deploymentTarget:
@@ -8,35 +8,35 @@ settings:
     SWIFT_VERSION: 5.0
     DEVELOPMENT_TEAM: ''
 targets:
-  MTestBridgeHost:
+  VelaBridgeHost:
     type: application
     platform: iOS
     sources: [Host]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.mtest.bridge.host
+        PRODUCT_BUNDLE_IDENTIFIER: dev.vela.bridge.host
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_CFBundleDisplayName: Vela Demo
         CODE_SIGNING_ALLOWED: NO
-  MTestBridgeUITests:
+  VelaBridgeUITests:
     type: bundle.ui-testing
     platform: iOS
     sources: [Tests]
     dependencies:
-      - target: MTestBridgeHost
+      - target: VelaBridgeHost
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.mtest.bridge.tests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.vela.bridge.tests
         INFOPLIST_KEY_CFBundleDisplayName: Vela Run
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
 schemes:
-  MTestBridge:
+  VelaBridge:
     build:
       targets:
-        MTestBridgeHost: all
-        MTestBridgeUITests: all
+        VelaBridgeHost: all
+        VelaBridgeUITests: all
     test:
       targets:
-        - MTestBridgeUITests
+        - VelaBridgeUITests

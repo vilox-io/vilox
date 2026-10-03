@@ -8,7 +8,7 @@ import {Service} from '../service.js';
 const android=(id:string):Device=>({id,name:id,platform:'android',kind:'physical',status:'device'});
 const iphone:Device={id:'iphone',name:'iPhone',platform:'ios',kind:'simulator',status:'booted'};
 async function fixture(count=25,outcome:'passed'|'failed'='passed',iosReady=false){
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-campaign-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-campaign-')));await store.init();
  const project=ProjectSchema.parse({id:'android-project',name:'Android',appId:'app.test',platform:'android'});
  const ios=ProjectSchema.parse({id:'ios-project',name:'iOS',appId:'app.test',platform:'ios'});
  await store.put('projects',project.id,project);await store.put('projects',ios.id,ios);
@@ -147,7 +147,7 @@ test('daily mock cannot apply a saved scenario to unbound cases',async()=>{
 });
 
 test('an existing Android project cannot be relabeled iOS',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-platform-')));const service=new Service(store);await service.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-platform-')));const service=new Service(store);await service.init();
  await service.call('project.save',{id:'p',name:'App',appId:'app.test',platform:'android'});
  await assert.rejects(service.call('project.save',{id:'p',name:'App',appId:'app.test',platform:'ios'}),/独立项目/);
  assert.equal((await store.get<any>('projects','p')).platform,'android');await service.close();

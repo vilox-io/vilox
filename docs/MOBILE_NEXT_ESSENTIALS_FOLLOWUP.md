@@ -9,8 +9,8 @@
 | 嵌套定位 | `within` 接受外到内最多 8 层容器；检查器可生成卡片内唯一选择器 | 每层必须唯一，不以索引或第一个匹配掩盖歧义 |
 | 指定区域滚动 | 批量步骤 `scroll_to` 在指定列表内滚动并稳定找到目标，再由后续步骤点击 | 截止时间、滑动上限、连续两次无进展即停；前台变化、取消、重复目标拒绝 |
 | 键盘与裁剪 | 语义点击取控件与滚动视口的交集，再避开已识别的键盘窗口 | 不是通用遮挡识别；树缺失或自绘复杂覆盖仍需视觉证据 |
-| 受控恢复 | 检查器“重新连接并核对现场”、MCP `mtest_recover_device` 共用会话恢复；检查冻结 App 版本、代理和前台 | 重新观察后仍需核对业务后置条件；不重放结果未知的动作、不自动重启目标 App；iOS 只重连存活 Runner 的 socket，Runner 退出要求新运行；Binder 卡死可能仍需人工恢复 |
-| 跨工作空间设备互斥 | 同一 Mac 的新版 MTest 工作空间共享设备租约，防止两个运行同时控制一台设备 | 旧版本不认识新租约；不能和旧版运行混用；不是跨主机集群锁 |
+| 受控恢复 | 检查器“重新连接并核对现场”、MCP `vela_recover_device` 共用会话恢复；检查冻结 App 版本、代理和前台 | 重新观察后仍需核对业务后置条件；不重放结果未知的动作、不自动重启目标 App；iOS 只重连存活 Runner 的 socket，Runner 退出要求新运行；Binder 卡死可能仍需人工恢复 |
+| 跨工作空间设备互斥 | 同一 Mac 的新版 Vela 工作空间共享设备租约，防止两个运行同时控制一台设备 | 旧版本不认识新租约；不能和旧版运行混用；不是跨主机集群锁 |
 | Android WebView | 发现同 App、同 UID 子进程；显式逐层进入同源 iframe 和 open Shadow DOM，核对 URL、唯一性、布局和内外层命中 | 只限开放调试的 WebView；跨域 frame、closed shadow、iOS DOM 不支持；变换过的 iframe 保守拒绝 |
 | iOS 模拟器预览 | 展开检查器才读取；同一运行的多个查看者合并采集并短暂缓存，结束后移除临时文件 | 按需 simctl 截图，与录像独立；不宣称共享编码或与上游流式预览等性能 |
 | 界面反馈 | 运行中可恢复连接、刷新现场；预览明确显示不可用原因 | 当前预览不作为历史检查时刻的判定证据 |
@@ -22,8 +22,8 @@
 ```json
 {
   "type": "scroll_to",
-  "container": {"description": "mtest-list"},
-  "selector": {"text": "下载", "within": [{"description": "mtest-list"}, {"description": "卡片30"}]},
+  "container": {"description": "vela-list"},
+  "selector": {"text": "下载", "within": [{"description": "vela-list"}, {"description": "卡片30"}]},
   "direction": "up",
   "maxSwipes": 10,
   "timeoutMs": 20000
@@ -45,9 +45,9 @@
 
 ## 来源区分
 
-参考本地审计的 mobile-mcp、mobilewright、mobilecli 及 DeviceKit 源码快照（提交号见源码审计）。MTest 实现自有协议与库，不把这些项目作为运行依赖，也不承诺完整 API 兼容。
+参考本地审计的 mobile-mcp、mobilewright、mobilecli 及 DeviceKit 源码快照（提交号见源码审计）。Vela 实现自有协议与库，不把这些项目作为运行依赖，也不承诺完整 API 兼容。
 
-补充纠正：mobilecli 的 **iOS 模拟器**预览来自 DeviceKit MJPEG，录像使用 simctl，本身也是两条路径；不能把它的真机 Broadcast H264 方案和模拟器混为一谈。依据 `devices/simulator.go:696–735`。MTest 本轮按需预览并非等同 MJPEG 流。
+补充纠正：mobilecli 的 **iOS 模拟器**预览来自 DeviceKit MJPEG，录像使用 simctl，本身也是两条路径；不能把它的真机 Broadcast H264 方案和模拟器混为一谈。依据 `devices/simulator.go:696–735`。Vela 本轮按需预览并非等同 MJPEG 流。
 
 ## 验证与未完成范围
 
@@ -59,4 +59,4 @@
 - 父任务直接审阅定位、滚动、恢复、租约、WebView、采集与界面接入。修复预览临时目录清理、未知动作恢复门禁、iframe 外层覆盖检查和预览错误反馈。打包界面实测发现重启 iOS Runner 会改变前台，修为只重建通信连接；新增 Runner 已失效时不自动创建替代进程的测试，并补上重连按钮进度提示与重复点击保护。
 - 本轮不是哔哩哔哩广告全场景验收；iOS 代理/PB Mock、iOS WebView DOM、鸿蒙执行、真实多手机压力回归以及 ARTEMIS/AndroidWorld 可比较基准仍未完成。不能宣称已吸收所有平台能力或达到某个基准分数。
 
-新版包：`releases/essentials-followup-20260925/mac-arm64/MTest.app`。本地未签名开发包，非公证分发版；旧版包与用户数据保留。
+新版包：`releases/essentials-followup-20260925/mac-arm64/Vela.app`。本地未签名开发包，非公证分发版；旧版包与用户数据保留。

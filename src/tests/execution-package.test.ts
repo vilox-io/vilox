@@ -13,7 +13,7 @@ import {Service} from '../service.js';
 
 const device:Device={id:'fixture-phone',name:'unit test only',platform:'android',kind:'physical',status:'device'};
 async function fixture(){
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-replay-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-replay-')));await store.init();
  const project=ProjectSchema.parse({id:'p',name:'unit fixture',appId:'fixture.app'});await store.put('projects',project.id,project);
  await store.put('sources','source',{hash:'source-version',name:'fixture',topics:[{id:'req',text:'required'}],images:{}});
  const suite=SuiteSchema.parse({id:'suite',projectId:'p',title:'data variants',sourceHash:'source-version',sourceName:'fixture',createdAt:'2026-09-26',cases:['a','b','live'].map(key=>({id:key,title:key,goal:'verify '+key,steps:['open'],sourceIds:['req'],checks:[{id:'check',kind:'ui_text',expected:key,description:'text is '+key,sourceIds:['req']}],design:{basis:'requirement',category:'normal',rationale:'fixture source',dataStrategy:key==='live'?'live':'generated',dataGoal:'fixture'}})),coverage:[{sourceId:'req',caseIds:['a','b','live'],reason:'fixture',disposition:'covered'}]});

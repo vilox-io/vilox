@@ -9,7 +9,7 @@ import http from 'node:http';
 
 async function absent(root:string){await assert.rejects(readFile(path.join(root,'runtime/owner.json')),{code:'ENOENT'});}
 async function fresh(){return mkdtemp(path.join(os.tmpdir(),'vela-stage2-startup-'));}
-function networkDirectory(directory:string){const old=process.env.MTEST_NETWORK_BINARY;process.env.MTEST_NETWORK_BINARY=directory;return()=>{if(old===undefined)delete process.env.MTEST_NETWORK_BINARY;else process.env.MTEST_NETWORK_BINARY=old;};}
+function networkDirectory(directory:string){const old=process.env.VELA_NETWORK_BINARY;process.env.VELA_NETWORK_BINARY=directory;return()=>{if(old===undefined)delete process.env.VELA_NETWORK_BINARY;else process.env.VELA_NETWORK_BINARY=old;};}
 
 test('runtime identity failure rolls back service and lease before rejecting startup',async()=>{
  const root=await fresh(),restore=networkDirectory(root);

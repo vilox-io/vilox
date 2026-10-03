@@ -20,7 +20,7 @@ type ForwardRecord=z.infer<typeof RecordSchema>;
 export class AndroidForwardOwner {
  private owned=new Map<string,ForwardRecord>();
  private directory:string;
- constructor(private serial:string,private adb:Adb,root=path.join(process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'android-forwards')){
+ constructor(private serial:string,private adb:Adb,root=path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'android-forwards')){
   this.directory=path.join(root,bytesHash(Buffer.from(serial)));
  }
  private file(record:ForwardRecord){return path.join(this.directory,record.id+'.json');}

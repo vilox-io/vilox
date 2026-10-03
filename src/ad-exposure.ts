@@ -50,7 +50,7 @@ export function linkFeedAdExposure(flows:NetworkFlow[]){
   if(!Array.isArray(items))continue;
   for(const [index,item] of items.entries()){
    const ad=object(object(item)?.ad_info),marker=identity(ad?.ad_cb);
-   if(!marker?.startsWith('mtest-')||identity(ad?.request_id)!==marker)continue;
+   if(!marker?.startsWith('vela-')||identity(ad?.request_id)!==marker)continue;
    const events:{flowId:string;index:number;event:string}[]=[];
    const incompleteFlowIds:string[]=[];
    for(const flow of wise){

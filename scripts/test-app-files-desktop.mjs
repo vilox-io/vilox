@@ -11,7 +11,7 @@ await mkdir(output,{mode:0o700});
 const base=path.resolve(process.env.VELA_FILES_VALIDATION??path.join(repo,'packages/device/dist')),
  {DeviceLock}=await import(pathToFileURL(path.join(base,'lease.js')).href),
  {Store}=await import(pathToFileURL(path.join(process.env.VELA_FILES_BACKEND??path.join(repo,'dist'),'store.js')).href);
-const exec=promisify(execFile),device={id:'C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',name:'iPhone 18 Pro',platform:'ios',kind:'simulator',status:'device'},appId='dev.mtest.bridge.host',
+const exec=promisify(execFile),device={id:'C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',name:'iPhone 18 Pro',platform:'ios',kind:'simulator',status:'device'},appId='dev.vela.bridge.host',
  relative='Library/Caches/vela-packaged-ui-'+randomUUID(),fixtureFiles=[{name:'二进制 ; $(literal).bin',bytes:Buffer.from(Array.from({length:2048},(_,i)=>i%256))},{name:'截断二进制.bin',bytes:Buffer.from(Array.from({length:131073},(_,i)=>i%256))}],
  digest=b=>createHash('sha256').update(b).digest('hex'),identity=async file=>{const s=await lstat(file,{bigint:true});assert.equal(s.isSymbolicLink(),false);return s.uid+':'+s.dev+':'+s.ino;},
  lookup=async()=>(await exec('xcrun',['simctl','get_app_container',device.id,appId,'data'],{timeout:5000})).stdout.trim(),lock=new DeviceLock(),store=new Store(home);

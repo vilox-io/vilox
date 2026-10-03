@@ -31,7 +31,7 @@ func testScopedEventAck(t *testing.T, endpoint string) {
 	s.Proxy.Tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
 	}
-	marker := "mtest-ack-12345678"
+	marker := "vela-ack-12345678"
 	rule := Rule{ID: "wise_ack", Host: "cm.bilibili.com", Path: endpoint, Method: "POST", Protocol: "json", Mode: "event_ack", Marker: marker, Body: json.RawMessage(`{"code":0}`), Status: 200}
 	if err := s.Activate(Scene{ID: "test", Rules: []Rule{rule}}); err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func testScopedEventAck(t *testing.T, endpoint string) {
 		}
 		return res.StatusCode, string(wire)
 	}
-	status, body := post(`{"uploads":[{"ad_cb":"mtest-ack-12345678","event":"show"}]}`)
+	status, body := post(`{"uploads":[{"ad_cb":"vela-ack-12345678","event":"show"}]}`)
 	if status != 200 || body != `{"code":0}` || upstreamCalls.Load() != 0 {
 		t.Fatalf("matched test event was forwarded: %d %s calls=%d", status, body, upstreamCalls.Load())
 	}
@@ -57,7 +57,7 @@ func testScopedEventAck(t *testing.T, endpoint string) {
 	if status != 200 || body != `{"code":-1}` || upstreamCalls.Load() != 1 {
 		t.Fatalf("unrelated event was acknowledged: %d %s calls=%d", status, body, upstreamCalls.Load())
 	}
-	status, body = post(`{"uploads":[{"ad_cb":"mtest-ack-12345678"},{"ad_cb":"other"}]}`)
+	status, body = post(`{"uploads":[{"ad_cb":"vela-ack-12345678"},{"ad_cb":"other"}]}`)
 	if status != 200 || body != `{"code":-1}` || upstreamCalls.Load() != 2 {
 		t.Fatalf("mixed batch was acknowledged: %d %s calls=%d", status, body, upstreamCalls.Load())
 	}

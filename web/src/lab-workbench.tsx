@@ -295,7 +295,7 @@ export default function LabWorkbench() {
     for (const file of Array.from(input ?? [])) {
       if (file.name.endsWith('.json')) {
         const text = await file.text(), data = parseExactJSON(text, false);
-        if (data?.format === 'mtest-documents-v1') { await api('lab.import', { projectId, bundle: data }); await loadDocuments(); setNotice('规则包已导入，尚未激活'); }
+        if (data?.format === 'vela-documents-v1') { await api('lab.import', { projectId, bundle: data }); await loadDocuments(); setNotice('规则包已导入，尚未激活'); }
         else { const sample = await api('sample.import', { projectId, name: file.name, text }); setSamples(all => [...all, sample]); setView('verify'); }
       } else { const source = await upload(file); setSources(all => [...all, source]); setView('verify'); }
     }

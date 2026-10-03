@@ -25,7 +25,7 @@ const inode=(info:Awaited<ReturnType<typeof lstat>>)=>info.uid+':'+info.dev+':'+
  * the iOS App. Intent + revocation survives driver/host death; no PID guess. */
 export class IosAppFileMutations {
  private pulling=false;private directory:string;private owned=new Set<string>();private revocations:AppFileRevocations;
- constructor(private device:Device,private host:AppFileProcessOwner,root=path.join(process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'ios-files')){
+ constructor(private device:Device,private host:AppFileProcessOwner,root=path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'ios-files')){
   this.directory=path.join(root,sha(Buffer.from(device.id)));this.revocations=new AppFileRevocations(path.join(root,'revocations'));
  }
  private validate(appId:string){if(this.device.platform!=='ios'||this.device.kind!=='simulator'||process.platform!=='darwin'||process.arch!=='arm64'||!/^[a-f0-9-]{36}$/i.test(this.device.id)||!/^\w[\w.-]*$/.test(appId))throw new ActionRejectedError('iOS mutations require an explicit Apple Silicon simulator App');}

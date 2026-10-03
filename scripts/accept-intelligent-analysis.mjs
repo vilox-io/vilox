@@ -1,5 +1,5 @@
 import {startServer} from '../dist/server.js';import {writeFile,mkdir} from 'node:fs/promises';import path from 'node:path';
-const label=process.env.MTEST_ACCEPTANCE_LABEL??'intelligent-oops';if(!/^[a-z0-9-]+$/.test(label))throw Error('Invalid acceptance label');
+const label=process.env.VELA_ACCEPTANCE_LABEL??'intelligent-oops';if(!/^[a-z0-9-]+$/.test(label))throw Error('Invalid acceptance label');
 const root=path.resolve('artifacts/'+label+'-home');await mkdir(root,{recursive:true});
 const app=await startServer(root);let mission;
 try{

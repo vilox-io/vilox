@@ -1,6 +1,6 @@
-"""Run one official single-app AndroidWorld task with MTest and its evaluator.
+"""Run one official single-app AndroidWorld task with Vela and its evaluator.
 
-The AndroidWorld checkout and Python environment stay outside the MTest repo.
+The AndroidWorld checkout and Python environment stay outside the Vela repo.
 This is a smoke result, not an AndroidWorld suite score.
 """
 
@@ -16,7 +16,7 @@ import time
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('--android-world-root', type=Path, required=True)
-    parser.add_argument('--mtest-home', type=Path, required=True)
+    parser.add_argument('--vela-home', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--serial', default='emulator-5554')
     parser.add_argument('--task', default='ClockStopWatchRunning')
@@ -34,18 +34,18 @@ def main() -> int:
     def adb_call(*parts: str) -> str:
         return subprocess.check_output([str(adb), '-s', args.serial, *parts], text=True).strip()
 
-    if 'package:dev.mtest.helper' not in adb_call('shell', 'pm', 'list', 'packages', 'dev.mtest.helper'):
-        parser.error('MTest Device Helper must be installed and approved on the benchmark emulator')
+    if 'package:dev.vela.helper' not in adb_call('shell', 'pm', 'list', 'packages', 'dev.vela.helper'):
+        parser.error('Vela Device Helper must be installed and approved on the benchmark emulator')
     original_services = adb_call('shell', 'settings', 'get', 'secure', 'enabled_accessibility_services')
-    helper_component = 'dev.mtest.helper/dev.mtest.helper.TreeService'
+    helper_component = 'dev.vela.helper/dev.vela.helper.TreeService'
     if helper_component not in original_services:
-        parser.error('Enable MTest Device Helper through emulator Accessibility settings before benchmarking')
+        parser.error('Enable Vela Device Helper through emulator Accessibility settings before benchmarking')
     checkout = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip()
     result = {'task': args.task, 'androidWorldCommit': checkout,
               'python': sys.version.split()[0], 'serial': args.serial, 'seed': 30,
               'nTaskCombinations': 1, 'officialRewardBefore': None,
-              'officialRewardAfter': None, 'officialScore': None, 'mtest': None,
-              'observationSetup': 'MTest helper during execution; AndroidWorld forwarder during scoring',
+              'officialRewardAfter': None, 'officialScore': None, 'vela': None,
+              'observationSetup': 'Vela helper during execution; AndroidWorld forwarder during scoring',
               'error': None}
     env = None
     task = None
@@ -71,25 +71,25 @@ def main() -> int:
         # Rebind the already-approved service without opening its instructional
         # Activity, which would otherwise remain underneath the target App.
         # Running both services together wedged moving Clock UI reads.
-        adb_call('shell', 'am', 'force-stop', 'dev.mtest.helper')
+        adb_call('shell', 'am', 'force-stop', 'dev.vela.helper')
         adb_call('shell', 'settings', 'put', 'secure', 'accessibility_enabled', '1')
         adb_call('shell', 'settings', 'put', 'secure', 'enabled_accessibility_services',
                  helper_component)
         expected_text = {'ClockStopWatchRunning': 'Pause', 'ClockStopWatchPausedVerify': 'Start'}.get(args.task)
         if args.task == 'ClockTimerEntry':
             expected_text = f"{task.params['hours']:02d}h {task.params['minutes']:02d}m {task.params['seconds']:02d}s"
-        runner = Path(__file__).with_name('androidworld-mtest-case.mjs')
+        runner = Path(__file__).with_name('androidworld-vela-case.mjs')
         completed = subprocess.run(
-            ['node', str(runner), args.task, task.goal, str(args.mtest_home.resolve()), args.serial, app_id,
+            ['node', str(runner), args.task, task.goal, str(args.vela_home.resolve()), args.serial, app_id,
              expected_text or ''],
             cwd=Path(__file__).resolve().parent.parent, text=True, capture_output=True,
             timeout=900, check=False, env=os.environ.copy(),
         )
-        result['mtestExitCode'] = completed.returncode
-        result['mtestStderr'] = completed.stderr[-4000:]
+        result['velaExitCode'] = completed.returncode
+        result['velaStderr'] = completed.stderr[-4000:]
         for line in reversed(completed.stdout.splitlines()):
             try:
-                result['mtest'] = json.loads(line)
+                result['vela'] = json.loads(line)
                 break
             except json.JSONDecodeError:
                 continue
@@ -98,9 +98,9 @@ def main() -> int:
         env.controller.refresh_env()
         result['officialRewardAfter'] = task.is_successful(env)
         # AndroidWorld counts reward only when the agent completed its episode.
-        result['officialScore'] = result['officialRewardAfter'] if result['mtest'] and result['mtest']['status'] == 'completed' else 0.0
+        result['officialScore'] = result['officialRewardAfter'] if result['vela'] and result['vela']['status'] == 'completed' else 0.0
         if completed.returncode:
-            result['error'] = f'MTest runner exited with code {completed.returncode}'
+            result['error'] = f'Vela runner exited with code {completed.returncode}'
     except Exception as exc:
         result['error'] = f'{type(exc).__name__}: {exc}'
     finally:

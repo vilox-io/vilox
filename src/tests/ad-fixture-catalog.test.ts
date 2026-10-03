@@ -7,7 +7,7 @@ import { ProjectSchema } from '../contracts.js';
 import { listAdFixtures, readAdFixture } from '../ad-fixture-catalog.js';
 
 test('configured fixture catalog extracts only advertising items and pins source hash',async()=>{
- const root=await mkdtemp(join(tmpdir(),'mtest-fixtures-'));
+ const root=await mkdtemp(join(tmpdir(),'vela-fixtures-'));
  await writeFile(join(root,'feed.json'),JSON.stringify({data:{items:[{card_type:'organic'},{card_type:'cm_v2',ad_info:{card_type:3,creative_id:42}}]}}));
  await writeFile(join(root,'plain.json'),JSON.stringify({data:{items:[{card_type:'organic'}]}}));
  await symlink(join(root,'feed.json'),join(root,'alias.json'));
@@ -22,15 +22,15 @@ test('configured fixture catalog extracts only advertising items and pins source
 });
 
 test('catalog preserves an unsafe creative identifier as its original JSON number token',async()=>{
- const root=await mkdtemp(join(tmpdir(),'mtest-fixtures-'));
+ const root=await mkdtemp(join(tmpdir(),'vela-fixtures-'));
  await writeFile(join(root,'large.json'),'{"data":{"items":[{"card_type":"cm_v2","ad_info":{"card_type":88,"creative_id":573250005689720801}}]}}');
  const project=ProjectSchema.parse({id:'p',name:'p',appId:'app.test',fixtureRoots:[root]});
  const item=await readAdFixture(project,'0:large.json','tianma_feed',0);
- assert.deepEqual(item.item.ad_info.creative_id,{__mtest_exact_json_number__:'573250005689720801'});
+ assert.deepEqual(item.item.ad_info.creative_id,{__vela_exact_json_number__:'573250005689720801'});
 });
 
 test('Story advertising item is distinct from Tianma fixture candidates',async()=>{
- const root=await mkdtemp(join(tmpdir(),'mtest-fixtures-'));
+ const root=await mkdtemp(join(tmpdir(),'vela-fixtures-'));
  await writeFile(join(root,'story.json'),JSON.stringify({data:{items:[{title:'organic'},{card_goto:'av',player_args:{aid:42},ad_info:{creative_id:77,ad_cb:'old'}}]}}));
  const project=ProjectSchema.parse({id:'p',name:'p',appId:'app.test',fixtureRoots:[root]});
  const entries=await listAdFixtures(project);
@@ -40,7 +40,7 @@ test('Story advertising item is distinct from Tianma fixture candidates',async()
 });
 
 test('Search JSON payloads become explicit PB carriers without rounding IDs or reusing empty templates',async()=>{
- const root=await mkdtemp(join(tmpdir(),'mtest-search-fixtures-'));
+ const root=await mkdtemp(join(tmpdir(),'vela-search-fixtures-'));
  await writeFile(join(root,'payload.json'),'{"goto":"video_ad","linktype":"video_ad","position":3,"param":9223372036854775807,"brand_ad":{"creative_id":9223372036854775806}}');
  await writeFile(join(root,'empty.json'),'{"item":[{"cm":{"jsonStr":""}}]}');
  const p=ProjectSchema.parse({id:'p',name:'fixture',appId:'app.test',fixtureRoots:[root]});const files=await listAdFixtures(p);assert.equal(files.length,1);assert.equal(files[0]!.candidates[0]!.kind,'search');

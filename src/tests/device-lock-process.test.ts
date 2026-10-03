@@ -9,7 +9,7 @@ import {Store} from '../store.js';
 
 test('separate processes and workspaces exclude the same device until its owner releases',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-process-lease-'));
- const prior=process.env.MTEST_DEVICE_LOCK_ROOT;process.env.MTEST_DEVICE_LOCK_ROOT=path.join(root,'global');
+ const prior=process.env.VELA_DEVICE_LOCK_ROOT;process.env.VELA_DEVICE_LOCK_ROOT=path.join(root,'global');
  const serial='synthetic-device',owner=new DeviceLock(),store=new Store(path.join(root,'parent'));
  const moduleUrl=import.meta.resolve('@vela/device/integration');
  const attempt=()=>new Promise<{code:number|null;stdout:string;stderr:string}>((resolve,reject)=>{
@@ -26,14 +26,14 @@ test('separate processes and workspaces exclude the same device until its owner 
   const allowed=await attempt();assert.equal(allowed.code,0,allowed.stderr);assert.match(allowed.stdout,/acquired-and-released/);
   await owner.acquire(store,serial);await owner.release();
  }finally{
-  await owner.release();if(prior===undefined)delete process.env.MTEST_DEVICE_LOCK_ROOT;else process.env.MTEST_DEVICE_LOCK_ROOT=prior;
+  await owner.release();if(prior===undefined)delete process.env.VELA_DEVICE_LOCK_ROOT;else process.env.VELA_DEVICE_LOCK_ROOT=prior;
   await rm(root,{recursive:true,force:true});
  }
 });
 
 test('an exited process leaves recoverable lock evidence in both global and local scopes',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-abandoned-lease-'));
- const prior=process.env.MTEST_DEVICE_LOCK_ROOT;process.env.MTEST_DEVICE_LOCK_ROOT=path.join(root,'global');
+ const prior=process.env.VELA_DEVICE_LOCK_ROOT;process.env.VELA_DEVICE_LOCK_ROOT=path.join(root,'global');
  const store=new Store(path.join(root,'workspace')),owner=new DeviceLock();
  try{
   const source=`import {DeviceLock} from ${JSON.stringify(import.meta.resolve('@vela/device/integration'))};import path from 'node:path';await new DeviceLock().acquire({file:(...parts)=>path.join(process.env.TEST_WORKSPACE,...parts)},'abandoned-device');process.exit(0)`;
@@ -55,12 +55,12 @@ test('an exited process leaves recoverable lock evidence in both global and loca
   }
   await owner.release();
   for(const directory of [global,local])assert.equal((await readdir(directory)).filter(name=>name.endsWith('.json')).length,0);
- }finally{await owner.release();if(prior===undefined)delete process.env.MTEST_DEVICE_LOCK_ROOT;else process.env.MTEST_DEVICE_LOCK_ROOT=prior;await rm(root,{recursive:true,force:true})}
+ }finally{await owner.release();if(prior===undefined)delete process.env.VELA_DEVICE_LOCK_ROOT;else process.env.VELA_DEVICE_LOCK_ROOT=prior;await rm(root,{recursive:true,force:true})}
 });
 
 test('release refuses a replaced ownership token and keeps the global exclusion until repaired',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-changed-lease-'));
- const prior=process.env.MTEST_DEVICE_LOCK_ROOT;process.env.MTEST_DEVICE_LOCK_ROOT=path.join(root,'global');
+ const prior=process.env.VELA_DEVICE_LOCK_ROOT;process.env.VELA_DEVICE_LOCK_ROOT=path.join(root,'global');
  const store=new Store(path.join(root,'workspace')),owner=new DeviceLock();let file='',original='';
  try{
   await owner.acquire(store,'changed-device');
@@ -70,5 +70,5 @@ test('release refuses a replaced ownership token and keeps the global exclusion 
   assert.equal(JSON.parse(await readFile(file,'utf8')).token,'replacement-owner');
   await assert.rejects(new DeviceLock().acquire(new Store(path.join(root,'other')),'changed-device'),/owned by another run/);
   await writeFile(file,original);await owner.release();
- }finally{if(file&&original)await writeFile(file,original);await owner.release();if(prior===undefined)delete process.env.MTEST_DEVICE_LOCK_ROOT;else process.env.MTEST_DEVICE_LOCK_ROOT=prior;await rm(root,{recursive:true,force:true})}
+ }finally{if(file&&original)await writeFile(file,original);await owner.release();if(prior===undefined)delete process.env.VELA_DEVICE_LOCK_ROOT;else process.env.VELA_DEVICE_LOCK_ROOT=prior;await rm(root,{recursive:true,force:true})}
 });

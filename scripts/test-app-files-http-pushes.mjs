@@ -9,7 +9,7 @@ import {AppFileSourceStore} from '../packages/device/dist/app-file-sources.js';
 import {adbPath} from '../packages/device/dist/index.js';
 import {hdcPath} from '../packages/device/dist/harmony-transport.js';
 
-const [platform,outputArg]=process.argv.slice(2),selection={android:['emulator-5560','dev.vela.demo.compose'],ios:['C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4','dev.mtest.bridge.host'],harmony:['127.0.0.1:5555','dev.vela.demo']};
+const [platform,outputArg]=process.argv.slice(2),selection={android:['emulator-5560','dev.vela.demo.compose'],ios:['C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4','dev.vela.bridge.host'],harmony:['127.0.0.1:5555','dev.vela.demo']};
 assert.ok(selection[platform]&&outputArg&&process.argv.length===4);
 const [deviceId,appId]=selection[platform],output=path.resolve(outputArg),home=path.join(output,'home'),exec=promisify(execFile),id=prefix=>prefix+'_'+randomUUID().replaceAll('-',''),sha=b=>createHash('sha256').update(b).digest('hex'),quote=s=>"'"+s.replaceAll("'","'\\''")+"'";
 await mkdir(output,{mode:0o700});

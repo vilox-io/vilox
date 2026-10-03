@@ -21,7 +21,7 @@ function fixture(kind:RecipePlacement){
  if(cfg.protocol==='json')body.code=0;
  const requestFields='requiredRequestKeys'in cfg?Object.fromEntries(cfg.requiredRequestKeys.map(k=>[k,'7'])):{};
  const baseline=RuleSchema.parse({id:'rule',host:cfg.host,path:cfg.path,method:cfg.protocol==='grpc'?'POST':'GET',protocol:cfg.protocol,mode:cfg.protocol==='grpc'?'pb_patch':'replace',...(cfg.protocol==='grpc'?{schemaHash:'fixture-schema',requestFields}:{}),body});
- return{placementId:kind,platform:'android' as const,projectId:'p',name:kind,baseline,fixtureItem:card,fixtureSource:'test fixture',fieldBasis:'explicit fixture contract',caseIds:['case'],slotIndex,moduleIndex,queryFields,marker:'mtest-recipe-12345678'};
+ return{placementId:kind,platform:'android' as const,projectId:'p',name:kind,baseline,fixtureItem:card,fixtureSource:'test fixture',fieldBasis:'explicit fixture contract',caseIds:['case'],slotIndex,moduleIndex,queryFields,marker:'vela-recipe-12345678'};
 }
 test('placement recipes create independent guarded scenarios and retain gateway data outside their declared carrier',()=>{
  for(const kind of Object.keys(placementRecipes) as RecipePlacement[]){const input=fixture(kind),before=structuredClone(input);const scene=createPlacementScenario(input);validateScenario(scene);assert.deepEqual(input,before);assert.ok(scene.rules[0]!.patches.some(p=>p.op==='assert_unset'||p.op==='inject_story_item'));assert.equal(scene.rules[1]!.mode,'event_ack');assert.equal(JSON.parse(scene.notes).businessAcceptance,'not-established-by-data-construction');

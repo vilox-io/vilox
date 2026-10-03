@@ -2,7 +2,7 @@
 
 本轮使用 iPhone 18 Pro / iOS 27 模拟器 `C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4`。调用路径为共享 runtime → IosDriver → 仓库内 WebDriverAgent / XCTest，未使用模型，也未操作真机。WDA 固定源码版本为 `478b4ef00be2b9dcc12805418fa6e9911c9db51b`。
 
-模拟器没有哔哩哔哩，因此使用 MTestBridgeHost 验证操作合同、系统设置列表验证滑动；没有修改系统设置。这是设备底座诊断，不是哔哩哔哩广告业务验收。
+模拟器没有哔哩哔哩，因此使用 VelaBridgeHost 验证操作合同、系统设置列表验证滑动；没有修改系统设置。这是设备底座诊断，不是哔哩哔哩广告业务验收。
 
 ## 实测结果
 
@@ -36,7 +36,7 @@ IosDriver 明确承诺派发前验证当前上下文，复用共享 runtime 的�
 
 ## 原始证据
 
-任务根目录 `work/mtest-ios-acceptance-20260928/` 保存：
+任务根目录 `work/vela-ios-acceptance-20260928/` 保存：
 
 - `diagnostic-results-final.json`：最终八项操作结果及截图路径。
 - `observation-100.json`：取树采样及完整性限制。

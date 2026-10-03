@@ -3,7 +3,7 @@ import {mkdtemp} from 'node:fs/promises';import os from 'node:os';import path fr
 import {Store} from '../store.js';import {compactReport} from '../reports.js';
 
 test('compact report preserves failure and evidence links without retransmitting UI trees',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-report-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-report-')));await store.init();
  await store.put('runs','r',{id:'r',verdict:'failed',results:[{checks:[{verdict:'failed',evidenceIds:['o']}]}]});
  await store.event('r','observation',{id:'o',screenshot:'runs/r/o.png',tree:'runs/r/o.xml',elements:[{text:'private screen data'}]});
  await store.event('r','app_launched',{appId:'app.test',coldStart:true});

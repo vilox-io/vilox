@@ -4,6 +4,7 @@ export * from './android-tree.js';
 export * from './ios-simulator.js';
 export * from './errors.js';
 export * from './screen-state.js';
+export {sameTargetRegion,findTargetRegion} from './pixels.js';
 export * from './video-hub.js';
 export {DeviceLock} from './lease.js';
 export {wdaAvailable} from './ios-wda.js';

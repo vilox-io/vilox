@@ -17,7 +17,7 @@ process.stdin.on('end',()=>{
  console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify({verdict:'passed',reason:'fixture packet accepted',observations:['fixture checkpoint']})}}));
 });
 `);await chmod(binary,0o700);
- const previous=process.env.MTEST_CODEX_PATH;process.env.MTEST_CODEX_PATH=binary;
+ const previous=process.env.VELA_CODEX_PATH;process.env.VELA_CODEX_PATH=binary;
  try{
   await store.put('runs/run','contract',{case:{goal:'LATER_CASE_GOAL',design:{dataGoal:'LATER_INPUT_MUST_BE_EDITABLE'},checks:[{expected:'LATER_DESTINATION'}]},scenario:{hash:'input',rules:[{id:'r',body:{creative_id:'123'}}]}});
   const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/s1UAAAAASUVORK5CYII=','base64');
@@ -31,7 +31,7 @@ process.stdin.on('end',()=>{
   assert.deepEqual(scope,{id:check.id,description:check.description,target:check.target,operator:check.operator,expected:check.expected,phase:check.phase,stepIndex:check.stepIndex});
   assert.match(prompt,/cannot add acceptance criteria/);assert.match(prompt,/creative_id/);
  }finally{
-  if(previous===undefined)delete process.env.MTEST_CODEX_PATH;else process.env.MTEST_CODEX_PATH=previous;
+  if(previous===undefined)delete process.env.VELA_CODEX_PATH;else process.env.VELA_CODEX_PATH=previous;
   await rm(root,{recursive:true,force:true});
  }
 });
@@ -46,7 +46,7 @@ ${mode==='descendant'?`const child=require('node:child_process').spawn(process.e
 fs.writeFileSync(${JSON.stringify(ready)},JSON.stringify({pid:process.pid,child:child.pid}));
 setTimeout(()=>{console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify({verdict:'passed',reason:'fixture verdict',observations:['fixture evidence']})}}));process.exit(0)},100);`:`fs.writeFileSync(${JSON.stringify(ready)},JSON.stringify({pid:process.pid}));setInterval(()=>{},1000);`}
 `);await chmod(binary,0o700);
- const previous=process.env.MTEST_CODEX_PATH;process.env.MTEST_CODEX_PATH=binary;
+ const previous=process.env.VELA_CODEX_PATH;process.env.VELA_CODEX_PATH=binary;
  const controller=new AbortController();let pids:number[]=[],judgment:Promise<any>|undefined;
  try{
   const image=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/s1UAAAAASUVORK5CYII=','base64');await store.blob('run','now.png',image);
@@ -69,7 +69,7 @@ setTimeout(()=>{console.log(JSON.stringify({type:'item.completed',item:{type:'ag
  }finally{
   controller.abort();for(const pid of pids)try{process.kill(pid,'SIGKILL')}catch{}
   await judgment;
-  if(previous===undefined)delete process.env.MTEST_CODEX_PATH;else process.env.MTEST_CODEX_PATH=previous;
+  if(previous===undefined)delete process.env.VELA_CODEX_PATH;else process.env.VELA_CODEX_PATH=previous;
   await rm(root,{recursive:true,force:true});
  }
 });

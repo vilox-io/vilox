@@ -10,7 +10,7 @@ import { Store, id } from '../store.js';
 import type { Driver } from '../devices.js';
 
 test('run preserves an earlier assertion failure even after a later passing check',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-engine-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-engine-')));await store.init();
  const device:Device={id:'fake-device',name:'Protocol test double',platform:'android',kind:'simulator',status:'device'};
  let changed=false,calls=0;
  const observation=():Observation=>({id:id('obs'),deviceId:device.id,at:new Date().toISOString(),appId:'app.test',width:100,height:100,screenshot:Buffer.from('test-image-only').toString('base64'),tree:'',elements:[{id:'0',text:changed?'correct':'wrong',description:'',className:'Text',resourceId:'title',clickable:false,bounds:[0,0,50,50]}]});
@@ -33,7 +33,7 @@ test('invalid checkpoint cannot vanish from a passing run',()=>{
 });
 
 test('unverified device proxy cannot start a mocked run even with a caller flag',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-unattached-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-unattached-')));await store.init();
  let driverCreated=false;
  const engine=new Engine(store,new ModelGateway(),()=>{driverCreated=true;throw new Error('must not touch device');});
  const project=ProjectSchema.parse({id:'p',name:'test',appId:'app.test'});

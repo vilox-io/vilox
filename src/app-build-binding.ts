@@ -1,12 +1,9 @@
-import {z} from 'zod';
+import {AppBuildBindingSchema,type AppBuildBinding,type BuildSelection} from './app-build-contract.js';
 import {Store,digest} from './store.js';
 import {validatedAppBuild} from './app-builds.js';
 import type {Project,Device,RunRecord} from './contracts.js';
 
-const sha=z.string().regex(/^[a-f0-9]{64}$/);
-export const AppBuildBindingSchema=z.object({version:z.literal(1),buildId:z.string(),projectId:z.string(),appId:z.string(),platform:z.enum(['android','ios']),artifactSha256:sha,receiptHash:sha,versionCode:z.string().min(1),versionName:z.string(),binary:z.object({kind:z.enum(['apk-sha256','ios-executable-sha256']),sha256:sha}).strict()}).strict();
-export type AppBuildBinding=z.infer<typeof AppBuildBindingSchema>;
-export interface BuildSelection {buildId?:string;buildBinding?:AppBuildBinding;}
+export {AppBuildBindingSchema,type AppBuildBinding,type BuildSelection} from './app-build-contract.js';
 const selection=(owner:BuildSelection):BuildSelection=>({...owner.buildId?{buildId:owner.buildId}:{},...owner.buildBinding?{buildBinding:owner.buildBinding}:{}});
 export function sameBuildSelection(actual:BuildSelection,expected:BuildSelection){
  if(digest(selection(actual))!==digest(selection(expected)))throw Error('Selected App build binding is missing or changed');

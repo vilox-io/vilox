@@ -14,9 +14,9 @@
 
 Node 测试 198 通过、1 跳过，共 199 项；类型检查、device-kit 编译、Web/网络构建、git diff --check 通过。父任务检查实际代码和调用链，并按真机失败修复遮挡及截图时序。
 
-候选包：releases/navigation-and-plan-20260926/mac-arm64/MTest.app。打开确切包，在 /tmp/mtest-product-candidate-20260926 核对计划、设备选择、返回原计划、执行入口和权限选项。没有执行标注“不操作设备”的链路样例；执行接续逻辑有自动化测试，但未声明从该入口完成业务 Mock 真机验收。候选窗口已关闭，原工作空间未迁移，Git 未提交或推送。
+候选包：releases/navigation-and-plan-20260926/mac-arm64/Vela.app。打开确切包，在 /tmp/vela-product-candidate-20260926 核对计划、设备选择、返回原计划、执行入口和权限选项。没有执行标注“不操作设备”的链路样例；执行接续逻辑有自动化测试，但未声明从该入口完成业务 Mock 真机验收。候选窗口已关闭，原工作空间未迁移，Git 未提交或推送。
 
-证据：/tmp/mtest-product-completion/helper-vivo-navigation-v3.json、navigation-aligned-proof.json、search-aligned-proof.png、navigation-delivery-tests.log。早期 helper-search-return-v3 截图存在时序错位，不作为搜索画面通过依据。
+证据：/tmp/vela-product-completion/helper-vivo-navigation-v3.json、navigation-aligned-proof.json、search-aligned-proof.png、navigation-delivery-tests.log。早期 helper-search-return-v3 截图存在时序错位，不作为搜索画面通过依据。
 
 ## 剩余范围
 

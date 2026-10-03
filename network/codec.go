@@ -52,7 +52,7 @@ func LoadSchema(name string) (*Registry, error) {
 			if err = json.Unmarshal(b, &spec); err != nil {
 				return nil, err
 			}
-			if spec.Format != "mtest-proto-source" || len(spec.Roots) == 0 || len(spec.Files) == 0 {
+			if spec.Format != "vela-proto-source" || len(spec.Roots) == 0 || len(spec.Files) == 0 {
 				return nil, fmt.Errorf("invalid proto source manifest")
 			}
 			roots = spec.Roots

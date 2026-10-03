@@ -90,11 +90,11 @@ export class NetworkWorker {
   }
 
   private async launch(generation:number):Promise<WorkerInfo>{
-    const binary=this.options.binary??process.env.MTEST_NETWORK_BINARY??path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/mtest-network');
+    const binary=this.options.binary??process.env.VELA_NETWORK_BINARY??path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/vela-network');
     const args=this.options.args??['--data',this.store.file('network'),...(this.runId?['--archive',this.store.file('runs',this.runId,'network')]:[])];
     const upstreamEnv=await (this.options.upstreamEnv??macSystemProxyEnv)();
     if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled before spawn');
-    const child=(this.options.spawn??spawn)(binary,args,{env:{...process.env,...upstreamEnv,MTEST_NETWORK_TOKEN:this.token},stdio:['ignore','pipe','pipe']});
+    const child=(this.options.spawn??spawn)(binary,args,{env:{...process.env,...upstreamEnv,VELA_NETWORK_TOKEN:this.token},stdio:['ignore','pipe','pipe']});
     let resolveClose!:()=>void;
     const owned:OwnedChild={child,generation,closed:false,closePromise:new Promise<void>(resolve=>{resolveClose=resolve;}),resolveClose:()=>resolveClose()};
     this.owned=owned;child.stderr?.resume();

@@ -11,7 +11,7 @@ class SnapshotGateStore extends Store{
 }
 
 async function queueFixture(options:{caseCount?:number;sceneVariants?:number;captureOnly?:boolean;store?:Store;discover?:()=>Promise<Device[]>;dispatcher?:QueueDispatcher}={}){
- const store=options.store??new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-queue-')));await store.init();
+ const store=options.store??new Store(await mkdtemp(path.join(os.tmpdir(),'vela-queue-')));await store.init();
  const project=ProjectSchema.parse({id:'queue-project',name:'Queue fixture',appId:'fixture.app',platform:'android'});
  await store.put('projects',project.id,project);const source={id:'queue-source',name:'queue-source',hash:'queue-source-v1',topics:[{id:'topic',text:'fixture'}]};await store.put('sources',source.id,source);
  const packages:{suiteId:string;executionPackageId:string;scenarioIds:string[];caseId:string;captureNetwork:boolean}[]=[];
@@ -51,7 +51,7 @@ test('named resources serialize across submissions while unrelated resources run
 });
 
 test('cancellation during frozen snapshot admission prevents dispatch',async()=>{
- const store=new SnapshotGateStore(await mkdtemp(path.join(os.tmpdir(),'mtest-queue-snapshot-'))),entered=deferred<void>(),release=deferred<void>();store.pauseSnapshot={entered,release};
+ const store=new SnapshotGateStore(await mkdtemp(path.join(os.tmpdir(),'vela-queue-snapshot-'))),entered=deferred<void>(),release=deferred<void>();store.pauseSnapshot={entered,release};
  let dispatches=0;const f=await queueFixture({store,discover:async()=>[phone('a')],dispatcher:{async run(){dispatches++;return{status:'completed',verdict:'passed',completedCaseIds:['case-0']};},async cancel(){}}});
  try{const [job]=await f.queue.enqueue([f.spec(0,'snapshot','lane',[phone('a')])]);await entered.promise;const cancelling=f.queue.cancelJob(job!.id);release.resolve();await cancelling;assert.equal((await f.queue.list())[0]!.status,'cancelled');assert.equal(dispatches,0);}finally{release.resolve();await f.queue.close();}
 });

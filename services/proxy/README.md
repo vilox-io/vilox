@@ -1,6 +1,6 @@
 # Scoped proxy worker
 
-Python 3.12 with `requirements.txt`; the pinned mitmproxy transport runs as a managed process, without bmitmproxy/Hassan/Goblin services. Build the codec with `cd network && go build -o ../bin/mtest-codec ./cmd/mtest-codec`.
+Python 3.12 with `requirements.txt`; the pinned mitmproxy transport runs as a managed process, without bmitmproxy/Hassan/Goblin services. Build the codec with `cd network && go build -o ../bin/vela-codec ./cmd/vela-codec`.
 
 `src/traffic/managed-proxy.ts` starts one immutable device/run/attempt scope per process and loopback listener. It does not change host or phone proxy settings. Rule replacements require a new scope/worker, preventing existing HTTP/2 connections from acquiring another task's Mock. TLS CA files are product-owned in the configured private directory; creating them does not install trust on any device.
 
@@ -10,6 +10,6 @@ Bodies over 8 MiB are streamed or marked unavailable, never represented as compl
 
 Local integration test:
 
-`MTEST_PROXY_PYTHON=/absolute/python3.12 node --import ./scripts/test-env.mjs --test dist/tests/managed-proxy.test.js`
+`VELA_PROXY_PYTHON=/absolute/python3.12 node --import ./scripts/test-env.mjs --test dist/tests/managed-proxy.test.js`
 
 This test uses local origin servers and two real proxy processes. It is not Bilibili device acceptance.

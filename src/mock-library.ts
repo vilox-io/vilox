@@ -156,12 +156,12 @@ export class MockLibrary {
 
   export(selections: DocumentSelection[]) {
     const documents = selections.map(s => this.get(s.documentId, s.revision));
-    const content = { format: 'mtest-documents-v1', documents };
+    const content = { format: 'vela-documents-v1', documents };
     return { ...content, hash: digest(content) };
   }
 
   async import(projectId: string, input: unknown) {
-    const bundle = z.object({ format: z.literal('mtest-documents-v1'), documents: z.array(z.unknown()).min(1).max(500), hash: z.string() }).strict().parse(input);
+    const bundle = z.object({ format: z.literal('vela-documents-v1'), documents: z.array(z.unknown()).min(1).max(500), hash: z.string() }).strict().parse(input);
     const { hash, ...content } = bundle;
     if (digest(content) !== hash) throw Error('导入包校验失败');
     const documents = bundle.documents.map(raw => {

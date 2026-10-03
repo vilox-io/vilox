@@ -3,7 +3,7 @@ import {mkdtemp} from 'node:fs/promises';import os from 'node:os';import path fr
 import {HostSessions} from '../sessions.js';import {Store,id} from '../store.js';
 import {ProjectSchema,CheckSchema,type Device,type Observation} from '../contracts.js';import type {Driver} from '../devices.js';
 async function fixture(duplicate=false){
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-batch-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-batch-')));await store.init();
  const device:Device={id:'fake',name:'fake',platform:'android',kind:'physical',status:'device'};let taps=0;
  const observe=async():Promise<Observation>=>({id:id('obs'),deviceId:'fake',at:new Date().toISOString(),appId:'app.test',width:100,height:200,screenshot:Buffer.from('fixture').toString('base64'),tree:'',elements:Array.from({length:duplicate?2:1},(_,i)=>({id:String(i),text:taps?'arrived':'open',description:'',resourceId:'target',className:'Button',bounds:[0,0,100,40],clickable:true}))});
  const driver:Driver={device,launch:async()=>{},observe,act:async a=>{if(a.type==='tap')taps++;},startCapture:async()=>async()=>[]};

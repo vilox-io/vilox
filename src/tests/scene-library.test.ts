@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {mkdtemp} from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
 import {Store} from '../store.js';import {ProjectSchema,RuleSchema} from '../contracts.js';import {createScenario} from '../scenarios.js';import {ensureBilibiliWorkspace,configureBilibili} from '../bilibili-workspace.js';import {saveSceneAsset,sceneAsset,libraryBundle,importLibraryBundle} from '../scene-library.js';
-async function setup(){const s=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-library-')));await s.init();const w=await ensureBilibiliWorkspace(s);return{s,p:w.projects[0]!}}
+async function setup(){const s=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-library-')));await s.init();const w=await ensureBilibiliWorkspace(s);return{s,p:w.projects[0]!}}
 test('Bilibili workspace creates known clients without touching historical generic projects',async()=>{
  const {s,p}=await setup();assert.equal(p.appId,'tv.danmaku.bili');await s.put('projects','other',ProjectSchema.parse({id:'other',name:'old',appId:'other.app'}));assert.equal((await ensureBilibiliWorkspace(s)).projects.length,1);assert.ok(await s.get('projects','other'));await assert.rejects(configureBilibili(s,{projectId:p.id,targetId:'ios'}),/客户端身份/);
  const harmony=await configureBilibili(s,{targetId:'harmony'});assert.equal(harmony.appId,'yylx.danmaku.bili');assert.equal(harmony.platform,'harmony');

@@ -6,7 +6,7 @@ const exec=promisify(execFile);
 const pluginId='ad-cyborg-oops@personal';
 
 export async function codexExecutable(){
-  if(process.env.MTEST_CODEX_PATH)return process.env.MTEST_CODEX_PATH;
+  if(process.env.VELA_CODEX_PATH)return process.env.VELA_CODEX_PATH;
   for(const candidate of ['/opt/homebrew/bin/codex','/usr/local/bin/codex']){
     try{await access(candidate);return candidate;}catch{}
   }

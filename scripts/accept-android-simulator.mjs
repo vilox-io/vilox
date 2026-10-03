@@ -15,11 +15,11 @@ const evidenceRoot = path.resolve(repoRoot, '../work/vela-enterprise-goal/androi
 const adb = '/Users/aeatho/Android/sdk/platform-tools/adb';
 const expectedAvd = 'AndroidWorldAvd';
 const demoPackage = 'dev.vela.demo';
-const helperPackage = 'dev.mtest.helper';
+const helperPackage = 'dev.vela.helper';
 const acceptanceCount = 20;
 const sourceFiles = [
-  'android-helper/src/dev/mtest/helper/TreeService.java',
-  'agents/android/src/dev/mtest/helper/artemis/HierarchyDumper.java',
+  'android-helper/src/dev/vela/helper/TreeService.java',
+  'agents/android/src/dev/vela/helper/artemis/HierarchyDumper.java',
   'packages/device/src/android-tree.ts',
   'packages/device/src/index.ts',
   'packages/device/src/runtime.ts',
@@ -123,7 +123,7 @@ async function settingsSnapshot() {
 function serviceIsEnabled(settings) {
   const services = settings.enabledAccessibilityServices.split(':');
   return settings.accessibilityEnabled === '1' && services.some(value =>
-    value === `${helperPackage}/.TreeService` || value === `${helperPackage}/dev.mtest.helper.TreeService`);
+    value === `${helperPackage}/.TreeService` || value === `${helperPackage}/dev.vela.helper.TreeService`);
 }
 
 function copySnapshot(snapshot) {
@@ -223,7 +223,7 @@ const runtimeObservations = [];
 try {
   for (const relative of sourceFiles) report.sourceHashes[relative] = await hashFile(relative);
   report.artifacts = {
-    helper: await verifyBuiltArtifact('bin/mtest-helper.apk', 'bin/mtest-helper.json', helperPackage),
+    helper: await verifyBuiltArtifact('bin/vela-helper.apk', 'bin/vela-helper.json', helperPackage),
     demo: await verifyBuiltArtifact('bin/vela-demo.apk', 'bin/vela-demo.json', demoPackage),
   };
   report.device = {...await emulatorIdentity(), expectedAvd, asserted: true};
@@ -231,7 +231,7 @@ try {
   report.settingsBefore = beforeSettings;
 
   if (install) {
-    const helperInstall = await adbRun(['install', '-r', path.join(repoRoot, 'bin/mtest-helper.apk')], 120000);
+    const helperInstall = await adbRun(['install', '-r', path.join(repoRoot, 'bin/vela-helper.apk')], 120000);
     assert(/\bSuccess\b/.test(helperInstall.stdout), `Verified helper installation failed: ${helperInstall.stdout} ${helperInstall.stderr}`);
     report.setupOperations.push({kind: 'install-helper', ...helperInstall, collectorRevision: report.artifacts.helper.collectorRevision});
     const demoInstall = await adbRun(['install', '-r', path.join(repoRoot, 'bin/vela-demo.apk')], 120000);
@@ -242,8 +242,8 @@ try {
   const installedPackages = await adbRun(['shell', 'pm', 'list', 'packages']);
   report.installedPackages = installedPackages.stdout.split(/\r?\n/).filter(Boolean);
   assert(report.installedPackages.includes(`package:${demoPackage}`), `Vela Demo is not installed on ${deviceId}`);
-  assert(report.installedPackages.includes(`package:${helperPackage}`), `MTest helper is not installed on ${deviceId}`);
-  assert(serviceIsEnabled(beforeSettings), 'MTest accessibility service is not enabled; enable it manually without replacing other enabled services, then rerun');
+  assert(report.installedPackages.includes(`package:${helperPackage}`), `Vela helper is not installed on ${deviceId}`);
+  assert(serviceIsEnabled(beforeSettings), 'Vela accessibility service is not enabled; enable it manually without replacing other enabled services, then rerun');
 
   const device = {id: deviceId, platform: 'android', kind: 'simulator', name: expectedAvd, status: 'device'};
   runtime = new DeviceRuntime(path.join(evidenceRoot, `.runtime-${phase}`), {
@@ -315,13 +315,13 @@ try {
   snapshot = setupReceipt.result?.observation;
   assert(snapshot && !snapshot.treeError, `Scroll-panel observation failed: ${snapshot?.treeError ?? 'missing observation'}`);
   const panelReady = await runtime.execute(session.id, 'acceptance-wait-scroll-panel', 'wait', {
-    selector: {description: 'mtest-list'}, state: 'visible', stableMs: 100, timeoutMs: 5000,
+    selector: {description: 'vela-list'}, state: 'visible', stableMs: 100, timeoutMs: 5000,
   });
   report.setupOperations.push({kind: 'wait-scroll-panel', receipt: copySnapshot(panelReady)});
   assert(panelReady.status === 'completed', `Scroll panel did not become visible: ${panelReady.error ?? panelReady.status}`);
   snapshot = panelReady.result;
-  const scrollContainer = snapshot.elements.find(element => element.scrollable && element.description === 'mtest-list');
-  assert(scrollContainer, 'The Demo scroll scenario did not expose the expected scrollable mtest-list container');
+  const scrollContainer = snapshot.elements.find(element => element.scrollable && element.description === 'vela-list');
+  assert(scrollContainer, 'The Demo scroll scenario did not expose the expected scrollable vela-list container');
   assert(rowFeatures(snapshot).rows.length > 0, 'The Demo scroll scenario did not expose any numbered visible rows');
 
   for (let index = 0; index < acceptanceCount; index++) {
@@ -472,7 +472,7 @@ try {
   }
   if (report.device.asserted) {
     try {
-      const logs = await adbRun(['logcat', '-d', '-v', 'threadtime', '-t', '1000', '-s', 'MTestCollector:V', 'ArtemisHierarchyDumper:V']);
+      const logs = await adbRun(['logcat', '-d', '-v', 'threadtime', '-t', '1000', '-s', 'VelaCollector:V', 'ArtemisHierarchyDumper:V']);
       report.collectorLogcat = logs.stdout;
       report.collectorLogcatStderr = logs.stderr;
     } catch (error) {

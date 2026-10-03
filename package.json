@@ -14,7 +14,7 @@
     "build": "npm run build:ts && npm run build:web && npm run build:network",
     "prebuild:ts": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build:ts": "npm run build:packages && tsc",
-    "build:network": "cd network && go build -o ../bin/mtest-network ./cmd/mtest-network && go build -o ../bin/mtest-codec ./cmd/mtest-codec",
+    "build:network": "cd network && go build -o ../bin/vela-network ./cmd/vela-network && go build -o ../bin/vela-codec ./cmd/vela-codec",
     "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js && npm run test -w @vela/cli",
     "test:network": "cd network && go test ./...",
     "start": "node dist/cli.js ui",

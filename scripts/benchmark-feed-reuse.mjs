@@ -10,7 +10,7 @@ import {patchValue,createScenario} from '../dist/scenarios.js';
 import {readTraffic} from '../dist/traffic.js';
 import {linkFeedAdExposure} from '../dist/ad-exposure.js';
 const required=name=>{if(!process.env[name])throw Error(name+' required');return process.env[name]};
-const home=required('VELA_HOME'),serial=required('MTEST_DEVICE'),baseHome=required('MTEST_BASELINE_HOME'),ruleId=required('MTEST_BASELINE_RULE'),fixtureFile=required('MTEST_FIXTURE'),caHome=required('MTEST_CA_HOME');
+const home=required('VELA_HOME'),serial=required('VELA_DEVICE'),baseHome=required('VELA_BASELINE_HOME'),ruleId=required('VELA_BASELINE_RULE'),fixtureFile=required('VELA_FIXTURE'),caHome=required('VELA_CA_HOME');
 await mkdir(home,{recursive:true});await symlink(caHome,path.join(home,'network')).catch(e=>{if(e.code!=='EEXIST')throw e});
 const baseline=(await new Store(baseHome).list('baselines')).find(b=>b.rule.id===ruleId);if(!baseline)throw Error('Pinned baseline missing');
 const fixture=parseExactJSON(await readFile(fixtureFile,'utf8')).data.items[0];const store=new Store(home),app=await startServer(home),service=app.service;
@@ -20,7 +20,7 @@ try{
  await service.call('project.save',{id:projectId,name:'广告展示 · 启动策略对比',appId:'tv.danmaku.bili',platform:'android',timeoutSeconds:90,maxActions:20});
  const source={name:'88卡启动策略对比',topics:[{id:'benchmark',text:'使用同一88卡素材和相同检查，对比重新启动与前台复用；每次独立测试标题与广告身份，显示标题并上报 show=1、strict_show=1。只验证展示和曝光，不点击、不改变账号状态。',path:['启动策略对比']}],images:{}};source.hash=digest(source);const sourceId=id('source');await store.put('sources',sourceId,source,true);
  for(const [index,mode] of ['restart','reuse'].entries()){
-  const caseId='bench-'+mode,title='MTest启动对比'+(index?'B':'A'),body=structuredClone(baseline.rule.body);
+  const caseId='bench-'+mode,title='Vela启动对比'+(index?'B':'A'),body=structuredClone(baseline.rule.body);
   body.data.items=body.data.items.filter(item=>item.ad_info==null&&item.adInfo==null&&!String(item.card_goto??'').startsWith('ad_')&&!String(item.card_type??'').startsWith('cm')).slice(0,6);
   if(body.data.items.length<2)throw Error('Insufficient captured non-ad feed cards');
   const template=createFeedAdScenario({projectId,name:mode,baseline:{...baseline.rule,body},fixtureItem:fixture,fixtureSource:fixtureFile,fieldBasis:'Controlled local response for lifecycle benchmark; original source provenance retained',slotIndex:1,queryFields:{pull:'true',flush:'6',column:'2'},variantPatches:[{op:'replace',path:'/ad_info/extra/card/title',value:title}],caseIds:[caseId]});

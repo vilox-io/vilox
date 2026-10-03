@@ -61,7 +61,7 @@ test('PNG preview exposes acquisition metadata and clears failed stale frames be
 
 test('machine device lease prevents two workspace roots claiming the same phone',async()=>{
  const {DeviceLock}=await import('../devices.js');const {Store}=await import('../store.js');const {mkdtemp}=await import('node:fs/promises');const os=await import('node:os');const path=await import('node:path');
- const a=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-lock-a-'))),b=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-lock-b-')));const first=new DeviceLock();await first.acquire(a,'same-phone');await assert.rejects(new DeviceLock().acquire(b,'same-phone'),/owned/);await first.release();const next=new DeviceLock();await next.acquire(b,'same-phone');await next.release();
+ const a=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-lock-a-'))),b=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-lock-b-')));const first=new DeviceLock();await first.acquire(a,'same-phone');await assert.rejects(new DeviceLock().acquire(b,'same-phone'),/owned/);await first.release();const next=new DeviceLock();await next.acquire(b,'same-phone');await next.release();
 });
 
 test('inspector derives a card-scoped selector instead of an arbitrary index',async()=>{

@@ -4,8 +4,8 @@ import {parseExactJSON} from '../dist/exact-json.js';
 // Preserve fixture int64s; freeze new synthetic identities for this execution only.
 export function isolateCompiledCase(text) {
  const c=parseExactJSON(text),markers=new Map();
- for(const value of c.testMarkers??[]){if(typeof value!=='string'||!value)throw Error('Invalid compiler test marker');markers.set(value,'mtest-'+randomUUID());}
- for(const check of c.checks??[]){const value=check.eventFilters?.['/ad_cb'];if(typeof value==='string'&&value)markers.set(value,'mtest-'+randomUUID());}
+ for(const value of c.testMarkers??[]){if(typeof value!=='string'||!value)throw Error('Invalid compiler test marker');markers.set(value,'vela-'+randomUUID());}
+ for(const check of c.checks??[]){const value=check.eventFilters?.['/ad_cb'];if(typeof value==='string'&&value)markers.set(value,'vela-'+randomUUID());}
  if(!markers.size)throw Error('No explicit ad_cb binding: independent event acknowledgement needs a reviewed adapter');
  const identities=new Set();
  function collect(value){if(!value||typeof value!=='object')return;for(const [key,child] of Object.entries(value)){if(key==='ad_cb'&&typeof child==='string')identities.add(child);collect(child);}}

@@ -145,7 +145,7 @@ test('unchanged local target tolerates unrelated screen animation but not local 
 
 test('device lease retains ownership and safely archives a dead owner',async()=>{
  const {mkdtemp,writeFile,mkdir,readdir}=await import('node:fs/promises');const {tmpdir}=await import('node:os');const path=await import('node:path');const {DeviceLock}=await import('../devices.js');const {Store,bytesHash}=await import('../store.js');
- const store=new Store(await mkdtemp(path.join(tmpdir(),'mtest-lease-')));await store.init();await mkdir(store.file('locks'));
+ const store=new Store(await mkdtemp(path.join(tmpdir(),'vela-lease-')));await store.init();await mkdir(store.file('locks'));
  await writeFile(store.file('locks',bytesHash(Buffer.from('lease-device'))+'.json'),JSON.stringify({pid:2147483647,token:'dead'}));
  const first=new DeviceLock();await first.acquire(store,'lease-device');await assert.rejects(new DeviceLock().acquire(store,'lease-device'),/owned/);await first.release();
  assert.equal((await readdir(store.file('locks'))).filter(f=>f.includes('abandoned')).length,1);

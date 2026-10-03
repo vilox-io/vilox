@@ -37,7 +37,7 @@ test('dimension mismatch is not silently resized and identical images do not imp
   await assert.rejects(comparePixels(Buffer.from('bad'), png(10, 10)), /PNG/);
 });
 test('same evidence pair reuses immutable local diff artifacts without rejudging a requirement', async () => {
-  const store = new Store(await mkdtemp(path.join(os.tmpdir(), 'mtest-image-'))); await store.init();
+  const store = new Store(await mkdtemp(path.join(os.tmpdir(), 'vela-image-'))); await store.init();
   const a = await saveVisualDifference(store, 'run', png(50, 50), png(50, 50, true));
   const b = await saveVisualDifference(store, 'run', png(50, 50), png(50, 50, true));
   assert.deepEqual(a, b); assert.equal((await store.events('run')).filter(e => e.type === 'visual_difference').length, 1);

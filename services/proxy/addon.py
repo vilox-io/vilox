@@ -15,7 +15,7 @@ MAX_BODY = 8 * 1024 * 1024
 
 class ScopedProxy:
     def __init__(self):
-        self.config = json.loads(Path(os.environ['MTEST_PROXY_CONFIG']).read_text())
+        self.config = json.loads(Path(os.environ['VELA_PROXY_CONFIG']).read_text())
         if self.config.get('version') != 1:
             raise ValueError('Unsupported proxy configuration')
         self.scope = self.config['scope']
@@ -111,13 +111,13 @@ class ScopedProxy:
                   headers=list(flow.request.headers.items(multi=True)), body=self.blob(flow.request.raw_content))
         rules = self.matching(flow)
         if len(rules) > 1:
-            flow.response = http.Response.make(502, b'MTest: ambiguous mock rules')
+            flow.response = http.Response.make(502, b'Vela: ambiguous mock rules')
             self.emit('mock_error', flowId=flow.id, error='ambiguous rules')
             return
         if not rules:
             return
         rule = rules[0]
-        flow.metadata['mtest_rule'] = rule['id']
+        flow.metadata['vela_rule'] = rule['id']
         if rule['kind'] == 'respond':
             body = base64.b64decode(rule.get('bodyBase64', ''), validate=True)
             if len(body) > MAX_BODY:
@@ -130,7 +130,7 @@ class ScopedProxy:
 
     async def response(self, flow: http.HTTPFlow):
         original = self.blob(flow.response.raw_content)
-        rule_id = flow.metadata.get('mtest_rule')
+        rule_id = flow.metadata.get('vela_rule')
         rule = next((r for r in self.rules if r['id'] == rule_id), None)
         if rule and rule['kind'] != 'respond':
             try:
@@ -147,7 +147,7 @@ class ScopedProxy:
                 self.emit('mock_hit', flowId=flow.id, ruleId=rule['id'], local=False, original=original, body=self.blob(flow.response.raw_content))
             except Exception as error:
                 self.emit('mock_error', flowId=flow.id, ruleId=rule['id'], original=original, error=str(error))
-                flow.response = http.Response.make(502, b'MTest mock failed; inspect evidence')
+                flow.response = http.Response.make(502, b'Vela mock failed; inspect evidence')
         self.emit('response', flowId=flow.id, status=flow.response.status_code, headers=list(flow.response.headers.items(multi=True)),
                   trailers=list(flow.response.trailers.items(multi=True)) if flow.response.trailers else [], body=self.blob(flow.response.raw_content),
                   captureComplete=flow.response.raw_content is not None and len(flow.response.raw_content) <= MAX_BODY)

@@ -21,7 +21,7 @@ export async function prepareBapi(store:Store,root:string,methods:string[]){
   }
   if(!files.size)throw new Error('当前 bapi checkout 未找到所需服务声明');
   const roots=[root];try{await access(path.join(root,'third_party'));roots.push(path.join(root,'third_party'));}catch{}
-  const manifest={format:'mtest-proto-source',roots,files:[...files].sort(),provenance:{revision,dirty,sourceRoot:root,installedAppSchemaMatch:'not-established'},unresolved};
+  const manifest={format:'vela-proto-source',roots,files:[...files].sort(),provenance:{revision,dirty,sourceRoot:root,installedAppSchemaMatch:'not-established'},unresolved};
   const key=id('bapi');await store.put('schemas',key,manifest,true);
   return{path:store.file('schemas',key+'.json'),...manifest};
 }

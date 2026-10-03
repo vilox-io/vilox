@@ -32,7 +32,7 @@ test('desktop session logs validate App attribution and cancellation waits for r
 });
 
 test('cancellation waits for in-flight action and evidence cleanup',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-cancel-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-cancel-')));await store.init();
  const device:Device={id:'fake',name:'test',platform:'android',kind:'simulator',status:'device'};
  let completeAction!:()=>void;let enteredAction!:()=>void;let captureStopped=false;
  const entered=new Promise<void>(r=>{enteredAction=r});const actionDone=new Promise<void>(r=>{completeAction=r});
@@ -57,7 +57,7 @@ test('pixel drift rejects a tap before any input command is sent',async()=>{
 });
 
 test('semantic checkpoints omit images and visual checkpoints demand a fresh screenshot',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-observe-policy-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-observe-policy-')));await store.init();
  const device:Device={id:'policy',name:'test',platform:'android',kind:'simulator',status:'device'};const requests:boolean[]=[];
  const driver:Driver={device,launch:async()=>{},observe:async options=>{const shot=options?.screenshot!==false;requests.push(shot);return{id:id('obs'),deviceId:'policy',at:new Date().toISOString(),appId:'app.test',width:100,height:200,screenshot:shot?Buffer.from('test image').toString('base64'):undefined,tree:'',elements:[]}},act:async()=>{},startCapture:async()=>async()=>[]};
  const {CheckSchema}=await import('../contracts.js');
@@ -71,13 +71,44 @@ test('semantic checkpoints omit images and visual checkpoints demand a fresh scr
 });
 
 test('model observations omit empty wrappers and system nodes without renumbering evidence',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-model-view-')));const sessions=new HostSessions(store);
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-model-view-')));const sessions=new HostSessions(store);
  const obs:Observation={id:'o',deviceId:'d',at:new Date().toISOString(),appId:'app.test',width:100,height:100,tree:'',elements:[
   {id:'0',packageName:'system.ui',text:'clock',description:'',resourceId:'clock',className:'Text',clickable:false,bounds:[0,0,10,10]},
   {id:'1',packageName:'app.test',text:'',description:'',resourceId:'wrapper',className:'View',clickable:false,bounds:[0,0,100,100]},
   {id:'2',packageName:'app.test',text:'Search',description:'',resourceId:'search',className:'Button',clickable:true,bounds:[0,0,10,10]},
  ]};
  const result=sessions.publicObservation(obs,'r');assert.equal(result.totalElements,3);assert.deepEqual(result.elements.map(e=>e.id),['2']);assert.equal(obs.elements.length,3);
+});
+
+test('standalone screenshots use a new observation without reusing stale semantic targets',async()=>{
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-image-only-')));await store.init();
+ const device:Device={id:'image-only',name:'fixture',platform:'android',kind:'simulator',status:'device'};const requests:unknown[]=[];
+ const driver:Driver={device,launch:async()=>{},startCapture:async()=>async()=>[],act:async()=>{},observe:async options=>{
+  requests.push(options);const tree=options?.tree!==false;
+  return{id:id('obs'),deviceId:device.id,at:new Date().toISOString(),appId:'app.test',width:100,height:100,tree:'',treeError:tree?undefined:'Image only',elements:tree?[{id:'old-target',text:'Close',description:'',resourceId:'close',className:'Button',clickable:true,bounds:[0,0,20,20]}]:[],screenshot:!tree&&options?.screenshot?Buffer.from('fixture screenshot').toString('base64'):undefined};
+ }};
+ const sessions=new HostSessions(store,undefined,()=>driver);const created=await sessions.create(ProjectSchema.parse({id:'p',name:'p',appId:'app.test'}),device);
+ try{
+  const image=await sessions.observe(created.run.id,true,undefined,false);
+  assert.deepEqual(requests.at(-1),{screenshot:true,tree:false});assert.notEqual(image.id,created.observation.id);assert.deepEqual(image.elements,[]);assert.ok(image.screenshot);assert.equal(image.treeError,'Image only');
+  assert.equal(sessions.get(created.run.id).observation?.id,image.id);assert.ok((await store.events(created.run.id)).some(e=>e.type==='observation'&&(e.data as any).id===image.id&&(e.data as any).screenshot));
+  const count=requests.length;await assert.rejects(sessions.observe(created.run.id,false,undefined,false),/screenshot=true/);assert.equal(requests.length,count);
+ }finally{await sessions.cancel(created.run.id);}
+});
+
+test('missing checkpoint images block visual acceptance in both executor modes',async()=>{
+ for(const executionMode of ['external','managed'] as const){
+  const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-missing-visual-')));await store.init();let reviewed=0;
+  const device:Device={id:'missing-'+executionMode,name:'fixture',platform:'android',kind:'simulator',status:'device'};
+  const driver:Driver={device,launch:async()=>{},startCapture:async()=>async()=>[],act:async()=>{},observe:async()=>({id:id('obs'),deviceId:device.id,at:new Date().toISOString(),appId:'app.test',width:100,height:100,tree:'',elements:[],warnings:['UI changed; screenshot discarded']})};
+  const sessions=new HostSessions(store,async(_run,_project,check)=>{reviewed++;return{checkId:check.id,description:check.description,verdict:'passed',reason:'must not run without an image',evidenceIds:[]};},()=>driver);
+  const checks=[CheckSchema.parse({id:'visual',kind:'visual',description:'Header matches reference',phase:'final',requiresMock:false})];
+  const created=await sessions.create(ProjectSchema.parse({id:'p',name:'p',appId:'app.test'}),device,checks,undefined,undefined,false,false,{executionMode});
+  try{
+   const run=await sessions.finish(created.run.id);assert.equal(run.verdict,'blocked');assert.equal(reviewed,0);assert.match(run.results[0]!.checks[0]!.reason!,/Visual evidence missing/);
+   assert.equal((await store.events(created.run.id)).filter(e=>e.type==='visual_review_required').length,0);
+  }finally{await sessions.close();}
+ }
 });
 
 test('foreground loss pauses a batch with read-only device evidence and no action replay',async()=>{
@@ -101,7 +132,7 @@ test('foreground loss pauses a batch with read-only device evidence and no actio
 });
 
 test('cold launch postpones its tree but the first checkpoint always takes a new semantic observation',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-cold-tree-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-cold-tree-')));await store.init();
  const device:Device={id:'cold',name:'cold',platform:'android',kind:'physical',status:'device'};const trees:boolean[]=[];
  const driver:Driver={device,launch:async()=>{},observe:async options=>{const tree=options?.tree!==false;trees.push(tree);return{id:id('obs'),deviceId:'cold',at:new Date().toISOString(),appId:'app.test',width:100,height:200,tree:'',treeError:tree?undefined:'not collected',elements:tree?[{id:'e',text:'ready',description:'',resourceId:'',className:'Text',clickable:false,bounds:[0,0,100,50]}]:[]}},act:async()=>{},startCapture:async()=>async()=>[]};
  const {CheckSchema}=await import('../contracts.js');
@@ -111,7 +142,7 @@ test('cold launch postpones its tree but the first checkpoint always takes a new
 });
 
 test('evidence write failure cannot prevent driver close and device release',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-cleanup-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-cleanup-')));await store.init();
  const device:Device={id:'cleanup',name:'test',platform:'android',kind:'simulator',status:'device'};let closed=false;
  const driver:Driver={device,launch:async()=>{},observe:async()=>({id:id('obs'),deviceId:device.id,at:new Date().toISOString(),appId:'app.test',width:100,height:100,tree:'',elements:[]}),act:async()=>{},startCapture:async()=>async()=>[],close:async()=>{closed=true}};
  const sessions=new HostSessions(store,undefined,()=>driver);const created=await sessions.create(ProjectSchema.parse({id:'p',name:'p',appId:'app.test'}),device);
@@ -122,7 +153,7 @@ test('evidence write failure cannot prevent driver close and device release',asy
 });
 
 test('reconnection verifies frozen App identity and never replays a failed action',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-recover-')));await store.init();const device:Device={id:'recover-device',name:'test',platform:'android',kind:'simulator',status:'device'};
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-recover-')));await store.init();const device:Device={id:'recover-device',name:'test',platform:'android',kind:'simulator',status:'device'};
  let version=1,reconnections=0,actions=0;
  const driver:Driver={device,appIdentity:async()=>({version}),reconnect:async()=>{reconnections++},launch:async()=>{},observe:async()=>({id:id('obs'),deviceId:device.id,at:new Date().toISOString(),appId:'app.test',width:100,height:200,tree:'',elements:[]}),act:async()=>{actions++;throw Error('transport interrupted; outcome unknown')},startCapture:async()=>async()=>[]};
  const project=ProjectSchema.parse({id:'p',name:'p',appId:'app.test'});await store.put('projects','p',project);
@@ -134,7 +165,7 @@ test('reconnection verifies frozen App identity and never replays a failed actio
 test('Android tap relocates once only when the driver proves that no input was dispatched',async()=>{
  const {TargetChangedError}=await import('@vela/device/integration');
  for(const uncertain of [false,true]){
-  const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-relocate-')));await store.init();
+  const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-relocate-')));await store.init();
   const device:Device={id:'relocate-'+uncertain,name:'fixture',platform:'android',kind:'simulator',status:'device'};let attempts=0,inputs=0,moved=false;const observed:string[]=[];
   const driver:Driver={device,launch:async()=>{},observe:async()=>({id:id('obs'),deviceId:device.id,at:new Date().toISOString(),appId:'app.test',width:100,height:100,tree:'',elements:[{id:'target',text:'广告',description:'',resourceId:'',className:'Text',clickable:true,enabled:true,visible:true,bounds:[moved?30:10,10,80,40]}]}),act:async(_action,observation)=>{attempts++;observed.push(observation.id);if(attempts===1){moved=true;if(uncertain){inputs++;throw Error('transport outcome unknown');}throw new TargetChangedError('Target moved or is ambiguous, disabled or hidden');}inputs++;},startCapture:async()=>async()=>[]};
   const sessions=new HostSessions(store,undefined,()=>driver);const created=await sessions.create(ProjectSchema.parse({id:'p',name:'p',appId:'app.test'}),device);
@@ -143,7 +174,7 @@ test('Android tap relocates once only when the driver proves that no input was d
 });
 
 test('debug rule switching is isolated from fixed runs and retains the active version on failure',async()=>{
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-debug-')));await store.init();
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-debug-')));await store.init();
  const device:Device={id:'debug-fixture',name:'test',platform:'android',kind:'simulator',status:'device'};
  let launches=0,captures=0;
  const driver:Driver={device,launch:async()=>{launches++},observe:async()=>({id:id('obs'),deviceId:device.id,at:new Date().toISOString(),appId:'app.test',width:100,height:100,tree:'',elements:[]}),act:async()=>{},startCapture:async()=>{captures++;return async()=>[]}};
@@ -178,7 +209,7 @@ test('debug preview teardown keeps the device leased until capture settles witho
 
 test('a missed Mock preserves bad outgoing request evidence and blocks dependent UI acceptance',async()=>{
  const {CheckSchema,RuleSchema}=await import('../contracts.js');const {createScenario}=await import('../scenarios.js');
- const store=new Store(await mkdtemp(path.join(os.tmpdir(),'mtest-input-gate-')));await store.init();const device:Device={id:'input-gate',name:'test',platform:'android',kind:'simulator',status:'device'};
+ const store=new Store(await mkdtemp(path.join(os.tmpdir(),'vela-input-gate-')));await store.init();const device:Device={id:'input-gate',name:'test',platform:'android',kind:'simulator',status:'device'};
  const driver:Driver={device,launch:async()=>{},observe:async()=>({id:id('obs'),deviceId:device.id,at:new Date().toISOString(),appId:'app.test',width:100,height:100,tree:'',elements:[],screenshot:Buffer.from('frame').toString('base64')}),act:async()=>{},startCapture:async()=>async()=>[]};
  const scene=createScenario('p','fixture',[RuleSchema.parse({id:'expected-rule',host:'api.test',path:'/view',body:{title:'fixture'}})]);
  const network={info:{proxy:{host:'127.0.0.1',port:1}},activate:async()=>{},snapshot:async()=>({scenarioId:scene.id,flows:[{id:'unmatched',scenarioId:scene.id,method:'POST',url:'https://api.test/view',startedAt:'now',status:200,requestJson:{aid:43},requestComplete:true,responseJson:{},complete:true}],inflight:0,droppedFlows:0,observedRequestsComplete:true}),stop:async()=>{}};

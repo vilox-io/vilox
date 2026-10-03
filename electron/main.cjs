@@ -8,17 +8,17 @@ const fileExports=new Map();
 app.setName('Vela');
 // LaunchServices may omit developer CLI locations; only this App and its children use this PATH.
 if(process.platform==='darwin')process.env.PATH=['/opt/homebrew/bin','/usr/local/bin',process.env.PATH||'/usr/bin:/bin:/usr/sbin:/sbin'].join(':');
-ipcMain.handle('mtest:choose-directory',async event=>{
+ipcMain.handle('vela:choose-directory',async event=>{
   if(!window||event.sender!==window.webContents||!backend||new URL(event.senderFrame.url).origin!==backend.url)throw Error('Unsupported caller');
   const value=await dialog.showOpenDialog(window,{properties:['openDirectory']});return value.canceled?null:value.filePaths[0];
 });
-ipcMain.handle('mtest:choose-file',async(event,kind)=>{
+ipcMain.handle('vela:choose-file',async(event,kind)=>{
   if(!window||event.sender!==window.webContents||!backend||new URL(event.senderFrame.url).origin!==backend.url)throw Error('Unsupported caller');
   if(!['apk','descriptor'].includes(kind))throw Error('Unsupported file type');
   const filters=kind==='apk'?[{name:'Android 测试包',extensions:['apk']}]:[{name:'Protobuf 描述文件',extensions:['pb','protoset','bin','json']}];
   const value=await dialog.showOpenDialog(window,{properties:['openFile'],filters});return value.canceled?null:value.filePaths[0];
 });
-ipcMain.handle('mtest:save-file-pull',async(event,input)=>{
+ipcMain.handle('vela:save-file-pull',async(event,input)=>{
   if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||!backend||new URL(event.senderFrame.url).origin!==backend.url)throw Error('Unsupported caller');
   if(closing)throw Error('Vela 正在关闭');
   if(!input||Object.keys(input).some(key=>!['runId','transferId'].includes(key))||!/^session_[a-f0-9]{16}$/.test(input.runId)||!/^transfer_[a-f0-9]{32}$/.test(input.transferId))throw Error('Invalid transfer identity');
@@ -33,7 +33,7 @@ ipcMain.handle('mtest:save-file-pull',async(event,input)=>{
     return await saveFilePull({backend,runId:input.runId,outcome,destination:selected.filePath,signal:abort.signal});
   }finally{fileExports.delete(key);settled();}
 });
-ipcMain.handle('mtest:cancel-file-pull-save',async(event,input)=>{
+ipcMain.handle('vela:cancel-file-pull-save',async(event,input)=>{
   if(!window||event.sender!==window.webContents||event.senderFrame!==window.webContents.mainFrame||!backend||new URL(event.senderFrame.url).origin!==backend.url)throw Error('Unsupported caller');
   if(!input||Object.keys(input).some(key=>!['runId','transferId'].includes(key))||!/^session_[a-f0-9]{16}$/.test(input.runId)||!/^transfer_[a-f0-9]{32}$/.test(input.transferId))throw Error('Invalid transfer identity');
   const active=fileExports.get(input.runId+':'+input.transferId);active?.abort.abort(Error('用户取消保存'));return{cancelRequested:!!active};
@@ -42,7 +42,7 @@ app.whenReady().then(async()=>{
   const {requireOops}=await import('@vela/cli/oops');
   await requireOops();
   process.env.VELA_DEVICE_ASSETS??=app.isPackaged?path.join(process.resourcesPath,'native-assets'):path.join(__dirname,'../packages/device/assets');
-  if(app.isPackaged){process.env.MTEST_NETWORK_BINARY=path.join(process.resourcesPath,'bin','mtest-network');process.env.MTEST_HELPER_APK=path.join(process.env.VELA_DEVICE_ASSETS,'mtest-helper.apk');}
+  if(app.isPackaged){process.env.VELA_NETWORK_BINARY=path.join(process.resourcesPath,'bin','vela-network');process.env.VELA_HELPER_APK=path.join(process.env.VELA_DEVICE_ASSETS,'vela-helper.apk');}
   const {startServer}=await import('../dist/server.js');
   const {runtimeIdentity}=await import('../dist/runtime-identity.js');
   const root=process.env.VELA_HOME||path.join(os.homedir(),'.vela');
@@ -53,11 +53,11 @@ app.whenReady().then(async()=>{
     const response=await fetch(existing.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+existing.token,'Content-Type':'application/json'},body:JSON.stringify({method:'service.info'}),signal:AbortSignal.timeout(1500)});
     liveService=true;
     const info=await response.json();
-    if(!response.ok||info.product?.apiVersion!==4||info.buildId!==await runtimeIdentity()){const error=new Error('已有旧版 Vela 正在使用当前工作空间。请先退出旧版，再打开新版。');error.code='MTEST_VERSION_MISMATCH';throw error;}
+    if(!response.ok||info.product?.apiVersion!==4||info.buildId!==await runtimeIdentity()){const error=new Error('已有旧版 Vela 正在使用当前工作空间。请先退出旧版，再打开新版。');error.code='VELA_VERSION_MISMATCH';throw error;}
     const [remotePage,localPage]=await Promise.all([fetch(existing.url+'/',{signal:AbortSignal.timeout(1500)}).then(r=>r.text()),fs.readFile(path.join(__dirname,'../web-dist/index.html'),'utf8')]);
-    if(remotePage!==localPage){const error=new Error('已有不同版本的 Vela 正在使用当前工作空间。请先退出旧版，再打开新版。');error.code='MTEST_VERSION_MISMATCH';throw error;}
+    if(remotePage!==localPage){const error=new Error('已有不同版本的 Vela 正在使用当前工作空间。请先退出旧版，再打开新版。');error.code='VELA_VERSION_MISMATCH';throw error;}
     backend={url:existing.url,token:existing.token,launchUrl:existing.url+'/#token='+existing.token,close:async()=>{}};
-  }catch(error){if(liveService||error.code==='MTEST_VERSION_MISMATCH')throw error;backend=await startServer(root);}
+  }catch(error){if(liveService||error.code==='VELA_VERSION_MISMATCH')throw error;backend=await startServer(root);}
   window=new BrowserWindow({width:1380,height:930,minWidth:1000,minHeight:720,title:'Vela · 哔哩哔哩智能验证',backgroundColor:'#f7f8fa',webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});
   window.webContents.setWindowOpenHandler(({url})=>{if(url.startsWith('https://'))shell.openExternal(url);return{action:'deny'};});
   window.webContents.on('will-navigate',(event,url)=>{if(new URL(url).origin!==backend.url)event.preventDefault();});
