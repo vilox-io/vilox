@@ -34,7 +34,7 @@ export function validatePendingAppFilePullOutcomes(raw:unknown,scope:Scope){
  * process or replays a transfer. A dead PID is not revocation evidence. */
 export class AppFilePullStore {
  readonly directory:string;
- constructor(readonly scope:Scope,root=process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks')){this.directory=path.join(root,'file-pulls',hash(JSON.stringify([scope.platform,scope.deviceId,scope.appId])));}
+ constructor(readonly scope:Scope,root=process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks')){this.directory=path.join(root,'file-pulls',hash(JSON.stringify([scope.platform,scope.deviceId,scope.appId])));}
  private serial<T>(run:()=>Promise<T>){const promise=(tails.get(this.directory)??Promise.resolve()).catch(()=>{}).then(run);tails.set(this.directory,promise);void promise.finally(()=>{if(tails.get(this.directory)===promise)tails.delete(this.directory);}).catch(()=>{});return promise;}
  private location(id:string){return path.join(this.directory,AppFileTransferId.parse(id));}
  private async sync(directory:string){const handle=await open(directory,constants.O_RDONLY|constants.O_NOFOLLOW);try{await handle.sync();}finally{await handle.close();}}

@@ -1,11 +1,11 @@
-package dev.mtest.helper;
+package dev.vela.helper;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.Intent;
 import android.app.KeyguardManager;
 import android.os.PowerManager;
-import dev.mtest.helper.artemis.HierarchyDumper;
+import dev.vela.helper.artemis.HierarchyDumper;
 import android.graphics.Point;
 import android.graphics.Path;
 import android.graphics.Rect;
@@ -39,7 +39,7 @@ import org.json.JSONObject;
 /** Bounded local device service. Actions require the last fresh snapshot and an explicit target. */
 public final class TreeService extends AccessibilityService {
     private static final int COLLECTOR_REVISION = 24;
-    private static final String SOCKET_NAME = "mtest_a11y_v1";
+    private static final String SOCKET_NAME = "vela_a11y_v1";
     private static volatile boolean listening;
     private static final AtomicReference<TreeService> socketOwner = new AtomicReference<>();
     static boolean isListening() { return listening; }
@@ -145,10 +145,10 @@ public final class TreeService extends AccessibilityService {
         info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
         setServiceInfo(info);
         reader = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
-            r -> { Thread t = new Thread(r, "mtest-tree-reader"); t.setDaemon(true); return t; });
+            r -> { Thread t = new Thread(r, "vela-tree-reader"); t.setDaemon(true); return t; });
         connections = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, new SynchronousQueue<>(),
-            r -> { Thread t = new Thread(r, "mtest-client"); t.setDaemon(true); return t; });
-        deadlines = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "mtest-client-deadline"); t.setDaemon(true); return t; });
+            r -> { Thread t = new Thread(r, "vela-client"); t.setDaemon(true); return t; });
+        deadlines = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "vela-client-deadline"); t.setDaemon(true); return t; });
         running = true;
         final long sessionGeneration = ++generation;
         final ThreadPoolExecutor sessionReader = reader;
@@ -173,7 +173,7 @@ public final class TreeService extends AccessibilityService {
                                 // A socket read/write must never retain the only health entrypoint.
                                 deadline = sessionDeadlines.schedule(() -> { try { client.close(); } catch (Exception ignored) {} }, 6200, TimeUnit.MILLISECONDS);
                                 serve(client, sessionReader);
-                            } catch (Exception e) { Log.w("MTestCollector", "client_transport_failed:" + e.getClass().getSimpleName()); }
+                            } catch (Exception e) { Log.w("VelaCollector", "client_transport_failed:" + e.getClass().getSimpleName()); }
                             finally { if (deadline != null) deadline.cancel(false); try { client.close(); } catch (Exception ignored) {} clients.remove(client); }
                         });
                     } catch (RejectedExecutionException e) { clients.remove(client); try { client.close(); } catch (Exception ignored) {} }
@@ -181,7 +181,7 @@ public final class TreeService extends AccessibilityService {
             } catch (Exception e) {
                 if (running && generation == sessionGeneration) {
                     failed = true;
-                    Log.w("MTestCollector", "listener_failed", e);
+                    Log.w("VelaCollector", "listener_failed", e);
                 }
             }
             finally {
@@ -204,7 +204,7 @@ public final class TreeService extends AccessibilityService {
                     }
                 }
             }
-        }, "mtest-tree-socket");
+        }, "vela-tree-socket");
         listener.setDaemon(true); listener.start();
     }
     private void serve(LocalSocket client, ThreadPoolExecutor sessionReader) throws Exception {

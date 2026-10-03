@@ -1,4 +1,4 @@
-package dev.mtest.helper;
+package dev.vela.helper;
 
 import android.graphics.Rect;
 import android.os.SystemClock;

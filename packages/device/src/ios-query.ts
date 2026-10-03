@@ -24,7 +24,7 @@ export async function iosAbsent(call:Call,selector:Selector):Promise<boolean>{
    const uuid=candidate['element-6066-11e4-a52e-4f735466cecf']??candidate.ELEMENT;
    if(typeof uuid!=='string')throw Error('Missing XCTest query identity');
    let raw:any,secureIdentityFallback=false;
-   try{raw=await call('GET',`/mtest/element/${encodeURIComponent(uuid)}/value`);}
+   try{raw=await call('GET',`/vela/element/${encodeURIComponent(uuid)}/value`);}
    catch{
     // The native endpoint deliberately refuses secure values. Its standard name
     // endpoint still identifies the native type without exposing a value.

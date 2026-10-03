@@ -1,11 +1,11 @@
 # 手机执行层决策
 
-本决策替代之前“先让用户安装完整 Portal”的建议。用户目标是独立的广告测试产品；运行体验应为一个 MTest Mac App 和必要的 MTest 手机助手。
+本决策替代之前“先让用户安装完整 Portal”的建议。用户目标是独立的广告测试产品；运行体验应为一个 Vela Mac App 和必要的 Vela 手机助手。
 
 ## 最终选择
 
-- MTest 自己负责广告场景契约、网关 Mock、case、调度、判定、报告和证据；不依赖哥布林 Agent、任务系统或旧测试仓库。
-- Android 默认设备端是独立的 **MTest Device Helper**。复用/裁剪哥布林 AndroidHelper 的常驻 AccessibilityService 和树序列化核心，形成自身包、协议与版本；不把整个哥布林 APK 简单改名分发。
+- Vela 自己负责广告场景契约、网关 Mock、case、调度、判定、报告和证据；不依赖哥布林 Agent、任务系统或旧测试仓库。
+- Android 默认设备端是独立的 **Vela Device Helper**。复用/裁剪哥布林 AndroidHelper 的常驻 AccessibilityService 和树序列化核心，形成自身包、协议与版本；不把整个哥布林 APK 简单改名分发。
 - 第一版保留取树、窗口/尺寸/旋转状态、目标身份与采集时间；输入仍走真实系统触摸，截图/录屏按需。无需完整代理切换 UI、哥布林仪表盘或其他不属于本助手范围的功能。
 - KNTR 已内置的 GoblinX SDK 作为可选增强适配器，提供更丰富的 Compose/View 树、播放器和调试状态。没有这个 SDK 的包也应能测。App 内 OnClick 不能替代热区/遮挡/坐标上报的真实触摸验收。
 - Portal 保留为可选兼容驱动，不作为默认安装要求。之前已下载的 Portal APK 未安装，安装请求不再作为当前下一步。
@@ -17,7 +17,7 @@
 `devicekit/android/app/src/main/java/com/bilibili/goblinx/ViewTreeAccessibilityService.kt` 与 `ViewTreeSerializer.kt` 已有较小的常驻 LocalSocket 读树核心；完整 APK 另外带代理切换和多项工具，本产品只需受控的小部分。
 
 Portal 源码审计版本 `d4cb7d6657385488239812e776df584f890e32fd`：
-`ApiHandler.getStateFull` 聚合树与手机状态；`A11yReadGate` 以超时、单个键共享进行中读取、有限线程池控制卡死，降级结果带 `degraded`、`snapshotAgeMs`。这些思路值得吸收，但旧快照不能作为新鲜点击或验收证据。完整 Portal 的反向连接、文件与通知等功能不属于 MTest 当前手机助手范围。
+`ApiHandler.getStateFull` 聚合树与手机状态；`A11yReadGate` 以超时、单个键共享进行中读取、有限线程池控制卡死，降级结果带 `degraded`、`snapshotAgeMs`。这些思路值得吸收，但旧快照不能作为新鲜点击或验收证据。完整 Portal 的反向连接、文件与通知等功能不属于 Vela 当前手机助手范围。
 
 源码 HEAD 不等于此前下载的 v0.7.25 APK 内容已逐项对应；本次未安装或运行这个 APK。
 
@@ -32,11 +32,11 @@ Portal 源码审计版本 `d4cb7d6657385488239812e776df584f890e32fd`：
 
 ## 当前实现状态
 
-独立 `dev.mtest.helper` 0.1.0 已构建、签名并安装到本轮选定的 Vivo；检测到设备持有人已开启无障碍服务。Mac 打包包含相同 APK 与哈希清单。
+独立 `dev.vela.helper` 0.1.0 已构建、签名并安装到本轮选定的 Vivo；检测到设备持有人已开启无障碍服务。Mac 打包包含相同 APK 与哈希清单。
 
 助手现在提供带快照身份校验的界面读取、点击、滑动、长按、双击和文本填充；不包含代理或 App 内业务回调接口。使用自己的协议和包名，复用了 GoblinX 的常驻服务/树序列化实现模式，来源记录在 `android-helper/PROVENANCE.md`。本地 SDK 工具即可构建，不需要下载整套 Goblin/Portal 运行环境。
 
-主机端已有 MTest/Goblin/Portal/system 兼容适配；匹配 requestId、协议、时间跨度、屏幕尺寸、快照身份后才接受 MTest 快照，不再另抓窗口信息。42 项 Node 回归测试通过；真实手机已返回 MTest 快照。刚启用时有失败降级，稳态小样本语义观察57～330ms；不能等同于完整测试耗时。
+主机端已有 Vela/Goblin/Portal/system 兼容适配；匹配 requestId、协议、时间跨度、屏幕尺寸、快照身份后才接受 Vela 快照，不再另抓窗口信息。42 项 Node 回归测试通过；真实手机已返回 Vela 快照。刚启用时有失败降级，稳态小样本语义观察57～330ms；不能等同于完整测试耗时。
 
 KNTR SDK 增强适配器仍未实现。广告场景契约和跨接口事件验收也未因设备助手完成而自动完成。最新真机 case 结果另见本轮验收记录。
 

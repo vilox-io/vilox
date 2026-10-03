@@ -18,9 +18,9 @@ Artifact tested: [`Vela.app`](../../../work/vela-enterprise-goal/desktop-package
 
 ## Packaged layout and evidence
 
-- `Contents/Resources/native-assets` is the shared external asset root; `@vela/device/assets` is excluded from `app.asar`. `bin/mtest-network` remains a separate resource.
+- `Contents/Resources/native-assets` is the shared external asset root; `@vela/device/assets` is excluded from `app.asar`. `bin/vela-network` remains a separate resource.
 - The staged allowlist contains **265 files**; the packaged native tree contains **266**, including `inventory.json`. File paths, sizes, and SHA-256 hashes matched.
-- Included assets: Android helper APK/metadata, simulator-only MTest bridge products, simulator WDA, Harmony `aarch64` and `x86_64` drivers, and six upstream notices/provenance files.
+- Included assets: Android helper APK/metadata, simulator-only Vela bridge products, simulator WDA, Harmony `aarch64` and `x86_64` drivers, and six upstream notices/provenance files.
 - Android APK SHA-256: `ca9b2c9e567d7df04fc90e5789ba4bc15b3a948185d19f72720b165355b39f3f`.
 - Both simulator runner executables contain `arm64` and `x86_64` slices. Their `.xctestrun` metadata and simulator product locations are present in the staged inventory.
 - Harmony ELF machine IDs are `183` (`aarch64`) and `62` (`x86_64`); both binaries match their metadata hashes.
@@ -40,7 +40,7 @@ The `.app` was produced by the earlier package acceptance run recorded in the ou
 
 ## Limitations
 
-- No physical device, Android emulator, or iOS simulator was used. A parent-owned CoreSimulator/MTestBridgeHost process was already running; it was not used, launched, or stopped by these checks. Inventory validation does not establish device-runtime acceptance.
+- No physical device, Android emulator, or iOS simulator was used. A parent-owned CoreSimulator/VelaBridgeHost process was already running; it was not used, launched, or stopped by these checks. Inventory validation does not establish device-runtime acceptance.
 - The directory artifact is unsigned, was not notarized, and was not deployed.
 - The earlier build emitted non-blocking Vite large-chunk and missing-package-author warnings; packaging and acceptance completed successfully.
 

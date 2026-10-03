@@ -1,4 +1,4 @@
-package dev.mtest.helper;
+package dev.vela.helper;
 
 import android.app.Activity;
 import android.content.ComponentName;

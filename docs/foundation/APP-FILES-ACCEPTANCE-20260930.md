@@ -43,7 +43,7 @@ Go1.27.1 标准库 os.OpenRoot 为描述符级边界。根身份由平台独立�
 最终报告均 passed/closed=true、cleanupErrors=[]：
 
 - Android `android-cache-native-1790792869232/report.json`：emulator-5560 当前 user0；现有 Compose Demo dev.vela.demo.compose 可 debug，UID10195。准确语法 run-as APP --user USER。shell 所有 /data/local/tmp helper 无法以 App 执行，采用明确的临时 code_cache 工具准备，hash 核对后运行；列表和工具前1024字节/hash吻合，结构化 traversal 拒绝，远端 PID 退出、精确非递归清理。dev.vela.demo 不可 debug 仍拒绝。没有写入真实 Bilibili 容器。产品读取不得隐式写入工具，后续需显式准备生命周期。
-- iOS `ios-native-1790792869184/report.json`：C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4 / dev.mtest.bridge.host；simctl get_app_container 的 data 根，经 bigint lstat UID/dev/inode 核对。受控 Library/Caches 夹具包含二进制、Unicode 和 shell 元字符文件名；截断/hash、逃逸/FIFO/traversal、前后同一容器4阶段通过，逐个 unlink/rmdir 清理。
+- iOS `ios-native-1790792869184/report.json`：C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4 / dev.vela.bridge.host；simctl get_app_container 的 data 根，经 bigint lstat UID/dev/inode 核对。受控 Library/Caches 夹具包含二进制、Unicode 和 shell 元字符文件名；截断/hash、逃逸/FIFO/traversal、前后同一容器4阶段通过，逐个 unlink/rmdir 清理。
 - Harmony `harmony-native-1790792869185/report.json`：127.0.0.1:5555 / dev.vela.demo；官方 hdc shell -b 调试上下文和 mountinfo 共同确认 EL2 base，实际根 UID20020073，工具进程 UID2000。dataDir 仍为空，但官方调试目录和挂载证据提供已验证替代路径；未猜测全局 App 路径。根原有 mode777，无权限修改；工具和 Demo 缓存夹具按 hash 精确清理。EL1/数据库/其他数据区域未通过。HDC 官方源码获取因 DNS 失败，不能声称已检查其源码实现。
 
 ## 失败保留和下一步

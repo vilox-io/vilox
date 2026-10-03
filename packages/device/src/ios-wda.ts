@@ -14,7 +14,7 @@ import {existsSync,openSync,closeSync} from 'node:fs';import path from 'node:pat
 import {roleFor} from './roles.js';
 import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError} from './errors.js';import {resolveFresh,selectElements,type Selector} from './locator.js';import {sameTargetRegion} from './pixels.js';import {id} from './identity.js';import {startIosSimulatorCapture,iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';
 const exec=promisify(execFile),sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
-function products(device:Pick<Device,'kind'>){return path.join(process.env.MTEST_IOS_WDA_ROOT??nativeAsset('ios-wda'),device.kind);}
+function products(device:Pick<Device,'kind'>){return path.join(process.env.VELA_IOS_WDA_ROOT??nativeAsset('ios-wda'),device.kind);}
 export async function wdaAvailable(kind:Device['kind']){try{const root=products({kind}),m=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));await access(path.join(root,'Products',m.xctestrun));return true;}catch{return false;}}
 export function physicalIosDevices(data:any,available:boolean):Device[]{return(data?.result?.devices??[]).filter((d:any)=>d.hardwareProperties?.reality==='physical'&&d.hardwareProperties?.platform==='iOS'&&d.hardwareProperties?.udid).map((d:any)=>({id:d.hardwareProperties.udid,name:d.deviceProperties?.name??'iPhone',platform:'ios',kind:'physical',status:d.connectionProperties?.tunnelState==='connected'&&d.connectionProperties?.pairingState==='paired'?(available?'device':'driver_unavailable'):'offline'}));}
 export async function resolvePhysicalIos(data:any,available:boolean,details:(id:string)=>Promise<any>):Promise<Device[]>{
@@ -71,8 +71,8 @@ export function wdaElements(tree:any):Element[]{
 export interface WdaTransport {call(method:string,route:string,body?:unknown,signal?:AbortSignal):Promise<any>;close():Promise<void>}
 class ManagedWda implements WdaTransport{
  constructor(private url:string,private token:string,private runner:ChildProcess,private forward:ChildProcess|undefined,readonly diagnostics:string){}
- async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(this.runner.exitCode!==null||this.runner.signalCode!==null)throw Error('iOS runner exited; no replay');let response:Response;try{response=await fetch(this.url+route,{method,headers:{'Content-Type':'application/json','X-MTest-Token':this.token},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(25000)]):AbortSignal.timeout(25000)});}catch{throw Error('iOS transport outcome unknown; no automatic replay');}const raw=await response.text();let data:any;try{data=JSON.parse(raw);}catch{throw Error(`iOS HTTP ${response.status}: invalid response`);}if(!response.ok||data.value?.error)throw Error('iOS '+(data.value?.error??response.status)+': '+(data.value?.message??'request failed'));return data;}
- async close(){try{await fetch(this.url+'/wda/shutdown',{headers:{'X-MTest-Token':this.token},signal:AbortSignal.timeout(2000)});}catch{}
+ async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(this.runner.exitCode!==null||this.runner.signalCode!==null)throw Error('iOS runner exited; no replay');let response:Response;try{response=await fetch(this.url+route,{method,headers:{'Content-Type':'application/json','X-Vela-Token':this.token},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(25000)]):AbortSignal.timeout(25000)});}catch{throw Error('iOS transport outcome unknown; no automatic replay');}const raw=await response.text();let data:any;try{data=JSON.parse(raw);}catch{throw Error(`iOS HTTP ${response.status}: invalid response`);}if(!response.ok||data.value?.error)throw Error('iOS '+(data.value?.error??response.status)+': '+(data.value?.message??'request failed'));return data;}
+ async close(){try{await fetch(this.url+'/wda/shutdown',{headers:{'X-Vela-Token':this.token},signal:AbortSignal.timeout(2000)});}catch{}
   for(const process of [this.runner,this.forward]){if(!process||process.exitCode!==null||process.signalCode!==null)continue;process.kill('SIGTERM');await Promise.race([new Promise<void>(r=>process.once('exit',()=>r())),sleep(3000)]);if(process.exitCode===null&&process.signalCode===null)throw Error('iOS owned process still running; device lease retained');}
  }
 }
@@ -83,7 +83,7 @@ async function installationInfo(device:Device,app:string){
  const apps=JSON.parse((await exec('xcrun',['devicectl','device','info','apps','--device',device.id,'--json-output','-'],{timeout:15000,maxBuffer:4*1024*1024})).stdout);
  return{bundleId:info.CFBundleIdentifier,hash,url:apps.result?.apps?.find((a:any)=>a.bundleIdentifier===info.CFBundleIdentifier)?.url};
 }
-function installationFile(device:Device){return path.join(process.env.MTEST_IOS_INSTALL_STATE??path.join(os.homedir(),'.mtest/ios-runner-installations'),createHash('sha256').update(device.id).digest('hex')+'.json');}
+function installationFile(device:Device){return path.join(process.env.VELA_IOS_INSTALL_STATE??path.join(os.homedir(),'.vela/ios-runner-installations'),createHash('sha256').update(device.id).digest('hex')+'.json');}
 /** Records a runner installed and verified by an explicit preparation workflow. */
 export async function recordIosInstallation(device:Device,app:string){const info=await installationInfo(device,app);if(!info.url)throw Error('Runner is not installed');const file=installationFile(device);await mkdir(path.dirname(file),{recursive:true,mode:0o700});await writeFile(file,JSON.stringify(info),{mode:0o600});return{bundleId:info.bundleId,recorded:true};}
 async function preparePhysicalRunner(device:Device,app:string){const actual=await installationInfo(device,app);const saved=await readFile(installationFile(device),'utf8').then(x=>JSON.parse(x)).catch(()=>undefined);
@@ -91,11 +91,11 @@ async function preparePhysicalRunner(device:Device,app:string){const actual=awai
  await exec('xcrun',['devicectl','device','install','app','--device',device.id,app],{timeout:90000,maxBuffer:2*1024*1024});await recordIosInstallation(device,app);return actual.bundleId;
 }
 export async function startWda(device:Device):Promise<WdaTransport>{
- const root=path.resolve(products(device)),manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8')),work=await mkdtemp(path.join(os.tmpdir(),'mtest-wda-'));await chmod(work,0o700);
+ const root=path.resolve(products(device)),manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8')),work=await mkdtemp(path.join(os.tmpdir(),'vela-wda-'));await chmod(work,0o700);
  const port=await freePort(),token=randomUUID()+randomUUID(),source=path.join(root,'Products',manifest.xctestrun);
  const run=JSON.parse((await exec('plutil',['-convert','json','-o','-',source])).stdout);
  const rewrite=(value:any):any=>typeof value==='string'?value.replaceAll('__TESTROOT__',path.join(root,'Products')):Array.isArray(value)?value.map(rewrite):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,rewrite(v)])):value;
- const config=rewrite(run);let targets=0;const setEnv=(v:any)=>{if(!v||typeof v!=='object')return;if(v.TestBundlePath){v.EnvironmentVariables={...v.EnvironmentVariables,USE_PORT:String(port),USE_IP:'127.0.0.1',MTEST_WDA_TOKEN:token};targets++;}Object.values(v).forEach(x=>{if(x&&typeof x==='object')setEnv(x)});};setEnv(config);if(!targets)throw Error('No XCTest target found in WDA build');
+ const config=rewrite(run);let targets=0;const setEnv=(v:any)=>{if(!v||typeof v!=='object')return;if(v.TestBundlePath){v.EnvironmentVariables={...v.EnvironmentVariables,USE_PORT:String(port),USE_IP:'127.0.0.1',VELA_WDA_TOKEN:token};targets++;}Object.values(v).forEach(x=>{if(x&&typeof x==='object')setEnv(x)});};setEnv(config);if(!targets)throw Error('No XCTest target found in WDA build');
  if(device.kind==='physical'){
    const prepare=async(v:any):Promise<void>=>{if(!v||typeof v!=='object')return;if(v.TestBundlePath){
      const app=v.TestHostPath,bundlePath=v.TestBundlePath;
@@ -112,7 +112,7 @@ export async function startWda(device:Device):Promise<WdaTransport>{
  let error:Error|undefined;runner.on('error',e=>{error=e;});let forward:ChildProcess|undefined;
  if(device.kind==='physical'){forward=spawn('iproxy',['-u',device.id,'-l','-s','127.0.0.1',`${port}:${port}`],{stdio:'ignore'});forward.on('error',e=>{error=e;});}
  const transport=new ManagedWda(`http://127.0.0.1:${port}`,token,runner,forward,diagnostics);
- try{const deadline=Date.now()+90000;while(Date.now()<deadline){if(error||runner.exitCode!==null||runner.signalCode!==null||forward?.exitCode!=null)break;try{const r=await fetch(`http://127.0.0.1:${port}/status`,{headers:{'X-MTest-Token':token},signal:AbortSignal.timeout(1500)});const json:any=await r.json();if(r.ok&&json.value?.ready===true)return transport;}catch{}await sleep(300);}throw Error('iOS runner not ready: '+(error?.message??(await readFile(diagnostics,'utf8')).slice(-2000)));}catch(e){await transport.close();throw e;}
+ try{const deadline=Date.now()+90000;while(Date.now()<deadline){if(error||runner.exitCode!==null||runner.signalCode!==null||forward?.exitCode!=null)break;try{const r=await fetch(`http://127.0.0.1:${port}/status`,{headers:{'X-Vela-Token':token},signal:AbortSignal.timeout(1500)});const json:any=await r.json();if(r.ok&&json.value?.ready===true)return transport;}catch{}await sleep(300);}throw Error('iOS runner not ready: '+(error?.message??(await readFile(diagnostics,'utf8')).slice(-2000)));}catch(e){await transport.close();throw e;}
 }
 const quoted=(s:string)=>'"'+s.replaceAll('\\','\\\\').replaceAll('"','\\"').replaceAll('\n','\\n')+'"';
 export class IosDriver implements Driver{
@@ -163,7 +163,7 @@ export class IosDriver implements Driver{
   const absenceProof=options.query&&await iosAbsent((method,route,body)=>this.call(method,this.route(route),body),options.query)?{selector:options.query,source:'xctest-native-query' as const}:undefined;
   const finalApp=await this.call('GET',this.route('/wda/activeAppInfo'));if(finalApp.bundleId!==active.bundleId)throw Error('Foreground changed during observation');const png=screenshot?Buffer.from(screenshot,'base64'):undefined;
   const safeTree=redactWdaTree(tree??{});
-  return{absenceProof,visibilityModel:'per-node',id:id('obs'),deviceId:this.device.id,appId:active.bundleId,at:new Date().toISOString(),width:size.width,height:size.height,tree:JSON.stringify(safeTree),treeFormat:'json',treeSource:'mtest-wda',treeComplete:false,treeScope:'target-app-xctest-snapshot',elements:tree?wdaElements(safeTree):[],screenshot,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings:{totalMs:performance.now()-started}};
+  return{absenceProof,visibilityModel:'per-node',id:id('obs'),deviceId:this.device.id,appId:active.bundleId,at:new Date().toISOString(),width:size.width,height:size.height,tree:JSON.stringify(safeTree),treeFormat:'json',treeSource:'vela-wda',treeComplete:false,treeScope:'target-app-xctest-snapshot',elements:tree?wdaElements(safeTree):[],screenshot,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings:{totalMs:performance.now()-started}};
  }
  private async find(target:Element){const type='XCUIElementType'+target.className;const terms=[`type == ${quoted(type)}`,`label == ${quoted(target.description)}`];if(target.resourceId)terms.push(`name == ${quoted(target.resourceId)}`);const candidates=await this.call('POST',this.route('/elements'),{using:'predicate string',value:terms.join(' AND ')});const matched:string[]=[];
   for(const candidate of candidates){const uuid=candidate['element-6066-11e4-a52e-4f735466cecf']??candidate.ELEMENT;if(!uuid)continue;const r=await this.call('GET',this.route(`/element/${uuid}/rect`));if([r.x,r.y,r.x+r.width,r.y+r.height].every((n,i)=>Math.abs(n-target.bounds[i]!)<4))matched.push(uuid);}
@@ -195,7 +195,7 @@ export class IosDriver implements Driver{
    // WDA's dragfromtoforduration holds first, then drags at XCTest's speed.
    // A W3C pointer move makes durationMs the actual motion duration instead.
    const point=(x:number,y:number)=>({x:Math.min(fresh.width-1,Math.round(x*fresh.width)),y:Math.min(fresh.height-1,Math.round(y*fresh.height))});
-   await this.call('POST',this.route('/actions'),{actions:[{type:'pointer',id:'mtest-touch',parameters:{pointerType:'touch'},actions:[
+   await this.call('POST',this.route('/actions'),{actions:[{type:'pointer',id:'vela-touch',parameters:{pointerType:'touch'},actions:[
     {type:'pointerMove',duration:0,origin:'viewport',...point(action.fromX,action.fromY)},
     {type:'pointerDown',button:0},
     {type:'pointerMove',duration:action.durationMs,origin:'viewport',...point(action.toX,action.toY)},

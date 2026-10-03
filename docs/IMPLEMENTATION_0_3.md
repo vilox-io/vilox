@@ -1,8 +1,8 @@
-# MTest 0.3 implementation ledger
+# Vela 0.3 implementation ledger
 
 Scope: independent Bilibili Android workbench; replace Hassan/bmitmproxy/gradation_air workflows. Current Codex GPT implements. User selected local verification only; do not operate connected Huawei or configure its proxy. No commit/push authorization.
 
-Baseline: main @ 2cf3ac5b35f45f7956cdfaf76ddc1faa74d53975; extensive existing changes preserved. Source hashes recorded outside repository in work/mtest-implementation-20260927/before.json.
+Baseline: main @ 2cf3ac5b35f45f7956cdfaf76ddc1faa74d53975; extensive existing changes preserved. Source hashes recorded outside repository in work/vela-implementation-20260927/before.json.
 
 Acceptance work:
 - [ ] Durable workspace: revisioned documents, folders/tags, immutable releases, atomic edits, persistent activity and conflict recovery.
@@ -14,4 +14,4 @@ Acceptance work:
 - [ ] Local checks: meaningful backend tests, typechecks, Go tests, build, actual desktop/browser workflow verification and package/source identity.
 - [ ] Device business acceptance: deferred by user; never count local checks as device validation.
 
-Architecture decisions and source audit: ../work/mtest-rethink-20260927/MTEST_PRODUCT_REDESIGN.md and ../work/mtest-visual-research-20260927/FINDINGS.md (relative to repository parent).
+Architecture decisions and source audit: ../work/vela-rethink-20260927/VELA_PRODUCT_REDESIGN.md and ../work/vela-visual-research-20260927/FINDINGS.md (relative to repository parent).

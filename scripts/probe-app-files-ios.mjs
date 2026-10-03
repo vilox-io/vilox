@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';import {execFile} from 'node:child_process';import {promisify} from 'node:util';import {mkdir,readFile,writeFile,symlink,unlink,rmdir,lstat} from 'node:fs/promises';import {createHash,randomUUID} from 'node:crypto';import path from 'node:path';
 import {DeviceLock} from '../packages/device/dist/lease.js';
 const repo=path.resolve(import.meta.dirname,'..'),output=path.resolve(repo,'../work/vela-enterprise-goal/app-files','ios-native-'+Date.now());await mkdir(output,{recursive:true,mode:0o700});
-const deviceId='C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',appId='dev.mtest.bridge.host',owner='files_'+randomUUID().replaceAll('-',''),lock=new DeviceLock(),exec=promisify(execFile),relative='Library/Caches/vela-'+owner,created=[];
+const deviceId='C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',appId='dev.vela.bridge.host',owner='files_'+randomUUID().replaceAll('-',''),lock=new DeviceLock(),exec=promisify(execFile),relative='Library/Caches/vela-'+owner,created=[];
 const report={deviceId,appId,scope:'Authoritative selected iOS Simulator Demo data container and owned synthetic fixture only. No Bilibili data, account, trust, physical targets or UI actions.',passed:false,closed:false,phases:[],cleanupErrors:[]};let container,rootId,directoryMade=false;
 const lookup=async()=>(await exec('xcrun',['simctl','get_app_container',deviceId,appId,'data'],{timeout:5000})).stdout.trim();
 try{

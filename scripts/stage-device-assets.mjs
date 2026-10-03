@@ -13,13 +13,14 @@ const source=path.join(root,'bin');
 const target=path.join(packageDir,'assets');
 if(process.env.VELA_INCLUDE_HARMONY_TESTKIT!==undefined)
   throw Error('Harmony TestKit HAP is not a product asset; remove VELA_INCLUDE_HARMONY_TESTKIT');
-const outputs=['ios-wda','app-files','mtest-helper.apk','mtest-helper.json','notices','inventory.json'];
-const retiredOutputs=['ios-helper','harmony','harmony-runner'];
+const outputs=['ios-wda','app-files','vela-helper.apk','vela-helper.json','notices','inventory.json'];
+// Exact retired first-party outputs are removed during the Vela naming migration.
+const retiredOutputs=['ios-helper','harmony','harmony-runner','mtest-helper.apk','mtest-helper.json'];
 const notices=[
   ['third_party/artemis/LICENSE','ARTEMIS-LICENSE'],
   ['agents/android/PROVENANCE.md','ARTEMIS-PROVENANCE.md'],
   ['vendor/WebDriverAgent/LICENSE','WDA-LICENSE'],
-  ['vendor/WebDriverAgent/MTEST_PATCHES.md','WDA-PATCHES.md'],
+  ['vendor/WebDriverAgent/VELA_PATCHES.md','WDA-PATCHES.md'],
 ];
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const fail=message=>{throw new Error(`Native asset staging: ${message}`);};
@@ -199,17 +200,17 @@ try{
     await copyVerified(binary,path.join(temporary,'app-files',relative),'App files '+key,target);
   }
   await copyVerified(filesManifestFile,path.join(temporary,'app-files/manifest.json'),'App files metadata');
-  const androidApk=path.join(source,'mtest-helper.apk'),androidManifestFile=path.join(source,'mtest-helper.json');
+  const androidApk=path.join(source,'vela-helper.apk'),androidManifestFile=path.join(source,'vela-helper.json');
   const androidManifest=await jsonFile(androidManifestFile,'Android helper metadata');
-  if(androidManifest.package!=='dev.mtest.helper'||androidManifest.protocol!==1||!Number.isSafeInteger(androidManifest.bytes)||androidManifest.bytes<=0||!/^[a-f0-9]{64}$/.test(androidManifest.sha256))fail('Android helper metadata has an invalid layout or hash');
+  if(androidManifest.package!=='dev.vela.helper'||androidManifest.protocol!==1||!Number.isSafeInteger(androidManifest.bytes)||androidManifest.bytes<=0||!/^[a-f0-9]{64}$/.test(androidManifest.sha256))fail('Android helper metadata has an invalid layout or hash');
   await checkSourceFiles(androidManifest.sourceFiles,'Android helper');
   const androidExpected={bytes:androidManifest.bytes,sha256:androidManifest.sha256};
-  await copyVerified(androidApk,path.join(temporary,'mtest-helper.apk'),'Android helper APK',androidExpected);
-  await copyVerified(androidManifestFile,path.join(temporary,'mtest-helper.json'),'Android helper metadata');
+  await copyVerified(androidApk,path.join(temporary,'vela-helper.apk'),'Android helper APK',androidExpected);
+  await copyVerified(androidManifestFile,path.join(temporary,'vela-helper.json'),'Android helper metadata');
 
   const wdaSource=path.join(source,'ios-wda/simulator');
   const wdaManifest=await jsonFile(path.join(wdaSource,'manifest.json'),'simulator WDA metadata');
-  if(wdaManifest.kind!=='simulator'||wdaManifest.backend!=='mtest-vendored-wda'||typeof wdaManifest.xctestrun!=='string'||!/^[-A-Za-z0-9_.]+\.xctestrun$/.test(wdaManifest.xctestrun)||!/^[a-f0-9]{40}$/i.test(wdaManifest.upstreamCommit??''))fail('simulator WDA metadata has an invalid layout or provenance');
+  if(wdaManifest.kind!=='simulator'||wdaManifest.backend!=='vela-vendored-wda'||typeof wdaManifest.xctestrun!=='string'||!/^[-A-Za-z0-9_.]+\.xctestrun$/.test(wdaManifest.xctestrun)||!/^[a-f0-9]{40}$/i.test(wdaManifest.upstreamCommit??''))fail('simulator WDA metadata has an invalid layout or provenance');
   await checkSourceFiles(wdaManifest.sourceFiles,'simulator WDA');
   const wdaTree=await tree(wdaSource,'simulator WDA');
   for(const name of wdaTree.files.map(item=>item.path))if(name!=='manifest.json'&&name!=='Products/'+wdaManifest.xctestrun&&!name.startsWith('Products/Debug-iphonesimulator/'))fail(`unexpected simulator WDA output ${name}`);
@@ -251,7 +252,7 @@ try{
   }
   const staged=await tree(temporary,'new staged assets');
   const stagedNames=new Set(staged.files.map(item=>item.path));
-  for(const required of ['mtest-helper.apk','mtest-helper.json',...wdaRequired.map(name=>'ios-wda/simulator/'+name),...notices.map(([,name])=>'notices/'+name)])if(!stagedNames.has(required))fail(`required staged target is missing: ${required}`);
+  for(const required of ['vela-helper.apk','vela-helper.json',...wdaRequired.map(name=>'ios-wda/simulator/'+name),...notices.map(([,name])=>'notices/'+name)])if(!stagedNames.has(required))fail(`required staged target is missing: ${required}`);
   const inventory={schema:1,kind:'vela-native-assets',files:staged.files};
   await writeFile(path.join(temporary,'inventory.json'),JSON.stringify(inventory,null,2)+'\n',{mode:0o644,flag:'wx'});
   const finalTree=await tree(temporary,'final staged assets');

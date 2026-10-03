@@ -2,7 +2,7 @@ import XCTest
 import Network
 import UIKit
 
-// MTest's own simulator bridge. Each simulator has a distinct runner container,
+// Vela's own simulator bridge. Each simulator has a distinct runner container,
 // so parallel runs cannot exchange commands or UI snapshots.
 final class BridgeUITests: XCTestCase {
     private var treeTruncated = false
@@ -10,11 +10,11 @@ final class BridgeUITests: XCTestCase {
     private let fileManager = FileManager.default
 
     func testBridge() throws {
-        let folder = try XCTUnwrap(fileManager.urls(for: .documentDirectory, in: .userDomainMask).first).appendingPathComponent("mtest-bridge", isDirectory: true)
+        let folder = try XCTUnwrap(fileManager.urls(for: .documentDirectory, in: .userDomainMask).first).appendingPathComponent("vela-bridge", isDirectory: true)
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
         let ready = folder.appendingPathComponent("ready.json")
         let secret = UUID().uuidString + UUID().uuidString
-        let queue = DispatchQueue(label: "mtest-rpc")
+        let queue = DispatchQueue(label: "vela-rpc")
         let condition = NSCondition()
         var requests: [([String: Any], NWConnection)] = []
         let parameters = NWParameters.tcp
@@ -47,7 +47,7 @@ final class BridgeUITests: XCTestCase {
             receive()
         }
         listener.start(queue: queue)
-        guard started.wait(timeout: .now() + 10) == .success, let port = listener.port else { throw NSError(domain: "MTest", code: 1) }
+        guard started.wait(timeout: .now() + 10) == .success, let port = listener.port else { throw NSError(domain: "Vela", code: 1) }
         try write(["protocol": protocolVersion, "pid": Int(ProcessInfo.processInfo.processIdentifier), "port": Int(port.rawValue), "token": secret], to: ready)
         defer { listener.cancel(); try? fileManager.removeItem(at: ready) }
         var running = true

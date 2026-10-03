@@ -1,5 +1,5 @@
 import {AndroidDriver} from '../dist/devices.js';import {mkdir,writeFile} from 'node:fs/promises';
-const serial=process.env.MTEST_DEVICE;if(!serial)throw new Error('Set MTEST_DEVICE explicitly');
+const serial=process.env.VELA_DEVICE;if(!serial)throw new Error('Set VELA_DEVICE explicitly');
 const driver=new AndroidDriver({id:serial,name:'Vivo acceptance',platform:'android',kind:'physical',status:'device'});
 const results=[];
 try{

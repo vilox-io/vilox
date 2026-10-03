@@ -1,4 +1,4 @@
-/* MTest visual system: restrained surfaces, readable evidence, one primary action. */
+/* Vela visual system: restrained surfaces, readable evidence, one primary action. */
 :root{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC",sans-serif;color:#202735;background:#f6f7f9;font-synthesis:none}
 body{background:#f6f7f9}
 .studio{--w-ink:#1d2532;--w-muted:#667181;--w-soft:#8a94a3;--w-line:#e2e6ec;--w-accent:#315bd6;--w-canvas:#f6f7f9;background:var(--w-canvas);color:var(--w-ink);font-size:14px;line-height:1.55}

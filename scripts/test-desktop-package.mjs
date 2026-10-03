@@ -97,7 +97,7 @@ async function main(){
   const resources=path.join(app,'Contents/Resources');
   const appAsar=path.join(resources,'app.asar');
   const nativeRoot=path.join(resources,'native-assets');
-  const networkBinary=path.join(resources,'bin/mtest-network');
+  const networkBinary=path.join(resources,'bin/vela-network');
   await access(appAsar);await access(networkBinary);
   report.artifact={path:path.relative(root,app),appAsar:path.relative(root,appAsar),nativeAssets:path.relative(root,nativeRoot),networkBinary:path.relative(root,networkBinary)};
 
@@ -113,8 +113,8 @@ async function main(){
 
   const packagedFiles=await walk(nativeRoot,'packaged native assets');
   compareInventory(packagedFiles,expectedResourceFiles,'packaged native assets');
-  const apk=packagedFiles.find(item=>item.path==='mtest-helper.apk');
-  const android=JSON.parse(await readFile(path.join(nativeRoot,'mtest-helper.json'),'utf8'));
+  const apk=packagedFiles.find(item=>item.path==='vela-helper.apk');
+  const android=JSON.parse(await readFile(path.join(nativeRoot,'vela-helper.json'),'utf8'));
   if(!apk||apk.bytes!==android.bytes||apk.sha256!==android.sha256)fail('packaged Android helper APK does not match its provenance metadata');
   const wdaManifest=JSON.parse(await readFile(path.join(nativeRoot,'ios-wda/simulator/manifest.json'),'utf8'));
   const xctestrun=`ios-wda/simulator/Products/${wdaManifest.xctestrun}`;
@@ -151,8 +151,8 @@ async function main(){
   if(archivePaths.some(name=>/^node_modules\/@vela\/device\/assets(?:\/|$)/.test(name)))fail('@vela/device native assets were duplicated inside app.asar instead of using the shared external root');
   for(const name of archivePaths)if(forbidden(name))fail(`physical-device product or signing material is in app.asar: ${name}`);
   const packagedMain=asar.extractFile(appAsar,'electron/main.cjs').toString('utf8');
-  if(!packagedMain.includes("path.join(process.resourcesPath,'native-assets')")||!packagedMain.includes("path.join(__dirname,'../packages/device/assets')")||!packagedMain.includes('process.env.VELA_DEVICE_ASSETS??=')||!packagedMain.includes("process.env.MTEST_HELPER_APK=path.join(process.env.VELA_DEVICE_ASSETS,'mtest-helper.apk')")||!packagedMain.includes("path.join(process.resourcesPath,'bin','mtest-network')"))fail('packaged Electron main does not use the canonical native-assets root and separate Go worker path');
-  if(packagedMain.includes('MTEST_IOS_HELPER_PRODUCTS='))fail('packaged Electron main overrides the canonical iOS-helper asset root');
+  if(!packagedMain.includes("path.join(process.resourcesPath,'native-assets')")||!packagedMain.includes("path.join(__dirname,'../packages/device/assets')")||!packagedMain.includes('process.env.VELA_DEVICE_ASSETS??=')||!packagedMain.includes("process.env.VELA_HELPER_APK=path.join(process.env.VELA_DEVICE_ASSETS,'vela-helper.apk')")||!packagedMain.includes("path.join(process.resourcesPath,'bin','vela-network')"))fail('packaged Electron main does not use the canonical native-assets root and separate Go worker path');
+  if(packagedMain.includes('VELA_IOS_HELPER_PRODUCTS='))fail('packaged Electron main overrides the canonical iOS-helper asset root');
   const asarBytes=await readFile(appAsar);
   check('app-asar-layout',{entries:archivePaths.length,sha256:hash(asarBytes),requiredModules:publicEntryPoints,publicExportsMatchPackageManifests:true,nativeAssetsOutsideAsar:true,canonicalMainPath:true});
 
@@ -189,7 +189,7 @@ const {Store}=await import(pathToFileURL(path.join(appAsar,'dist/store.js')).hre
 const {readInterceptionFailures}=await import(pathToFileURL(path.join(appAsar,'dist/traffic.js')).href);
 const store=new Store(process.env.VELA_HOME);await store.init();
 const runId='package-tls-fixture';await store.put('runs',runId,{id:runId,status:'cancelled'});
-const worker=new NetworkWorker(store,runId,{binary:process.env.MTEST_NETWORK_BINARY,upstreamEnv:async()=>({HTTP_PROXY:'',HTTPS_PROXY:'',ALL_PROXY:'',http_proxy:'',https_proxy:'',all_proxy:'',NO_PROXY:'*',no_proxy:'*'})});
+const worker=new NetworkWorker(store,runId,{binary:process.env.VELA_NETWORK_BINARY,upstreamEnv:async()=>({HTTP_PROXY:'',HTTPS_PROXY:'',ALL_PROXY:'',http_proxy:'',https_proxy:'',all_proxy:'',NO_PROXY:'*',no_proxy:'*'})});
 let health,flowSnapshot,stopped=false;
 try{
   const ready=await worker.start();
@@ -209,7 +209,7 @@ try{
 `;
     await writeFile(runner,runnerSource,{flag:'wx',mode:0o600});
     const electron=path.join(app,'Contents/MacOS',executableName);
-    const env={...process.env,ELECTRON_RUN_AS_NODE:'1',VELA_ACCEPTANCE_ASAR:appAsar,VELA_HOME:home,MTEST_NETWORK_BINARY:networkBinary,VELA_DEVICE_ASSETS:nativeRoot};
+    const env={...process.env,ELECTRON_RUN_AS_NODE:'1',VELA_ACCEPTANCE_ASAR:appAsar,VELA_HOME:home,VELA_NETWORK_BINARY:networkBinary,VELA_DEVICE_ASSETS:nativeRoot};
     const {stdout:help,stderr:helpError}=await execFile(electron,[path.join(appAsar,'dist/cli.js'),'--home',home,'help'],{cwd:temporary,env,timeout:30000,maxBuffer:1024*1024});
     if(!help.includes('vela call OPERATION')||!help.includes('vela mcp'))fail('packaged workbench CLI did not load its actual command/service dependency graph');
     check('packaged-workbench-cli-startup',{entry:'dist/cli.js',stderr:helpError.trim()||undefined,velaHomeWasTemporary:true});

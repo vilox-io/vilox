@@ -15,10 +15,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B2E1566F5017FBDA8C4C6852"
-               BuildableName = "MTestBridgeHost.app"
-               BlueprintName = "MTestBridgeHost"
-               ReferencedContainer = "container:MTestBridge.xcodeproj">
+               BlueprintIdentifier = "7F3EE931E8A17CA156AEFB0E"
+               BuildableName = "VelaBridgeHost.app"
+               BlueprintName = "VelaBridgeHost"
+               ReferencedContainer = "container:VelaBridge.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
          <BuildActionEntry
@@ -29,10 +29,10 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "00195B7951312BAD8AEC3BDD"
-               BuildableName = "MTestBridgeUITests.xctest"
-               BlueprintName = "MTestBridgeUITests"
-               ReferencedContainer = "container:MTestBridge.xcodeproj">
+               BlueprintIdentifier = "7239AE36C47D2621F6386432"
+               BuildableName = "VelaBridgeUITests.xctest"
+               BlueprintName = "VelaBridgeUITests"
+               ReferencedContainer = "container:VelaBridge.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -46,10 +46,10 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B2E1566F5017FBDA8C4C6852"
-            BuildableName = "MTestBridgeHost.app"
-            BlueprintName = "MTestBridgeHost"
-            ReferencedContainer = "container:MTestBridge.xcodeproj">
+            BlueprintIdentifier = "7F3EE931E8A17CA156AEFB0E"
+            BuildableName = "VelaBridgeHost.app"
+            BlueprintName = "VelaBridgeHost"
+            ReferencedContainer = "container:VelaBridge.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
@@ -58,10 +58,10 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "00195B7951312BAD8AEC3BDD"
-               BuildableName = "MTestBridgeUITests.xctest"
-               BlueprintName = "MTestBridgeUITests"
-               ReferencedContainer = "container:MTestBridge.xcodeproj">
+               BlueprintIdentifier = "7239AE36C47D2621F6386432"
+               BuildableName = "VelaBridgeUITests.xctest"
+               BlueprintName = "VelaBridgeUITests"
+               ReferencedContainer = "container:VelaBridge.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -82,10 +82,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B2E1566F5017FBDA8C4C6852"
-            BuildableName = "MTestBridgeHost.app"
-            BlueprintName = "MTestBridgeHost"
-            ReferencedContainer = "container:MTestBridge.xcodeproj">
+            BlueprintIdentifier = "7F3EE931E8A17CA156AEFB0E"
+            BuildableName = "VelaBridgeHost.app"
+            BlueprintName = "VelaBridgeHost"
+            ReferencedContainer = "container:VelaBridge.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -99,10 +99,10 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "B2E1566F5017FBDA8C4C6852"
-            BuildableName = "MTestBridgeHost.app"
-            BlueprintName = "MTestBridgeHost"
-            ReferencedContainer = "container:MTestBridge.xcodeproj">
+            BlueprintIdentifier = "7F3EE931E8A17CA156AEFB0E"
+            BuildableName = "VelaBridgeHost.app"
+            BlueprintName = "VelaBridgeHost"
+            ReferencedContainer = "container:VelaBridge.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

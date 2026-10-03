@@ -1,4 +1,4 @@
-# MTest 0.2：自主验证工作空间
+# Vela 0.2：自主验证工作空间
 
 本版本以哔哩哔哩 Android 为当前执行对象。用户从验证需求、抓包与 Mock、版本回归三个入口开始；同一项工作保存准备、运行、人工接管、问题与复测。旧自动化不是运行依赖，也不是界面或数据格式的兼容目标。
 
@@ -26,13 +26,13 @@
 
 ## CLI
 
-先打开 Mac App 或运行 `mtest ui`：
+先打开 Mac App 或运行 `vela ui`：
 
 ```sh
-mtest test "验证天马广告按钮与曝光" --project-id bilibili --device DEVICE_ID --file cases.xmind
-mtest test "验证当前输入条件" --project-id bilibili --device DEVICE_ID --file mock.json
-mtest test "验证此版本" --project-id bilibili --device DEVICE_ID --apk Bilibili.apk
-mtest work WORK_ID
+vela test "验证天马广告按钮与曝光" --project-id bilibili --device DEVICE_ID --file cases.xmind
+vela test "验证当前输入条件" --project-id bilibili --device DEVICE_ID --file mock.json
+vela test "验证此版本" --project-id bilibili --device DEVICE_ID --apk Bilibili.apk
+vela work WORK_ID
 ```
 
 脚本和 MCP 可通过 `work.create/get/pause/continue/verify/rerun/regress` 操作相同的工作。低层原始证据仍可读取，但不需要普通用户串联内部 ID。

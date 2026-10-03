@@ -1,5 +1,5 @@
 // Adapted from google/artemis@371aa6df; Apache-2.0. See agents/android/PROVENANCE.md.
-package dev.mtest.helper.artemis;
+package dev.vela.helper.artemis;
 
 /**
  * High-performance XML serialization and character sanitization utilities.

@@ -15,9 +15,9 @@
 ## 实际验收
 
 - Node 测试 233：232 通过，1 跳过。类型检查、生产构建、diff 检查通过。
-- 本地真实代理依次应用两个独立变体，响应及 flow 中的 scene/rule ID 都符合对应版本；证据 `/tmp/mtest-product-completion/debug-proxy-proof.json`。
+- 本地真实代理依次应用两个独立变体，响应及 flow 中的 scene/rule ID 都符合对应版本；证据 `/tmp/vela-product-completion/debug-proxy-proof.json`。
 - 原生包从开始抓包、选中请求、修改 JSON、保存、应用到结束均操作验证。
-- AndroidWorldAvd `emulator-5560` 通过实际 ADB reverse 代理请求 `http://mtest-fixture.invalid/feed`，收到 UI 保存的 title/button/enabled 变体。域名由本地规则直接应答，未访问外网业务接口。
+- AndroidWorldAvd `emulator-5560` 通过实际 ADB reverse 代理请求 `http://vela-fixture.invalid/feed`，收到 UI 保存的 title/button/enabled 变体。域名由本地规则直接应答，未访问外网业务接口。
 - 实际经历一次在途请求导致的切换拒绝，旧版本保持；随后成功应用，新版本显示一次完成命中，差异为 `/card/button`、`/card/enabled`、`/title`。
 - 运行 `session_4fd84845a5134e96` 状态 completed、verdict inconclusive；代理已读回 null，恢复事件保留。
 - 最后进一步去除调试结束的强制截图，并修正“未启动 App 却记录 app_launched”的事件；相应测试重跑通过。
@@ -28,4 +28,4 @@
 
 查询参数默认采用原请求全部唯一参数，动态参数需用户明确取消选择；不选参数会覆盖该接口所有 GET。当前一个会话选择一个保存场景，未新增多规则图形编排。编辑仍是文本编辑器，不宣称已达到 Hassan 的全部编辑体验；未保存草稿尚无跨重启恢复。调试到自动用例的业务断言生成、AI 字段解释与批量变体执行仍需后续完成。
 
-包：`releases/daily-debug-20260927/mac-arm64/MTest Debug Preview.app`。独立验收数据：`artifacts/daily-debug-20260927`。当前分支 main，未提交/推送。
+包：`releases/daily-debug-20260927/mac-arm64/Vela Debug Preview.app`。独立验收数据：`artifacts/daily-debug-20260927`。当前分支 main，未提交/推送。

@@ -20,7 +20,7 @@ complete:false 始终保留；空日志不是事件不存在的证据。任意�
 
 本轮完成所选 App 主进程的有界近期日志查询，覆盖 Android、iOS Simulator、Harmony 的 SDK／CLI／MCP 和真实 Mac 桌面面板。当前 Codex 直接实现并复核最终源码。完整企业级产品目标仍 ACTIVE；本轮不代表文件 API、持续日志流、真实哔哩哔哩广告链或上游全面对等已经完成。
 
-工作区 mtest，main@714da0703fffb76b58dea3bf2af9c0d5b791d8ea；既有 dirty 保留。无 Pi／新代理／物理设备／Git 交付／CA 信任修改／生产部署／Applications 替换。Demo 是独立基础夹具，业务范围仍仅哔哩哔哩。Mac 已按用户确认保持开盖唤醒。
+工作区 vela，main@714da0703fffb76b58dea3bf2af9c0d5b791d8ea；既有 dirty 保留。无 Pi／新代理／物理设备／Git 交付／CA 信任修改／生产部署／Applications 替换。Demo 是独立基础夹具，业务范围仍仅哔哩哔哩。Mac 已按用户确认保持开盖唤醒。
 
 ## 最终契约与修复
 

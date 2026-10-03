@@ -45,7 +45,7 @@ CLI 是入口，不是第三个执行引擎。设备和 case validate 分支按�
 - Wright 与 Jev 解耦：核心只依赖 `ExecutionStrategy`。Vela 显式注册本地 Jev 工厂；默认 off。目标用例没有策略会报错，不暗中选择模型。
 - 新增 `createPage(session).getByText/getById/getByRole/locator` 与 `expect(locator).toBeVisible/toBeAbsent/...`。点击仍走设备 SDK 的新鲜目标校验，断言复用 `executeCase` 的独立证据判定。缺失或不完整证据不会被当成通过。
 - `vela device doctor` 检查宿主机和构建文件；不操作手机。Android `prepare` 先校验 APK/manifest、获取共享设备租约，再安装；系统无障碍权限需要使用者开启。安装不等于真机验收。
-- Android APK 经源码摘要与 SHA-256 校验后由 `stage:device` 装入独立包。iOS 签名构建留在本机，通过 `VELA_DEVICE_ASSETS` / `MTEST_IOS_WDA_ROOT` 显式提供；移除对旧源码目录层级的猜测。
+- Android APK 经源码摘要与 SHA-256 校验后由 `stage:device` 装入独立包。iOS 签名构建留在本机，通过 `VELA_DEVICE_ASSETS` / `VELA_IOS_WDA_ROOT` 显式提供；移除对旧源码目录层级的猜测。
 - 桌面版本标识包含两个拆分后的库，避免只更新底座时误连旧业务服务。
 - 测试发现等待循环与派发前预算检查之间存在边界竞争：没有派发新读取时可能把已完成的前一步误标为 unknown。现在该分支返回 WAIT_TIMEOUT；真正的 native timeout / 未确认动作仍保持 unknown，不重放。
 - 移走旧生成目录 `dist/device-kit` / `dist/runner`，防止打包同时包含旧入口；备份在本轮证据目录，不删除已有用户数据。

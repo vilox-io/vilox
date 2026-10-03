@@ -4,7 +4,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';import {StdioCl
 const repo=path.resolve(import.meta.dirname,'..'),base=path.resolve(process.env.VELA_FILES_VALIDATION??path.join(repo,'packages/device/dist')),load=name=>import(pathToFileURL(path.join(base,name+'.js')).href),
  {DeviceSessionClient}=await load('sdk'),{DeviceClient}=await load('client'),{startDeviceDaemon}=await load('daemon'),{driverFor}=await load('index'),{DeviceLock}=await load('lease');
 const output=path.join(repo,'../work/vela-enterprise-goal/app-files','ios-public-'+Date.now()),home=path.join(output,'home'),exec=promisify(execFile),
- deviceId='C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',appId='dev.mtest.bridge.host',relative='Library/Caches/vela-public-'+randomUUID(),name='二进制 ; $(literal).bin',fixture=Buffer.from(Array.from({length:2048},(_,index)=>index%256));
+ deviceId='C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',appId='dev.vela.bridge.host',relative='Library/Caches/vela-public-'+randomUUID(),name='二进制 ; $(literal).bin',fixture=Buffer.from(Array.from({length:2048},(_,index)=>index%256));
 await mkdir(output,{recursive:true,mode:0o700});
 const report={deviceId,appId,scope:'Actual SDK/CLI/MCP on the selected iOS Simulator Demo data container and owned synthetic fixture, with real WDA session ownership. No Bilibili business claim, physical target, account/trust/permission change, global root or user-file writes.',source:base,phases:[],cleanupErrors:[],passed:false,closed:false};
 let daemon,client,session,mcp,container,directoryMade=false,fileMade=false,reads=0,actions=0,entered;const lock=new DeviceLock();

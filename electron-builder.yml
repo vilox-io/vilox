@@ -13,19 +13,19 @@ files:
   - '!node_modules/@vela/device/experimental-dist/**'
   - '!node_modules/@vela/device/tsconfig*.json'
 extraResources:
-  - from: bin/mtest-network
-    to: bin/mtest-network
+  - from: bin/vela-network
+    to: bin/vela-network
   - from: packages/device/assets
     to: native-assets
     filter:
       - inventory.json
-      - mtest-helper.apk
-      - mtest-helper.json
+      - vela-helper.apk
+      - vela-helper.json
       - ios-wda/simulator/**
       - app-files/**
       - notices/**
 mac:
-  icon: assets/MTest.icns
+  icon: assets/Vela.icns
   target:
     - target: dir
       arch: [arm64]

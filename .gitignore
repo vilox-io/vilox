@@ -4,7 +4,7 @@ web-dist/
 bin/
 !packages/cli/bin/
 !packages/cli/bin/vela.mjs
-.mtest/
+.vela/
 artifacts/
 releases/
 release/

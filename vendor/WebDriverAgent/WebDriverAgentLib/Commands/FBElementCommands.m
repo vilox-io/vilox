@@ -57,7 +57,7 @@
     [[FBRoute GET:@"/element/:uuid/enabled"] respondWithTarget:self action:@selector(handleGetEnabled:)],
     [[FBRoute GET:@"/element/:uuid/rect"] respondWithTarget:self action:@selector(handleGetRect:)],
     [[FBRoute GET:@"/element/:uuid/attribute/:name"] respondWithTarget:self action:@selector(handleGetAttribute:)],
-    [[FBRoute GET:@"/mtest/element/:uuid/value"] respondWithTarget:self action:@selector(handleGetRawValue:)],
+    [[FBRoute GET:@"/vela/element/:uuid/value"] respondWithTarget:self action:@selector(handleGetRawValue:)],
     [[FBRoute GET:@"/element/:uuid/text"] respondWithTarget:self action:@selector(handleGetText:)],
     [[FBRoute GET:@"/element/:uuid/displayed"] respondWithTarget:self action:@selector(handleGetDisplayed:)],
     [[FBRoute GET:@"/element/:uuid/selected"] respondWithTarget:self action:@selector(handleGetSelected:)],
@@ -194,7 +194,7 @@
   return FBResponseWithObject(@(element.wdSelected));
 }
 
-// MTest extension: confirmations must not confuse placeholder text with typed content.
+// Vela extension: confirmations must not confuse placeholder text with typed content.
 + (id<FBResponsePayload>)handleGetRawValue:(FBRouteRequest *)request
 {
   XCUIElement *element = [request.session.elementCache elementForUUID:(NSString *)request.parameters[@"uuid"] checkStaleness:YES];

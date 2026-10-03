@@ -1,4 +1,4 @@
-# MTest product hardening — 2026-09-26
+# Vela product hardening — 2026-09-26
 
 ## Delivered source changes
 
@@ -34,7 +34,7 @@ Device 10AC5710QH0014Q, Bilibili tv.danmaku.bili. The user performed Vivo instal
 - Later static home feed: 847 / 585 / 576 ms, 217 nodes, no screenshots; helper idle and connected afterward.
 - Moving pages: valid samples 662 / 733 / 1040 ms; consecutive swipes also produced 1508 ms single-read timeout and 3143 ms two-read timeout. Thus continuous-navigation reliability is NOT accepted yet. No business verification pass was declared.
 - Final installed helper SHA256: 6c9d56bbd448c354a188cb093fa83e76a488e268857d692031a915be061c607a, verified against the local build.
-- Evidence: /tmp/mtest-product-completion/helper-vivo-after.json, helper-vivo-navigation-v2.json, helper-vivo-navigation-final.json, helper-vivo-settled.json.
+- Evidence: /tmp/vela-product-completion/helper-vivo-after.json, helper-vivo-navigation-v2.json, helper-vivo-navigation-final.json, helper-vivo-settled.json.
 
 ## Remaining product acceptance
 
@@ -42,4 +42,4 @@ Continuous-motion collection, full-source planning beyond a single bounded batch
 
 ## Candidate desktop smoke check
 
-Built `releases/product-hardening-20260926/mac-arm64/MTest.app` (arm64, development distribution without release signing). Opened that exact package with `MTEST_HOME=/tmp/mtest-product-candidate-20260926`, observed its actual native window and imported the Search CMP workbook through the file picker. The attachment appeared in the new-test form; persisted source readback confirmed 127 topics, 66 links and 41 images. Closed the isolated candidate window afterward. This smoke check did not switch the user's existing workspace to the candidate or execute a generated business plan.
+Built `releases/product-hardening-20260926/mac-arm64/Vela.app` (arm64, development distribution without release signing). Opened that exact package with `VELA_HOME=/tmp/vela-product-candidate-20260926`, observed its actual native window and imported the Search CMP workbook through the file picker. The attachment appeared in the new-test form; persisted source readback confirmed 127 topics, 66 links and 41 images. Closed the isolated candidate window afterward. This smoke check did not switch the user's existing workspace to the candidate or execute a generated business plan.

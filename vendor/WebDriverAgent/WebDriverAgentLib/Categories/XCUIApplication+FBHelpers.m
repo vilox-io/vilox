@@ -211,7 +211,7 @@ NSDictionary<NSString *, NSString *> *customExclusionAttributesMap(void) {
   FBXCElementSnapshotWrapper *wrappedSnapshot = [FBXCElementSnapshotWrapper ensureWrapped:snapshot];
   info[@"name"] = FBValueOrNull(wrappedSnapshot.wdName);
   info[@"value"] = FBValueOrNull(wrappedSnapshot.wdValue);
-  // MTest: keep raw input content separate from WebDriver's placeholder fallback.
+  // Vela: keep raw input content separate from WebDriver's placeholder fallback.
   info[@"rawValue"] = FBValueOrNull(snapshot.value);
   info[@"label"] = FBValueOrNull(wrappedSnapshot.wdLabel);
   info[@"rect"] = wrappedSnapshot.wdRect;

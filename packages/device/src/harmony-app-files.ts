@@ -48,7 +48,7 @@ const remoteDirectory=(record:OwnedFiles)=>toolBase+'/'+directory(record);
 /** Shell-owned device staging is explicit and separate from App user data. */
 export class HarmonyAppFiles {
  private pulling=false;private host=new AppFileProcessOwner();private owned=new Set<string>();private recordDirectory:string;private revocations:AppFileRevocations;
- constructor(private device:Device,private transport:()=>Promise<string>=hdcPath,root=path.join(process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'harmony-files')){
+ constructor(private device:Device,private transport:()=>Promise<string>=hdcPath,root=path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'harmony-files')){
   this.recordDirectory=path.join(root,bytesHash(Buffer.from(device.id)));this.revocations=new AppFileRevocations(path.join(root,'revocations'));
  }
  private records(){

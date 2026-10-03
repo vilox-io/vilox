@@ -97,7 +97,7 @@ if(process.argv[2]==='--worker'){
    const targets=(await next.webview({type:'list'})).value.targets;assert.equal(targets.length,1);assert.equal(targets[0].id,target.id);
    for(let i=0;i<3;i++){const observed=(await next.webview({type:'inspect',targetId:target.id})).value;assert.equal(currentField(observed),stage==='intent'?'':value);}
    trial.checks.push('fresh owner reuses original DOM and independently observes exactly the dispatched value without replay');
-   trial.archivedLocks=[];for(const directory of [process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),path.join(home,'locks')])for(const name of await readdir(directory))if(name.includes('.abandoned-')){const owner=JSON.parse(await readFile(path.join(directory,name),'utf8'));if(owner.pid===first.child.pid)trial.archivedLocks.push({directory,name,owner});}
+   trial.archivedLocks=[];for(const directory of [process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),path.join(home,'locks')])for(const name of await readdir(directory))if(name.includes('.abandoned-')){const owner=JSON.parse(await readFile(path.join(directory,name),'utf8'));if(owner.pid===first.child.pid)trial.archivedLocks.push({directory,name,owner});}
    assert.ok(trial.archivedLocks.some(item=>item.owner.pid===first.child.pid));
    await next.close();fresh.close();clients.delete(fresh);successor.child.send('stop');await successor.event('stopped');trial.stopped=await successor.exited;assert.equal(trial.stopped.code,0);assert.throws(()=>process.kill(successor.child.pid,0),{code:'ESRCH'});trial.checks.push('abandoned ownership evidence retained; successor closed session and daemon exited');trial.passed=true;
   }
@@ -105,7 +105,7 @@ if(process.argv[2]==='--worker'){
   const first=worker(home,'allocation');await first.event('ready');const client=connect(home);
   const lost=client.call('open',{deviceId:serial,appId:'dev.vela.demo',owner:'allocation gap crash acceptance',launch:'reuse'}).then(result=>({unexpectedResult:result}),error=>({code:error.code,error:String(error)}));
   trial.gate=await first.event('gate');const record=trial.gate.record;assert.equal(record.pid,first.child.pid);assert.equal(record.serial,serial);
-  const directory=path.join(process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'android-forwards',sha(Buffer.from(serial))),file=path.join(directory,record.id+'.json');
+  const directory=path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'android-forwards',sha(Buffer.from(serial))),file=path.join(directory,record.id+'.json');
   trial.intent=JSON.parse(await readFile(file,'utf8'));assert.equal(trial.intent.state,'allocating');assert.equal(trial.intent.local,undefined);
   const tuple=[serial,record.local,record.remote].join(' '),allocated=await adbCall(['forward','--list']);assert.ok(allocated.split('\n').includes(tuple));
   first.child.kill('SIGKILL');trial.crashed=await first.exited;assert.equal(trial.crashed.signal,'SIGKILL');trial.transport=await lost;assert.equal(trial.transport.code,'TRANSPORT_CLOSED');client.close();clients.delete(client);

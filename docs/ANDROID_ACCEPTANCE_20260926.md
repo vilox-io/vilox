@@ -4,11 +4,11 @@ Scope: Android first. iOS and Harmony delivery and business acceptance are defer
 
 ## Actual device result
 
-Vivo V2183A, Bilibili `tv.danmaku.bili`; run `session_a42b17213c3f4c92` in `/tmp/mtest-android-acceptance-20260926`.
+Vivo V2183A, Bilibili `tv.danmaku.bili`; run `session_a42b17213c3f4c92` in `/tmp/vela-android-acceptance-20260926`.
 
 Frozen case `feed88-display` passed:
 - Feed rule `rule_b9406748ab054bcb` hit once.
-- Current semantic observation contained `MTest天马88验收`.
+- Current semantic observation contained `Vela天马88验收`.
 - The injected advertisement marker was correlated to exactly one `show` and one `strict_show` event.
 - Required Mock hit check passed.
 
@@ -20,7 +20,7 @@ Session finished. ADB readback afterward showed global HTTP proxy `:0` and an em
 
 `npm run package:mac` no longer builds or embeds the iOS Runner. Its independent source/build command remains available for future work. Android helper build explicitly uses `python3.12` from PATH.
 
-Built candidate: `releases/android-focus-20260926/mac-arm64/MTest.app`.
+Built candidate: `releases/android-focus-20260926/mac-arm64/Vela.app`.
 
 The package includes the network executable and Android helper APK/manifest. Packaging is unsigned for internal development. This turn verified package construction/resources, not a fresh native UI acceptance of this candidate. The device acceptance above used the isolated current-source service and the previously installed revision-3 helper; it is not evidence of installing the newly rebuilt APK.
 

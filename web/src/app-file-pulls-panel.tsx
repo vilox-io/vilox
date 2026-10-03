@@ -35,11 +35,11 @@ export default function AppFilePullsPanel({runId,path,platform,requiresTool,prep
  async function recover(){await own('inspect',async()=>{await api('session.recover',{runId});if(mounted.current){setRecovery(false);onRecovered();setMessage('已获取新现场，Android 和 Harmony 请重新准备文件工具。');}});}
  async function remove(){if(!outcome)return;await own('inspect',async()=>{const result=admit(await api('session.files.pull.remove',{runId,transferId:outcome.request.transferId}),outcome.request);if(!result.artifactRemovedAt)throw Error('主机产物清理未确认');show(result);});}
  async function save(){if(!outcome||outcome.state!=='completed'||outcome.artifactRemovedAt)return;await own('save',async()=>{
-  const desktop=(window as any).mtestDesktop;if(!desktop?.saveFilePull)throw Error('请在最新 Vela Mac App 中选择保存位置。');
+  const desktop=(window as any).velaDesktop;if(!desktop?.saveFilePull)throw Error('请在最新 Vela Mac App 中选择保存位置。');
   const value=await desktop.saveFilePull({runId,transferId:outcome.request.transferId});
   if(value.state==='saved'){if(value.transferId!==outcome.request.transferId||value.bytes!==outcome.artifact.bytes||value.sha256!==outcome.artifact.sha256)throw Error('保存结果与原产物不符');if(mounted.current)setMessage('完整文件已保存并核验：'+value.path);}else if(value.state==='cancelled'){if(mounted.current)setMessage('已取消保存，原下载产物仍保留。');}else throw Error('保存结果不可确认');
  });}
- async function cancel(){if(!request||!working)return;try{if(working==='save')await (window as any).mtestDesktop.cancelFilePullSave({runId,transferId:request.transferId});else if(working==='pull')await api('session.files.pull.cancel',{runId,transferId:request.transferId});if(mounted.current)setMessage('已请求取消，等待原操作结束并核对结果。');}catch(error){if(mounted.current)setError((error as Error).message);}}
+ async function cancel(){if(!request||!working)return;try{if(working==='save')await (window as any).velaDesktop.cancelFilePullSave({runId,transferId:request.transferId});else if(working==='pull')await api('session.files.pull.cancel',{runId,transferId:request.transferId});if(mounted.current)setMessage('已请求取消，等待原操作结束并核对结果。');}catch(error){if(mounted.current)setError((error as Error).message);}}
  const unresolved=pending.length?pending:outcome&&outcome.state!=='completed'&&!outcome.acknowledgedAt?[outcome]:[];
  function fresh(){if(disabled||recovery||unresolved.length||!inspected)return;sessionStorage.removeItem(key);setRequest(undefined);setOutcome(undefined);setInspected(false);setMessage('');setError('');}
  return <fieldset aria-label="完整下载 App 文件"><legend>完整下载 App 文件</legend>

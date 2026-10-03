@@ -28,7 +28,7 @@ context.flushGraphics()
 NSGraphicsContext.restoreGraphicsState()
 
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-let iconSet = root.appendingPathComponent("assets/MTest.iconset")
+let iconSet = root.appendingPathComponent("assets/Vela.iconset")
 try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
 let png = iconSet.appendingPathComponent("icon_512x512@2x.png")
 try bitmap.representation(using: .png, properties: [:])!.write(to: png)
@@ -41,13 +41,13 @@ for (points, scale) in [(16,1),(16,2),(32,1),(32,2),(128,1),(128,2),(256,1),(256
   process.standardOutput = FileHandle.nullDevice
   try process.run()
   process.waitUntilExit()
-  guard process.terminationStatus == 0 else { throw NSError(domain: "MTestIcon", code: Int(process.terminationStatus)) }
+  guard process.terminationStatus == 0 else { throw NSError(domain: "VelaIcon", code: Int(process.terminationStatus)) }
 }
 let compile = Process()
 compile.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-compile.arguments = ["-c", "icns", iconSet.path, "-o", root.appendingPathComponent("assets/MTest.icns").path]
+compile.arguments = ["-c", "icns", iconSet.path, "-o", root.appendingPathComponent("assets/Vela.icns").path]
 try compile.run()
 compile.waitUntilExit()
-guard compile.terminationStatus == 0 else { throw NSError(domain: "MTestIcon", code: Int(compile.terminationStatus)) }
+guard compile.terminationStatus == 0 else { throw NSError(domain: "VelaIcon", code: Int(compile.terminationStatus)) }
 try FileManager.default.removeItem(at: iconSet)
-print("Built assets/MTest.icns")
+print("Built assets/Vela.icns")

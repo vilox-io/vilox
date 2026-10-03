@@ -31,9 +31,9 @@ Vela 必须搭配 OOPS 使用；OOPS 可以单独安装和使用，不依赖 Vel
 | Skill | 移动验证流程 | `vela-verify` |
 | 工具 | 按功能显示 | 保留 `vela_devices`、`vela_state` 等 `vela_*` 名称 |
 
-Skill 的通用入口按实际 App 配置执行验证；Bilibili 业务规则按项目加载。当前源码修复交接仍受已安装 OOPS Fix Bug 的 KNTR 广告范围约束，不代表所有 App 的修复已通用化。升级插件标识时沿用原 home 和运行入口，不通过建立空工作空间隐藏历史任务；已有安装可能仍使用 `~/.mtest` 数据目录。
+Skill 的通用入口按实际 App 配置执行验证；Bilibili 业务规则按项目加载。当前源码修复交接仍受已安装 OOPS Fix Bug 的 KNTR 广告范围约束，不代表所有 App 的修复已通用化。所有入口统一使用 `~/.vela` 数据目录。升级时迁移原项目、Mock、任务和证据，不建立空工作空间掩盖历史记录。
 
-默认检查 Codex（与托管执行器共用 `MTEST_CODEX_PATH`）；外部 Claude Code 调用方设置 `VELA_OOPS_HOST=claude`，可用 `VELA_CLAUDE_PATH` 指定其命令。不会跨宿主寻找替代安装。托管任务仍使用 Codex，并在启动执行器前重新检查 Codex 中的 OOPS；Claude Code 仅支持外部执行模式。安装检查只确认依赖状态；实际修复使用下述当前会话交接入口，测试任务不会因此获得修改源码的权限。
+默认检查 Codex（与托管执行器共用 `VELA_CODEX_PATH`）；外部 Claude Code 调用方设置 `VELA_OOPS_HOST=claude`，可用 `VELA_CLAUDE_PATH` 指定其命令。不会跨宿主寻找替代安装。托管任务仍使用 Codex，并在启动执行器前重新检查 Codex 中的 OOPS；Claude Code 仅支持外部执行模式。安装检查只确认依赖状态；实际修复使用下述当前会话交接入口，测试任务不会因此获得修改源码的权限。
 
 桌面用户打开 `Vela.app`。首次关联本地代码、所需 PB 描述文件和测试设备；使用已有 Codex CLI 登录，无需为宿主模式重复填写模型密钥。
 

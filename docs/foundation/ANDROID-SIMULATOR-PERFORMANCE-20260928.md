@@ -24,10 +24,10 @@ The harness verified APK bytes and source manifests before installation. The ins
 
 | APK | Package | SHA-256 |
 | --- | --- | --- |
-| Vela Run helper | `dev.mtest.helper` | `ca9b2c9e567d7df04fc90e5789ba4bc15b3a948185d19f72720b165355b39f3f` |
+| Vela Run helper | `dev.vela.helper` | `ca9b2c9e567d7df04fc90e5789ba4bc15b3a948185d19f72720b165355b39f3f` |
 | Vela Demo | `dev.vela.demo` | `25f9df05d0faad369cae72d1dc88c4ba5b41d88c710670142c9f4a55e204520a` |
 
-The accessibility service was already enabled. Before and after the accepted run, `accessibility_enabled` was `1` and `enabled_accessibility_services` was exactly `dev.mtest.helper/.TreeService`. The harness made no settings writes and did not append, replace, or restore service settings.
+The accessibility service was already enabled. Before and after the accepted run, `accessibility_enabled` was `1` and `enabled_accessibility_services` was exactly `dev.vela.helper/.TreeService`. The harness made no settings writes and did not append, replace, or restore service settings.
 
 ## Measurement protocol
 

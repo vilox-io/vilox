@@ -19,7 +19,7 @@ export class DeviceLock {
     }
   }
   private async acquireFile(store:LeaseWorkspace,deviceId:string){
-    this.filename=this.globalOnly?path.join(process.env.MTEST_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),bytesHash(Buffer.from(deviceId))+'.json'):store.file('locks',bytesHash(Buffer.from(deviceId))+'.json');
+    this.filename=this.globalOnly?path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),bytesHash(Buffer.from(deviceId))+'.json'):store.file('locks',bytesHash(Buffer.from(deviceId))+'.json');
     await mkdir(path.dirname(this.filename),{recursive:true,mode:0o700});
     try{
       const file=await open(this.filename,'wx',0o600);this.localOwned=true;

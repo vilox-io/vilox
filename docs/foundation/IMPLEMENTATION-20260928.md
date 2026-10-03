@@ -1,6 +1,6 @@
 # 底座实施与验收记录 · 2026-09-28
 
-本地检查点：`main@33e89e0631da645036c88e8bd36631d7c5fa2613`，未推送。本记录所述底座实现是检查点之后的工作区改动，不能用该提交号代表最终实现版本。MTest 仍限于哔哩哔哩测试。
+本地检查点：`main@33e89e0631da645036c88e8bd36631d7c5fa2613`，未推送。本记录所述底座实现是检查点之后的工作区改动，不能用该提交号代表最终实现版本。Vela 仍限于哔哩哔哩测试。
 
 ## 已落地的代码
 
@@ -43,7 +43,7 @@
 
 最终 revision 9 已安装，手机 APK SHA-256 与本地构建一致：`018a51680236913b8d3438530c354b9df1c245b3db71903db69f4caa0b73ea14`。重复连续导航 **6/6 通过，13.756805 秒**；实际树回包确认 revision 9、`framework-events`，六条使用同一 session。运行后所有本轮 session 已关闭，ADB forward 列表为空，受管 runtime 正常退出。证据：`vivo-final-package.json`、`vivo-navigation-result-rev9.json`、`vivo-final-sessions.json`。
 
-原始证据位于任务目录 `work/mtest-implementation-20260928/`：`vivo-rev8-search-100.json`、`vivo-rev8-home-100.json`、`vivo-rev8-swipes.json`、`vivo-navigation-result-final.json`、运行目录及测试日志。抓包和手机产物不纳入源代码提交。
+原始证据位于任务目录 `work/vela-implementation-20260928/`：`vivo-rev8-search-100.json`、`vivo-rev8-home-100.json`、`vivo-rev8-swipes.json`、`vivo-navigation-result-final.json`、运行目录及测试日志。抓包和手机产物不纳入源代码提交。
 
 ## 尚未完成
 

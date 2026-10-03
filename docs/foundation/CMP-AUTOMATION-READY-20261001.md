@@ -2,19 +2,19 @@
 
 本页是 cmp search、cmp reward、cmp vod、cmp comment 当前编码会话的唯一推荐 CLI/MCP 接入说明。业务范围保持哔哩哔哩；四个场景共用包导入、设备租约、冻结用例、操作、截图、日志与版本回归接口，三卡曝光点击链不是场景限制。
 
-**当前交付已接回原 MTest 插件和 `READY/vela`。** 已验收的运行代码发布到仓库 `release/host/` 下独立固定目录，包含新 workbench/device/Wright 代码；复用现有 Vela 内嵌 Node 和原生资源。运行入口不依赖测试 `stage3-artifacts`，也不要求使用 `vela-cmp`。既有 Mac 桌面包及其历史设备验收不是本次重新构建的产物。CLI/MCP 通过合成夹具和真实 stdio/HTTP 验证，**不代表四个 CMP 场景的真实包业务验收已经完成**。
+**当前交付已接回原 Vela 插件和 `READY/vela`。** 已验收的运行代码发布到仓库 `release/host/` 下独立固定目录，包含新 workbench/device/Wright 代码；复用现有 Vela 内嵌 Node 和原生资源。运行入口不依赖测试 `stage3-artifacts`，也不要求使用 `vela-cmp`。既有 Mac 桌面包及其历史设备验收不是本次重新构建的产物。CLI/MCP 通过合成夹具和真实 stdio/HTTP 验证，**不代表四个 CMP 场景的真实包业务验收已经完成**。
 
-## 1. 使用已有 MTest 插件与原 vela 入口
+## 1. 使用已有 Vela 插件与原 vela 入口
 
-已更新原插件 `mtest-mobile@mtest-local` 到 `0.3.0+codex.20261001`。插件源在 `/Users/aeatho/plugins/mtest-mobile`，通过 `codex plugin add mtest-mobile@mtest-local` 安装，缓存由 Codex 生成。原 `.mcp.json` 现在指向 `READY/vela`，继续使用 `/Users/aeatho/.mtest`；不需建立另一个插件或逐个会话填写新路径。
+已更新原插件 `vela-mobile@vela-local` 到 `0.3.0+codex.20261001`。插件源在 `/Users/aeatho/plugins/vela-mobile`，通过 `codex plugin add vela-mobile@vela-local` 安装，缓存由 Codex 生成。原 `.mcp.json` 现在指向 `READY/vela`，继续使用 `/Users/aeatho/.vela`；不需建立另一个插件或逐个会话填写新路径。
 
-直接调用当前已安装的 MTest `vela_*` 工具。若已打开的会话仍只有旧工具目录（没有 `vela_claim_task` 或 `_taskClaimToken`），重连/刷新该插件后再执行；安装更新不能据此宣称每个在途会话已经热切换。也可从安装配置读取相同 CLI/home 调用，不要绕过版本校验或另起同 home 的替代服务。
+直接调用当前已安装的 Vela `vela_*` 工具。若已打开的会话仍只有旧工具目录（没有 `vela_claim_task` 或 `_taskClaimToken`），重连/刷新该插件后再执行；安装更新不能据此宣称每个在途会话已经热切换。也可从安装配置读取相同 CLI/home 调用，不要绕过版本校验或另起同 home 的替代服务。
 
 需要 CLI 时，继续使用原入口：
 
 ```sh
 VELA='/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/work/vela-enterprise-goal/READY/vela'
-CASE_HOME='/Users/aeatho/.mtest'
+CASE_HOME='/Users/aeatho/.vela'
 "$VELA" --home "$CASE_HOME" mcp
 # 已有同版本后端时会附着；单次 CLI 操作也使用同一个 home。
 # "$VELA" --home "$CASE_HOME" call OPERATION --file /absolute/private-input.json
@@ -55,7 +55,7 @@ external 从 work 传到 mission、每阶段 task、规划执行／恢复、继�
 
 API 为同服务 `POST /api/call`，Bearer 使用工作空间服务令牌，正文为 `{"method":"source.read","input":上述对象}`。服务令牌不同于任务 token。私密输入文件限制权限，不把任何 token 写进共享日志、源码、清单或报告。
 
-也可运行任务专用 MCP：在同一入口／home 设置 `MTEST_TASK_ID` 和 `MTEST_TASK_CLAIM_TOKEN`；它只发布该阶段目录并自动绑定凭据，后端不可达时不会另起替代服务。**每个后续阶段都是新 task，必须重新领取，不能复用上阶段 token。**
+也可运行任务专用 MCP：在同一入口／home 设置 `VELA_TASK_ID` 和 `VELA_TASK_CLAIM_TOKEN`；它只发布该阶段目录并自动绑定凭据，后端不可达时不会另起替代服务。**每个后续阶段都是新 task，必须重新领取，不能复用上阶段 token。**
 
 `vela_complete_task`／`host.complete` 提交服务器已保存的 analysisId、suiteIds、scenarioIds、runIds、summary 和凭据。服务器仍执行来源／项目／阶段／运行归属、冻结预期、selected-build admission 和确定性 verdict 校验，不能以调用者的 `passed` 覆盖失败。完成关闭新调用、等待已接纳操作和所属 session 清理后才释放阶段；清理失败保留阻塞证据与可重试 owner，不以新任务掩盖旧资源。
 

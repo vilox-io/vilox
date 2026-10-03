@@ -25,7 +25,7 @@ export function selectVideoWindow(history:PreviewFrame[],start:number,end:number
 export function videoPreview(deviceId:string,runId:string){const hub=hubs.get(deviceId);if(!hub||hub.runId!==runId||!hub.frame)return{available:false};return{available:true,image:hub.frame.toString('base64'),at:hub.at,epoch:hub.epoch,mime:hub.mime??'image/jpeg'};}
 export async function devicePreview(deviceId:string,runId:string){const frame=videoPreview(deviceId,runId);return frame.available?frame:sharedPreview(deviceId,runId);}
 export async function startVideoHub(adb:string,serial:string,sink:CaptureSink,runId:string){
- const ffmpeg=process.env.MTEST_FFMPEG_PATH??'ffmpeg';
+ const ffmpeg=process.env.VELA_FFMPEG_PATH??'ffmpeg';
  try{await exec(ffmpeg,['-version'],{timeout:3000,maxBuffer:64000});}catch{return undefined;}
  if(hubs.has(serial))throw new Error('Device capture already owned');
  const hub:{runId:string;frame?:Buffer;at?:string;mime?:string;epoch:number;frames:PreviewFrame[]}={runId,epoch:0,frames:[]};hubs.set(serial,hub);
@@ -39,13 +39,13 @@ export async function startVideoHub(adb:string,serial:string,sink:CaptureSink,ru
    hub.epoch++;if(hub.epoch>1){hub.frame=undefined;hub.at=undefined;}const relative=`runs/${runId}/${id('video')}.mp4`,filename=sink.file(relative),began=Date.now();remotePid='';
    encoder=spawn(ffmpeg,['-hide_banner','-loglevel','error','-y','-probesize','32','-analyzeduration','0','-use_wallclock_as_timestamps','1','-threads','1','-f','h264','-i','pipe:0','-map','0:v','-c:v','copy','-movflags','+frag_keyframe+empty_moov',filename,'-map','0:v','-vf','scale=480:-2','-c:v','mjpeg','-f','image2pipe','pipe:1'],{stdio:['pipe','pipe','pipe']});
    // The PID belongs to this recording only; never kill another screenrecord process.
-   source=spawn(adb,['-s',serial,'exec-out','sh','-c','screenrecord --output-format=h264 --bit-rate 2000000 --time-limit 180 - & p=$!; echo MTEST_VIDEO_PID=$p >&2; wait $p'],{stdio:['ignore','pipe','pipe']});
+   source=spawn(adb,['-s',serial,'exec-out','sh','-c','screenrecord --output-format=h264 --bit-rate 2000000 --time-limit 180 - & p=$!; echo VELA_VIDEO_PID=$p >&2; wait $p'],{stdio:['ignore','pipe','pipe']});
    let error='',jpeg=Buffer.alloc(0);let stderr='';
    encoder.on('error',e=>{error+=e.message;source?.kill('SIGTERM')});source.on('error',e=>{error+=e.message;encoder?.stdin?.end()});
    encoder.stdin?.on('error',e=>{if(!stopped)error+=e.message;source?.kill('SIGTERM')});
-   source.stderr?.on('data',chunk=>{stderr=(stderr+chunk.toString()).slice(-1000);remotePid=/MTEST_VIDEO_PID=(\d+)/.exec(stderr)?.[1]??remotePid;});
+   source.stderr?.on('data',chunk=>{stderr=(stderr+chunk.toString()).slice(-1000);remotePid=/VELA_VIDEO_PID=(\d+)/.exec(stderr)?.[1]??remotePid;});
    let header=Buffer.alloc(0),headerDone=false;const input=encoder.stdin!;
-   source.stdout?.on('data',chunk=>{if(!headerDone){header=Buffer.concat([header,chunk]);const newline=header.indexOf(10);if(newline<0){if(header.length>256)source?.kill('SIGTERM');return;}const marker=/^MTEST_VIDEO_PID=(\d+)$/.exec(header.subarray(0,newline).toString());if(!marker){error+='Missing recording identity';source?.kill('SIGTERM');return;}remotePid=marker[1]!;chunk=header.subarray(newline+1);headerDone=true;}if(!input.write(chunk))source?.stdout?.pause()});input.on('drain',()=>source?.stdout?.resume());source.once('close',()=>input.end());encoder.stderr?.on('data',chunk=>{error=(error+chunk.toString()).slice(-1500)});
+   source.stdout?.on('data',chunk=>{if(!headerDone){header=Buffer.concat([header,chunk]);const newline=header.indexOf(10);if(newline<0){if(header.length>256)source?.kill('SIGTERM');return;}const marker=/^VELA_VIDEO_PID=(\d+)$/.exec(header.subarray(0,newline).toString());if(!marker){error+='Missing recording identity';source?.kill('SIGTERM');return;}remotePid=marker[1]!;chunk=header.subarray(newline+1);headerDone=true;}if(!input.write(chunk))source?.stdout?.pause()});input.on('drain',()=>source?.stdout?.resume());source.once('close',()=>input.end());encoder.stderr?.on('data',chunk=>{error=(error+chunk.toString()).slice(-1500)});
    encoder.stdout?.on('data',chunk=>{jpeg=Buffer.concat([jpeg,chunk]);if(jpeg.length>8*1024*1024){jpeg=Buffer.alloc(0);return;}let end;while((end=jpeg.indexOf(Buffer.from([255,217])))>=0){const image=jpeg.subarray(0,end+2);jpeg=jpeg.subarray(end+2);if(image[0]===255&&image[1]===216){hub.frame=Buffer.from(image);hub.mime='image/jpeg';hub.at=new Date().toISOString();remember();}}});
    const completed=await new Promise<number|null>(resolve=>{encoder!.once('close',resolve)});
    if(source.exitCode===null){if(remotePid)await exec(adb,['-s',serial,'shell','kill','-INT',remotePid],{timeout:2000}).catch(()=>{});source.kill('SIGTERM');}

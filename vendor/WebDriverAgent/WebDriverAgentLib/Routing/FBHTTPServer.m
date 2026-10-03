@@ -558,9 +558,9 @@ static const int64_t FBStaleConnectionSweepIntervalSec = 10;
   if (nil == requestHeaders) {
     return nil;
   }
-  // MTest: all requests, including status and screenshots, require the per-run secret.
-  NSString *expected = NSProcessInfo.processInfo.environment[@"MTEST_WDA_TOKEN"];
-  if (expected.length == 0 || ![requestHeaders[@"x-mtest-token"] isEqualToString:expected]) {
+  // Vela: all requests, including status and screenshots, require the per-run secret.
+  NSString *expected = NSProcessInfo.processInfo.environment[@"VELA_WDA_TOKEN"];
+  if (expected.length == 0 || ![requestHeaders[@"x-vela-token"] isEqualToString:expected]) {
     RouteResponse *denied = [RouteResponse new];
     denied.statusCode = 401;
     [denied respondWithString:@"Unauthorized"];

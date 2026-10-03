@@ -22,7 +22,7 @@ mobilewright 本地快照 `32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c`：
 - `packages/mobilewright-core/src/device.ts:154-177`：启动与前台到达是独立验证。
 - `packages/inspector/src/lib/device-manager.ts`：连接状态、切换与检查操作的互斥生命周期。
 
-借鉴这些职责和交互原则，MTest 保持自有运行时，不增加 mobile-next 运行依赖。Midscene 当前 Git 下载失败，未把未读源码当作依据。
+借鉴这些职责和交互原则，Vela 保持自有运行时，不增加 mobile-next 运行依赖。Midscene 当前 Git 下载失败，未把未读源码当作依据。
 
 ## 验收
 
@@ -36,10 +36,10 @@ mobilewright 本地快照 `32e8a9e6bf2c9b6b79fb4dd56d7b3d871b73be0c`：
 
 用户已切换验收目标到 AndroidWorldAvd（emulator-5560），不再等待 Vivo 解锁。未操作同时连接的其他真机。
 
-- 新预览包：`releases/product-redesign-20260927/mac-arm64/MTest Preview.app`，使用独立预览数据目录，旧 App 未覆盖。
+- 新预览包：`releases/product-redesign-20260927/mac-arm64/Vela Preview.app`，使用独立预览数据目录，旧 App 未覆盖。
 - 模拟器启动专项：冷启更换 PID，启动调用 12232ms；两次前台复用保持 PID 30234，调用 130ms / 226ms。这仅衡量 launch 调用，不是完整用例性能。
-- 三次观察中两次取树失败，第三次由 mtest-helper 返回 26 个元素，观察耗时 698ms。尚不能声明连续执行稳定。
-- 独立 Mock 对比首轮失败并停止：日志存在 CertPathValidatorException / Trust anchor not found，尚未完成该模拟器的 MTest CA 信任。代理已恢复为 null。待用户确认安装测试证书后继续。
+- 三次观察中两次取树失败，第三次由 vela-helper 返回 26 个元素，观察耗时 698ms。尚不能声明连续执行稳定。
+- 独立 Mock 对比首轮失败并停止：日志存在 CertPathValidatorException / Trust anchor not found，尚未完成该模拟器的 Vela CA 信任。代理已恢复为 null。待用户确认安装测试证书后继续。
 - Mac 锁屏阻塞原生界面实点验证，不能将成功打包等同于界面验收。
 - 锁屏/未知锁状态下，Android 录像现在在启动采集前拒绝；此保护不承诺运行中锁屏自动停止整个录像。
 - 历史 Android 全量业务覆盖缺口仍保留，本次没有把未执行用例标记为通过。
@@ -50,4 +50,4 @@ Mac 已解锁，原生预览版首页、模拟器选择和报告页面已可操�
 
 修正首页离线选择展示：保留原选设备标识并明确提示离线，不再显示为从未选择；设备平台标签按实际平台显示。类型检查、Web 构建与 diff 检查通过。新修正另打包到 `releases/product-redesign-20260927-followup`，未替换正在运行的预览版。
 
-模拟器同页 8 次读取均由 mtest-helper 返回，首次 3001ms，后续 72–180ms；随后另一轮启动观察仍出现 NO_ACTIVE_WINDOW。截图显示首页正加载，不能把重复读取成功扩展为跨页面稳定。结果保存在 `/tmp/mtest-product-completion/simulator-tree-repeat.json`。证书信任仍等待明确确认，未继续 HTTPS Mock。
+模拟器同页 8 次读取均由 vela-helper 返回，首次 3001ms，后续 72–180ms；随后另一轮启动观察仍出现 NO_ACTIVE_WINDOW。截图显示首页正加载，不能把重复读取成功扩展为跨页面稳定。结果保存在 `/tmp/vela-product-completion/simulator-tree-repeat.json`。证书信任仍等待明确确认，未继续 HTTPS Mock。

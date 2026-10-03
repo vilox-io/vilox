@@ -16,7 +16,8 @@
     },
     "appId": {
       "type": "string",
-      "pattern": "^(tv\\.danmaku\\.|com\\.bilibili\\.)[A-Za-z0-9_.]+$"
+      "maxLength": 250,
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
     },
     "platform": {
       "type": "string",
@@ -118,8 +119,18 @@
                               "minLength": 1
                             },
                             "role": {
+                              "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                               "type": "string",
-                              "minLength": 1
+                              "enum": [
+                                "button",
+                                "textbox",
+                                "checkbox",
+                                "switch",
+                                "link",
+                                "image",
+                                "list",
+                                "text"
+                              ]
                             },
                             "within": {
                               "anyOf": [
@@ -143,8 +154,18 @@
                                       "minLength": 1
                                     },
                                     "role": {
+                                      "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                       "type": "string",
-                                      "minLength": 1
+                                      "enum": [
+                                        "button",
+                                        "textbox",
+                                        "checkbox",
+                                        "switch",
+                                        "link",
+                                        "image",
+                                        "list",
+                                        "text"
+                                      ]
                                     }
                                   },
                                   "additionalProperties": false
@@ -173,8 +194,18 @@
                                         "minLength": 1
                                       },
                                       "role": {
+                                        "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                         "type": "string",
-                                        "minLength": 1
+                                        "enum": [
+                                          "button",
+                                          "textbox",
+                                          "checkbox",
+                                          "switch",
+                                          "link",
+                                          "image",
+                                          "list",
+                                          "text"
+                                        ]
                                       }
                                     },
                                     "additionalProperties": false
@@ -250,8 +281,18 @@
                           "minLength": 1
                         },
                         "role": {
+                          "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                           "type": "string",
-                          "minLength": 1
+                          "enum": [
+                            "button",
+                            "textbox",
+                            "checkbox",
+                            "switch",
+                            "link",
+                            "image",
+                            "list",
+                            "text"
+                          ]
                         },
                         "within": {
                           "anyOf": [
@@ -275,8 +316,18 @@
                                   "minLength": 1
                                 },
                                 "role": {
+                                  "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                   "type": "string",
-                                  "minLength": 1
+                                  "enum": [
+                                    "button",
+                                    "textbox",
+                                    "checkbox",
+                                    "switch",
+                                    "link",
+                                    "image",
+                                    "list",
+                                    "text"
+                                  ]
                                 }
                               },
                               "additionalProperties": false
@@ -305,8 +356,18 @@
                                     "minLength": 1
                                   },
                                   "role": {
+                                    "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                     "type": "string",
-                                    "minLength": 1
+                                    "enum": [
+                                      "button",
+                                      "textbox",
+                                      "checkbox",
+                                      "switch",
+                                      "link",
+                                      "image",
+                                      "list",
+                                      "text"
+                                    ]
                                   }
                                 },
                                 "additionalProperties": false
@@ -357,8 +418,18 @@
                           "minLength": 1
                         },
                         "role": {
+                          "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                           "type": "string",
-                          "minLength": 1
+                          "enum": [
+                            "button",
+                            "textbox",
+                            "checkbox",
+                            "switch",
+                            "link",
+                            "image",
+                            "list",
+                            "text"
+                          ]
                         },
                         "within": {
                           "anyOf": [
@@ -382,8 +453,18 @@
                                   "minLength": 1
                                 },
                                 "role": {
+                                  "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                   "type": "string",
-                                  "minLength": 1
+                                  "enum": [
+                                    "button",
+                                    "textbox",
+                                    "checkbox",
+                                    "switch",
+                                    "link",
+                                    "image",
+                                    "list",
+                                    "text"
+                                  ]
                                 }
                               },
                               "additionalProperties": false
@@ -412,8 +493,18 @@
                                     "minLength": 1
                                   },
                                   "role": {
+                                    "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                     "type": "string",
-                                    "minLength": 1
+                                    "enum": [
+                                      "button",
+                                      "textbox",
+                                      "checkbox",
+                                      "switch",
+                                      "link",
+                                      "image",
+                                      "list",
+                                      "text"
+                                    ]
                                   }
                                 },
                                 "additionalProperties": false
@@ -542,8 +633,18 @@
                           "minLength": 1
                         },
                         "role": {
+                          "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                           "type": "string",
-                          "minLength": 1
+                          "enum": [
+                            "button",
+                            "textbox",
+                            "checkbox",
+                            "switch",
+                            "link",
+                            "image",
+                            "list",
+                            "text"
+                          ]
                         },
                         "within": {
                           "anyOf": [
@@ -567,8 +668,18 @@
                                   "minLength": 1
                                 },
                                 "role": {
+                                  "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                   "type": "string",
-                                  "minLength": 1
+                                  "enum": [
+                                    "button",
+                                    "textbox",
+                                    "checkbox",
+                                    "switch",
+                                    "link",
+                                    "image",
+                                    "list",
+                                    "text"
+                                  ]
                                 }
                               },
                               "additionalProperties": false
@@ -597,8 +708,18 @@
                                     "minLength": 1
                                   },
                                   "role": {
+                                    "description": "Exact normalized device-tree role, not a business/UI name. A page tab may be a text node; do not infer a native role from prose. Omit role when unknown and use an explicit source-required text or observed identity.",
                                     "type": "string",
-                                    "minLength": 1
+                                    "enum": [
+                                      "button",
+                                      "textbox",
+                                      "checkbox",
+                                      "switch",
+                                      "link",
+                                      "image",
+                                      "list",
+                                      "text"
+                                    ]
                                   }
                                 },
                                 "additionalProperties": false

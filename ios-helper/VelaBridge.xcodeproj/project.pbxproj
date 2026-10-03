@@ -7,167 +7,167 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		1A8900E35A19849B12704F42 /* HostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3851068EAF033F7F2F7D3CCA /* HostApp.swift */; };
-		DF3F049E66B4A131EE65A4EA /* BridgeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8442CE09641E57256FC7D96E /* BridgeUITests.swift */; };
+		B4725CA07F71EAB3065EF790 /* BridgeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C7A47EF83952738DFA95BD4 /* BridgeUITests.swift */; };
+		E973BDC21095A0728020860A /* HostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 188707DBD815C0807FDF32EF /* HostApp.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
-		0BA59F1C4E3E05CB8A4D196A /* PBXContainerItemProxy */ = {
+		E42F36B0A91E1525D6585381 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
-			containerPortal = E4A9FDC231811E49E1C4E79A /* Project object */;
+			containerPortal = F011BA0A4C5F4147C2EF27CD /* Project object */;
 			proxyType = 1;
-			remoteGlobalIDString = B2E1566F5017FBDA8C4C6852;
-			remoteInfo = MTestBridgeHost;
+			remoteGlobalIDString = 7F3EE931E8A17CA156AEFB0E;
+			remoteInfo = VelaBridgeHost;
 		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		3851068EAF033F7F2F7D3CCA /* HostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostApp.swift; sourceTree = "<group>"; };
-		8442CE09641E57256FC7D96E /* BridgeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeUITests.swift; sourceTree = "<group>"; };
-		C3728CB1173A6EAEDBEE3685 /* MTestBridgeUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MTestBridgeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		C533E61A736CE49F704A7C8C /* MTestBridgeHost.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = MTestBridgeHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		188707DBD815C0807FDF32EF /* HostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostApp.swift; sourceTree = "<group>"; };
+		2C7A47EF83952738DFA95BD4 /* BridgeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeUITests.swift; sourceTree = "<group>"; };
+		849F5E8939F3C0B7D64C0632 /* VelaBridgeHost.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = VelaBridgeHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F9C1C1D5BD228EF65AE09B55 /* VelaBridgeUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VelaBridgeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
-		161ABEF3BF22F2567FE57BA1 /* Products */ = {
+		77513928524FB5F15EC4A7EE /* Host */ = {
 			isa = PBXGroup;
 			children = (
-				C533E61A736CE49F704A7C8C /* MTestBridgeHost.app */,
-				C3728CB1173A6EAEDBEE3685 /* MTestBridgeUITests.xctest */,
-			);
-			name = Products;
-			sourceTree = "<group>";
-		};
-		6B63E3E6C835E678B5BFADB0 /* Tests */ = {
-			isa = PBXGroup;
-			children = (
-				8442CE09641E57256FC7D96E /* BridgeUITests.swift */,
-			);
-			path = Tests;
-			sourceTree = "<group>";
-		};
-		A0C9BD6470428995FFE96832 /* Host */ = {
-			isa = PBXGroup;
-			children = (
-				3851068EAF033F7F2F7D3CCA /* HostApp.swift */,
+				188707DBD815C0807FDF32EF /* HostApp.swift */,
 			);
 			path = Host;
 			sourceTree = "<group>";
 		};
-		A7B1E135460482FF3886BD92 = {
+		9726A2685B78659810F75478 = {
 			isa = PBXGroup;
 			children = (
-				A0C9BD6470428995FFE96832 /* Host */,
-				6B63E3E6C835E678B5BFADB0 /* Tests */,
-				161ABEF3BF22F2567FE57BA1 /* Products */,
+				77513928524FB5F15EC4A7EE /* Host */,
+				9C1D211DBE90E4A4AC964BFE /* Tests */,
+				CA67C81C56AC324B82FE61ED /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		9C1D211DBE90E4A4AC964BFE /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				2C7A47EF83952738DFA95BD4 /* BridgeUITests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		CA67C81C56AC324B82FE61ED /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				849F5E8939F3C0B7D64C0632 /* VelaBridgeHost.app */,
+				F9C1C1D5BD228EF65AE09B55 /* VelaBridgeUITests.xctest */,
+			);
+			name = Products;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		00195B7951312BAD8AEC3BDD /* MTestBridgeUITests */ = {
+		7239AE36C47D2621F6386432 /* VelaBridgeUITests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 3504FA30AA3B627469A7DB24 /* Build configuration list for PBXNativeTarget "MTestBridgeUITests" */;
+			buildConfigurationList = D0194A748B5FE3C53360F8FB /* Build configuration list for PBXNativeTarget "VelaBridgeUITests" */;
 			buildPhases = (
-				5107CE0C53482F4A52D63220 /* Sources */,
+				BA7B4C7860FB5846F52520CB /* Sources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
-				C5FC3DC7DCF491B849A823CF /* PBXTargetDependency */,
+				7A90F2D50CE7D625411EAC4B /* PBXTargetDependency */,
 			);
-			name = MTestBridgeUITests;
+			name = VelaBridgeUITests;
 			packageProductDependencies = (
 			);
-			productName = MTestBridgeUITests;
-			productReference = C3728CB1173A6EAEDBEE3685 /* MTestBridgeUITests.xctest */;
+			productName = VelaBridgeUITests;
+			productReference = F9C1C1D5BD228EF65AE09B55 /* VelaBridgeUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
-		B2E1566F5017FBDA8C4C6852 /* MTestBridgeHost */ = {
+		7F3EE931E8A17CA156AEFB0E /* VelaBridgeHost */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = DCF7DB6176AD7465CA9466BC /* Build configuration list for PBXNativeTarget "MTestBridgeHost" */;
+			buildConfigurationList = 7090515608C61492FDFDDA9A /* Build configuration list for PBXNativeTarget "VelaBridgeHost" */;
 			buildPhases = (
-				F2125152C6574C2D82389286 /* Sources */,
+				CAB878AC503E7AA3986C53E3 /* Sources */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
-			name = MTestBridgeHost;
+			name = VelaBridgeHost;
 			packageProductDependencies = (
 			);
-			productName = MTestBridgeHost;
-			productReference = C533E61A736CE49F704A7C8C /* MTestBridgeHost.app */;
+			productName = VelaBridgeHost;
+			productReference = 849F5E8939F3C0B7D64C0632 /* VelaBridgeHost.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
-		E4A9FDC231811E49E1C4E79A /* Project object */ = {
+		F011BA0A4C5F4147C2EF27CD /* Project object */ = {
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1430;
 				TargetAttributes = {
-					00195B7951312BAD8AEC3BDD = {
+					7239AE36C47D2621F6386432 = {
 						DevelopmentTeam = "";
-						TestTargetID = B2E1566F5017FBDA8C4C6852;
+						TestTargetID = 7F3EE931E8A17CA156AEFB0E;
 					};
-					B2E1566F5017FBDA8C4C6852 = {
+					7F3EE931E8A17CA156AEFB0E = {
 						DevelopmentTeam = "";
 					};
 				};
 			};
-			buildConfigurationList = 5E2565AE1B1AA0B3CDC0F606 /* Build configuration list for PBXProject "MTestBridge" */;
+			buildConfigurationList = B02F5610B1B25C8AF66E83E7 /* Build configuration list for PBXProject "VelaBridge" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				Base,
 				en,
 			);
-			mainGroup = A7B1E135460482FF3886BD92;
+			mainGroup = 9726A2685B78659810F75478;
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
-			productRefGroup = 161ABEF3BF22F2567FE57BA1 /* Products */;
+			productRefGroup = CA67C81C56AC324B82FE61ED /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				B2E1566F5017FBDA8C4C6852 /* MTestBridgeHost */,
-				00195B7951312BAD8AEC3BDD /* MTestBridgeUITests */,
+				7F3EE931E8A17CA156AEFB0E /* VelaBridgeHost */,
+				7239AE36C47D2621F6386432 /* VelaBridgeUITests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXSourcesBuildPhase section */
-		5107CE0C53482F4A52D63220 /* Sources */ = {
+		BA7B4C7860FB5846F52520CB /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				DF3F049E66B4A131EE65A4EA /* BridgeUITests.swift in Sources */,
+				B4725CA07F71EAB3065EF790 /* BridgeUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		F2125152C6574C2D82389286 /* Sources */ = {
+		CAB878AC503E7AA3986C53E3 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				1A8900E35A19849B12704F42 /* HostApp.swift in Sources */,
+				E973BDC21095A0728020860A /* HostApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
-		C5FC3DC7DCF491B849A823CF /* PBXTargetDependency */ = {
+		7A90F2D50CE7D625411EAC4B /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = B2E1566F5017FBDA8C4C6852 /* MTestBridgeHost */;
-			targetProxy = 0BA59F1C4E3E05CB8A4D196A /* PBXContainerItemProxy */;
+			target = 7F3EE931E8A17CA156AEFB0E /* VelaBridgeHost */;
+			targetProxy = E42F36B0A91E1525D6585381 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
-		14E0DCA555202BA63FBA2B62 /* Release */ = {
+		0B7D4CF0B6EE8DE3E7FAFDE6 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
@@ -179,14 +179,52 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.mtest.bridge.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.vela.bridge.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = MTestBridgeHost;
+				TEST_TARGET_NAME = VelaBridgeHost;
 			};
 			name = Release;
 		};
-		461DDEECD8A63A1C8FFA152E /* Release */ = {
+		1FCA902D6581E1400042F06C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Vela Demo";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.vela.bridge.host;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		81BD104B08530F2BFF88C4C0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGNING_ALLOWED = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Vela Run";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.vela.bridge.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = VelaBridgeHost;
+			};
+			name = Debug;
+		};
+		9DEFBA2945C76C005AB740AA /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -243,7 +281,7 @@
 			};
 			name = Release;
 		};
-		5FE3CB33387F237E65B9462D /* Release */ = {
+		9E8116C425F25C03E18496B0 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -256,32 +294,13 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.mtest.bridge.host;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.vela.bridge.host;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
-		9201420FB9E1BF2534C9F374 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				BUNDLE_LOADER = "$(TEST_HOST)";
-				CODE_SIGNING_ALLOWED = NO;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Vela Run";
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-					"@loader_path/Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.mtest.bridge.tests;
-				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = MTestBridgeHost;
 			};
 			name = Debug;
 		};
-		D6EFA5B7484F09FBCD4E129C /* Debug */ = {
+		C938549E4ABCFC9F6E38BB30 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
@@ -345,56 +364,37 @@
 			};
 			name = Debug;
 		};
-		DAAA2B812F3E6F63B2499CAA /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGNING_ALLOWED = NO;
-				CODE_SIGN_IDENTITY = "iPhone Developer";
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "Vela Demo";
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				LD_RUNPATH_SEARCH_PATHS = (
-					"$(inherited)",
-					"@executable_path/Frameworks",
-				);
-				PRODUCT_BUNDLE_IDENTIFIER = dev.mtest.bridge.host;
-				SDKROOT = iphoneos;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		3504FA30AA3B627469A7DB24 /* Build configuration list for PBXNativeTarget "MTestBridgeUITests" */ = {
+		7090515608C61492FDFDDA9A /* Build configuration list for PBXNativeTarget "VelaBridgeHost" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				9201420FB9E1BF2534C9F374 /* Debug */,
-				14E0DCA555202BA63FBA2B62 /* Release */,
+				9E8116C425F25C03E18496B0 /* Debug */,
+				1FCA902D6581E1400042F06C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		5E2565AE1B1AA0B3CDC0F606 /* Build configuration list for PBXProject "MTestBridge" */ = {
+		B02F5610B1B25C8AF66E83E7 /* Build configuration list for PBXProject "VelaBridge" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				D6EFA5B7484F09FBCD4E129C /* Debug */,
-				461DDEECD8A63A1C8FFA152E /* Release */,
+				C938549E4ABCFC9F6E38BB30 /* Debug */,
+				9DEFBA2945C76C005AB740AA /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
-		DCF7DB6176AD7465CA9466BC /* Build configuration list for PBXNativeTarget "MTestBridgeHost" */ = {
+		D0194A748B5FE3C53360F8FB /* Build configuration list for PBXNativeTarget "VelaBridgeUITests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				DAAA2B812F3E6F63B2499CAA /* Debug */,
-				5FE3CB33387F237E65B9462D /* Release */,
+				81BD104B08530F2BFF88C4C0 /* Debug */,
+				0B7D4CF0B6EE8DE3E7FAFDE6 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
 	};
-	rootObject = E4A9FDC231811E49E1C4E79A /* Project object */;
+	rootObject = F011BA0A4C5F4147C2EF27CD /* Project object */;
 }

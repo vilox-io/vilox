@@ -66,8 +66,8 @@ static NSString *const FBServerURLEndMarker = @"<-ServerURLHere";
   if (![self startHTTPServer]) {
     return;
   }
-  // MTest: streaming is opt-in; never expose an unauthenticated second listener.
-  if ([NSProcessInfo.processInfo.environment[@"MTEST_ENABLE_MJPEG"] isEqualToString:@"YES"]) { [self initScreenshotsBroadcaster]; }
+  // Vela: streaming is opt-in; never expose an unauthenticated second listener.
+  if ([NSProcessInfo.processInfo.environment[@"VELA_ENABLE_MJPEG"] isEqualToString:@"YES"]) { [self initScreenshotsBroadcaster]; }
 
   self.keepAlive = YES;
   NSRunLoop *runLoop = [NSRunLoop mainRunLoop];
