@@ -1,8 +1,9 @@
 # Vela Harmony Demo
 
-Owned, offline ArkUI fixture for Vela's Harmony Driver. `vela-input` updates
-`vela-echo`; `vela-submit` copies the value to `vela-submitted`. It uses no
-account, network, permissions, or Bilibili data.
+Owned, offline ArkUI fixture for Vela's Harmony Driver. It matches the Android
+and iOS Demo: input and live echo, submit and readback, tap count, and a
+12-row scrolling fixture. It uses no account, network, permissions, or
+Bilibili data.
 
 Unsigned simulator build:
 
@@ -17,7 +18,7 @@ passwords or certificates in this repository:
 ```sh
 node scripts/build-harmony-demo.mjs \
   --signing-project /absolute/path/to/local-signed-project \
-  --bundle-id PROFILE_BOUND_BUNDLE \
+  --bundle-id dev.vela.demo \
   --device HDC_SERIAL --install
 ```
 

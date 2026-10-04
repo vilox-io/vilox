@@ -13,7 +13,7 @@ targets:
       - VelaDemo
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.vela.demo.ios
+        PRODUCT_BUNDLE_IDENTIFIER: dev.vela.demo
         PRODUCT_NAME: VelaDemo
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Vela Demo

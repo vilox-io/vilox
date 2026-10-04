@@ -40,6 +40,12 @@ iOS 真机需开启 Developer Mode 与 Enable UI Automation，并在 WDA 启动�
 
 HarmonyOS：使用 `harmony-demo/README.md` 中的本机 DevEco/Hvigor 命令构建 HAP。真机包必须使用本机可用的调试签名；模拟器无签名安装结果不能替代真机验收。
 
+## 三端 Demo 合同
+
+Android、iOS 与 HarmonyOS Demo 都使用 `dev.vela.demo`，显示同一套界面并提供同一组能力：文本输入与实时回显、提交与结果回读、点击计数，以及包含 12 行样本的滚动列表。提交后统一释放输入焦点并收起键盘。
+
+稳定语义标识为 `vela-title`、`vela-subtitle`、`vela-input`、`vela-echo`、`vela-submit`、`vela-submitted`、`vela-counter`、`vela-list` 和 `vela-row-0` 至 `vela-row-11`。平台树字段可能不同，但标识值和用户可见行为必须一致。
+
 ## 验证顺序
 
 1. `npm run check`：TypeScript 和 Web 静态检查。
