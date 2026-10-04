@@ -1,4 +1,4 @@
 interface:
-  display_name: "移动验证流程"
-  short_description: "根据需求准备并执行移动 App 验证、对比版本、保留证据和衔接问题回归"
-  default_prompt: "使用 $vela-verify 验证我的移动 App，保留原始预期、版本信息和设备证据。"
+  display_name: "Vela 哔哩哔哩移动验证"
+  short_description: "在 Android、iOS 与 HarmonyOS 明确设备上执行冻结用例并保留证据"
+  default_prompt: "使用 $vela-verify 在我选择的设备上验证哔哩哔哩 App，保留包身份、动作、网络和判定证据。"

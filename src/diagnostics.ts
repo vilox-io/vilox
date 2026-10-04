@@ -1,11 +1,9 @@
-import {AndroidTreeReader} from './android-tree.js';
-import {AndroidDriver} from './devices.js';
-import {devices,adbPath,runCommand} from './devices.js';
+import {AndroidTreeReader,AndroidDriver,devices,adbPath,hdcPath,runCommand} from '@vela/device/integration';
 import {deviceCapabilities} from '@vela/device/integration';
 import {wdaAvailable} from '@vela/device/integration';
 export async function doctor(){
  const tools=await Promise.all(([
-  ['ffmpeg',process.env.VELA_FFMPEG_PATH??'ffmpeg',['-version']],['adb',await adbPath(),['version']],['xcode','xcodebuild',['-version']],['hdc',process.env.VELA_HDC_PATH??'hdc',['-v']],
+  ['ffmpeg',process.env.VELA_FFMPEG_PATH??'ffmpeg',['-version']],['adb',await adbPath(),['version']],['xcode','xcodebuild',['-version']],['hdc',await hdcPath(),['-v']],
  ] as const).map(async([name,file,args])=>{try{return{name,status:'ready',detail:(await runCommand(file,[...args],10000)).toString().trim()};}catch(e){return{name,status:'unavailable',detail:String(e)};}}));
  const connected=await devices();
  const details=await Promise.all(connected.map(async device=>{

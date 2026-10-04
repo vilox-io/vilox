@@ -1,6 +1,5 @@
 appId: dev.vela.desktop
 productName: Vela
-electronDist: node_modules/electron/dist
 directories:
   output: build/desktop
 files:
@@ -21,7 +20,6 @@ extraResources:
       - vela-helper.apk
       - vela-helper.json
       - ios-wda/simulator/**
-      - app-files/**
       - notices/**
 mac:
   icon: assets/Vela.icns

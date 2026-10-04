@@ -1,7 +1,7 @@
 import { X509Certificate } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { Device } from './contracts.js';
-import { AndroidDriver } from './devices.js';
+import { AndroidDriver } from '@vela/device/integration';
 import { NetworkWorker } from './network.js';
 import { Store } from './store.js';
 

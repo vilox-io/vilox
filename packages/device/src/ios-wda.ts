@@ -1,11 +1,5 @@
-import type {AppFilePushOptions} from './app-file-upload-contract.js';
-import type {AppFilePullOptions} from './app-file-pull-contract.js';
-import {IosAppFileMutations} from './ios-app-file-mutations.js';
-import type {AppFileMutationOptions} from './app-file-mutations.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,type AppLogOptions} from './app-logs.js';
 import {iosAbsent} from './ios-query.js';
-import {iosAppFiles} from './ios-app-files.js';
-import {AppFileProcessOwner,type AppFileOptions} from './app-files.js';
 import {nativeAsset} from './native-assets.js';
 import {execFile,spawn,type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';import {createServer} from 'node:net';
@@ -39,6 +33,18 @@ async function physicalIosDetails(id:string){
   return JSON.parse(await readFile(file,'utf8'));
  }finally{await rm(directory,{recursive:true,force:true});}
 }
+async function physicalIosAppIdentity(id:string,appId:string){
+ if(!/^[A-Za-z0-9_.-]+$/.test(appId))throw Error('Invalid bundle ID');
+ const directory=await mkdtemp(path.join(os.tmpdir(),'vela-ios-apps-')),file=path.join(directory,'apps.json');
+ try{
+  await exec('xcrun',['devicectl','device','info','apps','--device',id,'--json-output',file],{timeout:20000,maxBuffer:4*1024*1024});
+  const data=JSON.parse(await readFile(file,'utf8')),apps=data?.result?.apps;
+  if(!Array.isArray(apps))throw Error('CoreDevice did not return an installed App list');
+  const app=apps.find((candidate:any)=>candidate.bundleIdentifier===appId||candidate.applicationIdentifier===appId);
+  if(!app)throw Error(`App is not installed on the selected iPhone: ${appId}`);
+  return{appId,bundleIdentifier:app.bundleIdentifier??app.applicationIdentifier,version:app.version??app.shortVersionString,buildVersion:app.buildVersion??app.bundleVersion,url:app.url,source:'coredevice-installed-app'};
+ }finally{await rm(directory,{recursive:true,force:true});}
+}
 export async function discoverPhysicalIos(){const data=JSON.parse((await exec('xcrun',['devicectl','list','devices','--json-output','-'],{timeout:15000,maxBuffer:4*1024*1024})).stdout);let available=await wdaAvailable('physical');try{await exec('iproxy',['--version'],{timeout:2000});}catch{available=false;}return resolvePhysicalIos(data,available,physicalIosDetails);}
 const optionalBool=(x:any):boolean|undefined=>x===true||x===1||x==='1'||x==='true'?true:x===false||x===0||x==='0'||x==='false'?false:undefined;
 const iosType=(value:unknown)=>String(value??'').replace(/^XCUIElementType/,'');
@@ -70,18 +76,24 @@ export function wdaElements(tree:any):Element[]{
 }
 export interface WdaTransport {call(method:string,route:string,body?:unknown,signal?:AbortSignal):Promise<any>;close():Promise<void>}
 class ManagedWda implements WdaTransport{
- constructor(private url:string,private token:string,private runner:ChildProcess,private forward:ChildProcess|undefined,readonly diagnostics:string){}
- async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(this.runner.exitCode!==null||this.runner.signalCode!==null)throw Error('iOS runner exited; no replay');let response:Response;try{response=await fetch(this.url+route,{method,headers:{'Content-Type':'application/json','X-Vela-Token':this.token},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(25000)]):AbortSignal.timeout(25000)});}catch{throw Error('iOS transport outcome unknown; no automatic replay');}const raw=await response.text();let data:any;try{data=JSON.parse(raw);}catch{throw Error(`iOS HTTP ${response.status}: invalid response`);}if(!response.ok||data.value?.error)throw Error('iOS '+(data.value?.error??response.status)+': '+(data.value?.message??'request failed'));return data;}
- async close(){try{await fetch(this.url+'/wda/shutdown',{headers:{'X-Vela-Token':this.token},signal:AbortSignal.timeout(2000)});}catch{}
-  for(const process of [this.runner,this.forward]){if(!process||process.exitCode!==null||process.signalCode!==null)continue;process.kill('SIGTERM');await Promise.race([new Promise<void>(r=>process.once('exit',()=>r())),sleep(3000)]);if(process.exitCode===null&&process.signalCode===null)throw Error('iOS owned process still running; device lease retained');}
+ constructor(private url:string,private token:string,private runner:ChildProcess,private forward:ChildProcess|undefined,readonly diagnostics:string,private work:string){}
+ async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(this.runner.exitCode!==null||this.runner.signalCode!==null)throw Error('iOS runner exited; no replay');let response:Response;const timeout=method==='POST'&&route==='/session'?90000:25000;try{response=await fetch(this.url+route,{method,headers:{'Content-Type':'application/json','X-Vela-Token':this.token},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});}catch{throw Error('iOS transport outcome unknown; no automatic replay');}const raw=await response.text();let data:any;try{data=JSON.parse(raw);}catch{throw Error(`iOS HTTP ${response.status}: invalid response`);}if(!response.ok||data.value?.error)throw Error('iOS '+(data.value?.error??response.status)+': '+(data.value?.message??'request failed'));return data;}
+ async close(){const errors:unknown[]=[];try{await fetch(this.url+'/wda/shutdown',{headers:{'X-Vela-Token':this.token},signal:AbortSignal.timeout(2000)});}catch{}
+  for(const process of [this.runner,this.forward]){if(!process||process.exitCode!==null||process.signalCode!==null)continue;process.kill('SIGTERM');await Promise.race([new Promise<void>(r=>process.once('exit',()=>r())),sleep(3000)]);if(process.exitCode===null&&process.signalCode===null)errors.push(Error('iOS owned process still running; device lease retained'));}
+  if(!errors.length)try{await rm(this.work,{recursive:true,force:true});}catch(error){errors.push(error);}
+  if(errors.length)throw new AggregateError(errors,'iOS runner cleanup failed');
  }
 }
 async function freePort(){return await new Promise<number>((resolve,reject)=>{const server=createServer();server.once('error',reject);server.listen(0,'127.0.0.1',()=>{const p=(server.address() as import('node:net').AddressInfo).port;server.close(()=>resolve(p));});});}
 async function installationInfo(device:Device,app:string){
  const info=JSON.parse((await exec('plutil',['-convert','json','-o','-',path.join(app,'Info.plist')])).stdout);
  const hash=createHash('sha256').update(await readFile(path.join(app,'_CodeSignature/CodeResources'))).update(await readFile(path.join(app,'embedded.mobileprovision'))).digest('hex');
- const apps=JSON.parse((await exec('xcrun',['devicectl','device','info','apps','--device',device.id,'--json-output','-'],{timeout:15000,maxBuffer:4*1024*1024})).stdout);
- return{bundleId:info.CFBundleIdentifier,hash,url:apps.result?.apps?.find((a:any)=>a.bundleIdentifier===info.CFBundleIdentifier)?.url};
+ const directory=await mkdtemp(path.join(os.tmpdir(),'vela-ios-installed-')),output=path.join(directory,'apps.json');
+ try{
+  await exec('xcrun',['devicectl','device','info','apps','--device',device.id,'--json-output',output],{timeout:20000,maxBuffer:4*1024*1024});
+  const apps=JSON.parse(await readFile(output,'utf8'));
+  return{bundleId:info.CFBundleIdentifier,hash,url:apps.result?.apps?.find((a:any)=>a.bundleIdentifier===info.CFBundleIdentifier)?.url};
+ }finally{await rm(directory,{recursive:true,force:true});}
 }
 function installationFile(device:Device){return path.join(process.env.VELA_IOS_INSTALL_STATE??path.join(os.homedir(),'.vela/ios-runner-installations'),createHash('sha256').update(device.id).digest('hex')+'.json');}
 /** Records a runner installed and verified by an explicit preparation workflow. */
@@ -111,16 +123,18 @@ export async function startWda(device:Device):Promise<WdaTransport>{
  const diagnostics=path.join(work,'xcodebuild.log'),fd=openSync(diagnostics,'a',0o600),runner=spawn('xcodebuild',['test-without-building','-xctestrun',local,'-destination',`platform=${device.kind==='physical'?'iOS':'iOS Simulator'},id=${device.id}`,'-only-testing:WebDriverAgentRunner/UITestingUITests/testRunner','-parallel-testing-enabled','NO','-test-timeouts-enabled','NO','-resultBundlePath',path.join(work,'test.xcresult')],{stdio:['ignore',fd,fd]});closeSync(fd);
  let error:Error|undefined;runner.on('error',e=>{error=e;});let forward:ChildProcess|undefined;
  if(device.kind==='physical'){forward=spawn('iproxy',['-u',device.id,'-l','-s','127.0.0.1',`${port}:${port}`],{stdio:'ignore'});forward.on('error',e=>{error=e;});}
- const transport=new ManagedWda(`http://127.0.0.1:${port}`,token,runner,forward,diagnostics);
+ const transport=new ManagedWda(`http://127.0.0.1:${port}`,token,runner,forward,diagnostics,work);
  try{const deadline=Date.now()+90000;while(Date.now()<deadline){if(error||runner.exitCode!==null||runner.signalCode!==null||forward?.exitCode!=null)break;try{const r=await fetch(`http://127.0.0.1:${port}/status`,{headers:{'X-Vela-Token':token},signal:AbortSignal.timeout(1500)});const json:any=await r.json();if(r.ok&&json.value?.ready===true)return transport;}catch{}await sleep(300);}throw Error('iOS runner not ready: '+(error?.message??(await readFile(diagnostics,'utf8')).slice(-2000)));}catch(e){await transport.close();throw e;}
 }
 const quoted=(s:string)=>'"'+s.replaceAll('\\','\\\\').replaceAll('"','\\"').replaceAll('\n','\\n')+'"';
 export class IosDriver implements Driver{
- private fileOwner=new AppFileProcessOwner();private mutationOwner:IosAppFileMutations;
  readonly validatesCurrentContext=true as const;
  private transport?:WdaTransport;private session='';private appId='';
  readonly appIdentity?:Driver['appIdentity'];readonly runtimeContext?:Driver['runtimeContext'];
- constructor(readonly device:Device,private factory:(device:Device)=>Promise<WdaTransport>=startWda){this.mutationOwner=new IosAppFileMutations(device,this.fileOwner);if(device.kind==='simulator'){this.appIdentity=appId=>iosSimulatorAppIdentity(device.id,appId);this.runtimeContext=()=>iosSimulatorRuntimeContext(device.id);}}
+ constructor(readonly device:Device,private factory:(device:Device)=>Promise<WdaTransport>=startWda){
+  if(device.kind==='simulator'){this.appIdentity=appId=>iosSimulatorAppIdentity(device.id,appId);this.runtimeContext=()=>iosSimulatorRuntimeContext(device.id);}
+  else{this.appIdentity=appId=>physicalIosAppIdentity(device.id,appId);this.runtimeContext=async()=>{const data=await physicalIosDetails(device.id),value=data?.result;return{os:value?.deviceProperties?.osVersionNumber,build:value?.deviceProperties?.osBuildUpdate,model:value?.hardwareProperties?.marketingName,developerMode:value?.deviceProperties?.developerModeStatus,source:'coredevice'};};}
+ }
  private async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(!this.transport)throw Error('iOS session not opened');return(await this.transport.call(method,route,body,signal)).value;}
  private route(suffix:string){if(!this.session)throw Error('iOS session missing');return'/session/'+encodeURIComponent(this.session)+suffix;}
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
@@ -140,24 +154,6 @@ export class IosDriver implements Driver{
   return decodeAppLogs(captured,appId,before.pid,options.mode==='follow'?'ios-log-stream':'ios-log-show',since,options);
   }finally{budget.close();}
  }
- files(appId:string,input:AppFileOptions,signal?:AbortSignal){return iosAppFiles(this.device,appId,input,this.fileOwner,signal);}
- mutateFiles(appId:string,input:AppFileMutationOptions,signal?:AbortSignal){return this.mutationOwner.mutate(appId,input,signal);}
- async fileMutationOutcome(appId:string,mutationId:string){return this.mutationOwner.mutationOutcome(appId,mutationId);}
- pendingFileMutations(appId:string){return this.mutationOwner.pendingMutations(appId);}
- acknowledgeFileMutation(appId:string,mutationId:string,acceptUnknown:true){return this.mutationOwner.acknowledgeMutation(appId,mutationId,acceptUnknown);}
- async cleanupFilePush(appId:string,transferId:string){return this.mutationOwner.cleanupPush(appId,transferId);}
- async pushFile(appId:string,request:AppFilePushOptions,signal?:AbortSignal){return this.mutationOwner.push(appId,request,signal);}
- async filePushOutcome(appId:string,transferId:string){return this.mutationOwner.pushOutcome(appId,transferId);}
- async pendingFilePushes(appId:string){return this.mutationOwner.pendingPushes(appId);}
- async acknowledgeFilePush(appId:string,transferId:string,acceptUnknown:true){return this.mutationOwner.acknowledgePush(appId,transferId,acceptUnknown);}
- async pullFile(appId:string,request:AppFilePullOptions,signal?:AbortSignal){return this.mutationOwner.pull(appId,request,signal);}
- async filePullOutcome(appId:string,transferId:string){return this.mutationOwner.pullOutcome(appId,transferId);}
- async pendingFilePulls(appId:string){return this.mutationOwner.pendingPulls(appId);}
- async acknowledgeFilePull(appId:string,transferId:string,acceptUnknown:true){return this.mutationOwner.acknowledgePull(appId,transferId,acceptUnknown);}
- async readFilePullChunk(appId:string,transferId:string,offset:string,maxBytes:number){return this.mutationOwner.readPullChunk(appId,transferId,offset,maxBytes);}
- async removeFilePullArtifact(appId:string,transferId:string){return this.mutationOwner.removePullArtifact(appId,transferId);}
- async recoverFileResources(){await this.mutationOwner.close();}
- assertQuiescent(){this.fileOwner.assertClosed();this.mutationOwner.assertQuiescent();}
  async launch(appId:string,coldStart=false){this.transport??=await this.factory(this.device);if((await this.transport.call('GET','/wda/locked')).value===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const r=await this.transport.call('POST','/session',{capabilities:{alwaysMatch:{bundleId:appId,forceAppLaunch:coldStart,shouldTerminateApp:false,shouldWaitForQuiescence:false,waitForIdleTimeout:2}}});this.session=r.sessionId??r.value?.sessionId;if(!this.session)throw Error('iOS session not established');this.appId=appId;await this.call('POST',this.route('/appium/settings'),{settings:{respectSystemAlerts:true}});}
  async observe(options:{screenshot?:boolean;tree?:boolean;query?:Selector}={}):Promise<Observation>{const started=performance.now();if(await this.call('GET','/wda/locked')===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const active=await this.call('GET',this.route('/wda/activeAppInfo'));const before=options.tree===false?undefined:await this.call('GET',this.route('/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame'));const size=before?.rect?.width>0&&before?.rect?.height>0?before.rect:await this.call('GET',this.route('/window/size'));let screenshot:string|undefined=options.screenshot===false?undefined:await this.call('GET',this.route('/screenshot'));const warnings:string[]=[];let tree=before;if(screenshot&&before){tree=await this.call('GET',this.route('/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame'));if(JSON.stringify(tree)!==JSON.stringify(before)){screenshot=undefined;warnings.push('UI changed during screenshot capture; image discarded');}}
   const absenceProof=options.query&&await iosAbsent((method,route,body)=>this.call(method,this.route(route),body),options.query)?{selector:options.query,source:'xctest-native-query' as const}:undefined;
@@ -207,6 +203,6 @@ export class IosDriver implements Driver{
   else throw new ActionRejectedError('Unsupported iOS action');
  }
  async reconnect(appId:string){if(!this.transport||!this.session)throw Error('iOS runner unavailable; open a new session');await this.transport.call('GET','/status');this.appId=appId;}
- async close(){this.fileOwner.assertClosed();await this.mutationOwner.close();if(!this.transport)return;await this.transport.close();this.transport=undefined;this.session='';}
+ async close(){if(!this.transport)return;await this.transport.close();this.transport=undefined;this.session='';}
  async startCapture(store:CaptureSink,runId:string){if(this.device.kind==='physical')throw new ActionRejectedError('iOS physical recording is not enabled');return startIosSimulatorCapture(this.device.id,store,runId);}
 }

@@ -1,4 +1,4 @@
-import { AndroidDriver, DeviceLock } from './devices.js';
+import { AndroidDriver, DeviceLock } from '@vela/device/integration';
 import { hostname } from 'node:os';
 import { z } from 'zod';
 import { Store, id } from './store.js';

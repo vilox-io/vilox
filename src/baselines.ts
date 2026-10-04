@@ -3,10 +3,9 @@ import {exactNumberLiteral} from './exact-json.js';
 import {Store,id,digest} from './store.js';
 import {readTraffic} from './traffic.js';
 import {getField} from './scenarios.js';
-import {RuleSchema} from './contracts.js';
-export async function baselineFromFlow(store:Store,task:any,runId:string,flowId:string){
- if(!(task.evidenceRunIds??[]).includes(runId))throw new Error('只能使用本任务探索阶段的流量');
- const run=await store.get<any>('runs',runId);if(run.projectId!==task.projectId)throw new Error('探索流量与当前项目不一致');
+import {RuleSchema,type Project,type RunAttempt} from './contracts.js';
+export async function baselineFromFlow(store:Store,project:Project,runId:string,flowId:string){
+ const run=await store.get<RunAttempt>('run-attempts',runId);if(run.projectId!==project.id)throw new Error('探索流量与当前项目不一致');
  const flows=await readTraffic(store,runId);const flow=flows.find(f=>f.id===flowId);if(!flow||!flow.complete||flow.error||flow.truncated||flow.decodeError||flow.responseJson===undefined)throw new Error('响应没有完整解码，不能作为数据基准');
  const url=new URL(flow.url);if(url.port)throw new Error('该响应使用独立端口，需要显式端口匹配契约');if(flow.status<200||flow.status>=300)throw new Error('自动基准需要成功响应，不能把错误响应当作正常样本');
  if(!flow.responseJson||typeof flow.responseJson!=='object')throw new Error('该响应不是结构化 JSON 对象');
@@ -22,7 +21,7 @@ export async function baselineFromFlow(store:Store,task:any,runId:string,flowId:
  const recipe=Object.values(placementRecipes).find(r=>r.protocol==='grpc'&&r.host===url.hostname&&r.path===url.pathname);
  if(recipe&&'requestKeys'in recipe&&flow.method==='POST'){
   if(!flow.contentType?.includes('application/grpc')||flow.grpcStatus!=='0'||!flow.requestComplete||flow.requestError||!flow.schemaHash)throw Error('广告位 PB 基准需要完整成功的请求、响应及描述符');
-  const project=await store.get<any>('projects',task.projectId);if(!project.schemaPath||project.schemaSnapshot?.hash&&project.schemaSnapshot.hash!==flow.schemaHash)throw Error('抓包描述符与项目快照不一致');
+  if(!project.schemaPath||project.schemaSnapshot?.hash&&project.schemaSnapshot.hash!==flow.schemaHash)throw Error('抓包描述符与项目快照不一致');
   const requestFields:Record<string,string>={};
   for(const field of recipe.requestKeys){const found=getField(flow.requestJson,field);if(!found.exists)continue;const literal=exactNumberLiteral(found.value);if(typeof found.value==='string'||typeof found.value==='number'||typeof found.value==='boolean'||literal!==undefined)requestFields[field]=literal??String(found.value);}
   if(recipe.requiredRequestKeys.some(field=>!Object.hasOwn(requestFields,field)))throw Error('实测请求缺少广告位身份字段：'+recipe.requiredRequestKeys.join(', '));
@@ -30,7 +29,7 @@ export async function baselineFromFlow(store:Store,task:any,runId:string,flowId:
   matchScope='placement-specific unary gRPC request identity; guarded patch of the live response';
  }else if(flow.method==='POST'&&url.hostname==='grpc.biliapi.net'&&Object.hasOwn(grpcRoutes,url.pathname)){
   if(!flow.contentType?.includes('application/grpc')||flow.grpcStatus!=='0'||!flow.requestComplete||flow.requestError||!flow.schemaHash)throw new Error('播放页 gRPC 基准需要完整请求、成功响应和已绑定描述符');
-  const project=await store.get<any>('projects',task.projectId);if(!project.schemaPath)throw new Error('项目尚未绑定 PB 描述符快照');
+  if(!project.schemaPath)throw new Error('项目尚未绑定 PB 描述符快照');
   if(project.schemaSnapshot?.hash&&project.schemaSnapshot.hash!==flow.schemaHash)throw new Error('抓包描述符与项目快照不一致');
   const req=flow.requestJson as any;const parent=grpcRoutes[url.pathname]?req?.req:req;
   const aid=parent?.aid,bvid=parent?.bvid;
@@ -46,14 +45,14 @@ export async function baselineFromFlow(store:Store,task:any,runId:string,flowId:
   rule=RuleSchema.parse({id:id('rule'),host:url.hostname,path:url.pathname,method:flow.method,protocol:'json',mode:isTianmaFeed||isStoryFeed?'json_patch':'replace',body:flow.responseJson,status:flow.status,required:true});
   matchScope=isTianmaFeed?'Tianma design baseline only; scenario must select observed query fields and patch the current upstream JSON without replacing numeric gateway fields':isStoryFeed?'Story design baseline only; scenario must bind captured pull and aid/cid query identity and patch one ad-free live item':'host/path/method for this isolated run; query parameters are not matched';
  }
- const baseline={id:id('baseline'),taskId:task.id,projectId:task.projectId,runId,flowId,rule,responseHash:digest(flow.responseJson),matchScope,createdAt:new Date().toISOString()};await store.put('baselines',baseline.id,baseline,true);return baselineSummary(baseline);
+ const baseline={id:id('baseline'),projectId:project.id,runId,flowId,rule,responseHash:digest(flow.responseJson),matchScope,createdAt:new Date().toISOString()};await store.put('baselines',baseline.id,baseline,true);return baselineSummary(baseline);
 }
-export function baselineSummary(b:any){return{id:b.id,taskId:b.taskId,runId:b.runId,flowId:b.flowId,responseHash:b.responseHash,matchScope:b.matchScope,mode:b.rule.mode,ruleId:b.rule.id,host:b.rule.host,path:b.rule.path,method:b.rule.method,protocol:b.rule.protocol,schemaHash:b.rule.schemaHash,requestIdentityFields:Object.keys(b.rule.requestFields??{}),bodyKeys:Object.keys(b.rule.body??{}),createdAt:b.createdAt};}
-export async function readBaseline(store:Store,task:any,key:string,field:string){const b=await store.get<any>('baselines',key);if(b.taskId!==task.id)throw new Error('基准不属于当前任务');const selected=getField(b.rule.body,field);if(!selected.exists)throw new Error('基准字段不存在');const value=JSON.stringify(selected.value);return value.length<=48000?{...baselineSummary(b),field,value:selected.value}:{...baselineSummary(b),field,tooLarge:true,keys:Object.keys(selected.value as any),instruction:'请使用更具体的 JSON Pointer 读取子字段'};}
+export function baselineSummary(b:any){return{id:b.id,projectId:b.projectId,runId:b.runId,flowId:b.flowId,responseHash:b.responseHash,matchScope:b.matchScope,mode:b.rule.mode,ruleId:b.rule.id,host:b.rule.host,path:b.rule.path,method:b.rule.method,protocol:b.rule.protocol,schemaHash:b.rule.schemaHash,requestIdentityFields:Object.keys(b.rule.requestFields??{}),bodyKeys:Object.keys(b.rule.body??{}),createdAt:b.createdAt};}
+export async function readBaseline(store:Store,project:Project,key:string,field:string){const b=await store.get<any>('baselines',key);if(b.projectId!==project.id)throw new Error('基准不属于当前项目');const selected=getField(b.rule.body,field);if(!selected.exists)throw new Error('基准字段不存在');const value=JSON.stringify(selected.value);return value.length<=48000?{...baselineSummary(b),field,value:selected.value}:{...baselineSummary(b),field,tooLarge:true,keys:Object.keys(selected.value as any),instruction:'请使用更具体的 JSON Pointer 读取子字段'};}
 
 /** Re-read the actual receipt, not only the saved response projection. */
 export async function verifyBaselineEvidence(store:Store,baseline:any){
- const run=await store.get<any>('runs',baseline.runId);
+ const run=await store.get<RunAttempt>('run-attempts',baseline.runId);
  const flow=(await readTraffic(store,baseline.runId)).find(f=>f.id===baseline.flowId);
  if(run.projectId!==baseline.projectId||!flow||!flow.complete||flow.truncated||flow.error||flow.decodeError||flow.responseJson===undefined||digest(flow.responseJson)!==baseline.responseHash)throw Error('原始抓包基准证据缺失或变化');
  const url=new URL(flow.url);

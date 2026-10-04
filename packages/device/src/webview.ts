@@ -6,7 +6,7 @@ const rootSteps=z.array(z.discriminatedUnion('kind',[z.object({kind:z.literal('s
 const rootPath=rootSteps.optional();
 export const WebViewAction=z.discriminatedUnion('type',[
  z.object({type:z.literal('list')}).strict(),
- z.object({type:z.literal('inspect'),rootPath,targetId:z.string().min(1)}).strict(),
+ z.object({type:z.literal('inspect'),rootPath,targetId:z.string().min(1),expectedUrl:z.string().url()}).strict(),
  z.object({type:z.literal('click'),rootPath,targetId:z.string().min(1),selector:z.string().min(1).max(1000),expectedUrl:z.string().url()}).strict(),
  z.object({type:z.literal('fill'),rootPath,targetId:z.string().min(1),selector:z.string().min(1).max(1000),expectedUrl:z.string().url(),text:z.string().max(4000)}).strict(),
 ]);
@@ -27,7 +27,7 @@ export function parseWebViewResult(action:WebViewAction,value:unknown):WebViewRe
  if(action.type==='fill'&&(!('value'in result)||result.value!==action.text))throw new Error('WebView fill value was not confirmed');
  if(action.type==='inspect'&&'rootPath'in result){
   const path=action.rootPath??[],frame=[...path].reverse().find(step=>step.kind==='frame');
-  if(result.scope!==(path.length?'selected-root':'main-document')||JSON.stringify(result.rootPath)!==JSON.stringify(path)||result.contextUrl!==(frame?.expectedUrl??result.url))throw new Error('WebView inspection root was not confirmed');
+  if(result.url!==action.expectedUrl||result.scope!==(path.length?'selected-root':'main-document')||JSON.stringify(result.rootPath)!==JSON.stringify(path)||result.contextUrl!==(frame?.expectedUrl??result.url))throw new Error('WebView inspection root or URL was not confirmed');
  }
  return result;
 }

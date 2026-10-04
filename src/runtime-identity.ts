@@ -8,8 +8,7 @@ export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.met
  network:process.env.VELA_NETWORK_BINARY??path.resolve(dist,'../bin/vela-network'),
  helper:process.env.VELA_HELPER_APK??path.resolve(dist,'../bin/vela-helper.apk'),
 },packageDirectories:Record<string,string>={
- device:path.dirname(fileURLToPath(import.meta.resolve('@vela/device'))),
- wright:path.dirname(fileURLToPath(import.meta.resolve('@vela/wright'))),
+  device:path.dirname(fileURLToPath(import.meta.resolve('@vela/device'))),
 }){
  const hash=createHash('sha256');
  async function walk(directory:string,relative=''){
@@ -32,5 +31,5 @@ export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.met
 
 /** A matching API number does not prove an attached service runs this release. */
 export async function assertServiceRuntime(info:{product?:{apiVersion?:number};buildId?:string}){
- if(info?.product?.apiVersion!==4||info.buildId!==await runtimeIdentity())throw Error('Existing workspace service runs a different Vela runtime; finish its work and reconnect before switching releases');
+ if(info?.product?.apiVersion!==1||info.buildId!==await runtimeIdentity())throw Error('Existing workspace service runs a different Vela runtime; finish its work and reconnect before switching releases');
 }

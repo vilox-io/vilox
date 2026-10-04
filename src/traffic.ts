@@ -13,20 +13,20 @@ function fieldPaths(value:unknown,prefix='',depth=0):string[]{
   }).slice(0,200);
 }
 export async function readTraffic(store:Store,runId:string):Promise<NetworkFlow[]>{
-  await store.get<RunRecord>('runs',runId);
+  await store.get<RunRecord>('run-attempts',runId);
   let files:string[];
-  try{files=await readdir(store.file('runs',runId,'network'));}catch(e:any){if(e.code==='ENOENT')return [];throw e;}
+  try{files=await readdir(store.file('artifacts',runId,'network'));}catch(e:any){if(e.code==='ENOENT')return [];throw e;}
   const flows:NetworkFlow[]=[];
   for(const file of files.filter(f=>/^flow_[a-f0-9]+\.json$/.test(f))){
-    flows.push(parseExactJSON(await readFile(store.file('runs',runId,'network',file),'utf8')));
+    flows.push(parseExactJSON(await readFile(store.file('artifacts',runId,'network',file),'utf8')));
   }
   return flows.sort((a,b)=>a.startedAt.localeCompare(b.startedAt));
 }
 export async function readInterceptionFailures(store:Store,runId:string):Promise<InterceptionFailure[]>{
- await store.get<RunRecord>('runs',runId);
+ await store.get<RunRecord>('run-attempts',runId);
  let files:string[];
- try{files=await readdir(store.file('runs',runId,'network'));}catch(e:any){if(e.code==='ENOENT')return [];throw e;}
- return Promise.all(files.filter(f=>/^intercept_[a-f0-9]{24}\.json$/.test(f)).map(async file=>{const failure=InterceptionFailureSchema.parse(parseExactJSON(await readFile(store.file('runs',runId,'network',file),'utf8')));if(file!==`intercept_${failure.id}.json`)throw Error('TLS 诊断归档身份不匹配');return failure;}));
+ try{files=await readdir(store.file('artifacts',runId,'network'));}catch(e:any){if(e.code==='ENOENT')return [];throw e;}
+ return Promise.all(files.filter(f=>/^intercept_[a-f0-9]{24}\.json$/.test(f)).map(async file=>{const failure=InterceptionFailureSchema.parse(parseExactJSON(await readFile(store.file('artifacts',runId,'network',file),'utf8')));if(file!==`intercept_${failure.id}.json`)throw Error('TLS 诊断归档身份不匹配');return failure;}));
 }
 export function summarizeTraffic(flows:NetworkFlow[],events:RunEvent[]){
   const actions=events.filter(e=>['action_intent','host_session_started','case_started'].includes(e.type));

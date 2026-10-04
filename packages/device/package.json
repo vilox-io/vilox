@@ -1,6 +1,6 @@
 {
   "name": "@vela/device",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "Shared Vela device sessions, observations, guarded actions and receipts",
   "files": [
@@ -10,16 +10,12 @@
   ],
   "exports": {
     ".": {
-      "types": "./dist/sdk.d.ts",
-      "default": "./dist/sdk.js"
-    },
-    "./client": {
-      "types": "./dist/client.d.ts",
-      "default": "./dist/client.js"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     },
     "./protocol": {
-      "types": "./dist/public-protocol.d.ts",
-      "default": "./dist/public-protocol.js"
+      "types": "./dist/contracts.d.ts",
+      "default": "./dist/contracts.js"
     },
     "./selectors": {
       "types": "./dist/selectors.d.ts",
@@ -28,10 +24,6 @@
     "./integration": {
       "types": "./dist/integration.d.ts",
       "default": "./dist/integration.js"
-    },
-    "./cli": {
-      "types": "./dist/device-cli.d.ts",
-      "default": "./dist/device-cli.js"
     }
   },
   "engines": {
@@ -39,14 +31,12 @@
   },
   "scripts": {
     "prebuild": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build": "tsc -p tsconfig.json && npm run build:app-files",
-    "build:app-files": "node ../../scripts/build-app-files.mjs",
+    "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "fast-xml-parser": "5.11.1",
-    "zod": "4.6.5",
-    "@modelcontextprotocol/sdk": "1.30.0"
+    "zod": "4.6.5"
   },
   "license": "UNLICENSED"
 }

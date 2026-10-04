@@ -20,6 +20,7 @@ outputs/
 packages/device/assets/
 
 android-demo/build/
+ios-demo/*.xcodeproj/
 
 # Local browser verification output.
 /.playwright-cli/

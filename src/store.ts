@@ -1,73 +1,65 @@
-import {parseExactJSON} from './exact-json.js';
-import { mkdir, readFile, writeFile, rename, readdir, appendFile, open, link, unlink } from 'node:fs/promises';
+import {DatabaseSync} from 'node:sqlite';
+import {chmod,mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
-import type { RunEvent } from './contracts.js';
+import {createHash,randomUUID} from 'node:crypto';
+import {parseExactJSON,stringifyExactJSON} from './exact-json.js';
+import type {RunEvent} from './contracts.js';
 
-export function canonical(value: unknown): string {
-  if (value === undefined) throw new Error('Undefined is not a JSON value');
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
-  return '{' + Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => JSON.stringify(k) + ':' + canonical(v)).join(',') + '}';
+export function canonical(value:unknown):string{
+  if(value===undefined)throw Error('Undefined is not a JSON value');
+  if(value===null||typeof value!=='object')return stringifyExactJSON(value);
+  if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
+  return '{'+Object.entries(value).filter(([,v])=>v!==undefined).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>JSON.stringify(k)+':'+canonical(v)).join(',')+'}';
 }
-export const digest = (v: unknown) => createHash('sha256').update(canonical(v)).digest('hex');
-export const bytesHash = (v: Uint8Array) => createHash('sha256').update(v).digest('hex');
-export const id = (prefix: string) => `${prefix}_${randomUUID().replaceAll('-', '').slice(0, 16)}`;
-export class Store {
-  constructor(readonly root: string) {}
-  file(...parts: string[]) {
-    const p = path.resolve(this.root, ...parts);
-    if (!p.startsWith(path.resolve(this.root) + path.sep)) throw new Error('Path outside workspace');
-    return p;
+export const digest=(value:unknown)=>createHash('sha256').update(canonical(value)).digest('hex');
+export const bytesHash=(value:Uint8Array)=>createHash('sha256').update(value).digest('hex');
+export const id=(prefix:string)=>`${prefix}_${randomUUID().replaceAll('-','').slice(0,16)}`;
+
+/** One current workspace schema. Metadata lives in SQLite; large evidence stays in owned files. */
+export class Store{
+  private database?:DatabaseSync;
+  constructor(readonly root:string){}
+  file(...parts:string[]){const target=path.resolve(this.root,...parts),base=path.resolve(this.root);if(target!==base&&!target.startsWith(base+path.sep))throw Error('Path outside workspace');return target;}
+  async init(){
+    if(this.database)return;
+    await mkdir(this.root,{recursive:true,mode:0o700});
+    const databaseFile=this.file('workspace.sqlite'),db=new DatabaseSync(databaseFile);
+    await chmod(databaseFile,0o600);
+    db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
+    await Promise.all([chmod(databaseFile+'-wal',0o600).catch(()=>{}),chmod(databaseFile+'-shm',0o600).catch(()=>{})]);
+    const version=Number((db.prepare('PRAGMA user_version').get() as any).user_version);
+    if(version!==0&&version!==1){db.close();throw Error(`Unsupported Vela workspace schema ${version}`);}
+    if(version===0)db.exec(`
+      CREATE TABLE records(kind TEXT NOT NULL,key TEXT NOT NULL,json TEXT NOT NULL,immutable INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,PRIMARY KEY(kind,key));
+      CREATE TABLE events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,owner_id TEXT NOT NULL,event_id TEXT NOT NULL UNIQUE,at TEXT NOT NULL,type TEXT NOT NULL,json TEXT NOT NULL);
+      CREATE INDEX events_owner ON events(owner_id,sequence);
+      PRAGMA user_version=1;
+    `);
+    this.database=db;
   }
-  async init() { await mkdir(this.root, { recursive: true, mode: 0o700 }); }
-  async put(folder: string, key: string, value: unknown, immutable = false) {
-    if (!/^[a-zA-Z0-9_.-]+$/.test(key)) throw new Error('Invalid artifact identity');
-    const p = this.file(folder, key + '.json');
-    await mkdir(path.dirname(p), { recursive: true, mode: 0o700 });
-    const data = JSON.stringify(value, null, 2) + '\n';
-    if (immutable) {
-      // Publish only after the immutable value is fully written. A concurrent
-      // reader must never observe an empty or partial new artifact.
-      const tmp = p + '.' + randomUUID() + '.tmp';
-      const f = await open(tmp, 'wx', 0o600);
-      try {
-        try { await f.writeFile(data); } finally { await f.close(); }
-        await link(tmp, p); // Fails atomically if another writer already owns p.
-      } finally { await unlink(tmp).catch(() => {}); }
-    } else {
-      const tmp = p + '.' + randomUUID() + '.tmp';
-      await writeFile(tmp, data, { mode: 0o600 }); await rename(tmp, p);
-    }
+  private get db(){if(!this.database)throw Error('Workspace is not initialized');return this.database;}
+  async put(kind:string,key:string,value:unknown,immutable=false){
+    if(!/^[a-zA-Z0-9_.-]+$/.test(key)||!/^[a-zA-Z0-9_./-]+$/.test(kind))throw Error('Invalid record identity');
+    const json=stringifyExactJSON(value),at=new Date().toISOString(),existing=this.db.prepare('SELECT json,immutable FROM records WHERE kind=? AND key=?').get(kind,key) as any;
+    if(existing?.immutable){if(existing.json!==json)throw Error(`Immutable ${kind}/${key} already exists with different content`);return;}
+    if(immutable&&existing&&existing.json!==json)throw Error(`Cannot replace ${kind}/${key} with an immutable value`);
+    this.db.prepare(`INSERT INTO records(kind,key,json,immutable,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(kind,key) DO UPDATE SET json=excluded.json,immutable=excluded.immutable,updated_at=excluded.updated_at`).run(kind,key,json,immutable?1:0,at);
   }
-  async get<T>(folder: string, key: string): Promise<T> {
-    if (!/^[a-zA-Z0-9_.-]+$/.test(key)) throw new Error('Invalid artifact identity');
-    return parseExactJSON(await readFile(this.file(folder, key + '.json'), 'utf8')) as T;
+  async get<T>(kind:string,key:string):Promise<T>{
+    if(!/^[a-zA-Z0-9_.-]+$/.test(key))throw Error('Invalid record identity');
+    const row=this.db.prepare('SELECT json FROM records WHERE kind=? AND key=?').get(kind,key) as any;
+    if(!row)throw Object.assign(Error(`Missing ${kind}/${key}`),{code:'ENOENT'});
+    return parseExactJSON(row.json) as T;
   }
-  async list<T>(folder: string): Promise<T[]> {
-    let names: string[];
-    try { names = await readdir(this.file(folder)); } catch (e: any) { if (e.code === 'ENOENT') return []; throw e; }
-    return Promise.all(names.filter(n => n.endsWith('.json')).sort().reverse().map(n => this.get<T>(folder, n.slice(0, -5))));
+  async list<T>(kind:string):Promise<T[]>{return(this.db.prepare('SELECT json FROM records WHERE kind=? ORDER BY updated_at DESC,key DESC').all(kind) as any[]).map(row=>parseExactJSON(row.json) as T);}
+  async keys(kind:string):Promise<string[]>{return(this.db.prepare('SELECT key FROM records WHERE kind=? ORDER BY key').all(kind) as any[]).map(row=>String(row.key));}
+  async blob(ownerId:string,name:string,data:string|Uint8Array){
+    if(!/^[a-zA-Z0-9_.-]+$/.test(ownerId)||!/^[a-zA-Z0-9_.-]+$/.test(name))throw Error('Invalid artifact path');
+    const relative=`artifacts/${ownerId}/${name}`,target=this.file(relative);await mkdir(path.dirname(target),{recursive:true,mode:0o700});await writeFile(target,data,{mode:0o600,flag:'wx'});return relative;
   }
-  async keys(folder:string):Promise<string[]>{
-    try{return (await readdir(this.file(folder))).filter(name=>name.endsWith('.json')).map(name=>name.slice(0,-5)).sort();}
-    catch(e:any){if(e.code==='ENOENT')return [];throw e;}
+  async event(ownerId:string,type:string,data:unknown):Promise<RunEvent>{
+    const event={id:id('event'),at:new Date().toISOString(),type,data};this.db.prepare('INSERT INTO events(owner_id,event_id,at,type,json) VALUES(?,?,?,?,?)').run(ownerId,event.id,event.at,type,stringifyExactJSON(data));return event;
   }
-  async blob(runId: string, name: string, data: string | Uint8Array): Promise<string> {
-    if (!/^[a-zA-Z0-9_.-]+$/.test(runId) || !/^[a-zA-Z0-9_.-]+$/.test(name)) throw new Error('Invalid artifact path');
-    const relative = `runs/${runId}/${name}`; const p = this.file(relative);
-    await mkdir(path.dirname(p), { recursive: true, mode: 0o700 });
-    await writeFile(p, data, { mode: 0o600, flag: 'wx' }); return relative;
-  }
-  async event(runId: string, type: string, data: unknown): Promise<RunEvent> {
-    const event = { id: id('ev'), at: new Date().toISOString(), type, data };
-    const p = this.file('runs', runId, 'events.jsonl');
-    await mkdir(path.dirname(p), { recursive: true, mode: 0o700 });
-    await appendFile(p, JSON.stringify(event) + '\n', { mode: 0o600 }); return event;
-  }
-  async events(runId: string): Promise<RunEvent[]> {
-    try { return (await readFile(this.file('runs', runId, 'events.jsonl'), 'utf8')).trim().split('\n').filter(Boolean).map(s => parseExactJSON(s)); }
-    catch (e: any) { if (e.code === 'ENOENT') return []; throw e; }
-  }
+  async events(ownerId:string):Promise<RunEvent[]>{return(this.db.prepare('SELECT event_id,at,type,json FROM events WHERE owner_id=? ORDER BY sequence').all(ownerId) as any[]).map(row=>({id:row.event_id,at:row.at,type:row.type,data:parseExactJSON(row.json)}));}
+  close(){this.database?.close();this.database=undefined;}
 }

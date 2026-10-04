@@ -1,0 +1,23 @@
+name: VelaDemo
+options:
+  bundleIdPrefix: dev.vela
+settings:
+  base:
+    IPHONEOS_DEPLOYMENT_TARGET: '17.0'
+    SWIFT_VERSION: '6.0'
+targets:
+  VelaDemo:
+    type: application
+    platform: iOS
+    sources:
+      - VelaDemo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.vela.demo.ios
+        PRODUCT_NAME: VelaDemo
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Vela Demo
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        CODE_SIGN_STYLE: Automatic
+    scheme:
+      testTargets: []

@@ -5,6 +5,11 @@ import type { Check, CheckResult, NetworkObservation, Observation } from './cont
 import { getField } from './scenarios.js';
 import { linkViewAdExposure, linkFeedAdExposure } from './ad-exposure.js';
 
+function scopedElements(observation:Observation){
+  const owned=observation.elements.filter(element=>element.packageName===observation.appId);
+  return owned.length?owned:observation.elements;
+}
+
 export function compare(value:unknown,expected:unknown,operator:Check['operator']):boolean {
   if(operator==='equals')return isDeepStrictEqual(value,expected);
   if(operator==='contains')return typeof value==='string'&&typeof expected==='string'?value.includes(expected):Array.isArray(value)&&value.some(v=>isDeepStrictEqual(v,expected));
@@ -25,7 +30,7 @@ export function evaluate(check:Check,observation:Observation|undefined,network:N
   if(check.kind==='visual')return{...base,verdict:'inconclusive',reason:'需要独立视觉模型或人工证据审核'};
   if(check.kind==='ui_geometry'){
     if(!observation||observation.treeError||!check.elementSelector||!check.geometry)return{...base,verdict:'inconclusive',reason:'几何检查需要可读取的界面与明确的控件关系'};
-    const first=selectElements(observation.elements,check.elementSelector),second=selectElements(observation.elements,check.geometry.relativeTo);
+    const elements=scopedElements(observation),first=selectElements(elements,check.elementSelector),second=selectElements(elements,check.geometry.relativeTo);
     if(first.length!==1||second.length!==1||first[0]!.visible!==true||second[0]!.visible!==true)return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'目标或参照控件不唯一，或可见状态未知'};
     const a=first[0]!.bounds,b=second[0]!.bounds,t=check.geometry.tolerancePx;
     if([...a,...b].some(v=>!Number.isFinite(v))||a[2]<=a[0]||a[3]<=a[1]||b[2]<=b[0]||b[3]<=b[1])return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'控件边界无效'};
@@ -42,16 +47,17 @@ export function evaluate(check:Check,observation:Observation|undefined,network:N
     if(!observation)return{...base,verdict:'blocked',reason:'缺少设备观察'};
     if((check.kind==='ui_text'||check.kind==='ui_element')&&observation.treeError)return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'UI 树采集失败，不能证明文本存在或缺失'};
     const negative=check.operator==='absent'||(check.kind==='ui_element'&&!check.elementState&&check.expected===false);
-    if(negative&&observation.treeComplete!==true)return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'缺少完整作用域的界面树，不能证明不存在'};
+    const nativeAbsence=check.kind==='ui_element'&&check.elementSelector&&observation.absenceProof&&isDeepStrictEqual(observation.absenceProof.selector,check.elementSelector);
+    if(negative&&observation.treeComplete!==true&&!nativeAbsence)return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'缺少完整作用域的界面树或平台原生缺失查询，不能证明不存在'};
     if(check.kind==='ui_element'){
       if(!check.elementSelector)return{...base,verdict:'blocked',reason:'缺少明确元素身份'};
-      let matches;try{matches=selectElements(observation.elements,check.elementSelector);}catch(e){return{...base,verdict:'inconclusive',reason:String(e),evidenceIds:[observation.id]};}
+      let matches;try{matches=selectElements(scopedElements(observation),check.elementSelector);}catch(e){return{...base,verdict:'inconclusive',reason:String(e),evidenceIds:[observation.id]};}
       if(check.elementState){const value=matches.length===1?matches[0]![check.elementState]:undefined;return{...base,actual:value,evidenceIds:[observation.id],verdict:value===undefined?'inconclusive':compare(value,check.expected,check.operator)?'passed':'failed',reason:value===undefined?'元素不唯一或状态未知':'按指定控件状态检查'};}
       const passed=compare(matches.length>0,check.expected,check.operator);return{...base,actual:{present:matches.length>0,count:matches.length},evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'元素存在性符合预期':'元素存在性不符合预期'};
     }
-    const values=check.kind==='foreground'?[observation.appId]:observation.elements.filter(e=>e.visible!==false).flatMap(e=>check.textSource==='text'?[e.text]:check.textSource==='description'?[e.description]:[e.text,e.description]).filter(Boolean);
+    const values=check.kind==='foreground'?[observation.appId]:scopedElements(observation).filter(e=>e.visible!==false).flatMap(e=>check.textSource==='text'?[e.text]:check.textSource==='description'?[e.description]:[e.text,e.description]).filter(Boolean);
     const matched=check.operator==='absent'?!values.some(v=>v.includes(check.target)):values.some(v=>compare(v,check.expected??check.target,check.operator));
-    if(check.kind==='ui_text'&&check.textSource!=='description'&&(check.operator==='absent'?matched:!matched)&&observation.elements.some(e=>e.visible!==false&&e.textAvailable===false&&!e.password))
+    if(check.kind==='ui_text'&&check.textSource!=='description'&&(check.operator==='absent'?matched:!matched)&&scopedElements(observation).some(e=>e.visible!==false&&e.textAvailable===false&&!e.password))
       return{...base,actual:values,evidenceIds:[observation.id],verdict:'inconclusive',reason:'部分可见控件的原生文本不可读取，不能据此断言所需文本缺失'};
     return{...base,actual:values,evidenceIds:[observation.id],verdict:matched?'passed':'failed',reason:matched?'当前观察满足检查':'当前观察与预期不一致'};
   }
