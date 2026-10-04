@@ -1,7 +1,11 @@
-# Exported device contract
+# Vela contracts
 
-`device-protocol.schema.json` is generated from the authoritative Zod definitions in `packages/device/src/operations.ts` and `runtime-contract.ts`. CLI, MCP and SDK all consume those definitions; this file is for external clients and documentation.
+This directory contains generated JSON Schema views of the current Device, execution, run, trace, evidence, and application contracts. The sources of truth are `packages/device/src`, `packages/wright/src/contract.ts`, and `src/application/contracts.ts`.
 
-Regenerate after `npm run build:ts` using `node scripts/export-device-contracts.mjs`. Do not edit generated JSON by hand. The existing module is being migrated incrementally; this directory does not start another runtime.
+Generate them with:
 
-The same generator exports `regression-suite.schema.json` and `proxy-rule.schema.json`. Runtime Zod validation additionally enforces uniqueness and cross-field constraints that JSON Schema cannot encode.
+```sh
+node scripts/export-device-contracts.mjs
+```
+
+Schema files describe transport. Runtime code validates ownership, immutable bytes, current evidence, model admission, cleanup, and publication.

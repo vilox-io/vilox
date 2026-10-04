@@ -133,16 +133,7 @@ export class Campaigns {
   let campaign:Campaign;try{campaign=await this.store.get<Campaign>('campaigns',id);}catch(e:any){if(e.code==='ENOENT')return;throw e;}
   let all:QueueJob[];try{all=await this.queue.list();}catch{return;}
   if(!Array.isArray(campaign.lanes))campaign.lanes=[];
-  const legacy=campaign.lanes.filter(lane=>!Array.isArray(lane.queueJobIds));
-  if(legacy.length){
-   const interrupted=legacy.filter(lane=>lane.status==='running');
-   if(interrupted.length){
-    const knownFailure=campaign.verdict==='failed'||campaign.lanes.some(lane=>lane.verdict==='failed');
-    for(const lane of interrupted){lane.status='blocked';lane.verdict=lane.verdict==='failed'?'failed':'blocked';lane.summary='历史执行在进行中时中断且没有持久队列记录；保留已知失败结论，需检查原始证据后重新提交。';lane.endedAt??=new Date().toISOString();}
-    campaign.status='blocked';campaign.verdict=knownFailure?'failed':'blocked';campaign.endedAt??=new Date().toISOString();await this.save(campaign);
-   }
-   return;
-  }
+  if(campaign.lanes.some(lane=>!Array.isArray(lane.queueJobIds)))throw Error('Campaign lane is missing current queue ownership');
   for(const [index,lane] of campaign.lanes.entries()){
    const laneId=`${campaign.id}:lane:${index}`,jobs=all.filter(job=>job.laneId===laneId);if(!jobs.length)continue;
    lane.queueJobIds=jobs.map(job=>job.id);lane.completedCaseIds=[...new Set(jobs.flatMap(job=>job.completedCaseIds))];

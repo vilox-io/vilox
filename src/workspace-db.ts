@@ -2,78 +2,56 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, chmodSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { WORKSPACE_SCHEMA, WORKSPACE_SCHEMA_VERSION } from './workspace-schema.js';
+export { WORKSPACE_SCHEMA_VERSION } from './workspace-schema.js';
 
 export interface WorkspaceEvent {
-  sequence: number;
-  entityId: string;
-  type: string;
-  at: string;
-  data: unknown;
+  sequence: number; entityId: string; type: string; at: string; data: unknown;
 }
 
-/** Transactional, local workspace state. Run artifacts remain in the evidence store. */
+/** One transactional workspace store. Artifacts remain immutable files. */
 export class WorkspaceDatabase {
   private connection?: DatabaseSync;
+  private inTransaction = false;
   constructor(readonly root: string) {}
 
   get db(): DatabaseSync {
     if (this.connection) return this.connection;
     mkdirSync(this.root, { recursive: true, mode: 0o700 });
-    const file = path.join(this.root, 'workspace.sqlite');
-    const db = new DatabaseSync(file);
-    chmodSync(file, 0o600);
-    db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
-      CREATE TABLE IF NOT EXISTS documents (
-        id TEXT PRIMARY KEY, project_id TEXT NOT NULL, revision INTEGER NOT NULL,
-        title TEXT NOT NULL, folder TEXT NOT NULL, starred INTEGER NOT NULL DEFAULT 0,
-        tags TEXT NOT NULL, updated_at TEXT NOT NULL, endpoints TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS document_versions (
-        document_id TEXT NOT NULL REFERENCES documents(id), revision INTEGER NOT NULL,
-        content TEXT NOT NULL, hash TEXT NOT NULL, created_at TEXT NOT NULL,
-        PRIMARY KEY(document_id, revision)
-      );
-      CREATE TABLE IF NOT EXISTS releases (
-        id TEXT PRIMARY KEY, document_id TEXT NOT NULL, revision INTEGER NOT NULL,
-        hash TEXT NOT NULL, created_at TEXT NOT NULL,
-        FOREIGN KEY(document_id,revision) REFERENCES document_versions(document_id,revision)
-      );
-      CREATE TABLE IF NOT EXISTS workspace_events (
-        sequence INTEGER PRIMARY KEY AUTOINCREMENT, entity_id TEXT NOT NULL,
-        type TEXT NOT NULL, at TEXT NOT NULL, data TEXT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS workspace_events_entity ON workspace_events(entity_id,sequence);
-      CREATE TABLE IF NOT EXISTS edit_conflicts (
-        id TEXT PRIMARY KEY, document_id TEXT NOT NULL, revision INTEGER NOT NULL,
-        content TEXT NOT NULL, created_at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS document_drafts (
-        document_id TEXT PRIMARY KEY REFERENCES documents(id), revision INTEGER NOT NULL,
-        base_revision INTEGER NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS activations (
-        id TEXT PRIMARY KEY, run_id TEXT NOT NULL, project_id TEXT NOT NULL,
-        scenario_id TEXT NOT NULL, selections TEXT NOT NULL, status TEXT NOT NULL,
-        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, error TEXT
-      );
-      CREATE INDEX IF NOT EXISTS activations_run ON activations(run_id,created_at);
-      PRAGMA user_version=1;
-    `);
-    this.connection = db;
-    return db;
+    const file = path.join(this.root, 'workspace.sqlite'), db = new DatabaseSync(file);
+    const currentVersion = () => Number(db.prepare('PRAGMA user_version').get()!.user_version);
+    const checkVersion = (version: number) => {
+      if (version !== 0 && version !== WORKSPACE_SCHEMA_VERSION) throw Error(`Unsupported workspace schema ${version}; select a new workspace. The existing database was not converted.`);
+      if (version === 0 && db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' LIMIT 1").get()) throw Error('Unrecognized nonempty workspace database; automatic conversion is not supported');
+    };
+    try {
+      checkVersion(currentVersion());
+      chmodSync(file, 0o600);
+      db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; BEGIN IMMEDIATE;');
+      try {
+        const version = currentVersion(); checkVersion(version);
+        if (version === 0) db.exec(WORKSPACE_SCHEMA + `\nPRAGMA user_version=${WORKSPACE_SCHEMA_VERSION};`);
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      this.connection = db; return db;
+    } catch (error) { db.close(); throw error; }
   }
 
   transaction<T>(fn: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE');
+    if (this.inTransaction) throw Error('Nested workspace transactions are not supported');
+    if (fn.constructor.name === 'AsyncFunction') throw Error('Workspace transactions must not await external actions');
+    const db = this.db;
+    db.exec('BEGIN IMMEDIATE');
+    this.inTransaction = true;
     try {
       const result = fn();
-      if (result instanceof Promise) throw Error('Workspace transactions must not await external actions');
-      this.db.exec('COMMIT');
+      if (result && (typeof result === 'object' || typeof result === 'function') && 'then' in result && typeof result.then === 'function') throw Error('Workspace transactions must not return thenables');
+      db.exec('COMMIT');
       return result;
     } catch (error) {
-      this.db.exec('ROLLBACK');
+      db.exec('ROLLBACK');
       throw error;
-    }
+    } finally { this.inTransaction = false; }
   }
 
   event(entityId: string, type: string, data: unknown): WorkspaceEvent {

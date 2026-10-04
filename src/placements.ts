@@ -1,5 +1,5 @@
 import {placementRecipes} from './placement-contracts.js';
-/** Product-owned advertising taxonomy. Legacy scripts are reference material, never a runtime dependency. */
+/** Product-owned advertising taxonomy. */
 export interface Placement {
  id:string; name:string; kind:'placement'|'journey'; platforms:('android'|'ios'|'android_hd')[];
  transport:'http_json'|'grpc_pb'|'mixed'|'web'; entry:string[]; referenceFiles:string[];
@@ -7,7 +7,6 @@ export interface Placement {
 }
 
 export const placementCatalogVersion='2026-09-26';
-export const legacyReference={repository:'gradation_air',revision:'ca0208e54ebe1e4f87f26ab9bf30e8aba08a95c7',method:'Static AST inspection of test_* definitions; no pytest/Appium execution',definitions:{android:815,ios:809,androidHd:49,androidUi:250,iosUi:215}};
 const both:Placement['platforms']=['android','ios'];
 const all:Placement['platforms']=['android','ios','android_hd'];
 export const placements:Placement[]=[

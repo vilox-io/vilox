@@ -12,7 +12,7 @@ export async function completedTaskVerdict(store:Store,task:BuildSelection&{id?:
   if(run.projectId!==task.projectId||run.suiteId!==suite.id||run.device.id!==task.device.id||run.device.platform!==task.device.platform||run.status==='running')throw Error('运行没有完成或设备/用例不匹配');
   verdicts.push(run);
   if(run.status!=='completed'||run.cleanup?.status==='failed')verdicts.push({verdict:'blocked'});
-  // Legacy unselected failed setup may have no contract. Bound setup must
+  // An unselected failed setup may have no contract. Bound setup must
   // retain its immutable rejected admission, and can never supply coverage.
   let contract:any;
   try{contract=await store.get(`runs/${run.id}`,'contract');}catch(error:any){

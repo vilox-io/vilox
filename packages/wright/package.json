@@ -12,17 +12,13 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./cli": {
-      "types": "./dist/cli.d.ts",
-      "default": "./dist/cli.js"
-    },
-    "./test": {
-      "types": "./dist/fixtures.d.ts",
-      "default": "./dist/fixtures.js"
-    },
     "./strategy": {
       "types": "./dist/strategy.d.ts",
       "default": "./dist/strategy.js"
+    },
+    "./contract": {
+      "types": "./dist/contract.d.ts",
+      "default": "./dist/contract.js"
     }
   },
   "engines": {
@@ -30,11 +26,11 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "check": "tsc -p tsconfig.json --noEmit"
+    "check": "tsc -p tsconfig.json --noEmit",
+    "prebuild": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\""
   },
   "dependencies": {
     "@vela/device": "0.3.0",
-    "@playwright/test": "1.63.0",
     "zod": "4.6.5"
   },
   "license": "UNLICENSED"

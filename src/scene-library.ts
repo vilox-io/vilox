@@ -4,13 +4,13 @@ import {ScenarioSchema,SuiteSchema,type Project,type Scenario,type Suite} from '
 import {validateScenario,createScenario} from './scenarios.js';
 export const SceneAssetSchema=z.object({
  schema:z.literal('vela-scene-v1'),id:z.string(),familyId:z.string(),previousId:z.string().optional(),name:z.string().min(1),projectId:z.string(),platform:z.enum(['android','ios','harmony']),appId:z.string(),placementId:z.string().optional(),tags:z.array(z.string()),description:z.string(),
- scenarioIds:z.array(z.string()).min(1),suiteId:z.string().optional(),sourceId:z.string().optional(),source:z.object({kind:z.enum(['manual','catalog','legacy','generated']),reference:z.string(),hash:z.string().optional()}),createdAt:z.string(),hash:z.string(),
+ scenarioIds:z.array(z.string()).min(1),suiteId:z.string().optional(),sourceId:z.string().optional(),source:z.object({kind:z.enum(['manual','catalog','generated']),reference:z.string(),hash:z.string().optional()}),createdAt:z.string(),hash:z.string(),
 });
 export type SceneAsset=z.infer<typeof SceneAssetSchema>;
 const content=(a:SceneAsset)=>{const {id,hash,createdAt,...data}=a;return data};
 export async function sceneAsset(store:Store,key:string){const a=SceneAssetSchema.parse(await store.get('scene-assets',key));if(digest(content(a))!==a.hash)throw Error('场景资产校验失败');return a}
 export async function saveSceneAsset(store:Store,input:any){
- const v=z.object({projectId:z.string(),name:z.string().trim().min(1),description:z.string().default(''),placementId:z.string().optional(),tags:z.array(z.string()).default([]),scenarioIds:z.array(z.string()).min(1),suiteId:z.string().optional(),sourceId:z.string().optional(),previousId:z.string().optional(),source:z.object({kind:z.enum(['manual','catalog','legacy','generated']),reference:z.string(),hash:z.string().optional()}).default({kind:'manual',reference:'local'})}).strict().parse(input);
+ const v=z.object({projectId:z.string(),name:z.string().trim().min(1),description:z.string().default(''),placementId:z.string().optional(),tags:z.array(z.string()).default([]),scenarioIds:z.array(z.string()).min(1),suiteId:z.string().optional(),sourceId:z.string().optional(),previousId:z.string().optional(),source:z.object({kind:z.enum(['manual','catalog','generated']),reference:z.string(),hash:z.string().optional()}).default({kind:'manual',reference:'local'})}).strict().parse(input);
  const p=await store.get<Project>('projects',v.projectId);const prior=v.previousId?await sceneAsset(store,v.previousId):undefined;
  if(prior&&prior.projectId!==p.id)throw Error('不能跨工作环境覆盖场景');
  if(new Set(v.scenarioIds).size!==v.scenarioIds.length)throw Error('场景版本引用重复');

@@ -8,7 +8,6 @@ export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.met
  network:process.env.VELA_NETWORK_BINARY??path.resolve(dist,'../bin/vela-network'),
  helper:process.env.VELA_HELPER_APK??path.resolve(dist,'../bin/vela-helper.apk'),
 },packageDirectories:Record<string,string>={
- cli:path.dirname(fileURLToPath(import.meta.resolve('@vela/cli/oops'))),
  device:path.dirname(fileURLToPath(import.meta.resolve('@vela/device'))),
  wright:path.dirname(fileURLToPath(import.meta.resolve('@vela/wright'))),
 }){

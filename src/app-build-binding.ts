@@ -25,7 +25,7 @@ export async function readBuildSelection(store:Store,owner:BuildSelection&{id:st
  try{frozen=await store.get('build-selections',owner.id);}catch(error:any){
   if(error.code!=='ENOENT')throw error;
   if(owner.buildId||owner.buildBinding)throw Error('Selected App build has no immutable selection record');
-  return{}; // Legacy genuinely unselected execution remains supported.
+  return{};
  }
  sameBuildSelection(owner,frozen);
  if(frozen.buildId){const parsed=AppBuildBindingSchema.parse(frozen.buildBinding);if(parsed.buildId!==frozen.buildId)throw Error('Build receipt/binding ID mismatch');}

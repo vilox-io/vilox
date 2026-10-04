@@ -45,9 +45,8 @@ export async function missionReview(store:Store,key:string):Promise<MissionRevie
  const runContracts=new Map<string,any>();
  const readRunContract=async(run:RunRecord)=>{if(runContracts.has(run.id))return runContracts.get(run.id);const contract=await optional<any>(store,`runs/${run.id}`,'contract');runContracts.set(run.id,contract);return contract;};
  const isCaptureOnly=(contract:any,caseId:string,scenarioId:string|undefined,bound:Scenario[],generated:boolean)=>Boolean(scenarioId&&!bound.length&&!generated&&contract?.project?.id===mission.projectId&&contract?.case?.id===caseId&&contract?.scenario?.projectId===mission.projectId&&contract?.scenario?.id===scenarioId&&Array.isArray(contract.scenario.rules)&&contract.scenario.rules.length===0);
- const legacy=mission.status==='completed'&&!!mission.analysisId&&!!mission.executionSuiteId&&!!suite&&!!execution&&!mission.executionPackageId&&!mission.autoData&&!mission.captureNetwork&&!mission.allowAccountActions&&!scenes.length;
- const available=!['running','waiting_device'].includes(mission.status)&&!!mission.executionSuiteId&&!!execution&&(!!frozen||legacy);
- const replay={available,selectable:available&&!!frozen,requiresAccountConfirmation:mission.allowAccountActions,reason:available?undefined:frozenError??(['running','waiting_device'].includes(mission.status)?'当前任务尚未结束':!mission.executionSuiteId?'尚无冻结执行用例':mission.executionPackageId?'冻结执行包不可用，不能复测':'历史任务未保存执行包，请按原目标重新准备一次')};
+ const available=!['running','waiting_device'].includes(mission.status)&&!!mission.executionSuiteId&&!!execution&&!!frozen;
+ const replay={available,selectable:available,requiresAccountConfirmation:mission.allowAccountActions,reason:available?undefined:frozenError??(['running','waiting_device'].includes(mission.status)?'当前任务尚未结束':!mission.executionSuiteId?'尚无冻结执行用例':'冻结执行包不可用，不能复测')};
  const items:ReviewItem[]=[],unresolved:{caseId:string;run:RunRecord;resultIndex:number|null;checks:ReviewAttempt['checks'];error?:string;reason:string;state:ItemState}[]=[];
  const noResultContracts=new Map<string,any>();
  for(const run of caseRuns)for(const [index,result] of run.results.entries()){

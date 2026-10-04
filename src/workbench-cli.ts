@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import {requireOops} from '@vela/cli/oops';
 import {fileURLToPath} from 'node:url';
 import {parseExactJSON} from './exact-json.js';
 import {doctor} from './diagnostics.js';
@@ -52,7 +51,6 @@ async function awaitWork(call:(method:string,input:any)=>Promise<any>,workId:str
 }
 async function main(){
   if(command==='help'||values.help){console.log(`Vela — 移动自动化与验证\n\nvela ui [--home PATH] [--port 4210] [--no-open]\nvela inspect [--home PATH] [--port 4210] [--no-open]\nvela task \"验证目标\" [--project-id ID] [--file 用例.xmind] [--device SERIAL] [--apk APP.apk] [--no-network]\nvela work WORK_ID\nvela doctor\nvela devices\nvela init --name 项目 --app-id tv.danmaku.bili\nvela call OPERATION --file input.json\nvela report RUN_ID\nvela mcp [--profile generic|bilibili]\nvela device help\nvela test suite.json --devices SERIAL1,SERIAL2\n\n桌面用户直接打开 Vela.app。CLI 与桌面使用同一项目与证据格式。`);return;}
-  await requireOops();
   if(command==='devices'){print(await devices());return;}
   if(command==='doctor'){print(await doctor());return;}
   if(command==='ui'||command==='inspect'){

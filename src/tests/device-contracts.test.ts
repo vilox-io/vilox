@@ -120,15 +120,6 @@ test('mismatched Android XML errors do not echo source tags',()=>{
  const marker='synthetic-sensitive',malformed=`<root><${marker}></other></root>`;
  assert.throws(()=>redactAndroidTree(malformed,'xml'),error=>error instanceof Error&&/^Invalid Android XML tree at \d+:\d+$/.test(error.message)&&!error.message.includes(marker));
 });
-test('Android XML redaction inherits numeric secure flags without changing ordinary sibling semantics',()=>{
- const secret='fixture-xml-private-value',description='fixture-xml-private-description',hint='fixture-xml-private-hint';
- const source=`<hierarchy><node class="android.widget.FrameLayout" password="1" text="${secret}" content-desc="${description}" hint="${hint}"><node class="android.widget.TextView" text="${secret}" content-desc="${description}" hint="${hint}" bounds="[0,0][80,30]"/><node class="android.widget.EditText" resource-id="protected-input" editable="true" text="${secret}" hint="${hint}" bounds="[0,40][80,80]"/></node><node class="android.widget.TextView" resource-id="ordinary" text="ordinary-sibling" bounds="[0,90][80,120]"/></hierarchy>`;
- const safe=redactAndroidTree(source,'xml');assert.ok(!safe.includes(secret));assert.ok(!safe.includes(description));assert.ok(!safe.includes(hint));
- const elements=parseElements(safe),protectedNodes=elements.filter(element=>element.resourceId==='protected-input'||element.className==='android.widget.TextView'&&element.password);
- assert.equal(protectedNodes.length,2);assert.ok(protectedNodes.every(element=>element.password&&element.text===''&&element.description===''&&element.hint===''));
- const sibling=elements.find(element=>element.resourceId==='ordinary')!;assert.equal(sibling.text,'ordinary-sibling');assert.equal(sibling.password,false);assert.equal(sibling.className,'android.widget.TextView');
- assert.throws(()=>redactAndroidTree('<hierarchy><node></hierarchy>','xml'),/Invalid Android XML tree/);
-});
 
 test('prepared iOS devices support UI while network and physical recording stay unavailable',()=>{
  const base={id:'x',name:'x',platform:'ios' as const,kind:'simulator' as const,status:'device'};

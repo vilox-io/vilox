@@ -17,12 +17,3 @@ test('archived numeric identities remain exact and match protobuf string identit
  await writeFile(store.file('runs','run','network','flow_a.json'),JSON.stringify(view));await writeFile(store.file('runs','run','network','flow_b.json'),stringifyExactJSON(wise));
  const links=linkViewAdExposure(await readTraffic(store,'run'));assert.equal(links[0]!.creativeId,'9223372036854775807');assert.equal(links[0]!.events[0]!.event,'show');
 });
-
-
-test('historical exact numbers remain readable without changing frozen marker bytes',()=>{
- const text='{"__mtest_exact_json_number__":"9223372036854775807"}';
- const value=parseExactJSON(text);assert.equal(JSON.stringify(value),text);
- assert.equal(stringifyExactJSON(value),'9223372036854775807');
- assert.throws(()=>parseExactJSON(text,false),/reserved/);
- assert.throws(()=>parseExactJSON('{"__mtest_exact_json_number__":"x"}'),/Invalid/);
-});

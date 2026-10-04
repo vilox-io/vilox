@@ -1,4 +1,3 @@
-import {RepairWorks} from './repair-work.js';
 import {ObservationOutputOptions,observationToolChanges} from './model-view.js';
 import {AppFilePushRequest,AppFileSourceSpec,AppFileSourceChunk,AppFileSourceId} from '@vela/device/protocol';
 import {AppFilePullRequest,AppFileTransferId,AppFilePullChunkRequest} from '@vela/device/protocol';
@@ -63,7 +62,7 @@ import { HostRunner } from './host-runner.js';
 import {executionMode,assertExecutionMode} from './external-host.js';
 import { readTraffic, readInterceptionFailures, trafficReport } from './traffic.js';
 import { importLocalBapis } from './local-bapis.js';
-import { placements,legacyReference } from './placements.js';
+import { placements } from './placements.js';
 
 const internalPlanningScope=Symbol('internal planning scope');
 const internalWork=Symbol('internal work owner');
@@ -83,11 +82,10 @@ export class Service {
   private closing?:Promise<void>;private closed=false;private stopping=false;private shutdownFailed=false;
   readonly lab:Lab;
   readonly works:TestWorks;
-  readonly repairs:RepairWorks;
   readonly versions:VersionRuns;
   readonly credentials=new Map<string,string>();
   readonly missions:Missions; readonly campaigns:Campaigns; readonly queue:ExecutionQueue; readonly research:Research; readonly workflows:Workflows; readonly model:ModelGateway; readonly engine:Engine; readonly sessions:HostSessions; readonly network:NetworkWorker; readonly host:HostRunner;
-  constructor(readonly store:Store){this.lab=new Lab(store,(method,input)=>this.call(method,input),runId=>this.sessions.debugInputState(runId));this.works=new TestWorks(store,(method,input,workId)=>this.call(method,{...input,[internalWork]:workId}));this.research=new Research(store);this.missions=new Missions(store,{prepare:input=>this.call('host.prepare',{...input,[internalPlanningScope]:true,[internalWork]:input.workId}),start:taskId=>this.call('host.start',{taskId,authorizeTaskTools:true}),wait:taskId=>this.host.wait(taskId),cancel:taskId=>this.host.cancel(taskId),devices},(deviceId,workId)=>this.queue.isDeviceReserved(deviceId)||this.works.reserved(deviceId,workId));this.model=new ModelGateway(id=>this.credentials.get(id));this.engine=new Engine(store,this.model);this.sessions=new HostSessions(store,(runId,project,check,obs,signal)=>project.model.kind==='host'?new CodexVisualReviewer(store).judge(runId,check,obs,undefined,signal):this.model.visual(project,check,obs,signal));this.network=new NetworkWorker(store);this.host=new HostRunner(store,taskId=>this.cleanupHostTask(taskId));this.workflows=new Workflows(store,{prepare:input=>this.call('host.prepare',{...input,[internalQueueJob]:true}),start:taskId=>this.call('host.start',{taskId,authorizeTaskTools:true}),wait:taskId=>this.host.wait(taskId),cancel:taskId=>this.host.cancel(taskId)},(deviceId,queueJobId)=>this.queue.isDeviceReserved(deviceId,queueJobId));this.queue=new ExecutionQueue(store,devices,workflowQueueDispatcher(store,this.workflows));this.campaigns=new Campaigns(store,this.workflows,devices,this.queue);this.versions=new VersionRuns(store,this.missions,this.sessions);this.repairs=new RepairWorks(store,(input,key,versionKey)=>this.works.regress(input,key,versionKey),key=>this.works.get(key));}
+constructor(readonly store:Store){this.lab=new Lab(store,(method,input)=>this.call(method,input),runId=>this.sessions.debugInputState(runId));this.works=new TestWorks(store,(method,input,workId)=>this.call(method,{...input,[internalWork]:workId}));this.research=new Research(store);this.missions=new Missions(store,{prepare:input=>this.call('host.prepare',{...input,[internalPlanningScope]:true,[internalWork]:input.workId}),start:taskId=>this.call('host.start',{taskId,authorizeTaskTools:true}),wait:taskId=>this.host.wait(taskId),cancel:taskId=>this.host.cancel(taskId),devices},(deviceId,workId)=>this.queue.isDeviceReserved(deviceId)||this.works.reserved(deviceId,workId));this.model=new ModelGateway(id=>this.credentials.get(id));this.engine=new Engine(store,this.model);this.sessions=new HostSessions(store,(runId,project,check,obs,signal)=>project.model.kind==='host'?new CodexVisualReviewer(store).judge(runId,check,obs,undefined,signal):this.model.visual(project,check,obs,signal));this.network=new NetworkWorker(store);this.host=new HostRunner(store,taskId=>this.cleanupHostTask(taskId));this.workflows=new Workflows(store,{prepare:input=>this.call('host.prepare',{...input,[internalQueueJob]:true}),start:taskId=>this.call('host.start',{taskId,authorizeTaskTools:true}),wait:taskId=>this.host.wait(taskId),cancel:taskId=>this.host.cancel(taskId)},(deviceId,queueJobId)=>this.queue.isDeviceReserved(deviceId,queueJobId));this.queue=new ExecutionQueue(store,devices,workflowQueueDispatcher(store,this.workflows));this.campaigns=new Campaigns(store,this.workflows,devices,this.queue);this.versions=new VersionRuns(store,this.missions,this.sessions);}
   private async recoverInterruptedWorkflowEvidence(){
     const workflows=await this.store.list<any>('workflows'),tasks=await this.store.list<any>('tasks');
     for(const workflow of workflows)if(workflow.status==='running'){
@@ -110,7 +108,7 @@ export class Service {
     const missions=await this.store.list<any>('missions');for(const m of missions)await this.addMissionState(m,tasks.find(t=>t.id===m.activeTaskId));
     const campaigns=(await this.store.list<any>('campaigns')).map(c=>({...c,lanes:c.lanes.map((lane:any)=>{const {rules,device,devices:assigned,...rest}=lane;return{...rest,ruleCount:rules?.length??0,devices:assigned?.map((d:any)=>({id:d.id,name:d.name,platform:d.platform,kind:d.kind,status:d.status}))??[]};})}));
     const regressionReports=(await this.store.list<any>('regression-reports')).map(({cases,...summary})=>summary).sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt)));
-    return{product:{apiVersion:4,workbench:'autonomous'},works:await this.works.list(),regressionReports,placements,legacyReference,missions,campaigns,queue:await this.queue.list(),queueAttempts:await this.queue.attempts(),queueError:this.queue.error,analyses:await this.store.list('analyses'),projects:projects.map(p=>({...p,hasCredential:this.credentials.has(p.id)||Boolean(process.env[p.model.apiKeyEnv])})),suites:suites.filter(s=>!(s as any).planningBatch),scenarios:compact?scenarios.map(s=>({id:s.id,projectId:s.projectId,name:s.name,hash:s.hash,caseIds:s.caseIds,ruleCount:s.rules?.length??0,createdAt:s.createdAt})):scenarios,runs,tasks,workflows,network:this.network.info??null};
+    return{product:{apiVersion:4,workbench:'autonomous'},works:await this.works.list(),regressionReports,placements,missions,campaigns,queue:await this.queue.list(),queueAttempts:await this.queue.attempts(),queueError:this.queue.error,analyses:await this.store.list('analyses'),projects:projects.map(p=>({...p,hasCredential:this.credentials.has(p.id)||Boolean(process.env[p.model.apiKeyEnv])})),suites:suites.filter(s=>!(s as any).planningBatch),scenarios:compact?scenarios.map(s=>({id:s.id,projectId:s.projectId,name:s.name,hash:s.hash,caseIds:s.caseIds,ruleCount:s.rules?.length??0,createdAt:s.createdAt})):scenarios,runs,tasks,workflows,network:this.network.info??null};
   }
   private async addMissionState(m:any,task?:any){
     m.liveRunIds=task?.ownedRunIds??[];
@@ -195,7 +193,6 @@ export class Service {
       }
       case'app.build.import':return importAppBuild(this.store,z.string().parse(input.projectId),z.string().parse(input.path));
       case'mission.wait':if(!workId)throw Error('仅内部任务衔接可等待');await this.missions.wait(z.string().parse(input.missionId));return{settled:true};
-      case'work.repair':return this.repairs.handle(input.request);
       case'work.create':return this.works.create(input);
       case'work.regress':return this.works.regress(input);
       case'version.run.start':if(!workId||workId!==input.workId)throw Error('版本执行必须属于明确的测试工作');return this.versions.start({workId,executionMode:input.executionMode,referenceMissionId:input.referenceMissionId,devices:input.devices,candidateBuildId:input.candidateBuildId,allowAccountActions:input.allowAccountActions},input.reservedVersionRunId);
@@ -719,7 +716,7 @@ export class Service {
         const c=suite.cases.find(c=>c.id===input.caseId);if(!c)throw new Error('用例不存在');this.assertQueueDevice(DeviceSchema.parse(input.device).id,scope?.queueJobId);
         const network=input.captureNetwork||input.scenarioId?{scenario:input.scenarioId?await this.store.get<Scenario>('scenarios',z.string().parse(input.scenarioId)):undefined,configureDeviceProxy:input.configureDeviceProxy===true}:undefined;
         if(network?.scenario&&!network.scenario.caseIds.includes(c.id))throw new Error('场景未绑定到该用例，请先固化场景与预期的对应关系');
-        let result;try{result=await this.sessions.create(project,DeviceSchema.parse(input.device),c.checks,{suiteId:suite.id,testCase:c},network,coldStartForCase(c,{requested:input.coldStart===true,scoped:Boolean(scope),legacyColdStart:scope?.startupPolicy==='case'?true:input.coldStart===true}),false,{...selected,executionMode:executionMode(input.executionMode)});}catch(error){await this.retainFailedSession(error,scope?.id);throw error;}
+let result;try{result=await this.sessions.create(project,DeviceSchema.parse(input.device),c.checks,{suiteId:suite.id,testCase:c},network,coldStartForCase(c,{requested:input.coldStart===true,scoped:Boolean(scope)}),false,{...selected,executionMode:executionMode(input.executionMode)});}catch(error){await this.retainFailedSession(error,scope?.id);throw error;}
         if(input._taskId){const task=await this.store.get<any>('tasks',input._taskId);task.ownedRunIds=[...(task.ownedRunIds??[]),result.run.id];await this.store.put('tasks',task.id,task);if(task.status!=='running')await this.sessions.cancel(result.run.id,'执行者已结束');}
         return result;
       }
@@ -815,11 +812,11 @@ export class Service {
   }
   close():Promise<void>{
     if(this.closed)return Promise.resolve();if(this.closing)return this.closing;
-    this.stopping=true;this.shutdownFailed=false;this.host.stopAdmission();this.repairs.stopAdmission();
+    this.stopping=true;this.shutdownFailed=false;this.host.stopAdmission();
     const closing=(async()=>{
       this.works.stopFollowing();const errors:unknown[]=[];
       const attempts:[string,()=>unknown][]=[
-        ['repairs',()=>this.repairs.close()],['versions',()=>this.versions.close()],['campaigns',()=>this.campaigns.close()],['missions',()=>this.missions.close()],
+        ['versions',()=>this.versions.close()],['campaigns',()=>this.campaigns.close()],['missions',()=>this.missions.close()],
         ['workflows',()=>this.workflows.close()],['host',()=>this.host.close()],['engine',()=>this.engine.close()],
         ['sessions',()=>this.sessions.close()],['network worker',()=>this.network.stop()],['lab',()=>this.lab.close()],
       ];

@@ -10,7 +10,7 @@ Vela 的独立设备执行底座，包名 `@vela/device`。负责设备发现、
 | SDK | `@vela/device` | TypeScript / JavaScript 程序调用 |
 | MCP | `vela device mcp`，服务名 `vela-device` | AI 工具调用设备能力 |
 
-CLI、MCP 和 SDK 使用同一套 `operations.ts` / `runtime-contract.ts` 协议，通过本地 Unix socket 连接运行时。无需打开桌面工作台。`@vela/cli` 是独立命令入口；与 `@vela/device`、`@vela/wright` 同版本安装。`npm run pack:foundation` 构建本地 tarball，不发布到 npm。设备包包含 Android 助手和已构建的 iOS 模拟器 Runner；鸿蒙真机和模拟器都使用 HDC／官方 UiTest，不包含也不安装测试 HAP。iOS 真机签名产物不随包分发，可使用 `VELA_DEVICE_ASSETS`（包含 ios-wda/）或 `VELA_IOS_WDA_ROOT` 指向本机签名构建。
+CLI、MCP 和 SDK 使用同一套 `operations.ts` / `runtime-contract.ts` 协议，通过本地 Unix socket 连接运行时。设备包包含 Android Helper 和已构建的 iOS 模拟器 Runner；鸿蒙真机和模拟器使用 HDC／官方 UiTest。iOS 真机签名产物不随包分发，可使用 `VELA_DEVICE_ASSETS` 或 `VELA_IOS_WDA_ROOT` 指向本机签名构建。
 
 ```sh
 npm run build:device

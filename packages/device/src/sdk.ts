@@ -27,10 +27,14 @@ export class DeviceSessionClient {
     return{receipt,value:receipt.result as T};
   }
   async snapshot(options:Partial<z.input<typeof SnapshotOptions>>={}){return(await this.execute<RuntimeSnapshot>('snapshot',options)).value;}
+  /** Explicit intent ID and the actual runtime receipt. */
+  async snapshotWithReceipt(options:Partial<z.input<typeof SnapshotOptions>>,requestId:string){return this.execute<RuntimeSnapshot>('snapshot',options,requestId);}
   async act(snapshotId:string,action:z.input<typeof SemanticAction>,options:{requestId?:string;observeAfter?:boolean}={}){
     return this.execute<{dispatched:true;observation?:RuntimeSnapshot}>('act',{snapshotId,action,observeAfter:options.observeAfter??true},options.requestId);
   }
   async wait(condition:z.input<typeof WaitCondition>){return(await this.execute<RuntimeSnapshot>('wait',condition)).value;}
+  /** No history lookup or replay. Rejected waits retain their actual DeviceOperationError receipt. */
+  async waitWithReceipt(condition:z.input<typeof WaitCondition>,requestId:string){return this.execute<RuntimeSnapshot>('wait',condition,requestId);}
   async batch(request:z.input<typeof BatchRequest>,requestId?:string){return this.execute<{steps:unknown[];observation:RuntimeSnapshot}>('batch',request,requestId);}
   async webview<A extends WebViewAction>(action:A,options:{requestId?:string}={}){return this.execute<WebViewResultFor<A>>('webview',{action},options.requestId);}
   async logs(options:Partial<z.input<typeof AppLogRequest>>={},requestId?:string){return this.execute<AppLogCapture>('logs',options,requestId);}

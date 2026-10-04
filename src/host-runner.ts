@@ -1,7 +1,6 @@
 import {ExternalHost} from './external-host.js';
 import {taskBootstrap} from './task-bootstrap.js';
 import {hostPrompt} from './host-prompt.js';
-import {codexExecutable,requireOops} from '@vela/cli/oops';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -49,11 +48,10 @@ export class HostRunner {
       if(!this.external.has(taskId)||task.externalOwnerId!==this.external.ownerId||task.externalClaim)throw Error('External task has no unclaimed current owner');
       return task; // Tool authorization is not permission to launch a worker.
     }
-    await (this.options.checkDependency??(()=>requireOops({host:'codex'})))();
     const workspace=this.store.file('host-workspace');await mkdir(workspace,{recursive:true,mode:0o700});
     await runCommand('git',['init','--quiet',workspace]);
     const cli=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'cli.js');
-    const executable=await codexExecutable();
+    const executable=process.env.VELA_CODEX_PATH??'codex';
     const toml=(v:unknown)=>JSON.stringify(v);
     const args=['exec','--json','--sandbox','read-only','-C',workspace,
       '-c',`mcp_servers.vela.command=${toml(process.execPath)}`,
