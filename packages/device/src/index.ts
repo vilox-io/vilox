@@ -1,9 +1,4 @@
-import type {AppFilePushOptions} from './app-file-upload-contract.js';
-import type {AppFilePullOptions} from './app-file-pull-contract.js';
-import type {AppFileMutationOptions} from './app-file-mutations.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,linuxAppLogIdentity,linuxAppLogWindow,type AppLogOptions} from './app-logs.js';
-import {AndroidAppFiles} from './android-app-files.js';
-import type {AppFileOptions} from './app-files-contract.js';
 import {HarmonyDriver} from './harmony.js';
 import {hdcPath,harmonyShell} from './harmony-transport.js';
 import {androidScreenState} from './screen-state.js';
@@ -12,7 +7,6 @@ import {ObservationUnavailableError} from './errors.js';
 import {targetRect} from './viewport.js';
 import {sameTargetRegion} from './pixels.js';
 import {startVideoHub} from './video-hub.js';
-import {registerPreview} from './preview.js';
 import {AndroidWebViews,type WebViewAction} from './webview.js';
 import {AndroidForwardOwner,AndroidForwardOwnershipError} from './android-forwards.js';
 import {resolveFresh,type Selector} from './locator.js';
@@ -32,6 +26,7 @@ export {ActionSchema,DeviceSchema,Platform} from './contracts.js';
 export type {Action,Device,Element,Observation,CaptureSink} from './contracts.js';
 export {ActionRejectedError} from './driver.js';
 export type {Driver} from './driver.js';
+export {DeviceLock} from './lease.js';
 
 import {androidInstalledApkIdentity} from './android-app-identity.js';
 
@@ -87,31 +82,11 @@ export function parseElements(xml: string): Element[] {
 export class AndroidDriver implements Driver {
   private launchPendingApp?:string;
   readonly validatesCurrentContext=true as const;
-  private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private fileOwner:AndroidAppFiles;private helperChecksLock=false;
-  assertQuiescent(){this.fileOwner.assertQuiescent();}
-  async files(appId:string,options:AppFileOptions,signal?:AbortSignal){return this.fileOwner.files(appId,options,signal);}
- async mutateFiles(appId:string,options:AppFileMutationOptions,signal?:AbortSignal){return this.fileOwner.mutate(appId,options,signal);}
- async fileMutationOutcome(appId:string,mutationId:string){return this.fileOwner.mutationOutcome(appId,mutationId);}
- async pendingFileMutations(appId:string){return this.fileOwner.pendingMutations(appId);}
- async acknowledgeFileMutation(appId:string,mutationId:string,acceptUnknown:true){return this.fileOwner.acknowledgeMutation(appId,mutationId,acceptUnknown);}
- async cleanupFilePush(appId:string,transferId:string){return this.fileOwner.cleanupPush(appId,transferId);}
- async pushFile(appId:string,request:AppFilePushOptions,signal?:AbortSignal){return this.fileOwner.push(appId,request,signal);}
- async filePushOutcome(appId:string,transferId:string){return this.fileOwner.pushOutcome(appId,transferId);}
- async pendingFilePushes(appId:string){return this.fileOwner.pendingPushes(appId);}
- async acknowledgeFilePush(appId:string,transferId:string,acceptUnknown:true){return this.fileOwner.acknowledgePush(appId,transferId,acceptUnknown);}
- async pullFile(appId:string,request:AppFilePullOptions,signal?:AbortSignal){return this.fileOwner.pull(appId,request,signal);}
- async filePullOutcome(appId:string,transferId:string){return this.fileOwner.pullOutcome(appId,transferId);}
- async pendingFilePulls(appId:string){return this.fileOwner.pendingPulls(appId);}
- async acknowledgeFilePull(appId:string,transferId:string,acceptUnknown:true){return this.fileOwner.acknowledgePull(appId,transferId,acceptUnknown);}
- async readFilePullChunk(appId:string,transferId:string,offset:string,maxBytes:number){return this.fileOwner.readPullChunk(appId,transferId,offset,maxBytes);}
- async removeFilePullArtifact(appId:string,transferId:string){return this.fileOwner.removePullArtifact(appId,transferId);}
- async recoverFileResources(){await this.fileOwner.close();}
- async prepareFiles(appId:string,options:{timeoutMs?:number},signal?:AbortSignal){return this.fileOwner.prepare(appId,options,signal);}
-  async releaseFiles(appId:string){return this.fileOwner.release(appId);}
+  private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private helperChecksLock=false;
   async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action)}
-  async close(){await this.fileOwner.close();try{await this.webviews.close();}finally{try{await this.treeReader.close();}finally{await this.forwardOwner.close();}}}
+  async close(){try{await this.webviews.close();}finally{try{await this.treeReader.close();}finally{await this.forwardOwner.close();}}}
   async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id);this.webviews=new AndroidWebViews(this,this.device.id);}
-  constructor(readonly device: Device) {this.fileOwner=new AndroidAppFiles(device,adbPath);this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
+  constructor(readonly device: Device) {this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
   private async rawAdb(args:string[],timeout=15000){return runCommand(await adbPath(),['-s',this.device.id,...args],timeout);}
   async adb(args: string[], timeout = 15000) {
     if(args[0]==='forward'&&args[1]==='tcp:0'&&args.length===3)return this.forwardOwner.allocate(args[2]!,timeout);
@@ -301,13 +276,6 @@ export class AndroidDriver implements Driver {
       await this.shell(['input', 'text', action.text.replaceAll('%', '\\%').replaceAll(' ', '%s')]);
     }
   }
-  async startPreview(runId:string){
-    await this.assertUnlocked();
-    return registerPreview(this.device.id,runId,async()=>{
-      await this.assertUnlocked();
-      return this.adb(['exec-out','screencap','-p'],5000);
-    },{mime:'image/png',source:'android-screencap'});
-  }
   async startCapture(store: CaptureSink, runId: string) {
     await this.assertUnlocked();
     const shared=await startVideoHub(await adbPath(),this.device.id,store,runId);
@@ -336,7 +304,7 @@ export class AndroidDriver implements Driver {
       logs.kill('SIGTERM');
       if (video.exitCode === null) await Promise.race([new Promise<void>(r => video.once('exit', () => r())), new Promise<void>(r => setTimeout(r, 2500))]);
       const paths: string[] = [];
-      const relative = `runs/${runId}/${id('recording')}.mp4`;
+      const relative = `artifacts/${runId}/${id('recording')}.mp4`;
       const local = store.file(relative);
       try {
         await this.adb(['pull', remote, local], 45000);
@@ -364,14 +332,14 @@ export function driverFor(device: Device): Driver {
 }
 
 export {SelectorSchema,selectElements,waitForTarget,suggestSelector} from './locator.js';
+export {AndroidTreeReader} from './android-tree.js';
+export {hdcPath} from './harmony-transport.js';
 
 export {deviceCapabilities} from './capabilities.js';
 
-export {videoPreview,devicePreview} from './video-hub.js';
 export {WebViewAction} from './webview.js';
 
 export {scrollToTarget} from './scroll.js';
 export {targetRect,keyboardVisible} from './viewport.js';
 
 export {validateAppLogCapture} from './app-logs.js';
-export {validateAppFileCapture,AppFileCancelledError} from './app-files.js';

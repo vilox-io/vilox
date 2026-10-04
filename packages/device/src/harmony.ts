@@ -1,9 +1,4 @@
-import type {AppFilePushOptions} from './app-file-upload-contract.js';
-import type {AppFilePullOptions} from './app-file-pull-contract.js';
-import type {AppFileMutationOptions} from './app-file-mutations.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,linuxAppLogIdentity,harmonyAppLogWindow,type AppLogOptions} from './app-logs.js';
-import {HarmonyAppFiles} from './harmony-app-files.js';
-import type {AppFileOptions} from './app-files-contract.js';
 import {hdcPath,harmonyShell} from './harmony-transport.js';
 import {HarmonyCliControl} from './harmony-cli-control.js';
 import type {HarmonyControl} from './harmony-control.js';
@@ -46,33 +41,11 @@ export function harmonyEntry(output:string,appId:string){
 export class HarmonyDriver implements Driver {
  readonly validatesCurrentContext=true as const;
  private control:HarmonyControl;
- private fileOwner:HarmonyAppFiles;
  get requiresLaunchForSession(){return this.control.source==='harmony-testkit';}
  constructor(readonly device:Device,private controlFactory:(device:Device)=>HarmonyControl=defaultHarmonyControl){
   this.control=controlFactory(device);
-  this.fileOwner=new HarmonyAppFiles(device);
  }
- assertQuiescent(){this.fileOwner.assertQuiescent();}
- async files(appId:string,options:AppFileOptions,signal?:AbortSignal){return this.fileOwner.files(appId,options,signal);}
- async mutateFiles(appId:string,options:AppFileMutationOptions,signal?:AbortSignal){return this.fileOwner.mutate(appId,options,signal);}
- async fileMutationOutcome(appId:string,mutationId:string){return this.fileOwner.mutationOutcome(appId,mutationId);}
- async pendingFileMutations(appId:string){return this.fileOwner.pendingMutations(appId);}
- async acknowledgeFileMutation(appId:string,mutationId:string,acceptUnknown:true){return this.fileOwner.acknowledgeMutation(appId,mutationId,acceptUnknown);}
- async cleanupFilePush(appId:string,transferId:string){return this.fileOwner.cleanupPush(appId,transferId);}
- async pushFile(appId:string,request:AppFilePushOptions,signal?:AbortSignal){return this.fileOwner.push(appId,request,signal);}
- async filePushOutcome(appId:string,transferId:string){return this.fileOwner.pushOutcome(appId,transferId);}
- async pendingFilePushes(appId:string){return this.fileOwner.pendingPushes(appId);}
- async acknowledgeFilePush(appId:string,transferId:string,acceptUnknown:true){return this.fileOwner.acknowledgePush(appId,transferId,acceptUnknown);}
- async pullFile(appId:string,request:AppFilePullOptions,signal?:AbortSignal){return this.fileOwner.pull(appId,request,signal);}
- async filePullOutcome(appId:string,transferId:string){return this.fileOwner.pullOutcome(appId,transferId);}
- async pendingFilePulls(appId:string){return this.fileOwner.pendingPulls(appId);}
- async acknowledgeFilePull(appId:string,transferId:string,acceptUnknown:true){return this.fileOwner.acknowledgePull(appId,transferId,acceptUnknown);}
- async readFilePullChunk(appId:string,transferId:string,offset:string,maxBytes:number){return this.fileOwner.readPullChunk(appId,transferId,offset,maxBytes);}
- async removeFilePullArtifact(appId:string,transferId:string){return this.fileOwner.removePullArtifact(appId,transferId);}
- async recoverFileResources(){await this.fileOwner.close();}
- async prepareFiles(appId:string,options:{timeoutMs?:number},signal?:AbortSignal){return this.fileOwner.prepare(appId,options,signal);}
- async releaseFiles(appId:string){return this.fileOwner.release(appId);}
- async close(){await this.fileOwner.close();await this.control.close();}
+ async close(){await this.control.close();}
  async reconnect(appId:string){await this.close();this.control=this.controlFactory(this.device);await this.launch(appId);}
  private shell(args:string[],timeout?:number){return harmonyShell(this.device.id,args,timeout);}
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
@@ -103,25 +76,27 @@ export class HarmonyDriver implements Driver {
   return{mode:coldStart?'restarted' as const:'activated' as const};
  }
  async observe(options:{screenshot?:boolean;tree?:boolean;query?:Selector}={}):Promise<Observation>{
-  const started=performance.now(),timings:Record<string,number>={};
+  const started=performance.now(),timings:Record<string,number>={},semantic=options.tree!==false;
   let tree=harmonyTree(await this.control.tree());timings.treeMs=performance.now()-started;
   let png:Buffer|undefined;const warnings:string[]=[];
   if(options.screenshot!==false){
    const t=performance.now();png=await this.control.screenshot();timings.screenshotMs=performance.now()-t;
    const next=harmonyTree(await this.control.tree());
-   if(JSON.stringify(tree)!==JSON.stringify(next)||png.readUInt32BE(16)!==next.width||png.readUInt32BE(20)!==next.height){
+   const signature=(value:ReturnType<typeof harmonyTree>)=>JSON.stringify({appId:value.appId,width:value.width,height:value.height,elements:value.elements.filter(element=>element.packageName===value.appId).map(element=>({className:element.className,resourceId:element.resourceId,text:element.text,bounds:element.bounds,visible:element.visible,enabled:element.enabled,focused:element.focused}))});
+   const changed=semantic?signature(tree)!==signature(next):tree.appId!==next.appId||tree.width!==next.width||tree.height!==next.height;
+   if(changed||png.readUInt32BE(16)!==next.width||png.readUInt32BE(20)!==next.height){
     png=undefined;warnings.push('UI changed during screenshot; image discarded');
    }
    tree=next;
   }
   let absenceProof:Observation['absenceProof'];
-  if(options.query&&this.control.absent&&await this.control.absent(tree.appId,options.query)){
+  if(semantic&&options.query&&this.control.absent&&await this.control.absent(tree.appId,options.query)){
    const after=harmonyTree(await this.control.tree());
    if(after.appId===tree.appId&&after.width===tree.width&&after.height===tree.height)absenceProof={selector:options.query,source:'uitest-native-query'};
    else throw new ObservationUnavailableError('App or display changed during native absence query');
   }
   timings.totalMs=performance.now()-started;
-  return{...tree,absenceProof,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:JSON.stringify({elements:tree.elements}),treeFormat:'json',treeSource:this.control.source,treeScope:'visible-merged-windows',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
+  return{...tree,elements:semantic?tree.elements:[],treeComplete:semantic&&tree.treeComplete===true,absenceProof,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:semantic?JSON.stringify({elements:tree.elements}):'',treeFormat:'json',treeSource:this.control.source,treeScope:semantic?'visible-merged-windows':'screenshot-only',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
  }
  private async fill(target:Element,fresh:Observation,text:string){
   if(target.textAvailable===false)throw new ActionRejectedError('Harmony native input value is unavailable');
@@ -170,9 +145,9 @@ export class HarmonyDriver implements Driver {
    if(!/start ability successfully/.test(out))throw Error('URL launch failed: '+out);
   }else throw new ActionRejectedError('Harmony background transition is not supported');
  }
- async startCapture(sink:CaptureSink,runId:string){
+ async startCapture(sink:CaptureSink,runId:string):Promise<()=>Promise<string[]>>{
   await sink.event(runId,'capture_warning',{message:'Harmony video/log recording is unavailable; snapshots and action receipts remain available',evidenceMissing:'video'});
-  return async()=>[];
+  throw new ActionRejectedError('Harmony video recording is unavailable; screenshots and action receipts remain available');
  }
 }
 

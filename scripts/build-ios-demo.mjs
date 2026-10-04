@@ -1,0 +1,24 @@
+import {execFile as callback} from 'node:child_process';
+import {promisify, parseArgs} from 'node:util';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {access} from 'node:fs/promises';
+
+const execFile = promisify(callback);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const project = path.join(root, 'ios-demo');
+const {values} = parseArgs({options: {device: {type: 'string'}, team: {type: 'string'}, 'bundle-id': {type: 'string'}, provision: {type: 'boolean'}, install: {type: 'boolean'}}});
+if (!values.device || !/^[A-Za-z0-9-]+$/.test(values.device)) throw new Error('iOS Demo build requires --device UDID');
+if (!values.team || !/^[A-Z0-9]{10}$/.test(values.team)) throw new Error('iOS Demo build requires --team TEAM_ID');
+await execFile('xcodegen', ['generate'], {cwd: project, timeout: 30000});
+const derived = path.join(root, 'outputs', 'ios-demo');
+const bundleId = values['bundle-id'] ?? 'dev.vela.demo.ios';
+if (!/^[A-Za-z0-9.-]+$/.test(bundleId)) throw new Error('Invalid iOS Demo bundle ID');
+const args = ['-project', path.join(project, 'VelaDemo.xcodeproj'), '-scheme', 'VelaDemo', '-configuration', 'Debug', '-destination', `id=${values.device}`, '-derivedDataPath', derived, `DEVELOPMENT_TEAM=${values.team}`, 'CODE_SIGN_STYLE=Automatic', `PRODUCT_BUNDLE_IDENTIFIER=${bundleId}`];
+if (values.provision) args.push('-allowProvisioningUpdates', '-allowProvisioningDeviceRegistration');
+args.push('build');
+await execFile('xcodebuild', args, {timeout: 600000, maxBuffer: 16 * 1024 * 1024});
+const app = path.join(derived, 'Build', 'Products', 'Debug-iphoneos', 'VelaDemo.app');
+await access(app);
+if (values.install) await execFile('xcrun', ['devicectl', 'device', 'install', 'app', '--device', values.device, app], {timeout: 120000, maxBuffer: 4 * 1024 * 1024});
+console.log(JSON.stringify({app, bundleId, device: values.device, installed: values.install === true}, null, 2));

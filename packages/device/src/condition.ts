@@ -30,7 +30,7 @@ export function evaluateCondition(observation: ConditionObservation, condition: 
   if (!target) return {status: complete ? 'unmatched' : 'inconclusive', reason: 'target_missing'};
   const visible = isVisible(target, observation);
   // Compact snapshots omit layout ancestors and possible occluders. A known
-  // disabled/hidden target is still not actionable; otherwise ask the daemon.
+  // A disabled or hidden target is not actionable; otherwise keep observing.
   if(condition.state==='actionable'&&visible!==false&&target.enabled!==false&&
      ((observation.filteredElements??0)>0||(observation.omittedElements??0)>0))
     return {status:'inconclusive',reason:'partial_geometry',target};

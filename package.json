@@ -1,7 +1,8 @@
 {
   "name": "@vela/workbench",
-  "version": "0.4.0-preview.1",
+  "version": "0.4.0",
   "private": true,
+  "author": "Vela",
   "type": "module",
   "description": "Vela — autonomous Bilibili verification workbench",
   "bin": {
@@ -15,29 +16,30 @@
     "prebuild:ts": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build:ts": "npm run build:packages && tsc",
     "build:network": "cd network && go build -o ../bin/vela-network ./cmd/vela-network && go build -o ../bin/vela-codec ./cmd/vela-codec",
-    "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/{asset-service,run-repository,workspace-db,case-execution,agent-executor,trace-replay}.test.js",
+    "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js",
     "test:network": "cd network && go test ./...",
-    "start": "node dist/cli.js ui",
+    "start": "npm run electron:install && electron .",
     "check": "npm run build:packages && tsc --noEmit && tsc -p tsconfig.web.json",
     "package:mac": "npm run build && npm run stage:device && electron-builder --mac --dir",
     "test:desktop-package": "node scripts/test-desktop-package.mjs",
     "test:native-staging": "node scripts/test-native-staging.mjs",
     "build:web": "vite build",
-    "desktop": "electron .",
-    "build:helper": "python3.12 scripts/build-helper.py",
+    "desktop": "npm run electron:install && electron .",
+    "electron:install": "install-electron",
+    "build:helper": "python3 scripts/build-helper.py",
     "build:icon": "swift scripts/build-icon.swift",
     "build:device": "npm run build -w @vela/device",
-    "build:wright": "npm run build -w @vela/wright",
-    "build:packages": "npm run build:device && npm run build:wright",
+    "build:packages": "npm run build:device",
     "stage:device": "node scripts/stage-device-assets.mjs",
-    "build:demo": "python3.12 scripts/build-helper.py --demo"
+    "build:demo:android": "python3 scripts/build-helper.py --demo",
+    "build:demo:ios": "node scripts/build-ios-demo.mjs",
+    "build:demo:harmony": "node scripts/build-harmony-demo.mjs"
   },
   "files": [
     "dist",
     "web-dist",
     "bin",
     "electron",
-    "services",
     "third_party",
     "README.md",
     "examples",
@@ -46,16 +48,13 @@
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
-    "@playwright/test": "1.63.0",
     "fast-xml-parser": "5.11.1",
     "fflate": "0.8.3",
-    "looks-same": "10.0.1",
     "openai": "7.23.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "zod": "4.6.5",
-    "@vela/device": "0.3.0",
-    "@vela/wright": "0.3.0"
+    "@vela/device": "0.4.0"
   },
   "devDependencies": {
     "@types/node": "26.6.2",
@@ -64,13 +63,11 @@
     "@vitejs/plugin-react": "6.1.1",
     "electron": "44.4.5",
     "electron-builder": "26.15.3",
-    "monaco-editor": "0.57.0",
     "typescript": "7.0.2",
     "vite": "8.3.0"
   },
   "main": "electron/main.cjs",
   "workspaces": [
-    "packages/device",
-    "packages/wright"
+    "packages/device"
   ]
 }

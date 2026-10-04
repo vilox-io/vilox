@@ -1,22 +1,37 @@
 {
-  "schemaVersion": 1,
-  "kind": "vela.device-regression",
-  "id": "bilibili-search-smoke",
-  "appId": "tv.danmaku.bili",
-  "platform": "android",
-  "cases": [
-    {
-      "id": "search-input-visible",
-      "title": "已进入搜索页时，搜索输入框可见",
-      "steps": [],
-      "checks": [
-        {
-          "id": "input",
-          "description": "搜索页存在唯一可见输入框",
-          "source": "本示例前置条件：人工或上游步骤已进入搜索页；不证明搜索业务正确",
-          "condition": {"selector": {"className": "android.widget.EditText"}, "state": "visible", "timeoutMs": 3000}
-        }
-      ]
-    }
-  ]
+  "project": {
+    "id": "bilibili-android",
+    "name": "哔哩哔哩 Android",
+    "appId": "tv.danmaku.bili",
+    "platform": "android",
+    "businessProfile": "bilibili",
+    "fixtureRoots": [],
+    "maxActions": 20,
+    "timeoutSeconds": 180
+  },
+  "request": {
+    "projectId": "bilibili-android",
+    "title": "搜索页输入框 Provider 合同",
+    "goal": "在已经进入搜索页的明确前置环境中，验证唯一可见输入框。",
+    "constraints": ["不提交搜索、不修改账号或内容"],
+    "sourceIds": [],
+    "cases": [
+      {
+        "id": "search_input_visible",
+        "title": "搜索输入框可见",
+        "goal": "搜索页存在唯一可见输入框",
+        "preconditions": [],
+        "constraints": ["不填写或提交内容"],
+        "steps": [
+          {"id": "observe_search", "title": "观察搜索页", "action": {"type": "observe", "screenshot": true, "tree": true}}
+        ],
+        "checks": [
+          {"id": "input_visible", "kind": "ui_element", "description": "搜索输入框存在且可见", "elementSelector": {"className": "android.widget.EditText"}, "elementState": "visible", "expected": true}
+        ],
+        "sourceIds": [],
+        "unresolved": []
+      }
+    ]
+  },
+  "sourcePaths": []
 }

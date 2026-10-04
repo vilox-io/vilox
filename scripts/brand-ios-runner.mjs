@@ -13,7 +13,7 @@ export async function brandIosRunner(app,icon,{physical=false}={}) {
   let identity='-';
   if(physical){
    const prefix=path.join(temporary,'certificate');
-   await exec('/usr/bin/codesign',['--display','--extract-certificates',prefix,app]);
+   await exec('/usr/bin/codesign',['--display',`--extract-certificates=${prefix}`,app]);
    const {stdout}=await exec('/usr/bin/openssl',['x509','-inform','DER','-in',prefix+'0','-noout','-fingerprint','-sha1']);
    identity=stdout.trim().split('=').at(-1).replaceAll(':','');
    if(!/^[A-Fa-f0-9]{40}$/.test(identity))throw Error('Cannot retain runner signing identity');
