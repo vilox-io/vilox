@@ -101,8 +101,6 @@ console.log(filled.receipt.id, filled.value.value);
 
 MCP请求形如`{sessionId,requestId,action:{type:'fill',targetId,expectedUrl,selector,text}}`。未知字段、任意脚本、强制执行、隐式目标等不属于接口，明确拒绝。工具静态annotations保守声明可修改，因为同一工具同时提供list/inspect和click/fill。结果契约由`WebViewResult`及`WebViewResultFor`导出，`/protocol`另导出分项schemas。本次为版本3协议的增量方法；旧daemon不支持时返回METHOD_NOT_FOUND，不自动降级或重放。
 
-详细模拟器证据、最终差异复核与待验收项见[WebView底座入口验收](../../docs/foundation/WEBVIEW-PARITY-ACCEPTANCE-20260929.md)。
-
 ## 当前平台实现
 
 运行时每个平台只有一个对外 driver：`AndroidDriver`、`IosDriver`、`HarmonyDriver`。真机和模拟器使用相同的观察、定位、动作校验与回执合同；`kind` 只决定设备连接、原生产物或专属能力。Android 两类设备都走 ADB 与 Vela Run；iOS 两类设备都走 WDA/XCTest，模拟器由 `simctl` 管理录像，真机需要签名 Runner 与端口转发；鸿蒙两类设备共用 `HarmonyDriver`，使用官方 UiTest CLI 完成树、截图和操作。
@@ -127,7 +125,7 @@ iOS 构建入口为 `node scripts/build-ios-wda.mjs`；所需构建产物及设�
 - CLI 退出不关闭显式会话；没有会话和在途请求时，daemon 默认空闲 5 分钟退出。
 - CLI 退出码：0 完成、2 拒绝/输入错误、3 结果未知、4 连接/服务错误。操作派发成功不等于业务测试通过。
 
-广告工作流与独立运行时目前共享设备原语和租约，但尚未宣称所有业务会话已迁移到 SDK。实际证据和剩余问题见[底座复核](../../docs/foundation/FOUNDATION-REAUDIT-20260928.md)。
+广告工作流与独立运行时共享设备原语和租约；业务通过仍须由冻结用例和对应运行证据判定。
 
 ## 电脑端通信协议
 
@@ -141,8 +139,6 @@ CLI、SDK 与 daemon 使用 JSON-RPC 2.0 请求/响应格式，经本机 Unix so
 
 标准解析/请求/方法/参数错误使用 -32700、-32600、-32601、-32602；运行时领域错误使用 -32000，并返回 `data.code`、`dispatched`、`retryable:false`。动作是否完成仍以回执为准。通信失败不自动重发动作。Android Helper、iOS XCTest/WDA、鸿蒙原生接口不因此改变，也不宣称本协议与 mobilecli 或 agent-device 可以互换。
 
-取舍依据和验证见[CLI 与协议对齐记录](../../docs/foundation/VELA-CLI-PROTOCOL-20260928.md)。
-
 ## 本轮生命周期修正
 
 `cancel` 同时取消当前操作的后续动作和当时已排队的请求；取消后显式提交的新请求仍需满足会话可用与恢复条件。原生调用未返回时不释放设备占用。SDK 并发 `close()` 共享一次关闭请求，关闭期间拒绝新操作。
@@ -152,13 +148,10 @@ CLI、SDK 与 daemon 使用 JSON-RPC 2.0 请求/响应格式，经本机 Unix so
 ## 本地分发
 
 ```sh
-# 用 Python 3.12 构建 Android；基础包无需 DevEco 或鸿蒙 HAP
+# 用 Python 3.12 构建 Android；无需 DevEco 或鸿蒙 HAP
 python3.12 scripts/build-helper.py
 node scripts/build-ios-wda.mjs
-npm run pack:foundation
-# 在另一个目录安装三个生成的 tarball
-npm install /absolute/outputs/foundation-packages/vela-{device,wright,cli}-0.3.0.tgz
-
+npm run build:packages
 ```
 
 本地开发安装使用 `node scripts/install-android-helper.mjs SERIAL`，会校验源码与 APK 哈希并获取设备租约，避免构建失败后误装旧包。发布签名、跨机器兼容性矩阵与 macOS 公证属于单独交付门槛；本地 tarball 安装成功不代表已完成这些验收。
@@ -183,7 +176,7 @@ The source adapters support a selected Android simulator with current-user `run-
 
 Desktop HTTP and workbench MCP expose `session.files.prepare/release` and `vela_files_prepare/release`, confined to discover/run task phases. The manual file panel provides explicit prepare/release for Android and Harmony; cleanup remains reachable after file ownership failure and preserves unrelated recovery state. Independent npm consumers and an isolated Mac package passed actual SDK/CLI/MCP simulator lifecycle checks on all three platforms. Actual packaged Demo file panels passed binary download filename/bytes/hash checks, Android/Harmony explicit preparation and release, and lost-delivery cleanup admission. Demo/manual-work presentation fixtures do not prove real Bilibili workspace admission or advertising behavior.
 
-The ordinary device build now produces the three native helpers with the declared Go1.27.1 compiler. Foundation packing and Mac staging require current source provenance, gate protocol 1, exact targets, executable headers and full bytes/hash; stale assets refuse rather than omit the file capability. The isolated accepted bundles do not replace canonical outputs or the installed Applications app. See `docs/foundation/APP-FILES-ACCEPTANCE-20260930.md` and its distribution-validation evidence before using an artifact as an acceptance result.
+The ordinary device build produces the declared native helpers. Mac staging requires current source provenance, gate protocol 1, exact targets, executable headers and full bytes/hash; stale assets refuse rather than omit the file capability. A successful local build does not replace the installed Applications app or prove Bilibili business behavior.
 
 Strict TypeScript Node consumers need `@types/node`; with TypeScript 7, set `compilerOptions.types` to `["node"]`. Independent acceptance uses a separately installed compiler, `strict: true` and `skipLibCheck: false`. Public declarations import their Buffer type from `node:buffer`.
 
@@ -222,4 +215,4 @@ Completed receipts include exact decimal size, SHA256, source identity and `chan
 
 HostSessions/HTTP use `session.files.pull`, `.pending`, `.outcome`, `.chunk`, `.ack`, `.remove` and `.cancel`. The last method takes the exact active `transferId`, requests cancellation of that pull and preserves the scene for inspection. Device SDK cancellation uses its existing `session.cancel()` operation. Workbench MCP uses `vela_files_pull` and the same suffixes. The authenticated `POST /api/files/pull/export` takes only `{runId,transferId}` (optional task scope), streams bounded chunks with backpressure and checks the whole artifact hash. Its bearer token belongs in the Authorization header.
 
-The desktop full-pull panel stores the original request before HTTP, supports original-ID inspection, pending/ACK/recovery, cancellation and explicit artifact cleanup. The Mac main process uses its native save dialog and streams to a private temporary file, verifies disk size/SHA256 and publishes exclusively to the selected new filename. Existing files are refused; overwriting is not implemented. File-creation failure removes the owned empty temporary directory. Current simulator SDK/CLI/MCP, independently installed npm, HTTP and actual Mac window evidence have distinct scopes documented in `docs/foundation/APP-FILES-ACCEPTANCE-20260930.md`; they do not establish Bilibili business acceptance or completion of every desktop platform journey.
+The desktop full-pull panel stores the original request before HTTP, supports original-ID inspection, pending/ACK/recovery, cancellation and explicit artifact cleanup. The Mac main process uses its native save dialog and streams to a private temporary file, verifies disk size/SHA256 and publishes exclusively to the selected new filename. Existing files are refused; overwriting is not implemented. File-creation failure removes the owned empty temporary directory. Simulator SDK/CLI/MCP, HTTP and Mac window checks have distinct scopes; none alone establishes Bilibili business acceptance or completion of every desktop platform journey.

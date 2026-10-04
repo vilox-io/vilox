@@ -1,6 +1,0 @@
-{
-  "modelVersion": "6.0.0",
-  "name": "vela-harmony-run",
-  "version": "1.0.0",
-  "dependencies": {}, "devDependencies": { "@ohos/hypium": "1.0.11" }
-}

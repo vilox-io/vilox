@@ -25,16 +25,12 @@
     "build:web": "vite build",
     "desktop": "electron .",
     "build:helper": "python3.12 scripts/build-helper.py",
-    "build:ios-helper": "node scripts/build-ios-helper.mjs",
     "build:icon": "swift scripts/build-icon.swift",
     "build:device": "npm run build -w @vela/device",
     "build:wright": "npm run build -w @vela/wright",
     "build:packages": "npm run build:device && npm run build:wright",
     "stage:device": "node scripts/stage-device-assets.mjs",
-    "build:demo": "python3.12 scripts/build-helper.py --demo",
-    "pack:foundation": "node scripts/pack-foundation.mjs",
-    "build:harmony": "npm run build:experimental-harmony -w @vela/device && node scripts/build-harmony-runner.mjs",
-    "test:experimental-harmony": "npm run build:device && npm run build:experimental-harmony -w @vela/device && node --test experiments/harmony-testkit/host.test.mjs"
+    "build:demo": "python3.12 scripts/build-helper.py --demo"
   },
   "files": [
     "dist",

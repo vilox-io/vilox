@@ -48,11 +48,10 @@ async function snapshotTree(directory){
   }
   await visit(directory);return files.sort((a,b)=>a.path.localeCompare(b.path));
 }
-async function stage(fixture,{faultMode,legacyHarmonyFlag=false}={}){
+async function stage(fixture,{faultMode}={}){
   const script=path.join(fixture.root,'scripts/stage-device-assets.mjs');
   const args=[];
   let env={...process.env};
-  if(legacyHarmonyFlag)env.VELA_INCLUDE_HARMONY_TESTKIT='1';
   if(faultMode){
     const shim=path.join(path.dirname(fixture.root),`rename-fault-${faultMode}.mjs`);
     await writeFile(shim,`import fs from 'node:fs';\nconst original=fs.promises.rename.bind(fs.promises);\nconst target=process.env.NATIVE_STAGING_TEST_TARGET;\nconst mode=process.env.NATIVE_STAGING_TEST_FAULT;\nfs.promises.rename=async(source,destination)=>{\n const from=String(source),to=String(destination);\n if(from.includes('.native-assets-stage-')&&to===target)throw Object.assign(new Error('isolated replacement EIO'),{code:'EIO'});\n if(mode==='replace-and-restore'&&from.includes('.native-assets-backup-')&&to===target)throw Object.assign(new Error('isolated rollback EIO'),{code:'EIO'});\n return original(source,destination);\n};\n`,{flag:'wx'});
@@ -84,22 +83,6 @@ await test('native asset staging validates the simulator WDA product and preserv
     const wdaPluginExecutable=path.join(wdaTest,'WebDriverAgentRunner');
     const wdaPluginPlist=path.join(wdaTest,'Info.plist');
     const wdaRun=path.join(fixture.root,'bin/ios-wda/simulator/Products/WebDriverAgentRunner_iphonesimulator27.0-arm64-x86_64.xctestrun');
-    await mkdir(path.join(fixture.assets,'ios-helper'),{recursive:true});
-    await writeFile(path.join(fixture.assets,'ios-helper/legacy.json'),'{}\n');
-    await mkdir(path.join(fixture.assets,'harmony-runner'),{recursive:true});
-    await writeFile(path.join(fixture.assets,'harmony-runner/legacy.json'),'{}\n');
-
-    await t.test('base package removes retired Harmony HAP assets',async()=>{
-      const result=await stage(fixture);
-      assert.equal(result.status,0,result.stderr||result.error?.message);
-      const inventory=JSON.parse(await readFile(path.join(fixture.assets,'inventory.json'),'utf8'));
-      assert.equal(inventory.files.some(file=>file.path.startsWith('harmony-runner/')||file.path==='notices/HYPIUM-LICENSE'),false);
-      await assert.rejects(lstat(path.join(fixture.assets,'harmony-runner')),{code:'ENOENT'});
-    });
-    await t.test('obsolete HAP package flag is rejected without changing staged assets',async()=>{
-      const prior=await snapshotTree(fixture.assets);
-      await runRejected(fixture,prior,/Harmony TestKit HAP is not a product asset/,{legacyHarmonyFlag:true});
-    });
     await t.test('authoritative sources and packages stage deterministically',async()=>{
       const first=await stage(fixture);
       assert.equal(first.status,0,first.stderr||first.error?.message);
@@ -108,8 +91,6 @@ await test('native asset staging validates the simulator WDA product and preserv
       assert.equal(parsed.kind,'vela-native-assets');
       for(const key of ['darwin-arm64','linux-arm64','linux-amd64'])assert.ok(parsed.files.some(file=>file.path==='app-files/'+key+'/vela-app-files'));
       assert.ok(parsed.files.some(file=>file.path==='ios-wda/simulator/Products/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app/PlugIns/WebDriverAgentRunner.xctest/WebDriverAgentRunner'));
-      assert.equal(parsed.files.some(file=>file.path.startsWith('ios-helper/')),false);
-      await assert.rejects(lstat(path.join(fixture.assets,'ios-helper')),{code:'ENOENT'});
       const second=await stage(fixture);
       assert.equal(second.status,0,second.stderr||second.error?.message);
       assert.equal(await readFile(path.join(fixture.assets,'inventory.json'),'utf8'),firstInventory,'staged inventory is not deterministic');

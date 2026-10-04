@@ -127,16 +127,16 @@ func TestUnsetJSONGuardIsCheckedBeforeMutation(t *testing.T) {
 	}
 }
 
-func TestHistoricalExactNumberTagRemainsReadable(t *testing.T) {
-	value := map[string]any{legacyExactJSONNumberKey: "9223372036854775807"}
+func TestExactNumberTagRemainsReadable(t *testing.T) {
+	value := map[string]any{exactJSONNumberKey: "9223372036854775807"}
 	restored, err := restoreExactJSONNumbers(value)
 	if err != nil || restored.(json.Number).String() != "9223372036854775807" {
 		t.Fatalf("historical numeric identity changed: %v %v", restored, err)
 	}
-	if value[legacyExactJSONNumberKey] != "9223372036854775807" {
-		t.Fatal("historical input was rewritten")
+	if value[exactJSONNumberKey] != "9223372036854775807" {
+		t.Fatal("input was rewritten")
 	}
-	if _, err = restoreExactJSONNumbers(map[string]any{legacyExactJSONNumberKey: "x"}); err == nil {
-		t.Fatal("invalid historical numeric tag accepted")
+	if _, err = restoreExactJSONNumbers(map[string]any{exactJSONNumberKey: "x"}); err == nil {
+		t.Fatal("invalid numeric tag accepted")
 	}
 }

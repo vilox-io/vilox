@@ -226,7 +226,7 @@ func (r *Registry) assertNoViewAd(view protoreflect.Message) error {
 		}
 	}
 	if f := cm.Descriptor().Fields().ByJSONName("sourceContent"); f != nil && f.IsList() && cm.Get(f).List().Len() > 0 {
-		return fmt.Errorf("View already has legacy sourceContent")
+		return fmt.Errorf("View already has sourceContent")
 	}
 	items := cm.Descriptor().Fields().ByJSONName("sourceContentItem")
 	if items == nil || !items.IsList() {

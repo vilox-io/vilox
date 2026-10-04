@@ -1,6 +1,6 @@
 # Vela 设备底座：跨平台执行与开源采用决策
 
-> 鸿蒙部分已更新为一个对外 driver：默认官方 UiTest CLI，TestKit HAP 为明确启用的增强通道；当前代码与验收边界见 [鸿蒙统一驱动](foundation/HARMONY-UNIFIED-20260929.md)。本文保留早期选型记录。
+Android、iOS 与鸿蒙各只有一个对外 driver。鸿蒙直接使用 HDC 与官方 UiTest，不维护或打包 TestKit HAP。
 
 ## 产品边界与问题
 
@@ -86,6 +86,6 @@ AI 是上层规划/定位/判读能力。已知导航和断言在本地执行；
 
 ## 当前状态须如实保留
 
-CLI/SDK/MCP 的公共合同与 Android 一轮实测已有证据；新的 iOS WDA 接入正在实现。Harmony 主线与合同已明确，但 adapter 尚未完成。此前简化 Swift Runner 的新定位试验保存在 `outputs/ios-unified-fix/experiment-v2`，不混入默认执行路径。
+CLI、SDK 与 MCP 共用设备合同。Android 使用 Vela Helper，iOS 使用仓库内维护的 WDA/XCTest，鸿蒙使用 HDC 与官方 UiTest。具体平台限制以 [`@vela/device` 文档](../packages/device/README.md) 为准；源码存在不等于已完成对应设备和哔哩哔哩业务验收。
 
 核心采用原则：平台控件/输入能力优先纳入成熟开源源码并保留版本/改动记录；Vela 自己实现跨平台任务、隔离、证据和业务验收。凡是改动上游行为，都必须指出原因并提供对应测试。

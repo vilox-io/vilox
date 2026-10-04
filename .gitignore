@@ -1,13 +1,10 @@
 node_modules/
 dist/
 web-dist/
+build/
 bin/
-!packages/cli/bin/
-!packages/cli/bin/vela.mjs
 .vela/
 artifacts/
-releases/
-release/
 *.log
 __pycache__/
 *.pyc
@@ -24,7 +21,6 @@ packages/device/assets/
 
 android-demo/build/
 
-# Local verification output and compiled experimental adapters.
+# Local browser verification output.
 /.playwright-cli/
 /output/
-/packages/device/experimental-dist/

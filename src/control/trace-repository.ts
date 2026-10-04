@@ -113,7 +113,7 @@ export class TraceRepository implements TraceStorePort {
       artifact: { hash: row.artifact_hash, size: Number(row.artifact_size), mediaType: row.media_type }, attemptId: row.attempt_id, generation: Number(row.generation), scopeInstanceId: row.scope_instance_id, lookupKey: row.lookup_key });
   }
   private verifyOpenSource(revision: TraceRevision, verifiedBundle?: CaseBundle): CaseBundle {
-    if (!('guardPolicy' in revision)) fail('CANDIDATE_LEGACY_POLICY', 'New candidates must declare scope-boundary/observed-step semantics; historical bytes remain read-only');
+    if (!('guardPolicy' in revision)) fail('CANDIDATE_POLICY_REQUIRED', 'Candidates must declare scope-boundary and observed-step semantics');
     const s = revision.source, a = this.runs.getAttempt(s.attemptId);
     if (!a.active || a.phase !== 'open' || a.generation !== s.generation || a.ownerId !== s.ownerId) fail('CANDIDATE_FENCED', 'Candidate storage needs the current owner, generation and open Attempt');
     const run = this.runs.getRun(a.runId), accepted = run.expectedCases.find(c => c.caseId === a.caseId);
