@@ -110,8 +110,8 @@ export class AndroidDriver implements Driver {
   async releaseFiles(appId:string){return this.fileOwner.release(appId);}
   async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action)}
   async close(){await this.fileOwner.close();try{await this.webviews.close();}finally{try{await this.treeReader.close();}finally{await this.forwardOwner.close();}}}
-  async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id,false,this.androidBackend);this.webviews=new AndroidWebViews(this,this.device.id);}
-  constructor(readonly device: Device,private androidBackend:'helper'|'legacy-system'='helper') {this.fileOwner=new AndroidAppFiles(device,adbPath);this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id,false,androidBackend);this.webviews=new AndroidWebViews(this,device.id);}
+  async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id);this.webviews=new AndroidWebViews(this,this.device.id);}
+  constructor(readonly device: Device) {this.fileOwner=new AndroidAppFiles(device,adbPath);this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
   private async rawAdb(args:string[],timeout=15000){return runCommand(await adbPath(),['-s',this.device.id,...args],timeout);}
   async adb(args: string[], timeout = 15000) {
     if(args[0]==='forward'&&args[1]==='tcp:0'&&args.length===3)return this.forwardOwner.allocate(args[2]!,timeout);

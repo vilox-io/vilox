@@ -20,7 +20,7 @@ import {parseWebViewResult} from './webview.js';
 import {selectElements} from './locator.js';
 import {evaluateCondition} from './condition.js';
 import {bytesHash,id,stableJson} from './identity.js';
-import {BatchRequest,DeviceRuntimeError,OpenDeviceSession,SnapshotOptions,WaitCondition,toNativeAction,
+import {BatchRequest,DeviceRuntimeError,OpenDeviceSession,SnapshotOptions,WaitCondition,toNativeAction,isActionSnapshotFresh,
   type DeviceSessionInfo,type OperationReceipt,type RuntimeElement,type RuntimeSnapshot} from './runtime-contract.js';
 
 const hash=(v:unknown)=>createHash('sha256').update(stableJson(v)).digest('hex');
@@ -231,8 +231,7 @@ export class DeviceRuntime {
     const v=operationInputs.act.parse(input);
     const record=s.snapshots.get(v.snapshotId);
     if(!record||s.current!==record)throw new DeviceRuntimeError('STALE_SNAPSHOT','控件引用必须来自本会话当前快照，页面已重新观察');
-    const age=Date.now()-Date.parse(record.native.at);
-    if(!Number.isFinite(age)||age< -1000||age>30000)throw new DeviceRuntimeError('SNAPSHOT_EXPIRED','观察时间不可信或已过期，请重新观察后操作');
+    if(!isActionSnapshotFresh(record.native.at))throw new DeviceRuntimeError('SNAPSHOT_EXPIRED','观察时间不可信或已过期，请重新观察后操作');
     const target='ref'in v.action?record.refs.get(v.action.ref):undefined;
     const targetRef='ref'in v.action?v.action.ref:undefined;
     if(targetRef&&!record.public.elements.some(e=>e.ref===targetRef))throw new DeviceRuntimeError('REF_NOT_EXPOSED','该引用未包含在提供给调用者的快照中');

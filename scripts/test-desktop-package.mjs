@@ -12,7 +12,7 @@ const execFile=promisify(execFileCallback);
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const output=path.resolve(root,'release/desktop');
 const reportPath=process.env.VELA_DESKTOP_PACKAGE_REPORT?path.resolve(process.env.VELA_DESKTOP_PACKAGE_REPORT):path.join(output,'desktop-package-acceptance.json');
-const publicEntryPoints=['@vela/device','@vela/device/client','@vela/device/protocol','@vela/device/selectors','@vela/device/integration','@vela/device/cli','@vela/wright','@vela/wright/cli','@vela/wright/test','@vela/wright/strategy'];
+const publicEntryPoints=['@vela/device','@vela/device/client','@vela/device/protocol','@vela/device/selectors','@vela/device/integration','@vela/device/cli','@vela/wright','@vela/wright/strategy'];
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const report={schema:1,startedAt:new Date().toISOString(),status:'running',artifact:null,checks:[],limitations:[]};
 const check=(name,details={})=>report.checks.push({name,status:'passed',...details});

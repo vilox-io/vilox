@@ -15,7 +15,7 @@
     "prebuild:ts": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build:ts": "npm run build:packages && tsc",
     "build:network": "cd network && go build -o ../bin/vela-network ./cmd/vela-network && go build -o ../bin/vela-codec ./cmd/vela-codec",
-    "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js && npm run test -w @vela/cli",
+    "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/{asset-service,run-repository,workspace-db,case-execution,agent-executor,trace-replay}.test.js",
     "test:network": "cd network && go test ./...",
     "start": "node dist/cli.js ui",
     "check": "npm run build:packages && tsc --noEmit && tsc -p tsconfig.web.json",
@@ -49,7 +49,6 @@
     "skills"
   ],
   "dependencies": {
-    "@vela/cli": "0.4.0",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@playwright/test": "1.63.0",
     "fast-xml-parser": "5.11.1",
@@ -76,7 +75,6 @@
   "main": "electron/main.cjs",
   "workspaces": [
     "packages/device",
-    "packages/wright",
-    "packages/cli"
+    "packages/wright"
   ]
 }

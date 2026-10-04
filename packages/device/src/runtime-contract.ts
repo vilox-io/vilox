@@ -5,6 +5,11 @@ import {WebViewAction} from './webview.js';
 import type {Element, Observation, AbsenceProof} from './contracts.js';
 
 export const runtimeProtocolVersion = 3;
+/** Age check for a current action snapshot; session/target ownership is checked separately. */
+export function isActionSnapshotFresh(capturedAt: string, nowMs = Date.now()): boolean {
+  const age = nowMs - Date.parse(capturedAt);
+  return Number.isFinite(age) && age >= -1000 && age <= 30000;
+}
 const identity = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,159}$/);
 export const OpenDeviceSession = z.object({
   deviceId: z.string().min(1).max(250),

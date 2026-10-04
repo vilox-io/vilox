@@ -39,8 +39,6 @@ ipcMain.handle('vela:cancel-file-pull-save',async(event,input)=>{
   const active=fileExports.get(input.runId+':'+input.transferId);active?.abort.abort(Error('用户取消保存'));return{cancelRequested:!!active};
 });
 app.whenReady().then(async()=>{
-  const {requireOops}=await import('@vela/cli/oops');
-  await requireOops();
   process.env.VELA_DEVICE_ASSETS??=app.isPackaged?path.join(process.resourcesPath,'native-assets'):path.join(__dirname,'../packages/device/assets');
   if(app.isPackaged){process.env.VELA_NETWORK_BINARY=path.join(process.resourcesPath,'bin','vela-network');process.env.VELA_HELPER_APK=path.join(process.env.VELA_DEVICE_ASSETS,'vela-helper.apk');}
   const {startServer}=await import('../dist/server.js');
