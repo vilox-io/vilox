@@ -52,9 +52,16 @@ try {
   report.checks.push({name: 'native-assets', status: 'passed', files: packaged.length});
 
   const archiveEntries = asar.listPackage(archive).map(value => value.replace(/^\//, ''));
-  for (const required of ['dist/cli.js', 'dist/service.js', 'electron/main.cjs', 'node_modules/@vela/device/package.json']) assert.ok(archiveEntries.includes(required), `missing ${required}`);
+  for (const required of ['dist/cli.js', 'dist/service.js', 'electron/main.cjs', 'node_modules/@vela/device/package.json', 'node_modules/@vela/device/dist/index.js', 'node_modules/@vela/wright/package.json', 'node_modules/@vela/wright/dist/index.js', 'node_modules/@vela/profile-bilibili/package.json', 'node_modules/@vela/profile-bilibili/dist/index.js']) assert.ok(archiveEntries.includes(required), `missing ${required}`);
   const manifest = JSON.parse(asar.extractFile(archive, 'node_modules/@vela/device/package.json').toString('utf8'));
+  assert.equal(manifest.version, '0.5.0');
   assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './integration', './protocol', './selectors']);
+  const wright = JSON.parse(asar.extractFile(archive, 'node_modules/@vela/wright/package.json').toString('utf8'));
+  assert.equal(wright.version, '0.5.0');
+  assert.deepEqual(Object.keys(wright.exports).sort(), ['.', './contracts', './intelligence']);
+  const profile = JSON.parse(asar.extractFile(archive, 'node_modules/@vela/profile-bilibili/package.json').toString('utf8'));
+  assert.equal(profile.version, '0.5.0');
+  assert.deepEqual(Object.keys(profile.exports).sort(), ['.']);
   report.checks.push({name: 'asar-current-surface', status: 'passed', entries: archiveEntries.length});
 
   const executable = path.join(app, 'Contents/MacOS', path.basename(app, '.app'));

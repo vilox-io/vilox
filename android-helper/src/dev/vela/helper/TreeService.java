@@ -78,11 +78,11 @@ public final class TreeService extends AccessibilityService {
             Rect rect=new Rect(); node.getBoundsInScreen(rect);
             JSONArray b=expected.getJSONArray("rawBounds");
             if (rect.left!=b.getInt(0) || rect.top!=b.getInt(1) || rect.right!=b.getInt(2) || rect.bottom!=b.getInt(3)
-                || !TreeSerializer.string(node.getViewIdResourceName()).equals(expected.optString("resource-id"))
-                || !TreeSerializer.string(node.getClassName()).equals(expected.optString("class"))
-                || !TreeSerializer.string(node.getPackageName()).equals(expected.optString("package"))
-                || !TreeSerializer.textValue(node).equals(expected.optString("text"))
-                || !TreeSerializer.string(node.getContentDescription()).equals(expected.optString("content-desc")))
+                || !NodeValues.string(node.getViewIdResourceName()).equals(expected.optString("resource-id"))
+                || !NodeValues.string(node.getClassName()).equals(expected.optString("class"))
+                || !NodeValues.string(node.getPackageName()).equals(expected.optString("package"))
+                || !NodeValues.textValue(node).equals(expected.optString("text"))
+                || !NodeValues.string(node.getContentDescription()).equals(expected.optString("content-desc")))
                 throw new IllegalStateException("TARGET_CHANGED");
             AccessibilityNodeInfo result=node; node=null; return result;
         } finally { if(node!=null)node.recycle(); }
@@ -336,7 +336,7 @@ public final class TreeService extends AccessibilityService {
         int activeId; String app; Rect firstBounds = new Rect();
         try {
             if (!first.refresh()) throw new IllegalStateException("STALE_ACTIVE_ROOT");
-            activeId = first.getWindowId(); app = TreeSerializer.string(first.getPackageName());
+            activeId = first.getWindowId(); app = NodeValues.string(first.getPackageName());
             first.getBoundsInScreen(firstBounds);
             // Refresh does not write back to AccessibilityCache. Start the
             // active-window batch without descendants from an earlier viewport.
@@ -383,7 +383,7 @@ public final class TreeService extends AccessibilityService {
         if (last == null) throw new IllegalStateException("WINDOW_CHANGED");
         boolean same; Rect finalBounds = new Rect();
         try {
-            same = last.refresh() && last.getWindowId() == activeId && app.equals(TreeSerializer.string(last.getPackageName()));
+            same = last.refresh() && last.getWindowId() == activeId && app.equals(NodeValues.string(last.getPackageName()));
             if (same) last.getBoundsInScreen(finalBounds);
             if (same) {
                 if (collectedRootBounds == null || collectedRootBounds.length() != 4) throw new IllegalStateException("READ_FAILED");
@@ -438,7 +438,7 @@ public final class TreeService extends AccessibilityService {
         AccessibilityNodeInfo root=validationRoot();
         if(root==null)throw new IllegalStateException("NO_ACTIVE_WINDOW");
         try {
-            if(!root.refresh() || !lastApp.equals(TreeSerializer.string(root.getPackageName())))throw new IllegalStateException("APP_CHANGED");
+            if(!root.refresh() || !lastApp.equals(NodeValues.string(root.getPackageName())))throw new IllegalStateException("APP_CHANGED");
             String type=request.getString("type");
             if("back".equals(type)) { requireActionBudget(); lastSnapshot=""; actionDispatched=true; if(!performGlobalAction(GLOBAL_ACTION_BACK)){actionDispatched=false;throw new IllegalStateException("BACK_REJECTED");} return new JSONObject().put("ok",true); }
             if("fill".equals(type)) {
@@ -454,16 +454,16 @@ public final class TreeService extends AccessibilityService {
                     long deadline=SystemClock.elapsedRealtime()+1000;
                     while(SystemClock.elapsedRealtime()<deadline) {
                         if(!node.refresh() || node.getWindowId()!=root.getWindowId()
-                            || !lastApp.equals(TreeSerializer.string(node.getPackageName()))
+                            || !lastApp.equals(NodeValues.string(node.getPackageName()))
                             || !node.isEditable() || !node.isEnabled() || !node.isVisibleToUser() || node.isPassword())
                             throw new IllegalStateException("TEXT_NOT_CONFIRMED");
                         AccessibilityNodeInfo active=validationRoot();
                         boolean sameWindow=false;
                         if(active!=null)try { sameWindow=active.getWindowId()==root.getWindowId()
-                            && lastApp.equals(TreeSerializer.string(active.getPackageName())); }
+                            && lastApp.equals(NodeValues.string(active.getPackageName())); }
                         finally { active.recycle(); }
                         if(!sameWindow)throw new IllegalStateException("TEXT_NOT_CONFIRMED");
-                        if(SystemClock.elapsedRealtime()<deadline && value.equals(TreeSerializer.textValue(node)))
+                        if(SystemClock.elapsedRealtime()<deadline && value.equals(NodeValues.textValue(node)))
                             return new JSONObject().put("ok",true);
                         SystemClock.sleep(Math.min(25,Math.max(0,deadline-SystemClock.elapsedRealtime())));
                     }

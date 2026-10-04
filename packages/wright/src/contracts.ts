@@ -1,0 +1,513 @@
+import {SelectorSchema} from '@vela/device/selectors';
+import {DeviceSchema, Platform} from '@vela/device/protocol';
+import {z} from 'zod';
+
+export {ActionSchema, DeviceSchema, Platform} from '@vela/device/protocol';
+export type {Action, Device, Element, Observation} from '@vela/device/protocol';
+
+export const Identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/);
+export const Timestamp = z.string().datetime();
+
+export const ModelConfigSchema = z.object({
+  provider: z.literal('openai'),
+  model: z.string().min(1),
+  baseUrl: z.string().url().optional(),
+  apiKeyEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/).default('OPENAI_API_KEY'),
+  reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
+  maxOutputTokens: z.number().int().min(512).max(32768).default(8192),
+}).strict();
+export type ModelConfig = z.infer<typeof ModelConfigSchema>;
+
+export const ProjectSchema = z.object({
+  id: Identifier,
+  name: z.string().trim().min(1).max(120),
+  appId: z.string().regex(/^[A-Za-z0-9_.-]+$/),
+  platform: Platform,
+  profileId: Identifier,
+  repositoryPath: z.string().min(1).optional(),
+  fixtureRoots: z.array(z.string().min(1)).max(8).default([]),
+  deviceId: z.string().min(1).optional(),
+  model: ModelConfigSchema.optional(),
+  schemaPath: z.string().min(1).optional(),
+  schemaSnapshot: z.object({
+    reference: z.string().min(1),
+    hash: z.string().min(1),
+    moduleCommits: z.record(z.string(), z.string()),
+    failedModules: z.record(z.string(), z.string()),
+  }).strict().optional(),
+  maxActions: z.number().int().min(1).max(200).default(40),
+  timeoutSeconds: z.number().int().min(10).max(3600).default(600),
+  updatedAt: Timestamp,
+}).strict();
+export type Project = z.infer<typeof ProjectSchema>;
+
+export interface SourceTopic {
+  id: string;
+  text: string;
+  path: string[];
+  notes?: string;
+  image?: string;
+  locator?: {sheet: string; row: number};
+  cells?: {ref: string; value: string; kind?: string; formula?: string}[];
+  links?: {ref: string; target: string}[];
+}
+export interface SourceDocument {
+  name: string;
+  hash: string;
+  topics: SourceTopic[];
+  images: Record<string, string>;
+}
+
+export const JsonValue: z.ZodType<unknown> = z.lazy(() => z.union([
+  z.null(), z.boolean(), z.number().finite(), z.string(), z.array(JsonValue), z.record(z.string(), JsonValue),
+]));
+
+export const PatchSchema = z.object({
+  op: Identifier,
+  path: z.string(),
+  value: JsonValue.optional(),
+  selector: z.object({
+    collection: z.string().startsWith('/'),
+    field: z.string().startsWith('/'),
+    equals: z.union([z.string(), z.boolean(), z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER)]),
+  }).strict().optional(),
+}).strict();
+export type Patch = z.infer<typeof PatchSchema>;
+
+export const RuleSchema = z.object({
+  id: Identifier,
+  host: z.string().min(1),
+  path: z.string().startsWith('/'),
+  method: z.enum(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']).default('POST'),
+  protocol: z.enum(['json', 'grpc']).default('json'),
+  mode: Identifier.optional(),
+  body: JsonValue,
+  requestFields: z.record(z.string(), JsonValue).default({}),
+  queryFields: z.record(z.string(), z.string()).default({}),
+  marker: z.string().regex(/^vela-[A-Za-z0-9-]{8,80}$/).optional(),
+  schemaHash: z.string().optional(),
+  patches: z.array(PatchSchema).default([]),
+  status: z.number().int().min(100).max(599).default(200),
+  grpcStatus: z.number().int().min(0).max(16).default(0),
+  headers: z.record(z.string(), z.string()).default({}),
+  trailers: z.record(z.string(), z.string()).default({}),
+  delayMs: z.number().int().min(0).max(120000).default(0),
+  required: z.boolean().default(true),
+}).strict();
+export type MockRule = z.infer<typeof RuleSchema>;
+
+export const ScenarioSchema = z.object({
+  id: Identifier,
+  name: z.string().min(1),
+  projectId: Identifier,
+  baselineHash: z.string(),
+  rules: z.array(RuleSchema),
+  patches: z.array(z.object({ruleId: Identifier, patches: z.array(PatchSchema)}).strict()).default([]),
+  caseIds: z.array(Identifier).default([]),
+  notes: z.string().default(''),
+  strictHosts: z.array(z.string()).default([]),
+  createdAt: Timestamp,
+  hash: z.string(),
+}).strict().superRefine((scenario, context) => {
+  const rules = new Set<string>();
+  for (const [index, rule] of scenario.rules.entries()) {
+    if (rules.has(rule.id)) context.addIssue({code: 'custom', path: ['rules', index, 'id'], message: 'Duplicate rule ID'});
+    rules.add(rule.id);
+  }
+  if (new Set(scenario.caseIds).size !== scenario.caseIds.length) context.addIssue({code: 'custom', path: ['caseIds'], message: 'Duplicate case ID'});
+});
+export type Scenario = z.infer<typeof ScenarioSchema>;
+
+const EventConditionSchema = z.object({
+  field: z.string().startsWith('/'),
+  op: z.enum(['exists', 'not_exists', 'not_equals', 'contains', 'not_contains', 'gte', 'lte', 'gt', 'lt']),
+  value: JsonValue.optional(),
+}).strict().superRefine((condition, context) => {
+  if (['exists', 'not_exists'].includes(condition.op) && condition.value !== undefined) context.addIssue({code: 'custom', path: ['value'], message: 'Existence conditions do not accept a value'});
+  if (!['exists', 'not_exists'].includes(condition.op) && condition.value === undefined) context.addIssue({code: 'custom', path: ['value'], message: 'Comparison value is required'});
+  if (['gte', 'lte', 'gt', 'lt'].includes(condition.op) && typeof condition.value !== 'number') context.addIssue({code: 'custom', path: ['value'], message: 'Numeric condition requires a number'});
+  if (['contains', 'not_contains'].includes(condition.op) && typeof condition.value !== 'string') context.addIssue({code: 'custom', path: ['value'], message: 'String condition requires a string'});
+});
+
+export const CheckSchema = z.object({
+  id: Identifier,
+  kind: z.enum(['ui_text', 'ui_element', 'ui_geometry', 'foreground', 'visual', 'network_count', 'network_field', 'event_count', 'mock_hit', 'profile']),
+  profileCheck: Identifier.optional(),
+  profileData: JsonValue.optional(),
+  description: z.string().min(1),
+  target: z.string().default(''),
+  operator: z.enum(['equals', 'contains', 'absent', 'gte', 'lte']).default('equals'),
+  expected: JsonValue.optional(),
+  direction: z.enum(['request', 'response']).default('response'),
+  field: z.string().default(''),
+  phase: z.enum(['final', 'after_step']).default('final'),
+  afterStepId: Identifier.optional(),
+  window: z.object({
+    afterCheckId: Identifier.optional(),
+    afterAction: z.boolean().optional(),
+    minDurationMs: z.number().int().min(0).max(120000),
+  }).strict().optional(),
+  elementSelector: SelectorSchema.optional(),
+  elementState: z.enum(['enabled', 'visible', 'selected', 'checked', 'focused', 'editable']).optional(),
+  textSource: z.enum(['text', 'description', 'either']).default('either'),
+  geometry: z.object({
+    relativeTo: SelectorSchema,
+    relation: z.enum(['inside', 'non_overlap', 'centered_x', 'centered_y']),
+    tolerancePx: z.number().min(0).max(100).default(2),
+  }).strict().optional(),
+  fieldRefs: z.array(z.object({
+    into: z.enum(['eventFilters', 'eventFields']),
+    field: z.string().startsWith('/'),
+    fromRule: z.string().min(1),
+    inputField: z.string(),
+    jsonField: z.string().optional(),
+    asString: z.boolean().optional(),
+  }).strict()).max(20).optional(),
+  requiresMock: z.boolean().optional(),
+  eventConditions: z.array(EventConditionSchema).optional(),
+  eventFilters: z.record(z.string(), JsonValue).optional(),
+  eventFields: z.record(z.string(), JsonValue).optional(),
+  eventFieldMode: z.enum(['strict', 'string']).optional(),
+  eventJsonFields: z.array(z.object({field: z.string().startsWith('/'), values: z.record(z.string(), JsonValue)}).strict()).optional(),
+  ruleId: Identifier.optional(),
+  ruleRef: z.literal('scenario').optional(),
+  sourceIds: z.array(z.string()).default([]),
+}).strict().superRefine((check, context) => {
+  if (['ui_text', 'foreground'].includes(check.kind)) {
+    if (check.expected !== undefined && typeof check.expected !== 'string') context.addIssue({code: 'custom', path: ['expected'], message: 'Text checks require a string expected value'});
+    if (!['equals', 'contains', 'absent'].includes(check.operator)) context.addIssue({code: 'custom', path: ['operator'], message: 'Text checks require a text operator'});
+  }
+  if (check.kind === 'ui_element' && !check.elementSelector) context.addIssue({code: 'custom', path: ['elementSelector'], message: 'UI element checks require a selector'});
+  if (check.kind === 'ui_element' && check.expected !== undefined && typeof check.expected !== 'boolean') context.addIssue({code: 'custom', path: ['expected'], message: 'Element checks require a boolean expected value'});
+  if (check.kind === 'ui_geometry' && (!check.elementSelector || !check.geometry)) context.addIssue({code: 'custom', message: 'Geometry checks require two selectors'});
+  if (check.phase === 'after_step' && !check.afterStepId) context.addIssue({code: 'custom', path: ['afterStepId'], message: 'Step checkpoint requires afterStepId'});
+  if (check.phase === 'final' && check.afterStepId) context.addIssue({code: 'custom', path: ['afterStepId'], message: 'Final check cannot bind a step'});
+  if (check.ruleId && check.ruleRef) context.addIssue({code: 'custom', path: ['ruleRef'], message: 'Choose a fixed rule or the selected scenario'});
+  if (check.fieldRefs?.length && check.kind !== 'event_count') context.addIssue({code: 'custom', path: ['fieldRefs'], message: 'Input field bindings apply only to event checks'});
+  if (check.kind === 'profile' && !check.profileCheck) context.addIssue({code: 'custom', path: ['profileCheck'], message: 'Profile checks require an explicit profile check identity'});
+  if (check.kind !== 'profile' && (check.profileCheck || check.profileData !== undefined)) context.addIssue({code: 'custom', path: ['profileCheck'], message: 'Only profile checks accept profile-specific data'});
+});
+export type Check = z.infer<typeof CheckSchema>;
+
+const StepTarget = {
+  selector: SelectorSchema,
+  timeoutMs: z.number().int().min(0).max(30000).default(5000),
+};
+const WebRootPath = z.array(z.discriminatedUnion('kind', [
+  z.object({kind: z.literal('shadow'), selector: z.string().min(1).max(1000)}).strict(),
+  z.object({kind: z.literal('frame'), selector: z.string().min(1).max(1000), expectedUrl: z.string().url()}).strict(),
+])).max(8).optional();
+const PlannedWebViewAction = z.discriminatedUnion('type', [
+  z.object({type: z.literal('list')}).strict(),
+  z.object({type: z.literal('inspect'), targetUrl: z.string().url(), expectedUrl: z.string().url(), rootPath: WebRootPath}).strict(),
+  z.object({type: z.literal('click'), targetUrl: z.string().url(), rootPath: WebRootPath, selector: z.string().min(1).max(1000), expectedUrl: z.string().url()}).strict(),
+  z.object({type: z.literal('fill'), targetUrl: z.string().url(), rootPath: WebRootPath, selector: z.string().min(1).max(1000), expectedUrl: z.string().url(), text: z.string().max(4000)}).strict(),
+]);
+export const StepActionSchema = z.discriminatedUnion('type', [
+  z.object({type: z.literal('observe'), screenshot: z.boolean().default(true), tree: z.boolean().default(true)}).strict().refine(value => value.screenshot || value.tree, 'Observe must capture screenshot or tree'),
+  z.object({type: z.literal('tap'), ...StepTarget}).strict(),
+  z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
+  z.object({type: z.literal('long_press'), ...StepTarget, durationMs: z.number().int().min(300).max(3000).default(700)}).strict(),
+  z.object({type: z.literal('double_tap'), ...StepTarget}).strict(),
+  z.object({type: z.literal('wait_for'), ...StepTarget}).strict(),
+  z.object({type: z.literal('open_url'), url: z.string().url().max(4096)}).strict(),
+  z.object({type: z.literal('swipe'), fromX: z.number().min(0).max(1), fromY: z.number().min(0).max(1), toX: z.number().min(0).max(1), toY: z.number().min(0).max(1), durationMs: z.number().int().min(100).max(3000)}).strict(),
+  z.object({type: z.literal('wait'), milliseconds: z.number().int().min(0).max(10000)}).strict(),
+  z.object({type: z.literal('background'), milliseconds: z.number().int().min(0).max(30000)}).strict(),
+  z.object({type: z.literal('back')}).strict(),
+  z.object({type: z.literal('webview'), action: PlannedWebViewAction}).strict(),
+]);
+export type StepAction = z.infer<typeof StepActionSchema>;
+
+export const ExplorationActionSchema = z.discriminatedUnion('type', [
+  z.object({type: z.literal('tap'), ...StepTarget}).strict(),
+  z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
+  z.object({type: z.literal('wait_for'), ...StepTarget}).strict(),
+  z.object({type: z.literal('swipe'), fromX: z.number().min(0).max(1), fromY: z.number().min(0).max(1), toX: z.number().min(0).max(1), toY: z.number().min(0).max(1), durationMs: z.number().int().min(100).max(3000)}).strict(),
+  z.object({type: z.literal('back')}).strict(),
+  z.object({type: z.literal('open_url'), url: z.string().url().max(4096)}).strict(),
+]);
+export type ExplorationAction = z.infer<typeof ExplorationActionSchema>;
+export const ExplorationDecisionSchema = z.discriminatedUnion('status', [
+  z.object({status: z.literal('action'), action: ExplorationActionSchema, rationale: z.string().min(1).max(1000)}).strict(),
+  z.object({status: z.literal('done'), summary: z.string().min(1).max(2000)}).strict(),
+  z.object({status: z.literal('blocked'), reason: z.string().min(1).max(2000)}).strict(),
+]);
+export type ExplorationDecision = z.infer<typeof ExplorationDecisionSchema>;
+
+export const TestStepSchema = z.object({
+  id: Identifier,
+  title: z.string().min(1),
+  action: StepActionSchema,
+}).strict();
+export type TestStep = z.infer<typeof TestStepSchema>;
+
+export const CaseSchema = z.object({
+  id: Identifier,
+  title: z.string().min(1),
+  goal: z.string().min(1),
+  platform: Platform.optional(),
+  profileData: JsonValue.optional(),
+  preconditions: z.array(z.string().min(1)).default([]),
+  constraints: z.array(z.string().min(1)).default([]),
+  steps: z.array(TestStepSchema).min(1).max(200),
+  checks: z.array(CheckSchema).min(1).max(200),
+  sourceIds: z.array(z.string()).default([]),
+  unresolved: z.array(z.string()).default([]),
+}).strict().superRefine((testCase, context) => {
+  const stepIds = new Set<string>();
+  for (const [index, step] of testCase.steps.entries()) {
+    if (stepIds.has(step.id)) context.addIssue({code: 'custom', path: ['steps', index, 'id'], message: 'Duplicate step ID'});
+    stepIds.add(step.id);
+  }
+  const checkIds = new Set<string>();
+  for (const [index, check] of testCase.checks.entries()) {
+    if (checkIds.has(check.id)) context.addIssue({code: 'custom', path: ['checks', index, 'id'], message: 'Duplicate check ID'});
+    checkIds.add(check.id);
+    if (check.afterStepId && !stepIds.has(check.afterStepId)) context.addIssue({code: 'custom', path: ['checks', index, 'afterStepId'], message: 'Unknown checkpoint step'});
+    if (check.window?.afterCheckId) {
+      const anchor = testCase.checks.findIndex(candidate => candidate.id === check.window!.afterCheckId);
+      if (anchor < 0 || anchor >= index) context.addIssue({code: 'custom', path: ['checks', index, 'window', 'afterCheckId'], message: 'Window anchor must be an earlier check'});
+    }
+  }
+});
+export type TestCase = z.infer<typeof CaseSchema>;
+
+export const TestRequestInputSchema = z.object({
+  projectId: Identifier,
+  title: z.string().trim().min(1).max(200),
+  goal: z.string().trim().min(1),
+  constraints: z.array(z.string().min(1)).default([]),
+  sourceIds: z.array(z.string()).default([]),
+  cases: z.array(CaseSchema).min(1).optional(),
+}).strict().superRefine((request, context) => {
+  if (new Set(request.sourceIds).size !== request.sourceIds.length) context.addIssue({code: 'custom', path: ['sourceIds'], message: 'Duplicate source ID'});
+});
+export const TestRequestSchema = TestRequestInputSchema.safeExtend({
+  id: Identifier,
+  createdAt: Timestamp,
+}).strict();
+export type TestRequest = z.infer<typeof TestRequestSchema>;
+
+export const TestPlanSchema = z.object({
+  id: Identifier,
+  requestId: Identifier,
+  projectId: Identifier,
+  project: z.object({appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), platform: Platform, profileId: Identifier}).strict(),
+  title: z.string().min(1),
+  cases: z.array(CaseSchema).min(1),
+  sourceHash: z.string(),
+  createdAt: Timestamp,
+}).strict().superRefine((plan, context) => {
+  const ids = new Set<string>();
+  for (const [index, testCase] of plan.cases.entries()) {
+    if (ids.has(testCase.id)) context.addIssue({code: 'custom', path: ['cases', index, 'id'], message: 'Duplicate case ID'});
+    ids.add(testCase.id);
+  }
+});
+export type TestPlan = z.infer<typeof TestPlanSchema>;
+
+export const RunSpecSchema = z.object({
+  id: Identifier,
+  projectId: Identifier,
+  planId: Identifier,
+  caseIds: z.array(Identifier).min(1),
+  deviceId: z.string().min(1),
+  appId: z.string().regex(/^[A-Za-z0-9_.-]+$/),
+  platform: Platform,
+  scenarioId: Identifier.optional(),
+  captureNetwork: z.boolean().default(false),
+  restartApp: z.boolean().default(true),
+  captureVideo: z.boolean().default(false),
+  timeoutMs: z.number().int().min(10000).max(3600000),
+  maxActions: z.number().int().min(1).max(200),
+  createdAt: Timestamp,
+}).strict();
+export type RunSpec = z.infer<typeof RunSpecSchema>;
+
+export const ExplorationInputSchema = z.object({
+  projectId: Identifier,
+  deviceId: z.string().min(1),
+  goal: z.string().trim().min(1).max(4000),
+  constraints: z.array(z.string().min(1)).max(40).default([]),
+  maxDecisions: z.number().int().min(1).max(40).default(12),
+  maxActions: z.number().int().min(1).max(100).default(20),
+  timeoutMs: z.number().int().min(10000).max(600000).default(120000),
+  restartApp: z.boolean().default(true),
+}).strict();
+export type ExplorationInput = z.input<typeof ExplorationInputSchema>;
+export const ExplorationStepSchema = z.object({
+  id: Identifier,
+  action: ExplorationActionSchema,
+  rationale: z.string().min(1),
+  beforeObservationId: Identifier,
+  afterObservationId: Identifier,
+  startedAt: Timestamp,
+  endedAt: Timestamp,
+}).strict();
+export type ExplorationStep = z.infer<typeof ExplorationStepSchema>;
+export const ExplorationTraceSchema = z.object({
+  id: Identifier,
+  projectId: Identifier,
+  project: z.object({appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), platform: Platform, profileId: Identifier}).strict(),
+  device: DeviceSchema,
+  goal: z.string().min(1),
+  constraints: z.array(z.string()),
+  status: z.enum(['completed', 'blocked', 'unknown']),
+  steps: z.array(ExplorationStepSchema),
+  observationIds: z.array(Identifier),
+  summary: z.string().optional(),
+  reason: z.string().optional(),
+  startedAt: Timestamp,
+  endedAt: Timestamp,
+  cleanup: z.object({status: z.enum(['complete', 'failed']), reason: z.string().optional()}).strict(),
+}).strict();
+export type ExplorationTrace = z.infer<typeof ExplorationTraceSchema>;
+export const FreezeExplorationInputSchema = z.object({
+  explorationId: Identifier,
+  title: z.string().trim().min(1).max(200),
+  checks: z.array(CheckSchema).min(1).max(200),
+  sourceIds: z.array(z.string()).default([]),
+}).strict().superRefine((input, context) => {
+  if (new Set(input.sourceIds).size !== input.sourceIds.length) context.addIssue({code: 'custom', path: ['sourceIds'], message: 'Duplicate source ID'});
+});
+export type FreezeExplorationInput = z.input<typeof FreezeExplorationInputSchema>;
+
+export const InterceptionFailureSchema = z.object({
+  id: z.string().regex(/^[a-f0-9]{24}$/),
+  scenarioId: z.string(),
+  attribution: z.literal('failure_time_only').optional(),
+  host: z.string().max(260),
+  kind: z.literal('tls_handshake'),
+  reason: z.enum(['certificate_rejected', 'handshake_failed', 'diagnostic_limit']),
+  firstAt: Timestamp,
+  lastAt: Timestamp,
+  count: z.number().int().positive(),
+}).strict();
+export type InterceptionFailure = z.infer<typeof InterceptionFailureSchema>;
+
+export interface NetworkObservation {
+  flows: NetworkFlow[];
+  inflight: number;
+  droppedFlows: number;
+  observedRequestsComplete?: boolean;
+  archiveError?: string;
+  interceptionFailures?: InterceptionFailure[];
+  droppedInterceptionFailures?: number;
+}
+export interface NetworkFlow {
+  id: string;
+  scenarioId: string;
+  ruleId?: string;
+  method: string;
+  url: string;
+  startedAt: string;
+  endedAt?: string;
+  status: number;
+  grpcStatus?: string;
+  requestJson?: unknown;
+  requestComplete?: boolean;
+  requestError?: string;
+  responseJson?: unknown;
+  error?: string;
+  truncated?: boolean;
+  complete: boolean;
+  streamState?: string;
+  droppedFrames?: number;
+  webSocketFrames?: {sequence: number; direction: string; at: string; opcode: number; final: boolean; compressed: boolean; length: number; text?: string; payload?: string; truncated: boolean; warning?: string}[];
+  schemaHash?: string;
+  upstreamSha256?: string;
+  upstreamJson?: unknown;
+  appliedPatches?: Patch[];
+  patchSkipped?: string;
+  decodeError?: string;
+  contentType?: string;
+  protocol?: string;
+  requestHeaders?: Record<string, string[]>;
+  responseHeaders?: Record<string, string[]>;
+}
+
+export const VerdictSchema = z.enum(['passed', 'failed', 'blocked', 'inconclusive']);
+export type Verdict = z.infer<typeof VerdictSchema>;
+export const CheckResultSchema = z.object({
+  checkId: Identifier,
+  verdict: VerdictSchema,
+  description: z.string().min(1),
+  expected: z.unknown().optional(),
+  actual: z.unknown().optional(),
+  evidenceIds: z.array(z.string()),
+  reason: z.string().min(1),
+  reviewRequired: z.boolean().optional(),
+  observedAt: Timestamp.optional(),
+}).strict();
+export type CheckResult = z.infer<typeof CheckResultSchema>;
+export const CaseResultSchema = z.object({
+  caseId: Identifier,
+  scenarioId: Identifier.nullable(),
+  status: z.enum(['completed', 'blocked', 'cancelled']),
+  verdict: VerdictSchema,
+  checks: z.array(CheckResultSchema),
+  error: z.string().optional(),
+  outcome: z.literal('action_unknown').optional(),
+}).strict();
+export type CaseResult = z.infer<typeof CaseResultSchema>;
+export interface RunEvent {id: string; at: string; type: string; data: unknown}
+
+export const EvidenceBundleSchema = z.object({
+  id: Identifier,
+  attemptId: Identifier,
+  observationIds: z.array(Identifier),
+  actionEventIds: z.array(Identifier),
+  networkFlowIds: z.array(z.string()),
+  artifacts: z.array(z.string()),
+  completeness: z.object({
+    device: z.boolean(),
+    screenshots: z.boolean(),
+    network: z.enum(['complete', 'partial', 'not_requested', 'unsupported']),
+    video: z.enum(['complete', 'partial', 'not_requested', 'unsupported']),
+  }).strict(),
+  warnings: z.array(z.string()),
+  createdAt: Timestamp,
+}).strict();
+export type EvidenceBundle = z.infer<typeof EvidenceBundleSchema>;
+
+export const RunAttemptSchema = z.object({
+  id: Identifier,
+  specId: Identifier,
+  projectId: Identifier,
+  planId: Identifier,
+  device: DeviceSchema,
+  status: z.enum(['running', 'completed', 'blocked', 'cancelled']),
+  verdict: VerdictSchema,
+  results: z.array(CaseResultSchema),
+  evidenceBundleId: Identifier.optional(),
+  startedAt: Timestamp,
+  endedAt: Timestamp.optional(),
+  error: z.string().optional(),
+  cleanup: z.object({status: z.enum(['complete', 'failed']), reason: z.string().optional(), updatedAt: Timestamp}).strict().optional(),
+}).strict();
+export type RunAttempt = z.infer<typeof RunAttemptSchema>;
+
+export const TestReportSchema = z.object({
+  id: Identifier,
+  attemptId: Identifier,
+  projectId: Identifier,
+  planId: Identifier,
+  verdict: VerdictSchema,
+  caseResults: z.array(CaseResultSchema),
+  evidenceBundleId: Identifier,
+  summary: z.object({total: z.number().int().nonnegative(), passed: z.number().int().nonnegative(), failed: z.number().int().nonnegative(), blocked: z.number().int().nonnegative(), inconclusive: z.number().int().nonnegative()}).strict(),
+  baselineReportId: Identifier.optional(),
+  regressions: z.array(z.object({caseId: Identifier, previous: VerdictSchema, current: VerdictSchema}).strict()).default([]),
+  createdAt: Timestamp,
+}).strict();
+export type TestReport = z.infer<typeof TestReportSchema>;
+
+export type RunRecord = RunAttempt;
+
+export function aggregate(results: Pick<CheckResult, 'verdict'>[]): Verdict {
+  if (results.some(result => result.verdict === 'failed')) return 'failed';
+  if (!results.length || results.some(result => result.verdict === 'inconclusive')) return 'inconclusive';
+  if (results.some(result => result.verdict === 'blocked')) return 'blocked';
+  return 'passed';
+}

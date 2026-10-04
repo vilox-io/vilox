@@ -5,7 +5,7 @@ button,input,select,textarea{font:inherit}
 .shell{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
 aside{background:#111827;color:#e8ecf5;padding:24px 18px;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
 .brand{display:flex;align-items:center;gap:12px;padding:0 8px 28px}
-.mark{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(145deg,#fb7299,#e84a79);font-weight:800;color:white}
+.mark{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:linear-gradient(145deg,#7566e8,#5142bb);font-weight:800;color:white}
 .brand strong,.brand small{display:block}
 .brand strong{font-size:20px;letter-spacing:.4px}
 .brand small{font-size:11px;color:#9ca7bb;margin-top:2px}
@@ -20,7 +20,7 @@ h1{font-size:30px;margin:0;letter-spacing:-.6px}
 h2{font-size:17px;margin:0}
 .ghost,.secondary{background:white;color:#40506a;border:1px solid #d6dce7}
 .ghost{border-radius:9px;padding:9px 14px}
-.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:20px}
+.metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:16px;margin-bottom:20px}
 .metrics article,.panel{background:white;border:1px solid #e0e5ee;box-shadow:0 7px 30px rgba(38,50,74,.05);border-radius:15px}
 .metrics article{padding:23px}
 .metrics b{font-size:29px;display:block}
@@ -46,13 +46,13 @@ h2{font-size:17px;margin:0}
 .form .panel-title{margin-bottom:6px}
 label{display:grid;gap:6px;color:#5e697d;font-size:12px}
 input,select,textarea{border:1px solid #d8dee8;border-radius:9px;padding:10px 11px;color:#202a3e;background:#fbfcfe;outline:none}
-input:focus,select:focus,textarea:focus{border-color:#fb7299;box-shadow:0 0 0 3px rgba(251,114,153,.12)}
+input:focus,select:focus,textarea:focus{border-color:#6757d9;box-shadow:0 0 0 3px rgba(103,87,217,.12)}
 textarea{resize:vertical}
 .check{display:flex;grid:unset;align-items:center;gap:8px}
 .check input{width:16px;height:16px}
 .actions{display:flex;justify-content:flex-end;margin-top:8px}
 .actions button,.panel>button,button.secondary{border:0;border-radius:9px;padding:10px 15px;cursor:pointer}
-.actions button{background:#fb7299;color:white;font-weight:650}
+.actions button{background:#6757d9;color:white;font-weight:650}
 .actions button:disabled{opacity:.45;cursor:not-allowed}
 .secondary{align-self:flex-start}
 .inline-actions{display:flex;flex-wrap:wrap;gap:8px}
@@ -66,7 +66,7 @@ textarea{resize:vertical}
 .error{background:#fde9ea;color:#a52f39}
 .report-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-bottom:18px}
 .report-grid article{border:1px solid #e2e7ef;border-radius:11px;padding:15px;cursor:pointer}
-.report-grid article:hover{border-color:#fb7299}
+.report-grid article:hover{border-color:#6757d9}
 .report-grid article>div{display:flex;justify-content:space-between}
 .report-grid strong{font-size:12px}
 .report-grid p,.report-grid small{color:#758094;font-size:11px}
