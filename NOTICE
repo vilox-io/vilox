@@ -1,0 +1,18 @@
+Vela
+Copyright 2026 Vela contributors
+
+Vela includes adapted source from Google ARTEMIS, licensed under the Apache
+License 2.0. The pinned source, license, hashes, and adaptation notes are kept
+under third_party/artemis, third_party/source-lock.json, and
+agents/android/PROVENANCE.md.
+
+Vela includes a pinned and patched Appium WebDriverAgent distribution,
+licensed under the BSD 3-Clause License. Its upstream license and Vela patch
+notes are kept under vendor/WebDriverAgent.
+
+Third-party notices remain the property of their respective copyright holders.
+
+The Android helper provenance records an early internal GoblinX adaptation.
+That source and the generated helper APK must not be included in a public
+distribution until its owner approves release or the component is replaced.
+This notice does not assert redistribution rights for that internal source.

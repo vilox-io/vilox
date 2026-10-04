@@ -8,6 +8,11 @@
 
 Driver 负责设备发现、App 身份、启动、观察、受保护动作、可选日志/视频/WebView 和资源关闭。它不包含测试规划、业务 Fixture、verdict、Store 或模型逻辑。
 
+`elementId` 是一次 `Observation` 内部的原生节点引用，仅供 Driver 在当前观察上
+执行原子动作；它不是测试作者可保存的 Locator。VelaWright 负责把 role、文本、
+resource ID、层级和状态组合成稳定 Locator，并在执行前解析成新的 `elementId`。
+普通测试作者不直接导入本包。
+
 动作绑定当前 observation。Driver 在派发前重新观察，拒绝过期、歧义、不可见、禁用或跨 App 的目标。传输错误保留 unknown outcome，由 Wright 停止后续动作。
 
 ```sh

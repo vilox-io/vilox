@@ -8,29 +8,42 @@ Vela 用证据约束智能能力：模型负责理解目标、生成候选用例
 
 ## 产品工作流
 
-### 1. 规划
+### 1. 编写与录制
+
+测试作者从 `@vela/wright` 导入 `test` 和 `expect`，用 `screen`、`device`
+和 `agent` fixtures 编写测试。Locator 支持 role、文本、resource ID、层级、
+过滤、组合与位置选择，并在动作前 auto-wait。Inspector 可以在真实设备上选择
+元素、执行受保护动作，并生成同样 API 的可编辑代码；临时 `elementId` 不进入代码。
+
+### 2. 规划
 
 显式用例可直接冻结，不依赖模型。自然语言目标由配置的 `WrightModel` 生成候选 `TestCase`，保留来源、限制和未解决前置条件。包含 `preconditions` 或 `unresolved` 的用例不会被静默执行。
 
-### 2. 智能探索
+### 3. 智能探索
 
 用户指定项目、真机或模拟器、目标和预算。`ExplorationCoordinator` 每轮只向模型提供当前 App 身份、可见语义元素、已完成动作和剩余预算。模型只能返回一个允许的语义动作、`done` 或 `blocked`。
 
 所有动作都复用 `CaseExecutor` 的新鲜观察、唯一定位、动作预算和 unknown-outcome 保护。探索产生 `ExplorationTrace`，不产生业务 verdict。
 
-### 3. 冻结
+冻结计划中的 `agent` 步骤会保存语义轨迹。起始观察和目标一致时可以零模型
+replay；轨迹过期时根据 strict/fallback/off 策略阻塞或重新规划。模型调用次数、
+耗时和 token 用量进入运行事件，连续拒绝的动作会触发停机保护。
+
+### 4. 冻结
 
 只有状态 completed、资源清理完整且至少包含一个已确认动作的探索可以冻结。用户必须提供明确检查项；Vela 再生成确定性的 `TestRequest` 和 `TestPlan`。空探索、未知动作结果或模型自己给出的“通过”结论不能成为用例。
 
-### 4. 执行与留证
+### 5. 执行与留证
 
 `RunCoordinator` 核对项目、计划、Profile、App、设备和 Scenario 身份，获取独占设备租约，按冻结步骤执行。每个动作先写 intent，成功后写 completed；传输失败视为 unknown，后续动作停止且不重放。
 
 设备观察、截图、UI 树、网络流、动作回执和清理结果进入 `EvidenceBundle`。不支持或不完整的证据会形成 blocked、inconclusive 或 unsupported，不会伪装成 passed。
 
-### 5. 判定与回归
+### 6. 判定与回归
 
-Generic 检查由 Wright 的确定性 `VerdictEngine` 判定；业务检查委托给选中的 `TestProfile`。`TestReport` 保存各 case verdict 和证据身份。回归运行使用同一冻结计划，并与明确选择的基线报告比较 verdict 变化。
+通用检查由 Wright Core 的确定性 `VerdictEngine` 判定；业务检查委托给
+显式选择的 `TestProfile`。没有 `profileId` 时无需 Profile。`TestReport` 保存各
+case verdict 和证据身份。回归运行使用同一冻结计划，并与明确选择的基线报告比较 verdict 变化。
 
 ## 核心对象
 
@@ -50,7 +63,9 @@ Generic 检查由 Wright 的确定性 `VerdictEngine` 判定；业务检查委�
 
 Desktop 提供总览、测试方案、智能探索、执行和证据报告。CLI 适合本地与 CI，MCP 适合编码 Agent 调用。三者都通过同一个 `Service`，不维护第二套业务逻辑。
 
-MCP 当前 13 个工具：doctor、devices、state、profiles、projects、scenarios、plan、explore、freeze、run、regress、report、debug。模型调用这些工具时仍受相同的合同、设备租约和证据边界约束。
+MCP 当前 15 个工具：doctor、devices、state、profiles、projects、scenarios、
+test、plan、explore、freeze、run、regress、report、inspect、debug。模型调用这些
+工具时仍受相同的合同、设备租约和证据边界约束。
 
 ## 三端能力
 
@@ -65,6 +80,8 @@ MCP 当前 13 个工具：doctor、devices、state、profiles、projects、scena
 
 三端 Demo 使用同一包名 `dev.vela.demo`、同一语义标识和同一功能合同，用于验证 Device 层。真实业务包用于验证业务 Profile；两类结果分别报告。
 
-## 当前版本策略
+## 1.0 版本策略
 
-Vela 0.5 是新的产品合同。代码和 workspace 只保留当前结构，不读取旧 schema，不提供迁移器、v2/v7 分支、旧命令别名或第二执行引擎。研究材料可以保留在独立 research 目录，但不会参与运行时依赖。
+Vela 1.0 只保留当前产品合同。代码和 workspace 不读取旧 schema，不提供迁移器、
+v2/v7 分支、旧命令别名或第二执行引擎。研究材料可以保留在独立 research 目录，
+但不会参与运行时依赖。

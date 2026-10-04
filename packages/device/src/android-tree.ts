@@ -7,6 +7,7 @@ import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { Element } from './contracts.js';
 
 interface Transport { adb(args: string[], timeout?: number): Promise<Buffer>; shell(args: string[], timeout?: number): Promise<Buffer>; }
+export const SUPPORTED_COLLECTOR_REVISION=25;
 export interface TreeSnapshot { unlocked?: boolean; visibilityModel?: 'per-node'|'ancestor-clipped'; collectorTimings?: Record<string,number>; treeComplete?: boolean; treeScope?: string; raw: string; format: 'json'|'xml'; source: string; elements?: Element[]; warnings: string[]; deviceState?: { appId: string; width: number; height: number; rotation: number; snapshotId: string; capturedAtMs: number }; }
 
 const bool = (value: unknown): boolean|undefined => value === true || value === 'true' || value === 1 ? true : value === false || value === 'false' || value === 0 ? false : undefined;
@@ -59,14 +60,14 @@ export class HelperTransportError extends Error { readonly code = 'HELPER_CONNEC
 export class HelperReadError extends Error { constructor(readonly code: string, readonly phase: string, readonly timings: Record<string,number>) { super(`Vela Helper: ${code}; phase=${phase}`); } }
 export function validateVelaSnapshot(value: any, requestId: string) {
   if (value?.ok === false && value?.requestId === requestId && typeof value.error === 'string') throw new HelperReadError(value.error, String(value.failurePhase ?? value.phase ?? 'unknown'), value.collectorTimings ?? {});
-  if (!value || value.ok !== true || value.protocol !== 1 || value.requestId !== requestId || value.degraded === true || !Array.isArray(value.hierarchy) || !value.appId || !value.snapshotId || !Number.isFinite(value.capturedAtMs) || !value.screen || !Number.isInteger(value.screen.width) || !Number.isInteger(value.screen.height)) throw Error('Vela Helper did not return a complete current snapshot');
+  if (!value || value.ok !== true || value.protocol !== 1 || value.collectorRevision!==SUPPORTED_COLLECTOR_REVISION || value.requestId !== requestId || value.degraded === true || !Array.isArray(value.hierarchy) || !value.appId || !value.snapshotId || !Number.isFinite(value.capturedAtMs) || !value.screen || !Number.isInteger(value.screen.width) || !Number.isInteger(value.screen.height)) throw Error('Vela Helper did not return a complete current snapshot');
   if (!Number.isInteger(value.activeWindowId) || !value.hierarchy.some((root: any) => root?.windowId === value.activeWindowId && root?.package === value.appId)) throw Error('Vela Helper tree does not cover the active App');
   if (value.treeComplete === true && (value.truncated === true || value.incomplete === true)) throw Error('Contradictory helper completeness');
   return value.treeScope === 'active-window-and-ime-with-occluders' ? { ...value, treeComplete: false } : value;
 }
 export class AndroidTreeReader {
   private transportFailure?: HelperTransportError;
-  private actionsAvailable = false; private forward?: string; private forwardSocket?: string; private helperEnabled?: boolean;
+  private actionsAvailable = false; private forward?: string; private forwardSocket?: string; private helperEnabled?: boolean;private helperVerified=false;
   constructor(private transport: Transport, private serial: string) {}
   private async enabled() {
     if (this.helperEnabled !== undefined) return this.helperEnabled;
@@ -89,6 +90,7 @@ export class AndroidTreeReader {
   async read(options: { includeInvisible?: boolean; clearCache?: boolean } = {}): Promise<TreeSnapshot> {
     this.actionsAvailable = false; if (this.transportFailure) throw this.transportFailure; if (!await this.enabled()) throw Error('Vela Helper unavailable: install and enable accessibility');
     try {
+      if(!this.helperVerified){const health=await this.health();if(health.collectorRevision!==SUPPORTED_COLLECTOR_REVISION)throw Error(`Vela Helper collector revision ${health.collectorRevision} does not match host revision ${SUPPORTED_COLLECTOR_REVISION}`);this.helperVerified=true;}
       const requestId = randomUUID(), value = validateVelaSnapshot(await this.exchange(JSON.stringify({ protocol: 1, requestId, command: 'snapshot', includeInvisible: options.includeInvisible === true, scope: options.includeInvisible ? 'all' : 'active', ...(options.clearCache ? { clearCache: true } : {}) })), requestId);
       this.actionsAvailable = value.actionsAvailable === true;
       return { unlocked: value.unlocked === true, visibilityModel: value.visibilityModel, collectorTimings: value.collectorTimings, treeComplete: value.treeComplete === true, treeScope: value.treeScope ?? 'unknown', raw: redactAndroidTree(JSON.stringify(value), 'json'), format: 'json', source: value.collector === 'artemis' ? 'artemis-helper' : 'vela-helper', elements: normalizeTree(value.hierarchy), deviceState: { appId: value.appId, width: value.screen.width, height: value.screen.height, rotation: value.screen.rotation, snapshotId: value.snapshotId, capturedAtMs: value.capturedAtMs }, warnings: [] };

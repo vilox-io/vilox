@@ -1,6 +1,6 @@
 {
   "name": "@vela/workbench",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "private": true,
   "author": "Vela",
   "type": "module",
@@ -9,7 +9,7 @@
     "vela": "dist/cli.js"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18.0"
   },
   "scripts": {
     "build": "npm run build:ts && npm run build:web && npm run build:network",
@@ -23,15 +23,19 @@
     "package:mac": "npm run build && npm run stage:device && electron-builder --mac --dir -c.electronDist=node_modules/electron/dist",
     "test:desktop-package": "node scripts/test-desktop-package.mjs",
     "test:native-staging": "node scripts/test-native-staging.mjs",
+    "test:conformance": "npm run build:packages && node scripts/test-conformance.mjs",
+    "benchmark:locator": "npm run build:wright && node benchmarks/locator.mjs",
+    "check:licenses": "node scripts/check-licenses.mjs",
+    "sbom": "node scripts/generate-sbom.mjs",
     "build:web": "vite build",
     "desktop": "npm run electron:install && electron .",
     "electron:install": "install-electron",
     "build:helper": "python3 scripts/build-helper.py",
     "build:icon": "swift scripts/build-icon.swift",
     "build:device": "npm run build -w @vela/device",
-    "build:wright": "npm run build -w @vela/wright",
-    "build:profile-bilibili": "npm run build -w @vela/profile-bilibili",
-    "build:packages": "npm run build:device && npm run build:wright && npm run build:profile-bilibili",
+    "build:wright": "npm run build:device && npm run build -w @vela/wright",
+    "build:profile-bilibili": "npm run build:wright && npm run build -w @vela/profile-bilibili",
+    "build:packages": "npm run build:profile-bilibili",
     "stage:device": "node scripts/stage-device-assets.mjs",
     "build:demo:android": "python3 scripts/build-helper.py --demo",
     "build:demo:ios": "node scripts/build-ios-demo.mjs",
@@ -56,9 +60,11 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "zod": "4.6.5",
-    "@vela/device": "0.5.0",
-    "@vela/wright": "0.5.0",
-    "@vela/profile-bilibili": "0.5.0"
+    "@vela/device": "1.0.0",
+    "@vela/wright": "1.0.0"
+  },
+  "optionalDependencies": {
+    "@vela/profile-bilibili": "1.0.0"
   },
   "devDependencies": {
     "@types/node": "26.6.2",
@@ -71,6 +77,7 @@
     "vite": "8.3.0"
   },
   "main": "electron/main.cjs",
+  "license": "Apache-2.0",
   "workspaces": [
     "packages/device",
     "packages/wright",

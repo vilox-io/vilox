@@ -9,7 +9,7 @@ import {sameTargetRegion} from './pixels.js';
 import {startVideoHub} from './video-hub.js';
 import {AndroidWebViews,type WebViewAction} from './webview.js';
 import {AndroidForwardOwner,AndroidForwardOwnershipError} from './android-forwards.js';
-import {resolveFresh,type Selector} from './locator.js';
+import {resolveFresh} from './target.js';
 import {normalizeTree,AndroidTreeReader} from './android-tree.js';
 import {roleFor} from './roles.js';
 import {IosDriver,wdaAvailable,discoverPhysicalIos} from './ios-wda.js';
@@ -22,11 +22,15 @@ import { XMLParser } from 'fast-xml-parser';
 import { ActionSchema, type Action, type Device, type Element, type Observation, type CaptureSink } from './contracts.js';
 import { id } from './identity.js';
 import {ActionRejectedError,type Driver} from './driver.js';
+import {DeviceLock} from './lease.js';
+import type {DeviceAllocator,DeviceLeaseStore} from './allocator.js';
 export {ActionSchema,DeviceSchema,Platform} from './contracts.js';
 export type {Action,Device,Element,Observation,CaptureSink} from './contracts.js';
 export {ActionRejectedError} from './driver.js';
 export type {Driver} from './driver.js';
-export {DeviceLock} from './lease.js';
+export {DeviceLock};
+export {DeviceCriteriaSchema,matchDevice} from './allocator.js';
+export type {DeviceCriteria,DeviceAllocator,DeviceLeaseStore} from './allocator.js';
 
 import {androidInstalledApkIdentity} from './android-app-identity.js';
 
@@ -49,26 +53,27 @@ export async function adbPath() {
 export async function devices(): Promise<Device[]> {
   const out: Device[] = [];
   try {
-    const lines = (await runCommand(await adbPath(), ['devices', '-l'])).toString().split('\n').slice(1);
+    const adb=await adbPath(),lines = (await runCommand(adb, ['devices', '-l'])).toString().split('\n').slice(1),android:Device[]=[];
     for (const line of lines) {
       const m = /^(\S+)\s+(device|offline|unauthorized)\b(.*)$/.exec(line); if (!m) continue;
-      out.push({ id: m[1]!, platform: 'android', status: m[2]!, name: /model:(\S+)/.exec(m[3]!)?.[1] ?? m[1]!, kind: m[1]!.startsWith('emulator-') ? 'simulator' : 'physical' });
+      const model=/model:(\S+)/.exec(m[3]!)?.[1];android.push({ id: m[1]!, platform: 'android', status: m[2]!, name:model??m[1]!,model, kind: m[1]!.startsWith('emulator-') ? 'simulator' : 'physical' });
     }
+    await Promise.all(android.filter(device=>device.status==='device').map(async device=>{device.osVersion=await runCommand(adb,['-s',device.id,'shell','getprop','ro.build.version.release'],3000).then(value=>value.toString().trim(),()=>undefined);device.model??=await runCommand(adb,['-s',device.id,'shell','getprop','ro.product.model'],3000).then(value=>value.toString().trim(),()=>undefined);device.name=device.model||device.name;}));out.push(...android);
   } catch {}
   try {
     const helperReady=await wdaAvailable('simulator');
     const all = JSON.parse((await runCommand('xcrun', ['simctl', 'list', 'devices', 'booted', '--json'])).toString());
-    for (const list of Object.values(all.devices ?? {}) as any[][]) for (const d of list) out.push({ id: d.udid, name: d.name, platform: 'ios', kind: 'simulator', status: d.state === 'Booted' ? (helperReady ? 'device' : 'driver_unavailable') : d.state.toLowerCase() });
+    for (const [runtime,list] of Object.entries(all.devices ?? {}) as [string,any[]][]) for (const d of list) out.push({ id: d.udid, name: d.name,model:d.name,osVersion:runtime.replace(/^.*\.iOS-/,'').replaceAll('-','.'), platform: 'ios', kind: 'simulator', status: d.state === 'Booted' ? (helperReady ? 'device' : 'driver_unavailable') : d.state.toLowerCase() });
   } catch {}
   try{out.push(...await discoverPhysicalIos());}catch{}
   try {
     for (const line of (await runCommand(await hdcPath(), ['list', 'targets', '-v'])).toString().trim().split('\n')) {
       const [serial,transport,state]=line.trim().split(/\s+/);
-      if (!serial || !['TCP','USB'].includes(transport??'') || state!=='Connected') continue;
-      const name=await harmonyShell(serial,['param','get','const.product.model'],3000).then(value=>value.trim(),()=>'');
+      if (!serial || !['TCP','USB'].includes(transport??'') || !['Connected','Offline'].includes(state??'')) continue;
       const kind=transport==='TCP'&&/^(127\.0\.0\.1|localhost):\d+$/.test(serial)?'simulator' as const:'physical' as const;
-      const uitest=await harmonyShell(serial,['uitest','--version'],3000).then(value=>value.trim(),()=>"");
-      out.push({id:serial,name:name||serial,platform:'harmony',status:uitest?'device':'driver_unavailable',kind});
+      if(state!=='Connected'){out.push({id:serial,name:serial,platform:'harmony',status:'offline',kind});continue;}
+      const [name,osVersion,uitest]=await Promise.all([harmonyShell(serial,['param','get','const.product.model'],3000).then(value=>value.trim(),()=>''),harmonyShell(serial,['param','get','const.ohos.fullname'],3000).then(value=>value.trim(),()=>''),harmonyShell(serial,['uitest','--version'],3000).then(value=>value.trim(),()=>'')]);
+      out.push({id:serial,name:name||serial,model:name||undefined,osVersion:osVersion||undefined,platform:'harmony',status:uitest?'device':'driver_unavailable',kind});
     }
   } catch {}
   return out;
@@ -176,7 +181,7 @@ export class AndroidDriver implements Driver {
     this.launchPendingApp=appId;
     return{mode:coldStart?'restarted' as const:'activated' as const};
   }
-  async observe(options:{screenshot?:boolean;tree?:boolean;query?:Selector}={}): Promise<Observation> {
+  async observe(options:{screenshot?:boolean;tree?:boolean}={}): Promise<Observation> {
     const started=performance.now(),timings:Record<string,number>={};
     const timed=async<T>(key:string,call:()=>Promise<T>)=>{const t=performance.now();try{return await call();}finally{timings[key]=Math.round(performance.now()-t);}};
     const checkedLock=!this.helperChecksLock||options.tree===false;
@@ -188,13 +193,13 @@ export class AndroidDriver implements Driver {
       if(state!=='ready')throw new ObservationUnavailableError(state==='pending'?'Android 启动窗口仍在变化；尚未开放语义操作':'Android 启动窗口就绪证据不完整；尚未开放语义操作');
       this.launchPendingApp=undefined;
     }
-    let snapshot=options.tree===false?{value:undefined,error:'本观察仅采集截图，UI 树尚未采集',errorCode:'SCREENSHOT_ONLY'}:await timed('treeMs',()=>this.treeReader.read({includeInvisible:options.query!==undefined})).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
+    let snapshot=options.tree===false?{value:undefined,error:'本观察仅采集截图，UI 树尚未采集',errorCode:'SCREENSHOT_ONLY'}:await timed('treeMs',()=>this.treeReader.read()).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
     this.helperChecksLock=snapshot.value?.unlocked===true;
     if(!this.helperChecksLock&&!checkedLock)await timed('lockStateMs',()=>this.assertUnlocked());
     let png=options.screenshot===false?undefined:await timed('screenshotMs',()=>this.adb(['exec-out','screencap','-p']));
     if(png&&snapshot.value){
       const before=snapshot.value;
-      const after=await timed('consistencyTreeMs',()=>this.treeReader.read({includeInvisible:options.query!==undefined})).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
+      const after=await timed('consistencyTreeMs',()=>this.treeReader.read()).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
       const signature=(tree:NonNullable<typeof snapshot.value>)=>JSON.stringify({state:tree.deviceState?{appId:tree.deviceState.appId,width:tree.deviceState.width,height:tree.deviceState.height,rotation:tree.deviceState.rotation}:undefined,elements:tree.elements??parseElements(tree.raw)});
       if(!after.value){snapshot=after;png=undefined;}
       else{
@@ -244,10 +249,11 @@ export class AndroidDriver implements Driver {
       const target = observed.elements.find(e => e.id === action.elementId); if (!target) throw new ActionRejectedError('Unknown element');
       const fresh = await this.observe({screenshot:false});
       const chosen=resolveFresh(target,observed,fresh);
-      if(action.type==='fill'&&chosen.password)throw new ActionRejectedError('Cannot fill a password-protected subtree');
+      if(action.type==='fill'&&chosen.password&&action.sensitive!==true)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');
+      if(action.type==='fill'&&action.sensitive===true&&chosen.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');
       if(action.type==='fill'&&chosen.editable===false)throw new ActionRejectedError('Cannot fill a read-only element');
       const [x1,y1,x2,y2]=targetRect(chosen,fresh)!;
-      const payload={snapshotId:fresh.deviceSnapshotId,type:action.type,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),nativeId:chosen.nativeId,bounds:chosen.bounds,resourceId:chosen.resourceId,...('text'in action?{text:action.text}:{}),...('durationMs'in action?{durationMs:action.durationMs}:{})};
+      const payload={snapshotId:fresh.deviceSnapshotId,type:action.type,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),nativeId:chosen.nativeId,bounds:chosen.bounds,resourceId:chosen.resourceId,...('text'in action?{text:action.text}:{}),...(action.type==='fill'&&action.sensitive?{sensitive:true}:{}),...('durationMs'in action?{durationMs:action.durationMs}:{})};
       if(await this.treeReader.action(payload))return;
       if(action.type==='fill'||action.type==='double_tap')throw new ActionRejectedError('This action requires the current Vela helper');
       if(action.type==='long_press')await this.shell(['input','swipe',String(payload.x),String(payload.y),String(payload.x),String(payload.y),String(action.durationMs)]);
@@ -331,7 +337,17 @@ export function driverFor(device: Device): Driver {
   throw new Error(`${device.platform} execution is not yet implemented; this device cannot be marked verified`);
 }
 
-export {SelectorSchema,selectElements,waitForTarget,suggestSelector} from './locator.js';
+/** Default local device inventory, driver factory, and exclusive lease owner. */
+export class LocalDeviceAllocator implements DeviceAllocator {
+  list() { return devices(); }
+  open(device: Device) { return driverFor(device); }
+  async acquire(store: DeviceLeaseStore, deviceId: string) {
+    const lock = new DeviceLock();
+    await lock.acquire(store, deviceId);
+    return () => lock.release();
+  }
+}
+
 export {AndroidTreeReader} from './android-tree.js';
 export {hdcPath} from './harmony-transport.js';
 
@@ -339,7 +355,6 @@ export {deviceCapabilities} from './capabilities.js';
 
 export {WebViewAction} from './webview.js';
 
-export {scrollToTarget} from './scroll.js';
 export {targetRect,keyboardVisible} from './viewport.js';
 
 export {validateAppLogCapture} from './app-logs.js';

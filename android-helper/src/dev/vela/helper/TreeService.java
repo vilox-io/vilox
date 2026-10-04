@@ -38,7 +38,7 @@ import org.json.JSONObject;
 
 /** Bounded local device service. Actions require the last fresh snapshot and an explicit target. */
 public final class TreeService extends AccessibilityService {
-    private static final int COLLECTOR_REVISION = 24;
+    private static final int COLLECTOR_REVISION = 25;
     private static final String SOCKET_NAME = "vela_a11y_v1";
     private static volatile boolean listening;
     private static final AtomicReference<TreeService> socketOwner = new AtomicReference<>();
@@ -445,10 +445,13 @@ public final class TreeService extends AccessibilityService {
                 AccessibilityNodeInfo node=resolveTarget(request,root);
                 try {
                     if (!node.isEditable()) throw new IllegalStateException("TARGET_NOT_EDITABLE");
+                    boolean sensitive=request.optBoolean("sensitive",false);
+                    if(node.isPassword()!=sensitive)throw new IllegalStateException("SENSITIVE_TARGET_MISMATCH");
                     String value=request.getString("text");if(value.length()>4000)throw new IllegalStateException("TEXT_TOO_LONG");
                     Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value);lastSnapshot="";
                     requireActionBudget(); actionDispatched=true;
                     if(!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args))throw new IllegalStateException("SET_TEXT_REJECTED");
+                    if(sensitive)return new JSONObject().put("ok",true).put("valueReadback","redacted");
                     // SET_TEXT is sent once. Read the same node until its value settles;
                     // placeholder text must use the same semantics as tree snapshots.
                     long deadline=SystemClock.elapsedRealtime()+1000;

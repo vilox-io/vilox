@@ -1,25 +1,24 @@
 import {z} from 'zod';
-import {SelectorSchema,type Selector} from './locator.js';
 
 export const Platform=z.enum(['android','ios','harmony']);
 export const DeviceSchema=z.object({
   id:z.string(),platform:Platform,name:z.string(),
   kind:z.enum(['physical','simulator']),status:z.string(),
+  model:z.string().optional(),osVersion:z.string().optional(),
   wdaUrl:z.string().url().optional(),
 });
 export type Device=z.infer<typeof DeviceSchema>;
 
 // Explicit false means native text was unavailable or redacted, not proven empty.
 export interface Element {windowId?:number;windowLayer?:number;zIndex?:number;stateDescription?:string;hint?:string;errorText?:string;paneTitle?:string;heading?:boolean;rawBounds?:[number,number,number,number];drawingOrder?:number;windowType?:number;password?:boolean;placeholder?:string;nativeId?:string;parentId?:string;enabled?:boolean;visible?:boolean;selected?:boolean;checked?:boolean;focused?:boolean;editable?:boolean;role?:string;packageName?:string;scrollable?:boolean;id:string;text:string;textAvailable?:boolean;description:string;resourceId:string;className:string;clickable:boolean;bounds:[number,number,number,number]}
-export interface AbsenceProof {selector:Selector;source:"xctest-native-query"|"uitest-native-query"}
-export interface Observation {absenceProof?:AbsenceProof;visibilityModel?:'per-node'|'ancestor-clipped';treeComplete?:boolean;treeScope?:string;captureStartedAt?:string;captureEndedAt?:string;screenshotWidth?:number;screenshotHeight?:number;rotation?:number;id:string;deviceId:string;at:string;width:number;height:number;appId:string;screenshot?:string;tree:string;treeFormat?:'xml'|'json';treeSource?:string;deviceSnapshotId?:string;deviceCapturedAtMs?:number;timings?:Record<string,number>;warnings?:string[];elements:Element[];treeError?:string;treeErrorCode?:string}
+export interface Observation {visibilityModel?:'per-node'|'ancestor-clipped';treeComplete?:boolean;treeScope?:string;captureStartedAt?:string;captureEndedAt?:string;screenshotWidth?:number;screenshotHeight?:number;rotation?:number;id:string;deviceId:string;at:string;width:number;height:number;appId:string;screenshot?:string;tree:string;treeFormat?:'xml'|'json';treeSource?:string;deviceSnapshotId?:string;deviceCapturedAtMs?:number;timings?:Record<string,number>;warnings?:string[];elements:Element[];treeError?:string;treeErrorCode?:string}
 
 export const ActionSchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('open_url'),observationId:z.string(),url:z.string().max(4096).regex(/^[A-Za-z][A-Za-z0-9+.-]*:/)}),
   z.object({type:z.literal('tap'),observationId:z.string(),elementId:z.string()}),
   z.object({type:z.literal('tap_point'),observationId:z.string(),x:z.number().min(0).max(1),y:z.number().min(0).max(1)}),
   z.object({type:z.literal('swipe'),observationId:z.string(),fromX:z.number().min(0).max(1),fromY:z.number().min(0).max(1),toX:z.number().min(0).max(1),toY:z.number().min(0).max(1),durationMs:z.number().int().min(100).max(3000)}),
-  z.object({type:z.literal('fill'),observationId:z.string(),elementId:z.string(),text:z.string().max(4000),selector:SelectorSchema.optional()}),
+  z.object({type:z.literal('fill'),observationId:z.string(),elementId:z.string(),text:z.string().max(4000),sensitive:z.literal(true).optional()}),
   z.object({type:z.literal('long_press'),observationId:z.string(),elementId:z.string(),durationMs:z.number().int().min(300).max(3000).default(700)}),
   z.object({type:z.literal('double_tap'),observationId:z.string(),elementId:z.string()}),
   z.object({type:z.literal('type'),observationId:z.string(),text:z.string().max(4000)}),

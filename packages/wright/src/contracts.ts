@@ -1,6 +1,6 @@
-import {SelectorSchema} from '@vela/device/selectors';
 import {DeviceSchema, Platform} from '@vela/device/protocol';
 import {z} from 'zod';
+import {LocatorSchema} from './locator.js';
 
 export {ActionSchema, DeviceSchema, Platform} from '@vela/device/protocol';
 export type {Action, Device, Element, Observation} from '@vela/device/protocol';
@@ -9,7 +9,7 @@ export const Identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/)
 export const Timestamp = z.string().datetime();
 
 export const ModelConfigSchema = z.object({
-  provider: z.literal('openai'),
+  provider: Identifier,
   model: z.string().min(1),
   baseUrl: z.string().url().optional(),
   apiKeyEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/).default('OPENAI_API_KEY'),
@@ -23,11 +23,12 @@ export const ProjectSchema = z.object({
   name: z.string().trim().min(1).max(120),
   appId: z.string().regex(/^[A-Za-z0-9_.-]+$/),
   platform: Platform,
-  profileId: Identifier,
+  profileId: Identifier.optional(),
   repositoryPath: z.string().min(1).optional(),
   fixtureRoots: z.array(z.string().min(1)).max(8).default([]),
   deviceId: z.string().min(1).optional(),
   model: ModelConfigSchema.optional(),
+  secretEnv: z.record(Identifier, z.string().regex(/^[A-Z][A-Z0-9_]*$/)).default({}),
   schemaPath: z.string().min(1).optional(),
   schemaSnapshot: z.object({
     reference: z.string().min(1),
@@ -131,7 +132,7 @@ const EventConditionSchema = z.object({
 
 export const CheckSchema = z.object({
   id: Identifier,
-  kind: z.enum(['ui_text', 'ui_element', 'ui_geometry', 'foreground', 'visual', 'network_count', 'network_field', 'event_count', 'mock_hit', 'profile']),
+  kind: z.enum(['ui_text', 'ui_element', 'ui_locator', 'ui_geometry', 'foreground', 'visual', 'network_count', 'network_field', 'event_count', 'mock_hit', 'profile']),
   profileCheck: Identifier.optional(),
   profileData: JsonValue.optional(),
   description: z.string().min(1),
@@ -147,11 +148,13 @@ export const CheckSchema = z.object({
     afterAction: z.boolean().optional(),
     minDurationMs: z.number().int().min(0).max(120000),
   }).strict().optional(),
-  elementSelector: SelectorSchema.optional(),
+  elementSelector: LocatorSchema.optional(),
   elementState: z.enum(['enabled', 'visible', 'selected', 'checked', 'focused', 'editable']).optional(),
+  locatorProperty: z.enum(['present', 'visible', 'enabled', 'selected', 'checked', 'focused', 'editable', 'text', 'value', 'count']).optional(),
+  timeoutMs: z.number().int().min(0).max(30000).optional(),
   textSource: z.enum(['text', 'description', 'either']).default('either'),
   geometry: z.object({
-    relativeTo: SelectorSchema,
+    relativeTo: LocatorSchema,
     relation: z.enum(['inside', 'non_overlap', 'centered_x', 'centered_y']),
     tolerancePx: z.number().min(0).max(100).default(2),
   }).strict().optional(),
@@ -179,6 +182,15 @@ export const CheckSchema = z.object({
   }
   if (check.kind === 'ui_element' && !check.elementSelector) context.addIssue({code: 'custom', path: ['elementSelector'], message: 'UI element checks require a selector'});
   if (check.kind === 'ui_element' && check.expected !== undefined && typeof check.expected !== 'boolean') context.addIssue({code: 'custom', path: ['expected'], message: 'Element checks require a boolean expected value'});
+  if (check.kind === 'ui_locator' && (!check.elementSelector || !check.locatorProperty)) context.addIssue({code: 'custom', message: 'Locator checks require a locator and property'});
+  if (check.kind !== 'ui_locator' && check.locatorProperty) context.addIssue({code: 'custom', path: ['locatorProperty'], message: 'Only locator checks accept locatorProperty'});
+  if (check.kind !== 'ui_locator' && check.timeoutMs !== undefined) context.addIssue({code: 'custom', path: ['timeoutMs'], message: 'Only locator checks accept an assertion timeout'});
+  if (check.kind === 'ui_locator' && ['present','visible','enabled','selected','checked','focused','editable'].includes(check.locatorProperty ?? '') && typeof check.expected !== 'boolean') context.addIssue({code:'custom',path:['expected'],message:'Locator presence and state checks require a boolean expected value'});
+  if (check.kind === 'ui_locator' && ['present','visible','enabled','selected','checked','focused','editable'].includes(check.locatorProperty ?? '') && check.operator !== 'equals') context.addIssue({code:'custom',path:['operator'],message:'Locator presence and state checks require equals'});
+  if (check.kind === 'ui_locator' && ['text','value'].includes(check.locatorProperty ?? '') && typeof check.expected !== 'string') context.addIssue({code:'custom',path:['expected'],message:'Locator text and value checks require a string expected value'});
+  if (check.kind === 'ui_locator' && ['text','value'].includes(check.locatorProperty ?? '') && !['equals','contains','absent'].includes(check.operator)) context.addIssue({code:'custom',path:['operator'],message:'Locator text and value checks require a text operator'});
+  if (check.kind === 'ui_locator' && check.locatorProperty === 'count' && (!Number.isInteger(check.expected) || Number(check.expected) < 0)) context.addIssue({code:'custom',path:['expected'],message:'Locator count checks require a non-negative integer expected value'});
+  if (check.kind === 'ui_locator' && check.locatorProperty === 'count' && !['equals','absent','gte','lte'].includes(check.operator)) context.addIssue({code:'custom',path:['operator'],message:'Locator count checks require equals, absent, gte or lte'});
   if (check.kind === 'ui_geometry' && (!check.elementSelector || !check.geometry)) context.addIssue({code: 'custom', message: 'Geometry checks require two selectors'});
   if (check.phase === 'after_step' && !check.afterStepId) context.addIssue({code: 'custom', path: ['afterStepId'], message: 'Step checkpoint requires afterStepId'});
   if (check.phase === 'final' && check.afterStepId) context.addIssue({code: 'custom', path: ['afterStepId'], message: 'Final check cannot bind a step'});
@@ -190,7 +202,7 @@ export const CheckSchema = z.object({
 export type Check = z.infer<typeof CheckSchema>;
 
 const StepTarget = {
-  selector: SelectorSchema,
+  selector: LocatorSchema,
   timeoutMs: z.number().int().min(0).max(30000).default(5000),
 };
 const WebRootPath = z.array(z.discriminatedUnion('kind', [
@@ -210,6 +222,9 @@ export const StepActionSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('long_press'), ...StepTarget, durationMs: z.number().int().min(300).max(3000).default(700)}).strict(),
   z.object({type: z.literal('double_tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('wait_for'), ...StepTarget}).strict(),
+  z.object({type: z.literal('scroll_to'), ...StepTarget, direction: z.enum(['up', 'down']).default('up'), maxSwipes: z.number().int().min(1).max(40).default(10)}).strict(),
+  z.object({type: z.literal('agent'), goal: z.string().trim().min(1).max(4000), constraints: z.array(z.string().min(1)).max(40).default([]), maxDecisions: z.number().int().min(1).max(40).default(12), cache: z.enum(['strict', 'fallback', 'off']).default('fallback')}).strict(),
+  z.object({type: z.literal('fill_secret'), ...StepTarget, secretName: Identifier}).strict(),
   z.object({type: z.literal('open_url'), url: z.string().url().max(4096)}).strict(),
   z.object({type: z.literal('swipe'), fromX: z.number().min(0).max(1), fromY: z.number().min(0).max(1), toX: z.number().min(0).max(1), toY: z.number().min(0).max(1), durationMs: z.number().int().min(100).max(3000)}).strict(),
   z.object({type: z.literal('wait'), milliseconds: z.number().int().min(0).max(10000)}).strict(),
@@ -248,6 +263,9 @@ export const CaseSchema = z.object({
   goal: z.string().min(1),
   platform: Platform.optional(),
   profileData: JsonValue.optional(),
+  tags: z.array(Identifier).max(40).default([]),
+  dependsOn: z.array(Identifier).max(40).default([]),
+  source: z.object({file: z.string().min(1), line: z.number().int().positive(), column: z.number().int().positive()}).strict().optional(),
   preconditions: z.array(z.string().min(1)).default([]),
   constraints: z.array(z.string().min(1)).default([]),
   steps: z.array(TestStepSchema).min(1).max(200),
@@ -256,6 +274,8 @@ export const CaseSchema = z.object({
   unresolved: z.array(z.string()).default([]),
 }).strict().superRefine((testCase, context) => {
   const stepIds = new Set<string>();
+  if (new Set(testCase.tags).size !== testCase.tags.length) context.addIssue({code: 'custom', path: ['tags'], message: 'Duplicate tag'});
+  if (new Set(testCase.dependsOn).size !== testCase.dependsOn.length || testCase.dependsOn.includes(testCase.id)) context.addIssue({code: 'custom', path: ['dependsOn'], message: 'Invalid case dependency'});
   for (const [index, step] of testCase.steps.entries()) {
     if (stepIds.has(step.id)) context.addIssue({code: 'custom', path: ['steps', index, 'id'], message: 'Duplicate step ID'});
     stepIds.add(step.id);
@@ -293,7 +313,7 @@ export const TestPlanSchema = z.object({
   id: Identifier,
   requestId: Identifier,
   projectId: Identifier,
-  project: z.object({appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), platform: Platform, profileId: Identifier}).strict(),
+  project: z.object({appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), platform: Platform, profileId: Identifier.optional()}).strict(),
   title: z.string().min(1),
   cases: z.array(CaseSchema).min(1),
   sourceHash: z.string(),
@@ -304,6 +324,10 @@ export const TestPlanSchema = z.object({
     if (ids.has(testCase.id)) context.addIssue({code: 'custom', path: ['cases', index, 'id'], message: 'Duplicate case ID'});
     ids.add(testCase.id);
   }
+  for (const [index, testCase] of plan.cases.entries()) for (const dependency of testCase.dependsOn) if (!ids.has(dependency)) context.addIssue({code: 'custom', path: ['cases', index, 'dependsOn'], message: `Unknown dependency ${dependency}`});
+  const visiting=new Set<string>(),visited=new Set<string>(),byId=new Map(plan.cases.map(testCase=>[testCase.id,testCase]));
+  const visit=(id:string):boolean=>{if(visiting.has(id))return false;if(visited.has(id))return true;visiting.add(id);for(const dependency of byId.get(id)?.dependsOn??[])if(!visit(dependency))return false;visiting.delete(id);visited.add(id);return true;};
+  for(const testCase of plan.cases)if(!visit(testCase.id)){context.addIssue({code:'custom',path:['cases'],message:'Case dependencies contain a cycle'});break;}
 });
 export type TestPlan = z.infer<typeof TestPlanSchema>;
 
@@ -349,7 +373,7 @@ export type ExplorationStep = z.infer<typeof ExplorationStepSchema>;
 export const ExplorationTraceSchema = z.object({
   id: Identifier,
   projectId: Identifier,
-  project: z.object({appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), platform: Platform, profileId: Identifier}).strict(),
+  project: z.object({appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), platform: Platform, profileId: Identifier.optional()}).strict(),
   device: DeviceSchema,
   goal: z.string().min(1),
   constraints: z.array(z.string()),

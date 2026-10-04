@@ -11,6 +11,7 @@ const allowed = ['inventory.json', 'ios-wda', 'notices', 'vela-helper.apk', 'vel
 const notices = [
   ['third_party/artemis/LICENSE', 'ARTEMIS-LICENSE'],
   ['agents/android/PROVENANCE.md', 'ARTEMIS-PROVENANCE.md'],
+  ['android-helper/PROVENANCE.md', 'ANDROID-HELPER-PROVENANCE.md'],
   ['vendor/WebDriverAgent/LICENSE', 'WDA-LICENSE'],
   ['vendor/WebDriverAgent/VELA_PATCHES.md', 'WDA-PATCHES.md'],
 ];

@@ -5,7 +5,7 @@ import type {HarmonyControl} from './harmony-control.js';
 import type {Driver} from './driver.js';
 import {ActionSchema,type Device,type Element,type Observation,type Action,type CaptureSink} from './contracts.js';
 import {ActionRejectedError,ObservationUnavailableError} from './errors.js';
-import {resolveFresh,type Selector} from './locator.js';
+import {resolveFresh} from './target.js';
 import {targetRect} from './viewport.js';
 import {roleFor} from './roles.js';
 import {sameTargetRegion} from './pixels.js';
@@ -75,7 +75,7 @@ export class HarmonyDriver implements Driver {
   if(!/start ability successfully/.test(output))throw Error('Ability launch failed: '+output);
   return{mode:coldStart?'restarted' as const:'activated' as const};
  }
- async observe(options:{screenshot?:boolean;tree?:boolean;query?:Selector}={}):Promise<Observation>{
+ async observe(options:{screenshot?:boolean;tree?:boolean}={}):Promise<Observation>{
   const started=performance.now(),timings:Record<string,number>={},semantic=options.tree!==false;
   let tree=harmonyTree(await this.control.tree());timings.treeMs=performance.now()-started;
   let png:Buffer|undefined;const warnings:string[]=[];
@@ -89,24 +89,21 @@ export class HarmonyDriver implements Driver {
    }
    tree=next;
   }
-  let absenceProof:Observation['absenceProof'];
-  if(semantic&&options.query&&this.control.absent&&await this.control.absent(tree.appId,options.query)){
-   const after=harmonyTree(await this.control.tree());
-   if(after.appId===tree.appId&&after.width===tree.width&&after.height===tree.height)absenceProof={selector:options.query,source:'uitest-native-query'};
-   else throw new ObservationUnavailableError('App or display changed during native absence query');
-  }
   timings.totalMs=performance.now()-started;
-  return{...tree,elements:semantic?tree.elements:[],treeComplete:semantic&&tree.treeComplete===true,absenceProof,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:semantic?JSON.stringify({elements:tree.elements}):'',treeFormat:'json',treeSource:this.control.source,treeScope:semantic?'visible-merged-windows':'screenshot-only',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
+  return{...tree,elements:semantic?tree.elements:[],treeComplete:semantic&&tree.treeComplete===true,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:semantic?JSON.stringify({elements:tree.elements}):'',treeFormat:'json',treeSource:this.control.source,treeScope:semantic?'visible-merged-windows':'screenshot-only',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
  }
- private async fill(target:Element,fresh:Observation,text:string){
-  if(target.textAvailable===false)throw new ActionRejectedError('Harmony native input value is unavailable');
-  if(target.editable===false||target.password||!(target.editable===true||['TextInput','TextArea','Search'].includes(target.className)))throw new ActionRejectedError('Input requires a non-password editable field');
+ private async fill(target:Element,fresh:Observation,text:string,sensitive=false){
+  if(!sensitive&&target.textAvailable===false)throw new ActionRejectedError('Harmony native input value is unavailable');
+  if(target.editable===false||!(target.editable===true||['TextInput','TextArea','Search'].includes(target.className)))throw new ActionRejectedError('Input requires an editable field');
+  if(target.password&&!sensitive)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');
+  if(sensitive&&target.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');
   const unique=fresh.elements.filter(e=>e.className===target.className&&e.resourceId===target.resourceId);
   if(unique.length!==1)throw new ActionRejectedError('Input requires a unique stable field identity');
   const rect=targetRect(target,fresh);
   if(!rect)throw new ActionRejectedError('Input target is no longer actionable');
-  if(target.text===text)return;
+  if(!sensitive&&target.text===text)return;
   await this.control.inputText(target,Math.round((rect[0]+rect[2])/2),Math.round((rect[1]+rect[3])/2),text);
+  if(sensitive)return;
   const after=await this.observe({screenshot:false});
   const result=after.elements.filter(e=>e.className===target.className&&e.resourceId===target.resourceId);
   if(after.appId!==fresh.appId||result.length!==1||result[0]!.textAvailable===false||result[0]!.text!==text)throw Error('Harmony input readback mismatch; no replay');
@@ -120,10 +117,10 @@ export class HarmonyDriver implements Driver {
   if(action.type==='switch_context'){if(fresh.appId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');return;}
   if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('App or display geometry changed');
   if('elementId' in action){
-   const target=observed.elements.find(e=>e.id===action.elementId);if(!target)throw new ActionRejectedError('Unknown target');
+   const target=observed.elements.find(e=>e.id===action.elementId);if(!target)throw new ActionRejectedError('Unknown element');
    const chosen=resolveFresh(target,observed,fresh),rect=targetRect(chosen,fresh)!;
    const x=Math.round((rect[0]+rect[2])/2),y=Math.round((rect[1]+rect[3])/2);
-   if(action.type==='fill')return this.fill(chosen,fresh,action.text);
+   if(action.type==='fill')return this.fill(chosen,fresh,action.text,action.sensitive===true);
    if(action.type==='long_press')return this.control.longClick(fresh.appId,x,y,action.durationMs,fresh.width,fresh.height);
    if(action.type==='double_tap')return this.control.doubleClick(fresh.appId,x,y,fresh.width,fresh.height);
    return this.control.click(fresh.appId,x,y,fresh.width,fresh.height);

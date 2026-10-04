@@ -19,14 +19,16 @@ import {
 import {digest, id} from './identity.js';
 import type {ExplorationModel} from './model.js';
 import type {TestProfile} from './profile.js';
-import {CaseExecutor, EvidenceCollector, LocalDeviceProvider, UnknownActionOutcomeError, VerdictEngine, type ArtifactStore, type DeviceProvider} from './runtime.js';
+import type {DeviceAllocator} from '@vela/device/integration';
+import {CaseExecutor, EvidenceCollector, UnknownActionOutcomeError, VerdictEngine, type ArtifactStore} from './runtime.js';
+import {LocalDeviceAllocator} from '@vela/device/integration';
 
-export interface ExplorationCoordinatorOptions { deviceProvider?: DeviceProvider }
+export interface ExplorationCoordinatorOptions { deviceAllocator?: DeviceAllocator }
 
 export class ExplorationCoordinator {
-  private readonly devices: DeviceProvider;
+  private readonly devices: DeviceAllocator;
   constructor(private readonly store: ArtifactStore, private readonly profile: TestProfile, private readonly model: ExplorationModel, options: ExplorationCoordinatorOptions = {}) {
-    this.devices = options.deviceProvider ?? new LocalDeviceProvider();
+    this.devices = options.deviceAllocator ?? new LocalDeviceAllocator();
   }
 
   async explore(raw: ExplorationInput, project: Project): Promise<ExplorationTrace> {

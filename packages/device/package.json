@@ -1,12 +1,14 @@
 {
   "name": "@vela/device",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "type": "module",
-  "description": "Shared Vela device sessions, observations, guarded actions and receipts",
+  "description": "Vela Android, iOS and HarmonyOS discovery, leases and native drivers",
   "files": [
     "dist",
     "assets",
-    "README.md"
+    "README.md",
+    "LICENSE",
+    "NOTICE"
   ],
   "exports": {
     ".": {
@@ -17,17 +19,13 @@
       "types": "./dist/contracts.d.ts",
       "default": "./dist/contracts.js"
     },
-    "./selectors": {
-      "types": "./dist/selectors.d.ts",
-      "default": "./dist/selectors.js"
-    },
     "./integration": {
       "types": "./dist/integration.d.ts",
       "default": "./dist/integration.js"
     }
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18.0"
   },
   "scripts": {
     "prebuild": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
@@ -38,5 +36,5 @@
     "fast-xml-parser": "5.11.1",
     "zod": "4.6.5"
   },
-  "license": "UNLICENSED"
+  "license": "Apache-2.0"
 }
