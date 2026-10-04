@@ -29,7 +29,7 @@ func TestFeedInjectionPreservesCursorAndRejectsOccupiedSlot(t *testing.T) {
 		t.Fatalf("occupied feed slot accepted: %v", err)
 	}
 	if _, err = network.PatchJSON(original, patches); err == nil || !strings.Contains(err.Error(), "unsupported patch operation") {
-		t.Fatalf("generic network accepted a Bilibili patch: %v", err)
+		t.Fatalf("network core accepted a Bilibili patch: %v", err)
 	}
 }
 
@@ -61,7 +61,7 @@ func TestViewGuardRunsBeforeBilibiliPBInjection(t *testing.T) {
 		t.Fatalf("existing View ad was overwritten: %v", err)
 	}
 	if _, err = registry.PatchUnary(method, wire, "", patches); err == nil || !strings.Contains(err.Error(), "unsupported patch operation") {
-		t.Fatalf("generic network accepted a Bilibili PB guard: %v", err)
+		t.Fatalf("network core accepted a Bilibili PB guard: %v", err)
 	}
 }
 
@@ -90,7 +90,7 @@ func TestEventAcknowledgementMatchesOnlyOneProfileMarker(t *testing.T) {
 	}
 }
 
-func TestEventAcknowledgementIsInjectedThroughGenericProxy(t *testing.T) {
+func TestEventAcknowledgementIsInjectedThroughCoreProxy(t *testing.T) {
 	ca, err := network.LoadCA(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

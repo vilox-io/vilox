@@ -85,7 +85,7 @@ export async function startServer(root: string, port = 0): Promise<OwnedServer> 
       if (request.method === 'GET' && url.pathname.startsWith('/artifact/')) {
         const relative = decodeURIComponent(url.pathname.slice('/artifact/'.length));
         if (!/^artifacts\/[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(relative)) throw new Error('Invalid artifact path');
-        const data = await readFile(store.file(...relative.split('/')));
+        const data = await readFile((await store.ownedArtifact(relative)).path);
         response.writeHead(200, {'Content-Type': mime[path.extname(relative)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'});
         response.end(data);
         return;

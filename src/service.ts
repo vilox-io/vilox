@@ -1,14 +1,13 @@
-import {ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, ProjectSchema, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, freezeExploration, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type TestReport} from '@vela/wright';
-import {LocalDeviceProvider, RunCoordinator, TestPlanner, type DeviceProvider, type TestProfile, type WrightModel} from '@vela/wright';
+import {ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, ProjectSchema, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type TestReport} from '@vela/wright';
+import {RunCoordinator, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vela/wright';
 import {modelProvider} from './model.js';
 import {doctor} from './diagnostics.js';
 import {readSource} from './intake.js';
 import {bytesHash, id, Store} from './store.js';
 import {validateScenario} from '@vela/wright';
 import {createScenario} from '@vela/wright';
-import {baselineFromFlow, importLocalBapis, listAdFixtures, readAdFixture, readBaseline, createPlacementScenario, createSplashScenario} from '@vela/profile-bilibili';
 import {parseMockJson} from './mock-intake.js';
-import {readTraffic, trafficReport} from './traffic.js';
+import {trafficReport} from './traffic.js';
 import {helperStatus, installHelper} from './helper-install.js';
 import {prepareCertificate} from './certificates.js';
 import {NetworkWorker} from './network.js';
@@ -17,9 +16,11 @@ import {parseExactJSON} from '@vela/wright';
 import {z} from 'zod';
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
-import {ObservationUnavailableError, type Driver} from '@vela/device/integration';
+import {createReadStream} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError, type Driver} from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
-import {profileFor, listProfiles} from './profiles.js';
+import {ProfileRegistry,loadInstalledProfilePlugins,type ProductProfilePlugin} from './profiles.js';
 import {GoTrafficProvider} from './traffic-provider.js';
 
 const ProjectInputSchema = ProjectSchema.omit({updatedAt: true});
@@ -43,21 +44,26 @@ interface DebugSession {
   release: () => Promise<void>;
   observation: Observation;
   startedAt: string;
+  needsObservation:boolean;
+  inspector?:{title:string;lines:string[]};
 }
 
 export class Service {
-  private readonly deviceProvider: DeviceProvider;
+  private readonly deviceAllocator: DeviceAllocator;
   private readonly modelFactory: (project: Project, profile: TestProfile) => WrightModel | undefined;
+  private readonly profiles=new ProfileRegistry();
+  private readonly configuredPlugins:ProductProfilePlugin[]|undefined;
   private readonly debugSessions = new Map<string, DebugSession>();
   private closing?: Promise<void>;
   private closed = false;
 
-  constructor(readonly store: Store, options: {deviceProvider?: DeviceProvider; modelFactory?: (project: Project, profile: TestProfile) => WrightModel | undefined} = {}) {
-    this.deviceProvider = options.deviceProvider ?? new LocalDeviceProvider();
+  constructor(readonly store: Store, options: {deviceAllocator?: DeviceAllocator; modelFactory?: (project: Project, profile: TestProfile) => WrightModel | undefined;profilePlugins?:ProductProfilePlugin[]} = {}) {
+    this.deviceAllocator = options.deviceAllocator ?? new LocalDeviceAllocator();
     this.modelFactory = options.modelFactory ?? modelProvider;
+    this.configuredPlugins=options.profilePlugins;
   }
 
-  async init() { await this.store.init(); }
+  async init() { await this.store.init();for(const plugin of this.configuredPlugins??await loadInstalledProfilePlugins(this.store))this.profiles.register(plugin); }
 
   private assertOpen() {
     if (this.closed || this.closing) throw new Error('Vela service is shutting down');
@@ -69,7 +75,7 @@ export class Service {
 
   private async saveProject(input: unknown) {
     const value = ProjectSchema.parse({...ProjectInputSchema.parse(input), updatedAt: new Date().toISOString()});
-    profileFor(value.profileId).validateProject(value);
+    this.profiles.profileFor(value.profileId).validateProject(value);
     await this.store.put('projects', value.id, value);
     return value;
   }
@@ -81,7 +87,7 @@ export class Service {
     const request = TestRequestSchema.parse({...value.request, id: id('request'), createdAt: new Date().toISOString()});
     const sources: SourceDocument[] = [];
     for (const sourceId of request.sourceIds) sources.push(await this.store.get<SourceDocument>('sources', sourceId));
-    const profile = profileFor(project.profileId);
+    const profile = this.profiles.profileFor(project.profileId);
     const plan = await new TestPlanner(profile, this.modelFactory(project, profile)).plan(project, request, sources);
     await this.store.put('test-requests', request.id, request, true);
     await this.store.put('test-plans', plan.id, plan, true);
@@ -128,38 +134,37 @@ export class Service {
       maxActions: project.maxActions,
       createdAt: new Date().toISOString(),
     });
-    const profile = profileFor(project.profileId);
-    return new RunCoordinator(this.store, profile, {trafficFactory: (...args) => new GoTrafficProvider(...args)}).run(spec, project, plan, scenario, baseline);
+    const profile = this.profiles.profileFor(project.profileId);
+    return new RunCoordinator(this.store, profile, {
+      deviceAllocator:this.deviceAllocator,
+      trafficFactory: (...args) => new GoTrafficProvider(...args),
+      secretResolver: (name, selectedProject) => selectedProject.secretEnv[name] ? process.env[selectedProject.secretEnv[name]!] : undefined,
+      model: this.modelFactory(project, profile),
+    }).run(spec, project, plan, scenario, baseline);
   }
 
   private async explore(input: unknown) {
-    const value = ExplorationInputSchema.parse(input), project = await this.project(value.projectId), profile = profileFor(project.profileId);
+    const value = ExplorationInputSchema.parse(input), project = await this.project(value.projectId), profile = this.profiles.profileFor(project.profileId);
     const model = this.modelFactory(project, profile);
     if (!model) throw new Error('Intelligent exploration requires an explicitly configured project model');
-    return new ExplorationCoordinator(this.store, profile, model, {deviceProvider: this.deviceProvider}).explore(value, project);
+    return new ExplorationCoordinator(this.store, profile, model, {deviceAllocator: this.deviceAllocator}).explore(value, project);
   }
 
   private async freeze(input: unknown) {
     const value = FreezeExplorationInputSchema.parse(input);
     for (const sourceId of value.sourceIds) await this.store.get<SourceDocument>('sources', sourceId);
     const trace = ExplorationTraceSchema.parse(await this.store.get<ExplorationTrace>('explorations', value.explorationId));
-    const project = await this.project(trace.projectId), profile = profileFor(project.profileId);
+    const project = await this.project(trace.projectId), profile = this.profiles.profileFor(project.profileId);
     const {request, plan} = freezeExploration(value, trace, project, profile);
     await this.store.put('test-requests', request.id, request, true);
     await this.store.put('test-plans', plan.id, plan, true);
     return plan;
   }
 
-  private async bilibiliProject(id: unknown) {
-    const project = await this.project(id);
-    if (project.profileId !== 'bilibili') throw new Error('This operation belongs to the Bilibili profile');
-    return project;
-  }
-
   private async validateOwnedScenario(scenario: Scenario) {
     validateScenario(scenario);
     const project = await this.project(scenario.projectId);
-    profileFor(project.profileId).validateScenario(scenario);
+    this.profiles.profileFor(project.profileId).validateScenario(scenario);
     return scenario;
   }
 
@@ -172,14 +177,19 @@ export class Service {
     };
   }
 
+  private async describeArtifacts(input:unknown){
+    const {paths}=z.object({paths:z.array(z.string().regex(/^artifacts\/[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/)).max(500)}).strict().parse(input);
+    return Promise.all(paths.map(async relative=>{const owned=await this.store.ownedArtifact(relative),hash=createHash('sha256');await new Promise<void>((resolve,reject)=>{const stream=createReadStream(owned.path);stream.on('data',chunk=>hash.update(chunk));stream.once('error',reject);stream.once('end',resolve);});return{path:relative,size:owned.size,sha256:hash.digest('hex')};}));
+  }
+
   private async debugStart(input: unknown) {
     const value = z.object({deviceId: z.string().min(1), appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), restartApp: z.boolean().default(false)}).strict().parse(input);
-    const device = (await this.deviceProvider.list()).find(candidate => candidate.id === value.deviceId);
+    const device = (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId);
     if (!device || device.status !== 'device') throw new Error('Selected device is not ready');
-    const release = await this.deviceProvider.acquire(this.store, device.id);
+    const release = await this.deviceAllocator.acquire(this.store, device.id);
     let driver: Driver | undefined;
     try {
-      driver = this.deviceProvider.open(device);
+      driver = this.deviceAllocator.open(device);
       const launch = await driver.launch(value.appId, value.restartApp);
       const deadline = Date.now() + 15_000;
       let observation: Observation;
@@ -191,7 +201,7 @@ export class Service {
         }
       }
       if (observation.appId !== value.appId) throw new Error(`Foreground App is ${observation.appId || '(unknown)'}`);
-      const session: DebugSession = {id: id('debug'), device, appId: value.appId, driver, release, observation, startedAt: new Date().toISOString()};
+      const session: DebugSession = {id: id('debug'), device, appId: value.appId, driver, release, observation, startedAt: new Date().toISOString(),needsObservation:false};
       this.debugSessions.set(session.id, session);
       await this.store.event(session.id, 'debug_started', {device, appId: value.appId, launch});
       return {sessionId: session.id, device, appId: value.appId, observation: this.publicObservation(observation)};
@@ -212,7 +222,8 @@ export class Service {
     const value = z.object({sessionId: z.string().min(1), screenshot: z.boolean().default(true), tree: z.boolean().default(true)}).strict().parse(input);
     const session = this.debugSession(value.sessionId);
     const observation = await session.driver.observe({screenshot: value.screenshot, tree: value.tree});
-    session.observation = observation;
+    if(observation.appId!==session.appId)throw new ActionRejectedError(`Foreground App is ${observation.appId||'(unknown)'}, expected ${session.appId}`);
+    session.observation = observation;session.needsObservation=false;
     await this.store.event(session.id, 'debug_observation', {id: observation.id, appId: observation.appId, at: observation.at});
     return {sessionId: session.id, observation: this.publicObservation(observation)};
   }
@@ -220,17 +231,64 @@ export class Service {
   private async debugAct(input: unknown) {
     const value = z.object({sessionId: z.string().min(1), action: ActionSchema}).strict().parse(input);
     const session = this.debugSession(value.sessionId);
-    await this.store.event(session.id, 'debug_action_intent', {action: value.action});
+    if(session.needsObservation)throw new ActionRejectedError('A fresh observation is required before the next action');
+    const recordedAction=value.action.type==='fill'&&value.action.sensitive?{...value.action,text:'[REDACTED]'}:value.action;
+    await this.store.event(session.id, 'debug_action_intent', {action: recordedAction});
     try {
       await session.driver.act(value.action, session.observation);
-      const observation = await session.driver.observe({screenshot: true, tree: true});
-      session.observation = observation;
-      await this.store.event(session.id, 'debug_action_completed', {type: value.action.type, observationId: observation.id});
-      return {sessionId: session.id, observation: this.publicObservation(observation)};
     } catch (error) {
-      await this.store.event(session.id, 'debug_action_failed', {type: value.action.type, outcome: 'not_replayed', error: error instanceof Error ? error.message : String(error)});
+      await this.store.event(session.id, 'debug_action_failed', {type: value.action.type,dispatched:error instanceof ActionRejectedError?false:'unknown', outcome: 'not_replayed', error: error instanceof Error ? error.message : String(error)});
       throw error;
     }
+    if(value.action.type==='switch_context')session.appId=value.action.appId;
+    session.needsObservation=true;await this.store.event(session.id,'debug_action_completed',{type:value.action.type});
+    try{const observation=await session.driver.observe({screenshot:true,tree:true});if(observation.appId!==session.appId)throw new ActionRejectedError(`Foreground App is ${observation.appId||'(unknown)'}, expected ${session.appId}`);session.observation=observation;session.needsObservation=false;await this.store.event(session.id,'debug_post_action_observation',{id:observation.id,appId:observation.appId,at:observation.at});return{sessionId:session.id,observation:this.publicObservation(observation),requiresObservation:false};}
+    catch(error){await this.store.event(session.id,'debug_post_action_observation_failed',{type:value.action.type,error:error instanceof Error?error.message:String(error)});return{sessionId:session.id,observation:this.publicObservation(session.observation),requiresObservation:true,observationError:error instanceof Error?error.message:String(error)};}
+  }
+
+  private inspectorState(session:DebugSession){
+    if(!session.inspector)throw new Error('Session is not an Inspector session');
+    return{
+      sessionId:session.id,device:session.device,appId:session.appId,startedAt:session.startedAt,
+      observation:this.publicObservation(session.observation),candidates:inspectObservation(session.observation),
+      generatedCode:renderInspectorTest(session.inspector.title,session.inspector.lines),
+      recordedSteps:session.inspector.lines.length,requiresObservation:session.needsObservation,
+    };
+  }
+
+  private async inspectorStart(input:unknown){
+    const value=z.object({deviceId:z.string().min(1),appId:z.string().regex(/^[A-Za-z0-9_.-]+$/),restartApp:z.boolean().default(false),title:z.string().trim().min(1).max(200).default('Recorded mobile flow')}).strict().parse(input);
+    const started=await this.debugStart({deviceId:value.deviceId,appId:value.appId,restartApp:value.restartApp});
+    const session=this.debugSession((started as {sessionId:string}).sessionId);
+    session.inspector={title:value.title,lines:[]};
+    await this.store.event(session.id,'inspector_started',{title:value.title});
+    return this.inspectorState(session);
+  }
+
+  private async inspectorObserve(input:unknown){
+    const value=z.object({sessionId:z.string().min(1),screenshot:z.boolean().default(true),tree:z.boolean().default(true)}).strict().parse(input);
+    await this.debugObserve(value);
+    return this.inspectorState(this.debugSession(value.sessionId));
+  }
+
+  private async inspectorAct(input:unknown){
+    const value=z.object({sessionId:z.string().min(1),command:InspectorCommandSchema}).strict().parse(input);
+    const session=this.debugSession(value.sessionId);
+    if(!session.inspector)throw new Error('Session is not an Inspector session');
+    if(session.needsObservation&&value.command.type!=='observe')throw new ActionRejectedError('A fresh observation is required before recording the next step');
+    const compiled=compileInspectorCommand(value.command,session.observation);
+    if(compiled.kind==='action')await this.debugAct({sessionId:session.id,action:compiled.action});
+    else if(compiled.kind==='observe')await this.debugObserve({sessionId:session.id,screenshot:true,tree:true});
+    session.inspector.lines.push(compiled.code);
+    await this.store.event(session.id,'inspector_step_recorded',{kind:compiled.kind,code:compiled.code,observationId:session.observation.id});
+    return this.inspectorState(session);
+  }
+
+  private async inspectorClose(input:unknown){
+    const value=z.object({sessionId:z.string().min(1)}).strict().parse(input),session=this.debugSession(value.sessionId);
+    const state=this.inspectorState(session);
+    await this.closeDebug(session.id);
+    return{...state,closed:true};
   }
 
   private async closeDebug(sessionId: string) {
@@ -255,7 +313,7 @@ export class Service {
       this.store.list<TestReport>('test-reports'),
     ]);
     return {
-      product: {name: 'Vela', apiVersion: 1, profiles: listProfiles()},
+      product: {name: 'Vela', apiVersion: 1, profiles: this.profiles.list()},
       projects,
       requests,
       plans,
@@ -263,14 +321,14 @@ export class Service {
       explorations,
       attempts,
       reports,
-      debugSessions: [...this.debugSessions.values()].map(session => ({id: session.id, device: session.device, appId: session.appId, startedAt: session.startedAt, observationId: session.observation.id})),
+      debugSessions: [...this.debugSessions.values()].map(session => ({id: session.id, device: session.device, appId: session.appId, startedAt: session.startedAt, observationId: session.observation.id,mode:session.inspector?'inspector':'debug'})),
     };
   }
 
   async call(method: string, input: unknown = {}) {
     this.assertOpen();
     switch (method) {
-      case 'service.info': return {product: {name: 'Vela', apiVersion: 1, profiles: listProfiles()}};
+      case 'service.info': return {product: {name: 'Vela', apiVersion: 1, profiles: this.profiles.list()}};
       case 'workspace.state': return this.state();
       case 'project.save': return this.saveProject(input);
       case 'project.get': return this.project((input as {id?: unknown})?.id);
@@ -294,7 +352,7 @@ export class Service {
       case 'exploration.freeze': return this.freeze(input);
       case 'exploration.get': return this.store.get('explorations', z.object({id: z.string()}).parse(input).id);
       case 'exploration.list': return this.store.list<ExplorationTrace>('explorations');
-      case 'profile.list': return listProfiles();
+      case 'profile.list': return this.profiles.list();
       case 'scenario.save': {
         const scenario = ScenarioSchema.parse(input);
         await this.validateOwnedScenario(scenario);
@@ -309,41 +367,9 @@ export class Service {
         const parsed = parseMockJson(value.text);
         if (parsed.kind !== 'rules') throw new Error('Scenario import requires explicit host/path rules, not an unbound response body');
         const scenario = createScenario(value.projectId, value.name, parsed.rules, [], value.caseIds);
-        profileFor(project.profileId).validateScenario(scenario);
+        this.profiles.profileFor(project.profileId).validateScenario(scenario);
         await this.store.put('scenarios', scenario.id, scenario, true);
         return scenario;
-      }
-      case 'scenario.placement': {
-        const value = z.record(z.string(), z.unknown()).parse(input) as any;
-        await this.bilibiliProject(value.projectId);
-        const scenario = createPlacementScenario(value);
-        await this.validateOwnedScenario(scenario);
-        await this.store.put('scenarios', scenario.id, scenario, true);
-        return scenario;
-      }
-      case 'scenario.splash': {
-        const value = z.record(z.string(), z.unknown()).parse(input) as any;
-        await this.bilibiliProject(value.projectId);
-        const scenario = createSplashScenario(value);
-        await this.validateOwnedScenario(scenario);
-        await this.store.put('scenarios', scenario.id, scenario, true);
-        return scenario;
-      }
-      case 'fixture.list': {
-        const value = z.object({projectId: z.string()}).strict().parse(input);
-        return listAdFixtures(await this.bilibiliProject(value.projectId));
-      }
-      case 'fixture.read': {
-        const value = z.object({projectId: z.string(), id: z.string(), kind: z.string(), index: z.number().int().nonnegative()}).strict().parse(input);
-        return readAdFixture(await this.bilibiliProject(value.projectId), value.id, value.kind as any, value.index);
-      }
-      case 'baseline.create': {
-        const value = z.object({projectId: z.string(), attemptId: z.string(), flowId: z.string()}).strict().parse(input);
-        return baselineFromFlow(this.store, runId => readTraffic(this.store, runId), await this.bilibiliProject(value.projectId), value.attemptId, value.flowId);
-      }
-      case 'baseline.read': {
-        const value = z.object({projectId: z.string(), id: z.string(), field: z.string().default('')}).strict().parse(input);
-        return readBaseline(this.store, await this.bilibiliProject(value.projectId), value.id, value.field);
       }
       case 'run.execute': return this.executeRun(input, false);
       case 'regress.execute': return this.executeRun(input, true);
@@ -354,35 +380,33 @@ export class Service {
         const attemptId = z.object({id: z.string()}).parse(input).id;
         const attempt = await this.store.get<{projectId: string}>('run-attempts', attemptId);
         const project = await this.project(attempt.projectId);
-        return trafficReport(this.store, attemptId, profileFor(project.profileId));
+        return trafficReport(this.store, attemptId, this.profiles.profileFor(project.profileId));
       }
       case 'report.get': return this.store.get('test-reports', z.object({id: z.string()}).parse(input).id);
       case 'report.list': return this.store.list<TestReport>('test-reports');
-      case 'devices': return this.deviceProvider.list();
+      case 'evidence.get': return this.store.get('evidence-bundles', z.object({id: z.string()}).parse(input).id);
+      case 'artifact.describe': return this.describeArtifacts(input);
+      case 'devices': return this.deviceAllocator.list();
       case 'doctor': return doctor();
       case 'helper.status': {
         const value = z.object({deviceId: z.string()}).strict().parse(input);
-        const device = (await this.deviceProvider.list()).find(candidate => candidate.id === value.deviceId);
+        const device = (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId);
         if (!device) throw new Error('Unknown device');
         return helperStatus(device);
       }
       case 'helper.install': {
         const value = z.object({deviceId: z.string()}).strict().parse(input);
-        const device = (await this.deviceProvider.list()).find(candidate => candidate.id === value.deviceId);
+        const device = (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId);
         if (!device) throw new Error('Unknown device');
         return installHelper(device, this.store);
       }
       case 'network.certificate': {
         const value = z.object({deviceId: z.string().optional()}).strict().parse(input);
-        const device = value.deviceId ? (await this.deviceProvider.list()).find(candidate => candidate.id === value.deviceId) : undefined;
+        const device = value.deviceId ? (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId) : undefined;
         if (value.deviceId && !device) throw new Error('Unknown device');
         const worker = new NetworkWorker(this.store);
         try { return await prepareCertificate(this.store, worker, device); }
         finally { await worker.stop(); }
-      }
-      case 'protocol.local-bapis': {
-        const value = z.object({projectId: z.string(), root: z.string().optional()}).strict().parse(input);
-        return importLocalBapis(this.store, await this.bilibiliProject(value.projectId), () => new NetworkWorker(this.store), value.root);
       }
       case 'protocol.describe': {
         const value = z.object({projectId: z.string(), symbol: z.string().optional(), query: z.string().optional(), offset: z.number().optional(), limit: z.number().optional()}).strict().parse(input);
@@ -392,7 +416,11 @@ export class Service {
       case 'debug.observe': return this.debugObserve(input);
       case 'debug.act': return this.debugAct(input);
       case 'debug.close': return this.closeDebug(z.object({sessionId: z.string()}).parse(input).sessionId);
-      default: throw new Error(`Unknown operation ${method}`);
+      case 'inspector.start': return this.inspectorStart(input);
+      case 'inspector.observe': return this.inspectorObserve(input);
+      case 'inspector.act': return this.inspectorAct(input);
+      case 'inspector.close': return this.inspectorClose(input);
+      default: {const operation=this.profiles.operation(method);if(operation)return operation(input);throw new Error(`Unknown operation ${method}`);}
     }
   }
 

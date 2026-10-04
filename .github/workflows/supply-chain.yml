@@ -1,0 +1,31 @@
+name: Supply chain
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - package.json
+      - package-lock.json
+      - packages/**/package.json
+      - third_party/**
+      - vendor/**
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check:licenses
+      - run: npm run sbom
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vela-cyclonedx-sbom
+          path: build/sbom.cdx.json

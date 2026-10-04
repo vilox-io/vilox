@@ -159,7 +159,7 @@ func TestPBRequestIdentityAndProxyPatch(t *testing.T) {
 	s, client := testService(t)
 	s.Registry = r
 	u, _ := url.Parse(upstream.URL)
-	scene := Scene{ProfileID: "generic", ID: "typed", Rules: []Rule{{ID: "selected", Host: u.Hostname(), Path: method, Method: "POST", Protocol: "grpc", Mode: "pb_patch", SchemaHash: r.Hash, RequestFields: map[string]json.RawMessage{"/aid": json.RawMessage(`"42"`)}, Patches: []PBPatch{{Op: "replace", Path: "/card/title", Value: json.RawMessage(`"selected"`)}}}}}
+	scene := Scene{ProfileID: "core", ID: "typed", Rules: []Rule{{ID: "selected", Host: u.Hostname(), Path: method, Method: "POST", Protocol: "grpc", Mode: "pb_patch", SchemaHash: r.Hash, RequestFields: map[string]json.RawMessage{"/aid": json.RawMessage(`"42"`)}, Patches: []PBPatch{{Op: "replace", Path: "/card/title", Value: json.RawMessage(`"selected"`)}}}}}
 	if err := s.Activate(scene); err != nil {
 		t.Fatal(err)
 	}

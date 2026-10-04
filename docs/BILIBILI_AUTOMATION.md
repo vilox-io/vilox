@@ -2,9 +2,9 @@
 
 ## 业务边界
 
-Bilibili 是 Vela 的第一方业务 Profile，不是 Wright 或 Network 核心的一部分。项目只有显式选择 `profileId: "bilibili"` 后，才会获得广告位、Fixture、Bilibili 协议扩展和广告业务判定。Generic 项目会拒绝这些数据与检查。
+Bilibili 是 Vela 的可选第一方业务 Profile，不是 Wright 或 Network 核心的一部分。项目只有显式选择 `profileId: "bilibili"` 后，才会获得广告位、Fixture、Bilibili 协议扩展和广告业务判定。没有 `profileId` 的项目直接使用 Wright Core，并拒绝这些业务数据与检查。
 
-TypeScript 实现位于 `packages/profile-bilibili/`，Go 协议实现位于 `network/providers/bilibili/`。Product 组合层注册二者；generic 包不导入 Bilibili。
+TypeScript 实现位于 `packages/profile-bilibili/`，Go 协议实现位于 `network/providers/bilibili/`。Product 组合层在该可选包已安装时注册它；Wright 与 Network Core 不导入 Bilibili。
 
 ## Profile 提供的能力
 

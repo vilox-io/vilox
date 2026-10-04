@@ -1,0 +1,10 @@
+Vela Device
+Copyright 2026 Vela contributors
+
+The package contains Google ARTEMIS adaptations under Apache-2.0 and an Appium
+WebDriverAgent distribution under BSD-3-Clause. Their licenses and provenance
+are included under assets/notices.
+
+The bundled Android helper records an early internal GoblinX adaptation. Do not
+publish the helper source or APK until its owner approves public distribution or
+the component is replaced. See assets/notices/ANDROID-HELPER-PROVENANCE.md.

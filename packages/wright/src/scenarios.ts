@@ -30,7 +30,7 @@ export function patchValue(input: unknown, patches: Patch[]): unknown {
       if(current.exists&&current.value!==null&&!(Array.isArray(current.value)&&current.value.length===0))throw Error('Ad target is occupied: '+p.path);
       continue;
     }
-    if (!['add', 'replace', 'remove', 'test'].includes(p.op)) throw new Error(`Unsupported generic patch operation: ${p.op}`);
+    if (!['add', 'replace', 'remove', 'test'].includes(p.op)) throw new Error(`Unsupported core patch operation: ${p.op}`);
     if (p.op !== 'remove' && !Object.hasOwn(p, 'value')) throw new Error(`${p.op} needs a value`);
     if (p.op === 'test') { if (!isDeepStrictEqual(getField(output, p.path), { exists: true, value: p.value })) throw new Error(`Patch precondition failed: ${p.path}`); continue; }
     if (!parts.length) { if (p.op === 'remove') throw new Error('Cannot remove entire fixture'); output = structuredClone(p.value); continue; }

@@ -1,13 +1,11 @@
 import {
   ActionRejectedError,
-  DeviceLock,
+  LocalDeviceAllocator,
   ObservationUnavailableError,
-  driverFor,
-  devices,
-  waitForTarget,
+  type DeviceAllocator,
   type Driver,
 } from '@vela/device/integration';
-import type {Action, Device, Observation} from '@vela/device/protocol';
+import type {Action, Device, Element, Observation} from '@vela/device/protocol';
 import {
   CaseSchema,
   EvidenceBundleSchema,
@@ -38,8 +36,10 @@ import {
 import {validateScenario} from './scenarios.js';
 import {digest, id} from './identity.js';
 import {evaluate} from './verdict.js';
-import type {PlanningModel} from './model.js';
+import type {ExplorationModel,PlanningModel} from './model.js';
 import type {TestProfile} from './profile.js';
+import {locate,waitForLocator} from './locator.js';
+import {AgentTraceSchema,agentTraceId,observationFingerprint,traceAction,type AgentTrace} from './agent.js';
 
 export interface ArtifactStore {
   file(...parts: string[]): string;
@@ -48,22 +48,6 @@ export interface ArtifactStore {
   event(ownerId: string, type: string, data: unknown): Promise<RunEvent>;
   events(ownerId: string): Promise<RunEvent[]>;
   blob(ownerId: string, name: string, data: string | Uint8Array): Promise<string>;
-}
-
-export interface DeviceProvider {
-  list(): Promise<Device[]>;
-  open(device: Device): Driver;
-  acquire(store: ArtifactStore, deviceId: string): Promise<() => Promise<void>>;
-}
-
-export class LocalDeviceProvider implements DeviceProvider {
-  list() { return devices(); }
-  open(device: Device) { return driverFor(device); }
-  async acquire(store: ArtifactStore, deviceId: string) {
-    const lock = new DeviceLock();
-    await lock.acquire(store, deviceId);
-    return () => lock.release();
-  }
 }
 
 export interface TrafficProvider {
@@ -83,17 +67,21 @@ export class FixtureCompiler {
       return testCase;
     });
     if (new Set(caseIds).size !== caseIds.length) throw new Error('RunSpec contains duplicate case IDs');
+    const selectedIds=new Set(selected.map(testCase=>testCase.id));
+    for(const testCase of selected)for(const dependency of testCase.dependsOn)if(!selectedIds.has(dependency))throw new Error(`Case ${testCase.id} requires selected dependency ${dependency}`);
+    const ordered:TestCase[]=[],pending=new Map(selected.map(testCase=>[testCase.id,testCase]));
+    while(pending.size){const ready=[...pending.values()].filter(testCase=>testCase.dependsOn.every(dependency=>ordered.some(item=>item.id===dependency)));if(!ready.length)throw new Error('Selected case dependencies cannot be scheduled');for(const testCase of ready){ordered.push(testCase);pending.delete(testCase.id);}}
     if (!scenario) {
       if (selected.some(testCase => testCase.checks.some(check => check.requiresMock || check.ruleRef === 'scenario'))) throw new Error('Selected cases require a frozen fixture scenario');
-      return selected.map(testCase => CaseSchema.parse({...testCase, checks: this.profile.bindChecks(testCase.checks, undefined)}));
+      return ordered.map(testCase => CaseSchema.parse({...testCase, checks: this.profile.bindChecks(testCase.checks, undefined)}));
     }
     if (project.platform !== 'android') throw new Error('Traffic fixtures are currently executable only on Android');
     validateScenario(scenario);
     this.profile.validateScenario(scenario);
     if (scenario.projectId !== project.id) throw new Error('Scenario belongs to another project');
     if (!scenario.caseIds.length) throw new Error('Scenario must explicitly bind its test cases');
-    for (const testCase of selected) if (!scenario.caseIds.includes(testCase.id)) throw new Error(`Scenario is not bound to case ${testCase.id}`);
-    return selected.map(testCase => CaseSchema.parse({...testCase, checks: this.profile.bindChecks(testCase.checks, scenario)}));
+    for (const testCase of ordered) if (!scenario.caseIds.includes(testCase.id)) throw new Error(`Scenario is not bound to case ${testCase.id}`);
+    return ordered.map(testCase => CaseSchema.parse({...testCase, checks: this.profile.bindChecks(testCase.checks, scenario)}));
   }
 }
 
@@ -179,6 +167,8 @@ export class EvidenceCollector {
 
   addArtifacts(paths: string[]) { this.artifacts.push(...paths); }
   warn(message: string) { this.warnings.push(message); }
+  async record<T>(kind:string,key:string):Promise<T|undefined>{try{return await this.store.get<T>(kind,key);}catch(error:any){if(error?.code==='ENOENT')return undefined;throw error;}}
+  putRecord(kind:string,key:string,value:unknown){return this.store.put(kind,key,value);}
 
   bundle(network: NetworkObservation | undefined, video: EvidenceBundle['completeness']['video'], networkRequested = false, networkSupported = true): EvidenceBundle {
     const networkStatus: EvidenceBundle['completeness']['network'] = networkRequested && !networkSupported ? 'unsupported' : !network ? (networkRequested ? 'partial' : 'not_requested')
@@ -211,12 +201,17 @@ export class UnknownActionOutcomeError extends Error {
 
 export class CaseExecutor {
   private actions = 0;
+  private caseId = '';
   constructor(
     private readonly driver: Driver,
     private readonly collector: EvidenceCollector,
     private readonly verdicts: VerdictEngine,
     private readonly spec: RunSpec,
     private readonly traffic?: TrafficProvider,
+    private readonly secretResolver: (name:string)=>string|undefined = () => undefined,
+    private readonly project?:Project,
+    private readonly profile?:TestProfile,
+    private readonly agentModel?:ExplorationModel,
   ) {}
 
   private assertBudget(deadline: number) {
@@ -254,9 +249,45 @@ export class CaseExecutor {
     return this.perform(TestStepSchema.parse({id, title, action}), current, deadline);
   }
 
-  private async dispatch(action: Action, observed: Observation, step: TestStep) {
-    this.assertBudget(Number.MAX_SAFE_INTEGER);
-    const intent = await this.collector.action('action_intent', {caseStepId: step.id, action});
+  private async performAgent(step:TestStep&{action:Extract<StepAction,{type:'agent'}>},current:Observation|undefined,deadline:number){
+    if(!this.project||!this.profile||!this.agentModel)throw new ActionRejectedError('Agent step requires an explicitly configured Wright model');
+    current=current??await this.observe({screenshot:true,tree:true});const action=step.action,startFingerprint=observationFingerprint(current),traceId=agentTraceId(this.project,this.caseId,step.id,action.goal,action.constraints,startFingerprint),history:{action:unknown;outcome:'completed'|'rejected';error?:string}[]=[],recorded:AgentTrace['actions']=[];
+    const cached=action.cache==='off'?undefined:AgentTraceSchema.safeParse(await this.collector.record('action-traces',traceId));
+    if(cached?.success&&cached.data.complete&&cached.data.startFingerprint===startFingerprint){
+      await this.collector.action('agent_replay_started',{caseId:this.caseId,stepId:step.id,traceId,actions:cached.data.actions.length});let stale=false;
+      for(const [index,item] of cached.data.actions.entries()){
+        const before=current;
+        try{current=await this.perform(TestStepSchema.parse({id:`${step.id}_replay_${index+1}`,title:`Replay: ${item.rationale}`,action:item.action}),current,deadline);}
+        catch(error){if(error instanceof UnknownActionOutcomeError)throw error;stale=true;await this.collector.action('agent_replay_stale',{traceId,index,error:error instanceof Error?error.message:String(error)});break;}
+        if(observationFingerprint(current)!==item.afterFingerprint){stale=true;await this.collector.action('agent_replay_stale',{traceId,index,reason:'post-action observation changed'});break;}
+        history.push({action:item.action,outcome:'completed'});recorded.push(traceAction(item.action,item.rationale,before,current));
+      }
+      if(!stale&&recorded.length===cached.data.actions.length){await this.collector.action('agent_replay_completed',{traceId,actions:recorded.length,modelCalls:0});return current;}
+      if(action.cache==='strict')throw new ActionRejectedError('Strict agent replay is stale; re-record explicitly');
+    }else if(action.cache==='strict')throw new ActionRejectedError('Strict agent replay is unavailable');
+    let rejected=0;
+    for(let decisionIndex=0;decisionIndex<action.maxDecisions;decisionIndex++){
+      const remaining=deadline-Date.now();if(remaining<=0)throw new ActionRejectedError('Agent step deadline reached');
+      const visible=current.elements.filter(element=>element.visible!==false).slice(0,1000).map(element=>({id:element.id,text:element.text,description:element.description,resourceId:element.resourceId,className:element.className,role:element.role,enabled:element.enabled,visible:element.visible,editable:element.editable,clickable:element.clickable,bounds:element.bounds}));
+      const started=performance.now();await this.collector.action('model_call_started',{caseId:this.caseId,stepId:step.id,index:decisionIndex,identity:this.agentModel.identity});
+      let decision:Awaited<ReturnType<ExplorationModel['decide']>>;
+      try{decision=await this.agentModel.decide({project:this.project,goal:action.goal,constraints:action.constraints,observation:{id:current.id,appId:current.appId,width:current.width,height:current.height,elements:visible,treeComplete:current.treeComplete,treeError:current.treeError},history,remainingDecisions:action.maxDecisions-decisionIndex,remainingActions:this.spec.maxActions-this.actions,profileInstructions:this.profile.planningInstructions(this.project)},AbortSignal.timeout(Math.max(1,remaining)));}
+      catch(error){await this.collector.action('model_call_failed',{caseId:this.caseId,stepId:step.id,index:decisionIndex,durationMs:performance.now()-started,...this.agentModel.identity,error:error instanceof Error?error.message:String(error)});throw error;}
+      const usage=this.agentModel.telemetry?.()??{};await this.collector.action('model_call_completed',{caseId:this.caseId,stepId:step.id,index:decisionIndex,durationMs:performance.now()-started,status:decision.status,...this.agentModel.identity,...usage});
+      if(decision.status==='done'){
+        const now=new Date().toISOString(),trace=AgentTraceSchema.parse({id:traceId,projectId:this.project.id,caseId:this.caseId,stepId:step.id,goal:action.goal,constraints:action.constraints,startFingerprint,actions:recorded,complete:true,summary:decision.summary,model:this.agentModel.identity,createdAt:now,updatedAt:now});if(action.cache!=='off')await this.collector.putRecord('action-traces',trace.id,trace);await this.collector.action('agent_step_completed',{traceId,actions:recorded.length,summary:decision.summary});return current;
+      }
+      if(decision.status==='blocked')throw new ActionRejectedError(decision.reason);
+      const before=current;
+      try{current=await this.perform(TestStepSchema.parse({id:`${step.id}_agent_${decisionIndex+1}`,title:decision.rationale,action:decision.action}),current,deadline);history.push({action:decision.action,outcome:'completed'});recorded.push(traceAction(decision.action,decision.rationale,before,current));rejected=0;}
+      catch(error){if(error instanceof UnknownActionOutcomeError)throw error;if(!(error instanceof ActionRejectedError))throw error;history.push({action:decision.action,outcome:'rejected',error:error.message});await this.collector.action('agent_action_rejected',{caseId:this.caseId,stepId:step.id,index:decisionIndex,error:error.message});if(++rejected>=3)throw new ActionRejectedError('Agent produced three consecutive rejected actions');current=await this.observe({screenshot:true,tree:true});}
+    }
+    throw new ActionRejectedError('Agent decision budget exhausted without completion');
+  }
+
+  private async dispatch(action: Action, observed: Observation, step: TestStep, deadline:number,recordedAction:unknown=action) {
+    this.assertBudget(deadline);
+    const intent = await this.collector.action('action_intent', {caseStepId: step.id, action:recordedAction});
     try {
       await this.driver.act(action, observed);
       this.actions++;
@@ -279,6 +310,7 @@ export class CaseExecutor {
     if (Date.now() >= deadline) throw new ActionRejectedError('Run timeout reached before the next step');
     const action = step.action;
     if (action.type === 'observe') return this.observe({screenshot: action.screenshot, tree: action.tree});
+    if(action.type==='agent')return this.performAgent(step as TestStep&{action:Extract<StepAction,{type:'agent'}>},current,deadline);
 
     if (action.type === 'webview') {
       if (!this.driver.webview) throw new ActionRejectedError('Selected platform does not expose a WebView channel');
@@ -309,22 +341,38 @@ export class CaseExecutor {
       return mutating || !current ? this.observe({screenshot: true, tree: true}) : current;
     }
 
-    if (['tap', 'fill', 'long_press', 'double_tap', 'wait_for'].includes(action.type)) {
+    if(action.type==='scroll_to'){
+      const end=Date.now()+Math.min(action.timeoutMs,Math.max(0,deadline-Date.now()));let observation=current;
+      for(let index=0;index<=action.maxSwipes;index++){
+        observation=observation??await this.observe({screenshot:false,tree:true});
+        let matches:Element[];try{matches=locate(observation.elements,action.selector);}catch{matches=[];}
+        if(matches.length===1&&matches[0]!.visible!==false)return observation;
+        if(index===action.maxSwipes||Date.now()>=end)throw new ActionRejectedError('Target was not visible within the scroll budget');
+        const swipe:Action={type:'swipe',observationId:observation.id,fromX:0.5,fromY:action.direction==='up'?0.75:0.25,toX:0.5,toY:action.direction==='up'?0.25:0.75,durationMs:350};
+        await this.dispatch(swipe,observation,step,deadline);observation=await this.observe({screenshot:false,tree:true});
+      }
+      throw new ActionRejectedError('Scroll target unavailable');
+    }
+    if (['tap', 'fill', 'fill_secret', 'long_press', 'double_tap', 'wait_for'].includes(action.type)) {
       const targetAction = action as Extract<typeof action, {selector: unknown; timeoutMs: number}>;
-      const target = await waitForTarget(
+      const target = await waitForLocator(
         () => this.observe({screenshot: false, tree: true}),
         targetAction.selector,
         {timeoutMs: Math.min(targetAction.timeoutMs, Math.max(0, deadline - Date.now())), actionable: action.type !== 'wait_for', appId: this.spec.appId, initialObservation: current},
       );
       if (action.type === 'wait_for') return target.observation;
+      if(action.type==='fill_secret'&&target.element.password!==true)throw new ActionRejectedError('Secrets may only be filled into a platform-confirmed password field');
+      const secret=action.type==='fill_secret'?this.secretResolver(action.secretName):undefined;
+      if(action.type==='fill_secret'&&secret===undefined)throw new ActionRejectedError(`Missing secret ${action.secretName}`);
       const deviceAction: Action = action.type === 'tap'
         ? {type: 'tap', observationId: target.observation.id, elementId: target.element.id}
-        : action.type === 'fill'
-          ? {type: 'fill', observationId: target.observation.id, elementId: target.element.id, selector: action.selector, text: action.text}
+        : action.type === 'fill'||action.type==='fill_secret'
+          ? {type: 'fill', observationId: target.observation.id, elementId: target.element.id, text: action.type==='fill'?action.text:secret!,...(action.type==='fill_secret'?{sensitive:true as const}:{})}
           : action.type === 'long_press'
             ? {type: 'long_press', observationId: target.observation.id, elementId: target.element.id, durationMs: action.durationMs}
             : {type: 'double_tap', observationId: target.observation.id, elementId: target.element.id};
-      await this.dispatch(deviceAction, target.observation, step);
+      await this.dispatch(deviceAction,target.observation,step,deadline,action.type==='fill_secret'?{type:'fill_secret',secretName:action.secretName,elementId:target.element.id}:deviceAction);
+      if(action.type==='fill_secret')this.collector.warn('Secret fill was acknowledged by the platform without reading the secret value back');
       return this.observe({screenshot: true, tree: true});
     }
 
@@ -338,25 +386,29 @@ export class CaseExecutor {
           : action.type === 'background'
             ? {type: 'background', observationId: observed.id, milliseconds: action.milliseconds}
             : {type: 'back', observationId: observed.id};
-    await this.dispatch(deviceAction, observed, step);
+    await this.dispatch(deviceAction,observed,step,deadline);
     return this.observe({screenshot: true, tree: true});
   }
 
-  private async evaluateChecks(checks: Check[], observation: Observation | undefined, existing: Map<string, CheckResult>) {
+  private async evaluateChecks(checks: Check[], observation: Observation | undefined, existing: Map<string, CheckResult>, deadline:number) {
     const delay = Math.max(0, ...checks.map(check => check.window?.minDurationMs ?? 0));
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
     const needsNetwork = checks.some(check => this.verdicts.needsNetwork(check));
     const network = needsNetwork ? await this.traffic?.snapshot() : undefined;
     let visualObservation = observation;
     if (checks.some(check => check.kind === 'visual') && !visualObservation?.screenshot) visualObservation = await this.observe({screenshot: true, tree: false});
-    const results: CheckResult[] = [];
+    const results: CheckResult[] = [];let current=observation;
     for (const check of checks) {
       if (check.window?.afterCheckId && !existing.has(check.window.afterCheckId)) {
         results.push({checkId: check.id, verdict: 'blocked', description: check.description, expected: check.expected, evidenceIds: [], reason: `Missing anchor check ${check.window.afterCheckId}`});
-      } else results.push(this.verdicts.evaluate(check, check.kind === 'visual' ? visualObservation : observation, network));
+      } else if(check.kind==='ui_locator'&&(check.timeoutMs??0)>0){
+        const end=Math.min(deadline,Date.now()+check.timeoutMs!);let result:CheckResult;
+        while(true){result=this.verdicts.evaluate(check,current,network);if(result.verdict==='passed'||Date.now()>=end)break;await new Promise(resolve=>setTimeout(resolve,Math.min(100,Math.max(0,end-Date.now()))));if(Date.now()>=end)break;current=await this.observe({screenshot:false,tree:true});}
+        results.push(result);
+      } else results.push(this.verdicts.evaluate(check, check.kind === 'visual' ? visualObservation : current, network));
     }
     for (const result of results) existing.set(result.checkId, result);
-    return results;
+    return{results,observation:current};
   }
 
   async execute(testCase: TestCase, scenario?: Scenario, deadline = Date.now() + this.spec.timeoutMs): Promise<CaseResult> {
@@ -368,17 +420,17 @@ export class CaseExecutor {
       checks: [],
       error: [...testCase.preconditions, ...testCase.unresolved].join('; '),
     };
-    const checkResults = new Map<string, CheckResult>();
+    this.caseId=testCase.id;const checkResults = new Map<string, CheckResult>();
     let current: Observation | undefined;
     try {
       current = await this.start(deadline, this.spec.restartApp, testCase.id);
       for (const step of testCase.steps) {
         current = await this.perform(step, current, deadline);
         const checkpoints = testCase.checks.filter(check => check.phase === 'after_step' && check.afterStepId === step.id);
-        if (checkpoints.length) await this.evaluateChecks(checkpoints, current, checkResults);
+        if (checkpoints.length) current=(await this.evaluateChecks(checkpoints,current,checkResults,deadline)).observation;
       }
       current = await this.observe({screenshot: true, tree: true});
-      await this.evaluateChecks(testCase.checks.filter(check => check.phase === 'final'), current, checkResults);
+      current=(await this.evaluateChecks(testCase.checks.filter(check => check.phase === 'final'),current,checkResults,deadline)).observation;
       const ordered = testCase.checks.map(check => checkResults.get(check.id) ?? ({
         checkId: check.id,
         verdict: 'blocked' as const,
@@ -429,26 +481,32 @@ export class ReportBuilder {
 }
 
 export interface RunCoordinatorOptions {
-  deviceProvider?: DeviceProvider;
+  deviceAllocator?: DeviceAllocator;
   fixtureCompiler?: FixtureCompiler;
   verdictEngine?: VerdictEngine;
   reportBuilder?: ReportBuilder;
   trafficFactory?: (store: ArtifactStore, attemptId: string, device: Device, driver: Driver, project: Project, scenario?: Scenario) => TrafficProvider;
+  secretResolver?: (name:string,project:Project)=>string|undefined;
+  model?: ExplorationModel;
 }
 
 export class RunCoordinator {
-  private readonly deviceProvider: DeviceProvider;
+  private readonly deviceAllocator: DeviceAllocator;
   private readonly fixtureCompiler: FixtureCompiler;
   private readonly verdictEngine: VerdictEngine;
   private readonly reportBuilder: ReportBuilder;
   private readonly trafficFactory?: RunCoordinatorOptions['trafficFactory'];
+  private readonly secretResolver: NonNullable<RunCoordinatorOptions['secretResolver']>;
+  private readonly model?:ExplorationModel;
 
   constructor(private readonly store: ArtifactStore, private readonly profile: TestProfile, options: RunCoordinatorOptions = {}) {
-    this.deviceProvider = options.deviceProvider ?? new LocalDeviceProvider();
+    this.deviceAllocator = options.deviceAllocator ?? new LocalDeviceAllocator();
     this.fixtureCompiler = options.fixtureCompiler ?? new FixtureCompiler(profile);
     this.verdictEngine = options.verdictEngine ?? new VerdictEngine(profile);
     this.reportBuilder = options.reportBuilder ?? new ReportBuilder();
     this.trafficFactory = options.trafficFactory;
+    this.secretResolver=options.secretResolver??(()=>undefined);
+    this.model=options.model;
   }
 
   async run(input: RunSpec, project: Project, plan: TestPlan, scenario?: Scenario, baseline?: TestReport): Promise<TestReport> {
@@ -460,7 +518,7 @@ export class RunCoordinator {
     if (Boolean(spec.scenarioId) !== Boolean(scenario) || scenario && spec.scenarioId !== scenario.id) throw new Error('RunSpec scenario identity mismatch');
     if (scenario && !spec.captureNetwork) throw new Error('Fixture scenarios require explicit network capture');
     const cases = this.fixtureCompiler.compile(project, plan, spec.caseIds, scenario);
-    const selected = (await this.deviceProvider.list()).find(device => device.id === spec.deviceId);
+    const selected = (await this.deviceAllocator.list()).find(device => device.id === spec.deviceId);
     if (!selected || selected.status !== 'device') throw new Error(`Selected device is not ready: ${spec.deviceId}`);
     if (selected.platform !== spec.platform) throw new Error('Selected device platform differs from RunSpec');
 
@@ -489,8 +547,8 @@ export class RunCoordinator {
     let video: EvidenceBundle['completeness']['video'] = spec.captureVideo ? 'partial' : 'not_requested';
     const cleanupErrors: unknown[] = [];
     try {
-      release = await this.deviceProvider.acquire(this.store, selected.id);
-      driver = this.deviceProvider.open(selected);
+      release = await this.deviceAllocator.acquire(this.store, selected.id);
+      driver = this.deviceAllocator.open(selected);
       if (driver.appIdentity) {
         const identity = await driver.appIdentity(spec.appId, {strong: true});
         await this.store.event(attempt.id, 'app_identity', identity);
@@ -509,13 +567,15 @@ export class RunCoordinator {
           collector.warn(`Video capture unavailable: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
-      const executor = new CaseExecutor(driver, collector, this.verdictEngine, spec, traffic);
+      const executor = new CaseExecutor(driver, collector, this.verdictEngine, spec, traffic,name=>this.secretResolver(name,project),project,this.profile,this.model);
       const deadline = Date.now() + spec.timeoutMs;
       for (const [index, testCase] of cases.entries()) {
         if (Date.now() >= deadline) {
           attempt.results.push({caseId: testCase.id, scenarioId: scenario?.id ?? null, status: 'blocked', verdict: 'blocked', checks: [], error: 'Run timeout reached'});
           continue;
         }
+        const unmet=testCase.dependsOn.filter(dependency=>attempt.results.find(result=>result.caseId===dependency)?.verdict!=='passed');
+        if(unmet.length){attempt.results.push({caseId:testCase.id,scenarioId:scenario?.id??null,status:'blocked',verdict:'blocked',checks:[],error:`Dependencies did not pass: ${unmet.join(', ')}`});continue;}
         const result = await executor.execute(testCase, scenario, deadline);
         attempt.results.push(result);
         if (result.outcome === 'action_unknown') {

@@ -168,8 +168,8 @@ func (r *captureReader) Close() error {
 	return e
 }
 func NewService(ca tls.Certificate, profiles ...ProtocolProfile) *Service {
-	generic := GenericProtocolProfile{}
-	s := &Service{captureLimit: 1 << 20, profiles: map[string]ProtocolProfile{generic.ID(): generic}, profile: generic}
+	core := CoreProtocolProfile{}
+	s := &Service{captureLimit: 1 << 20, profiles: map[string]ProtocolProfile{core.ID(): core}, profile: core}
 	for _, profile := range profiles {
 		if profile != nil {
 			s.profiles[profile.ID()] = profile

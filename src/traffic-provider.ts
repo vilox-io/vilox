@@ -20,8 +20,9 @@ export class GoTrafficProvider implements TrafficProvider {
     this.worker = new NetworkWorker(store as Store, attemptId);
   }
   async start() {
-    if (this.scenario) await this.worker.activate(this.scenario, this.project.profileId, this.project.schemaPath);
-    else await this.worker.capture(this.project.profileId);
+    const protocolProfile=this.project.profileId??'core';
+    if (this.scenario) await this.worker.activate(this.scenario, protocolProfile, this.project.schemaPath);
+    else await this.worker.capture(protocolProfile);
     if (!this.worker.info) throw new Error('Network worker did not publish a proxy address');
     const lease = new AndroidProxyLease(this.store as Store, this.device, this.driver as unknown as ProxyTransport);
     await lease.attach(this.attemptId, this.worker.info.proxy);

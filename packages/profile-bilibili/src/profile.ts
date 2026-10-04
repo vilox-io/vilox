@@ -29,7 +29,7 @@ export class BilibiliProfile implements TestProfile {
     return [
       'Design executable tests for the Bilibili application and identify the exact advertising placement or user journey.',
       'Keep UI expectations, network fixtures and exposure expectations explicit. Current code or captured traffic never becomes the expected result by itself.',
-      'Use profile checks only for Bilibili exposure semantics; ordinary UI and network assertions stay generic.',
+      'Use profile checks only for Bilibili exposure semantics; ordinary UI and network assertions stay in Wright Core.',
     ];
   }
   validateProject(project: Project) {

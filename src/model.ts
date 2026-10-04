@@ -9,11 +9,15 @@ const PlanResponseSchema = z.object({
 }).strict();
 
 export class OpenAIModelProvider implements WrightModel {
+  readonly identity;
+  private lastTelemetry?:ReturnType<NonNullable<WrightModel['telemetry']>>;
   constructor(
     private readonly config: ModelConfig,
     private readonly profile: TestProfile,
     private readonly credential: () => string | undefined = () => process.env[config.apiKeyEnv],
-  ) {}
+  ) {this.identity={provider:'openai',model:config.model,policyVersion:'vela-agent-1'};}
+  telemetry(){return this.lastTelemetry;}
+  private captureUsage(response:any){const usage=response?.usage;this.lastTelemetry=usage?{inputTokens:Number(usage.input_tokens??0),outputTokens:Number(usage.output_tokens??0),cacheReadTokens:Number(usage.input_tokens_details?.cached_tokens??0)}:undefined;}
 
   private client() {
     const apiKey = this.credential();
@@ -59,6 +63,7 @@ export class OpenAIModelProvider implements WrightModel {
       text: {format: zodTextFormat(PlanResponseSchema, 'vela_test_plan')},
     }, {signal});
     if (response.status !== 'completed' || !response.output_parsed) throw new Error(`Model did not return a complete plan: ${response.status}`);
+    this.captureUsage(response);
     const parsed = PlanResponseSchema.parse(response.output_parsed);
     if (parsed.unresolved.length) throw new Error(`Planning has unresolved prerequisites: ${parsed.unresolved.join('; ')}`);
     return parsed.cases.map(testCase => CaseSchema.parse(testCase));
@@ -82,10 +87,13 @@ export class OpenAIModelProvider implements WrightModel {
       text: {format: zodTextFormat(ExplorationDecisionSchema, 'vela_exploration_decision')},
     }, {signal});
     if (response.status !== 'completed' || !response.output_parsed) throw new Error(`Model did not return a complete exploration decision: ${response.status}`);
+    this.captureUsage(response);
     return ExplorationDecisionSchema.parse(response.output_parsed);
   }
 }
 
 export function modelProvider(project: Project, profile: TestProfile): WrightModel | undefined {
-  return project.model ? new OpenAIModelProvider(project.model, profile) : undefined;
+  if(!project.model)return undefined;
+  if(project.model.provider!=='openai')throw new Error(`Unsupported Wright model provider: ${project.model.provider}`);
+  return new OpenAIModelProvider(project.model, profile);
 }

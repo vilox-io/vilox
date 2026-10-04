@@ -16,9 +16,9 @@ await test('UI text verdict ignores another package in a merged platform tree', 
   assert.equal(evaluate(check, observation, undefined).verdict, 'failed');
 });
 
-await test('native selector absence can prove a negative element check on an incomplete tree', () => {
+await test('an incomplete tree cannot prove a negative element check', () => {
   const selector = {resourceId: 'missing'};
   const check = CheckSchema.parse({id: 'missing', kind: 'ui_element', description: 'element absent', elementSelector: selector, expected: false});
-  const result = evaluate(check, {...observation, treeComplete: false, absenceProof: {selector, source: 'xctest-native-query'}}, undefined);
-  assert.equal(result.verdict, 'passed');
+  const result = evaluate(check, {...observation, treeComplete: false}, undefined);
+  assert.equal(result.verdict, 'inconclusive');
 });

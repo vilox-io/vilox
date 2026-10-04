@@ -1,5 +1,5 @@
 import {DatabaseSync} from 'node:sqlite';
-import {chmod,mkdir,writeFile} from 'node:fs/promises';
+import {chmod,lstat,mkdir,realpath,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {bytesHash, canonical, digest, id, parseExactJSON, stringifyExactJSON} from '@vela/wright';
 import type {RunEvent} from '@vela/wright';
@@ -55,7 +55,13 @@ export class Store{
   }
   async blob(ownerId:string,name:string,data:string|Uint8Array){
     if(!/^[a-zA-Z0-9_.-]+$/.test(ownerId)||!/^[a-zA-Z0-9_.-]+$/.test(name))throw Error('Invalid artifact path');
-    const relative=`artifacts/${ownerId}/${name}`,target=this.file(relative);await mkdir(path.dirname(target),{recursive:true,mode:0o700});await writeFile(target,data,{mode:0o600,flag:'wx'});return relative;
+    const relative=`artifacts/${ownerId}/${name}`,target=this.file(relative),directory=path.dirname(target);await mkdir(directory,{recursive:true,mode:0o700});const [root,resolvedDirectory]=await Promise.all([realpath(this.root),realpath(directory)]);if(!resolvedDirectory.startsWith(root+path.sep))throw Error('Artifact directory is outside workspace');await writeFile(target,data,{mode:0o600,flag:'wx'});return relative;
+  }
+  async ownedArtifact(relative:string){
+    if(!/^artifacts\/[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(relative))throw Error('Invalid artifact path');
+    const target=this.file(...relative.split('/')),[root,resolved]=await Promise.all([realpath(this.root),realpath(target)]),info=await lstat(target);
+    if(!info.isFile()||info.isSymbolicLink()||!resolved.startsWith(root+path.sep))throw Error('Artifact is not an owned regular file');
+    return{path:resolved,size:info.size};
   }
   async event(ownerId:string,type:string,data:unknown):Promise<RunEvent>{
     const event={id:id('event'),at:new Date().toISOString(),type,data};this.db.prepare('INSERT INTO events(owner_id,event_id,at,type,json) VALUES(?,?,?,?,?)').run(ownerId,event.id,event.at,type,stringifyExactJSON(data));return event;

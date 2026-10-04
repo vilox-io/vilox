@@ -9,7 +9,7 @@ export async function hdcPath(){
   for(const candidate of [process.env.VELA_HDC_PATH,'/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc']){
     if(candidate)try{await access(candidate);return candidate;}catch{}
   }
-  return 'hdc';
+  throw new Error('HDC not found; install DevEco Studio or set VELA_HDC_PATH explicitly');
 }
 
 export async function hdc(serial:string,args:string[],timeout=10000){

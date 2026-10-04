@@ -44,7 +44,7 @@ func TestOverlayKeepsGatewayEnvelopeAndRecordsOriginal(t *testing.T) {
 	defer upstream.Close()
 	u, _ := url.Parse(upstream.URL)
 	s, client := testService(t)
-	if err := s.Activate(Scene{ProfileID: "generic", ID: "scene", Rules: []Rule{{ID: "feed", Host: u.Hostname(), Path: "/feed", Method: "GET", Protocol: "json", Mode: "overlay", Body: json.RawMessage(`{"data":{"items":[{"ad_info":{"card_type":3}}]}}`)}}}); err != nil {
+	if err := s.Activate(Scene{ProfileID: "core", ID: "scene", Rules: []Rule{{ID: "feed", Host: u.Hostname(), Path: "/feed", Method: "GET", Protocol: "json", Mode: "overlay", Body: json.RawMessage(`{"data":{"items":[{"ad_info":{"card_type":3}}]}}`)}}}); err != nil {
 		t.Fatal(err)
 	}
 	res, err := client.Get(upstream.URL + "/feed")
@@ -69,7 +69,7 @@ func TestOverlayFailureDoesNotCountAsMockHit(t *testing.T) {
 	defer upstream.Close()
 	u, _ := url.Parse(upstream.URL)
 	s, client := testService(t)
-	if err := s.Activate(Scene{ProfileID: "generic", ID: "scene", Rules: []Rule{{ID: "feed", Host: u.Hostname(), Path: "/feed", Method: "GET", Protocol: "json", Mode: "overlay", Body: json.RawMessage(`{}`)}}}); err != nil {
+	if err := s.Activate(Scene{ProfileID: "core", ID: "scene", Rules: []Rule{{ID: "feed", Host: u.Hostname(), Path: "/feed", Method: "GET", Protocol: "json", Mode: "overlay", Body: json.RawMessage(`{}`)}}}); err != nil {
 		t.Fatal(err)
 	}
 	res, err := client.Get(upstream.URL + "/feed")

@@ -1,4 +1,3 @@
-import type {Selector} from './locator.js';
 import type {AppLogOptions,AppLogCapture} from './app-logs.js';
 import type {WebViewAction} from './webview.js';
 import type {Action,Device,Observation,CaptureSink} from './contracts.js';
@@ -14,7 +13,7 @@ export interface Driver{
   diagnoseForeground?(expectedAppId:string,since:string):Promise<Record<string,unknown>>;
   appIdentity?(appId:string,options?:{strong?:boolean}):Promise<Record<string,unknown>>;
   launch(appId:string,coldStart?:boolean):Promise<void|{mode:'reused'|'activated'|'restarted'}>;
-  observe(options?:{screenshot?:boolean;tree?:boolean;query?:Selector}):Promise<Observation>;
+  observe(options?:{screenshot?:boolean;tree?:boolean}):Promise<Observation>;
   act(action:Action,observed:Observation):Promise<void>;
   reconnect?(appId:string):Promise<void>;
   close?():Promise<void>;

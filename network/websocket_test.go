@@ -72,7 +72,7 @@ func TestWebSocketProxyKeepsDuplexAndCapturesDirections(t *testing.T) {
 	}
 	s := NewService(ca)
 	s.Proxy.Tr.Proxy = nil
-	if err = s.Activate(Scene{ProfileID: "generic", ID: "initial"}); err != nil {
+	if err = s.Activate(Scene{ProfileID: "core", ID: "initial"}); err != nil {
 		t.Fatal(err)
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +139,7 @@ func TestWebSocketProxyKeepsDuplexAndCapturesDirections(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if err = s.Activate(Scene{ProfileID: "generic", ID: "next"}); err != nil {
+	if err = s.Activate(Scene{ProfileID: "core", ID: "next"}); err != nil {
 		t.Fatalf("completed handshake blocked activation: %v", err)
 	}
 }

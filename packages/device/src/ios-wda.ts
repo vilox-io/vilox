@@ -1,16 +1,15 @@
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,type AppLogOptions} from './app-logs.js';
-import {iosAbsent} from './ios-query.js';
 import {nativeAsset} from './native-assets.js';
 import {execFile,spawn,type ChildProcess} from 'node:child_process';
 import {promisify} from 'node:util';import {createServer} from 'node:net';
 import {mkdtemp,readFile,writeFile,access,mkdir,chmod,rm} from 'node:fs/promises';
 import {existsSync,openSync,closeSync} from 'node:fs';import path from 'node:path';import os from 'node:os';import {randomUUID,createHash} from 'node:crypto';import {fileURLToPath} from 'node:url';
 import {roleFor} from './roles.js';
-import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError} from './errors.js';import {resolveFresh,selectElements,type Selector} from './locator.js';import {sameTargetRegion} from './pixels.js';import {id} from './identity.js';import {startIosSimulatorCapture,iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';
+import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError} from './errors.js';import {resolveFresh,nativeSelectorFor,selectNativeElements,type NativeSelector} from './target.js';import {sameTargetRegion} from './pixels.js';import {id} from './identity.js';import {startIosSimulatorCapture,iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';
 const exec=promisify(execFile),sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 function products(device:Pick<Device,'kind'>){return path.join(process.env.VELA_IOS_WDA_ROOT??nativeAsset('ios-wda'),device.kind);}
 export async function wdaAvailable(kind:Device['kind']){try{const root=products({kind}),m=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));await access(path.join(root,'Products',m.xctestrun));return true;}catch{return false;}}
-export function physicalIosDevices(data:any,available:boolean):Device[]{return(data?.result?.devices??[]).filter((d:any)=>d.hardwareProperties?.reality==='physical'&&d.hardwareProperties?.platform==='iOS'&&d.hardwareProperties?.udid).map((d:any)=>({id:d.hardwareProperties.udid,name:d.deviceProperties?.name??'iPhone',platform:'ios',kind:'physical',status:d.connectionProperties?.tunnelState==='connected'&&d.connectionProperties?.pairingState==='paired'?(available?'device':'driver_unavailable'):'offline'}));}
+export function physicalIosDevices(data:any,available:boolean):Device[]{return(data?.result?.devices??[]).filter((d:any)=>d.hardwareProperties?.reality==='physical'&&d.hardwareProperties?.platform==='iOS'&&d.hardwareProperties?.udid).map((d:any)=>({id:d.hardwareProperties.udid,name:d.deviceProperties?.name??'iPhone',model:d.hardwareProperties?.marketingName,osVersion:d.deviceProperties?.osVersionNumber,platform:'ios',kind:'physical',status:d.connectionProperties?.tunnelState==='connected'&&d.connectionProperties?.pairingState==='paired'?(available?'device':'driver_unavailable'):'offline'}));}
 export async function resolvePhysicalIos(data:any,available:boolean,details:(id:string)=>Promise<any>):Promise<Device[]>{
  const devices=physicalIosDevices(data,available);
  await Promise.all(devices.map(async device=>{
@@ -20,7 +19,7 @@ export async function resolvePhysicalIos(data:any,available:boolean,details:(id:
    const probe=await details(device.id),result=probe?.result;
    if(probe?.info?.outcome!=='success'||result?.hardwareProperties?.udid!==device.id)return;
    const verified=physicalIosDevices({result:{devices:[result]}},available)[0];
-   if(verified&&verified.status!=='offline')device.status=verified.status;
+   if(verified&&verified.status!=='offline')Object.assign(device,verified);
   }catch{/* An unreachable device remains offline; never infer readiness from pairing alone. */}
  }));
  return devices;
@@ -49,7 +48,7 @@ export async function discoverPhysicalIos(){const data=JSON.parse((await exec('x
 const optionalBool=(x:any):boolean|undefined=>x===true||x===1||x==='1'||x==='true'?true:x===false||x===0||x==='0'||x==='false'?false:undefined;
 const iosType=(value:unknown)=>String(value??'').replace(/^XCUIElementType/,'');
 const isIosPassword=(node:any)=>iosType(node?.type)==='SecureTextField'||optionalBool(node?.password??node?.isPassword)===true;
-const canFillIos=(element:Pick<Element,'className'|'editable'>)=>element.editable===true||(element.editable===undefined&&['TextField','SearchField','TextView'].includes(iosType(element.className)));
+const canFillIos=(element:Pick<Element,'className'|'editable'>)=>element.editable===true||(element.editable===undefined&&['TextField','SecureTextField','SearchField','TextView'].includes(iosType(element.className)));
 function redactWdaTree(tree:any):any{
  const visit=(node:any,inPassword=false):any=>{
   if(Array.isArray(node))return node.map(value=>visit(value,inPassword));
@@ -68,7 +67,8 @@ export function wdaElements(tree:any):Element[]{
   if(r&&[r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0){
    const type=iosType(n.type),editable=optionalBool(n.isEditable??n.editable);
    parent=String(out.length);
-   out.push({id:parent,parentId,role:roleFor('ios',type),className:type,resourceId:n.rawIdentifier??'',description:password?'':n.label??'',text:password?'':String(type==='StaticText'?n.label??'':Object.hasOwn(n,'rawValue')?n.rawValue??'':n.value??''),password,placeholder:password?'':n.placeholderValue??n.placeholder,hint:password?'':n.hint,enabled:optionalBool(n.isEnabled),visible:optionalBool(n.isVisible),focused:optionalBool(n.isFocused??n.focused),editable,scrollable:['ScrollView','Table','CollectionView'].includes(type),clickable:['Button','Cell','Link','Tab','Switch','TextField','TextView','SearchField','Image'].includes(type),bounds:[r.x,r.y,r.x+r.width,r.y+r.height]});
+   const value=Object.hasOwn(n,'rawValue')?n.rawValue:n.value,input=['TextField','SecureTextField','TextView','SearchField'].includes(type),text=password?'':String(input?value??'':n.label??value??'');
+   out.push({id:parent,parentId,role:roleFor('ios',type),className:type,resourceId:n.rawIdentifier??'',description:password?'':n.label??'',text,textAvailable:!password,password,placeholder:password?'':n.placeholderValue??n.placeholder,hint:password?'':n.hint,enabled:optionalBool(n.isEnabled),visible:optionalBool(n.isVisible),focused:optionalBool(n.isFocused??n.focused),editable,scrollable:['ScrollView','Table','CollectionView'].includes(type),clickable:['Button','Cell','Link','Tab','Switch','TextField','TextView','SearchField','Image'].includes(type),bounds:[r.x,r.y,r.x+r.width,r.y+r.height]});
   }
   if(Array.isArray(n.children))n.children.forEach((child:any)=>visit(child,parent,password));
  }
@@ -155,24 +155,21 @@ export class IosDriver implements Driver{
   }finally{budget.close();}
  }
  async launch(appId:string,coldStart=false){this.transport??=await this.factory(this.device);if((await this.transport.call('GET','/wda/locked')).value===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const r=await this.transport.call('POST','/session',{capabilities:{alwaysMatch:{bundleId:appId,forceAppLaunch:coldStart,shouldTerminateApp:false,shouldWaitForQuiescence:false,waitForIdleTimeout:2}}});this.session=r.sessionId??r.value?.sessionId;if(!this.session)throw Error('iOS session not established');this.appId=appId;await this.call('POST',this.route('/appium/settings'),{settings:{respectSystemAlerts:true}});}
- async observe(options:{screenshot?:boolean;tree?:boolean;query?:Selector}={}):Promise<Observation>{const started=performance.now();if(await this.call('GET','/wda/locked')===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const active=await this.call('GET',this.route('/wda/activeAppInfo'));const before=options.tree===false?undefined:await this.call('GET',this.route('/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame'));const size=before?.rect?.width>0&&before?.rect?.height>0?before.rect:await this.call('GET',this.route('/window/size'));let screenshot:string|undefined=options.screenshot===false?undefined:await this.call('GET',this.route('/screenshot'));const warnings:string[]=[];let tree=before;if(screenshot&&before){tree=await this.call('GET',this.route('/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame'));if(JSON.stringify(tree)!==JSON.stringify(before)){screenshot=undefined;warnings.push('UI changed during screenshot capture; image discarded');}}
-  const absenceProof=options.query&&await iosAbsent((method,route,body)=>this.call(method,this.route(route),body),options.query)?{selector:options.query,source:'xctest-native-query' as const}:undefined;
+ async observe(options:{screenshot?:boolean;tree?:boolean}={}):Promise<Observation>{const started=performance.now();if(await this.call('GET','/wda/locked')===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const active=await this.call('GET',this.route('/wda/activeAppInfo'));const before=options.tree===false?undefined:await this.call('GET',this.route('/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame'));const size=before?.rect?.width>0&&before?.rect?.height>0?before.rect:await this.call('GET',this.route('/window/size'));let screenshot:string|undefined=options.screenshot===false?undefined:await this.call('GET',this.route('/screenshot'));const warnings:string[]=[];let tree=before;if(screenshot&&before){tree=await this.call('GET',this.route('/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame'));if(JSON.stringify(tree)!==JSON.stringify(before)){screenshot=undefined;warnings.push('UI changed during screenshot capture; image discarded');}}
   const finalApp=await this.call('GET',this.route('/wda/activeAppInfo'));if(finalApp.bundleId!==active.bundleId)throw Error('Foreground changed during observation');const png=screenshot?Buffer.from(screenshot,'base64'):undefined;
   const safeTree=redactWdaTree(tree??{});
-  return{absenceProof,visibilityModel:'per-node',id:id('obs'),deviceId:this.device.id,appId:active.bundleId,at:new Date().toISOString(),width:size.width,height:size.height,tree:JSON.stringify(safeTree),treeFormat:'json',treeSource:'vela-wda',treeComplete:false,treeScope:'target-app-xctest-snapshot',elements:tree?wdaElements(safeTree):[],screenshot,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings:{totalMs:performance.now()-started}};
+  return{visibilityModel:'per-node',id:id('obs'),deviceId:this.device.id,appId:active.bundleId,at:new Date().toISOString(),width:size.width,height:size.height,tree:JSON.stringify(safeTree),treeFormat:'json',treeSource:'vela-wda',treeComplete:false,treeScope:'target-app-xctest-snapshot',elements:tree?wdaElements(safeTree):[],screenshot,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings:{totalMs:performance.now()-started}};
  }
- private async find(target:Element){const type='XCUIElementType'+target.className;const terms=[`type == ${quoted(type)}`,`label == ${quoted(target.description)}`];if(target.resourceId)terms.push(`name == ${quoted(target.resourceId)}`);const candidates=await this.call('POST',this.route('/elements'),{using:'predicate string',value:terms.join(' AND ')});const matched:string[]=[];
+ private async find(target:Element){const type='XCUIElementType'+target.className;const terms=[`type == ${quoted(type)}`];if(!target.password)terms.push(`label == ${quoted(target.description)}`);if(target.resourceId)terms.push(`name == ${quoted(target.resourceId)}`);const candidates=await this.call('POST',this.route('/elements'),{using:'predicate string',value:terms.join(' AND ')});const matched:string[]=[];
   for(const candidate of candidates){const uuid=candidate['element-6066-11e4-a52e-4f735466cecf']??candidate.ELEMENT;if(!uuid)continue;const r=await this.call('GET',this.route(`/element/${uuid}/rect`));if([r.x,r.y,r.x+r.width,r.y+r.height].every((n,i)=>Math.abs(n-target.bounds[i]!)<4))matched.push(uuid);}
   if(matched.length!==1)throw new ActionRejectedError('iOS target changed or ambiguous');return matched[0]!;
  }
- private stableInputSelector(target:Element,obs:Observation,provided?:Selector):Selector{
-  const selector:Selector={...provided,className:target.className,...(target.resourceId?{resourceId:target.resourceId}:{})};
-  delete selector.text;delete selector.description;
-  const matches=selectElements(obs.elements,selector);if(matches.length!==1||matches[0]!.id!==target.id)throw new ActionRejectedError('Input requires a stable unique locator or container scope before mutation');return selector;
+ private stableInputSelector(target:Element,obs:Observation):NativeSelector{
+  const selector=nativeSelectorFor(target),matches=selectNativeElements(obs.elements,selector);if(matches.length!==1||matches[0]!.id!==target.id)throw new ActionRejectedError('Input target lacks one stable native identity');return selector;
  }
- private async confirm(selector:Selector,expected:string){
+ private async confirm(selector:NativeSelector,expected:string){
   const deadline=Date.now()+7000;
-  do{const observation=await this.observe({screenshot:false});if(observation.appId!==this.appId)throw Error('iOS system interruption during text confirmation; observe before any further action');const matches=selectElements(observation.elements,selector);
+  do{const observation=await this.observe({screenshot:false});if(observation.appId!==this.appId)throw Error('iOS system interruption during text confirmation; observe before any further action');const matches=selectNativeElements(observation.elements,selector);
    if(matches.length!==1||!canFillIos(matches[0]!)||matches[0]!.enabled===false||matches[0]!.password)throw Error('Input target changed during confirmation; no replay');
    if(matches[0]!.text===expected)return matches[0]!;
    await sleep(80);
@@ -183,8 +180,8 @@ export class IosDriver implements Driver{
   if(action.type==='back'||action.type==='background')throw new ActionRejectedError('iOS requires an explicit page navigation control');
   if(action.observationId!==obs.id||obs.deviceId!==this.device.id||Date.now()-Date.parse(obs.at)>30000)throw new ActionRejectedError('Stale iOS observation');const fresh=await this.observe({screenshot:false});if(fresh.appId!==obs.appId||fresh.width!==obs.width||fresh.height!==obs.height)throw new ActionRejectedError('App or display geometry changed');
   if(['tap','fill','long_press','double_tap'].includes(action.type)){
-   if(!('elementId'in action))throw new ActionRejectedError('Missing target');const original=obs.elements.find(e=>e.id===action.elementId);if(!original)throw new ActionRejectedError('Unknown target');const target=resolveFresh(original,obs,fresh);if(action.type==='fill'&&target.password)throw new ActionRejectedError('Not an editable target');const uuid=await this.find(target);const base=`/element/${uuid}`;
-   if(action.type==='fill'){if(!canFillIos(target)||target.enabled===false||target.password)throw new ActionRejectedError('Not an editable target');const selector=this.stableInputSelector(target,fresh,action.selector);await this.call('POST',this.route(base+'/clear'),{});const cleared=await this.confirm(selector,'');if(action.text){const currentUuid=await this.find(cleared);await this.call('POST',this.route(`/element/${currentUuid}/value`),{text:action.text});await this.confirm(selector,action.text);}}
+   if(!('elementId'in action))throw new ActionRejectedError('Missing element');const original=obs.elements.find(e=>e.id===action.elementId);if(!original)throw new ActionRejectedError('Unknown element');const target=resolveFresh(original,obs,fresh);const uuid=await this.find(target);const base=`/element/${uuid}`;
+   if(action.type==='fill'){if(!canFillIos(target)||target.enabled===false)throw new ActionRejectedError('Not an editable target');if(target.password&&action.sensitive!==true)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');if(action.sensitive===true&&target.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');const selector=this.stableInputSelector(target,fresh);await this.call('POST',this.route(base+'/clear'),{});if(target.password){if(action.text)await this.call('POST',this.route(`/element/${uuid}/value`),{text:action.text});}else{const cleared=await this.confirm(selector,'');if(action.text){const currentUuid=await this.find(cleared);await this.call('POST',this.route(`/element/${currentUuid}/value`),{text:action.text});await this.confirm(selector,action.text);}}}
    else if(action.type==='tap')await this.call('POST',this.route(base+'/click'),{});
    else await this.call('POST',this.route(`/wda/element/${uuid}/${action.type==='double_tap'?'doubleTap':'touchAndHold'}`),action.type==='long_press'?{duration:action.durationMs/1000}:{});
   }else if(action.type==='swipe'){

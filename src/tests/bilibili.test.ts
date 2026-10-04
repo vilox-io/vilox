@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {BilibiliProfile, bilibiliPatchValue, linkFeedAdExposure, linkViewAdExposure} from '@vela/profile-bilibili';
-import {CaseSchema, GenericTestProfile, ProjectSchema, ScenarioSchema, type NetworkFlow} from '@vela/wright';
+import {CaseSchema, WrightCorePolicy, ProjectSchema, ScenarioSchema, type NetworkFlow} from '@vela/wright';
 
 const base = {scenarioId: 'scene', startedAt: '2026-01-01T00:00:00.000Z', status: 200, complete: true, requestComplete: true, method: 'POST'};
 await test('Bilibili View exposure links frozen response identity to wise events', () => {
@@ -40,7 +40,7 @@ await test('Bilibili business checks live in the Bilibili profile instead of Vel
   assert.doesNotThrow(() => profile.validateCase(testCase));
   const scenario = ScenarioSchema.parse({id: 'scene', name: 'Bilibili ACK', projectId: project.id, baselineHash: 'baseline', patches: [], caseIds: [testCase.id], strictHosts: ['cm.bilibili.com'], notes: '', createdAt: new Date().toISOString(), hash: 'materialized', rules: [{id: 'wise_ack', host: 'cm.bilibili.com', path: '/cm/api/fees/wise', method: 'POST', protocol: 'json', mode: 'event_ack', marker: 'vela-ack-12345678', body: {code: 0}}]});
   assert.doesNotThrow(() => profile.validateScenario(scenario));
-  assert.throws(() => new GenericTestProfile().validateScenario(scenario), /does not support rule mode/);
+  assert.throws(() => new WrightCorePolicy().validateScenario(scenario), /does not support rule mode/);
   const verdict = profile.evaluate(testCase.checks[0]!, undefined, {flows: [], inflight: 0, droppedFlows: 0, interceptionFailures: [{id: 'a'.repeat(24), scenarioId: scenario.id, host: 'grpc.biliapi.net:443', kind: 'tls_handshake', reason: 'certificate_rejected', firstAt: new Date().toISOString(), lastAt: new Date().toISOString(), count: 1}]});
   assert.equal(verdict?.verdict, 'inconclusive');
 });

@@ -37,7 +37,7 @@ func testService(t *testing.T) (*Service, *http.Client) {
 }
 func TestSceneSelectionAndConflict(t *testing.T) {
 	s, client := testService(t)
-	scene := Scene{ProfileID: "generic", ID: "case-a", Rules: []Rule{{ID: "a", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"items":[]}`), Status: 200}}}
+	scene := Scene{ProfileID: "core", ID: "case-a", Rules: []Rule{{ID: "a", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"items":[]}`), Status: 200}}}
 	if err := s.Activate(scene); err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestSceneSelectionAndConflict(t *testing.T) {
 func TestHTTPSHTTP2MockTrailers(t *testing.T) {
 	s, client := testService(t)
 	s.Registry = testRegistry(t)
-	scene := Scene{ProfileID: "generic", ID: "grpc", Rules: []Rule{{ID: "grpc-rule", Host: "fixture.invalid", Path: "/example.Search/Find", Method: "POST", Protocol: "grpc", Body: json.RawMessage(`{"title":"mock response"}`), Status: 200, Trailers: map[string]string{"grpc-message": "done"}}}}
+	scene := Scene{ProfileID: "core", ID: "grpc", Rules: []Rule{{ID: "grpc-rule", Host: "fixture.invalid", Path: "/example.Search/Find", Method: "POST", Protocol: "grpc", Body: json.RawMessage(`{"title":"mock response"}`), Status: 200, Trailers: map[string]string{"grpc-message": "done"}}}}
 	if e := s.Activate(scene); e != nil {
 		t.Fatal(e)
 	}
@@ -103,7 +103,7 @@ func TestHTTPSHTTP2MockTrailers(t *testing.T) {
 }
 func TestRequiredHostUnmatched(t *testing.T) {
 	s, client := testService(t)
-	if e := s.Activate(Scene{ProfileID: "generic", ID: "strict", StrictHosts: []string{"fixture.invalid"}}); e != nil {
+	if e := s.Activate(Scene{ProfileID: "core", ID: "strict", StrictHosts: []string{"fixture.invalid"}}); e != nil {
 		t.Fatal(e)
 	}
 	res, e := client.Get("http://fixture.invalid/missing")
@@ -121,7 +121,7 @@ func TestPinnedReplacementAndSchemaReloadKeepActiveRulesConsistent(t *testing.T)
 	s, client := testService(t)
 	s.Registry = testRegistry(t)
 	hash := s.Registry.Hash
-	scene := Scene{ProfileID: "generic", ID: "pinned", Rules: []Rule{{ID: "pb", Host: "fixture.invalid", Path: "/example.Search/Find", Method: "POST", Protocol: "grpc", Mode: "replace", SchemaHash: hash, Body: json.RawMessage(`{"title":"pinned reply","count":"9223372036854775807"}`)}}}
+	scene := Scene{ProfileID: "core", ID: "pinned", Rules: []Rule{{ID: "pb", Host: "fixture.invalid", Path: "/example.Search/Find", Method: "POST", Protocol: "grpc", Mode: "replace", SchemaHash: hash, Body: json.RawMessage(`{"title":"pinned reply","count":"9223372036854775807"}`)}}}
 	if err := s.Activate(scene); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestPinnedReplacementAndSchemaReloadKeepActiveRulesConsistent(t *testing.T)
 	if err != nil || !bytes.Contains(decoded, []byte(`"count":"9223372036854775807"`)) || res.ProtoMajor != 2 || res.Trailer.Get("grpc-status") != "0" {
 		t.Fatalf("pinned TLS/H2 replacement failed: %s %v", decoded, err)
 	}
-	if err := s.Activate(Scene{ProfileID: "generic", ID: "empty"}); err != nil {
+	if err := s.Activate(Scene{ProfileID: "core", ID: "empty"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.LoadSchema(file); err != nil {
@@ -210,7 +210,7 @@ func TestFullArchiveSurvivesLiveWindowEviction(t *testing.T) {
 	if err := s.SetArchive(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Activate(Scene{ProfileID: "generic", ID: "capture", Rules: []Rule{{ID: "r", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"ok":true}`), Status: 200}}}); err != nil {
+	if err := s.Activate(Scene{ProfileID: "core", ID: "capture", Rules: []Rule{{ID: "r", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"ok":true}`), Status: 200}}}); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 270; i++ {
@@ -254,7 +254,7 @@ func TestFullArchiveSurvivesLiveWindowEviction(t *testing.T) {
 
 func TestFullSnapshotFreezesMembershipAndBody(t *testing.T) {
 	s, client := testService(t)
-	if err := s.Activate(Scene{ProfileID: "generic", ID: "capture", Rules: []Rule{{ID: "r", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"ok":true}`), Status: 200}}}); err != nil {
+	if err := s.Activate(Scene{ProfileID: "core", ID: "capture", Rules: []Rule{{ID: "r", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"ok":true}`), Status: 200}}}); err != nil {
 		t.Fatal(err)
 	}
 	request := func() {
@@ -282,7 +282,7 @@ func TestFullSnapshotFreezesMembershipAndBody(t *testing.T) {
 
 func TestExactNumericMockOnHTTPAndProtobufWire(t *testing.T) {
 	s, client := testService(t)
-	scene := Scene{ProfileID: "generic", ID: "exact", Rules: []Rule{{ID: "json", Host: "fixture.invalid", Path: "/exact", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"creative_id":{"__vela_exact_json_number__":"9223372036854775807"},"ratio":0.75}`)}}}
+	scene := Scene{ProfileID: "core", ID: "exact", Rules: []Rule{{ID: "json", Host: "fixture.invalid", Path: "/exact", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"creative_id":{"__vela_exact_json_number__":"9223372036854775807"},"ratio":0.75}`)}}}
 	if err := s.Activate(scene); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +299,7 @@ func TestExactNumericMockOnHTTPAndProtobufWire(t *testing.T) {
 		t.Fatalf("changed wire JSON: %s", body)
 	}
 	s.Registry = patchRegistry(t)
-	scene = Scene{ProfileID: "generic", ID: "pb-exact", Rules: []Rule{{ID: "pb", Host: "fixture.invalid", Path: "/patch.View/Get", Method: "POST", Protocol: "grpc", Body: json.RawMessage(`{"aid":{"__vela_exact_json_number__":"9223372036854775807"}}`)}}}
+	scene = Scene{ProfileID: "core", ID: "pb-exact", Rules: []Rule{{ID: "pb", Host: "fixture.invalid", Path: "/patch.View/Get", Method: "POST", Protocol: "grpc", Body: json.RawMessage(`{"aid":{"__vela_exact_json_number__":"9223372036854775807"}}`)}}}
 	if err := s.Activate(scene); err != nil {
 		t.Fatal(err)
 	}

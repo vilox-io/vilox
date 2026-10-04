@@ -7,11 +7,12 @@ import {fileURLToPath} from 'node:url';
 export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.meta.url)),nativeFiles:Record<string,string>={
  network:process.env.VELA_NETWORK_BINARY??path.resolve(dist,'../bin/vela-network'),
  helper:process.env.VELA_HELPER_APK??path.resolve(dist,'../bin/vela-helper.apk'),
-},packageDirectories:Record<string,string>={
+},packageDirectories?:Record<string,string>){
+ const directories:Record<string,string>=packageDirectories??{
   device:path.dirname(fileURLToPath(import.meta.resolve('@vela/device'))),
   wright:path.dirname(fileURLToPath(import.meta.resolve('@vela/wright'))),
-  profileBilibili:path.dirname(fileURLToPath(import.meta.resolve('@vela/profile-bilibili'))),
-}){
+ };
+ if(!packageDirectories)try{directories.profileBilibili=path.dirname(fileURLToPath(import.meta.resolve('@vela/profile-bilibili')));}catch{}
  const hash=createHash('sha256');
  async function walk(directory:string,relative=''){
   for(const entry of (await readdir(directory,{withFileTypes:true})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0)){
@@ -22,7 +23,7 @@ export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.met
   }
  }
  await walk(dist);
- for(const name of Object.keys(packageDirectories).sort())await walk(packageDirectories[name]!,`packages/${name}`);
+ for(const name of Object.keys(directories).sort())await walk(directories[name]!,`packages/${name}`);
  for(const name of Object.keys(nativeFiles).sort()){
   hash.update('native/'+name+'\0');
   try{hash.update(await readFile(nativeFiles[name]!));}catch(error:any){if(error.code!=='ENOENT')throw error;hash.update('MISSING');}

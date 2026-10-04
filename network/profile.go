@@ -6,7 +6,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// ProtocolProfile extends the generic proxy with one product protocol. The
+// ProtocolProfile extends the core proxy with one product protocol. The
 // network core owns transport, capture and standard JSON/PB patches; a profile
 // owns its metadata, custom rule modes and product-specific patch guards.
 type ProtocolProfile interface {
@@ -19,19 +19,19 @@ type ProtocolProfile interface {
 	PreparePBPatches(registry *Registry, method string, message protoreflect.Message, patches []PBPatch) ([]PBPatch, error)
 }
 
-// GenericProtocolProfile deliberately has no product conventions.
-type GenericProtocolProfile struct{}
+// CoreProtocolProfile deliberately has no product conventions.
+type CoreProtocolProfile struct{}
 
-func (GenericProtocolProfile) ID() string                                 { return "generic" }
-func (GenericProtocolProfile) MetadataTypes() map[string]string           { return nil }
-func (GenericProtocolProfile) ValidateRule(Rule, *Registry) (bool, error) { return false, nil }
-func (GenericProtocolProfile) MatchRule(Rule, json.RawMessage) (bool, bool, error) {
+func (CoreProtocolProfile) ID() string                                 { return "core" }
+func (CoreProtocolProfile) MetadataTypes() map[string]string           { return nil }
+func (CoreProtocolProfile) ValidateRule(Rule, *Registry) (bool, error) { return false, nil }
+func (CoreProtocolProfile) MatchRule(Rule, json.RawMessage) (bool, bool, error) {
 	return false, false, nil
 }
-func (GenericProtocolProfile) ValidatePatch(PBPatch) (bool, error) { return false, nil }
-func (GenericProtocolProfile) PrepareJSONPatches(_ json.RawMessage, patches []PBPatch) ([]PBPatch, error) {
+func (CoreProtocolProfile) ValidatePatch(PBPatch) (bool, error) { return false, nil }
+func (CoreProtocolProfile) PrepareJSONPatches(_ json.RawMessage, patches []PBPatch) ([]PBPatch, error) {
 	return append([]PBPatch(nil), patches...), nil
 }
-func (GenericProtocolProfile) PreparePBPatches(_ *Registry, _ string, _ protoreflect.Message, patches []PBPatch) ([]PBPatch, error) {
+func (CoreProtocolProfile) PreparePBPatches(_ *Registry, _ string, _ protoreflect.Message, patches []PBPatch) ([]PBPatch, error) {
 	return append([]PBPatch(nil), patches...), nil
 }

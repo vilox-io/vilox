@@ -17,7 +17,7 @@ import (
 
 func TestDelayedTLSRejectionIsObservedAtFailureTimeAcrossActivation(t *testing.T) {
 	s, trusted := testService(t)
-	if err := s.Activate(Scene{ProfileID: "generic", ID: "before-handshake"}); err != nil {
+	if err := s.Activate(Scene{ProfileID: "core", ID: "before-handshake"}); err != nil {
 		t.Fatal(err)
 	}
 	transport := trusted.Transport.(*http.Transport)
@@ -64,7 +64,7 @@ func TestDelayedTLSRejectionIsObservedAtFailureTimeAcrossActivation(t *testing.T
 	case <-time.After(5 * time.Second):
 		t.Fatal("TLS did not reach policy gate")
 	}
-	if err := s.Activate(Scene{ProfileID: "generic", ID: "after-handshake-start"}); err != nil {
+	if err := s.Activate(Scene{ProfileID: "core", ID: "after-handshake-start"}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -94,7 +94,7 @@ func TestRejectedTLSIsArchivedBeforeAnyHTTPFlow(t *testing.T) {
 	if err := s.SetArchive(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Activate(Scene{ProfileID: "generic", ID: "tls-rejected", Rules: []Rule{{ID: "mock", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{}`), Status: 200}}}); err != nil {
+	if err := s.Activate(Scene{ProfileID: "core", ID: "tls-rejected", Rules: []Rule{{ID: "mock", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{}`), Status: 200}}}); err != nil {
 		t.Fatal(err)
 	}
 	transport := trusted.Transport.(*http.Transport).Clone()
@@ -136,7 +136,7 @@ func TestRejectedTLSIsArchivedBeforeAnyHTTPFlow(t *testing.T) {
 	if s.SnapshotFull()["interceptionFailures"].([]InterceptionFailure)[0].Count != 1 {
 		t.Fatal("snapshot aliases mutable service state")
 	}
-	if err := s.Activate(Scene{ProfileID: "generic", ID: "next"}); err != nil {
+	if err := s.Activate(Scene{ProfileID: "core", ID: "next"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.Snapshot()["interceptionFailures"].([]InterceptionFailure)) != 0 {

@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:vela:schema:suite-report:1",
+  "title": "Vela suite report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "runner", "startedAt", "finishedAt", "status", "exitCode", "tests", "summary"],
+  "properties": {
+    "schemaVersion": {"const": "vela-suite-report-1"},
+    "runner": {
+      "type": "object", "additionalProperties": false, "required": ["name", "version"],
+      "properties": {"name": {"const": "vela"}, "version": {"type": "string", "minLength": 1}}
+    },
+    "startedAt": {"type": "string", "format": "date-time"},
+    "finishedAt": {"type": "string", "format": "date-time"},
+    "status": {"enum": ["passed", "failed", "inconclusive"]},
+    "exitCode": {"type": "integer", "minimum": 0, "maximum": 2},
+    "tests": {"type": "array", "items": {"$ref": "#/$defs/test"}},
+    "summary": {"$ref": "#/$defs/summary"}
+  },
+  "$defs": {
+    "artifact": {
+      "type": "object", "additionalProperties": false, "required": ["path", "size", "sha256"],
+      "properties": {
+        "path": {"type": "string"}, "size": {"type": "integer", "minimum": 0},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "model": {
+      "type": "object", "additionalProperties": false,
+      "required": ["calls", "inputTokens", "outputTokens", "durationMs"],
+      "properties": {
+        "calls": {"type": "integer", "minimum": 0}, "inputTokens": {"type": "integer", "minimum": 0},
+        "outputTokens": {"type": "integer", "minimum": 0}, "durationMs": {"type": "number", "minimum": 0}
+      }
+    },
+    "attempt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["target", "platform", "deviceId", "reportId", "attemptId", "verdict", "status", "cleanup", "model", "checks", "artifacts"],
+      "properties": {
+        "target": {"type": "string"}, "platform": {"enum": ["android", "ios", "harmony"]},
+        "deviceId": {"type": "string"}, "deviceModel": {"type": "string"}, "osVersion": {"type": "string"}, "reportId": {"type": "string"}, "attemptId": {"type": "string"},
+        "verdict": {"enum": ["passed", "failed", "blocked", "inconclusive"]}, "status": {"type": "string"},
+        "startedAt": {"type": "string", "format": "date-time"}, "endedAt": {"type": "string", "format": "date-time"},
+        "durationMs": {"type": "number", "minimum": 0}, "cleanup": {"type": "string"},
+        "model": {"$ref": "#/$defs/model"}, "appIdentity": {"type": "object"}, "checks": {"type": "array", "items": {"$ref": "#/$defs/checkResult"}}, "outcome": {"const": "action_unknown"}, "artifacts": {"type": "array", "items": {"$ref": "#/$defs/artifact"}},
+        "error": {"type": "string"}
+      }
+    },
+    "checkResult": {
+      "type": "object", "additionalProperties": false,
+      "required": ["checkId", "verdict", "description", "evidenceIds", "reason"],
+      "properties": {
+        "checkId": {"type": "string"}, "verdict": {"enum": ["passed", "failed", "blocked", "inconclusive"]},
+        "description": {"type": "string"}, "expected": true, "actual": true,
+        "evidenceIds": {"type": "array", "items": {"type": "string"}}, "reason": {"type": "string"},
+        "reviewRequired": {"type": "boolean"}, "observedAt": {"type": "string", "format": "date-time"}
+      }
+    },
+    "source": {
+      "type": "object", "additionalProperties": false, "required": ["file", "line", "column"],
+      "properties": {"file": {"type": "string"}, "line": {"type": "integer", "minimum": 1}, "column": {"type": "integer", "minimum": 1}}
+    },
+    "test": {
+      "type": "object", "additionalProperties": false, "required": ["id", "title", "titlePath", "tags", "attempts"],
+      "properties": {
+        "id": {"type": "string"}, "title": {"type": "string"}, "titlePath": {"type": "array", "items": {"type": "string"}},
+        "tags": {"type": "array", "items": {"type": "string"}}, "source": {"$ref": "#/$defs/source"},
+        "attempts": {"type": "array", "items": {"$ref": "#/$defs/attempt"}}
+      }
+    },
+    "summary": {
+      "type": "object", "additionalProperties": false, "required": ["total", "passed", "failed", "inconclusive"],
+      "properties": {
+        "total": {"type": "integer", "minimum": 0}, "passed": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0}, "inconclusive": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

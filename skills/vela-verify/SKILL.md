@@ -16,6 +16,8 @@ load [Bilibili profile](references/bilibili.md) only for a Bilibili project.
    another platform or simulator for a requested physical device.
 2. Create a reviewed `TestPlan`. Explicit cases do not need a model. Prose
    planning requires the Project's configured model.
+   For repository tests, collect and run `*.vela.ts` through `vela_test`; the
+   code API, CLI and MCP all use the same Wright runner and Service.
 3. When exploration is useful, call `vela_explore` with explicit device, goal,
    constraints, action/decision budget and timeout. The model may choose one
    allowed semantic action at a time; it never writes a verdict.
@@ -26,6 +28,11 @@ load [Bilibili profile](references/bilibili.md) only for a Bilibili project.
    Preserve all failed, blocked, inconclusive and cleanup outcomes.
 6. Read the `TestReport`, referenced evidence and run events. Report static,
    build, install, device, network and business-oracle proof separately.
+
+Use `vela_inspect` to inspect a live App or generate a starting test. An
+`elementId` belongs only to its current observation; retain the generated
+Locator and add an explicit expected result before treating recorded actions as
+a regression test.
 
 Use the ordinary `vela` command and plugin MCP against the same configured home.
 A runtime mismatch requires closing the stale owner and reconnecting; do not

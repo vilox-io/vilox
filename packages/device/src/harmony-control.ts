@@ -1,5 +1,4 @@
 import type {Element} from './contracts.js';
-import type {Selector} from './locator.js';
 
 /** Same official TestKit and UiTest operations on phones and simulators. */
 export interface HarmonyControl {
@@ -13,6 +12,5 @@ export interface HarmonyControl {
   swipe(appId:string,x:number,y:number,x2:number,y2:number,durationMs:number,width:number,height:number):Promise<void>;
   back(appId:string):Promise<void>;
   inputText(target:Element,x:number,y:number,text:string):Promise<void>;
-  absent?(appId:string,query:Selector):Promise<boolean>;
   close():Promise<void>;
 }

@@ -70,6 +70,11 @@ textarea{resize:vertical}
 .report-grid article>div{display:flex;justify-content:space-between}
 .report-grid strong{font-size:12px}
 .report-grid p,.report-grid small{color:#758094;font-size:11px}
+.inspector-shot{display:block;max-width:100%;max-height:500px;object-fit:contain;background:#111827;border-radius:12px;border:1px solid #dfe4ec}
+.candidate-meta{display:grid;gap:5px;padding:10px 12px;background:#f4f6fa;border:1px solid #e2e7ef;border-radius:9px;overflow:hidden}
+.candidate-meta b{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;overflow-wrap:anywhere}
+.candidate-meta span{font-size:10px;color:#7b8495}
+.codegen{min-height:420px;white-space:pre-wrap}
 @media(max-width:1150px){main{padding:28px 24px}
 .two-col{grid-template-columns:1fr}
 .metrics{grid-template-columns:repeat(2,1fr)}

@@ -1,14 +1,16 @@
 import {parseArgs} from 'node:util';
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
-import {parseExactJSON} from '@vela/wright';
+import {collectFromConfig,parseExactJSON,runConfig} from '@vela/wright';
 import {connectWorkspace} from './workspace-connection.js';
 
 const help = `Vela — intelligent mobile testing
 
 Commands:
+  vela test [--config vela.config.ts] [--grep TEXT] [--tag TAG] [--shard INDEX/TOTAL] [--var NAME=VALUE]
+  vela list [--config vela.config.ts]
   vela doctor [--home PATH]
   vela profiles [--home PATH]
   vela plan --file REQUEST.json [--home PATH]
@@ -17,13 +19,16 @@ Commands:
   vela run --plan PLAN_ID --device DEVICE_ID [--cases A,B] [--scenario ID] [--network] [--video]
   vela regress --plan PLAN_ID --device DEVICE_ID --baseline REPORT_ID [run options]
   vela report REPORT_ID [--home PATH]
+  vela inspect --device DEVICE_ID --app-id APP_ID [--restart]
+  vela codegen --device DEVICE_ID --app-id APP_ID --file COMMANDS.json [--output TEST.vela.ts] [--title TITLE] [--restart]
   vela debug devices
   vela debug observe --device DEVICE_ID --app-id APP_ID [--restart]
   vela debug run --device DEVICE_ID --app-id APP_ID --file ACTIONS.json [--restart]
   vela mcp [--home PATH]
 
 REQUEST.json contains {project?, request, sourcePaths?}. EXPLORATION.json contains {project?, exploration}.
-FREEZE.json contains {explorationId,title,checks,sourceIds?}. Actions are device Action objects;
+FREEZE.json contains {explorationId,title,checks,sourceIds?}. Codegen commands use semantic
+elementId actions and explicit expectations. Debug actions are device Action objects;
 the current observationId is inserted when the field is omitted.`;
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
@@ -38,6 +43,13 @@ export async function main(argv: string[]) {
     options: {
       home: {type: 'string'},
       file: {type: 'string'},
+      output:{type:'string'},
+      title:{type:'string'},
+      config: {type:'string'},
+      grep: {type:'string'},
+      tag: {type:'string',multiple:true},
+      shard: {type:'string'},
+      var: {type:'string',multiple:true},
       plan: {type: 'string'},
       device: {type: 'string'},
       cases: {type: 'string'},
@@ -59,10 +71,24 @@ export async function main(argv: string[]) {
     return;
   }
 
+  const testSelection=()=>{
+    const variables=Object.fromEntries((values.var??[]).map(item=>{const index=item.indexOf('=');if(index<1)throw new Error('--var requires NAME=VALUE');return[item.slice(0,index),item.slice(index+1)];}));
+    let shard:undefined|{index:number;total:number};if(values.shard){const match=/^(\d+)\/(\d+)$/.exec(values.shard);if(!match)throw new Error('--shard requires INDEX/TOTAL');shard={index:Number(match[1]),total:Number(match[2])};if(shard.index<1||shard.total<1||shard.index>shard.total)throw new Error('Invalid shard');}
+    return{grep:values.grep,tags:values.tag,shard,variables};
+  };
+  if(command==='list'){
+    const collected=await collectFromConfig(path.resolve(values.config??'vela.config.ts'),testSelection());
+    print(collected.cases.map(testCase=>({id:testCase.id,title:testCase.title,tags:testCase.tags,platform:testCase.platform,dependsOn:testCase.dependsOn,source:testCase.source})));
+    return;
+  }
+
   const connection = await connectWorkspace(root);
   const service = {call: connection.call};
   try {
     if (command === 'doctor') { print(await service.call('doctor')); return; }
+    if(command==='test'){
+      const output=await runConfig(connection,path.resolve(values.config??'vela.config.ts'),testSelection());process.stdout.write(output.text);if(output.written.length)console.log('Reports:',output.written.join(', '));process.exitCode=output.report.exitCode;return;
+    }
     if (command === 'profiles') { print(await service.call('profile.list')); return; }
     if (command === 'plan') {
       if (!values.file) throw new Error('plan requires --file REQUEST.json');
@@ -113,6 +139,27 @@ export async function main(argv: string[]) {
       print(await service.call('report.get', {id: reportId}));
       return;
     }
+    if(command==='inspect'||command==='codegen'){
+      if(!values.device||!values['app-id'])throw new Error(`${command} requires --device and --app-id`);
+      if(command==='codegen'&&!values.file)throw new Error('codegen requires --file COMMANDS.json');
+      const started:any=await service.call('inspector.start',{deviceId:values.device,appId:values['app-id'],restartApp:values.restart===true,title:values.title??'Recorded mobile flow'});
+      let closed=false;
+      try{
+        if(command==='inspect'){
+          const observation={...started.observation,screenshot:started.observation.screenshot?'captured':undefined,tree:started.observation.tree?'captured':undefined};
+          print({...started,observation});
+          return;
+        }
+        const commands=parseExactJSON(await readFile(path.resolve(values.file!),'utf8'));
+        if(!Array.isArray(commands))throw new Error('Codegen command file must contain an array');
+        let state=started;
+        for(const item of commands){state=await service.call('inspector.act',{sessionId:started.sessionId,command:item});if(state.requiresObservation)state=await service.call('inspector.observe',{sessionId:started.sessionId,screenshot:true,tree:true});}
+        state=await service.call('inspector.close',{sessionId:started.sessionId});closed=true;
+        if(values.output){const destination=path.resolve(values.output);await writeFile(destination,state.generatedCode,'utf8');print({path:destination,recordedSteps:state.recordedSteps});}
+        else process.stdout.write(state.generatedCode);
+      }finally{if(!closed)await service.call('inspector.close',{sessionId:started.sessionId}).catch(()=>{});}
+      return;
+    }
     if (command === 'debug') {
       const mode = positionals[1] ?? 'devices';
       if (mode === 'devices') { print(await service.call('devices')); return; }
@@ -133,6 +180,7 @@ export async function main(argv: string[]) {
             ? await service.call('debug.observe', {sessionId: started.sessionId, screenshot: true, tree: true})
             : await service.call('debug.act', {sessionId: started.sessionId, action});
           observation = result.observation;
+          if(result.requiresObservation){const refreshed:any=await service.call('debug.observe',{sessionId:started.sessionId,screenshot:true,tree:true});observation=refreshed.observation;}
           receipts.push({action, observationId: observation.id, appId: observation.appId});
         }
         print({sessionId: started.sessionId, receipts, observation});

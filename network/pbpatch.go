@@ -121,7 +121,7 @@ func unaryPayload(wire []byte, encoding string) ([]byte, byte, error) {
 }
 
 func (r *Registry) PatchUnary(method string, wire []byte, encoding string, patches []PBPatch) ([]byte, error) {
-	return r.PatchUnaryWithProfile(method, wire, encoding, patches, GenericProtocolProfile{})
+	return r.PatchUnaryWithProfile(method, wire, encoding, patches, CoreProtocolProfile{})
 }
 
 func (r *Registry) PatchUnaryWithProfile(method string, wire []byte, encoding string, patches []PBPatch, profile ProtocolProfile) ([]byte, error) {
@@ -150,7 +150,7 @@ func (r *Registry) PatchUnaryWithProfile(method string, wire []byte, encoding st
 	if e != nil {
 		return nil, e
 	}
-	if e = validatePatches(patches, GenericProtocolProfile{}); e != nil {
+	if e = validatePatches(patches, CoreProtocolProfile{}); e != nil {
 		return nil, fmt.Errorf("profile returned invalid PB patches: %w", e)
 	}
 	for _, p := range patches {

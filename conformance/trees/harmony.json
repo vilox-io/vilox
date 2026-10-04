@@ -1,0 +1,9 @@
+{
+  "platform": "harmony",
+  "elements": [
+    {"id":"0/0","text":"Vela Demo","description":"","resourceId":"vela-title","className":"Text","role":"text","clickable":false,"bounds":[28,48,412,104]},
+    {"id":"0/1","text":"","description":"Input","resourceId":"vela-input","className":"TextInput","role":"textbox","clickable":true,"editable":true,"bounds":[28,132,412,196]},
+    {"id":"0/2","text":"Submit","description":"","resourceId":"vela-submit","className":"Button","role":"button","clickable":true,"bounds":[28,220,204,284]},
+    {"id":"0/3","text":"0","description":"Counter","resourceId":"vela-counter","className":"Button","role":"button","clickable":true,"bounds":[236,220,412,284]}
+  ]
+}

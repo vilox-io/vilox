@@ -1,5 +1,5 @@
 import {parseExactJSON,exactNumberLiteral} from './exact-json.js';
-import {selectElements} from '@vela/device/selectors';
+import {locate} from './locator.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { Check, CheckResult, NetworkObservation, Observation } from './contracts.js';
 import { getField } from './scenarios.js';
@@ -26,17 +26,35 @@ export function matchesEndpoint(raw:string,target:string):boolean {
 }
 export function evaluate(check:Check,observation:Observation|undefined,network:NetworkObservation|undefined):CheckResult {
   const base={checkId:check.id,description:check.description,expected:check.expected,evidenceIds:[] as string[]};
-  if(check.kind==='profile')return{...base,verdict:'blocked',reason:'Profile check reached the generic verdict engine without its profile evaluator'};
+  if(check.kind==='profile')return{...base,verdict:'blocked',reason:'Profile check reached Wright Core without its profile evaluator'};
   if(check.kind==='visual')return{...base,verdict:'inconclusive',reason:'需要独立视觉模型或人工证据审核'};
   if(check.kind==='ui_geometry'){
     if(!observation||observation.treeError||!check.elementSelector||!check.geometry)return{...base,verdict:'inconclusive',reason:'几何检查需要可读取的界面与明确的控件关系'};
-    const elements=scopedElements(observation),first=selectElements(elements,check.elementSelector),second=selectElements(elements,check.geometry.relativeTo);
+    const elements=scopedElements(observation),first=locate(elements,check.elementSelector),second=locate(elements,check.geometry.relativeTo);
     if(first.length!==1||second.length!==1||first[0]!.visible!==true||second[0]!.visible!==true)return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'目标或参照控件不唯一，或可见状态未知'};
     const a=first[0]!.bounds,b=second[0]!.bounds,t=check.geometry.tolerancePx;
     if([...a,...b].some(v=>!Number.isFinite(v))||a[2]<=a[0]||a[3]<=a[1]||b[2]<=b[0]||b[3]<=b[1])return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'控件边界无效'};
     const relation=check.geometry.relation;
     const passed=relation==='inside'?a[0]>=b[0]-t&&a[1]>=b[1]-t&&a[2]<=b[2]+t&&a[3]<=b[3]+t:relation==='non_overlap'?a[2]<=b[0]+t||b[2]<=a[0]+t||a[3]<=b[1]+t||b[3]<=a[1]+t:relation==='centered_x'?Math.abs((a[0]+a[2]-b[0]-b[2])/2)<=t:Math.abs((a[1]+a[3]-b[1]-b[3])/2)<=t;
     return{...base,actual:{bounds:a,relativeBounds:b,relation,tolerancePx:t},evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'可见控件边界满足指定几何关系':'控件边界不满足指定几何关系'};
+  }
+  if(check.kind==='ui_locator'){
+    if(!observation||observation.treeError||!check.elementSelector||!check.locatorProperty)return{...base,verdict:'inconclusive',reason:'Locator 检查需要可读取的界面树、Locator 和属性'};
+    let matches;try{matches=locate(scopedElements(observation),check.elementSelector);}catch(error){return{...base,verdict:'inconclusive',reason:String(error),evidenceIds:[observation.id]};}
+    const property=check.locatorProperty;
+    if((property==='present'||property==='count')&&observation.treeComplete!==true&&matches.length===0)return{...base,actual:property==='count'?0:false,evidenceIds:[observation.id],verdict:'inconclusive',reason:'界面树不完整，不能证明 Locator 不存在'};
+    if(property==='count'){
+      const passed=check.operator==='absent'?!compare(matches.length,check.expected,'equals'):compare(matches.length,check.expected,check.operator);return{...base,actual:matches.length,evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'Locator 数量符合预期':'Locator 数量不符合预期'};
+    }
+    if(property==='present'){
+      const actual=matches.length>0,passed=compare(actual,check.expected,check.operator);return{...base,actual,evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'Locator 存在性符合预期':'Locator 存在性不符合预期'};
+    }
+    if(matches.length===0&&typeof check.expected==='boolean'&&check.expected===false){if(observation.treeComplete!==true)return{...base,actual:false,evidenceIds:[observation.id],verdict:'inconclusive',reason:'界面树不完整，不能证明 Locator 属性为 false'};return{...base,actual:false,evidenceIds:[observation.id],verdict:'passed',reason:'完整界面树中没有匹配 Locator'};}
+    if(matches.length===0)return{...base,actual:{count:0},evidenceIds:[observation.id],verdict:observation.treeComplete===true?'failed':'inconclusive',reason:observation.treeComplete===true?'完整界面树中没有匹配 Locator':'界面树不完整，Locator 目标可能缺失'};
+    if(matches.length>1)return{...base,actual:{count:matches.length},evidenceIds:[observation.id],verdict:'inconclusive',reason:'Locator 目标不唯一'};
+    const element=matches[0]!,actual=property==='text'||property==='value'?element.text:element[property];
+    if(actual===undefined||(property==='text'||property==='value')&&element.textAvailable===false)return{...base,actual,evidenceIds:[observation.id],verdict:'inconclusive',reason:'平台没有提供该 Locator 属性的可验证值'};
+    const passed=check.operator==='absent'?!compare(actual,check.expected,'equals'):compare(actual,check.expected,check.operator);return{...base,actual,evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'Locator 属性符合预期':'Locator 属性不符合预期'};
   }
   if(check.kind==='ui_text'||check.kind==='ui_element'||check.kind==='foreground'){
     if(check.kind!=='ui_element'){
@@ -47,11 +65,10 @@ export function evaluate(check:Check,observation:Observation|undefined,network:N
     if(!observation)return{...base,verdict:'blocked',reason:'缺少设备观察'};
     if((check.kind==='ui_text'||check.kind==='ui_element')&&observation.treeError)return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'UI 树采集失败，不能证明文本存在或缺失'};
     const negative=check.operator==='absent'||(check.kind==='ui_element'&&!check.elementState&&check.expected===false);
-    const nativeAbsence=check.kind==='ui_element'&&check.elementSelector&&observation.absenceProof&&isDeepStrictEqual(observation.absenceProof.selector,check.elementSelector);
-    if(negative&&observation.treeComplete!==true&&!nativeAbsence)return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'缺少完整作用域的界面树或平台原生缺失查询，不能证明不存在'};
+    if(negative&&observation.treeComplete!==true)return{...base,evidenceIds:[observation.id],verdict:'inconclusive',reason:'缺少完整作用域的界面树，不能证明不存在'};
     if(check.kind==='ui_element'){
       if(!check.elementSelector)return{...base,verdict:'blocked',reason:'缺少明确元素身份'};
-      let matches;try{matches=selectElements(scopedElements(observation),check.elementSelector);}catch(e){return{...base,verdict:'inconclusive',reason:String(e),evidenceIds:[observation.id]};}
+      let matches;try{matches=locate(scopedElements(observation),check.elementSelector);}catch(e){return{...base,verdict:'inconclusive',reason:String(e),evidenceIds:[observation.id]};}
       if(check.elementState){const value=matches.length===1?matches[0]![check.elementState]:undefined;return{...base,actual:value,evidenceIds:[observation.id],verdict:value===undefined?'inconclusive':compare(value,check.expected,check.operator)?'passed':'failed',reason:value===undefined?'元素不唯一或状态未知':'按指定控件状态检查'};}
       const passed=compare(matches.length>0,check.expected,check.operator);return{...base,actual:{present:matches.length>0,count:matches.length},evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'元素存在性符合预期':'元素存在性不符合预期'};
     }

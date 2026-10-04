@@ -2,7 +2,7 @@
 
 ## 环境
 
-- Node.js 22 或更高版本；
+- Node.js 22.18 或更高版本（用于直接加载 `vela.config.ts` 与 `*.vela.ts`）；
 - Go（构建 `network/`）；
 - Android SDK、JDK、Python 3；
 - Xcode、XcodeGen 和可用开发团队（iOS 真机 WDA/Demo）；
@@ -48,9 +48,11 @@ node dist/cli.js profiles --home /tmp/vela-acceptance
 node dist/cli.js doctor --home /tmp/vela-acceptance
 ```
 
-MCP 启动后应列出 13 个工具，并至少验证：
+MCP 启动后应列出 15 个工具，并至少验证：
 
-- `vela_profiles` 返回 generic 与 bilibili；
+- `vela_profiles` 只返回已安装的业务 Profile；Wright Core 不作为 Profile 返回；
+- `vela_test` 通过同一 runner、Service 和 Device 执行 `.vela.ts`；
+- `vela_inspect` 生成不含临时 `elementId` 的稳定 Locator 代码；
 - `vela_plan` 可冻结显式用例；
 - `vela_explore` 只接受配置了模型的项目；
 - `vela_freeze` 拒绝空、失败或未清理的探索；
@@ -95,7 +97,7 @@ iOS 真机需开启 Developer Mode 与 Enable UI Automation，并保持设备解
 
 1. TypeScript、Web 和三个 workspace package 静态检查。
 2. Wright、Store、Profile 第一方 Node 合同测试。
-3. Generic Network 与 Bilibili Protocol Profile Go 测试。
+3. Network Core 与 Bilibili Protocol Profile Go 测试。
 4. 原生资源 staging 与 Mac Desktop 打包验收。
 5. Desktop 浏览器检查智能探索、Freeze、计划、执行和报告界面，并检查控制台。
 6. 在 Android、iOS、HarmonyOS 三台设备上安装同一 Demo，运行同一冻结计划并保存 evidence。
@@ -115,3 +117,11 @@ git diff --check
 ```
 
 第一条应无结果。最终 diff 也不能新增旧 Vela 合同、迁移器或第二运行时。
+
+## 公开发布门槛
+
+ARTEMIS 与 WebDriverAgent 的固定来源、许可证、哈希和 Vela 改动说明已纳入
+仓库与 staging 校验。`android-helper/PROVENANCE.md` 仍明确记录早期
+AccessibilityService/LocalSocket 模式来自公司内部 GoblinX，并等待单独的分发
+决定。因此本地 1.0 构建和设备验收可以继续，但公开仓库或 npm 包必须先取得该
+部分的权利确认，或用可公开分发的实现替换它。构建成功不代表这一发布门槛已满足。

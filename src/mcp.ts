@@ -1,7 +1,8 @@
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
-import {ActionSchema, CheckSchema, ExplorationInputSchema, ProjectSchema, TestRequestInputSchema} from '@vela/wright';
+import {ActionSchema, CheckSchema, ExplorationInputSchema, InspectorCommandSchema, ProjectSchema, TestRequestInputSchema,runConfig} from '@vela/wright';
+import path from 'node:path';
 import {connectWorkspace} from './workspace-connection.js';
 
 const ProjectInputSchema = ProjectSchema.omit({updatedAt: true});
@@ -17,7 +18,7 @@ const RunInput = {
 
 export async function serveMcp(root: string) {
   const connection = await connectWorkspace(root);
-  const server = new McpServer({name: 'vela', version: '0.5.0'});
+  const server = new McpServer({name: 'vela', version: '1.0.0'});
   let closing: Promise<void> | undefined;
   const close = () => closing ??= connection.close();
   server.server.onclose = () => { void close(); };
@@ -49,6 +50,9 @@ export async function serveMcp(root: string) {
   tool('vela_profiles', 'List installed Vela test profiles.', {}, () => connection.call('profile.list'), {readOnly: true});
   tool('vela_projects', 'List configured intelligent mobile test projects.', {}, () => connection.call('project.list'), {readOnly: true});
   tool('vela_scenarios', 'List immutable network fixture scenarios.', {}, () => connection.call('scenario.list'), {readOnly: true});
+  tool('vela_test','Collect and run VelaWright code tests through the same Service, Device and evidence engine.',{
+    config:z.string().default('vela.config.ts'),grep:z.string().optional(),tags:z.array(z.string()).optional(),shard:z.object({index:z.number().int().positive(),total:z.number().int().positive()}).optional(),variables:z.record(z.string(),z.string()).optional(),
+  },input=>runConfig(connection,path.resolve(input.config),{grep:input.grep,tags:input.tags,shard:input.shard,variables:input.variables}),{openWorld:true});
   tool('vela_plan', 'Create a reviewed, immutable TestPlan from an explicit project and request. Supplied source paths are imported as evidence.', {
     project: ProjectInputSchema.optional(),
     request: TestRequestInputSchema,
@@ -73,6 +77,14 @@ export async function serveMcp(root: string) {
     baselineReportId: z.string().min(1),
   }, input => connection.call('regress.execute', input), {openWorld: true});
   tool('vela_report', 'Read a saved TestReport and its evidence bundle identity.', {id: z.string().min(1)}, input => connection.call('report.get', input), {readOnly: true});
+  tool('vela_inspect','Inspect one live App, select semantic elements, execute guarded actions, and generate a VelaWright test through the same device lease.',{
+    operation:z.enum(['start','observe','act','close']),sessionId:z.string().optional(),deviceId:z.string().optional(),appId:z.string().optional(),restartApp:z.boolean().optional(),title:z.string().optional(),command:InspectorCommandSchema.optional(),
+  },async input=>{
+    if(input.operation==='start')return connection.call('inspector.start',{deviceId:input.deviceId,appId:input.appId,restartApp:input.restartApp,title:input.title});
+    if(input.operation==='observe')return connection.call('inspector.observe',{sessionId:input.sessionId,screenshot:true,tree:true});
+    if(input.operation==='act')return connection.call('inspector.act',{sessionId:input.sessionId,command:input.command});
+    return connection.call('inspector.close',{sessionId:input.sessionId});
+  },{openWorld:true});
   tool('vela_debug', 'Run one bounded manual device session: start, observe, perform one guarded action, or close. Use the current observationId; failed actions are not replayed.', {
     operation: z.enum(['start', 'observe', 'act', 'close']),
     sessionId: z.string().optional(),

@@ -224,7 +224,7 @@ func patchJSONProfile(raw []byte, patches []PBPatch, profile ProtocolProfile) ([
 	if err != nil {
 		return nil, err
 	}
-	if err = validatePatches(patches, GenericProtocolProfile{}); err != nil {
+	if err = validatePatches(patches, CoreProtocolProfile{}); err != nil {
 		return nil, fmt.Errorf("profile returned invalid JSON patches: %w", err)
 	}
 	root, err := decodeJSONValue(raw)
@@ -256,7 +256,7 @@ func patchJSONProfile(raw []byte, patches []PBPatch, profile ProtocolProfile) ([
 }
 
 func patchJSON(raw []byte, patches []PBPatch) ([]byte, error) {
-	return patchJSONProfile(raw, patches, GenericProtocolProfile{})
+	return patchJSONProfile(raw, patches, CoreProtocolProfile{})
 }
 
 // Resolve internal numeric transport tags before JSON or protobuf encoding.

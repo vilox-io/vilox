@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {GenericTestProfile, TestPlanner} from '@vela/wright';
+import {WrightCorePolicy, TestPlanner} from '@vela/wright';
 import {ProjectSchema, TestRequestSchema} from '@vela/wright';
 import {Store} from '../store.js';
 import {Service} from '../service.js';
@@ -8,8 +8,8 @@ import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-const profile = new GenericTestProfile();
-const project = ProjectSchema.parse({id: 'generic_android', name: 'Generic Android', appId: 'com.example.demo', platform: 'android', profileId: 'generic', updatedAt: new Date().toISOString()});
+const profile = new WrightCorePolicy();
+const project = ProjectSchema.parse({id: 'core_android', name: 'Core Android', appId: 'com.example.demo', platform: 'android', updatedAt: new Date().toISOString()});
 const request = TestRequestSchema.parse({
   id: 'request_one', projectId: project.id, title: 'Demo contract', goal: 'verify foreground identity', constraints: [], sourceIds: [], createdAt: new Date().toISOString(),
   cases: [{
