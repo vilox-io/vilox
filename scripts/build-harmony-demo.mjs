@@ -22,10 +22,15 @@ if (values['signing-project']) {
   await mkdir(path.dirname(target), {recursive: true});
   await cp(sourceProject, target, {recursive: true, filter: source => !/(^|\/)(build|oh_modules)(\/|$)/.test(source)});
   const signing = JSON5.parse(await readFile(path.join(signingProject, 'build-profile.json5'), 'utf8'));
+  const signingConfigs = signing.app?.signingConfigs;
+  if (!Array.isArray(signingConfigs) || signingConfigs.length === 0) throw new Error('Signing project has no signing configuration');
+  const configuredName = signing.app?.products?.[0]?.signingConfig;
+  const signingConfig = configuredName ?? (signingConfigs.length === 1 ? signingConfigs[0].name : undefined);
+  if (!signingConfig || !signingConfigs.some(config => config.name === signingConfig)) throw new Error('Signing project does not identify one signing configuration');
   const profileFile = path.join(target, 'build-profile.json5');
   const profile = JSON5.parse(await readFile(profileFile, 'utf8'));
-  profile.app.signingConfigs = signing.app.signingConfigs;
-  profile.app.products[0].signingConfig = signing.app.products[0].signingConfig;
+  profile.app.signingConfigs = signingConfigs;
+  profile.app.products[0].signingConfig = signingConfig;
   await writeFile(profileFile, JSON.stringify(profile, null, 2) + '\n');
   await chmod(profileFile, 0o600);
   bundleId = values['bundle-id'] ?? JSON5.parse(await readFile(path.join(signingProject, 'AppScope/app.json5'), 'utf8')).app.bundleName;

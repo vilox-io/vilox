@@ -13,7 +13,7 @@ export async function hdcPath(){
 }
 
 export async function hdc(serial:string,args:string[],timeout=10000){
-  const result=await exec(await hdcPath(),['-t',serial,...args],{timeout,maxBuffer:12*1024*1024});
+  const result=await exec(await hdcPath(),['-t',serial,...args],{timeout,killSignal:'SIGKILL',maxBuffer:12*1024*1024});
   if(/\[Fail\]/.test(result.stdout))throw Error('HDC: '+result.stdout.slice(0,500));
   return result.stdout;
 }

@@ -20,7 +20,7 @@
     "test:network": "cd network && go test ./...",
     "start": "npm run electron:install && electron .",
     "check": "npm run build:packages && tsc --noEmit && tsc -p tsconfig.web.json",
-    "package:mac": "npm run build && npm run stage:device && electron-builder --mac --dir",
+    "package:mac": "npm run build && npm run stage:device && electron-builder --mac --dir -c.electronDist=node_modules/electron/dist",
     "test:desktop-package": "node scripts/test-desktop-package.mjs",
     "test:native-staging": "node scripts/test-native-staging.mjs",
     "build:web": "vite build",

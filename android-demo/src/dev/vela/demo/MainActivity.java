@@ -1,48 +1,133 @@
 package dev.vela.demo;
 
 import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 public final class MainActivity extends Activity {
-    private boolean scenario;
-    @Override public void onBackPressed() { if (scenario) recreate(); else super.onBackPressed(); }
+    private int taps;
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable background(int color, float radius, int strokeColor) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp((int) radius));
+        if (strokeColor != Color.TRANSPARENT) shape.setStroke(dp(1), strokeColor);
+        return shape;
+    }
+
+    private <T extends android.view.View> T add(LinearLayout parent, T view, int top) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(top);
+        parent.addView(view, params);
+        return view;
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(40, 70, 40, 40);
-        TextView text = new TextView(this);
-        text.setText("Vela Demo\n\n独立测试样本：输入、点击、滚动与 WebView。\n\n此 App 不提供设备控制服务，也不需要无障碍权限。使用电脑上的 Vela 控制它，验证设备底座。\n\n选择下面的测试场景开始。");
-        text.setTextSize(18);
-        layout.addView(text);
-        Button diagnostics = new Button(this);
-        diagnostics.setText("设备诊断面板");
-        diagnostics.setOnClickListener(v -> {
-            LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(40,70,40,40);
-            android.widget.EditText field=new android.widget.EditText(this);field.setHint("输入验证");field.setContentDescription("vela-input");panel.addView(field);
-            Button disabled=new Button(this);disabled.setText("禁用按钮");disabled.setEnabled(false);panel.addView(disabled);
-            Button enabled=new Button(this);enabled.setText("点击验证");enabled.setOnClickListener(w->enabled.setText("点击成功"));panel.addView(enabled);
-            scenario=true; setContentView(panel);
-        });
-        layout.addView(diagnostics);
-        Button scrollTest=new Button(this);scrollTest.setText("滚动诊断面板");scrollTest.setOnClickListener(v->{
-            android.widget.ScrollView scroll=new android.widget.ScrollView(this);scroll.setContentDescription("vela-list");
-            LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);
-            for(int i=0;i<45;i++){final int index=i;LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setContentDescription("卡片"+i);card.setPadding(24,24,24,24);
-                TextView title=new TextView(this);title.setText("场景 "+i);title.setTextSize(20);card.addView(title);
-                Button action=new Button(this);action.setText("下载");action.setOnClickListener(w->action.setText("已选择 "+index));card.addView(action);rows.addView(card);}
-            scroll.addView(rows);scenario=true;setContentView(scroll);
-        });layout.addView(scrollTest);
+        Window window = getWindow();
+        window.setStatusBarColor(Color.rgb(17, 24, 39));
+        window.setNavigationBarColor(Color.rgb(17, 24, 39));
 
-        Button webButton=new Button(this);webButton.setText("WebView 诊断面板");webButton.setOnClickListener(v->{
-            android.webkit.WebView.setWebContentsDebuggingEnabled(true);
-            android.webkit.WebView web=new android.webkit.WebView(this);web.getSettings().setJavaScriptEnabled(true);
-            web.loadDataWithBaseURL("https://vela.invalid/", "<html><body><h1 id='result'>Vela Demo WebView</h1><input id='name'><input id='late-input' oninput=\"document.getElementById('late-at').innerText=String(Date.now())\"><p id='late-at'>not-triggered</p><button id='arm-delay' onclick=\"const original=window.requestAnimationFrame;window.requestAnimationFrame=function(cb){window.requestAnimationFrame=original;return setTimeout(function(){original.call(window,function(at){document.getElementById('delay-state').innerText='fired';cb(at);});},12000);};document.getElementById('delay-state').innerText='armed'\">Arm delayed frame</button><p id='delay-state'>idle</p><input id='focus-replace' onfocus=\"this.outerHTML=this.outerHTML\"><input id='focus-readonly' onfocus=\"this.readOnly=true;document.getElementById('readonly-status').innerText='readonly'\"><p id='readonly-status'>editable</p><input id='input-replace' oninput=\"this.outerHTML=this.outerHTML\"><input type='checkbox' id='checkbox-control' value='original'><button id='hidden-action' style='opacity:0' onclick=\"document.getElementById('hidden-result').innerText='hidden-clicked'\">Invisible</button><p id='hidden-result'>not-clicked</p><button id='submit' onclick=\"document.getElementById('result').innerText='完成'\">验证</button><button class='duplicate'>重复</button><button class='duplicate'>重复</button><div id='shadow-host'></div><iframe id='frame' srcdoc=\"<input id='nested'><button id='nested-button' onclick=&#34;document.body.dataset.done='yes'&#34;>子页面</button>\"></iframe><script>document.getElementById('shadow-host').attachShadow({mode:'open'}).innerHTML=\"<input id='shadow-input'><button id='shadow-button'>Shadow</button>\";</script></body></html>", "text/html", "UTF-8", null);
-            scenario=true;setContentView(web);web.setFocusableInTouchMode(true);web.requestFocus();
-        });layout.addView(webButton);
-        setContentView(layout);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setContentDescription("vela-list");
+        scroll.setBackgroundColor(Color.rgb(244, 246, 250));
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(20), dp(24), dp(20), dp(32));
+        scroll.addView(content);
+
+        TextView title = add(content, new TextView(this), 0);
+        title.setText("Vela Demo");
+        title.setTextSize(28);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setTextColor(Color.rgb(24, 32, 52));
+        title.setContentDescription("vela-title");
+
+        TextView subtitle = add(content, new TextView(this), 6);
+        subtitle.setText("Cross-platform provider contract");
+        subtitle.setTextSize(15);
+        subtitle.setTextColor(Color.rgb(102, 112, 133));
+        subtitle.setContentDescription("vela-subtitle");
+
+        EditText input = add(content, new EditText(this), 22);
+        input.setHint("Enter test text");
+        input.setSingleLine(true);
+        input.setTextSize(17);
+        input.setPadding(dp(14), dp(12), dp(14), dp(12));
+        input.setBackground(background(Color.WHITE, 12, Color.rgb(216, 222, 232)));
+        input.setContentDescription("vela-input");
+
+        TextView echo = add(content, new TextView(this), 14);
+        echo.setText("Value: ");
+        echo.setTextSize(16);
+        echo.setTextColor(Color.rgb(64, 80, 106));
+        echo.setContentDescription("vela-echo");
+        input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) { echo.setText("Value: " + s); }
+            public void afterTextChanged(Editable editable) {}
+        });
+
+        Button submit = add(content, new Button(this), 16);
+        submit.setText("Submit");
+        submit.setTextColor(Color.WHITE);
+        submit.setTextSize(16);
+        submit.setAllCaps(false);
+        submit.setBackground(background(Color.rgb(251, 114, 153), 12, Color.TRANSPARENT));
+        submit.setContentDescription("vela-submit");
+
+        TextView submitted = add(content, new TextView(this), 14);
+        submitted.setText("Submitted: ");
+        submitted.setTextSize(16);
+        submitted.setTextColor(Color.rgb(64, 80, 106));
+        submitted.setContentDescription("vela-submitted");
+        submit.setOnClickListener(view -> {
+            submitted.setText("Submitted: " + input.getText());
+            input.clearFocus();
+            android.view.inputmethod.InputMethodManager keyboard =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            keyboard.hideSoftInputFromWindow(input.getWindowToken(), 0);
+        });
+
+        Button counter = add(content, new Button(this), 16);
+        counter.setText("Tap count: 0");
+        counter.setTextSize(16);
+        counter.setTextColor(Color.rgb(36, 89, 166));
+        counter.setAllCaps(false);
+        counter.setBackground(background(Color.WHITE, 12, Color.rgb(36, 89, 166)));
+        counter.setContentDescription("vela-counter");
+        counter.setOnClickListener(view -> counter.setText("Tap count: " + (++taps)));
+
+        TextView section = add(content, new TextView(this), 26);
+        section.setText("Scrollable fixtures");
+        section.setTextSize(18);
+        section.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        section.setTextColor(Color.rgb(24, 32, 52));
+
+        for (int index = 0; index < 12; index++) {
+            TextView row = add(content, new TextView(this), 9);
+            row.setText("Fixture row " + index);
+            row.setTextSize(16);
+            row.setTextColor(Color.rgb(30, 42, 62));
+            row.setPadding(dp(16), dp(16), dp(16), dp(16));
+            row.setBackground(background(Color.WHITE, 12, Color.rgb(222, 227, 236)));
+            row.setContentDescription("vela-row-" + index);
+        }
+        setContentView(scroll);
     }
 }

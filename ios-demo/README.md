@@ -10,7 +10,7 @@ profile; add `--install` to install on the selected device:
 
 ```sh
 node scripts/build-ios-demo.mjs \
-  --device DEVICE_UDID --team TEAM_ID --bundle-id PROFILE_BOUND_BUNDLE --install
+  --device DEVICE_UDID --team TEAM_ID --bundle-id dev.vela.demo --install
 ```
 
 The script uses only local Xcode profiles unless `--provision` is explicitly
