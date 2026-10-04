@@ -41,7 +41,6 @@
     "prebuild": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "tsc -p tsconfig.json && npm run build:app-files",
     "build:app-files": "node ../../scripts/build-app-files.mjs",
-    "build:experimental-harmony": "node -e \"require('node:fs').rmSync('experimental-dist',{recursive:true,force:true})\" && tsc -p tsconfig.experimental-harmony.json",
     "check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

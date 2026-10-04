@@ -2,7 +2,7 @@ appId: dev.vela.desktop
 productName: Vela
 electronDist: node_modules/electron/dist
 directories:
-  output: release/desktop
+  output: build/desktop
 files:
   - dist/**/*
   - web-dist/**/*
@@ -10,7 +10,6 @@ files:
   - package.json
   - '!node_modules/@vela/device/assets/**'
   - '!node_modules/@vela/device/src/**'
-  - '!node_modules/@vela/device/experimental-dist/**'
   - '!node_modules/@vela/device/tsconfig*.json'
 extraResources:
   - from: bin/vela-network

@@ -11,11 +11,7 @@ const execFile=promisify(execFileCallback);
 const packageDir=path.join(root,'packages/device');
 const source=path.join(root,'bin');
 const target=path.join(packageDir,'assets');
-if(process.env.VELA_INCLUDE_HARMONY_TESTKIT!==undefined)
-  throw Error('Harmony TestKit HAP is not a product asset; remove VELA_INCLUDE_HARMONY_TESTKIT');
 const outputs=['ios-wda','app-files','vela-helper.apk','vela-helper.json','notices','inventory.json'];
-// Exact retired first-party outputs are removed during the Vela naming migration.
-const retiredOutputs=['ios-helper','harmony','harmony-runner','mtest-helper.apk','mtest-helper.json'];
 const notices=[
   ['third_party/artemis/LICENSE','ARTEMIS-LICENSE'],
   ['agents/android/PROVENANCE.md','ARTEMIS-PROVENANCE.md'],
@@ -171,7 +167,7 @@ const assetRootStat=await (async()=>{try{return await lstat(target);}catch(error
 if(assetRootStat){
   if(assetRootStat.isSymbolicLink()||!assetRootStat.isDirectory())fail('owned packages/device/assets output is not a regular directory');
   const existing=await readdir(target);
-  for(const name of existing)if(!outputs.includes(name)&&!retiredOutputs.includes(name))fail(`refusing to remove unowned asset output ${JSON.stringify(name)}`);
+  for(const name of existing)if(!outputs.includes(name))fail(`refusing to remove unowned asset output ${JSON.stringify(name)}`);
   await tree(target,'existing staged assets');
 }
 

@@ -10,7 +10,7 @@ import * as asar from '@electron/asar';
 
 const execFile=promisify(execFileCallback);
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const output=path.resolve(root,'release/desktop');
+const output=path.resolve(root,'build/desktop');
 const reportPath=process.env.VELA_DESKTOP_PACKAGE_REPORT?path.resolve(process.env.VELA_DESKTOP_PACKAGE_REPORT):path.join(output,'desktop-package-acceptance.json');
 const publicEntryPoints=['@vela/device','@vela/device/client','@vela/device/protocol','@vela/device/selectors','@vela/device/integration','@vela/device/cli','@vela/wright','@vela/wright/strategy'];
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -122,8 +122,6 @@ async function main(){
   const wdaRunner=path.join(nativeRoot,'ios-wda/simulator/Products/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app/WebDriverAgentRunner-Runner');
   const wdaArchitectures=await binaryArchitectures(wdaRunner);
   if(!wdaArchitectures.includes('arm64'))fail(`simulator WDA runner has no arm64 slice: ${wdaArchitectures.join(', ')}`);
-  if(packagedFiles.some(item=>item.path.startsWith('ios-helper/')))fail('retired iOS simulator helper is still packaged');
-  if(packagedFiles.some(item=>item.path.startsWith('harmony-runner/')))fail('experimental Harmony HAP is packaged');
   const filesManifest=JSON.parse(await readFile(path.join(nativeRoot,'app-files/manifest.json'),'utf8'));
   if(filesManifest.protocol!==1||filesManifest.gateProtocol!==1||filesManifest.kind!=='vela-app-files')fail('packaged App files manifest/gate protocol is missing');
   for(const key of ['darwin-arm64','linux-arm64','linux-amd64']){
@@ -133,8 +131,7 @@ async function main(){
   check('packaged-native-inventory-and-provenance',{files:packagedFiles.length,androidApkSha256:android.sha256,wdaXctestrun:xctestrun,wdaArchitectures});
 
   const archivePaths=asar.listPackage(appAsar).map(normalizeArchivePath);
-  if(archivePaths.some(name=>/^node_modules\/@vela\/device\/dist\/harmony-runner\./.test(name)))fail('experimental Harmony TestKit bridge is in the product archive');
-  if(archivePaths.some(name=>/^node_modules\/@vela\/device\/(experimental-dist|src)(\/|$)/.test(name)))fail('Vela device source or experiment build is in the product archive');
+  if(archivePaths.some(name=>/^node_modules\/@vela\/device\/src(\/|$)/.test(name)))fail('Vela device source is in the product archive');
   const requiredArchiveFiles=['package.json','electron/main.cjs','dist/network.js','dist/store.js','node_modules/@vela/device/package.json','node_modules/@vela/wright/package.json'];
   for(const required of requiredArchiveFiles)if(!archivePaths.includes(required))fail(`app.asar is missing ${required}`);
   const packagedPublicEntryPoints=[];
@@ -152,13 +149,11 @@ async function main(){
   for(const name of archivePaths)if(forbidden(name))fail(`physical-device product or signing material is in app.asar: ${name}`);
   const packagedMain=asar.extractFile(appAsar,'electron/main.cjs').toString('utf8');
   if(!packagedMain.includes("path.join(process.resourcesPath,'native-assets')")||!packagedMain.includes("path.join(__dirname,'../packages/device/assets')")||!packagedMain.includes('process.env.VELA_DEVICE_ASSETS??=')||!packagedMain.includes("process.env.VELA_HELPER_APK=path.join(process.env.VELA_DEVICE_ASSETS,'vela-helper.apk')")||!packagedMain.includes("path.join(process.resourcesPath,'bin','vela-network')"))fail('packaged Electron main does not use the canonical native-assets root and separate Go worker path');
-  if(packagedMain.includes('VELA_IOS_HELPER_PRODUCTS='))fail('packaged Electron main overrides the canonical iOS-helper asset root');
   const asarBytes=await readFile(appAsar);
   check('app-asar-layout',{entries:archivePaths.length,sha256:hash(asarBytes),requiredModules:publicEntryPoints,publicExportsMatchPackageManifests:true,nativeAssetsOutsideAsar:true,canonicalMainPath:true});
 
   const resourcesFiles=await walk(resources,'packaged app resources');
   for(const item of resourcesFiles)if(forbidden(item.path))fail(`physical-device product or signing material is in app resources: ${item.path}`);
-  if(resourcesFiles.some(item=>item.path.startsWith('bin/ios-helper/Products/')))fail('physical-device/helper products were copied to Resources/bin');
   if(resourcesFiles.some(item=>item.path.startsWith('native-assets/ios-wda/physical/')))fail('physical WDA products are packaged');
   check('physical-products-and-signing-material-excluded',{resourcesFiles:resourcesFiles.length,checkedAsarEntries:archivePaths.length});
 
