@@ -1,7 +1,7 @@
 import path from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
 import {XMLParser} from 'fast-xml-parser';
-import type {SourceDocument,SourceTopic} from './contracts.js';
+import type {SourceDocument,SourceTopic} from '@vela/wright';
 
 const many=(value:any):any[]=>value===undefined?[]:Array.isArray(value)?value:[value];
 const parser=new XMLParser({ignoreAttributes:false,attributeNamePrefix:'',parseTagValue:false,parseAttributeValue:false,trimValues:false,processEntities:true,htmlEntities:false});

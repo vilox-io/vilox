@@ -5,14 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import {ObservationUnavailableError, type Driver} from '@vela/device/integration';
 import type {Action, Device, Observation} from '@vela/device/protocol';
-import {RunCoordinator, type DeviceProvider, type TrafficProvider} from '../automation.js';
-import {ProjectSchema, RunSpecSchema, TestPlanSchema, type NetworkObservation} from '../contracts.js';
+import {GenericTestProfile, RunCoordinator, type DeviceProvider, type TrafficProvider} from '@vela/wright';
+import {ProjectSchema, RunSpecSchema, TestPlanSchema, type NetworkObservation} from '@vela/wright';
 import {Store} from '../store.js';
 
 const device: Device = {id: 'android_physical', name: 'Android phone', platform: 'android', kind: 'physical', status: 'device'};
 const now = () => new Date().toISOString();
 function observation(sequence: number): Observation {
-  return {id: `obs_${sequence}`, deviceId: device.id, at: now(), width: 1080, height: 2400, appId: 'tv.danmaku.bili', screenshot: Buffer.from(`png-${sequence}`).toString('base64'), tree: '<tree/>', treeFormat: 'xml', treeComplete: true, treeSource: 'fixture', elements: [{id: 'button', text: 'Go', description: '', resourceId: 'go', className: 'Button', clickable: true, visible: true, enabled: true, bounds: [100, 100, 400, 300]}]};
+  return {id: `obs_${sequence}`, deviceId: device.id, at: now(), width: 1080, height: 2400, appId: 'com.example.demo', screenshot: Buffer.from(`png-${sequence}`).toString('base64'), tree: '<tree/>', treeFormat: 'xml', treeComplete: true, treeSource: 'fixture', elements: [{id: 'button', text: 'Go', description: '', resourceId: 'go', className: 'Button', clickable: true, visible: true, enabled: true, bounds: [100, 100, 400, 300]}]};
 }
 class FakeDriver implements Driver {
   readonly device = device;
@@ -45,9 +45,10 @@ class FakeTraffic implements TrafficProvider {
   async snapshot() { return this.value; }
   async close() { this.closed++; }
 }
-const project = ProjectSchema.parse({id: 'bilibili_android', name: 'Bilibili', appId: 'tv.danmaku.bili', platform: 'android', maxActions: 10, timeoutSeconds: 60, updatedAt: now()});
+const profile = new GenericTestProfile();
+const project = ProjectSchema.parse({id: 'generic_android', name: 'Generic App', appId: 'com.example.demo', platform: 'android', profileId: 'generic', maxActions: 10, timeoutSeconds: 60, updatedAt: now()});
 function plan(action: any, check: any) {
-  return TestPlanSchema.parse({id: 'plan_one', requestId: 'request_one', projectId: project.id, project: {appId: project.appId, platform: project.platform, businessProfile: project.businessProfile}, title: 'Plan', sourceHash: 'a'.repeat(64), createdAt: now(), cases: [{id: 'case_one', title: 'Case', goal: 'Goal', preconditions: [], constraints: [], unresolved: [], sourceIds: [], steps: [{id: 'step_one', title: 'Step', action}], checks: [check]}]});
+  return TestPlanSchema.parse({id: 'plan_one', requestId: 'request_one', projectId: project.id, project: {appId: project.appId, platform: project.platform, profileId: project.profileId}, title: 'Plan', sourceHash: 'a'.repeat(64), createdAt: now(), cases: [{id: 'case_one', title: 'Case', goal: 'Goal', preconditions: [], constraints: [], unresolved: [], sourceIds: [], steps: [{id: 'step_one', title: 'Step', action}], checks: [check]}]});
 }
 function spec(testPlan: ReturnType<typeof plan>, network = false) {
   return RunSpecSchema.parse({id: 'run_one', projectId: project.id, planId: testPlan.id, caseIds: testPlan.cases.map(testCase => testCase.id), deviceId: device.id, appId: project.appId, platform: 'android', captureNetwork: network, restartApp: true, captureVideo: false, timeoutMs: 60000, maxActions: 10, createdAt: now()});
@@ -59,7 +60,7 @@ await test('RunCoordinator produces a passing report and releases every owned re
   const driver = new FakeDriver(); const devices = new FakeDevices(driver);
   const testPlan = plan({type: 'observe', screenshot: true, tree: true}, {id: 'foreground', kind: 'foreground', description: 'foreground', target: project.appId, expected: project.appId});
   try {
-    const report = await new RunCoordinator(store, {deviceProvider: devices}).run(spec(testPlan), project, testPlan);
+    const report = await new RunCoordinator(store, profile, {deviceProvider: devices}).run(spec(testPlan), project, testPlan);
     assert.equal(report.verdict, 'passed');
     assert.equal(devices.acquired, 1); assert.equal(devices.released, 1); assert.equal(driver.closes, 1);
     const attempt: any = await store.get('run-attempts', report.attemptId);
@@ -72,7 +73,7 @@ await test('launch readiness retries observation only and does not dispatch an a
   const driver = new FakeDriver(false, 2); const devices = new FakeDevices(driver);
   const testPlan = plan({type: 'observe', screenshot: true, tree: true}, {id: 'foreground', kind: 'foreground', description: 'foreground', target: project.appId, expected: project.appId});
   try {
-    const report = await new RunCoordinator(store, {deviceProvider: devices}).run(spec(testPlan), project, testPlan);
+    const report = await new RunCoordinator(store, profile, {deviceProvider: devices}).run(spec(testPlan), project, testPlan);
     assert.equal(report.verdict, 'passed');
     assert.equal(driver.acts, 0);
   } finally { store.close(); await rm(root, {recursive: true, force: true}); }
@@ -82,10 +83,10 @@ await test('a frozen plan cannot run after the project App identity changes', as
   const {root, store} = await workspace();
   const driver = new FakeDriver(); const devices = new FakeDevices(driver);
   const testPlan = plan({type: 'observe', screenshot: true, tree: true}, {id: 'foreground', kind: 'foreground', description: 'foreground', target: project.appId, expected: project.appId});
-  const changed = ProjectSchema.parse({...project, appId: 'tv.danmaku.bili.changed', updatedAt: now()});
+  const changed = ProjectSchema.parse({...project, appId: 'com.example.changed', updatedAt: now()});
   const changedSpec = RunSpecSchema.parse({...spec(testPlan), appId: changed.appId});
   try {
-    await assert.rejects(new RunCoordinator(store, {deviceProvider: devices}).run(changedSpec, changed, testPlan), /Project identity changed/);
+    await assert.rejects(new RunCoordinator(store, profile, {deviceProvider: devices}).run(changedSpec, changed, testPlan), /Project identity changed/);
     assert.equal(devices.acquired, 0);
   } finally { store.close(); await rm(root, {recursive: true, force: true}); }
 });
@@ -95,7 +96,7 @@ await test('WebView steps resolve a frozen URL to one runtime target before muta
   const driver = new FakeDriver(); const devices = new FakeDevices(driver);
   const testPlan = plan({type: 'webview', action: {type: 'click', targetUrl: 'https://example.test/page', expectedUrl: 'https://example.test/page', selector: '#submit'}}, {id: 'foreground', kind: 'foreground', description: 'foreground', target: project.appId, expected: project.appId});
   try {
-    const report = await new RunCoordinator(store, {deviceProvider: devices}).run(spec(testPlan), project, testPlan);
+    const report = await new RunCoordinator(store, profile, {deviceProvider: devices}).run(spec(testPlan), project, testPlan);
     assert.equal(report.verdict, 'passed');
     assert.deepEqual(driver.webviews, [{type: 'list'}, {type: 'click', expectedUrl: 'https://example.test/page', selector: '#submit', targetId: 'runtime-target'}]);
   } finally { store.close(); await rm(root, {recursive: true, force: true}); }
@@ -107,7 +108,7 @@ await test('unknown action outcome is attempted once and never replayed', async 
   const first = plan({type: 'tap', selector: {resourceId: 'go'}, timeoutMs: 1000}, {id: 'visible', kind: 'ui_element', description: 'button exists', elementSelector: {resourceId: 'go'}, expected: true});
   const testPlan = TestPlanSchema.parse({...first, cases: [...first.cases, {...first.cases[0]!, id: 'case_two', steps: [{id: 'observe_two', title: 'Observe', action: {type: 'observe', screenshot: true, tree: true}}]}]});
   try {
-    const report = await new RunCoordinator(store, {deviceProvider: devices}).run(spec(testPlan), project, testPlan);
+    const report = await new RunCoordinator(store, profile, {deviceProvider: devices}).run(spec(testPlan), project, testPlan);
     assert.equal(driver.acts, 1);
     assert.equal(driver.launches, 1);
     assert.equal(report.verdict, 'inconclusive');
@@ -122,9 +123,9 @@ await test('incomplete network evidence cannot produce a passing verdict', async
   const {root, store} = await workspace();
   const driver = new FakeDriver(); const devices = new FakeDevices(driver);
   const traffic = new FakeTraffic({flows: [], inflight: 1, droppedFlows: 0, observedRequestsComplete: false});
-  const testPlan = plan({type: 'observe', screenshot: false, tree: true}, {id: 'network', kind: 'network_count', description: 'one request', target: 'app.bilibili.com/x/v2/feed/index', expected: 1, operator: 'equals'});
+  const testPlan = plan({type: 'observe', screenshot: false, tree: true}, {id: 'network', kind: 'network_count', description: 'one request', target: 'api.example.test/items', expected: 1, operator: 'equals'});
   try {
-    const report = await new RunCoordinator(store, {deviceProvider: devices, trafficFactory: () => traffic}).run(spec(testPlan, true), project, testPlan);
+    const report = await new RunCoordinator(store, profile, {deviceProvider: devices, trafficFactory: () => traffic}).run(spec(testPlan, true), project, testPlan);
     assert.equal(report.verdict, 'inconclusive');
     const evidence: any = await store.get('evidence-bundles', report.evidenceBundleId);
     assert.equal(evidence.completeness.network, 'partial');

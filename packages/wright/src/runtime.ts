@@ -8,12 +8,12 @@ import {
   type Driver,
 } from '@vela/device/integration';
 import type {Action, Device, Observation} from '@vela/device/protocol';
-import {bindChecks} from './check-bindings.js';
 import {
   CaseSchema,
   EvidenceBundleSchema,
   RunAttemptSchema,
   RunSpecSchema,
+  TestStepSchema,
   TestPlanSchema,
   TestReportSchema,
   aggregate,
@@ -33,13 +33,13 @@ import {
   type TestReport,
   type TestRequest,
   type TestStep,
+  type StepAction,
 } from './contracts.js';
-import {NetworkWorker} from './network.js';
-import {evaluate} from './oracles.js';
-import {AndroidProxyLease, type ProxyTransport} from './proxy-lease.js';
 import {validateScenario} from './scenarios.js';
-import {digest, id, Store} from './store.js';
-import type {ModelProvider} from './model.js';
+import {digest, id} from './identity.js';
+import {evaluate} from './verdict.js';
+import type {PlanningModel} from './model.js';
+import type {TestProfile} from './profile.js';
 
 export interface ArtifactStore {
   file(...parts: string[]): string;
@@ -72,87 +72,44 @@ export interface TrafficProvider {
   close(): Promise<void>;
 }
 
-export class GoTrafficProvider implements TrafficProvider {
-  private readonly worker: NetworkWorker;
-  private lease?: AndroidProxyLease;
-  constructor(
-    private readonly store: Store,
-    private readonly attemptId: string,
-    private readonly device: Device,
-    private readonly driver: Driver,
-    private readonly project: Project,
-    private readonly scenario?: Scenario,
-  ) {
-    if (device.platform !== 'android') throw new Error('Network capture is currently supported only on Android');
-    this.worker = new NetworkWorker(store, attemptId);
-  }
-
-  async start() {
-    if (this.scenario) await this.worker.activate(this.scenario, this.project.schemaPath);
-    else await this.worker.start();
-    if (!this.worker.info) throw new Error('Network worker did not publish a proxy address');
-    const lease = new AndroidProxyLease(this.store, this.device, this.driver as unknown as ProxyTransport);
-    await lease.attach(this.attemptId, this.worker.info.proxy);
-    this.lease = lease;
-  }
-
-  snapshot() { return this.worker.snapshot(); }
-
-  async close() {
-    const errors: unknown[] = [];
-    if (this.lease) {
-      try { await this.lease.restore(); } catch (error) { errors.push(error); }
-      this.lease = undefined;
-    }
-    try { await this.worker.stop(); } catch (error) { errors.push(error); }
-    if (errors.length) throw new AggregateError(errors, 'Traffic cleanup failed');
-  }
-}
-
-export class BilibiliAdapter {
-  assertProject(project: Project) {
-    if (project.businessProfile !== 'bilibili') throw new Error('Vela currently accepts only Bilibili verification projects');
-  }
-
-  compileScenario(project: Project, plan: TestPlan, selectedCases: TestCase[], scenario?: Scenario) {
-    this.assertProject(project);
-    if (!scenario) {
-      if (selectedCases.some(testCase => testCase.checks.some(check => check.requiresMock || check.ruleRef === 'scenario'))) throw new Error('Selected cases require a frozen Bilibili fixture scenario');
-      return selectedCases;
-    }
-    if (project.platform !== 'android') throw new Error('Bilibili traffic fixtures are currently executable only on Android');
-    validateScenario(scenario);
-    if (scenario.projectId !== project.id) throw new Error('Scenario belongs to another project');
-    if (!scenario.caseIds.length) throw new Error('Scenario must explicitly bind its test cases');
-    for (const testCase of selectedCases) if (!scenario.caseIds.includes(testCase.id)) throw new Error(`Scenario is not bound to case ${testCase.id}`);
-    return selectedCases.map(testCase => CaseSchema.parse({...testCase, checks: bindChecks(testCase.checks, scenario)}));
-  }
-}
-
 export class FixtureCompiler {
-  constructor(private readonly adapter = new BilibiliAdapter()) {}
+  constructor(private readonly profile: TestProfile) {}
   compile(project: Project, plan: TestPlan, caseIds: string[], scenario?: Scenario) {
+    this.profile.validateProject(project);
     const selected = caseIds.map(caseId => {
       const testCase = plan.cases.find(candidate => candidate.id === caseId);
       if (!testCase) throw new Error(`Plan does not contain case ${caseId}`);
+      this.profile.validateCase(testCase);
       return testCase;
     });
     if (new Set(caseIds).size !== caseIds.length) throw new Error('RunSpec contains duplicate case IDs');
-    return this.adapter.compileScenario(project, plan, selected, scenario);
+    if (!scenario) {
+      if (selected.some(testCase => testCase.checks.some(check => check.requiresMock || check.ruleRef === 'scenario'))) throw new Error('Selected cases require a frozen fixture scenario');
+      return selected.map(testCase => CaseSchema.parse({...testCase, checks: this.profile.bindChecks(testCase.checks, undefined)}));
+    }
+    if (project.platform !== 'android') throw new Error('Traffic fixtures are currently executable only on Android');
+    validateScenario(scenario);
+    this.profile.validateScenario(scenario);
+    if (scenario.projectId !== project.id) throw new Error('Scenario belongs to another project');
+    if (!scenario.caseIds.length) throw new Error('Scenario must explicitly bind its test cases');
+    for (const testCase of selected) if (!scenario.caseIds.includes(testCase.id)) throw new Error(`Scenario is not bound to case ${testCase.id}`);
+    return selected.map(testCase => CaseSchema.parse({...testCase, checks: this.profile.bindChecks(testCase.checks, scenario)}));
   }
 }
 
 export class TestPlanner {
-  constructor(private readonly provider?: ModelProvider) {}
+  constructor(private readonly profile: TestProfile, private readonly provider?: PlanningModel) {}
 
   async plan(project: Project, request: TestRequest, sources: SourceDocument[] = [], signal?: AbortSignal): Promise<TestPlan> {
     if (request.projectId !== project.id) throw new Error('Request belongs to another project');
+    this.profile.validateProject(project);
     const cases = request.cases?.map(testCase => CaseSchema.parse(testCase))
       ?? await this.provider?.plan(project, request, sources, signal)
       ?? (() => { throw new Error('A prose request needs an explicitly configured ModelProvider'); })();
     if (!cases.length) throw new Error('Test plan contains no cases');
     const allowedSources = new Set(request.sourceIds);
     for (const testCase of cases) {
+      this.profile.validateCase(testCase);
       if (testCase.platform && testCase.platform !== project.platform) throw new Error(`Case ${testCase.id} targets ${testCase.platform}, not project platform ${project.platform}`);
       if (testCase.sourceIds.some(sourceId => !allowedSources.has(sourceId)) || testCase.checks.some(check => check.sourceIds.some(sourceId => !allowedSources.has(sourceId)))) throw new Error(`Case ${testCase.id} references a source outside this request`);
       if (testCase.preconditions.length || testCase.unresolved.length) {
@@ -164,7 +121,7 @@ export class TestPlanner {
       id: id('plan'),
       requestId: request.id,
       projectId: project.id,
-      project: {appId: project.appId, platform: project.platform, businessProfile: project.businessProfile},
+      project: {appId: project.appId, platform: project.platform, profileId: project.profileId},
       title: request.title,
       cases,
       sourceHash: digest({title: request.title, goal: request.goal, constraints: request.constraints, sources: sources.map(source => ({name: source.name, hash: source.hash})), cases}),
@@ -241,12 +198,14 @@ export class EvidenceCollector {
 }
 
 export class VerdictEngine {
+  constructor(private readonly profile: TestProfile) {}
+  needsNetwork(check: Check) { return this.profile.needsNetwork(check); }
   evaluate(check: Check, observation: Observation | undefined, network: NetworkObservation | undefined): CheckResult {
-    return evaluate(check, observation, network);
+    return this.profile.evaluate(check, observation, network) ?? evaluate(check, observation, network);
   }
 }
 
-class UnknownActionOutcomeError extends Error {
+export class UnknownActionOutcomeError extends Error {
   constructor(message: string, options?: ErrorOptions) { super(message, options); this.name = 'UnknownActionOutcomeError'; }
 }
 
@@ -279,6 +238,20 @@ export class CaseExecutor {
         await new Promise(resolve => setTimeout(resolve, 100));
       }
     }
+  }
+
+  get actionCount() { return this.actions; }
+
+  async start(deadline: number, restartApp = this.spec.restartApp, caseId?: string) {
+    const launched = await this.driver.launch(this.spec.appId, restartApp);
+    await this.collector.action('app_launched', {...(caseId ? {caseId} : {}), appId: this.spec.appId, result: launched ?? null});
+    const observation = await this.observeAfterLaunch(deadline);
+    if (observation.appId !== this.spec.appId) throw new ActionRejectedError(`Foreground App is ${observation.appId || '(unknown)'}, expected ${this.spec.appId}`);
+    return observation;
+  }
+
+  async performAction(id: string, title: string, action: StepAction, current: Observation | undefined, deadline: number) {
+    return this.perform(TestStepSchema.parse({id, title, action}), current, deadline);
   }
 
   private async dispatch(action: Action, observed: Observation, step: TestStep) {
@@ -372,7 +345,7 @@ export class CaseExecutor {
   private async evaluateChecks(checks: Check[], observation: Observation | undefined, existing: Map<string, CheckResult>) {
     const delay = Math.max(0, ...checks.map(check => check.window?.minDurationMs ?? 0));
     if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-    const needsNetwork = checks.some(check => !['ui_text', 'ui_element', 'ui_geometry', 'foreground', 'visual'].includes(check.kind));
+    const needsNetwork = checks.some(check => this.verdicts.needsNetwork(check));
     const network = needsNetwork ? await this.traffic?.snapshot() : undefined;
     let visualObservation = observation;
     if (checks.some(check => check.kind === 'visual') && !visualObservation?.screenshot) visualObservation = await this.observe({screenshot: true, tree: false});
@@ -398,10 +371,7 @@ export class CaseExecutor {
     const checkResults = new Map<string, CheckResult>();
     let current: Observation | undefined;
     try {
-      const launched = await this.driver.launch(this.spec.appId, this.spec.restartApp);
-      await this.collector.action('app_launched', {caseId: testCase.id, appId: this.spec.appId, result: launched ?? null});
-      current = await this.observeAfterLaunch(deadline);
-      if (current.appId !== this.spec.appId) throw new ActionRejectedError(`Foreground App is ${current.appId || '(unknown)'}, expected ${this.spec.appId}`);
+      current = await this.start(deadline, this.spec.restartApp, testCase.id);
       for (const step of testCase.steps) {
         current = await this.perform(step, current, deadline);
         const checkpoints = testCase.checks.filter(check => check.phase === 'after_step' && check.afterStepId === step.id);
@@ -463,7 +433,7 @@ export interface RunCoordinatorOptions {
   fixtureCompiler?: FixtureCompiler;
   verdictEngine?: VerdictEngine;
   reportBuilder?: ReportBuilder;
-  trafficFactory?: (store: Store, attemptId: string, device: Device, driver: Driver, project: Project, scenario?: Scenario) => TrafficProvider;
+  trafficFactory?: (store: ArtifactStore, attemptId: string, device: Device, driver: Driver, project: Project, scenario?: Scenario) => TrafficProvider;
 }
 
 export class RunCoordinator {
@@ -471,20 +441,21 @@ export class RunCoordinator {
   private readonly fixtureCompiler: FixtureCompiler;
   private readonly verdictEngine: VerdictEngine;
   private readonly reportBuilder: ReportBuilder;
-  private readonly trafficFactory: NonNullable<RunCoordinatorOptions['trafficFactory']>;
+  private readonly trafficFactory?: RunCoordinatorOptions['trafficFactory'];
 
-  constructor(private readonly store: Store, options: RunCoordinatorOptions = {}) {
+  constructor(private readonly store: ArtifactStore, private readonly profile: TestProfile, options: RunCoordinatorOptions = {}) {
     this.deviceProvider = options.deviceProvider ?? new LocalDeviceProvider();
-    this.fixtureCompiler = options.fixtureCompiler ?? new FixtureCompiler();
-    this.verdictEngine = options.verdictEngine ?? new VerdictEngine();
+    this.fixtureCompiler = options.fixtureCompiler ?? new FixtureCompiler(profile);
+    this.verdictEngine = options.verdictEngine ?? new VerdictEngine(profile);
     this.reportBuilder = options.reportBuilder ?? new ReportBuilder();
-    this.trafficFactory = options.trafficFactory ?? ((...args) => new GoTrafficProvider(...args));
+    this.trafficFactory = options.trafficFactory;
   }
 
   async run(input: RunSpec, project: Project, plan: TestPlan, scenario?: Scenario, baseline?: TestReport): Promise<TestReport> {
     const spec = RunSpecSchema.parse(input);
     if (spec.projectId !== project.id || spec.planId !== plan.id || plan.projectId !== project.id) throw new Error('RunSpec project/plan identity mismatch');
-    if (plan.project.appId !== project.appId || plan.project.platform !== project.platform || plan.project.businessProfile !== project.businessProfile) throw new Error('Project identity changed after the TestPlan was frozen');
+    this.profile.validateProject(project);
+    if (plan.project.appId !== project.appId || plan.project.platform !== project.platform || plan.project.profileId !== project.profileId) throw new Error('Project identity changed after the TestPlan was frozen');
     if (spec.appId !== project.appId || spec.platform !== project.platform) throw new Error('RunSpec App identity differs from the project');
     if (Boolean(spec.scenarioId) !== Boolean(scenario) || scenario && spec.scenarioId !== scenario.id) throw new Error('RunSpec scenario identity mismatch');
     if (scenario && !spec.captureNetwork) throw new Error('Fixture scenarios require explicit network capture');
@@ -526,6 +497,7 @@ export class RunCoordinator {
       } else collector.warn('Platform driver does not expose installed build identity');
       if (spec.captureNetwork) {
         if (networkSupported) {
+          if (!this.trafficFactory) throw new Error('No TrafficProvider is configured for this Vela host');
           traffic = this.trafficFactory(this.store, attempt.id, selected, driver, project, scenario);
           await traffic.start();
         } else collector.warn(`${selected.platform} network capture is unsupported; network checks cannot pass`);

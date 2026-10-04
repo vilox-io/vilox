@@ -9,6 +9,8 @@ export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.met
  helper:process.env.VELA_HELPER_APK??path.resolve(dist,'../bin/vela-helper.apk'),
 },packageDirectories:Record<string,string>={
   device:path.dirname(fileURLToPath(import.meta.resolve('@vela/device'))),
+  wright:path.dirname(fileURLToPath(import.meta.resolve('@vela/wright'))),
+  profileBilibili:path.dirname(fileURLToPath(import.meta.resolve('@vela/profile-bilibili'))),
 }){
  const hash=createHash('sha256');
  async function walk(directory:string,relative=''){

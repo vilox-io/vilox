@@ -6,17 +6,14 @@ import (
 	"compress/zlib"
 	"crypto/rand"
 	"crypto/tls"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
-	"vela.local/network/providers/bilibili"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -29,7 +26,6 @@ type Rule struct {
 	SchemaHash    string                     `json:"schemaHash,omitempty"`
 	Patches       []PBPatch                  `json:"patches,omitempty"`
 	Mode          string                     `json:"mode,omitempty"`
-	BiliStatus    int64                      `json:"biliStatus,omitempty"`
 	ID            string                     `json:"id"`
 	Host          string                     `json:"host"`
 	Path          string                     `json:"path"`
@@ -48,39 +44,6 @@ type Rule struct {
 	encoded       []byte
 }
 
-var testMarkerPattern = regexp.MustCompile(`^vela-[a-zA-Z0-9-]{8,80}$`)
-
-func validTestMarker(marker string) bool { return testMarkerPattern.MatchString(marker) }
-
-func onlyTestMarkerUploads(wire []byte, encoding, marker string) (bool, error) {
-	decoded, err := decode(nil, false, "", wire, encoding, true)
-	if err != nil {
-		return false, err
-	}
-	value, err := decodeJSONValue(decoded)
-	if err != nil {
-		return false, err
-	}
-	root, ok := value.(map[string]any)
-	if !ok {
-		return false, fmt.Errorf("wise request is not an object")
-	}
-	uploads, ok := root["uploads"].([]any)
-	if !ok || len(uploads) == 0 {
-		return false, fmt.Errorf("wise uploads are unavailable")
-	}
-	for _, raw := range uploads {
-		upload, ok := raw.(map[string]any)
-		if !ok {
-			return false, fmt.Errorf("wise upload is not an object")
-		}
-		if upload["ad_cb"] != marker {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
 func disjointQueryFields(a, b map[string]string) bool {
 	for key, value := range a {
 		if other, ok := b[key]; ok && other != value {
@@ -90,8 +53,13 @@ func disjointQueryFields(a, b map[string]string) bool {
 	return false
 }
 
+func standardMode(mode string) bool {
+	return mode == "" || mode == "replace" || mode == "overlay" || mode == "pb_patch" || mode == "json_patch"
+}
+
 type Scene struct {
 	ID          string   `json:"id"`
+	ProfileID   string   `json:"profileId"`
 	Rules       []Rule   `json:"rules"`
 	StrictHosts []string `json:"strictHosts"`
 }
@@ -148,6 +116,8 @@ type Service struct {
 	interceptionFailures        []InterceptionFailure
 	interceptionOverflow        *InterceptionFailure
 	droppedInterceptionFailures int
+	profiles                    map[string]ProtocolProfile
+	profile                     ProtocolProfile
 }
 type transaction struct {
 	overlay         *Rule
@@ -157,6 +127,7 @@ type transaction struct {
 	grpc            bool
 	method          string
 	requestEncoding string
+	profile         ProtocolProfile
 }
 type captureReader struct {
 	source    io.ReadCloser
@@ -196,8 +167,14 @@ func (r *captureReader) Close() error {
 	r.finish(fmt.Errorf("body closed before observed EOF"))
 	return e
 }
-func NewService(ca tls.Certificate) *Service {
-	s := &Service{captureLimit: 1 << 20}
+func NewService(ca tls.Certificate, profiles ...ProtocolProfile) *Service {
+	generic := GenericProtocolProfile{}
+	s := &Service{captureLimit: 1 << 20, profiles: map[string]ProtocolProfile{generic.ID(): generic}, profile: generic}
+	for _, profile := range profiles {
+		if profile != nil {
+			s.profiles[profile.ID()] = profile
+		}
+	}
 	p := goproxy.NewProxyHttpServer()
 	p.Logger = interceptionLogger{service: s, delegate: p.Logger}
 	p.AllowHTTP2 = true
@@ -247,6 +224,10 @@ func (s *Service) Activate(scene Scene) error {
 	if s.inflight > 0 {
 		return fmt.Errorf("%d requests still active", s.inflight)
 	}
+	profile, ok := s.profiles[scene.ProfileID]
+	if !ok || scene.ProfileID == "" {
+		return fmt.Errorf("unknown or missing protocol profile %q", scene.ProfileID)
+	}
 	// Validate a private copy; failed activation must not mutate the active scene.
 	scene.Rules = append([]Rule(nil), scene.Rules...)
 	seen := map[string]bool{}
@@ -274,38 +255,40 @@ func (s *Service) Activate(scene Scene) error {
 			}
 			r.Patches[j].Value = value
 		}
-		if r.Mode != "" && r.Mode != "replace" && r.Mode != "overlay" && r.Mode != "pb_patch" && r.Mode != "json_patch" && r.Mode != "event_ack" {
+		profileMode, err := profile.ValidateRule(*r, s.Registry)
+		if err != nil {
+			return fmt.Errorf("%s profile rule: %w", r.ID, err)
+		}
+		if !standardMode(r.Mode) && !profileMode {
 			return fmt.Errorf("unsupported mock mode")
 		}
-		if r.Mode != "event_ack" && r.Marker != "" {
+		if !profileMode && r.Marker != "" {
 			return fmt.Errorf("test marker is only valid for event acknowledgement")
 		}
-		if r.Mode == "overlay" && (r.Protocol != "json" || len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200)) {
+		if r.Mode == "overlay" && (r.Protocol != "json" || len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200)) {
 			return fmt.Errorf("overlay supports JSON body only, preserving upstream response properties")
 		}
 		if r.Mode == "pb_patch" {
 			if r.Protocol != "grpc" || len(r.RequestFields) == 0 || r.SchemaHash == "" || s.Registry == nil || r.SchemaHash != s.Registry.Hash {
 				return fmt.Errorf("PB patch requires matching schema and unary request identity")
 			}
-			if len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) {
+			if len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) {
 				return fmt.Errorf("PB patch preserves upstream response properties")
 			}
-			if err := validatePatches(r.Patches); err != nil {
+			if err := validatePatches(r.Patches, profile); err != nil {
 				return err
 			}
 		} else if r.Mode == "json_patch" {
-			if r.Protocol != "json" || len(r.RequestFields) > 0 || r.SchemaHash != "" || len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) {
+			if r.Protocol != "json" || len(r.RequestFields) > 0 || r.SchemaHash != "" || len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) {
 				return fmt.Errorf("JSON patch requires JSON and preserves upstream response properties")
 			}
-			if err := validatePatches(r.Patches); err != nil {
+			if err := validatePatches(r.Patches, profile); err != nil {
 				return err
 			}
-		} else if r.Mode == "event_ack" {
-			if r.Host != "cm.bilibili.com" || (r.Path != "/cm/api/fees/wise" && r.Path != "/cm/api/conversion/mobile/v2") || r.Method != "POST" || r.Protocol != "json" || !validTestMarker(r.Marker) || len(r.QueryFields) > 0 || len(r.RequestFields) > 0 || len(r.Headers) > 0 || len(r.Trailers) > 0 || len(r.Patches) > 0 || r.SchemaHash != "" || r.DelayMS != 0 || r.BiliStatus != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) || string(r.Body) != `{"code":0}` {
-				return fmt.Errorf("event acknowledgement requires exact wise/mobile endpoint, test marker and code 0")
-			}
 		} else if len(r.Patches) > 0 || r.Marker != "" {
-			return fmt.Errorf("PB patch metadata requires pb_patch mode")
+			if !profileMode {
+				return fmt.Errorf("PB patch metadata requires pb_patch mode")
+			}
 		}
 		if r.SchemaHash != "" && (r.Protocol != "grpc" || s.Registry == nil || r.SchemaHash != s.Registry.Hash) {
 			return fmt.Errorf("rule schema hash does not match the active protobuf descriptor")
@@ -352,26 +335,6 @@ func (s *Service) Activate(scene Scene) error {
 		} else {
 			return fmt.Errorf("unsupported protocol")
 		}
-		if r.BiliStatus != 0 {
-			if r.Protocol != "grpc" {
-				return fmt.Errorf("biliStatus requires a gRPC rule")
-			}
-			body, _ := json.Marshal(bilibili.ErrorBody(r.BiliStatus))
-			encoded, e := s.Registry.EncodeMessage("bilibili.rpc.Status", body)
-			if e != nil {
-				return fmt.Errorf("business status: %w", e)
-			}
-			r.GRPCStatus = bilibili.ErrorStatus(r.BiliStatus)
-			if r.Headers == nil {
-				r.Headers = map[string]string{}
-			}
-			if r.Trailers == nil {
-				r.Trailers = map[string]string{}
-			}
-			r.Headers["bili-status-code"] = fmt.Sprint(r.BiliStatus)
-			r.Trailers["grpc-status-details-bin"] = base64.StdEncoding.EncodeToString(encoded)
-			r.Trailers["grpc-message"] = fmt.Sprint(r.BiliStatus)
-		}
 		if len(r.RequestFields) > 0 {
 			if r.Protocol != "grpc" {
 				return fmt.Errorf("request-field matching currently requires unary gRPC")
@@ -391,6 +354,7 @@ func (s *Service) Activate(scene Scene) error {
 		}
 	}
 	s.scene = scene
+	s.profile = profile
 	s.flows = nil
 	s.flowIDs = nil
 	s.dropped = 0
@@ -404,6 +368,7 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 	s.mu.Lock()
 	scene := s.scene
 	registry := s.Registry
+	profile := s.profile
 	f := &Flow{ID: randomID(), ScenarioID: scene.ID, Method: req.Method, URL: req.URL.String(), StartedAt: time.Now().UTC().Format(time.RFC3339Nano), RequestComplete: req.Body == nil || req.Body == http.NoBody, RequestHeaders: req.Header.Clone(), Protocol: req.Proto, ClientAddress: req.RemoteAddr}
 	if registry != nil {
 		f.SchemaHash = registry.Hash
@@ -412,13 +377,13 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 		s.flows = s.flows[1:]
 		s.dropped++
 	}
-	f.RequestMetadata = registry.DecodeMetadata(req.Header, bilibili.HeaderTypes)
+	f.RequestMetadata = registry.DecodeMetadata(req.Header, profile.MetadataTypes())
 	s.flows = append(s.flows, f)
 	s.flowIDs = append(s.flowIDs, f.ID)
 	s.persist(f)
 	s.inflight++
 	s.mu.Unlock()
-	tx := &transaction{flow: f, registry: registry, grpc: strings.Contains(req.Header.Get("Content-Type"), "application/grpc"), method: req.URL.Path, requestEncoding: req.Header.Get("grpc-encoding")}
+	tx := &transaction{flow: f, registry: registry, profile: profile, grpc: strings.Contains(req.Header.Get("Content-Type"), "application/grpc"), method: req.URL.Path, requestEncoding: req.Header.Get("grpc-encoding")}
 	if !tx.grpc {
 		tx.requestEncoding = req.Header.Get("Content-Encoding")
 	}
@@ -489,9 +454,10 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 				continue
 			}
 		}
-		if r.Mode == "event_ack" {
-			matched, err := onlyTestMarkerUploads(requestWire, tx.requestEncoding, r.Marker)
-			if err != nil || !matched {
+		if !standardMode(r.Mode) {
+			requestJSON, decodeErr := decode(nil, false, "", requestWire, tx.requestEncoding, true)
+			handled, matched, matchErr := tx.profile.MatchRule(r, requestJSON)
+			if decodeErr != nil || matchErr != nil || !handled || !matched {
 				continue
 			}
 		}
@@ -632,7 +598,7 @@ func (s *Service) response(res *http.Response, ctx *goproxy.ProxyCtx) *http.Resp
 		for key, values := range res.Trailer {
 			metadataHeaders[key] = values
 		}
-		f.ResponseMetadata = tx.registry.DecodeMetadata(metadataHeaders, bilibili.HeaderTypes)
+		f.ResponseMetadata = tx.registry.DecodeMetadata(metadataHeaders, tx.profile.MetadataTypes())
 		f.GRPCStatus = res.Trailer.Get("grpc-status")
 		if f.GRPCStatus == "" {
 			f.GRPCStatus = res.Header.Get("grpc-status")

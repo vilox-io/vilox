@@ -1,14 +1,18 @@
-# Bilibili verification profile
+# Bilibili profile verification
 
-Vela verifies Bilibili advertising behavior. Every case identifies the surface,
-preconditions, deterministic steps, fixed checks, platform, and required evidence.
+Load only when the selected Project has `profileId: "bilibili"`.
 
-Android scenarios are created from complete captured baselines and immutable local
-fixtures. PB baselines bind a descriptor hash and observed request identity. Wise
-exposure links require the response identity and subsequent complete uploads.
-Missing Mock hits block the case; incomplete traffic produces an inconclusive
-verdict.
+The Profile owns advertising placements, fixtures, local bapis snapshots,
+Bilibili protocol hooks and View/Feed exposure verdicts. Generic Vela projects
+must not contain Bilibili profile checks or custom patch operations.
 
-Use the same reviewed business intent across Android, iOS, and Harmony, while
-keeping platform-specific steps explicit. Never infer an unsupported platform
-result from another platform.
+Preserve descriptor hash, request identity, original-response occupancy guards,
+fixture hashes and fixed expected event counts. UI success, fixture construction,
+Mock hit and observed wise uploads are separate facts. Relevant TLS failures,
+incomplete flow archives, ambiguous identities and unsuccessful business replies
+make the result inconclusive or failed; empty capture never proves zero events.
+
+Android can combine UI, Network Mock and exposure evidence. iOS and HarmonyOS
+currently retain UI/business-state checks while network-dependent checks remain
+unsupported or inconclusive. Use the actual supplied Debug build and record its
+platform, device and package identity.

@@ -212,20 +212,6 @@ func (r *Registry) Decode(method string, data []byte, encoding string, request b
 	return json.Marshal(messages)
 }
 
-func (r *Registry) EncodeMessage(name string, body []byte) ([]byte, error) {
-	if r == nil {
-		return nil, fmt.Errorf("no schema loaded")
-	}
-	typ, err := r.Types.FindMessageByName(protoreflect.FullName(name))
-	if err != nil {
-		return nil, err
-	}
-	msg := typ.New().Interface()
-	if err = (protojson.UnmarshalOptions{Resolver: r.Types}).Unmarshal(body, msg); err != nil {
-		return nil, err
-	}
-	return proto.Marshal(msg)
-}
 func (r *Registry) DecodeMetadata(headers http.Header, types map[string]string) map[string]any {
 	out := map[string]any{}
 	for key, name := range types {

@@ -5,9 +5,7 @@ import {chmod,copyFile, mkdir, mkdtemp, readFile, realpath, rm} from 'node:fs/pr
 import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
-import type {Project} from './contracts.js';
-import {NetworkWorker} from './network.js';
-import {Store,id} from './store.js';
+import {id, type ArtifactStore, type Project} from '@vela/wright';
 
 const exec=promisify(execFile);
 const entries=[
@@ -29,7 +27,13 @@ export async function discoverGoblinRoot(explicit?:string){
 }
 
 /** Compile only the playback RPC and its dynamic Any types from a clean local bapis checkout. */
-export async function importLocalBapis(store:Store,project:Project,rootInput?:string){
+export interface SchemaWorker {
+ start(): Promise<unknown>;
+ call<T>(route:string, body?:unknown):Promise<T>;
+ stop():Promise<void>;
+}
+
+export async function importLocalBapis(store:ArtifactStore,project:Project,createWorker:()=>SchemaWorker,rootInput?:string){
  const root=await discoverGoblinRoot(rootInput);
  const bapis=await realpath(path.join(root,'bapis'));
  if(path.dirname(bapis)!==root)throw new Error('Goblin bapis checkout must be inside the selected installation');
@@ -40,7 +44,7 @@ export async function importLocalBapis(store:Store,project:Project,rootInput?:st
  const protoc=path.join(root,'protoc','protoc');
  const version=await command(protoc,['--version']);
  const temp=await mkdtemp(path.join(os.tmpdir(),'vela-bapis-'));
- let worker:NetworkWorker|undefined;let snapshot:Record<string,unknown>|undefined;let failure:unknown;
+ let worker:SchemaWorker|undefined;let snapshot:Record<string,unknown>|undefined;let failure:unknown;
  try{
   const generated=path.join(temp,'view-ad.pb');
   await command(protoc,[`--proto_path=${bapis}`,`--proto_path=${path.join(bapis,'third_party')}`,`--descriptor_set_out=${generated}`,'--include_imports',...entries],root);
@@ -53,7 +57,7 @@ export async function importLocalBapis(store:Store,project:Project,rootInput?:st
    if(e.code!=='EEXIST'||!(await readFile(selected)).equals(bytes))throw e;
   }
   await chmod(selected,0o600);
-  worker=new NetworkWorker(store);
+  worker=createWorker();
   await worker.start();
   const validated=await worker.call<{loaded:boolean;hash:string}>('/schema',{path:selected});
   if(!validated.loaded||!validated.hash)throw new Error('Vela 不能加载本机 descriptor');

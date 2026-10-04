@@ -4,16 +4,17 @@ import {call} from './api';
 import './styles.css';
 
 type Workspace = {
-  product: {name: string; apiVersion: number; profile: string};
+  product: {name: string; apiVersion: number; profiles: {id: string; name: string}[]};
   projects: any[];
   plans: any[];
   scenarios: any[];
+  explorations: any[];
   attempts: any[];
   reports: any[];
 };
 type Device = {id: string; name: string; platform: string; kind: string; status: string};
 
-const initialProject = {id: 'bilibili-android', name: '哔哩哔哩 Android', appId: 'tv.danmaku.bili', platform: 'android', businessProfile: 'bilibili', fixtureRoots: [], maxActions: 40, timeoutSeconds: 600};
+const initialProject = {id: 'vela-demo-android', name: 'Vela Demo Android', appId: 'dev.vela.demo', platform: 'android', profileId: 'generic', fixtureRoots: [], maxActions: 40, timeoutSeconds: 600};
 
 function Json({value}: {value: unknown}) {
   return <pre className="json">{JSON.stringify(value, null, 2)}</pre>;
@@ -26,12 +27,12 @@ function Status({value}: {value: string}) {
 function App() {
   const [workspace, setWorkspace] = useState<Workspace>();
   const [devices, setDevices] = useState<Device[]>([]);
-  const [tab, setTab] = useState<'overview' | 'plan' | 'run' | 'reports'>('overview');
+  const [tab, setTab] = useState<'overview' | 'plan' | 'explore' | 'run' | 'reports'>('overview');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [output, setOutput] = useState<unknown>();
   const [project, setProject] = useState<any>(initialProject);
-  const [title, setTitle] = useState('广告验证');
+  const [title, setTitle] = useState('智能移动回归');
   const [goal, setGoal] = useState('');
   const [sourcePaths, setSourcePaths] = useState<string[]>([]);
   const [planId, setPlanId] = useState('');
@@ -39,6 +40,10 @@ function App() {
   const [scenarioId, setScenarioId] = useState('');
   const [captureNetwork, setCaptureNetwork] = useState(false);
   const [captureVideo, setCaptureVideo] = useState(false);
+  const [explorationGoal, setExplorationGoal] = useState('');
+  const [explorationId, setExplorationId] = useState('');
+  const [freezeTitle, setFreezeTitle] = useState('智能探索回归');
+  const [freezeChecks, setFreezeChecks] = useState('[\n  {"id":"foreground","kind":"foreground","description":"目标 App 保持前台","target":"dev.vela.demo","expected":"dev.vela.demo"}\n]');
 
   const refresh = async () => {
     const [state, currentDevices] = await Promise.all([call<Workspace>('workspace.state'), call<Device[]>('devices')]);
@@ -57,6 +62,9 @@ function App() {
     finally { setBusy(''); }
   };
   const readyDevices = useMemo(() => devices.filter(device => device.status === 'device'), [devices]);
+  const selectedPlan = workspace?.plans.find((candidate: any) => candidate.id === planId);
+  const runDevices = readyDevices.filter(device => !selectedPlan || device.platform === selectedPlan.project.platform);
+  const runScenarios = workspace?.scenarios.filter((scenario: any) => !selectedPlan || scenario.projectId === selectedPlan.projectId) ?? [];
 
   const pickSource = async () => {
     const selected = await window.velaDesktop?.chooseFile('source');
@@ -72,18 +80,25 @@ function App() {
     for (const path of sourcePaths) sourceIds.push((await call<{sourceId: string}>('source.import', {path})).sourceId);
     return call('plan.create', {project, request: {projectId: project.id, title, goal, constraints: [], sourceIds}});
   });
-  const execute = () => run('执行测试', () => call('run.execute', {planId, deviceId, scenarioId: scenarioId || undefined, captureNetwork, captureVideo, restartApp: true}));
+  const execute = () => run('执行测试', () => call('run.execute', {planId, deviceId, scenarioId: runScenarios.some(scenario => scenario.id === scenarioId) ? scenarioId : undefined, captureNetwork, captureVideo, restartApp: true}));
+  const explore = () => run('智能探索', async () => {
+    await call('project.save', project);
+    const value = await call<any>('exploration.execute', {projectId: project.id, deviceId, goal: explorationGoal, constraints: [], maxDecisions: 12, maxActions: 20, timeoutMs: 120000, restartApp: true});
+    setExplorationId(value.id);
+    return value;
+  });
+  const freeze = () => run('冻结探索', () => call('exploration.freeze', {explorationId, title: freezeTitle, checks: JSON.parse(freezeChecks), sourceIds: []}));
 
   return <div className="shell">
     <aside>
-      <div className="brand"><div className="mark">V</div><div><strong>Vela</strong><small>哔哩哔哩移动验证</small></div></div>
+      <div className="brand"><div className="mark">V</div><div><strong>Vela</strong><small>智能移动测试</small></div></div>
       <nav>{([
-        ['overview', '总览'], ['plan', '测试方案'], ['run', '执行中心'], ['reports', '证据报告'],
+        ['overview', '总览'], ['plan', '测试方案'], ['explore', '智能探索'], ['run', '执行中心'], ['reports', '证据报告'],
       ] as const).map(([key, label]) => <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{label}</button>)}</nav>
-      <div className="side-meta"><span>API {workspace?.product.apiVersion ?? '—'}</span><span>{workspace?.product.profile ?? 'bilibili'}</span></div>
+      <div className="side-meta"><span>API {workspace?.product.apiVersion ?? '—'}</span><span>{project.profileId}</span></div>
     </aside>
     <main>
-      <header><div><p className="eyebrow">LOCAL VERIFICATION WORKBENCH</p><h1>{tab === 'overview' ? '验证总览' : tab === 'plan' ? '设计可执行方案' : tab === 'run' ? '运行与证据' : '测试报告'}</h1></div><button className="ghost" onClick={() => run('刷新', refresh)}>刷新</button></header>
+      <header><div><p className="eyebrow">INTELLIGENT MOBILE TESTING</p><h1>{tab === 'overview' ? '测试总览' : tab === 'plan' ? '设计可执行方案' : tab === 'explore' ? 'VelaWright 智能探索' : tab === 'run' ? '运行与证据' : '测试报告'}</h1></div><button className="ghost" onClick={() => run('刷新', refresh)}>刷新</button></header>
       {busy && <div className="notice">{busy}…</div>}
       {error && <div className="error">{error}</div>}
 
@@ -91,10 +106,11 @@ function App() {
         <section className="metrics">
           <article><b>{workspace?.projects.length ?? 0}</b><span>项目</span></article>
           <article><b>{workspace?.plans.length ?? 0}</b><span>冻结方案</span></article>
+          <article><b>{workspace?.explorations.length ?? 0}</b><span>智能探索</span></article>
           <article><b>{workspace?.attempts.length ?? 0}</b><span>运行</span></article>
           <article><b>{workspace?.reports.length ?? 0}</b><span>报告</span></article>
         </section>
-        <section className="panel"><div className="panel-title"><h2>三端设备</h2><span>Driver 只接受 ready 设备</span></div>
+        <section className="panel"><div className="panel-title"><h2>三端设备</h2><span>实时展示 Driver 可用状态</span></div>
           <div className="device-grid">{devices.map(device => <article key={device.id}><div><strong>{device.name}</strong><small>{device.id}</small></div><div><span>{device.platform} · {device.kind}</span><Status value={device.status}/></div></article>)}</div>
         </section>
         <section className="panel"><div className="panel-title"><h2>最近运行</h2><span>静态检查与设备证据分开记录</span></div>
@@ -108,6 +124,7 @@ function App() {
           <label>名称<input value={project.name} onChange={event => setProject({...project, name: event.target.value})}/></label>
           <label>App ID<input value={project.appId} onChange={event => setProject({...project, appId: event.target.value})}/></label>
           <label>平台<select value={project.platform} onChange={event => setProject({...project, platform: event.target.value})}><option value="android">Android</option><option value="ios">iOS</option><option value="harmony">Harmony</option></select></label>
+          <label>测试 Profile<select value={project.profileId} onChange={event => setProject({...project, profileId: event.target.value})}>{(workspace?.product.profiles ?? [{id: 'generic', name: 'Generic'}, {id: 'bilibili', name: 'Bilibili'}]).map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label>
           <label>源码路径<input value={project.repositoryPath ?? ''} onChange={event => setProject({...project, repositoryPath: event.target.value || undefined})}/></label>
           <label>规划模型（可选）<input value={project.model?.model ?? ''} placeholder="OpenAI Responses 模型名" onChange={event => setProject({...project, model: event.target.value ? {...(project.model ?? {provider: 'openai', apiKeyEnv: 'OPENAI_API_KEY', reasoningEffort: 'high', maxOutputTokens: 8192}), model: event.target.value} : undefined})}/></label>
           {project.model && <>
@@ -119,21 +136,36 @@ function App() {
         </section>
         <section className="panel form"><div className="panel-title"><h2>测试诉求</h2><span>明确的用例可直接冻结；自然语言需配置模型</span></div>
           <label>方案标题<input value={title} onChange={event => setTitle(event.target.value)}/></label>
-          <label>目标<textarea rows={7} value={goal} onChange={event => setGoal(event.target.value)} placeholder="说明广告位、触发条件、预期界面与上报要求"/></label>
+          <label>目标<textarea rows={7} value={goal} onChange={event => setGoal(event.target.value)} placeholder="说明用户流程、触发条件、预期界面或业务结果"/></label>
           <div className="source-list">{sourcePaths.map(source => <span key={source}>{source}<button onClick={() => setSourcePaths(sourcePaths.filter(item => item !== source))}>×</button></span>)}</div>
           {window.velaDesktop && <div className="inline-actions"><button className="secondary" onClick={pickSource}>添加 XMind / Word / 表格</button><button className="secondary" onClick={importRequest}>导入明确用例 JSON</button></div>}
           <div className="actions"><button disabled={!goal.trim()} onClick={createPlan}>生成并冻结方案</button></div>
         </section>
       </div>}
 
+      {tab === 'explore' && <div className="two-col">
+        <section className="panel form"><div className="panel-title"><h2>模型受控探索</h2><span>模型只能选择语义动作，不能写测试 verdict</span></div>
+          <label>设备<select value={deviceId} onChange={event => setDeviceId(event.target.value)}>{readyDevices.filter(device => device.platform === project.platform).map(device => <option key={device.id} value={device.id}>{device.name} · {device.platform}</option>)}</select></label>
+          <label>探索目标<textarea rows={8} value={explorationGoal} onChange={event => setExplorationGoal(event.target.value)} placeholder="例如：进入搜索页，搜索关键词并找到结果列表；不要执行账号或外部副作用操作"/></label>
+          <div className="actions"><button disabled={!project.model || !deviceId || !explorationGoal.trim()} onClick={explore}>开始智能探索</button></div>
+        </section>
+        <section className="panel form"><div className="panel-title"><h2>冻结为回归方案</h2><span>必须提供明确人工复核过的检查，探索完成不等于通过</span></div>
+          <label>Exploration ID<input value={explorationId} onChange={event => setExplorationId(event.target.value)}/></label>
+          <label>方案标题<input value={freezeTitle} onChange={event => setFreezeTitle(event.target.value)}/></label>
+          <label>冻结检查 JSON<textarea rows={10} value={freezeChecks} onChange={event => setFreezeChecks(event.target.value)}/></label>
+          <div className="actions"><button disabled={!explorationId || !freezeTitle.trim()} onClick={freeze}>冻结 TestPlan</button></div>
+          {output !== undefined && <Json value={output}/>}
+        </section>
+      </div>}
+
       {tab === 'run' && <div className="two-col">
         <section className="panel form"><div className="panel-title"><h2>运行配置</h2><span>一个 RunSpec 对应一个平台和设备</span></div>
           <label>测试方案<select value={planId} onChange={event => setPlanId(event.target.value)}>{workspace?.plans.map((plan: any) => <option key={plan.id} value={plan.id}>{plan.title} · {plan.id}</option>)}</select></label>
-          <label>设备<select value={deviceId} onChange={event => setDeviceId(event.target.value)}>{readyDevices.map(device => <option key={device.id} value={device.id}>{device.name} · {device.platform}</option>)}</select></label>
-          <label>Fixture 场景<select value={scenarioId} onChange={event => {setScenarioId(event.target.value); if (event.target.value) setCaptureNetwork(true);}}><option value="">无</option>{workspace?.scenarios.map((scenario: any) => <option key={scenario.id} value={scenario.id}>{scenario.name}</option>)}</select></label>
+          <label>设备<select value={runDevices.some(device => device.id === deviceId) ? deviceId : ''} onChange={event => setDeviceId(event.target.value)}><option value="">请选择同平台设备</option>{runDevices.map(device => <option key={device.id} value={device.id}>{device.name} · {device.platform}</option>)}</select></label>
+          <label>Fixture 场景<select value={runScenarios.some(scenario => scenario.id === scenarioId) ? scenarioId : ''} onChange={event => {setScenarioId(event.target.value); if (event.target.value) setCaptureNetwork(true);}}><option value="">无</option>{runScenarios.map((scenario: any) => <option key={scenario.id} value={scenario.id}>{scenario.name}</option>)}</select></label>
           <label className="check"><input type="checkbox" checked={captureNetwork} onChange={event => setCaptureNetwork(event.target.checked)}/>采集网络（当前仅 Android）</label>
           <label className="check"><input type="checkbox" checked={captureVideo} onChange={event => setCaptureVideo(event.target.checked)}/>采集运行录像</label>
-          <div className="actions"><button disabled={!planId || !deviceId} onClick={execute}>开始运行</button></div>
+          <div className="actions"><button disabled={!planId || !runDevices.some(device => device.id === deviceId)} onClick={execute}>开始运行</button></div>
         </section>
         <section className="panel"><div className="panel-title"><h2>本次结果</h2><span>动作回执不等于业务通过</span></div>{output ? <Json value={output}/> : <div className="empty">运行后显示 TestReport 与证据身份。</div>}</section>
       </div>}

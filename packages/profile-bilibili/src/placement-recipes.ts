@@ -1,11 +1,12 @@
 import {createStoryAdScenario} from './ad-fixtures.js';
 import {randomUUID} from 'node:crypto';
-import {RuleSchema,type MockRule,type Patch,type Scenario} from './contracts.js';
-import {getField,patchValue,createScenario,pointerParts} from './scenarios.js';
-import {digest} from './store.js';
-import {parseExactJSON,stringifyExactJSON} from './exact-json.js';
+import {RuleSchema,type MockRule,type Patch,type Scenario} from '@vela/wright';
+import {getField,patchValue,createScenarioWithPatcher,pointerParts} from '@vela/wright';
+import {digest} from '@vela/wright';
+import {parseExactJSON,stringifyExactJSON} from '@vela/wright';
 
 import {placementRecipes,type RecipePlacement} from './placement-contracts.js';
+import {bilibiliPatchValue} from './patches.js';
 export {placementRecipes,type RecipePlacement} from './placement-contracts.js';
 const sourceType='type.googleapis.com/bilibili.ad.v1.SourceContentDto';
 const object=(v:unknown):v is Record<string,any>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -117,7 +118,7 @@ export function createPlacementScenario(input:{
  if(!pb){if(!object(body)||body.code!==0)throw Error('HTTP recipe requires a successful code=0 baseline');patches.unshift({op:'test',path:'/code',value:0});const allowed=(recipe as Extract<typeof recipe,{protocol:'json'}>).queryKeys as readonly string[];if(!Object.keys(query).length||allowed.some(k=>!nonempty(query[k]))||Object.keys(query).some(k=>input.placementId==='live_tab'?!/^[a-z][a-z0-9_]{0,63}$/.test(k)||/token|key|cookie|buvid|ad_extra|sign|password/i.test(k):!allowed.includes(k)))throw Error('Captured page/owner query selector is required');}
  const rule=RuleSchema.parse({...baseline,body,mode:pb?'pb_patch':'json_patch',...(pb?{}:{queryFields:query}),patches:[]});
  const ack=RuleSchema.parse({id:rule.id+'_wise_ack',host:'cm.bilibili.com',path:'/cm/api/fees/wise',method:'POST',protocol:'json',mode:'event_ack',marker,body:{code:0},required:false});
- const scene=createScenario(input.projectId,input.name,[rule,ack],[{ruleId:rule.id,patches}],input.caseIds);
+ const scene=createScenarioWithPatcher(input.projectId,input.name,[rule,ack],[{ruleId:rule.id,patches}],input.caseIds,[],bilibiliPatchValue);
  scene.notes=JSON.stringify({kind:'placement-recipe',placementId:input.placementId,platform:input.platform,scope:recipe.scope,fixtureSource:input.fixtureSource,fixtureHash:digest(input.fixtureItem),fieldBasis:input.fieldBasis,marker,baselineHash:digest(baseline),variantPatches:input.variantPatches??[],jsonPatches:input.jsonPatches??[],businessAcceptance:'not-established-by-data-construction'});
  return scene;
 }

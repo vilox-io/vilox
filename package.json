@@ -1,10 +1,10 @@
 {
   "name": "@vela/workbench",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "author": "Vela",
   "type": "module",
-  "description": "Vela — autonomous Bilibili verification workbench",
+  "description": "Vela — intelligent mobile testing for Android, iOS and HarmonyOS",
   "bin": {
     "vela": "dist/cli.js"
   },
@@ -15,7 +15,7 @@
     "build": "npm run build:ts && npm run build:web && npm run build:network",
     "prebuild:ts": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build:ts": "npm run build:packages && tsc",
-    "build:network": "cd network && go build -o ../bin/vela-network ./cmd/vela-network && go build -o ../bin/vela-codec ./cmd/vela-codec",
+    "build:network": "cd network && go build -o ../bin/vela-network ./cmd/vela-network",
     "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js",
     "test:network": "cd network && go test ./...",
     "start": "npm run electron:install && electron .",
@@ -29,7 +29,9 @@
     "build:helper": "python3 scripts/build-helper.py",
     "build:icon": "swift scripts/build-icon.swift",
     "build:device": "npm run build -w @vela/device",
-    "build:packages": "npm run build:device",
+    "build:wright": "npm run build -w @vela/wright",
+    "build:profile-bilibili": "npm run build -w @vela/profile-bilibili",
+    "build:packages": "npm run build:device && npm run build:wright && npm run build:profile-bilibili",
     "stage:device": "node scripts/stage-device-assets.mjs",
     "build:demo:android": "python3 scripts/build-helper.py --demo",
     "build:demo:ios": "node scripts/build-ios-demo.mjs",
@@ -54,7 +56,9 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "zod": "4.6.5",
-    "@vela/device": "0.4.0"
+    "@vela/device": "0.5.0",
+    "@vela/wright": "0.5.0",
+    "@vela/profile-bilibili": "0.5.0"
   },
   "devDependencies": {
     "@types/node": "26.6.2",
@@ -68,6 +72,8 @@
   },
   "main": "electron/main.cjs",
   "workspaces": [
-    "packages/device"
+    "packages/device",
+    "packages/wright",
+    "packages/profile-bilibili"
   ]
 }

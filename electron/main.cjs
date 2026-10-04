@@ -46,7 +46,7 @@ app.whenReady().then(async () => {
     height: 930,
     minWidth: 1024,
     minHeight: 720,
-    title: 'Vela · 哔哩哔哩移动验证',
+    title: 'Vela · 智能移动测试',
     backgroundColor: '#f4f6fa',
     webPreferences: {preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true},
   });

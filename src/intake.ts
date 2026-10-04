@@ -4,7 +4,7 @@ import path from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 import { XMLParser } from 'fast-xml-parser';
 import { bytesHash } from './store.js';
-import type { SourceDocument, SourceTopic } from './contracts.js';
+import type { SourceDocument, SourceTopic } from '@vela/wright';
 
 export async function readSource(file: string): Promise<SourceDocument> {
   const data = await readFile(file);

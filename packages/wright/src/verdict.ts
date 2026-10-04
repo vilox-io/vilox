@@ -3,7 +3,6 @@ import {selectElements} from '@vela/device/selectors';
 import { isDeepStrictEqual } from 'node:util';
 import type { Check, CheckResult, NetworkObservation, Observation } from './contracts.js';
 import { getField } from './scenarios.js';
-import { linkViewAdExposure, linkFeedAdExposure } from './ad-exposure.js';
 
 function scopedElements(observation:Observation){
   const owned=observation.elements.filter(element=>element.packageName===observation.appId);
@@ -27,6 +26,7 @@ export function matchesEndpoint(raw:string,target:string):boolean {
 }
 export function evaluate(check:Check,observation:Observation|undefined,network:NetworkObservation|undefined):CheckResult {
   const base={checkId:check.id,description:check.description,expected:check.expected,evidenceIds:[] as string[]};
+  if(check.kind==='profile')return{...base,verdict:'blocked',reason:'Profile check reached the generic verdict engine without its profile evaluator'};
   if(check.kind==='visual')return{...base,verdict:'inconclusive',reason:'需要独立视觉模型或人工证据审核'};
   if(check.kind==='ui_geometry'){
     if(!observation||observation.treeError||!check.elementSelector||!check.geometry)return{...base,verdict:'inconclusive',reason:'几何检查需要可读取的界面与明确的控件关系'};
@@ -62,63 +62,13 @@ export function evaluate(check:Check,observation:Observation|undefined,network:N
     return{...base,actual:values,evidenceIds:[observation.id],verdict:matched?'passed':'failed',reason:matched?'当前观察满足检查':'当前观察与预期不一致'};
   }
   if(!network)return{...base,verdict:'blocked',reason:'未接入本次运行的网络采集'};
-  const failureHosts=check.kind==='view_ad_exposure'?['grpc.biliapi.net','cm.bilibili.com']:check.kind==='feed_ad_exposure'?['app.bilibili.com','cm.bilibili.com']:check.target.startsWith('/')||!check.target||check.kind==='mock_hit'?undefined:(()=>{try{return[new URL(check.target.includes('://')?check.target:'https://'+check.target).host]}catch{return undefined}})();
+  const failureHosts=check.target.startsWith('/')||!check.target||check.kind==='mock_hit'?undefined:(()=>{try{return[new URL(check.target.includes('://')?check.target:'https://'+check.target).host]}catch{return undefined}})();
   const failures=network.interceptionFailures?.filter(f=>{if(!f.host||!failureHosts)return true;try{return failureHosts.includes(new URL('https://'+f.host).host)}catch{return true}})??[];
   // Missing connections can invalidate exact/upper counts and field assertions,
   // but cannot undo a lower bound already proved by captured evidence.
   const provedLowerBound=check.kind==='mock_hit'&&(check.operator==='gte'||check.expected===undefined)&&network.flows.some(f=>f.ruleId===(check.ruleId??check.target)&&f.complete&&!f.error)&&(check.expected===undefined||compare(network.flows.filter(f=>f.ruleId===(check.ruleId??check.target)&&f.complete&&!f.error).length,check.expected,check.operator))
     ||check.kind==='network_count'&&check.operator==='gte'&&compare(network.flows.filter(f=>matchesEndpoint(f.url,check.target)&&(!check.ruleId||f.ruleId===check.ruleId)).length,check.expected,check.operator);
-  if((network.droppedInterceptionFailures||failures.length)&&!provedLowerBound)return{...base,actual:{interceptionFailures:failures,droppedInterceptionFailures:network.droppedInterceptionFailures},evidenceIds:failures.map(f=>'intercept_'+f.id),verdict:'inconclusive',reason:'相关 TLS 连接在请求解码前失败，不能用缺失流量验收网络或广告事件；请核对证书信任与连接诊断'};
-  if(check.kind==='view_ad_exposure'){
-    const viewUrl='https://grpc.biliapi.net/bilibili.app.viewunite.v1.View/View';
-    const wiseUrl='https://cm.bilibili.com/cm/api/fees/wise';
-    const views=network.flows.filter(f=>f.method==='POST'&&f.url===viewUrl);
-    const candidates=views.filter(f=>!check.target||String((f.requestJson as any)?.aid??'')===check.target||!f.requestComplete||!f.requestJson);
-    if(network.archiveError||network.droppedFlows||network.observedRequestsComplete===false)return{...base,evidenceIds:candidates.map(f=>f.id),verdict:'inconclusive',reason:'网络归档不完整，不能验收展点'};
-    if(!candidates.length)return{...base,verdict:'blocked',reason:'未观察到目标视频的 View 响应'};
-    if(candidates.some(f=>!f.complete||f.truncated||f.error||f.decodeError||!f.requestComplete||f.requestError))return{...base,evidenceIds:candidates.map(f=>f.id),verdict:'inconclusive',reason:'目标 View 请求或响应未完整解码'};
-    if(candidates.some(f=>f.status!==200||f.grpcStatus!=='0'))return{...base,evidenceIds:candidates.map(f=>f.id),verdict:'inconclusive',reason:'目标 View 返回失败，无法判定广告展点'};
-    const links=linkViewAdExposure(network.flows).filter(link=>(!check.target||link.aid===check.target)&&(check.adCardType===undefined||link.cardType===String(check.adCardType)));
-    if(!links.length)return{...base,evidenceIds:candidates.map(f=>f.id),verdict:'blocked',reason:'本观察窗没有满足目标卡型的可识别广告，不能把缺少投放当作业务失败'};
-    if(links.length!==1)return{...base,evidenceIds:links.map(link=>link.viewFlowId),verdict:'blocked',reason:'目标广告不唯一，需限定视频、卡型或观察窗口'};
-    const link=links[0]!;
-    const selectedView=views.find(v=>v.id===link.viewFlowId)!;
-    const wise=network.flows.filter(f=>f.method==='POST'&&f.url===wiseUrl&&f.startedAt>=(selectedView.endedAt??selectedView.startedAt));
-    if(!wise.length)return{...base,evidenceIds:[link.viewFlowId],verdict:'blocked',reason:'未观察到展点通道，不能将采集缺失判为零事件'};
-    const evidenceIds=[link.viewFlowId,...wise.map(f=>f.id)];
-    if(link.incompleteFlowIds.length)return{...base,evidenceIds,verdict:'inconclusive',reason:'展点通道存在未完成或未解码的请求'};
-    const expected=check.expected as Record<string,number>;
-    const counts=Object.fromEntries(Object.keys(expected).map(event=>[event,link.events.filter(e=>e.event===event).length]));
-    const matchedWise=wise.filter(f=>link.events.some(e=>e.flowId===f.id));
-    const actual={aid:link.aid,creativeId:link.creativeId,cardType:link.cardType,counts,eventRefs:link.events.filter(e=>Object.hasOwn(expected,e.event)),localAckFlowIds:matchedWise.filter(f=>f.ruleId?.endsWith('_wise_ack')).map(f=>f.id)};
-    if(matchedWise.some(f=>f.responseJson===undefined))return{...base,actual,evidenceIds,verdict:'inconclusive',reason:'目标广告展点响应未解码，无法确认业务应答'};
-    const failedUploads=matchedWise.filter(f=>!(f.status>=200&&f.status<300)||(f.responseJson as any)?.code!==0);
-    if(failedUploads.length)return{...base,actual,evidenceIds,verdict:'failed',reason:'目标广告展点已发出，但业务应答未成功'};
-    const passed=Object.entries(expected).every(([event,count])=>counts[event]===count);
-    return{...base,actual,evidenceIds,verdict:passed?'passed':'failed',reason:passed?'本次广告身份与展点次数均符合用例预期':'本次广告的展点次数不符合用例预期'};
-  }
-  if(check.kind==='feed_ad_exposure'){
-    const feedUrl='https://app.bilibili.com/x/v2/feed/index',wiseUrl='https://cm.bilibili.com/cm/api/fees/wise';
-    const feeds=network.flows.filter(f=>f.method==='GET'&&f.url.split('?')[0]===feedUrl&&(!check.ruleId||f.ruleId===check.ruleId));
-    if(network.archiveError||network.droppedFlows||network.observedRequestsComplete===false)return{...base,evidenceIds:feeds.map(f=>f.id),verdict:'inconclusive',reason:'网络归档不完整，不能验收天马展点'};
-    if(!feeds.length)return{...base,verdict:'blocked',reason:'未观察到目标天马请求'};
-    if(feeds.some(f=>!f.complete||f.truncated||f.error||f.decodeError||f.status!==200))return{...base,evidenceIds:feeds.map(f=>f.id),verdict:'inconclusive',reason:'目标天马响应未完整成功解码'};
-    const links=linkFeedAdExposure(feeds.concat(network.flows.filter(f=>f.method==='POST'&&f.url===wiseUrl))).filter(link=>(!check.ruleId||link.ruleId===check.ruleId)&&(check.adCardType===undefined||link.cardType===String(check.adCardType)));
-    if(links.length!==1)return{...base,evidenceIds:[...new Set([...feeds.map(f=>f.id),...links.flatMap(link=>[link.feedFlowId,...link.events.map(event=>event.flowId),...link.incompleteFlowIds])])],verdict:'blocked',reason:links.length?'本观察窗注入广告不唯一':'未找到本次注入广告的唯一身份'};
-    const link=links[0]!;
-    const wise=network.flows.filter(f=>f.method==='POST'&&f.url===wiseUrl&&f.startedAt>=(feeds.find(f=>f.id===link.feedFlowId)?.endedAt??''));
-    if(!wise.length)return{...base,evidenceIds:[link.feedFlowId],verdict:'blocked',reason:'未观察到展点通道'};
-    const evidenceIds=[link.feedFlowId,...wise.map(f=>f.id)];
-    if(link.incompleteFlowIds.length)return{...base,evidenceIds,verdict:'inconclusive',reason:'本次广告的 wise 请求未完整采集'};
-    const expected=check.expected as Record<string,number>;
-    const counts=Object.fromEntries(Object.keys(expected).map(event=>[event,link.events.filter(e=>e.event===event).length]));
-    const matchedWise=wise.filter(f=>link.events.some(e=>e.flowId===f.id));
-    const actual={slotIndex:link.slotIndex,cardType:link.cardType,creativeId:link.creativeId,marker:link.marker,counts,eventRefs:link.events.filter(e=>Object.hasOwn(expected,e.event)),localAckFlowIds:matchedWise.filter(f=>f.ruleId?.endsWith('_wise_ack')).map(f=>f.id)};
-    if(matchedWise.some(f=>f.responseJson===undefined))return{...base,actual,evidenceIds,verdict:'inconclusive',reason:'目标天马展点响应未解码，无法确认业务应答'};
-    if(matchedWise.some(f=>!(f.status>=200&&f.status<300)||(f.responseJson as any)?.code!==0))return{...base,actual,evidenceIds,verdict:'failed',reason:'目标天马展点已发送，但业务应答未成功'};
-    const passed=Object.entries(expected).every(([event,count])=>counts[event]===count);
-    return{...base,actual,evidenceIds,verdict:passed?'passed':'failed',reason:passed?'天马广告身份和展点次数符合预期':'天马广告展点次数不符合冻结预期'};
-  }
+  if((network.droppedInterceptionFailures||failures.length)&&!provedLowerBound)return{...base,actual:{interceptionFailures:failures,droppedInterceptionFailures:network.droppedInterceptionFailures},evidenceIds:failures.map(f=>'intercept_'+f.id),verdict:'inconclusive',reason:'相关 TLS 连接在请求解码前失败，不能用缺失流量验收网络事件；请核对证书信任与连接诊断'};
   const matching=network.flows.filter(f=>check.kind==='mock_hit'?f.ruleId===(check.ruleId??check.target):matchesEndpoint(f.url,check.target)&&(!check.ruleId||f.ruleId===check.ruleId));
   const requestEvents=check.kind==='event_count'&&check.direction==='request';
   if(network.archiveError||network.droppedFlows||(network.inflight&&!network.observedRequestsComplete)||matching.some(f=>requestEvents?(!f.requestComplete||Boolean(f.requestError)):(!f.complete||f.truncated||Boolean(f.error))))return{...base,verdict:'inconclusive',evidenceIds:matching.map(f=>f.id),reason:'网络观察窗口不完整、消息解析失败或请求尚未结束'};

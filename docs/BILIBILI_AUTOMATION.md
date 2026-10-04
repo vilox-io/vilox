@@ -1,32 +1,51 @@
-# 哔哩哔哩广告自动化
+# `@vela/profile-bilibili`
 
-## 业务范围
+## 业务边界
 
-Vela 的当前业务 profile 固定为 `bilibili`。测试方案必须描述广告位、触发条件、固定预期和所需证据。代码现状、历史样本或模型推断不能替代产品预期。
+Bilibili 是 Vela 的第一方业务 Profile，不是 Wright 或 Network 核心的一部分。项目只有显式选择 `profileId: "bilibili"` 后，才会获得广告位、Fixture、Bilibili 协议扩展和广告业务判定。Generic 项目会拒绝这些数据与检查。
+
+TypeScript 实现位于 `packages/profile-bilibili/`，Go 协议实现位于 `network/providers/bilibili/`。Product 组合层注册二者；generic 包不导入 Bilibili。
+
+## Profile 提供的能力
+
+- 广告位目录、数据合同和 Scenario recipe；
+- 从完整抓包生成只读 Baseline；
+- 读取并记录 Fixture 文件哈希与字段来源；
+- 冻结本地 bapis descriptor snapshot；
+- Bilibili metadata Header 解码；
+- wise/mobile 事件 ACK、View Guard、Feed/Story 注入；
+- View 与 Feed 广告身份到 wise 上传的关联；
+- `bilibili.view_ad_exposure` 与 `bilibili.feed_ad_exposure` verdict。
+
+普通 UI、前台、网络数量、字段和 Mock 命中检查继续使用 Wright 通用合同。
 
 ## Fixture 流程
 
-1. 从本次完整抓包中选择成功响应作为 baseline。
-2. gRPC/PB baseline 必须绑定 descriptor hash 与实测请求身份；JSON baseline 保留原始数字精度。
-3. 从配置的 fixture 目录读取广告素材，记录文件 SHA256 和字段消费依据。
-4. 通过 placement recipe 生成新 Scenario；场景显式绑定 case IDs。
-5. 运行时只激活这一个 Scenario。不存在自动 fallback，也不会编辑旧场景。
-6. 必需 Mock 未命中时用例 blocked；网络不完整时 verdict 为 inconclusive。
+1. 从本次完整抓包中选择成功响应作为 Baseline。
+2. gRPC/PB Baseline 必须绑定 descriptor hash 与实测请求身份；JSON 保留无损数字。
+3. 从项目配置的 Fixture root 读取素材并记录 SHA256。
+4. Placement recipe 生成不可变 Scenario，显式绑定 case IDs。
+5. Wright 校验 Project/Profile/Case/Scenario，Network 再按 `profileId` 校验业务协议扩展。
+6. 运行时只激活选中的 Scenario。必需 Mock 未命中为 blocked；网络或 TLS 证据不完整为 inconclusive。
 
-当前 recipe 覆盖播放页框下、暂停/结束页、评论、动态、搜索、热门、Story、天马、视频弹幕、直播 Tab、个人空间、PGC 和开屏/TopView 等已实现广告位。具体平台数据合同以代码中的 `placement-contracts.ts` 为准；当前自动网络注入只在 Android 验证。
+当前 recipe 覆盖代码中已声明的播放页框下、暂停/结束页、评论、动态、搜索、热门、Story、天马、视频弹幕、直播 Tab、个人空间、PGC、开屏与 TopView 等广告位。具体合同以 `placement-contracts.ts` 和 `placement-recipes.ts` 为准。
 
-## 判定
+## 业务判定
 
-UI 检查使用语义树与当前 App 身份。网络检查要求完整观察窗。PB 缺失字段不会仅凭 JSON 键缺失判定，因为 presence 和默认值需要 descriptor。
+View 曝光使用 `aid + creativeId + requestId + sourceId + resourceId` 关联广告响应和后续 wise 上传。Feed 曝光使用本次注入 marker、rule ID 与广告身份关联。wise 请求必须在广告响应后出现、完整解码并获得成功业务应答。
 
-Android H5 用例可显式执行 WebView `list → inspect → click/fill` 步骤。方案冻结 target URL、CSS selector 和 expected URL，运行时只接受该 URL 唯一对应的调试 target ID；页面、Frame、Shadow Root 或目标变化会停止，变更结果未知时不重放。iOS/Harmony 不会回退到这个通道。
+以下事实都不能单独证明广告链通过：
 
-View 广告曝光通过以下身份关联：`aid + creativeId + requestId + sourceId + resourceId`。天马曝光使用 Vela 注入 marker 与对应 rule ID。wise 上传必须出现在广告响应之后、完整解码并获得成功业务应答。Mock 命中、页面出现广告或单个 wise 请求都不能单独证明整条广告链通过。
+- Mock 命中；
+- 页面出现广告；
+- 只捕获一个 wise 请求；
+- 网络中没有看到失败事件；
+- 模型认为流程已完成。
 
-视觉检查默认 inconclusive，直到有独立视觉审核或明确的像素比较合同。日志为空也不能证明事件没有发生。
+相关 host 出现 TLS 拦截失败、流量归档丢失、请求/响应不完整、身份不唯一或 descriptor 不匹配时，Profile 返回 inconclusive 或 blocked，不把缺失证据当作零事件。
 
 ## 三端业务验收
 
-三端使用同一组用例标题、前置条件、步骤和期望；平台差异写进各自计划，不在 Driver 中隐藏。Android 可同时验收 UI、Mock、请求和展点；iOS/Harmony 当前先验收 UI 与业务状态。缺少相应网络证据的检查保持 unsupported/inconclusive。
+三端共享用例目标和预期，平台差异写入各自计划。Android 当前可验收 UI、Mock、PB/JSON 和展点；iOS/HarmonyOS 当前验收 UI 与可观察业务状态，依赖网络的检查保持 unsupported 或 inconclusive。
 
-每个平台先跑 Vela Demo 的 Provider 合同，再安装对应的哔哩哔哩 Debug 包跑真实业务。报告必须记录设备 ID、系统版本、包身份、Scenario、EvidenceBundle 和清理结果。
+每个平台先运行 `dev.vela.demo` 验证 Device 合同，再运行对应 Bilibili Debug 包验证真实业务。报告必须记录设备 ID、系统版本、包身份、Scenario、EvidenceBundle 和清理状态。

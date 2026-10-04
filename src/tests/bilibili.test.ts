@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {linkFeedAdExposure, linkViewAdExposure} from '../ad-exposure.js';
-import {patchValue} from '../scenarios.js';
-import type {NetworkFlow} from '../contracts.js';
+import {BilibiliProfile, bilibiliPatchValue, linkFeedAdExposure, linkViewAdExposure} from '@vela/profile-bilibili';
+import {CaseSchema, GenericTestProfile, ProjectSchema, ScenarioSchema, type NetworkFlow} from '@vela/wright';
 
 const base = {scenarioId: 'scene', startedAt: '2026-01-01T00:00:00.000Z', status: 200, complete: true, requestComplete: true, method: 'POST'};
 await test('Bilibili View exposure links frozen response identity to wise events', () => {
@@ -28,5 +27,20 @@ await test('Bilibili feed exposure only links an injected marker to later wise e
 
 await test('fixture patch guards refuse an occupied feed slot', () => {
   const input = {data: {items: [{idx: 1, ad_info: {creative_id: 9}}]}};
-  assert.throws(() => patchValue(input, [{op: 'inject_feed_item', path: '/data/items/0', value: {ad_info: {creative_id: 10}}}]), /occupied/);
+  assert.throws(() => bilibiliPatchValue(input, [{op: 'inject_feed_item', path: '/data/items/0', value: {ad_info: {creative_id: 10}}}]), /occupied/);
+});
+
+await test('Bilibili business checks live in the Bilibili profile instead of VelaWright contracts', () => {
+  const profile = new BilibiliProfile();
+  const project = ProjectSchema.parse({id: 'bili', name: 'Bilibili', appId: 'tv.danmaku.bili', platform: 'android', profileId: 'bilibili', updatedAt: new Date().toISOString()});
+  const testCase = CaseSchema.parse({id: 'exposure', title: 'Exposure', goal: 'Verify one show', profileData: {placementId: 'under_player'}, preconditions: [], constraints: [], sourceIds: [], unresolved: [],
+    steps: [{id: 'observe', title: 'Observe', action: {type: 'observe', screenshot: true, tree: true}}],
+    checks: [{id: 'show', kind: 'profile', profileCheck: 'bilibili.view_ad_exposure', profileData: {cardType: 75}, description: 'one show', target: '42', expected: {show: 1}}]});
+  profile.validateProject(project);
+  assert.doesNotThrow(() => profile.validateCase(testCase));
+  const scenario = ScenarioSchema.parse({id: 'scene', name: 'Bilibili ACK', projectId: project.id, baselineHash: 'baseline', patches: [], caseIds: [testCase.id], strictHosts: ['cm.bilibili.com'], notes: '', createdAt: new Date().toISOString(), hash: 'materialized', rules: [{id: 'wise_ack', host: 'cm.bilibili.com', path: '/cm/api/fees/wise', method: 'POST', protocol: 'json', mode: 'event_ack', marker: 'vela-ack-12345678', body: {code: 0}}]});
+  assert.doesNotThrow(() => profile.validateScenario(scenario));
+  assert.throws(() => new GenericTestProfile().validateScenario(scenario), /does not support rule mode/);
+  const verdict = profile.evaluate(testCase.checks[0]!, undefined, {flows: [], inflight: 0, droppedFlows: 0, interceptionFailures: [{id: 'a'.repeat(24), scenarioId: scenario.id, host: 'grpc.biliapi.net:443', kind: 'tls_handshake', reason: 'certificate_rejected', firstAt: new Date().toISOString(), lastAt: new Date().toISOString(), count: 1}]});
+  assert.equal(verdict?.verdict, 'inconclusive');
 });

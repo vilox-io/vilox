@@ -1,5 +1,5 @@
 import {readFile} from 'node:fs/promises';import path from 'node:path';import {fileURLToPath} from 'node:url';
-import {bytesHash,Store} from './store.js';import {AndroidDriver,DeviceLock,AndroidTreeReader} from '@vela/device/integration';import type {Device} from './contracts.js';
+import {bytesHash,Store} from './store.js';import {AndroidDriver,DeviceLock,AndroidTreeReader} from '@vela/device/integration';import type {Device} from '@vela/wright';
 export async function helperArtifact(){
  const apk=process.env.VELA_HELPER_APK??path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../bin/vela-helper.apk');
  const manifest=JSON.parse(await readFile(path.join(path.dirname(apk),'vela-helper.json'),'utf8'));

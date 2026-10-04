@@ -63,7 +63,7 @@ public final class DisplayUtils {
                 } catch (Throwable ignored) {}
             }
 
-            // Resolve Display instance for rotation and legacy metrics
+            // Resolve Display instance for rotation and platform metrics.
             Display display = null;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 try {

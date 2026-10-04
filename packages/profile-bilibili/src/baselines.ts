@@ -1,12 +1,11 @@
 import {placementRecipes} from './placement-recipes.js';
-import {exactNumberLiteral} from './exact-json.js';
-import {Store,id,digest} from './store.js';
-import {readTraffic} from './traffic.js';
-import {getField} from './scenarios.js';
-import {RuleSchema,type Project,type RunAttempt} from './contracts.js';
-export async function baselineFromFlow(store:Store,project:Project,runId:string,flowId:string){
+import {exactNumberLiteral, id, digest, getField, RuleSchema, type ArtifactStore, type NetworkFlow, type Project, type RunAttempt} from '@vela/wright';
+
+export type TrafficReader = (runId: string) => Promise<NetworkFlow[]>;
+
+export async function baselineFromFlow(store:ArtifactStore,readTraffic:TrafficReader,project:Project,runId:string,flowId:string){
  const run=await store.get<RunAttempt>('run-attempts',runId);if(run.projectId!==project.id)throw new Error('探索流量与当前项目不一致');
- const flows=await readTraffic(store,runId);const flow=flows.find(f=>f.id===flowId);if(!flow||!flow.complete||flow.error||flow.truncated||flow.decodeError||flow.responseJson===undefined)throw new Error('响应没有完整解码，不能作为数据基准');
+ const flows=await readTraffic(runId);const flow=flows.find(f=>f.id===flowId);if(!flow||!flow.complete||flow.error||flow.truncated||flow.decodeError||flow.responseJson===undefined)throw new Error('响应没有完整解码，不能作为数据基准');
  const url=new URL(flow.url);if(url.port)throw new Error('该响应使用独立端口，需要显式端口匹配契约');if(flow.status<200||flow.status>=300)throw new Error('自动基准需要成功响应，不能把错误响应当作正常样本');
  if(!flow.responseJson||typeof flow.responseJson!=='object')throw new Error('该响应不是结构化 JSON 对象');
  const hasUnsafeInteger=(v:unknown):boolean=>typeof v==='number'?Number.isInteger(v)&&!Number.isSafeInteger(v):Array.isArray(v)?v.some(hasUnsafeInteger):!!v&&typeof v==='object'?Object.values(v).some(hasUnsafeInteger):false;
@@ -48,12 +47,12 @@ export async function baselineFromFlow(store:Store,project:Project,runId:string,
  const baseline={id:id('baseline'),projectId:project.id,runId,flowId,rule,responseHash:digest(flow.responseJson),matchScope,createdAt:new Date().toISOString()};await store.put('baselines',baseline.id,baseline,true);return baselineSummary(baseline);
 }
 export function baselineSummary(b:any){return{id:b.id,projectId:b.projectId,runId:b.runId,flowId:b.flowId,responseHash:b.responseHash,matchScope:b.matchScope,mode:b.rule.mode,ruleId:b.rule.id,host:b.rule.host,path:b.rule.path,method:b.rule.method,protocol:b.rule.protocol,schemaHash:b.rule.schemaHash,requestIdentityFields:Object.keys(b.rule.requestFields??{}),bodyKeys:Object.keys(b.rule.body??{}),createdAt:b.createdAt};}
-export async function readBaseline(store:Store,project:Project,key:string,field:string){const b=await store.get<any>('baselines',key);if(b.projectId!==project.id)throw new Error('基准不属于当前项目');const selected=getField(b.rule.body,field);if(!selected.exists)throw new Error('基准字段不存在');const value=JSON.stringify(selected.value);return value.length<=48000?{...baselineSummary(b),field,value:selected.value}:{...baselineSummary(b),field,tooLarge:true,keys:Object.keys(selected.value as any),instruction:'请使用更具体的 JSON Pointer 读取子字段'};}
+export async function readBaseline(store:ArtifactStore,project:Project,key:string,field:string){const b=await store.get<any>('baselines',key);if(b.projectId!==project.id)throw new Error('基准不属于当前项目');const selected=getField(b.rule.body,field);if(!selected.exists)throw new Error('基准字段不存在');const value=JSON.stringify(selected.value);return value.length<=48000?{...baselineSummary(b),field,value:selected.value}:{...baselineSummary(b),field,tooLarge:true,keys:Object.keys(selected.value as any),instruction:'请使用更具体的 JSON Pointer 读取子字段'};}
 
 /** Re-read the actual receipt, not only the saved response projection. */
-export async function verifyBaselineEvidence(store:Store,baseline:any){
+export async function verifyBaselineEvidence(store:ArtifactStore,readTraffic:TrafficReader,baseline:any){
  const run=await store.get<RunAttempt>('run-attempts',baseline.runId);
- const flow=(await readTraffic(store,baseline.runId)).find(f=>f.id===baseline.flowId);
+ const flow=(await readTraffic(baseline.runId)).find(f=>f.id===baseline.flowId);
  if(run.projectId!==baseline.projectId||!flow||!flow.complete||flow.truncated||flow.error||flow.decodeError||flow.responseJson===undefined||digest(flow.responseJson)!==baseline.responseHash)throw Error('原始抓包基准证据缺失或变化');
  const url=new URL(flow.url);
  if(url.host!==baseline.rule.host||url.pathname!==baseline.rule.path||flow.method!==baseline.rule.method||flow.status!==baseline.rule.status)throw Error('原始请求身份已变化');

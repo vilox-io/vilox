@@ -2,63 +2,116 @@
 
 ## 环境
 
-- Node.js 22 或更高版本
-- Go（构建 `network/`）
-- Android SDK 与 Python 3（Android Helper/Demo）
-- Xcode、XcodeGen、可用开发团队（iOS 真机 WDA/Demo）
-- DevEco Studio 与 HarmonyOS SDK（Harmony Demo）
+- Node.js 22 或更高版本；
+- Go（构建 `network/`）；
+- Android SDK、JDK、Python 3；
+- Xcode、XcodeGen 和可用开发团队（iOS 真机 WDA/Demo）；
+- DevEco Studio 与 HarmonyOS SDK。
 
-## 常用命令
+HarmonyOS 设备操作统一使用：
+
+```text
+/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc
+```
+
+不要使用用户目录下其他 Huawei/OpenHarmony SDK 的 HDC。
+
+## 构建顺序
+
+Workspace 的领域包按依赖方向构建：
+
+```sh
+npm run build:device
+npm run build:wright
+npm run build:profile-bilibili
+```
+
+完整检查：
 
 ```sh
 npm ci
 npm run check
 npm test
 npm run test:network
+npm run test:native-staging
 npm run build
-npm run desktop
+npm run package:mac
+npm run test:desktop-package
 ```
 
-Android：
+`npm test` 只保留当前关键合同测试；vendored WDA 和上游依赖测试不计入 Vela 第一方数量。新增测试应覆盖跨层合同、失败语义或真实回归，不复制实现细节。
+
+## CLI 与 MCP 验收
 
 ```sh
-python3 scripts/build-helper.py
-python3 scripts/build-helper.py --demo
+node dist/cli.js profiles --home /tmp/vela-acceptance
+node dist/cli.js doctor --home /tmp/vela-acceptance
+```
+
+MCP 启动后应列出 13 个工具，并至少验证：
+
+- `vela_profiles` 返回 generic 与 bilibili；
+- `vela_plan` 可冻结显式用例；
+- `vela_explore` 只接受配置了模型的项目；
+- `vela_freeze` 拒绝空、失败或未清理的探索；
+- `vela_run` 使用同一 Service 与 Wright 执行引擎。
+
+离线探索验收可注入脚本模型，验证动作 Guard 与 Freeze 合同，不需要外部模型凭据。配置模型后的在线推理应作为单独证据报告。
+
+## 三端 Demo
+
+Android、iOS、HarmonyOS Demo 都使用 `dev.vela.demo`，界面和能力一致：文本输入与实时回显、提交与结果回读、点击计数、12 行滚动列表。
+
+稳定语义标识：
+
+- `vela-title`
+- `vela-subtitle`
+- `vela-input`
+- `vela-echo`
+- `vela-submit`
+- `vela-submitted`
+- `vela-counter`
+- `vela-list`
+- `vela-row-0` 至 `vela-row-11`
+
+构建：
+
+```sh
+npm run build:demo:android
+npm run build:demo:ios
+npm run build:demo:harmony
+```
+
+Android Helper：
+
+```sh
+npm run build:helper
 node scripts/install-android-helper.mjs DEVICE_SERIAL
 ```
 
-iOS：
-
-```sh
-node scripts/build-ios-wda.mjs --device DEVICE_UDID --team TEAM_ID \
-  --bundle-id PROFILE_BOUND_WDA_BUNDLE_BASE
-node scripts/build-ios-demo.mjs --device DEVICE_UDID --team TEAM_ID \
-  --bundle-id PROFILE_BOUND_DEMO_BUNDLE --install
-```
-
-iOS 真机需开启 Developer Mode 与 Enable UI Automation，并在 WDA 启动和用例执行期间保持设备解锁、屏幕点亮。一次成功运行不代表后续锁屏状态也可执行。
-
-HarmonyOS：使用 `harmony-demo/README.md` 中的本机 DevEco/Hvigor 命令构建 HAP。真机包必须使用本机可用的调试签名；模拟器无签名安装结果不能替代真机验收。
-
-## 三端 Demo 合同
-
-Android、iOS 与 HarmonyOS Demo 都使用 `dev.vela.demo`，显示同一套界面并提供同一组能力：文本输入与实时回显、提交与结果回读、点击计数，以及包含 12 行样本的滚动列表。提交后统一释放输入焦点并收起键盘。
-
-稳定语义标识为 `vela-title`、`vela-subtitle`、`vela-input`、`vela-echo`、`vela-submit`、`vela-submitted`、`vela-counter`、`vela-list` 和 `vela-row-0` 至 `vela-row-11`。平台树字段可能不同，但标识值和用户可见行为必须一致。
+iOS 真机需开启 Developer Mode 与 Enable UI Automation，并保持设备解锁、屏幕点亮。WDA 与 Demo 使用本机签名。HarmonyOS 真机 HAP 使用本机调试签名。
 
 ## 验证顺序
 
-1. `npm run check`：TypeScript 和 Web 静态检查。
-2. `npm test`：当前第一方离线合同测试。
-3. `npm run test:network`：Go 代理、JSON/PB、WebSocket 与归档测试。
-4. 构建三端 Demo，在明确设备上安装并跑 Provider 合同。
-5. 安装三端哔哩哔哩 Debug 包，核对包身份后跑业务方案。
-6. 检查最终 diff、文档链接与 `git diff --check`。
+1. TypeScript、Web 和三个 workspace package 静态检查。
+2. Wright、Store、Profile 第一方 Node 合同测试。
+3. Generic Network 与 Bilibili Protocol Profile Go 测试。
+4. 原生资源 staging 与 Mac Desktop 打包验收。
+5. Desktop 浏览器检查智能探索、Freeze、计划、执行和报告界面，并检查控制台。
+6. 在 Android、iOS、HarmonyOS 三台设备上安装同一 Demo，运行同一冻结计划并保存 evidence。
+7. 在三端真实业务包上运行各平台适用的 Bilibili 计划。
+8. 检查最终 diff、包身份、工作区状态与 `git diff --check`。
 
-这些阶段分别报告。通过前一阶段不代表后一阶段通过。
+每个阶段单独报告。编译、安装、界面打开、动作派发和业务通过是不同证据。
 
-## 测试策略
+## 发布前结构检查
 
-第一方 Node 测试只覆盖关键合同：当前 Store schema、Plan/Run/Verdict、证据不完整不得通过、未知动作不重放、资源清理、Bilibili JSON/PB/曝光 oracle。vendored WDA 上游测试不计入 Vela 单测数量。
+```sh
+rg -n -i 'bilibili|event_ack|ad_cb' packages/wright
+npm run check
+npm test
+npm run test:network
+git diff --check
+```
 
-设备测试必须保存真实 observation、动作回执和包/设备身份。账户、权限、证书信任、签名和真机解锁由设备持有人明确完成；Vela 不伪造这些状态。
+第一条应无结果。最终 diff 也不能新增旧 Vela 合同、迁移器或第二运行时。

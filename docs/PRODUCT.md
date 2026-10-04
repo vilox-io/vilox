@@ -1,45 +1,70 @@
 # Vela 产品设计
 
-## 产品目标
+## 产品定位
 
-Vela 服务哔哩哔哩广告研发和测试。用户提供验证目标、已有用例或需求材料，Vela 生成并冻结可执行方案，在明确选择的设备和 App 包上执行，保留设备、网络和判定证据，最后输出可比较的报告。
+Vela 是三端智能测试产品，不是只针对某个 App 的脚本集合。用户可以输入自然语言目标、结构化用例、XMind、Word 或表格材料，Vela 将它们变成可复核、可冻结、可执行、可回归的测试资产。
 
-产品不维护通用移动自动化市场、知识库、任务编排平台或旧协议兼容层。需求分析、设备验证、广告数据构造和报告是同一产品中的四个阶段。
+Vela 用证据约束智能能力：模型负责理解目标、生成候选用例或在受控设备上选择下一步；Driver 负责真实动作与观察；Wright 用冻结检查和实际证据形成 verdict。模型不能在运行时改写预期，也不能直接宣布测试通过。
+
+## 产品工作流
+
+### 1. 规划
+
+显式用例可直接冻结，不依赖模型。自然语言目标由配置的 `WrightModel` 生成候选 `TestCase`，保留来源、限制和未解决前置条件。包含 `preconditions` 或 `unresolved` 的用例不会被静默执行。
+
+### 2. 智能探索
+
+用户指定项目、真机或模拟器、目标和预算。`ExplorationCoordinator` 每轮只向模型提供当前 App 身份、可见语义元素、已完成动作和剩余预算。模型只能返回一个允许的语义动作、`done` 或 `blocked`。
+
+所有动作都复用 `CaseExecutor` 的新鲜观察、唯一定位、动作预算和 unknown-outcome 保护。探索产生 `ExplorationTrace`，不产生业务 verdict。
+
+### 3. 冻结
+
+只有状态 completed、资源清理完整且至少包含一个已确认动作的探索可以冻结。用户必须提供明确检查项；Vela 再生成确定性的 `TestRequest` 和 `TestPlan`。空探索、未知动作结果或模型自己给出的“通过”结论不能成为用例。
+
+### 4. 执行与留证
+
+`RunCoordinator` 核对项目、计划、Profile、App、设备和 Scenario 身份，获取独占设备租约，按冻结步骤执行。每个动作先写 intent，成功后写 completed；传输失败视为 unknown，后续动作停止且不重放。
+
+设备观察、截图、UI 树、网络流、动作回执和清理结果进入 `EvidenceBundle`。不支持或不完整的证据会形成 blocked、inconclusive 或 unsupported，不会伪装成 passed。
+
+### 5. 判定与回归
+
+Generic 检查由 Wright 的确定性 `VerdictEngine` 判定；业务检查委托给选中的 `TestProfile`。`TestReport` 保存各 case verdict 和证据身份。回归运行使用同一冻结计划，并与明确选择的基线报告比较 verdict 变化。
 
 ## 核心对象
 
 | 对象 | 作用 |
 | --- | --- |
-| `TestRequest` | 用户目标、限制和需求来源 |
-| `TestPlan` | 已复核的用例、步骤与固定预期 |
-| `RunSpec` | 一次运行的方案、设备、App、场景和预算 |
-| `RunAttempt` | 实际执行状态、用例结果和清理结果 |
-| `EvidenceBundle` | 观察、动作回执、网络流与文件证据 |
-| `TestReport` | 最终 verdict、各用例结果和回归变化 |
+| `Project` | App、平台、Profile、设备偏好、模型和预算 |
+| `TestRequest` | 用户目标、限制和来源 |
+| `TestPlan` | 复核后冻结的步骤、检查和项目身份 |
+| `ExplorationTrace` | 受预算约束的智能探索动作与观察 |
+| `Scenario` | 不可变网络 Fixture 与用例绑定 |
+| `RunSpec` | 一次运行的计划、设备、场景和采集选项 |
+| `RunAttempt` | 实际执行、结果、错误和清理状态 |
+| `EvidenceBundle` | 设备、动作、网络、视频和文件证据索引 |
+| `TestReport` | 最终 verdict、各 case 结果和回归差异 |
 
-任何 `preconditions` 或 `unresolved` 未解决的用例都保持 blocked。模型只能生成候选方案，不能改变运行中的预期，也不能直接写通过结论。
+## 产品入口
+
+Desktop 提供总览、测试方案、智能探索、执行和证据报告。CLI 适合本地与 CI，MCP 适合编码 Agent 调用。三者都通过同一个 `Service`，不维护第二套业务逻辑。
+
+MCP 当前 13 个工具：doctor、devices、state、profiles、projects、scenarios、plan、explore、freeze、run、regress、report、debug。模型调用这些工具时仍受相同的合同、设备租约和证据边界约束。
 
 ## 三端能力
 
 | 能力 | Android | iOS | HarmonyOS |
 | --- | --- | --- | --- |
-| UI 树、截图、语义动作 | Vela Helper / 系统能力 | WDA / XCTest | HDC / 官方 UiTest |
-| 真机 | 支持 | 支持，需本机签名 WDA | 支持 |
+| UI 树、截图、语义动作 | Vela Helper / ARTEMIS | WDA / XCTest | HDC / 官方 UiTest |
+| 真机 | 支持 | 支持，WDA 需本机签名 | 支持 |
 | 模拟器 | 支持 | 支持 | 支持 |
-| App 身份核对 | APK/PackageManager | Simulator 完整；真机安装清单 | BundleManager |
-| 网络与 Mock | 支持 | 尚未接入 | 尚未接入 |
-| 视频 | 支持 | Simulator 支持，真机未启用 | 尚未启用 |
+| App 身份核对 | APK / PackageManager | Simulator 或 CoreDevice | BundleManager |
+| 网络捕获与 Mock | 支持 | 未接入 | 未接入 |
+| 视频 | 支持 | Simulator 支持 | 未启用 |
 
-不支持的证据会标成 `unsupported` 或 `inconclusive`，不会切换到另一个平台或 Driver 来制造通过。
+三端 Demo 使用同一包名 `dev.vela.demo`、同一语义标识和同一功能合同，用于验证 Device 层。真实业务包用于验证业务 Profile；两类结果分别报告。
 
-## 工作台
+## 当前版本策略
 
-桌面工作台只保留四个主页面：总览、测试方案、执行中心、证据报告。项目配置确定 App ID、平台、源码和可选模型；测试方案冻结后才能运行。运行必须选择一个在线设备，场景与网络采集显式绑定。
-
-测试方案页既可导入含明确用例的 JSON，也可导入 XMind、Word 或表格作为需求证据。只有自然语言规划需要 ModelProvider；明确用例不依赖模型。
-
-MCP 暴露 10 个产品级工具：doctor、devices、state、projects、scenarios、plan、run、regress、report、debug。CLI 使用同一 Service 和数据合同。
-
-## 验收边界
-
-Demo 用来验收 Vela Provider 的控件定位、输入、点击、滚动和状态回读。哔哩哔哩包用来验收真实业务。两类结果分开报告。模拟器与真机、静态检查与运行证据、安装成功与业务通过也分别记录。
+Vela 0.5 是新的产品合同。代码和 workspace 只保留当前结构，不读取旧 schema，不提供迁移器、v2/v7 分支、旧命令别名或第二执行引擎。研究材料可以保留在独立 research 目录，但不会参与运行时依赖。

@@ -2,17 +2,12 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
-	"google.golang.org/protobuf/proto"
 	"io"
-	network "vela.local/network"
-	"vela.local/network/providers/bsr"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +15,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	network "vela.local/network"
+	"vela.local/network/providers/bilibili"
 )
 
 func main() {
@@ -48,7 +45,7 @@ func main() {
 	}
 	ca, err := network.LoadCA(*data)
 	fatal(err)
-	s := network.NewService(ca)
+	s := network.NewService(ca, bilibili.New())
 	fatal(s.SetArchive(*archive))
 	proxyListener, err := net.Listen("tcp", *proxyAddr)
 	fatal(err)
@@ -117,76 +114,6 @@ func main() {
 			return
 		}
 		write(w, 200, map[string]any{"json": decoded})
-	})
-	mux.HandleFunc("POST /bsr/references", func(w http.ResponseWriter, r *http.Request) {
-		var v struct {
-			Host string `json:"host"`
-		}
-		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
-			write(w, 400, map[string]string{"error": e.Error()})
-			return
-		}
-		client, e := bsr.New(v.Host)
-		if e != nil {
-			write(w, 400, map[string]string{"error": e.Error()})
-			return
-		}
-		refs, e := client.References(r.Context())
-		if e != nil {
-			write(w, 502, map[string]string{"error": e.Error()})
-			return
-		}
-		write(w, 200, map[string]any{"references": refs})
-	})
-	mux.HandleFunc("POST /bsr/snapshot", func(w http.ResponseWriter, r *http.Request) {
-		var v struct {
-			Host      string `json:"host"`
-			Owner     string `json:"owner"`
-			Reference string `json:"reference"`
-		}
-		if e := json.NewDecoder(r.Body).Decode(&v); e != nil {
-			write(w, 400, map[string]string{"error": e.Error()})
-			return
-		}
-		client, e := bsr.New(v.Host)
-		if e != nil {
-			write(w, 400, map[string]string{"error": e.Error()})
-			return
-		}
-		snapshot, e := client.Download(r.Context(), v.Owner, v.Reference)
-		if e != nil {
-			write(w, 502, map[string]string{"error": e.Error()})
-			return
-		}
-		encoded, e := (proto.MarshalOptions{Deterministic: true}).Marshal(snapshot.Descriptors)
-		if e != nil {
-			write(w, 500, map[string]string{"error": e.Error()})
-			return
-		}
-		sum := sha256.Sum256(encoded)
-		hash := hex.EncodeToString(sum[:])
-		dir := filepath.Join(*data, "schemas")
-		if e = os.MkdirAll(dir, 0700); e != nil {
-			write(w, 500, map[string]string{"error": e.Error()})
-			return
-		}
-		filename := filepath.Join(dir, hash+".pb")
-		file, e := os.OpenFile(filename, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if e == nil {
-			_, e = file.Write(encoded)
-			file.Close()
-		} else if os.IsExist(e) {
-			e = nil
-		}
-		if e != nil {
-			write(w, 500, map[string]string{"error": e.Error()})
-			return
-		}
-		if _, e = network.LoadSchema(filename); e != nil {
-			write(w, 422, map[string]string{"error": "Downloaded schema is incomplete: " + e.Error()})
-			return
-		}
-		write(w, 200, map[string]any{"path": filename, "hash": hash, "snapshot": snapshot, "fileCount": len(snapshot.Descriptors.File)})
 	})
 	mux.HandleFunc("GET /ca", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, filepath.Join(*data, "ca.pem")) })
 	admin := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

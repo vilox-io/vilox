@@ -1,5 +1,5 @@
-import {exactNumberLiteral} from './exact-json.js';
-import type {NetworkFlow} from './contracts.js';
+import {exactNumberLiteral} from '@vela/wright';
+import type {NetworkFlow} from '@vela/wright';
 
 type ObjectValue=Record<string,unknown>;
 const object=(value:unknown):ObjectValue|undefined=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as ObjectValue:undefined;

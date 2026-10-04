@@ -37,7 +37,7 @@ func (s *Service) patchJSONResponse(res *http.Response, tx *transaction, ctx *go
 	tx.flow.UpstreamJSON = original
 	tx.flow.UpstreamBytes = append([]byte(nil), wire...)
 	s.mu.Unlock()
-	patched, err := patchJSON(original, tx.overlay.Patches)
+	patched, err := PatchJSONWithProfile(original, tx.overlay.Patches, tx.profile)
 	if err != nil {
 		return fail(err)
 	}

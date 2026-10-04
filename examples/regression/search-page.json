@@ -4,7 +4,7 @@
     "name": "哔哩哔哩 Android",
     "appId": "tv.danmaku.bili",
     "platform": "android",
-    "businessProfile": "bilibili",
+    "profileId": "bilibili",
     "fixtureRoots": [],
     "maxActions": 20,
     "timeoutSeconds": 180

@@ -3,14 +3,17 @@ import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
-import {parseExactJSON} from './exact-json.js';
+import {parseExactJSON} from '@vela/wright';
 import {connectWorkspace} from './workspace-connection.js';
 
-const help = `Vela — Bilibili mobile verification
+const help = `Vela — intelligent mobile testing
 
 Commands:
   vela doctor [--home PATH]
+  vela profiles [--home PATH]
   vela plan --file REQUEST.json [--home PATH]
+  vela explore --file EXPLORATION.json [--home PATH]
+  vela freeze --file FREEZE.json [--home PATH]
   vela run --plan PLAN_ID --device DEVICE_ID [--cases A,B] [--scenario ID] [--network] [--video]
   vela regress --plan PLAN_ID --device DEVICE_ID --baseline REPORT_ID [run options]
   vela report REPORT_ID [--home PATH]
@@ -19,7 +22,8 @@ Commands:
   vela debug run --device DEVICE_ID --app-id APP_ID --file ACTIONS.json [--restart]
   vela mcp [--home PATH]
 
-REQUEST.json contains {project?, request, sourcePaths?}. Actions are device Action objects;
+REQUEST.json contains {project?, request, sourcePaths?}. EXPLORATION.json contains {project?, exploration}.
+FREEZE.json contains {explorationId,title,checks,sourceIds?}. Actions are device Action objects;
 the current observationId is inserted when the field is omitted.`;
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
@@ -59,6 +63,7 @@ export async function main(argv: string[]) {
   const service = {call: connection.call};
   try {
     if (command === 'doctor') { print(await service.call('doctor')); return; }
+    if (command === 'profiles') { print(await service.call('profile.list')); return; }
     if (command === 'plan') {
       if (!values.file) throw new Error('plan requires --file REQUEST.json');
       const value = parseExactJSON(await readFile(path.resolve(values.file), 'utf8')) as {project?: unknown; request?: any; sourcePaths?: unknown};
@@ -70,6 +75,19 @@ export async function main(argv: string[]) {
         sourceIds.push((await service.call('source.import', {path: sourcePath}) as {sourceId: string}).sourceId);
       }
       print(await service.call('plan.create', {project: value.project, request: {...value.request, sourceIds}}));
+      return;
+    }
+    if (command === 'explore') {
+      if (!values.file) throw new Error('explore requires --file EXPLORATION.json');
+      const value = parseExactJSON(await readFile(path.resolve(values.file), 'utf8')) as {project?: unknown; exploration?: unknown};
+      if (!value.exploration) throw new Error('Exploration file requires exploration');
+      if (value.project) await service.call('project.save', value.project);
+      print(await service.call('exploration.execute', value.exploration));
+      return;
+    }
+    if (command === 'freeze') {
+      if (!values.file) throw new Error('freeze requires --file FREEZE.json');
+      print(await service.call('exploration.freeze', parseExactJSON(await readFile(path.resolve(values.file), 'utf8'))));
       return;
     }
     if (command === 'run' || command === 'regress') {

@@ -1,6 +1,6 @@
-import {parseExactJSON} from './exact-json.js';
+import {parseExactJSON} from '@vela/wright';
 import { z } from 'zod';
-import { RuleSchema } from './contracts.js';
+import { RuleSchema } from '@vela/wright';
 
 /** Raw response JSON remains raw; it never invents an endpoint or expected UI. */
 export function parseMockJson(text:string){

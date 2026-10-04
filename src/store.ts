@@ -1,19 +1,11 @@
 import {DatabaseSync} from 'node:sqlite';
 import {chmod,mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {createHash,randomUUID} from 'node:crypto';
-import {parseExactJSON,stringifyExactJSON} from './exact-json.js';
-import type {RunEvent} from './contracts.js';
+import {bytesHash, canonical, digest, id, parseExactJSON, stringifyExactJSON} from '@vela/wright';
+import type {RunEvent} from '@vela/wright';
 
-export function canonical(value:unknown):string{
-  if(value===undefined)throw Error('Undefined is not a JSON value');
-  if(value===null||typeof value!=='object')return stringifyExactJSON(value);
-  if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
-  return '{'+Object.entries(value).filter(([,v])=>v!==undefined).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>JSON.stringify(k)+':'+canonical(v)).join(',')+'}';
-}
-export const digest=(value:unknown)=>createHash('sha256').update(canonical(value)).digest('hex');
-export const bytesHash=(value:Uint8Array)=>createHash('sha256').update(value).digest('hex');
-export const id=(prefix:string)=>`${prefix}_${randomUUID().replaceAll('-','').slice(0,16)}`;
+export {bytesHash, canonical, digest, id};
+const VELA_APPLICATION_ID=0x56454c41;
 
 /** One current workspace schema. Metadata lives in SQLite; large evidence stays in owned files. */
 export class Store{
@@ -28,13 +20,15 @@ export class Store{
     db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
     await Promise.all([chmod(databaseFile+'-wal',0o600).catch(()=>{}),chmod(databaseFile+'-shm',0o600).catch(()=>{})]);
     const version=Number((db.prepare('PRAGMA user_version').get() as any).user_version);
-    if(version!==0&&version!==1){db.close();throw Error(`Unsupported Vela workspace schema ${version}`);}
-    if(version===0)db.exec(`
+    const applicationId=Number((db.prepare('PRAGMA application_id').get() as any).application_id);
+    if(version===0&&applicationId===0)db.exec(`
       CREATE TABLE records(kind TEXT NOT NULL,key TEXT NOT NULL,json TEXT NOT NULL,immutable INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL,PRIMARY KEY(kind,key));
       CREATE TABLE events(sequence INTEGER PRIMARY KEY AUTOINCREMENT,owner_id TEXT NOT NULL,event_id TEXT NOT NULL UNIQUE,at TEXT NOT NULL,type TEXT NOT NULL,json TEXT NOT NULL);
       CREATE INDEX events_owner ON events(owner_id,sequence);
+      PRAGMA application_id=${VELA_APPLICATION_ID};
       PRAGMA user_version=1;
     `);
+    else if(version!==1||applicationId!==VELA_APPLICATION_ID){db.close();throw Error(`Unsupported workspace identity (application ${applicationId}, schema ${version})`);}
     this.database=db;
   }
   private get db(){if(!this.database)throw Error('Workspace is not initialized');return this.database;}
@@ -53,6 +47,12 @@ export class Store{
   }
   async list<T>(kind:string):Promise<T[]>{return(this.db.prepare('SELECT json FROM records WHERE kind=? ORDER BY updated_at DESC,key DESC').all(kind) as any[]).map(row=>parseExactJSON(row.json) as T);}
   async keys(kind:string):Promise<string[]>{return(this.db.prepare('SELECT key FROM records WHERE kind=? ORDER BY key').all(kind) as any[]).map(row=>String(row.key));}
+  async delete(kind:string,key:string){
+    if(!/^[a-zA-Z0-9_.-]+$/.test(key)||!/^[a-zA-Z0-9_./-]+$/.test(kind))throw Error('Invalid record identity');
+    const existing=this.db.prepare('SELECT immutable FROM records WHERE kind=? AND key=?').get(kind,key) as any;
+    if(existing?.immutable)throw Error(`Cannot delete immutable ${kind}/${key}`);
+    this.db.prepare('DELETE FROM records WHERE kind=? AND key=?').run(kind,key);
+  }
   async blob(ownerId:string,name:string,data:string|Uint8Array){
     if(!/^[a-zA-Z0-9_.-]+$/.test(ownerId)||!/^[a-zA-Z0-9_.-]+$/.test(name))throw Error('Invalid artifact path');
     const relative=`artifacts/${ownerId}/${name}`,target=this.file(relative);await mkdir(path.dirname(target),{recursive:true,mode:0o700});await writeFile(target,data,{mode:0o600,flag:'wx'});return relative;

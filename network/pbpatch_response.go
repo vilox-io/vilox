@@ -55,7 +55,7 @@ func (s *Service) patchPBResponse(res *http.Response, tx *transaction, ctx *gopr
 	tx.flow.UpstreamJSON = original
 	tx.flow.UpstreamBytes = append([]byte(nil), wire...)
 	s.mu.Unlock()
-	patched, err := tx.registry.PatchUnary(tx.method, wire, encoding, tx.overlay.Patches)
+	patched, err := tx.registry.PatchUnaryWithProfile(tx.method, wire, encoding, tx.overlay.Patches, tx.profile)
 	if err != nil {
 		if errors.Is(err, ErrPBSelectorNoMatch) {
 			s.mu.Lock()

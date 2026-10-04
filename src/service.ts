@@ -1,28 +1,26 @@
-import {ActionSchema, ProjectSchema, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type TestReport} from './contracts.js';
-import {LocalDeviceProvider, RunCoordinator, TestPlanner} from './automation.js';
+import {ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, ProjectSchema, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, freezeExploration, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type TestReport} from '@vela/wright';
+import {LocalDeviceProvider, RunCoordinator, TestPlanner, type DeviceProvider, type TestProfile, type WrightModel} from '@vela/wright';
 import {modelProvider} from './model.js';
 import {doctor} from './diagnostics.js';
 import {readSource} from './intake.js';
 import {bytesHash, id, Store} from './store.js';
-import {validateScenario} from './scenarios.js';
-import {createScenario} from './scenarios.js';
-import {listAdFixtures, readAdFixture} from './ad-fixture-catalog.js';
-import {createPlacementScenario} from './placement-recipes.js';
-import {createSplashScenario} from './splash-recipes.js';
+import {validateScenario} from '@vela/wright';
+import {createScenario} from '@vela/wright';
+import {baselineFromFlow, importLocalBapis, listAdFixtures, readAdFixture, readBaseline, createPlacementScenario, createSplashScenario} from '@vela/profile-bilibili';
 import {parseMockJson} from './mock-intake.js';
-import {baselineFromFlow, readBaseline} from './baselines.js';
-import {trafficReport} from './traffic.js';
+import {readTraffic, trafficReport} from './traffic.js';
 import {helperStatus, installHelper} from './helper-install.js';
 import {prepareCertificate} from './certificates.js';
 import {NetworkWorker} from './network.js';
-import {importLocalBapis} from './local-bapis.js';
 import {protocolQuery} from './protocol-query.js';
-import {parseExactJSON} from './exact-json.js';
+import {parseExactJSON} from '@vela/wright';
 import {z} from 'zod';
 import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {ObservationUnavailableError, type Driver} from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
+import {profileFor, listProfiles} from './profiles.js';
+import {GoTrafficProvider} from './traffic-provider.js';
 
 const ProjectInputSchema = ProjectSchema.omit({updatedAt: true});
 const PlanCreateSchema = z.object({project: ProjectInputSchema.optional(), request: TestRequestInputSchema}).strict();
@@ -48,12 +46,16 @@ interface DebugSession {
 }
 
 export class Service {
-  private readonly deviceProvider = new LocalDeviceProvider();
+  private readonly deviceProvider: DeviceProvider;
+  private readonly modelFactory: (project: Project, profile: TestProfile) => WrightModel | undefined;
   private readonly debugSessions = new Map<string, DebugSession>();
   private closing?: Promise<void>;
   private closed = false;
 
-  constructor(readonly store: Store) {}
+  constructor(readonly store: Store, options: {deviceProvider?: DeviceProvider; modelFactory?: (project: Project, profile: TestProfile) => WrightModel | undefined} = {}) {
+    this.deviceProvider = options.deviceProvider ?? new LocalDeviceProvider();
+    this.modelFactory = options.modelFactory ?? modelProvider;
+  }
 
   async init() { await this.store.init(); }
 
@@ -67,6 +69,7 @@ export class Service {
 
   private async saveProject(input: unknown) {
     const value = ProjectSchema.parse({...ProjectInputSchema.parse(input), updatedAt: new Date().toISOString()});
+    profileFor(value.profileId).validateProject(value);
     await this.store.put('projects', value.id, value);
     return value;
   }
@@ -78,7 +81,8 @@ export class Service {
     const request = TestRequestSchema.parse({...value.request, id: id('request'), createdAt: new Date().toISOString()});
     const sources: SourceDocument[] = [];
     for (const sourceId of request.sourceIds) sources.push(await this.store.get<SourceDocument>('sources', sourceId));
-    const plan = await new TestPlanner(modelProvider(project)).plan(project, request, sources);
+    const profile = profileFor(project.profileId);
+    const plan = await new TestPlanner(profile, this.modelFactory(project, profile)).plan(project, request, sources);
     await this.store.put('test-requests', request.id, request, true);
     await this.store.put('test-plans', plan.id, plan, true);
     return plan;
@@ -124,7 +128,39 @@ export class Service {
       maxActions: project.maxActions,
       createdAt: new Date().toISOString(),
     });
-    return new RunCoordinator(this.store).run(spec, project, plan, scenario, baseline);
+    const profile = profileFor(project.profileId);
+    return new RunCoordinator(this.store, profile, {trafficFactory: (...args) => new GoTrafficProvider(...args)}).run(spec, project, plan, scenario, baseline);
+  }
+
+  private async explore(input: unknown) {
+    const value = ExplorationInputSchema.parse(input), project = await this.project(value.projectId), profile = profileFor(project.profileId);
+    const model = this.modelFactory(project, profile);
+    if (!model) throw new Error('Intelligent exploration requires an explicitly configured project model');
+    return new ExplorationCoordinator(this.store, profile, model, {deviceProvider: this.deviceProvider}).explore(value, project);
+  }
+
+  private async freeze(input: unknown) {
+    const value = FreezeExplorationInputSchema.parse(input);
+    for (const sourceId of value.sourceIds) await this.store.get<SourceDocument>('sources', sourceId);
+    const trace = ExplorationTraceSchema.parse(await this.store.get<ExplorationTrace>('explorations', value.explorationId));
+    const project = await this.project(trace.projectId), profile = profileFor(project.profileId);
+    const {request, plan} = freezeExploration(value, trace, project, profile);
+    await this.store.put('test-requests', request.id, request, true);
+    await this.store.put('test-plans', plan.id, plan, true);
+    return plan;
+  }
+
+  private async bilibiliProject(id: unknown) {
+    const project = await this.project(id);
+    if (project.profileId !== 'bilibili') throw new Error('This operation belongs to the Bilibili profile');
+    return project;
+  }
+
+  private async validateOwnedScenario(scenario: Scenario) {
+    validateScenario(scenario);
+    const project = await this.project(scenario.projectId);
+    profileFor(project.profileId).validateScenario(scenario);
+    return scenario;
   }
 
   private publicObservation(observation: Observation) {
@@ -209,20 +245,22 @@ export class Service {
   }
 
   async state() {
-    const [projects, requests, plans, scenarios, attempts, reports] = await Promise.all([
+    const [projects, requests, plans, scenarios, explorations, attempts, reports] = await Promise.all([
       this.store.list<Project>('projects'),
       this.store.list('test-requests'),
       this.store.list<TestPlan>('test-plans'),
       this.store.list<Scenario>('scenarios'),
+      this.store.list<ExplorationTrace>('explorations'),
       this.store.list('run-attempts'),
       this.store.list<TestReport>('test-reports'),
     ]);
     return {
-      product: {name: 'Vela', apiVersion: 1, profile: 'bilibili'},
+      product: {name: 'Vela', apiVersion: 1, profiles: listProfiles()},
       projects,
       requests,
       plans,
       scenarios: scenarios.map(scenario => ({id: scenario.id, name: scenario.name, projectId: scenario.projectId, caseIds: scenario.caseIds, ruleCount: scenario.rules.length, createdAt: scenario.createdAt})),
+      explorations,
       attempts,
       reports,
       debugSessions: [...this.debugSessions.values()].map(session => ({id: session.id, device: session.device, appId: session.appId, startedAt: session.startedAt, observationId: session.observation.id})),
@@ -232,7 +270,7 @@ export class Service {
   async call(method: string, input: unknown = {}) {
     this.assertOpen();
     switch (method) {
-      case 'service.info': return {product: {name: 'Vela', apiVersion: 1, profile: 'bilibili'}};
+      case 'service.info': return {product: {name: 'Vela', apiVersion: 1, profiles: listProfiles()}};
       case 'workspace.state': return this.state();
       case 'project.save': return this.saveProject(input);
       case 'project.get': return this.project((input as {id?: unknown})?.id);
@@ -252,9 +290,14 @@ export class Service {
       }
       case 'plan.get': return this.store.get('test-plans', z.object({id: z.string()}).parse(input).id);
       case 'plan.list': return this.store.list<TestPlan>('test-plans');
+      case 'exploration.execute': return this.explore(input);
+      case 'exploration.freeze': return this.freeze(input);
+      case 'exploration.get': return this.store.get('explorations', z.object({id: z.string()}).parse(input).id);
+      case 'exploration.list': return this.store.list<ExplorationTrace>('explorations');
+      case 'profile.list': return listProfiles();
       case 'scenario.save': {
         const scenario = ScenarioSchema.parse(input);
-        validateScenario(scenario);
+        await this.validateOwnedScenario(scenario);
         await this.store.put('scenarios', scenario.id, scenario, true);
         return scenario;
       }
@@ -262,49 +305,57 @@ export class Service {
       case 'scenario.list': return this.store.list<Scenario>('scenarios');
       case 'scenario.import': {
         const value = z.object({projectId: z.string(), name: z.string().min(1), text: z.string(), caseIds: z.array(z.string()).min(1)}).strict().parse(input);
-        await this.project(value.projectId);
+        const project = await this.project(value.projectId);
         const parsed = parseMockJson(value.text);
         if (parsed.kind !== 'rules') throw new Error('Scenario import requires explicit host/path rules, not an unbound response body');
         const scenario = createScenario(value.projectId, value.name, parsed.rules, [], value.caseIds);
+        profileFor(project.profileId).validateScenario(scenario);
         await this.store.put('scenarios', scenario.id, scenario, true);
         return scenario;
       }
       case 'scenario.placement': {
         const value = z.record(z.string(), z.unknown()).parse(input) as any;
+        await this.bilibiliProject(value.projectId);
         const scenario = createPlacementScenario(value);
-        validateScenario(scenario);
+        await this.validateOwnedScenario(scenario);
         await this.store.put('scenarios', scenario.id, scenario, true);
         return scenario;
       }
       case 'scenario.splash': {
         const value = z.record(z.string(), z.unknown()).parse(input) as any;
+        await this.bilibiliProject(value.projectId);
         const scenario = createSplashScenario(value);
-        validateScenario(scenario);
+        await this.validateOwnedScenario(scenario);
         await this.store.put('scenarios', scenario.id, scenario, true);
         return scenario;
       }
       case 'fixture.list': {
         const value = z.object({projectId: z.string()}).strict().parse(input);
-        return listAdFixtures(await this.project(value.projectId));
+        return listAdFixtures(await this.bilibiliProject(value.projectId));
       }
       case 'fixture.read': {
         const value = z.object({projectId: z.string(), id: z.string(), kind: z.string(), index: z.number().int().nonnegative()}).strict().parse(input);
-        return readAdFixture(await this.project(value.projectId), value.id, value.kind as any, value.index);
+        return readAdFixture(await this.bilibiliProject(value.projectId), value.id, value.kind as any, value.index);
       }
       case 'baseline.create': {
         const value = z.object({projectId: z.string(), attemptId: z.string(), flowId: z.string()}).strict().parse(input);
-        return baselineFromFlow(this.store, await this.project(value.projectId), value.attemptId, value.flowId);
+        return baselineFromFlow(this.store, runId => readTraffic(this.store, runId), await this.bilibiliProject(value.projectId), value.attemptId, value.flowId);
       }
       case 'baseline.read': {
         const value = z.object({projectId: z.string(), id: z.string(), field: z.string().default('')}).strict().parse(input);
-        return readBaseline(this.store, await this.project(value.projectId), value.id, value.field);
+        return readBaseline(this.store, await this.bilibiliProject(value.projectId), value.id, value.field);
       }
       case 'run.execute': return this.executeRun(input, false);
       case 'regress.execute': return this.executeRun(input, true);
       case 'run.get': return this.store.get('run-attempts', z.object({id: z.string()}).parse(input).id);
       case 'run.list': return this.store.list('run-attempts');
       case 'run.events': return this.store.events(z.object({id: z.string()}).parse(input).id);
-      case 'run.traffic': return trafficReport(this.store, z.object({id: z.string()}).parse(input).id);
+      case 'run.traffic': {
+        const attemptId = z.object({id: z.string()}).parse(input).id;
+        const attempt = await this.store.get<{projectId: string}>('run-attempts', attemptId);
+        const project = await this.project(attempt.projectId);
+        return trafficReport(this.store, attemptId, profileFor(project.profileId));
+      }
       case 'report.get': return this.store.get('test-reports', z.object({id: z.string()}).parse(input).id);
       case 'report.list': return this.store.list<TestReport>('test-reports');
       case 'devices': return this.deviceProvider.list();
@@ -331,7 +382,7 @@ export class Service {
       }
       case 'protocol.local-bapis': {
         const value = z.object({projectId: z.string(), root: z.string().optional()}).strict().parse(input);
-        return importLocalBapis(this.store, await this.project(value.projectId), value.root);
+        return importLocalBapis(this.store, await this.bilibiliProject(value.projectId), () => new NetworkWorker(this.store), value.root);
       }
       case 'protocol.describe': {
         const value = z.object({projectId: z.string(), symbol: z.string().optional(), query: z.string().optional(), offset: z.number().optional(), limit: z.number().optional()}).strict().parse(input);

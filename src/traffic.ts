@@ -1,9 +1,8 @@
-import {parseExactJSON} from './exact-json.js';
+import {parseExactJSON} from '@vela/wright';
 import { readdir, readFile } from 'node:fs/promises';
-import type { NetworkFlow, RunEvent, RunRecord } from './contracts.js';
+import type { NetworkFlow, RunEvent, RunRecord, TestProfile } from '@vela/wright';
 import { Store } from './store.js';
-import {InterceptionFailureSchema,type InterceptionFailure} from './contracts.js';
-import { linkViewAdExposure, linkFeedAdExposure } from './ad-exposure.js';
+import {InterceptionFailureSchema,type InterceptionFailure} from '@vela/wright';
 
 function fieldPaths(value:unknown,prefix='',depth=0):string[]{
   if(depth>5||!value||typeof value!=='object')return [];
@@ -45,7 +44,7 @@ export function summarizeTraffic(flows:NetworkFlow[],events:RunEvent[]){
     group.flowIds.push(f.id);
     return{id:f.id,endpoint:key,startedAt:f.startedAt,durationMs,status:f.status,grpcStatus:f.grpcStatus,ruleId:f.ruleId,upstreamSha256:f.upstreamSha256,appliedPatchCount:f.appliedPatches?.length??0,patchSkipped:f.patchSkipped,complete:f.complete,truncated:f.truncated,decodeError:f.decodeError,requestError:f.requestError,error:f.error,actionEventId:action?.id,attribution:'temporal-correlation-only'};
   });
-  return{total:flows.length,endpoints:[...groups.values()],requests,adExposureLinks:linkViewAdExposure(flows),feedAdExposureLinks:linkFeedAdExposure(flows),scope:'All HTTP(S) requests observed by this run proxy. Device-wide traffic; action correlation does not prove App ownership. Direct sockets, QUIC and pinned TLS can bypass or fail interception. Ad exposure links match View or injected feed identity to observed wise uploads; they are evidence, not a case verdict.'};
+  return{total:flows.length,endpoints:[...groups.values()],requests,scope:'All HTTP(S) requests observed by this run proxy. Device-wide traffic; action correlation does not prove App ownership. Direct sockets, QUIC and pinned TLS can bypass or fail interception.'};
 }
 
-export async function trafficReport(store:Store,runId:string){const report=summarizeTraffic(await readTraffic(store,runId),await store.events(runId));return{...report,scope:report.scope+' TLS diagnostics record failure observations: scenarioId is active at failure-record time, not proof of the CONNECT origin scene or App ownership.',interceptionFailures:await readInterceptionFailures(store,runId)};}
+export async function trafficReport(store:Store,runId:string,profile:TestProfile){const flows=await readTraffic(store,runId),report=summarizeTraffic(flows,await store.events(runId));return{...report,...profile.summarizeNetwork(flows),scope:report.scope+' TLS diagnostics record failure observations: scenarioId is active at failure-record time, not proof of the CONNECT origin scene or App ownership.',interceptionFailures:await readInterceptionFailures(store,runId)};}

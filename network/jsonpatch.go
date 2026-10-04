@@ -117,74 +117,6 @@ func patchJSONValue(root any, parts []string, p PBPatch) (any, error) {
 		}
 		return nil, fmt.Errorf("field occupied")
 	}
-	if p.Op == "assert_no_view_ad" {
-		return nil, fmt.Errorf("View PB guard cannot apply to JSON")
-	}
-	if p.Op == "assert_no_feed_ad" {
-		if len(parts) != 3 || parts[0] != "data" || parts[1] != "items" {
-			return nil, fmt.Errorf("feed guard requires /data/items/index")
-		}
-		item, err := jsonAt(root, parts)
-		if err != nil {
-			return nil, err
-		}
-		object, ok := item.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("feed item is not an object")
-		}
-		if ad := object["ad_info"]; ad != nil {
-			return nil, fmt.Errorf("feed item already has ad_info")
-		}
-		if ad := object["adInfo"]; ad != nil {
-			return nil, fmt.Errorf("feed item already has adInfo")
-		}
-		return root, nil
-	}
-	if p.Op == "inject_feed_item" || p.Op == "inject_story_item" {
-		if len(parts) != 3 || parts[0] != "data" || parts[1] != "items" {
-			return nil, fmt.Errorf("feed or Story injection requires /data/items/index")
-		}
-		original, err := jsonAt(root, parts)
-		if err != nil {
-			return nil, err
-		}
-		item, ok := original.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("feed slot is not an object")
-		}
-		if item["ad_info"] != nil || item["adInfo"] != nil {
-			return nil, fmt.Errorf("feed slot already has an ad")
-		}
-		idx, hasCursor := item["idx"]
-		if p.Op == "inject_feed_item" && !hasCursor {
-			return nil, fmt.Errorf("feed slot lacks its pagination cursor")
-		}
-		candidate, err := decodeJSONValue(p.Value)
-		if err != nil {
-			return nil, err
-		}
-		fixture, ok := candidate.(map[string]any)
-		if !ok {
-			return nil, fmt.Errorf("feed fixture is not an object")
-		}
-		if p.Op == "inject_story_item" {
-			if _, ok := fixture["ad_info"].(map[string]any); !ok {
-				return nil, fmt.Errorf("Story fixture lacks object ad_info")
-			}
-		}
-		if candidate, err = restoreExactJSONNumbers(fixture); err != nil {
-			return nil, err
-		}
-		fixture = candidate.(map[string]any)
-		if p.Op == "inject_feed_item" {
-			fixture["idx"] = idx
-		}
-		p.Op = "replace"
-		p.Value, err = json.Marshal(fixture)
-		if err != nil {
-			return nil, err
-		}
-	}
 	parent, err := jsonAt(root, parts[:len(parts)-1])
 	if err != nil {
 		return nil, err
@@ -264,9 +196,36 @@ func patchJSONValue(root any, parts []string, p PBPatch) (any, error) {
 	return root, nil
 }
 
-func patchJSON(raw []byte, patches []PBPatch) ([]byte, error) {
-	if err := validatePatches(patches); err != nil {
+func normalizePatchValues(patches []PBPatch) ([]PBPatch, error) {
+	result := append([]PBPatch(nil), patches...)
+	for i := range result {
+		if len(result[i].Value) == 0 {
+			continue
+		}
+		value, err := exactJSONBytes(result[i].Value)
+		if err != nil {
+			return nil, err
+		}
+		result[i].Value = value
+	}
+	return result, nil
+}
+
+func patchJSONProfile(raw []byte, patches []PBPatch, profile ProtocolProfile) ([]byte, error) {
+	if err := validatePatches(patches, profile); err != nil {
 		return nil, err
+	}
+	var err error
+	patches, err = normalizePatchValues(patches)
+	if err != nil {
+		return nil, err
+	}
+	patches, err = profile.PrepareJSONPatches(json.RawMessage(raw), patches)
+	if err != nil {
+		return nil, err
+	}
+	if err = validatePatches(patches, GenericProtocolProfile{}); err != nil {
+		return nil, fmt.Errorf("profile returned invalid JSON patches: %w", err)
 	}
 	root, err := decodeJSONValue(raw)
 	if err != nil {
@@ -279,15 +238,9 @@ func patchJSON(raw []byte, patches []PBPatch) ([]byte, error) {
 				return nil, err
 			}
 		}
-		if patch.Op == "assert_no_feed_ad" || patch.Op == "inject_feed_item" || patch.Op == "inject_story_item" {
-			parts, _ := pointerTokens(patch.Path)
-			if _, err := patchJSONValue(root, parts, PBPatch{Op: "assert_no_feed_ad", Path: patch.Path}); err != nil {
-				return nil, err
-			}
-		}
 	}
 	for _, patch := range patches {
-		if patch.Op == "assert_no_feed_ad" || patch.Op == "assert_unset" {
+		if patch.Op == "assert_unset" {
 			continue
 		}
 		if patch.Selector != nil {
@@ -300,6 +253,10 @@ func patchJSON(raw []byte, patches []PBPatch) ([]byte, error) {
 		}
 	}
 	return json.Marshal(root)
+}
+
+func patchJSON(raw []byte, patches []PBPatch) ([]byte, error) {
+	return patchJSONProfile(raw, patches, GenericProtocolProfile{})
 }
 
 // Resolve internal numeric transport tags before JSON or protobuf encoding.
@@ -322,4 +279,8 @@ func exactJSONBytes(raw []byte) ([]byte, error) {
 // It returns new bytes and preserves JSON numeric values without float conversion.
 func PatchJSON(raw []byte, patches []PBPatch) ([]byte, error) {
 	return patchJSON(raw, patches)
+}
+
+func PatchJSONWithProfile(raw []byte, patches []PBPatch, profile ProtocolProfile) ([]byte, error) {
+	return patchJSONProfile(raw, patches, profile)
 }

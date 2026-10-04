@@ -2,7 +2,7 @@ import { AndroidDriver, DeviceLock } from '@vela/device/integration';
 import { hostname } from 'node:os';
 import { z } from 'zod';
 import { Store, id } from './store.js';
-import type { Device } from './contracts.js';
+import type { Device } from '@vela/wright';
 
 export interface ProxyTransport {
   adb(args:string[]):Promise<Buffer>;

@@ -1,8 +1,9 @@
 import {randomUUID} from 'node:crypto';
-import {RuleSchema,type MockRule,type Patch} from './contracts.js';
-import {createScenario,patchValue} from './scenarios.js';
-import {digest} from './store.js';
-import {parseExactJSON} from './exact-json.js';
+import {RuleSchema,type MockRule,type Patch} from '@vela/wright';
+import {createScenarioWithPatcher,patchValue} from '@vela/wright';
+import {digest} from '@vela/wright';
+import {parseExactJSON} from '@vela/wright';
+import {bilibiliPatchValue} from './patches.js';
 export const splashRecipeContract={placements:['splash','topview'],platform:'android',endpoints:['/x/v2/splash/list','/x/v2/splash/show'],scope:'paired preload image/video order and show strategy; cache, asset completion and frequency state need device evidence',queryKeys:['width','height'],timeUnit:'epoch-seconds',orderTypes:{splash:[0,1],topview:[4]},supportedCardTypes:[14,39]} as const;
 const object=(v:unknown):v is Record<string,any>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 export function createSplashScenario(input:{projectId:string;platform:string;placementId:'splash'|'topview';name:string;listBaseline:MockRule;showBaseline:MockRule;listQuery:Record<string,string>;showQuery:Record<string,string>;fixtureItem:unknown;fixtureSource:string;fieldBasis:string;caseIds:string[];testOrderId:string;window:{start:number;end:number};variantPatches?:Patch[];marker?:string}){
@@ -28,7 +29,7 @@ export function createSplashScenario(input:{projectId:string;platform:string;pla
  });
  const changes=rules.map((r,i)=>({ruleId:r.id,patches:[{op:'test' as const,path:'/code',value:0},{op:'add' as const,path:'/data/splash_request_id',value:marker},{op:'add' as const,path:'/data/show',value:[strategy]},...(i===0?[{op:'add' as const,path:'/data/list',value:[order]},{op:'add' as const,path:'/data/keep_ids',value:[order.id]}]:[])]}));
  const ack=RuleSchema.parse({id:rules[0]!.id+'_wise_ack',host:'cm.bilibili.com',path:'/cm/api/fees/wise',method:'POST',protocol:'json',mode:'event_ack',marker,body:{code:0},required:false});
- const scene=createScenario(input.projectId,input.name,[...rules,ack],changes,input.caseIds);
+ const scene=createScenarioWithPatcher(input.projectId,input.name,[...rules,ack],changes,input.caseIds,[],bilibiliPatchValue);
  scene.notes=JSON.stringify({kind:'splash-paired-recipe',placementId:input.placementId,scope:splashRecipeContract.scope,fixtureHash:digest(input.fixtureItem),fixtureSource:input.fixtureSource,fieldBasis:input.fieldBasis,testOrderId:input.testOrderId,window:input.window,marker,preserved:'upstream policies and unrelated gateway members',businessAcceptance:'not-established-by-data-construction'});
  return scene;
 }

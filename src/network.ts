@@ -1,4 +1,4 @@
-import {parseExactJSON} from './exact-json.js';
+import {parseExactJSON} from '@vela/wright';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -6,8 +6,8 @@ import { promisify } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Store } from './store.js';
-import { validateScenario } from './scenarios.js';
-import type { NetworkObservation, Scenario } from './contracts.js';
+import { validateScenario } from '@vela/wright';
+import type { NetworkObservation, Scenario } from '@vela/wright';
 
 const exec = promisify(execFile);
 export function parseMacSystemProxy(raw:string, env:NodeJS.ProcessEnv=process.env):NodeJS.ProcessEnv {
@@ -182,13 +182,17 @@ export class NetworkWorker {
 
   async call<T>(route:string, body?:unknown):Promise<T> {
     if(this.stopping||!this.info) throw new Error('Network worker not started or is shutting down');
-    const res=await fetch(`http://${this.info.admin}${route}`,{method:body===undefined?'GET':'POST',headers:{Authorization:`Bearer ${this.token}`,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(route.startsWith('/bsr/')?120000:15000)});
+    const res=await fetch(`http://${this.info.admin}${route}`,{method:body===undefined?'GET':'POST',headers:{Authorization:`Bearer ${this.token}`,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
     const value:any=parseExactJSON(await res.text());if(!res.ok)throw new Error(value.error || `Network error ${res.status}`);return value;
   }
-  async activate(scenario:Scenario,schemaPath?:string) {
+  async activate(scenario:Scenario,profileId:string,schemaPath?:string) {
     validateScenario(scenario);await this.start();
     if(schemaPath)await this.call('/schema',{path:schemaPath});
-    return this.call('/activate',{id:scenario.id,rules:scenario.rules,strictHosts:scenario.strictHosts});
+    return this.call('/activate',{id:scenario.id,profileId,rules:scenario.rules,strictHosts:scenario.strictHosts});
+  }
+  async capture(profileId:string) {
+    await this.start();
+    return this.call('/activate',{id:this.runId??'capture',profileId,rules:[],strictHosts:[]});
   }
   flows(){return this.call<NetworkObservation&{scenarioId:string}>('/flows');}
   snapshot(){return this.call<NetworkObservation&{scenarioId:string;observedRequestsComplete:boolean}>('/flows/full');}

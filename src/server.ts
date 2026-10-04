@@ -5,7 +5,7 @@ import {randomBytes, timingSafeEqual} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {runtimeIdentity} from './runtime-identity.js';
 import {acquireServiceLease} from './service-lease.js';
-import {parseExactJSON} from './exact-json.js';
+import {parseExactJSON} from '@vela/wright';
 import {Service} from './service.js';
 import {Store} from './store.js';
 
@@ -129,8 +129,11 @@ export async function startServer(root: string, port = 0): Promise<OwnedServer> 
           server.closeIdleConnections();
         });
       }
-      await service.close();
-      await releaseLease();
+      const cleanupErrors: unknown[] = [];
+      try { await store.delete('runtime', 'service'); } catch (error) { cleanupErrors.push(error); }
+      try { await service.close(); } catch (error) { cleanupErrors.push(error); }
+      try { await releaseLease(); } catch (error) { cleanupErrors.push(error); }
+      if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Vela server cleanup failed');
     })();
     closing = operation;
     void operation.then(() => { if (closing === operation) closing = undefined; }, () => { if (closing === operation) closing = undefined; });

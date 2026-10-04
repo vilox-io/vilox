@@ -1,7 +1,7 @@
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
-import {ActionSchema, ProjectSchema, TestRequestInputSchema} from './contracts.js';
+import {ActionSchema, CheckSchema, ExplorationInputSchema, ProjectSchema, TestRequestInputSchema} from '@vela/wright';
 import {connectWorkspace} from './workspace-connection.js';
 
 const ProjectInputSchema = ProjectSchema.omit({updatedAt: true});
@@ -17,7 +17,7 @@ const RunInput = {
 
 export async function serveMcp(root: string) {
   const connection = await connectWorkspace(root);
-  const server = new McpServer({name: 'vela', version: '0.4.0'});
+  const server = new McpServer({name: 'vela', version: '0.5.0'});
   let closing: Promise<void> | undefined;
   const close = () => closing ??= connection.close();
   server.server.onclose = () => { void close(); };
@@ -45,10 +45,11 @@ export async function serveMcp(root: string) {
 
   tool('vela_doctor', 'Inspect local tools, platform drivers, connected devices, and current readiness without running a test.', {}, () => connection.call('doctor'), {readOnly: true});
   tool('vela_devices', 'List connected Android, iOS, and Harmony devices and simulators.', {}, () => connection.call('devices'), {readOnly: true});
-  tool('vela_state', 'Read Vela projects, plans, attempts, reports, and active debug sessions.', {}, () => connection.call('workspace.state'), {readOnly: true});
-  tool('vela_projects', 'List configured Bilibili verification projects.', {}, () => connection.call('project.list'), {readOnly: true});
-  tool('vela_scenarios', 'List immutable Bilibili network fixture scenarios.', {}, () => connection.call('scenario.list'), {readOnly: true});
-  tool('vela_plan', 'Create a reviewed, immutable TestPlan from an explicit Bilibili project and request. Supplied source paths are imported as evidence.', {
+  tool('vela_state', 'Read Vela projects, intelligent explorations, plans, attempts, reports, and active debug sessions.', {}, () => connection.call('workspace.state'), {readOnly: true});
+  tool('vela_profiles', 'List installed Vela test profiles.', {}, () => connection.call('profile.list'), {readOnly: true});
+  tool('vela_projects', 'List configured intelligent mobile test projects.', {}, () => connection.call('project.list'), {readOnly: true});
+  tool('vela_scenarios', 'List immutable network fixture scenarios.', {}, () => connection.call('scenario.list'), {readOnly: true});
+  tool('vela_plan', 'Create a reviewed, immutable TestPlan from an explicit project and request. Supplied source paths are imported as evidence.', {
     project: ProjectInputSchema.optional(),
     request: TestRequestInputSchema,
     sourcePaths: z.array(z.string().min(1)).max(20).default([]),
@@ -57,6 +58,14 @@ export async function serveMcp(root: string) {
     for (const sourcePath of input.sourcePaths) sourceIds.push((await connection.call('source.import', {path: sourcePath}) as {sourceId: string}).sourceId);
     return connection.call('plan.create', {project: input.project, request: {...input.request, sourceIds}});
   }, {openWorld: true});
+  tool('vela_explore', 'Run bounded model-guided exploration on one exact device. The model may choose semantic actions but cannot write a test verdict.', ExplorationInputSchema.shape,
+    input => connection.call('exploration.execute', input), {openWorld: true});
+  tool('vela_freeze', 'Freeze one completed exploration into a deterministic TestPlan using explicit reviewed checks.', {
+    explorationId: z.string().min(1),
+    title: z.string().min(1).max(200),
+    checks: z.array(CheckSchema).min(1).max(200),
+    sourceIds: z.array(z.string()).optional(),
+  }, input => connection.call('exploration.freeze', input), {openWorld: true});
   tool('vela_run', 'Execute selected frozen plan cases on one exact device, retain evidence, and produce a TestReport. Actions are never replayed after an unknown outcome.', RunInput,
     input => connection.call('run.execute', input), {openWorld: true});
   tool('vela_regress', 'Execute a frozen plan against a prior report and report verdict changes with new device evidence.', {

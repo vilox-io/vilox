@@ -1,34 +1,18 @@
-# @vela/device
+# `@vela/device`
 
-Internal Vela package containing the single Driver contract and one implementation
-per platform:
+`@vela/device` 是 Vela 的三端设备层，提供一个 `Driver` 合同和每个平台唯一实现：
 
-- Android: adb plus Vela Helper for the fast semantic tree.
-- iOS: XCTest through the vendored, locally built WDA.
-- HarmonyOS: HDC plus the platform UiTest command.
+- Android：adb、Vela Helper、ARTEMIS 语义树；
+- iOS：本地构建和签名的 WDA / XCTest；
+- HarmonyOS：DevEco SDK HDC 与官方 UiTest。
 
-The public surface is intentionally small:
+Driver 负责设备发现、App 身份、启动、观察、受保护动作、可选日志/视频/WebView 和资源关闭。它不包含测试规划、业务 Fixture、verdict、Store 或模型逻辑。
 
-```ts
-import {devices, driverFor, DeviceLock} from '@vela/device';
-import type {Driver} from '@vela/device';
-```
-
-A Driver can identify and launch an App, observe UI, dispatch a guarded action,
-collect bounded logs/evidence, and close owned resources. Business fixtures,
-verdicts, and reports remain in the Vela application layer.
-
-`Action` values bind semantic operations to a current `observationId`. Drivers
-re-observe before dispatch and reject stale, ambiguous, hidden, disabled, or
-foreign targets. A transport failure is an unknown outcome and must not be
-replayed automatically.
-
-Build:
+动作绑定当前 observation。Driver 在派发前重新观察，拒绝过期、歧义、不可见、禁用或跨 App 的目标。传输错误保留 unknown outcome，由 Wright 停止后续动作。
 
 ```sh
 npm run build -w @vela/device
+npm run check -w @vela/device
 ```
 
-Local native assets use `VELA_DEVICE_ASSETS`. Device-specific physical iOS WDA
-products use `VELA_IOS_WDA_ROOT`; they are signed locally and are not distributed
-inside the generic Mac package.
+本地原生资源由 `VELA_DEVICE_ASSETS` 指定；iOS 真机 WDA 产物由 `VELA_IOS_WDA_ROOT` 指定，不进入通用 Mac 包。

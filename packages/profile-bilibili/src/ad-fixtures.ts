@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { RuleSchema, type MockRule, type Patch, type Scenario } from './contracts.js';
-import { createScenario, getField, patchValue } from './scenarios.js';
-import { digest } from './store.js';
+import { RuleSchema, type MockRule, type Patch, type Scenario } from '@vela/wright';
+import { createScenarioWithPatcher, getField, patchValue } from '@vela/wright';
+import { digest } from '@vela/wright';
+import {bilibiliPatchValue} from './patches.js';
 
 const viewPath = '/bilibili.app.viewunite.v1.View/View';
 const sourceType = 'type.googleapis.com/bilibili.ad.v1.SourceContentDto';
@@ -45,7 +46,7 @@ export function createUnderPlayerScenario(input: {
   source.requestId = marker;
   ad.adCb = marker;
   const rule: MockRule = RuleSchema.parse({ ...baseline, body:cm===undefined?{...body,cm:{}}:body, patches: [{ op: 'assert_no_view_ad', path: '/cm' }] });
-  const scenario = createScenario(input.projectId, input.name, [rule,wiseAckRule(marker,rule.id)], [{ ruleId: rule.id, patches: [{ op: 'add', path:'/cm/sourceContentItem', value:[variant] }] }], input.caseIds);
+  const scenario = createScenarioWithPatcher(input.projectId, input.name, [rule,wiseAckRule(marker,rule.id)], [{ ruleId: rule.id, patches: [{ op: 'add', path:'/cm/sourceContentItem', value:[variant] }] }], input.caseIds, [], bilibiliPatchValue);
   scenario.notes = JSON.stringify({kind:'under-player-view-fixture', fixtureSource:input.fixtureSource, fixtureHash, fieldBasis:input.fieldBasis, marker, variantPatches:input.variantPatches ?? [], designBaselineAdFree:!getField(body,'/cm/sourceContentItem').exists || !((cm as Record<string, unknown>).sourceContentItem as unknown[]).length});
   return scenario;
 }
@@ -77,7 +78,7 @@ export function createFeedAdScenario(input: {
   candidate.ad_info.ad_cb=marker;
   candidate.ad_info.request_id=marker;
   const rule=RuleSchema.parse({...baseline,mode:'json_patch',queryFields:input.queryFields,patches:[]});
-  const scenario=createScenario(input.projectId,input.name,[rule,wiseAckRule(marker,rule.id)],[{ruleId:rule.id,patches:[{op:'inject_feed_item',path,value:candidate}]}],input.caseIds);
+  const scenario=createScenarioWithPatcher(input.projectId,input.name,[rule,wiseAckRule(marker,rule.id)],[{ruleId:rule.id,patches:[{op:'inject_feed_item',path,value:candidate}]}],input.caseIds,[],bilibiliPatchValue);
   scenario.notes=JSON.stringify({kind:'tianma-feed-fixture',fixtureSource:input.fixtureSource,fixtureHash,fieldBasis:input.fieldBasis,marker,slotIndex:input.slotIndex,queryFields:input.queryFields,variantPatches:input.variantPatches??[]});
   return scenario;
 }
@@ -107,7 +108,7 @@ export function createStoryAdScenario(input:{
   candidate.ad_info.ad_cb=marker;
   candidate.ad_info.request_id=marker;
   const rule=RuleSchema.parse({...baseline,mode:'json_patch',queryFields:input.queryFields,patches:[]});
-  const scenario=createScenario(input.projectId,input.name,[rule,wiseAckRule(marker,rule.id)],[{ruleId:rule.id,patches:[{op:'inject_story_item',path,value:candidate}]}],input.caseIds);
+  const scenario=createScenarioWithPatcher(input.projectId,input.name,[rule,wiseAckRule(marker,rule.id)],[{ruleId:rule.id,patches:[{op:'inject_story_item',path,value:candidate}]}],input.caseIds,[],bilibiliPatchValue);
   scenario.notes=JSON.stringify({kind:'story-feed-fixture',fixtureSource:input.fixtureSource,fixtureHash,fieldBasis:input.fieldBasis,marker,slotIndex:input.slotIndex,queryFields:input.queryFields,variantPatches:input.variantPatches??[]});
   return scenario;
 }

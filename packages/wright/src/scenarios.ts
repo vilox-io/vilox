@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { PatchSchema, RuleSchema, ScenarioSchema, type Patch, type MockRule, type Scenario } from './contracts.js';
-import { digest, id } from './store.js';
+import { digest, id } from './identity.js';
 
 const forbidden = new Set(['__proto__', 'prototype', 'constructor']);
 export function pointerParts(pointer: string): string[] {
@@ -30,23 +30,7 @@ export function patchValue(input: unknown, patches: Patch[]): unknown {
       if(current.exists&&current.value!==null&&!(Array.isArray(current.value)&&current.value.length===0))throw Error('Ad target is occupied: '+p.path);
       continue;
     }
-    if (p.op === 'assert_no_view_ad') { if (p.path !== '/cm' || p.value !== undefined) throw new Error('View ad guard requires /cm without a value'); continue; }
-    if (p.op === 'assert_no_feed_ad') { if (!/^\/data\/items\/(0|[1-9]\d*)$/.test(p.path) || p.value !== undefined) throw new Error('Feed ad guard requires an item index without a value'); continue; }
-    if (p.op === 'inject_feed_item') {
-      if (!/^\/data\/items\/(0|[1-9]\d*)$/.test(p.path)) throw new Error('Feed injection requires an item index');
-      const current=getField(output,p.path).value as any;
-      if (!current || typeof current!=='object' || current.idx===undefined || current.ad_info!=null || current.adInfo!=null) throw new Error('Feed slot is absent, occupied or lacks its cursor');
-      if (!p.value || typeof p.value!=='object' || Array.isArray(p.value)) throw new Error('Feed injection requires an item');
-      const candidate=structuredClone(p.value) as Record<string,unknown>; candidate.idx=current.idx;
-      output=patchValue(output,[{op:'replace',path:p.path,value:candidate}]); continue;
-    }
-    if (p.op === 'inject_story_item') {
-      if (!/^\/data\/items\/(0|[1-9]\d*)$/.test(p.path)) throw new Error('Story injection requires an item index');
-      const current=getField(output,p.path).value as any;
-      if (!current || typeof current!=='object' || Array.isArray(current) || current.ad_info!=null || current.adInfo!=null) throw new Error('Story slot is absent or occupied');
-      if (!p.value || typeof p.value!=='object' || Array.isArray(p.value) || !(p.value as any).ad_info || typeof (p.value as any).ad_info!=='object' || Array.isArray((p.value as any).ad_info)) throw new Error('Story injection requires an advertising item');
-      output=patchValue(output,[{op:'replace',path:p.path,value:p.value}]); continue;
-    }
+    if (!['add', 'replace', 'remove', 'test'].includes(p.op)) throw new Error(`Unsupported generic patch operation: ${p.op}`);
     if (p.op !== 'remove' && !Object.hasOwn(p, 'value')) throw new Error(`${p.op} needs a value`);
     if (p.op === 'test') { if (!isDeepStrictEqual(getField(output, p.path), { exists: true, value: p.value })) throw new Error(`Patch precondition failed: ${p.path}`); continue; }
     if (!parts.length) { if (p.op === 'remove') throw new Error('Cannot remove entire fixture'); output = structuredClone(p.value); continue; }
@@ -71,7 +55,8 @@ export function patchValue(input: unknown, patches: Patch[]): unknown {
   }
   return output;
 }
-export function createScenario(projectId: string, name: string, rules: MockRule[], changes: { ruleId: string; patches: Patch[] }[] = [], caseIds: string[] = [], strictHosts: string[] = []): Scenario {
+export type ScenarioPatcher = (input: unknown, patches: Patch[]) => unknown;
+export function createScenarioWithPatcher(projectId: string, name: string, rules: MockRule[], changes: { ruleId: string; patches: Patch[] }[] = [], caseIds: string[] = [], strictHosts: string[] = [], apply: ScenarioPatcher = patchValue): Scenario {
   const baseline = rules.map(r => RuleSchema.parse(r));
   const result = structuredClone(baseline);
   const seen = new Set<string>();
@@ -89,7 +74,7 @@ export function createScenario(projectId: string, name: string, rules: MockRule[
         if(matches.length!==1||matches[0]!==Number(target[collection.length]))throw new Error('PB selector must identify exactly the baseline target');
       }
     }
-    rule.body = patchValue(rule.body, change.patches);
+    rule.body = apply(rule.body, change.patches);
     if (rule.mode === 'pb_patch' || rule.mode === 'json_patch') {
       if (change.patches.some(p => !p.path.startsWith('/'))) throw new Error('PB fields require an explicit JSON Pointer');
       rule.patches.push(...change.patches.map(p => PatchSchema.parse(p)));
@@ -98,6 +83,9 @@ export function createScenario(projectId: string, name: string, rules: MockRule[
   for (const rule of result) if ((rule.mode === 'pb_patch' || rule.mode === 'json_patch') && rule.patches.length === 0) throw new Error('Typed patch scenario needs at least one field patch');
   const content = { projectId, baselineHash: digest(baseline), rules: result, patches: changes, caseIds, strictHosts };
   return ScenarioSchema.parse({ ...content, id: id('scene'), name, notes: '', createdAt: new Date().toISOString(), hash: digest(content) });
+}
+export function createScenario(projectId: string, name: string, rules: MockRule[], changes: { ruleId: string; patches: Patch[] }[] = [], caseIds: string[] = [], strictHosts: string[] = []): Scenario {
+  return createScenarioWithPatcher(projectId, name, rules, changes, caseIds, strictHosts, patchValue);
 }
 export function validateScenario(scenario: Scenario) {
   ScenarioSchema.parse(scenario);

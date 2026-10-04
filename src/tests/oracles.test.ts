@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {CheckSchema, type Observation} from '../contracts.js';
-import {evaluate} from '../oracles.js';
+import {CheckSchema, type Observation} from '@vela/wright';
+import {evaluate} from '@vela/wright';
 
 const observation: Observation = {
   id: 'obs_one', deviceId: 'device', at: new Date().toISOString(), appId: 'target.app', width: 100, height: 100,

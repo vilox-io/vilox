@@ -1,36 +1,57 @@
 ---
 name: vela-verify
-description: 使用 Vela 在明确选择的 Android、iOS 或 HarmonyOS 设备上执行哔哩哔哩移动验证，保留包、设备、动作、网络与判定证据。
+description: 使用 Vela 执行 Android、iOS 或 HarmonyOS 智能测试、探索、冻结、回归与证据核验。通过当前编码会话操作，不自动切换模型或授权账号、发布及 Git 操作。
 ---
 
-# Vela verification
+# Vela intelligent mobile testing
 
-Use the current coding conversation and the installed Vela CLI or MCP. Vela is a
-Bilibili verification product. Source repair, Git delivery, account actions,
-signing, and publishing retain their own authorization boundaries.
+Use the installed Vela CLI or MCP from the current coding conversation. Vela is
+a general intelligent mobile testing product. Select the exact project profile;
+load [Bilibili profile](references/bilibili.md) only for a Bilibili project.
 
 ## Workflow
 
-1. Read the exact project, App ID, platform, package identity, selected device,
-   requirement sources, TestPlan, and optional Scenario.
-2. Use `vela doctor` / `vela_doctor` and `vela devices` / `vela_devices` to
-   establish current readiness. Never substitute a simulator for a requested
-   physical device or another platform for a missing Driver.
-3. Freeze `TestRequest → TestPlan` before actions. Explicit cases run without a
-   model; prose planning requires the project’s configured ModelProvider.
-4. Execute through `vela run` / `vela_run`. A Scenario requires explicit case
-   bindings and Android network capture.
-5. Keep every failed, blocked, inconclusive, and cleanup result. An unknown action
-   outcome stops the case and is never replayed.
-6. Read the resulting `TestReport` and `EvidenceBundle`. State separately what
-   was statically checked, built, installed, run on a device, captured on the
-   network, and accepted by a business oracle.
+1. Read `vela_state`, `vela_profiles`, `vela_devices` and `vela_doctor`. Bind the
+   exact Project, App ID, platform, Profile and observed device. Never substitute
+   another platform or simulator for a requested physical device.
+2. Create a reviewed `TestPlan`. Explicit cases do not need a model. Prose
+   planning requires the Project's configured model.
+3. When exploration is useful, call `vela_explore` with explicit device, goal,
+   constraints, action/decision budget and timeout. The model may choose one
+   allowed semantic action at a time; it never writes a verdict.
+4. Review the completed `ExplorationTrace`, then call `vela_freeze` with explicit
+   checks. Empty, blocked, unknown or incompletely cleaned exploration cannot be
+   frozen.
+5. Run the frozen plan through `vela_run` or compare it with `vela_regress`.
+   Preserve all failed, blocked, inconclusive and cleanup outcomes.
+6. Read the `TestReport`, referenced evidence and run events. Report static,
+   build, install, device, network and business-oracle proof separately.
 
-Run the owned offline Vela Demo first to verify each platform Driver. Demo success
-does not prove Bilibili behavior. Real Bilibili acceptance uses the supplied build
-on the same declared platform and device. Android currently supports network/Mock;
-iOS and Harmony network checks remain unsupported and must stay inconclusive.
+Use the ordinary `vela` command and plugin MCP against the same configured home.
+A runtime mismatch requires closing the stale owner and reconnecting; do not
+start a second owner in the same home.
 
-A package install, App launch, action receipt, Mock hit, screenshot change, empty
-log, or successful HTTP response is evidence only. None of these alone is a
-business pass.
+## Device execution
+
+Run the owned `dev.vela.demo` first on Android, iOS and HarmonyOS to verify each
+Driver with the same frozen functional contract. Demo success proves only the
+Device layer. Real App acceptance uses the supplied build on the same declared
+platform and device.
+
+Every action uses current semantic identities and a current observation. A
+transport failure is an unknown outcome: inspect evidence and stop; never replay
+it automatically. Finish owned debug sessions and verify proxy/device cleanup.
+
+Android currently supports Vela Network capture and Mock. iOS and HarmonyOS
+network checks remain unsupported and must stay unsupported or inconclusive.
+For HarmonyOS use only:
+
+`/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc`
+
+## Proof limits
+
+A build, install, launch, action receipt, Mock hit, screenshot change, empty log,
+or successful HTTP response is evidence only. None alone is a business pass.
+Missing traffic, failed TLS interception, partial UI trees and unresolved checks
+cannot prove absence or success. Model planning and exploration never replace
+frozen expected results or deterministic verdicts.
