@@ -1,39 +1,104 @@
-import {Worker} from 'node:worker_threads';
+import type {ChildProcess} from 'node:child_process';
+import type {DeviceOwnership,OwnedNativeProcess} from '@vela/device/integration';
+import {startCodeProcess} from './code-process.js';
 import {CodeExecutionError,type TestRuntime} from '../execution.js';
+import type {TestBundle} from './bundle.js';
 import type {RunSelection} from './runner.js';
 
 export interface WorkerRequest {
-  mode:'collect'|'execute';config:string;selection:RunSelection;
-  teardownTimeoutMs?:number;deadline?:number;testId?:string;codeHash?:string;variables?:Record<string,string>;
+  mode:'collect'|'session';workerInfo?:{workerId:string;target:string};bundle?:TestBundle;config:string;selection:RunSelection;
+  teardownTimeoutMs?:number;variables?:Record<string,string>;
 }
-/** User test code is isolated; all device operations remain in the owning Service. */
-export function runWorker<T>(request:WorkerRequest,timeoutMs:number,runtime?:TestRuntime,signal=runtime?.signal):Promise<T>{
-  return new Promise((resolve,reject)=>{
-    const worker=new Worker(new URL('./worker.js',import.meta.url),{workerData:{...request,deadline:Date.now()+timeoutMs},stdout:true,stderr:true});
-    worker.stdout.resume();worker.stderr.resume();
-    let settled=false,cancelTimer:ReturnType<typeof setTimeout>|undefined;
-    const finish=(error:Error|undefined,value?:T)=>{
-      if(settled)return;settled=true;clearTimeout(timer);clearTimeout(cancelTimer);signal?.removeEventListener('abort',cancel);
-      void worker.terminate().then(()=>error?reject(error):resolve(value!),reject);
-    };
-    const timer=setTimeout(()=>cancel('Code worker exceeded its time budget'),timeoutMs);
-    const cancel=(reason:unknown='Code worker cancelled')=>{if(cancelTimer)return;worker.postMessage({type:'cancel',reason:typeof reason==='string'?reason:'Code worker cancelled'});cancelTimer=setTimeout(()=>finish(new CodeExecutionError(typeof reason==='string'?reason:'Code worker cancelled','unknown')),(request.mode==='collect'?0:request.teardownTimeoutMs??5000)+500);};
-    signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();
-    worker.on('error',error=>finish(error instanceof Error?error:new Error(String(error))));
-    worker.on('exit',code=>{if(!settled)finish(new Error(`Code worker exited without a result (${code})`));});
-    worker.on('message',async message=>{
-      if(settled)return;
-      if(message.type==='complete'){finish(cancelTimer?new CodeExecutionError('Code worker cancelled','complete'):undefined,message.value);return;}
-      if(message.type==='failed'){finish(new CodeExecutionError(message.error,['complete','failed'].includes(message.cleanup)?message.cleanup:'unknown'));return;}
-      if(message.type!=='operation'||!runtime)return;
-      try{
-        let value:unknown;
-        if(message.method==='action')value=await runtime.action(message.title,message.input);
-        else if(message.method==='check')value=await runtime.check(message.input);
-        else if(message.method==='observe')value=await runtime.observe();
-        else throw new Error('Unknown code worker operation');
-        if(!settled)worker.postMessage({type:'result',id:message.id,value});
-      }catch(error){if(!settled)worker.postMessage({type:'result',id:message.id,error:error instanceof Error?error.message:String(error)});}
-    });
+/** Collection is bounded and never receives a device execution port. */
+export function collectWorker<T>(request:Pick<WorkerRequest,'config'|'selection'>,timeoutMs:number,signal?:AbortSignal):Promise<T>{
+ return new Promise((resolve,reject)=>{
+  let owned:OwnedNativeProcess|undefined,settled=false;
+  const finish=(error?:Error,value?:T)=>{if(settled)return;settled=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);void starting.then(()=>owned?.stop()).then(()=>error?reject(error):resolve(value!),reject);};
+  const cancel=()=>finish(new Error('Test collection cancelled'));
+  const timer=setTimeout(()=>finish(new Error('Test collection exceeded its time budget')),timeoutMs);
+  const starting=startCodeProcess({...request,mode:'collect'}).then(process=>{
+   owned=process.owned;process.child.stdout!.resume();process.child.stderr!.resume();
+   process.child.on('error',error=>finish(error));process.child.on('exit',code=>{if(!settled)finish(new Error(`Collection process exited without a result (${code})`));});
+   process.child.on('message',(message:any)=>{if(message.type==='complete')finish(undefined,message.value);else if(message.type==='failed')finish(new CodeExecutionError(message.error,message.cleanup??'unknown',message.code));else finish(new Error('Collection attempted a runtime operation'));});
+   if(!settled)process.start();
   });
+  void starting.catch(error=>{if(!settled){settled=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);reject(error);}});
+  signal?.addEventListener('abort',cancel,{once:true});if(signal?.aborted)cancel();
+ });
+}
+
+/** One isolated code worker per target attempt, with sequential test epochs. */
+export class CodeWorker {
+ private worker?:ChildProcess;private native?:OwnedNativeProcess;private readonly starting:Promise<void>;
+ private readonly ready:Promise<void>;private readyResolve!:()=>void;private readyReject!:(error:Error)=>void;
+ private active?:{id:number;runtime:TestRuntime;resolve:()=>void;reject:(error:Error)=>void;dispose:()=>void};
+ private sequence=0;private dead=false;private closing?:Promise<void>;
+ private closeResolve?:()=>void;private closeReject?:(error:Error)=>void;
+ private readonly output={stdout:[] as Buffer[],stderr:[] as Buffer[]};private readonly sizes={stdout:0,stderr:0};private readonly truncated={stdout:false,stderr:false};
+ constructor(private readonly request:Omit<WorkerRequest,'mode'>,ownership?:DeviceOwnership){
+  this.ready=new Promise((resolve,reject)=>{this.readyResolve=resolve;this.readyReject=reject;});void this.ready.catch(()=>{});
+  const owned=ownership?{...ownership,retainProcess:async(reference:string,cleanup:()=>Promise<void>)=>ownership.retainProcess?.(reference,async()=>{await this.close();await cleanup();})}:undefined;
+  this.starting=startCodeProcess({...request,mode:'session'},owned).then(process=>{
+   this.worker=process.child;this.native=process.owned;
+   for(const channel of ['stdout','stderr'] as const)this.worker[channel]!.on('data',(chunk:Buffer)=>{const bytes=Buffer.from(chunk),room=65536-this.sizes[channel];if(bytes.length>room)this.truncated[channel]=true;if(room>0){this.output[channel].push(bytes.subarray(0,room));this.sizes[channel]+=Math.min(room,bytes.length);}});
+   this.worker.on('error',error=>this.crashed(error));
+   this.worker.on('exit',code=>{if(!this.dead)this.crashed(new Error(`Code process exited unexpectedly (${code})`));});
+   this.worker.on('message',message=>{void this.message(message).catch(error=>this.crashed(error));});process.start();
+  });void this.starting.catch(error=>this.crashed(error));
+ }
+ private post(message:Record<string,any>){void this.starting.then(()=>{if(this.worker?.connected)this.worker.send!(message);}).catch(error=>this.crashed(error));}
+ private async terminate(){await this.starting.catch(()=>{});await this.native?.stop();}
+
+ get reusable(){return!this.dead&&!this.closing;}
+ private crashed(error:Error){
+  if(this.dead)return;this.dead=true;this.readyReject(error);this.closeReject?.(error);const active=this.active;this.active=undefined;active?.dispose();
+  void this.terminate().then(()=>this.flush(active?.runtime)).then(()=>active?.reject(error instanceof CodeExecutionError?error:new CodeExecutionError(error.message,'unknown')),cleanup=>active?.reject(new CodeExecutionError(error.message+'; process cleanup/log capture: '+String(cleanup),'unknown')));
+ }
+ private async flush(runtime?:TestRuntime){
+  await new Promise(resolve=>setImmediate(resolve));
+  for(const channel of ['stdout','stderr'] as const){let body=Buffer.concat(this.output[channel]).toString('utf8');if(this.truncated[channel])body=body.slice(0,Math.max(0,body.lastIndexOf('\n')+1))+'[output truncated]\n';this.output[channel]=[];this.sizes[channel]=0;this.truncated[channel]=false;if(body&&runtime?.attach)await runtime.attach(channel,{contentType:'text/plain',body});}
+ }
+ private async message(message:any){
+  if(message.type==='ready'){this.readyResolve();return;}
+  if(message.type==='closed'){this.closeResolve?.();return;}
+  if(message.type==='close-failed'){this.closeReject?.(new CodeExecutionError(message.error,message.cleanup??'unknown',message.code));return;}
+  if(message.type==='failed'&&message.requestId===undefined){this.crashed(new CodeExecutionError(message.error,message.cleanup??'unknown',message.code));return;}
+  const active=this.active;if(!active||message.requestId!==undefined&&message.requestId!==active.id)return;
+  if(message.type==='complete'||message.type==='failed'){
+   active.dispose();await this.flush(active.runtime);this.active=undefined;
+   if(message.type==='failed'){this.dead=true;await this.terminate();active.reject(new CodeExecutionError(message.error,['complete','failed'].includes(message.cleanup)?message.cleanup:'unknown',message.code));}else active.resolve();return;
+  }
+  if(message.type!=='operation')return;
+  try{
+   let value:unknown;const runtime=active.runtime;
+   if(message.method==='action')value=await runtime.action(message.title,message.input);
+   else if(message.method==='check')value=await runtime.check(message.input);
+   else if(message.method==='observe')value=await runtime.observe();
+   else if(message.method==='deviceOperation'&&runtime.deviceOperation)value=await runtime.deviceOperation(message.input);
+   else if(message.method==='attach'&&runtime.attach)value=await runtime.attach(message.title,message.input);
+   else if(message.method==='event'&&runtime.event)value=await runtime.event(message.input);
+   else throw new Error('Unknown code worker operation');
+   if(this.active===active)this.post({type:'result',id:message.id,value});
+  }catch(error){if(this.active===active)this.post({type:'result',id:message.id,error:error instanceof Error?error.message:String(error)});}
+ }
+ execute(testId:string,codeHash:string,runtime:TestRuntime,last=false):Promise<void>{
+  if(this.dead||this.closing||this.active)return Promise.reject(new CodeExecutionError('Code worker is unavailable','unknown'));
+  return new Promise((resolve,reject)=>{
+   const id=++this.sequence;let forced:ReturnType<typeof setTimeout>|undefined,cancelled=false;
+   const cancel=()=>{if(cancelled)return;cancelled=true;this.post({type:'cancel',reason:'Code test cancelled or timed out'});forced=setTimeout(()=>this.crashed(new Error('Code worker teardown did not complete within its budget')),(this.request.teardownTimeoutMs??5000)+500);};
+   const timer=setTimeout(cancel,Math.max(1,runtime.deadline-Date.now()));runtime.signal.addEventListener('abort',cancel,{once:true});
+   this.active={id,runtime,resolve:()=>cancelled?reject(new CodeExecutionError('Code test cancelled','complete')):resolve(),reject,dispose:()=>{clearTimeout(timer);clearTimeout(forced);runtime.signal.removeEventListener('abort',cancel);}};
+   void this.ready.then(()=>{if(this.active?.id!==id)return;if(runtime.signal.aborted||cancelled){const active=this.active;this.active=undefined;active.dispose();this.dead=true;void this.terminate().then(()=>active.reject(new CodeExecutionError('Code test cancelled before execution','complete')),error=>active.reject(new CodeExecutionError(String(error),'unknown')));return;}this.post({type:'execute',requestId:id,testId,codeHash,deadline:runtime.deadline,variables:this.request.variables,last});},error=>this.crashed(error));
+   if(runtime.signal.aborted)cancel();
+  });
+ }
+ close():Promise<void>{
+  if(this.closing)return this.closing;
+  this.closing=(async()=>{if(this.dead){await this.terminate();return;}if(this.active)throw new CodeExecutionError('Cannot close a worker with an active test','unknown');
+   let startupTimer:ReturnType<typeof setTimeout>|undefined;
+   try{await Promise.race([this.ready,new Promise<never>((_,reject)=>{startupTimer=setTimeout(()=>reject(new Error('Code worker startup did not finish')),30000);})]);clearTimeout(startupTimer);
+    await new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>reject(new CodeExecutionError('Worker fixture teardown exceeded its budget','unknown')),(this.request.teardownTimeoutMs??5000)+500);this.closeResolve=()=>{clearTimeout(timer);resolve();};this.closeReject=error=>{clearTimeout(timer);reject(error);};this.post({type:'close'});});
+   }finally{clearTimeout(startupTimer);this.dead=true;await this.terminate();}
+  })();return this.closing;
+ }
 }

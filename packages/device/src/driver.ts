@@ -1,3 +1,4 @@
+import type {SystemRequest} from './system-operations.js';
 import type {AppLogOptions,AppLogCapture} from './app-logs.js';
 import type {WebViewAction} from './webview.js';
 import type {Action,Device,Observation,CaptureSink} from './contracts.js';
@@ -12,6 +13,8 @@ export interface Driver{
   runtimeContext?(appId?:string):Promise<Record<string,unknown>>;
   diagnoseForeground?(expectedAppId:string,since:string):Promise<Record<string,unknown>>;
   appIdentity?(appId:string,options?:{strong?:boolean}):Promise<Record<string,unknown>>;
+  system?(request:SystemRequest):Promise<unknown>;
+  terminate?(appId:string):Promise<void>;
   launch(appId:string,coldStart?:boolean):Promise<void|{mode:'reused'|'activated'|'restarted'}>;
   observe(options?:{screenshot?:boolean;tree?:boolean}):Promise<Observation>;
   act(action:Action,observed:Observation):Promise<void>;

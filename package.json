@@ -39,7 +39,8 @@
     "stage:device": "node scripts/stage-device-assets.mjs",
     "build:demo:android": "python3 scripts/build-helper.py --demo",
     "build:demo:ios": "node scripts/build-ios-demo.mjs",
-    "build:demo:harmony": "node scripts/build-harmony-demo.mjs"
+    "build:demo:harmony": "node scripts/build-harmony-demo.mjs",
+    "generate:report-schema": "npm run build:wright && node scripts/generate-report-schema.mjs"
   },
   "files": [
     "dist",

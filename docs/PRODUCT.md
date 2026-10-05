@@ -21,12 +21,11 @@ Vela 用证据约束智能能力：模型负责理解目标、生成候选用例
 
 ### 3. 智能探索
 
-用户指定项目、真机或模拟器、目标和预算。`ExplorationCoordinator` 每轮只向模型提供当前 App 身份、带截断标记的语义树与截图、已完成动作和剩余预算。模型只能返回一个允许的语义动作、`done` 或 `blocked`。
+用户指定项目、真机或模拟器、目标和预算。`ExplorationCoordinator` 每轮只向模型提供当前 App 身份、带截断标记的语义树与截图、已完成动作和剩余预算。模型可返回受保护的语义动作、绑定当前截图的视觉动作、重新观察、`done` 或 `blocked`。
 
 所有动作都复用 `CaseExecutor` 的新鲜观察、唯一定位、动作预算和 unknown-outcome 保护。探索产生 `ExplorationTrace`，不产生业务 verdict。
 
-冻结计划中的 `agent` 步骤会保存语义轨迹。起始观察和目标一致时可以零模型
-replay；轨迹过期时根据 strict/fallback/off 策略阻塞或重新规划。模型调用次数、
+冻结计划中的 `agent` 步骤会保存语义轨迹。回放绑定 TestBundle、安装 App 身份、平台环境、模型角色和执行版本。直接模式可零模型 replay；planned 模式仍独立复核检查点。轨迹过期时根据 strict/fallback/off 策略阻塞或重新规划。模型调用次数、
 耗时和 token 用量进入运行事件，连续拒绝的动作会触发停机保护。
 
 ### 4. 冻结
@@ -63,8 +62,8 @@ case verdict 和证据身份。回归运行使用同一冻结计划，并与明�
 
 Desktop 提供总览、测试方案、智能探索、执行和证据报告。CLI 适合本地与 CI，MCP 适合编码 Agent 调用。三者都通过同一个 `Service`，不维护第二套业务逻辑。
 
-MCP 当前 17 个工具：doctor、devices、state、profiles、projects、scenarios、
-test、plan、explore、freeze、run、regress、report、status、cancel、cleanup、inspect、debug。模型调用这些
+MCP 当前 19 个工具：doctor、devices、state、profiles、projects、scenarios、
+device_capabilities、device、test、plan、explore、freeze、run、regress、report、cancel、cleanup、inspect、debug。模型调用这些
 工具时仍受相同的合同、设备租约和证据边界约束。
 
 ## 三端能力
@@ -85,3 +84,15 @@ test、plan、explore、freeze、run、regress、report、status、cancel、clea
 Vela 1.0 只保留当前产品合同。代码和 workspace 不读取旧 schema，不提供迁移器、
 v2/v7 分支、旧命令别名或第二执行引擎。研究材料可以保留在独立 research 目录，
 但不会参与运行时依赖。
+
+## 执行能力与当前边界
+
+- 测试代码运行在独立 Node 子进程，设备操作通过 IPC 回到唯一 Service。进程受设备资源记录管理，确认关闭后才释放租约；这不是运行不可信代码的安全沙箱。
+- TestBundle 覆盖实际导入模块、配置、最近 package 元数据、锁文件、声明 inputs 和 Wright/Device 运行时。每次执行前拒绝文件漂移；任意运行时文件 I/O 不会被自动冻结。
+- DevicePool 使用真实设备租约分配设备，支持本地排队、取消、超时、多台匹配和按条件公平分配。默认同目标串行；fullyParallel 明确开启独立用例调度，依赖用例保留在同组。
+- test / worker fixture、按需 fixture、嵌套 test.step、附件和有界 stdout/stderr 共用一次尝试的证据；设备清理与代码清理分别报告。
+- Agent planned 策略先给出子目标，每个检查点与最终目标均重新观察并独立复核。未解决前置条件会阻断；相同画面下重复派发同一变更默认被拒绝。
+- OpenAI Responses、Anthropic Messages、Gemini generateContent 共用模型领域合同，可分别配置 planner / actor / reviewer。协议回归已经验证；真实模型准确率和付费额度不由这些回归证明。
+- 桌面时间线连接观察、动作、断言、模型调用、附件和协议流身份；CLI 可导出离线报告及完整性清单。评测使用独立 ground truth 和相同源码 hash，未知结果不会计入正确结果。
+
+原生能力按 `vela device capabilities` 实时返回的操作目录判断。App 安装、卸载、枚举、身份、启动和终止已贯通三端；日志支持 Android/Harmony 与 iOS 模拟器；键盘/旋转控制目前覆盖 Android/iOS；剪贴板只在 iOS 模拟器有已验证端口；权限控制覆盖 Android 和 iOS 模拟器明确列出的权限。Harmony 其余系统控制、iOS/Harmony 网络、Harmony 录像仍有缺口，不用接口占位宣称支持。

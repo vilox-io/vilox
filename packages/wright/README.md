@@ -22,7 +22,7 @@ npm run build -w @vela/wright
 npm run check -w @vela/wright
 ```
 
-代码测试在运行期执行，不在列举/收集时预运行。hooks 在每次尝试内执行，动作和断言通过宿主的同一 CaseExecutor 完成。测试代码运行在有界 Worker 线程中；这不是不可信代码沙箱。
+代码测试在运行期执行，不在列举/收集时预运行。hooks 在每次尝试内执行，动作和断言通过宿主的同一 CaseExecutor 完成。测试代码运行在有界 Node 子进程中；这不是不可信代码沙箱。
 
 `vela status` / `workspace.state.activeOperations` 返回 `{id, kind}`，kind 为 run、suite 或 exploration。`vela cancel OPERATION_ID` 取消对应任务；取消 suite 同时停止排队目标和重试。系统等在途原生调用结束后才清理设备。
 
@@ -52,7 +52,7 @@ test('显示欢迎页', async ({screen, scratchDir}) => {
 });
 ```
 
-`test.extend` 注册的 fixture 都在每次尝试中建立，显式 `deps` 决定建立顺序；`await use(value)` 挂起资源提供方，hooks 和测试结束后按反序释放。依赖可引用内置 fixture 或本次扩展的其他 fixture；循环、缺失依赖、重名和未声明的依赖访问会失败。当前不提供 worker 共享 fixture 或惰性 fixture。
+`test.extend` 默认建立 test fixture，显式 `deps` 决定建立顺序；`await use(value)` 挂起资源提供方，hooks 和测试结束后按反序释放。依赖可引用内置 fixture 或本次扩展的其他 fixture；循环、缺失依赖、重名和未声明的依赖访问会失败。`scope: 'worker'` 在同一目标尝试的代码子进程中复用，只能依赖其他 worker fixture、`vars` 和 `workerInfo`；失败或重试会重新建立。`auto: false` 的 fixture 只在测试 `{fixtures: ['name']}` 选中时按依赖建立。未选中的 lazy fixture 不可读取。
 
 每个文件有独立顶层 hook；`test.beforeEach/afterEach` 可使用扩展 fixture。只为已进入的 describe 层运行 afterEach。setup、hook 或测试失败仍清理已建立的 fixture。取消/超时后禁止新的设备动作，但继续本地资源清理；整段 teardown 由 `teardownTimeoutMs` 限制（默认 5000）。超过期限的 Worker 会终止，外部资源是否释放不能由终止推断。
 
@@ -70,4 +70,34 @@ base('打开详情并检查布局', async ({agent, screen}) => {
 
 `agent.check` 的期望在测试源码中声明，结果复核只接收最新观察和期望，不接收动作模型的历史或完成结论，也没有动作工具。目前可以使用同一配置模型的单独请求，不代表两个不同模型达成共识。视觉判定在报告中标记 `model_review`，属于概率判断；能用 Locator/协议准确断言的条件应优先采用确定性断言。
 
-树节点数量、文本长度和总量截断均显式标记；截图作为图像输入发送。无复核能力、截图缺失或因秘密输入禁止截图、观察身份不符、模型超时/输出错误时均为 inconclusive。当前只接通 OpenAI Responses 适配器；本地协议测试不证明真实模型准确率。
+树节点数量、文本长度和总量截断均显式标记；截图作为图像输入发送。无复核能力、截图缺失或因秘密输入禁止截图、观察身份不符、模型超时/输出错误时均为 inconclusive。Product 层接通 OpenAI Responses、Anthropic Messages 和 Gemini generateContent；本地协议测试不证明真实模型准确率。
+
+### 输入、预算与诊断
+
+配置 `inputs: ['fixtures/data.json', 'helpers/lazy.mjs']` 声明运行期加载的文件；未声明的 lazy 模块会被拒绝，inputs 当前是文件路径列表，不解释 glob。收集后改 helper、配置或声明输入会使执行失败，而不是运行新代码。
+
+`caseTimeoutMs` 是每个用例的时间预算（默认 600000），`suiteTimeoutMs` 是可选整套预算（默认不设硬上限），`allocationTimeoutMs` 是设备排队预算；`teardownTimeoutMs` 单独限制清理。action budget 按用例计算。`fullyParallel: true` 调度无依赖用例到不同空闲设备；同一设备始终只有一个所有者。
+
+```ts
+test('带证据的流程', async ({screen, testInfo}) => {
+  await test.step('提交', async () => { await screen.getByTestId('vela-input').fill('Vela'); await screen.getByTestId('vela-submit').tap(); });
+  await expect(screen.getByTestId('vela-submitted')).toHaveText('Submitted: Vela');
+  await testInfo.attach('诊断', {contentType: 'text/plain', body: 'explicit test note'});
+});
+```
+
+单个附件上限 16 MiB；stdout/stderr 各保留 64 KiB。声明的秘密文本会脱敏；秘密输入后禁止截图和二进制附件。不要把密码放在字段名或附件文件名里。
+
+### 规划、视觉操作与回放
+
+`agent.act(goal, {strategy: 'planned', maxModelCalls: 24})` 先规划最多八个子目标，再由 actor 执行、reviewer 独立检查。模型提出的成功条件会记录为 proposal，最终源码断言仍是测试结论的依据。`tap_visual` 绑定 observation ID、图像 hash 与归一化坐标；冻结为 `tap_image` 后必须验证原图和当前局部像素，失败不会盲点或重放。
+
+`vela test --agent-cache strict` 可以在不改源码的情况下强制严格回放；`fallback` 允许已知安全的过期轨迹重新规划，`off` 不读写缓存。任何未知动作结果都会停止，不允许借缓存策略重试。planned 回放仍消耗检查点复核的模型调用，不能称为零模型回放。
+
+### 报告与评测
+
+所有 reporter 使用相同的每目标×用例最终结果；重试成功保留 flaky 历史但不再算 JUnit failure。报告保留 `sourceHash`，测试源码、输入或运行时改变即不同。
+
+`evaluateSuite(report, manifest)` 使用 `{name, sourceHash, cases: [{id, target, expected: 'passed' | 'failed'}]}` 作为独立 ground truth。源码 hash 和用例覆盖必须完全匹配。结果包含 false pass / false failure / abstention、每用例延迟和所有尝试的模型用量；价格未提供时成本为 null。
+
+`device.execute({operation: 'apps.info', appId: 'dev.vela.demo'})` 等原生操作使用当前测试已持有的设备会话，输入不需要 deviceId；不会另开租约。修改类操作计入动作预算、使当前观察与 replay 环境失效；未知结果停止后续动作。可选操作仍受 Device 操作目录的原生能力限制。

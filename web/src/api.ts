@@ -12,3 +12,9 @@ export async function call<T = unknown>(method: string, input: unknown = {}): Pr
 }
 
 export const artifactUrl = (path: string) => `/artifact/${encodeURIComponent(path)}`;
+
+export async function loadArtifact(path:string):Promise<Blob>{
+ const response=await fetch(artifactUrl(path),{headers:{Authorization:`Bearer ${token}`}});
+ if(!response.ok)throw new Error(`Artifact request failed (${response.status})`);
+ return response.blob();
+}

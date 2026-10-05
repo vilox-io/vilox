@@ -1,18 +1,23 @@
+import type {DeviceOwnership,BoundDeviceOperation} from '@vela/device/integration';
 import type {Check,Observation,StepAction,TestCase} from './contracts.js';
 
 /** Live test semantics owned by Wright, independent of any authoring or worker adapter. */
 export interface TestRuntime {
+  readonly workerOwnership?:DeviceOwnership;
   readonly signal:AbortSignal;
   readonly deadline:number;
   action(title:string,action:StepAction):Promise<void>;
   check(check:Omit<Check,'id'|'phase'|'afterStepId'|'sourceIds'>):Promise<void>;
   observe():Promise<Observation>;
+  deviceOperation?(request:BoundDeviceOperation):Promise<unknown>;
+  attach?(name:string,attachment:{contentType:string;body:string|Uint8Array}):Promise<void>;
+  event?(event:{id:string;parentId?:string;title:string;phase:'started'|'completed'|'failed';error?:string}):Promise<void>;
 }
 export type CodeExecutor=(testCase:TestCase,runtime:TestRuntime)=>Promise<void>;
 
 /** Worker failure includes cleanup evidence; callers must never infer it from device cleanup. */
 export class CodeExecutionError extends Error {
-  constructor(message:string,readonly cleanup:'complete'|'failed'|'unknown'){super(message);this.name='CodeExecutionError';}
+  constructor(message:string,readonly cleanup:'complete'|'failed'|'unknown',readonly code='CODE_EXECUTION_FAILED'){super(message);this.name='CodeExecutionError';}
 }
 
 export function withAbort<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {

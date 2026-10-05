@@ -1,3 +1,4 @@
+import {AgentProgressGuard} from './agent.js';
 import {ActionRejectedError, type Driver} from '@vela/device/integration';
 import type {Observation} from '@vela/device/protocol';
 import {
@@ -50,7 +51,7 @@ export class ExplorationCoordinator {
     await this.store.event(traceId, 'exploration_started', {projectId: project.id, device, goal: input.goal, limits: {maxDecisions: input.maxDecisions, maxActions: input.maxActions, timeoutMs: input.timeoutMs}});
     try {
       this.options.signal?.throwIfAborted();
-      owner=await DeviceSession.acquire(this.devices,this.store,device);
+      owner=await DeviceSession.acquire(this.devices,this.store,device,{signal:this.options.signal});
       driver=owner.driver;
       if (driver.appIdentity) await this.store.event(traceId, 'app_identity', await driver.appIdentity(project.appId, {strong: true}));
       const spec = RunSpecSchema.parse({
@@ -61,7 +62,7 @@ export class ExplorationCoordinator {
       const executor = new CaseExecutor(driver, collector, new VerdictEngine(this.profile), spec,undefined,undefined,project,this.profile,this.model,undefined,this.options.signal);
       current = await executor.start(deadline, input.restartApp);
       observationIds.push(current.id);
-      const history: {action: unknown; outcome: 'completed'}[] = [];
+      const history: {action: unknown; outcome: 'completed'}[] = [],progress=new AgentProgressGuard();
       for (let decisionIndex = 0; decisionIndex < input.maxDecisions; decisionIndex++) {
         this.options.signal?.throwIfAborted();
         const remaining = deadline - Date.now();
@@ -75,10 +76,14 @@ export class ExplorationCoordinator {
         },modelSignal),modelSignal));
         this.options.signal?.throwIfAborted();
         await this.store.event(traceId, 'exploration_decision', {index: decisionIndex, decision});
+        if(decision.status==='observe'){current=await executor.performAction(`observe_${decisionIndex}`,decision.reason,{type:'observe',screenshot:decision.screenshot,tree:true},current,deadline);observationIds.push(current.id);continue;}
         if (decision.status === 'done') { status = 'completed'; summary = decision.summary; break; }
         if (decision.status === 'blocked') { status = 'blocked'; reason = decision.reason; break; }
+        progress.check(decision.action,current);
+        const beforeFrame=current;
         const stepId = `step_${decisionIndex + 1}`, before = current.id, stepStartedAt = new Date().toISOString();
         current = await executor.performAction(stepId, decision.rationale, decision.action as StepAction, current, deadline);
+        progress.record(decision.action,beforeFrame);
         observationIds.push(current.id);
         steps.push({id: stepId, action: decision.action, rationale: decision.rationale, beforeObservationId: before, afterObservationId: current.id, startedAt: stepStartedAt, endedAt: new Date().toISOString()});
         history.push({action: decision.action, outcome: 'completed'});
@@ -99,7 +104,7 @@ export class ExplorationCoordinator {
     }
     const trace = ExplorationTraceSchema.parse({
       id: traceId, projectId: project.id, project: {appId: project.appId, platform: project.platform, profileId: project.profileId}, device,
-      goal: input.goal, constraints: input.constraints, status, steps, observationIds: [...new Set([...observationIds, ...collector.observationIds])],
+      goal: input.goal, constraints: input.constraints, status, steps,screenshots:collector.screenshots, observationIds: [...new Set([...observationIds, ...collector.observationIds])],
       summary, reason, startedAt, endedAt: new Date().toISOString(), cleanup: cleanupErrors.length ? {status: 'failed', reason} : {status: 'complete'},
     });
     await this.store.put('explorations', trace.id, trace, true);
@@ -116,7 +121,7 @@ export function freezeExploration(raw: FreezeExplorationInput, trace: Exploratio
   const testCase = CaseSchema.parse({
     id: `case_${trace.id.slice(-12)}`, title: input.title, goal: trace.goal, platform: project.platform, profileData: undefined,
     preconditions: [], constraints: trace.constraints,
-    steps: trace.steps.map(step => ({id: step.id, title: step.rationale, action: step.action})),
+    steps: trace.steps.map(step => {const action=step.action;if(action.type!=='tap_visual')return{id:step.id,title:step.rationale,action};const image=trace.screenshots[step.beforeObservationId];if(!image||image.sha256!==action.imageHash||action.observationId!==step.beforeObservationId)throw new Error('Visual exploration cannot freeze without its exact screenshot anchor');return{id:step.id,title:step.rationale,action:{type:'tap_image',reference:image.path,imageHash:image.sha256,x:action.x,y:action.y}};}),
     checks: input.checks, sourceIds: input.sourceIds, unresolved: [],
   });
   profile.validateCase(testCase);

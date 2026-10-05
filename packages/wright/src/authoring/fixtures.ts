@@ -2,6 +2,8 @@ import {withAbort} from '../execution.js';
 
 /** Explicit dependencies avoid parsing callback source or guessing fixture order. */
 export interface FixtureDefinition<Value, Fixtures> {
+  scope?:'test'|'worker';
+  auto?:boolean;
   deps: readonly (keyof Fixtures & string)[];
   setup(fixtures: Readonly<Fixtures>, use: (value: Value) => Promise<void>): Promise<void>;
 }
@@ -14,7 +16,7 @@ function deferred<T>() {
   return {promise, resolve, reject};
 }
 
-/** One pool per attempt. Every registered fixture is test-scoped and automatic. */
+/** One pool per attempt. Fixtures are test-scoped; auto:false requires an explicit test selection. */
 export class FixturePool {
   private readonly values: Record<string, unknown>;
   private readonly started: {name: string; release: () => void; task: Promise<void>}[] = [];
@@ -24,7 +26,7 @@ export class FixturePool {
     this.values = Object.assign(Object.create(null), builtins);
   }
 
-  private order(): string[] {
+  private order(requested:readonly string[]): string[] {
     const ordered: string[] = [], visiting = new Set<string>(), visited = new Set<string>();
     const visit = (name: string) => {
       if (Object.hasOwn(this.values, name) || visited.has(name)) return;
@@ -35,13 +37,14 @@ export class FixturePool {
       for (const dependency of definition.deps) visit(dependency);
       visiting.delete(name); visited.add(name); ordered.push(name);
     };
-    for (const name of this.registry.keys()) visit(name);
+    for (const [name,definition] of this.registry)if(definition.auto!==false)visit(name);
+    for(const name of requested)visit(name);
     return ordered;
   }
 
-  async setup(): Promise<Record<string, unknown>> {
+  async setup(requested:readonly string[]=[]): Promise<Record<string, unknown>> {
     // Validate the entire graph before acquiring any user resource.
-    for (const name of this.order()) {
+    for (const name of this.order(requested)) {
       if (this.closing) throw new Error('Fixture setup interrupted');
       const definition = this.registry.get(name)!, ready = deferred<unknown>(), released = deferred<void>();
       const dependencies = Object.create(null);
@@ -68,7 +71,7 @@ export class FixturePool {
       this.started.push({name, release: () => released.resolve(), task});
       this.values[name] = await ready.promise;
     }
-    return Object.freeze({...this.values});
+    return new Proxy(Object.freeze({...this.values}),{get:(target,key)=>{if(typeof key==='string'&&this.registry.has(key)&&!Object.hasOwn(target,key))throw new Error(`Fixture ${key} is lazy; declare it in this test's fixtures option`);return Reflect.get(target,key);}});
   }
 
   async close(signal: AbortSignal): Promise<unknown[]> {
@@ -81,4 +84,23 @@ export class FixturePool {
     }
     return errors;
   }
+}
+
+
+export interface WorkerInfo {workerId:string;target:string}
+/** Worker fixtures may depend only on worker fixtures and immutable worker data. */
+export class WorkerFixtures {
+ private readonly pools=new Map<FixtureRegistry,FixturePool>();
+ constructor(readonly info:WorkerInfo={workerId:'inline',target:'inline'}){}
+ async setup(registry:FixtureRegistry,requested:readonly string[],variables:Readonly<Record<string,string>>){
+  const workerRegistry=new Map([...registry].filter(([,definition])=>definition.scope==='worker'));
+  if(!workerRegistry.size)return{};
+  for(const [name,definition] of workerRegistry)for(const dep of definition.deps)if(!workerRegistry.has(dep)&&!['vars','workerInfo'].includes(dep))throw new Error(`Worker fixture ${name} cannot depend on test-scoped ${dep}`);
+  const required=new Set<string>(),visited=new Set<string>();
+  const visit=(name:string)=>{if(visited.has(name))return;visited.add(name);const definition=registry.get(name);if(!definition)return;if(definition.scope==='worker')required.add(name);for(const dep of definition.deps)visit(dep);};
+  for(const [name,definition] of registry)if(definition.auto!==false)visit(name);for(const name of requested)visit(name);
+  let pool=[...this.pools].find(([existing])=>existing.size===workerRegistry.size&&[...existing].every(([name,definition])=>workerRegistry.get(name)===definition))?.[1];if(!pool){pool=new FixturePool(workerRegistry,{vars:Object.freeze({...variables}),workerInfo:Object.freeze({...this.info})});this.pools.set(workerRegistry,pool);}
+  const values=await pool.setup([...required]);return Object.fromEntries(Object.entries(values).filter(([name])=>workerRegistry.has(name)));
+ }
+ async close(signal:AbortSignal){const errors:unknown[]=[];for(const pool of [...this.pools.values()].reverse())errors.push(...await pool.close(signal));this.pools.clear();return errors;}
 }

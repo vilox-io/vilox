@@ -50,7 +50,7 @@ Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试�
 | `EvidenceCollector` | 保存 observation、动作事件和大文件引用 |
 | `VerdictEngine` | 先委托业务 Profile，再执行通用确定性检查 |
 | `ReportBuilder` | 汇总 verdict 并计算基线变化 |
-| Suite runner/reporters | 设备调度、过滤、分片、有限重试和版本化报告 |
+| Suite runner/reporters | 本地租约池、用例调度、源码 bundle、子进程 fixture、有限重试、最终结果与评测 |
 | `PlanningModel` / `ExplorationModel` / `ObservationReviewer` | 模型端口；供应商实现留在 Product 层 |
 | `TestProfile` | 业务规划、Case/Scenario 校验、检查绑定、业务判定和流量摘要端口 |
 
@@ -122,7 +122,7 @@ Wright Core 和 Network Core 都不会硬编码这些内容。Product 的 `profi
 | `src/store.ts` | 当前 SQLite records/events 与 artifact 文件 |
 | `src/network.ts` | Network 子进程生命周期和管理 API |
 | `src/workbench-cli.ts` | CLI 命令 |
-| `src/mcp.ts` | 17 个 MCP 产品工具 |
+| `src/mcp.ts` | 19 个 MCP 产品工具 |
 | `web/src/main.tsx` | Desktop 工作台 |
 | `electron/` | Desktop 主进程和安全桥接 |
 
@@ -157,7 +157,7 @@ Store 只有 1.0 的当前 records/events schema，并用 SQLite `application_id
 
 Vela 的产品入口保持 `@vela/wright`；不照搬上游包布局，不把多个自动化框架叠成用户必须管理的运行时。Device 拥有原生设备能力，Network 提供协议捕获和 Mock，业务 Profile 只注入业务规则。
 
-代码测试与冻结计划是两种输入：代码测试在 Worker 线程里按源码顺序执行，`await tap()` 等真实动作完成，断言立即取证，beforeEach/afterEach 在每次运行中执行。冻结计划直接解释动作和检查；两者共用 CaseExecutor、设备租约、证据和报告。`vela list` 只收集元数据，不执行测试函数。Worker 不是不可信代码沙箱。
+代码测试与冻结计划是两种输入：代码测试在 独立 Node 子进程里按源码顺序执行，`await tap()` 等真实动作完成，断言立即取证，beforeEach/afterEach 在每次运行中执行。冻结计划直接解释动作和检查；两者共用 CaseExecutor、设备租约、证据和报告。`vela list` 只收集元数据，不执行测试函数。Worker 不是不可信代码沙箱。
 
 会话操作以完整 observe/action/close 为单位串行。前一动作结果未知时，刷新观察不能解除操作阻止；需结束该会话。Driver 清理失败不会释放设备锁。调试、计划运行和探索共用 DeviceSession 资源所有者，成功关闭的资源不重复清理；失败资源保留给 `vela cleanup CLEANUP_ID` / `vela_cleanup` 重试。`workspace.state.pendingCleanup` 列出本进程持有的失败清理。会话资源清单和清理完成状态会持久化；进程退出不再自动解除机器级设备锁。`workspace.state.pendingRecovery` 列出遗留设备所有者与代理记录，用同一个 `vela cleanup LOCK_ID` 发起核对恢复。
 
@@ -190,3 +190,14 @@ Responses 适配器将截图放入 `input_image`；规划与动作使用 JSON mo
 | 性能 | 保留原有主机 Locator benchmark | 同机同 App 的冷/热观察、动作 p50/p95、错误动作与长运行 |
 
 本批不把原来的两条 Demo×三端成绩当作新运行时的设备验收，不宣称已整体追平上述项目。
+
+
+## 源码、执行和模型的补充合同
+
+`authoring/bundle.ts` 是源码输入身份的唯一实现；`code-process.ts` 通过 Device 的 `OwnedNativeProcess` 管理进程，`worker-client.ts` 承载 IPC 和预算，`worker.ts` 在子进程内收集/执行同一 DSL。每个执行 epoch 拥有独立取消信号，迟到的上一用例消息不能操作当前设备。worker fixture 清理挂在设备资源所有者上，正常、取消和启动失败路径都需确认进程关闭。
+
+`DevicePool` 持有原生租约，`DeviceReservation` 明确交接给 `DeviceSession`。未交接的 reservation 可被 suite 释放；已经交接而清理失败的租约只能由其 owner 处理，suite 的 finally 不能越权解锁。
+
+`src/model-transport.ts` 只处理供应商 HTTP、原生图片与完成性；`src/model.ts` 共用规划/执行/复核提示及领域校验，再按角色组合模型。Wright 的 model port 不依赖 OpenAI/Anthropic/Gemini。`reasoningEffort` 仅传给 Responses，其它协议明确拒绝，不做未经证实的思考等级映射。
+
+`src/report-trace.ts` 从同一次 attempt / evidence 组装引用；`report-export.ts` 复制已拥有的证据并生成离线 HTML、JSON 与 hash 清单。导出目录必须不存在，避免覆盖旧证据。`authoring/evaluation.ts` 独立比较预声明 ground truth；不会把模型自述、低测试数量或单轮通过当成竞争力证据。
