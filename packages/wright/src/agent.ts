@@ -12,6 +12,8 @@ export const AgentTraceSchema=z.object({
 }).strict();
 export type AgentTrace=z.infer<typeof AgentTraceSchema>;
 export type AgentTraceStep=z.infer<typeof AgentTraceStepSchema>;
+export const AgentTraceIndexSchema=z.object({id:Identifier,traceId:Identifier,environmentHash:z.string().regex(/^[a-f0-9]{64}$/),startFingerprint:z.string().regex(/^[a-f0-9]{64}$/),updatedAt:Timestamp}).strict();
+export type AgentTraceIndex=z.infer<typeof AgentTraceIndexSchema>;
 export function observationFingerprint(observation:Observation){
  const byId=new Map(observation.elements.map(element=>[element.id,element]));
  const identity=(element:Observation['elements'][number])=>({role:element.role,className:element.className,resourceId:element.resourceId,text:element.password||element.packageName&&element.packageName!==observation.appId?'':element.text,description:element.password||element.packageName&&element.packageName!==observation.appId?'':element.description,packageName:element.packageName});
@@ -19,6 +21,7 @@ export function observationFingerprint(observation:Observation){
  return digest({appId:observation.appId,width:observation.width,height:observation.height,rotation:observation.rotation,treeScope:observation.treeScope,treeComplete:observation.treeComplete,elements:observation.elements.filter(element=>element.visible!==false).map(element=>({identity:element.packageName&&element.packageName!==observation.appId?{packageName:element.packageName,className:element.className}:identity(element),ancestors:ancestors(element),enabled:element.enabled,visible:element.visible,selected:element.selected,checked:element.checked,focused:element.focused,editable:element.editable,bounds:element.bounds.map(value=>Math.round(value))}))});
 }
 export function agentTraceId(project:Project,caseId:string,stepId:string,goal:string,constraints:readonly string[],startFingerprint:string,environmentHash:string){return'trace_'+digest({project:{id:project.id,appId:project.appId,platform:project.platform,profileId:project.profileId},caseId,stepId,goal,constraints,startFingerprint,environmentHash}).slice(0,32);}
+export function agentTraceFamilyId(project:Project,caseId:string,stepId:string,goal:string,constraints:readonly string[]){return'trace_index_'+digest({project:{id:project.id,appId:project.appId,platform:project.platform,profileId:project.profileId},caseId,stepId,goal,constraints}).slice(0,32);}
 export function traceAction(action:AgentTraceStep['action'],rationale:string,before:Observation,after:Observation,screenshot?:{path:string;sha256:string}):AgentTraceStep{
  let recorded:AgentTraceStep['action']=action;
  if(action.type==='tap_visual'){

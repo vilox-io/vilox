@@ -111,6 +111,8 @@ test('带证据的流程', async ({screen, testInfo}) => {
 
 `vela test --agent-cache strict` 可以在不改源码的情况下强制严格回放；`fallback` 允许已知安全的过期轨迹重新规划，`off` 不读写缓存。任何未知动作结果都会停止，不允许借缓存策略重试。planned 回放仍消耗检查点复核的模型调用，不能称为零模型回放。
 
+缓存族索引只用于解释 exact trace 为什么未命中，不直接提供元素引用。事件会区分 `no_record`、`environment_changed`、`start_observation_changed`、记录损坏和逐动作前后指纹失效；strict 模式把原因写入阻塞错误，fallback 才重新规划。Locator 仍在新 observation 上求值并由 Driver 再验证，Vela 不用一个持久元素缓存绕过新鲜树和目标核对。
+
 ### 报告与评测
 
 所有 reporter 使用相同的每目标×用例最终结果；重试成功保留 flaky 历史但不再算 JUnit failure。报告保留 `sourceHash`，测试源码、输入或运行时改变即不同。
