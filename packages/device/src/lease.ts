@@ -2,6 +2,7 @@ import {mkdir,open,readFile,readdir,unlink,rename} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {z} from 'zod';
+import {DeviceBusyError,DeviceRecoveryRequiredError} from './errors.js';
 import {bytesHash,id} from './identity.js';
 export interface LeaseWorkspace {file(...parts:string[]):string}
 
@@ -33,7 +34,11 @@ export class DeviceLock {
     }
     catch(error:any){
       if(error.code!=='EEXIST')throw error;
-      if(this.options.kind!=='mutex')throw new Error('Device lease is retained; inspect pendingRecovery before cleanup. A dead owner does not prove resource cleanup.');
+      if(this.options.kind!=='mutex'){
+        let owner:DeviceLockOwner|undefined;try{owner=OwnerSchema.parse(JSON.parse(await readFile(this.filename,'utf8')));}catch{}
+        if(owner&&!processExited(owner.pid))throw new DeviceBusyError('Device lease is retained by an owner that is alive or cannot be verified exited');
+        throw new DeviceRecoveryRequiredError('Device lease is retained; inspect pendingRecovery before cleanup. A dead owner does not prove resource cleanup.');
+      }
       const recovery=this.filename+'.recovery';let handle;
       try{handle=await open(recovery,'wx',0o600);}catch{throw new Error('Device lease recovery is already in progress');}
       try{

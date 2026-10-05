@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,access,rm} from 'node:fs/promises';
 import os from 'node:os';import path from 'node:path';
-import {collectDefinitions,executeDefinition,beforeEach,afterEach,compileInspectorCommand,defineFlow,expect,finalSuiteAttempts,inspectObservation,locate,renderInspectorTest,test as velaTest,writeReports,SuiteReportSchema,SuiteAttemptSchema} from '@vela/wright';
+import {collectFromConfig,reportJunit,reportHtml,reportMarkdown,collectDefinitions,executeDefinition,beforeEach,afterEach,compileInspectorCommand,defineFlow,expect,finalSuiteAttempts,inspectObservation,locate,renderInspectorTest,test as velaTest,writeReports,SuiteReportSchema,SuiteAttemptSchema} from '@vela/wright';
 import type {Element} from '@vela/device/protocol';
 
 await test('Code collection never runs test bodies; actions, assertions and teardown execute in source order',async()=>{
@@ -32,7 +32,7 @@ await test('Wright locator algebra scopes, filters, combines and selects determi
 });
 
 await test('Wright reporters emit versioned JSON, JUnit, HTML and Markdown',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-reporters-'));try{const report=SuiteReportSchema.parse({schemaVersion:'vela-suite-report-1',runner:{name:'vela',version:'1.0.0'},startedAt:new Date().toISOString(),finishedAt:new Date().toISOString(),status:'passed',exitCode:0,tests:[],summary:{total:0,passed:0,failed:0,inconclusive:0}});const written=await writeReports(report,['json','junit','html','markdown'],root);assert.equal(written.length,4);assert.match(await readFile(path.join(root,'junit.xml'),'utf8'),/<testsuite/);}finally{await rm(root,{recursive:true,force:true});}
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-reporters-'));try{const report=SuiteReportSchema.parse({sourceHash:'a'.repeat(64),schemaVersion:'vela-suite-report-1',runner:{name:'vela',version:'1.0.0'},startedAt:new Date().toISOString(),finishedAt:new Date().toISOString(),status:'passed',exitCode:0,tests:[],summary:{total:0,passed:0,failed:0,inconclusive:0}});const written=await writeReports(report,['json','junit','html','markdown'],root);assert.equal(written.length,4);assert.match(await readFile(path.join(root,'junit.xml'),'utf8'),/<testsuite/);}finally{await rm(root,{recursive:true,force:true});}
 });
 
 await test('Suite summary selects the final attempt independently for every target',()=>{
@@ -94,4 +94,70 @@ await test('cancellation drains admitted device work before releasing a fixture 
  const executing=executeDefinition(definitions[0]!,{...runtime(),signal:controller.signal,action:async()=>{entered();await inFlight;events.push('native finished');}});
  await started;controller.abort(new Error('cancel'));await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(events,[]);
  finish();await assert.rejects(executing,/cancel/);assert.deepEqual(events,['native finished','cleanup']);
+});
+
+await test('all report adapters agree on final retry outcomes and retain the failed attempt history',()=>{
+ const now=new Date().toISOString(),base={target:'android',platform:'android',deviceId:'d',status:'completed',cleanup:'complete',codeCleanup:'complete',model:{calls:0,inputTokens:0,outputTokens:0,durationMs:0},checks:[],artifacts:[]};
+ const report=SuiteReportSchema.parse({sourceHash:'a'.repeat(64),schemaVersion:'vela-suite-report-1',runner:{name:'vela',version:'1.0.0'},startedAt:now,finishedAt:now,status:'passed',exitCode:0,summary:{total:1,passed:1,failed:0,inconclusive:0},tests:[{id:'retry',title:'Retry <case>',titlePath:['Retry'],tags:[],attempts:[{...base,verdict:'failed',error:'first assertion <failed>'},{...base,verdict:'passed'}]}]});
+ const xml=reportJunit(report);assert.match(xml,/tests="1" failures="0" errors="0"/);assert.doesNotMatch(xml,/<failure /);assert.match(xml,/flaky&quot;:true/);assert.match(xml,/first assertion &lt;failed&gt;/);
+ assert.match(reportHtml(report),/passed \(flaky\)/);assert.match(reportMarkdown(report),/passed \(flaky\)/);
+});
+
+await test('frozen code bundles reject imported helper changes before evaluating the changed module',async()=>{
+ const {pathToFileURL}=await import('node:url'),{CodeWorker}=await import(process.cwd()+'/packages/wright/dist/authoring/worker-client.js');
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-bundle-'));
+ try{
+  const api=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href,config=root+'/vela.config.mjs';
+  await writeFile(config,`export default {testDir:'.',reporters:[],targets:[{name:'local',project:{id:'local',name:'Local',platform:'android',appId:'dev.example'}}]};`);
+  await writeFile(root+'/helper.mjs',`export const label='original';`);
+  await writeFile(root+'/sample.vela.mjs',`import {test,expect} from ${JSON.stringify(api)};import {label} from './helper.mjs';test('source',async({screen})=>{await expect(screen.getByText(label)).toBeVisible();});`);
+  const collected=await collectFromConfig(config),testCase=collected.cases[0]!;
+  await writeFile(root+'/helper.mjs',`import {writeFile} from 'node:fs/promises';await writeFile(${JSON.stringify(root+'/evaluated')},'unsafe');export const label='changed';`);
+  const worker=new CodeWorker({bundle:collected.bundle,config,selection:{}});try{await assert.rejects(worker.execute(testCase.id,testCase.codeHash,runtime(),true),/bundle input changed/);}finally{await worker.close();}
+  await assert.rejects(access(root+'/evaluated'));
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('declared lazy modules can load from a frozen bundle while undeclared modules are rejected',async()=>{
+ const {pathToFileURL}=await import('node:url'),{CodeWorker}=await import(process.cwd()+'/packages/wright/dist/authoring/worker-client.js');
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-lazy-bundle-'));
+ try{
+  const api=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href,config=root+'/vela.config.mjs';
+  const configuration={testDir:'.',inputs:['lazy.mjs'],reporters:[],targets:[{name:'local',project:{id:'local',name:'Local',platform:'android',appId:'dev.example'}}]};
+  await writeFile(config,'export default '+JSON.stringify(configuration));await writeFile(root+'/lazy.mjs',`export const label='lazy';`);
+  await writeFile(root+'/sample.vela.mjs',`import {test,expect} from ${JSON.stringify(api)};test('lazy',async({screen})=>{const {label}=await import('./lazy.mjs');await expect(screen.getByText(label)).toBeVisible();});`);
+  let collected=await collectFromConfig(config),selected=collected.cases[0]!;const seen:unknown[]=[];
+  const execute=async()=>{const worker=new CodeWorker({bundle:collected.bundle,config,selection:{}});try{await worker.execute(selected.id,selected.codeHash,{...runtime(),check:async(check:any)=>{seen.push(check.elementSelector);}},true);}finally{await worker.close();}};
+  await execute();assert.deepEqual(seen,[{text:'lazy'}]);
+  await writeFile(config,'export default '+JSON.stringify({...configuration,inputs:[]}));collected=await collectFromConfig(config);selected=collected.cases[0]!;
+  await assert.rejects(execute(),/outside the frozen test bundle/);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('MCP sends screenshot content as an image and makes projection loss explicit',async()=>{
+ const {mcpResult}=await import('../mcp-output.js');const pixel=Buffer.from('png-fixture').toString('base64');
+ const observed:any={id:'obs',deviceId:'d',appId:'app',at:new Date().toISOString(),width:100,height:100,tree:'large duplicated raw tree',treeComplete:true,screenshot:pixel,elements:[]};
+ const result=mcpResult({observation:observed});assert.equal(result.content.length,2);assert.equal(result.content[1]!.type,'image');assert.equal((result.content[1] as any).data,pixel);assert.equal((result.content[0] as any).text.includes(pixel),false);assert.equal((result.structuredContent as any).observation.tree,undefined);assert.equal((result.structuredContent as any).observation.image.contentIndex,1);
+});
+
+await test('lazy fixtures start only when selected, include dependencies, and refuse undeclared use',async()=>{
+ const events:string[]=[],extended=velaTest.extend<{account:string;unused:string;resource:string}>({account:{auto:false,deps:[],setup:async({},use)=>{events.push('account');await use('A');events.push('account closed');}},resource:{auto:false,deps:['account'],setup:async({account},use)=>{events.push('resource');await use(account);events.push('resource closed');}},unused:{auto:false,deps:[],setup:async()=>{throw Error('must not start');}}});
+ const definitions=await collectDefinitions(process.cwd(),async()=>{extended('uses one resource',{fixtures:['resource']},async({resource})=>{assert.equal(resource,'A');});extended('no resources',async()=>{});extended('unselected',async({account})=>{void account;});});
+ await executeDefinition(definitions[0]!,runtime());assert.deepEqual(events,['account','resource','resource closed','account closed']);events.length=0;
+ await executeDefinition(definitions[1]!,runtime());assert.deepEqual(events,[]);
+ await assert.rejects(executeDefinition(definitions[2]!,runtime()),/lazy/);
+});
+
+await test('worker fixtures cannot capture test-scoped device resources',async()=>{
+ const extended=velaTest.extend<{shared:string}>({shared:{scope:'worker',deps:['device'],setup:async({},use)=>{await use('forbidden');}}});
+ const definitions=await collectDefinitions(process.cwd(),async()=>{extended('invalid scope',async()=>{});});
+ await assert.rejects(executeDefinition(definitions[0]!,runtime()),/cannot depend on test-scoped device/);
+});
+
+await test('task evaluation uses declared ground truth, counts false passes and excludes abstentions from success',async()=>{
+ const {evaluateSuite}=await import('@vela/wright'),now=new Date().toISOString(),base={target:'android',platform:'android',deviceId:'d',status:'completed',cleanup:'complete',model:{calls:1,inputTokens:10,outputTokens:5,durationMs:1},checks:[],artifacts:[]};
+ const report={sourceHash:'d'.repeat(64),schemaVersion:'vela-suite-report-1',runner:{name:'vela',version:'1.0.0'},startedAt:now,finishedAt:now,status:'inconclusive',exitCode:2,summary:{total:3,passed:2,failed:0,inconclusive:1},tests:[{id:'good',title:'Good',titlePath:['Good'],tags:[],attempts:[{...base,verdict:'passed',durationMs:10}]},{id:'wrong',title:'Wrong',titlePath:['Wrong'],tags:[],attempts:[{...base,verdict:'passed',durationMs:30}]},{id:'unknown',title:'Unknown',titlePath:['Unknown'],tags:[],attempts:[{...base,verdict:'inconclusive',durationMs:20}]}]};
+ const manifest={name:'Ground truth',sourceHash:report.sourceHash,cases:[{id:'good',target:'android',expected:'passed'},{id:'wrong',target:'android',expected:'failed'},{id:'unknown',target:'android',expected:'passed'}]};
+ const result=evaluateSuite(report,manifest);assert.equal(result.summary.correct,1);assert.equal(result.summary.falsePassRate,1);assert.equal(result.summary.abstentions,1);assert.equal(result.performance.modelCalls,3);assert.equal(result.performance.p50CaseMs,20);assert.equal(result.performance.estimatedCostUsd,null);
+ assert.throws(()=>evaluateSuite(report,{...manifest,sourceHash:'e'.repeat(64)}),/source bundle/);assert.throws(()=>evaluateSuite(report,{...manifest,cases:manifest.cases.slice(1)}),/coverage/);
 });

@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 import {runtimeIdentity} from './runtime-identity.js';
 import {acquireServiceLease} from './service-lease.js';
 import {parseExactJSON} from '@vela/wright';
+import {operationError} from './errors.js';
 import {Service} from './service.js';
 import {Store} from './store.js';
 
@@ -98,7 +99,7 @@ export async function startServer(root: string, port = 0): Promise<OwnedServer> 
           const data = await readFile(file);
           response.writeHead(200, {
             'Content-Type': mime[path.extname(file)] ?? 'application/octet-stream',
-            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+            'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
             'X-Content-Type-Options': 'nosniff',
           });
           response.end(data);
@@ -112,7 +113,7 @@ export async function startServer(root: string, port = 0): Promise<OwnedServer> 
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (response.headersSent || response.destroyed) response.destroy(error instanceof Error ? error : undefined);
-      else json(response, message === 'Request too large' ? 413 : 400, {error: message});
+      else json(response, message === 'Request too large' ? 413 : 400, {error:message,...operationError(error)});
     }
   });
   server.requestTimeout = 3_700_000;

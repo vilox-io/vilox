@@ -6,12 +6,18 @@ export interface PlanningModel {
   plan(project: Project, request: TestRequest, sources: SourceDocument[], signal?: AbortSignal): Promise<TestCase[]>;
 }
 
+export const GoalPlanSchema=z.object({subgoals:z.array(z.object({id:z.string().regex(/^[A-Za-z0-9_.-]+$/),goal:z.string().min(1).max(2000),successCriteria:z.string().min(1).max(2000)}).strict()).min(1).max(8),unresolved:z.array(z.string()).max(20)}).strict().superRefine((plan,ctx)=>{if(new Set(plan.subgoals.map(g=>g.id)).size!==plan.subgoals.length)ctx.addIssue({code:'custom',message:'Subgoal IDs must be unique'});});
+export type GoalPlan=z.infer<typeof GoalPlanSchema>;
 export interface ExplorationModel {
+  planTask?(input:{project:Project;goal:string;constraints:readonly string[];history?:readonly {action:unknown;outcome:'completed'|'rejected';error?:string}[];observation:ModelObservation;profileInstructions:readonly string[]},signal?:AbortSignal):Promise<GoalPlan>;
   readonly identity?: {provider:string;model:string;policyVersion:string};
+  readonly identities?:Partial<Record<'planner'|'actor'|'reviewer',{provider:string;model:string;policyVersion:string}>>;
   telemetry?(): {inputTokens?:number;outputTokens?:number;cacheReadTokens?:number;cacheWriteTokens?:number}|undefined;
   decide(input: {
     project: Project;
     goal: string;
+    overallGoal?:string;
+    completedSubgoals?:readonly string[];
     constraints: readonly string[];
     observation: ModelObservation;
     history: readonly {action: unknown; outcome: 'completed'|'rejected'; error?:string}[];

@@ -48,7 +48,7 @@ node dist/cli.js profiles --home /tmp/vela-acceptance
 node dist/cli.js doctor --home /tmp/vela-acceptance
 ```
 
-MCP 启动后应列出 17 个工具，并至少验证：
+MCP 启动后应列出 19 个工具，并至少验证：
 
 - `vela_profiles` 只返回已安装的业务 Profile；Wright Core 不作为 Profile 返回；
 - `vela_test` 通过同一 runner、Service 和 Device 执行 `.vela.ts`；
@@ -131,3 +131,25 @@ ARTEMIS 与 WebDriverAgent 的固定来源、许可证、哈希和 Vela 改动�
 AccessibilityService/LocalSocket 模式来自公司内部 GoblinX，并等待单独的分发
 决定。因此本地 1.0 构建和设备验收可以继续，但公开仓库或 npm 包必须先取得该
 部分的权利确认，或用可公开分发的实现替换它。构建成功不代表这一发布门槛已满足。
+
+
+## 当前底座验收入口
+
+```sh
+vela device capabilities --device DEVICE_ID
+vela device apps --device DEVICE_ID
+vela device execute --file operation.json
+vela report REPORT_ID --trace
+vela report REPORT_ID --output ./new-evidence-directory
+vela verify-report ./new-evidence-directory
+vela evaluate --file vela-results/report.json --expectations benchmark.json
+npm run generate:report-schema
+```
+
+模型配置的 provider 为 `openai`、`anthropic` 或 `gemini`。baseUrl 分别是 `/v1` Responses/Messages 根地址，或 Gemini `/v1beta` 根地址；各自明确设置 `apiKeyEnv`，不会从其它工具读取账号。默认 `model` 可被 `modelRoles.planner/actor/reviewer` 的完整配置覆盖；服务不自动重试供应商请求。OpenAI `reasoningEffort` 不翻译为其它供应商思考参数。
+
+系统操作示例：`{"operation":"logs.read","deviceId":"emulator-5560","appId":"dev.vela.demo","options":{"seconds":5}}`。可用性必须查看 operation catalog；不要从平台名称推断所有能力可用。
+
+本轮实施与三端证据保存在 `output/implementation-20261004/`；该目录是本地验收输出，不是公开发行内容。上游对比固定版本见 `output/competitive-review-20261004/`。`android-helper/PROVENANCE.md` 的来源与发行决策仍需单独解决。
+
+测试预算：authoring 使用 `caseTimeoutMs`（默认 600000），`suiteTimeoutMs` 可选且默认不设置。Project 的 `timeoutSeconds` 仅作为未显式配置时的单用例预算；RunSpec 的可选 `timeoutMs` 是明确提供的运行级保险丝，不再从 Project 自动生成。Service/MCP 的 run 通过可选 `suiteTimeoutMs` 选择外层预算；CLI 代码测试在 authoring 配置中选择。动作上限在每个 case 重置。

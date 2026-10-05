@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createServer} from 'node:http';
-import {OpenAIModelProvider} from '../model.js';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {ConfiguredModelProvider} from '../model.js';
+import {mkdtemp,writeFile, rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type {Action, Device, Observation} from '@vela/device/protocol';
@@ -108,8 +108,8 @@ await test('Wright agent steps replay a clean semantic trace with zero model cal
   const plan=TestPlanSchema.parse({id:'plan_agent',requestId:'request_agent',projectId:project.id,project:{appId:project.appId,platform:project.platform},title:'Agent replay',sourceHash:'a'.repeat(64),createdAt,cases:[{id:'agent_case',title:'Agent case',goal:'Tap Go',tags:[],dependsOn:[],preconditions:[],constraints:[],unresolved:[],sourceIds:[],steps:[{id:'agent_step',title:'Find Go',action:{type:'agent',goal:'Tap the Go button and finish',constraints:[],maxDecisions:3,cache:'fallback'}}],checks:[{id:'foreground',kind:'foreground',description:'App remains foreground',target:project.appId,expected:project.appId}]}]});
   const spec=(id:string)=>RunSpecSchema.parse({id,projectId:project.id,planId:plan.id,caseIds:['agent_case'],deviceId:device.id,appId:project.appId,platform:'android',captureNetwork:false,captureVideo:false,restartApp:true,timeoutMs:30000,maxActions:10,createdAt:new Date().toISOString()});
   try{
-    const firstModel=new ScriptedModel(),firstDriver=new FakeDriver();const first=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(firstDriver),model:firstModel}).run(spec('run_agent_one'),project,plan);assert.equal(first.verdict,'passed');assert.equal(firstModel.calls,2);assert.equal((await store.keys('action-traces')).length,1);
-    const replayModel:WrightModel={async plan():Promise<never>{throw Error('unused');},async decide():Promise<never>{throw Error('model must not be called on replay');}};const replayDriver=new FakeDriver();const second=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(replayDriver),model:replayModel}).run(spec('run_agent_two'),project,plan);assert.equal(second.verdict,'passed');assert.equal(replayDriver.actions.length,1);
+    const firstModel=new ScriptedModel(),firstDriver=new FakeDriver();const first=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(firstDriver),model:firstModel,environmentSignature:'fixture-engine'}).run(spec('run_agent_one'),project,plan);assert.equal(first.verdict,'passed');assert.equal(firstModel.calls,2);assert.equal((await store.keys('action-traces')).length,1);
+    const replayModel:WrightModel={async plan():Promise<never>{throw Error('unused');},async decide():Promise<never>{throw Error('model must not be called on replay');}};const replayDriver=new FakeDriver();const second=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(replayDriver),model:replayModel,environmentSignature:'fixture-engine'}).run({...spec('run_agent_two'),agentCache:'strict'},project,plan);assert.equal(second.verdict,'passed');assert.equal(replayDriver.actions.length,1);
     const events=await store.events(second.attemptId);assert.equal(events.some(event=>event.type==='model_call_started'),false);assert.equal(events.some(event=>event.type==='agent_replay_completed'),true);
   }finally{store.close();await rm(root,{recursive:true,force:true});}
 });
@@ -133,7 +133,7 @@ await test('Responses adapter sends image content separately and gives the revie
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   try{
     const address=server.address() as {port:number};
-    const provider=new OpenAIModelProvider({provider:'openai',model:'fixture-model',baseUrl:`http://127.0.0.1:${address.port}/v1`,apiKeyEnv:'FIXTURE_KEY',maxOutputTokens:1024},new WrightCorePolicy(),()=> 'local-test-key');
+    const provider=new ConfiguredModelProvider({provider:'openai',model:'fixture-model',baseUrl:`http://127.0.0.1:${address.port}/v1`,apiKeyEnv:'FIXTURE_KEY',maxOutputTokens:1024},new WrightCorePolicy(),()=> 'local-test-key');
     const observed=modelObservation({...observation(),id:'obs-api',screenshot:'pixel-base64'});
     await provider.decide({project,goal:'Open detail',constraints:[],observation:observed,history:[{action:'actor history',outcome:'completed'}],remainingDecisions:1,remainingActions:1,profileInstructions:[]});
     const review=await provider.review({project:{appId:project.appId,platform:project.platform},expectation:'Detail is visible',observation:observed});
@@ -144,4 +144,84 @@ await test('Responses adapter sends image content separately and gives the revie
     assert.equal((await provider.plan(project,request))[0]!.id,'planned');
     malformed=true;await assert.rejects(provider.decide({project,goal:'Open',constraints:[],observation:observed,history:[],remainingDecisions:1,remainingActions:1,profileInstructions:[]}));
   }finally{server.closeAllConnections();await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+});
+
+await test('visual exploration binds one frame, freezes an image anchor and refuses altered anchor bytes',async()=>{
+ const {deflateSync,crc32}=await import('node:zlib');
+ const chunk=(name:string,data:Buffer)=>{const result=Buffer.alloc(data.length+12);result.writeUInt32BE(data.length);result.write(name,4);data.copy(result,8);result.writeUInt32BE(crc32(result.subarray(4,8+data.length)),8+data.length);return result;};
+ const header=Buffer.alloc(13);header.writeUInt32BE(128);header.writeUInt32BE(128,4);header[8]=8;header[9]=6;const raw=Buffer.alloc(513*128,255);for(let y=0;y<128;y++)raw[y*513]=0;
+ const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+ class VisualDriver extends FakeDriver{override async observe(){return{...observation(),screenshot:png.toString('base64')};}}
+ let decisions=0;const model:WrightModel={plan:async()=>[],decide:async input=>++decisions===1?{status:'action',rationale:'Tap the observed canvas region',action:{type:'tap_visual',observationId:input.observation.id,imageHash:input.observation.imageHash!,x:.5,y:.5}}:{status:'done',summary:'Action acknowledged'}};
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-visual-')),store=new Store(root);await store.init();const profile=new WrightCorePolicy(),driver=new VisualDriver();
+ try{
+  const trace=await new ExplorationCoordinator(store,profile,model,{deviceAllocator:new FakeDevices(driver)}).explore({projectId:project.id,deviceId:device.id,goal:'Tap observed region'},project);assert.equal(trace.status,'completed');assert.equal(driver.actions[0]!.type,'tap_point');
+  const frozen=freezeExploration({explorationId:trace.id,title:'Visual replay',checks:[{id:'foreground',kind:'foreground',description:'App stays foreground',expected:project.appId}]},trace,project,profile);
+  const action=frozen.plan.cases[0]!.steps[0]!.action;assert.equal(action.type,'tap_image');if(action.type!=='tap_image')throw Error('Expected image anchor');
+  const spec=RunSpecSchema.parse({id:'visual_run',projectId:project.id,planId:frozen.plan.id,caseIds:frozen.plan.cases.map(c=>c.id),deviceId:device.id,appId:project.appId,platform:project.platform,timeoutMs:30000,maxActions:3,createdAt:new Date().toISOString()});
+  const replay=new VisualDriver();const passed=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(replay)}).run(spec,project,frozen.plan);assert.equal(passed.verdict,'passed');assert.equal(replay.actions.length,1);
+  await writeFile(store.file(action.reference),Buffer.from('changed artifact'));
+  const refused=new VisualDriver();const blocked=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(refused)}).run({...spec,id:'visual_changed'},project,frozen.plan);assert.notEqual(blocked.verdict,'passed');assert.equal(refused.actions.length,0);
+ }finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('planned Agent checkpoints gate progress, replay rechecks evidence and App changes invalidate the trace',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-planned-agent-')),store=new Store(root);await store.init();const profile=new WrightCorePolicy(),createdAt=new Date().toISOString();
+ const plan=TestPlanSchema.parse({id:'planned_agent',requestId:'request',projectId:project.id,project:{appId:project.appId,platform:project.platform},title:'Planned',sourceHash:'b'.repeat(64),createdAt,cases:[{id:'task',title:'Task',goal:'Go',steps:[{id:'agent',title:'Agent',action:{type:'agent',goal:'Complete the task',strategy:'planned',cache:'fallback',maxModelCalls:12,maxDecisions:6}}],checks:[{id:'foreground',kind:'foreground',description:'App',expected:project.appId}]}]});
+ class ReviewedDriver extends FakeDriver{override async observe(){return{...observation(),screenshot:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII='};}}
+ const run=async(id:string,model:WrightModel,driver=new ReviewedDriver(),selectedPlan=plan)=>({driver,report:await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver),model,environmentSignature:'test-host'}).run(RunSpecSchema.parse({id,projectId:project.id,planId:plan.id,caseIds:['task'],deviceId:device.id,appId:project.appId,platform:project.platform,timeoutMs:30000,maxActions:10,createdAt}),project,selectedPlan)});
+ let planned=0,acted=0,reviewed=0,pass=true,unresolved=false;const goals:string[]=[];
+ const model:WrightModel={plan:async()=>[],planTask:async()=>{planned++;return{subgoals:[{id:'one',goal:'First goal',successCriteria:'First state'},{id:'two',goal:'Second goal',successCriteria:'Second state'}],unresolved:unresolved?['Missing account']:[]};},decide:async input=>{goals.push(input.goal);return ++acted%2===1?{status:'action',rationale:'Go',action:{type:'tap',selector:{resourceId:'go'},timeoutMs:1000}}:{status:'done',summary:'Observed'};},review:async input=>{reviewed++;return{observationId:input.observation.id,verdict:pass?'passed':'inconclusive',reason:'Fixture review',evidence:'Fixture only'};}};
+ // Two identical mutations on an unchanged fixture are explicitly allowed for this
+ // checkpoint test. The following test covers the default refusal.
+ const action=plan.cases[0]!.steps[0]!.action;if(action.type!=='agent')throw Error('agent');action.allowUnchangedRepeat=true;
+ try{
+  const first=await run('planned_first',model);assert.equal(first.report.verdict,'passed');assert.equal(planned,1);assert.equal(reviewed,3);assert.deepEqual(goals,['First goal','First goal','Second goal','Second goal']);
+  const replay=await run('planned_replay',model);assert.equal(replay.report.verdict,'passed');assert.equal(planned,1);assert.equal(acted,4);assert.equal(reviewed,6);
+  pass=false;const rejected=await run('planned_review_failure',model);assert.notEqual(rejected.report.verdict,'passed');assert.equal(rejected.driver.actions.length,1);assert.equal(acted,4);
+  pass=true;class ChangedApp extends ReviewedDriver{override async appIdentity(appId:string){return{appId,source:'fixture',version:'changed'};}}
+  const changed=await run('planned_app_changed',model,new ChangedApp());assert.equal(changed.report.verdict,'passed');assert.equal(planned,2);
+  unresolved=true;const uncached=structuredClone(plan);const uncachedAction=uncached.cases[0]!.steps[0]!.action;if(uncachedAction.type!=='agent')throw Error('agent');uncachedAction.cache='off';
+  const blocked=await run('planned_unresolved',model,new ReviewedDriver(),uncached);assert.notEqual(blocked.report.verdict,'passed');assert.equal(blocked.driver.actions.length,0);
+  unresolved=false;uncachedAction.maxModelCalls=1;const budget=await run('planned_budget',model,new ReviewedDriver(),uncached);assert.notEqual(budget.report.verdict,'passed');assert.equal(budget.driver.actions.length,0);
+ }finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('Agent refuses repeated mutation on an unchanged observation',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-agent-repeat-')),store=new Store(root);await store.init();const createdAt=new Date().toISOString(),driver=new FakeDriver();
+ const model:WrightModel={plan:async()=>[],decide:async()=>({status:'action',rationale:'Repeat',action:{type:'tap',selector:{resourceId:'go'},timeoutMs:1000}})};
+ const plan=TestPlanSchema.parse({id:'repeat_plan',requestId:'request',projectId:project.id,project:{appId:project.appId,platform:project.platform},title:'Repeat',sourceHash:'c'.repeat(64),createdAt,cases:[{id:'task',title:'Task',goal:'Go',steps:[{id:'agent',title:'Agent',action:{type:'agent',goal:'Go',cache:'off',maxDecisions:8}}],checks:[{id:'foreground',kind:'foreground',description:'App',expected:project.appId}]}]});
+ try{const report=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:new FakeDevices(driver),model}).run(RunSpecSchema.parse({id:'repeat_run',projectId:project.id,planId:plan.id,caseIds:['task'],deviceId:device.id,appId:project.appId,platform:project.platform,timeoutMs:30000,maxActions:10,createdAt}),project,plan);assert.notEqual(report.verdict,'passed');assert.equal(driver.actions.length,1);assert.ok((await store.events(report.attemptId)).some(event=>event.type==='agent_action_rejected'));}
+ finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('Anthropic and Gemini adapters preserve images, require complete responses and never replay HTTP failures',async()=>{
+ const requests:{url:string;headers:any;body:any}[]=[];let failure=false,incomplete=false;
+ const server=createServer(async(request,response)=>{let raw='';for await(const chunk of request)raw+=chunk;requests.push({url:request.url!,headers:request.headers,body:JSON.parse(raw)});if(failure){response.writeHead(429);response.end('do not expose provider error body');return;}
+  const text=JSON.stringify({status:'done',summary:'Fixture completion'}),anthropic=request.url?.endsWith('/messages');response.setHeader('Content-Type','application/json');response.end(JSON.stringify(anthropic?{stop_reason:incomplete?'max_tokens':'end_turn',content:[{type:'text',text}],usage:{input_tokens:12,output_tokens:8}}:{candidates:[{finishReason:incomplete?'MAX_TOKENS':'STOP',content:{parts:[{text}]}}],usageMetadata:{promptTokenCount:12,candidatesTokenCount:8}}));});
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('address');
+ const observed=modelObservation({...observation(),screenshot:Buffer.from('pixels').toString('base64')}),input={project,goal:'Go',constraints:[],observation:observed,history:[],remainingDecisions:2,remainingActions:2,profileInstructions:[]};
+ try{for(const provider of ['anthropic','gemini']){const config={provider,model:'fixture-model',baseUrl:`http://127.0.0.1:${address.port}/v1`,apiKeyEnv:'FIXTURE_KEY',maxOutputTokens:1024},model=new ConfiguredModelProvider(config,new WrightCorePolicy(),()=> 'fixture-key');
+  assert.equal((await model.decide(input)).status,'done');const sent=requests.at(-1)!;assert.equal(provider==='anthropic'?sent.body.messages[0].content[1].source.data:sent.body.contents[0].parts[1].inlineData.data,observed.screenshot);assert.equal(model.telemetry()?.inputTokens,12);
+  assert.equal(JSON.stringify(sent.body).includes('secretEnv'),false);assert.equal(provider==='anthropic'?sent.headers['x-api-key']:sent.headers['x-goog-api-key'],'fixture-key');
+  incomplete=true;await assert.rejects(model.decide(input),/incomplete/);incomplete=false;
+  failure=true;const before=requests.length;await assert.rejects(model.decide(input),/HTTP 429/);assert.equal(requests.length,before+1);assert.equal(model.telemetry(),undefined);failure=false;
+  assert.throws(()=>new ConfiguredModelProvider({...config,reasoningEffort:'max'},new WrightCorePolicy()),/not translated/);
+ }}finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+});
+
+await test('model roles route independently and the reviewer receives no execution history',async()=>{
+ const {modelProvider}=await import('../model.js'),requests:any[]=[];const server=createServer(async(request,response)=>{let raw='';for await(const chunk of request)raw+=chunk;const body=JSON.parse(raw);requests.push(body);const payload=body.model==='planner'?{subgoals:[{id:'one',goal:'Go',successCriteria:'Done is visible'}],unresolved:[]}:body.model==='reviewer'?{observationId:'role_obs',verdict:'passed',reason:'Visible',evidence:'Done'}:{status:'done',summary:'Done'};response.setHeader('Content-Type','application/json');response.end(JSON.stringify({id:'response',object:'response',status:'completed',output:[{type:'message',id:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:JSON.stringify(payload),annotations:[]}]}]}));});
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('address');const old=process.env.VELA_ROLE_TEST_KEY;process.env.VELA_ROLE_TEST_KEY='local-fixture';
+ try{const config=(model:string)=>({provider:'openai',model,apiKeyEnv:'VELA_ROLE_TEST_KEY',baseUrl:`http://127.0.0.1:${address.port}/v1`});const configured=ProjectSchema.parse({...project,modelRoles:{planner:config('planner'),actor:config('actor'),reviewer:config('reviewer')}}),model=modelProvider(configured,new WrightCorePolicy())!;
+  const observed={...modelObservation(observation()),id:'role_obs'},input={project:configured,goal:'Go',constraints:[],history:[{action:{type:'back'},outcome:'completed' as const}],observation:observed,profileInstructions:[]};
+  await model.planTask!(input);await model.decide({...input,remainingDecisions:2,remainingActions:1});await model.review!({project,expectation:'Done',observation:observed});
+  assert.deepEqual(requests.map(body=>body.model),['planner','actor','reviewer']);assert.equal('history' in JSON.parse(requests[2].input[0].content[0].text),false);assert.equal(model.identities!.reviewer!.model,'reviewer');
+ }finally{if(old===undefined)delete process.env.VELA_ROLE_TEST_KEY;else process.env.VELA_ROLE_TEST_KEY=old;server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+});
+
+await test('interactive exploration shares the no-progress mutation guard with authored Agent steps',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-explore-repeat-')),store=new Store(root);await store.init();const driver=new FakeDriver(),model:WrightModel={plan:async()=>[],decide:async()=>({status:'action',rationale:'Repeat',action:{type:'tap',selector:{resourceId:'go'},timeoutMs:1000}})};
+ try{const trace=await new ExplorationCoordinator(store,new WrightCorePolicy(),model,{deviceAllocator:new FakeDevices(driver)}).explore({projectId:project.id,deviceId:device.id,goal:'Make progress',maxDecisions:5},project);assert.equal(trace.status,'blocked');assert.match(trace.reason!,/no observed progress/);assert.equal(driver.actions.length,1);assert.equal(trace.cleanup.status,'complete');}
+ finally{store.close();await rm(root,{recursive:true,force:true});}
 });

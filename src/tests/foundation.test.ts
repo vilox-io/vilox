@@ -199,3 +199,133 @@ await test('an inconclusive later case does not erase a completed earlier case w
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'inconclusive');assert.equal(result.report.tests[0]!.attempts[0]!.verdict,'passed');assert.equal(result.report.tests[1]!.attempts[0]!.verdict,'inconclusive');
  }finally{await f.close();}
 });
+
+await test('observation deltas reconstruct current IDs, parent links and order without inventing removals',async()=>{
+ const {diffObservation,applyObservationDelta}=await import('@vela/device/integration');
+ const driver=new MockDriver(),initial=await driver.observe();
+ const root={...initial.elements[0]!,id:'old-root',nativeId:'root',text:'',parentId:undefined};
+ const child={...initial.elements[0]!,id:'old-child',nativeId:'child',parentId:root.id,text:'Before'};
+ const before={...initial,elements:[root,child]},after={...initial,id:'after',elements:[{...root,id:'new-root'},{...child,id:'new-child',parentId:'new-root',text:'After'},{...child,id:'added',nativeId:'added',parentId:'new-root',text:'New'}]};
+ const delta=diffObservation(before,after);assert.equal(delta.kind,'delta');assert.equal(delta.changed.length,1);assert.equal(delta.added.length,1);assert.deepEqual(applyObservationDelta(before,delta).elements,after.elements);
+ assert.throws(()=>applyObservationDelta({...before,id:'other'},delta),/baseline/);
+ const incomplete=diffObservation(before,{...after,treeComplete:false,elements:[after.elements[0]!]});assert.equal(incomplete.kind,'full');assert.deepEqual(incomplete.removed,[]);
+});
+
+await test('test steps, attachments and worker console output share redacted attempt evidence',async()=>{
+ const f=await fixture(),previous=process.env.VELA_TEST_SECRET;process.env.VELA_TEST_SECRET='registered-test-secret';
+ try{
+  const config=await codeConfig(f.root,`test('diagnostics',async({screen,testInfo})=>{await test.step('outer',async()=>{await test.step('inner',async()=>{await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});});await testInfo.attach('context',{contentType:'text/plain',body:'secret='+process.env.VELA_TEST_SECRET});console.log('console='+process.env.VELA_TEST_SECRET);});`);
+  await writeFile(config,(await readFile(config,'utf8')).replace("appId:'dev.example'","appId:'dev.example',secretEnv:{password:'VELA_TEST_SECRET'}"));
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');
+  const attempt=result.report.tests[0]!.attempts[0]!,events=await f.store.events(attempt.attemptId!),steps=events.filter(e=>e.type==='test_step').map(e=>e.data as any),attachments=events.filter(e=>e.type==='test_attachment').map(e=>e.data as any);
+  assert.equal(steps.length,4);assert.equal(steps[1].parentId,steps[0].id);assert.equal(steps[3].phase,'completed');assert.deepEqual(attachments.map(a=>a.name).sort(),['context','stdout']);
+  for(const attachment of attachments){const text=await readFile(f.store.file(attachment.path),'utf8');assert.equal(text.includes('registered-test-secret'),false);assert.match(text,/REDACTED/);}
+ }finally{if(previous===undefined)delete process.env.VELA_TEST_SECRET;else process.env.VELA_TEST_SECRET=previous;await f.close();}
+});
+
+await test('code-suite action budgets apply to each test rather than being consumed by the preceding case',async()=>{
+ const f=await fixture();try{
+  const config=await codeConfig(f.root,`for(const name of ['first','second'])test(name,async({device,screen})=>{await device.back();await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});`);
+  await writeFile(config,(await readFile(config,'utf8')).replace("appId:'dev.example'","appId:'dev.example',maxActions:1"));
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(result.report.summary.passed,2);assert.equal(f.driver.backs,2);
+ }finally{await f.close();}
+});
+
+await test('fully parallel independent cases reserve different matching devices from one target',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-parallel-')),store=new Store(root),held=new Set<string>();let peak=0;
+ const devices=[{...device,id:'parallel-one'},{...device,id:'parallel-two'}];
+ const service=new Service(store,{profilePlugins:[],deviceAllocator:{list:async()=>devices,open:selected=>{const observed=new MockDriver();return{device:selected,appIdentity:async()=>({appId:'dev.example'}),launch:async()=>{await new Promise(resolve=>setTimeout(resolve,100));},observe:async()=>({...await observed.observe(),deviceId:selected.id}),act:async()=>{},close:async()=>{},startCapture:async()=>async()=>[]};},acquire:async(_store,id)=>{held.add(id);peak=Math.max(peak,held.size);return async()=>{held.delete(id);};}}});await service.init();
+ try{
+  const config=await codeConfig(root,`for(const name of ['first','second'])test(name,async({screen})=>{await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});`);
+  await writeFile(config,(await readFile(config,'utf8')).replace('workers:1','workers:2,fullyParallel:true'));
+  const result=await runConfig(service,config);assert.equal(result.report.status,'passed',JSON.stringify(result.report.tests));assert.equal(peak,2);assert.equal(new Set(result.report.tests.map(t=>t.attempts[0]!.deviceId)).size,2);assert.equal(held.size,0);
+ }finally{await service.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('secret redaction preserves protocol identity and verdicts while protecting content',async()=>{
+ const f=await fixture();try{
+  const collector=new EvidenceCollector(f.store,'redaction_protocol');collector.secrets.register('a');
+  const frame=await f.driver.observe();frame.screenshot=Buffer.from('image bytes').toString('base64');
+  const clean=collector.secrets.modelInput({project:{appId:'dev.example'},observation:{...frame,imageHash:'a'.repeat(64)}});
+  assert.equal(clean.observation.id,frame.id);assert.equal(clean.observation.screenshot,frame.screenshot);assert.equal(clean.observation.imageHash,'a'.repeat(64));
+  const check=collector.secrets.check({checkId:'case_a',verdict:'passed',evidenceIds:['frame_a'],expected:'a',actual:'a'});assert.equal(check.verdict,'passed');assert.equal(check.checkId,'case_a');assert.equal(check.actual,'[REDACTED]');
+  await collector.action('test_attachment',{caseId:'case_a',path:'artifacts/attempt_a/file.txt',name:'a'});
+  const event=(await f.store.events('redaction_protocol'))[0]!.data as any;assert.equal(event.caseId,'case_a');assert.equal(event.path,'artifacts/attempt_a/file.txt');assert.equal(event.name,'[REDACTED]');
+  assert.equal(collector.secrets.canPersist({type:'fill',text:'a'}),false);
+  collector.secrets.register('D');collector.secrets.register('a+b');assert.equal(collector.secrets.text('a+b D'),'[REDACTED] [REDACTED]');
+ }finally{await f.close();}
+});
+
+await test('report timeline links actions and assertions only to owned observation evidence',async()=>{
+ const {assembleTrace}=await import('../report-trace.js');const f=await fixture();try{
+  f.driver.screenshot=Buffer.from('image').toString('base64');const config=await codeConfig(f.root,`test('flow',async({screen})=>{await screen.getByTestId('next').tap();await expect(screen.getByText('Done')).toBeVisible();});`);
+  const suite=await runConfig(f.service,config),reportId=suite.report.tests[0]!.attempts[0]!.reportId!;
+  const trace:any=await f.service.call('report.trace',{id:reportId});assert.ok(trace.rows.some((row:any)=>row.type==='action_intent'&&row.screenshot));assert.ok(trace.checks.some((check:any)=>check.evidence.some((e:any)=>e.eventId)));
+  const events=await f.store.events(trace.attempt.id);assert.throws(()=>assembleTrace(trace.report,{...trace.attempt,id:'foreign'},trace.evidence,events),/ownership/);
+  const changed=structuredClone(events);const frame=changed.find(event=>event.type==='observation')!;(frame.data as any).artifacts.screenshot='artifacts/foreign/image.png';const sanitized=assembleTrace(trace.report,trace.attempt,trace.evidence,changed);assert.equal(sanitized.rows.find(row=>row.id===frame.id)!.screenshot,undefined);
+ }finally{await f.close();}
+});
+
+await test('worker fixtures are reused inside one target attempt and finish before the final result',async()=>{
+ const f=await fixture();try{
+  const lifecycle=path.join(f.root,'worker-lifecycle.txt'),module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href;
+  await writeFile(path.join(f.root,'worker.vela.mjs'),`import {test as base,expect} from ${JSON.stringify(module)};import {appendFile} from 'node:fs/promises';
+  const test=base.extend({shared:{scope:'worker',deps:['workerInfo'],setup:async({workerInfo},use)=>{await appendFile(${JSON.stringify(lifecycle)},'open:'+workerInfo.workerId+'\\n');try{await use({id:workerInfo.workerId,count:0});}finally{await appendFile(${JSON.stringify(lifecycle)},'closed\\n');}}}});
+  test('first shared',async({shared,screen})=>{if(++shared.count!==1)throw Error('first count');await expect(screen.getByText('Before')).toBeVisible();});
+  test('second shared',async({shared,screen})=>{if(++shared.count!==2)throw Error('not shared');await expect(screen.getByText('Before')).toBeVisible();});`);
+  const config=path.join(f.root,'workers.config.mjs');await writeFile(config,`export default {testDir:'.',testMatch:['worker.vela.mjs'],reporters:[],targets:[{name:'worker-target',project:{id:'workers',name:'Workers',platform:'android',appId:'dev.example'}}]};`);
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(result.report.summary.passed,2);assert.match(await readFile(lifecycle,'utf8'),/^open:[^\n]+\nclosed\n$/);
+ }finally{await f.close();}
+});
+
+await test('foreign-only trees and negative filters in partial trees cannot establish an App assertion',async()=>{
+ const f=await fixture();try{
+  const base=await f.driver.observe(),foreign={...base,elements:base.elements.map(element=>({...element,packageName:'another.app'}))};
+  assert.notEqual(evaluate(CheckSchema.parse({id:'foreign',kind:'ui_text',description:'App text',expected:'Before'}),foreign,undefined).verdict,'passed');
+  const inherited={...base,elements:[{...base.elements[0]!,id:'foreign-root',packageName:'another.app',text:'Root'}, {...base.elements[0]!,parentId:'foreign-root'}]};
+  assert.notEqual(evaluate(CheckSchema.parse({id:'inherited',kind:'ui_text',description:'App text',expected:'Before'}),inherited,undefined).verdict,'passed');
+  const selector={kind:'filter',locator:{resourceId:'next'},hasNotText:'Hidden danger'};
+  assert.equal(evaluate(CheckSchema.parse({id:'negative',kind:'ui_locator',description:'safe target',elementSelector:selector,locatorProperty:'present',expected:true}),{...base,treeComplete:false},undefined).verdict,'inconclusive');
+ }finally{await f.close();}
+});
+
+await test('a killed code process cannot kill the device owner, retry unknown cleanup, or dispatch the next case',async()=>{
+ const f=await fixture();try{
+  const config=await codeConfig(f.root,`test('terminated process',async()=>{console.error('diagnostic before native process death');await new Promise(resolve=>setTimeout(resolve,20));process.kill(process.pid,'SIGKILL');});test('must not dispatch',async({screen})=>{await screen.getByTestId('next').tap();});`);
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'inconclusive');assert.equal(f.driver.actions,0);assert.equal(result.report.tests[0]!.attempts[0]!.codeCleanup,'unknown');
+  const evidence:any=await f.service.call('evidence.get',{id:(await f.service.call<any>('report.get',{id:result.report.tests[0]!.attempts[0]!.reportId!})).evidenceBundleId});
+  const logs=await Promise.all(evidence.artifacts.filter((file:string)=>file.endsWith('.txt')).map((file:string)=>readFile(f.store.file(file),'utf8')));assert.ok(logs.some(log=>log.includes('diagnostic before native process death')));
+  const processes=await f.store.list<any>('native-processes');assert.ok(processes.some(p=>p.role.startsWith('code_worker_')&&p.signal==='SIGKILL'));assert.ok(processes.every(p=>p.state==='closed'));
+  const state:any=await f.service.call('workspace.state');assert.deepEqual(state.activeOperations,[]);assert.deepEqual(state.pendingCleanup,[]);
+  assert.equal((await f.service.call<any[]>('devices')).length,1);
+ }finally{await f.close();}
+});
+
+await test('portable evidence exports verify copied bytes and reject tampering or overwriting',async()=>{
+ const {verifyReportExport}=await import('../report-export.js');const f=await fixture();try{
+  const config=await codeConfig(f.root,`test('portable',async({screen})=>{await expect(screen.getByText('Before')).toBeVisible();});`),suite=await runConfig(f.service,config),id=suite.report.tests[0]!.attempts[0]!.reportId!,directory=path.join(f.root,'export');
+  const exported:any=await f.service.call('report.export',{id,directory});assert.equal(exported.index,path.join(directory,'index.html'));assert.equal((await verifyReportExport(directory)).verified,true);
+  await assert.rejects(f.service.call('report.export',{id,directory}),/exist/);
+  await writeFile(path.join(directory,'trace.json'),'changed');await assert.rejects(verifyReportExport(directory),/hash mismatch/);
+ }finally{await f.close();}
+});
+
+await test('a running Service refuses execution when its runtime identity differs from disk',async()=>{
+ const f=await fixture();try{const config=await codeConfig(f.root,`test('must not run',async()=>{throw Error('unexpected');});`);(f.service as any).buildId='stale';await assert.rejects(runConfig(f.service,config),(error:any)=>error.code==='RUNTIME_CHANGED');assert.equal(f.driver.actions,0);assert.equal(f.releases(),0);}
+ finally{await f.close();}
+});
+
+await test('authored native operations reuse the current lease and expose their receipts as evidence',async()=>{
+ const f=await fixture();try{
+  const config=await codeConfig(f.root,`test('native port',async({device,screen})=>{const identity=await device.execute({operation:'apps.info',appId:'dev.example'});if(identity.appId!=='dev.example')throw Error('wrong App');await expect(screen.getByText('Before')).toBeVisible();});`);
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(f.releases(),1);const events=await f.store.events(result.report.tests[0]!.attempts[0]!.attemptId!);assert.ok(events.some(event=>event.type==='device_operation_completed'));
+ }finally{await f.close();}
+});
+
+await test('120 dependency-ordered cases each receive a fresh action budget without a default suite deadline',async()=>{
+ const {VelaConfigSchema}=await import('../../packages/wright/dist/authoring/config.js');const configShape=VelaConfigSchema.parse({targets:[{name:'one',project:{id:'one',name:'One',platform:'android',appId:'dev.example'}}]});assert.equal(configShape.caseTimeoutMs,600000);assert.equal(configShape.suiteTimeoutMs,undefined);
+ const f=await fixture();try{
+  const config=await codeConfig(f.root,`for(let index=0;index<120;index++)test('case '+index,{id:'case_'+index,dependsOn:index?['case_'+(index-1)]:[]},async({device,screen})=>{await device.back();await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});`);
+  const source=await readFile(config,'utf8');await writeFile(config,source.replace("appId:'dev.example'","appId:'dev.example',maxActions:1"));const result=await runConfig(f.service,config);assert.equal(result.report.summary.passed,120);assert.equal(f.driver.backs,120);assert.equal(f.releases(),1);
+ }finally{await f.close();}
+});

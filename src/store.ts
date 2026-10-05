@@ -1,5 +1,5 @@
 import {DatabaseSync} from 'node:sqlite';
-import {chmod,lstat,mkdir,realpath,writeFile} from 'node:fs/promises';
+import {chmod,lstat,mkdir,realpath,readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {bytesHash, canonical, digest, id, parseExactJSON, stringifyExactJSON} from '@vela/wright';
 import type {RunEvent} from '@vela/wright';
@@ -63,6 +63,7 @@ export class Store{
     if(!info.isFile()||info.isSymbolicLink()||!resolved.startsWith(root+path.sep))throw Error('Artifact is not an owned regular file');
     return{path:resolved,size:info.size};
   }
+  async readArtifact(relative:string){return readFile((await this.ownedArtifact(relative)).path);}
   async event(ownerId:string,type:string,data:unknown):Promise<RunEvent>{
     const event={id:id('event'),at:new Date().toISOString(),type,data};this.db.prepare('INSERT INTO events(owner_id,event_id,at,type,json) VALUES(?,?,?,?,?)').run(ownerId,event.id,event.at,type,stringifyExactJSON(data));return event;
   }

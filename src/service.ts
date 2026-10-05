@@ -1,5 +1,9 @@
-import {ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, ProjectSchema, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type TestReport} from '@vela/wright';
+import {exportReport} from './report-export.js';
+import {reportTrace} from './report-trace.js';
+import {DeviceOperationSchema,deviceOperation,describeSystemOperations} from '@vela/device/integration';
+import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, ProjectSchema, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type TestReport} from '@vela/wright';
 import {executeSuite,RunSelectionSchema,type CodeExecutor,RunCoordinator, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vela/wright';
+import {runtimeIdentity} from './runtime-identity.js';
 import {recoverDevice,recoveryStatus} from './recovery.js';
 import {modelProvider} from './model.js';
 import {doctor} from './diagnostics.js';
@@ -19,7 +23,7 @@ import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
+import {DevicePool,type DeviceReservation,describeApplicationOperations,diffObservation,ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
 import {ProfileRegistry,loadInstalledProfilePlugins,type ProductProfilePlugin} from './profiles.js';
 import {GoTrafficProvider} from './traffic-provider.js';
@@ -34,6 +38,10 @@ const RunInputSchema = z.object({
   captureNetwork: z.boolean().optional(),
   captureVideo: z.boolean().default(false),
   restartApp: z.boolean().default(true),
+  suiteTimeoutMs:z.number().int().min(10000).max(86400000).optional(),
+  caseTimeoutMs:z.number().int().min(1000).max(3600000).optional(),
+  agentCache:z.enum(['strict','fallback','off']).optional(),
+  caseMaxActions:z.number().int().min(1).max(200).optional(),
   baselineReportId: z.string().min(1).optional(),
 }).strict();
 
@@ -51,7 +59,10 @@ interface DebugSession {
 }
 
 export class Service {
+  private static runtimeBuild?:Promise<string>;
+  private buildId?:string;
   private readonly deviceAllocator: DeviceAllocator;
+  private readonly devicePool:DevicePool;
   private readonly modelFactory: (project: Project, profile: TestProfile) => WrightModel | undefined;
   private readonly profiles=new ProfileRegistry();
   private readonly configuredPlugins:ProductProfilePlugin[]|undefined;
@@ -59,16 +70,19 @@ export class Service {
   private closing?: Promise<void>;
   private closed = false;
   private readonly cleanupSessions=new Map<string,DeviceSession>();
-  private readonly activeOperations=new Map<string,{kind:'run'|'suite'|'exploration';controller:AbortController}>();
+  private readonly activeOperations=new Map<string,{kind:'run'|'suite'|'exploration'|'device';controller:AbortController}>();
   private readonly pending=new Set<Promise<unknown>>();
 
   constructor(readonly store: Store, options: {deviceAllocator?: DeviceAllocator; modelFactory?: (project: Project, profile: TestProfile) => WrightModel | undefined;profilePlugins?:ProductProfilePlugin[]} = {}) {
-    this.deviceAllocator = options.deviceAllocator ?? new LocalDeviceAllocator();
+    this.devicePool=new DevicePool(options.deviceAllocator??new LocalDeviceAllocator());
+    this.deviceAllocator=this.devicePool.asAllocator();
     this.modelFactory = options.modelFactory ?? modelProvider;
     this.configuredPlugins=options.profilePlugins;
   }
 
-  async init() { await this.store.init();for(const plugin of this.configuredPlugins??await loadInstalledProfilePlugins(this.store))this.profiles.register(plugin); }
+  async init() { await this.store.init();this.buildId=await (Service.runtimeBuild??=runtimeIdentity());for(const plugin of this.configuredPlugins??await loadInstalledProfilePlugins(this.store))this.profiles.register(plugin); }
+
+  private async assertCurrentRuntime(){if(this.buildId!==await runtimeIdentity())throw Object.assign(new Error('Vela runtime files changed; close the owning Service and reconnect before execution'),{code:'RUNTIME_CHANGED'});}
 
   private assertOpen() {
     if (this.closed || this.closing) throw new Error('Vela service is shutting down');
@@ -115,8 +129,9 @@ export class Service {
     return {sourceId, name: source.name, hash: source.hash, topicCount: source.topics.length, imageCount: Object.keys(source.images).length};
   }
 
-  private async executeRun(input: unknown, requireBaseline = false,executeCode?:CodeExecutor,parentSignal?:AbortSignal) {
+  private async executeRun(input: unknown, requireBaseline = false,executeCode?:CodeExecutor,parentSignal?:AbortSignal,reservation?:DeviceReservation) {
     this.assertOpen();
+    await this.assertCurrentRuntime();
     const value = RunInputSchema.parse(input);
     if (requireBaseline && !value.baselineReportId) throw new Error('Regression execution requires baselineReportId');
     const plan = await this.store.get<TestPlan>('test-plans', value.planId);
@@ -136,8 +151,11 @@ export class Service {
       captureNetwork: value.captureNetwork ?? Boolean(scenario),
       captureVideo: value.captureVideo,
       restartApp: value.restartApp,
-      timeoutMs: project.timeoutSeconds * 1000,
-      maxActions: project.maxActions,
+      timeoutMs: value.suiteTimeoutMs,
+      caseTimeoutMs:value.caseTimeoutMs??project.timeoutSeconds*1000,
+      agentCache:value.agentCache,
+      caseMaxActions:value.caseMaxActions??project.maxActions,
+      maxActions:(value.caseMaxActions??project.maxActions)*(value.caseIds?.length??plan.cases.length),
       createdAt: new Date().toISOString(),
     });
     const profile = this.profiles.profileFor(project.profileId);
@@ -146,7 +164,7 @@ export class Service {
     try{return await new RunCoordinator(this.store, profile, {
       signal:parentSignal?AbortSignal.any([parentSignal,controller.signal]):controller.signal,
       deviceAllocator:this.deviceAllocator,
-      executeCode,
+      executeCode,reservation,environmentSignature:this.buildId,
       onCleanupFailure:(id,session)=>this.cleanupSessions.set(id,session),
       trafficFactory: (...args) => new GoTrafficProvider(...args),
       secretResolver: (name, selectedProject) => selectedProject.secretEnv[name] ? process.env[selectedProject.secretEnv[name]!] : undefined,
@@ -156,6 +174,7 @@ export class Service {
   }
 
   private async explore(input: unknown) {
+    await this.assertCurrentRuntime();
     const operationId=id('exploration'),controller=new AbortController();
     this.activeOperations.set(operationId,{kind:'exploration',controller});
     try{
@@ -199,7 +218,30 @@ export class Service {
     return Promise.all(paths.map(async relative=>{const owned=await this.store.ownedArtifact(relative),hash=createHash('sha256');await new Promise<void>((resolve,reject)=>{const stream=createReadStream(owned.path);stream.on('data',chunk=>hash.update(chunk));stream.once('error',reject);stream.once('end',resolve);});return{path:relative,size:owned.size,sha256:hash.digest('hex')};}));
   }
 
+  private async deviceOperation(input:unknown){
+    await this.assertCurrentRuntime();
+    const request=DeviceOperationSchema.parse(input),device=(await this.deviceAllocator.list()).find(d=>d.id===request.deviceId);
+    if(!device||!['device','driver_unavailable'].includes(device.status))throw new ActionRejectedError('Selected device is not online or authorized');
+    const capability=[...describeApplicationOperations(device),...describeSystemOperations(device)].find(c=>c.operation===request.operation)!;
+    if(capability.availability!=='available')throw Object.assign(new Error('Device operation requires platform setup'),{code:'UNSUPPORTED_CAPABILITY'});
+    const operationId=id('device_operation'),controller=new AbortController();this.activeOperations.set(operationId,{kind:'device',controller});
+    let owner:DeviceSession|undefined;
+    try{
+      owner=await DeviceSession.acquire(this.deviceAllocator,this.store,device,{signal:controller.signal});
+      controller.signal.throwIfAborted();
+      await this.store.event(operationId,'device_operation_started',{request:request.operation==='clipboard.write'?{...request,text:'[WITHHELD]'}:request,device});
+      const result=await owner.run(()=>deviceOperation(device,owner!.driver,request,controller.signal));
+      await this.store.event(operationId,'device_operation_completed',{result:request.operation==='clipboard.read'?{text:'[WITHHELD]'}:result});
+      return{operationId,deviceId:device.id,operation:request.operation,result,cancellationRequested:controller.signal.aborted};
+    }catch(error){await this.store.event(operationId,'device_operation_failed',{message:error instanceof Error?error.message:String(error)});throw error;}
+    finally{
+      try{if(owner)await owner.close();}catch(error){this.cleanupSessions.set(operationId,owner!);throw error;}
+      finally{this.activeOperations.delete(operationId);}
+    }
+  }
+
   private async debugStart(input: unknown) {
+    await this.assertCurrentRuntime();
     const value = z.object({deviceId: z.string().min(1), appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), restartApp: z.boolean().default(false)}).strict().parse(input);
     const device = (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId);
     if (!device || device.status !== 'device') throw new Error('Selected device is not ready');
@@ -240,13 +282,14 @@ export class Service {
   }
 
   private async debugObserve(input: unknown) {
-    const value = z.object({sessionId: z.string().min(1), screenshot: z.boolean().default(true), tree: z.boolean().default(true)}).strict().parse(input);
+    const value = z.object({sessionId: z.string().min(1), sinceObservationId:z.string().optional(), screenshot: z.boolean().default(true), tree: z.boolean().default(true)}).strict().parse(input);
     const session = this.debugSession(value.sessionId);
+    const previous=session.observation;
     const observation = await session.driver.observe({screenshot: value.screenshot, tree: value.tree});
     if(observation.appId!==session.appId)throw new ActionRejectedError(`Foreground App is ${observation.appId||'(unknown)'}, expected ${session.appId}`);
     session.observation = observation;session.needsObservation=false;
     await this.store.event(session.id, 'debug_observation', {id: observation.id, appId: observation.appId, at: observation.at});
-    return {sessionId: session.id, observation: this.publicObservation(observation)};
+    return value.sinceObservationId===undefined?{sessionId: session.id, observation: this.publicObservation(observation)}:{sessionId:session.id,delta:diffObservation(value.sinceObservationId===previous.id?previous:undefined,observation)};
   }
 
   private async debugAct(input: unknown) {
@@ -264,7 +307,7 @@ export class Service {
       session.needsObservation=true;
       if(!(error instanceof ActionRejectedError))session.outcomeUnknown=true;
       await this.store.event(session.id, 'debug_action_failed', {type: value.action.type,dispatched:error instanceof ActionRejectedError?false:'unknown', outcome: 'not_replayed', error: error instanceof Error ? error.message : String(error)});
-      throw error;
+      throw error instanceof ActionRejectedError?error:new UnknownActionOutcomeError(error instanceof Error?error.message:String(error),{cause:error});
     }
     if(value.action.type==='switch_context')session.appId=value.action.appId;
     session.needsObservation=true;await this.store.event(session.id,'debug_action_completed',{type:value.action.type});
@@ -343,6 +386,7 @@ export class Service {
       explorations,
       attempts,
       reports,
+      deviceReservations:this.devicePool.inventory,
       activeOperations:[...this.activeOperations].map(([id,{kind}])=>({id,kind})),
       pendingRecovery:await recoveryStatus(this.store),
       pendingCleanup:[...this.cleanupSessions].map(([id,session])=>({id,deviceId:session.driver.device.id})),
@@ -370,11 +414,14 @@ export class Service {
         operation.controller.abort(new Error('Operation cancelled'));return{id,cancellationRequested:true};
       }
       case 'suite.execute': {
+        await this.assertCurrentRuntime();
         const value=z.object({config:z.string().min(1),selection:RunSelectionSchema.default({})}).strict().parse(input);
         const operationId=id('suite'),controller=new AbortController();this.activeOperations.set(operationId,{kind:'suite',controller});
-        try{return await executeSuite({call:<T>(method:string,input?:unknown)=>this.dispatch(method,input) as Promise<T>,executeCode:(input,execute)=>this.executeRun(input,false,execute,controller.signal)},value.config,value.selection,controller.signal);}
+        try{return await executeSuite({allocate:(criteria,signal,timeoutMs)=>this.devicePool.reserve(this.store,criteria,{signal,timeoutMs}),call:<T>(method:string,input?:unknown)=>this.dispatch(method,input) as Promise<T>,executeCode:(input,execute,signal,reservation)=>this.executeRun(input,false,execute,AbortSignal.any([controller.signal,signal]),reservation)},value.config,value.selection,controller.signal);}
         finally{this.activeOperations.delete(operationId);}
       }
+      case 'device.operations': {const value=z.object({deviceId:z.string().optional()}).strict().parse(input);const devices=await this.deviceAllocator.list();return devices.filter(device=>!value.deviceId||device.id===value.deviceId).map(device=>({device,operations:[...describeApplicationOperations(device),...describeSystemOperations(device)]}));}
+      case 'device.execute': return this.deviceOperation(input);
       case 'service.info': return {product: {name: 'Vela', apiVersion: 1, profiles: this.profiles.list()}};
       case 'workspace.state': return this.state();
       case 'project.save': return this.saveProject(input);
@@ -429,6 +476,8 @@ export class Service {
         const project = await this.project(attempt.projectId);
         return trafficReport(this.store, attemptId, this.profiles.profileFor(project.profileId));
       }
+      case 'report.export': {const value=z.object({id:z.string(),directory:z.string().min(1)}).strict().parse(input);return exportReport(this.store,value.id,value.directory);}
+      case 'report.trace': return reportTrace(this.store,z.object({id:z.string()}).strict().parse(input).id);
       case 'report.get': return this.store.get('test-reports', z.object({id: z.string()}).parse(input).id);
       case 'report.list': return this.store.list<TestReport>('test-reports');
       case 'evidence.get': return this.store.get('evidence-bundles', z.object({id: z.string()}).parse(input).id);
@@ -475,11 +524,13 @@ export class Service {
     if (this.closed) return Promise.resolve();
     if (this.closing) return this.closing;
     const closing = (async () => {
+      this.devicePool.close();
       for(const {controller} of this.activeOperations.values())controller.abort(new Error('Service is shutting down'));
       await Promise.allSettled([...this.pending]);
       const errors: unknown[] = [];
       for (const sessionId of [...this.debugSessions.keys()]) try { await this.closeDebug(sessionId); } catch (error) { errors.push(error); }
       for(const [id,session] of this.cleanupSessions)try{await session.close();this.cleanupSessions.delete(id);}catch(error){errors.push(error);}
+      try{await this.devicePool.closeReservations();}catch(error){errors.push(error);}
       if (errors.length) throw new AggregateError(errors, 'Service cleanup failed');
       this.store.close();
       this.closed = true;

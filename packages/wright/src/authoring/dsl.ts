@@ -1,22 +1,36 @@
+import type {BoundDeviceOperation} from '@vela/device/integration';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {CaseSchema,type Check,type Project,type StepAction,type TestCase,type Observation} from '../contracts.js';
 import {CodeExecutionError,withAbort,type TestRuntime} from '../execution.js';
-import {FixturePool,type FixtureDefinition,type FixtureDefinitions,type FixtureRegistry} from './fixtures.js';
-import {digest} from '../identity.js';
-import {locate,type LocatorExpression} from '../locator.js';
+import {FixturePool,WorkerFixtures,type WorkerInfo,type FixtureDefinition,type FixtureDefinitions,type FixtureRegistry} from './fixtures.js';
+import {digest,id} from '../identity.js';
+import {locateObservation,type LocatorExpression} from '../locator.js';
 
-export interface TestOptions {id?:string;tags?:string[];dependsOn?:string[];platform?:Project['platform'];profileData?:unknown}
-export interface AgentOptions {constraints?:string[];maxDecisions?:number;cache?:'strict'|'fallback'|'off'}
-export interface TestFixtures {screen:Screen;agent:AgentFixture;device:DeviceFixture;vars:Readonly<Record<string,string>>;signal:AbortSignal}
+export interface TestOptions {fixtures?:string[];id?:string;tags?:string[];dependsOn?:string[];platform?:Project['platform'];profileData?:unknown}
+export interface AgentOptions {strategy?:'direct'|'planned';allowUnchangedRepeat?:boolean;maxModelCalls?:number;constraints?:string[];maxDecisions?:number;cache?:'strict'|'fallback'|'off'}
+export interface TestFixtures {workerInfo:WorkerInfo;screen:Screen;agent:AgentFixture;device:DeviceFixture;vars:Readonly<Record<string,string>>;signal:AbortSignal;testInfo:TestInfo}
 export type TestBody<Fixtures=TestFixtures>=(fixtures:Fixtures)=>void|Promise<void>;
 interface Hook {body:TestBody<any>;fixtures:FixtureRegistry}
 interface Suite {title?:string;before:Hook[];after:Hook[]}
-export interface TestDefinition {testCase:TestCase;titlePath:string[];body:TestBody<any>;scopes:Suite[];fixtures:FixtureRegistry}
+export interface TestDefinition {requestedFixtures:readonly string[];testCase:TestCase;titlePath:string[];body:TestBody<any>;scopes:Suite[];fixtures:FixtureRegistry}
+export interface TestInfo {id:string;title:string;source:TestCase['source'];attach(name:string,attachment:{contentType:string;body:string|Uint8Array}):Promise<void>}
+interface ExecutionContext {runtime:TestRuntime;lifecycle:{phase:'test'|'teardown'|'finished'};parentId?:string}
+const execution=new AsyncLocalStorage<ExecutionContext>();
+async function testStep<T>(title:string,body:()=>T|Promise<T>):Promise<T>{
+  const context=execution.getStore();if(!context?.runtime.event)throw new Error('test.step requires an active instrumented test');
+  if(!title||title.length>500)throw new Error('Step title is invalid');
+  if(context.lifecycle.phase!=='teardown')context.runtime.signal.throwIfAborted();
+  const stepId=id('user_step'),event={id:stepId,parentId:context.parentId,title};
+  await context.runtime.event({...event,phase:'started'});
+  try{const result=await execution.run({...context,parentId:stepId},async()=>body());await context.runtime.event({...event,phase:'completed'});return result;}
+  catch(error){await context.runtime.event({...event,phase:'failed',error:error instanceof Error?error.message:String(error)});throw error;}
+}
 export interface TestType<Fixtures> {
   (title:string,body:TestBody<Fixtures>):void;
   (title:string,options:TestOptions,body:TestBody<Fixtures>):void;
+  step<T>(title:string,body:()=>T|Promise<T>):Promise<T>;
   extend<Added extends object>(fixtures:FixtureDefinitions<Added,Fixtures & Added>):TestType<Fixtures & Added>;
   beforeEach(body:TestBody<Fixtures>):void;
   afterEach(body:TestBody<Fixtures>):void;
@@ -43,7 +57,7 @@ export async function collectDefinitions(root:string,load:()=>Promise<void>):Pro
   for(const definition of scope.definitions){if(ids.has(definition.testCase.id))throw new Error(`Duplicate test ID: ${definition.testCase.id}`);ids.add(definition.testCase.id);}
   return scope.definitions;
 }
-const builtinNames=new Set(['screen','agent','device','vars','signal']);
+const builtinNames=new Set(['screen','agent','device','vars','signal','testInfo','workerInfo']);
 function createTest<Fixtures>(registry:FixtureRegistry):TestType<Fixtures>{
   const declare=((title:string,optionsOrBody:TestOptions|TestBody<Fixtures>,body?:TestBody<Fixtures>)=>{
     const scope=current(),options=typeof optionsOrBody==='function'?{}:optionsOrBody,callback=typeof optionsOrBody==='function'?optionsOrBody:body;
@@ -51,14 +65,16 @@ function createTest<Fixtures>(registry:FixtureRegistry):TestType<Fixtures>{
     const source=sourceLocation(),titlePath=[...scope.scopes.flatMap(s=>s.title?[s.title]:[]),title];
     const id=options.id??`case_${digest({file:path.relative(scope.root,source.file).split(path.sep).join('/'),titlePath}).slice(0,16)}`;
     const testCase=CaseSchema.parse({id,title,goal:titlePath.join(' › '),mode:'code',source,tags:options.tags,dependsOn:options.dependsOn,platform:options.platform,profileData:options.profileData,steps:[],checks:[]});
-    scope.definitions.push({testCase,titlePath,body:callback,scopes:[...scope.scopes],fixtures:registry});
+    scope.definitions.push({requestedFixtures:options.fixtures??[],testCase,titlePath,body:callback,scopes:[...scope.scopes],fixtures:registry});
   }) as TestType<Fixtures>;
+  declare.step=testStep;
   declare.extend=<Added extends object>(definitions:FixtureDefinitions<Added,Fixtures & Added>)=>{
     const extended=new Map(registry);
     for(const [name,definition] of Object.entries(definitions) as [string,FixtureDefinition<unknown,Fixtures & Added>][] ){
       if(builtinNames.has(name)||extended.has(name))throw new Error(`Fixture ${name} is already defined`);
       if(!definition||!Array.isArray(definition.deps)||typeof definition.setup!=='function')throw new Error(`Invalid fixture definition: ${name}`);
-      extended.set(name,{deps:[...definition.deps],setup:definition.setup});
+      if(definition.scope!==undefined&&!['test','worker'].includes(definition.scope)||definition.auto!==undefined&&typeof definition.auto!=='boolean'||definition.deps.some(dep=>typeof dep!=='string')||new Set(definition.deps).size!==definition.deps.length)throw new Error(`Invalid fixture scope or dependencies: ${name}`);
+      extended.set(name,{deps:[...definition.deps],setup:definition.setup,auto:definition.auto,scope:definition.scope});
     }
     return createTest<Fixtures & Added>(extended);
   };
@@ -72,7 +88,13 @@ export const beforeEach=test.beforeEach;
 export const afterEach=test.afterEach;
 export function defineFlow<Params>(body:(fixtures:TestFixtures,params:Params)=>void|Promise<void>){return body;}
 
-export async function executeDefinition(definition:TestDefinition,runtime:TestRuntime,variables:Readonly<Record<string,string>>={},teardownTimeoutMs=5000){
+export async function executeDefinition(definition:TestDefinition,runtime:TestRuntime,variables:Readonly<Record<string,string>>={},teardownTimeoutMs=5000,workerFixtures?:WorkerFixtures){
+  const workers=workerFixtures??new WorkerFixtures();let failure:unknown;
+  try{await execution.run({runtime,lifecycle:{phase:'test'}},()=>executeWithFixtures(definition,runtime,variables,teardownTimeoutMs,workers));}catch(error){failure=error;}
+  if(!workerFixtures){const errors=await workers.close(AbortSignal.timeout(teardownTimeoutMs));if(errors.length)failure=new CodeExecutionError([failure,...errors].filter(Boolean).map(error=>error instanceof Error?error.message:String(error)).join('; '),'failed');}
+  if(failure)throw failure;
+}
+async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime,variables:Readonly<Record<string,string>>,teardownTimeoutMs:number,workers:WorkerFixtures){
   const deadline=new AbortController(),ended=new AbortController();
   const timer=setTimeout(()=>deadline.abort(new Error('Test deadline reached')),Math.max(0,runtime.deadline-Date.now()));
   const signal=AbortSignal.any([runtime.signal,deadline.signal,ended.signal]);
@@ -85,21 +107,26 @@ export async function executeDefinition(definition:TestDefinition,runtime:TestRu
     action:(title,action)=>admit(()=>runtime.action(title,action)),
     check:check=>admit(()=>runtime.check(check)),
     observe:()=>admit(()=>runtime.observe()),
+    ...(runtime.deviceOperation?{deviceOperation:(request:BoundDeviceOperation)=>admit(()=>runtime.deviceOperation!(request))}:{}),
   };
-  const builtins:TestFixtures={screen:new Screen(live),device:new DeviceFixture(live),agent:new AgentFixture(live),vars:Object.freeze({...variables}),signal};
-  const pool=new FixturePool(definition.fixtures,builtins),errors:unknown[]=[],cleanupErrors:unknown[]=[];
+  execution.getStore()!.runtime=live;
+  const testInfo:TestInfo={id:definition.testCase.id,title:definition.testCase.title,source:definition.testCase.source,attach:(name,attachment)=>{if(!runtime.attach)throw new Error('Attachments are unavailable in this execution host');return runtime.attach(name,attachment);}};
+  const builtins:TestFixtures={workerInfo:workers.info,testInfo,screen:new Screen(live),device:new DeviceFixture(live),agent:new AgentFixture(live),vars:Object.freeze({...variables}),signal};
+  let pool:FixturePool|undefined;const errors:unknown[]=[],cleanupErrors:unknown[]=[];
   const entered:Suite[]=[];let fixtures:Record<string,unknown>|undefined;
   try{
     signal.throwIfAborted();
     for(const suite of definition.scopes)for(const hook of [...suite.before,...suite.after])for(const [name,fixture] of hook.fixtures){
       if(definition.fixtures.get(name)!==fixture)throw new Error(`Hook fixture ${name} does not belong to this test's fixture set`);
     }
-    fixtures=await withAbort(pool.setup(),signal);
+    const shared=await withAbort(workers.setup(definition.fixtures,definition.requestedFixtures,variables),signal);
+    pool=new FixturePool(definition.fixtures,{...builtins,...shared});
+    fixtures=await withAbort(pool.setup(definition.requestedFixtures),signal);
     for(const suite of definition.scopes){entered.push(suite);for(const hook of suite.before)await withAbort(Promise.resolve().then(()=>{signal.throwIfAborted();return hook.body(fixtures);}),signal);}
     await withAbort(Promise.resolve().then(()=>{signal.throwIfAborted();return definition.body(fixtures);}),signal);
   }catch(error){errors.push(error);}
   finally{
-    clearTimeout(timer);
+    clearTimeout(timer);execution.getStore()!.lifecycle.phase='teardown';
     const cleanup=new AbortController(),cleanupTimer=setTimeout(()=>cleanup.abort(new Error('Test teardown deadline reached')),teardownTimeoutMs);
     cleanup.signal.addEventListener('abort',()=>ended.abort(cleanup.signal.reason),{once:true});
     try{
@@ -108,10 +135,10 @@ export async function executeDefinition(definition:TestDefinition,runtime:TestRu
       if(fixtures)for(const suite of entered.reverse())for(const hook of suite.after){
         try{cleanup.signal.throwIfAborted();await withAbort(Promise.resolve().then(()=>hook.body(fixtures)),cleanup.signal);}catch(error){cleanupErrors.push(error);}
       }
-      cleanupErrors.push(...await pool.close(cleanup.signal));
+      if(pool)cleanupErrors.push(...await pool.close(cleanup.signal));
       await withAbort(Promise.allSettled([...pending]),cleanup.signal);
     }catch(error){cleanupErrors.push(error);}
-    finally{clearTimeout(cleanupTimer);ended.abort(new Error('Test attempt ended'));}
+    finally{clearTimeout(cleanupTimer);execution.getStore()!.lifecycle.phase='finished';ended.abort(new Error('Test attempt ended'));}
   }
   if(errors.length||cleanupErrors.length)throw new CodeExecutionError([...errors,...cleanupErrors].map(error=>error instanceof Error?error.message:String(error)).join('; '),cleanupErrors.length?'failed':'complete');
 }
@@ -136,8 +163,8 @@ export class Locator{
   fillSecret(secretName:string,options:{timeoutMs?:number}={}){return this.runtime.action('Fill secret',{type:'fill_secret',selector:this.expression,timeoutMs:options.timeoutMs??5000,secretName});}
   waitFor(options:{timeoutMs?:number}={}){return this.runtime.action('Wait for locator',{type:'wait_for',selector:this.expression,timeoutMs:options.timeoutMs??5000});}
   scrollIntoViewIfNeeded(options:{timeoutMs?:number;maxSwipes?:number;direction?:'up'|'down'}={}){return this.runtime.action('Scroll locator into view',{type:'scroll_to',selector:this.expression,timeoutMs:options.timeoutMs??10000,maxSwipes:options.maxSwipes??10,direction:options.direction??'up'});}
-  async count(){const observation=await this.runtime.observe();if(observation.treeError||observation.treeComplete!==true)throw new Error('Exact count requires a complete UI scope');return locate(observation.elements,this.expression).length;}
-  async textContent(){const observation=await this.runtime.observe(),matches=locate(observation.elements,this.expression);if(observation.treeError||matches.length!==1||matches[0]!.textAvailable===false)throw new Error('Text requires one readable element');return matches[0]!.text;}
+  async count(){const observation=await this.runtime.observe();if(observation.treeError||observation.treeComplete!==true)throw new Error('Exact count requires a complete UI scope');return locateObservation(observation,this.expression).length;}
+  async textContent(){const observation=await this.runtime.observe(),matches=locateObservation(observation,this.expression);if(observation.treeError||matches.length!==1||matches[0]!.textAvailable===false)throw new Error('Text requires one readable element');return matches[0]!.text;}
   _check(description:string,property:NonNullable<Check['locatorProperty']>,expected:unknown,operator:Check['operator']='equals',timeoutMs=5000){return this.runtime.check({kind:'ui_locator',description,elementSelector:this.expression,locatorProperty:property,expected,operator,timeoutMs,target:'',direction:'response',field:'',textSource:'either'});}
 }
 function roleExpression(role:string,name?:string):LocatorExpression{return name?{kind:'and',locators:[{role},{kind:'or',locators:[{text:name},{description:name}]}]}:{role};}
@@ -153,8 +180,8 @@ export class Screen{
 }
 class AgentFixture{constructor(private runtime:TestRuntime){}
   check(expectation:string){return this.runtime.check({kind:'visual',description:expectation,expected:expectation,operator:'equals',target:'',direction:'response',field:'',textSource:'either'});}
-  act(goal:string,options:AgentOptions={}){return this.runtime.action(`Agent: ${goal}`,{type:'agent',goal,constraints:options.constraints??[],maxDecisions:options.maxDecisions??12,cache:options.cache??'fallback'});}}
-class DeviceFixture{constructor(private runtime:TestRuntime){}openUrl(url:string){return this.runtime.action('Open URL',{type:'open_url',url});}back(){return this.runtime.action('Back',{type:'back'});}wait(milliseconds:number){return this.runtime.action('Wait',{type:'wait',milliseconds});}swipe(direction:'up'|'down'){return this.runtime.action(`Swipe ${direction}`,{type:'swipe',fromX:.5,fromY:direction==='up'?.75:.25,toX:.5,toY:direction==='up'?.25:.75,durationMs:350});}observe(){return this.runtime.observe();}}
+  act(goal:string,options:AgentOptions={}){return this.runtime.action(`Agent: ${goal}`,{type:'agent',goal,constraints:options.constraints??[],maxDecisions:options.maxDecisions??12,strategy:options.strategy??'direct',allowUnchangedRepeat:options.allowUnchangedRepeat??false,maxModelCalls:options.maxModelCalls??24,cache:options.cache??'fallback'});}}
+class DeviceFixture{constructor(private runtime:TestRuntime){}execute(request:BoundDeviceOperation){if(!this.runtime.deviceOperation)throw new Error('Native device operations are unavailable in this test host');return this.runtime.deviceOperation(request);}openUrl(url:string){return this.runtime.action('Open URL',{type:'open_url',url});}back(){return this.runtime.action('Back',{type:'back'});}wait(milliseconds:number){return this.runtime.action('Wait',{type:'wait',milliseconds});}swipe(direction:'up'|'down'){return this.runtime.action(`Swipe ${direction}`,{type:'swipe',fromX:.5,fromY:direction==='up'?.75:.25,toX:.5,toY:direction==='up'?.25:.75,durationMs:350});}observe(){return this.runtime.observe();}}
 interface ExpectOptions{timeoutMs?:number}
 class LocatorExpectation{constructor(private locator:Locator,private negated=false){}get not(){return new LocatorExpectation(this.locator,!this.negated);}toBeVisible(o:ExpectOptions={}){return this.locator._check('Locator visibility','visible',!this.negated,'equals',o.timeoutMs);}toBeEnabled(o:ExpectOptions={}){return this.locator._check('Locator enabled state','enabled',!this.negated,'equals',o.timeoutMs);}toBeChecked(o:ExpectOptions={}){return this.locator._check('Locator checked state','checked',!this.negated,'equals',o.timeoutMs);}toBeFocused(o:ExpectOptions={}){return this.locator._check('Locator focused state','focused',!this.negated,'equals',o.timeoutMs);}toHaveText(text:string,o:ExpectOptions={}){return this.locator._check('Locator text','text',text,this.negated?'absent':'equals',o.timeoutMs);}toHaveValue(value:string,o:ExpectOptions={}){return this.locator._check('Locator value','value',value,this.negated?'absent':'equals',o.timeoutMs);}toHaveCount(count:number,o:ExpectOptions={}){return this.locator._check('Locator count','count',count,this.negated?'absent':'equals',o.timeoutMs);}toExist(o:ExpectOptions={}){return this.locator._check('Locator presence','present',!this.negated,'equals',o.timeoutMs);}}
 export function expect(locator:Locator){return new LocatorExpectation(locator);}

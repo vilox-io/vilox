@@ -1,12 +1,18 @@
+import {DeviceOperationSchema,systemOperations} from '@vela/device/integration';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
 import {ActionSchema, CheckSchema, ExplorationInputSchema, InspectorCommandSchema, ProjectSchema, TestRequestInputSchema,runConfig} from '@vela/wright';
 import path from 'node:path';
+import {operationError} from './errors.js';
+import {applicationOperations} from '@vela/device/integration';
+import {mcpResult} from './mcp-output.js';
 import {connectWorkspace} from './workspace-connection.js';
 
 const ProjectInputSchema = ProjectSchema.omit({updatedAt: true});
 const RunInput = {
+  caseTimeoutMs:z.number().int().min(1000).max(3600000).optional(),suiteTimeoutMs:z.number().int().min(10000).max(86400000).optional(),
+  agentCache:z.enum(['strict','fallback','off']).optional(),
   planId: z.string().min(1),
   deviceId: z.string().min(1),
   caseIds: z.array(z.string().min(1)).optional(),
@@ -28,7 +34,7 @@ export async function serveMcp(root: string) {
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
 
-  const result = (value: unknown) => ({content: [{type: 'text' as const, text: JSON.stringify(value)}]});
+  const result=mcpResult;
   const tool = (
     name: string,
     description: string,
@@ -38,12 +44,14 @@ export async function serveMcp(root: string) {
   ) => server.registerTool(name, {
     description,
     inputSchema,
-    annotations: {readOnlyHint: hints.readOnly === true, destructiveHint: false, openWorldHint: hints.openWorld === true},
+    annotations: {readOnlyHint: hints.readOnly === true, destructiveHint: hints.readOnly !== true, openWorldHint: hints.openWorld === true},
   } as any, async (input: any) => {
     try { return result(await operation(input)); }
-    catch (error) { return {isError: true, content: [{type: 'text' as const, text: error instanceof Error ? error.message : String(error)}]}; }
+    catch (error) { const detail=operationError(error);return {isError:true,structuredContent:{error:detail},content:[{type:'text' as const,text:JSON.stringify({error:detail})}]}; }
   });
 
+  tool('vela_device_capabilities','Describe native device operations, input schemas and setup conditions.',{deviceId:z.string().optional()},input=>connection.call('device.operations',input),{readOnly:true});
+  tool('vela_device',[...applicationOperations,...systemOperations].map(operation=>operation.operation+': '+operation.description).join('; '),{request:DeviceOperationSchema},input=>connection.call('device.execute',input.request),{openWorld:true});
   tool('vela_doctor', 'Inspect local tools, platform drivers, connected devices, and current readiness without running a test.', {}, () => connection.call('doctor'), {readOnly: true});
   tool('vela_devices', 'List connected Android, iOS, and Harmony devices and simulators.', {}, () => connection.call('devices'), {readOnly: true});
   tool('vela_state', 'Read Vela projects, intelligent explorations, plans, attempts, reports, active operations and debug sessions.', {}, () => connection.call('workspace.state'), {readOnly: true});
@@ -51,8 +59,8 @@ export async function serveMcp(root: string) {
   tool('vela_projects', 'List configured intelligent mobile test projects.', {}, () => connection.call('project.list'), {readOnly: true});
   tool('vela_scenarios', 'List immutable network fixture scenarios.', {}, () => connection.call('scenario.list'), {readOnly: true});
   tool('vela_test','Collect and run VelaWright code tests through the same Service, Device and evidence engine.',{
-    config:z.string().default('vela.config.ts'),grep:z.string().optional(),tags:z.array(z.string()).optional(),shard:z.object({index:z.number().int().positive(),total:z.number().int().positive()}).optional(),variables:z.record(z.string(),z.string()).optional(),
-  },input=>runConfig(connection,path.resolve(input.config),{grep:input.grep,tags:input.tags,shard:input.shard,variables:input.variables}),{openWorld:true});
+    agentCache:z.enum(['strict','fallback','off']).optional(),config:z.string().default('vela.config.ts'),grep:z.string().optional(),tags:z.array(z.string()).optional(),shard:z.object({index:z.number().int().positive(),total:z.number().int().positive()}).optional(),variables:z.record(z.string(),z.string()).optional(),
+  },input=>runConfig(connection,path.resolve(input.config),{agentCache:input.agentCache,grep:input.grep,tags:input.tags,shard:input.shard,variables:input.variables}),{openWorld:true});
   tool('vela_plan', 'Create a reviewed, immutable TestPlan from an explicit project and request. Supplied source paths are imported as evidence.', {
     project: ProjectInputSchema.optional(),
     request: TestRequestInputSchema,
@@ -78,7 +86,7 @@ export async function serveMcp(root: string) {
   }, input => connection.call('regress.execute', input), {openWorld: true});
   tool('vela_cleanup','Retry live cleanup or reconcile an abandoned device owner from pendingRecovery. released is false while any resource cleanup remains unconfirmed.',{id:z.string().min(1)},input=>connection.call('cleanup.retry',input));
   tool('vela_cancel','Request cancellation of an active run, suite, or exploration. In-flight device work is allowed to settle before cleanup; no action is replayed.',{id:z.string().min(1)},input=>connection.call('operation.cancel',input));
-  tool('vela_report', 'Read a saved TestReport and its evidence bundle identity.', {id: z.string().min(1)}, input => connection.call('report.get', input), {readOnly: true});
+  tool('vela_report', 'Read a report, or its linked action/observation/assertion evidence timeline.', {id: z.string().min(1),trace:z.boolean().default(false)}, input => connection.call(input.trace?'report.trace':'report.get', {id:input.id}), {readOnly: true});
   tool('vela_inspect','Inspect one live App, select semantic elements, execute guarded actions, and generate a VelaWright test through the same device lease.',{
     operation:z.enum(['start','observe','act','close']),sessionId:z.string().optional(),deviceId:z.string().optional(),appId:z.string().optional(),restartApp:z.boolean().optional(),title:z.string().optional(),command:InspectorCommandSchema.optional(),
   },async input=>{
@@ -95,10 +103,11 @@ export async function serveMcp(root: string) {
     restartApp: z.boolean().optional(),
     screenshot: z.boolean().optional(),
     tree: z.boolean().optional(),
+    sinceObservationId:z.string().optional(),
     action: ActionSchema.optional(),
   }, async input => {
     if (input.operation === 'start') return connection.call('debug.start', {deviceId: input.deviceId, appId: input.appId, restartApp: input.restartApp});
-    if (input.operation === 'observe') return connection.call('debug.observe', {sessionId: input.sessionId, screenshot: input.screenshot, tree: input.tree});
+    if (input.operation === 'observe') return connection.call('debug.observe', {sessionId: input.sessionId, screenshot: input.screenshot, tree: input.tree,sinceObservationId:input.sinceObservationId});
     if (input.operation === 'act') return connection.call('debug.act', {sessionId: input.sessionId, action: input.action});
     return connection.call('debug.close', {sessionId: input.sessionId});
   }, {openWorld: true});

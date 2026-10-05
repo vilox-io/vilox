@@ -28,6 +28,7 @@ export const ProjectSchema = z.object({
   fixtureRoots: z.array(z.string().min(1)).max(8).default([]),
   deviceId: z.string().min(1).optional(),
   model: ModelConfigSchema.optional(),
+  modelRoles:z.object({planner:ModelConfigSchema.optional(),actor:ModelConfigSchema.optional(),reviewer:ModelConfigSchema.optional()}).strict().optional(),
   secretEnv: z.record(Identifier, z.string().regex(/^[A-Z][A-Z0-9_]*$/)).default({}),
   schemaPath: z.string().min(1).optional(),
   schemaSnapshot: z.object({
@@ -216,7 +217,10 @@ const PlannedWebViewAction = z.discriminatedUnion('type', [
   z.object({type: z.literal('click'), targetUrl: z.string().url(), rootPath: WebRootPath, selector: z.string().min(1).max(1000), expectedUrl: z.string().url()}).strict(),
   z.object({type: z.literal('fill'), targetUrl: z.string().url(), rootPath: WebRootPath, selector: z.string().min(1).max(1000), expectedUrl: z.string().url(), text: z.string().max(4000)}).strict(),
 ]);
+export const VisualActionSchema=z.object({type:z.literal('tap_visual'),observationId:Identifier,imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1)}).strict();
+export const ImageAnchorActionSchema=z.object({type:z.literal('tap_image'),reference:z.string().min(1),imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1),searchRadiusPx:z.number().int().min(0).max(256).default(0)}).strict();
 export const StepActionSchema = z.discriminatedUnion('type', [
+  VisualActionSchema,ImageAnchorActionSchema,
   z.object({type: z.literal('observe'), screenshot: z.boolean().default(true), tree: z.boolean().default(true)}).strict().refine(value => value.screenshot || value.tree, 'Observe must capture screenshot or tree'),
   z.object({type: z.literal('tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
@@ -224,7 +228,7 @@ export const StepActionSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('double_tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('wait_for'), ...StepTarget}).strict(),
   z.object({type: z.literal('scroll_to'), ...StepTarget, direction: z.enum(['up', 'down']).default('up'), maxSwipes: z.number().int().min(1).max(40).default(10)}).strict(),
-  z.object({type: z.literal('agent'), goal: z.string().trim().min(1).max(4000), constraints: z.array(z.string().min(1)).max(40).default([]), maxDecisions: z.number().int().min(1).max(40).default(12), cache: z.enum(['strict', 'fallback', 'off']).default('fallback')}).strict(),
+  z.object({type: z.literal('agent'), goal: z.string().trim().min(1).max(4000), constraints: z.array(z.string().min(1)).max(40).default([]), maxDecisions: z.number().int().min(1).max(40).default(12), strategy:z.enum(['direct','planned']).default('direct'), allowUnchangedRepeat:z.boolean().default(false), maxModelCalls:z.number().int().min(1).max(80).default(24), cache: z.enum(['strict', 'fallback', 'off']).default('fallback')}).strict(),
   z.object({type: z.literal('fill_secret'), ...StepTarget, secretName: Identifier}).strict(),
   z.object({type: z.literal('open_url'), url: z.string().url().max(4096)}).strict(),
   z.object({type: z.literal('swipe'), fromX: z.number().min(0).max(1), fromY: z.number().min(0).max(1), toX: z.number().min(0).max(1), toY: z.number().min(0).max(1), durationMs: z.number().int().min(100).max(3000)}).strict(),
@@ -236,6 +240,7 @@ export const StepActionSchema = z.discriminatedUnion('type', [
 export type StepAction = z.infer<typeof StepActionSchema>;
 
 export const ExplorationActionSchema = z.discriminatedUnion('type', [
+  VisualActionSchema,
   z.object({type: z.literal('tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
   z.object({type: z.literal('wait_for'), ...StepTarget}).strict(),
@@ -245,6 +250,7 @@ export const ExplorationActionSchema = z.discriminatedUnion('type', [
 ]);
 export type ExplorationAction = z.infer<typeof ExplorationActionSchema>;
 export const ExplorationDecisionSchema = z.discriminatedUnion('status', [
+  z.object({status:z.literal('observe'),screenshot:z.boolean().default(true),reason:z.string().min(1).max(1000)}).strict(),
   z.object({status: z.literal('action'), action: ExplorationActionSchema, rationale: z.string().min(1).max(1000)}).strict(),
   z.object({status: z.literal('done'), summary: z.string().min(1).max(2000)}).strict(),
   z.object({status: z.literal('blocked'), reason: z.string().min(1).max(2000)}).strict(),
@@ -348,8 +354,11 @@ export const RunSpecSchema = z.object({
   captureNetwork: z.boolean().default(false),
   restartApp: z.boolean().default(true),
   captureVideo: z.boolean().default(false),
-  timeoutMs: z.number().int().min(10000).max(3600000),
-  maxActions: z.number().int().min(1).max(200),
+  timeoutMs: z.number().int().min(10000).max(86400000).optional(),
+  caseTimeoutMs:z.number().int().min(1000).max(3600000).default(600000),
+  agentCache:z.enum(['strict','fallback','off']).optional(),
+  caseMaxActions:z.number().int().min(1).max(200).optional(),
+  maxActions: z.number().int().min(1).max(1000000),
   createdAt: Timestamp,
 }).strict();
 export type RunSpec = z.infer<typeof RunSpecSchema>;
@@ -385,6 +394,7 @@ export const ExplorationTraceSchema = z.object({
   status: z.enum(['completed', 'blocked', 'unknown']),
   steps: z.array(ExplorationStepSchema),
   observationIds: z.array(Identifier),
+  screenshots:z.record(z.string(),z.object({path:z.string(),sha256:z.string()}).strict()).default({}),
   summary: z.string().optional(),
   reason: z.string().optional(),
   startedAt: Timestamp,
@@ -487,6 +497,7 @@ export const EvidenceBundleSchema = z.object({
   id: Identifier,
   attemptId: Identifier,
   observationIds: z.array(Identifier),
+  screenshots:z.record(z.string(),z.object({path:z.string(),sha256:z.string()}).strict()).default({}),
   actionEventIds: z.array(Identifier),
   networkFlowIds: z.array(z.string()),
   artifacts: z.array(z.string()),

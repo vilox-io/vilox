@@ -1,80 +1,401 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:vela:schema:suite-report:1",
-  "title": "Vela suite report",
   "type": "object",
-  "additionalProperties": false,
-  "required": ["schemaVersion", "runner", "startedAt", "finishedAt", "status", "exitCode", "tests", "summary"],
   "properties": {
-    "schemaVersion": {"const": "vela-suite-report-1"},
+    "sourceHash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "schemaVersion": {
+      "type": "string",
+      "const": "vela-suite-report-1"
+    },
     "runner": {
-      "type": "object", "additionalProperties": false, "required": ["name", "version"],
-      "properties": {"name": {"const": "vela"}, "version": {"type": "string", "minLength": 1}}
-    },
-    "startedAt": {"type": "string", "format": "date-time"},
-    "finishedAt": {"type": "string", "format": "date-time"},
-    "status": {"enum": ["passed", "failed", "inconclusive"]},
-    "exitCode": {"type": "integer", "minimum": 0, "maximum": 2},
-    "tests": {"type": "array", "items": {"$ref": "#/$defs/test"}},
-    "summary": {"$ref": "#/$defs/summary"}
-  },
-  "$defs": {
-    "artifact": {
-      "type": "object", "additionalProperties": false, "required": ["path", "size", "sha256"],
+      "type": "object",
       "properties": {
-        "path": {"type": "string"}, "size": {"type": "integer", "minimum": 0},
-        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
-      }
+        "name": {
+          "type": "string",
+          "const": "vela"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "additionalProperties": false
     },
-    "model": {
-      "type": "object", "additionalProperties": false,
-      "required": ["calls", "inputTokens", "outputTokens", "durationMs"],
-      "properties": {
-        "calls": {"type": "integer", "minimum": 0}, "inputTokens": {"type": "integer", "minimum": 0},
-        "outputTokens": {"type": "integer", "minimum": 0}, "durationMs": {"type": "number", "minimum": 0}
-      }
+    "startedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
     },
-    "attempt": {
-      "type": "object", "additionalProperties": false,
-      "required": ["target", "platform", "deviceId", "verdict", "status", "cleanup", "model", "checks", "artifacts"],
-      "properties": {
-        "target": {"type": "string"}, "platform": {"enum": ["android", "ios", "harmony"]},
-        "deviceId": {"type": "string"}, "deviceModel": {"type": "string"}, "osVersion": {"type": "string"}, "reportId": {"type": "string"}, "attemptId": {"type": "string"},
-        "verdict": {"enum": ["passed", "failed", "blocked", "inconclusive"]}, "status": {"type": "string"},
-        "startedAt": {"type": "string", "format": "date-time"}, "endedAt": {"type": "string", "format": "date-time"},
-        "durationMs": {"type": "number", "minimum": 0}, "cleanup": {"type": "string"},
-        "model": {"$ref": "#/$defs/model"}, "appIdentity": {"type": "object"}, "checks": {"type": "array", "items": {"$ref": "#/$defs/checkResult"}}, "outcome": {"const": "action_unknown"}, "codeCleanup": {"enum": ["complete", "failed", "unknown"]}, "artifacts": {"type": "array", "items": {"$ref": "#/$defs/artifact"}},
-        "error": {"type": "string"}
-      }
+    "finishedAt": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
     },
-    "checkResult": {
-      "type": "object", "additionalProperties": false,
-      "required": ["checkId", "verdict", "description", "evidenceIds", "reason"],
-      "properties": {
-        "checkId": {"type": "string"}, "verdict": {"enum": ["passed", "failed", "blocked", "inconclusive"]},
-        "description": {"type": "string"}, "expected": true, "actual": true,
-        "evidenceIds": {"type": "array", "items": {"type": "string"}}, "reason": {"type": "string"},
-        "reviewRequired": {"type": "boolean"}, "observedAt": {"type": "string", "format": "date-time"}
-      }
+    "status": {
+      "type": "string",
+      "enum": [
+        "passed",
+        "failed",
+        "inconclusive"
+      ]
     },
-    "source": {
-      "type": "object", "additionalProperties": false, "required": ["file", "line", "column"],
-      "properties": {"file": {"type": "string"}, "line": {"type": "integer", "minimum": 1}, "column": {"type": "integer", "minimum": 1}}
+    "exitCode": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2
     },
-    "test": {
-      "type": "object", "additionalProperties": false, "required": ["id", "title", "titlePath", "tags", "attempts"],
-      "properties": {
-        "id": {"type": "string"}, "title": {"type": "string"}, "titlePath": {"type": "array", "items": {"type": "string"}},
-        "tags": {"type": "array", "items": {"type": "string"}}, "source": {"$ref": "#/$defs/source"},
-        "attempts": {"type": "array", "items": {"$ref": "#/$defs/attempt"}}
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "titlePath": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "column": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "file",
+              "line",
+              "column"
+            ],
+            "additionalProperties": false
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "android",
+                    "ios",
+                    "harmony"
+                  ]
+                },
+                "deviceId": {
+                  "type": "string"
+                },
+                "deviceModel": {
+                  "type": "string"
+                },
+                "osVersion": {
+                  "type": "string"
+                },
+                "reportId": {
+                  "type": "string"
+                },
+                "attemptId": {
+                  "type": "string"
+                },
+                "verdict": {
+                  "type": "string",
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "blocked",
+                    "inconclusive"
+                  ]
+                },
+                "status": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "endedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                "durationMs": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "cleanup": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "object",
+                  "properties": {
+                    "calls": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "inputTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "outputTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "durationMs": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "calls",
+                    "inputTokens",
+                    "outputTokens",
+                    "durationMs"
+                  ],
+                  "additionalProperties": false
+                },
+                "appIdentity": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/$defs/__schema0"
+                  }
+                },
+                "checks": {
+                  "default": [],
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "checkId": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$"
+                      },
+                      "verdict": {
+                        "type": "string",
+                        "enum": [
+                          "passed",
+                          "failed",
+                          "blocked",
+                          "inconclusive"
+                        ]
+                      },
+                      "description": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "expected": {},
+                      "actual": {},
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "reviewRequired": {
+                        "type": "boolean"
+                      },
+                      "observedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      }
+                    },
+                    "required": [
+                      "checkId",
+                      "verdict",
+                      "description",
+                      "evidenceIds",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "outcome": {
+                  "type": "string",
+                  "const": "action_unknown"
+                },
+                "codeCleanup": {
+                  "type": "string",
+                  "enum": [
+                    "complete",
+                    "failed",
+                    "unknown"
+                  ]
+                },
+                "artifacts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "size": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "sha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      }
+                    },
+                    "required": [
+                      "path",
+                      "size",
+                      "sha256"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "target",
+                "platform",
+                "deviceId",
+                "verdict",
+                "status",
+                "cleanup",
+                "model",
+                "checks",
+                "artifacts"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "titlePath",
+          "tags",
+          "attempts"
+        ],
+        "additionalProperties": false
       }
     },
     "summary": {
-      "type": "object", "additionalProperties": false, "required": ["total", "passed", "failed", "inconclusive"],
+      "type": "object",
       "properties": {
-        "total": {"type": "integer", "minimum": 0}, "passed": {"type": "integer", "minimum": 0},
-        "failed": {"type": "integer", "minimum": 0}, "inconclusive": {"type": "integer", "minimum": 0}
-      }
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "inconclusive": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "total",
+        "passed",
+        "failed",
+        "inconclusive"
+      ],
+      "additionalProperties": false
     }
-  }
+  },
+  "required": [
+    "sourceHash",
+    "schemaVersion",
+    "runner",
+    "startedAt",
+    "finishedAt",
+    "status",
+    "exitCode",
+    "tests",
+    "summary"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema0"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema0"
+          }
+        }
+      ]
+    }
+  },
+  "$id": "https://vela.invalid/schema/suite-report",
+  "title": "Vela suite report"
 }

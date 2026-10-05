@@ -1,0 +1,34 @@
+import {mkdir,writeFile,copyFile,readFile,stat} from 'node:fs/promises';
+import {createReadStream,constants} from 'node:fs';
+import {createHash} from 'node:crypto';
+import path from 'node:path';
+import type {Store} from './store.js';
+import {reportTrace} from './report-trace.js';
+const html=(value:unknown)=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
+async function hashFile(file:string){const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');}
+export async function exportReport(store:Store,id:string,directory:string){
+ const trace=await reportTrace(store,id),target=path.resolve(directory);
+ // Export always creates a new directory. Existing files are never overwritten.
+ await mkdir(target,{recursive:false,mode:0o700});await mkdir(path.join(target,'files'),{mode:0o700});
+ const artifacts:{source:string;file:string;size:number;sha256:string}[]=[],files=new Map<string,string>();
+ for(const [index,source] of trace.artifacts.entries()){
+  const owned=await store.ownedArtifact(source),extension=path.extname(source),file=`files/${index.toString().padStart(4,'0')}${extension}`,output=path.join(target,file);
+  await copyFile(owned.path,output,constants.COPYFILE_EXCL);const sha256=await hashFile(output),size=(await stat(output)).size;
+  const expected=Object.values(trace.evidence.screenshots??{}).find(image=>image.path===source)?.sha256;if(expected&&expected!==sha256)throw new Error('Screenshot bytes differ from the recorded evidence hash');
+  artifacts.push({source,file,size,sha256});files.set(source,file);
+ }
+ const asset=(source:string|undefined,label:string)=>source&&files.has(source)?`<a href="${html(files.get(source))}" download>${html(label)}</a>`:'';
+ const rows=trace.rows.map(row=>`<details class="event" data-kind="${html(row.category)}"><summary><time>${html(row.at)}</time> <b>${html(row.type)}</b> <small>${html(row.category)}</small></summary>${row.screenshot&&files.has(row.screenshot)?`<img loading="lazy" src="${html(files.get(row.screenshot))}" alt="Observation ${html(row.observationId)}">`:''}<p>${asset(row.tree,'UI tree')} ${asset(row.attachment,'Attachment')}</p><pre>${html(JSON.stringify(row.data,null,2))}</pre></details>`).join('\n');
+ const checks=trace.checks.map(check=>`<article><b class="${html(check.verdict)}">${html(check.verdict)}</b> ${html(check.description)}<p>${html(check.reason)}</p><code>${html(check.evidenceIds.join(', '))}</code></article>`).join('\n');
+ const document=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"><link rel="icon" href="data:,"><title>Vela ${html(id)}</title><style>body{font:14px system-ui;max-width:1100px;margin:32px auto;padding:0 24px;color:#20304a;background:#fafbfe}h1{font-size:28px}article,.event{padding:12px;margin:10px 0;border:1px solid #dce2ec;border-radius:8px;background:white}summary{cursor:pointer}time,small,code{font-size:11px;color:#60708b}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:380px;overflow:auto}img{display:block;max-height:480px;max-width:100%;margin:12px auto}a{color:#5944bc}.passed{color:#14734b}.failed{color:#b32626}.inconclusive,.blocked{color:#956000}label{margin-right:16px}input,select{padding:8px;border:1px solid #bdc8dc;border-radius:6px}</style><h1>Vela execution evidence</h1><p>${html(trace.attempt.device.platform)} · ${html(trace.attempt.device.name)} · <b class="${html(trace.report.verdict)}">${html(trace.report.verdict)}</b></p><p>${html(id)} · cleanup: ${html(trace.attempt.cleanup?.status??'unknown')}</p><details><summary>Evidence limits</summary><pre>${html(JSON.stringify({completeness:trace.evidence.completeness,warnings:trace.evidence.warnings},null,2))}</pre></details><p><a href="manifest.json" download>Artifact hashes</a> · <a href="trace.json" download>Structured trace</a></p><h2>Assertions</h2>${checks}<h2>Timeline</h2><label>Filter <select id="kind"><option value="">All</option>${[...new Set(trace.rows.map(row=>row.category))].map(kind=>`<option>${html(kind)}</option>`).join('')}</select></label><label>Search <input id="search" type="search"></label>${rows}<h2>All evidence</h2>${artifacts.map(item=>`<p>${asset(item.source,item.source.split('/').at(-1)!)} <code>${item.sha256}</code></p>`).join('')}<script>const filter=()=>{const kind=document.getElementById('kind').value,query=document.getElementById('search').value.toLowerCase();for(const row of document.querySelectorAll('.event'))row.hidden=Boolean(kind&&row.dataset.kind!==kind||query&&!row.textContent.toLowerCase().includes(query));};document.getElementById('kind').addEventListener('change',filter);document.getElementById('search').addEventListener('input',filter);</script></html>`;
+ await writeFile(path.join(target,'trace.json'),JSON.stringify(trace,null,2),{flag:'wx',mode:0o600});
+ await writeFile(path.join(target,'index.html'),document,{flag:'wx',mode:0o600});
+ const manifest={format:'vela-evidence',reportId:id,artifacts,documents:await Promise.all(['index.html','trace.json'].map(async file=>({file,sha256:await hashFile(path.join(target,file))})))};
+ await writeFile(path.join(target,'manifest.json'),JSON.stringify(manifest,null,2),{flag:'wx',mode:0o600});
+ return{directory:target,index:path.join(target,'index.html'),manifest:path.join(target,'manifest.json'),artifacts:artifacts.length};
+}
+export async function verifyReportExport(directory:string){
+ const root=path.resolve(directory),manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));if(manifest.format!=='vela-evidence'||!Array.isArray(manifest.artifacts)||!Array.isArray(manifest.documents))throw Error('Invalid Vela evidence manifest');
+ for(const entry of [...manifest.artifacts,...manifest.documents]){if(typeof entry.file!=='string'||!(/^(?:files\/\d{4,}\.[A-Za-z0-9]+|index\.html|trace\.json)$/.test(entry.file)))throw Error('Invalid evidence file reference');const file=path.join(root,entry.file);if(await hashFile(file)!==entry.sha256)throw Error('Evidence hash mismatch: '+entry.file);if(entry.size!==undefined&&(await stat(file)).size!==entry.size)throw Error('Evidence size mismatch: '+entry.file);}
+ return{reportId:manifest.reportId,verified:true,artifacts:manifest.artifacts.length};
+}

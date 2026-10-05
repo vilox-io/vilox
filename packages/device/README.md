@@ -6,7 +6,7 @@
 - iOS：本地构建和签名的 WDA / XCTest；
 - HarmonyOS：DevEco SDK HDC 与官方 UiTest。
 
-Driver 负责设备发现、App 身份、启动、观察、受保护动作、可选日志/视频/WebView 和资源关闭。它不包含测试规划、业务 Fixture、verdict、Store 或模型逻辑。
+Driver 负责设备发现、App 身份、启动、观察、受保护动作、可选日志/视频/WebView 和资源关闭。它不包含测试规划、业务 Fixture、verdict、业务 Store 实现或模型逻辑。原生资源只通过最小 ownership journal 端口登记归属与关闭证据。
 
 `elementId` 是一次 `Observation` 内部的原生节点引用，仅供 Driver 在当前观察上
 执行原子动作；它不是测试作者可保存的 Locator。VelaWright 负责把 role、文本、
@@ -23,3 +23,14 @@ npm run check -w @vela/device
 本地原生资源由 `VELA_DEVICE_ASSETS` 指定；iOS 真机 WDA 产物由 `VELA_IOS_WDA_ROOT` 指定，不进入通用 Mac 包。
 
 原生子进程由创建它的资源所有者登记和关闭；关闭等待实际 close 事件，持久归属记录不能作为直接 kill 某个 PID 的授权。iOS WDA 可通过本次运行的认证 endpoint 请求冷恢复，确认资源退出后才释放设备。Android 录像采用原生 MP4，单段最长 180 秒；iOS 模拟器使用 simctl 录像；HarmonyOS 录像仍未支持。
+
+
+### 原生操作与观察
+
+集成端口 `DeviceOperationSchema` / `deviceOperation` 和操作目录由 CLI/MCP 共用；调用方必须持有 `DeviceSession`。`apps.*` 提供清单、身份、安装、卸载、启动和终止。系统端口提供有条件支持的 `logs.read`、`keyboard.*`、`clipboard.*`、`orientation.*`、`permissions.set`。支持状态会区分 available / requires_setup / unsupported / unavailable，并列出原生条件；没有跨平台成功占位。
+
+安装回执仅表示原生包管理器确认，不证明安装了某个源码构建。卸载还会核对 inventory；启动核对前台 App。权限管理回执不替代被测 App 的权限 UI 行为断言。Android 旋转设置核对 WindowManager 策略，App 的 manifest 仍可能限制界面方向。
+
+`diffObservation` 通过原生节点身份计算新增、删除、改变、顺序和本地 ID 映射；`applyObservationDelta` 验证基线再重建。作用域不完整、原生身份缺失/重复、设备/App/方向改变时返回全量。iOS/Harmony 当前树范围通常不满足删除证明，因此不能声称三端都已经有完整增量树。
+
+iOS `keyboard.hide` 在键盘可见时要求显式的 `dismissKey`，例如已观察到的 `Return`；只允许键盘内唯一匹配的原生 Key/Button，执行后核对键盘消失。该按键可能触发表单提交，因此引擎不会猜测一个按键或盲点空白区域。

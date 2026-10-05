@@ -1,0 +1,72 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {z} from 'zod';
+import type {Device} from './contracts.js';
+import type {Driver} from './driver.js';
+import {ApplicationRequestSchema,applicationOperation,UnsupportedDeviceOperation,type ApplicationTransport} from './applications.js';
+import {AppLogRequest,validateAppLogCapture} from './app-logs.js';
+import {ActionRejectedError,UnknownActionOutcomeError} from './errors.js';
+
+const exec=promisify(execFile),deviceId=z.string().min(1),appId=z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/);
+export const SystemRequestSchema=z.discriminatedUnion('operation',[
+ z.object({operation:z.literal('logs.read'),deviceId,appId,options:AppLogRequest}).strict(),
+ z.object({operation:z.literal('keyboard.read'),deviceId}).strict(),
+ z.object({operation:z.literal('keyboard.hide'),deviceId,dismissKey:z.string().min(1).max(100).optional()}).strict(),
+ z.object({operation:z.literal('clipboard.read'),deviceId}).strict(),
+ z.object({operation:z.literal('clipboard.write'),deviceId,text:z.string().max(65536)}).strict(),
+ z.object({operation:z.literal('orientation.read'),deviceId}).strict(),
+ z.object({operation:z.literal('orientation.set'),deviceId,orientation:z.enum(['portrait','landscape'])}).strict(),
+ z.object({operation:z.literal('permissions.set'),deviceId,appId,permission:z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]*$/),state:z.enum(['grant','revoke'])}).strict(),
+]);
+export type SystemRequest=z.infer<typeof SystemRequestSchema>;
+export const DeviceOperationSchema=z.union([ApplicationRequestSchema,SystemRequestSchema]);
+type BindDevice<T>=T extends {deviceId:string}?Omit<T,'deviceId'>:never;
+export type BoundDeviceOperation=BindDevice<z.input<typeof DeviceOperationSchema>>;
+export const systemOperations=[
+ {operation:'logs.read',description:'Read bounded logs attributed to the current App process',readOnly:true},
+ {operation:'keyboard.read',description:'Read native keyboard visibility',readOnly:true},
+ {operation:'keyboard.hide',description:'Dismiss a visible keyboard and verify it is hidden',readOnly:false},
+ {operation:'clipboard.read',description:'Read the selected simulator pasteboard',readOnly:true},
+ {operation:'clipboard.write',description:'Set the selected simulator pasteboard and verify exact text',readOnly:false},
+ {operation:'orientation.read',description:'Read device rotation policy or iOS interface orientation',readOnly:true},
+ {operation:'orientation.set',description:'Set portrait or landscape through the native device control',readOnly:false},
+ {operation:'permissions.set',description:'Grant or revoke one explicitly named App permission',readOnly:false},
+] as const;
+export function describeSystemOperations(device:Device){return systemOperations.map(operation=>{
+ let reason:string|undefined;
+ if(device.platform==='harmony'&&operation.operation!=='logs.read')reason='The current HDC UiTest transport does not expose a verified native contract for this operation';
+ if(operation.operation.startsWith('clipboard.')&&(device.platform!=='ios'||device.kind!=='simulator'))reason='Clipboard access is currently verified only through iOS simctl; other platforms do not expose an unrestricted shell pasteboard';
+ if(device.platform==='ios'&&device.kind==='physical'&&(operation.operation==='logs.read'||operation.operation==='permissions.set'))reason='This operation requires an iOS simulator';
+ const nativeOnly=operation.operation.startsWith('clipboard.')||operation.operation==='permissions.set';
+ return{...operation,availability:reason?'unsupported':!['device','driver_unavailable'].includes(device.status)?'unavailable':device.status==='driver_unavailable'&&!nativeOnly?'requires_setup':'available',conditions:reason?[reason]:operation.operation==='keyboard.hide'&&device.platform==='ios'?['Requires an explicitly named, uniquely observed dismissKey inside the keyboard; that key may submit the current form']:operation.operation==='permissions.set'?['Explicit App-specific permission change; may terminate the target App']:[],inputSchema:z.toJSONSchema(SystemRequestSchema.options.find(schema=>schema.shape.operation.value===operation.operation)!,{io:'input'})};
+});}
+async function mutate(work:()=>Promise<unknown>){try{return await work();}catch(error){if(error instanceof ActionRejectedError||error instanceof UnsupportedDeviceOperation)throw error;throw new UnknownActionOutcomeError(error instanceof Error?error.message:String(error),{cause:error});}}
+async function keyboard(driver:Driver){const text=(await(driver as unknown as ApplicationTransport).shell(['dumpsys','input_method'])).toString(),matches=[...text.matchAll(/\bmInputShown=(true|false)\b/g)];if(matches.length!==1)throw new ActionRejectedError('Native keyboard visibility is unavailable or ambiguous');return matches[0]![1]==='true';}
+async function pasteboard(device:Device){return(await exec('xcrun',['simctl','pbpaste',device.id],{timeout:10000,maxBuffer:262144})).stdout;}
+export async function deviceOperation(device:Device,driver:Driver,raw:unknown,signal?:AbortSignal):Promise<unknown>{
+ const request=DeviceOperationSchema.parse(raw);if(request.deviceId!==device.id)throw new ActionRejectedError('Operation device identity differs');signal?.throwIfAborted();
+ if(request.operation.startsWith('apps.'))return applicationOperation(device,driver,ApplicationRequestSchema.parse(request));
+ const system=SystemRequestSchema.parse(request),capability=describeSystemOperations(device).find(item=>item.operation===system.operation)!;
+ if(capability.availability!=='available')throw new UnsupportedDeviceOperation(capability.conditions[0]??'Operation requires native setup');
+ if(system.operation==='logs.read'){if(!driver.logs)throw new UnsupportedDeviceOperation('App logs are unavailable');return validateAppLogCapture(await driver.logs(system.appId,system.options,signal),system.appId,device.platform,system.options);}
+ if(system.operation==='clipboard.read')return{text:await pasteboard(device)};
+ if(system.operation==='clipboard.write')return mutate(async()=>{await new Promise<void>((resolve,reject)=>{const child=execFile('xcrun',['simctl','pbcopy',device.id],{timeout:10000,maxBuffer:262144},error=>error?reject(error):resolve());child.stdin?.end(system.text);});if(await pasteboard(device)!==system.text)throw Error('Clipboard text readback differs');return{verified:true};});
+ if(system.operation==='permissions.set'){
+  if(device.platform==='ios'&&!['calendar','contacts-limited','contacts','location','location-always','photos-add','photos','media-library','microphone','motion','reminders','siri'].includes(system.permission))throw new UnsupportedDeviceOperation('Permission is not supported by simctl privacy');
+  return mutate(async()=>{if(device.platform==='android'){const native=driver as unknown as ApplicationTransport,user=(await native.shell(['am','get-current-user'])).toString().trim();if(!/^\d+$/.test(user))throw Error('Android current user is unavailable');await native.shell(['pm',system.state,'--user',user,system.appId,system.permission]);}
+   else await exec('xcrun',['simctl','privacy',device.id,system.state,system.permission,system.appId],{timeout:15000});
+   return{appId:system.appId,permission:system.permission,state:system.state,receipt:'native-permission-manager-acknowledged'};});
+ }
+ if(device.platform==='ios'){if(!driver.system)throw new UnsupportedDeviceOperation('Native iOS controls are unavailable');return system.operation.endsWith('.read')?driver.system(system):mutate(()=>driver.system!(system));}
+ const native=driver as unknown as ApplicationTransport;
+ if(system.operation==='keyboard.read')return{visible:await keyboard(driver)};
+ if(system.operation==='keyboard.hide'){
+  if(system.dismissKey)throw new UnsupportedDeviceOperation('dismissKey is an iOS keyboard option');
+  if(!await keyboard(driver))return{visible:false,changed:false};
+  return mutate(async()=>{await native.shell(['input','keyevent','111']);const until=Date.now()+2000;while(await keyboard(driver)){if(Date.now()>=until)throw Error('Keyboard dismissal was not confirmed');await new Promise(resolve=>setTimeout(resolve,50));}return{visible:false,changed:true};});
+ }
+ const readRotation=async()=>{const policy=(await native.shell(['cmd','window','user-rotation'])).toString().trim();if(!/^(free|lock [0-3])$/.test(policy))throw new ActionRejectedError('Native rotation policy is unavailable');return policy;};
+ if(system.operation==='orientation.read')return{policy:await readRotation(),source:'android-window-manager'};
+ if(system.operation==='orientation.set')return mutate(async()=>{const rotation=system.orientation==='portrait'?'0':'1';await native.shell(['cmd','window','user-rotation','lock',rotation]);const policy=await readRotation();if(policy!=='lock '+rotation)throw Error('Rotation policy readback differs');return{policy,receipt:'native-rotation-policy-readback',note:'Apps may retain their manifest-constrained orientation'};});
+ throw new UnsupportedDeviceOperation('Operation is unavailable');
+}

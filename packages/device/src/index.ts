@@ -327,7 +327,7 @@ export class AndroidDriver implements Driver {
 
 export function driverFor(device: Device,ownership?:DeviceOwnership): Driver {
   if (device.platform === 'android') return new AndroidDriver(device,ownership);
-  if (device.platform === 'ios' && device.status === 'device') return new IosDriver(device,undefined,ownership);
+  if (device.platform === 'ios') return new IosDriver(device,undefined,ownership);
   if (device.platform === 'harmony' && device.status === 'device') return new HarmonyDriver(device);
   throw new Error(`${device.platform} execution is not yet implemented; this device cannot be marked verified`);
 }

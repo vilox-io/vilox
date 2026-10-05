@@ -11,6 +11,8 @@ export interface LocatorIdentity {
   placeholder?:string;
   className?:string;
   role?:string;
+  windowId?:number;
+  windowType?:number;
   state?:'enabled'|'visible'|'selected'|'checked'|'focused'|'editable'|'clickable';
   within?:LocatorIdentity|LocatorIdentity[];
 }
@@ -25,6 +27,7 @@ const identity={
   resourceId:z.string().min(1).optional(),text:z.string().min(1).optional(),textContains:z.string().min(1).optional(),
   description:z.string().min(1).optional(),descriptionContains:z.string().min(1).optional(),placeholder:z.string().min(1).optional(),
   className:z.string().min(1).optional(),role:z.string().min(1).max(80).optional(),
+  windowId:z.number().int().optional(),windowType:z.number().int().optional(),
   state:z.enum(['enabled','visible','selected','checked','focused','editable','clickable']).optional(),
 };
 export const LocatorIdentitySchema=z.object(identity).strict().refine(value=>Object.values(value).some(item=>item!==undefined),'Locator requires an identity');
@@ -50,6 +53,8 @@ function matches(element:Element,locator:LocatorIdentity){
   if(locator.placeholder!==undefined&&element.placeholder!==locator.placeholder)return false;
   if(locator.className!==undefined&&element.className!==locator.className)return false;
   if(locator.role!==undefined&&element.role!==locator.role)return false;
+  if(locator.windowId!==undefined&&element.windowId!==locator.windowId)return false;
+  if(locator.windowType!==undefined&&element.windowType!==locator.windowType)return false;
   if(locator.state!==undefined&&element[locator.state]!==true)return false;
   return true;
 }
@@ -115,6 +120,24 @@ function locateWithContext(elements:Element[],locator:LocatorExpression,context:
 function optionalLocate(elements:Element[],locator:LocatorExpression,context:LocatorContext){try{return locateWithContext(elements,locator,context);}catch(error){if(error instanceof LocatorScopeMissingError)return[];throw error;}}
 export function locate(elements:Element[],locator:LocatorExpression):Element[]{return locateWithContext(elements,locator,locatorContext(elements));}
 
+/** Known foreign windows never become App evidence when the App tree is absent. */
+export function applicationElements(observation:Observation){
+ const byId=new Map(observation.elements.map(element=>[element.id,element]));
+ return observation.elements.filter(element=>{let node:Element|undefined=element;const seen=new Set<string>();while(node&&!seen.has(node.id)){if(node.packageName)return node.packageName===observation.appId;seen.add(node.id);node=node.parentId?byId.get(node.parentId):undefined;}return true;});
+}
+export function locatorNeedsCompleteTree(locator:LocatorExpression):boolean{
+ if(!('kind' in locator))return false;
+ if(locator.kind==='filter')return locator.hasNot!==undefined||locator.hasNotText!==undefined||locatorNeedsCompleteTree(locator.locator)||Boolean(locator.has&&locatorNeedsCompleteTree(locator.has));
+ if(locator.kind==='and'||locator.kind==='or')return locator.locators.some(locatorNeedsCompleteTree);
+ if(locator.kind==='descendant')return locatorNeedsCompleteTree(locator.ancestor)||locatorNeedsCompleteTree(locator.locator);
+ return locatorNeedsCompleteTree(locator.locator);
+}
+export function locateObservation(observation:Observation,locator:LocatorExpression){
+ if(observation.treeError)throw new ActionRejectedError('UI tree is unavailable');
+ if(observation.treeComplete!==true&&locatorNeedsCompleteTree(locator))throw new ActionRejectedError('Negative Locator filters require a complete UI scope');
+ return locate(applicationElements(observation),locator);
+}
+
 export async function waitForLocator(read:()=>Promise<Observation>,locator:LocatorExpression,options:{timeoutMs:number;actionable?:boolean;cancelled?:()=>boolean;appId?:string;initialObservation?:Observation}){
   const deadline=performance.now()+options.timeoutMs;let last:Element|undefined;let initial=options.initialObservation;
   while(true){
@@ -131,7 +154,7 @@ export async function waitForLocator(read:()=>Promise<Observation>,locator:Locat
       await new Promise(resolve=>setTimeout(resolve,Math.min(100,Math.max(0,deadline-performance.now()))));continue;
     }
     let scopeMissing=false;let candidates:Element[];
-    try{candidates=locate(observation.elements,locator);}catch(error){if(error instanceof LocatorScopeMissingError){candidates=[];scopeMissing=true;}else throw error;}
+    try{candidates=locateObservation(observation,locator);}catch(error){if(error instanceof LocatorScopeMissingError){candidates=[];scopeMissing=true;}else throw error;}
     if(candidates.length>1)throw new TargetWaitError('Locator is ambiguous; narrow it before acting.',detail('ambiguous',candidates));
     const element=candidates[0],geometry=element&&options.actionable?targetGeometry(element,observation):undefined;
     const ready=element&&element.visible!==false&&(!options.actionable||(geometry?.rect&&last&&element.bounds.every((value,index)=>Math.abs(value-last!.bounds[index]!)<2)));

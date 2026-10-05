@@ -1,3 +1,4 @@
+import type {SystemRequest} from './system-operations.js';
 import {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,type AppLogOptions} from './app-logs.js';
 import {nativeAsset} from './native-assets.js';
@@ -147,9 +148,10 @@ export class IosDriver implements Driver{
   if(device.kind==='simulator'){this.appIdentity=appId=>iosSimulatorAppIdentity(device.id,appId);this.runtimeContext=()=>iosSimulatorRuntimeContext(device.id);}
   else{this.appIdentity=appId=>physicalIosAppIdentity(device.id,appId);this.runtimeContext=async()=>{const data=await physicalIosDetails(device.id),value=data?.result;return{os:value?.deviceProperties?.osVersionNumber,build:value?.deviceProperties?.osBuildUpdate,model:value?.hardwareProperties?.marketingName,developerMode:value?.deviceProperties?.developerModeStatus,source:'coredevice'};};}
  }
- private async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(!this.transport)throw Error('iOS session not opened');return(await this.transport.call(method,route,body,signal)).value;}
+ private async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(!this.transport)throw Error('iOS session not opened');return(await this.transport!.call(method,route,body,signal)).value;}
  private route(suffix:string){if(!this.session)throw Error('iOS session missing');return'/session/'+encodeURIComponent(this.session)+suffix;}
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
+  await this.controlSession();
   const options=AppLogRequest.parse(input);if(this.device.kind!=='simulator')throw new ActionRejectedError('当前 iOS 日志通道仅支持明确选择的模拟器');
   const budget=new AppLogBudget(options.timeoutMs,signal);
   try{
@@ -166,7 +168,34 @@ export class IosDriver implements Driver{
   return decodeAppLogs(captured,appId,before.pid,options.mode==='follow'?'ios-log-stream':'ios-log-show',since,options);
   }finally{budget.close();}
  }
- async launch(appId:string,coldStart=false){if(!this.transport)try{this.transport=await this.factory(this.device);}catch(error){if(error instanceof WdaStartupError)this.transport=error.transport;throw error;}if((await this.transport.call('GET','/wda/locked')).value===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const r=await this.transport.call('POST','/session',{capabilities:{alwaysMatch:{bundleId:appId,forceAppLaunch:coldStart,shouldTerminateApp:false,shouldWaitForQuiescence:false,waitForIdleTimeout:2}}});this.session=r.sessionId??r.value?.sessionId;if(!this.session)throw Error('iOS session not established');this.appId=appId;await this.call('POST',this.route('/appium/settings'),{settings:{respectSystemAlerts:true}});}
+ private async connect(){if(!this.transport)try{this.transport=await this.factory(this.device);}catch(error){if(error instanceof WdaStartupError)this.transport=error.transport;throw error;}}
+ private async controlSession(){
+  await this.connect();
+  if(!this.session){const created=await this.transport!.call('POST','/session',{capabilities:{alwaysMatch:{shouldTerminateApp:false}}});this.session=created.sessionId??created.value?.sessionId;if(!this.session)throw Error('iOS control session was not established');}
+ }
+ async terminate(appId:string){
+  await this.controlSession();
+  await this.call('POST',this.route('/wda/apps/terminate'),{bundleId:appId});
+  if(await this.call('POST',this.route('/wda/apps/state'),{bundleId:appId})!==1)throw Error('iOS App termination was not confirmed');
+ }
+ async system(request:SystemRequest){
+  await this.controlSession();
+  if(request.operation==='orientation.read')return{orientation:await this.call('GET',this.route('/orientation'))};
+  if(request.operation==='orientation.set'){const orientation=request.orientation.toUpperCase();await this.call('POST',this.route('/orientation'),{orientation});const actual=await this.call('GET',this.route('/orientation'));if(actual!==orientation)throw Error('Interface orientation did not match requested orientation');return{orientation:actual,verified:true};}
+  const state=async()=>{const elements=wdaElements(await this.call('GET',this.route('/source?format=json')));return{elements,keyboards:elements.filter(element=>element.className==='Keyboard'&&element.visible!==false)};};
+  if(request.operation==='keyboard.read')return{visible:(await state()).keyboards.length>0};
+  if(request.operation==='keyboard.hide'){
+   const before=await state();if(!before.keyboards.length)return{visible:false,changed:false};
+   if(!request.dismissKey)throw new ActionRejectedError('iOS keyboard dismissal requires an explicitly selected dismissKey from the observed keyboard');
+   const byId=new Map(before.elements.map(element=>[element.id,element]));
+   const insideKeyboard=(element:Element)=>{const seen=new Set<string>();let parent=element.parentId;while(parent&&!seen.has(parent)){seen.add(parent);if(before.keyboards.some(keyboard=>keyboard.id===parent))return true;parent=byId.get(parent)?.parentId;}return false;};
+   const keys=before.elements.filter(element=>['Key','Button'].includes(element.className)&&element.visible!==false&&element.enabled!==false&&(element.resourceId===request.dismissKey||element.description===request.dismissKey)&&insideKeyboard(element));
+   if(keys.length!==1)throw new ActionRejectedError('Keyboard dismissKey is missing or ambiguous');
+   await this.call('POST',this.route('/wda/keyboard/dismiss'),{keyNames:[request.dismissKey]});if((await state()).keyboards.length)throw Error('Keyboard remains visible');return{visible:false,changed:true,dismissKey:request.dismissKey};
+  }
+  throw new ActionRejectedError('iOS control operation is unavailable');
+ }
+ async launch(appId:string,coldStart=false){await this.connect();if((await this.transport!.call('GET','/wda/locked')).value===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const r=await this.transport!.call('POST','/session',{capabilities:{alwaysMatch:{bundleId:appId,forceAppLaunch:coldStart,shouldTerminateApp:false,shouldWaitForQuiescence:false,waitForIdleTimeout:2}}});this.session=r.sessionId??r.value?.sessionId;if(!this.session)throw Error('iOS session not established');this.appId=appId;await this.call('POST',this.route('/appium/settings'),{settings:{respectSystemAlerts:true}});}
  async observe(options:{screenshot?:boolean;tree?:boolean}={}):Promise<Observation>{const started=performance.now();if(await this.call('GET','/wda/locked')===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const active=await this.call('GET',this.route('/wda/activeAppInfo'));const before=options.tree===false?undefined:await this.call('GET',this.route('/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame'));const size=before?.rect?.width>0&&before?.rect?.height>0?before.rect:await this.call('GET',this.route('/window/size'));let screenshot:string|undefined=options.screenshot===false?undefined:await this.call('GET',this.route('/screenshot'));const warnings:string[]=[];let tree=before;if(screenshot&&before){tree=await this.call('GET',this.route('/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame'));if(JSON.stringify(tree)!==JSON.stringify(before)){screenshot=undefined;warnings.push('UI changed during screenshot capture; image discarded');}}
   const finalApp=await this.call('GET',this.route('/wda/activeAppInfo'));if(finalApp.bundleId!==active.bundleId)throw Error('Foreground changed during observation');const png=screenshot?Buffer.from(screenshot,'base64'):undefined;
   const safeTree=redactWdaTree(tree??{});
@@ -211,7 +240,7 @@ export class IosDriver implements Driver{
   else if(action.type==='tap_point'){if(!obs.screenshot)throw new ActionRejectedError('Pixel action requires screenshot');const visual=await this.observe({screenshot:true,tree:false});if(!visual.screenshot||visual.appId!==obs.appId||visual.width!==obs.width||visual.height!==obs.height||!sameTargetRegion(Buffer.from(obs.screenshot,'base64'),Buffer.from(visual.screenshot,'base64'),action.x,action.y))throw new ActionRejectedError('Pixel target changed');await this.call('POST',this.route('/wda/tap'),{x:action.x*visual.width,y:action.y*visual.height});}
   else throw new ActionRejectedError('Unsupported iOS action');
  }
- async reconnect(appId:string){if(!this.transport||!this.session)throw Error('iOS runner unavailable; open a new session');await this.transport.call('GET','/status');this.appId=appId;}
+ async reconnect(appId:string){if(!this.transport||!this.session)throw Error('iOS runner unavailable; open a new session');await this.transport!.call('GET','/status');this.appId=appId;}
  async close(){if(!this.transport){if(this.ownership){let recorded:{state:string}|undefined;try{recorded=await this.ownership.store.get('native-drivers',this.ownership.sessionId);}catch(error:any){if(error.code!=='ENOENT')throw error;}if(recorded&&recorded.state!=='closed')throw new Error('WDA startup resource cleanup is unconfirmed; ownership retained');}return;}await this.transport.close();this.transport=undefined;this.session='';}
  async startCapture(store:CaptureSink,runId:string){if(this.device.kind==='physical')throw new ActionRejectedError('iOS physical recording is not enabled');return startIosSimulatorCapture(this.device.id,store,runId,this.ownership);}
 }

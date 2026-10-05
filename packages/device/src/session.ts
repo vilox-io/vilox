@@ -1,3 +1,5 @@
+import type {DeviceOwnership} from './native-process.js';
+import type {DeviceReservation} from './pool.js';
 import {id} from './identity.js';
 import {ActionRejectedError} from './errors.js';
 import type {Device} from './contracts.js';
@@ -40,12 +42,14 @@ export class DeviceSession {
   private constructor(readonly driver:Driver,private readonly release:()=>Promise<void>,private readonly store:DeviceLeaseStore,readonly id:string,private readonly nativeProcesses:Map<string,()=>Promise<void>>){
     this.resources.set('driver',async()=>{await driver.close?.();});
   }
-  static async acquire(allocator:DeviceAllocator,store:DeviceLeaseStore,device:Device){
-    const sessionId=id('session'),release=await allocator.acquire(store,device.id,sessionId);
+  static async acquire(allocator:DeviceAllocator,store:DeviceLeaseStore,device:Device,options:{signal?:AbortSignal;reservation?:DeviceReservation}={}){
+    const claim=options.reservation?.claim(device.id);
+    const sessionId=claim?.sessionId??id('session'),release=claim?.release??await allocator.acquire(store,device.id,sessionId,options.signal);
     let session:DeviceSession|undefined;const nativeProcesses=new Map<string,()=>Promise<void>>();
     try{session=new DeviceSession(allocator.open(device,{store,sessionId,deviceId:device.id,retainProcess:async(reference,cleanup)=>{nativeProcesses.set(reference,cleanup);if(!session)throw new Error('Device owner is not initialized');await session.persist();}}),release,store,sessionId,nativeProcesses);await session.persist();return session;}
     catch(error){if(session)await session.close();else await release();throw error;}
   }
+  get ownership():DeviceOwnership{return{store:this.store,sessionId:this.id,deviceId:this.driver.device.id,retainProcess:async(reference,cleanup)=>{this.nativeProcesses.set(reference,cleanup);await this.persist();}};}
   run<T>(operation:()=>Promise<T>){return this.queue.run(operation);}
   private persist(){return this.store.put('device-sessions',this.id,{id:this.id,device:this.driver.device,ownerPid:process.pid,resources:[...[...this.resources.keys()].map(name=>({name,reference:this.references.get(name)})),...[...this.nativeProcesses.keys()].map(reference=>({name:'native-process',reference}))],updatedAt:new Date().toISOString()});}
   async addCleanup(name:string,cleanup:()=>Promise<void>,reference?:string){

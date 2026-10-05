@@ -1,7 +1,12 @@
-export class ActionRejectedError extends Error {readonly dispatched=false;}
+export class ActionRejectedError extends Error {readonly dispatched=false;readonly code:string='ACTION_REJECTED';}
 
 /** The driver rejected a changed semantic target before dispatching input. */
-export class TargetChangedError extends ActionRejectedError {}
+export class TargetChangedError extends ActionRejectedError {override readonly code='TARGET_CHANGED';}
 
 /** A completed read during a window transition; it is safe to observe again within a caller's wait budget. */
-export class ObservationUnavailableError extends Error {}
+export class ObservationUnavailableError extends Error {readonly code='OBSERVATION_UNAVAILABLE';}
+
+export class DeviceBusyError extends ActionRejectedError {override readonly code='DEVICE_BUSY';}
+export class DeviceRecoveryRequiredError extends ActionRejectedError {override readonly code='RECOVERY_REQUIRED';}
+
+export class UnknownActionOutcomeError extends Error {readonly code='ACTION_OUTCOME_UNKNOWN';constructor(message:string,options?:ErrorOptions){super(message,options);this.name='UnknownActionOutcomeError';}}

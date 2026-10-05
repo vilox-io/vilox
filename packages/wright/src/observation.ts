@@ -1,10 +1,11 @@
+import {bytesHash} from './identity.js';
 import type {Element,Observation} from './contracts.js';
 
 export interface ModelObservation {
   id:string;appId:string;width:number;height:number;at:string;
   elements:Element[];treeComplete:boolean;treeError?:string;
   omittedElements:number;truncatedFields:number;
-  screenshot?:string;screenshotWidth?:number;screenshotHeight?:number;
+  screenshot?:string;imageHash?:string;screenshotWidth?:number;screenshotHeight?:number;
 }
 
 /** One bounded projection for acting and judging. Truncation is evidence loss. */
@@ -24,6 +25,6 @@ export function modelObservation(observation:Observation,pixelsAllowed=true):Mod
   return{id:observation.id,appId:observation.appId,width:observation.width,height:observation.height,at:observation.at,
     elements,treeComplete:observation.treeComplete===true&&!observation.treeError&&!omittedElements&&!truncatedFields,
     treeError:observation.treeError,omittedElements,truncatedFields,
-    ...(pixelsAllowed&&observation.screenshot?{screenshot:observation.screenshot,screenshotWidth:observation.screenshotWidth,screenshotHeight:observation.screenshotHeight}:{}),
+    ...(pixelsAllowed&&observation.screenshot?{screenshot:observation.screenshot,imageHash:bytesHash(Buffer.from(observation.screenshot,'base64')),screenshotWidth:observation.screenshotWidth,screenshotHeight:observation.screenshotHeight}:{}),
   };
 }

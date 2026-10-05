@@ -62,3 +62,11 @@ or successful HTTP response is evidence only. None alone is a business pass.
 Missing traffic, failed TLS interception, partial UI trees and unresolved checks
 cannot prove absence or success. Model planning and exploration never replace
 frozen expected results or deterministic verdicts.
+
+## Current execution and diagnostics
+
+Use `vela_device_capabilities` before native App/system operations; availability is operation-specific. Authored code uses `device.execute` on its existing device lease. Native mutating calls consume the action budget and invalidate replay context. An iOS keyboard dismissal requires an explicitly selected observed `dismissKey`; do not guess a form-submitting key.
+
+Code tests run in owned Node child processes, with separate test and worker fixture lifetimes. `agentCache` can select strict/fallback/off without editing test source. Planned Agent tasks recheck checkpoints even during replay. Screenshots returned by MCP are native image content.
+
+Use `vela_report` with `trace: true` for linked evidence. CLI `vela report ID --output NEW_DIRECTORY` exports a standalone report; `vela verify-report DIRECTORY` checks its manifest. A benchmark uses a separate expectation manifest with the exact suite source hash. Never infer ground truth from the report being evaluated.

@@ -38,10 +38,10 @@ export async function connectWorkspace(root: string): Promise<WorkspaceConnectio
           method: 'POST',
           headers: {Authorization: `Bearer ${endpoint!.token}`, 'Content-Type': 'application/json'},
           body: JSON.stringify({method, input}),
-          signal: AbortSignal.timeout(3_700_000),
+          signal: AbortSignal.timeout(86_700_000),
         });
         const value: any = await result.json();
-        if (!result.ok) throw new Error(value.error ?? `Vela service error ${result.status}`);
+        if (!result.ok) throw Object.assign(new Error(value.error ?? `Vela service error ${result.status}`),{code:value.code,details:value.details});
         return value as T;
       };
       return {mode: 'attached', url: endpoint.url, launchUrl: `${endpoint.url}/#token=${endpoint.token}`, call, close: async () => {}};

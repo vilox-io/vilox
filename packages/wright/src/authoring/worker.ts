@@ -1,29 +1,46 @@
-import {parentPort,workerData} from 'node:worker_threads';
+import {SourceBundle} from './bundle.js';
 import {collectLocal} from './runner.js';
 import {executeDefinition} from './dsl.js';
+import {WorkerFixtures} from './fixtures.js';
 import {CodeExecutionError,type TestRuntime} from '../execution.js';
 import type {WorkerRequest} from './worker-client.js';
 
-const port=parentPort!;
-const request=workerData as WorkerRequest,controller=new AbortController();
-let sequence=0;
+const request=await new Promise<WorkerRequest>(resolve=>process.once('message',(message:any)=>resolve(message.request)));
+const port={postMessage:(message:unknown)=>{if(process.connected)process.send!(message);},on:(_event:string,listener:(message:any)=>void)=>process.on('message',listener)},workers=new WorkerFixtures(request.workerInfo);
+let sequence=0,controller=new AbortController(),requestId=0,busy=false,closing=false;
 const pending=new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void}>();
-port.on('message',message=>{
-  if(message.type==='cancel'){controller.abort(new Error(message.reason??'Run cancelled'));return;}
-  if(message.type==='result'){const waiter=pending.get(message.id);if(!waiter)return;pending.delete(message.id);message.error?waiter.reject(new Error(message.error)):waiter.resolve(message.value);}
+const operation=(epoch:number,signal:AbortSignal,method:string,input?:unknown,title?:string)=>new Promise<any>((resolve,reject)=>{
+ if(epoch!==requestId||closing||signal.aborted&&!['attach','event'].includes(method)){reject(new Error('Test execution has ended'));return;}
+ const id=++sequence;pending.set(id,{resolve,reject});port.postMessage({type:'operation',requestId:epoch,method,id,input,title});
 });
-const operation=(method:string,input?:unknown,title?:string)=>new Promise<any>((resolve,reject)=>{
-  if(controller.signal.aborted){reject(new Error('Run cancelled'));return;}
-  const id=++sequence;pending.set(id,{resolve,reject});port.postMessage({type:'operation',method,id,input,title});
+const failure=(error:unknown)=>({error:error instanceof Error?error.message:String(error),cleanup:error instanceof CodeExecutionError?error.cleanup:'unknown',code:(error as {code?:string})?.code});
+let sourceBundle:SourceBundle|undefined,collected:Awaited<ReturnType<typeof collectLocal>>;
+async function closeScopes(){const errors=await workers.close(AbortSignal.timeout(request.teardownTimeoutMs??5000));if(errors.length)throw new CodeExecutionError(errors.map(error=>error instanceof Error?error.message:String(error)).join('; '),'failed');}
+async function execute(input:{requestId:number;testId:string;codeHash:string;deadline:number;variables?:Record<string,string>;last?:boolean}){
+ if(busy||closing){port.postMessage({type:'failed',requestId:input.requestId,...failure(new Error('Worker is unavailable'))});return;}
+ busy=true;requestId=input.requestId;controller=new AbortController();const signal=controller.signal;
+ try{
+  sourceBundle!.verify();const definition=collected.definitions.find(d=>d.testCase.id===input.testId);
+  if(!definition||definition.testCase.codeHash!==input.codeHash)throw new Error('Test source changed after collection');
+  const call=(method:string,data?:unknown,title?:string)=>operation(input.requestId,signal,method,data,title);
+  const runtime:TestRuntime={signal,deadline:input.deadline,action:(title,data)=>call('action',data,title),check:data=>call('check',data),observe:()=>call('observe'),deviceOperation:input=>call('deviceOperation',input),attach:(name,data)=>call('attach',data,name),event:data=>call('event',data)};
+  await executeDefinition(definition,runtime,input.variables,collected.config.teardownTimeoutMs,workers);
+  if(input.last){closing=true;await closeScopes();sourceBundle?.close();}
+  port.postMessage({type:'complete',requestId:input.requestId});
+ }catch(error){closing=true;try{await closeScopes();}catch(cleanup){error=new CodeExecutionError(failure(error).error+'; '+failure(cleanup).error,'failed');}sourceBundle?.close();port.postMessage({type:'failed',requestId:input.requestId,...failure(error)});}
+ finally{controller.abort(new Error('Test execution ended'));busy=false;}
+}
+port.on('message',message=>{
+ if(message.type==='cancel'){controller.abort(new Error(message.reason??'Run cancelled'));return;}
+ if(message.type==='result'){const waiter=pending.get(message.id);if(!waiter)return;pending.delete(message.id);message.error?waiter.reject(new Error(message.error)):waiter.resolve(message.value);return;}
+ if(message.type==='execute'){void execute(message);return;}
+ if(message.type==='close'){void(async()=>{if(busy)throw Error('Cannot close an executing worker');closing=true;await closeScopes();sourceBundle?.close();port.postMessage({type:'closed'});})().catch(error=>port.postMessage({type:'close-failed',...failure(error)}));}
 });
 try{
-  const collected=await collectLocal(request.config,request.selection);
-  if(request.mode==='collect')port.postMessage({type:'complete',value:{...collected,definitions:collected.definitions.map(d=>({testCase:d.testCase,titlePath:d.titlePath}))}});
-  else{
-    const definition=collected.definitions.find(d=>d.testCase.id===request.testId);
-    if(!definition||definition.testCase.codeHash!==request.codeHash)throw new Error('Test source changed after collection');
-    const runtime:TestRuntime={signal:controller.signal,deadline:request.deadline!,action:(title,input)=>operation('action',input,title),check:input=>operation('check',input),observe:()=>operation('observe')};
-    await executeDefinition(definition,runtime,request.variables,collected.config.teardownTimeoutMs);
-    port.postMessage({type:'complete'});
-  }
-}catch(error){port.postMessage({type:'failed',error:error instanceof Error?error.message:String(error),cleanup:error instanceof CodeExecutionError?error.cleanup:'unknown'});}
+ if(request.mode!=='collect'&&!request.bundle)throw new Error('Code execution requires a frozen test bundle');
+ sourceBundle=new SourceBundle(request.bundle);collected=await collectLocal(request.config,request.selection,sourceBundle);
+ if(request.mode==='collect'){port.postMessage({type:'complete',value:{...collected,definitions:collected.definitions.map(d=>({testCase:d.testCase,titlePath:d.titlePath}))}});sourceBundle.close();}
+ else port.postMessage({type:'ready'});
+}catch(error){sourceBundle?.close();port.postMessage({type:'failed',...failure(error)});}
+
+process.on('disconnect',()=>{controller.abort(new Error('Device owner disconnected'));closing=true;const deadline=setTimeout(()=>process.exit(2),(request.teardownTimeoutMs??5000)+500);void closeScopes().then(()=>{clearTimeout(deadline);process.exit(0);},()=>{clearTimeout(deadline);process.exit(2);});});

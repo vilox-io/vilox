@@ -1,3 +1,4 @@
+import {ReportTrace} from './report-trace';
 import React, {useEffect, useMemo, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {call} from './api';
@@ -224,8 +225,8 @@ function App() {
       </div>}
 
       {tab === 'reports' && <section className="panel"><div className="panel-title"><h2>报告</h2><span>失败、阻塞和不确定均保留</span></div>
-        <div className="report-grid">{workspace?.reports.map((report: any) => <article key={report.id} onClick={() => setOutput({kind:'report',value:report})}><div><strong>{report.id}</strong><Status value={report.verdict}/></div><p>{report.summary.passed} 通过 · {report.summary.failed} 失败 · {report.summary.blocked} 阻塞 · {report.summary.inconclusive} 不确定</p><small>{new Date(report.createdAt).toLocaleString()}</small></article>)}</div>
-        {output?.kind === 'report' && <Json value={output.value}/>}
+        <div className="report-grid">{workspace?.reports.map((report: any) => <article key={report.id}><button onClick={() => setOutput({kind:'report',value:report})}><div><strong>{report.id}</strong><Status value={report.verdict}/></div><p>{report.summary.passed} 通过 · {report.summary.failed} 失败 · {report.summary.blocked} 阻塞 · {report.summary.inconclusive} 不确定</p><small>{new Date(report.createdAt).toLocaleString()}</small></button></article>)}</div>
+        {output?.kind === 'report' && <ReportTrace id={(output.value as any).id}/>}
       </section>}
     </main>
   </div>;

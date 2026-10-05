@@ -1,9 +1,14 @@
+import {UnknownActionOutcomeError} from '@vela/device/integration';
 import {
   ActionRejectedError,
+  DeviceOperationSchema,deviceOperation,applicationOperations,systemOperations,
+  sameTargetRegion,findTargetRegion,
   LocalDeviceAllocator,
   DeviceSession,
   ObservationUnavailableError,
   type DeviceAllocator,
+  type DeviceReservation,
+  type DeviceOwnership,
   type Driver,
 } from '@vela/device/integration';
 import type {Action, Device, Element, Observation} from '@vela/device/protocol';
@@ -37,16 +42,16 @@ import {
   type StepAction,
 } from './contracts.js';
 import {validateScenario} from './scenarios.js';
-import {digest, id} from './identity.js';
+import {bytesHash,digest, id} from './identity.js';
 import {evaluate} from './verdict.js';
 import type {ExplorationModel,PlanningModel} from './model.js';
 import type {TestProfile} from './profile.js';
-import {locate,waitForLocator} from './locator.js';
+import {locateObservation,waitForLocator} from './locator.js';
 import {SecretLedger} from './secrecy.js';
 import {modelObservation} from './observation.js';
-import {ObservationReviewSchema,type ObservationReviewer} from './model.js';
+import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type ObservationReviewer} from './model.js';
 import {CodeExecutionError,withAbort,type CodeExecutor} from './execution.js';
-import {AgentTraceSchema,agentTraceId,observationFingerprint,traceAction,type AgentTrace} from './agent.js';
+import {AgentProgressGuard,AgentTraceSchema,agentTraceId,observationFingerprint,traceAction,type AgentTrace} from './agent.js';
 
 export interface ArtifactStore {
   file(...parts: string[]): string;
@@ -55,6 +60,7 @@ export interface ArtifactStore {
   event(ownerId: string, type: string, data: unknown): Promise<RunEvent>;
   events(ownerId: string): Promise<RunEvent[]>;
   blob(ownerId: string, name: string, data: string | Uint8Array): Promise<string>;
+  readArtifact?(relative:string):Promise<Uint8Array>;
 }
 
 export interface TrafficProvider {
@@ -127,21 +133,35 @@ export class TestPlanner {
 
 export class EvidenceCollector {
   readonly observationIds: string[] = [];
+  readonly screenshots:Record<string,{path:string;sha256:string}>={};
   readonly actionEventIds: string[] = [];
   readonly artifacts: string[] = [];
   readonly warnings: string[] = [];
-  private screenshots = 0;
+  private screenshotCount = 0;
   readonly secrets=new SecretLedger();
 
   constructor(private readonly store: ArtifactStore, readonly attemptId: string) {}
+
+  async readImage(reference:string){if(!this.store.readArtifact)throw new ActionRejectedError('This artifact store cannot read image anchors');return Buffer.from(await this.store.readArtifact(reference));}
+
+  async attachment(caseId:string,name:string,input:{contentType:string;body:string|Uint8Array}){
+    if(!name||name.length>200||!input.contentType||input.contentType.length>100)throw new Error('Attachment metadata is invalid');
+    const text=input.contentType.startsWith('text/')||['application/json','application/xml'].includes(input.contentType);
+    if(!text&&!this.secrets.pixelsAllowed)throw new ActionRejectedError('Binary attachments are unavailable after secret input');
+    const bytes=Buffer.from(input.body);if(bytes.length>16*1024*1024)throw new Error('Attachment exceeds 16 MiB');
+    const body=text?Buffer.from(this.secrets.text(bytes.toString('utf8'))):bytes;
+    const extension=input.contentType==='image/png'?'.png':input.contentType==='application/json'?'.json':text?'.txt':'.bin';
+    const file=await this.store.blob(this.attemptId,id('attachment')+extension,body);this.artifacts.push(file);
+    await this.action('test_attachment',{caseId,name,contentType:input.contentType,path:file,bytes:body.length});
+  }
 
   async observation(observation: Observation) {
     const artifactRefs: Record<string, string> = {};
     if (observation.screenshot && this.secrets.pixelsAllowed) {
       const path = await this.store.blob(this.attemptId, `${observation.id}.png`, Buffer.from(observation.screenshot, 'base64'));
       this.artifacts.push(path);
-      artifactRefs.screenshot = path;
-      this.screenshots++;
+      artifactRefs.screenshot = path;this.screenshots[observation.id]={path,sha256:bytesHash(Buffer.from(observation.screenshot,'base64'))};
+      this.screenshotCount++;
     }
     if (observation.tree) {
       const extension = observation.treeFormat === 'json' ? 'json' : 'xml';
@@ -149,7 +169,7 @@ export class EvidenceCollector {
       this.artifacts.push(path);
       artifactRefs.tree = path;
     }
-    const event = await this.store.event(this.attemptId, 'observation', this.secrets.redact({
+    const event = await this.store.event(this.attemptId, 'observation', this.secrets.eventData({
       id: observation.id,
       at: observation.at,
       appId: observation.appId,
@@ -168,7 +188,7 @@ export class EvidenceCollector {
   }
 
   async action(type: string, data: unknown) {
-    const event = await this.store.event(this.attemptId, type, this.secrets.redact(data));
+    const event = await this.store.event(this.attemptId, type, this.secrets.eventData(data));
     this.actionEventIds.push(event.id);
     return event;
   }
@@ -188,7 +208,7 @@ export class EvidenceCollector {
       actionEventIds: [...new Set(this.actionEventIds)],
       networkFlowIds: network?.flows.map(flow => flow.id) ?? [],
       artifacts: [...new Set(this.artifacts)],
-      completeness: {device: this.observationIds.length > 0, screenshots: this.screenshots > 0, network: networkStatus, video},
+      completeness: {device: this.observationIds.length > 0, screenshots: this.screenshotCount > 0, network: networkStatus, video},
       warnings: [...new Set(this.warnings)],
       createdAt: new Date().toISOString(),
     });
@@ -203,15 +223,14 @@ export class VerdictEngine {
   }
 }
 
-export class UnknownActionOutcomeError extends Error {
-  constructor(message: string, options?: ErrorOptions) { super(message, options); this.name = 'UnknownActionOutcomeError'; }
-}
+export {UnknownActionOutcomeError} from '@vela/device/integration';
 
 class AssertionFailure extends Error {
   constructor(readonly result:CheckResult){super(result.reason);}
 }
 export class CaseExecutor {
   private actions = 0;
+  private caseActionStart=0;
   private caseId = '';
   private actionUnknown=false;
   constructor(
@@ -226,12 +245,15 @@ export class CaseExecutor {
     private readonly agentModel?:ExplorationModel & Partial<ObservationReviewer>,
     private readonly executeCode?:CodeExecutor,
     private readonly signal:AbortSignal=new AbortController().signal,
+    private environmentHash?:string,
+    private readonly workerOwnership?:DeviceOwnership,
   ) {}
 
   private assertBudget(deadline: number) {
     if(this.signal.aborted)throw new ActionRejectedError('Run cancelled; no further actions dispatched');
     if (Date.now() >= deadline) throw new ActionRejectedError('Run timeout reached before the next action');
     if (this.actions >= this.spec.maxActions) throw new ActionRejectedError('Run action budget exhausted');
+    if(this.spec.caseMaxActions!==undefined&&this.actions-this.caseActionStart>=this.spec.caseMaxActions)throw new ActionRejectedError('Test action budget exhausted');
   }
 
   private async observe(options: {screenshot?: boolean; tree?: boolean} = {}) {
@@ -252,6 +274,7 @@ export class CaseExecutor {
   }
 
   get actionCount() { return this.actions; }
+  private get remainingActions(){return Math.min(this.spec.maxActions-this.actions,this.spec.caseMaxActions===undefined?Infinity:this.spec.caseMaxActions-(this.actions-this.caseActionStart));}
 
   async start(deadline: number, restartApp = this.spec.restartApp, caseId?: string) {
     this.assertBudget(deadline);
@@ -268,39 +291,59 @@ export class CaseExecutor {
 
   private async performAgent(step:TestStep&{action:Extract<StepAction,{type:'agent'}>},current:Observation|undefined,deadline:number){
     if(!this.project||!this.profile)throw new ActionRejectedError('Agent step requires a project and policy');
-    current=current??await this.observe({screenshot:true,tree:true});const action=step.action,startFingerprint=observationFingerprint(current),traceId=agentTraceId(this.project,this.caseId,step.id,action.goal,action.constraints,startFingerprint),history:{action:unknown;outcome:'completed'|'rejected';error?:string}[]=[],recorded:AgentTrace['actions']=[];
-    const cached=action.cache==='off'?undefined:AgentTraceSchema.safeParse(await this.collector.record('action-traces',traceId));
+    if(!current||this.collector.secrets.pixelsAllowed&&!current.screenshot)current=await this.observe({screenshot:true,tree:true});const action={...step.action,cache:this.spec.agentCache??step.action.cache},startFingerprint=observationFingerprint(current),traceId=agentTraceId(this.project,this.caseId,step.id,action.goal,action.constraints,startFingerprint,this.environmentHash??'uncacheable'),history:{action:unknown;outcome:'completed'|'rejected';error?:string}[]=[],recorded:AgentTrace['actions']=[],checkpoints:AgentTrace['checkpoints']=[];let modelCalls=0;
+    const claimModelCall=()=>{if(++modelCalls>action.maxModelCalls)throw new ActionRejectedError('Agent model-call budget exhausted');};
+    const checkpoint=async(goalId:string,expectation:string)=>{claimModelCall();current=await this.observe({screenshot:true,tree:true});const check=CheckSchema.parse({id:`agent_check_${checkpoints.length+1}`,kind:'visual',description:expectation,expected:expectation});const result=await this.reviewObservation(check,current,deadline);await this.collector.action('agent_checkpoint',{caseId:this.caseId,stepId:step.id,goalId,result});if(result.verdict!=='passed')throw new ActionRejectedError('Agent checkpoint is not established: '+result.reason);checkpoints.push({afterAction:recorded.length,goalId,expectation});};
+    if(action.cache==='strict'&&!this.environmentHash)throw new ActionRejectedError('Strict replay requires a verified host and installed App identity');
+    const cached=action.cache==='off'||!this.environmentHash?undefined:AgentTraceSchema.safeParse(await this.collector.record('action-traces',traceId));
     if(cached?.success&&cached.data.complete&&cached.data.startFingerprint===startFingerprint){
       await this.collector.action('agent_replay_started',{caseId:this.caseId,stepId:step.id,traceId,actions:cached.data.actions.length});let stale=false;
+      for(const check of cached.data.checkpoints.filter(c=>c.afterAction===0))await checkpoint(check.goalId,check.expectation);
       for(const [index,item] of cached.data.actions.entries()){
         current=await this.observe({screenshot:false,tree:true});
         if(observationFingerprint(current)!==item.beforeFingerprint){stale=true;await this.collector.action('agent_replay_stale',{traceId,index,reason:'pre-action observation changed'});break;}
         const before=current;
         try{current=await this.perform(TestStepSchema.parse({id:`${step.id}_replay_${index+1}`,title:`Replay: ${item.rationale}`,action:item.action}),current,deadline);}
         catch(error){if(!(error instanceof ActionRejectedError))throw error;current=await this.observe({screenshot:true,tree:true});stale=true;await this.collector.action('agent_replay_stale',{traceId,index,error:error instanceof Error?error.message:String(error)});break;}
-        history.push({action:item.action,outcome:'completed'});recorded.push(traceAction(item.action,item.rationale,before,current));
+        history.push({action:item.action,outcome:'completed'});recorded.push(traceAction(item.action,item.rationale,before,current,this.collector.screenshots[before.id]));
+        for(const check of cached.data.checkpoints.filter(c=>c.afterAction===index+1))await checkpoint(check.goalId,check.expectation);
         if(observationFingerprint(current)!==item.afterFingerprint){stale=true;await this.collector.action('agent_replay_stale',{traceId,index,reason:'post-action observation changed'});break;}
       }
-      if(!stale&&recorded.length===cached.data.actions.length){await this.collector.action('agent_replay_completed',{traceId,actions:recorded.length,modelCalls:0});return current;}
+      if(!stale&&recorded.length===cached.data.actions.length){await this.collector.action('agent_replay_completed',{traceId,actions:recorded.length,modelCalls});return current;}
       if(action.cache==='strict')throw new ActionRejectedError('Strict agent replay is stale; re-record explicitly');
     }else if(action.cache==='strict')throw new ActionRejectedError('Strict agent replay is unavailable');
     if(!this.agentModel)throw new ActionRejectedError('No valid replay is available and no Wright model is configured');
-    let rejected=0;
+    let taskPlan:GoalPlan|undefined,subgoalIndex=0;
+    if(action.strategy==='planned'){
+      if(!this.agentModel.planTask||!this.agentModel.review)throw new ActionRejectedError('Planned tasks require a task planner and an independent observation reviewer');
+      claimModelCall();const started=performance.now(),planSignal=AbortSignal.any([this.signal,AbortSignal.timeout(Math.max(1,deadline-Date.now()))]);
+      await this.collector.action('model_call_started',{role:'planner',caseId:this.caseId,stepId:step.id,identity:this.agentModel.identities?.planner??this.agentModel.identity});
+      try{taskPlan=GoalPlanSchema.parse(await withAbort(this.agentModel.planTask(this.collector.secrets.modelInput({project:this.project,goal:action.goal,history,constraints:action.constraints,observation:modelObservation(current,this.collector.secrets.pixelsAllowed),profileInstructions:this.profile.planningInstructions(this.project)}),planSignal),planSignal));await this.collector.action('model_call_completed',{role:'planner',caseId:this.caseId,stepId:step.id,durationMs:performance.now()-started,...this.agentModel.telemetry?.()});}
+      catch(error){await this.collector.action('model_call_failed',{role:'planner',caseId:this.caseId,stepId:step.id,durationMs:performance.now()-started,error:error instanceof Error?error.message:String(error)});throw error;}
+      if(taskPlan.unresolved.length)throw new ActionRejectedError('Task plan has unresolved prerequisites: '+taskPlan.unresolved.join('; '));
+      await this.collector.action('agent_plan',{caseId:this.caseId,stepId:step.id,plan:taskPlan,source:'model-proposal'});
+    }
+    let rejected=0;const progress=new AgentProgressGuard(action.allowUnchangedRepeat);
     for(let decisionIndex=0;decisionIndex<action.maxDecisions;decisionIndex++){
       const remaining=deadline-Date.now();if(remaining<=0)throw new ActionRejectedError('Agent step deadline reached');
-      const started=performance.now();await this.collector.action('model_call_started',{caseId:this.caseId,stepId:step.id,index:decisionIndex,identity:this.agentModel.identity});
+      if(!current.screenshot&&this.collector.secrets.pixelsAllowed)current=await this.observe({screenshot:true,tree:true});
+      claimModelCall();const started=performance.now();await this.collector.action('model_call_started',{caseId:this.caseId,stepId:step.id,index:decisionIndex,identity:this.agentModel.identity});
       let decision:Awaited<ReturnType<ExplorationModel['decide']>>;
       const modelSignal=AbortSignal.any([this.signal,AbortSignal.timeout(Math.max(1,remaining))]);
-      try{decision=await withAbort(this.agentModel.decide(this.collector.secrets.redact({project:this.project,goal:action.goal,constraints:action.constraints,observation:modelObservation(current,this.collector.secrets.pixelsAllowed),history,remainingDecisions:action.maxDecisions-decisionIndex,remainingActions:this.spec.maxActions-this.actions,profileInstructions:this.profile.planningInstructions(this.project)}),modelSignal),modelSignal);this.signal.throwIfAborted();}
+      try{decision=await withAbort(this.agentModel.decide(this.collector.secrets.modelInput({project:this.project,goal:taskPlan?.subgoals[subgoalIndex]?.goal??action.goal,overallGoal:action.goal,completedSubgoals:taskPlan?.subgoals.slice(0,subgoalIndex).map(goal=>goal.id),constraints:action.constraints,observation:modelObservation(current,this.collector.secrets.pixelsAllowed),history,remainingDecisions:action.maxDecisions-decisionIndex,remainingActions:this.remainingActions,profileInstructions:this.profile.planningInstructions(this.project)}),modelSignal),modelSignal);this.signal.throwIfAborted();}
       catch(error){await this.collector.action('model_call_failed',{caseId:this.caseId,stepId:step.id,index:decisionIndex,durationMs:performance.now()-started,...this.agentModel.identity,error:error instanceof Error?error.message:String(error)});throw error;}
       decision=ExplorationDecisionSchema.parse(decision);
       const usage=this.agentModel.telemetry?.()??{};await this.collector.action('model_call_completed',{caseId:this.caseId,stepId:step.id,index:decisionIndex,durationMs:performance.now()-started,status:decision.status,...this.agentModel.identity,...usage});
+      if(decision.status==='observe'){current=await this.observe({screenshot:decision.screenshot,tree:true});continue;}
       if(decision.status==='done'){
-        const now=new Date().toISOString(),trace=AgentTraceSchema.parse({id:traceId,projectId:this.project.id,caseId:this.caseId,stepId:step.id,goal:action.goal,constraints:action.constraints,startFingerprint,actions:recorded,complete:true,summary:decision.summary,model:this.agentModel.identity,createdAt:now,updatedAt:now});if(action.cache!=='off')await this.collector.putRecord('action-traces',trace.id,trace);await this.collector.action('agent_step_completed',{traceId,actions:recorded.length,summary:decision.summary});return current;
+        if(taskPlan){const goal=taskPlan.subgoals[subgoalIndex]!;await checkpoint(goal.id,goal.successCriteria);subgoalIndex++;if(subgoalIndex<taskPlan.subgoals.length)continue;await checkpoint('final_goal',action.goal);}
+        const now=new Date().toISOString(),trace=AgentTraceSchema.parse({id:traceId,projectId:this.project.id,caseId:this.caseId,stepId:step.id,goal:action.goal,constraints:action.constraints,environmentHash:this.environmentHash??'0'.repeat(64),startFingerprint,actions:recorded,checkpoints,complete:true,summary:decision.summary,model:this.agentModel.identity,createdAt:now,updatedAt:now});if(action.cache!=='off'&&this.environmentHash&&this.collector.secrets.canPersist(trace))await this.collector.putRecord('action-traces',trace.id,trace);await this.collector.action('agent_step_completed',{traceId,actions:recorded.length,summary:decision.summary});return current;
       }
       if(decision.status==='blocked')throw new ActionRejectedError(decision.reason);
       const before=current;
-      try{current=await this.perform(TestStepSchema.parse({id:`${step.id}_agent_${decisionIndex+1}`,title:decision.rationale,action:decision.action}),current,deadline);history.push({action:decision.action,outcome:'completed'});recorded.push(traceAction(decision.action,decision.rationale,before,current));rejected=0;}
+      try{
+        progress.check(decision.action,current);
+        current=await this.perform(TestStepSchema.parse({id:`${step.id}_agent_${decisionIndex+1}`,title:decision.rationale,action:decision.action}),current,deadline);history.push({action:decision.action,outcome:'completed'});recorded.push(traceAction(decision.action,decision.rationale,before,current,this.collector.screenshots[before.id]));progress.record(decision.action,before);rejected=0;}
       catch(error){if(error instanceof UnknownActionOutcomeError)throw error;if(!(error instanceof ActionRejectedError))throw error;history.push({action:decision.action,outcome:'rejected',error:error.message});await this.collector.action('agent_action_rejected',{caseId:this.caseId,stepId:step.id,index:decisionIndex,error:error.message});if(++rejected>=3)throw new ActionRejectedError('Agent produced three consecutive rejected actions');current=await this.observe({screenshot:true,tree:true});}
     }
     throw new ActionRejectedError('Agent decision budget exhausted without completion');
@@ -333,6 +376,25 @@ export class CaseExecutor {
     if(this.actionUnknown)throw new UnknownActionOutcomeError('Previous action outcome is unknown; no further actions dispatched');
     if (Date.now() >= deadline) throw new ActionRejectedError('Run timeout reached before the next step');
     const action = step.action;
+    if(action.type==='tap_visual'||action.type==='tap_image'){
+      if(!this.collector.secrets.pixelsAllowed)throw new ActionRejectedError('Visual actions are unavailable after secret input');
+      const observed=current?.screenshot?current:await this.observe({screenshot:true,tree:true});
+      if(!observed.screenshot)throw new ActionRejectedError('Visual action requires a stable screenshot');
+      let x=action.x,y=action.y;
+      if(action.type==='tap_visual'){
+        if(observed.id!==action.observationId||bytesHash(Buffer.from(observed.screenshot,'base64'))!==action.imageHash)throw new ActionRejectedError('Visual target belongs to a different observation');
+      }else{
+        const reference=await this.collector.readImage(action.reference),actual=Buffer.from(observed.screenshot,'base64');
+        if(bytesHash(reference)!==action.imageHash)throw new ActionRejectedError('Image anchor content changed');
+        if(!sameTargetRegion(reference,actual,x,y)){
+          const found=action.searchRadiusPx?findTargetRegion(reference,actual,x,y,action.searchRadiusPx):undefined;
+          if(!found)throw new ActionRejectedError('Image anchor is changed, missing or ambiguous');x=found.x;y=found.y;
+        }
+      }
+      await this.collector.action('visual_reference_matched',{caseId:this.caseId,stepId:step.id,observationId:observed.id,imageHash:action.imageHash,reference:action.type==='tap_image'?action.reference:undefined,x,y});
+      await this.dispatch({type:'tap_point',observationId:observed.id,x,y},observed,step,deadline);
+      return this.observe({screenshot:true,tree:true});
+    }
     if (action.type === 'observe') return this.observe({screenshot: action.screenshot, tree: action.tree});
     if(action.type==='agent')return this.performAgent(step as TestStep&{action:Extract<StepAction,{type:'agent'}>},current,deadline);
 
@@ -369,7 +431,7 @@ export class CaseExecutor {
       const end=Date.now()+Math.min(action.timeoutMs,Math.max(0,deadline-Date.now()));let observation=current;
       for(let index=0;index<=action.maxSwipes;index++){
         observation=observation??await this.observe({screenshot:false,tree:true});
-        let matches:Element[];try{matches=locate(observation.elements,action.selector);}catch{matches=[];}
+        let matches:Element[];try{matches=locateObservation(observation,action.selector);}catch{matches=[];}
         if(matches.length===1&&matches[0]!.visible!==false)return observation;
         if(index===action.maxSwipes||Date.now()>=end)throw new ActionRejectedError('Target was not visible within the scroll budget');
         const swipe:Action={type:'swipe',observationId:observation.id,fromX:0.5,fromY:action.direction==='up'?0.75:0.25,toX:0.5,toY:action.direction==='up'?0.25:0.75,durationMs:350};
@@ -424,19 +486,19 @@ export class CaseExecutor {
     if(observation.appId!==this.project.appId)return unavailable('Visual observation belongs to another foreground App');
     const remaining=deadline-Date.now();if(remaining<=0)return unavailable('Result review deadline reached');
     const started=performance.now();
-    await this.collector.action('model_call_started',{role:'reviewer',caseId:this.caseId,checkId:check.id,identity:this.agentModel.identity});
+    await this.collector.action('model_call_started',{role:'reviewer',caseId:this.caseId,checkId:check.id,identity:this.agentModel.identities?.reviewer??this.agentModel.identity});
     try{
       const reviewSignal=AbortSignal.any([this.signal,AbortSignal.timeout(Math.max(1,remaining))]);
-      const result=ObservationReviewSchema.parse(await withAbort(this.agentModel.review(this.collector.secrets.redact({
+      const result=ObservationReviewSchema.parse(await withAbort(this.agentModel.review(this.collector.secrets.modelInput({
         project:{appId:this.project.appId,platform:this.project.platform},expectation:String(check.expected),observation:modelObservation(observation),
       }),reviewSignal),reviewSignal));
       this.signal.throwIfAborted();
       if(result.observationId!==observation.id)throw new Error('Reviewer cited a different observation');
-      await this.collector.action('model_call_completed',{role:'reviewer',caseId:this.caseId,checkId:check.id,durationMs:performance.now()-started,...this.agentModel.identity,...this.agentModel.telemetry?.(),result});
-      return{...base,verdict:result.verdict,reason:result.reason,actual:{method:'model_review',evidence:result.evidence,model:this.agentModel.identity},reviewRequired:result.verdict==='inconclusive'};
+      await this.collector.action('model_call_completed',{role:'reviewer',caseId:this.caseId,checkId:check.id,durationMs:performance.now()-started,...(this.agentModel.identities?.reviewer??this.agentModel.identity),...this.agentModel.telemetry?.(),result});
+      return{...base,verdict:result.verdict,reason:result.reason,actual:{method:'model_review',evidence:result.evidence,model:this.agentModel.identities?.reviewer??this.agentModel.identity},reviewRequired:result.verdict==='inconclusive'};
     }catch(error){
       const reason=error instanceof Error?error.message:String(error);
-      await this.collector.action('model_call_failed',{role:'reviewer',caseId:this.caseId,checkId:check.id,durationMs:performance.now()-started,...this.agentModel.identity,error:reason});
+      await this.collector.action('model_call_failed',{role:'reviewer',caseId:this.caseId,checkId:check.id,durationMs:performance.now()-started,...(this.agentModel.identities?.reviewer??this.agentModel.identity),error:reason});
       return unavailable(reason);
     }
   }
@@ -460,12 +522,12 @@ export class CaseExecutor {
         results.push(result);
       } else results.push(this.verdicts.evaluate(check,current,network));
     }
-    for (let i=0;i<results.length;i++)results[i]=this.collector.secrets.redact(results[i]!);
+    for (let i=0;i<results.length;i++)results[i]=this.collector.secrets.check(results[i]!);
     for (const result of results) existing.set(result.checkId, result);
     return{results,observation:current};
   }
 
-  async execute(testCase: TestCase, scenario?: Scenario, deadline = Date.now() + this.spec.timeoutMs): Promise<CaseResult> {
+  async execute(testCase: TestCase, scenario?: Scenario, deadline = Date.now() + this.spec.caseTimeoutMs): Promise<CaseResult> {
     if (testCase.preconditions.length || testCase.unresolved.length) return {
       caseId: testCase.id,
       scenarioId: scenario?.id ?? null,
@@ -474,7 +536,7 @@ export class CaseExecutor {
       checks: [],
       error: [...testCase.preconditions, ...testCase.unresolved].join('; '),
     };
-    this.caseId=testCase.id;const checkResults = new Map<string, CheckResult>();
+    this.caseId=testCase.id;this.caseActionStart=this.actions;const checkResults = new Map<string, CheckResult>();
     let current: Observation | undefined;
     try {
       current = await this.start(deadline, this.spec.restartApp, testCase.id);
@@ -487,9 +549,22 @@ export class CaseExecutor {
         };
         try{
           await this.executeCode(testCase,{
-            signal:this.signal,deadline,
+            signal:this.signal,deadline,workerOwnership:this.workerOwnership,
+            attach:(name,attachment)=>queued(()=>this.collector.attachment(testCase.id,name,attachment)),
+            event:event=>queued(async()=>{await this.collector.action('test_step',{caseId:testCase.id,...event});}),
             action:(title,action)=>queued(async()=>{current=await this.perform(TestStepSchema.parse({id:`step_${++sequence}`,title,action}),current,deadline);}),
             observe:()=>queued(async()=>{if(Date.now()>=deadline)throw new ActionRejectedError('Test deadline reached');current=await this.observe({screenshot:false,tree:true});return current;}),
+            deviceOperation:input=>queued(async()=>{
+              const request=DeviceOperationSchema.parse({...input,deviceId:this.driver.device.id}),descriptor=[...applicationOperations,...systemOperations].find(item=>item.operation===request.operation)!;
+              if(this.signal.aborted||Date.now()>=deadline)throw new ActionRejectedError('Native operation deadline reached or cancelled');
+              if(!descriptor.readOnly)this.assertBudget(deadline);
+              const safe=request.operation==='clipboard.write'?{...request,text:'[WITHHELD]'}:request;
+              await this.collector.action('device_operation_intent',{caseId:testCase.id,request:safe});
+              try{const result=await deviceOperation(this.driver.device,this.driver,request,AbortSignal.any([this.signal,AbortSignal.timeout(Math.max(1,deadline-Date.now()))]));
+                if(!descriptor.readOnly){this.actions++;current=undefined;this.environmentHash=undefined;}
+                await this.collector.action('device_operation_completed',{caseId:testCase.id,operation:request.operation,result:request.operation==='clipboard.read'?{text:'[WITHHELD]'}:result});return result;
+              }catch(error){if(error instanceof UnknownActionOutcomeError)this.actionUnknown=true;await this.collector.action('device_operation_failed',{caseId:testCase.id,operation:request.operation,error:error instanceof Error?error.message:String(error)});throw error;}
+            }),
             check:input=>queued(async()=>{
               const check=CheckSchema.parse({...input,id:`check_${checkResults.size+1}`,phase:'final',sourceIds:[]});
               current=await this.observe({screenshot:false,tree:true});
@@ -560,6 +635,8 @@ export class ReportBuilder {
 }
 
 export interface RunCoordinatorOptions {
+  reservation?:DeviceReservation;
+  environmentSignature?:string;
   signal?:AbortSignal;
   executeCode?:CodeExecutor;
   onCleanupFailure?:(id:string,session:DeviceSession)=>void;
@@ -573,6 +650,8 @@ export interface RunCoordinatorOptions {
 }
 
 export class RunCoordinator {
+  private readonly reservation?:DeviceReservation;
+  private readonly environmentSignature?:string;
   private readonly deviceAllocator: DeviceAllocator;
   private readonly fixtureCompiler: FixtureCompiler;
   private readonly verdictEngine: VerdictEngine;
@@ -591,6 +670,7 @@ export class RunCoordinator {
     this.reportBuilder = options.reportBuilder ?? new ReportBuilder();
     this.trafficFactory = options.trafficFactory;
     this.secretResolver=options.secretResolver??(()=>undefined);
+    this.reservation=options.reservation;this.environmentSignature=options.environmentSignature;
     this.model=options.model;
     this.executeCode=options.executeCode;
     this.signal=options.signal??new AbortController().signal;
@@ -629,6 +709,7 @@ export class RunCoordinator {
 
     let owner:DeviceSession|undefined;
     let driver: Driver | undefined;
+    let appIdentity:Record<string,unknown>|undefined;
     let traffic: TrafficProvider | undefined;
     let stopCapture: (() => Promise<string[]>) | undefined;
     let network: NetworkObservation | undefined;
@@ -636,10 +717,11 @@ export class RunCoordinator {
     let video: EvidenceBundle['completeness']['video'] = spec.captureVideo ? 'partial' : 'not_requested';
     const cleanupErrors: unknown[] = [];
     try {
-      owner=await DeviceSession.acquire(this.deviceAllocator,this.store,selected);
+    for(const name of Object.keys(project.secretEnv)){const value=this.secretResolver(name,project);if(value)collector.secrets.register(value);}
+      owner=await DeviceSession.acquire(this.deviceAllocator,this.store,selected,{signal:this.signal,reservation:this.reservation});
       driver=owner.driver;
       if (driver.appIdentity) {
-        const identity = await driver.appIdentity(spec.appId, {strong: true});
+        const identity = await driver.appIdentity(spec.appId, {strong: true});appIdentity=identity;
         await this.store.event(attempt.id, 'app_identity', identity);
       } else collector.warn('Platform driver does not expose installed build identity');
       if (spec.captureNetwork) {
@@ -665,8 +747,8 @@ export class RunCoordinator {
           collector.warn(`Video capture unavailable: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
-      const executor = new CaseExecutor(driver, collector, this.verdictEngine, spec, traffic,name=>this.secretResolver(name,project),project,this.profile,this.model,this.executeCode,this.signal);
-      const deadline = Date.now() + spec.timeoutMs;
+      const executor = new CaseExecutor(driver, collector, this.verdictEngine, spec, traffic,name=>this.secretResolver(name,project),project,this.profile,this.model,this.executeCode,this.signal,this.environmentSignature&&appIdentity?digest({host:this.environmentSignature,app:appIdentity,device:{platform:selected.platform,kind:selected.kind,os:selected.osVersion,model:selected.model},source:plan.sourceHash,scenario:scenario?digest(scenario):null,model:{default:project.model??null,roles:project.modelRoles??null},policy:this.profile.planningInstructions(project)}):undefined,owner.ownership);
+      const deadline = spec.timeoutMs===undefined?Infinity:Date.now()+spec.timeoutMs;
       for (const [index, testCase] of cases.entries()) {
         if (this.signal.aborted||Date.now() >= deadline) {
           attempt.results.push({caseId: testCase.id, scenarioId: scenario?.id ?? null, status: 'blocked', verdict: 'blocked', checks: [], error: this.signal.aborted?'Run cancelled':'Run timeout reached'});
@@ -674,7 +756,10 @@ export class RunCoordinator {
         }
         const unmet=testCase.dependsOn.filter(dependency=>attempt.results.find(result=>result.caseId===dependency)?.verdict!=='passed');
         if(unmet.length){attempt.results.push({caseId:testCase.id,scenarioId:scenario?.id??null,status:'blocked',verdict:'blocked',checks:[],error:`Dependencies did not pass: ${unmet.join(', ')}`});continue;}
-        const result = await executor.execute(testCase, scenario, deadline);
+        const caseDeadline=spec.caseTimeoutMs?Math.min(deadline,Date.now()+spec.caseTimeoutMs):deadline;
+        await collector.action('case_started',{caseId:testCase.id,title:testCase.title});
+        const result = await executor.execute(testCase, scenario, caseDeadline);
+        await collector.action('case_completed',{caseId:testCase.id,verdict:result.verdict,codeCleanup:result.codeCleanup});
         attempt.results.push(result);
         if (result.outcome === 'action_unknown'||testCase.mode==='code'&&result.codeCleanup!=='complete') {
           const reason=result.outcome==='action_unknown'?'A previous device action has an unknown outcome':'Previous test code cleanup did not complete';
