@@ -28,7 +28,7 @@ export const ProjectSchema = z.object({
   fixtureRoots: z.array(z.string().min(1)).max(8).default([]),
   deviceId: z.string().min(1).optional(),
   model: ModelConfigSchema.optional(),
-  modelRoles:z.object({planner:ModelConfigSchema.optional(),actor:ModelConfigSchema.optional(),reviewer:ModelConfigSchema.optional()}).strict().optional(),
+  modelRoles:z.object({planner:ModelConfigSchema.optional(),actor:ModelConfigSchema.optional(),reviewer:ModelConfigSchema.optional(),insight:ModelConfigSchema.optional()}).strict().optional(),
   secretEnv: z.record(Identifier, z.string().regex(/^[A-Z][A-Z0-9_]*$/)).default({}),
   schemaPath: z.string().min(1).optional(),
   schemaSnapshot: z.object({

@@ -69,6 +69,8 @@ Use `vela_device_capabilities` before native App/system operations; availability
 
 Code tests run in owned Node child processes, with separate test and worker fixture lifetimes. `agentCache` can select strict/fallback/off without editing test source. Planned Agent tasks recheck checkpoints even during replay. Screenshots returned by MCP are native image content.
 
+Use `agent.query(instruction, zodSchema)` only for read-only structured extraction from the current observation. It uses the insight model role, receives no actor history or action tools, and is parsed again by the original Zod schema in the code worker. A query result is data, not a passing verdict; add an explicit deterministic or visual assertion.
+
 Treat `caseTimeoutMs` and `caseMaxActions` as per-case budgets; retries receive fresh budgets. `suiteTimeoutMs` is optional and has no default. Allocation, setup, user fixture teardown and native cleanup use separate budgets. A timeout stops new dispatch and waiting, but an in-flight native operation retains the device until it settles and cleanup is confirmed.
 
 Use `vela_report` with `trace: true` for linked evidence. CLI `vela report ID --output NEW_DIRECTORY` exports a standalone report; `vela verify-report DIRECTORY` checks its manifest. A benchmark uses a separate expectation manifest with the exact suite source hash. Never infer ground truth from the report being evaluated.

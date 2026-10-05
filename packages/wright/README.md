@@ -72,6 +72,8 @@ base('打开详情并检查布局', async ({agent, screen}) => {
 
 树节点数量、文本长度和总量截断均显式标记；截图作为图像输入发送。无复核能力、截图缺失或因秘密输入禁止截图、观察身份不符、模型超时/输出错误时均为 inconclusive。Product 层接通 OpenAI Responses、Anthropic Messages 和 Gemini generateContent；本地协议测试不证明真实模型准确率。
 
+`agent.query(instruction, schema)` 从一次新鲜观察提取结构化数据，不执行动作也不产生 verdict。`schema` 是 Zod schema；Wright 只把其 JSON Schema 投影发给 insight 模型，返回值回到代码子进程后仍由原始 Zod schema 解析。查询只收到当前截图、语义元素、App/平台和指令，没有 actor 历史、网络状态或更早画面。`z` 可直接从 `@vela/wright` 导入。测试仍需用明确断言决定结果。
+
 ### 输入、预算与诊断
 
 配置 `inputs: ['fixtures/data.json', 'helpers/lazy.mjs']` 声明运行期加载的文件；未声明的 lazy 模块会被拒绝，inputs 当前是文件路径列表，不解释 glob。收集后改 helper、配置或声明输入会使执行失败，而不是运行新代码。

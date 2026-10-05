@@ -51,7 +51,7 @@ import type {TestProfile} from './profile.js';
 import {locateObservation,waitForLocator} from './locator.js';
 import {SecretLedger} from './secrecy.js';
 import {modelObservation} from './observation.js';
-import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type ObservationReviewer} from './model.js';
+import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type ObservationQuerier,type ObservationReviewer} from './model.js';
 import {CodeExecutionError,withAbort,type CodeExecutor} from './execution.js';
 import {AgentProgressGuard,AgentTraceSchema,agentTraceId,observationFingerprint,traceAction,type AgentTrace} from './agent.js';
 
@@ -267,7 +267,7 @@ export class CaseExecutor {
     private readonly secretResolver: (name:string)=>string|undefined = () => undefined,
     private readonly project?:Project,
     private readonly profile?:TestProfile,
-    private readonly agentModel?:ExplorationModel & Partial<ObservationReviewer>,
+    private readonly agentModel?:ExplorationModel & Partial<ObservationReviewer&ObservationQuerier>,
     private readonly executeCode?:CodeExecutor,
     private readonly runSignal:AbortSignal=new AbortController().signal,
     private environmentHash?:string,
@@ -585,6 +585,14 @@ export class CaseExecutor {
             event:event=>queued(async()=>{await this.collector.action('test_step',{caseId:testCase.id,...event});}),
             action:(title,action)=>queued(async()=>{current=await this.perform(TestStepSchema.parse({id:`step_${++sequence}`,title,action}),current,deadline);}),
             observe:()=>queued(async()=>{if(Date.now()>=deadline)throw new ActionRejectedError('Test deadline reached');current=await this.observe({screenshot:false,tree:true});return current;}),
+            query:request=>queued(async()=>{
+              if(!this.agentModel?.query||!this.project)throw new ActionRejectedError('Observation query requires an explicitly configured insight model');
+              current=await this.observe({screenshot:true,tree:true});const started=performance.now(),identity=this.agentModel.identities?.insight??this.agentModel.identity;
+              await this.collector.action('model_call_started',{role:'insight',caseId:testCase.id,identity,instruction:request.instruction});
+              try{const result=await withAbort(this.agentModel.query(this.collector.secrets.modelInput({project:{appId:this.project.appId,platform:this.project.platform},instruction:request.instruction,schema:request.schema,observation:modelObservation(current,this.collector.secrets.pixelsAllowed)}),this.signal),this.signal);this.signal.throwIfAborted();
+                const safe=this.collector.secrets.redact(result);await this.collector.action('model_call_completed',{role:'insight',caseId:testCase.id,durationMs:performance.now()-started,identity,...this.agentModel.telemetry?.(),result:safe});return safe;
+              }catch(error){await this.collector.action('model_call_failed',{role:'insight',caseId:testCase.id,durationMs:performance.now()-started,identity,error:error instanceof Error?error.message:String(error)});throw error;}
+            }),
             deviceOperation:input=>queued(async()=>{
               const request=DeviceOperationSchema.parse({...input,deviceId:this.driver.device.id}),descriptor=[...applicationOperations,...systemOperations].find(item=>item.operation===request.operation)!;
               if(this.signal.aborted||Date.now()>=deadline)throw new ActionRejectedError('Native operation deadline reached or cancelled');
@@ -680,7 +688,7 @@ export interface RunCoordinatorOptions {
   reportBuilder?: ReportBuilder;
   trafficFactory?: (store: ArtifactStore, attemptId: string, device: Device, driver: Driver, project: Project, scenario?: Scenario) => TrafficProvider;
   secretResolver?: (name:string,project:Project)=>string|undefined;
-  model?: ExplorationModel & Partial<ObservationReviewer>;
+  model?: ExplorationModel & Partial<ObservationReviewer&ObservationQuerier>;
 }
 
 export class RunCoordinator {
@@ -692,7 +700,7 @@ export class RunCoordinator {
   private readonly reportBuilder: ReportBuilder;
   private readonly trafficFactory?: RunCoordinatorOptions['trafficFactory'];
   private readonly secretResolver: NonNullable<RunCoordinatorOptions['secretResolver']>;
-  private readonly model?:ExplorationModel & Partial<ObservationReviewer>;
+  private readonly model?:ExplorationModel & Partial<ObservationReviewer&ObservationQuerier>;
   private readonly executeCode?:CodeExecutor;
   private readonly signal:AbortSignal;
   private readonly onCleanupFailure?:RunCoordinatorOptions['onCleanupFailure'];

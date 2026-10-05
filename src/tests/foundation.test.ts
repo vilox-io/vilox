@@ -322,6 +322,17 @@ await test('authored native operations reuse the current lease and expose their 
  }finally{await f.close();}
 });
 
+await test('authored observation queries use the insight port and are revalidated inside the code worker',async()=>{
+ let valid=true;const requests:any[]=[];const model:WrightModel={plan:async()=>[],decide:async()=>({status:'done',summary:'unused'}),query:async input=>{requests.push(input);return valid?{label:'Before',count:1}:{label:'Other',count:'invalid'};}};
+ const f=await fixture(()=>model);try{const module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href;
+  const config=await codeConfig(f.root,`test('placeholder',async()=>{});`);
+  await writeFile(path.join(f.root,'case.vela.mjs'),`import {test,expect,z} from ${JSON.stringify(module)};test('structured insight',async({agent,screen})=>{const value=await agent.query('Read the visible status label and count',z.object({label:z.literal('Before'),count:z.number().int().positive()}));if(value.count!==1)throw Error('wrong count');await expect(screen.getByText(value.label)).toBeVisible();});`);
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(requests.length,1);assert.equal(requests[0].instruction,'Read the visible status label and count');assert.equal('history' in requests[0],false);
+  const events=await f.store.events(result.report.tests[0]!.attempts[0]!.attemptId!);assert.ok(events.some(event=>event.type==='model_call_completed'&&(event.data as any).role==='insight'));
+  valid=false;const rejected=await runConfig(f.service,config);assert.notEqual(rejected.report.status,'passed');assert.match(rejected.report.tests[0]!.attempts[0]!.error!,/Invalid input/);
+ }finally{await f.close();}
+});
+
 await test('120 dependency-ordered cases each receive a fresh action budget without a default suite deadline',async()=>{
  const {VelaConfigSchema}=await import('../../packages/wright/dist/authoring/config.js');const configShape=VelaConfigSchema.parse({targets:[{name:'one',project:{id:'one',name:'One',platform:'android',appId:'dev.example'}}]});assert.equal(configShape.caseTimeoutMs,600000);assert.equal(configShape.suiteTimeoutMs,undefined);
  const f=await fixture();try{

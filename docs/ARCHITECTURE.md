@@ -51,7 +51,7 @@ Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试�
 | `VerdictEngine` | 先委托业务 Profile，再执行通用确定性检查 |
 | `ReportBuilder` | 汇总 verdict 并计算基线变化 |
 | Suite runner/reporters | 本地租约池、用例调度、源码 bundle、子进程 fixture、有限重试、最终结果与评测 |
-| `PlanningModel` / `ExplorationModel` / `ObservationReviewer` | 模型端口；供应商实现留在 Product 层 |
+| `PlanningModel` / `ExplorationModel` / `ObservationReviewer` / `ObservationQuerier` | 规划、动作、独立复核和只读结构化查询端口；供应商实现留在 Product 层 |
 | `TestProfile` | 业务规划、Case/Scenario 校验、检查绑定、业务判定和流量摘要端口 |
 
 规划、探索和确定性运行共用一套 `CaseExecutor` 动作路径。仓库中没有第二 runner。模型输出必须通过 Zod 合同；Driver 仍会重新观察并核对语义定位。
@@ -201,6 +201,6 @@ Responses 适配器将截图放入 `input_image`；规划与动作使用 JSON mo
 
 `DevicePool` 持有原生租约，`DeviceReservation` 明确交接给 `DeviceSession`。未交接的 reservation 可被 suite 释放；已经交接而清理失败的租约只能由其 owner 处理，suite 的 finally 不能越权解锁。
 
-`src/model-transport.ts` 只处理供应商 HTTP、原生图片与完成性；`src/model.ts` 共用规划/执行/复核提示及领域校验，再按角色组合模型。Wright 的 model port 不依赖 OpenAI/Anthropic/Gemini。`reasoningEffort` 仅传给 Responses，其它协议明确拒绝，不做未经证实的思考等级映射。
+`src/model-transport.ts` 只处理供应商 HTTP、原生图片与完成性；`src/model.ts` 共用规划/执行/复核/查询提示及领域校验，再按 planner、actor、reviewer、insight 角色组合模型。Wright 的 model port 不依赖 OpenAI/Anthropic/Gemini。结构化 query 的 JSON Schema 发送给模型，原始 Zod schema 留在代码 Worker 做最终解析。`reasoningEffort` 仅传给 Responses，其它协议明确拒绝，不做未经证实的思考等级映射。
 
 `src/report-trace.ts` 从同一次 attempt / evidence 组装引用；`report-export.ts` 复制已拥有的证据并生成离线 HTML、JSON 与 hash 清单。导出目录必须不存在，避免覆盖旧证据。`authoring/evaluation.ts` 独立比较预声明 ground truth；不会把模型自述、低测试数量或单轮通过当成竞争力证据。
