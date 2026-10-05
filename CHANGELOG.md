@@ -2,6 +2,51 @@
 
 All notable changes to Vela are documented here.
 
+## Unreleased — foundation correction
+
+- Journal native process startup and confirmed close for WDA/iproxy and recording
+  subprocesses. Recover simulator WDA through its per-run authenticated shutdown
+  endpoint; never signal a PID obtained only from persisted metadata.
+- Validate the same four Demo flows across Android, iOS and HarmonyOS simulators,
+  including cancellation/fixture cleanup and subsequent device reuse.
+- Wait for Harmony's acknowledged focus transition by observing the same target,
+  without repeating click or text mutations.
+- Preserve completed case verdicts when a later case is inconclusive; retain
+  run-level infrastructure errors separately.
+- Replace timestamp-invalid raw H.264 remuxing with native Android MP4 recording
+  and confirm recorder exit before reading the file (one segment up to 180 s).
+
+- Persist session resource cleanup and retain device leases after an owner exits.
+  Reconcile abandoned ownership through the existing status/cleanup entry points;
+  release only with complete resource evidence, never by PID disappearance alone.
+- Persist proxy allocation intent before ADB; preserve unknown allocations and
+  replaced reverse routes. Keep failed cleanup evidence writes retryable.
+- Exercise SIGKILL/restart recovery in isolated workspaces; unknown native
+  resources remain quarantined rather than silently reused.
+
+- Execute code tests and hooks live in isolated Worker threads through the same
+  CaseExecutor as frozen plans; collection no longer executes test bodies.
+- Serialize manual session operations, retain device ownership on failed cleanup,
+  and stop further mutations after an unknown outcome.
+- Preserve target ancestry across native refresh; incomplete trees cannot prove
+  an exact element count.
+- Preserve setup/cleanup failures in suite results and wait for all workers before
+  closing the owning Service.
+- Add typed test-scoped fixtures with explicit dependencies, reverse teardown,
+  file-local hooks and bounded cleanup. Keep code cleanup distinct from device
+  cleanup; clean retries recreate fixtures and rerun blocked dependents.
+- Cancel runs, suites and explorations through one operation registry; stop queued
+  work and retries while draining native operations. Expose `vela status`.
+- Share bounded semantic/image observations between actor and reviewer. Add
+  `agent.check` with separate review context, evidence binding and inconclusive
+  results when evidence is missing, suppressed, mismatched or invalid.
+- Validate the real Responses SDK protocol using a local HTTP server. Keep
+  recursive domain JSON validation outside vendor strict output schemas.
+- Validate replay preconditions before each action; retain completed actions on
+  stale replay. Protect registered secret text and stop screenshots after fill.
+- Android helper revision 26 makes the explicit sensitive-fill path reachable.
+  Harmony sensitive fill is explicitly unsupported pending native verification.
+
 ## 1.0.0 - 2026-10-04
 
 - Established VelaWright as the single public intelligent testing API with

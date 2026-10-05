@@ -53,7 +53,8 @@ function App() {
     const [state, currentDevices] = await Promise.all([call<Workspace>('workspace.state'), call<Device[]>('devices')]);
     setWorkspace(state);
     setDevices(currentDevices);
-    setPlanId(value => value || state.plans[0]?.id || '');
+    const plans=state.plans.filter(plan=>plan.cases.every((testCase:any)=>testCase.mode!=='code'));
+    setPlanId(value => plans.some(plan=>plan.id===value)?value:plans[0]?.id??'');
     setDeviceId(value => value || currentDevices.find(item => item.status === 'device')?.id || '');
     if (state.projects[0]) setProject((value: any) => value.id === initialProject.id ? state.projects[0] : value);
   };
@@ -66,7 +67,8 @@ function App() {
     finally { setBusy(''); }
   };
   const readyDevices = useMemo(() => devices.filter(device => device.status === 'device'), [devices]);
-  const selectedPlan = workspace?.plans.find((candidate: any) => candidate.id === planId);
+  const plannedRuns=workspace?.plans.filter(plan=>plan.cases.every((testCase:any)=>testCase.mode!=='code'))??[];
+  const selectedPlan = plannedRuns.find((candidate: any) => candidate.id === planId);
   const runDevices = readyDevices.filter(device => !selectedPlan || device.platform === selectedPlan.project.platform);
   const runScenarios = workspace?.scenarios.filter((scenario: any) => !selectedPlan || scenario.projectId === selectedPlan.projectId) ?? [];
 
@@ -127,7 +129,7 @@ function App() {
       {tab === 'overview' && <>
         <section className="metrics">
           <article><b>{workspace?.projects.length ?? 0}</b><span>项目</span></article>
-          <article><b>{workspace?.plans.length ?? 0}</b><span>冻结方案</span></article>
+          <article><b>{plannedRuns.length}</b><span>冻结方案</span></article>
           <article><b>{workspace?.explorations.length ?? 0}</b><span>智能探索</span></article>
           <article><b>{workspace?.attempts.length ?? 0}</b><span>运行</span></article>
           <article><b>{workspace?.reports.length ?? 0}</b><span>报告</span></article>
@@ -211,7 +213,7 @@ function App() {
 
       {tab === 'run' && <div className="two-col">
         <section className="panel form"><div className="panel-title"><h2>运行配置</h2><span>一个 RunSpec 对应一个平台和设备</span></div>
-          <label>测试方案<select value={planId} onChange={event => setPlanId(event.target.value)}>{workspace?.plans.map((plan: any) => <option key={plan.id} value={plan.id}>{plan.title} · {plan.id}</option>)}</select></label>
+          <label>测试方案<select value={planId} onChange={event => setPlanId(event.target.value)}>{plannedRuns.map((plan: any) => <option key={plan.id} value={plan.id}>{plan.title} · {plan.id}</option>)}</select></label>
           <label>设备<select value={runDevices.some(device => device.id === deviceId) ? deviceId : ''} onChange={event => setDeviceId(event.target.value)}><option value="">请选择同平台设备</option>{runDevices.map(device => <option key={device.id} value={device.id}>{device.name} · {device.platform}</option>)}</select></label>
           <label>Fixture 场景<select value={runScenarios.some(scenario => scenario.id === scenarioId) ? scenarioId : ''} onChange={event => {setScenarioId(event.target.value); if (event.target.value) setCaptureNetwork(true);}}><option value="">无</option>{runScenarios.map((scenario: any) => <option key={scenario.id} value={scenario.id}>{scenario.name}</option>)}</select></label>
           <label className="check"><input type="checkbox" checked={captureNetwork} onChange={event => setCaptureNetwork(event.target.checked)}/>采集网络（当前仅 Android）</label>

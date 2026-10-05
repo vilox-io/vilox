@@ -7,7 +7,7 @@ import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { Element } from './contracts.js';
 
 interface Transport { adb(args: string[], timeout?: number): Promise<Buffer>; shell(args: string[], timeout?: number): Promise<Buffer>; }
-export const SUPPORTED_COLLECTOR_REVISION=25;
+export const SUPPORTED_COLLECTOR_REVISION=26;
 export interface TreeSnapshot { unlocked?: boolean; visibilityModel?: 'per-node'|'ancestor-clipped'; collectorTimings?: Record<string,number>; treeComplete?: boolean; treeScope?: string; raw: string; format: 'json'|'xml'; source: string; elements?: Element[]; warnings: string[]; deviceState?: { appId: string; width: number; height: number; rotation: number; snapshotId: string; capturedAtMs: number }; }
 
 const bool = (value: unknown): boolean|undefined => value === true || value === 'true' || value === 1 ? true : value === false || value === 'false' || value === 0 ? false : undefined;

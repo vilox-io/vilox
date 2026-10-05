@@ -1,4 +1,5 @@
-import {spawn,execFile} from 'node:child_process';
+import {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
+import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdir,stat,lstat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
@@ -8,7 +9,6 @@ import type {CaptureSink} from './contracts.js';
 import {id} from './identity.js';
 
 const exec=promisify(execFile);
-const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 
 export async function iosSimulatorAppInstalled(deviceId:string,bundleId:string){
   if(!/^[A-Za-z0-9.-]+$/.test(bundleId))throw new Error('iOS Bundle ID 无效');
@@ -47,17 +47,16 @@ export async function iosSimulatorRuntimeContext(deviceId:string){
 }
 
 /** Simulator-only media capture; all UI control goes through IosDriver/WDA. */
-export async function startIosSimulatorCapture(deviceId:string,store:CaptureSink,runId:string){
+export async function startIosSimulatorCapture(deviceId:string,store:CaptureSink,runId:string,ownership?:DeviceOwnership){
   const relative=`artifacts/${runId}/${id('recording')}.mp4`,local=store.file(relative);
   await mkdir(path.dirname(local),{recursive:true,mode:0o700});
-  const video=spawn('xcrun',['simctl','io',deviceId,'recordVideo','--codec=h264','--force',local],{stdio:['ignore','ignore','pipe']});
+  const owned=await OwnedNativeProcess.start('xcrun',['simctl','io',deviceId,'recordVideo','--codec=h264','--force',local],{stdio:['ignore','ignore','pipe']},ownership,'simulator_video');
+  const video=owned.child;
   let error='';video.on('error',e=>{error=e.message});video.stderr?.on('data',chunk=>{error=(error+chunk.toString()).slice(-1000);});
   try{await store.event(runId,'capture_started',{source:'simctl',recordingLimitSeconds:null});}
-  catch(cause){video.kill('SIGTERM');throw cause;}
+  catch(cause){await owned.stop();throw cause;}
   return async()=>{
-    if(video.exitCode===null)video.kill('SIGINT');
-    if(video.exitCode===null)await Promise.race([new Promise<void>(resolve=>video.once('exit',()=>resolve())),sleep(5000)]);
-    if(video.exitCode===null&&video.signalCode===null){video.kill('SIGKILL');await store.event(runId,'capture_warning',{message:'Recording did not close within deadline',evidenceMissing:'video_end'});return[];}
+    await owned.stop('SIGINT',5000);
     try{const size=(await stat(local)).size;if(size<32)throw new Error('empty recording');await store.event(runId,'video_coverage',{path:relative,bytes:size});return[relative];}
     catch(cause){await store.event(runId,'capture_warning',{message:error||String(cause),evidenceMissing:'video'});return[];}
   };

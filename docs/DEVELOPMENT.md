@@ -48,7 +48,7 @@ node dist/cli.js profiles --home /tmp/vela-acceptance
 node dist/cli.js doctor --home /tmp/vela-acceptance
 ```
 
-MCP 启动后应列出 15 个工具，并至少验证：
+MCP 启动后应列出 17 个工具，并至少验证：
 
 - `vela_profiles` 只返回已安装的业务 Profile；Wright Core 不作为 Profile 返回；
 - `vela_test` 通过同一 runner、Service 和 Device 执行 `.vela.ts`；
@@ -56,13 +56,19 @@ MCP 启动后应列出 15 个工具，并至少验证：
 - `vela_plan` 可冻结显式用例；
 - `vela_explore` 只接受配置了模型的项目；
 - `vela_freeze` 拒绝空、失败或未清理的探索；
-- `vela_run` 使用同一 Service 与 Wright 执行引擎。
+- `vela_run` 使用同一 Service 与 Wright 执行引擎；
+- `vela_state` 返回 run/suite/exploration 活动 ID，`vela_cancel` 停止后续派发并等待原生清理；
+- 代码 fixture 清理失败时报告 `codeCleanup: failed`，不得因设备已释放而重试。
 
-离线探索验收可注入脚本模型，验证动作 Guard 与 Freeze 合同，不需要外部模型凭据。配置模型后的在线推理应作为单独证据报告。
+离线探索验收可注入脚本模型，验证动作 Guard 与 Freeze 合同，不需要外部模型凭据。本地 HTTP Responses 测试覆盖真实 SDK 序列化、图像输入和复核格式；它不证明模型识别正确。配置模型后的在线推理应作为单独证据报告。
+
+资源恢复验收使用独立测试工作空间和锁目录，实际启动子进程并 SIGKILL，再通过新 Service 读取持久记录和调用 cleanup。覆盖清理完成后的释放、活动原生资源继续阻止、未知端口分配、映射被替换、落盘失败重试及跨工作空间拒绝。ADB/设备设置由受控 transport 模拟；这些结果不等于三端真机故障恢复验收。
 
 ## 三端 Demo
 
 Android、iOS、HarmonyOS Demo 都使用 `dev.vela.demo`，界面和能力一致：文本输入与实时回显、提交与结果回读、点击计数、12 行滚动列表。
+
+当前三端统一验收包含输入提交、文本替换与清空、计数器、末项滚动定位；取消验收需让三个目标都到达观察断言屏障，再取消 suite，检查 fixture 与设备清理后重跑。录像应检查媒体帧和时间戳，不能只检查文件存在。
 
 稳定语义标识：
 

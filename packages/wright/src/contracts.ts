@@ -180,6 +180,7 @@ export const CheckSchema = z.object({
     if (check.expected !== undefined && typeof check.expected !== 'string') context.addIssue({code: 'custom', path: ['expected'], message: 'Text checks require a string expected value'});
     if (!['equals', 'contains', 'absent'].includes(check.operator)) context.addIssue({code: 'custom', path: ['operator'], message: 'Text checks require a text operator'});
   }
+  if(check.kind==='visual'&&(typeof check.expected!=='string'||!check.expected.trim()||check.operator!=='equals'))context.addIssue({code:'custom',path:['expected'],message:'Visual checks require an explicit expected statement and equals'});
   if (check.kind === 'ui_element' && !check.elementSelector) context.addIssue({code: 'custom', path: ['elementSelector'], message: 'UI element checks require a selector'});
   if (check.kind === 'ui_element' && check.expected !== undefined && typeof check.expected !== 'boolean') context.addIssue({code: 'custom', path: ['expected'], message: 'Element checks require a boolean expected value'});
   if (check.kind === 'ui_locator' && (!check.elementSelector || !check.locatorProperty)) context.addIssue({code: 'custom', message: 'Locator checks require a locator and property'});
@@ -261,6 +262,8 @@ export const CaseSchema = z.object({
   id: Identifier,
   title: z.string().min(1),
   goal: z.string().min(1),
+  mode: z.enum(['plan','code']).default('plan'),
+  codeHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   platform: Platform.optional(),
   profileData: JsonValue.optional(),
   tags: z.array(Identifier).max(40).default([]),
@@ -268,11 +271,13 @@ export const CaseSchema = z.object({
   source: z.object({file: z.string().min(1), line: z.number().int().positive(), column: z.number().int().positive()}).strict().optional(),
   preconditions: z.array(z.string().min(1)).default([]),
   constraints: z.array(z.string().min(1)).default([]),
-  steps: z.array(TestStepSchema).min(1).max(200),
-  checks: z.array(CheckSchema).min(1).max(200),
+  steps: z.array(TestStepSchema).max(200),
+  checks: z.array(CheckSchema).max(200),
   sourceIds: z.array(z.string()).default([]),
   unresolved: z.array(z.string()).default([]),
 }).strict().superRefine((testCase, context) => {
+  if(testCase.mode==='plan'&&(!testCase.steps.length||!testCase.checks.length))context.addIssue({code:'custom',message:'A frozen plan case requires steps and checks'});
+  if(testCase.mode==='code'&&(!testCase.source||testCase.steps.length||testCase.checks.length))context.addIssue({code:'custom',message:'A code case requires a source and records actions and checks during execution'});
   const stepIds = new Set<string>();
   if (new Set(testCase.tags).size !== testCase.tags.length) context.addIssue({code: 'custom', path: ['tags'], message: 'Duplicate tag'});
   if (new Set(testCase.dependsOn).size !== testCase.dependsOn.length || testCase.dependsOn.includes(testCase.id)) context.addIssue({code: 'custom', path: ['dependsOn'], message: 'Invalid case dependency'});
@@ -473,6 +478,7 @@ export const CaseResultSchema = z.object({
   checks: z.array(CheckResultSchema),
   error: z.string().optional(),
   outcome: z.literal('action_unknown').optional(),
+  codeCleanup:z.enum(['complete','failed','unknown']).optional(),
 }).strict();
 export type CaseResult = z.infer<typeof CaseResultSchema>;
 export interface RunEvent {id: string; at: string; type: string; data: unknown}

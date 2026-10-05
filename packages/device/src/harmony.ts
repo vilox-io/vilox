@@ -93,6 +93,7 @@ export class HarmonyDriver implements Driver {
   return{...tree,elements:semantic?tree.elements:[],treeComplete:semantic&&tree.treeComplete===true,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:semantic?JSON.stringify({elements:tree.elements}):'',treeFormat:'json',treeSource:this.control.source,treeScope:semantic?'visible-merged-windows':'screenshot-only',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
  }
  private async fill(target:Element,fresh:Observation,text:string,sensitive=false){
+  if(sensitive)throw new ActionRejectedError('Harmony sensitive fill is unsupported until a native secret input contract is available');
   if(!sensitive&&target.textAvailable===false)throw new ActionRejectedError('Harmony native input value is unavailable');
   if(target.editable===false||!(target.editable===true||['TextInput','TextArea','Search'].includes(target.className)))throw new ActionRejectedError('Input requires an editable field');
   if(target.password&&!sensitive)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');
