@@ -63,6 +63,7 @@ const iosRoles: Record<string, DeviceRole> = {
 };
 
 const harmonyRoles: Record<string, DeviceRole> = {
+  Scroll: 'list',
   Button: 'button',
   ImageButton: 'button',
   TextInput: 'textbox',

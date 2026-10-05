@@ -17,6 +17,7 @@ import android.widget.TextView;
 
 public final class MainActivity extends Activity {
     private int taps;
+    private int confirmations;
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
@@ -63,6 +64,10 @@ public final class MainActivity extends Activity {
         subtitle.setTextSize(15);
         subtitle.setTextColor(Color.rgb(102, 112, 133));
         subtitle.setContentDescription("vela-subtitle");
+
+        Button nested = add(content, new Button(this), 12);
+        nested.setText("Nested lists");nested.setAllCaps(false);nested.setContentDescription("vela-open-lists");
+        nested.setOnClickListener(view -> showLists(scroll));
 
         EditText input = add(content, new EditText(this), 22);
         input.setHint("Enter test text");
@@ -113,6 +118,16 @@ public final class MainActivity extends Activity {
         counter.setContentDescription("vela-counter");
         counter.setOnClickListener(view -> counter.setText("Tap count: " + (++taps)));
 
+        TextView dialogResult=add(content,new TextView(this),12);dialogResult.setText("Dialog confirmations: 0");dialogResult.setContentDescription("vela-dialog-result");
+        Button dialog=add(content,new Button(this),8);dialog.setText("Open dialog");dialog.setAllCaps(false);dialog.setContentDescription("vela-open-dialog");
+        dialog.setOnClickListener(view->{
+            android.app.AlertDialog shown=new android.app.AlertDialog.Builder(this).setTitle("Confirm action")
+                .setMessage("The page stays unchanged until confirmation.").setNegativeButton("Cancel",(d,which)->{})
+                .setPositiveButton("Confirm",(d,which)->dialogResult.setText("Dialog confirmations: "+(++confirmations))).show();
+            shown.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setAllCaps(false);
+            shown.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setAllCaps(false);
+        });
+
         TextView section = add(content, new TextView(this), 26);
         section.setText("Scrollable fixtures");
         section.setTextSize(18);
@@ -129,5 +144,30 @@ public final class MainActivity extends Activity {
             row.setContentDescription("vela-row-" + index);
         }
         setContentView(scroll);
+    }
+
+    private void showLists(ScrollView main) {
+        ScrollView outer = new ScrollView(this);outer.setContentDescription("vela-nested-page");
+        LinearLayout content = new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(20),dp(20),dp(20),dp(20));outer.addView(content);
+        Button back=add(content,new Button(this),0);back.setText("Back");back.setContentDescription("vela-close-lists");back.setOnClickListener(view->setContentView(main));
+        TextView title=add(content,new TextView(this),12);title.setText("Independent lists");title.setTextSize(24);
+        LinearLayout columns=add(content,new LinearLayout(this),20);columns.setOrientation(LinearLayout.HORIZONTAL);
+        for(String side:new String[]{"left","right"}){
+            android.widget.ListView pane=new android.widget.ListView(this);pane.setContentDescription("vela-pane-"+side);pane.setDividerHeight(dp(4));
+            pane.setOnTouchListener((view,event)->{if(event.getActionMasked()==android.view.MotionEvent.ACTION_DOWN)view.getParent().requestDisallowInterceptTouchEvent(true);return false;});
+            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(280),1);size.setMargins(dp(4),0,dp(4),0);columns.addView(pane,size);
+            pane.setAdapter(new android.widget.BaseAdapter(){
+                public int getCount(){return 80;}
+                public Object getItem(int index){return index;}
+                public long getItemId(int index){return index;}
+                public boolean hasStableIds(){return true;}
+                public android.view.View getView(int index,android.view.View recycled,ViewGroup parent){
+                    TextView row=recycled instanceof TextView?(TextView)recycled:new TextView(MainActivity.this);
+                    row.setText("Repeated row "+index);row.setTextSize(14);row.setPadding(dp(8),dp(18),dp(8),dp(18));row.setContentDescription("vela-"+side+"-row-"+index);row.setBackground(background(Color.WHITE,8,Color.LTGRAY));return row;
+                }
+            });
+        }
+        TextView footer=add(content,new TextView(this),24);footer.setText("Each list scrolls independently.");footer.setPadding(0,0,0,dp(400));
+        setContentView(outer);
     }
 }

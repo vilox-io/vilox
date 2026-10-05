@@ -57,3 +57,9 @@ contracts rather than model quality.
 ```sh
 npm run benchmark:replay -- --output vela-replay-benchmark.json
 ```
+
+The benchmark also supplies an App identity with version metadata but no
+verified content identity. Fallback execution calls the actor again; strict
+replay must reject with zero model calls and zero actions. This prevents a
+version string or one launcher executable hash from authorizing reuse of an
+unverified installed bundle.

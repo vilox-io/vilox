@@ -5,6 +5,7 @@ import type {HarmonyControl} from './harmony-control.js';
 import type {Driver} from './driver.js';
 import {ActionSchema,type Device,type Element,type Observation,type Action,type CaptureSink} from './contracts.js';
 import {ActionRejectedError,ObservationUnavailableError} from './errors.js';
+import {resolveScroll} from './scroll.js';
 import {resolveFresh} from './target.js';
 import {targetRect} from './viewport.js';
 import {roleFor} from './roles.js';
@@ -117,13 +118,14 @@ export class HarmonyDriver implements Driver {
   if(after.appId!==fresh.appId||result.length!==1||result[0]!.textAvailable===false||result[0]!.text!==text)throw Error('Harmony input readback mismatch; no replay');
  }
  async act(input:Action,observed:Observation){
-  const action=ActionSchema.parse(input);
+  let action=ActionSchema.parse(input);
   if(action.type==='observe')return;
-  if(action.type==='wait'){await new Promise(r=>setTimeout(r,action.milliseconds));return;}
+  if(action.type==='wait'){const milliseconds=action.milliseconds;await new Promise(r=>setTimeout(r,milliseconds));return;}
   if(action.observationId!==observed.id||observed.deviceId!==this.device.id||Date.now()-Date.parse(observed.at)>30000)throw new ActionRejectedError('Stale or foreign observation');
   const fresh=await this.observe({screenshot:action.type==='tap_point'});
   if(action.type==='switch_context'){if(fresh.appId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');return;}
   if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('App or display geometry changed');
+  if(action.type==='scroll')action=resolveScroll(action,observed,fresh);
   if('elementId' in action){
    const target=observed.elements.find(e=>e.id===action.elementId);if(!target)throw new ActionRejectedError('Unknown element');
    const chosen=resolveFresh(target,observed,fresh),rect=targetRect(chosen,fresh)!;

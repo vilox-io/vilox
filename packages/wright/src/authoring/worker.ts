@@ -32,7 +32,7 @@ async function execute(input:{requestId:number;testId:string;codeHash:string;dea
 }
 port.on('message',message=>{
  if(message.type==='cancel'){controller.abort(new Error(message.reason??'Run cancelled'));return;}
- if(message.type==='result'){const waiter=pending.get(message.id);if(!waiter)return;pending.delete(message.id);message.error?waiter.reject(new Error(message.error)):waiter.resolve(message.value);return;}
+ if(message.type==='result'){const waiter=pending.get(message.id);if(!waiter)return;pending.delete(message.id);if(message.error){const detail=message.error;waiter.reject(Object.assign(new Error(detail.message),{code:detail.code,diagnostic:detail.diagnostic,...(detail.dispatched===false?{dispatched:false}:{})}));}else waiter.resolve(message.value);return;}
  if(message.type==='execute'){void execute(message);return;}
  if(message.type==='close'){void(async()=>{if(busy)throw Error('Cannot close an executing worker');closing=true;await closeScopes();sourceBundle?.close();port.postMessage({type:'closed'});})().catch(error=>port.postMessage({type:'close-failed',...failure(error)}));}
 });

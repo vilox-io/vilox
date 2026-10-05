@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import {execFile as callback} from 'node:child_process';
+import {mkdtemp,mkdir,writeFile} from 'node:fs/promises';
+import {parseArgs,promisify} from 'node:util';
+import {setTimeout as pause} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
+import path from 'node:path';
+import {Client} from '@modelcontextprotocol/sdk/client/index.js';
+import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
+import {startServer} from '../dist/server.js';
+import {runtimeIdentity} from '../dist/runtime-identity.js';
+
+const exec=promisify(callback),root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const {values}=parseArgs({options:{target:{type:'string',multiple:true},output:{type:'string'},'hdc-path':{type:'string'}}});
+const targets=(values.target??[]).map(value=>{const split=value.indexOf('=');return{platform:value.slice(0,split),id:value.slice(split+1)};});
+assert.deepEqual(targets.map(t=>t.platform).sort(),['android','harmony','ios'],'Provide exactly --target android=ID --target ios=ID --target harmony=ID');
+assert.ok(targets.every(t=>t.id&&!t.id.startsWith('-')));
+process.env.VELA_DEVICE_ASSETS??=path.join(root,'bin');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
+if(values['hdc-path'])process.env.VELA_HDC_PATH=path.resolve(values['hdc-path']);
+const parent=path.resolve(values.output??path.join(root,'output/device-acceptance'));await mkdir(parent,{recursive:true});
+const output=await mkdtemp(path.join(parent,'run-')),workspace=path.join(output,'workspace');
+const owner=await startServer(workspace),client=new Client({name:'vela-device-acceptance',version:'1.0.0'}),transport=new StdioClientTransport({command:process.execPath,args:[path.join(root,'dist/cli.js'),'mcp','--home',workspace],cwd:root,env:process.env,stderr:'pipe'});
+const evidence={buildId:await runtimeIdentity(),output,workspace,targets,phases:[]};
+const save=()=>writeFile(path.join(output,'acceptance.json'),JSON.stringify(evidence,null,2));
+const phase=(name,data)=>{evidence.phases.push({name,at:new Date().toISOString(),...data});console.log(JSON.stringify({phase:name,...data}));};
+const call=async(name,args={})=>{const result=await client.callTool({name,arguments:args},undefined,{timeout:600000});if(result.isError)throw new Error(`${name}: ${JSON.stringify(result.structuredContent)}`);return result.structuredContent;};
+const cli=async(...args)=>JSON.parse((await exec(process.execPath,[path.join(root,'dist/cli.js'),...args,'--home',workspace],{cwd:root,env:process.env,timeout:120000,maxBuffer:16*1024*1024})).stdout);
+const config=async(name,testDir)=>{const file=path.join(output,name+'.config.mjs');await writeFile(file,'export default '+JSON.stringify({testDir,workers:3,retries:0,reporters:['json','junit','html'],outputDir:path.join(output,name),targets:targets.map(t=>({name:t.platform,device:{id:t.id,kind:'simulator'},project:{id:'acceptance-'+t.platform,name:'Vela Demo '+t.platform,platform:t.platform,appId:'dev.vela.demo'}}))})+';\n');return file;};
+const clean=state=>{assert.equal(state.activeOperations.length,0);assert.equal(state.pendingCleanup.length,0);assert.equal(state.pendingRecovery.devices.length,0);assert.equal(state.pendingRecovery.proxies.length,0);};
+let running;
+try{
+ await client.connect(transport);
+ const tools=await client.listTools();assert.equal(tools.tools.length,19);
+ const state=await call('vela_state'),profiles=await call('vela_profiles'),inventory=await call('vela_devices'),doctor=await call('vela_doctor');clean(state);
+ for(const target of targets)assert.ok(inventory.result.some(d=>d.id===target.id&&d.platform===target.platform&&d.kind==='simulator'&&d.status==='device'),`Target must be the specified ready simulator: ${target.id}`);
+ await writeFile(path.join(output,'preflight.json'),JSON.stringify({state,profiles,inventory,doctor},null,2));phase('preflight',{tools:tools.tools.length});
+ const mainConfig=await config('demo',path.join(root,'examples/wright/tests')),listed=await cli('list','--config',mainConfig);assert.ok(listed.some(t=>t.tags.includes('scope'))&&listed.some(t=>t.tags.includes('dialog')));
+ const suite=await call('vela_test',{config:mainConfig});await writeFile(path.join(output,'suite.json'),JSON.stringify(suite,null,2));
+ phase('three-platform-demo',{summary:suite.report.summary});assert.equal(suite.report.status,'passed',suite.text);
+ const reports=[...new Set(suite.report.tests.flatMap(t=>t.attempts.map(a=>a.reportId)))];
+ for(const id of reports){const trace=await call('vela_report',{id,trace:true});assert.ok(trace.rows.some(row=>row.type==='action_intent'&&row.data.action?.type==='scroll'));assert.ok(trace.checks.some(check=>check.evidence.length));const exported=await cli('report',id,'--output',path.join(output,'exports',id)),verified=await cli('verify-report',exported.directory);assert.equal(verified.verified,true);}
+ phase('cli-mcp-report-contract',{collected:listed.length,reports:reports.length,verified:true});clean(await call('vela_state'));
+
+ const guards=path.join(output,'guard-tests');await mkdir(guards);await writeFile(path.join(guards,'modal.vela.mjs'),`import {test,expect} from '@vela/wright';
+test('Reject interaction behind a native dialog',async({screen,testInfo})=>{
+ const opener=screen.getByTestId('vela-open-dialog');await opener.scrollIntoViewIfNeeded({timeoutMs:20000});await opener.tap();await expect(screen.getByText('Confirm')).toBeVisible();
+ await testInfo.attach('guard-ready',{contentType:'text/plain',body:'dialog visible'});await screen.getByTestId('vela-counter').tap({timeoutMs:500});
+});\n`);
+ const guard=await call('vela_test',{config:await config('guards',guards)});await writeFile(path.join(output,'guards.json'),JSON.stringify(guard,null,2));
+ for(const test of guard.report.tests)for(const attempt of test.attempts){assert.equal(attempt.cleanup,'complete');assert.equal(attempt.codeCleanup,'complete');assert.equal(attempt.verdict,'inconclusive');const trace=await call('vela_report',{id:attempt.reportId,trace:true}),barrier=trace.rows.findIndex(row=>row.type==='test_attachment'&&row.data.name==='guard-ready');assert.ok(barrier>=0);const rejected=trace.rows.slice(barrier).find(row=>row.type==='test_operation_failed');assert.equal(rejected?.data.code,'TARGET_NOT_READY');assert.equal(rejected.data.dispatched,false);assert.ok(rejected.eventId&&rejected.data.diagnostic);assert.equal(trace.rows.slice(barrier).some(row=>row.type==='action_intent'||row.type==='action_unknown'),false,'A covered target must be rejected before native dispatch');}
+ phase('native-dialog-guards',{verified:true,targets:targets.length});clean(await call('vela_state'));
+
+ const cancellation=path.join(output,'cancel-tests');await mkdir(cancellation);await writeFile(path.join(cancellation,'cancel.vela.mjs'),`import {test,afterEach} from '@vela/wright';
+afterEach(async({testInfo})=>{await testInfo.attach('cancel-teardown',{contentType:'text/plain',body:'teardown complete'});});
+test('Cancellation waits for native readiness',async({device,testInfo,signal})=>{await device.observe();await testInfo.attach('cancel-ready',{contentType:'text/plain',body:'ready'});await new Promise((resolve,reject)=>{if(signal.aborted)reject(signal.reason);else signal.addEventListener('abort',()=>reject(signal.reason),{once:true});});});\n`);
+ running=call('vela_test',{config:await config('cancellation',cancellation)});void running.catch(()=>{});
+ const deadline=Date.now()+120000;let operation;
+ for(;;){const current=await call('vela_state');operation=current.activeOperations.find(item=>item.kind==='suite');const runs=current.activeOperations.filter(item=>item.kind==='run'),attempts=current.attempts.filter(attempt=>runs.some(run=>run.id===attempt.specId));if(attempts.length===3){const events=await Promise.all(attempts.map(attempt=>owner.service.call('run.events',{id:attempt.id})));if(events.every(rows=>rows.some(row=>row.type==='test_attachment'&&row.data.name==='cancel-ready')))break;}if(Date.now()>=deadline)throw new Error('All three targets did not reach the cancellation barrier');await pause(250);}
+ await call('vela_cancel',{id:operation.id});const cancelled=await running;running=undefined;await writeFile(path.join(output,'cancelled.json'),JSON.stringify(cancelled,null,2));
+ assert.notEqual(cancelled.report.status,'passed');for(const test of cancelled.report.tests)for(const attempt of test.attempts){assert.equal(attempt.cleanup,'complete');assert.equal(attempt.codeCleanup,'complete');const trace=await call('vela_report',{id:attempt.reportId,trace:true});assert.ok(trace.rows.some(row=>row.type==='test_attachment'&&row.data.name==='cancel-teardown'));}clean(await call('vela_state'));phase('three-platform-cancellation',{verified:true});
+ const reopened=await call('vela_test',{config:await config('reuse',path.join(root,'examples/wright/tests')),grep:'计数器'});assert.equal(reopened.report.summary.passed,3);clean(await call('vela_state'));phase('reuse-after-cancellation',{passed:3});
+ evidence.status='passed';
+}catch(error){evidence.status='failed';evidence.error=error instanceof Error?error.message:String(error);throw error;}
+finally{
+ if(running){const state=await owner.service.call('workspace.state');for(const operation of state.activeOperations.filter(item=>item.kind==='suite'))await owner.service.call('operation.cancel',{id:operation.id});await running.catch(()=>{});}
+ try{await client.close();}finally{await owner.close();await save();}console.log(JSON.stringify({status:evidence.status,evidence:path.join(output,'acceptance.json')}));
+}

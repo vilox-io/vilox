@@ -4,6 +4,8 @@ export * from './screen-state.js';
 export {sameTargetRegion,findTargetRegion,cropPng} from './pixels.js';
 export {inside,targetGeometry,targetRect,type TargetGeometry} from './viewport.js';
 export {resolveFresh} from './target.js';
+export {scrollRect,resolveScroll} from './scroll.js';
+export {installedBundleContent,verifiedAppContent,type AppContentIdentity} from './app-content.js';
 export {DeviceLock,processExited,type DeviceLockOwner} from './lease.js';
 export {DeviceCriteriaSchema,matchDevice,type DeviceCriteria,type DeviceAllocator,type DeviceLeaseStore} from './allocator.js';
 export {wdaAvailable} from './ios-wda.js';

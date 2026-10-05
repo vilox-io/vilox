@@ -10,6 +10,7 @@ import {sameTargetRegion} from './pixels.js';
 import {AndroidWebViews,type WebViewAction} from './webview.js';
 import {AndroidForwardOwner,AndroidForwardOwnershipError} from './android-forwards.js';
 import {resolveFresh} from './target.js';
+import {resolveScroll} from './scroll.js';
 import {normalizeTree,AndroidTreeReader,HelperReadError,type AndroidScreenshot} from './android-tree.js';
 import {roleFor} from './roles.js';
 import {IosDriver,wdaAvailable,discoverPhysicalIos} from './ios-wda.js';
@@ -284,11 +285,12 @@ export class AndroidDriver implements Driver {
       const png=Buffer.from(fresh.screenshot!,'base64');
       if (!sameTargetRegion(Buffer.from(observed.screenshot,'base64'),png,action.x,action.y)) throw new ActionRejectedError('Pixel target changed; select an element or observe again');
       await this.shell(['input', 'tap', String(Math.min(observed.width-1,Math.round(action.x*observed.width))), String(Math.min(observed.height-1,Math.round(action.y*observed.height)))]);
-    } else if (action.type === 'swipe') {
+    } else if (action.type === 'swipe'||action.type==='scroll') {
       const fresh=await this.observe({screenshot:false});
       if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('Screen changed');
-      if(await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'swipe',x:Math.min(observed.width-1,action.fromX*observed.width),y:Math.min(observed.height-1,action.fromY*observed.height),x2:Math.min(observed.width-1,action.toX*observed.width),y2:Math.min(observed.height-1,action.toY*observed.height),durationMs:action.durationMs}))return;
-      const xy = [action.fromX*observed.width,action.fromY*observed.height,action.toX*observed.width,action.toY*observed.height].map(n => String(Math.round(n)));
+      const gesture=action.type==='scroll'?resolveScroll(action,observed,fresh):action;
+      if(await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'swipe',x:Math.min(observed.width-1,gesture.fromX*observed.width),y:Math.min(observed.height-1,gesture.fromY*observed.height),x2:Math.min(observed.width-1,gesture.toX*observed.width),y2:Math.min(observed.height-1,gesture.toY*observed.height),durationMs:gesture.durationMs}))return;
+      const xy = [gesture.fromX*observed.width,gesture.fromY*observed.height,gesture.toX*observed.width,gesture.toY*observed.height].map(n => String(Math.round(n)));
       await this.shell(['input', 'swipe', ...xy, String(action.durationMs)]);
     } else if (action.type === 'back') {const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');if(!await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'back'}))await this.shell(['input','keyevent','4']);}
     else if (action.type === 'type') {
