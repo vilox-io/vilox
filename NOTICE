@@ -12,7 +12,7 @@ notes are kept under vendor/WebDriverAgent.
 
 Third-party notices remain the property of their respective copyright holders.
 
-The Android helper provenance records an early internal GoblinX adaptation.
-That source and the generated helper APK must not be included in a public
-distribution until its owner approves release or the component is replaced.
-This notice does not assert redistribution rights for that internal source.
+The current Android helper transport is Vela source and the collector provenance
+is covered by the ARTEMIS notice above. Private Git history before collector
+revision 27 contains a replaced implementation adapted from an internal source;
+publish the current reviewed source snapshot, not that private history.

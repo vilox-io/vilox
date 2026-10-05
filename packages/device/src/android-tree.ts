@@ -7,7 +7,7 @@ import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { Element } from './contracts.js';
 
 interface Transport { adb(args: string[], timeout?: number): Promise<Buffer>; shell(args: string[], timeout?: number): Promise<Buffer>; }
-export const SUPPORTED_COLLECTOR_REVISION=26;
+export const SUPPORTED_COLLECTOR_REVISION=27;
 export interface TreeSnapshot { unlocked?: boolean; visibilityModel?: 'per-node'|'ancestor-clipped'; collectorTimings?: Record<string,number>; treeComplete?: boolean; treeScope?: string; raw: string; format: 'json'|'xml'; source: string; elements?: Element[]; warnings: string[]; deviceState?: { appId: string; width: number; height: number; rotation: number; snapshotId: string; capturedAtMs: number }; }
 
 const bool = (value: unknown): boolean|undefined => value === true || value === 'true' || value === 1 ? true : value === false || value === 'false' || value === 0 ? false : undefined;
@@ -78,10 +78,13 @@ export class AndroidTreeReader {
   }
   private async exchange(request: string) {
     if (!this.forward) { const port = (await this.transport.adb(['forward','tcp:0','localabstract:vela_a11y_v1'])).toString().trim(); if (!/^\d+$/.test(port)) throw Error('Invalid helper forward port'); this.forward = 'tcp:' + port; this.forwardSocket = 'vela_a11y_v1'; }
+    const requestBytes=Buffer.from(request,'utf8');if(requestBytes.length<2||requestBytes.length>32*1024)throw Error('Helper request size is invalid');const header=Buffer.alloc(4);header.writeUInt32BE(requestBytes.length);
     const text = await new Promise<string>((resolve,reject) => {
-      const socket = createConnection({ host: '127.0.0.1', port: Number(this.forward!.slice(4)) }); let data = '', done = false;
-      const end = (error?: Error) => { if (done) return; done = true; socket.destroy(); error ? reject(error) : resolve(data.split('\n')[0]!); };
-      socket.setEncoding('utf8'); socket.setTimeout(6500, () => end(Error('Helper response timeout'))); socket.on('error', end); socket.on('connect', () => socket.write(request + '\n')); socket.on('data', chunk => { data += chunk; if (Buffer.byteLength(data) > 8 * 1024 * 1024) end(Error('Helper tree too large')); else if (data.includes('\n')) end(); }); socket.on('end', () => end(new HelperTransportError(Buffer.byteLength(data))));
+      const socket = createConnection({ host: '127.0.0.1', port: Number(this.forward!.slice(4)) });let chunks:Buffer[]=[],received=0,expected:number|undefined,done=false;
+      const end = (error?: Error,value?:string) => { if (done) return; done = true; socket.destroy(); error ? reject(error) : resolve(value!); };
+      socket.setTimeout(6500, () => end(Error('Helper response timeout')));socket.on('error', end);socket.on('connect',()=>socket.write(Buffer.concat([header,requestBytes])));
+      socket.on('data',(chunk:Buffer)=>{chunks.push(Buffer.from(chunk));received+=chunk.length;if(received>8*1024*1024+4){end(Error('Helper tree too large'));return;}if(expected===undefined&&received>=4){const data=Buffer.concat(chunks,received);expected=data.readUInt32BE(0);if(expected<2||expected>8*1024*1024){end(Error('Helper response size is invalid'));return;}chunks=[data];}if(expected!==undefined&&received>=expected+4){if(received!==expected+4){end(Error('Helper response framing is invalid'));return;}const data=Buffer.concat(chunks,received);end(undefined,data.toString('utf8',4));}});
+      socket.on('end', () => end(new HelperTransportError(received)));
     }).catch(error => { if (error instanceof HelperTransportError) this.transportFailure = error; throw error; });
     return JSON.parse(text);
   }

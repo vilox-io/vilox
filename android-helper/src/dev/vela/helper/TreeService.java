@@ -14,19 +14,12 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.accessibilityservice.GestureDescription;
-import android.net.LocalServerSocket;
-import android.net.LocalSocket;
-import android.net.LocalSocketAddress;
-import android.os.Process;
 import android.os.SystemClock;
 import android.view.WindowManager;
-import android.util.Log;
 import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
@@ -38,11 +31,10 @@ import org.json.JSONObject;
 
 /** Bounded local device service. Actions require the last fresh snapshot and an explicit target. */
 public final class TreeService extends AccessibilityService {
-    private static final int COLLECTOR_REVISION = 26;
+    private static final int COLLECTOR_REVISION = 27;
     private static final String SOCKET_NAME = "vela_a11y_v1";
-    private static volatile boolean listening;
-    private static final AtomicReference<TreeService> socketOwner = new AtomicReference<>();
-    static boolean isListening() { return listening; }
+    private static final AtomicReference<TreeService> activeService = new AtomicReference<>();
+    static boolean isListening() { TreeService service=activeService.get();return service!=null&&service.endpoint!=null&&service.endpoint.isListening(); }
     static int collectorRevision() { return COLLECTOR_REVISION; }
     private volatile String lastSnapshot = "";
     private volatile long lastSnapshotAt;
@@ -88,15 +80,10 @@ public final class TreeService extends AccessibilityService {
         } finally { if(node!=null)node.recycle(); }
     }
     private volatile String lastApp = "";
-    private volatile LocalServerSocket server;
-    private volatile Thread listener;
+    private volatile DeviceEndpoint endpoint;
     private final Handler lifecycle = new Handler(Looper.getMainLooper());
-    private volatile int listenerFailures;
-    private final java.util.Set<LocalSocket> clients = ConcurrentHashMap.newKeySet();
-    private ThreadPoolExecutor connections;
-    private ScheduledExecutorService deadlines;
-    private volatile boolean running;
-    private volatile long generation;
+    private volatile int endpointFailures;
+    private final AtomicLong runtimeGeneration = new AtomicLong();
     private final AtomicLong sequence = new AtomicLong();
     private final AtomicLong eventRevision = new AtomicLong();
     private final String instance = UUID.randomUUID().toString();
@@ -124,20 +111,15 @@ public final class TreeService extends AccessibilityService {
         return new JSONObject().put("ok", true).put("collectorRevision", COLLECTOR_REVISION).put("instance", instance)
             .put("collectorTimings", collectorTimings())
             .put("lastFailurePhase", lastFailurePhase).put("lastOperationDurationMs", lastOperationDurationMs)
-            .put("connected", running && listening).put("busy", readBusy.get()).put("phase", phase)
+            .put("connected", endpoint != null && endpoint.isListening()).put("busy", readBusy.get()).put("phase", phase)
             .put("operationAgeMs", readBusy.get() ? SystemClock.elapsedRealtime()-operationStartedAt : 0);
     }
 
-    @Override public void onServiceConnected() { startServer(); }
-    private synchronized void startServer() {
-        if (running) return;
-        // UiAutomation can reconnect the accessibility service before the old
-        // instance has released its abstract socket. Wait for the old listener.
-        if (server != null) stop();
-        TreeService previous = socketOwner.get();
+    @Override public void onServiceConnected() { startRuntime(); }
+    private synchronized void startRuntime() {
+        if (endpoint != null) return;
+        TreeService previous = activeService.getAndSet(this);
         if (previous != null && previous != this) previous.stop();
-        socketOwner.set(this);
-        listening = false;
         AccessibilityServiceInfo info = getServiceInfo();
         info.eventTypes = AccessibilityEvent.TYPES_ALL_MASK;
         info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
@@ -146,84 +128,31 @@ public final class TreeService extends AccessibilityService {
         setServiceInfo(info);
         reader = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
             r -> { Thread t = new Thread(r, "vela-tree-reader"); t.setDaemon(true); return t; });
-        connections = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, new SynchronousQueue<>(),
-            r -> { Thread t = new Thread(r, "vela-client"); t.setDaemon(true); return t; });
-        deadlines = Executors.newSingleThreadScheduledExecutor(r -> { Thread t = new Thread(r, "vela-client-deadline"); t.setDaemon(true); return t; });
-        running = true;
-        final long sessionGeneration = ++generation;
+        final long generation = runtimeGeneration.incrementAndGet();
         final ThreadPoolExecutor sessionReader = reader;
-        final ThreadPoolExecutor sessionConnections = connections;
-        final ScheduledExecutorService sessionDeadlines = deadlines;
-        listener = new Thread(() -> {
-            LocalServerSocket local = null;
-            boolean failed = false;
-            try {
-                local = new LocalServerSocket(SOCKET_NAME);
-                if (!running || generation != sessionGeneration || socketOwner.get() != this) return;
-                server = local;
-                listening = true;
-                while (running && generation == sessionGeneration) {
-                    LocalSocket client = local.accept();
-                    listenerFailures = 0;
-                    clients.add(client);
-                    try {
-                        sessionConnections.execute(() -> {
-                            ScheduledFuture<?> deadline = null;
-                            try {
-                                // A socket read/write must never retain the only health entrypoint.
-                                deadline = sessionDeadlines.schedule(() -> { try { client.close(); } catch (Exception ignored) {} }, 6200, TimeUnit.MILLISECONDS);
-                                serve(client, sessionReader);
-                            } catch (Exception e) { Log.w("VelaCollector", "client_transport_failed:" + e.getClass().getSimpleName()); }
-                            finally { if (deadline != null) deadline.cancel(false); try { client.close(); } catch (Exception ignored) {} clients.remove(client); }
-                        });
-                    } catch (RejectedExecutionException e) { clients.remove(client); try { client.close(); } catch (Exception ignored) {} }
-                }
-            } catch (Exception e) {
-                if (running && generation == sessionGeneration) {
-                    failed = true;
-                    Log.w("VelaCollector", "listener_failed", e);
-                }
-            }
-            finally {
-                try { if (local != null) local.close(); } catch (Exception ignored) {}
-                if (server == local) server = null;
-                sessionReader.shutdownNow();
-                sessionConnections.shutdownNow();
-                sessionDeadlines.shutdownNow();
-                if (generation == sessionGeneration) {
-                    for (LocalSocket client : clients) try { client.close(); } catch (Exception ignored) {}
-                    clients.clear();
-                    running = false;
-                    if (socketOwner.get() == this) listening = false;
-                    if (failed) {
-                        int failures = ++listenerFailures;
-                        long delay = Math.min(2000L, 250L << Math.min(failures - 1, 3));
-                        lifecycle.postDelayed(() -> {
-                            if (generation == sessionGeneration && !running && getServiceInfo() != null) startServer();
-                        }, delay);
-                    }
-                }
-            }
-        }, "vela-tree-socket");
-        listener.setDaemon(true); listener.start();
+        endpoint = new DeviceEndpoint(SOCKET_NAME, request -> handleRequest(request, sessionReader), () -> {
+            if (runtimeGeneration.get() != generation || activeService.get() != this) return;
+            int failures = ++endpointFailures;
+            long delay = Math.min(2000L, 250L << Math.min(failures - 1, 3));
+            lifecycle.postDelayed(() -> restartEndpoint(generation), delay);
+        });
+        endpoint.start();
     }
-    private void serve(LocalSocket client, ThreadPoolExecutor sessionReader) throws Exception {
-        int uid = client.getPeerCredentials().getUid();
-        if (uid != 0 && uid != 2000 && uid != Process.myUid()) return;
-        client.setSoTimeout(6500);
+    private synchronized void restartEndpoint(long generation) {
+        if (runtimeGeneration.get() != generation || activeService.get() != this || getServiceInfo() == null) return;
+        if (endpoint != null) endpoint.close();
+        endpoint = null;
+        if (reader != null) reader.shutdownNow();
+        reader = null;
+        startRuntime();
+    }
+    private JSONObject handleRequest(JSONObject request, ThreadPoolExecutor sessionReader) throws Exception {
+        endpointFailures = 0;
         String requestId = "";
         String requestedCommand = "";
         boolean ownsOperation = false;
         JSONObject reply;
         try {
-            ByteArrayOutputStream input = new ByteArrayOutputStream();
-            int c;
-            while ((c = client.getInputStream().read()) != -1 && c != '\n') {
-                if (input.size() >= 32768) throw new IllegalArgumentException("REQUEST_TOO_LARGE");
-                input.write(c);
-            }
-            if (c == -1) throw new IllegalArgumentException("INCOMPLETE_REQUEST");
-            JSONObject request = new JSONObject(input.toString("UTF-8"));
             requestId = request.getString("requestId");
             if (requestId.length() > 128 || request.getInt("protocol") != 1)
                 throw new IllegalArgumentException("UNSUPPORTED_REQUEST");
@@ -275,9 +204,7 @@ public final class TreeService extends AccessibilityService {
                 .put("dispatched", dispatched);
         }
         reply.put("protocol", 1).put("requestId", requestId).put("collectorRevision", COLLECTOR_REVISION).put("phase", phase).put("failurePhase", lastFailurePhase).put("operationDurationMs", lastOperationDurationMs).put("busy", readBusy.get());
-        byte[] payload = (reply.toString() + "\n").getBytes(StandardCharsets.UTF_8);
-        if (payload.length > 8 * 1024 * 1024) payload = (new JSONObject().put("protocol", 1).put("requestId", requestId).put("ok", false).put("error", "RESPONSE_TOO_LARGE") + "\n").getBytes(StandardCharsets.UTF_8);
-        client.getOutputStream().write(payload); client.getOutputStream().flush();
+        return reply;
     }
     private void requireUnlocked() {
         KeyguardManager keyguard = (KeyguardManager)getSystemService(KEYGUARD_SERVICE);
@@ -516,28 +443,13 @@ public final class TreeService extends AccessibilityService {
     }
     @Override public void onInterrupt() {}
     private synchronized void stop() {
-        boolean owned = socketOwner.compareAndSet(this, null);
-        if (owned) listening = false;
-        running = false; generation++;
-        // Closing a LocalServerSocket from another thread does not reliably wake
-        // a blocked accept() on every Android build. Wake it before closing and
-        // wait until its FD releases the abstract name before a new bind.
-        if (owned && server != null) {
-            try (LocalSocket wake = new LocalSocket()) {
-                wake.connect(new LocalSocketAddress(SOCKET_NAME, LocalSocketAddress.Namespace.ABSTRACT));
-            } catch (Exception ignored) {}
-        }
-        for (LocalSocket client : clients) try { client.close(); } catch (Exception ignored) {}
-        clients.clear();
-        if (connections != null) connections.shutdownNow();
-        if (deadlines != null) deadlines.shutdownNow();
-        try { if (server != null) server.close(); } catch (Exception ignored) {}
-        if (reader != null) reader.shutdownNow();
-        server = null;
-        if (listener != null && listener != Thread.currentThread()) {
-            try { listener.join(1000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        }
-        listener = null;
+        activeService.compareAndSet(this, null);
+        runtimeGeneration.incrementAndGet();
+        DeviceEndpoint ownedEndpoint = endpoint; endpoint = null;
+        if (ownedEndpoint != null) ownedEndpoint.close();
+        ThreadPoolExecutor ownedReader = reader; reader = null;
+        if (ownedReader != null) ownedReader.shutdownNow();
+        readBusy.set(false);phase="idle";lastSnapshot="";lastNodes.clear();
     }
     @Override public boolean onUnbind(Intent intent) { stop(); return super.onUnbind(intent); }
     @Override public void onDestroy() { stop(); super.onDestroy(); }

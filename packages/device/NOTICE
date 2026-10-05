@@ -5,6 +5,6 @@ The package contains Google ARTEMIS adaptations under Apache-2.0 and an Appium
 WebDriverAgent distribution under BSD-3-Clause. Their licenses and provenance
 are included under assets/notices.
 
-The bundled Android helper records an early internal GoblinX adaptation. Do not
-publish the helper source or APK until its owner approves public distribution or
-the component is replaced. See assets/notices/ANDROID-HELPER-PROVENANCE.md.
+The bundled Android helper uses Vela's length-framed local transport and the
+pinned ARTEMIS collector adaptation. See assets/notices/ANDROID-HELPER-PROVENANCE.md
+and ARTEMIS-PROVENANCE.md. Binary release signing remains a distributor task.

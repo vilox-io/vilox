@@ -1,12 +1,25 @@
 # Device-helper source provenance
 
-The persistent AccessibilityService/LocalSocket pattern and initial text-redaction rules were adapted from the internal GoblinX repository, commit `6f5525c126b3331bcbb6bceef3244bae223ccfa3`:
+The current helper transport and lifecycle are Vela source built directly on
+documented Android `AccessibilityService` and `LocalServerSocket` APIs. Collector
+revision 27 replaced the earlier newline-framed service with the independently
+implemented `DeviceEndpoint`: 32-bit big-endian length framing, fixed client concurrency,
+one serialized native-operation executor, peer-UID restriction, bounded payloads
+and explicit close/rebind ownership. The host and helper use only this framing;
+there is no compatibility path for the former transport.
 
-- devicekit/android/app/src/main/java/com/bilibili/goblinx/ViewTreeSerializer.kt
-- devicekit/android/app/src/main/java/com/bilibili/goblinx/ViewTreeAccessibilityService.kt
+The only snapshot collector is the pinned Apache-2.0 ARTEMIS adaptation in
+`agents/android`. That directory owns window enumeration and semantic tree
+capture. Vela owns request identity, snapshot metadata, guarded actions,
+password/text normalization, action outcome classification and resource
+lifecycle. Android platform APIs and `org.json` are the only runtime
+dependencies beyond the retained ARTEMIS source.
 
-Vela uses its own package, protocol, request identity, snapshot metadata, bounded reads, caller restrictions and password redaction. No Goblin proxy UI, Agent, backend or runtime is bundled. Source remains company-internal pending a separate distribution decision. Android platform APIs and org.json are the only runtime dependencies.
+Before collector revision 27, private repository history contained a transport
+and initial redaction implementation adapted from the company-internal GoblinX
+repository. Those files are not the current implementation. A public source
+release must be produced from the current reviewed source snapshot rather than
+publishing the private Git history that contains the replaced code.
 
-## Current collector
-
-The only snapshot collector is the pinned ARTEMIS adaptation in `agents/android`. This directory owns the UID-restricted Vela transport, install identity, guarded actions and shared password/text normalization. See `agents/android/PROVENANCE.md` and `third_party/source-lock.json`.
+See `agents/android/PROVENANCE.md`, `third_party/source-lock.json` and the pinned
+ARTEMIS license for the collector provenance.
