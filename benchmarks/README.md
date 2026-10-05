@@ -42,3 +42,15 @@ npm run benchmark:timeline -- \
 Snapshot sources may finish their final admitted native capture after the
 requested duration. The report preserves the actual timestamps instead of
 claiming the configured cadence was achieved.
+
+`benchmark:replay` is a deterministic engine benchmark for Agent trace reuse.
+It records one semantic trace, proves a strict replay dispatches the same
+guarded action with zero model calls, then changes the starting observation and
+the environment identity independently. The benchmark requires explicit
+`start_observation_changed` and `environment_changed` miss reasons before
+fallback. It uses a scripted local actor, so it measures replay and invalidation
+contracts rather than model quality.
+
+```sh
+npm run benchmark:replay -- --output vela-replay-benchmark.json
+```

@@ -53,7 +53,7 @@ import {SecretLedger} from './secrecy.js';
 import {focusedModelObservation,modelObservation,resolveFocusedVisualAction,type ModelObservation} from './observation.js';
 import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type ObservationQuerier,type ObservationReviewer,type TimelineQuerier} from './model.js';
 import {CodeExecutionError,TimelineQueryRequestSchema,withAbort,type CodeExecutor} from './execution.js';
-import {AgentProgressGuard,AgentTraceSchema,agentTraceId,observationFingerprint,traceAction,type AgentTrace} from './agent.js';
+import {AgentProgressGuard,AgentTraceIndexSchema,AgentTraceSchema,agentTraceFamilyId,agentTraceId,observationFingerprint,traceAction,type AgentTrace} from './agent.js';
 import {captureTimeline,type CapturedTimeline} from './timeline.js';
 
 export interface ArtifactStore {
@@ -338,11 +338,22 @@ export class CaseExecutor {
 
   private async performAgent(step:TestStep&{action:Extract<StepAction,{type:'agent'}>},current:Observation|undefined,deadline:number){
     if(!this.project||!this.profile)throw new ActionRejectedError('Agent step requires a project and policy');
-    if(!current||this.collector.secrets.pixelsAllowed&&!current.screenshot)current=await this.observe({screenshot:true,tree:true});const action={...step.action,cache:this.spec.agentCache??step.action.cache},startFingerprint=observationFingerprint(current),traceId=agentTraceId(this.project,this.caseId,step.id,action.goal,action.constraints,startFingerprint,this.environmentHash??'uncacheable'),history:{action:unknown;outcome:'completed'|'rejected';error?:string}[]=[],recorded:AgentTrace['actions']=[],checkpoints:AgentTrace['checkpoints']=[];let modelCalls=0;
+    if(!current||this.collector.secrets.pixelsAllowed&&!current.screenshot)current=await this.observe({screenshot:true,tree:true});const action={...step.action,cache:this.spec.agentCache??step.action.cache},startFingerprint=observationFingerprint(current),traceId=agentTraceId(this.project,this.caseId,step.id,action.goal,action.constraints,startFingerprint,this.environmentHash??'uncacheable'),traceFamilyId=agentTraceFamilyId(this.project,this.caseId,step.id,action.goal,action.constraints),history:{action:unknown;outcome:'completed'|'rejected';error?:string}[]=[],recorded:AgentTrace['actions']=[],checkpoints:AgentTrace['checkpoints']=[];let modelCalls=0;
     const claimModelCall=()=>{if(++modelCalls>action.maxModelCalls)throw new ActionRejectedError('Agent model-call budget exhausted');};
     const checkpoint=async(goalId:string,expectation:string)=>{claimModelCall();current=await this.observe({screenshot:true,tree:true});const check=CheckSchema.parse({id:`agent_check_${checkpoints.length+1}`,kind:'visual',description:expectation,expected:expectation});const result=await this.reviewObservation(check,current,deadline);await this.collector.action('agent_checkpoint',{caseId:this.caseId,stepId:step.id,goalId,result});if(result.verdict!=='passed')throw new ActionRejectedError('Agent checkpoint is not established: '+result.reason);checkpoints.push({afterAction:recorded.length,goalId,expectation});};
-    if(action.cache==='strict'&&!this.environmentHash)throw new ActionRejectedError('Strict replay requires a verified host and installed App identity');
-    const cached=action.cache==='off'||!this.environmentHash?undefined:AgentTraceSchema.safeParse(await this.collector.record('action-traces',traceId));
+    let cached:ReturnType<typeof AgentTraceSchema.safeParse>|undefined,replayMiss:string|undefined;
+    if(action.cache!=='off'){
+      if(!this.environmentHash)replayMiss='environment_identity_unavailable';
+      else{
+        const raw=await this.collector.record('action-traces',traceId);cached=AgentTraceSchema.safeParse(raw);
+        if(!(cached.success&&cached.data.complete&&cached.data.startFingerprint===startFingerprint)){
+          const index=AgentTraceIndexSchema.safeParse(await this.collector.record('agent-trace-indexes',traceFamilyId));
+          replayMiss=!index.success?(raw===undefined?'no_record':'trace_record_invalid'):index.data.environmentHash!==this.environmentHash?'environment_changed':index.data.startFingerprint!==startFingerprint?'start_observation_changed':index.data.traceId!==traceId?'trace_identity_changed':raw===undefined?'trace_record_missing':'trace_record_invalid';
+        }
+      }
+      if(replayMiss)await this.collector.action('agent_replay_miss',{caseId:this.caseId,stepId:step.id,traceFamilyId,traceId,reason:replayMiss,startFingerprint,environmentHash:this.environmentHash});
+      if(action.cache==='strict'&&replayMiss)throw new ActionRejectedError('Strict agent replay is unavailable: '+replayMiss);
+    }
     if(cached?.success&&cached.data.complete&&cached.data.startFingerprint===startFingerprint){
       await this.collector.action('agent_replay_started',{caseId:this.caseId,stepId:step.id,traceId,actions:cached.data.actions.length});let stale=false;
       for(const check of cached.data.checkpoints.filter(c=>c.afterAction===0))await checkpoint(check.goalId,check.expectation);
@@ -358,7 +369,7 @@ export class CaseExecutor {
       }
       if(!stale&&recorded.length===cached.data.actions.length){await this.collector.action('agent_replay_completed',{traceId,actions:recorded.length,modelCalls});return current;}
       if(action.cache==='strict')throw new ActionRejectedError('Strict agent replay is stale; re-record explicitly');
-    }else if(action.cache==='strict')throw new ActionRejectedError('Strict agent replay is unavailable');
+    }
     if(!this.agentModel)throw new ActionRejectedError('No valid replay is available and no Wright model is configured');
     let taskPlan:GoalPlan|undefined,subgoalIndex=0;
     if(action.strategy==='planned'){
@@ -386,7 +397,7 @@ export class CaseExecutor {
       if(decision.status==='observe'){current=await this.observe({screenshot:decision.screenshot,tree:true});presented=undefined;continue;}
       if(decision.status==='done'){
         if(taskPlan){const goal=taskPlan.subgoals[subgoalIndex]!;await checkpoint(goal.id,goal.successCriteria);subgoalIndex++;presented=undefined;if(subgoalIndex<taskPlan.subgoals.length)continue;await checkpoint('final_goal',action.goal);}
-        const now=new Date().toISOString(),trace=AgentTraceSchema.parse({id:traceId,projectId:this.project.id,caseId:this.caseId,stepId:step.id,goal:action.goal,constraints:action.constraints,environmentHash:this.environmentHash??'0'.repeat(64),startFingerprint,actions:recorded,checkpoints,complete:true,summary:decision.summary,model:this.agentModel.identity,createdAt:now,updatedAt:now});if(action.cache!=='off'&&this.environmentHash&&this.collector.secrets.canPersist(trace))await this.collector.putRecord('action-traces',trace.id,trace);await this.collector.action('agent_step_completed',{traceId,actions:recorded.length,summary:decision.summary});return current;
+        const now=new Date().toISOString(),trace=AgentTraceSchema.parse({id:traceId,projectId:this.project.id,caseId:this.caseId,stepId:step.id,goal:action.goal,constraints:action.constraints,environmentHash:this.environmentHash??'0'.repeat(64),startFingerprint,actions:recorded,checkpoints,complete:true,summary:decision.summary,model:this.agentModel.identity,createdAt:now,updatedAt:now});if(action.cache!=='off'&&this.environmentHash&&this.collector.secrets.canPersist(trace)){await this.collector.putRecord('action-traces',trace.id,trace);await this.collector.putRecord('agent-trace-indexes',traceFamilyId,AgentTraceIndexSchema.parse({id:traceFamilyId,traceId:trace.id,environmentHash:this.environmentHash,startFingerprint,updatedAt:now}));}await this.collector.action('agent_step_completed',{traceId,actions:recorded.length,summary:decision.summary});return current;
       }
       if(decision.status==='blocked')throw new ActionRejectedError(decision.reason);
       const before=current,proposed=resolveFocusedVisualAction(decision.action,modelFrame);

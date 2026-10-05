@@ -27,6 +27,7 @@
     "benchmark:locator": "npm run build:wright && node benchmarks/locator.mjs",
     "benchmark:device": "npm run build:ts && node benchmarks/device.mjs",
     "benchmark:timeline": "npm run build:ts && node benchmarks/timeline.mjs",
+    "benchmark:replay": "npm run build:ts && node benchmarks/replay.mjs",
     "check:licenses": "node scripts/check-licenses.mjs",
     "sbom": "node scripts/generate-sbom.mjs",
     "build:web": "vite build",
