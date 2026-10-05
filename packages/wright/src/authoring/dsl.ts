@@ -7,6 +7,7 @@ import {CodeExecutionError,withAbort,type TestRuntime} from '../execution.js';
 import {FixturePool,WorkerFixtures,type WorkerInfo,type FixtureDefinition,type FixtureDefinitions,type FixtureRegistry} from './fixtures.js';
 import {digest,id} from '../identity.js';
 import {locateObservation,type LocatorExpression} from '../locator.js';
+import {z} from 'zod';
 
 export interface TestOptions {fixtures?:string[];id?:string;tags?:string[];dependsOn?:string[];platform?:Project['platform'];profileData?:unknown}
 export interface AgentOptions {strategy?:'direct'|'planned';allowUnchangedRepeat?:boolean;maxModelCalls?:number;constraints?:string[];maxDecisions?:number;cache?:'strict'|'fallback'|'off'}
@@ -107,6 +108,7 @@ async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime
     action:(title,action)=>admit(()=>runtime.action(title,action)),
     check:check=>admit(()=>runtime.check(check)),
     observe:()=>admit(()=>runtime.observe()),
+    ...(runtime.query?{query:(request:Parameters<NonNullable<TestRuntime['query']>>[0])=>admit(()=>runtime.query!(request))}:{}),
     ...(runtime.deviceOperation?{deviceOperation:(request:BoundDeviceOperation)=>admit(()=>runtime.deviceOperation!(request))}:{}),
   };
   execution.getStore()!.runtime=live;
@@ -180,6 +182,11 @@ export class Screen{
 }
 class AgentFixture{constructor(private runtime:TestRuntime){}
   check(expectation:string){return this.runtime.check({kind:'visual',description:expectation,expected:expectation,operator:'equals',target:'',direction:'response',field:'',textSource:'either'});}
+  async query<T>(instruction:string,schema:z.ZodType<T>){
+    if(!this.runtime.query)throw new Error('Observation query requires an insight model');if(!instruction.trim()||instruction.length>4000)throw new Error('Observation query instruction is invalid');
+    const jsonSchema=z.toJSONSchema(schema,{io:'output'}) as Record<string,unknown>;if(JSON.stringify(jsonSchema).length>32768)throw new Error('Observation query schema exceeds 32 KiB');
+    return schema.parse(await this.runtime.query({instruction,schema:jsonSchema}));
+  }
   act(goal:string,options:AgentOptions={}){return this.runtime.action(`Agent: ${goal}`,{type:'agent',goal,constraints:options.constraints??[],maxDecisions:options.maxDecisions??12,strategy:options.strategy??'direct',allowUnchangedRepeat:options.allowUnchangedRepeat??false,maxModelCalls:options.maxModelCalls??24,cache:options.cache??'fallback'});}}
 class DeviceFixture{constructor(private runtime:TestRuntime){}execute(request:BoundDeviceOperation){if(!this.runtime.deviceOperation)throw new Error('Native device operations are unavailable in this test host');return this.runtime.deviceOperation(request);}openUrl(url:string){return this.runtime.action('Open URL',{type:'open_url',url});}back(){return this.runtime.action('Back',{type:'back'});}wait(milliseconds:number){return this.runtime.action('Wait',{type:'wait',milliseconds});}swipe(direction:'up'|'down'){return this.runtime.action(`Swipe ${direction}`,{type:'swipe',fromX:.5,fromY:direction==='up'?.75:.25,toX:.5,toY:direction==='up'?.25:.75,durationMs:350});}observe(){return this.runtime.observe();}}
 interface ExpectOptions{timeoutMs?:number}

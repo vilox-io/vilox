@@ -11,7 +11,7 @@ export type GoalPlan=z.infer<typeof GoalPlanSchema>;
 export interface ExplorationModel {
   planTask?(input:{project:Project;goal:string;constraints:readonly string[];history?:readonly {action:unknown;outcome:'completed'|'rejected';error?:string}[];observation:ModelObservation;profileInstructions:readonly string[]},signal?:AbortSignal):Promise<GoalPlan>;
   readonly identity?: {provider:string;model:string;policyVersion:string};
-  readonly identities?:Partial<Record<'planner'|'actor'|'reviewer',{provider:string;model:string;policyVersion:string}>>;
+  readonly identities?:Partial<Record<'planner'|'actor'|'reviewer'|'insight',{provider:string;model:string;policyVersion:string}>>;
   telemetry?(): {inputTokens?:number;outputTokens?:number;cacheReadTokens?:number;cacheWriteTokens?:number}|undefined;
   decide(input: {
     project: Project;
@@ -35,4 +35,7 @@ export type ObservationReview=z.infer<typeof ObservationReviewSchema>;
 export interface ObservationReviewer {
   review(input:{project:Pick<Project,'appId'|'platform'>;expectation:string;observation:ModelObservation},signal?:AbortSignal):Promise<ObservationReview>;
 }
-export type WrightModel = PlanningModel & ExplorationModel & Partial<ObservationReviewer>;
+export interface ObservationQuerier {
+  query(input:{project:Pick<Project,'appId'|'platform'>;instruction:string;schema:Record<string,unknown>;observation:ModelObservation},signal?:AbortSignal):Promise<unknown>;
+}
+export type WrightModel = PlanningModel & ExplorationModel & Partial<ObservationReviewer&ObservationQuerier>;

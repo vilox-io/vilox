@@ -1,6 +1,8 @@
 import type {DeviceOwnership,BoundDeviceOperation} from '@vela/device/integration';
 import type {Check,Observation,StepAction,TestCase} from './contracts.js';
 
+export interface ObservationQueryRequest {instruction:string;schema:Record<string,unknown>}
+
 /** Live test semantics owned by Wright, independent of any authoring or worker adapter. */
 export interface TestRuntime {
   readonly workerOwnership?:DeviceOwnership;
@@ -9,6 +11,7 @@ export interface TestRuntime {
   action(title:string,action:StepAction):Promise<void>;
   check(check:Omit<Check,'id'|'phase'|'afterStepId'|'sourceIds'>):Promise<void>;
   observe():Promise<Observation>;
+  query?(request:ObservationQueryRequest):Promise<unknown>;
   deviceOperation?(request:BoundDeviceOperation):Promise<unknown>;
   attach?(name:string,attachment:{contentType:string;body:string|Uint8Array}):Promise<void>;
   event?(event:{id:string;parentId?:string;title:string;phase:'started'|'completed'|'failed';error?:string}):Promise<void>;

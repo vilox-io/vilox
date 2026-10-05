@@ -74,6 +74,7 @@ export class CodeWorker {
    if(message.method==='action')value=await runtime.action(message.title,message.input);
    else if(message.method==='check')value=await runtime.check(message.input);
    else if(message.method==='observe')value=await runtime.observe();
+   else if(message.method==='query'&&runtime.query)value=await runtime.query(message.input);
    else if(message.method==='deviceOperation'&&runtime.deviceOperation)value=await runtime.deviceOperation(message.input);
    else if(message.method==='attach'&&runtime.attach)value=await runtime.attach(message.title,message.input);
    else if(message.method==='event'&&runtime.event)value=await runtime.event(message.input);
