@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {createServer} from 'node:net';
 import os from 'node:os';import path from 'node:path';
 import {applicationOperation,describeApplicationOperations,parseApplicationCommand,type Driver} from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
@@ -80,4 +81,12 @@ await test('frame sources require a newer sequence and close their owned capture
  let captures=0;const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(16)]),snapshots=new SnapshotFrameSource('harmony-fixture','harmony-uitest-snapshot',async()=>{captures++;return{bytes:png,mimeType:'image/png'}},{now:()=>clock++});
  const [snapshotA,snapshotB]=await Promise.all([snapshots.next(),snapshots.next()]);assert.equal(snapshotA.sequence,1);assert.equal(snapshotB.sequence,1);assert.equal(captures,1);
  const snapshotC=await snapshots.next({afterSequence:snapshotA.sequence});assert.equal(snapshotC.sequence,2);assert.equal(captures,2);await snapshots.close();await assert.rejects(snapshots.next(),/closed/);
+});
+
+await test('Android helper transport uses one bounded length-framed request and response',async()=>{
+ const requests:any[]=[],server=createServer(socket=>{let input=Buffer.alloc(0),expected:number|undefined;socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(expected===undefined&&input.length>=4)expected=input.readUInt32BE(0);if(expected===undefined||input.length<expected+4)return;requests.push(JSON.parse(input.toString('utf8',4)));const body=Buffer.from(JSON.stringify({protocol:1,requestId:requests[0].requestId,ok:true,connected:true,collectorRevision:27,instance:'fixture',busy:false,phase:'idle',operationAgeMs:0,lastFailurePhase:'',lastOperationDurationMs:1,collectorTimings:{}})),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.write(header.subarray(0,2));socket.write(Buffer.concat([header.subarray(2),body.subarray(0,5)]));socket.end(body.subarray(5));});});
+ await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});const address=server.address();if(!address||typeof address==='string')throw Error('fixture server address');const calls:string[][]=[];
+ const {AndroidTreeReader}=await import('@vela/device/integration'),reader=new AndroidTreeReader({adb:async(args:string[])=>{calls.push(args);return Buffer.from(args[0]==='forward'&&args[1]==='tcp:0'?String(address.port):'');},shell:async()=>Buffer.alloc(0)},'fixture');
+ try{const health=await reader.health();assert.equal(health.collectorRevision,27);assert.equal(health.instance,'fixture');assert.equal(requests.length,1);assert.equal(requests[0].command,'health');await reader.close();assert.deepEqual(calls.at(-1),['forward','--remove','tcp:'+address.port]);}
+ finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });

@@ -4,6 +4,10 @@ All notable changes to Vela are documented here.
 
 ## Unreleased — foundation correction
 
+- Replace the Android helper's historical newline-framed transport with Vela's
+  UID-restricted, length-framed DeviceEndpoint and collector revision 27. Keep
+  private pre-replacement Git history outside any public source snapshot.
+
 - Journal native process startup and confirmed close for WDA/iproxy and recording
   subprocesses. Recover simulator WDA through its per-run authenticated shutdown
   endpoint; never signal a PID obtained only from persisted metadata.

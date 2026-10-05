@@ -131,10 +131,11 @@ git diff --check
 ## 公开发布门槛
 
 ARTEMIS 与 WebDriverAgent 的固定来源、许可证、哈希和 Vela 改动说明已纳入
-仓库与 staging 校验。`android-helper/PROVENANCE.md` 仍明确记录早期
-AccessibilityService/LocalSocket 模式来自公司内部 GoblinX，并等待单独的分发
-决定。因此本地 1.0 构建和设备验收可以继续，但公开仓库或 npm 包必须先取得该
-部分的权利确认，或用可公开分发的实现替换它。构建成功不代表这一发布门槛已满足。
+仓库与 staging 校验。Android collector revision 27 已用当前 Vela
+`DeviceEndpoint` 替换早期内部来源的传输实现；公开源代码应从当前审核快照导出，
+不能连同仍含被替换代码的私有 Git 历史发布。公开二进制还必须使用发布者自己的
+发行签名，开发 keystore 与本机验收 APK 不是发行凭据。构建成功本身不证明这些
+发布步骤已经完成。
 
 
 ## 当前底座验收入口
