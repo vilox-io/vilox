@@ -37,9 +37,13 @@ npm run test:native-staging
 npm run build
 npm run package:mac
 npm run test:desktop-package
+npm run benchmark:locator
+npm run benchmark:device -- --target android=DEVICE --target ios=DEVICE --target harmony=DEVICE --app-id APP_ID --rounds 10 --output report.json
 ```
 
 `npm test` 只保留当前关键合同测试；vendored WDA 和上游依赖测试不计入 Vela 第一方数量。新增测试应覆盖跨层合同、失败语义或真实回归，不复制实现细节。
+
+设备 benchmark 必须固定 host、Vela build identity、App 安装身份、设备/OS、采集选项和 warm-up 规则。各平台分别报告 cold start、hot observation p50/p95 和 cleanup；它不是模型任务成功率，也不能与不同硬件或不同 App build 的数字直接比较。
 
 ## CLI 与 MCP 验收
 

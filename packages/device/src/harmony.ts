@@ -82,7 +82,7 @@ export class HarmonyDriver implements Driver {
   let png:Buffer|undefined;const warnings:string[]=[];
   if(options.screenshot!==false){
    const t=performance.now();png=await this.control.screenshot();timings.screenshotMs=performance.now()-t;
-   const next=harmonyTree(await this.control.tree());
+   const consistencyStarted=performance.now(),next=harmonyTree(await this.control.tree());timings.consistencyTreeMs=performance.now()-consistencyStarted;
    const signature=(value:ReturnType<typeof harmonyTree>)=>JSON.stringify({appId:value.appId,width:value.width,height:value.height,elements:value.elements.filter(element=>element.packageName===value.appId).map(element=>({className:element.className,resourceId:element.resourceId,text:element.text,bounds:element.bounds,visible:element.visible,enabled:element.enabled,focused:element.focused}))});
    const changed=semantic?signature(tree)!==signature(next):tree.appId!==next.appId||tree.width!==next.width||tree.height!==next.height;
    if(changed||png.readUInt32BE(16)!==next.width||png.readUInt32BE(20)!==next.height){
