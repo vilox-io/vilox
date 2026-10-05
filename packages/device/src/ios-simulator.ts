@@ -2,8 +2,7 @@ import {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdir,stat,lstat} from 'node:fs/promises';
-import {createReadStream} from 'node:fs';
-import {createHash} from 'node:crypto';
+import {installedBundleContent} from './app-content.js';
 import path from 'node:path';
 import type {CaptureSink} from './contracts.js';
 import {id} from './identity.js';
@@ -35,7 +34,7 @@ export async function iosSimulatorAppInstalled(deviceId:string,bundleId:string){
 }
 
 /** Installed bundle metadata and executable bytes, without starting WDA or the App. */
-export async function iosSimulatorAppIdentity(deviceId:string,appId:string){
+export async function iosSimulatorAppIdentity(deviceId:string,appId:string,options?:{strong?:boolean}){
   if(!/^[A-Za-z0-9.-]+$/.test(appId))throw new Error('iOS Bundle ID 无效');
   const app=(await exec('xcrun',['simctl','get_app_container',deviceId,appId,'app'],{timeout:15000,maxBuffer:16384})).stdout.trim();
   if(!path.isAbsolute(app)||/[\0\r\n]/.test(app)||!app.includes('/Devices/'+deviceId+'/data/Containers/Bundle/Application/'))throw new Error('simctl 未返回所选 App 的明确安装容器');
@@ -44,9 +43,10 @@ export async function iosSimulatorAppIdentity(deviceId:string,appId:string){
   const info=JSON.parse((await exec('/usr/bin/plutil',['-convert','json','-o','-',plist],{timeout:10000,maxBuffer:4*1024*1024})).stdout),name=info.CFBundleExecutable;
   if(info.CFBundleIdentifier!==appId||typeof name!=='string'||!name||name==='.'||name==='..'||path.basename(name)!==name||/[\\\0]/.test(name))throw new Error('安装包身份或可执行文件不可确认');
   const executable=path.join(app,name),original=await lstat(executable,{bigint:true});if(!original.isFile()||original.isSymbolicLink())throw new Error('安装包可执行文件不是普通文件');
-  const hash=createHash('sha256');for await(const chunk of createReadStream(executable))hash.update(chunk);
+  const contentIdentity=options?.strong?await installedBundleContent(app):undefined;
   for(const [file,initial] of [[plist,before],[executable,original]] as const){const after=await lstat(file,{bigint:true});if(after.ino!==initial.ino||after.dev!==initial.dev||after.size!==initial.size||after.mtimeNs!==initial.mtimeNs||after.ctimeNs!==initial.ctimeNs)throw new Error('安装包在身份核对期间变化');}
-  return{appId,versionCode:typeof info.CFBundleVersion==='string'&&info.CFBundleVersion?info.CFBundleVersion:null,versionName:typeof info.CFBundleShortVersionString==='string'&&info.CFBundleShortVersionString?info.CFBundleShortVersionString:null,executableSha256:hash.digest('hex'),source:'ios-simctl-installed-bundle'};
+  const current=(await exec('xcrun',['simctl','get_app_container',deviceId,appId,'app'],{timeout:15000,maxBuffer:16384})).stdout.trim();if(current!==app)throw new Error('Installed App container changed during verification');
+  return{appId,versionCode:typeof info.CFBundleVersion==='string'&&info.CFBundleVersion?info.CFBundleVersion:null,versionName:typeof info.CFBundleShortVersionString==='string'&&info.CFBundleShortVersionString?info.CFBundleShortVersionString:null,...(contentIdentity?{contentIdentity}:{}),source:'ios-simctl-installed-bundle'};
 }
 
 export function iosSimulatorDisplay(text:string){

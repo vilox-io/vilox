@@ -4,7 +4,7 @@ import {access,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {ObservationUnavailableError, type Driver} from '@vela/device/integration';
-import type {Action, Device, Observation} from '@vela/device/protocol';
+import type {Action, Device, Element, Observation} from '@vela/device/protocol';
 import {WrightCorePolicy, RunCoordinator, type DeviceAllocator, type TrafficProvider} from '@vela/wright';
 import {ProjectSchema, RunSpecSchema, TestPlanSchema, type NetworkObservation} from '@vela/wright';
 import {Store} from '../store.js';
@@ -56,6 +56,25 @@ function spec(testPlan: ReturnType<typeof plan>, network = false) {
 }
 async function workspace() { const root = await mkdtemp(path.join(os.tmpdir(), 'vela-run-')); const store = new Store(root); await store.init(); return {root, store}; }
 
+await test('scoped scroll searches only its owner and refuses ambiguous containers before dispatch',async()=>{
+ const {scrollContainer}=await import('../../packages/wright/dist/scroll.js');
+ const {scrollRect,resolveScroll}=await import('@vela/device/integration');
+ const element=(id:string,bounds:Element['bounds'],extra:Partial<Element>={}):Element=>({id,nativeId:id,resourceId:id,text:'',description:'',className:'View',packageName:'com.example.demo',enabled:true,visible:true,clickable:false,bounds,...extra});
+ const frame:Observation={...observation(1),width:1000,height:1000,elements:[element('outer',[0,0,1000,1000],{scrollable:true}),element('left',[20,200,480,700],{parentId:'outer',scrollable:true}),element('right',[520,200,980,700],{parentId:'outer',scrollable:true})]};
+ const selector={kind:'descendant' as const,ancestor:{resourceId:'left'},locator:{text:'Repeated row 20'}};
+ assert.equal(scrollContainer(frame,selector).id,'left');assert.throws(()=>scrollContainer(frame,{text:'Repeated row 20'}),/one scroll container/);
+ const outer=scrollRect(frame.elements[0]!,frame)!;for(const child of frame.elements.slice(1))assert.ok(outer[2]<=child.bounds[0]||outer[0]>=child.bounds[2]||outer[3]<=child.bounds[1]||outer[1]>=child.bounds[3],'A drag on the outer container must avoid both inner scroll surfaces');
+ const gesture=resolveScroll({type:'scroll',observationId:frame.id,elementId:'left',direction:'up',durationMs:350},frame,{...frame,id:'fresh'});
+ assert.ok(gesture.fromX<.48&&gesture.fromY<.7&&gesture.toY>.2);
+ const moved=structuredClone(frame);moved.elements[1]!.bounds=[520,200,980,700];assert.throws(()=>resolveScroll({type:'scroll',observationId:frame.id,elementId:'left',direction:'up',durationMs:350},frame,moved),/Target moved/);
+ class ScrollDriver extends FakeDriver{
+  override async observe(){const current={...frame,id:'scoped_'+ ++this.observations,at:now(),elements:[...frame.elements]};if(this.actions.length)current.elements.push(element('goal',[40,250,400,310],{parentId:'left',text:'Repeated row 20'}));return current;}
+ }
+ const {root,store}=await workspace(),driver=new ScrollDriver(),devices=new FakeDevices(driver),testPlan=plan({type:'scroll_to',selector,timeoutMs:5000,maxSwipes:3},{id:'foreground',kind:'foreground',description:'foreground',expected:project.appId});
+ try{const report=await new RunCoordinator(store,profile,{deviceAllocator:devices}).run(spec(testPlan),project,testPlan);assert.equal(report.verdict,'passed');assert.deepEqual(driver.actions.map(a=>a.type==='scroll'?a.elementId:a.type),['left']);}
+ finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
 await test('RunCoordinator produces a passing report and releases every owned resource', async () => {
   const {root, store} = await workspace();
   const driver = new FakeDriver(); const devices = new FakeDevices(driver);
@@ -78,6 +97,14 @@ await test('launch readiness retries observation only and does not dispatch an a
     assert.equal(report.verdict, 'passed');
     assert.equal(driver.acts, 0);
   } finally { store.close(); await rm(root, {recursive: true, force: true}); }
+});
+
+await test('post-action UI transitions wait for a fresh read without redispatching the acknowledged mutation',async()=>{
+ const {root,store}=await workspace();
+ class TransitionDriver extends FakeDriver{transitions=0;override async act(action:Action){await super.act(action);this.transitions=2;}override async observe(){if(this.transitions-->0)throw new ObservationUnavailableError('dialog is changing');return super.observe();}}
+ const driver=new TransitionDriver(),testPlan=plan({type:'tap',selector:{resourceId:'go'},timeoutMs:1000},{id:'foreground',kind:'foreground',description:'foreground',expected:project.appId});
+ try{const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver)}).run(spec(testPlan),project,testPlan);assert.equal(report.verdict,'passed');assert.equal(driver.acts,1);const events=await store.events(report.attemptId);assert.equal(events.filter(event=>event.type==='observation_unavailable').length,2);}
+ finally{store.close();await rm(root,{recursive:true,force:true});}
 });
 
 await test('Locator expectations auto-wait for a later complete observation',async()=>{

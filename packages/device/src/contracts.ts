@@ -18,6 +18,7 @@ export const ActionSchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('tap'),observationId:z.string(),elementId:z.string()}),
   z.object({type:z.literal('tap_point'),observationId:z.string(),x:z.number().min(0).max(1),y:z.number().min(0).max(1)}),
   z.object({type:z.literal('swipe'),observationId:z.string(),fromX:z.number().min(0).max(1),fromY:z.number().min(0).max(1),toX:z.number().min(0).max(1),toY:z.number().min(0).max(1),durationMs:z.number().int().min(100).max(3000)}),
+  z.object({type:z.literal('scroll'),observationId:z.string(),elementId:z.string(),direction:z.enum(['up','down']),durationMs:z.number().int().min(100).max(3000)}),
   z.object({type:z.literal('fill'),observationId:z.string(),elementId:z.string(),text:z.string().max(4000),sensitive:z.literal(true).optional()}),
   z.object({type:z.literal('long_press'),observationId:z.string(),elementId:z.string(),durationMs:z.number().int().min(300).max(3000).default(700)}),
   z.object({type:z.literal('double_tap'),observationId:z.string(),elementId:z.string()}),

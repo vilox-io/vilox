@@ -2,7 +2,8 @@
 
 Owned, offline ArkUI fixture for Vela's Harmony Driver. It matches the Android
 and iOS Demo: input and live echo, submit and readback, tap count, and a
-12-row scrolling fixture. It uses no account, network, permissions, or
+12-row scrolling fixture, two independent 80-row lazy lists inside a scroll
+container, and a native confirmation dialog. It uses no account, network, permissions, or
 Bilibili data.
 
 Unsigned simulator build:

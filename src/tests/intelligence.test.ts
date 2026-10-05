@@ -40,7 +40,7 @@ class FakeDriver implements Driver {
   async observe() { return observation(); }
   async act(action: Action) { this.actions.push(action); }
   async close() { this.closed = true; }
-  async appIdentity(appId: string) { return {appId, source: 'fixture'}; }
+  async appIdentity(appId: string) { return {appId, source: 'fixture',contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}}; }
   async startCapture() { return async () => []; }
 }
 class FakeDevices implements DeviceAllocator {
@@ -190,7 +190,7 @@ await test('planned Agent checkpoints gate progress, replay rechecks evidence an
   const first=await run('planned_first',model);assert.equal(first.report.verdict,'passed');assert.equal(planned,1);assert.equal(reviewed,3);assert.deepEqual(goals,['First goal','First goal','Second goal','Second goal']);
   const replay=await run('planned_replay',model);assert.equal(replay.report.verdict,'passed');assert.equal(planned,1);assert.equal(acted,4);assert.equal(reviewed,6);
   pass=false;const rejected=await run('planned_review_failure',model);assert.notEqual(rejected.report.verdict,'passed');assert.equal(rejected.driver.actions.length,1);assert.equal(acted,4);
-  pass=true;class ChangedApp extends ReviewedDriver{override async appIdentity(appId:string){return{appId,source:'fixture',version:'changed'};}}
+  pass=true;class ChangedApp extends ReviewedDriver{override async appIdentity(appId:string){return{...await super.appIdentity(appId),version:'changed'};}}
   const changed=await run('planned_app_changed',model,new ChangedApp());assert.equal(changed.report.verdict,'passed');assert.equal(planned,2);assert.ok((await store.events(changed.report.attemptId)).some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='environment_changed'));
   unresolved=true;const uncached=structuredClone(plan);const uncachedAction=uncached.cases[0]!.steps[0]!.action;if(uncachedAction.type!=='agent')throw Error('agent');uncachedAction.cache='off';
   const blocked=await run('planned_unresolved',model,new ReviewedDriver(),uncached);assert.notEqual(blocked.report.verdict,'passed');assert.equal(blocked.driver.actions.length,0);

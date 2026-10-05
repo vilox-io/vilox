@@ -7,6 +7,7 @@ import {promisify} from 'node:util';import {createServer} from 'node:net';
 import {mkdtemp,readFile,writeFile,access,mkdir,chmod,rm} from 'node:fs/promises';
 import {existsSync,openSync,closeSync} from 'node:fs';import path from 'node:path';import os from 'node:os';import {randomUUID,createHash} from 'node:crypto';import {fileURLToPath} from 'node:url';
 import {roleFor} from './roles.js';
+import {resolveScroll} from './scroll.js';
 import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError} from './errors.js';import {resolveFresh,nativeSelectorFor,selectNativeElements,type NativeSelector} from './target.js';import {sameTargetRegion} from './pixels.js';import {id} from './identity.js';import {startIosSimulatorCapture,iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';import {MjpegFrameSource,type DeviceFrameSource} from './frames.js';
 const exec=promisify(execFile),sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 function products(device:Pick<Device,'kind'>){return path.join(process.env.VELA_IOS_WDA_ROOT??nativeAsset('ios-wda'),device.kind);}
@@ -156,7 +157,7 @@ export class IosDriver implements Driver{
  private transport?:WdaTransport;private session='';private appId='';private frameSource?:DeviceFrameSource;
  readonly appIdentity?:Driver['appIdentity'];readonly runtimeContext?:Driver['runtimeContext'];
  constructor(readonly device:Device,private factory:(device:Device)=>Promise<WdaTransport>=(device)=>startWda(device,ownership),private ownership?:DeviceOwnership){
-  if(device.kind==='simulator'){this.appIdentity=appId=>iosSimulatorAppIdentity(device.id,appId);this.runtimeContext=()=>iosSimulatorRuntimeContext(device.id);}
+  if(device.kind==='simulator'){this.appIdentity=(appId,options)=>iosSimulatorAppIdentity(device.id,appId,options);this.runtimeContext=()=>iosSimulatorRuntimeContext(device.id);}
   else{this.appIdentity=appId=>physicalIosAppIdentity(device.id,appId);this.runtimeContext=async()=>{const data=await physicalIosDetails(device.id),value=data?.result;return{os:value?.deviceProperties?.osVersionNumber,build:value?.deviceProperties?.osBuildUpdate,model:value?.hardwareProperties?.marketingName,developerMode:value?.deviceProperties?.developerModeStatus,source:'coredevice'};};}
  }
  private async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(!this.transport)throw Error('iOS session not opened');return(await this.transport!.call(method,route,body,signal)).value;}
@@ -245,6 +246,7 @@ export class IosDriver implements Driver{
  async act(action:Action,obs:Observation){if(action.type==='observe')return;if(action.type==='wait'){await sleep(action.milliseconds);return;}if(action.type==='switch_context'){const current=await this.call('GET',this.route('/wda/activeAppInfo'));if(current.bundleId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');this.appId=action.appId;return;}
   if(action.type==='back'||action.type==='background')throw new ActionRejectedError('iOS requires an explicit page navigation control');
   if(action.observationId!==obs.id||obs.deviceId!==this.device.id||Date.now()-Date.parse(obs.at)>30000)throw new ActionRejectedError('Stale iOS observation');const fresh=await this.observe({screenshot:false});if(fresh.appId!==obs.appId||fresh.width!==obs.width||fresh.height!==obs.height)throw new ActionRejectedError('App or display geometry changed');
+  if(action.type==='scroll')action=resolveScroll(action,obs,fresh);
   if(['tap','fill','long_press','double_tap'].includes(action.type)){
    if(!('elementId'in action))throw new ActionRejectedError('Missing element');const original=obs.elements.find(e=>e.id===action.elementId);if(!original)throw new ActionRejectedError('Unknown element');const target=resolveFresh(original,obs,fresh);const uuid=await this.find(target);const base=`/element/${uuid}`;
    if(action.type==='fill'){if(!canFillIos(target)||target.enabled===false)throw new ActionRejectedError('Not an editable target');if(target.password&&action.sensitive!==true)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');if(action.sensitive===true&&target.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');const selector=this.stableInputSelector(target,fresh);await this.call('POST',this.route(base+'/clear'),{});if(target.password){if(action.text)await this.call('POST',this.route(`/element/${uuid}/value`),{text:action.text});}else{const cleared=await this.confirm(selector,'');if(action.text){const currentUuid=await this.find(cleared);await this.call('POST',this.route(`/element/${currentUuid}/value`),{text:action.text});await this.confirm(selector,action.text);}}}

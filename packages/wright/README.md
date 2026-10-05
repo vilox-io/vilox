@@ -17,6 +17,15 @@ VelaWright 是 Vela 唯一的智能测试引擎。它负责：
 `PlanningModel`、`ExplorationModel`、`ObservationReviewer`、`ObservationQuerier`、`TimelineQuerier` 和 `TestProfile`。Wright 不依赖 SQLite、
 Electron、具体模型供应商或业务 App。
 
+```ts
+const list = screen.getByTestId('vela-pane-left');
+const row = list.getByText('Repeated row 20');
+await row.scrollIntoViewIfNeeded({timeoutMs: 60000, maxSwipes: 12});
+await expect(row).toBeVisible();
+```
+
+`scrollIntoViewIfNeeded` 从 Locator 作用域、目标祖先或唯一滚动区域确定容器，也接受显式 `{container: list}`。多容器、重复目标、不可读的树不会变成屏幕中线滑动。方向 `up/down` 表示手指滑动方向；操作时限最多 120000 ms，每次滑动仍受 case 动作预算约束。容器可能复用列表节点，每次派发前都会重新核对身份和可用区域。
+
 ```sh
 npm run build -w @vela/wright
 npm run check -w @vela/wright

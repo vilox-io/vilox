@@ -5,6 +5,8 @@ import {
   ActionRejectedError,
   DeviceOperationSchema,deviceOperation,applicationOperations,systemOperations,
   sameTargetRegion,findTargetRegion,
+  targetRect,
+  verifiedAppContent,
   LocalDeviceAllocator,
   DeviceSession,
   ObservationUnavailableError,
@@ -49,6 +51,7 @@ import {evaluate} from './verdict.js';
 import type {ExplorationModel,PlanningModel,ModelTimelineFrame} from './model.js';
 import type {TestProfile} from './profile.js';
 import {locateObservation,waitForLocator} from './locator.js';
+import {scrollContainer} from './scroll.js';
 import {SecretLedger} from './secrecy.js';
 import {focusedModelObservation,modelObservation,resolveFocusedVisualAction,type ModelObservation} from './observation.js';
 import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type ObservationQuerier,type ObservationReviewer,type TimelineQuerier} from './model.js';
@@ -300,11 +303,21 @@ export class CaseExecutor {
     if(this.actions>=this.spec.caseMaxActions)throw new ActionRejectedError('Test action budget exhausted');
   }
 
-  private async observe(options: {screenshot?: boolean; tree?: boolean} = {}) {
-    if(this.signal.aborted)throw new ActionRejectedError('Run cancelled');
-    const observation = await withAbort(this.driver.observe(this.collector.secrets.pixelsAllowed?options:{...options,screenshot:false}),this.signal);
-    this.signal.throwIfAborted();
-    return this.collector.observation(observation);
+  private async observe(options: {screenshot?: boolean; tree?: boolean} = {},deadline=this.caseBudget?.deadline??Infinity) {
+    const end=Math.min(deadline,Date.now()+2000);
+    for(;;){
+      if(this.signal.aborted)throw new ActionRejectedError('Run cancelled');
+      try{
+        const observation=await withAbort(this.driver.observe(this.collector.secrets.pixelsAllowed?options:{...options,screenshot:false}),this.signal);
+        this.signal.throwIfAborted();return this.collector.observation(observation);
+      }catch(error){
+        // Only completed reads explicitly identified as a UI transition may
+        // wait for a later observation. Mutations and failed transports are never retried.
+        if(!(error instanceof ObservationUnavailableError)||Date.now()>=end)throw error;
+        await this.collector.action('observation_unavailable',{caseId:this.caseId,code:error.code,message:error.message});
+        await pause(Math.min(100,Math.max(1,end-Date.now())),undefined,{signal:this.signal});
+      }
+    }
   }
 
   private async observeAfterLaunch(deadline: number) {
@@ -492,14 +505,20 @@ export class CaseExecutor {
     }
 
     if(action.type==='scroll_to'){
-      const end=Date.now()+Math.min(action.timeoutMs,Math.max(0,deadline-Date.now()));let observation=current;
+      const end=Date.now()+Math.min(action.timeoutMs,Math.max(0,deadline-Date.now()));let observation:Observation|undefined;
       for(let index=0;index<=action.maxSwipes;index++){
-        observation=observation??await this.observe({screenshot:false,tree:true});
-        let matches:Element[];try{matches=locateObservation(observation,action.selector);}catch{matches=[];}
-        if(matches.length===1&&matches[0]!.visible!==false)return observation;
+        observation=observation??await this.observe({screenshot:false,tree:true},end);
+        if(Date.now()>=end)throw new ActionRejectedError('Scroll observation exceeded its timeout');
+        if(observation.appId!==this.spec.appId)throw new ActionRejectedError('Foreground App changed before scrolling');
+        const matches=locateObservation(observation,action.selector);
+        if(matches.length>1)throw new ActionRejectedError('Scroll target is ambiguous; narrow its Locator before scrolling');
+        const selected=action.container?scrollContainer(observation,action.selector,matches[0],action.container):undefined;
+        if(matches.length===1&&targetRect(matches[0]!,observation))return observation;
         if(index===action.maxSwipes||Date.now()>=end)throw new ActionRejectedError('Target was not visible within the scroll budget');
-        const swipe:Action={type:'swipe',observationId:observation.id,fromX:0.5,fromY:action.direction==='up'?0.75:0.25,toX:0.5,toY:action.direction==='up'?0.25:0.75,durationMs:350};
-        await this.dispatch(swipe,observation,step,deadline);observation=await this.observe({screenshot:false,tree:true});
+        const container=selected??scrollContainer(observation,action.selector,matches[0]);
+        const direction=matches[0]&&matches[0].bounds[3]<=container.bounds[1]?'down':action.direction;
+        const scroll:Action={type:'scroll',observationId:observation.id,elementId:container.id,direction,durationMs:350};
+        await this.dispatch(scroll,observation,step,end);observation=await this.observe({screenshot:false,tree:true},end);
       }
       throw new ActionRejectedError('Scroll target unavailable');
     }
@@ -612,7 +631,12 @@ export class CaseExecutor {
         let sequence=0,active=true,tail=Promise.resolve();const operationErrors:unknown[]=[];
         const queued=<T>(operation:()=>Promise<T>):Promise<T>=>{
           if(!active)return Promise.reject(new ActionRejectedError('Test attempt has ended'));
-          const result=tail.then(operation);tail=result.then(()=>{},error=>{operationErrors.push(error);});return result;
+          const result=tail.then(operation).catch(async error=>{
+            operationErrors.push(error);
+            const detail=error as {code?:unknown;diagnostic?:{observationId?:string};dispatched?:unknown};
+            await this.collector.action('test_operation_failed',{caseId:testCase.id,message:error instanceof Error?error.message:String(error),code:detail?.code,diagnostic:detail?.diagnostic,observationId:detail?.diagnostic?.observationId??current?.id,...(detail?.dispatched===false?{dispatched:false}:{})});
+            throw error;
+          });tail=result.then(()=>{},()=>{});return result;
         };
         try{
           codeStarted=true;
@@ -862,7 +886,7 @@ export class RunCoordinator {
       }
       });
       const caseTraffic=traffic?new CaseTrafficScope({start:()=>traffic!.start(),snapshot:()=>owner!.run(()=>traffic!.snapshot()),close:()=>traffic!.close()}):undefined;
-      const executor = new CaseExecutor(driver, collector, this.verdictEngine, spec, caseTraffic,name=>this.secretResolver(name,project),project,this.profile,this.model,this.executeCode,signal,this.environmentSignature&&appIdentity?digest({host:this.environmentSignature,app:appIdentity,device:{platform:selected.platform,kind:selected.kind,os:selected.osVersion,model:selected.model},source:plan.sourceHash,scenario:scenario?digest(scenario):null,model:{default:project.model??null,roles:project.modelRoles??null},policy:this.profile.planningInstructions(project)}):undefined,owner!.ownership);
+      const executor = new CaseExecutor(driver, collector, this.verdictEngine, spec, caseTraffic,name=>this.secretResolver(name,project),project,this.profile,this.model,this.executeCode,signal,this.environmentSignature&&appIdentity&&verifiedAppContent(appIdentity)?digest({host:this.environmentSignature,app:appIdentity,device:{platform:selected.platform,kind:selected.kind,os:selected.osVersion,model:selected.model},source:plan.sourceHash,scenario:scenario?digest(scenario):null,model:{default:project.model??null,roles:project.modelRoles??null},policy:this.profile.planningInstructions(project)}):undefined,owner!.ownership);
       const deadline = Infinity; // The outer signal owns the optional suite deadline, including setup.
       for (const [index, testCase] of cases.entries()) {
         if (signal.aborted||Date.now() >= deadline) {

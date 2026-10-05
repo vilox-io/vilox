@@ -81,7 +81,10 @@ export class CodeWorker {
    else if(message.method==='event'&&runtime.event)value=await runtime.event(message.input);
    else throw new Error('Unknown code worker operation');
    if(this.active===active)this.post({type:'result',id:message.id,value});
-  }catch(error){if(this.active===active)this.post({type:'result',id:message.id,error:error instanceof Error?error.message:String(error)});}
+  }catch(error){
+   const detail=error as {code?:unknown;diagnostic?:unknown;dispatched?:unknown};
+   if(this.active===active)this.post({type:'result',id:message.id,error:{message:error instanceof Error?error.message:String(error),...(typeof detail?.code==='string'?{code:detail.code}:{}),...(detail?.diagnostic?{diagnostic:detail.diagnostic}:{}),...(detail?.dispatched===false?{dispatched:false}:{})}});
+  }
  }
  execute(testId:string,codeHash:string,runtime:TestRuntime,last=false):Promise<void>{
   if(this.dead||this.closing||this.active)return Promise.reject(new CodeExecutionError('Code worker is unavailable','unknown'));

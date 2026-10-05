@@ -88,6 +88,12 @@ Device 拥有发现、`LocalDeviceAllocator`、独占租约和 `Driver`。Driver
 `observationId + elementId` 交给 Driver。Driver 会重新观察，并拒绝过期、歧义、
 不可见、禁用或跨 App 的目标。网络传输失败代表结果未知，调用方不会自动重放。
 
+容器滚动使用同一分层：Wright 的 `scroll_to` 解析 Locator 作用域或明确的 `container`，Device 只接收当前观察上的 `scroll + elementId + direction`。三端 Driver 在派发前重新定位容器，共用拖动区域计算，排除遮挡和嵌套滚动区域。目标/容器歧义、树不可用或前台改变时拒绝派发；每一次原生滚动都占用既有动作预算。自然语言探索、冻结计划与代码测试使用同一个滚动合同。
+
+已确认完成的读取若明确报告 UI 过渡，Wright 可在最多 2 秒的重读窗口及当前执行预算内等待新观察；动作和失败的传输不重试。Worker 保留设备错误码、`dispatched:false` 与定位诊断，`test_operation_failed` 事件连接到对应观察；捕获异常不会从最终结果中删除失败。
+
+Agent 回放的 App 身份必须含 `contentIdentity`。Android 核对完整安装 APK 集（包括 split APK）；iOS 模拟器核对整个安装 bundle，覆盖 debug dylib、framework 和资源。缺少可验证的内容身份时，严格回放拒绝，普通执行仍可用。当前 HarmonyOS 与 iOS 真机只能提供元数据，不能据此启用跨运行缓存。
+
 代码位于 `packages/device/src/`。平台原生源码和构建脚本分别位于 `android-helper/`、`agents/android/`、`vendor/WebDriverAgent/`、`scripts/`。
 
 ## Vela Network：通用网络引擎

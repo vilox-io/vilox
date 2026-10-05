@@ -2,7 +2,8 @@
 
 Owned, offline SwiftUI fixture for Vela's physical-device Driver contract. It
 contains stable accessibility identifiers for text input, submit/readback,
-click state, and scrolling. It uses no account, network, permissions, or
+click state, scrolling, two independent nested 80-row lazy lists, and a native
+confirmation dialog. It uses no account, network, permissions, or
 Bilibili data.
 
 Build with a development team and a bundle ID covered by a local provisioning

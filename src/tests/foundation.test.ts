@@ -16,7 +16,7 @@ class MockDriver implements Driver {
   sequence=0;active=0;peak=0;actions=0;backs=0;closed=0;done=false;
   failIdentity=false;failClose=false;failAction=false;
   pause?:Promise<void>;onAct?:()=>void;onObserve?:()=>void;
-  async appIdentity(){if(this.failIdentity)throw new Error('App identity unavailable');return{appId:'dev.example'};}
+  async appIdentity(){if(this.failIdentity)throw new Error('App identity unavailable');return{appId:'dev.example',contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}};}
   async launch(){this.done=false;}
   async observe():Promise<Observation>{this.onObserve?.();return{id:`obs_${++this.sequence}`,deviceId:device.id,at:new Date().toISOString(),appId:'dev.example',width:100,height:200,screenshot:this.screenshot,tree:'{}',treeComplete:true,elements:[{id:'next',resourceId:'next',text:this.done?'Done':'Before',description:'',className:'Button',role:'button',visible:true,enabled:true,clickable:true,bounds:[10,10,90,50]}]};}
   async act(action:Action){this.active++;this.peak=Math.max(this.peak,this.active);try{this.onAct?.();await this.pause;await new Promise(r=>setTimeout(r,10));this.actions++;if(this.failAction)throw new Error('Transport outcome unknown');if(action.type==='back')this.backs++;else this.done=true;}finally{this.active--;}}
@@ -30,6 +30,17 @@ async function fixture(modelFactory?:()=>WrightModel){
   const store=new Store(root),service=new Service(store,{deviceAllocator:allocator,profilePlugins:[],modelFactory});await service.init();
   return{root,driver,store,service,releases:()=>releases,close:async()=>{driver.failClose=false;await service.close();await rm(root,{recursive:true,force:true});}};
 }
+
+await test('test workers preserve rejection codes and diagnostics while unknown actions still prohibit later mutations',async()=>{
+ const f=await fixture();
+ try{
+  const config=await codeConfig(f.root,`test('read rejection',async({screen})=>{let rejected=false;try{await screen.getByTestId('missing').tap({timeoutMs:30});}catch(error){if(error.code!=='TARGET_NOT_READY'||error.dispatched!==false||error.diagnostic?.reason!=='not_found')throw error;rejected=true;}if(!rejected)throw Error('Expected a guarded rejection');await screen.getByTestId('next').tap();});`);
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'inconclusive','Catching an operation error does not erase it from the final verdict');assert.equal(f.driver.actions,1,'The worker inspected the structured rejection before issuing this action');
+  f.driver.failAction=true;
+  const unknown=await codeConfig(f.root,`test('unknown',async({screen})=>{try{await screen.getByTestId('next').tap();}catch(error){if(error.code!=='ACTION_OUTCOME_UNKNOWN')throw error;}await screen.getByTestId('next').tap();});`);
+  const failed=await runConfig(f.service,unknown);assert.notEqual(failed.report.status,'passed');assert.equal(f.driver.actions,2,'Only the first action in the second run may reach the native driver');
+ }finally{await f.close();}
+});
 async function codeConfig(root:string,source:string){
   const module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href;
   await writeFile(path.join(root,'case.vela.mjs'),`import {test,expect,beforeEach,afterEach} from ${JSON.stringify(module)};\n${source}`);

@@ -23,6 +23,10 @@ Android 的 ARTEMIS 语义投影保留窗口归属/层级、绘制顺序、标�
 
 动作绑定当前 observation。Driver 在派发前重新观察，拒绝过期、歧义、不可见、禁用或跨 App 的目标。传输错误保留 unknown outcome，由 Wright 停止后续动作。
 
+`scroll` 是绑定容器 `elementId` 的设备动作。三端先用新观察确认容器，再计算位于可交互区域且不经过嵌套滚动子区域的拖动；Locator 的搜索和停止策略仍属于 Wright。
+
+`appIdentity(appId, {strong:true})` 的 `contentIdentity` 使用 SHA-256 与明确覆盖范围。Android 覆盖全部安装 APK/split APK；iOS 模拟器覆盖整个安装 bundle，包括主程序之外的动态库和资源。两次清单/文件状态核对期间有变化即拒绝发布身份。iOS 真机和 HarmonyOS 的版本元数据不等于内容身份，Wright 不使用它们启用严格回放。
+
 ```sh
 npm run build -w @vela/device
 npm run check -w @vela/device

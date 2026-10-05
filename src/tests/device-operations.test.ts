@@ -1,12 +1,39 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,rm,mkdir,symlink} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import os from 'node:os';import path from 'node:path';
 import {applicationOperation,describeApplicationOperations,parseApplicationCommand,type Driver} from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
 
 const device:Device={id:'local',platform:'android',kind:'simulator',name:'Fixture',status:'device'};
+await test('installed App identity includes dynamic libraries and resources, and rejects unbound content',async()=>{
+ const {installedBundleContent,verifiedAppContent}=await import('@vela/device/integration');
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-bundle-content-')),bundle=path.join(root,'Example.app');await mkdir(path.join(bundle,'Frameworks'),{recursive:true});
+ try{
+  await writeFile(path.join(bundle,'Example'),'unchanged launcher');await writeFile(path.join(bundle,'Example.debug.dylib'),'implementation one');await writeFile(path.join(bundle,'Assets.car'),'resources one');
+  const first=await installedBundleContent(bundle);assert.equal(verifiedAppContent({contentIdentity:first}),true);assert.equal(verifiedAppContent({version:'1',executableSha256:'a'.repeat(64)}),false);
+  await writeFile(path.join(bundle,'Example.debug.dylib'),'implementation two');const second=await installedBundleContent(bundle);assert.notEqual(second.digest,first.digest);
+  await writeFile(path.join(bundle,'Assets.car'),'resources two');assert.notEqual((await installedBundleContent(bundle)).digest,second.digest);
+  await writeFile(path.join(root,'external'),'unbound');await symlink(path.join(root,'external'),path.join(bundle,'outside'));await assert.rejects(installedBundleContent(bundle),/outside/);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('Android installed identity binds every split APK and rejects a changing package set',async()=>{
+ const {androidInstalledApkIdentity}=await import('../../packages/device/dist/android-app-identity.js');
+ const files=['/data/app/dev.example/base.apk','/data/app/dev.example/split_config.arm64_v8a.apk'];let split='b',unstable=false,stats=0;
+ const shell=async(args:string[])=>{
+  if(args[0]==='am')return Buffer.from('0');
+  if(args[0]==='dumpsys')return Buffer.from('versionCode=1\nversionName=1.0\nlastUpdateTime=2026-10-05\nUser 0: installed=true\n');
+  if(args[0]==='pm')return Buffer.from(files.map(file=>'package:'+file).join('\n'));
+  if(args[0]==='stat')return Buffer.from(unstable&&++stats>2?'1:2:33:44:56':'1:2:33:44:55');
+  if(args[0]==='sha256sum')return Buffer.from((args[1]===files[0]?'a':split).repeat(64)+'  '+args[1]);
+  throw new Error('Unexpected installed App read');
+ };
+ const first=await androidInstalledApkIdentity(shell,'dev.example');assert.equal(first.packages.length,2);assert.equal(first.contentIdentity.files,2);
+ split='c';assert.notEqual((await androidInstalledApkIdentity(shell,'dev.example')).contentIdentity.digest,first.contentIdentity.digest);
+ unstable=true;await assert.rejects(androidInstalledApkIdentity(shell,'dev.example'),/changed during byte verification/);
+});
 await test('native app commands share CLI/schema semantics and do not invent successful installation evidence',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-app-ops-')),calls:string[][]=[];let installed=true;
  const driver={device,shell:async(args:string[])=>{calls.push(args);return Buffer.from(installed?'package:dev.vela.demo\n':'package:android\n');},adb:async(args:string[])=>{calls.push(args);if(args[0]==='uninstall')installed=false;return Buffer.from('Success\n');}} as unknown as Driver;

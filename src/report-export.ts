@@ -8,6 +8,7 @@ const html=(value:unknown)=>String(value??'').replaceAll('&','&amp;').replaceAll
 async function hashFile(file:string){const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');}
 export async function exportReport(store:Store,id:string,directory:string){
  const trace=await reportTrace(store,id),target=path.resolve(directory);
+ await mkdir(path.dirname(target),{recursive:true,mode:0o700});
  // Export always creates a new directory. Existing files are never overwritten.
  await mkdir(target,{recursive:false,mode:0o700});await mkdir(path.join(target,'files'),{mode:0o700});
  const artifacts:{source:string;file:string;size:number;sha256:string}[]=[],files=new Map<string,string>();
