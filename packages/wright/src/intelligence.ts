@@ -1,6 +1,6 @@
 import {AgentProgressGuard} from './agent.js';
 import {ActionRejectedError, type Driver} from '@vela/device/integration';
-import type {Observation} from '@vela/device/protocol';
+import type {Device,Observation} from '@vela/device/protocol';
 import {
   CaseSchema,
   ExplorationDecisionSchema,
@@ -26,6 +26,7 @@ import type {TestProfile} from './profile.js';
 import type {DeviceAllocator} from '@vela/device/integration';
 import {CaseExecutor, EvidenceCollector, UnknownActionOutcomeError, VerdictEngine, type ArtifactStore} from './runtime.js';
 import {LocalDeviceAllocator,DeviceSession} from '@vela/device/integration';
+import {ExecutionBudget} from './budget.js';
 
 export interface ExplorationCoordinatorOptions { deviceAllocator?: DeviceAllocator;signal?:AbortSignal;traceId?:string;onCleanupFailure?:(id:string,session:DeviceSession)=>void }
 
@@ -39,42 +40,47 @@ export class ExplorationCoordinator {
     const input = ExplorationInputSchema.parse(raw);
     this.profile.validateProject(project);
     if (input.projectId !== project.id) throw new Error('Exploration belongs to another project');
-    const device = (await this.devices.list()).find(candidate => candidate.id === input.deviceId);
-    if (!device || device.status !== 'device') throw new Error(`Selected device is not ready: ${input.deviceId}`);
-    if (device.platform !== project.platform) throw new Error('Selected device platform differs from the project');
-    const traceId = this.options.traceId??id('exploration'), startedAt = new Date().toISOString(), deadline = Date.now() + input.timeoutMs;
+    const overall=new ExecutionBudget('exploration',input.timeoutMs,this.options.signal),discovery=new ExecutionBudget('exploration device discovery',input.allocationTimeoutMs,overall.signal);
+    let devices:Device[];
+    try{devices=await withAbort(this.devices.list(),discovery.signal);}catch(error){overall.close();throw error;}finally{discovery.close();}
+    const device = devices.find(candidate => candidate.id === input.deviceId);
+    if (!device || device.status !== 'device') {overall.close();throw new Error(`Selected device is not ready: ${input.deviceId}`);}
+    if (device.platform !== project.platform) {overall.close();throw new Error('Selected device platform differs from the project');}
+    const traceId = this.options.traceId??id('exploration'), startedAt = new Date().toISOString(), deadline = overall.deadline;
     const collector = new EvidenceCollector(this.store, traceId), steps: ExplorationTrace['steps'] = [];
     const observationIds: string[] = [];
-    let driver: Driver | undefined, owner:DeviceSession|undefined, current: Observation | undefined;
+    let driver: Driver | undefined, owner:DeviceSession|undefined, current: Observation | undefined,acquiring:Promise<DeviceSession>|undefined,allocationSettled=false;
     let status: ExplorationTrace['status'] = 'blocked', summary: string | undefined, reason: string | undefined;
     const cleanupErrors: unknown[] = [];
-    await this.store.event(traceId, 'exploration_started', {projectId: project.id, device, goal: input.goal, limits: {maxDecisions: input.maxDecisions, maxActions: input.maxActions, timeoutMs: input.timeoutMs}});
     try {
-      this.options.signal?.throwIfAborted();
-      owner=await DeviceSession.acquire(this.devices,this.store,device,{signal:this.options.signal});
-      driver=owner.driver;
-      if (driver.appIdentity) await this.store.event(traceId, 'app_identity', await driver.appIdentity(project.appId, {strong: true}));
+      await this.store.event(traceId, 'exploration_started', {projectId: project.id, device, goal: input.goal, limits: {maxDecisions: input.maxDecisions, maxActions: input.maxActions, timeoutMs: input.timeoutMs,allocationTimeoutMs:input.allocationTimeoutMs,setupTimeoutMs:input.setupTimeoutMs,cleanupTimeoutMs:input.cleanupTimeoutMs}});
+      overall.check();
+      const allocation=new ExecutionBudget('exploration allocation',input.allocationTimeoutMs,overall.signal);
+      try{acquiring=DeviceSession.acquire(this.devices,this.store,device,{signal:allocation.signal});try{owner=await withAbort(acquiring,allocation.signal);}finally{allocationSettled=true;}allocation.check();}finally{allocation.close();}
+      driver=owner!.trackedDriver;
+      const setup=new ExecutionBudget('exploration setup',input.setupTimeoutMs,overall.signal);
+      try{if(driver.prepare)await setup.step(()=>driver!.prepare!());if(driver.appIdentity)await this.store.event(traceId,'app_identity',await setup.step(()=>driver!.appIdentity!(project.appId,{strong:true})));}finally{setup.close();}
       const spec = RunSpecSchema.parse({
         id: id('explore_run'), projectId: project.id, planId: traceId, caseIds: ['intelligent_exploration'], deviceId: device.id,
         appId: project.appId, platform: project.platform, captureNetwork: false, captureVideo: false, restartApp: input.restartApp,
         caseTimeoutMs:input.timeoutMs,caseMaxActions:input.maxActions,createdAt:startedAt,
       });
-      const executor = new CaseExecutor(driver, collector, new VerdictEngine(this.profile), spec,undefined,undefined,project,this.profile,this.model,undefined,this.options.signal);
+      const executor = new CaseExecutor(driver, collector, new VerdictEngine(this.profile), spec,undefined,undefined,project,this.profile,this.model,undefined,overall.signal);
       current = await executor.start(deadline, input.restartApp);
       observationIds.push(current.id);
       const history: {action: unknown; outcome: 'completed'}[] = [],progress=new AgentProgressGuard();
       for (let decisionIndex = 0; decisionIndex < input.maxDecisions; decisionIndex++) {
-        this.options.signal?.throwIfAborted();
+        overall.check();
         const remaining = deadline - Date.now();
         if (remaining <= 0) { reason = 'Exploration deadline reached'; break; }
-        const modelSignal=AbortSignal.any([...(this.options.signal?[this.options.signal]:[]),AbortSignal.timeout(Math.max(1,remaining))]);
+        const modelSignal=AbortSignal.any([overall.signal,AbortSignal.timeout(Math.max(1,remaining))]);
         const decision = ExplorationDecisionSchema.parse(await withAbort(this.model.decide({
           project, goal: input.goal, constraints: input.constraints,
           observation:modelObservation(current),
           history, remainingDecisions: input.maxDecisions - decisionIndex, remainingActions: input.maxActions - executor.actionCount,
           profileInstructions: this.profile.planningInstructions(project),
         },modelSignal),modelSignal));
-        this.options.signal?.throwIfAborted();
+        overall.check();
         await this.store.event(traceId, 'exploration_decision', {index: decisionIndex, decision});
         if(decision.status==='observe'){current=await executor.performAction(`observe_${decisionIndex}`,decision.reason,{type:'observe',screenshot:decision.screenshot,tree:true},current,deadline);observationIds.push(current.id);continue;}
         if (decision.status === 'done') { status = 'completed'; summary = decision.summary; break; }
@@ -91,12 +97,14 @@ export class ExplorationCoordinator {
       if (status !== 'completed' && !reason) reason = 'Exploration decision budget exhausted';
     } catch (error) {
       if (error instanceof UnknownActionOutcomeError) status = 'unknown';
-      else if (this.options.signal?.aborted || error instanceof ActionRejectedError) status = 'blocked';
+      else if (overall.signal.aborted || error instanceof ActionRejectedError) status = 'blocked';
       else status = 'unknown';
       reason = error instanceof Error ? error.message : String(error);
       await this.store.event(traceId, 'exploration_failed', {status, reason});
     } finally {
-      if(owner)try{await owner.close();}catch(error){cleanupErrors.push(error);this.options.onCleanupFailure?.(traceId,owner);}
+      if(acquiring&&!allocationSettled){cleanupErrors.push(new Error('Exploration device allocation is still pending'));void acquiring.then(late=>late.close({timeoutMs:input.cleanupTimeoutMs}).catch(()=>this.options.onCleanupFailure?.(traceId,late)),()=>{});}
+      if(owner)try{await owner.close({timeoutMs:input.cleanupTimeoutMs});}catch(error){cleanupErrors.push(error);this.options.onCleanupFailure?.(traceId,owner);}
+      overall.close();
     }
     if (cleanupErrors.length) {
       status = 'unknown';

@@ -373,6 +373,9 @@ export const ExplorationInputSchema = z.object({
   maxDecisions: z.number().int().min(1).max(40).default(12),
   maxActions: z.number().int().min(1).max(100).default(20),
   timeoutMs: z.number().int().min(10000).max(600000).default(120000),
+  allocationTimeoutMs:z.number().int().min(100).max(600000).default(30000),
+  setupTimeoutMs:z.number().int().min(100).max(600000).default(120000),
+  cleanupTimeoutMs:z.number().int().min(100).max(600000).default(30000),
   restartApp: z.boolean().default(true),
 }).strict();
 export type ExplorationInput = z.input<typeof ExplorationInputSchema>;

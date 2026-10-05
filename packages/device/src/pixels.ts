@@ -22,7 +22,16 @@ function decode(png:Buffer){
 export function sameTargetRegion(before:Buffer,after:Buffer,x:number,y:number){
  if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||x>1||y<0||y>1)return false;
  try{const a=decode(before);if(before.equals(after))return true;const b=decode(after);if(a.width!==b.width||a.height!==b.height||a.channels!==b.channels)return false;const cx=Math.min(a.width-1,Math.floor(x*a.width)),cy=Math.min(a.height-1,Math.floor(y*a.height));const radius=48;
- for(let row=Math.max(0,cy-radius);row<Math.min(a.height,cy+radius+1);row++){const start=(row*a.width+Math.max(0,cx-radius))*a.channels,end=(row*a.width+Math.min(a.width,cx+radius+1))*a.channels;if(!a.pixels.subarray(start,end).equals(b.pixels.subarray(start,end)))return false;}return true;}catch{return false;}
+ let pixels=0,changed=0,totalDifference=0;
+ for(let row=Math.max(0,cy-radius);row<Math.min(a.height,cy+radius+1);row++)for(let column=Math.max(0,cx-radius);column<Math.min(a.width,cx+radius+1);column++){
+  const offset=(row*a.width+column)*a.channels;let pixelChanged=false;
+  for(let channel=0;channel<a.channels;channel++){const difference=Math.abs(a.pixels[offset+channel]!-b.pixels[offset+channel]!);totalDifference+=difference;if(difference>8)pixelChanged=true;}
+  pixels++;if(pixelChanged)changed++;
+ }
+ // Permit only sparse transient overlays such as Android's touch crosshair or
+ // a caret. A changed icon/block exceeds either the 1% pixels or mean delta.
+ return changed<=Math.max(1,Math.floor(pixels*.01))&&totalDifference/(pixels*a.channels)<=2;
+ }catch{return false;}
 }
 
 /** Locate exactly one translated 97px target patch inside an explicit pixel budget. */

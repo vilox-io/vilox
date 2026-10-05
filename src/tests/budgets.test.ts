@@ -3,7 +3,7 @@ import test from 'node:test';
 import {mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';
 import path from 'node:path';import os from 'node:os';import {pathToFileURL} from 'node:url';
 import {setTimeout as pause} from 'node:timers/promises';
-import {RunCoordinator,RunSpecSchema,ProjectSchema,TestPlanSchema,WrightCorePolicy,runConfig,type Observation,type TestPlan,type StepAction} from '@vela/wright';
+import {ExplorationCoordinator,RunCoordinator,RunSpecSchema,ProjectSchema,TestPlanSchema,WrightCorePolicy,runConfig,type Observation,type TestPlan,type StepAction,type WrightModel} from '@vela/wright';
 import {DeviceBusyError,type Device,type Driver,type DeviceAllocator,type DeviceSession} from '@vela/device/integration';
 import {Store} from '../store.js';import {Service} from '../service.js';
 import {RunInputSchema} from '../run-input.js';
@@ -47,6 +47,15 @@ await test('a setup timeout stops later initialization and retains ownership unt
  try{const p=plan([{type:'wait',milliseconds:1}]);const report=await new RunCoordinator(f.store,new WrightCorePolicy(),{deviceAllocator:f.allocator,onCleanupFailure:(_id,owner)=>{retained=owner;}}).run(spec(p,{setupTimeoutMs:100,cleanupTimeoutMs:100}),project,p);
   assert.notEqual(report.verdict,'passed');assert.equal(f.driver.launches,0);assert.equal(f.driver.identities,0);assert.equal(f.held(),true);assert.ok(retained);assert.equal(f.driver.closes,0);
   gate.resolve();await retained.close({timeoutMs:2000});assert.equal(f.releases(),1);assert.equal(f.driver.closes,1);assert.equal(f.driver.identities,0);
+ }finally{gate.resolve();await retained?.close({timeoutMs:2000});await f.close();}
+});
+
+await test('intelligent exploration uses separate setup and cleanup budgets without invoking the model after setup expires',async()=>{
+ const f=await fixture(),gate=deferred();let retained:DeviceSession|undefined,calls=0;f.driver.prepareGate=gate.promise;
+ const model:WrightModel={plan:async()=>[],decide:async()=>{calls++;return{status:'done',summary:'must not run'};}};
+ try{const trace=await new ExplorationCoordinator(f.store,new WrightCorePolicy(),model,{deviceAllocator:f.allocator,onCleanupFailure:(_id,owner)=>{retained=owner;}}).explore({projectId:project.id,deviceId:device.id,goal:'Budgeted exploration',timeoutMs:10000,setupTimeoutMs:100,cleanupTimeoutMs:100},project);
+  assert.equal(trace.status,'unknown');assert.equal(trace.cleanup.status,'failed');assert.equal(calls,0);assert.equal(f.driver.launches,0);assert.equal(f.held(),true);assert.ok(retained);
+  gate.resolve();await retained.close({timeoutMs:2000});assert.equal(f.releases(),1);
  }finally{gate.resolve();await retained?.close({timeoutMs:2000});await f.close();}
 });
 

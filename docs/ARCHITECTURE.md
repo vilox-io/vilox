@@ -142,6 +142,7 @@ Desktop、CLI 和 MCP 先通过 workspace lease 找到同一个 Service owner。
   Driver 仍是已固定并加固的 WDA，不存在运行时旁路。
 - MobileRun 的公开 MIT 部分用于接口比较，但关键本地 core 源链不完整，因此
   没有作为 Vela 依赖或复制来源。FSL 项目只用于产品比较，不复制实现。
+- Midscene（MIT）按固定 commit 复核了 Core 与 Android、iOS、Harmony 三端实现。Vela 借鉴统一 Agent API、深度视觉定位、连续帧观察、缓存失效、交互报告和公开 benchmark 的合同；不复制其包结构、兼容 YAML 层或向模型暴露任意 ADB/WDA/HDC 命令。Vela 继续用 DeviceSession、动作回执、冻结断言和 UI+协议证据形成自己的产品边界。
 
 Vela 自己拥有 Project/TestPlan/ExplorationTrace/RunAttempt/EvidenceBundle/TestReport 合同、三端一致的失败语义以及 Profile 边界。开源发布时可以发布通用 Product、Wright、Device 与 Network；Bilibili Profile 可作为独立包单独决定发布范围。
 
