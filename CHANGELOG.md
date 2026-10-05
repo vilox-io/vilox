@@ -4,6 +4,13 @@ All notable changes to Vela are documented here.
 
 ## Unreleased — foundation correction
 
+- Keep temporal sampling active for its full requested duration, serialize frame
+  reads through DeviceSession, and fail on disconnected streams without reusing
+  their pixels. Bound Android socket admission and retain one native execution
+  lane across service reconnects.
+- Correct the Android provenance statement: replacing the socket transport does
+  not clear retained helper source or its private Git history for redistribution.
+
 - Replace the Android helper's historical newline-framed transport with Vela's
   UID-restricted, length-framed DeviceEndpoint and collector revision 27. Keep
   private pre-replacement Git history outside any public source snapshot.

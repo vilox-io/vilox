@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {setTimeout as pause} from 'node:timers/promises';
+import {DeviceSession,type DeviceFrameSource,type Driver,type DeviceLeaseStore} from '@vela/device/integration';
+import {SnapshotFrameSource,MjpegFrameSource} from '../../packages/device/dist/frames.js';
+import {captureTimeline} from '../../packages/wright/dist/timeline.js';
+
+const device={id:'temporal-fixture',name:'Temporal fixture',platform:'android' as const,kind:'simulator' as const,status:'device'};
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII=','base64');
+const deferred=()=>{let resolve!:()=>void;return{promise:new Promise<void>(yes=>{resolve=yes;}),resolve:()=>resolve()};};
+const flush=()=>new Promise<void>(resolve=>setImmediate(resolve));
+
+await test('a capped temporal window still captures a late transition and closes the source',async()=>{
+ let started=0,closed=0;
+ const source=new SnapshotFrameSource(device.id,'fixture',async()=>({mimeType:'image/png',bytes:Date.now()-started>=200?Buffer.concat([png,Buffer.from('late')]):png}),{onClose:()=>closed++});
+ const driver={device,openFrameSource:async()=>{started=Date.now();return source;}} as unknown as Driver;
+ const result=await captureTimeline(driver,{durationMs:240,intervalMs:10,maxFrames:3,deadline:Date.now()+3000},new AbortController().signal);
+ assert.equal(result.frames.length,3);assert.ok(Date.parse(result.endedAt)-Date.parse(result.startedAt)>=240);
+ assert.ok(result.frames.at(-1)!.bytes.includes(Buffer.from('late')));assert.equal(closed,1);
+});
+
+await test('frame reads share the device queue and keep the lease until native capture settles',async()=>{
+ const gate=deferred(),entered=deferred();let reads=0,released=0,closed=0;
+ const source=new SnapshotFrameSource(device.id,'fixture',async()=>{entered.resolve();await gate.promise;return{bytes:png,mimeType:'image/png'};});
+ const driver={device,openFrameSource:async()=>source,observe:async()=>{reads++;return{};},close:async()=>{await source.close();closed++;}} as unknown as Driver;
+ const records=new Map<string,unknown>(),store={file:()=>'',put:async(kind:string,key:string,value:unknown)=>{records.set(kind+key,value);},get:async<T>(kind:string,key:string)=>records.get(kind+key) as T} satisfies DeviceLeaseStore;
+ const owner=await DeviceSession.acquire({list:async()=>[device],open:()=>driver,acquire:async()=>async()=>{released++;}},store,device);
+ try{
+  const frames=await owner.trackedDriver.openFrameSource!(),reading=frames.next();await entered.promise;
+  const observation=owner.trackedDriver.observe();await flush();assert.equal(reads,0);assert.equal(owner.pendingWork,2);
+  await assert.rejects(owner.close({timeoutMs:20}),/cleanup exceeded/);assert.equal(released,0);assert.equal(closed,0);
+  gate.resolve();await reading;await observation;await owner.close();assert.equal(released,1);assert.equal(closed,1);
+  await assert.rejects(frames.next(),/closed/);
+ }finally{gate.resolve();await owner.close();}
+});
+
+await test('an aborted queued frame request never starts another capture or returns cached pixels',async()=>{
+ const gate=deferred(),entered=deferred();let captures=0;
+ const source=new SnapshotFrameSource(device.id,'fixture',async()=>{captures++;entered.resolve();await gate.promise;return{bytes:png,mimeType:'image/png'};});
+ try{
+  const first=source.next();await entered.promise;const cancelled=new AbortController(),second=source.next({signal:cancelled.signal});
+  const rejected=assert.rejects(second,/cancelled frame/);cancelled.abort(new Error('cancelled frame'));gate.resolve();await first;await rejected;assert.equal(captures,1);
+  await assert.rejects(source.next({afterSequence:0,timeoutMs:0}),/timeout/);
+  assert.equal((await source.next()).sequence,2);
+ }finally{gate.resolve();await source.close();}
+});
+
+await test('stream disconnect invalidates retained pixels and fails the reader without reconnecting',async()=>{
+ let stream!:ReadableStreamDefaultController<Uint8Array>,requests=0;
+ const body=new ReadableStream<Uint8Array>({start(controller){stream=controller;}});
+ const source=new MjpegFrameSource('ios-fixture','http://127.0.0.1:9100',{fetch:async()=>{requests++;return new Response(body,{headers:{'content-type':'multipart/x-mixed-replace'}});}});
+ try{
+  const first=source.next();stream.enqueue(Buffer.from('--Frame\r\nContent-Length: 5\r\n\r\n','ascii'));stream.enqueue(Buffer.from([255,216,1,255,217]));await first;
+  const next=source.next({afterSequence:1,timeoutMs:200});const rejected=assert.rejects(next,/stream.*(ended|disconnect|failed)/i);stream.close();await rejected;
+  assert.equal(source.latest(),undefined);await assert.rejects(source.next({afterSequence:0}),/stream/i);assert.equal(requests,1);
+ }finally{await source.close();}
+});
+
+await test('cancelling a temporal window closes its stream without returning partial success',async()=>{
+ let closed=0;const controller=new AbortController(),source=new SnapshotFrameSource(device.id,'fixture',async()=>({bytes:png,mimeType:'image/png'}),{onClose:()=>closed++});
+ const driver={device,openFrameSource:async()=>source} as unknown as Driver;
+ const window=captureTimeline(driver,{durationMs:1000,intervalMs:100,maxFrames:4,deadline:Date.now()+5000},controller.signal),rejected=assert.rejects(window,/cancel temporal/);
+ await pause(30);controller.abort(new Error('cancel temporal'));await rejected;assert.equal(closed,1);assert.equal(source.latest(),undefined);
+});

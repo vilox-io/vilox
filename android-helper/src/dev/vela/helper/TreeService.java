@@ -34,6 +34,10 @@ public final class TreeService extends AccessibilityService {
     private static final int COLLECTOR_REVISION = 27;
     private static final String SOCKET_NAME = "vela_a11y_v1";
     private static final AtomicReference<TreeService> activeService = new AtomicReference<>();
+    // A Binder call may outlive a service reconnect. Keep one process-wide lane;
+    // no new service may replace its executor while native work is still running.
+    private static final ThreadPoolExecutor nativeOperations = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new SynchronousQueue<>(),
+        runnable -> { Thread thread=new Thread(runnable,"vela-native-operation");thread.setDaemon(true);return thread; });
     static boolean isListening() { TreeService service=activeService.get();return service!=null&&service.endpoint!=null&&service.endpoint.isListening(); }
     static int collectorRevision() { return COLLECTOR_REVISION; }
     private volatile String lastSnapshot = "";
@@ -87,7 +91,7 @@ public final class TreeService extends AccessibilityService {
     private final AtomicLong sequence = new AtomicLong();
     private final AtomicLong eventRevision = new AtomicLong();
     private final String instance = UUID.randomUUID().toString();
-    private ThreadPoolExecutor reader;
+    private volatile long operationGeneration;
     private final AtomicBoolean readBusy = new AtomicBoolean();
     private volatile String phase = "idle";
     private volatile long operationStartedAt;
@@ -111,7 +115,7 @@ public final class TreeService extends AccessibilityService {
         return new JSONObject().put("ok", true).put("collectorRevision", COLLECTOR_REVISION).put("instance", instance)
             .put("collectorTimings", collectorTimings())
             .put("lastFailurePhase", lastFailurePhase).put("lastOperationDurationMs", lastOperationDurationMs)
-            .put("connected", endpoint != null && endpoint.isListening()).put("busy", readBusy.get()).put("phase", phase)
+            .put("connected", endpoint != null && endpoint.isListening()).put("busy", readBusy.get() || nativeOperations.getActiveCount()>0).put("phase", phase)
             .put("operationAgeMs", readBusy.get() ? SystemClock.elapsedRealtime()-operationStartedAt : 0);
     }
 
@@ -126,11 +130,8 @@ public final class TreeService extends AccessibilityService {
             | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
         info.flags |= AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
         setServiceInfo(info);
-        reader = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
-            r -> { Thread t = new Thread(r, "vela-tree-reader"); t.setDaemon(true); return t; });
         final long generation = runtimeGeneration.incrementAndGet();
-        final ThreadPoolExecutor sessionReader = reader;
-        endpoint = new DeviceEndpoint(SOCKET_NAME, request -> handleRequest(request, sessionReader), () -> {
+        endpoint = new DeviceEndpoint(SOCKET_NAME, request -> handleRequest(request, generation), () -> {
             if (runtimeGeneration.get() != generation || activeService.get() != this) return;
             int failures = ++endpointFailures;
             long delay = Math.min(2000L, 250L << Math.min(failures - 1, 3));
@@ -142,17 +143,17 @@ public final class TreeService extends AccessibilityService {
         if (runtimeGeneration.get() != generation || activeService.get() != this || getServiceInfo() == null) return;
         if (endpoint != null) endpoint.close();
         endpoint = null;
-        if (reader != null) reader.shutdownNow();
-        reader = null;
         startRuntime();
     }
-    private JSONObject handleRequest(JSONObject request, ThreadPoolExecutor sessionReader) throws Exception {
+    private JSONObject handleRequest(JSONObject request, long generation) throws Exception {
         endpointFailures = 0;
         String requestId = "";
         String requestedCommand = "";
         boolean ownsOperation = false;
+        boolean submitted = false;
         JSONObject reply;
         try {
+            if (activeService.get()!=this || runtimeGeneration.get()!=generation) throw new IllegalStateException("SERVICE_DISCONNECTED");
             requestId = request.getString("requestId");
             if (requestId.length() > 128 || request.getInt("protocol") != 1)
                 throw new IllegalArgumentException("UNSUPPORTED_REQUEST");
@@ -162,13 +163,15 @@ public final class TreeService extends AccessibilityService {
                 if (!"snapshot".equals(command) && !"action".equals(command)) throw new IllegalStateException("UNSUPPORTED_COMMAND");
                 if (!readBusy.compareAndSet(false, true)) throw new IllegalStateException("READ_BUSY");
                 ownsOperation = true; actionDispatched = false;
+                operationGeneration = generation;
                 operationStartedAt = SystemClock.elapsedRealtime(); lastFailurePhase = ""; phase = command;
                 snapshotStartedAt = 0; rootFinishedAt = 0; treeFinishedAt = 0;
                 rootGeometry = null;
                 Future<JSONObject> future;
                 try {
-                    future = sessionReader.submit(() -> {
+                    future = nativeOperations.submit(() -> {
                         try {
+                            requireCurrentService();
                             if ("snapshot".equals(command)) {
                                 JSONObject result;
                                 try { result = snapshot(request.optBoolean("clearCache", false), request.optString("scope", "active").equals("all"), request.optBoolean("includeInvisible", false), request.optBoolean("childPrefetch", true), request.optInt("scrollQuietMs", 100)); }
@@ -178,6 +181,7 @@ public final class TreeService extends AccessibilityService {
                                         .put("error", e instanceof IllegalStateException ? e.getMessage() : "READ_FAILED");
                                 }
                                 if (rootGeometry != null) result.put("rootGeometry", rootGeometry);
+                                requireCurrentService();
                                 // Capture while this worker still owns the operation.
                                 return result.put("collectorTimings", collectorTimings());
                             }
@@ -188,8 +192,9 @@ public final class TreeService extends AccessibilityService {
                             return result;
                         }
                         catch (Exception e) { lastFailurePhase = phase; throw e; }
-                        finally { lastOperationDurationMs = SystemClock.elapsedRealtime()-operationStartedAt; phase = "idle"; readBusy.set(false); }
+                        finally { if(runtimeGeneration.get()!=generation)lastSnapshot="";lastOperationDurationMs = SystemClock.elapsedRealtime()-operationStartedAt; phase = "idle"; readBusy.set(false); }
                     });
+                    submitted = true;
                 } catch (RejectedExecutionException e) { phase = "idle"; readBusy.set(false); throw e; }
                 try { reply = future.get(5500, TimeUnit.MILLISECONDS); }
                 catch (TimeoutException e) { throw new IllegalStateException("READ_TIMEOUT"); }
@@ -199,7 +204,7 @@ public final class TreeService extends AccessibilityService {
         } catch (RejectedExecutionException e) { reply = new JSONObject().put("ok", false).put("error", "READ_BUSY"); }
         catch (Exception e) { reply = new JSONObject().put("ok", false).put("error", e instanceof IllegalStateException ? e.getMessage() : "READ_FAILED"); }
         if ("action".equals(requestedCommand) && !reply.has("actionStatus")) {
-            boolean dispatched = ownsOperation && (actionDispatched || "READ_TIMEOUT".equals(reply.optString("error")));
+            boolean dispatched = ownsOperation && (actionDispatched || submitted);
             reply.put("actionStatus", reply.optBoolean("ok") ? "completed" : dispatched ? "unknown" : "rejected")
                 .put("dispatched", dispatched);
         }
@@ -213,8 +218,13 @@ public final class TreeService extends AccessibilityService {
             throw new IllegalStateException("DEVICE_LOCKED");
     }
     private void requireActionBudget() {
+        requireCurrentService();
         if(SystemClock.elapsedRealtime()-operationStartedAt>=5000)
             throw new IllegalStateException("ACTION_DEADLINE_EXCEEDED");
+    }
+    private void requireCurrentService() {
+        if(activeService.get()!=this || runtimeGeneration.get()!=operationGeneration)
+            throw new IllegalStateException("SERVICE_DISCONNECTED");
     }
     private AccessibilityNodeInfo validationRoot() {
         // Root validation must not launch an asynchronous prefetch whose older
@@ -420,7 +430,7 @@ public final class TreeService extends AccessibilityService {
             requireActionBudget();
             boolean posted=new Handler(Looper.getMainLooper()).post(()->{try {
                 if(completion.isDone())return;
-                if(SystemClock.elapsedRealtime()-operationStartedAt>=5000){completion.complete("rejected");return;}
+                if(activeService.get()!=this || runtimeGeneration.get()!=operationGeneration || SystemClock.elapsedRealtime()-operationStartedAt>=5000){completion.complete("rejected");return;}
                 actionDispatched=true; boolean accepted=dispatchGesture(builder.build(),new GestureResultCallback(){
                 @Override public void onCompleted(GestureDescription g){completion.complete("completed");}
                 @Override public void onCancelled(GestureDescription g){completion.complete("cancelled");}
@@ -447,9 +457,9 @@ public final class TreeService extends AccessibilityService {
         runtimeGeneration.incrementAndGet();
         DeviceEndpoint ownedEndpoint = endpoint; endpoint = null;
         if (ownedEndpoint != null) ownedEndpoint.close();
-        ThreadPoolExecutor ownedReader = reader; reader = null;
-        if (ownedReader != null) ownedReader.shutdownNow();
-        readBusy.set(false);phase="idle";lastSnapshot="";lastNodes.clear();
+        // The admitted worker alone clears readBusy and its snapshot state.
+        // Closing an endpoint cannot prove a native Binder call has returned.
+        lastSnapshot="";
     }
     @Override public boolean onUnbind(Intent intent) { stop(); return super.onUnbind(intent); }
     @Override public void onDestroy() { stop(); super.onDestroy(); }

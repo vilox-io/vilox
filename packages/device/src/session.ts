@@ -4,6 +4,7 @@ import {id} from './identity.js';
 import {ActionRejectedError} from './errors.js';
 import type {Device} from './contracts.js';
 import type {Driver} from './driver.js';
+import type {DeviceFrameSource} from './frames.js';
 import type {DeviceAllocator,DeviceLeaseStore} from './allocator.js';
 
 /** One device owner serializes whole operations, including their observations. */
@@ -55,7 +56,19 @@ export class DeviceSession {
   get ownership():DeviceOwnership{return{store:this.store,sessionId:this.id,deviceId:this.driver.device.id,retainProcess:async(reference,cleanup)=>{this.nativeProcesses.set(reference,cleanup);await this.persist();}};}
   get pendingWork(){return this.admitted;}
   /** Root calls are queued; the native method keeps its original receiver so nested calls do not queue recursively. */
-  get trackedDriver():Driver{return this.tracked??=new Proxy(this.driver,{get:(target,key)=>{const value=Reflect.get(target,key);return typeof value==='function'?(...args:unknown[])=>this.run(async()=>Reflect.apply(value,target,args)):value;}});}
+  get trackedDriver():Driver{return this.tracked??=new Proxy(this.driver,{get:(target,key)=>{
+    const value=Reflect.get(target,key);
+    if(key==='openFrameSource'&&typeof value==='function')return()=>this.run(async()=>{
+      const source:DeviceFrameSource=await Reflect.apply(value,target,[]);
+      return{
+        deviceId:source.deviceId,source:source.source,mode:source.mode,
+        latest:()=>source.latest(),
+        next:(request)=>this.run(()=>source.next(request)),
+        close:()=>this.run(()=>source.close()),
+      } satisfies DeviceFrameSource;
+    });
+    return typeof value==='function'?(...args:unknown[])=>this.run(async()=>Reflect.apply(value,target,args)):value;
+  }});}
   run<T>(operation:()=>Promise<T>){this.admitted++;return this.queue.run(operation).finally(()=>{this.admitted--;});}
   private persist(){return this.store.put('device-sessions',this.id,{id:this.id,device:this.driver.device,ownerPid:process.pid,resources:[...[...this.resources.keys()].map(name=>({name,reference:this.references.get(name)})),...[...this.nativeProcesses.keys()].map(reference=>({name:'native-process',reference}))],updatedAt:new Date().toISOString()});}
   async addCleanup(name:string,cleanup:()=>Promise<void>,reference?:string){

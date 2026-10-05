@@ -12,7 +12,8 @@ notes are kept under vendor/WebDriverAgent.
 
 Third-party notices remain the property of their respective copyright holders.
 
-The current Android helper transport is Vela source and the collector provenance
-is covered by the ARTEMIS notice above. Private Git history before collector
-revision 27 contains a replaced implementation adapted from an internal source;
-publish the current reviewed source snapshot, not that private history.
+The Android helper's socket transport has been replaced. Its retained service
+and text-normalization code still require provenance review or owner permission
+before public redistribution; see android-helper/PROVENANCE.md. This notice
+does not assert rights to the internal source retained in private Git history
+or establish that a current source snapshot is cleared for public release.
