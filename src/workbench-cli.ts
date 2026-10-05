@@ -11,6 +11,7 @@ const help = `Vela — intelligent mobile testing
 Commands:
   vela test [--config vela.config.ts] [--grep TEXT] [--tag TAG] [--shard INDEX/TOTAL] [--var NAME=VALUE]
   vela list [--config vela.config.ts]
+  vela status [--home PATH]
   vela doctor [--home PATH]
   vela profiles [--home PATH]
   vela plan --file REQUEST.json [--home PATH]
@@ -18,6 +19,8 @@ Commands:
   vela freeze --file FREEZE.json [--home PATH]
   vela run --plan PLAN_ID --device DEVICE_ID [--cases A,B] [--scenario ID] [--network] [--video]
   vela regress --plan PLAN_ID --device DEVICE_ID --baseline REPORT_ID [run options]
+  vela cleanup CLEANUP_ID
+  vela cancel OPERATION_ID
   vela report REPORT_ID [--home PATH]
   vela inspect --device DEVICE_ID --app-id APP_ID [--restart]
   vela codegen --device DEVICE_ID --app-id APP_ID --file COMMANDS.json [--output TEST.vela.ts] [--title TITLE] [--restart]
@@ -85,6 +88,7 @@ export async function main(argv: string[]) {
   const connection = await connectWorkspace(root);
   const service = {call: connection.call};
   try {
+    if(command==='status'){print(await service.call('workspace.state'));return;}
     if (command === 'doctor') { print(await service.call('doctor')); return; }
     if(command==='test'){
       const output=await runConfig(connection,path.resolve(values.config??'vela.config.ts'),testSelection());process.stdout.write(output.text);if(output.written.length)console.log('Reports:',output.written.join(', '));process.exitCode=output.report.exitCode;return;
@@ -133,6 +137,8 @@ export async function main(argv: string[]) {
       process.exitCode = report.verdict === 'passed' ? 0 : report.verdict === 'failed' ? 1 : 2;
       return;
     }
+    if(command==='cleanup'){if(!positionals[1])throw new Error('cleanup requires CLEANUP_ID');print(await service.call('cleanup.retry',{id:positionals[1]}));return;}
+    if(command==='cancel'){if(!positionals[1])throw new Error('cancel requires OPERATION_ID');print(await service.call('operation.cancel',{id:positionals[1]}));return;}
     if (command === 'report') {
       const reportId = positionals[1];
       if (!reportId) throw new Error('report requires REPORT_ID');

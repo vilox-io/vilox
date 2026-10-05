@@ -38,7 +38,7 @@ import org.json.JSONObject;
 
 /** Bounded local device service. Actions require the last fresh snapshot and an explicit target. */
 public final class TreeService extends AccessibilityService {
-    private static final int COLLECTOR_REVISION = 25;
+    private static final int COLLECTOR_REVISION = 26;
     private static final String SOCKET_NAME = "vela_a11y_v1";
     private static volatile boolean listening;
     private static final AtomicReference<TreeService> socketOwner = new AtomicReference<>();
@@ -73,7 +73,7 @@ public final class TreeService extends AccessibilityService {
                 int index = Integer.parseInt(parts[i]);
                 AccessibilityNodeInfo next=Build.VERSION.SDK_INT >= 33 ? node.getChild(index,0) : node.getChild(index); node.recycle(); node=next;
             }
-            if (node==null || !node.refresh() || !node.isVisibleToUser() || !node.isEnabled() || node.isPassword())
+            if (node==null || !node.refresh() || !node.isVisibleToUser() || !node.isEnabled() || (node.isPassword() && !("fill".equals(request.optString("type")) && request.optBoolean("sensitive", false))))
                 throw new IllegalStateException("TARGET_CHANGED");
             Rect rect=new Rect(); node.getBoundsInScreen(rect);
             JSONArray b=expected.getJSONArray("rawBounds");
@@ -82,7 +82,7 @@ public final class TreeService extends AccessibilityService {
                 || !NodeValues.string(node.getClassName()).equals(expected.optString("class"))
                 || !NodeValues.string(node.getPackageName()).equals(expected.optString("package"))
                 || !NodeValues.textValue(node).equals(expected.optString("text"))
-                || !NodeValues.string(node.getContentDescription()).equals(expected.optString("content-desc")))
+                || !(node.isPassword() ? "" : NodeValues.string(node.getContentDescription())).equals(expected.optString("content-desc")))
                 throw new IllegalStateException("TARGET_CHANGED");
             AccessibilityNodeInfo result=node; node=null; return result;
         } finally { if(node!=null)node.recycle(); }

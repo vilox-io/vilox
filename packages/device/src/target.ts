@@ -3,6 +3,7 @@ import type {Element,Observation} from './contracts.js';
 import {targetRect,inside} from './viewport.js';
 import {ActionRejectedError,TargetChangedError} from './errors.js';
 import {deviceRoles} from './roles.js';
+import {isDeepStrictEqual} from 'node:util';
 
 const identity={resourceId:z.string().min(1).optional(),text:z.string().min(1).optional(),description:z.string().min(1).optional(),className:z.string().min(1).optional(),role:z.enum(deviceRoles).optional()};
 export const NativeSelectorIdentitySchema=z.object(identity).strict().refine(value=>Object.values(value).some(item=>item!==undefined),'Native selector requires an identity');
@@ -31,9 +32,21 @@ export function nativeSelectorFor(element:Element):NativeSelector{
   return NativeSelectorSchema.parse(candidates.find(candidate=>Object.values(candidate).some(Boolean))!);
 }
 export function resolveFresh(target:Element,previous:Observation,fresh:Observation){
-  if(fresh.treeError||!fresh.appId||fresh.appId!==previous.appId||fresh.width!==previous.width||fresh.height!==previous.height)throw new ActionRejectedError('Screen context changed; observe again');
+  if(fresh.treeError||fresh.treeErrorCode||fresh.deviceId!==previous.deviceId||!fresh.appId||fresh.appId!==previous.appId||fresh.width!==previous.width||fresh.height!==previous.height||fresh.rotation!==previous.rotation)throw new ActionRejectedError('Screen context changed; observe again');
+  const lineage=(element:Element,observation:Observation)=>{
+    const byId=new Map(observation.elements.map(node=>[node.id,node])),seen=new Set<string>(),parents=[];
+    let parent=element.parentId;
+    while(parent){
+      if(seen.has(parent)||!byId.has(parent))throw new TargetChangedError('Target ancestry is incomplete');
+      seen.add(parent);const node=byId.get(parent)!;
+      parents.push({nativeId:node.nativeId,resourceId:node.resourceId,text:node.text,description:node.description,className:node.className,packageName:node.packageName});
+      parent=node.parentId;
+    }
+    return parents;
+  };
+  const parents=lineage(target,previous);
   const identity={resourceId:target.resourceId,text:target.text,description:target.description,className:target.className};
-  const matches=fresh.elements.filter(element=>Object.entries(identity).every(([key,value])=>element[key as keyof Element]===value));
+  const matches=fresh.elements.filter(element=>Object.entries(identity).every(([key,value])=>element[key as keyof Element]===value)&&element.nativeId===target.nativeId&&element.packageName===target.packageName&&isDeepStrictEqual(lineage(element,fresh),parents));
   const exact=matches.filter(element=>element.bounds.every((value,index)=>Math.abs(value-target.bounds[index]!)<5));
   if(exact.length!==1||!targetRect(exact[0]!,fresh))throw new TargetChangedError('Target moved or is ambiguous, disabled or hidden');
   return exact[0]!;

@@ -46,7 +46,7 @@ export async function serveMcp(root: string) {
 
   tool('vela_doctor', 'Inspect local tools, platform drivers, connected devices, and current readiness without running a test.', {}, () => connection.call('doctor'), {readOnly: true});
   tool('vela_devices', 'List connected Android, iOS, and Harmony devices and simulators.', {}, () => connection.call('devices'), {readOnly: true});
-  tool('vela_state', 'Read Vela projects, intelligent explorations, plans, attempts, reports, and active debug sessions.', {}, () => connection.call('workspace.state'), {readOnly: true});
+  tool('vela_state', 'Read Vela projects, intelligent explorations, plans, attempts, reports, active operations and debug sessions.', {}, () => connection.call('workspace.state'), {readOnly: true});
   tool('vela_profiles', 'List installed Vela test profiles.', {}, () => connection.call('profile.list'), {readOnly: true});
   tool('vela_projects', 'List configured intelligent mobile test projects.', {}, () => connection.call('project.list'), {readOnly: true});
   tool('vela_scenarios', 'List immutable network fixture scenarios.', {}, () => connection.call('scenario.list'), {readOnly: true});
@@ -76,6 +76,8 @@ export async function serveMcp(root: string) {
     ...RunInput,
     baselineReportId: z.string().min(1),
   }, input => connection.call('regress.execute', input), {openWorld: true});
+  tool('vela_cleanup','Retry live cleanup or reconcile an abandoned device owner from pendingRecovery. released is false while any resource cleanup remains unconfirmed.',{id:z.string().min(1)},input=>connection.call('cleanup.retry',input));
+  tool('vela_cancel','Request cancellation of an active run, suite, or exploration. In-flight device work is allowed to settle before cleanup; no action is replayed.',{id:z.string().min(1)},input=>connection.call('operation.cancel',input));
   tool('vela_report', 'Read a saved TestReport and its evidence bundle identity.', {id: z.string().min(1)}, input => connection.call('report.get', input), {readOnly: true});
   tool('vela_inspect','Inspect one live App, select semantic elements, execute guarded actions, and generate a VelaWright test through the same device lease.',{
     operation:z.enum(['start','observe','act','close']),sessionId:z.string().optional(),deviceId:z.string().optional(),appId:z.string().optional(),restartApp:z.boolean().optional(),title:z.string().optional(),command:InspectorCommandSchema.optional(),

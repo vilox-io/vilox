@@ -1,3 +1,4 @@
+import {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,linuxAppLogIdentity,linuxAppLogWindow,type AppLogOptions} from './app-logs.js';
 import {HarmonyDriver} from './harmony.js';
 import {hdcPath,harmonyShell} from './harmony-transport.js';
@@ -6,14 +7,13 @@ import {androidLaunchWindowState} from './android-launch.js';
 import {ObservationUnavailableError} from './errors.js';
 import {targetRect} from './viewport.js';
 import {sameTargetRegion} from './pixels.js';
-import {startVideoHub} from './video-hub.js';
 import {AndroidWebViews,type WebViewAction} from './webview.js';
 import {AndroidForwardOwner,AndroidForwardOwnershipError} from './android-forwards.js';
 import {resolveFresh} from './target.js';
 import {normalizeTree,AndroidTreeReader} from './android-tree.js';
 import {roleFor} from './roles.js';
 import {IosDriver,wdaAvailable,discoverPhysicalIos} from './ios-wda.js';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { access, stat, chmod } from 'node:fs/promises';
 import path from 'node:path';
@@ -91,7 +91,7 @@ export class AndroidDriver implements Driver {
   async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action)}
   async close(){try{await this.webviews.close();}finally{try{await this.treeReader.close();}finally{await this.forwardOwner.close();}}}
   async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id);this.webviews=new AndroidWebViews(this,this.device.id);}
-  constructor(readonly device: Device) {this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
+  constructor(readonly device: Device,private ownership?:DeviceOwnership) {this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
   private async rawAdb(args:string[],timeout=15000){return runCommand(await adbPath(),['-s',this.device.id,...args],timeout);}
   async adb(args: string[], timeout = 15000) {
     if(args[0]==='forward'&&args[1]==='tcp:0'&&args.length===3)return this.forwardOwner.allocate(args[2]!,timeout);
@@ -284,22 +284,16 @@ export class AndroidDriver implements Driver {
   }
   async startCapture(store: CaptureSink, runId: string) {
     await this.assertUnlocked();
-    const shared=await startVideoHub(await adbPath(),this.device.id,store,runId);
-    if(shared){
-      const logs=spawn(await adbPath(),['-s',this.device.id,'logcat','-v','threadtime','-T','1'],{stdio:['ignore','pipe','ignore']});
-      const parts:Buffer[]=[];let bytes=0,error='';logs.on('error',e=>{error=e.message});logs.stdout.on('data',chunk=>{if(bytes<2*1024*1024)parts.push(chunk);bytes+=chunk.length});
-      return async()=>{try{return[...await shared(),await store.blob(runId,id('logcat')+'.log',Buffer.concat(parts))]}finally{logs.kill('SIGTERM');if(error||bytes>2*1024*1024)await store.event(runId,'capture_warning',{message:error||'logcat truncated',evidenceTruncated:'logcat'})}};
-    }
     const remote = `/sdcard/vela-${runId}.mp4`;
     const adb = await adbPath();
     const startedAt = Date.now();
     const script = `screenrecord --time-limit 180 --bit-rate 2000000 ${quote(remote)} & recording_pid=$!; echo VELA_PID=$recording_pid; wait $recording_pid`;
-    const video = spawn(adb, ['-s', this.device.id, 'shell', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const videoOwner=await OwnedNativeProcess.start(adb,['-s',this.device.id,'shell',script],{stdio:['ignore','pipe','pipe']},this.ownership,'recording_source'),video=videoOwner.child;
     let error = '', pidOutput = '', remotePid: string | undefined;
     video.stdout?.on('data', d => { pidOutput += d.toString(); remotePid = /VELA_PID=(\d+)/.exec(pidOutput)?.[1]; });
     video.stderr?.on('data', d => { error = (error + d.toString()).slice(-2000); });
     video.on('error', e => { error = e.message; });
-    const logs = spawn(adb, ['-s', this.device.id, 'logcat', '-v', 'threadtime', '-T', '1'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const logsOwner=await OwnedNativeProcess.start(adb,['-s',this.device.id,'logcat','-v','threadtime','-T','1'],{stdio:['ignore','pipe','ignore']},this.ownership,'recording_logs'),logs=logsOwner.child;
     logs.on('error', e => { error += `; logcat: ${e.message}`; });
     const parts: Buffer[] = []; let size = 0, logTruncated = false;
     logs.stdout?.on('data', d => { if (size < 2 * 1024 * 1024) { parts.push(d); size += d.length; } else logTruncated = true; });
@@ -307,8 +301,9 @@ export class AndroidDriver implements Driver {
     return async () => {
       if (remotePid && video.exitCode === null) await this.shell(['kill', '-INT', remotePid]).catch(e => { error += e.message; });
       else if (video.exitCode === null) video.kill('SIGTERM');
-      logs.kill('SIGTERM');
-      if (video.exitCode === null) await Promise.race([new Promise<void>(r => video.once('exit', () => r())), new Promise<void>(r => setTimeout(r, 2500))]);
+      await logsOwner.stop();
+      if(!await videoOwner.wait(5000))throw new Error('Android recorder did not confirm finalization; ownership retained');
+      await videoOwner.stop();
       const paths: string[] = [];
       const relative = `artifacts/${runId}/${id('recording')}.mp4`;
       const local = store.file(relative);
@@ -330,9 +325,9 @@ export class AndroidDriver implements Driver {
   }
 }
 
-export function driverFor(device: Device): Driver {
-  if (device.platform === 'android') return new AndroidDriver(device);
-  if (device.platform === 'ios' && device.status === 'device') return new IosDriver(device);
+export function driverFor(device: Device,ownership?:DeviceOwnership): Driver {
+  if (device.platform === 'android') return new AndroidDriver(device,ownership);
+  if (device.platform === 'ios' && device.status === 'device') return new IosDriver(device,undefined,ownership);
   if (device.platform === 'harmony' && device.status === 'device') return new HarmonyDriver(device);
   throw new Error(`${device.platform} execution is not yet implemented; this device cannot be marked verified`);
 }
@@ -340,10 +335,10 @@ export function driverFor(device: Device): Driver {
 /** Default local device inventory, driver factory, and exclusive lease owner. */
 export class LocalDeviceAllocator implements DeviceAllocator {
   list() { return devices(); }
-  open(device: Device) { return driverFor(device); }
-  async acquire(store: DeviceLeaseStore, deviceId: string) {
+  open(device: Device,ownership?:DeviceOwnership) { return driverFor(device,ownership); }
+  async acquire(store: DeviceLeaseStore, deviceId: string, sessionId?:string) {
     const lock = new DeviceLock();
-    await lock.acquire(store, deviceId);
+    await lock.acquire(store, deviceId,sessionId);
     return () => lock.release();
   }
 }

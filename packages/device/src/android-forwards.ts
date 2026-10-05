@@ -39,7 +39,7 @@ export class AndroidForwardOwner {
   }));
  }
  private async exclusive<T>(fn:()=>Promise<T>){
-  const lock=new DeviceLock(true);await lock.acquire({file:(...parts)=>path.join(this.directory,...parts)},'android-forwards:'+this.serial);
+  const lock=new DeviceLock({kind:'mutex'});await lock.acquire({file:(...parts)=>path.join(this.directory,...parts)},'android-forwards:'+this.serial);
   try{return await fn();}finally{await lock.release();}
  }
  private async remove(record:ForwardRecord){

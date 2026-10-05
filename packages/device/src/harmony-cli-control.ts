@@ -46,22 +46,27 @@ export class HarmonyCliControl implements HarmonyControl {
     await this.input(['swipe',String(x),String(y),String(x2),String(y2),String(speed)]);
   }
   async back(_appId:string){await this.input(['keyEvent','Back']);}
-  private async focusedField(target:Element){
-    const raw:any=await this.tree();
-    const found:Array<{attrs:any;bundle:string}>=[];
-    const visit=(node:any,bundle:string,focusedWindow:boolean)=>{
-      const attrs=node?.attributes??{},current=attrs.bundleName||bundle;
-      const inWindow=attrs.bundleName?current===target.packageName&&attrs.focused==='true':focusedWindow;
-      if(inWindow&&attrs.id===target.resourceId&&attrs.type===target.className)found.push({attrs,bundle:current});
-      for(const child of node?.children??[])visit(child,current,inWindow);
-    };
-    visit(raw,'',false);
-    if(found.length!==1||found[0]!.attrs.focused!=='true'||found[0]!.attrs.enabled==='false')
-      throw new ActionRejectedError('Harmony input field is not uniquely focused');
-    const match=/^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(String(found[0]!.attrs.bounds??''));
-    if(!match||match.slice(1).some((value,index)=>Math.abs(Number(value)-target.bounds[index]!)>=4))
-      throw new ActionRejectedError('Harmony input field moved before typing');
-    return found[0]!.attrs;
+  private async focusedField(target:Element,expectedText?:string){
+    const deadline=Date.now()+2000;
+    while(true){
+      const raw:any=await this.tree(),found:Array<{attrs:any;bundle:string}>=[];
+      const visit=(node:any,bundle:string,focusedWindow:boolean)=>{
+        const attrs=node?.attributes??{},current=attrs.bundleName||bundle;
+        const inWindow=attrs.bundleName?current===target.packageName&&attrs.focused==='true':focusedWindow;
+        if(inWindow&&attrs.id===target.resourceId&&attrs.type===target.className)found.push({attrs,bundle:current});
+        for(const child of node?.children??[])visit(child,current,inWindow);
+      };
+      visit(raw,'',false);
+      if(found.length>1||found[0]?.attrs.enabled==='false')throw new ActionRejectedError('Harmony input field is ambiguous or disabled in the focused App window');
+      if(found.length===0){if(Date.now()>=deadline)throw new ActionRejectedError('Harmony focused App window did not settle before typing');await new Promise(resolve=>setTimeout(resolve,80));continue;}
+      const attrs=found[0]!.attrs,match=/^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(String(attrs.bounds??''));
+      if(!match||match.slice(1).some((value,index)=>Math.abs(Number(value)-target.bounds[index]!)>=4))throw new ActionRejectedError('Harmony input field moved before typing');
+      if(attrs.focused==='true'&&(expectedText===undefined||attrs.text===expectedText))return attrs;
+      if(Date.now()>=deadline)throw new ActionRejectedError('Harmony input focus or clearing did not settle before the deadline');
+      // UiTest can acknowledge the click before ArkUI commits focus. Observe only;
+      // never re-click, clear twice, or type while ownership is uncertain.
+      await new Promise(resolve=>setTimeout(resolve,80));
+    }
   }
   async inputText(target:Element,x:number,y:number,text:string){
     if(!target.resourceId||!target.packageName)throw new ActionRejectedError('Harmony CLI input requires a stable field ID');
@@ -76,7 +81,7 @@ export class HarmonyCliControl implements HarmonyControl {
       if(focused.text!==''){
         await this.input(['keyEvent','2072','2017']); // Ctrl+A
         await this.input(['keyEvent','2055']); // Delete
-        const cleared=await this.focusedField(target);
+        const cleared=await this.focusedField(target,'');
         if(typeof cleared.text!=='string'||cleared.text!=='')throw new ActionRejectedError('Harmony input field did not prove empty; text was not entered');
       }
       // Official `text` writes to the verified focused field. Coordinate

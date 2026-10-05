@@ -4,13 +4,13 @@
 
 Vela 是三端智能测试产品，不是只针对某个 App 的脚本集合。用户可以输入自然语言目标、结构化用例、XMind、Word 或表格材料，Vela 将它们变成可复核、可冻结、可执行、可回归的测试资产。
 
-Vela 用证据约束智能能力：模型负责理解目标、生成候选用例或在受控设备上选择下一步；Driver 负责真实动作与观察；Wright 用冻结检查和实际证据形成 verdict。模型不能在运行时改写预期，也不能直接宣布测试通过。
+Vela 用证据约束智能能力：模型负责理解目标、生成候选用例或在受控设备上选择下一步；Driver 负责真实动作与观察；Wright 用冻结检查和实际证据形成 verdict。动作模型不能在运行时改写预期或凭 done 宣布测试通过。显式 `agent.check` 使用独立上下文复核最新画面，模型判定单独标注；证据不足返回 inconclusive。
 
 ## 产品工作流
 
 ### 1. 编写与录制
 
-测试作者从 `@vela/wright` 导入 `test` 和 `expect`，用 `screen`、`device`
+代码用例在独立 Worker 中实时执行；CLI/MCP/桌面仍共享同一个设备所有者和执行合同。测试作者从 `@vela/wright` 导入 `test` 和 `expect`，用 `screen`、`device`
 和 `agent` fixtures 编写测试。Locator 支持 role、文本、resource ID、层级、
 过滤、组合与位置选择，并在动作前 auto-wait。Inspector 可以在真实设备上选择
 元素、执行受保护动作，并生成同样 API 的可编辑代码；临时 `elementId` 不进入代码。
@@ -21,7 +21,7 @@ Vela 用证据约束智能能力：模型负责理解目标、生成候选用例
 
 ### 3. 智能探索
 
-用户指定项目、真机或模拟器、目标和预算。`ExplorationCoordinator` 每轮只向模型提供当前 App 身份、可见语义元素、已完成动作和剩余预算。模型只能返回一个允许的语义动作、`done` 或 `blocked`。
+用户指定项目、真机或模拟器、目标和预算。`ExplorationCoordinator` 每轮只向模型提供当前 App 身份、带截断标记的语义树与截图、已完成动作和剩余预算。模型只能返回一个允许的语义动作、`done` 或 `blocked`。
 
 所有动作都复用 `CaseExecutor` 的新鲜观察、唯一定位、动作预算和 unknown-outcome 保护。探索产生 `ExplorationTrace`，不产生业务 verdict。
 
@@ -63,8 +63,8 @@ case verdict 和证据身份。回归运行使用同一冻结计划，并与明�
 
 Desktop 提供总览、测试方案、智能探索、执行和证据报告。CLI 适合本地与 CI，MCP 适合编码 Agent 调用。三者都通过同一个 `Service`，不维护第二套业务逻辑。
 
-MCP 当前 15 个工具：doctor、devices、state、profiles、projects、scenarios、
-test、plan、explore、freeze、run、regress、report、inspect、debug。模型调用这些
+MCP 当前 17 个工具：doctor、devices、state、profiles、projects、scenarios、
+test、plan、explore、freeze、run、regress、report、status、cancel、cleanup、inspect、debug。模型调用这些
 工具时仍受相同的合同、设备租约和证据边界约束。
 
 ## 三端能力

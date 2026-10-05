@@ -45,5 +45,5 @@ export async function installHelper(device:Device,store:Store){
   if(!result.current)throw Error('手机仍不是本次助手版本，未声明安装完成');
   if(!result.accessibilityEnabled)await driver.shell(['am','start','-n','dev.vela.helper/.MainActivity']);
   return{...result,updated:true};
- }finally{try{await driver.close();}finally{await lock.release();}}
+ }finally{await driver.close();await lock.release();}
 }

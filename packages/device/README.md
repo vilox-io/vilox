@@ -21,3 +21,5 @@ npm run check -w @vela/device
 ```
 
 本地原生资源由 `VELA_DEVICE_ASSETS` 指定；iOS 真机 WDA 产物由 `VELA_IOS_WDA_ROOT` 指定，不进入通用 Mac 包。
+
+原生子进程由创建它的资源所有者登记和关闭；关闭等待实际 close 事件，持久归属记录不能作为直接 kill 某个 PID 的授权。iOS WDA 可通过本次运行的认证 endpoint 请求冷恢复，确认资源退出后才释放设备。Android 录像采用原生 MP4，单段最长 180 秒；iOS 模拟器使用 simctl 录像；HarmonyOS 录像仍未支持。

@@ -44,12 +44,17 @@ export function evaluate(check:Check,observation:Observation|undefined,network:N
     const property=check.locatorProperty;
     if((property==='present'||property==='count')&&observation.treeComplete!==true&&matches.length===0)return{...base,actual:property==='count'?0:false,evidenceIds:[observation.id],verdict:'inconclusive',reason:'界面树不完整，不能证明 Locator 不存在'};
     if(property==='count'){
+      if(observation.treeComplete!==true){
+        const proven=check.operator==='gte'&&compare(matches.length,check.expected,'gte');
+        const contradicted=(check.operator==='equals'||check.operator==='lte')&&typeof check.expected==='number'&&matches.length>check.expected;
+        return{...base,actual:matches.length,evidenceIds:[observation.id],verdict:proven?'passed':contradicted?'failed':'inconclusive',reason:'不完整界面树只证明已观察数量的下界，不能证明精确数量或上界'};
+      }
       const passed=check.operator==='absent'?!compare(matches.length,check.expected,'equals'):compare(matches.length,check.expected,check.operator);return{...base,actual:matches.length,evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'Locator 数量符合预期':'Locator 数量不符合预期'};
     }
     if(property==='present'){
       const actual=matches.length>0,passed=compare(actual,check.expected,check.operator);return{...base,actual,evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'Locator 存在性符合预期':'Locator 存在性不符合预期'};
     }
-    if(matches.length===0&&typeof check.expected==='boolean'&&check.expected===false){if(observation.treeComplete!==true)return{...base,actual:false,evidenceIds:[observation.id],verdict:'inconclusive',reason:'界面树不完整，不能证明 Locator 属性为 false'};return{...base,actual:false,evidenceIds:[observation.id],verdict:'passed',reason:'完整界面树中没有匹配 Locator'};}
+    if(matches.length===0&&property==='visible'&&check.expected===false){if(observation.treeComplete!==true)return{...base,actual:false,evidenceIds:[observation.id],verdict:'inconclusive',reason:'界面树不完整，不能证明 Locator 不可见'};return{...base,actual:false,evidenceIds:[observation.id],verdict:'passed',reason:'完整界面树中没有匹配 Locator'};}
     if(matches.length===0)return{...base,actual:{count:0},evidenceIds:[observation.id],verdict:observation.treeComplete===true?'failed':'inconclusive',reason:observation.treeComplete===true?'完整界面树中没有匹配 Locator':'界面树不完整，Locator 目标可能缺失'};
     if(matches.length>1)return{...base,actual:{count:matches.length},evidenceIds:[observation.id],verdict:'inconclusive',reason:'Locator 目标不唯一'};
     const element=matches[0]!,actual=property==='text'||property==='value'?element.text:element[property];

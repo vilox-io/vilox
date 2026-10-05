@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFile as callback} from 'node:child_process';
 import {promisify} from 'node:util';
-import {lstat, readdir, readFile, writeFile, mkdir} from 'node:fs/promises';
+import {lstat, readdir, readFile, writeFile, mkdir, mkdtemp, rm} from 'node:fs/promises';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
+import os from 'node:os';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import * as asar from '@electron/asar';
 
 const execFile = promisify(callback);
@@ -71,6 +72,16 @@ try {
   const health = await execFile(network, ['--help'], {timeout: 10000}).then(() => 'available', error => String(error.stdout ?? error.stderr ?? error));
   assert.ok(health.length > 0);
   report.checks.push({name: 'packaged-cli-and-network', status: 'passed'});
+  const testRoot=await mkdtemp(path.join(os.tmpdir(),'vela-packaged-worker-'));
+  try{
+    const config=path.join(testRoot,'vela.config.mjs'),module=pathToFileURL(path.join(archive,'node_modules/@vela/wright/dist/index.js')).href;
+    await writeFile(config,`export default {testDir:'.',targets:[{name:'fixture',project:{id:'fixture',name:'Fixture',platform:'android',appId:'dev.example'}}]};`);
+    await writeFile(path.join(testRoot,'packaged.vela.mjs'),`import {test} from ${JSON.stringify(module)};test('packaged worker collection',async()=>{throw new Error('Collection must not execute the test');});`);
+    const result=await execFile(executable,[path.join(archive,'dist/cli.js'),'list','--config',config],{env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},timeout:30000});
+    const tests=JSON.parse(result.stdout);assert.equal(tests.length,1);assert.equal(tests[0].title,'packaged worker collection');
+    report.checks.push({name:'packaged-code-worker',status:'passed'});
+  }finally{await rm(testRoot,{recursive:true,force:true});}
+
   report.limitations.push('This check validates package layout and local startup; physical-device and Bilibili business acceptance are separate.');
   report.status = 'passed';
   report.finishedAt = new Date().toISOString();

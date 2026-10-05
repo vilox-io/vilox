@@ -2,6 +2,7 @@ import {ActionRejectedError, type Driver} from '@vela/device/integration';
 import type {Observation} from '@vela/device/protocol';
 import {
   CaseSchema,
+  ExplorationDecisionSchema,
   ExplorationInputSchema,
   ExplorationTraceSchema,
   FreezeExplorationInputSchema,
@@ -16,18 +17,20 @@ import {
   type TestPlan,
   type TestRequest,
 } from './contracts.js';
+import {withAbort} from './execution.js';
+import {modelObservation} from './observation.js';
 import {digest, id} from './identity.js';
 import type {ExplorationModel} from './model.js';
 import type {TestProfile} from './profile.js';
 import type {DeviceAllocator} from '@vela/device/integration';
 import {CaseExecutor, EvidenceCollector, UnknownActionOutcomeError, VerdictEngine, type ArtifactStore} from './runtime.js';
-import {LocalDeviceAllocator} from '@vela/device/integration';
+import {LocalDeviceAllocator,DeviceSession} from '@vela/device/integration';
 
-export interface ExplorationCoordinatorOptions { deviceAllocator?: DeviceAllocator }
+export interface ExplorationCoordinatorOptions { deviceAllocator?: DeviceAllocator;signal?:AbortSignal;traceId?:string;onCleanupFailure?:(id:string,session:DeviceSession)=>void }
 
 export class ExplorationCoordinator {
   private readonly devices: DeviceAllocator;
-  constructor(private readonly store: ArtifactStore, private readonly profile: TestProfile, private readonly model: ExplorationModel, options: ExplorationCoordinatorOptions = {}) {
+  constructor(private readonly store: ArtifactStore, private readonly profile: TestProfile, private readonly model: ExplorationModel, private readonly options: ExplorationCoordinatorOptions = {}) {
     this.devices = options.deviceAllocator ?? new LocalDeviceAllocator();
   }
 
@@ -38,39 +41,39 @@ export class ExplorationCoordinator {
     const device = (await this.devices.list()).find(candidate => candidate.id === input.deviceId);
     if (!device || device.status !== 'device') throw new Error(`Selected device is not ready: ${input.deviceId}`);
     if (device.platform !== project.platform) throw new Error('Selected device platform differs from the project');
-    const traceId = id('exploration'), startedAt = new Date().toISOString(), deadline = Date.now() + input.timeoutMs;
+    const traceId = this.options.traceId??id('exploration'), startedAt = new Date().toISOString(), deadline = Date.now() + input.timeoutMs;
     const collector = new EvidenceCollector(this.store, traceId), steps: ExplorationTrace['steps'] = [];
     const observationIds: string[] = [];
-    let driver: Driver | undefined, release: (() => Promise<void>) | undefined, current: Observation | undefined;
+    let driver: Driver | undefined, owner:DeviceSession|undefined, current: Observation | undefined;
     let status: ExplorationTrace['status'] = 'blocked', summary: string | undefined, reason: string | undefined;
     const cleanupErrors: unknown[] = [];
     await this.store.event(traceId, 'exploration_started', {projectId: project.id, device, goal: input.goal, limits: {maxDecisions: input.maxDecisions, maxActions: input.maxActions, timeoutMs: input.timeoutMs}});
     try {
-      release = await this.devices.acquire(this.store, device.id);
-      driver = this.devices.open(device);
+      this.options.signal?.throwIfAborted();
+      owner=await DeviceSession.acquire(this.devices,this.store,device);
+      driver=owner.driver;
       if (driver.appIdentity) await this.store.event(traceId, 'app_identity', await driver.appIdentity(project.appId, {strong: true}));
       const spec = RunSpecSchema.parse({
         id: id('explore_run'), projectId: project.id, planId: traceId, caseIds: ['intelligent_exploration'], deviceId: device.id,
         appId: project.appId, platform: project.platform, captureNetwork: false, captureVideo: false, restartApp: input.restartApp,
         timeoutMs: input.timeoutMs, maxActions: input.maxActions, createdAt: startedAt,
       });
-      const executor = new CaseExecutor(driver, collector, new VerdictEngine(this.profile), spec);
+      const executor = new CaseExecutor(driver, collector, new VerdictEngine(this.profile), spec,undefined,undefined,project,this.profile,this.model,undefined,this.options.signal);
       current = await executor.start(deadline, input.restartApp);
       observationIds.push(current.id);
       const history: {action: unknown; outcome: 'completed'}[] = [];
       for (let decisionIndex = 0; decisionIndex < input.maxDecisions; decisionIndex++) {
+        this.options.signal?.throwIfAborted();
         const remaining = deadline - Date.now();
         if (remaining <= 0) { reason = 'Exploration deadline reached'; break; }
-        const visible = current.elements.filter(element => element.visible !== false).slice(0, 1000).map(element => ({
-          id: element.id, text: element.text, description: element.description, resourceId: element.resourceId, className: element.className,
-          role: element.role, enabled: element.enabled, visible: element.visible, editable: element.editable, clickable: element.clickable, bounds: element.bounds,
-        }));
-        const decision = await this.model.decide({
+        const modelSignal=AbortSignal.any([...(this.options.signal?[this.options.signal]:[]),AbortSignal.timeout(Math.max(1,remaining))]);
+        const decision = ExplorationDecisionSchema.parse(await withAbort(this.model.decide({
           project, goal: input.goal, constraints: input.constraints,
-          observation: {id: current.id, appId: current.appId, width: current.width, height: current.height, elements: visible, treeComplete: current.treeComplete, treeError: current.treeError},
+          observation:modelObservation(current),
           history, remainingDecisions: input.maxDecisions - decisionIndex, remainingActions: input.maxActions - executor.actionCount,
           profileInstructions: this.profile.planningInstructions(project),
-        }, AbortSignal.timeout(Math.max(1, remaining)));
+        },modelSignal),modelSignal));
+        this.options.signal?.throwIfAborted();
         await this.store.event(traceId, 'exploration_decision', {index: decisionIndex, decision});
         if (decision.status === 'done') { status = 'completed'; summary = decision.summary; break; }
         if (decision.status === 'blocked') { status = 'blocked'; reason = decision.reason; break; }
@@ -83,13 +86,12 @@ export class ExplorationCoordinator {
       if (status !== 'completed' && !reason) reason = 'Exploration decision budget exhausted';
     } catch (error) {
       if (error instanceof UnknownActionOutcomeError) status = 'unknown';
-      else if (error instanceof ActionRejectedError) status = 'blocked';
+      else if (this.options.signal?.aborted || error instanceof ActionRejectedError) status = 'blocked';
       else status = 'unknown';
       reason = error instanceof Error ? error.message : String(error);
       await this.store.event(traceId, 'exploration_failed', {status, reason});
     } finally {
-      if (driver) try { await driver.close?.(); } catch (error) { cleanupErrors.push(error); }
-      if (release) try { await release(); } catch (error) { cleanupErrors.push(error); }
+      if(owner)try{await owner.close();}catch(error){cleanupErrors.push(error);this.options.onCleanupFailure?.(traceId,owner);}
     }
     if (cleanupErrors.length) {
       status = 'unknown';

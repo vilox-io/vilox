@@ -38,7 +38,7 @@ Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试�
 
 | 类或模块 | 职责 |
 | --- | --- |
-| `test` / fixtures / hooks | 将 TypeScript 测试源码收集为唯一 `TestCase` 合同 |
+| `test` / fixtures / hooks | 收集源码身份；在独立 Worker 内实时执行测试与 hooks，经同一 CaseExecutor 调用设备 |
 | `Locator` / `expect` | 组合语义定位、auto-wait 与确定性检查 |
 | Inspector/codegen | 将观察内临时节点转成稳定 Locator 和可编辑测试代码 |
 | `TestPlanner` | 把显式用例或 `PlanningModel` 输出冻结为 `TestPlan` |
@@ -51,7 +51,7 @@ Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试�
 | `VerdictEngine` | 先委托业务 Profile，再执行通用确定性检查 |
 | `ReportBuilder` | 汇总 verdict 并计算基线变化 |
 | Suite runner/reporters | 设备调度、过滤、分片、有限重试和版本化报告 |
-| `PlanningModel` / `ExplorationModel` | 模型端口；供应商实现留在 Product 层 |
+| `PlanningModel` / `ExplorationModel` / `ObservationReviewer` | 模型端口；供应商实现留在 Product 层 |
 | `TestProfile` | 业务规划、Case/Scenario 校验、检查绑定、业务判定和流量摘要端口 |
 
 规划、探索和确定性运行共用一套 `CaseExecutor` 动作路径。仓库中没有第二 runner。模型输出必须通过 Zod 合同；Driver 仍会重新观察并核对语义定位。
@@ -64,7 +64,7 @@ Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试�
 - `profile.ts`：Profile 端口与无业务依赖的 Core policy。
 - `verdict.ts`：通用确定性判定。
 - `scenarios.ts`：通用 Scenario 和 JSON/PB Patch 合同。
-- `model.ts`：模型端口。
+- `model.ts`：规划、探索与结果复核端口；`observation.ts` 统一模型观察投影。
 - `locator.ts`：Locator 代数、auto-wait 和稳定 Locator 建议。
 - `inspector.ts`：Inspector 命令与 VelaWright 代码生成。
 - `agent.ts`：语义轨迹身份、缓存和 replay 合同。
@@ -122,7 +122,7 @@ Wright Core 和 Network Core 都不会硬编码这些内容。Product 的 `profi
 | `src/store.ts` | 当前 SQLite records/events 与 artifact 文件 |
 | `src/network.ts` | Network 子进程生命周期和管理 API |
 | `src/workbench-cli.ts` | CLI 命令 |
-| `src/mcp.ts` | 15 个 MCP 产品工具 |
+| `src/mcp.ts` | 17 个 MCP 产品工具 |
 | `web/src/main.tsx` | Desktop 工作台 |
 | `electron/` | Desktop 主进程和安全桥接 |
 
@@ -152,3 +152,41 @@ Vela 自己拥有 Project/TestPlan/ExplorationTrace/RunAttempt/EvidenceBundle/Te
 动作事件顺序为 `action_intent → action_completed`。Driver 明确拒绝时 blocked；派发结果不明时写 `action_failed` 和 `action_unknown`，剩余 case 不再执行。
 
 Store 只有 1.0 的当前 records/events schema，并用 SQLite `application_id` 拒绝其他或旧 workspace；截图、UI 树、视频和完整网络流放到 `artifacts/<attempt>/`。1.0 不读取或迁移旧 workspace。
+
+## 通用底座推进与验收边界
+
+Vela 的产品入口保持 `@vela/wright`；不照搬上游包布局，不把多个自动化框架叠成用户必须管理的运行时。Device 拥有原生设备能力，Network 提供协议捕获和 Mock，业务 Profile 只注入业务规则。
+
+代码测试与冻结计划是两种输入：代码测试在 Worker 线程里按源码顺序执行，`await tap()` 等真实动作完成，断言立即取证，beforeEach/afterEach 在每次运行中执行。冻结计划直接解释动作和检查；两者共用 CaseExecutor、设备租约、证据和报告。`vela list` 只收集元数据，不执行测试函数。Worker 不是不可信代码沙箱。
+
+会话操作以完整 observe/action/close 为单位串行。前一动作结果未知时，刷新观察不能解除操作阻止；需结束该会话。Driver 清理失败不会释放设备锁。调试、计划运行和探索共用 DeviceSession 资源所有者，成功关闭的资源不重复清理；失败资源保留给 `vela cleanup CLEANUP_ID` / `vela_cleanup` 重试。`workspace.state.pendingCleanup` 列出本进程持有的失败清理。会话资源清单和清理完成状态会持久化；进程退出不再自动解除机器级设备锁。`workspace.state.pendingRecovery` 列出遗留设备所有者与代理记录，用同一个 `vela cleanup LOCK_ID` 发起核对恢复。
+
+运行、suite 和探索共享操作登记：`vela status` / `workspace.state.activeOperations` 返回 ID 与 kind，`vela cancel OPERATION_ID` / `vela_cancel` 请求停止。suite 取消会传播到活动 run，并停止排队目标和重试。系统停止后续派发、等待在途原生调用结束再清理；阻塞的用户代码 Worker 有强制终止期限，强制终止不保证用户 afterEach 完成，但设备清理由宿主负责。会话关闭等待在途请求后才关闭 Store。
+
+资源恢复按清理证据推进，不续跑中断用例。`DeviceLock` 同时核对设备、工作空间、进程退出和 session ID；活进程、PID 无法确认退出、归属不符均拒绝接管。代理在 ADB 分配反向端口前保存 allocating 意图；端口结果未落盘时保留未知状态，不枚举后猜一个端口删除。恢复设置前与删除映射前分别核对端口元组，发现他人替换时保留现状。
+
+`DeviceSession` 在资源使用前保存清理清单，成功关闭一项才移除该项；录像清理在启动前登记。Network Worker 已停止的证据与代理已恢复的证据分别记录。恢复时只有资源清单为空，或剩余 network 项能同时证明子进程已关闭和代理已恢复，才释放机器级锁；`released:false` 与 `unresolved` 明确表示设备仍不可复用。
+
+`OwnedNativeProcess` 在 spawn 前保存意图，记录 session、设备、宿主 PID 与实际 child PID；正常关闭等待 child 的 close 事件，并持久化完成证据。父资源先完成自己的收尾，底层子进程保留清理随后兜底执行；未确认 close 不释放租约。WDA、iproxy、Android 录像/日志进程与 iOS 模拟器录像使用这一合同。
+
+iOS WDA 冷恢复使用保存的单次认证 endpoint 请求 shutdown，并确认记录中的原生进程已经退出；不会根据磁盘中的 PID 发送信号。模拟器已验证 SIGKILL → 保留锁 → 认证 shutdown → 释放 → 重开。物理机 iproxy 若仍存活，继续保留未解决状态。Android 原生 MP4 录像保留设备时间戳，当前单段上限 180 秒；超过上限不作为完整窗口录像。已移除时长异常的原始 H.264 重封装链路。
+
+当前不会自动杀掉归属不明的 WDA/录像/网络进程，也不会把一个新 Driver 的 close 当作旧 Driver 已关闭。仍活动的 Driver、未知子进程终止、未知端口分配、恢复流程本身中途死亡留下的 guard、损坏或缺失的清单，都会保留阻止状态，需要后续平台级核验。仅用于保护原子归属记录更新的短期 mutex 与设备资源租约区分处理。
+
+fixture 属于 Wright 作者运行时，Device 不拥有业务 fixture。每次尝试建立独立依赖图，先校验再建立，`await use` 将生命周期贯穿 hooks/body/teardown。默认整段 teardown 预算 5 秒。Worker 负责用户代码清理，Service 负责原生资源；报告不混同两者，未知代码清理会停止后续用例和重试。
+
+观察投影对节点、字段和总体积设界限，并将截断标成不完整证据。独立 `ObservationReviewer` 只收到预声明期望、App 身份和当前观察，没有 actor 历史或动作权限。模型结论只用于显式 visual 检查，并记录模型方法、观察 ID、解释和用量。它不改写网络/业务规则，也不能把探索 done 变成通过。
+
+Responses 适配器将截图放入 `input_image`；规划与动作使用 JSON mode，再用领域 Zod 合同完整校验。递归 Locator、可选字段和任意业务 JSON 不直接冒充供应商严格结构化 schema；简单复核结果使用独立的严格结构化 schema。协议依据：[图像输入](https://developers.openai.com/api/docs/guides/images-vision)、[结构化输出约束](https://developers.openai.com/api/docs/guides/structured-outputs)。供应商不支持所需输入/输出协议时明确失败，不静默切换。
+
+剩余对标验收：
+
+| 方向 | 本批已落实 | 下一项可验证交付 |
+| --- | --- | --- |
+| Device（参考 agent-device） | 会话串行、定位身份核对、持久资源清单、子进程退出确认、iOS 模拟器 WDA 崩溃恢复 | Android/Harmony 活动资源崩溃恢复、物理机故障矩阵、安装/能力/日志统一入口 |
+| Wright（参考 mobilewright/e2e） | 实时测试、显式依赖 fixture、反序有界 teardown、跨文件 hooks 隔离、Worker、suite/探索取消、依赖重试 | 分片组合、真实 CI 长运行及 Worker 输出归档 |
+| Agent（参考 ARTEMIS/Mobilerun/e2e） | 回放前置校验、统一语义＋图像观察、显式截断、独立上下文复核及证据绑定 | 多模型、真实视觉定位/任务成功率/成本比较 |
+| 证据与隐私 | 已登记秘密的文本脱敏；输入后停止截图；禁止与录像、日志或网络录制同时使用 | 各平台真实密码输入验收，完整网络/日志暴露策略 |
+| 性能 | 保留原有主机 Locator benchmark | 同机同 App 的冷/热观察、动作 p50/p95、错误动作与长运行 |
+
+本批不把原来的两条 Demo×三端成绩当作新运行时的设备验收，不宣称已整体追平上述项目。

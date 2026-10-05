@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {spawn,type ChildProcess} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import path from 'node:path';
+import os from 'node:os';
+import {DeviceLock,OwnedNativeProcess,type DeviceAllocator} from '@vela/device/integration';
+import type {Device} from '@vela/device/protocol';
+import {Store} from '../store.js';
+import {Service} from '../service.js';
+import {AndroidProxyLease,type ProxyTransport} from '../proxy-lease.js';
+import {recoverDevice,recoveryStatus} from '../recovery.js';
+
+const device:Device={id:'recovery-device',name:'Recovery',platform:'android',kind:'physical',status:'device'};
+class Route implements ProxyTransport {
+  proxy='null';target='tcp:44000';remote='tcp:35000';mapped=false;writes:string[][]=[];beforeAllocate?:()=>Promise<void>;failAllocate=false;onRestore?:()=>void;
+  async shell(args:string[]){
+    if(args[1]==='get')return Buffer.from(this.proxy);
+    this.writes.push(args);this.proxy=args[1]==='delete'?'null':args[4]!;if(this.proxy==='null')this.onRestore?.();return Buffer.alloc(0);
+  }
+  async adb(args:string[]){
+    if(args[1]==='tcp:0'){await this.beforeAllocate?.();this.mapped=true;if(this.failAllocate)throw new Error('Connection lost after allocation');return Buffer.from(this.remote.slice(4));}
+    if(args[1]==='--list')return Buffer.from(this.mapped?`device ${this.remote} ${this.target}\n`:'');
+    if(args[1]==='--remove'){this.writes.push(args);this.mapped=false;return Buffer.alloc(0);}
+    throw new Error('Unexpected transport operation');
+  }
+}
+async function workspace(){
+  const root=await mkdtemp(path.join(os.tmpdir(),'vela-recovery-')),previous=process.env.VELA_DEVICE_LOCK_ROOT;
+  process.env.VELA_DEVICE_LOCK_ROOT=path.join(root,'machine-locks');const store=new Store(root);await store.init();
+  return{root,store,close:async()=>{store.close();if(previous===undefined)delete process.env.VELA_DEVICE_LOCK_ROOT;else process.env.VELA_DEVICE_LOCK_ROOT=previous;await rm(root,{recursive:true,force:true});}};
+}
+async function killedOwner(root:string,mode:'clean-network'|'active'|'clean'){
+  const source=`
+import {Store} from ${JSON.stringify(pathToFileURL(path.resolve('dist/store.js')).href)};
+import {DeviceLock,DeviceSession} from ${JSON.stringify(pathToFileURL(path.resolve('packages/device/dist/integration.js')).href)};
+import {hostname} from 'node:os';
+const store=new Store(${JSON.stringify(root)});await store.init();const device=${JSON.stringify(device)};
+const allocator={list:async()=>[device],open:()=>({device,close:async()=>{}}),acquire:async(store,id,sessionId)=>{const lock=new DeviceLock();await lock.acquire(store,id,sessionId);return ${JSON.stringify(mode)}==='clean'?async()=>{}:()=>lock.release();}};
+const session=await DeviceSession.acquire(allocator,store,device);
+if(${JSON.stringify(mode)}!=='clean'){
+ await session.addCleanup('network',async()=>{throw new Error('Proxy transport unavailable');},'attempt_recovery');
+ await store.put('proxy-leases','proxy_recovery',{id:'proxy_recovery',deviceId:device.id,runId:'attempt_recovery',previous:'null',installed:'127.0.0.1:35000',remote:'tcp:35000',target:'tcp:44000',state:'attached',ownerPid:process.pid,ownerHost:hostname()});
+ await store.put('traffic-cleanup','attempt_recovery',{id:'attempt_recovery',deviceId:device.id,ownerPid:process.pid,workerStopped:${JSON.stringify(mode==='clean-network')}});
+}
+if(${JSON.stringify(mode)}!=='active')try{await session.close();}catch{}
+console.log('ready');setInterval(()=>{},1000);
+`;
+  const child=spawn(process.execPath,['--input-type=module','-e',source],{env:{...process.env},stdio:['ignore','pipe','pipe']});
+  let errors='';child.stderr!.on('data',chunk=>{errors+=chunk;});
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(new Error('Child setup timed out: '+errors)),10000);
+      child.stdout!.on('data',chunk=>{if(String(chunk).includes('ready')){clearTimeout(timer);resolve();}});
+      child.once('error',error=>{clearTimeout(timer);reject(error);});
+      child.once('exit',code=>{clearTimeout(timer);reject(new Error(`Child exited ${code}: ${errors}`));});
+    });
+    await kill(child);
+  }catch(error){await kill(child);throw error;}
+}
+async function kill(child:ChildProcess){if(child.exitCode!==null||child.signalCode!==null)return;const exited=once(child,'exit');child.kill('SIGKILL');await exited;}
+const allocator:DeviceAllocator={list:async()=>[device],open:()=>{throw new Error('Recovery must not open a test driver');},acquire:async()=>{throw new Error('Recovery must not start a new run');}};
+
+await test('SIGKILL retains exclusion; confirmed driver/worker cleanup plus exact proxy recovery permits reuse',async()=>{
+  const f=await workspace();try{
+    await killedOwner(f.root,'clean-network');const pending=await recoveryStatus(f.store);assert.equal(pending.devices.length,1);
+    const blocked=new DeviceLock();await assert.rejects(blocked.acquire(f.store,device.id),/retained/);
+    const route=new Route();route.proxy='127.0.0.1:35000';route.mapped=true;
+    const result=await recoverDevice(f.store,allocator,pending.devices[0]!.id,route);
+    assert.equal(result.released,true);assert.deepEqual(result.restoredProxies,['proxy_recovery']);assert.equal(route.proxy,'null');assert.equal(route.mapped,false);
+    assert.equal((await recoveryStatus(f.store)).devices.length,0);
+    const next=new DeviceLock();await next.acquire(f.store,device.id);await next.release();
+  }finally{await f.close();}
+});
+await test('active native resources survive in the journal; restoring the proxy alone never unlocks the device',async()=>{
+  const f=await workspace();try{
+    await killedOwner(f.root,'active');const owner=(await recoveryStatus(f.store)).devices[0]!;
+    const route=new Route();route.proxy='127.0.0.1:35000';route.mapped=true;
+    const result=await recoverDevice(f.store,allocator,owner.id,route);assert.equal(result.released,false);assert.equal(result.unresolved.length,2);assert.equal(route.proxy,'null');
+    await assert.rejects(new DeviceLock().acquire(f.store,device.id),/retained/);
+    const writes=route.writes.length;const retried=await recoverDevice(f.store,allocator,owner.id,route);assert.equal(retried.released,false);assert.equal(route.writes.length,writes);
+  }finally{await f.close();}
+});
+await test('Service status discovers an abandoned clean journal and existing cleanup command finalizes it',async()=>{
+  const f=await workspace();let service:Service|undefined;try{
+    await killedOwner(f.root,'clean');service=new Service(f.store,{deviceAllocator:allocator,profilePlugins:[]});await service.init();
+    const state=await service.call<any>('workspace.state');const recovered=await service.call<any>('cleanup.retry',{id:state.pendingRecovery.devices[0].id});assert.equal(recovered.released,true);
+    assert.equal((await service.call<any>('workspace.state')).pendingRecovery.devices.length,0);
+  }finally{await service?.close();await f.close();}
+});
+await test('proxy allocation intent is durable before ADB and unknown allocation is never guessed',async()=>{
+  const f=await workspace();try{
+    const route=new Route();route.failAllocate=true;route.beforeAllocate=async()=>{const records=await f.store.list<any>('proxy-leases');assert.equal(records.length,1);assert.equal(records[0].state,'allocating');assert.equal(records[0].remote,undefined);};
+    const lease=new AndroidProxyLease(f.store,device,route);await assert.rejects(lease.attach('attempt_unknown','127.0.0.1:44000'),/Connection lost/);
+    await assert.rejects(lease.restore(),/allocation result is unknown/);assert.equal(route.writes.length,0);assert.equal(route.mapped,true);
+  }finally{await f.close();}
+});
+await test('replaced reverse routes are preserved and a failed cleanup evidence write remains retryable',async()=>{
+  const f=await workspace();try{
+    const route=new Route(),lease=new AndroidProxyLease(f.store,device,route);await lease.attach('attempt_conflict','127.0.0.1:44000');route.target='tcp:45000';const writes=route.writes.length;
+    await assert.rejects(lease.restore(),/another owner/);assert.equal(route.writes.length,writes);assert.equal(route.proxy,'127.0.0.1:35000');assert.equal(route.mapped,true);
+    route.target='tcp:44000';route.onRestore=()=>{route.target='tcp:45000';};
+    await assert.rejects(lease.restore(),/changed during/);assert.equal(route.mapped,true);assert.equal(route.writes.some(args=>args[1]==='--remove'),false);
+    route.onRestore=undefined;route.target='tcp:44000';const original=f.store.put.bind(f.store);let fail=true;
+    f.store.put=async(kind,key,value,immutable)=>{if(kind==='proxy-leases'&&(value as any).state==='restored'&&fail){fail=false;throw new Error('Persistence unavailable');}return original(kind,key,value,immutable);};
+    await assert.rejects(lease.restore(),/cleanup evidence/);assert.equal(route.proxy,'null');assert.equal(route.mapped,false);
+    await lease.restore();assert.equal((await f.store.list<any>('proxy-leases'))[0].state,'restored');
+  }finally{await f.close();}
+});
+await test('recovery refuses live owners and another workspace without invoking any cleanup',async()=>{
+  const f=await workspace();try{
+    const lock=new DeviceLock();await lock.acquire(f.store,device.id);let called=false;
+    await assert.rejects(DeviceLock.recoverResources(f.store,device.id,async()=>{called=true;}),/alive/);assert.equal(called,false);
+    await lock.release();await killedOwner(f.root,'active');
+    const other={file:(...parts:string[])=>path.join(f.root,'other',...parts)};
+    await assert.rejects(DeviceLock.recoverResources(other,device.id,async()=>{called=true;}),/different device or workspace/);assert.equal(called,false);
+  }finally{await f.close();}
+});
+
+await test('native process ownership is durable before spawn and close is confirmed before completion',async()=>{
+  const f=await workspace();try{
+    const retained=new Map<string,()=>Promise<void>>();
+    const scope={sessionId:'session_1234567890123456',deviceId:device.id,store:f.store,retainProcess:async(id:string,cleanup:()=>Promise<void>)=>{retained.set(id,cleanup);assert.equal((await f.store.get<any>('native-processes',id)).state,'starting');}};
+    const owned=await OwnedNativeProcess.start(process.execPath,['-e',"process.on('SIGTERM',()=>{});console.log('ready');setInterval(()=>{},1000)"],{stdio:['ignore','pipe','ignore']},scope,'test_child');
+    await once(owned.child.stdout!,'data');
+    try{assert.equal((await f.store.get<any>('native-processes',scope.sessionId+'_test_child')).pid,owned.child.pid);await owned.stop('SIGTERM',20);assert.equal(owned.child.signalCode,'SIGKILL');assert.equal((await f.store.get<any>('native-processes',scope.sessionId+'_test_child')).state,'closed');}
+    finally{await owned.stop();}
+    await assert.rejects(OwnedNativeProcess.start('/vela/nonexistent/native-tool',[],{stdio:'ignore'},scope,'missing'));
+    assert.equal((await f.store.get<any>('native-processes',scope.sessionId+'_missing')).state,'closed');
+  }finally{await f.close();}
+});
+
+await test('a missing in-memory WDA transport cannot certify a pending native driver as closed',async()=>{
+ const {IosDriver}=await import(process.cwd()+'/packages/device/dist/ios-wda.js');
+ const f=await workspace();try{
+  const scope={sessionId:'session_1234567890123456',deviceId:'ios-fixture',store:f.store};
+  await f.store.put('native-drivers',scope.sessionId,{id:scope.sessionId,state:'starting'});
+  const driver=new IosDriver({id:scope.deviceId,name:'iOS',platform:'ios',kind:'simulator',status:'device'},async()=>{throw new Error('unused');},scope);
+  await assert.rejects(driver.close(),/cleanup is unconfirmed/);
+ }finally{await f.close();}
+});

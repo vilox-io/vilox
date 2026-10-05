@@ -36,14 +36,14 @@
     },
     "attempt": {
       "type": "object", "additionalProperties": false,
-      "required": ["target", "platform", "deviceId", "reportId", "attemptId", "verdict", "status", "cleanup", "model", "checks", "artifacts"],
+      "required": ["target", "platform", "deviceId", "verdict", "status", "cleanup", "model", "checks", "artifacts"],
       "properties": {
         "target": {"type": "string"}, "platform": {"enum": ["android", "ios", "harmony"]},
         "deviceId": {"type": "string"}, "deviceModel": {"type": "string"}, "osVersion": {"type": "string"}, "reportId": {"type": "string"}, "attemptId": {"type": "string"},
         "verdict": {"enum": ["passed", "failed", "blocked", "inconclusive"]}, "status": {"type": "string"},
         "startedAt": {"type": "string", "format": "date-time"}, "endedAt": {"type": "string", "format": "date-time"},
         "durationMs": {"type": "number", "minimum": 0}, "cleanup": {"type": "string"},
-        "model": {"$ref": "#/$defs/model"}, "appIdentity": {"type": "object"}, "checks": {"type": "array", "items": {"$ref": "#/$defs/checkResult"}}, "outcome": {"const": "action_unknown"}, "artifacts": {"type": "array", "items": {"$ref": "#/$defs/artifact"}},
+        "model": {"$ref": "#/$defs/model"}, "appIdentity": {"type": "object"}, "checks": {"type": "array", "items": {"$ref": "#/$defs/checkResult"}}, "outcome": {"const": "action_unknown"}, "codeCleanup": {"enum": ["complete", "failed", "unknown"]}, "artifacts": {"type": "array", "items": {"$ref": "#/$defs/artifact"}},
         "error": {"type": "string"}
       }
     },

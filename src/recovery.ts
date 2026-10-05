@@ -1,0 +1,95 @@
+import {DeviceLock,processExited,type DeviceAllocator} from '@vela/device/integration';
+import {DeviceSchema} from '@vela/device/protocol';
+import {z} from 'zod';
+import {AndroidProxyLease,proxyRecoveryStatus,type ProxyTransport} from './proxy-lease.js';
+import type {Store} from './store.js';
+
+const SessionSchema=z.object({
+  id:z.string(),ownerPid:z.number().int().positive(),device:DeviceSchema,
+  resources:z.array(z.object({name:z.string(),reference:z.string().optional()}).strict()),updatedAt:z.string(),
+}).strict();
+const NativeProcessSchema=z.object({id:z.string(),sessionId:z.string(),deviceId:z.string(),ownerPid:z.number().int().positive(),state:z.enum(['starting','running','closed']),pid:z.number().int().positive().optional()}).passthrough();
+const TrafficCleanupSchema=z.object({id:z.string(),deviceId:z.string(),ownerPid:z.number().int().positive(),workerStopped:z.boolean()}).strict();
+
+async function nativeProcessClosed(store:Store,reference:string,sessionId:string,deviceId:string,ownerPid:number){
+  const record=NativeProcessSchema.parse(await store.get('native-processes',reference));
+  if(record.id!==reference||record.sessionId!==sessionId||record.deviceId!==deviceId||record.ownerPid!==ownerPid)throw new Error('Native process ownership differs');
+  if(record.state==='closed')return true;
+  if(!record.pid||!processExited(record.pid))return false;
+  await store.put('native-processes',reference,{...record,state:'closed',closeProof:'recorded PID no longer exists',closedAt:new Date().toISOString()});
+  return true;
+}
+async function recoverWda(store:Store,sessionId:string,deviceId:string,ownerPid:number){
+  const record=z.object({id:z.string(),ownerPid:z.number(),deviceId:z.string(),kind:z.literal('wda'),state:z.enum(['starting','closed']),url:z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).optional(),token:z.string().regex(/^[a-f0-9-]{72}$/).optional(),processes:z.array(z.string()).optional(),remoteStopped:z.boolean().optional()}).passthrough().parse(await store.get('native-drivers',sessionId));
+  if(record.id!==sessionId||record.ownerPid!==ownerPid||record.deviceId!==deviceId)throw new Error('Native driver ownership differs');
+  if(record.state==='closed')return true;
+  if(!record.url||!record.token||!record.processes?.length)return false;
+  // The per-run authenticated WDA endpoint is the only cold shutdown channel.
+  // Never signal a PID read from disk, and never stop an unrelated runner by name.
+  if(!record.remoteStopped){
+    try{const response=await fetch(record.url+'/wda/shutdown',{headers:{'X-Vela-Token':record.token},signal:AbortSignal.timeout(2000)});if(!response.ok||(await response.text()).trim()!=='Shutting down')return false;}
+    catch{return false;}
+    record.remoteStopped=true;await store.put('native-drivers',sessionId,record);
+  }
+  const deadline=Date.now()+5000;
+  while(true){
+    const complete=await Promise.all(record.processes.map(reference=>nativeProcessClosed(store,reference,sessionId,deviceId,ownerPid)));
+    if(complete.every(Boolean)){await store.put('native-drivers',sessionId,{id:sessionId,ownerPid,deviceId,kind:'wda',state:'closed',recovered:true});return true;}
+    if(Date.now()>=deadline)return false;
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+}
+
+export async function recoveryStatus(store:Store){
+  const [devices,proxies]=await Promise.all([DeviceLock.pending(store),proxyRecoveryStatus(store)]);
+  return{devices,proxies};
+}
+
+/** Reconcile persisted ownership. Resource repair does not imply that a device is reusable. */
+export async function recoverDevice(store:Store,allocator:DeviceAllocator,recoveryId:string,transport?:ProxyTransport){
+  const pending=(await DeviceLock.pending(store)).find(owner=>owner.id===recoveryId);
+  if(!pending?.deviceId||!pending.canRecover)throw new Error('No recoverable device owner with this ID; inspect pendingRecovery');
+  return DeviceLock.recoverResources(store,pending.deviceId,async(owner,release)=>{
+    // Token is checked again after taking the recovery guard, not only at discovery.
+    if(owner.token!==recoveryId)throw new Error('Device recovery identity changed');
+    const proxies=(await proxyRecoveryStatus(store,owner.deviceId)).filter(lease=>lease.state!=='restored');
+    const restored:string[]=[];
+    if(proxies.length){
+      const device=(await allocator.list()).find(device=>device.id===owner.deviceId&&device.status==='device');
+      if(!device)throw new Error('Device is offline; recovery retained until it reconnects');
+      for(const proxy of proxies){
+        await AndroidProxyLease.restoreAbandoned(store,device,proxy.id,owner.pid,transport);
+        restored.push(proxy.id);
+      }
+    }
+    let session:z.infer<typeof SessionSchema>|undefined;
+    if(owner.sessionId){
+      try{session=SessionSchema.parse(await store.get('device-sessions',owner.sessionId));}
+      catch(error:any){if(error.code!=='ENOENT')throw error;}
+    }
+    if(session&&(session.id!==owner.sessionId||session.ownerPid!==owner.pid||session.device.id!==owner.deviceId))throw new Error('Device session journal differs from the retained lease');
+    const unresolved:string[]=[];
+    if(!session)unresolved.push('No complete session resource journal; device cleanup cannot be certified');
+    else{
+      const remaining:typeof session.resources=[];
+      for(const resource of session.resources){
+        let cleaned=false;
+        if(resource.name==='driver'&&session.device.platform==='ios'){try{cleaned=await recoverWda(store,session.id,owner.deviceId,owner.pid);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
+        if(resource.name==='native-process'&&resource.reference){try{cleaned=await nativeProcessClosed(store,resource.reference,session.id,owner.deviceId,owner.pid);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
+        if(resource.name==='network'&&resource.reference){
+          try{
+            const traffic=TrafficCleanupSchema.parse(await store.get('traffic-cleanup',resource.reference));
+            cleaned=traffic.id===resource.reference&&traffic.deviceId===owner.deviceId&&traffic.ownerPid===owner.pid&&traffic.workerStopped;
+          }catch(error:any){if(error.code!=='ENOENT')throw error;}
+        }
+        if(!cleaned){remaining.push(resource);unresolved.push(`${resource.name}: cleanup completion is unconfirmed`);}
+      }
+      session.resources=remaining;session.updatedAt=new Date().toISOString();
+      await store.put('device-sessions',session.id,session);
+    }
+    // Commit reconciliation evidence before removing the machine-wide exclusion.
+    await store.event(recoveryId,'resources_reconciled',{deviceId:owner.deviceId,restored,unresolved});
+    if(!unresolved.length)await release();
+    return{id:recoveryId,deviceId:owner.deviceId,restoredProxies:restored,released:unresolved.length===0,unresolved};
+  });
+}

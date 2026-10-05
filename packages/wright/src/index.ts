@@ -11,3 +11,5 @@ export * from './locator.js';
 export * from './inspector.js';
 export * from './authoring/index.js';
 export type {DeviceAllocator,DeviceCriteria} from '@vela/device/integration';
+export type {TestRuntime,CodeExecutor} from './execution.js';
+export {modelObservation,type ModelObservation} from './observation.js';

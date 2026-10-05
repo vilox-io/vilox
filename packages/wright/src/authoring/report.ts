@@ -6,10 +6,10 @@ import {CheckResultSchema,JsonValue} from '../contracts.js';
 const Timestamp=z.string().datetime();
 export const SuiteArtifactSchema=z.object({path:z.string(),size:z.number().int().nonnegative(),sha256:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
 export const SuiteAttemptSchema=z.object({
-  target:z.string(),platform:z.enum(['android','ios','harmony']),deviceId:z.string(),deviceModel:z.string().optional(),osVersion:z.string().optional(),reportId:z.string(),attemptId:z.string(),
+  target:z.string(),platform:z.enum(['android','ios','harmony']),deviceId:z.string(),deviceModel:z.string().optional(),osVersion:z.string().optional(),reportId:z.string().optional(),attemptId:z.string().optional(),
   verdict:z.enum(['passed','failed','blocked','inconclusive']),status:z.string(),startedAt:Timestamp.optional(),endedAt:Timestamp.optional(),durationMs:z.number().nonnegative().optional(),cleanup:z.string(),
   model:z.object({calls:z.number().int().nonnegative(),inputTokens:z.number().int().nonnegative(),outputTokens:z.number().int().nonnegative(),durationMs:z.number().nonnegative()}).strict(),
-  appIdentity:z.record(z.string(),JsonValue).optional(),checks:z.array(CheckResultSchema).default([]),outcome:z.literal('action_unknown').optional(),artifacts:z.array(SuiteArtifactSchema),error:z.string().optional(),
+  appIdentity:z.record(z.string(),JsonValue).optional(),checks:z.array(CheckResultSchema).default([]),outcome:z.literal('action_unknown').optional(),codeCleanup:z.enum(['complete','failed','unknown']).optional(),artifacts:z.array(SuiteArtifactSchema),error:z.string().optional(),
 }).strict();
 export type SuiteAttempt=z.infer<typeof SuiteAttemptSchema>;
 export const SuiteTestSchema=z.object({id:z.string(),title:z.string(),titlePath:z.array(z.string()),tags:z.array(z.string()),source:z.object({file:z.string(),line:z.number().int().positive(),column:z.number().int().positive()}).optional(),attempts:z.array(SuiteAttemptSchema)}).strict();

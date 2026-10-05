@@ -20,22 +20,22 @@ export class GoTrafficProvider implements TrafficProvider {
     this.worker = new NetworkWorker(store as Store, attemptId);
   }
   async start() {
+    await this.store.put('traffic-cleanup',this.attemptId,{id:this.attemptId,deviceId:this.device.id,ownerPid:process.pid,workerStopped:false});
     const protocolProfile=this.project.profileId??'core';
     if (this.scenario) await this.worker.activate(this.scenario, protocolProfile, this.project.schemaPath);
     else await this.worker.capture(protocolProfile);
     if (!this.worker.info) throw new Error('Network worker did not publish a proxy address');
     const lease = new AndroidProxyLease(this.store as Store, this.device, this.driver as unknown as ProxyTransport);
-    await lease.attach(this.attemptId, this.worker.info.proxy);
     this.lease = lease;
+    await lease.attach(this.attemptId, this.worker.info.proxy);
   }
   snapshot() { return this.worker.snapshot(); }
   async close() {
     const errors: unknown[] = [];
     if (this.lease) {
-      try { await this.lease.restore(); } catch (error) { errors.push(error); }
-      this.lease = undefined;
+      try { await this.lease.restore();this.lease=undefined; } catch (error) { errors.push(error); }
     }
-    try { await this.worker.stop(); } catch (error) { errors.push(error); }
+    try { await this.worker.stop();await this.store.put('traffic-cleanup',this.attemptId,{id:this.attemptId,deviceId:this.device.id,ownerPid:process.pid,workerStopped:true}); } catch (error) { errors.push(error); }
     if (errors.length) throw new AggregateError(errors, 'Traffic cleanup failed');
   }
 }

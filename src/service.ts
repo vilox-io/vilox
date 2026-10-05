@@ -1,5 +1,6 @@
 import {ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, ProjectSchema, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type TestReport} from '@vela/wright';
-import {RunCoordinator, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vela/wright';
+import {executeSuite,RunSelectionSchema,type CodeExecutor,RunCoordinator, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vela/wright';
+import {recoverDevice,recoveryStatus} from './recovery.js';
 import {modelProvider} from './model.js';
 import {doctor} from './diagnostics.js';
 import {readSource} from './intake.js';
@@ -18,7 +19,7 @@ import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError, type Driver} from '@vela/device/integration';
+import {ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
 import {ProfileRegistry,loadInstalledProfilePlugins,type ProductProfilePlugin} from './profiles.js';
 import {GoTrafficProvider} from './traffic-provider.js';
@@ -41,10 +42,11 @@ interface DebugSession {
   device: Device;
   appId: string;
   driver: Driver;
-  release: () => Promise<void>;
   observation: Observation;
   startedAt: string;
   needsObservation:boolean;
+  outcomeUnknown:boolean;
+  owner:DeviceSession;
   inspector?:{title:string;lines:string[]};
 }
 
@@ -56,6 +58,9 @@ export class Service {
   private readonly debugSessions = new Map<string, DebugSession>();
   private closing?: Promise<void>;
   private closed = false;
+  private readonly cleanupSessions=new Map<string,DeviceSession>();
+  private readonly activeOperations=new Map<string,{kind:'run'|'suite'|'exploration';controller:AbortController}>();
+  private readonly pending=new Set<Promise<unknown>>();
 
   constructor(readonly store: Store, options: {deviceAllocator?: DeviceAllocator; modelFactory?: (project: Project, profile: TestProfile) => WrightModel | undefined;profilePlugins?:ProductProfilePlugin[]} = {}) {
     this.deviceAllocator = options.deviceAllocator ?? new LocalDeviceAllocator();
@@ -110,7 +115,8 @@ export class Service {
     return {sourceId, name: source.name, hash: source.hash, topicCount: source.topics.length, imageCount: Object.keys(source.images).length};
   }
 
-  private async executeRun(input: unknown, requireBaseline = false) {
+  private async executeRun(input: unknown, requireBaseline = false,executeCode?:CodeExecutor,parentSignal?:AbortSignal) {
+    this.assertOpen();
     const value = RunInputSchema.parse(input);
     if (requireBaseline && !value.baselineReportId) throw new Error('Regression execution requires baselineReportId');
     const plan = await this.store.get<TestPlan>('test-plans', value.planId);
@@ -135,19 +141,30 @@ export class Service {
       createdAt: new Date().toISOString(),
     });
     const profile = this.profiles.profileFor(project.profileId);
-    return new RunCoordinator(this.store, profile, {
+    this.assertOpen();parentSignal?.throwIfAborted();
+    const controller=new AbortController();this.activeOperations.set(spec.id,{kind:'run',controller});
+    try{return await new RunCoordinator(this.store, profile, {
+      signal:parentSignal?AbortSignal.any([parentSignal,controller.signal]):controller.signal,
       deviceAllocator:this.deviceAllocator,
+      executeCode,
+      onCleanupFailure:(id,session)=>this.cleanupSessions.set(id,session),
       trafficFactory: (...args) => new GoTrafficProvider(...args),
       secretResolver: (name, selectedProject) => selectedProject.secretEnv[name] ? process.env[selectedProject.secretEnv[name]!] : undefined,
       model: this.modelFactory(project, profile),
     }).run(spec, project, plan, scenario, baseline);
+    }finally{this.activeOperations.delete(spec.id);}
   }
 
   private async explore(input: unknown) {
-    const value = ExplorationInputSchema.parse(input), project = await this.project(value.projectId), profile = this.profiles.profileFor(project.profileId);
-    const model = this.modelFactory(project, profile);
-    if (!model) throw new Error('Intelligent exploration requires an explicitly configured project model');
-    return new ExplorationCoordinator(this.store, profile, model, {deviceAllocator: this.deviceAllocator}).explore(value, project);
+    const operationId=id('exploration'),controller=new AbortController();
+    this.activeOperations.set(operationId,{kind:'exploration',controller});
+    try{
+      const value = ExplorationInputSchema.parse(input), project = await this.project(value.projectId), profile = this.profiles.profileFor(project.profileId);
+      controller.signal.throwIfAborted();
+      const model = this.modelFactory(project, profile);
+      if (!model) throw new Error('Intelligent exploration requires an explicitly configured project model');
+      return await new ExplorationCoordinator(this.store, profile, model, {signal:controller.signal,traceId:operationId,deviceAllocator:this.deviceAllocator,onCleanupFailure:(id,session)=>this.cleanupSessions.set(id,session)}).explore(value, project);
+    }finally{this.activeOperations.delete(operationId);}
   }
 
   private async freeze(input: unknown) {
@@ -186,10 +203,9 @@ export class Service {
     const value = z.object({deviceId: z.string().min(1), appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), restartApp: z.boolean().default(false)}).strict().parse(input);
     const device = (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId);
     if (!device || device.status !== 'device') throw new Error('Selected device is not ready');
-    const release = await this.deviceAllocator.acquire(this.store, device.id);
-    let driver: Driver | undefined;
+    const owner=await DeviceSession.acquire(this.deviceAllocator,this.store,device);
+    const driver=owner.driver;
     try {
-      driver = this.deviceAllocator.open(device);
       const launch = await driver.launch(value.appId, value.restartApp);
       const deadline = Date.now() + 15_000;
       let observation: Observation;
@@ -201,12 +217,12 @@ export class Service {
         }
       }
       if (observation.appId !== value.appId) throw new Error(`Foreground App is ${observation.appId || '(unknown)'}`);
-      const session: DebugSession = {id: id('debug'), device, appId: value.appId, driver, release, observation, startedAt: new Date().toISOString(),needsObservation:false};
-      this.debugSessions.set(session.id, session);
+      const session: DebugSession = {id: id('debug'), device, appId: value.appId, driver, owner, observation, startedAt: new Date().toISOString(),needsObservation:false,outcomeUnknown:false};
       await this.store.event(session.id, 'debug_started', {device, appId: value.appId, launch});
+      this.debugSessions.set(session.id, session);
       return {sessionId: session.id, device, appId: value.appId, observation: this.publicObservation(observation)};
     } catch (error) {
-      try { await driver?.close?.(); } finally { await release(); }
+      try{await owner.close();}catch(cleanup){const key=id('cleanup');this.cleanupSessions.set(key,owner);throw new AggregateError([error,cleanup],`Device startup failed; cleanup retained as ${key}`);}
       throw error;
     }
   }
@@ -216,6 +232,11 @@ export class Service {
     const session = this.debugSessions.get(sessionId);
     if (!session) throw new Error('Unknown debug session');
     return session;
+  }
+
+  private queuedSession<T>(input:unknown, operation:()=>Promise<T>) {
+    const {sessionId}=z.object({sessionId:z.string().min(1)}).parse(input);
+    return this.debugSession(sessionId).owner.run(operation);
   }
 
   private async debugObserve(input: unknown) {
@@ -231,12 +252,17 @@ export class Service {
   private async debugAct(input: unknown) {
     const value = z.object({sessionId: z.string().min(1), action: ActionSchema}).strict().parse(input);
     const session = this.debugSession(value.sessionId);
+    if(value.action.type==='fill'&&value.action.sensitive)throw new ActionRejectedError('Sensitive input requires a Wright fillSecret context');
+    if(session.outcomeUnknown)throw new ActionRejectedError('Previous action outcome is unknown; close this session before continuing');
     if(session.needsObservation)throw new ActionRejectedError('A fresh observation is required before the next action');
+    if('observationId' in value.action&&value.action.observationId!==session.observation.id)throw new ActionRejectedError('Observation was replaced; observe before acting');
     const recordedAction=value.action.type==='fill'&&value.action.sensitive?{...value.action,text:'[REDACTED]'}:value.action;
     await this.store.event(session.id, 'debug_action_intent', {action: recordedAction});
     try {
       await session.driver.act(value.action, session.observation);
     } catch (error) {
+      session.needsObservation=true;
+      if(!(error instanceof ActionRejectedError))session.outcomeUnknown=true;
       await this.store.event(session.id, 'debug_action_failed', {type: value.action.type,dispatched:error instanceof ActionRejectedError?false:'unknown', outcome: 'not_replayed', error: error instanceof Error ? error.message : String(error)});
       throw error;
     }
@@ -286,19 +312,15 @@ export class Service {
 
   private async inspectorClose(input:unknown){
     const value=z.object({sessionId:z.string().min(1)}).strict().parse(input),session=this.debugSession(value.sessionId);
-    const state=this.inspectorState(session);
     await this.closeDebug(session.id);
-    return{...state,closed:true};
+    return{...this.inspectorState(session),closed:true};
   }
 
   private async closeDebug(sessionId: string) {
     const session = this.debugSession(sessionId);
-    const errors: unknown[] = [];
-    try { await session.driver.close?.(); } catch (error) { errors.push(error); }
-    try { await session.release(); } catch (error) { errors.push(error); }
-    if (!errors.length) this.debugSessions.delete(sessionId);
-    if (errors.length) throw new AggregateError(errors, 'Debug session cleanup failed');
-    await this.store.event(session.id, 'debug_closed', {});
+    await session.owner.close();
+    this.debugSessions.delete(sessionId);
+    await this.store.event(session.id,'debug_closed',{});
     return {sessionId, closed: true};
   }
 
@@ -321,13 +343,38 @@ export class Service {
       explorations,
       attempts,
       reports,
+      activeOperations:[...this.activeOperations].map(([id,{kind}])=>({id,kind})),
+      pendingRecovery:await recoveryStatus(this.store),
+      pendingCleanup:[...this.cleanupSessions].map(([id,session])=>({id,deviceId:session.driver.device.id})),
       debugSessions: [...this.debugSessions.values()].map(session => ({id: session.id, device: session.device, appId: session.appId, startedAt: session.startedAt, observationId: session.observation.id,mode:session.inspector?'inspector':'debug'})),
     };
   }
 
-  async call(method: string, input: unknown = {}) {
+  call<T=unknown>(method:string,input:unknown={}):Promise<T>{
     this.assertOpen();
+    const task=this.dispatch(method,input);this.pending.add(task);
+    void task.then(()=>this.pending.delete(task),()=>this.pending.delete(task));return task as Promise<T>;
+  }
+
+  private async dispatch(method:string,input:unknown={}):Promise<unknown> {
     switch (method) {
+      case 'cleanup.retry': {
+        const {id}=z.object({id:z.string().min(1)}).strict().parse(input);
+        const session=this.cleanupSessions.get(id);if(!session)return recoverDevice(this.store,this.deviceAllocator,id);
+        await session.close();this.cleanupSessions.delete(id);await this.store.event(id,'cleanup_recovered',{});
+        return{id,released:true};
+      }
+      case 'operation.cancel': {
+        const {id}=z.object({id:z.string().min(1)}).strict().parse(input);
+        const operation=this.activeOperations.get(id);if(!operation)throw new Error('Operation is not active');
+        operation.controller.abort(new Error('Operation cancelled'));return{id,cancellationRequested:true};
+      }
+      case 'suite.execute': {
+        const value=z.object({config:z.string().min(1),selection:RunSelectionSchema.default({})}).strict().parse(input);
+        const operationId=id('suite'),controller=new AbortController();this.activeOperations.set(operationId,{kind:'suite',controller});
+        try{return await executeSuite({call:<T>(method:string,input?:unknown)=>this.dispatch(method,input) as Promise<T>,executeCode:(input,execute)=>this.executeRun(input,false,execute,controller.signal)},value.config,value.selection,controller.signal);}
+        finally{this.activeOperations.delete(operationId);}
+      }
       case 'service.info': return {product: {name: 'Vela', apiVersion: 1, profiles: this.profiles.list()}};
       case 'workspace.state': return this.state();
       case 'project.save': return this.saveProject(input);
@@ -413,12 +460,12 @@ export class Service {
         return protocolQuery(this.store, await this.project(value.projectId), value);
       }
       case 'debug.start': return this.debugStart(input);
-      case 'debug.observe': return this.debugObserve(input);
-      case 'debug.act': return this.debugAct(input);
+      case 'debug.observe': return this.queuedSession(input,()=>this.debugObserve(input));
+      case 'debug.act': return this.queuedSession(input,()=>this.debugAct(input));
       case 'debug.close': return this.closeDebug(z.object({sessionId: z.string()}).parse(input).sessionId);
       case 'inspector.start': return this.inspectorStart(input);
-      case 'inspector.observe': return this.inspectorObserve(input);
-      case 'inspector.act': return this.inspectorAct(input);
+      case 'inspector.observe': return this.queuedSession(input,()=>this.inspectorObserve(input));
+      case 'inspector.act': return this.queuedSession(input,()=>this.inspectorAct(input));
       case 'inspector.close': return this.inspectorClose(input);
       default: {const operation=this.profiles.operation(method);if(operation)return operation(input);throw new Error(`Unknown operation ${method}`);}
     }
@@ -428,8 +475,11 @@ export class Service {
     if (this.closed) return Promise.resolve();
     if (this.closing) return this.closing;
     const closing = (async () => {
+      for(const {controller} of this.activeOperations.values())controller.abort(new Error('Service is shutting down'));
+      await Promise.allSettled([...this.pending]);
       const errors: unknown[] = [];
       for (const sessionId of [...this.debugSessions.keys()]) try { await this.closeDebug(sessionId); } catch (error) { errors.push(error); }
+      for(const [id,session] of this.cleanupSessions)try{await session.close();this.cleanupSessions.delete(id);}catch(error){errors.push(error);}
       if (errors.length) throw new AggregateError(errors, 'Service cleanup failed');
       this.store.close();
       this.closed = true;

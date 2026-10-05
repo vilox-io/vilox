@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {createServer} from 'node:http';
+import {OpenAIModelProvider} from '../model.js';
 import {mkdtemp, rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type {Action, Device, Observation} from '@vela/device/protocol';
 import type {Driver} from '@vela/device/integration';
 import {
+  modelObservation,CaseSchema,TestRequestSchema,
   ExplorationCoordinator,
   WrightCorePolicy,
   ProjectSchema,
@@ -109,4 +112,36 @@ await test('Wright agent steps replay a clean semantic trace with zero model cal
     const replayModel:WrightModel={async plan():Promise<never>{throw Error('unused');},async decide():Promise<never>{throw Error('model must not be called on replay');}};const replayDriver=new FakeDriver();const second=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(replayDriver),model:replayModel}).run(spec('run_agent_two'),project,plan);assert.equal(second.verdict,'passed');assert.equal(replayDriver.actions.length,1);
     const events=await store.events(second.attemptId);assert.equal(events.some(event=>event.type==='model_call_started'),false);assert.equal(events.some(event=>event.type==='agent_replay_completed'),true);
   }finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('model observation budgets expose truncation and preserve ancestry instead of claiming complete evidence',()=>{
+  const original=observation(),element=original.elements[0]!;
+  original.elements=Array.from({length:1200},(_,index)=>({...element,id:String(index),parentId:index?String(index-1):undefined,text:'x'.repeat(3000)}));
+  const projected=modelObservation(original);assert.equal(projected.treeComplete,false);assert.ok(projected.omittedElements>0);assert.ok(projected.truncatedFields>0);assert.equal(projected.elements[1]!.parentId,'0');assert.equal(original.elements[0]!.text.length,3000);
+  assert.equal(modelObservation({...observation(),screenshot:'pixels'},false).screenshot,undefined);
+});
+
+await test('Responses adapter sends image content separately and gives the reviewer no actor history',async()=>{
+  const requests:any[]=[];let malformed=false;
+  const planned=CaseSchema.parse({id:'planned',title:'Open',goal:'Open',steps:[{id:'step',title:'Back',action:{type:'back'}}],checks:[{id:'check',kind:'foreground',description:'Correct app',expected:project.appId}]});
+  const server=createServer(async(request,response)=>{
+    const chunks:Buffer[]=[];for await(const chunk of request)chunks.push(Buffer.from(chunk));
+    const body=JSON.parse(Buffer.concat(chunks).toString());requests.push(body);
+    const value=malformed?{status:'action',rationale:'Invalid action',action:{type:'invented'}}:body.instructions.includes('You design executable')?{cases:[planned],unresolved:[]}:body.text.format.name==='vela_observation_review'?{observationId:'obs-api',verdict:'inconclusive',reason:'Not enough visible evidence',evidence:'Only a pixel is visible'}:{status:'done',summary:'Exploration ended'};
+    response.setHeader('content-type','application/json');response.end(JSON.stringify({id:'resp_mock',object:'response',status:'completed',output:[{id:'msg_mock',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:JSON.stringify(value),annotations:[]}]}],usage:{input_tokens:12,output_tokens:8,total_tokens:20}}));
+  });
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try{
+    const address=server.address() as {port:number};
+    const provider=new OpenAIModelProvider({provider:'openai',model:'fixture-model',baseUrl:`http://127.0.0.1:${address.port}/v1`,apiKeyEnv:'FIXTURE_KEY',maxOutputTokens:1024},new WrightCorePolicy(),()=> 'local-test-key');
+    const observed=modelObservation({...observation(),id:'obs-api',screenshot:'pixel-base64'});
+    await provider.decide({project,goal:'Open detail',constraints:[],observation:observed,history:[{action:'actor history',outcome:'completed'}],remainingDecisions:1,remainingActions:1,profileInstructions:[]});
+    const review=await provider.review({project:{appId:project.appId,platform:project.platform},expectation:'Detail is visible',observation:observed});
+    assert.equal(review.verdict,'inconclusive');assert.equal(requests.length,2);
+    for(const body of requests){const content=body.input[0].content;assert.equal(content.length,2);assert.equal(content[1].type,'input_image');assert.equal(content[1].image_url,'data:image/png;base64,pixel-base64');assert.equal('screenshot' in JSON.parse(content[0].text).observation,false);assert.equal(body.store,false);}
+    const reviewer=JSON.parse(requests[1].input[0].content[0].text);assert.equal('history' in reviewer,false);assert.equal('goal' in reviewer,false);assert.equal(provider.telemetry()?.inputTokens,12);
+    const request=TestRequestSchema.parse({id:'request_api',projectId:project.id,title:'Open',goal:'Open',createdAt:new Date().toISOString()});
+    assert.equal((await provider.plan(project,request))[0]!.id,'planned');
+    malformed=true;await assert.rejects(provider.decide({project,goal:'Open',constraints:[],observation:observed,history:[],remainingDecisions:1,remainingActions:1,profileInstructions:[]}));
+  }finally{server.closeAllConnections();await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });

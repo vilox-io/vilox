@@ -2,14 +2,23 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import os from 'node:os';import path from 'node:path';
-import {collectCases,compileInspectorCommand,defineFlow,expect,finalSuiteAttempts,inspectObservation,locate,renderInspectorTest,resetTests,test as velaTest,writeReports,SuiteReportSchema,SuiteAttemptSchema} from '@vela/wright';
+import {collectDefinitions,executeDefinition,beforeEach,afterEach,compileInspectorCommand,defineFlow,expect,finalSuiteAttempts,inspectObservation,locate,renderInspectorTest,test as velaTest,writeReports,SuiteReportSchema,SuiteAttemptSchema} from '@vela/wright';
 import type {Element} from '@vela/device/protocol';
 
-await test('VelaWright public authoring compiles locators, flows, agent steps and expectations into one plan contract',async()=>{
- resetTests();
- const login=defineFlow(async({screen},{value}:{value:string})=>{await screen.getByTestId('input').fill(value);await screen.getByRole('button',{name:'Submit'}).tap();});
- velaTest('intelligent flow',{id:'intelligent_flow',tags:['smoke'],dependsOn:[]},async fixtures=>{await login(fixtures,{value:fixtures.vars.value!});const row=fixtures.screen.getByRole('text').filter({hasText:'Result'}).first();await row.scrollIntoViewIfNeeded();await expect(row).toBeVisible();await fixtures.agent.act('Open the detail page',{cache:'fallback',maxDecisions:3});await expect(fixtures.screen.getByText('Done')).toBeVisible();});
- const cases=await collectCases({value:'Vela'});assert.equal(cases.length,1);assert.equal(cases[0]?.id,'intelligent_flow');assert.deepEqual(cases[0]?.tags,['smoke']);assert.deepEqual(cases[0]?.steps.map(step=>step.action.type),['fill','tap','scroll_to','agent']);assert.equal(cases[0]?.checks.length,2);assert.doesNotMatch(cases[0]!.source!.file,/^at |[?#]/);
+await test('Code collection never runs test bodies; actions, assertions and teardown execute in source order',async()=>{
+ const events:string[]=[];
+ const definitions=await collectDefinitions(process.cwd(),async()=>{
+   velaTest('live code',async({screen})=>{
+     events.push('body');await expect(screen.getByText('Before')).toBeVisible();
+     await screen.getByText('Next').tap();events.push('after tap');
+     throw new Error('body failed');
+   });
+   beforeEach(async()=>{events.push('before');});
+   afterEach(async()=>{events.push('after');});
+ });
+ assert.equal(events.length,0);assert.equal(definitions[0]!.testCase.mode,'code');
+ await assert.rejects(executeDefinition(definitions[0]!,{signal:new AbortController().signal,deadline:Date.now()+10000,action:async()=>{events.push('tap completed');},check:async()=>{events.push('assert before');},observe:async()=>{throw new Error('unused');}}),/body failed/);
+ assert.deepEqual(events,['before','body','assert before','tap completed','after tap','after']);
 });
 
 await test('Wright locator algebra scopes, filters, combines and selects deterministically',()=>{
@@ -39,4 +48,50 @@ await test('Inspector converts observation-scoped element IDs into stable VelaWr
  const action=compileInspectorCommand({type:'tap',elementId:'node-19'},observation);assert.deepEqual(action.action,{type:'tap',observationId:'obs-1',elementId:'node-19'});
  const assertion=compileInspectorCommand({type:'expect_text',elementId:'node-19',text:'Submitted'},observation);
  const code=renderInspectorTest('Submit form',[action.code,assertion.code]);assert.match(code,/getByTestId\("vela-submit"\)\.tap/);assert.match(code,/toHaveText\("Submitted"\)/);assert.doesNotMatch(code,/node-19/);
+});
+
+const runtime=()=>({signal:new AbortController().signal,deadline:Date.now()+10000,action:async()=>{},check:async()=>{},observe:async()=>{throw new Error('unused');}});
+await test('typed fixtures start by dependency and tear down in reverse order after failed hooks',async()=>{
+ const events:string[]=[];
+ const extended=velaTest.extend<{account:{name:string};resource:string}>({
+   resource:{deps:['account'],setup:async({account},use)=>{events.push(`resource:${account.name}`);try{await use('resource');}finally{events.push('resource closed');}}},
+   account:{deps:['vars'],setup:async({vars},use)=>{events.push('account');try{await use({name:vars.name!});}finally{events.push('account closed');}}},
+ });
+ const definitions=await collectDefinitions(process.cwd(),async()=>{
+   extended.beforeEach(async({resource})=>{events.push(resource);throw new Error('hook failed');});
+   extended.afterEach(async({account})=>{events.push(`after:${account.name}`);});
+   extended('fixture flow',async()=>{events.push('body must not run');});
+ });
+ assert.deepEqual(events,[]);
+ await assert.rejects(executeDefinition(definitions[0]!,runtime(),{name:'Alice'}),/hook failed/);
+ assert.deepEqual(events,['account','resource:Alice','resource','after:Alice','resource closed','account closed']);
+});
+await test('fixture dependency graphs fail before setup and dependency declarations are enforced',async()=>{
+ let started=false;
+ const cyclic=velaTest.extend<{a:string;b:string}>({a:{deps:['b'],setup:async({},use)=>{started=true;await use('a');}},b:{deps:['a'],setup:async({},use)=>{await use('b');}}});
+ const definitions=await collectDefinitions(process.cwd(),async()=>{cyclic('cycle',async()=>{});});
+ await assert.rejects(executeDefinition(definitions[0]!,runtime()),/Cyclic fixture dependency/);assert.equal(started,false);
+ const invalid=velaTest.extend<{a:string}>({a:{deps:[],setup:async({vars},use)=>{await use(vars.a!);}}});
+ const missing=await collectDefinitions(process.cwd(),async()=>{invalid('undeclared',async()=>{});});
+ await assert.rejects(executeDefinition(missing[0]!,runtime()),/undeclared dependency vars/);
+});
+await test('fixture cleanup completes on cancellation and hangs are reported within the cleanup budget',async()=>{
+ const events:string[]=[],controller=new AbortController();let entered!:()=>void;
+ const ready=new Promise<void>(resolve=>{entered=resolve;});
+ const extended=velaTest.extend<{resource:string}>({resource:{deps:[],setup:async({},use)=>{try{await use('ready');}finally{events.push('closed');}}}});
+ const definitions=await collectDefinitions(process.cwd(),async()=>{extended('cancel fixture',async()=>{entered();await new Promise(()=>{});});});
+ const result=executeDefinition(definitions[0]!,{...runtime(),signal:controller.signal},{},100);
+ await ready;controller.abort(new Error('cancel requested'));await assert.rejects(result,/cancel requested/);assert.deepEqual(events,['closed']);
+ const hung=velaTest.extend<{resource:string}>({resource:{deps:[],setup:async({},use)=>{await use('ready');await new Promise(()=>{});}}});
+ const stuck=await collectDefinitions(process.cwd(),async()=>{hung('hung cleanup',async()=>{});});
+ await assert.rejects(executeDefinition(stuck[0]!,runtime(),{},30),(error:any)=>error.cleanup==='failed'&&/teardown deadline/.test(error.message));
+});
+
+await test('cancellation drains admitted device work before releasing a fixture resource',async()=>{
+ let entered!:()=>void,finish!:()=>void;const started=new Promise<void>(resolve=>{entered=resolve;}),inFlight=new Promise<void>(resolve=>{finish=resolve;}),controller=new AbortController(),events:string[]=[];
+ const extended=velaTest.extend<{resource:string}>({resource:{deps:[],setup:async({},use)=>{try{await use('resource');}finally{events.push('cleanup');}}}});
+ const definitions=await collectDefinitions(process.cwd(),async()=>{extended('drain',async({device})=>{await device.back();});});
+ const executing=executeDefinition(definitions[0]!,{...runtime(),signal:controller.signal,action:async()=>{entered();await inFlight;events.push('native finished');}});
+ await started;controller.abort(new Error('cancel'));await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(events,[]);
+ finish();await assert.rejects(executing,/cancel/);assert.deepEqual(events,['native finished','cleanup']);
 });

@@ -132,7 +132,7 @@ export async function startServer(root: string, port = 0): Promise<OwnedServer> 
       const cleanupErrors: unknown[] = [];
       try { await store.delete('runtime', 'service'); } catch (error) { cleanupErrors.push(error); }
       try { await service.close(); } catch (error) { cleanupErrors.push(error); }
-      try { await releaseLease(); } catch (error) { cleanupErrors.push(error); }
+      if(!cleanupErrors.length)try { await releaseLease(); } catch (error) { cleanupErrors.push(error); }
       if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Vela server cleanup failed');
     })();
     closing = operation;

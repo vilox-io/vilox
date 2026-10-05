@@ -1,6 +1,7 @@
+import {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,type AppLogOptions} from './app-logs.js';
 import {nativeAsset} from './native-assets.js';
-import {execFile,spawn,type ChildProcess} from 'node:child_process';
+import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';import {createServer} from 'node:net';
 import {mkdtemp,readFile,writeFile,access,mkdir,chmod,rm} from 'node:fs/promises';
 import {existsSync,openSync,closeSync} from 'node:fs';import path from 'node:path';import os from 'node:os';import {randomUUID,createHash} from 'node:crypto';import {fileURLToPath} from 'node:url';
@@ -75,14 +76,19 @@ export function wdaElements(tree:any):Element[]{
  visit(tree);return out;
 }
 export interface WdaTransport {call(method:string,route:string,body?:unknown,signal?:AbortSignal):Promise<any>;close():Promise<void>}
+class WdaStartupError extends Error{constructor(cause:unknown,cleanup:unknown,readonly transport:WdaTransport){super('WDA startup and cleanup failed',{cause:new AggregateError([cause,cleanup])});}}
 class ManagedWda implements WdaTransport{
- constructor(private url:string,private token:string,private runner:ChildProcess,private forward:ChildProcess|undefined,readonly diagnostics:string,private work:string){}
- async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(this.runner.exitCode!==null||this.runner.signalCode!==null)throw Error('iOS runner exited; no replay');let response:Response;const timeout=method==='POST'&&route==='/session'?90000:25000;try{response=await fetch(this.url+route,{method,headers:{'Content-Type':'application/json','X-Vela-Token':this.token},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});}catch{throw Error('iOS transport outcome unknown; no automatic replay');}const raw=await response.text();let data:any;try{data=JSON.parse(raw);}catch{throw Error(`iOS HTTP ${response.status}: invalid response`);}if(!response.ok||data.value?.error)throw Error('iOS '+(data.value?.error??response.status)+': '+(data.value?.message??'request failed'));return data;}
- async close(){const errors:unknown[]=[];try{await fetch(this.url+'/wda/shutdown',{headers:{'X-Vela-Token':this.token},signal:AbortSignal.timeout(2000)});}catch{}
-  for(const process of [this.runner,this.forward]){if(!process||process.exitCode!==null||process.signalCode!==null)continue;process.kill('SIGTERM');await Promise.race([new Promise<void>(r=>process.once('exit',()=>r())),sleep(3000)]);if(process.exitCode===null&&process.signalCode===null)errors.push(Error('iOS owned process still running; device lease retained'));}
+ constructor(private url:string,private token:string,private runner:OwnedNativeProcess,private forward:OwnedNativeProcess|undefined,readonly diagnostics:string,private work:string,private ownership?:DeviceOwnership){}
+ async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(this.runner.child.exitCode!==null||this.runner.child.signalCode!==null)throw Error('iOS runner exited; no replay');let response:Response;const timeout=method==='POST'&&route==='/session'?90000:25000;try{response=await fetch(this.url+route,{method,headers:{'Content-Type':'application/json','X-Vela-Token':this.token},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});}catch{throw Error('iOS transport outcome unknown; no automatic replay');}const raw=await response.text();let data:any;try{data=JSON.parse(raw);}catch{throw Error(`iOS HTTP ${response.status}: invalid response`);}if(!response.ok||data.value?.error)throw Error('iOS '+(data.value?.error??response.status)+': '+(data.value?.message??'request failed'));return data;}
+ async close(){
+  const errors:unknown[]=[];
+  try{const response=await fetch(this.url+'/wda/shutdown',{headers:{'X-Vela-Token':this.token},signal:AbortSignal.timeout(2000)});if(!response.ok)throw Error('WDA rejected owned shutdown');}catch(error){if(this.runner.child.exitCode===null&&this.runner.child.signalCode===null)errors.push(error);}
+  for(const owned of [this.runner,this.forward])if(owned)try{await owned.stop();}catch(error){errors.push(error);}
   if(!errors.length)try{await rm(this.work,{recursive:true,force:true});}catch(error){errors.push(error);}
   if(errors.length)throw new AggregateError(errors,'iOS runner cleanup failed');
+  if(this.ownership)await this.ownership.store.put('native-drivers',this.ownership.sessionId,{id:this.ownership.sessionId,ownerPid:process.pid,deviceId:this.ownership.deviceId,kind:'wda',state:'closed'});
  }
+
 }
 async function freePort(){return await new Promise<number>((resolve,reject)=>{const server=createServer();server.once('error',reject);server.listen(0,'127.0.0.1',()=>{const p=(server.address() as import('node:net').AddressInfo).port;server.close(()=>resolve(p));});});}
 async function installationInfo(device:Device,app:string){
@@ -102,7 +108,7 @@ async function preparePhysicalRunner(device:Device,app:string){const actual=awai
  if(saved&&actual.url&&saved.url===actual.url&&saved.hash===actual.hash&&saved.bundleId===actual.bundleId)return actual.bundleId;
  await exec('xcrun',['devicectl','device','install','app','--device',device.id,app],{timeout:90000,maxBuffer:2*1024*1024});await recordIosInstallation(device,app);return actual.bundleId;
 }
-export async function startWda(device:Device):Promise<WdaTransport>{
+export async function startWda(device:Device,ownership?:DeviceOwnership):Promise<WdaTransport>{
  const root=path.resolve(products(device)),manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8')),work=await mkdtemp(path.join(os.tmpdir(),'vela-wda-'));await chmod(work,0o700);
  const port=await freePort(),token=randomUUID()+randomUUID(),source=path.join(root,'Products',manifest.xctestrun);
  const run=JSON.parse((await exec('plutil',['-convert','json','-o','-',source])).stdout);
@@ -120,18 +126,24 @@ export async function startWda(device:Device):Promise<WdaTransport>{
    }for(const child of Object.values(v))if(child&&typeof child==='object')await prepare(child);};await prepare(config);
  }
  const local=path.join(work,'run.xctestrun');await writeFile(local,JSON.stringify(config),{mode:0o600});await exec('plutil',['-convert','xml1',local]);
- const diagnostics=path.join(work,'xcodebuild.log'),fd=openSync(diagnostics,'a',0o600),runner=spawn('xcodebuild',['test-without-building','-xctestrun',local,'-destination',`platform=${device.kind==='physical'?'iOS':'iOS Simulator'},id=${device.id}`,'-only-testing:WebDriverAgentRunner/UITestingUITests/testRunner','-parallel-testing-enabled','NO','-test-timeouts-enabled','NO','-resultBundlePath',path.join(work,'test.xcresult')],{stdio:['ignore',fd,fd]});closeSync(fd);
- let error:Error|undefined;runner.on('error',e=>{error=e;});let forward:ChildProcess|undefined;
- if(device.kind==='physical'){forward=spawn('iproxy',['-u',device.id,'-l','-s','127.0.0.1',`${port}:${port}`],{stdio:'ignore'});forward.on('error',e=>{error=e;});}
- const transport=new ManagedWda(`http://127.0.0.1:${port}`,token,runner,forward,diagnostics,work);
- try{const deadline=Date.now()+90000;while(Date.now()<deadline){if(error||runner.exitCode!==null||runner.signalCode!==null||forward?.exitCode!=null)break;try{const r=await fetch(`http://127.0.0.1:${port}/status`,{headers:{'X-Vela-Token':token},signal:AbortSignal.timeout(1500)});const json:any=await r.json();if(r.ok&&json.value?.ready===true)return transport;}catch{}await sleep(300);}throw Error('iOS runner not ready: '+(error?.message??(await readFile(diagnostics,'utf8')).slice(-2000)));}catch(e){await transport.close();throw e;}
+ const url=`http://127.0.0.1:${port}`;
+ if(ownership)await ownership.store.put('native-drivers',ownership.sessionId,{id:ownership.sessionId,ownerPid:process.pid,deviceId:device.id,kind:'wda',state:'starting',url,token,work,processes:[`${ownership.sessionId}_wda_runner`,...(device.kind==='physical'?[`${ownership.sessionId}_wda_forward`]:[])]});
+ const diagnostics=path.join(work,'xcodebuild.log'),fd=openSync(diagnostics,'a',0o600);
+ let runner:OwnedNativeProcess;
+ try{runner=await OwnedNativeProcess.start('xcodebuild',['test-without-building','-xctestrun',local,'-destination',`platform=${device.kind==='physical'?'iOS':'iOS Simulator'},id=${device.id}`,'-only-testing:WebDriverAgentRunner/UITestingUITests/testRunner','-parallel-testing-enabled','NO','-test-timeouts-enabled','NO','-resultBundlePath',path.join(work,'test.xcresult')],{stdio:['ignore',fd,fd]},ownership,'wda_runner');}finally{closeSync(fd);}
+ let error:Error|undefined;runner.child.on('error',e=>{error=e;});let forward:OwnedNativeProcess|undefined;
+ try{if(device.kind==='physical'){forward=await OwnedNativeProcess.start('iproxy',['-u',device.id,'-l','-s','127.0.0.1',`${port}:${port}`],{stdio:'ignore'},ownership,'wda_forward');forward.child.on('error',e=>{error=e;});}}
+ catch(cause){const partial=new ManagedWda(url,token,runner,undefined,diagnostics,work,ownership);try{await partial.close();}catch(cleanup){throw new WdaStartupError(cause,cleanup,partial);}throw cause;}
+ const transport=new ManagedWda(url,token,runner,forward,diagnostics,work,ownership);
+
+ try{const deadline=Date.now()+90000;while(Date.now()<deadline){if(error||runner.child.exitCode!==null||runner.child.signalCode!==null||forward?.child.exitCode!=null)break;try{const r=await fetch(`http://127.0.0.1:${port}/status`,{headers:{'X-Vela-Token':token},signal:AbortSignal.timeout(1500)});const json:any=await r.json();if(r.ok&&json.value?.ready===true)return transport;}catch{}await sleep(300);}throw Error('iOS runner not ready: '+(error?.message??(await readFile(diagnostics,'utf8')).slice(-2000)));}catch(e){try{await transport.close();}catch(cleanup){throw new WdaStartupError(e,cleanup,transport);}throw e;}
 }
 const quoted=(s:string)=>'"'+s.replaceAll('\\','\\\\').replaceAll('"','\\"').replaceAll('\n','\\n')+'"';
 export class IosDriver implements Driver{
  readonly validatesCurrentContext=true as const;
  private transport?:WdaTransport;private session='';private appId='';
  readonly appIdentity?:Driver['appIdentity'];readonly runtimeContext?:Driver['runtimeContext'];
- constructor(readonly device:Device,private factory:(device:Device)=>Promise<WdaTransport>=startWda){
+ constructor(readonly device:Device,private factory:(device:Device)=>Promise<WdaTransport>=(device)=>startWda(device,ownership),private ownership?:DeviceOwnership){
   if(device.kind==='simulator'){this.appIdentity=appId=>iosSimulatorAppIdentity(device.id,appId);this.runtimeContext=()=>iosSimulatorRuntimeContext(device.id);}
   else{this.appIdentity=appId=>physicalIosAppIdentity(device.id,appId);this.runtimeContext=async()=>{const data=await physicalIosDetails(device.id),value=data?.result;return{os:value?.deviceProperties?.osVersionNumber,build:value?.deviceProperties?.osBuildUpdate,model:value?.hardwareProperties?.marketingName,developerMode:value?.deviceProperties?.developerModeStatus,source:'coredevice'};};}
  }
@@ -154,7 +166,7 @@ export class IosDriver implements Driver{
   return decodeAppLogs(captured,appId,before.pid,options.mode==='follow'?'ios-log-stream':'ios-log-show',since,options);
   }finally{budget.close();}
  }
- async launch(appId:string,coldStart=false){this.transport??=await this.factory(this.device);if((await this.transport.call('GET','/wda/locked')).value===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const r=await this.transport.call('POST','/session',{capabilities:{alwaysMatch:{bundleId:appId,forceAppLaunch:coldStart,shouldTerminateApp:false,shouldWaitForQuiescence:false,waitForIdleTimeout:2}}});this.session=r.sessionId??r.value?.sessionId;if(!this.session)throw Error('iOS session not established');this.appId=appId;await this.call('POST',this.route('/appium/settings'),{settings:{respectSystemAlerts:true}});}
+ async launch(appId:string,coldStart=false){if(!this.transport)try{this.transport=await this.factory(this.device);}catch(error){if(error instanceof WdaStartupError)this.transport=error.transport;throw error;}if((await this.transport.call('GET','/wda/locked')).value===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const r=await this.transport.call('POST','/session',{capabilities:{alwaysMatch:{bundleId:appId,forceAppLaunch:coldStart,shouldTerminateApp:false,shouldWaitForQuiescence:false,waitForIdleTimeout:2}}});this.session=r.sessionId??r.value?.sessionId;if(!this.session)throw Error('iOS session not established');this.appId=appId;await this.call('POST',this.route('/appium/settings'),{settings:{respectSystemAlerts:true}});}
  async observe(options:{screenshot?:boolean;tree?:boolean}={}):Promise<Observation>{const started=performance.now();if(await this.call('GET','/wda/locked')===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const active=await this.call('GET',this.route('/wda/activeAppInfo'));const before=options.tree===false?undefined:await this.call('GET',this.route('/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame'));const size=before?.rect?.width>0&&before?.rect?.height>0?before.rect:await this.call('GET',this.route('/window/size'));let screenshot:string|undefined=options.screenshot===false?undefined:await this.call('GET',this.route('/screenshot'));const warnings:string[]=[];let tree=before;if(screenshot&&before){tree=await this.call('GET',this.route('/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame'));if(JSON.stringify(tree)!==JSON.stringify(before)){screenshot=undefined;warnings.push('UI changed during screenshot capture; image discarded');}}
   const finalApp=await this.call('GET',this.route('/wda/activeAppInfo'));if(finalApp.bundleId!==active.bundleId)throw Error('Foreground changed during observation');const png=screenshot?Buffer.from(screenshot,'base64'):undefined;
   const safeTree=redactWdaTree(tree??{});
@@ -200,6 +212,6 @@ export class IosDriver implements Driver{
   else throw new ActionRejectedError('Unsupported iOS action');
  }
  async reconnect(appId:string){if(!this.transport||!this.session)throw Error('iOS runner unavailable; open a new session');await this.transport.call('GET','/status');this.appId=appId;}
- async close(){if(!this.transport)return;await this.transport.close();this.transport=undefined;this.session='';}
- async startCapture(store:CaptureSink,runId:string){if(this.device.kind==='physical')throw new ActionRejectedError('iOS physical recording is not enabled');return startIosSimulatorCapture(this.device.id,store,runId);}
+ async close(){if(!this.transport){if(this.ownership){let recorded:{state:string}|undefined;try{recorded=await this.ownership.store.get('native-drivers',this.ownership.sessionId);}catch(error:any){if(error.code!=='ENOENT')throw error;}if(recorded&&recorded.state!=='closed')throw new Error('WDA startup resource cleanup is unconfirmed; ownership retained');}return;}await this.transport.close();this.transport=undefined;this.session='';}
+ async startCapture(store:CaptureSink,runId:string){if(this.device.kind==='physical')throw new ActionRejectedError('iOS physical recording is not enabled');return startIosSimulatorCapture(this.device.id,store,runId,this.ownership);}
 }
