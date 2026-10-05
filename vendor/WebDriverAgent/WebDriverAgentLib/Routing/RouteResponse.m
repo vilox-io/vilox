@@ -28,6 +28,16 @@
   return self.mutableHeaders.copy;
 }
 
+- (void)notifySent:(BOOL)didSucceed
+{
+  void (^completion)(BOOL);
+  @synchronized (self) {
+    completion = self.onSend;
+    self.onSend = nil;
+  }
+  if (completion != nil) completion(didSucceed);
+}
+
 - (void)setHeader:(NSString *)field value:(NSString *)value
 {
   self.mutableHeaders[field] = value;

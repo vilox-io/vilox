@@ -68,7 +68,7 @@ await test('visual target validation tolerates only sparse transient pixels',asy
 await test('frame sources require a newer sequence and close their owned capture',async()=>{
  const {MjpegFrameSource,SnapshotFrameSource}=await import('../../packages/device/dist/frames.js');let controller:any,fetches=0,clock=1000;
  const body=new ReadableStream<Uint8Array>({start(value){controller=value;}});
- const source=new MjpegFrameSource('ios-fixture','http://127.0.0.1:9100',{
+ const source=new MjpegFrameSource('ios-fixture','http://127.0.0.1:9100','test-only-token',{
   now:()=>clock++,
   fetch:async(_input:any,init:any)=>{fetches++;init.signal.addEventListener('abort',()=>controller.error(init.signal.reason),{once:true});return new Response(body,{headers:{'content-type':'multipart/x-mixed-replace; boundary=BoundaryString'}});},
  });

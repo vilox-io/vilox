@@ -6,7 +6,7 @@ Original source, tests and license/provenance files are retained. This is a loca
 
 Local modifications:
 
-1. Routing/FBWebServer.m: default HTTP binding is loopback; the extra MJPEG listener is opt-in via VELA_ENABLE_MJPEG and also binds only to loopback. Vela assigns it a per-run port and owns its lifecycle with the WDA process.
+1. Routing/FBWebServer.m: default HTTP binding is loopback; the extra MJPEG listener is opt-in via VELA_ENABLE_MJPEG and also binds only to loopback. Vela assigns it a per-run port and owns its lifecycle with the WDA process. Utilities/FBMjpegServer.m authenticates the complete HTTP header with the same X-Vela-Token before sending any frame; pending headers are bounded by size, count and time. Vela's build manifest declares this contract and the host rejects products without it before launch.
 2. Routing/FBHTTPServer.m: all HTTP requests require X-Vela-Token matching the per-run VELA_WDA_TOKEN environment variable. Missing or mismatched tokens fail closed before dispatch. Run configuration files containing the ephemeral token are private to the owner.
 3. Commands/FBElementCommands.m: adds a read-only /vela/element/:uuid/value endpoint returning the verified-live snapshot's raw value and raw identifier/label/type, without WebDriver's placeholder fallback. Password values are rejected.
 4. Categories/XCUIApplication+FBHelpers.m: includes rawValue alongside standard value in JSON snapshots. Vela uses rawValue for editable content; source snapshots containing password nodes are not persisted raw by the public runtime.
@@ -14,3 +14,5 @@ Local modifications:
 Native element cache, visibility, lookup, typing, clearing, gesture execution and event handling remain the upstream implementation. Vela's TypeScript adapter adds explicit app/context validation, shared runtime ownership, fresh target checks and exact text readback. HTTP mutations are never automatically retried.
 
 5. WebDriverAgentRunner/Info.plist: Vela Run test bundle display name. The first-party packaging script brands the generated outer XCTest runner and re-signs it using its original identity (simulator: ad-hoc).
+
+6. Routing/RouteResponse.h/.m and FBHTTPServer.m expose a one-shot send completion. FBWebServer.m waits for the authenticated shutdown receipt to finish sending before stopping the server, preventing main-queue teardown from closing its response socket early.

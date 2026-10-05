@@ -1,4 +1,5 @@
-import {DeviceLock,processExited,type DeviceAllocator} from '@vela/device/integration';
+import {DeviceLock,processExited,iosSimulatorRunnerStopped,type DeviceAllocator} from '@vela/device/integration';
+import path from 'node:path';
 import {DeviceSchema} from '@vela/device/protocol';
 import {z} from 'zod';
 import {AndroidProxyLease,proxyRecoveryStatus,type ProxyTransport} from './proxy-lease.js';
@@ -19,11 +20,25 @@ async function nativeProcessClosed(store:Store,reference:string,sessionId:string
   await store.put('native-processes',reference,{...record,state:'closed',closeProof:'recorded PID no longer exists',closedAt:new Date().toISOString()});
   return true;
 }
-async function recoverWda(store:Store,sessionId:string,deviceId:string,ownerPid:number){
+async function recoverWda(store:Store,sessionId:string,deviceId:string,ownerPid:number,kind:'simulator'|'physical'){
   const record=z.object({id:z.string(),ownerPid:z.number(),deviceId:z.string(),kind:z.literal('wda'),state:z.enum(['starting','closed']),url:z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).optional(),token:z.string().regex(/^[a-f0-9-]{72}$/).optional(),processes:z.array(z.string()).optional(),remoteStopped:z.boolean().optional()}).passthrough().parse(await store.get('native-drivers',sessionId));
   if(record.id!==sessionId||record.ownerPid!==ownerPid||record.deviceId!==deviceId)throw new Error('Native driver ownership differs');
   if(record.state==='closed')return true;
   if(!record.url||!record.token||!record.processes?.length)return false;
+  // A lost shutdown response may outlive the already-ended simulator runner.
+  // Require closed host resources, the exact saved token/port/launch destination,
+  // and a complete native process inventory. Never infer this from PID loss alone.
+  if(!record.remoteStopped&&kind==='simulator'&&typeof record.work==='string'){
+    const processes=await Promise.all(record.processes.map(reference=>store.get<any>('native-processes',reference)));
+    if(processes.every((p,index)=>p.id===record.processes![index]&&p.sessionId===sessionId&&p.deviceId===deviceId&&p.ownerPid===ownerPid&&p.state==='closed')){
+      const runners=processes.filter(p=>p.role==='wda_runner'&&p.command==='xcodebuild');
+      const args=runners.length===1?runners[0].args:undefined,runFile=path.join(record.work,'run.xctestrun');
+      if(Array.isArray(args)&&args[args.indexOf('-destination')+1]===`platform=iOS Simulator,id=${deviceId}`&&args[args.indexOf('-xctestrun')+1]===runFile){
+        const proof=await iosSimulatorRunnerStopped(deviceId,runFile,record.token,new URL(record.url).port);
+        if(proof.stopped){record.remoteStopped=true;record.remoteStopProof=proof;await store.put('native-drivers',sessionId,record);}
+      }
+    }
+  }
   // The per-run authenticated WDA endpoint is the only cold shutdown channel.
   // Never signal a PID read from disk, and never stop an unrelated runner by name.
   if(!record.remoteStopped){
@@ -34,7 +49,7 @@ async function recoverWda(store:Store,sessionId:string,deviceId:string,ownerPid:
   const deadline=Date.now()+5000;
   while(true){
     const complete=await Promise.all(record.processes.map(reference=>nativeProcessClosed(store,reference,sessionId,deviceId,ownerPid)));
-    if(complete.every(Boolean)){await store.put('native-drivers',sessionId,{id:sessionId,ownerPid,deviceId,kind:'wda',state:'closed',recovered:true});return true;}
+    if(complete.every(Boolean)){await store.put('native-drivers',sessionId,{id:sessionId,ownerPid,deviceId,kind:'wda',state:'closed',recovered:true,remoteStopProof:record.remoteStopProof??'authenticated-shutdown'});return true;}
     if(Date.now()>=deadline)return false;
     await new Promise(resolve=>setTimeout(resolve,100));
   }
@@ -74,7 +89,7 @@ export async function recoverDevice(store:Store,allocator:DeviceAllocator,recove
       const remaining:typeof session.resources=[];
       for(const resource of session.resources){
         let cleaned=false;
-        if(resource.name==='driver'&&session.device.platform==='ios'){try{cleaned=await recoverWda(store,session.id,owner.deviceId,owner.pid);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
+        if(resource.name==='driver'&&session.device.platform==='ios'){try{cleaned=await recoverWda(store,session.id,owner.deviceId,owner.pid,session.device.kind);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
         if(resource.name==='native-process'&&resource.reference){try{cleaned=await nativeProcessClosed(store,resource.reference,session.id,owner.deviceId,owner.pid);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
         if(resource.name==='network'&&resource.reference){
           try{

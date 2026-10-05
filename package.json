@@ -23,6 +23,7 @@
     "package:mac": "npm run build && npm run stage:device && electron-builder --mac --dir -c.electronDist=node_modules/electron/dist",
     "test:desktop-package": "node scripts/test-desktop-package.mjs",
     "test:native-staging": "node scripts/test-native-staging.mjs",
+    "test:ios-frames": "npm run build:ts && node scripts/test-ios-frames.mjs",
     "test:conformance": "npm run build:packages && node scripts/test-conformance.mjs",
     "benchmark:locator": "npm run build:wright && node benchmarks/locator.mjs",
     "benchmark:device": "npm run build:ts && node benchmarks/device.mjs",

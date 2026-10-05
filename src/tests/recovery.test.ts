@@ -141,3 +141,13 @@ await test('a missing in-memory WDA transport cannot certify a pending native dr
   await assert.rejects(driver.close(),/cleanup is unconfirmed/);
  }finally{await f.close();}
 });
+
+await test('simulator runner recovery requires matching launch identity and a complete native inventory',async()=>{
+ const {iosSimulatorRunnerStopped}=await import('@vela/device/integration');
+ const deviceId='C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',bundleId='dev.vela.runner.xctrunner',configuration={target:{TestBundlePath:'/product/runner.xctest',TestHostPath:'/product/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app',EnvironmentVariables:{VELA_WDA_TOKEN:'fixture-token',USE_PORT:'9101',USE_IP:'127.0.0.1'}}};let nativeReads=0,inventory='PID\tStatus\tLabel\n1\t0\tcom.apple.init\n';
+ const read=async(file:string,args:string[])=>{if(file==='xcrun'){nativeReads++;assert.deepEqual(args,['simctl','spawn',deviceId,'launchctl','list']);return inventory;}return JSON.stringify(args.at(-1)==='/work/run.xctestrun'?configuration:{CFBundleIdentifier:bundleId});};
+ assert.equal((await iosSimulatorRunnerStopped(deviceId,'/work/run.xctestrun','fixture-token','9101',read)).stopped,true);
+ inventory+='82\t0\tUIKitApplication:'+bundleId+'[owned]\n';assert.equal((await iosSimulatorRunnerStopped(deviceId,'/work/run.xctestrun','fixture-token','9101',read)).stopped,false);
+ const before=nativeReads;await assert.rejects(iosSimulatorRunnerStopped(deviceId,'/work/run.xctestrun','wrong-token','9101',read),/identity differs/);assert.equal(nativeReads,before);
+ inventory='launchctl failed';await assert.rejects(iosSimulatorRunnerStopped(deviceId,'/work/run.xctestrun','fixture-token','9101',read),/inventory/);
+});

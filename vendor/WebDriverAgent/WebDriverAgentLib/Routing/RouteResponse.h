@@ -19,6 +19,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) HTTPStatusCode statusCode;
 @property (nonatomic, copy, readonly) NSDictionary<NSString *, NSString *> *headers;
 @property (nonatomic, copy, readonly, nullable) NSData *responseData;
+/** One-shot native send completion; used by shutdown to avoid closing before its receipt. */
+@property (nonatomic, copy, nullable) void (^onSend)(BOOL didSucceed);
+- (void)notifySent:(BOOL)didSucceed;
 
 - (void)setHeader:(NSString *)field value:(NSString *)value;
 - (void)respondWithString:(NSString *)string;

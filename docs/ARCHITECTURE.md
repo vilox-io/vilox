@@ -81,6 +81,8 @@ Device 拥有发现、`LocalDeviceAllocator`、独占租约和 `Driver`。Driver
 
 `Driver.openFrameSource` 统一三端时间窗口采样。iOS WDA MJPEG 在随机端口上只监听 loopback，真机由受管的第二个 iproxy 转发；Android/HarmonyOS 通过各自可信截图路径实现快照源。每帧使用源内序号而不是可伪造的缓存时间，主机收帧时间不冒充设备时钟。FrameSource 由当前 Driver 独占，关闭会等待在途快照并随 Driver 反向清理。
 
+图像流入口验证当前 WDA 会话令牌后才发送帧，构建清单绑定认证合同。经 `trackedDriver` 返回的 FrameSource 读取与关闭仍进入 DeviceSession 队列；流中断结束本次采集，下一次采集显式重开。Wright 根据帧数预算调整整个时间窗口内的采样间隔，并保留窗口末尾新帧。
+
 所有目标动作绑定当前 observation。`elementId` 只是这次 observation 内的原生
 节点引用，不是公开 Locator。Wright 先用 Locator 在新观察上唯一定位，再把
 `observationId + elementId` 交给 Driver。Driver 会重新观察，并拒绝过期、歧义、
