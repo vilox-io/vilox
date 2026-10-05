@@ -10,7 +10,7 @@ import {sameTargetRegion} from './pixels.js';
 import {AndroidWebViews,type WebViewAction} from './webview.js';
 import {AndroidForwardOwner,AndroidForwardOwnershipError} from './android-forwards.js';
 import {resolveFresh} from './target.js';
-import {normalizeTree,AndroidTreeReader} from './android-tree.js';
+import {normalizeTree,AndroidTreeReader,HelperReadError,type AndroidScreenshot} from './android-tree.js';
 import {roleFor} from './roles.js';
 import {IosDriver,wdaAvailable,discoverPhysicalIos} from './ios-wda.js';
 import { execFile } from 'node:child_process';
@@ -187,7 +187,8 @@ export class AndroidDriver implements Driver {
   async observe(options:{screenshot?:boolean;tree?:boolean}={}): Promise<Observation> {
     const started=performance.now(),timings:Record<string,number>={};
     const timed=async<T>(key:string,call:()=>Promise<T>)=>{const t=performance.now();try{return await call();}finally{timings[key]=Math.round(performance.now()-t);}};
-    const checkedLock=!this.helperChecksLock||options.tree===false;
+    const nativeScreenshot=options.screenshot!==false&&await this.treeReader.screenshotBackend()==='accessibility';
+    const checkedLock=!nativeScreenshot&&(!this.helperChecksLock||options.tree===false);
     if(checkedLock)await timed('lockStateMs',()=>this.assertUnlocked());
     const treeFailure=(error:Error)=>{if(error instanceof AndroidForwardOwnershipError)throw error;return{value:undefined,error:String(error.message),errorCode:'code'in error?String(error.code):undefined};};
     if(this.launchPendingApp&&options.tree!==false){
@@ -198,8 +199,15 @@ export class AndroidDriver implements Driver {
     }
     let snapshot=options.tree===false?{value:undefined,error:'本观察仅采集截图，UI 树尚未采集',errorCode:'SCREENSHOT_ONLY'}:await timed('treeMs',()=>this.treeReader.read()).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
     this.helperChecksLock=snapshot.value?.unlocked===true;
-    if(!this.helperChecksLock&&!checkedLock)await timed('lockStateMs',()=>this.assertUnlocked());
-    let png=options.screenshot===false?undefined:await timed('screenshotMs',()=>this.adb(['exec-out','screencap','-p']));
+    if(!this.helperChecksLock&&!checkedLock&&!nativeScreenshot)await timed('lockStateMs',()=>this.assertUnlocked());
+    let screen:AndroidScreenshot|undefined;
+    if(nativeScreenshot)screen=await timed('screenshotMs',()=>this.treeReader.screenshot()).catch(error=>{
+      if(error instanceof HelperReadError&&['SCREENSHOT_CONTEXT_CHANGED','SCREENSHOT_DISPLAY_CHANGED'].includes(error.code))throw new ObservationUnavailableError(error.message,{cause:error});
+      throw error;
+    });
+    // Android 10 has no AccessibilityService screenshot API. Its declared ADB
+    // backend is chosen before capture, never as recovery from a native failure.
+    let png=options.screenshot===false?undefined:nativeScreenshot?screen!.bytes:await timed('screenshotMs',()=>this.adb(['exec-out','screencap','-p']));
     if(png&&snapshot.value){
       const before=snapshot.value;
       const after=await timed('consistencyTreeMs',()=>this.treeReader.read()).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
@@ -207,34 +215,37 @@ export class AndroidDriver implements Driver {
       if(!after.value){snapshot=after;png=undefined;}
       else{
         snapshot=after;
-        if(signature(before)!==signature(after.value)){
+        const state=after.value.deviceState;
+        if(signature(before)!==signature(after.value)||screen&&(!state||screen.context.appId!==state.appId||screen.context.width!==state.width||screen.context.height!==state.height||screen.context.rotation!==state.rotation)){
           png=undefined;
           after.value.warnings.push('截图期间界面树发生变化，已丢弃未对齐的截图；需要视觉证据时请重新观察');
         }
       }
     }
-    const window=snapshot.value?.deviceState?'':(await timed('windowMs',()=>this.shell(['dumpsys','window']))).toString();
+    const context=png?screen?.context:undefined;
+    const window=snapshot.value?.deviceState||context?'':(await timed('windowMs',()=>this.shell(['dumpsys','window']))).toString();
     const sizes=[...window.matchAll(/\bcur=(\d+)x(\d+)/g)];
     // Multiple displays or unknown geometry need a real current screenshot, never guessed bounds.
     const helper=snapshot.value?.deviceState;
     // Current DisplayRotation fields start their own line; configs and saved
     // TaskSnapshots also contain mRotation but do not describe this capture.
     const rotations=[...window.matchAll(/^\s*mRotation=(ROTATION_(?:0|90|180|270)|[0-3])\b/gm)];
-    const rotation=helper?.rotation??(sizes.length===1&&rotations.length===1?(rotations[0]![1]!.startsWith('ROTATION_')?Number(rotations[0]![1]!.slice(9))/90:Number(rotations[0]![1])):undefined);
-    const geometry=helper?[helper.width,helper.height]:sizes.length===1?[Number(sizes[0]![1]),Number(sizes[0]![2])]:undefined;
-    if(!png&&!geometry)png=await timed('geometryScreenshotMs',()=>this.adb(['exec-out','screencap','-p']));
+    const rotation=helper?.rotation??context?.rotation??(sizes.length===1&&rotations.length===1?(rotations[0]![1]!.startsWith('ROTATION_')?Number(rotations[0]![1]!.slice(9))/90:Number(rotations[0]![1])):undefined);
+    const geometry=helper?[helper.width,helper.height]:context?[context.width,context.height]:sizes.length===1?[Number(sizes[0]![1]),Number(sizes[0]![2])]:undefined;
+    if(!png&&!geometry){if(nativeScreenshot)throw new ObservationUnavailableError('Android screenshot context changed during capture');png=await timed('geometryScreenshotMs',()=>this.adb(['exec-out','screencap','-p']));}
     if(png&&(png.length<24||png.toString('hex',0,8)!=='89504e470d0a1a0a'))throw new Error('Invalid device screenshot');
     const width=png?png.readUInt32BE(16):geometry![0]!,height=png?png.readUInt32BE(20):geometry![1]!;
     if(width<=0||height<=0)throw new Error('Invalid screen geometry');
-    const focused=helper?.appId??/mCurrentFocus=Window\{[^\n]*?\s(?:u\d+\s+)?([\w.]+)\//.exec(window)?.[1]??/mFocusedApp=.*?\s([\w.]+)\//.exec(window)?.[1]??'';
+    const focused=helper?.appId??context?.appId??/mCurrentFocus=Window\{[^\n]*?\s(?:u\d+\s+)?([\w.]+)\//.exec(window)?.[1]??/mFocusedApp=.*?\s([\w.]+)\//.exec(window)?.[1]??'';
     timings.totalMs=Math.round(performance.now()-started);
     const tree=snapshot.value;
     for(const [key,value] of Object.entries(tree?.collectorTimings??{}))if(Number.isFinite(value)&&value>=0)timings['collector.'+key]=value;
     return{visibilityModel:tree?.visibilityModel,treeComplete:tree?.treeComplete===true&&!snapshot.error,treeScope:tree?.treeScope??'unknown',captureStartedAt:new Date(Date.now()-(performance.now()-started)).toISOString(),captureEndedAt:new Date().toISOString(),rotation,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),appId:focused,width,height,screenshot:png?.toString('base64'),tree:tree?.raw??'',treeFormat:tree?.format,treeSource:tree?.source,deviceSnapshotId:helper?.snapshotId,deviceCapturedAtMs:helper?.capturedAtMs,elements:tree?.elements??(tree?parseElements(tree.raw):[]),treeError:snapshot.error,treeErrorCode:snapshot.errorCode,warnings:tree?.warnings,timings};
   }
   async openFrameSource(){
+    const backend=await this.treeReader.screenshotBackend();
     if(this.frameSource)throw new ActionRejectedError('An Android frame source is already owned by this driver');
-    let source:SnapshotFrameSource;source=new SnapshotFrameSource(this.device.id,'android-screencap-snapshot',async()=>{const observation=await this.observe({screenshot:true,tree:false});if(!observation.screenshot)throw new ObservationUnavailableError('Android screenshot changed during capture');return{bytes:Buffer.from(observation.screenshot,'base64'),mimeType:'image/png'};},{onClose:()=>{if(this.frameSource===source)this.frameSource=undefined;}});this.frameSource=source;
+    let source:SnapshotFrameSource;source=new SnapshotFrameSource(this.device.id,backend==='accessibility'?'android-accessibility-snapshot':'android-screencap-snapshot',async()=>{const observation=await this.observe({screenshot:true,tree:false});if(!observation.screenshot)throw new ObservationUnavailableError('Android screenshot changed during capture');return{bytes:Buffer.from(observation.screenshot,'base64'),mimeType:'image/png'};},{onClose:()=>{if(this.frameSource===source)this.frameSource=undefined;}});this.frameSource=source;
     try{await source.next({timeoutMs:5000});return source;}catch(error){try{await source.close();}catch(cleanup){throw new AggregateError([error,cleanup],'Android frame source startup and cleanup failed');}throw error;}
   }
   async act(input: Action, observed: Observation) {

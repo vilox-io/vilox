@@ -79,7 +79,7 @@ Device 拥有发现、`LocalDeviceAllocator`、独占租约和 `Driver`。Driver
 - iOS：本地签名 WDA 与 XCTest。
 - HarmonyOS：指定 DevEco SDK 的 HDC 与官方 UiTest。
 
-`Driver.openFrameSource` 统一三端时间窗口采样。iOS WDA MJPEG 在随机端口上只监听 loopback，真机由受管的第二个 iproxy 转发；Android/HarmonyOS 通过各自可信截图路径实现快照源。每帧使用源内序号而不是可伪造的缓存时间，主机收帧时间不冒充设备时钟。FrameSource 由当前 Driver 独占，关闭会等待在途快照并随 Driver 反向清理。
+`Driver.openFrameSource` 统一三端时间窗口采样。iOS WDA MJPEG 在随机端口上只监听 loopback，真机由受管的第二个 iproxy 转发；Android/HarmonyOS 通过各自可信截图路径实现快照源。Android 11+ 由同一个 Helper 的 `ScreenCapture` 采集无损 PNG，使用系统无障碍截图 API，核对前后 App/窗口/显示状态；Android 10 的能力声明明确使用 ADB。系统拒绝截图或截图超时不会切到 ADB。原生截图受系统限频约束，仍声明为 snapshot，不能冒充连续视频流。完整观察继续核对截图前后的语义树。HarmonyOS 在复用远端 PNG 路径前移除旧文件，避免官方 `screenCap` 未截断文件而残留旧帧字节。每帧使用源内序号而不是可伪造的缓存时间，主机收帧时间不冒充设备时钟。FrameSource 由当前 Driver 独占，关闭会等待在途快照并随 Driver 反向清理。
 
 图像流入口验证当前 WDA 会话令牌后才发送帧，构建清单绑定认证合同。经 `trackedDriver` 返回的 FrameSource 读取与关闭仍进入 DeviceSession 队列；流中断结束本次采集，下一次采集显式重开。Wright 根据帧数预算调整整个时间窗口内的采样间隔，并保留窗口末尾新帧。
 

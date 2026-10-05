@@ -13,7 +13,7 @@ export async function doctor(){
     try{const result=(await runCommand(await adbPath(),['-s',device.id,...args],5000)).toString().trim();checks.push({name,status:name==='helper'?result.includes('dev.vela.helper')?'ready':'unavailable':'observed',detail:name==='helper'?'Vela 无障碍助手 '+(result.includes('dev.vela.helper')?'已启用':'未启用'):result});}catch(e){checks.push({name,status:'failed',detail:String(e)});}
    }
    const driver=new AndroidDriver(device),reader=new AndroidTreeReader(driver,device.id);
-   try{const health=await reader.health();checks.push({name:'collector',status:health.busy?'busy':'ready',detail:`采集器版本 ${health.collectorRevision}；${health.phase}；当前操作 ${health.operationAgeMs} ms`});}
+   try{const health=await reader.health();checks.push({name:'collector',status:health.busy?'busy':'ready',detail:`采集器版本 ${health.collectorRevision}；${health.phase}；当前操作 ${health.operationAgeMs} ms；截图 ${String(health.screenshotBackend)}`});}
    catch(error){checks.push({name:'collector',status:'unavailable',detail:error instanceof Error?error.message:String(error)});}
    finally{await reader.close().catch(()=>{});await driver.close();}
    checks.push({name:'certificate' ,status:'not_checked',detail:'是否可信需通过本次代理 HTTPS 试验验证，不能由已安装证书推断'});

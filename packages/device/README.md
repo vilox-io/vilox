@@ -8,7 +8,7 @@
 
 Driver 负责设备发现、App 身份、启动、观察、受保护动作、可选日志/视频/WebView 和资源关闭。它不包含测试规划、业务 Fixture、verdict、业务 Store 实现或模型逻辑。原生资源只通过最小 ownership journal 端口登记归属与关闭证据。
 
-可选 `openFrameSource()` 使用统一的新鲜帧合同：调用方用源内 `sequence` 要求下一张更新帧，`receivedAt` 明确表示主机收到完整图像的时间，并不伪装成设备拍摄时钟。iOS 使用每会话随机端口、只绑定 loopback 的 WDA MJPEG；Android 使用 `screencap` 快照，HarmonyOS 使用官方 UiTest 快照。三者共享单一所有者、串行捕获、取消和幂等关闭语义，来源字符串会明确区分连续流与按需快照。
+可选 `openFrameSource()` 使用统一的新鲜帧合同：调用方用源内 `sequence` 要求下一张更新帧，`receivedAt` 明确表示主机收到完整图像的时间，并不伪装成设备拍摄时钟。iOS 使用每会话随机端口、只绑定 loopback 的 WDA MJPEG；Android 11+ 使用同一个 Helper 的系统无障碍截图，Android 10 明确使用 `screencap`，原生失败不切换通道；HarmonyOS 使用官方 UiTest 快照。Android 原生截图仍受系统限频限制，不是高帧率视频流。三者共享单一所有者、串行捕获、取消和幂等关闭语义，来源字符串会明确区分连续流与按需快照。
 
 `next()` 默认等待本次调用之后的新帧；指定 `afterSequence` 才能读取较早请求之后保留的帧。`DeviceSession.trackedDriver` 返回的帧源继续使用同一设备队列，原生采集未结束时不会派发其他设备操作或释放租约。MJPEG 断流会清空保留的画面并拒绝后续读取；需要显式关闭并重新打开帧源。
 
@@ -18,6 +18,8 @@ iOS 图像流与主控制端口使用同一个会话令牌，无有效令牌时�
 执行原子动作；它不是测试作者可保存的 Locator。VelaWright 负责把 role、文本、
 resource ID、层级和状态组合成稳定 Locator，并在执行前解析成新的 `elementId`。
 普通测试作者不直接导入本包。
+
+Android 的 ARTEMIS 语义投影保留窗口归属/层级、绘制顺序、标题角色、输入提示、错误与状态描述；子节点继承其窗口元数据，键盘和高层窗口才能正确参与遮挡判断。输入提示可用 `getByPlaceholder()`，原生标题可用 `getByRole('heading')`。密码节点及其子树的相关文本不会进入模型观察或树证据。
 
 动作绑定当前 observation。Driver 在派发前重新观察，拒绝过期、歧义、不可见、禁用或跨 App 的目标。传输错误保留 unknown outcome，由 Wright 停止后续动作。
 

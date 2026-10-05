@@ -84,9 +84,51 @@ await test('frame sources require a newer sequence and close their owned capture
 });
 
 await test('Android helper transport uses one bounded length-framed request and response',async()=>{
- const requests:any[]=[],server=createServer(socket=>{let input=Buffer.alloc(0),expected:number|undefined;socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(expected===undefined&&input.length>=4)expected=input.readUInt32BE(0);if(expected===undefined||input.length<expected+4)return;requests.push(JSON.parse(input.toString('utf8',4)));const body=Buffer.from(JSON.stringify({protocol:1,requestId:requests[0].requestId,ok:true,connected:true,collectorRevision:27,instance:'fixture',busy:false,phase:'idle',operationAgeMs:0,lastFailurePhase:'',lastOperationDurationMs:1,collectorTimings:{}})),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.write(header.subarray(0,2));socket.write(Buffer.concat([header.subarray(2),body.subarray(0,5)]));socket.end(body.subarray(5));});});
+ const requests:any[]=[],server=createServer(socket=>{let input=Buffer.alloc(0),expected:number|undefined;socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(expected===undefined&&input.length>=4)expected=input.readUInt32BE(0);if(expected===undefined||input.length<expected+4)return;requests.push(JSON.parse(input.toString('utf8',4)));const body=Buffer.from(JSON.stringify({protocol:1,requestId:requests[0].requestId,ok:true,connected:true,collectorRevision:28,screenshotBackend:'accessibility',instance:'fixture',busy:false,phase:'idle',operationAgeMs:0,lastFailurePhase:'',lastOperationDurationMs:1,collectorTimings:{}})),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.write(header.subarray(0,2));socket.write(Buffer.concat([header.subarray(2),body.subarray(0,5)]));socket.end(body.subarray(5));});});
  await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});const address=server.address();if(!address||typeof address==='string')throw Error('fixture server address');const calls:string[][]=[];
  const {AndroidTreeReader}=await import('@vela/device/integration'),reader=new AndroidTreeReader({adb:async(args:string[])=>{calls.push(args);return Buffer.from(args[0]==='forward'&&args[1]==='tcp:0'?String(address.port):'');},shell:async()=>Buffer.alloc(0)},'fixture');
- try{const health=await reader.health();assert.equal(health.collectorRevision,27);assert.equal(health.instance,'fixture');assert.equal(requests.length,1);assert.equal(requests[0].command,'health');await reader.close();assert.deepEqual(calls.at(-1),['forward','--remove','tcp:'+address.port]);}
+ try{const health=await reader.health();assert.equal(health.collectorRevision,28);assert.equal(health.instance,'fixture');assert.equal(requests.length,1);assert.equal(requests[0].command,'health');await reader.close();assert.deepEqual(calls.at(-1),['forward','--remove','tcp:'+address.port]);}
  finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+});
+
+await test('native Android frames bind image geometry and foreground identity without shell fallback on failure',async()=>{
+ const {AndroidDriver}=await import('@vela/device/integration');
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII=','base64');
+ const context={appId:'dev.vela.demo',windowId:1,width:1,height:1,rotation:0},commands:string[]=[],shellCalls:string[][]=[];let mode='valid';
+ const server=createServer(socket=>{let input=Buffer.alloc(0);socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(input.length<4||input.length<input.readUInt32BE(0)+4)return;const request=JSON.parse(input.toString('utf8',4));commands.push(request.command);
+  const response:any={protocol:1,requestId:request.requestId,collectorRevision:28,ok:true,...(request.command==='health'?{connected:true,instance:'fixture',screenshotBackend:'accessibility'}:{unlocked:true,image:{mimeType:'image/png',base64:png.toString('base64'),width:1,height:1,capturedUptimeMs:100},context})};
+  if(request.command==='screenshot'){if(mode==='geometry')response.context={...context,width:2};if(mode==='identity')response.requestId='foreign';if(mode==='protected')Object.assign(response,{ok:false,error:'SCREENSHOT_NATIVE_ERROR_6',failurePhase:'screenshot'});if(mode==='transition')Object.assign(response,{ok:false,error:'SCREENSHOT_CONTEXT_CHANGED',failurePhase:'screenshot-validation'});if(mode==='truncated')response.image.base64=png.subarray(0,-1).toString('base64');}
+  const body=Buffer.from(JSON.stringify(response)),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.end(Buffer.concat([header,body]));
+ });});
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('fixture server');
+ const driver=new AndroidDriver(device);
+ driver.adb=async(args:string[])=>{if(args[0]!=='forward')throw Error('Unexpected ADB screenshot fallback');return Buffer.from(args[1]==='tcp:0'?String(address.port):'');};
+ driver.shell=async(args:string[])=>{shellCalls.push(args);if(args[0]==='pm')return Buffer.from('package:dev.vela.helper');if(args[0]==='settings')return Buffer.from('dev.vela.helper/.TreeService');throw Error('Unexpected screenshot shell query');};
+ try{
+  const observed=await driver.observe({tree:false});assert.equal(observed.appId,context.appId);assert.equal(observed.width,1);assert.equal(observed.screenshot,png.toString('base64'));assert.equal(observed.treeErrorCode,'SCREENSHOT_ONLY');
+  for(const [failure,pattern] of [['geometry',/geometry mismatch/],['identity',/identity mismatch/],['protected',/SCREENSHOT_NATIVE_ERROR_6/],['truncated',/complete PNG/]] as const){mode=failure;await assert.rejects(driver.observe({tree:false}),pattern);}
+  mode='transition';await assert.rejects(driver.observe({tree:false}),(error:any)=>error.code==='OBSERVATION_UNAVAILABLE'&&error.cause?.code==='SCREENSHOT_CONTEXT_CHANGED');
+  assert.deepEqual(commands,['health',...Array(6).fill('screenshot')]);assert.deepEqual(shellCalls.map(args=>args[0]),['pm','settings']);
+  mode='valid';const streams=await Promise.allSettled([driver.openFrameSource(),driver.openFrameSource()]);assert.equal(streams.filter(result=>result.status==='fulfilled').length,1);assert.equal(streams.filter(result=>result.status==='rejected').length,1);
+ }finally{await driver.close();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+});
+
+await test('ARTEMIS semantics reach Locator, occlusion, model observations and replay without exposing password metadata',async()=>{
+ const {normalizeTree,redactAndroidTree}=await import('../../packages/device/dist/android-tree.js');
+ const {targetGeometry}=await import('@vela/device/integration'),{locate}=await import('../../packages/wright/dist/locator.js'),{modelObservation}=await import('@vela/wright'),{observationFingerprint}=await import('../../packages/wright/dist/agent.js');
+ const node=(id:string,rect:number[],extra:Record<string,unknown>={})=>({nodeId:id,package:'dev.vela.demo',class:'android.widget.TextView',text:'',bounds:rect,'visible-to-user':true,enabled:true,...extra});
+ const secret='private-field-fixture',raw=[node('w1',[0,0,100,100],{windowId:1,window_id:1,window_type:'application',window_layer:0,children:[
+  node('w1/0',[10,5,90,25],{class:'android.widget.EditText',editable:true,hint:'Email',state_description:'invalid',error:'Required',pane_title:'Contact form','drawing-order':1}),
+  node('w1/1',[10,30,90,45],{text:'Contact',is_heading:true,'drawing-order':2}),
+  node('w1/2',[10,45,90,55],{password:true,text:secret,hint:secret,error:secret,state_description:secret,pane_title:secret,tooltip:secret,children:[node('w1/2/0',[12,46,80,54],{error:secret,text:secret})]}),
+  node('w1/3',[10,65,90,95],{class:'android.widget.Button',text:'Submit',clickable:true,rawBounds:[10,65,90,110]}),
+ ]}),node('w2',[0,60,100,100],{package:'input.method',class:'android.widget.FrameLayout',window_id:2,window_type:'input_method',window_layer:5,children:[node('w2/0',[0,60,30,90],{package:'input.method',text:'A',clickable:true})]})];
+ const elements=normalizeTree(raw),observation:any={id:'current',deviceId:device.id,at:new Date().toISOString(),appId:'dev.vela.demo',width:100,height:100,tree:'{}',elements,visibilityModel:'ancestor-clipped'};
+ const input=locate(elements,{placeholder:'Email'})[0]!;assert.equal(input.errorText,'Required');assert.equal(input.paneTitle,'Contact form');assert.equal(input.stateDescription,'invalid');assert.equal(input.drawingOrder,1);
+ assert.equal(locate(elements,{role:'heading'})[0]!.text,'Contact');assert.equal(locate(elements,{windowType:2,text:'A'}).length,1);
+ const submit=locate(elements,{text:'Submit'})[0]!;assert.equal(submit.windowId,1);assert.deepEqual(submit.rawBounds,[10,65,90,110]);assert.equal(targetGeometry(submit,observation).reason,'occluded');
+ const projected=modelObservation(observation);assert.equal(projected.elements.find(e=>e.id===input.id)!.errorText,'Required');assert.equal(JSON.stringify(projected).includes(secret),false);
+ assert.equal(redactAndroidTree(JSON.stringify(raw),'json').includes(secret),false);
+ assert.equal(redactAndroidTree(`<hierarchy><node password="true" text="${secret}" state-description="${secret}" error="${secret}"><node pane-title="${secret}"/></node></hierarchy>`,'xml').includes(secret),false);
+ const before=observationFingerprint(observation),changed=structuredClone(observation);changed.elements.find((e:any)=>e.id===input.id).errorText='Invalid address';assert.notEqual(observationFingerprint(changed),before);
 });

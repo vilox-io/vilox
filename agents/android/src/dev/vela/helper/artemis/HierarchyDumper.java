@@ -2,21 +2,15 @@
 package dev.vela.helper.artemis;
 
 import android.accessibilityservice.AccessibilityService;
-import android.graphics.Bitmap;
-import android.graphics.ColorSpace;
 import android.graphics.Rect;
-import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.SystemClock;
-import android.util.Base64;
 import android.util.Log;
-import android.view.Display;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -24,12 +18,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Universal, ultra-stable UI hierarchy dumper for Android (API 24 - 37+).
@@ -41,9 +29,8 @@ import java.util.concurrent.atomic.AtomicReference;
  *    display, the window and scrollable ancestors, so the tree describes what is on
  *    screen and nothing else. {@code include_invisible=1} keeps everything (debugging).
  * 4. Rich semantic extraction: Captures errorText, isHeading, editable, paneTitle, tooltip.
- * 5. Atomic screenshot snapshot: On API 30+, captures hardware bitmap and DOM tree simultaneously.
- * 6. W3C XML 1.0 compliance: Strict character sanitization prevents Python parse failures.
- * 7. Batched IPC on API 33+: descendants are prefetched per getChild call instead of one
+ * 5. W3C XML 1.0 compliance: Strict character sanitization prevents Python parse failures.
+ * 6. Batched IPC on API 33+: descendants are prefetched per getChild call instead of one
  *    Binder round trip per node.
  */
 public final class HierarchyDumper {
@@ -51,8 +38,6 @@ public final class HierarchyDumper {
     private static final String TAG = "ArtemisHierarchyDumper";
     private static final int MAX_DEPTH = 75;
     private static final int MAX_NODES = 8000;
-
-    private static final ExecutorService SCREENSHOT_EXECUTOR = Executors.newSingleThreadExecutor();
 
     /** Prefetch strategy for API 33+ ({@code AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_HYBRID}). */
     // Complete the bounded batch before returning its root. Android's interruptible
@@ -185,140 +170,6 @@ public final class HierarchyDumper {
         }
 
         return result;
-    }
-
-    private static final int ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT = 3;
-    private static final long SCREENSHOT_INTERVAL_RETRY_MS = 350L;
-
-    @android.annotation.TargetApi(Build.VERSION_CODES.R)
-    private static void requestScreenshot(
-            final AccessibilityService service,
-            final AtomicReference<Bitmap> bitmapRef,
-            final AtomicInteger errorRef,
-            final CountDownLatch latch,
-            final boolean allowRetry) {
-        try {
-            service.takeScreenshot(
-                    Display.DEFAULT_DISPLAY,
-                    SCREENSHOT_EXECUTOR,
-                    new AccessibilityService.TakeScreenshotCallback() {
-                        @Override
-                        public void onSuccess(AccessibilityService.ScreenshotResult screenshotResult) {
-                            try {
-                                HardwareBuffer buffer = screenshotResult.getHardwareBuffer();
-                                ColorSpace colorSpace = screenshotResult.getColorSpace();
-                                Bitmap hwBitmap = Bitmap.wrapHardwareBuffer(buffer, colorSpace);
-                                if (hwBitmap != null) {
-                                    Bitmap swBitmap = hwBitmap.copy(Bitmap.Config.ARGB_8888, false);
-                                    hwBitmap.recycle();
-                                    buffer.close();
-                                    bitmapRef.set(swBitmap);
-                                }
-                            } catch (Throwable t) {
-                                Log.w(TAG, "Error copying screenshot buffer", t);
-                            } finally {
-                                latch.countDown();
-                            }
-                        }
-
-                        @Override
-                        public void onFailure(int errorCode) {
-                            errorRef.set(errorCode);
-                            if (allowRetry && errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
-                                Log.i(TAG, "takeScreenshot rate-limited; retrying after " + SCREENSHOT_INTERVAL_RETRY_MS + " ms");
-                                SCREENSHOT_EXECUTOR.execute(new Runnable() {
-                                    @Override
-                                    public void run() {
-                                        try {
-                                            Thread.sleep(SCREENSHOT_INTERVAL_RETRY_MS);
-                                        } catch (InterruptedException e) {
-                                            Thread.currentThread().interrupt();
-                                        }
-                                        requestScreenshot(service, bitmapRef, errorRef, latch, false);
-                                    }
-                                });
-                                return;
-                            }
-                            Log.w(TAG, "takeScreenshot failed, errorCode: " + errorCode);
-                            latch.countDown();
-                        }
-                    }
-            );
-        } catch (Throwable t) {
-            Log.w(TAG, "takeScreenshot invocation error", t);
-            latch.countDown();
-        }
-    }
-
-    public static JSONObject dumpAtomicSnapshot(AccessibilityService service) {
-        return dumpAtomicSnapshot(service, DumpOptions.forSnapshot());
-    }
-
-    /**
-     * Dumps an atomic snapshot combining hardware screenshot (JPEG base64) and UI hierarchy
-     * concurrently. These are not an atomic Android transaction; callers must validate alignment. When the screenshot
-     * is present, {@code width} / {@code height} are the bitmap's own dimensions so the host
-     * normalizes coordinates against the very image it is looking at.
-     */
-    public static JSONObject dumpAtomicSnapshot(AccessibilityService service, DumpOptions options) {
-        long startTime = System.currentTimeMillis();
-
-        // 1. Trigger hardware screenshot asynchronously. The framework rate-limits
-        //    takeScreenshot to one call per ~333 ms (ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT = 3);
-        //    back-to-back observations therefore wait out the interval and retry once
-        //    here, which is far cheaper than the host falling back to adb screencap.
-        final AtomicReference<Bitmap> bitmapRef = new AtomicReference<>(null);
-        final AtomicInteger errorRef = new AtomicInteger(0);
-        final CountDownLatch screenshotLatch = new CountDownLatch(1);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            requestScreenshot(service, bitmapRef, errorRef, screenshotLatch, true);
-        } else {
-            screenshotLatch.countDown();
-        }
-
-        // 2. Concurrently capture the UI hierarchy
-        JSONObject dumpData = dump(service, options);
-
-        // 3. Wait for the screenshot (one retry after the rate-limit interval fits inside)
-        try {
-            screenshotLatch.await(2500L, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException ignored) {}
-
-        Bitmap bitmap = bitmapRef.get();
-        if (bitmap != null) {
-            try {
-                ByteArrayOutputStream baos = new ByteArrayOutputStream(bitmap.getWidth() * bitmap.getHeight() / 4);
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 80, baos);
-                byte[] jpegBytes = baos.toByteArray();
-                String base64Str = Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
-                dumpData.put("screenshot_base64", base64Str);
-                dumpData.put("has_screenshot", true);
-                dumpData.put("width", bitmap.getWidth());
-                dumpData.put("height", bitmap.getHeight());
-            } catch (Throwable t) {
-                Log.w(TAG, "Failed to compress screenshot to JPEG Base64", t);
-                try { dumpData.put("has_screenshot", false); } catch (Throwable ignored) {}
-            } finally {
-                bitmap.recycle();
-            }
-        } else {
-            try {
-                dumpData.put("has_screenshot", false);
-                dumpData.put("screenshot_error_code", errorRef.get());
-                dumpData.put("screenshot_error", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                        ? (errorRef.get() != 0
-                            ? "takeScreenshot failed with errorCode " + errorRef.get()
-                            : "Screenshot capture timed out")
-                        : "takeScreenshot not supported on Android < 11");
-            } catch (Throwable ignored) {}
-        }
-
-        try {
-            dumpData.put("atomic_elapsed_ms", System.currentTimeMillis() - startTime);
-        } catch (Throwable ignored) {}
-
-        return dumpData;
     }
 
     public static String dumpXml(AccessibilityService service) {
@@ -755,6 +606,11 @@ public final class HierarchyDumper {
                     CharSequence sd = node.getStateDescription();
                     if (sd != null) snapshot.stateDescription = sd.toString();
                 } catch (Throwable ignored) {}
+            }
+
+            if (snapshot.password) {
+                snapshot.hint = "";snapshot.errorText = "";snapshot.stateDescription = "";
+                snapshot.paneTitle = "";snapshot.tooltip = "";
             }
 
             // Recursively process children

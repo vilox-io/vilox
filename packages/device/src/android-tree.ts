@@ -7,7 +7,9 @@ import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { Element } from './contracts.js';
 
 interface Transport { adb(args: string[], timeout?: number): Promise<Buffer>; shell(args: string[], timeout?: number): Promise<Buffer>; }
-export const SUPPORTED_COLLECTOR_REVISION=27;
+export const SUPPORTED_COLLECTOR_REVISION=28;
+export type AndroidScreenshotBackend='accessibility'|'adb';
+export interface AndroidScreenshot { bytes:Buffer; capturedUptimeMs:number; context:{appId:string;windowId:number;width:number;height:number;rotation:number}; }
 export interface TreeSnapshot { unlocked?: boolean; visibilityModel?: 'per-node'|'ancestor-clipped'; collectorTimings?: Record<string,number>; treeComplete?: boolean; treeScope?: string; raw: string; format: 'json'|'xml'; source: string; elements?: Element[]; warnings: string[]; deviceState?: { appId: string; width: number; height: number; rotation: number; snapshotId: string; capturedAtMs: number }; }
 
 const bool = (value: unknown): boolean|undefined => value === true || value === 'true' || value === 1 ? true : value === false || value === 'false' || value === 0 ? false : undefined;
@@ -17,27 +19,33 @@ function bounds(value: unknown): Element['bounds']|undefined {
 }
 function password(node: any) {
   const attributes = node?.[':@'];
-  return Boolean(node && typeof node === 'object' && (bool(node.password) || bool(node.isPassword) || bool(node['@_password']) || bool(attributes?.password) || bool(attributes?.isPassword)));
+  return Boolean(node && typeof node === 'object' && (bool(node.password) || bool(node.isPassword) || bool(node['@_password']) || bool(attributes?.password) || bool(attributes?.isPassword) || bool(attributes?.['@_password']) || bool(attributes?.['@_isPassword'])));
 }
+const integer=(value:unknown):number|undefined=>Number.isInteger(value)?value as number:undefined;
+const windowTypes:Record<string,number>={application:1,input_method:2,system:3,accessibility_overlay:4,split_screen_divider:5};
+type WindowContext=Pick<Element,'windowId'|'windowLayer'|'windowType'>;
 export function normalizeTree(input: unknown): Element[] {
   const elements: Element[] = [];
-  const visit = (node: any, parentId?: string, inheritedPassword = false) => {
-    if (Array.isArray(node)) return node.forEach(child => visit(child, parentId, inheritedPassword));
+  const visit = (node: any, parentId?: string, inheritedPassword = false, inheritedWindow:WindowContext={}) => {
+    if (Array.isArray(node)) return node.forEach(child => visit(child, parentId, inheritedPassword,inheritedWindow));
     if (!node || typeof node !== 'object') return;
     const protectedValue = inheritedPassword || password(node), rect = bounds(node.bounds ?? node.boundsInScreen ?? node.rect);
+    const window:WindowContext={windowId:integer(node.windowId??node.window_id)??inheritedWindow.windowId,windowLayer:integer(node.windowLayer??node.window_layer)??inheritedWindow.windowLayer,windowType:integer(node.windowType)??(Object.hasOwn(windowTypes,node.window_type)?windowTypes[node.window_type]:undefined)??inheritedWindow.windowType};
     let id = parentId;
     if (rect) {
-      const className = String(node.className ?? node.class ?? ''), editable = bool(node.editable ?? node.isEditable);
+      const className = String(node.className ?? node.class ?? ''), editable = bool(node.editable ?? node.isEditable),heading=bool(node.is_heading??node.heading),role=heading===true?'heading':roleFor('android',className,editable);
+      const text=(value:unknown)=>protectedValue?'':typeof value==='string'?value:undefined;
       id = String(elements.length);
-      elements.push({ id, parentId, nativeId: node.nodeId, password: protectedValue, role: roleFor('android', className, editable), className, bounds: rect,
+      elements.push({ id, parentId, nativeId: node.nodeId, password: protectedValue, role, className, bounds: rect,rawBounds:bounds(node.rawBounds),...window,
         packageName: String(node.package ?? node.packageName ?? ''), resourceId: String(node.resourceId ?? node['resource-id'] ?? ''),
         text: protectedValue ? '' : String(node.text ?? node['@_text'] ?? ''), description: protectedValue ? '' : String(node.contentDescription ?? node['content-desc'] ?? node.description ?? node['@_content-desc'] ?? ''),
-        placeholder: protectedValue || node.placeholder === undefined ? undefined : String(node.placeholder), enabled: bool(node.enabled ?? node.isEnabled), visible: bool(node.visible ?? node.isVisibleToUser ?? node['visible-to-user']),
+        textAvailable:!protectedValue&&(typeof node.text==='string'||typeof node['@_text']==='string'),
+        placeholder:text(node.placeholder??(editable===true||role==='textbox'?node.hint:undefined)),hint:text(node.hint),stateDescription:text(node.state_description),errorText:text(node.error),paneTitle:text(node.pane_title),heading,drawingOrder:integer(node['drawing-order']??node.drawingOrder),
+        enabled: bool(node.enabled ?? node.isEnabled), visible: bool(node.visible ?? node.isVisibleToUser ?? node['visible-to-user']),
         selected: bool(node.selected), checked: bool(node.checked), focused: bool(node.focused ?? node.isFocused), editable, scrollable: bool(node.scrollable ?? node.isScrollable), clickable: bool(node.clickable ?? node.isClickable) === true,
-        windowId: node.windowId, windowLayer: node.windowLayer, windowType: node.windowType,
       });
     }
-    visit(node.children, id, protectedValue);
+    visit(node.children, id, protectedValue,window);
   };
   visit(input); return elements;
 }
@@ -46,10 +54,11 @@ function redact(value: any, protectedValue = false): any {
   if (!value || typeof value !== 'object') return value;
   const hidden = protectedValue || password(value);
   return Object.fromEntries(Object.entries(value).map(([key,item]) => {
-    if (key === ':@' && hidden && item && typeof item === 'object') return [key, Object.fromEntries(Object.entries(item).map(([attribute, content]) => [/^(?:@_?)?(text|content-?desc|contentdescription|description|hint|placeholder|value)$/i.test(attribute) ? [attribute, ''] : [attribute, content]]))];
-    return [key, hidden && /^(?:@_?)?(text|content-?desc|contentdescription|description|hint|placeholder|value)$/i.test(key) ? '' : redact(item, hidden)];
+    if (key === ':@' && hidden && item && typeof item === 'object') return [key, Object.fromEntries(Object.entries(item).map(([attribute, content]) => [attribute,protectedTextField.test(attribute)?'':content]))];
+    return [key, hidden && protectedTextField.test(key) ? '' : redact(item, hidden)];
   }));
 }
+const protectedTextField=/^(?:@_?)?(text|content-?desc|contentdescription|description|hint|placeholder|value|state[-_]?description|error(?:text)?|pane[-_]?title|tooltip)$/i;
 export function redactAndroidTree(raw: string, format: 'json'|'xml') {
   if (format === 'json') { try { return JSON.stringify(redact(JSON.parse(raw))); } catch { throw Error('Invalid Android JSON tree'); } }
   const validation = XMLValidator.validate(raw); if (validation !== true) throw Error(`Invalid Android XML tree at ${validation.err.line}:${validation.err.col}`);
@@ -65,9 +74,19 @@ export function validateVelaSnapshot(value: any, requestId: string) {
   if (value.treeComplete === true && (value.truncated === true || value.incomplete === true)) throw Error('Contradictory helper completeness');
   return value.treeScope === 'active-window-and-ime-with-occluders' ? { ...value, treeComplete: false } : value;
 }
+export function validateVelaScreenshot(value:any,requestId:string):AndroidScreenshot {
+  if(value?.protocol!==1||value?.requestId!==requestId||value?.collectorRevision!==SUPPORTED_COLLECTOR_REVISION)throw Error('Vela Helper screenshot identity mismatch');
+  if(value.ok===false&&typeof value.error==='string')throw new HelperReadError(value.error,String(value.failurePhase??value.phase??'unknown'),{});
+  const image=value.image,context=value.context;
+  if(value.ok!==true||value.unlocked!==true||image?.mimeType!=='image/png'||typeof image.base64!=='string'||image.base64.length>7*1024*1024||!Number.isSafeInteger(image.capturedUptimeMs)||image.capturedUptimeMs<0||!context||typeof context.appId!=='string'||!context.appId||!Number.isInteger(context.windowId)||!Number.isInteger(context.rotation)||context.rotation<0||context.rotation>3)throw Error('Vela Helper screenshot metadata is invalid');
+  const bytes=Buffer.from(image.base64,'base64');
+  if(bytes.length<45||bytes.toString('hex',0,8)!=='89504e470d0a1a0a'||bytes.toString('ascii',12,16)!=='IHDR'||bytes.subarray(-12).toString('hex')!=='0000000049454e44ae426082'||bytes.toString('base64')!==image.base64)throw Error('Vela Helper screenshot is not a complete PNG');
+  for(const [key,offset] of [['width',16],['height',20]] as const)if(!Number.isSafeInteger(context[key])||context[key]<=0||image[key]!==context[key]||bytes.readUInt32BE(offset)!==context[key])throw Error('Vela Helper screenshot geometry mismatch');
+  return{bytes,capturedUptimeMs:image.capturedUptimeMs,context};
+}
 export class AndroidTreeReader {
   private transportFailure?: HelperTransportError;
-  private actionsAvailable = false; private forward?: string; private forwardSocket?: string; private helperEnabled?: boolean;private helperVerified=false;
+  private actionsAvailable = false; private forward?: string; private forwardSocket?: string; private helperEnabled?: boolean;private backend?:AndroidScreenshotBackend;
   constructor(private transport: Transport, private serial: string) {}
   private async enabled() {
     if (this.helperEnabled !== undefined) return this.helperEnabled;
@@ -88,12 +107,23 @@ export class AndroidTreeReader {
     }).catch(error => { if (error instanceof HelperTransportError) this.transportFailure = error; throw error; });
     return JSON.parse(text);
   }
-  async health() { const requestId = randomUUID(), value = await this.exchange(JSON.stringify({ protocol: 1, requestId, command: 'health' })); if (value.protocol !== 1 || value.requestId !== requestId || value.ok !== true || value.connected !== true) throw Error('Vela Helper health unavailable'); return { collectorRevision: Number(value.collectorRevision), instance: String(value.instance), busy: Boolean(value.busy), phase: String(value.phase), operationAgeMs: Number(value.operationAgeMs), lastFailurePhase: String(value.lastFailurePhase ?? ''), lastOperationDurationMs: Number(value.lastOperationDurationMs ?? 0), collectorTimings: value.collectorTimings ?? {} }; }
+  async health() { const requestId = randomUUID(), value = await this.exchange(JSON.stringify({ protocol: 1, requestId, command: 'health' })); if (value.protocol !== 1 || value.requestId !== requestId || value.ok !== true || value.connected !== true) throw Error('Vela Helper health unavailable'); return { collectorRevision: Number(value.collectorRevision), screenshotBackend:value.screenshotBackend as unknown, instance: String(value.instance), busy: Boolean(value.busy), phase: String(value.phase), operationAgeMs: Number(value.operationAgeMs), lastFailurePhase: String(value.lastFailurePhase ?? ''), lastOperationDurationMs: Number(value.lastOperationDurationMs ?? 0), collectorTimings: value.collectorTimings ?? {} }; }
+  async screenshotBackend():Promise<AndroidScreenshotBackend>{
+    if(this.transportFailure)throw this.transportFailure;
+    if(!await this.enabled())throw Error('Vela Helper unavailable: install and enable accessibility');
+    if(!this.backend){const health=await this.health();if(health.collectorRevision!==SUPPORTED_COLLECTOR_REVISION)throw Error(`Vela Helper collector revision ${health.collectorRevision} does not match host revision ${SUPPORTED_COLLECTOR_REVISION}`);if(health.screenshotBackend!=='accessibility'&&health.screenshotBackend!=='adb')throw Error('Vela Helper screenshot capability unavailable');this.backend=health.screenshotBackend;}
+    return this.backend;
+  }
+  async screenshot():Promise<AndroidScreenshot>{
+    this.actionsAvailable=false;
+    if(await this.screenshotBackend()!=='accessibility')throw Error('Native accessibility screenshots require Android 11 or later');
+    const requestId=randomUUID();return validateVelaScreenshot(await this.exchange(JSON.stringify({protocol:1,requestId,command:'screenshot'})),requestId);
+  }
   async action(payload: Record<string,unknown>) { if (!this.actionsAvailable) return false; const requestId = randomUUID(), value = await this.exchange(JSON.stringify({ protocol: 1, requestId, command: 'action', ...payload })); if (value.requestId !== requestId || value.protocol !== 1) throw Error('Helper action outcome unavailable'); if (value.actionStatus === 'rejected' && value.dispatched === false) throw new ActionRejectedError('Helper rejected gesture before dispatch'); if (value.ok !== true || value.actionStatus && value.actionStatus !== 'completed') throw Error('Helper action outcome unknown'); return true; }
   async read(options: { includeInvisible?: boolean; clearCache?: boolean } = {}): Promise<TreeSnapshot> {
     this.actionsAvailable = false; if (this.transportFailure) throw this.transportFailure; if (!await this.enabled()) throw Error('Vela Helper unavailable: install and enable accessibility');
     try {
-      if(!this.helperVerified){const health=await this.health();if(health.collectorRevision!==SUPPORTED_COLLECTOR_REVISION)throw Error(`Vela Helper collector revision ${health.collectorRevision} does not match host revision ${SUPPORTED_COLLECTOR_REVISION}`);this.helperVerified=true;}
+      await this.screenshotBackend();
       const requestId = randomUUID(), value = validateVelaSnapshot(await this.exchange(JSON.stringify({ protocol: 1, requestId, command: 'snapshot', includeInvisible: options.includeInvisible === true, scope: options.includeInvisible ? 'all' : 'active', ...(options.clearCache ? { clearCache: true } : {}) })), requestId);
       this.actionsAvailable = value.actionsAvailable === true;
       return { unlocked: value.unlocked === true, visibilityModel: value.visibilityModel, collectorTimings: value.collectorTimings, treeComplete: value.treeComplete === true, treeScope: value.treeScope ?? 'unknown', raw: redactAndroidTree(JSON.stringify(value), 'json'), format: 'json', source: value.collector === 'artemis' ? 'artemis-helper' : 'vela-helper', elements: normalizeTree(value.hierarchy), deviceState: { appId: value.appId, width: value.screen.width, height: value.screen.height, rotation: value.screen.rotation, snapshotId: value.snapshotId, capturedAtMs: value.capturedAtMs }, warnings: [] };

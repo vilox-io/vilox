@@ -172,17 +172,20 @@ await test('Harmony reuses isolated capture artifacts until its driver session c
  const {HarmonyArtifactCapture}=await import(process.cwd()+'/packages/device/dist/harmony-official.js');
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-harmony-capture-test-')),shellCalls:string[][]=[],receiveCalls:string[][]=[],removed:Array<{file:string;recursive:boolean}>=[];let directories=0;
  const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(16)]);
+ let remoteImage:Buffer|undefined,nextImage=Buffer.concat([png,Buffer.alloc(64,1)]);
  const capture=new HarmonyArtifactCapture('fixture',{
   createId:()=> 'session-one',temporaryRoot:()=>root,
   makeTempDirectory:async(prefix:string)=>{directories++;return mkdtemp(prefix);},
-  shell:async(_serial:string,args:string[])=>{shellCalls.push(args);return'';},
-  receive:async(_serial:string,args:string[])=>{receiveCalls.push(args);await writeFile(args[3]!,args[2]!.endsWith('.png')?png:Buffer.from('{"round":1}'));return'';},
+  shell:async(_serial:string,args:string[])=>{shellCalls.push(args);if(args[0]==='rm'&&args.includes('/data/local/tmp/vela-session-one.png'))remoteImage=undefined;if(args[1]==='screenCap'){const previous=remoteImage??Buffer.alloc(0);remoteImage=Buffer.concat([nextImage,previous.subarray(nextImage.length)]);}return'';},
+  receive:async(_serial:string,args:string[])=>{receiveCalls.push(args);await writeFile(args[3]!,args[2]!.endsWith('.png')?remoteImage!:Buffer.from('{"round":1}'));return'';},
   remove:async(file:string,options:{recursive?:boolean;force?:boolean})=>{removed.push({file,recursive:options.recursive===true});await rm(file,options);},
  });
  try{
-  assert.equal((await capture.capture('json')).toString(),'{"round":1}');await capture.capture('json');assert.deepEqual(await capture.capture('png'),png);
+  assert.equal((await capture.capture('json')).toString(),'{"round":1}');await capture.capture('json');assert.deepEqual(await capture.capture('png'),nextImage);
+  nextImage=png;assert.deepEqual(await capture.capture('png'),png,'A smaller native image must not keep the previous file tail');
   assert.equal(directories,1);assert.equal(new Set(receiveCalls.filter(call=>call[2]!.endsWith('.json')).map(call=>call[2])).size,1);assert.equal(new Set(receiveCalls.map(call=>path.dirname(call[3]!))).size,1);
-  await capture.close();await capture.close();assert.equal(shellCalls.filter(call=>call[0]==='rm').length,1);assert.equal(removed.filter(call=>call.recursive).length,1);await assert.rejects(access(path.dirname(receiveCalls[0]![3]!)));
+  assert.deepEqual(shellCalls.slice(-2),[['rm','-f','/data/local/tmp/vela-session-one.png'],['uitest','screenCap','-p','/data/local/tmp/vela-session-one.png']]);
+  await capture.close();await capture.close();assert.equal(shellCalls.filter(call=>call[0]==='rm').length,3);assert.equal(removed.filter(call=>call.recursive).length,1);await assert.rejects(access(path.dirname(receiveCalls[0]![3]!)));
   await assert.rejects(capture.capture('json'),/closed/);
  }finally{await rm(root,{recursive:true,force:true});}
 });
