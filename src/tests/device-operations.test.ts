@@ -63,3 +63,18 @@ await test('visual target validation tolerates only sparse transient pixels',asy
  assert.equal(sameTargetRegion(baseline,transient,.5,.5),true);assert.equal(sameTargetRegion(baseline,changedTarget,.5,.5),false);
  const focused=cropPng(baseline,{x:.25,y:.25,width:.5,height:.5});assert.equal(focused.width,64);assert.equal(focused.height,64);assert.equal(focused.png.readUInt32BE(16),64);assert.equal(focused.png.readUInt32BE(20),64);assert.deepEqual(focused.rect,{x:.25,y:.25,width:.5,height:.5});assert.throws(()=>cropPng(baseline,{x:.9,y:.9,width:.2,height:.2}));
 });
+
+await test('continuous iOS frames require a newer sequence and close their owned stream',async()=>{
+ const {MjpegFrameSource}=await import('../../packages/device/dist/frames.js');let controller:any,fetches=0,clock=1000;
+ const body=new ReadableStream<Uint8Array>({start(value){controller=value;}});
+ const source=new MjpegFrameSource('ios-fixture','http://127.0.0.1:9100',{
+  now:()=>clock++,reconnectDelayMs:1,
+  fetch:async(_input:any,init:any)=>{fetches++;init.signal.addEventListener('abort',()=>controller.error(init.signal.reason),{once:true});return new Response(body,{headers:{'content-type':'multipart/x-mixed-replace; boundary=BoundaryString'}});},
+ });
+ const jpeg=(value:number)=>Buffer.from([0xff,0xd8,value,0xff,0xd9]),part=(frame:Buffer)=>Buffer.concat([Buffer.from(`--BoundaryString\r\nContent-Type: image/jpeg\r\nContent-Length: ${frame.length}\r\n\r\n`),frame,Buffer.from('\r\n\r\n')]);
+ const firstPending=source.next({timeoutMs:1000}),firstPart=part(jpeg(1));controller.enqueue(firstPart.subarray(0,17));controller.enqueue(firstPart.subarray(17));const first=await firstPending;
+ assert.equal(first.sequence,1);assert.equal(first.mimeType,'image/jpeg');assert.deepEqual(first.bytes,jpeg(1));assert.equal(first.receivedAt,new Date(1000).toISOString());
+ let staleResolved=false;const freshPending=source.next({afterSequence:first.sequence,timeoutMs:1000}).then((frame:any)=>{staleResolved=true;return frame;});await new Promise(resolve=>setImmediate(resolve));assert.equal(staleResolved,false);
+ controller.enqueue(part(jpeg(2)));const fresh=await freshPending;assert.equal(fresh.sequence,2);assert.deepEqual(fresh.bytes,jpeg(2));assert.equal(fetches,1);
+ await source.close();await source.close();assert.equal(source.latest(),undefined);await assert.rejects(source.next(),/closed/);
+});

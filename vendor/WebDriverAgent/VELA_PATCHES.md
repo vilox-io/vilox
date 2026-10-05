@@ -6,7 +6,7 @@ Original source, tests and license/provenance files are retained. This is a loca
 
 Local modifications:
 
-1. Routing/FBWebServer.m: default HTTP binding is loopback; the extra MJPEG listener is opt-in via VELA_ENABLE_MJPEG (Vela does not set this).
+1. Routing/FBWebServer.m: default HTTP binding is loopback; the extra MJPEG listener is opt-in via VELA_ENABLE_MJPEG and also binds only to loopback. Vela assigns it a per-run port and owns its lifecycle with the WDA process.
 2. Routing/FBHTTPServer.m: all HTTP requests require X-Vela-Token matching the per-run VELA_WDA_TOKEN environment variable. Missing or mismatched tokens fail closed before dispatch. Run configuration files containing the ephemeral token are private to the owner.
 3. Commands/FBElementCommands.m: adds a read-only /vela/element/:uuid/value endpoint returning the verified-live snapshot's raw value and raw identifier/label/type, without WebDriver's placeholder fallback. Password values are rejected.
 4. Categories/XCUIApplication+FBHelpers.m: includes rawValue alongside standard value in JSON snapshots. Vela uses rawValue for editable content; source snapshots containing password nodes are not persisted raw by the public runtime.

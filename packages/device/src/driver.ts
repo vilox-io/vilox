@@ -2,6 +2,7 @@ import type {SystemRequest} from './system-operations.js';
 import type {AppLogOptions,AppLogCapture} from './app-logs.js';
 import type {WebViewAction} from './webview.js';
 import type {Action,Device,Observation,CaptureSink} from './contracts.js';
+import type {DeviceFrameSource} from './frames.js';
 
 /** The only platform boundary Vela's automation core uses. */
 export interface Driver{
@@ -18,6 +19,7 @@ export interface Driver{
   terminate?(appId:string):Promise<void>;
   launch(appId:string,coldStart?:boolean):Promise<void|{mode:'reused'|'activated'|'restarted'}>;
   observe(options?:{screenshot?:boolean;tree?:boolean}):Promise<Observation>;
+  openFrameSource?():Promise<DeviceFrameSource>;
   act(action:Action,observed:Observation):Promise<void>;
   reconnect?(appId:string):Promise<void>;
   close?():Promise<void>;
