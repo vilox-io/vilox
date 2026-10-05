@@ -57,7 +57,7 @@ export class ExplorationCoordinator {
       const spec = RunSpecSchema.parse({
         id: id('explore_run'), projectId: project.id, planId: traceId, caseIds: ['intelligent_exploration'], deviceId: device.id,
         appId: project.appId, platform: project.platform, captureNetwork: false, captureVideo: false, restartApp: input.restartApp,
-        timeoutMs: input.timeoutMs, maxActions: input.maxActions, createdAt: startedAt,
+        caseTimeoutMs:input.timeoutMs,caseMaxActions:input.maxActions,createdAt:startedAt,
       });
       const executor = new CaseExecutor(driver, collector, new VerdictEngine(this.profile), spec,undefined,undefined,project,this.profile,this.model,undefined,this.options.signal);
       current = await executor.start(deadline, input.restartApp);

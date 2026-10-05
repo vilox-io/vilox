@@ -19,9 +19,11 @@ export const VelaConfigSchema=z.object({
   targets:z.array(TargetSchema).min(1),workers:z.number().int().min(1).max(32).default(1),retries:z.number().int().min(0).max(5).default(0),
   fullyParallel:z.boolean().default(false),
   allocationTimeoutMs:z.number().int().min(100).max(600000).default(30000),
-  suiteTimeoutMs:z.number().int().min(10000).max(86400000).optional(),
+  suiteTimeoutMs:z.number().int().min(1000).max(86400000).optional(),
+  setupTimeoutMs:z.number().int().min(100).max(600000).default(120000),
+  cleanupTimeoutMs:z.number().int().min(100).max(600000).default(30000),
   teardownTimeoutMs:z.number().int().min(100).max(60000).default(5000),
-  caseTimeoutMs:z.number().int().min(10000).max(3600000).default(600000),reporters:z.array(ReporterSchema).default(['line','json']),
+  caseTimeoutMs:z.number().int().min(1000).max(3600000).default(600000),reporters:z.array(ReporterSchema).default(['line','json']),
   outputDir:z.string().min(1).default('vela-results'),variables:z.record(z.string(),z.string()).default({}),
 }).strict().superRefine((config,context)=>{const names=new Set<string>();for(const [index,target] of config.targets.entries()){if(names.has(target.name))context.addIssue({code:'custom',path:['targets',index,'name'],message:'Target names must be unique'});names.add(target.name);}});
 export type VelaConfig=z.infer<typeof VelaConfigSchema>;

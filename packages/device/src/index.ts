@@ -88,6 +88,7 @@ export class AndroidDriver implements Driver {
   private launchPendingApp?:string;
   readonly validatesCurrentContext=true as const;
   private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private helperChecksLock=false;
+  async prepare(){await this.assertUnlocked();await this.treeReader.read();}
   async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action)}
   async close(){try{await this.webviews.close();}finally{try{await this.treeReader.close();}finally{await this.forwardOwner.close();}}}
   async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id);this.webviews=new AndroidWebViews(this,this.device.id);}

@@ -152,4 +152,4 @@ npm run generate:report-schema
 
 本轮实施与三端证据保存在 `output/implementation-20261004/`；该目录是本地验收输出，不是公开发行内容。上游对比固定版本见 `output/competitive-review-20261004/`。`android-helper/PROVENANCE.md` 的来源与发行决策仍需单独解决。
 
-测试预算：authoring 使用 `caseTimeoutMs`（默认 600000），`suiteTimeoutMs` 可选且默认不设置。Project 的 `timeoutSeconds` 仅作为未显式配置时的单用例预算；RunSpec 的可选 `timeoutMs` 是明确提供的运行级保险丝，不再从 Project 自动生成。Service/MCP 的 run 通过可选 `suiteTimeoutMs` 选择外层预算；CLI 代码测试在 authoring 配置中选择。动作上限在每个 case 重置。
+测试预算：Project 保存默认 `caseTimeoutMs`（600000）和 `caseMaxActions`（40）；authoring 的顶层 `caseTimeoutMs` 可以覆盖用例时限。`suiteTimeoutMs` 可选且默认不设置。RunSpec 只保存解析后的当前合同，不保留旧的 `timeoutMs` / `maxActions` 字段。`allocationTimeoutMs`、`setupTimeoutMs`、`cleanupTimeoutMs` 分别限制设备获取、原生准备和清理等待；用户 fixture 的 `teardownTimeoutMs` 独立计算。Service、CLI 和 MCP 使用同名字段。每个 case 与每次重试都会重置时间和动作预算；显式 suite 超时停止剩余 case，但不释放仍在执行的原生工作。
