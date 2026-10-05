@@ -55,10 +55,11 @@ await test('package inventory errors cannot become proof that an App was uninsta
 });
 
 await test('visual target validation tolerates only sparse transient pixels',async()=>{
- const {sameTargetRegion}=await import('@vela/device/integration'),{deflateSync,crc32}=await import('node:zlib');
+ const {cropPng,sameTargetRegion}=await import('@vela/device/integration'),{deflateSync,crc32}=await import('node:zlib');
  const png=(mutate?:(raw:Buffer)=>void)=>{const width=128,height=128,stride=width*4,raw=Buffer.alloc((stride+1)*height,255);for(let row=0;row<height;row++)raw[row*(stride+1)]=0;mutate?.(raw);const chunk=(name:string,data:Buffer)=>{const result=Buffer.alloc(data.length+12);result.writeUInt32BE(data.length);result.write(name,4);data.copy(result,8);result.writeUInt32BE(crc32(result.subarray(4,8+data.length)),8+data.length);return result;},header=Buffer.alloc(13);header.writeUInt32BE(width);header.writeUInt32BE(height,4);header[8]=8;header[9]=6;return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);};
  const baseline=png(),pixel=(raw:Buffer,x:number,y:number)=>1+y*(128*4+1)+x*4;
  const transient=png(raw=>{for(let y=32;y<96;y++)raw.fill(0,pixel(raw,64,y),pixel(raw,64,y)+3);});
  const changedTarget=png(raw=>{for(let y=58;y<70;y++)for(let x=58;x<70;x++)raw.fill(0,pixel(raw,x,y),pixel(raw,x,y)+3);});
  assert.equal(sameTargetRegion(baseline,transient,.5,.5),true);assert.equal(sameTargetRegion(baseline,changedTarget,.5,.5),false);
+ const focused=cropPng(baseline,{x:.25,y:.25,width:.5,height:.5});assert.equal(focused.width,64);assert.equal(focused.height,64);assert.equal(focused.png.readUInt32BE(16),64);assert.equal(focused.png.readUInt32BE(20),64);assert.deepEqual(focused.rect,{x:.25,y:.25,width:.5,height:.5});assert.throws(()=>cropPng(baseline,{x:.9,y:.9,width:.2,height:.2}));
 });

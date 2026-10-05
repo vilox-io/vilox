@@ -1,11 +1,29 @@
 import {bytesHash} from './identity.js';
-import type {Element,Observation} from './contracts.js';
+import {cropPng} from '@vela/device/integration';
+import type {Element,ExplorationAction,ExplorationDecision,Observation} from './contracts.js';
 
 export interface ModelObservation {
   id:string;appId:string;width:number;height:number;at:string;
   elements:Element[];treeComplete:boolean;treeError?:string;
   omittedElements:number;truncatedFields:number;
   screenshot?:string;imageHash?:string;screenshotWidth?:number;screenshotHeight?:number;
+  visualFrame?:{sourceImageHash:string;rect:{x:number;y:number;width:number;height:number};depth:number};
+}
+
+export async function focusedModelObservation(observation:Observation,presented:ModelObservation,decision:Extract<ExplorationDecision,{status:'focus'}>,pixelsAllowed=true):Promise<ModelObservation>{
+ if(!pixelsAllowed||!observation.screenshot||!presented.screenshot||!presented.imageHash)throw new Error('Visual focus requires an available screenshot');
+ if(decision.observationId!==observation.id||decision.imageHash!==presented.imageHash)throw new Error('Visual focus belongs to a different presented frame');
+ const base=presented.visualFrame?.rect??{x:0,y:0,width:1,height:1},depth=(presented.visualFrame?.depth??0)+1;if(depth>2)throw new Error('Visual focus depth exceeds two bounded crops');
+ const requested={x:base.x+decision.region.x*base.width,y:base.y+decision.region.y*base.height,width:decision.region.width*base.width,height:decision.region.height*base.height},cropped=cropPng(Buffer.from(observation.screenshot,'base64'),requested),left=cropped.rect.x*observation.width,top=cropped.rect.y*observation.height,logicalWidth=cropped.rect.width*observation.width,logicalHeight=cropped.rect.height*observation.height,right=left+logicalWidth,bottom=top+logicalHeight;
+ const selected=observation.elements.filter(element=>element.bounds[2]>left&&element.bounds[0]<right&&element.bounds[3]>top&&element.bounds[1]<bottom),ids=new Set(selected.map(element=>element.id));
+ const elements=selected.map(element=>({...element,...(element.parentId&&ids.has(element.parentId)?{}:{parentId:undefined}),bounds:[Math.max(0,element.bounds[0]-left),Math.max(0,element.bounds[1]-top),Math.min(logicalWidth,element.bounds[2]-left),Math.min(logicalHeight,element.bounds[3]-top)] as Element['bounds']}));
+ const projection=modelObservation({...observation,width:logicalWidth,height:logicalHeight,elements,treeComplete:false,screenshot:cropped.png.toString('base64'),screenshotWidth:cropped.width,screenshotHeight:cropped.height},pixelsAllowed);
+ return{...projection,omittedElements:projection.omittedElements+observation.elements.length-selected.length,visualFrame:{sourceImageHash:bytesHash(Buffer.from(observation.screenshot,'base64')),rect:cropped.rect,depth}};
+}
+
+export function resolveFocusedVisualAction(action:ExplorationAction,presented:ModelObservation):ExplorationAction{
+ if(action.type!=='tap_visual'||!presented.visualFrame||action.observationId!==presented.id||action.imageHash!==presented.imageHash)return action;
+ const {rect,sourceImageHash}=presented.visualFrame;return{...action,imageHash:sourceImageHash,x:rect.x+action.x*rect.width,y:rect.y+action.y*rect.height};
 }
 
 /** One bounded projection for acting and judging. Truncation is evidence loss. */

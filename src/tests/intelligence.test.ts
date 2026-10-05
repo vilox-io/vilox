@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createServer} from 'node:http';
+import {crc32,deflateSync} from 'node:zlib';
 import {ConfiguredModelProvider} from '../model.js';
 import {mkdtemp,writeFile, rm} from 'node:fs/promises';
 import os from 'node:os';
@@ -30,6 +31,7 @@ function observation(): Observation {
   return {id: `obs_${++sequence}`, deviceId: device.id, at: new Date().toISOString(), appId: project.appId, width: 100, height: 200, tree: '{}', treeFormat: 'json', treeComplete: true,
     elements: [{id: 'go', resourceId: 'go', text: 'Go', description: '', className: 'Button', clickable: true, visible: true, enabled: true, bounds: [10, 10, 80, 50]}]};
 }
+function fixturePng(){const chunk=(name:string,data:Buffer)=>{const result=Buffer.alloc(data.length+12);result.writeUInt32BE(data.length);result.write(name,4);data.copy(result,8);result.writeUInt32BE(crc32(result.subarray(4,8+data.length)),8+data.length);return result;},header=Buffer.alloc(13);header.writeUInt32BE(128);header.writeUInt32BE(128,4);header[8]=8;header[9]=6;const raw=Buffer.alloc(513*128,255);for(let y=0;y<128;y++)raw[y*513]=0;return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);}
 class FakeDriver implements Driver {
   readonly device = device;
   actions: Action[] = [];
@@ -147,10 +149,7 @@ await test('Responses adapter sends image content separately and gives the revie
 });
 
 await test('visual exploration binds one frame, freezes an image anchor and refuses altered anchor bytes',async()=>{
- const {deflateSync,crc32}=await import('node:zlib');
- const chunk=(name:string,data:Buffer)=>{const result=Buffer.alloc(data.length+12);result.writeUInt32BE(data.length);result.write(name,4);data.copy(result,8);result.writeUInt32BE(crc32(result.subarray(4,8+data.length)),8+data.length);return result;};
- const header=Buffer.alloc(13);header.writeUInt32BE(128);header.writeUInt32BE(128,4);header[8]=8;header[9]=6;const raw=Buffer.alloc(513*128,255);for(let y=0;y<128;y++)raw[y*513]=0;
- const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+ const png=fixturePng();
  class VisualDriver extends FakeDriver{override async observe(){return{...observation(),screenshot:png.toString('base64')};}}
  let decisions=0;const model:WrightModel={plan:async()=>[],decide:async input=>++decisions===1?{status:'action',rationale:'Tap the observed canvas region',action:{type:'tap_visual',observationId:input.observation.id,imageHash:input.observation.imageHash!,x:.5,y:.5}}:{status:'done',summary:'Action acknowledged'}};
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-visual-')),store=new Store(root);await store.init();const profile=new WrightCorePolicy(),driver=new VisualDriver();
@@ -162,6 +161,16 @@ await test('visual exploration binds one frame, freezes an image anchor and refu
   const replay=new VisualDriver();const passed=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(replay)}).run(spec,project,frozen.plan);assert.equal(passed.verdict,'passed');assert.equal(replay.actions.length,1);
   await writeFile(store.file(action.reference),Buffer.from('changed artifact'));
   const refused=new VisualDriver();const blocked=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(refused)}).run({...spec,id:'visual_changed'},project,frozen.plan);assert.notEqual(blocked.verdict,'passed');assert.equal(refused.actions.length,0);
+ }finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('deep visual focus maps crop coordinates across screenshot DPR before freezing',async()=>{
+ const png=fixturePng();class FocusDriver extends FakeDriver{override async observe():Promise<Observation>{const value=observation();return{...value,width:64,height:64,elements:[{...value.elements[0]!,bounds:[10,10,50,30]}],screenshot:png.toString('base64'),screenshotWidth:128,screenshotHeight:128};}}
+ let turns=0,focusedSize:{width:number;screenshotWidth?:number}|undefined;const model:WrightModel={plan:async()=>[],decide:async input=>{turns++;if(input.history.length)return{status:'done',summary:'Focused action acknowledged'};if(!input.observation.visualFrame)return{status:'focus',observationId:input.observation.id,imageHash:input.observation.imageHash!,region:{x:.25,y:.25,width:.5,height:.5},reason:'Inspect the central target at higher resolution'};focusedSize={width:input.observation.width,screenshotWidth:input.observation.screenshotWidth};return{status:'action',rationale:'Tap the focused center',action:{type:'tap_visual',observationId:input.observation.id,imageHash:input.observation.imageHash!,x:.5,y:.5}};}};
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-focused-')),store=new Store(root);await store.init();const driver=new FocusDriver(),profile=new WrightCorePolicy();
+ try{const trace=await new ExplorationCoordinator(store,profile,model,{deviceAllocator:new FakeDevices(driver)}).explore({projectId:project.id,deviceId:device.id,goal:'Use a focused visual target',maxDecisions:4},project);assert.equal(trace.status,'completed');assert.equal(turns,3);assert.deepEqual(focusedSize,{width:32,screenshotWidth:64});assert.equal(driver.actions[0]!.type,'tap_point');if(driver.actions[0]!.type!=='tap_point')throw Error('point');assert.equal(driver.actions[0]!.x,.5);assert.equal(driver.actions[0]!.y,.5);assert.equal(trace.steps[0]!.action.type,'tap_visual');
+  const events=await store.events(trace.id);assert.ok(events.some(event=>event.type==='visual_focus'&&(event.data as any).depth===1));
+  const frozen=freezeExploration({explorationId:trace.id,title:'Focused visual',checks:[{id:'foreground',kind:'foreground',description:'App stays foreground',expected:project.appId}]},trace,project,profile),action=frozen.plan.cases[0]!.steps[0]!.action;assert.equal(action.type,'tap_image');if(action.type==='tap_image'){assert.equal(action.x,.5);assert.equal(action.y,.5);assert.equal(action.imageHash,trace.screenshots[trace.steps[0]!.beforeObservationId]!.sha256);}
  }finally{store.close();await rm(root,{recursive:true,force:true});}
 });
 

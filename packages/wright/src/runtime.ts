@@ -50,7 +50,7 @@ import type {ExplorationModel,PlanningModel} from './model.js';
 import type {TestProfile} from './profile.js';
 import {locateObservation,waitForLocator} from './locator.js';
 import {SecretLedger} from './secrecy.js';
-import {modelObservation} from './observation.js';
+import {focusedModelObservation,modelObservation,resolveFocusedVisualAction,type ModelObservation} from './observation.js';
 import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type ObservationQuerier,type ObservationReviewer} from './model.js';
 import {CodeExecutionError,withAbort,type CodeExecutor} from './execution.js';
 import {AgentProgressGuard,AgentTraceSchema,agentTraceId,observationFingerprint,traceAction,type AgentTrace} from './agent.js';
@@ -177,6 +177,12 @@ export class EvidenceCollector {
     const extension=input.contentType==='image/png'?'.png':input.contentType==='application/json'?'.json':text?'.txt':'.bin';
     const file=await this.store.blob(this.attemptId,id('attachment')+extension,body);this.artifacts.push(file);
     await this.action('test_attachment',{caseId,name,contentType:input.contentType,path:file,bytes:body.length});
+  }
+
+  async visualFocus(observationId:string,frame:ModelObservation){
+    if(!frame.screenshot||!frame.imageHash||!frame.visualFrame)throw new ActionRejectedError('Focused visual evidence is incomplete');
+    const file=await this.store.blob(this.attemptId,`${id('visual_focus')}.png`,Buffer.from(frame.screenshot,'base64'));this.artifacts.push(file);
+    await this.action('visual_focus',{observationId,imageHash:frame.imageHash,sourceImageHash:frame.visualFrame.sourceImageHash,rect:frame.visualFrame.rect,depth:frame.visualFrame.depth,path:file});
   }
 
   async observation(observation: Observation) {
@@ -350,28 +356,30 @@ export class CaseExecutor {
       if(taskPlan.unresolved.length)throw new ActionRejectedError('Task plan has unresolved prerequisites: '+taskPlan.unresolved.join('; '));
       await this.collector.action('agent_plan',{caseId:this.caseId,stepId:step.id,plan:taskPlan,source:'model-proposal'});
     }
-    let rejected=0;const progress=new AgentProgressGuard(action.allowUnchangedRepeat);
+    let rejected=0,presented:ModelObservation|undefined;const progress=new AgentProgressGuard(action.allowUnchangedRepeat);
     for(let decisionIndex=0;decisionIndex<action.maxDecisions;decisionIndex++){
       const remaining=deadline-Date.now();if(remaining<=0)throw new ActionRejectedError('Agent step deadline reached');
-      if(!current.screenshot&&this.collector.secrets.pixelsAllowed)current=await this.observe({screenshot:true,tree:true});
+      if(!current.screenshot&&this.collector.secrets.pixelsAllowed){current=await this.observe({screenshot:true,tree:true});presented=undefined;}
+      const modelFrame=presented??modelObservation(current,this.collector.secrets.pixelsAllowed);
       claimModelCall();const started=performance.now();await this.collector.action('model_call_started',{caseId:this.caseId,stepId:step.id,index:decisionIndex,identity:this.agentModel.identity});
       let decision:Awaited<ReturnType<ExplorationModel['decide']>>;
       const modelSignal=AbortSignal.any([this.signal,AbortSignal.timeout(Math.max(1,remaining))]);
-      try{decision=await withAbort(this.agentModel.decide(this.collector.secrets.modelInput({project:this.project,goal:taskPlan?.subgoals[subgoalIndex]?.goal??action.goal,overallGoal:action.goal,completedSubgoals:taskPlan?.subgoals.slice(0,subgoalIndex).map(goal=>goal.id),constraints:action.constraints,observation:modelObservation(current,this.collector.secrets.pixelsAllowed),history,remainingDecisions:action.maxDecisions-decisionIndex,remainingActions:this.remainingActions,profileInstructions:this.profile.planningInstructions(this.project)}),modelSignal),modelSignal);this.signal.throwIfAborted();}
+      try{decision=await withAbort(this.agentModel.decide(this.collector.secrets.modelInput({project:this.project,goal:taskPlan?.subgoals[subgoalIndex]?.goal??action.goal,overallGoal:action.goal,completedSubgoals:taskPlan?.subgoals.slice(0,subgoalIndex).map(goal=>goal.id),constraints:action.constraints,observation:modelFrame,history,remainingDecisions:action.maxDecisions-decisionIndex,remainingActions:this.remainingActions,profileInstructions:this.profile.planningInstructions(this.project)}),modelSignal),modelSignal);this.signal.throwIfAborted();}
       catch(error){await this.collector.action('model_call_failed',{caseId:this.caseId,stepId:step.id,index:decisionIndex,durationMs:performance.now()-started,...this.agentModel.identity,error:error instanceof Error?error.message:String(error)});throw error;}
       decision=ExplorationDecisionSchema.parse(decision);
       const usage=this.agentModel.telemetry?.()??{};await this.collector.action('model_call_completed',{caseId:this.caseId,stepId:step.id,index:decisionIndex,durationMs:performance.now()-started,status:decision.status,...this.agentModel.identity,...usage});
-      if(decision.status==='observe'){current=await this.observe({screenshot:decision.screenshot,tree:true});continue;}
+      if(decision.status==='focus'){presented=await focusedModelObservation(current,modelFrame,decision,this.collector.secrets.pixelsAllowed);await this.collector.visualFocus(current.id,presented);continue;}
+      if(decision.status==='observe'){current=await this.observe({screenshot:decision.screenshot,tree:true});presented=undefined;continue;}
       if(decision.status==='done'){
-        if(taskPlan){const goal=taskPlan.subgoals[subgoalIndex]!;await checkpoint(goal.id,goal.successCriteria);subgoalIndex++;if(subgoalIndex<taskPlan.subgoals.length)continue;await checkpoint('final_goal',action.goal);}
+        if(taskPlan){const goal=taskPlan.subgoals[subgoalIndex]!;await checkpoint(goal.id,goal.successCriteria);subgoalIndex++;presented=undefined;if(subgoalIndex<taskPlan.subgoals.length)continue;await checkpoint('final_goal',action.goal);}
         const now=new Date().toISOString(),trace=AgentTraceSchema.parse({id:traceId,projectId:this.project.id,caseId:this.caseId,stepId:step.id,goal:action.goal,constraints:action.constraints,environmentHash:this.environmentHash??'0'.repeat(64),startFingerprint,actions:recorded,checkpoints,complete:true,summary:decision.summary,model:this.agentModel.identity,createdAt:now,updatedAt:now});if(action.cache!=='off'&&this.environmentHash&&this.collector.secrets.canPersist(trace))await this.collector.putRecord('action-traces',trace.id,trace);await this.collector.action('agent_step_completed',{traceId,actions:recorded.length,summary:decision.summary});return current;
       }
       if(decision.status==='blocked')throw new ActionRejectedError(decision.reason);
-      const before=current;
+      const before=current,proposed=resolveFocusedVisualAction(decision.action,modelFrame);
       try{
-        progress.check(decision.action,current);
-        current=await this.perform(TestStepSchema.parse({id:`${step.id}_agent_${decisionIndex+1}`,title:decision.rationale,action:decision.action}),current,deadline);history.push({action:decision.action,outcome:'completed'});recorded.push(traceAction(decision.action,decision.rationale,before,current,this.collector.screenshots[before.id]));progress.record(decision.action,before);rejected=0;}
-      catch(error){if(error instanceof UnknownActionOutcomeError)throw error;if(!(error instanceof ActionRejectedError))throw error;history.push({action:decision.action,outcome:'rejected',error:error.message});await this.collector.action('agent_action_rejected',{caseId:this.caseId,stepId:step.id,index:decisionIndex,error:error.message});if(++rejected>=3)throw new ActionRejectedError('Agent produced three consecutive rejected actions');current=await this.observe({screenshot:true,tree:true});}
+        progress.check(proposed,current);
+        current=await this.perform(TestStepSchema.parse({id:`${step.id}_agent_${decisionIndex+1}`,title:decision.rationale,action:proposed}),current,deadline);history.push({action:proposed,outcome:'completed'});recorded.push(traceAction(proposed,decision.rationale,before,current,this.collector.screenshots[before.id]));progress.record(proposed,before);presented=undefined;rejected=0;}
+      catch(error){if(error instanceof UnknownActionOutcomeError)throw error;if(!(error instanceof ActionRejectedError))throw error;history.push({action:proposed,outcome:'rejected',error:error.message});await this.collector.action('agent_action_rejected',{caseId:this.caseId,stepId:step.id,index:decisionIndex,error:error.message});if(++rejected>=3)throw new ActionRejectedError('Agent produced three consecutive rejected actions');current=await this.observe({screenshot:true,tree:true});presented=undefined;}
     }
     throw new ActionRejectedError('Agent decision budget exhausted without completion');
   }

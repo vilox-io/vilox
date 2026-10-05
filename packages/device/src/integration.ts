@@ -1,7 +1,7 @@
 export * from './index.js';
 export * from './errors.js';
 export * from './screen-state.js';
-export {sameTargetRegion,findTargetRegion} from './pixels.js';
+export {sameTargetRegion,findTargetRegion,cropPng} from './pixels.js';
 export {inside,targetGeometry,targetRect,type TargetGeometry} from './viewport.js';
 export {resolveFresh} from './target.js';
 export {DeviceLock,processExited,type DeviceLockOwner} from './lease.js';

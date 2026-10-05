@@ -251,8 +251,10 @@ export const ExplorationActionSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('open_url'), url: z.string().url().max(4096)}).strict(),
 ]);
 export type ExplorationAction = z.infer<typeof ExplorationActionSchema>;
+const VisualFocusSchema=z.object({status:z.literal('focus'),observationId:Identifier,imageHash:z.string().regex(/^[a-f0-9]{64}$/),region:z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),width:z.number().min(.05).max(1),height:z.number().min(.05).max(1)}).strict(),reason:z.string().min(1).max(1000)}).strict().superRefine((value,context)=>{if(value.region.x+value.region.width>1||value.region.y+value.region.height>1)context.addIssue({code:'custom',path:['region'],message:'Visual focus region must stay inside the current image'});if(value.region.width*value.region.height>.64)context.addIssue({code:'custom',path:['region'],message:'Visual focus must reduce the presented image area'});});
 export const ExplorationDecisionSchema = z.discriminatedUnion('status', [
   z.object({status:z.literal('observe'),screenshot:z.boolean().default(true),reason:z.string().min(1).max(1000)}).strict(),
+  VisualFocusSchema,
   z.object({status: z.literal('action'), action: ExplorationActionSchema, rationale: z.string().min(1).max(1000)}).strict(),
   z.object({status: z.literal('done'), summary: z.string().min(1).max(2000)}).strict(),
   z.object({status: z.literal('blocked'), reason: z.string().min(1).max(2000)}).strict(),
