@@ -28,6 +28,7 @@ export {ActionSchema,DeviceSchema,Platform} from './contracts.js';
 export type {Action,Device,Element,Observation,CaptureSink} from './contracts.js';
 export {ActionRejectedError} from './driver.js';
 export type {Driver} from './driver.js';
+export type {DeviceFrame,DeviceFrameSource,FrameRequest} from './frames.js';
 export {DeviceLock};
 export {DeviceCriteriaSchema,matchDevice} from './allocator.js';
 export type {DeviceCriteria,DeviceAllocator,DeviceLeaseStore} from './allocator.js';
