@@ -25,6 +25,7 @@
     "test:native-staging": "node scripts/test-native-staging.mjs",
     "test:conformance": "npm run build:packages && node scripts/test-conformance.mjs",
     "benchmark:locator": "npm run build:wright && node benchmarks/locator.mjs",
+    "benchmark:device": "npm run build:ts && node benchmarks/device.mjs",
     "check:licenses": "node scripts/check-licenses.mjs",
     "sbom": "node scripts/generate-sbom.mjs",
     "build:web": "vite build",

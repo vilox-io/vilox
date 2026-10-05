@@ -186,11 +186,11 @@ Responses 适配器将截图放入 `input_image`；规划与动作使用 JSON mo
 
 | 方向 | 本批已落实 | 下一项可验证交付 |
 | --- | --- | --- |
-| Device（参考 agent-device） | 会话串行、定位身份核对、持久资源清单、子进程退出确认、iOS 模拟器 WDA 崩溃恢复 | Android/Harmony 活动资源崩溃恢复、物理机故障矩阵、安装/能力/日志统一入口 |
-| Wright（参考 mobilewright/e2e） | 实时测试、显式依赖 fixture、反序有界 teardown、跨文件 hooks 隔离、Worker、suite/探索取消、依赖重试 | 分片组合、真实 CI 长运行及 Worker 输出归档 |
-| Agent（参考 ARTEMIS/Mobilerun/e2e） | 回放前置校验、统一语义＋图像观察、显式截断、独立上下文复核及证据绑定 | 多模型、真实视觉定位/任务成功率/成本比较 |
+| Device（参考 agent-device/Midscene） | 会话串行、定位身份核对、持久资源清单、子进程退出确认、设备池、App/日志/系统操作目录、iOS 模拟器 WDA 崩溃恢复 | Android/Harmony 活动资源崩溃恢复、物理机故障矩阵、受控连续帧源 |
+| Wright（参考 mobilewright/e2e） | 实时测试、test/worker/lazy fixture、反序有界 teardown、代码子进程、suite/探索取消、分片、依赖重试、独立阶段/case 预算 | 真实 CI 长运行、更多数据参数化与公开分发验收 |
+| Agent（参考 ARTEMIS/Mobilerun/e2e/Midscene） | 环境绑定回放、视觉锚点、子目标/检查点、planner/actor/reviewer/insight、多供应商、`act/check/waitFor/query` | 多尺度 deep locate、真实模型任务成功率/误判/成本对照 |
 | 证据与隐私 | 已登记秘密的文本脱敏；输入后停止截图；禁止与录像、日志或网络录制同时使用 | 各平台真实密码输入验收，完整网络/日志暴露策略 |
-| 性能 | 保留原有主机 Locator benchmark | 同机同 App 的冷/热观察、动作 p50/p95、错误动作与长运行 |
+| 性能 | 主机 Locator 与三端同机同 App 的 cold start、hot observation p50/p95、原生时序和清理证据 | 动作延迟、错误动作、连续帧收益与长运行资源曲线 |
 
 本批不把原来的两条 Demo×三端成绩当作新运行时的设备验收，不宣称已整体追平上述项目。
 
