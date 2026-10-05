@@ -16,7 +16,11 @@ export const AgentTraceIndexSchema=z.object({id:Identifier,traceId:Identifier,en
 export type AgentTraceIndex=z.infer<typeof AgentTraceIndexSchema>;
 export function observationFingerprint(observation:Observation){
  const byId=new Map(observation.elements.map(element=>[element.id,element]));
- const identity=(element:Observation['elements'][number])=>({role:element.role,className:element.className,resourceId:element.resourceId,text:element.password||element.packageName&&element.packageName!==observation.appId?'':element.text,description:element.password||element.packageName&&element.packageName!==observation.appId?'':element.description,packageName:element.packageName});
+ const identity=(element:Observation['elements'][number])=>{
+  const hidden=element.password||Boolean(element.packageName&&element.packageName!==observation.appId);
+  return{role:element.role,className:element.className,resourceId:element.resourceId,packageName:element.packageName,heading:element.heading,textAvailable:element.textAvailable,
+   ...Object.fromEntries((['text','description','placeholder','hint','stateDescription','errorText','paneTitle'] as const).map(key=>[key,hidden?'':element[key]]))};
+ };
  const ancestors=(element:Observation['elements'][number])=>{const result:unknown[]=[],seen=new Set<string>();let parent=element.parentId;while(parent){if(seen.has(parent)||result.length>=128){result.push('invalid-ancestry');break;}seen.add(parent);const node=byId.get(parent);if(!node){result.push('missing-ancestor');break;}result.push(identity(node));parent=node.parentId;}return result;};
  return digest({appId:observation.appId,width:observation.width,height:observation.height,rotation:observation.rotation,treeScope:observation.treeScope,treeComplete:observation.treeComplete,elements:observation.elements.filter(element=>element.visible!==false).map(element=>({identity:element.packageName&&element.packageName!==observation.appId?{packageName:element.packageName,className:element.className}:identity(element),ancestors:ancestors(element),enabled:element.enabled,visible:element.visible,selected:element.selected,checked:element.checked,focused:element.focused,editable:element.editable,bounds:element.bounds.map(value=>Math.round(value))}))});
 }

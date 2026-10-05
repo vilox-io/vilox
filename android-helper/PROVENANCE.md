@@ -7,6 +7,15 @@ socket deadline. `TreeService` retains one process-wide native-operation lane
 across service reconnects. The host and helper use only length framing;
 there is no compatibility path for the former transport.
 
+Collector revision 28 adds Vela's `ScreenCapture` using the public Android 11+
+AccessibilityService screenshot API. Captures use the same native operation
+lane, a bounded wait for its callback, lossless PNG encoding and foreground/display
+validation. Late buffers are closed after a timeout. Native errors are not
+retried through another screenshot backend. Android 10 declares ADB capture
+because the public API does not exist there. The unused upstream screenshot
+executor was removed from the adapted tree collector; its original source is
+still preserved in `third_party/artemis`.
+
 The only snapshot collector is the pinned Apache-2.0 ARTEMIS adaptation in
 `agents/android`. That directory owns window enumeration and semantic tree
 capture. Vela owns request identity, snapshot metadata, guarded actions,

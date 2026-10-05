@@ -31,7 +31,7 @@ import org.json.JSONObject;
 
 /** Bounded local device service. Actions require the last fresh snapshot and an explicit target. */
 public final class TreeService extends AccessibilityService {
-    private static final int COLLECTOR_REVISION = 27;
+    private static final int COLLECTOR_REVISION = 28;
     private static final String SOCKET_NAME = "vela_a11y_v1";
     private static final AtomicReference<TreeService> activeService = new AtomicReference<>();
     // A Binder call may outlive a service reconnect. Keep one process-wide lane;
@@ -113,6 +113,7 @@ public final class TreeService extends AccessibilityService {
     }
     private JSONObject health() throws Exception {
         return new JSONObject().put("ok", true).put("collectorRevision", COLLECTOR_REVISION).put("instance", instance)
+            .put("screenshotBackend", Build.VERSION.SDK_INT >= 30 ? "accessibility" : "adb")
             .put("collectorTimings", collectorTimings())
             .put("lastFailurePhase", lastFailurePhase).put("lastOperationDurationMs", lastOperationDurationMs)
             .put("connected", endpoint != null && endpoint.isListening()).put("busy", readBusy.get() || nativeOperations.getActiveCount()>0).put("phase", phase)
@@ -160,7 +161,7 @@ public final class TreeService extends AccessibilityService {
             String command = request.getString("command"); requestedCommand = command;
             if ("health".equals(command)) reply = health();
             else {
-                if (!"snapshot".equals(command) && !"action".equals(command)) throw new IllegalStateException("UNSUPPORTED_COMMAND");
+                if (!"snapshot".equals(command) && !"screenshot".equals(command) && !"action".equals(command)) throw new IllegalStateException("UNSUPPORTED_COMMAND");
                 if (!readBusy.compareAndSet(false, true)) throw new IllegalStateException("READ_BUSY");
                 ownsOperation = true; actionDispatched = false;
                 operationGeneration = generation;
@@ -172,6 +173,7 @@ public final class TreeService extends AccessibilityService {
                     future = nativeOperations.submit(() -> {
                         try {
                             requireCurrentService();
+                            if ("screenshot".equals(command)) return screenshot();
                             if ("snapshot".equals(command)) {
                                 JSONObject result;
                                 try { result = snapshot(request.optBoolean("clearCache", false), request.optString("scope", "active").equals("all"), request.optBoolean("includeInvisible", false), request.optBoolean("childPrefetch", true), request.optInt("scrollQuietMs", 100)); }
@@ -230,6 +232,38 @@ public final class TreeService extends AccessibilityService {
         // Root validation must not launch an asynchronous prefetch whose older
         // viewport result can satisfy the next refresh in the app process.
         return Build.VERSION.SDK_INT >= 33 ? getRootInActiveWindow(0) : getRootInActiveWindow();
+    }
+    private JSONObject screenContext() throws Exception {
+        requireCurrentService();requireUnlocked();
+        Display display = ((WindowManager)getSystemService(WINDOW_SERVICE)).getDefaultDisplay();
+        Point size = new Point();display.getRealSize(size);
+        AccessibilityNodeInfo root = validationRoot();
+        if (root == null) throw new IllegalStateException("NO_ACTIVE_WINDOW");
+        try {
+            if (!root.refresh()) throw new IllegalStateException("STALE_ACTIVE_ROOT");
+            AccessibilityWindowInfo window = root.getWindow();
+            if (window == null) throw new IllegalStateException("SCREENSHOT_CONTEXT_UNAVAILABLE");
+            try { if (window.getDisplayId() != Display.DEFAULT_DISPLAY) throw new IllegalStateException("SCREENSHOT_DISPLAY_UNSUPPORTED"); }
+            finally { window.recycle(); }
+            String app = NodeValues.string(root.getPackageName());
+            if (app.isEmpty() || size.x <= 0 || size.y <= 0) throw new IllegalStateException("SCREENSHOT_CONTEXT_UNAVAILABLE");
+            Rect bounds = new Rect();root.getBoundsInScreen(bounds);
+            return new JSONObject().put("appId", app).put("windowId", root.getWindowId())
+                .put("bounds", new JSONArray(new int[]{bounds.left,bounds.top,bounds.right,bounds.bottom}))
+                .put("width", size.x).put("height", size.y).put("rotation", display.getRotation());
+        } finally { root.recycle(); }
+    }
+    private JSONObject screenshot() throws Exception {
+        lastSnapshot = "";lastNodes.clear();
+        if (Build.VERSION.SDK_INT < 30) throw new IllegalStateException("SCREENSHOT_UNSUPPORTED");
+        phase = "screenshot-interval";ScreenCapture.awaitInterval();
+        phase = "screenshot-context";JSONObject before = screenContext();
+        phase = "screenshot";JSONObject image = ScreenCapture.capture(this);
+        phase = "screenshot-validation";JSONObject after = screenContext();
+        if (!before.toString().equals(after.toString())) throw new IllegalStateException("SCREENSHOT_CONTEXT_CHANGED");
+        if (image.getInt("width") != after.getInt("width") || image.getInt("height") != after.getInt("height"))
+            throw new IllegalStateException("SCREENSHOT_DISPLAY_CHANGED");
+        return new JSONObject().put("ok", true).put("image", image).put("context", after).put("unlocked", true);
     }
     private JSONObject snapshot(boolean clearFrameworkCache, boolean allWindows, boolean includeInvisible, boolean childPrefetch, int scrollQuietMs) throws Exception {
         if (clearFrameworkCache && Build.VERSION.SDK_INT < 33) {

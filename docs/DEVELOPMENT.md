@@ -161,4 +161,16 @@ iOS 原生产物的构建清单需声明 `authenticated-loopback-mjpeg`，模拟
 
 本轮实施与三端证据保存在 `output/implementation-20261004/`；该目录是本地验收输出，不是公开发行内容。上游对比固定版本见 `output/competitive-review-20261004/`。`android-helper/PROVENANCE.md` 的来源与发行决策仍需单独解决。
 
+## 2026-10-05 原生观察与语义验收
+
+本轮证据位于本地 `output/native-observation-20261005/`。Android Helper revision 28 使用系统原生截图并保留截图前后的树一致性校验；删除了未使用的 ARTEMIS 截图线程和重复采集实现。Harmony 复用截图文件前清除旧 PNG，避免较小的新截图残留旧文件尾部。ARTEMIS 的窗口元数据、绘制顺序、标题、输入提示、错误和状态描述进入 Wright；密码相关文本在原生序列化、模型投影和 JSON/XML 树证据中处理。
+
+- Android `emulator-5560`、iOS `C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4`、Harmony `127.0.0.1:5555` 的统一 Demo：12/12 通过，未开启重试；设备清理完成，无 pendingCleanup/pendingRecovery。
+- Android 的额外原生验收：通过公开 `getByPlaceholder('Enter test text')` 输入并回读；键盘 151 个节点（150 个子节点）具有实际窗口归属与层级。结果见 `android-semantics.json`。
+- 同一 Android 模拟器、同一 Demo APK、每轮 7 次热观察：改前 p50/p95 为 446.87/584.03 ms，最终实现为 378.28/393.29 ms。原始样本与安装身份见 `android-before.json`、`android-final.json`。小样本只证明这台机器上的观察延迟变化，不代表所有 App，也不是与竞品的同条件速度排名。
+- 连续采样按平台保留实际来源、帧数、窗口长度与清理结果，见 `three-platform-timeline.json`；配置的采样间隔不保证原生截图能达到该频率。
+- 119 项当前合同测试、TypeScript/Web 检查、原生构建、staging 与许可证清单校验通过；新增回归覆盖原生截图身份/失败语义、窗口遮挡、语义透传、回放失效和密码字段脱敏。
+
+本轮只验收模拟器。真机离线；Android 10 的 ADB 路径未新增设备验收；真实模型准确率、复杂业务 App、高频采集与公开分发来源审核仍未由这些结果证明。
+
 测试预算：Project 保存默认 `caseTimeoutMs`（600000）和 `caseMaxActions`（40）；authoring 的顶层 `caseTimeoutMs` 可以覆盖用例时限。`suiteTimeoutMs` 可选且默认不设置。RunSpec 只保存解析后的当前合同，不保留旧的 `timeoutMs` / `maxActions` 字段。`allocationTimeoutMs`、`setupTimeoutMs`、`cleanupTimeoutMs` 分别限制设备获取、原生准备和清理等待；用户 fixture 的 `teardownTimeoutMs` 独立计算。Service、CLI 和 MCP 使用同名字段。每个 case 与每次重试都会重置时间和动作预算；显式 suite 超时停止剩余 case，但不释放仍在执行的原生工作。

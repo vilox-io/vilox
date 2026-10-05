@@ -62,6 +62,9 @@ export class HarmonyArtifactCapture {
     // A failed receive must never expose bytes from an earlier observation.
     await this.remove(local,{force:true});
     const remote=this.remote[kind];
+    // Official screenCap opens with O_CREAT but without O_TRUNC. A smaller
+    // image must not retain the tail of the previous capture at this path.
+    if(kind==='png')await this.shell(this.serial,['rm','-f',remote]);
     const command=kind==='json'?['uitest','dumpLayout','-p',remote]:['uitest','screenCap','-p',remote];
     const output=await this.shell(this.serial,command,15000);
     if(/\[Fail\]|error|failed/i.test(output))throw Error('UiTest '+kind+' capture failed: '+output.slice(0,300));

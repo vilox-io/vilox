@@ -1,5 +1,5 @@
 type Platform = 'android' | 'ios' | 'harmony';
-export const deviceRoles=['button','textbox','checkbox','switch','link','image','list','text'] as const;
+export const deviceRoles=['button','textbox','checkbox','switch','link','image','list','text','heading'] as const;
 export type DeviceRole=typeof deviceRoles[number];
 
 const androidRoles: Record<string, DeviceRole> = {
