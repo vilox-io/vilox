@@ -14,7 +14,7 @@ VelaWright 是 Vela 唯一的智能测试引擎。它负责：
 
 普通测试项目只导入 `@vela/wright`，不需要单独导入 Device 或选择 Profile。
 公开集成端口包括 `ArtifactStore`、`DeviceAllocator`、`TrafficProvider`、
-`PlanningModel`、`ExplorationModel`、`ObservationReviewer` 和 `TestProfile`。Wright 不依赖 SQLite、
+`PlanningModel`、`ExplorationModel`、`ObservationReviewer`、`ObservationQuerier`、`TimelineQuerier` 和 `TestProfile`。Wright 不依赖 SQLite、
 Electron、具体模型供应商或业务 App。
 
 ```sh
@@ -73,6 +73,17 @@ base('打开详情并检查布局', async ({agent, screen}) => {
 树节点数量、文本长度和总量截断均显式标记；截图作为图像输入发送。无复核能力、截图缺失或因秘密输入禁止截图、观察身份不符、模型超时/输出错误时均为 inconclusive。Product 层接通 OpenAI Responses、Anthropic Messages 和 Gemini generateContent；本地协议测试不证明真实模型准确率。
 
 `agent.query(instruction, schema)` 从一次新鲜观察提取结构化数据，不执行动作也不产生 verdict。`schema` 是 Zod schema；Wright 只把其 JSON Schema 投影发给 insight 模型，返回值回到代码子进程后仍由原始 Zod schema 解析。查询只收到当前截图、语义元素、App/平台和指令，没有 actor 历史、网络状态或更早画面。`z` 可直接从 `@vela/wright` 导入。测试仍需用明确断言决定结果。
+
+`agent.watch(instruction, schema, {durationMs, intervalMs, maxFrames})` 对一个有界时间窗口做结构化观察。Android 和 HarmonyOS 使用可信截图采样，iOS 使用本地 WDA MJPEG 新鲜帧流；事件会记录实际来源、源内单调序号、主机收帧时间、图像 hash 和采样间隔。重复像素只向模型发送一次图片，但保留每个采样点；最终语义树在窗口结束后另行采集。开始/结束 App 身份相同只用于括住窗口，不能证明所有中间帧都属于目标 App。该 API 同样没有动作权限且不产生 verdict，返回值会在代码 Worker 内再次用原始 Zod schema 校验。
+
+```ts
+const transition = await agent.watch(
+  '判断加载指示器是否消失，并读取最后可见的状态',
+  z.object({spinnerDisappeared: z.boolean(), finalStatus: z.string().nullable()}),
+  {durationMs: 2500, intervalMs: 500, maxFrames: 6},
+);
+await expect(screen.getByText(transition.finalStatus ?? 'Ready')).toBeVisible();
+```
 
 `agent.waitFor(expectation, {timeoutMs, intervalMs})` 在预算内反复获取新 observation，并让 reviewer 独立复核同一预声明期望。它只在一次复核返回 passed 时结束；到期保留最后一次 failed 或 inconclusive 结果和对应 observation，不使用 actor 历史，也不重复设备动作。
 

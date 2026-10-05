@@ -16,9 +16,56 @@ export interface FrameRequest {
 export interface DeviceFrameSource {
   readonly deviceId:string;
   readonly source:string;
+  readonly mode:'continuous'|'snapshot';
   latest():DeviceFrame|undefined;
   next(request?:FrameRequest):Promise<DeviceFrame>;
   close():Promise<void>;
+}
+
+interface SnapshotFrameSourceDependencies {
+  now?:()=>number;
+  onClose?:()=>void;
+}
+
+/** Serializes trusted one-shot screenshots behind the same freshness contract. */
+export class SnapshotFrameSource implements DeviceFrameSource {
+  readonly mode='snapshot' as const;
+  private readonly now:()=>number;
+  private readonly onClose?:()=>void;
+  private current?:DeviceFrame;
+  private sequence=0;
+  private closing=false;
+  private tail:Promise<void>=Promise.resolve();
+  private closePromise?:Promise<void>;
+
+  constructor(readonly deviceId:string,readonly source:string,private readonly capture:()=>Promise<{bytes:Buffer;mimeType:'image/png'|'image/jpeg'}>,dependencies:SnapshotFrameSourceDependencies={}){
+    if(!source)throw new Error('Snapshot frame source identity is required');this.now=dependencies.now??Date.now;this.onClose=dependencies.onClose;
+  }
+
+  latest(){return this.closing?undefined:this.current;}
+
+  next(request:FrameRequest={}):Promise<DeviceFrame>{
+    if(this.closing)return Promise.reject(new Error('Snapshot frame source is closed'));
+    if(request.signal?.aborted)return Promise.reject(request.signal.reason??new Error('Frame request aborted'));
+    const after=request.afterSequence??0;
+    if(!Number.isSafeInteger(after)||after<0||after>this.sequence)return Promise.reject(new Error('Frame sequence does not belong to this source'));
+    if(this.current&&this.current.sequence>after)return Promise.resolve(this.current);
+    const timeoutMs=request.timeoutMs??3000;
+    if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)return Promise.reject(new Error('Frame timeout must be from 1 to 30000 ms'));
+    const operation=this.tail.then(async()=>{
+      if(this.closing)throw new Error('Snapshot frame source is closed');
+      if(this.current&&this.current.sequence>after)return this.current;
+      const started=this.now(),captured=await this.capture();
+      if(captured.mimeType==='image/png'&&(captured.bytes.length<24||captured.bytes.toString('hex',0,8)!=='89504e470d0a1a0a')||captured.mimeType==='image/jpeg'&&(captured.bytes.length<4||captured.bytes[0]!==0xff||captured.bytes[1]!==0xd8||captured.bytes.at(-2)!==0xff||captured.bytes.at(-1)!==0xd9))throw new Error('Snapshot frame bytes do not match their declared image type');
+      if(this.now()-started>timeoutMs)throw new Error(`Snapshot capture exceeded ${timeoutMs} ms`);
+      request.signal?.throwIfAborted();
+      return this.current={sequence:++this.sequence,receivedAt:new Date(this.now()).toISOString(),mimeType:captured.mimeType,bytes:captured.bytes};
+    });
+    this.tail=operation.then(()=>undefined,()=>undefined);return operation;
+  }
+
+  close(){return this.closePromise??=this.closeNow();}
+  private async closeNow(){this.closing=true;await this.tail;this.current=undefined;this.onClose?.();}
 }
 
 const headerEnd=Buffer.from('\r\n\r\n');
@@ -66,6 +113,7 @@ interface MjpegDependencies {
 /** A single-owner, loopback-only WDA frame stream with freshness guarantees. */
 export class MjpegFrameSource implements DeviceFrameSource {
   readonly source='ios-wda-mjpeg';
+  readonly mode='continuous' as const;
   private readonly request:typeof fetch;
   private readonly now:()=>number;
   private readonly reconnectDelayMs:number;
@@ -94,7 +142,7 @@ export class MjpegFrameSource implements DeviceFrameSource {
     if(this.closed)return Promise.reject(new Error('MJPEG frame source is closed'));
     if(request.signal?.aborted)return Promise.reject(request.signal.reason??new Error('Frame request aborted'));
     const after=request.afterSequence??0;
-    if(!Number.isSafeInteger(after)||after<0)return Promise.reject(new Error('Frame sequence must be a non-negative integer'));
+    if(!Number.isSafeInteger(after)||after<0||after>this.sequence)return Promise.reject(new Error('Frame sequence does not belong to this source'));
     const timeoutMs=request.timeoutMs??3000;
     if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)return Promise.reject(new Error('Frame timeout must be from 1 to 30000 ms'));
     this.start();

@@ -20,6 +20,7 @@ class MockDriver implements Driver {
   async launch(){this.done=false;}
   async observe():Promise<Observation>{this.onObserve?.();return{id:`obs_${++this.sequence}`,deviceId:device.id,at:new Date().toISOString(),appId:'dev.example',width:100,height:200,screenshot:this.screenshot,tree:'{}',treeComplete:true,elements:[{id:'next',resourceId:'next',text:this.done?'Done':'Before',description:'',className:'Button',role:'button',visible:true,enabled:true,clickable:true,bounds:[10,10,90,50]}]};}
   async act(action:Action){this.active++;this.peak=Math.max(this.peak,this.active);try{this.onAct?.();await this.pause;await new Promise(r=>setTimeout(r,10));this.actions++;if(this.failAction)throw new Error('Transport outcome unknown');if(action.type==='back')this.backs++;else this.done=true;}finally{this.active--;}}
+  async openFrameSource(){let sequence=0,current:any,closed=false;const pixels=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII=','base64');return{deviceId:this.device.id,source:'fixture-snapshot',mode:'snapshot' as const,latest:()=>closed?undefined:current,next:async(request:any={})=>{if(closed)throw Error('closed');if(current&&current.sequence>(request.afterSequence??0))return current;current={sequence:++sequence,receivedAt:new Date(Date.now()+sequence).toISOString(),mimeType:'image/png' as const,bytes:pixels};return current;},close:async()=>{closed=true;current=undefined;}};}
   async close(){this.closed++;if(this.failClose)throw new Error('Native process still alive');}
   async startCapture(){return async()=>[];}
 }
@@ -329,6 +330,16 @@ await test('authored observation queries use the insight port and are revalidate
   await writeFile(path.join(f.root,'case.vela.mjs'),`import {test,expect,z} from ${JSON.stringify(module)};test('structured insight',async({agent,screen})=>{const value=await agent.query('Read the visible status label and count',z.object({label:z.literal('Before'),count:z.number().int().positive()}));if(value.count!==1)throw Error('wrong count');await expect(screen.getByText(value.label)).toBeVisible();});`);
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(requests.length,1);assert.equal(requests[0].instruction,'Read the visible status label and count');assert.equal('history' in requests[0],false);
   const events=await f.store.events(result.report.tests[0]!.attempts[0]!.attemptId!);assert.ok(events.some(event=>event.type==='model_call_completed'&&(event.data as any).role==='insight'));
+  valid=false;const rejected=await runConfig(f.service,config);assert.notEqual(rejected.report.status,'passed');assert.match(rejected.report.tests[0]!.attempts[0]!.error!,/Invalid input/);
+ }finally{await f.close();}
+});
+
+await test('authored temporal insight stores bounded frame evidence and revalidates the result',async()=>{
+ let valid=true;const requests:any[]=[];const model:WrightModel={plan:async()=>[],decide:async()=>({status:'done',summary:'unused'}),queryTimeline:async input=>{requests.push(input);return valid?{changed:false,frames:input.timeline.frames.length}:{changed:'invalid',frames:0};}};
+ const f=await fixture(()=>model);try{const module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href,config=await codeConfig(f.root,`test('placeholder',async()=>{});`);
+  await writeFile(path.join(f.root,'case.vela.mjs'),`import {test,expect,z} from ${JSON.stringify(module)};test('temporal insight',async({agent,screen})=>{const value=await agent.watch('Determine whether the visible screen changes during this window',z.object({changed:z.boolean(),frames:z.number().int().min(2)}),{durationMs:500,intervalMs:100,maxFrames:3});if(value.changed)throw Error('unexpected change');await expect(screen.getByText('Before')).toBeVisible();});`);
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(requests.length,1);assert.equal(requests[0].timeline.frames.length,3);assert.equal(requests[0].timeline.source,'fixture-snapshot');assert.equal(requests[0].timeline.mode,'snapshot');assert.equal(requests[0].observation.screenshot,undefined);assert.equal(new Set(requests[0].timeline.frames.map((frame:any)=>frame.imageHash)).size,1);
+  const attempt=result.report.tests[0]!.attempts[0]!,events=await f.store.events(attempt.attemptId!);const temporal=events.find(event=>event.type==='temporal_observation')!;assert.equal((temporal.data as any).frameCount,3);assert.equal((temporal.data as any).uniqueImages,1);assert.equal(JSON.stringify(temporal.data).includes('iVBOR'),false);
   valid=false;const rejected=await runConfig(f.service,config);assert.notEqual(rejected.report.status,'passed');assert.match(rejected.report.tests[0]!.attempts[0]!.error!,/Invalid input/);
  }finally{await f.close();}
 });

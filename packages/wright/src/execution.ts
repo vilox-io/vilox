@@ -1,7 +1,10 @@
 import type {DeviceOwnership,BoundDeviceOperation} from '@vela/device/integration';
 import type {Check,Observation,StepAction,TestCase} from './contracts.js';
+import {z} from 'zod';
 
 export interface ObservationQueryRequest {instruction:string;schema:Record<string,unknown>}
+export const TimelineQueryRequestSchema=z.object({instruction:z.string().trim().min(1).max(4000),schema:z.record(z.string(),z.unknown()),durationMs:z.number().int().min(500).max(15000).default(2500),intervalMs:z.number().int().min(50).max(5000).default(500),maxFrames:z.number().int().min(2).max(12).default(6)}).strict().refine(value=>value.durationMs>=value.intervalMs,{message:'Temporal duration must include at least one sampling interval'});
+export type TimelineQueryRequest=z.infer<typeof TimelineQueryRequestSchema>;
 
 /** Live test semantics owned by Wright, independent of any authoring or worker adapter. */
 export interface TestRuntime {
@@ -12,6 +15,7 @@ export interface TestRuntime {
   check(check:Omit<Check,'id'|'phase'|'afterStepId'|'sourceIds'>):Promise<void>;
   observe():Promise<Observation>;
   query?(request:ObservationQueryRequest):Promise<unknown>;
+  watch?(request:TimelineQueryRequest):Promise<unknown>;
   deviceOperation?(request:BoundDeviceOperation):Promise<unknown>;
   attach?(name:string,attachment:{contentType:string;body:string|Uint8Array}):Promise<void>;
   event?(event:{id:string;parentId?:string;title:string;phase:'started'|'completed'|'failed';error?:string}):Promise<void>;

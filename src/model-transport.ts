@@ -15,7 +15,7 @@ async function jsonRequest(url:string,headers:Record<string,string>,body:unknown
  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 const endpoint=(base:string|undefined,fallback:string,suffix:string)=>(base??fallback).replace(/\/$/,'')+suffix;
-const image=(url:string)=>{const match=/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(url);if(!match)throw new Error('Model image must be an inline PNG');return match[1]!;};
+const image=(url:string)=>{const match=/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(url);if(!match)throw new Error('Model image must be an inline PNG or JPEG');return{mimeType:`image/${match[1]}`,data:match[2]!};};
 export function createModelTransport(config:ModelConfig,credential:()=>string|undefined){
  if(!['openai','anthropic','gemini'].includes(config.provider))throw new Error(`Unsupported Wright model provider: ${config.provider}`);
  if(config.provider!=='openai'&&config.reasoningEffort)throw new Error('reasoningEffort is an OpenAI Responses option; it is not translated to other provider thinking settings');
@@ -28,13 +28,13 @@ export function createModelTransport(config:ModelConfig,credential:()=>string|un
    return{text:result.output_text,usage:result.usage?{inputTokens:result.usage.input_tokens,outputTokens:result.usage.output_tokens,cacheReadTokens:result.usage.input_tokens_details?.cached_tokens??0}:undefined};
   }
   if(config.provider==='anthropic'){
-   const content=request.content.map(part=>part.type==='input_text'?{type:'text',text:part.text}:{type:'image',source:{type:'base64',media_type:'image/png',data:image(part.image_url)}});
+   const content=request.content.map(part=>{if(part.type==='input_text')return{type:'text',text:part.text};const encoded=image(part.image_url);return{type:'image',source:{type:'base64',media_type:encoded.mimeType,data:encoded.data}};});
    const result=await jsonRequest(endpoint(config.baseUrl,'https://api.anthropic.com/v1','/messages'),{'x-api-key':key,'anthropic-version':'2023-06-01'},{model:config.model,max_tokens:request.maxOutputTokens,system:request.instructions,messages:[{role:'user',content}]},signal);
    if(result.stop_reason!=='end_turn'||!Array.isArray(result.content)||result.content.some((part:any)=>!['text','thinking','redacted_thinking'].includes(part.type)))throw new Error('Anthropic response is incomplete or requested unsupported tools');
    const text=result.content.filter((part:any)=>part.type==='text').map((part:any)=>part.text).join('');if(!text)throw new Error('Anthropic returned no text');
    return{text,usage:result.usage?{inputTokens:result.usage.input_tokens,outputTokens:result.usage.output_tokens,cacheReadTokens:result.usage.cache_read_input_tokens,cacheWriteTokens:result.usage.cache_creation_input_tokens}:undefined};
   }
-  const parts=request.content.map(part=>part.type==='input_text'?{text:part.text}:{inlineData:{mimeType:'image/png',data:image(part.image_url)}});
+  const parts=request.content.map(part=>{if(part.type==='input_text')return{text:part.text};const encoded=image(part.image_url);return{inlineData:{mimeType:encoded.mimeType,data:encoded.data}};});
   const result=await jsonRequest(endpoint(config.baseUrl,'https://generativelanguage.googleapis.com/v1beta',`/models/${encodeURIComponent(config.model)}:generateContent`),{'x-goog-api-key':key},{systemInstruction:{parts:[{text:request.instructions}]},contents:[{role:'user',parts}],generationConfig:{maxOutputTokens:request.maxOutputTokens,responseMimeType:'application/json',candidateCount:1}},signal);
   if(result.candidates?.length!==1||result.candidates[0].finishReason!=='STOP'||!Array.isArray(result.candidates[0].content?.parts))throw new Error('Gemini response is blocked or incomplete');
   const responseParts=result.candidates[0].content.parts;if(responseParts.some((part:any)=>part.functionCall||part.inlineData))throw new Error('Gemini returned unsupported output');

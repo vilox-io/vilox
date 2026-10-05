@@ -51,7 +51,7 @@ Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试�
 | `VerdictEngine` | 先委托业务 Profile，再执行通用确定性检查 |
 | `ReportBuilder` | 汇总 verdict 并计算基线变化 |
 | Suite runner/reporters | 本地租约池、用例调度、源码 bundle、子进程 fixture、有限重试、最终结果与评测 |
-| `PlanningModel` / `ExplorationModel` / `ObservationReviewer` / `ObservationQuerier` | 规划、动作、独立复核和只读结构化查询端口；供应商实现留在 Product 层 |
+| `PlanningModel` / `ExplorationModel` / `ObservationReviewer` / `ObservationQuerier` / `TimelineQuerier` | 规划、动作、独立复核、单帧查询和有界时间窗口查询端口；供应商实现留在 Product 层 |
 | `TestProfile` | 业务规划、Case/Scenario 校验、检查绑定、业务判定和流量摘要端口 |
 
 规划、探索和确定性运行共用一套 `CaseExecutor` 动作路径。仓库中没有第二 runner。模型输出必须通过 Zod 合同；Driver 仍会重新观察并核对语义定位。
@@ -68,6 +68,7 @@ Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试�
 - `locator.ts`：Locator 代数、auto-wait 和稳定 Locator 建议。
 - `inspector.ts`：Inspector 命令与 VelaWright 代码生成。
 - `agent.ts`：语义轨迹身份、缓存和 replay 合同。
+- `timeline.ts`：三端 FrameSource 的有界采样、时间和关闭合同。
 - `authoring/`：测试 DSL、配置、runner 和 reporters。
 
 ## `@vela/device`：三端设备层
@@ -77,6 +78,8 @@ Device 拥有发现、`LocalDeviceAllocator`、独占租约和 `Driver`。Driver
 - Android：adb、Vela Helper、ARTEMIS 语义树。
 - iOS：本地签名 WDA 与 XCTest。
 - HarmonyOS：指定 DevEco SDK 的 HDC 与官方 UiTest。
+
+`Driver.openFrameSource` 统一三端时间窗口采样。iOS WDA MJPEG 在随机端口上只监听 loopback，真机由受管的第二个 iproxy 转发；Android/HarmonyOS 通过各自可信截图路径实现快照源。每帧使用源内序号而不是可伪造的缓存时间，主机收帧时间不冒充设备时钟。FrameSource 由当前 Driver 独占，关闭会等待在途快照并随 Driver 反向清理。
 
 所有目标动作绑定当前 observation。`elementId` 只是这次 observation 内的原生
 节点引用，不是公开 Locator。Wright 先用 Locator 在新观察上唯一定位，再把

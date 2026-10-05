@@ -46,14 +46,15 @@ import {
 import {validateScenario} from './scenarios.js';
 import {bytesHash,digest, id} from './identity.js';
 import {evaluate} from './verdict.js';
-import type {ExplorationModel,PlanningModel} from './model.js';
+import type {ExplorationModel,PlanningModel,ModelTimelineFrame} from './model.js';
 import type {TestProfile} from './profile.js';
 import {locateObservation,waitForLocator} from './locator.js';
 import {SecretLedger} from './secrecy.js';
 import {focusedModelObservation,modelObservation,resolveFocusedVisualAction,type ModelObservation} from './observation.js';
-import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type ObservationQuerier,type ObservationReviewer} from './model.js';
-import {CodeExecutionError,withAbort,type CodeExecutor} from './execution.js';
+import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type ObservationQuerier,type ObservationReviewer,type TimelineQuerier} from './model.js';
+import {CodeExecutionError,TimelineQueryRequestSchema,withAbort,type CodeExecutor} from './execution.js';
 import {AgentProgressGuard,AgentTraceSchema,agentTraceId,observationFingerprint,traceAction,type AgentTrace} from './agent.js';
+import {captureTimeline,type CapturedTimeline} from './timeline.js';
 
 export interface ArtifactStore {
   file(...parts: string[]): string;
@@ -185,6 +186,19 @@ export class EvidenceCollector {
     await this.action('visual_focus',{observationId,imageHash:frame.imageHash,sourceImageHash:frame.visualFrame.sourceImageHash,rect:frame.visualFrame.rect,depth:frame.visualFrame.depth,path:file});
   }
 
+  async timeline(caseId:string,capture:CapturedTimeline):Promise<ModelTimelineFrame[]>{
+    if(!this.secrets.pixelsAllowed)throw new ActionRejectedError('Temporal pixel evidence is unavailable after secret input');
+    const paths=new Map<string,string>(),frames:ModelTimelineFrame[]=[],evidence:Record<string,unknown>[]=[];
+    for(const frame of capture.frames){
+      const imageHash=bytesHash(frame.bytes),extension=frame.mimeType==='image/jpeg'?'.jpg':'.png';let path=paths.get(imageHash);
+      if(!path){path=await this.store.blob(this.attemptId,`${id('timeline_frame')}${extension}`,frame.bytes);paths.set(imageHash,path);this.artifacts.push(path);this.screenshotCount++;}
+      frames.push({sequence:frame.sequence,receivedAt:frame.receivedAt,mimeType:frame.mimeType,imageHash,screenshot:frame.bytes.toString('base64')});
+      evidence.push({sequence:frame.sequence,receivedAt:frame.receivedAt,mimeType:frame.mimeType,imageHash,path});
+    }
+    await this.action('temporal_observation',{caseId,source:capture.source,mode:capture.mode,startedAt:capture.startedAt,endedAt:capture.endedAt,frameCount:frames.length,uniqueImages:paths.size,frames:evidence});
+    return frames;
+  }
+
   async observation(observation: Observation) {
     const artifactRefs: Record<string, string> = {};
     if (observation.screenshot && this.secrets.pixelsAllowed) {
@@ -273,7 +287,7 @@ export class CaseExecutor {
     private readonly secretResolver: (name:string)=>string|undefined = () => undefined,
     private readonly project?:Project,
     private readonly profile?:TestProfile,
-    private readonly agentModel?:ExplorationModel & Partial<ObservationReviewer&ObservationQuerier>,
+    private readonly agentModel?:ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier>,
     private readonly executeCode?:CodeExecutor,
     private readonly runSignal:AbortSignal=new AbortController().signal,
     private environmentHash?:string,
@@ -605,6 +619,19 @@ export class CaseExecutor {
                 const safe=this.collector.secrets.redact(result);await this.collector.action('model_call_completed',{role:'insight',caseId:testCase.id,durationMs:performance.now()-started,identity,...this.agentModel.telemetry?.(),result:safe});return safe;
               }catch(error){await this.collector.action('model_call_failed',{role:'insight',caseId:testCase.id,durationMs:performance.now()-started,identity,error:error instanceof Error?error.message:String(error)});throw error;}
             }),
+            watch:input=>queued(async()=>{
+              const request=TimelineQueryRequestSchema.parse(input);if(JSON.stringify(request.schema).length>32768)throw new ActionRejectedError('Temporal observation schema exceeds 32 KiB');
+              if(!this.agentModel?.queryTimeline||!this.project)throw new ActionRejectedError('Temporal observation requires an explicitly configured insight model');
+              if(!this.collector.secrets.pixelsAllowed)throw new ActionRejectedError('Temporal observation is unavailable after secret input');
+              const start=await this.observe({screenshot:false,tree:true});if(start.appId!==this.project.appId)throw new ActionRejectedError('The target App is not foreground before temporal observation');
+              const capture=await captureTimeline(this.driver,{durationMs:request.durationMs,intervalMs:request.intervalMs,maxFrames:request.maxFrames,deadline},this.signal),end=await this.observe({screenshot:false,tree:true});current=end;
+              if(end.appId!==start.appId)throw new ActionRejectedError('Foreground App changed across the temporal observation window');
+              const frames=await this.collector.timeline(testCase.id,capture),started=performance.now(),identity=this.agentModel.identities?.insight??this.agentModel.identity;
+              await this.collector.action('model_call_started',{role:'insight',caseId:testCase.id,identity,instruction:request.instruction,temporal:true,frameCount:frames.length});
+              try{const result=await withAbort(this.agentModel.queryTimeline(this.collector.secrets.modelInput({project:{appId:this.project.appId,platform:this.project.platform},instruction:request.instruction,schema:request.schema,observation:modelObservation(end,false),timeline:{source:capture.source,mode:capture.mode,startedAt:capture.startedAt,endedAt:capture.endedAt,startObservationId:start.id,endObservationId:end.id,frames}}),this.signal),this.signal);this.signal.throwIfAborted();
+                const safe=this.collector.secrets.redact(result);await this.collector.action('model_call_completed',{role:'insight',caseId:testCase.id,durationMs:performance.now()-started,identity,temporal:true,frameCount:frames.length,...this.agentModel.telemetry?.(),result:safe});return safe;
+              }catch(error){await this.collector.action('model_call_failed',{role:'insight',caseId:testCase.id,durationMs:performance.now()-started,identity,temporal:true,error:error instanceof Error?error.message:String(error)});throw error;}
+            }),
             deviceOperation:input=>queued(async()=>{
               const request=DeviceOperationSchema.parse({...input,deviceId:this.driver.device.id}),descriptor=[...applicationOperations,...systemOperations].find(item=>item.operation===request.operation)!;
               if(this.signal.aborted||Date.now()>=deadline)throw new ActionRejectedError('Native operation deadline reached or cancelled');
@@ -700,7 +727,7 @@ export interface RunCoordinatorOptions {
   reportBuilder?: ReportBuilder;
   trafficFactory?: (store: ArtifactStore, attemptId: string, device: Device, driver: Driver, project: Project, scenario?: Scenario) => TrafficProvider;
   secretResolver?: (name:string,project:Project)=>string|undefined;
-  model?: ExplorationModel & Partial<ObservationReviewer&ObservationQuerier>;
+  model?: ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier>;
 }
 
 export class RunCoordinator {
@@ -712,7 +739,7 @@ export class RunCoordinator {
   private readonly reportBuilder: ReportBuilder;
   private readonly trafficFactory?: RunCoordinatorOptions['trafficFactory'];
   private readonly secretResolver: NonNullable<RunCoordinatorOptions['secretResolver']>;
-  private readonly model?:ExplorationModel & Partial<ObservationReviewer&ObservationQuerier>;
+  private readonly model?:ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier>;
   private readonly executeCode?:CodeExecutor;
   private readonly signal:AbortSignal;
   private readonly onCleanupFailure?:RunCoordinatorOptions['onCleanupFailure'];

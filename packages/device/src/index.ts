@@ -22,6 +22,7 @@ import { XMLParser } from 'fast-xml-parser';
 import { ActionSchema, type Action, type Device, type Element, type Observation, type CaptureSink } from './contracts.js';
 import { id } from './identity.js';
 import {ActionRejectedError,type Driver} from './driver.js';
+import {SnapshotFrameSource,type DeviceFrameSource} from './frames.js';
 import {DeviceLock} from './lease.js';
 import type {DeviceAllocator,DeviceLeaseStore} from './allocator.js';
 export {ActionSchema,DeviceSchema,Platform} from './contracts.js';
@@ -88,10 +89,10 @@ export function parseElements(xml: string): Element[] {
 export class AndroidDriver implements Driver {
   private launchPendingApp?:string;
   readonly validatesCurrentContext=true as const;
-  private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private helperChecksLock=false;
+  private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private helperChecksLock=false;private frameSource?:DeviceFrameSource;
   async prepare(){await this.assertUnlocked();await this.treeReader.read();}
   async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action)}
-  async close(){try{await this.webviews.close();}finally{try{await this.treeReader.close();}finally{await this.forwardOwner.close();}}}
+  async close(){const errors:unknown[]=[];for(const close of [()=>this.frameSource?.close(),()=>this.webviews.close(),()=>this.treeReader.close(),()=>this.forwardOwner.close()])try{await close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Android driver cleanup failed');}
   async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id);this.webviews=new AndroidWebViews(this,this.device.id);}
   constructor(readonly device: Device,private ownership?:DeviceOwnership) {this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
   private async rawAdb(args:string[],timeout=15000){return runCommand(await adbPath(),['-s',this.device.id,...args],timeout);}
@@ -230,6 +231,11 @@ export class AndroidDriver implements Driver {
     const tree=snapshot.value;
     for(const [key,value] of Object.entries(tree?.collectorTimings??{}))if(Number.isFinite(value)&&value>=0)timings['collector.'+key]=value;
     return{visibilityModel:tree?.visibilityModel,treeComplete:tree?.treeComplete===true&&!snapshot.error,treeScope:tree?.treeScope??'unknown',captureStartedAt:new Date(Date.now()-(performance.now()-started)).toISOString(),captureEndedAt:new Date().toISOString(),rotation,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),appId:focused,width,height,screenshot:png?.toString('base64'),tree:tree?.raw??'',treeFormat:tree?.format,treeSource:tree?.source,deviceSnapshotId:helper?.snapshotId,deviceCapturedAtMs:helper?.capturedAtMs,elements:tree?.elements??(tree?parseElements(tree.raw):[]),treeError:snapshot.error,treeErrorCode:snapshot.errorCode,warnings:tree?.warnings,timings};
+  }
+  async openFrameSource(){
+    if(this.frameSource)throw new ActionRejectedError('An Android frame source is already owned by this driver');
+    let source:SnapshotFrameSource;source=new SnapshotFrameSource(this.device.id,'android-screencap-snapshot',async()=>{const observation=await this.observe({screenshot:true,tree:false});if(!observation.screenshot)throw new ObservationUnavailableError('Android screenshot changed during capture');return{bytes:Buffer.from(observation.screenshot,'base64'),mimeType:'image/png'};},{onClose:()=>{if(this.frameSource===source)this.frameSource=undefined;}});this.frameSource=source;
+    try{await source.next({timeoutMs:5000});return source;}catch(error){try{await source.close();}catch(cleanup){throw new AggregateError([error,cleanup],'Android frame source startup and cleanup failed');}throw error;}
   }
   async act(input: Action, observed: Observation) {
     const action = ActionSchema.parse(input);

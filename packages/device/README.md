@@ -8,6 +8,8 @@
 
 Driver 负责设备发现、App 身份、启动、观察、受保护动作、可选日志/视频/WebView 和资源关闭。它不包含测试规划、业务 Fixture、verdict、业务 Store 实现或模型逻辑。原生资源只通过最小 ownership journal 端口登记归属与关闭证据。
 
+可选 `openFrameSource()` 使用统一的新鲜帧合同：调用方用源内 `sequence` 要求下一张更新帧，`receivedAt` 明确表示主机收到完整图像的时间，并不伪装成设备拍摄时钟。iOS 使用每会话随机端口、只绑定 loopback 的 WDA MJPEG；Android 使用 `screencap` 快照，HarmonyOS 使用官方 UiTest 快照。三者共享单一所有者、串行捕获、取消和幂等关闭语义，来源字符串会明确区分连续流与按需快照。
+
 `elementId` 是一次 `Observation` 内部的原生节点引用，仅供 Driver 在当前观察上
 执行原子动作；它不是测试作者可保存的 Locator。VelaWright 负责把 role、文本、
 resource ID、层级和状态组合成稳定 Locator，并在执行前解析成新的 `elementId`。

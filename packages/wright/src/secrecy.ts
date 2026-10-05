@@ -27,15 +27,22 @@ export class SecretLedger {
     if(before.action&&after.action)for(const key of ['type','observationId','elementId','imageHash'])if(Object.hasOwn(before.action,key))after.action[key]=before.action[key];
     return clean;
   }
-  modelInput<T extends {observation:{screenshot?:string}}>(input:T):T{
+  modelInput<T extends {observation:{screenshot?:string};timeline?:{frames:Array<{screenshot?:string;sequence:number;receivedAt:string;mimeType:string;imageHash:string}>}}>(input:T):T{
     const {screenshot,...observation}=input.observation;
-    const result=this.redact({...input,observation}) as T;
+    const frameScreens=input.timeline?.frames.map(frame=>frame.screenshot);
+    const timeline=input.timeline?{...input.timeline,frames:input.timeline.frames.map(({screenshot:_,...frame})=>frame)}:undefined;
+    const result=this.redact({...input,observation,...(timeline?{timeline}:{})}) as T;
     const original=input.observation as Record<string,unknown>,clean=result.observation as Record<string,unknown>;
     const originalProject=(input as {project?:Record<string,unknown>}).project,cleanProject=(result as {project?:Record<string,unknown>}).project;
     if(originalProject&&cleanProject)for(const key of ['id','appId','platform','profileId'])if(Object.hasOwn(originalProject,key))cleanProject[key]=originalProject[key];
     for(const key of ['id','appId','deviceId','imageHash'])if(Object.hasOwn(original,key))clean[key]=original[key];
     if(Array.isArray(original.elements)&&Array.isArray(clean.elements))for(let index=0;index<original.elements.length;index++){const before=original.elements[index],after=clean.elements[index];if(before&&after)for(const key of ['id','parentId','nativeId'])if(Object.hasOwn(before,key))after[key]=before[key];}
     if(this.pixelsAllowed&&screenshot)result.observation.screenshot=screenshot;
+    if(input.timeline&&result.timeline)for(let index=0;index<input.timeline.frames.length;index++){
+      const before=input.timeline.frames[index]!,after=result.timeline.frames[index]!;
+      for(const key of ['sequence','receivedAt','mimeType','imageHash'] as const)(after as Record<string,unknown>)[key]=(before as Record<string,unknown>)[key];
+      if(this.pixelsAllowed&&frameScreens?.[index])after.screenshot=frameScreens[index];
+    }
     return result;
   }
   redact<T>(input:T):T{

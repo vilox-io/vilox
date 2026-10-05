@@ -64,8 +64,8 @@ await test('visual target validation tolerates only sparse transient pixels',asy
  const focused=cropPng(baseline,{x:.25,y:.25,width:.5,height:.5});assert.equal(focused.width,64);assert.equal(focused.height,64);assert.equal(focused.png.readUInt32BE(16),64);assert.equal(focused.png.readUInt32BE(20),64);assert.deepEqual(focused.rect,{x:.25,y:.25,width:.5,height:.5});assert.throws(()=>cropPng(baseline,{x:.9,y:.9,width:.2,height:.2}));
 });
 
-await test('continuous iOS frames require a newer sequence and close their owned stream',async()=>{
- const {MjpegFrameSource}=await import('../../packages/device/dist/frames.js');let controller:any,fetches=0,clock=1000;
+await test('frame sources require a newer sequence and close their owned capture',async()=>{
+ const {MjpegFrameSource,SnapshotFrameSource}=await import('../../packages/device/dist/frames.js');let controller:any,fetches=0,clock=1000;
  const body=new ReadableStream<Uint8Array>({start(value){controller=value;}});
  const source=new MjpegFrameSource('ios-fixture','http://127.0.0.1:9100',{
   now:()=>clock++,reconnectDelayMs:1,
@@ -77,4 +77,7 @@ await test('continuous iOS frames require a newer sequence and close their owned
  let staleResolved=false;const freshPending=source.next({afterSequence:first.sequence,timeoutMs:1000}).then((frame:any)=>{staleResolved=true;return frame;});await new Promise(resolve=>setImmediate(resolve));assert.equal(staleResolved,false);
  controller.enqueue(part(jpeg(2)));const fresh=await freshPending;assert.equal(fresh.sequence,2);assert.deepEqual(fresh.bytes,jpeg(2));assert.equal(fetches,1);
  await source.close();await source.close();assert.equal(source.latest(),undefined);await assert.rejects(source.next(),/closed/);
+ let captures=0;const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(16)]),snapshots=new SnapshotFrameSource('harmony-fixture','harmony-uitest-snapshot',async()=>{captures++;return{bytes:png,mimeType:'image/png'}},{now:()=>clock++});
+ const [snapshotA,snapshotB]=await Promise.all([snapshots.next(),snapshots.next()]);assert.equal(snapshotA.sequence,1);assert.equal(snapshotB.sequence,1);assert.equal(captures,1);
+ const snapshotC=await snapshots.next({afterSequence:snapshotA.sequence});assert.equal(snapshotC.sequence,2);assert.equal(captures,2);await snapshots.close();await assert.rejects(snapshots.next(),/closed/);
 });
