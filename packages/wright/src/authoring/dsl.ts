@@ -182,6 +182,7 @@ export class Screen{
 }
 class AgentFixture{constructor(private runtime:TestRuntime){}
   check(expectation:string){return this.runtime.check({kind:'visual',description:expectation,expected:expectation,operator:'equals',target:'',direction:'response',field:'',textSource:'either'});}
+  waitFor(expectation:string,options:{timeoutMs?:number;intervalMs?:number}={}){return this.runtime.check({kind:'visual',description:expectation,expected:expectation,operator:'equals',target:'',direction:'response',field:'',textSource:'either',timeoutMs:options.timeoutMs??15000,pollIntervalMs:options.intervalMs??3000});}
   async query<T>(instruction:string,schema:z.ZodType<T>){
     if(!this.runtime.query)throw new Error('Observation query requires an insight model');if(!instruction.trim()||instruction.length>4000)throw new Error('Observation query instruction is invalid');
     const jsonSchema=z.toJSONSchema(schema,{io:'output'}) as Record<string,unknown>;if(JSON.stringify(jsonSchema).length>32768)throw new Error('Observation query schema exceeds 32 KiB');

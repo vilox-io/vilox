@@ -74,6 +74,8 @@ base('打开详情并检查布局', async ({agent, screen}) => {
 
 `agent.query(instruction, schema)` 从一次新鲜观察提取结构化数据，不执行动作也不产生 verdict。`schema` 是 Zod schema；Wright 只把其 JSON Schema 投影发给 insight 模型，返回值回到代码子进程后仍由原始 Zod schema 解析。查询只收到当前截图、语义元素、App/平台和指令，没有 actor 历史、网络状态或更早画面。`z` 可直接从 `@vela/wright` 导入。测试仍需用明确断言决定结果。
 
+`agent.waitFor(expectation, {timeoutMs, intervalMs})` 在预算内反复获取新 observation，并让 reviewer 独立复核同一预声明期望。它只在一次复核返回 passed 时结束；到期保留最后一次 failed 或 inconclusive 结果和对应 observation，不使用 actor 历史，也不重复设备动作。
+
 ### 输入、预算与诊断
 
 配置 `inputs: ['fixtures/data.json', 'helpers/lazy.mjs']` 声明运行期加载的文件；未声明的 lazy 模块会被拒绝，inputs 当前是文件路径列表，不解释 glob。收集后改 helper、配置或声明输入会使执行失败，而不是运行新代码。
