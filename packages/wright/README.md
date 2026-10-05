@@ -96,6 +96,8 @@ test('带证据的流程', async ({screen, testInfo}) => {
 
 `agent.act(goal, {strategy: 'planned', maxModelCalls: 24})` 先规划最多八个子目标，再由 actor 执行、reviewer 独立检查。模型提出的成功条件会记录为 proposal，最终源码断言仍是测试结论的依据。`tap_visual` 绑定 observation ID、图像 hash 与归一化坐标；冻结为 `tap_image` 后必须验证原图和当前局部像素，失败不会盲点或重放。
 
+小目标可以先由 actor 返回 `focus`，携带当前 observation/hash 和归一化裁剪区域。Wright 最多允许两层裁剪，保存裁剪图证据，并把下一轮相对坐标映射回原始截图；轨迹和冻结资产只记录原始截图 hash 与最终坐标。模型不能自行声明一个裁剪来自别的 frame。
+
 `vela test --agent-cache strict` 可以在不改源码的情况下强制严格回放；`fallback` 允许已知安全的过期轨迹重新规划，`off` 不读写缓存。任何未知动作结果都会停止，不允许借缓存策略重试。planned 回放仍消耗检查点复核的模型调用，不能称为零模型回放。
 
 ### 报告与评测

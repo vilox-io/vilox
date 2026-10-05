@@ -29,6 +29,8 @@ Vela 用证据约束智能能力：模型负责理解目标、生成候选用例
 
 所有动作都复用 `CaseExecutor` 的新鲜观察、唯一定位、动作预算和 unknown-outcome 保护。探索产生 `ExplorationTrace`，不产生业务 verdict。
 
+视觉小目标可请求最多两层 bounded focus crop。每次裁剪绑定当前 observation 和 image hash，保存为证据；后续局部坐标由运行时映射回原图，冻结计划不会保存模型可伪造的局部坐标系。
+
 冻结计划中的 `agent` 步骤会保存语义轨迹。回放绑定 TestBundle、安装 App 身份、平台环境、模型角色和执行版本。直接模式可零模型 replay；planned 模式仍独立复核检查点。轨迹过期时根据 strict/fallback/off 策略阻塞或重新规划。模型调用次数、
 耗时和 token 用量进入运行事件，连续拒绝的动作会触发停机保护。
 

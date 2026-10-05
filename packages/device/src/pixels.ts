@@ -1,4 +1,4 @@
-import {inflateSync} from 'node:zlib';
+import {crc32,deflateSync,inflateSync} from 'node:zlib';
 function decode(png:Buffer){
  if(png.length<33||png.toString('hex',0,8)!=='89504e470d0a1a0a')throw Error('Invalid PNG');
  const width=png.readUInt32BE(16),height=png.readUInt32BE(20),depth=png[24],color=png[25],channels=color===6?4:color===2?3:0;
@@ -17,6 +17,17 @@ function decode(png:Buffer){
   else{for(let x=0;x<stride;x++){const a=x>=channels?pixels[row+x-channels]!:0,b=y?pixels[previous+x]!:0,c=y&&x>=channels?pixels[previous+x-channels]!:0;const p=a+b-c,pa=Math.abs(p-a),pb=Math.abs(p-b),pc=Math.abs(p-c);pixels[row+x]=(raw[source+x]!+(pa<=pb&&pa<=pc?a:pb<=pc?b:c))&255;}}
  }
  return{width,height,channels,pixels};
+}
+
+function chunk(name:string,data:Buffer){const result=Buffer.alloc(data.length+12);result.writeUInt32BE(data.length);result.write(name,4);data.copy(result,8);result.writeUInt32BE(crc32(result.subarray(4,8+data.length)),8+data.length);return result;}
+
+/** Crop a normalized screenshot region while preserving lossless RGB/RGBA pixels. */
+export function cropPng(input:Buffer,rect:{x:number;y:number;width:number;height:number}){
+ const source=decode(input),values=[rect.x,rect.y,rect.width,rect.height];if(values.some(value=>!Number.isFinite(value))||rect.x<0||rect.y<0||rect.width<=0||rect.height<=0||rect.x+rect.width>1||rect.y+rect.height>1)throw Error('Invalid normalized crop region');
+ const left=Math.floor(rect.x*source.width),top=Math.floor(rect.y*source.height),right=Math.min(source.width,Math.max(left+1,Math.ceil((rect.x+rect.width)*source.width))),bottom=Math.min(source.height,Math.max(top+1,Math.ceil((rect.y+rect.height)*source.height))),width=right-left,height=bottom-top,stride=width*source.channels,raw=Buffer.alloc((stride+1)*height),sourceStride=source.width*source.channels;
+ for(let row=0;row<height;row++){raw[row*(stride+1)]=0;source.pixels.copy(raw,row*(stride+1)+1,(top+row)*sourceStride+left*source.channels,(top+row)*sourceStride+right*source.channels);}
+ const header=Buffer.alloc(13);header.writeUInt32BE(width);header.writeUInt32BE(height,4);header[8]=8;header[9]=source.channels===4?6:2;
+ return{png:Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]),width,height,rect:{x:left/source.width,y:top/source.height,width:width/source.width,height:height/source.height}};
 }
 /** Exact local pixels; unsupported encodings reject rather than guess coordinates. */
 export function sameTargetRegion(before:Buffer,after:Buffer,x:number,y:number){

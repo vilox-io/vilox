@@ -19,7 +19,7 @@ import {
   type TestRequest,
 } from './contracts.js';
 import {withAbort} from './execution.js';
-import {modelObservation} from './observation.js';
+import {focusedModelObservation,modelObservation,resolveFocusedVisualAction,type ModelObservation} from './observation.js';
 import {digest, id} from './identity.js';
 import type {ExplorationModel} from './model.js';
 import type {TestProfile} from './profile.js';
@@ -68,7 +68,7 @@ export class ExplorationCoordinator {
       const executor = new CaseExecutor(driver, collector, new VerdictEngine(this.profile), spec,undefined,undefined,project,this.profile,this.model,undefined,overall.signal);
       current = await executor.start(deadline, input.restartApp);
       observationIds.push(current.id);
-      const history: {action: unknown; outcome: 'completed'}[] = [],progress=new AgentProgressGuard();
+      const history: {action: unknown; outcome: 'completed'}[] = [],progress=new AgentProgressGuard();let presented:ModelObservation=modelObservation(current);
       for (let decisionIndex = 0; decisionIndex < input.maxDecisions; decisionIndex++) {
         overall.check();
         const remaining = deadline - Date.now();
@@ -76,23 +76,24 @@ export class ExplorationCoordinator {
         const modelSignal=AbortSignal.any([overall.signal,AbortSignal.timeout(Math.max(1,remaining))]);
         const decision = ExplorationDecisionSchema.parse(await withAbort(this.model.decide({
           project, goal: input.goal, constraints: input.constraints,
-          observation:modelObservation(current),
+          observation:presented,
           history, remainingDecisions: input.maxDecisions - decisionIndex, remainingActions: input.maxActions - executor.actionCount,
           profileInstructions: this.profile.planningInstructions(project),
         },modelSignal),modelSignal));
         overall.check();
         await this.store.event(traceId, 'exploration_decision', {index: decisionIndex, decision});
-        if(decision.status==='observe'){current=await executor.performAction(`observe_${decisionIndex}`,decision.reason,{type:'observe',screenshot:decision.screenshot,tree:true},current,deadline);observationIds.push(current.id);continue;}
+        if(decision.status==='focus'){presented=await focusedModelObservation(current,presented,decision);await collector.visualFocus(current.id,presented);continue;}
+        if(decision.status==='observe'){current=await executor.performAction(`observe_${decisionIndex}`,decision.reason,{type:'observe',screenshot:decision.screenshot,tree:true},current,deadline);presented=modelObservation(current);observationIds.push(current.id);continue;}
         if (decision.status === 'done') { status = 'completed'; summary = decision.summary; break; }
         if (decision.status === 'blocked') { status = 'blocked'; reason = decision.reason; break; }
-        progress.check(decision.action,current);
+        const proposed=resolveFocusedVisualAction(decision.action,presented);progress.check(proposed,current);
         const beforeFrame=current;
         const stepId = `step_${decisionIndex + 1}`, before = current.id, stepStartedAt = new Date().toISOString();
-        current = await executor.performAction(stepId, decision.rationale, decision.action as StepAction, current, deadline);
-        progress.record(decision.action,beforeFrame);
+        current = await executor.performAction(stepId, decision.rationale, proposed as StepAction, current, deadline);
+        progress.record(proposed,beforeFrame);presented=modelObservation(current);
         observationIds.push(current.id);
-        steps.push({id: stepId, action: decision.action, rationale: decision.rationale, beforeObservationId: before, afterObservationId: current.id, startedAt: stepStartedAt, endedAt: new Date().toISOString()});
-        history.push({action: decision.action, outcome: 'completed'});
+        steps.push({id: stepId, action: proposed, rationale: decision.rationale, beforeObservationId: before, afterObservationId: current.id, startedAt: stepStartedAt, endedAt: new Date().toISOString()});
+        history.push({action: proposed, outcome: 'completed'});
       }
       if (status !== 'completed' && !reason) reason = 'Exploration decision budget exhausted';
     } catch (error) {
