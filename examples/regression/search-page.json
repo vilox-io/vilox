@@ -6,8 +6,8 @@
     "platform": "android",
     "profileId": "bilibili",
     "fixtureRoots": [],
-    "maxActions": 20,
-    "timeoutSeconds": 180
+    "caseMaxActions": 20,
+    "caseTimeoutMs": 180000
   },
   "request": {
     "projectId": "bilibili-android",

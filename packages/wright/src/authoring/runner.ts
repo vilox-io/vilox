@@ -89,12 +89,12 @@ export async function executeSuite(host:SuiteHost,configFile:string,selection:Ru
     try{
       signal?.throwIfAborted();
       const ids=new Set(job.cases.map(c=>c.id));for(const c of job.cases)for(const dep of c.dependsOn)if(!ids.has(dep))throw new Error(`Dependency ${dep} cannot execute on ${job.target.project.platform}`);
-      const plan=await host.call<{id:string}>('plan.create',{project:job.target.project,request:{projectId:job.target.project.id,title:`${job.target.name} suite`,goal:'Run code tests',cases:job.cases}});
+      const plan=await host.call<{id:string}>('plan.create',{project:job.target.project,request:{projectId:job.target.project.id,title:`${job.target.name} suite`,goal:'Run code tests',cases:job.cases}});signal?.throwIfAborted();
       let selectedIds=job.cases.map(c=>c.id);
       for(let retry=0;retry<=config.retries;retry++){
         signal?.throwIfAborted();
         reservation=await host.allocate({...job.target.device,platform:job.target.project.platform},signal!,config.allocationTimeoutMs);const device=reservation.device;
-        const report=await host.executeCode({planId:plan.id,deviceId:device.id,caseIds:selectedIds,scenarioId:job.target.scenarioId,captureNetwork:job.target.captureNetwork,captureVideo:job.target.captureVideo,restartApp:true,suiteTimeoutMs:config.suiteTimeoutMs,caseTimeoutMs:config.caseTimeoutMs,caseMaxActions:job.target.project.maxActions,agentCache:selection.agentCache},async(c,runtime)=>{
+        const report=await host.executeCode({planId:plan.id,deviceId:device.id,caseIds:selectedIds,scenarioId:job.target.scenarioId,captureNetwork:job.target.captureNetwork,captureVideo:job.target.captureVideo,restartApp:true,allocationTimeoutMs:config.allocationTimeoutMs,setupTimeoutMs:config.setupTimeoutMs,cleanupTimeoutMs:config.cleanupTimeoutMs,caseTimeoutMs:config.caseTimeoutMs,caseMaxActions:job.target.project.caseMaxActions,agentCache:selection.agentCache},async(c,runtime)=>{
           const definition=byId.get(c.id);if(!definition||c.codeHash!==definition.testCase.codeHash)throw new Error('Code test identity changed');
           if(!worker?.reusable){await worker?.close();worker=new CodeWorker({bundle,config:path.resolve(configFile),selection,variables,teardownTimeoutMs:config.teardownTimeoutMs,workerInfo:{workerId:crypto.randomUUID(),target:job.target.name}},runtime.workerOwnership);}
           await worker.execute(c.id,c.codeHash!,runtime,c.id===selectedIds.at(-1));

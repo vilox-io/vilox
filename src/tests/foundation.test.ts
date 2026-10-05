@@ -226,7 +226,7 @@ await test('test steps, attachments and worker console output share redacted att
 await test('code-suite action budgets apply to each test rather than being consumed by the preceding case',async()=>{
  const f=await fixture();try{
   const config=await codeConfig(f.root,`for(const name of ['first','second'])test(name,async({device,screen})=>{await device.back();await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});`);
-  await writeFile(config,(await readFile(config,'utf8')).replace("appId:'dev.example'","appId:'dev.example',maxActions:1"));
+  await writeFile(config,(await readFile(config,'utf8')).replace("appId:'dev.example'","appId:'dev.example',caseMaxActions:1"));
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(result.report.summary.passed,2);assert.equal(f.driver.backs,2);
  }finally{await f.close();}
 });
@@ -326,6 +326,6 @@ await test('120 dependency-ordered cases each receive a fresh action budget with
  const {VelaConfigSchema}=await import('../../packages/wright/dist/authoring/config.js');const configShape=VelaConfigSchema.parse({targets:[{name:'one',project:{id:'one',name:'One',platform:'android',appId:'dev.example'}}]});assert.equal(configShape.caseTimeoutMs,600000);assert.equal(configShape.suiteTimeoutMs,undefined);
  const f=await fixture();try{
   const config=await codeConfig(f.root,`for(let index=0;index<120;index++)test('case '+index,{id:'case_'+index,dependsOn:index?['case_'+(index-1)]:[]},async({device,screen})=>{await device.back();await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});`);
-  const source=await readFile(config,'utf8');await writeFile(config,source.replace("appId:'dev.example'","appId:'dev.example',maxActions:1"));const result=await runConfig(f.service,config);assert.equal(result.report.summary.passed,120);assert.equal(f.driver.backs,120);assert.equal(f.releases(),1);
+  const source=await readFile(config,'utf8');await writeFile(config,source.replace("appId:'dev.example'","appId:'dev.example',caseMaxActions:1"));const result=await runConfig(f.service,config);assert.equal(result.report.summary.passed,120);assert.equal(f.driver.backs,120);assert.equal(f.releases(),1);
  }finally{await f.close();}
 });

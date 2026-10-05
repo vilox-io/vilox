@@ -22,6 +22,8 @@ ${applicationOperations.map(operation=>`  vela device ${operation.cli}${operatio
   vela explore --file EXPLORATION.json [--home PATH]
   vela freeze --file FREEZE.json [--home PATH]
   vela run --plan PLAN_ID --device DEVICE_ID [--cases A,B] [--scenario ID] [--network] [--video]
+  Run budgets: --case-timeout-ms N --case-max-actions N --suite-timeout-ms N
+               --allocation-timeout-ms N --setup-timeout-ms N --cleanup-timeout-ms N
   vela regress --plan PLAN_ID --device DEVICE_ID --baseline REPORT_ID [run options]
   vela cleanup CLEANUP_ID
   vela cancel OPERATION_ID
@@ -62,6 +64,7 @@ export async function main(argv: string[]) {
       plan: {type: 'string'},
       device: {type: 'string'},
       'agent-cache':{type:'string'},
+      'case-timeout-ms':{type:'string'},'suite-timeout-ms':{type:'string'},'allocation-timeout-ms':{type:'string'},'setup-timeout-ms':{type:'string'},'cleanup-timeout-ms':{type:'string'},'case-max-actions':{type:'string'},
       trace:{type:'boolean'},
       expectations:{type:'string'},
       cases: {type: 'string'},
@@ -138,6 +141,7 @@ export async function main(argv: string[]) {
       const report: any = await service.call(command === 'run' ? 'run.execute' : 'regress.execute', {
         planId: values.plan,
         deviceId: values.device,agentCache:values['agent-cache'],
+        ...Object.fromEntries([['case-timeout-ms','caseTimeoutMs'],['suite-timeout-ms','suiteTimeoutMs'],['allocation-timeout-ms','allocationTimeoutMs'],['setup-timeout-ms','setupTimeoutMs'],['cleanup-timeout-ms','cleanupTimeoutMs'],['case-max-actions','caseMaxActions']].flatMap(([flag,key])=>values[flag as keyof typeof values]===undefined?[]:[[key,Number(values[flag as keyof typeof values])]])),
         caseIds: values.cases?.split(',').map(value => value.trim()).filter(Boolean),
         scenarioId: values.scenario,
         captureNetwork: values.network,

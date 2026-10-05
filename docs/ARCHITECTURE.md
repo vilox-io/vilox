@@ -147,9 +147,11 @@ Vela 自己拥有 Project/TestPlan/ExplorationTrace/RunAttempt/EvidenceBundle/Te
 
 ## 运行、证据与失败语义
 
-一次运行依次获取设备租约、Driver、可选 Network 和可选视频，最后反向清理。清理失败会写入 `RunAttempt.cleanup`，原有 passed 会降为 inconclusive。
+一次运行依次经过设备发现/租约、Driver 准备、App/Network/录像准备、逐 case 执行和反向清理。设备分配、setup、每个 case、用户 teardown 和原生 cleanup 使用独立预算。`suiteTimeoutMs` 默认不存在；显式设置后覆盖 setup 与 case 调度，但不会截断原生 cleanup。清理失败会写入 `RunAttempt.cleanup`，原有 passed 会降为 inconclusive。
 
 动作事件顺序为 `action_intent → action_completed`。Driver 明确拒绝时 blocked；派发结果不明时写 `action_failed` 和 `action_unknown`，剩余 case 不再执行。
+
+Network Worker 可以跨 case 复用，但断言视图不能复用上一 case 的流量：每个 case 在启动 App 前记录 flow、TLS failure 和 dropped 计数基线，检查只看到本 case 新增证据。最终 EvidenceBundle 仍保留整次 attempt 的完整网络归档。
 
 Store 只有 1.0 的当前 records/events schema，并用 SQLite `application_id` 拒绝其他或旧 workspace；截图、UI 树、视频和完整网络流放到 `artifacts/<attempt>/`。1.0 不读取或迁移旧 workspace。
 
@@ -161,7 +163,7 @@ Vela 的产品入口保持 `@vela/wright`；不照搬上游包布局，不把多
 
 会话操作以完整 observe/action/close 为单位串行。前一动作结果未知时，刷新观察不能解除操作阻止；需结束该会话。Driver 清理失败不会释放设备锁。调试、计划运行和探索共用 DeviceSession 资源所有者，成功关闭的资源不重复清理；失败资源保留给 `vela cleanup CLEANUP_ID` / `vela_cleanup` 重试。`workspace.state.pendingCleanup` 列出本进程持有的失败清理。会话资源清单和清理完成状态会持久化；进程退出不再自动解除机器级设备锁。`workspace.state.pendingRecovery` 列出遗留设备所有者与代理记录，用同一个 `vela cleanup LOCK_ID` 发起核对恢复。
 
-运行、suite 和探索共享操作登记：`vela status` / `workspace.state.activeOperations` 返回 ID 与 kind，`vela cancel OPERATION_ID` / `vela_cancel` 请求停止。suite 取消会传播到活动 run，并停止排队目标和重试。系统停止后续派发、等待在途原生调用结束再清理；阻塞的用户代码 Worker 有强制终止期限，强制终止不保证用户 afterEach 完成，但设备清理由宿主负责。会话关闭等待在途请求后才关闭 Store。
+运行、suite 和探索共享操作登记：`vela status` / `workspace.state.activeOperations` 返回 ID 与 kind，`vela cancel OPERATION_ID` / `vela_cancel` 请求停止。suite 取消会传播到活动 run，并停止排队目标和重试。每个原生 Driver 调用都进入 DeviceSession 队列；case 超时或取消只撤销调用方等待，队列中的调用仍计为在途工作，后续 case 不会与其重叠。阻塞的用户代码 Worker 有强制终止期限，强制终止不保证用户 afterEach 完成，但设备清理由宿主负责。会话关闭等待在途请求后才关闭 Store；若超过 cleanup 预算，租约保留并暴露 pendingCleanup。
 
 资源恢复按清理证据推进，不续跑中断用例。`DeviceLock` 同时核对设备、工作空间、进程退出和 session ID；活进程、PID 无法确认退出、归属不符均拒绝接管。代理在 ADB 分配反向端口前保存 allocating 意图；端口结果未落盘时保留未知状态，不枚举后猜一个端口删除。恢复设置前与删除映射前分别核对端口元组，发现他人替换时保留现状。
 
@@ -173,7 +175,7 @@ iOS WDA 冷恢复使用保存的单次认证 endpoint 请求 shutdown，并确�
 
 当前不会自动杀掉归属不明的 WDA/录像/网络进程，也不会把一个新 Driver 的 close 当作旧 Driver 已关闭。仍活动的 Driver、未知子进程终止、未知端口分配、恢复流程本身中途死亡留下的 guard、损坏或缺失的清单，都会保留阻止状态，需要后续平台级核验。仅用于保护原子归属记录更新的短期 mutex 与设备资源租约区分处理。
 
-fixture 属于 Wright 作者运行时，Device 不拥有业务 fixture。每次尝试建立独立依赖图，先校验再建立，`await use` 将生命周期贯穿 hooks/body/teardown。默认整段 teardown 预算 5 秒。Worker 负责用户代码清理，Service 负责原生资源；报告不混同两者，未知代码清理会停止后续用例和重试。
+fixture 属于 Wright 作者运行时，Device 不拥有业务 fixture。每次尝试建立独立依赖图，先校验再建立，`await use` 将生命周期贯穿 hooks/body/teardown。默认用户 teardown 预算 5 秒；它独立于 case 执行预算和宿主原生 cleanup 预算。Worker 负责用户代码清理，Service 负责原生资源；报告不混同两者，未知代码清理会停止后续用例和重试。
 
 观察投影对节点、字段和总体积设界限，并将截断标成不完整证据。独立 `ObservationReviewer` 只收到预声明期望、App 身份和当前观察，没有 actor 历史或动作权限。模型结论只用于显式 visual 检查，并记录模型方法、观察 ID、解释和用量。它不改写网络/业务规则，也不能把探索 done 变成通过。
 

@@ -1,3 +1,4 @@
+import {RunInputSchema} from './run-input.js';
 import {DeviceOperationSchema,systemOperations} from '@vela/device/integration';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -10,17 +11,7 @@ import {mcpResult} from './mcp-output.js';
 import {connectWorkspace} from './workspace-connection.js';
 
 const ProjectInputSchema = ProjectSchema.omit({updatedAt: true});
-const RunInput = {
-  caseTimeoutMs:z.number().int().min(1000).max(3600000).optional(),suiteTimeoutMs:z.number().int().min(10000).max(86400000).optional(),
-  agentCache:z.enum(['strict','fallback','off']).optional(),
-  planId: z.string().min(1),
-  deviceId: z.string().min(1),
-  caseIds: z.array(z.string().min(1)).optional(),
-  scenarioId: z.string().min(1).optional(),
-  captureNetwork: z.boolean().optional(),
-  captureVideo: z.boolean().optional(),
-  restartApp: z.boolean().optional(),
-};
+const RunInput=RunInputSchema.shape;
 
 export async function serveMcp(root: string) {
   const connection = await connectWorkspace(root);

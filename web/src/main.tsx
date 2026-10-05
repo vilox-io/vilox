@@ -15,7 +15,7 @@ type Workspace = {
 };
 type Device = {id: string; name: string; model?:string;osVersion?:string;platform: string; kind: string; status: string};
 
-const initialProject = {id: 'vela-demo-android', name: 'Vela Demo Android', appId: 'dev.vela.demo', platform: 'android', fixtureRoots: [], secretEnv: {}, maxActions: 40, timeoutSeconds: 600};
+const initialProject = {id: 'vela-demo-android', name: 'Vela Demo Android', appId: 'dev.vela.demo', platform: 'android', fixtureRoots: [], secretEnv: {}, caseMaxActions:40,caseTimeoutMs:600000};
 
 function Json({value}: {value: unknown}) {
   return <pre className="json">{JSON.stringify(value, null, 2)}</pre>;

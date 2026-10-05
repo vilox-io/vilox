@@ -47,12 +47,12 @@ class FakeTraffic implements TrafficProvider {
   async close() { this.closed++; }
 }
 const profile = new WrightCorePolicy();
-const project = ProjectSchema.parse({id: 'core_android', name: 'Core App', appId: 'com.example.demo', platform: 'android', maxActions: 10, timeoutSeconds: 60, updatedAt: now()});
+const project = ProjectSchema.parse({id: 'core_android', name: 'Core App', appId: 'com.example.demo', platform:'android',caseMaxActions:10,caseTimeoutMs:60000, updatedAt: now()});
 function plan(action: any, check: any) {
   return TestPlanSchema.parse({id: 'plan_one', requestId: 'request_one', projectId: project.id, project: {appId: project.appId, platform: project.platform, profileId: project.profileId}, title: 'Plan', sourceHash: 'a'.repeat(64), createdAt: now(), cases: [{id: 'case_one', title: 'Case', goal: 'Goal', preconditions: [], constraints: [], unresolved: [], sourceIds: [], steps: [{id: 'step_one', title: 'Step', action}], checks: [check]}]});
 }
 function spec(testPlan: ReturnType<typeof plan>, network = false) {
-  return RunSpecSchema.parse({id: 'run_one', projectId: project.id, planId: testPlan.id, caseIds: testPlan.cases.map(testCase => testCase.id), deviceId: device.id, appId: project.appId, platform: 'android', captureNetwork: network, restartApp: true, captureVideo: false, timeoutMs: 60000, maxActions: 10, createdAt: now()});
+  return RunSpecSchema.parse({id: 'run_one', projectId: project.id, planId: testPlan.id, caseIds: testPlan.cases.map(testCase => testCase.id), deviceId: device.id, appId: project.appId, platform: 'android', captureNetwork: network, restartApp: true, captureVideo: false, suiteTimeoutMs: 60000, caseMaxActions: 10, createdAt: now()});
 }
 async function workspace() { const root = await mkdtemp(path.join(os.tmpdir(), 'vela-run-')); const store = new Store(root); await store.init(); return {root, store}; }
 
@@ -149,6 +149,15 @@ await test('incomplete network evidence cannot produce a passing verdict', async
     assert.equal(evidence.completeness.network, 'partial');
     assert.equal(traffic.started, 1); assert.equal(traffic.closed, 1);
   } finally { store.close(); await rm(root, {recursive: true, force: true}); }
+});
+
+await test('network assertions are scoped to each case instead of reusing a previous case flow',async()=>{
+  const {root,store}=await workspace(),driver=new FakeDriver(),devices=new FakeDevices(driver),flow={id:'flow_one',scenarioId:'scenario',method:'GET',url:'https://api.example.test/items',startedAt:now(),endedAt:now(),status:200,complete:true};let snapshots=0;
+  const traffic:TrafficProvider={start:async()=>{},close:async()=>{},snapshot:async()=>({flows:++snapshots>=2?[flow]:[],inflight:0,droppedFlows:0,observedRequestsComplete:true})};
+  const first=plan({type:'observe',screenshot:false,tree:true},{id:'first_network',kind:'network_count',description:'first case sees one request',target:'api.example.test/items',expected:1,operator:'equals'});
+  const testPlan=TestPlanSchema.parse({...first,cases:[first.cases[0]!,{...first.cases[0]!,id:'case_two',checks:[{...first.cases[0]!.checks[0]!,id:'second_network',description:'second case starts with no request',expected:0}]}]});
+  try{const report=await new RunCoordinator(store,profile,{deviceAllocator:devices,trafficFactory:()=>traffic}).run(spec(testPlan,true),project,testPlan);assert.deepEqual(report.caseResults.map(result=>result.verdict),['passed','passed']);}
+  finally{store.close();await rm(root,{recursive:true,force:true});}
 });
 
 await test('Harmony waits for observed focus after one acknowledged click without redispatching input',async()=>{

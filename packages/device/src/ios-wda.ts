@@ -169,6 +169,7 @@ export class IosDriver implements Driver{
   }finally{budget.close();}
  }
  private async connect(){if(!this.transport)try{this.transport=await this.factory(this.device);}catch(error){if(error instanceof WdaStartupError)this.transport=error.transport;throw error;}}
+ async prepare(){await this.connect();await this.transport!.call('GET','/status');}
  private async controlSession(){
   await this.connect();
   if(!this.session){const created=await this.transport!.call('POST','/session',{capabilities:{alwaysMatch:{shouldTerminateApp:false}}});this.session=created.sessionId??created.value?.sessionId;if(!this.session)throw Error('iOS control session was not established');}

@@ -1,3 +1,4 @@
+import {RunInputSchema} from './run-input.js';
 import {exportReport} from './report-export.js';
 import {reportTrace} from './report-trace.js';
 import {DeviceOperationSchema,deviceOperation,describeSystemOperations} from '@vela/device/integration';
@@ -30,20 +31,7 @@ import {GoTrafficProvider} from './traffic-provider.js';
 
 const ProjectInputSchema = ProjectSchema.omit({updatedAt: true});
 const PlanCreateSchema = z.object({project: ProjectInputSchema.optional(), request: TestRequestInputSchema}).strict();
-const RunInputSchema = z.object({
-  planId: z.string().min(1),
-  deviceId: z.string().min(1),
-  caseIds: z.array(z.string().min(1)).optional(),
-  scenarioId: z.string().min(1).optional(),
-  captureNetwork: z.boolean().optional(),
-  captureVideo: z.boolean().default(false),
-  restartApp: z.boolean().default(true),
-  suiteTimeoutMs:z.number().int().min(10000).max(86400000).optional(),
-  caseTimeoutMs:z.number().int().min(1000).max(3600000).optional(),
-  agentCache:z.enum(['strict','fallback','off']).optional(),
-  caseMaxActions:z.number().int().min(1).max(200).optional(),
-  baselineReportId: z.string().min(1).optional(),
-}).strict();
+
 
 interface DebugSession {
   id: string;
@@ -151,11 +139,11 @@ export class Service {
       captureNetwork: value.captureNetwork ?? Boolean(scenario),
       captureVideo: value.captureVideo,
       restartApp: value.restartApp,
-      timeoutMs: value.suiteTimeoutMs,
-      caseTimeoutMs:value.caseTimeoutMs??project.timeoutSeconds*1000,
+      suiteTimeoutMs: value.suiteTimeoutMs,
+      allocationTimeoutMs:value.allocationTimeoutMs,setupTimeoutMs:value.setupTimeoutMs,cleanupTimeoutMs:value.cleanupTimeoutMs,
+      caseTimeoutMs:value.caseTimeoutMs??project.caseTimeoutMs,
       agentCache:value.agentCache,
-      caseMaxActions:value.caseMaxActions??project.maxActions,
-      maxActions:(value.caseMaxActions??project.maxActions)*(value.caseIds?.length??plan.cases.length),
+      caseMaxActions:value.caseMaxActions??project.caseMaxActions,
       createdAt: new Date().toISOString(),
     });
     const profile = this.profiles.profileFor(project.profileId);

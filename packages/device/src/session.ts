@@ -39,25 +39,31 @@ export class DeviceSession {
   private readonly queue=new SessionQueue();
   private readonly resources=new Map<string,()=>Promise<void>>();
   private readonly references=new Map<string,string>();
+  private admitted=0;
+  private tracked?:Driver;
   private constructor(readonly driver:Driver,private readonly release:()=>Promise<void>,private readonly store:DeviceLeaseStore,readonly id:string,private readonly nativeProcesses:Map<string,()=>Promise<void>>){
     this.resources.set('driver',async()=>{await driver.close?.();});
   }
   static async acquire(allocator:DeviceAllocator,store:DeviceLeaseStore,device:Device,options:{signal?:AbortSignal;reservation?:DeviceReservation}={}){
     const claim=options.reservation?.claim(device.id);
     const sessionId=claim?.sessionId??id('session'),release=claim?.release??await allocator.acquire(store,device.id,sessionId,options.signal);
+    if(options.signal?.aborted){await release();throw options.signal.reason;}
     let session:DeviceSession|undefined;const nativeProcesses=new Map<string,()=>Promise<void>>();
     try{session=new DeviceSession(allocator.open(device,{store,sessionId,deviceId:device.id,retainProcess:async(reference,cleanup)=>{nativeProcesses.set(reference,cleanup);if(!session)throw new Error('Device owner is not initialized');await session.persist();}}),release,store,sessionId,nativeProcesses);await session.persist();return session;}
     catch(error){if(session)await session.close();else await release();throw error;}
   }
   get ownership():DeviceOwnership{return{store:this.store,sessionId:this.id,deviceId:this.driver.device.id,retainProcess:async(reference,cleanup)=>{this.nativeProcesses.set(reference,cleanup);await this.persist();}};}
-  run<T>(operation:()=>Promise<T>){return this.queue.run(operation);}
+  get pendingWork(){return this.admitted;}
+  /** Root calls are queued; the native method keeps its original receiver so nested calls do not queue recursively. */
+  get trackedDriver():Driver{return this.tracked??=new Proxy(this.driver,{get:(target,key)=>{const value=Reflect.get(target,key);return typeof value==='function'?(...args:unknown[])=>this.run(async()=>Reflect.apply(value,target,args)):value;}});}
+  run<T>(operation:()=>Promise<T>){this.admitted++;return this.queue.run(operation).finally(()=>{this.admitted--;});}
   private persist(){return this.store.put('device-sessions',this.id,{id:this.id,device:this.driver.device,ownerPid:process.pid,resources:[...[...this.resources.keys()].map(name=>({name,reference:this.references.get(name)})),...[...this.nativeProcesses.keys()].map(reference=>({name:'native-process',reference}))],updatedAt:new Date().toISOString()});}
   async addCleanup(name:string,cleanup:()=>Promise<void>,reference?:string){
     if(this.resources.has(name))throw new Error(`Resource already owned: ${name}`);
     this.resources.set(name,cleanup);if(reference)this.references.set(name,reference);await this.persist();
   }
-  close(){
-    return this.queue.close(async()=>{
+  close(options:{timeoutMs?:number}={}){
+    const closing=this.queue.close(async()=>{
       const errors:unknown[]=[];
       for(const [name,cleanup] of [...this.resources].reverse()){
         try{await cleanup();this.resources.delete(name);await this.persist();}catch(error){errors.push(error);}
@@ -67,5 +73,7 @@ export class DeviceSession {
       await this.persist();
       await this.release();
     });
+    const timeoutMs=options.timeoutMs??30000;
+    return new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>reject(Object.assign(new Error(`Device cleanup exceeded ${timeoutMs} ms; ownership retained until native work and cleanup settle`),{code:'CLEANUP_TIMEOUT'})),timeoutMs);closing.then(()=>{clearTimeout(timer);resolve();},error=>{clearTimeout(timer);reject(error);});});
   }
 }

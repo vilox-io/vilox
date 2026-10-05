@@ -45,6 +45,7 @@ export class HarmonyDriver implements Driver {
  constructor(readonly device:Device,private controlFactory:(device:Device)=>HarmonyControl=defaultHarmonyControl){
   this.control=controlFactory(device);
  }
+ async prepare(){await this.control.ready();}
  async close(){await this.control.close();}
  async reconnect(appId:string){await this.close();this.control=this.controlFactory(this.device);await this.launch(appId);}
  private shell(args:string[],timeout?:number){return harmonyShell(this.device.id,args,timeout);}

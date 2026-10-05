@@ -37,8 +37,8 @@ export const ProjectSchema = z.object({
     moduleCommits: z.record(z.string(), z.string()),
     failedModules: z.record(z.string(), z.string()),
   }).strict().optional(),
-  maxActions: z.number().int().min(1).max(200).default(40),
-  timeoutSeconds: z.number().int().min(10).max(3600).default(600),
+  caseMaxActions: z.number().int().min(1).max(200).default(40),
+  caseTimeoutMs:z.number().int().min(1000).max(3600000).default(600000),
   updatedAt: Timestamp,
 }).strict();
 export type Project = z.infer<typeof ProjectSchema>;
@@ -354,11 +354,13 @@ export const RunSpecSchema = z.object({
   captureNetwork: z.boolean().default(false),
   restartApp: z.boolean().default(true),
   captureVideo: z.boolean().default(false),
-  timeoutMs: z.number().int().min(10000).max(86400000).optional(),
+  suiteTimeoutMs:z.number().int().min(1000).max(86400000).optional(),
+  allocationTimeoutMs:z.number().int().min(100).max(600000).default(30000),
+  setupTimeoutMs:z.number().int().min(100).max(600000).default(120000),
+  cleanupTimeoutMs:z.number().int().min(100).max(600000).default(30000),
   caseTimeoutMs:z.number().int().min(1000).max(3600000).default(600000),
   agentCache:z.enum(['strict','fallback','off']).optional(),
-  caseMaxActions:z.number().int().min(1).max(200).optional(),
-  maxActions: z.number().int().min(1).max(1000000),
+  caseMaxActions:z.number().int().min(1).max(200).default(40),
   createdAt: Timestamp,
 }).strict();
 export type RunSpec = z.infer<typeof RunSpecSchema>;

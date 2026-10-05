@@ -76,7 +76,7 @@ base('打开详情并检查布局', async ({agent, screen}) => {
 
 配置 `inputs: ['fixtures/data.json', 'helpers/lazy.mjs']` 声明运行期加载的文件；未声明的 lazy 模块会被拒绝，inputs 当前是文件路径列表，不解释 glob。收集后改 helper、配置或声明输入会使执行失败，而不是运行新代码。
 
-`caseTimeoutMs` 是每个用例的时间预算（默认 600000），`suiteTimeoutMs` 是可选整套预算（默认不设硬上限），`allocationTimeoutMs` 是设备排队预算；`teardownTimeoutMs` 单独限制清理。action budget 按用例计算。`fullyParallel: true` 调度无依赖用例到不同空闲设备；同一设备始终只有一个所有者。
+`caseTimeoutMs` 是每个用例的时间预算（默认 600000），`caseMaxActions` 是每个用例的动作预算（默认 40）；两者在重试时完整重置。`suiteTimeoutMs` 是可选整套保险丝，默认不设硬上限。`allocationTimeoutMs`、`setupTimeoutMs`、`cleanupTimeoutMs` 分别限制设备获取、Driver/Network/录像准备和宿主原生清理等待；`teardownTimeoutMs` 只限制用户 fixture 清理。`fullyParallel: true` 调度无依赖用例到不同空闲设备；同一设备始终只有一个所有者。超时后仍在执行的原生调用继续占有设备，确认结束和清理后才释放。
 
 ```ts
 test('带证据的流程', async ({screen, testInfo}) => {

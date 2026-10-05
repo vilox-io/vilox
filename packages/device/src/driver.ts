@@ -6,6 +6,7 @@ import type {Action,Device,Observation,CaptureSink} from './contracts.js';
 /** The only platform boundary Vela's automation core uses. */
 export interface Driver{
   device:Device;
+  prepare?():Promise<void>;
   readonly validatesCurrentContext?:true;
   readonly requiresLaunchForSession?:boolean;
   webview?(appId:string,action:WebViewAction):Promise<unknown>;
