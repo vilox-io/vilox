@@ -42,6 +42,9 @@ npm run benchmark:timeline -- \
 Snapshot sources may finish their final admitted native capture after the
 requested duration. The report preserves the actual timestamps instead of
 claiming the configured cadence was achieved.
+The frame cap spreads samples across the requested duration, including a fresh
+final frame. Results from the earlier implementation, which stopped at the cap,
+do not measure an equivalent observation window.
 
 `benchmark:replay` is a deterministic engine benchmark for Agent trace reuse.
 It records one semantic trace, proves a strict replay dispatches the same

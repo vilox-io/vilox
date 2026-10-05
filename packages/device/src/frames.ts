@@ -7,7 +7,7 @@ export interface DeviceFrame {
 }
 
 export interface FrameRequest {
-  /** Resolve only with a frame newer than this source-local sequence. */
+  /** Resolve after this sequence; omission waits for a frame received after the call. */
   afterSequence?:number;
   timeoutMs?:number;
   signal?:AbortSignal;
@@ -47,18 +47,22 @@ export class SnapshotFrameSource implements DeviceFrameSource {
   next(request:FrameRequest={}):Promise<DeviceFrame>{
     if(this.closing)return Promise.reject(new Error('Snapshot frame source is closed'));
     if(request.signal?.aborted)return Promise.reject(request.signal.reason??new Error('Frame request aborted'));
-    const after=request.afterSequence??0;
+    const after=request.afterSequence??this.sequence;
     if(!Number.isSafeInteger(after)||after<0||after>this.sequence)return Promise.reject(new Error('Frame sequence does not belong to this source'));
-    if(this.current&&this.current.sequence>after)return Promise.resolve(this.current);
     const timeoutMs=request.timeoutMs??3000;
     if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)return Promise.reject(new Error('Frame timeout must be from 1 to 30000 ms'));
+    if(this.current&&this.current.sequence>after)return Promise.resolve(this.current);
+    const deadline=performance.now()+timeoutMs;
     const operation=this.tail.then(async()=>{
       if(this.closing)throw new Error('Snapshot frame source is closed');
-      if(this.current&&this.current.sequence>after)return this.current;
-      const started=this.now(),captured=await this.capture();
-      if(captured.mimeType==='image/png'&&(captured.bytes.length<24||captured.bytes.toString('hex',0,8)!=='89504e470d0a1a0a')||captured.mimeType==='image/jpeg'&&(captured.bytes.length<4||captured.bytes[0]!==0xff||captured.bytes[1]!==0xd8||captured.bytes.at(-2)!==0xff||captured.bytes.at(-1)!==0xd9))throw new Error('Snapshot frame bytes do not match their declared image type');
-      if(this.now()-started>timeoutMs)throw new Error(`Snapshot capture exceeded ${timeoutMs} ms`);
       request.signal?.throwIfAborted();
+      if(performance.now()>=deadline)throw new Error('Snapshot capture deadline reached in queue');
+      if(this.current&&this.current.sequence>after)return this.current;
+      const captured=await this.capture();
+      if(captured.mimeType==='image/png'&&(captured.bytes.length<24||captured.bytes.toString('hex',0,8)!=='89504e470d0a1a0a')||captured.mimeType==='image/jpeg'&&(captured.bytes.length<4||captured.bytes[0]!==0xff||captured.bytes[1]!==0xd8||captured.bytes.at(-2)!==0xff||captured.bytes.at(-1)!==0xd9))throw new Error('Snapshot frame bytes do not match their declared image type');
+      if(performance.now()>deadline)throw new Error(`Snapshot capture exceeded ${timeoutMs} ms`);
+      request.signal?.throwIfAborted();
+      if(this.closing)throw new Error('Snapshot frame source is closed');
       return this.current={sequence:++this.sequence,receivedAt:new Date(this.now()).toISOString(),mimeType:captured.mimeType,bytes:captured.bytes};
     });
     this.tail=operation.then(()=>undefined,()=>undefined);return operation;
@@ -106,7 +110,6 @@ export class MjpegMultipartDecoder {
 interface MjpegDependencies {
   fetch?:typeof fetch;
   now?:()=>number;
-  reconnectDelayMs?:number;
   onClose?:()=>void;
 }
 
@@ -116,7 +119,6 @@ export class MjpegFrameSource implements DeviceFrameSource {
   readonly mode='continuous' as const;
   private readonly request:typeof fetch;
   private readonly now:()=>number;
-  private readonly reconnectDelayMs:number;
   private readonly onClose?:()=>void;
   private controller?:AbortController;
   private runPromise?:Promise<void>;
@@ -132,7 +134,6 @@ export class MjpegFrameSource implements DeviceFrameSource {
     if(parsed.protocol!=='http:'||parsed.hostname!=='127.0.0.1'||!parsed.port||parsed.username||parsed.password||parsed.hash)throw new Error('MJPEG source must use an explicit loopback HTTP port');
     this.request=dependencies.fetch??fetch;
     this.now=dependencies.now??Date.now;
-    this.reconnectDelayMs=dependencies.reconnectDelayMs??250;
     this.onClose=dependencies.onClose;
   }
 
@@ -141,7 +142,8 @@ export class MjpegFrameSource implements DeviceFrameSource {
   next(request:FrameRequest={}):Promise<DeviceFrame>{
     if(this.closed)return Promise.reject(new Error('MJPEG frame source is closed'));
     if(request.signal?.aborted)return Promise.reject(request.signal.reason??new Error('Frame request aborted'));
-    const after=request.afterSequence??0;
+    if(this.lastError)return Promise.reject(this.lastError);
+    const after=request.afterSequence??this.sequence;
     if(!Number.isSafeInteger(after)||after<0||after>this.sequence)return Promise.reject(new Error('Frame sequence does not belong to this source'));
     const timeoutMs=request.timeoutMs??3000;
     if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)return Promise.reject(new Error('Frame timeout must be from 1 to 30000 ms'));
@@ -153,9 +155,9 @@ export class MjpegFrameSource implements DeviceFrameSource {
         if(settled)return;settled=true;clearTimeout(timer);this.changed.delete(check);request.signal?.removeEventListener('abort',aborted);
         if(error)reject(error);else resolve(frame!);
       };
-      const check=()=>{if(this.closed)finish(new Error('MJPEG frame source is closed'));else if(this.current&&this.current.sequence>after)finish(undefined,this.current);};
+      const check=()=>{if(this.closed)finish(new Error('MJPEG frame source is closed'));else if(this.lastError)finish(this.lastError);else if(this.current&&this.current.sequence>after)finish(undefined,this.current);};
       const aborted=()=>finish(request.signal?.reason??new Error('Frame request aborted'));
-      const timer=setTimeout(()=>finish(new Error(`No fresh MJPEG frame arrived within ${timeoutMs} ms${this.lastError?'; stream reconnecting':''}`)),timeoutMs);
+      const timer=setTimeout(()=>finish(new Error(`No fresh MJPEG frame arrived within ${timeoutMs} ms`)),timeoutMs);
       this.changed.add(check);request.signal?.addEventListener('abort',aborted,{once:true});
       if(request.signal?.aborted)aborted();else check();
     });
@@ -174,18 +176,22 @@ export class MjpegFrameSource implements DeviceFrameSource {
   }
 
   private async run(signal:AbortSignal){
-    while(!this.closed&&!signal.aborted){
-      try{
-        const response=await this.request(this.url,{signal,cache:'no-store'});
-        if(!response.ok||!response.body||!/^multipart\/x-mixed-replace\b/i.test(response.headers.get('content-type')??''))throw new Error('MJPEG listener returned an invalid stream response');
+    try{
+        const response=await this.request(this.url,{signal,cache:'no-store',redirect:'error'});
+        if(!response.ok||!response.body||!/^multipart\/x-mixed-replace\b/i.test(response.headers.get('content-type')??'')){
+          await response.body?.cancel();throw new Error('MJPEG listener returned an invalid stream response');
+        }
         const decoder=new MjpegMultipartDecoder();
         for await(const chunk of response.body as unknown as AsyncIterable<Uint8Array>){
           if(this.closed||signal.aborted)break;
           for(const frame of decoder.push(chunk))this.publish(frame);
         }
-        if(!this.closed&&!signal.aborted)this.lastError=new Error('MJPEG stream ended');
-      }catch(error){if(this.closed||signal.aborted)break;this.lastError=error;}
-      if(!this.closed&&!signal.aborted)await new Promise<void>(resolve=>{let timer:ReturnType<typeof setTimeout>;const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',aborted);resolve();};const aborted=()=>done();timer=setTimeout(done,this.reconnectDelayMs);signal.addEventListener('abort',aborted,{once:true});});
+        if(!this.closed&&!signal.aborted)throw new Error('MJPEG stream ended');
+    }catch(error){
+      if(!this.closed){
+        this.current=undefined;this.lastError=new Error('MJPEG stream failed; open a new frame source',{cause:error});
+        for(const notify of [...this.changed])notify();
+      }
     }
   }
 

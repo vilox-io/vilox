@@ -1,11 +1,10 @@
 # Device-helper source provenance
 
-The current helper transport and lifecycle are Vela source built directly on
-documented Android `AccessibilityService` and `LocalServerSocket` APIs. Collector
-revision 27 replaced the earlier newline-framed service with the independently
-implemented `DeviceEndpoint`: 32-bit big-endian length framing, fixed client concurrency,
-one serialized native-operation executor, peer-UID restriction, bounded payloads
-and explicit close/rebind ownership. The host and helper use only this framing;
+Collector revision 27 introduced Vela's `DeviceEndpoint` using Android
+`LocalServerSocket`: 32-bit big-endian length framing, at most two admitted
+clients with no waiting queue, peer-UID restriction, bounded payloads and a
+socket deadline. `TreeService` retains one process-wide native-operation lane
+across service reconnects. The host and helper use only length framing;
 there is no compatibility path for the former transport.
 
 The only snapshot collector is the pinned Apache-2.0 ARTEMIS adaptation in
@@ -15,11 +14,17 @@ password/text normalization, action outcome classification and resource
 lifecycle. Android platform APIs and `org.json` are the only runtime
 dependencies beyond the retained ARTEMIS source.
 
-Before collector revision 27, private repository history contained a transport
-and initial redaction implementation adapted from the company-internal GoblinX
-repository. Those files are not the current implementation. A public source
-release must be produced from the current reviewed source snapshot rather than
-publishing the private Git history that contains the replaced code.
+The original service and text serialization were adapted from the internal
+GoblinX repository at `6f5525c126b3331bcbb6bceef3244bae223ccfa3`:
+
+- devicekit/android/app/src/main/java/com/bilibili/goblinx/ViewTreeSerializer.kt
+- devicekit/android/app/src/main/java/com/bilibili/goblinx/ViewTreeAccessibilityService.kt
+
+Replacing the socket transport does not establish that every retained service,
+dispatch or text-normalization fragment has been independently replaced or
+cleared for redistribution. Current-source provenance review or owner permission
+is still required before public distribution. Exporting a snapshot omits old
+Git history but does not by itself resolve the provenance of retained code.
 
 See `agents/android/PROVENANCE.md`, `third_party/source-lock.json` and the pinned
 ARTEMIS license for the collector provenance.

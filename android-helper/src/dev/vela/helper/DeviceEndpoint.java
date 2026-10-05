@@ -9,10 +9,11 @@ import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
@@ -45,14 +46,15 @@ final class DeviceEndpoint implements AutoCloseable {
     synchronized void start() {
         if (running) return;
         running = true;
-        clientPool = (ThreadPoolExecutor)Executors.newFixedThreadPool(2, runnable -> {
+        clientPool = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), runnable -> {
             Thread thread = new Thread(runnable, "vela-endpoint-client");
             thread.setDaemon(true);
             return thread;
         });
-        watchdog = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        ScheduledThreadPoolExecutor deadlines = new ScheduledThreadPoolExecutor(1, runnable -> {
             Thread thread = new Thread(runnable, "vela-endpoint-watchdog");thread.setDaemon(true);return thread;
         });
+        deadlines.setRemoveOnCancelPolicy(true);watchdog=deadlines;
         final ThreadPoolExecutor pool = clientPool;final ScheduledExecutorService timer=watchdog;
         acceptThread = new Thread(() -> accept(pool,timer), "vela-endpoint-accept");
         acceptThread.setDaemon(true);
@@ -131,6 +133,8 @@ final class DeviceEndpoint implements AutoCloseable {
         Thread thread = acceptThread;
         if (thread != null && thread != Thread.currentThread()) try { thread.join(1000); }
         catch (InterruptedException error) { Thread.currentThread().interrupt(); }
+        if (thread != null && thread != Thread.currentThread() && thread.isAlive())
+            throw new IllegalStateException("ENDPOINT_CLOSE_UNCONFIRMED");
         server = null; acceptThread = null; clientPool = null;watchdog = null;
     }
 }

@@ -76,13 +76,16 @@ base('打开详情并检查布局', async ({agent, screen}) => {
 
 `agent.watch(instruction, schema, {durationMs, intervalMs, maxFrames})` 对一个有界时间窗口做结构化观察。Android 和 HarmonyOS 使用可信截图采样，iOS 使用本地 WDA MJPEG 新鲜帧流；事件会记录实际来源、源内单调序号、主机收帧时间、图像 hash 和采样间隔。重复像素只向模型发送一次图片，但保留每个采样点；最终语义树在窗口结束后另行采集。开始/结束 App 身份相同只用于括住窗口，不能证明所有中间帧都属于目标 App。该 API 同样没有动作权限且不产生 verdict，返回值会在代码 Worker 内再次用原始 Zod schema 校验。
 
+`durationMs` 从第一张帧开始计时，`maxFrames` 控制整个窗口的采样数量；数量不足以覆盖指定间隔时自动拉开采样点，并保留窗口末尾的新鲜帧。它不会在提前收满帧后宣称已观察完整时长。原生快照会等待已发起采集完成，实际结束时间可能晚于指定时长。流中断或取消会失败并清理帧源，不把不完整窗口交给 insight 模型判断。
+
 ```ts
 const transition = await agent.watch(
   '判断加载指示器是否消失，并读取最后可见的状态',
   z.object({spinnerDisappeared: z.boolean(), finalStatus: z.string().nullable()}),
   {durationMs: 2500, intervalMs: 500, maxFrames: 6},
 );
-await expect(screen.getByText(transition.finalStatus ?? 'Ready')).toBeVisible();
+if (transition.finalStatus === null) throw new Error('最后状态不可读取');
+await expect(screen.getByText('Ready')).toBeVisible();
 ```
 
 `agent.waitFor(expectation, {timeoutMs, intervalMs})` 在预算内反复获取新 observation，并让 reviewer 独立复核同一预声明期望。它只在一次复核返回 passed 时结束；到期保留最后一次 failed 或 inconclusive 结果和对应 observation，不使用 actor 历史，也不重复设备动作。

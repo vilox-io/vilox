@@ -131,11 +131,11 @@ git diff --check
 ## 公开发布门槛
 
 ARTEMIS 与 WebDriverAgent 的固定来源、许可证、哈希和 Vela 改动说明已纳入
-仓库与 staging 校验。Android collector revision 27 已用当前 Vela
-`DeviceEndpoint` 替换早期内部来源的传输实现；公开源代码应从当前审核快照导出，
-不能连同仍含被替换代码的私有 Git 历史发布。公开二进制还必须使用发布者自己的
-发行签名，开发 keystore 与本机验收 APK 不是发行凭据。构建成功本身不证明这些
-发布步骤已经完成。
+仓库与 staging 校验。Android collector revision 27 替换了 socket 传输，但
+`TreeService` 和文本归一化仍保留历史演化代码；需继续逐段核实来源或取得所有者
+授权，不能据此宣称当前源码已满足公开分发条件。导出源码快照只能隔离旧 Git
+历史，不能自动解决保留代码的来源。公开二进制还需发行签名；开发 keystore 和
+模拟器验收不证明公开发行已完成。
 
 
 ## 当前底座验收入口
