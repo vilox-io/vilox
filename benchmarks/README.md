@@ -23,3 +23,22 @@ Use the configured DevEco HDC through `VELA_HDC_PATH` or `--hdc-path`. Do not
 compare numbers from different App builds, host hardware, device/OS versions,
 capture options or warm-up rules. This measures Device observation, not model
 task success.
+
+`benchmark:timeline` measures the device-evidence portion of `agent.watch` with
+the same owned Driver lifecycle used by a run. It reports the declared source
+mode, requested and actual window duration, selected/unique frame counts,
+frame intervals, observed frame rate, bytes and cleanup evidence. It does not
+call an insight model and therefore does not report model accuracy or cost.
+
+```sh
+npm run benchmark:timeline -- \
+  --target android=emulator-5560 \
+  --target ios=C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4 \
+  --target harmony=127.0.0.1:5555 \
+  --app-id dev.vela.demo --rounds 5 --duration 2500 --interval 500 --frames 6 \
+  --output vela-timeline-benchmark.json
+```
+
+Snapshot sources may finish their final admitted native capture after the
+requested duration. The report preserves the actual timestamps instead of
+claiming the configured cadence was achieved.
