@@ -538,11 +538,15 @@ export class CaseExecutor {
     const needsNetwork = checks.some(check => this.verdicts.needsNetwork(check));
     const network = needsNetwork&&this.traffic ? await withAbort(this.traffic.snapshot(),this.signal) : undefined;
     let visualObservation = observation;
-    if (checks.some(check => check.kind === 'visual')) visualObservation = await this.observe({screenshot: true, tree: true});
+    if (checks.some(check => check.kind === 'visual'&&check.timeoutMs===undefined)) visualObservation = await this.observe({screenshot: true, tree: true});
     const results: CheckResult[] = [];let current=visualObservation;
     for (const check of checks) {
       if (check.window?.afterCheckId && !existing.has(check.window.afterCheckId)) {
         results.push({checkId: check.id, verdict: 'blocked', description: check.description, expected: check.expected, evidenceIds: [], reason: `Missing anchor check ${check.window.afterCheckId}`});
+      } else if(check.kind==='visual'&&check.timeoutMs!==undefined){
+        const end=Math.min(deadline,Date.now()+check.timeoutMs);let result:CheckResult;
+        while(true){current=await this.observe({screenshot:true,tree:true});result=await this.reviewObservation(check,current,Math.min(deadline,end));if(result.verdict==='passed'||Date.now()>=end)break;await pause(Math.min(check.pollIntervalMs??3000,Math.max(0,end-Date.now())),undefined,{signal:this.signal});}
+        results.push(result);
       } else if(check.kind==='visual'){
         results.push(await this.reviewObservation(check,visualObservation,deadline));
       } else if(check.kind==='ui_locator'&&(check.timeoutMs??0)>0){

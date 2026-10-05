@@ -153,6 +153,7 @@ export const CheckSchema = z.object({
   elementState: z.enum(['enabled', 'visible', 'selected', 'checked', 'focused', 'editable']).optional(),
   locatorProperty: z.enum(['present', 'visible', 'enabled', 'selected', 'checked', 'focused', 'editable', 'text', 'value', 'count']).optional(),
   timeoutMs: z.number().int().min(0).max(30000).optional(),
+  pollIntervalMs:z.number().int().min(100).max(10000).optional(),
   textSource: z.enum(['text', 'description', 'either']).default('either'),
   geometry: z.object({
     relativeTo: LocatorSchema,
@@ -186,7 +187,8 @@ export const CheckSchema = z.object({
   if (check.kind === 'ui_element' && check.expected !== undefined && typeof check.expected !== 'boolean') context.addIssue({code: 'custom', path: ['expected'], message: 'Element checks require a boolean expected value'});
   if (check.kind === 'ui_locator' && (!check.elementSelector || !check.locatorProperty)) context.addIssue({code: 'custom', message: 'Locator checks require a locator and property'});
   if (check.kind !== 'ui_locator' && check.locatorProperty) context.addIssue({code: 'custom', path: ['locatorProperty'], message: 'Only locator checks accept locatorProperty'});
-  if (check.kind !== 'ui_locator' && check.timeoutMs !== undefined) context.addIssue({code: 'custom', path: ['timeoutMs'], message: 'Only locator checks accept an assertion timeout'});
+  if (!['ui_locator','visual'].includes(check.kind) && check.timeoutMs !== undefined) context.addIssue({code: 'custom', path: ['timeoutMs'], message: 'Only locator and visual checks accept an assertion timeout'});
+  if(check.pollIntervalMs!==undefined&&(check.kind!=='visual'||check.timeoutMs===undefined))context.addIssue({code:'custom',path:['pollIntervalMs'],message:'Polling applies only to a timed visual check'});
   if (check.kind === 'ui_locator' && ['present','visible','enabled','selected','checked','focused','editable'].includes(check.locatorProperty ?? '') && typeof check.expected !== 'boolean') context.addIssue({code:'custom',path:['expected'],message:'Locator presence and state checks require a boolean expected value'});
   if (check.kind === 'ui_locator' && ['present','visible','enabled','selected','checked','focused','editable'].includes(check.locatorProperty ?? '') && check.operator !== 'equals') context.addIssue({code:'custom',path:['operator'],message:'Locator presence and state checks require equals'});
   if (check.kind === 'ui_locator' && ['text','value'].includes(check.locatorProperty ?? '') && typeof check.expected !== 'string') context.addIssue({code:'custom',path:['expected'],message:'Locator text and value checks require a string expected value'});

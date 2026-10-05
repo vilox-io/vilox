@@ -333,6 +333,14 @@ await test('authored observation queries use the insight port and are revalidate
  }finally{await f.close();}
 });
 
+await test('agent waitFor reviews fresh observations until independent evidence passes',async()=>{
+ let calls=0;const observations:string[]=[];const model:WrightModel={plan:async()=>[],decide:async()=>({status:'done',summary:'unused'}),review:async input=>{calls++;observations.push(input.observation.id);return{observationId:input.observation.id,verdict:calls===1?'inconclusive':'passed',reason:calls===1?'Waiting for visible evidence':'Visible now',evidence:calls===1?'Not established':'Fixture evidence'};}};
+ const f=await fixture(()=>model);f.driver.screenshot=Buffer.from('fixture pixels').toString('base64');try{const config=await codeConfig(f.root,`test('wait for reviewed state',async({agent,screen})=>{await agent.waitFor('The Ready state is visibly established',{timeoutMs:2000,intervalMs:100});await expect(screen.getByText('Before')).toBeVisible();});`);
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(calls,2);assert.equal(new Set(observations).size,2);
+  const events=await f.store.events(result.report.tests[0]!.attempts[0]!.attemptId!);assert.equal(events.filter(event=>event.type==='model_call_completed'&&(event.data as any).role==='reviewer').length,2);
+ }finally{await f.close();}
+});
+
 await test('120 dependency-ordered cases each receive a fresh action budget without a default suite deadline',async()=>{
  const {VelaConfigSchema}=await import('../../packages/wright/dist/authoring/config.js');const configShape=VelaConfigSchema.parse({targets:[{name:'one',project:{id:'one',name:'One',platform:'android',appId:'dev.example'}}]});assert.equal(configShape.caseTimeoutMs,600000);assert.equal(configShape.suiteTimeoutMs,undefined);
  const f=await fixture();try{
