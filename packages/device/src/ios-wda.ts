@@ -10,7 +10,10 @@ import {roleFor} from './roles.js';
 import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError} from './errors.js';import {resolveFresh,nativeSelectorFor,selectNativeElements,type NativeSelector} from './target.js';import {sameTargetRegion} from './pixels.js';import {id} from './identity.js';import {startIosSimulatorCapture,iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';import {MjpegFrameSource,type DeviceFrameSource} from './frames.js';
 const exec=promisify(execFile),sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 function products(device:Pick<Device,'kind'>){return path.join(process.env.VELA_IOS_WDA_ROOT??nativeAsset('ios-wda'),device.kind);}
-export async function wdaAvailable(kind:Device['kind']){try{const root=products({kind}),m=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));await access(path.join(root,'Products',m.xctestrun));return true;}catch{return false;}}
+function validateWdaManifest(manifest:any,kind:Device['kind']){
+ if(manifest.backend!=='vela-vendored-wda'||manifest.kind!==kind||manifest.frameStream!=='authenticated-loopback-mjpeg'||typeof manifest.xctestrun!=='string'||!/^[A-Za-z0-9_.-]+\.xctestrun$/.test(manifest.xctestrun))throw new Error('Rebuild the selected Vela WDA product with authenticated loopback MJPEG support');
+}
+export async function wdaAvailable(kind:Device['kind']){try{const root=products({kind}),m=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));validateWdaManifest(m,kind);await access(path.join(root,'Products',m.xctestrun));return true;}catch{return false;}}
 export function physicalIosDevices(data:any,available:boolean):Device[]{return(data?.result?.devices??[]).filter((d:any)=>d.hardwareProperties?.reality==='physical'&&d.hardwareProperties?.platform==='iOS'&&d.hardwareProperties?.udid).map((d:any)=>({id:d.hardwareProperties.udid,name:d.deviceProperties?.name??'iPhone',model:d.hardwareProperties?.marketingName,osVersion:d.deviceProperties?.osVersionNumber,platform:'ios',kind:'physical',status:d.connectionProperties?.tunnelState==='connected'&&d.connectionProperties?.pairingState==='paired'?(available?'device':'driver_unavailable'):'offline'}));}
 export async function resolvePhysicalIos(data:any,available:boolean,details:(id:string)=>Promise<any>):Promise<Device[]>{
  const devices=physicalIosDevices(data,available);
@@ -76,14 +79,15 @@ export function wdaElements(tree:any):Element[]{
  }
  visit(tree);return out;
 }
-export interface WdaTransport {readonly frameUrl?:string;call(method:string,route:string,body?:unknown,signal?:AbortSignal):Promise<any>;close():Promise<void>}
+export interface WdaTransport {openFrameSource?(deviceId:string,onClose:()=>void):DeviceFrameSource;call(method:string,route:string,body?:unknown,signal?:AbortSignal):Promise<any>;close():Promise<void>}
 class WdaStartupError extends Error{constructor(cause:unknown,cleanup:unknown,readonly transport:WdaTransport){super('WDA startup and cleanup failed',{cause:new AggregateError([cause,cleanup])});}}
 class ManagedWda implements WdaTransport{
- constructor(private url:string,readonly frameUrl:string,private token:string,private runner:OwnedNativeProcess,private forwards:OwnedNativeProcess[],readonly diagnostics:string,private work:string,private ownership?:DeviceOwnership){}
+ constructor(private url:string,private frameUrl:string,private token:string,private runner:OwnedNativeProcess,private forwards:OwnedNativeProcess[],readonly diagnostics:string,private work:string,private ownership?:DeviceOwnership){}
+ openFrameSource(deviceId:string,onClose:()=>void){return new MjpegFrameSource(deviceId,this.frameUrl,this.token,{onClose});}
  async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(this.runner.child.exitCode!==null||this.runner.child.signalCode!==null)throw Error('iOS runner exited; no replay');let response:Response;const timeout=method==='POST'&&route==='/session'?90000:25000;try{response=await fetch(this.url+route,{method,headers:{'Content-Type':'application/json','X-Vela-Token':this.token},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});}catch{throw Error('iOS transport outcome unknown; no automatic replay');}const raw=await response.text();let data:any;try{data=JSON.parse(raw);}catch{throw Error(`iOS HTTP ${response.status}: invalid response`);}if(!response.ok||data.value?.error)throw Error('iOS '+(data.value?.error??response.status)+': '+(data.value?.message??'request failed'));return data;}
  async close(){
   const errors:unknown[]=[];
-  try{const response=await fetch(this.url+'/wda/shutdown',{headers:{'X-Vela-Token':this.token},signal:AbortSignal.timeout(2000)});if(!response.ok)throw Error('WDA rejected owned shutdown');}catch(error){if(this.runner.child.exitCode===null&&this.runner.child.signalCode===null)errors.push(error);}
+  try{const response=await fetch(this.url+'/wda/shutdown',{headers:{'X-Vela-Token':this.token},signal:AbortSignal.timeout(2000)});if(!response.ok||(await response.text()).trim()!=='Shutting down')throw Error('WDA rejected owned shutdown');}catch(error){if(this.runner.child.exitCode===null&&this.runner.child.signalCode===null)errors.push(error);}
   for(const owned of [this.runner,...this.forwards])try{await owned.stop();}catch(error){errors.push(error);}
   if(!errors.length)try{await rm(this.work,{recursive:true,force:true});}catch(error){errors.push(error);}
   if(errors.length)throw new AggregateError(errors,'iOS runner cleanup failed');
@@ -116,7 +120,8 @@ async function preparePhysicalRunner(device:Device,app:string){const actual=awai
  await exec('xcrun',['devicectl','device','install','app','--device',device.id,app],{timeout:90000,maxBuffer:2*1024*1024});await recordIosInstallation(device,app);return actual.bundleId;
 }
 export async function startWda(device:Device,ownership?:DeviceOwnership):Promise<WdaTransport>{
- const root=path.resolve(products(device)),manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8')),work=await mkdtemp(path.join(os.tmpdir(),'vela-wda-'));await chmod(work,0o700);
+ const root=path.resolve(products(device)),manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));validateWdaManifest(manifest,device.kind);
+ const work=await mkdtemp(path.join(os.tmpdir(),'vela-wda-'));await chmod(work,0o700);
  const [port,mjpegPort]=await freePorts(2);if(!port||!mjpegPort)throw Error('Unable to reserve iOS transport ports');const token=randomUUID()+randomUUID(),source=path.join(root,'Products',manifest.xctestrun);
  const run=JSON.parse((await exec('plutil',['-convert','json','-o','-',source])).stdout);
  const rewrite=(value:any):any=>typeof value==='string'?value.replaceAll('__TESTROOT__',path.join(root,'Products')):Array.isArray(value)?value.map(rewrite):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,rewrite(v)])):value;
@@ -217,8 +222,8 @@ export class IosDriver implements Driver{
  }
  async openFrameSource(){
   await this.connect();if(this.frameSource)throw new ActionRejectedError('An iOS frame source is already owned by this driver');
-  const url=this.transport!.frameUrl;if(!url)throw new ActionRejectedError('The iOS transport has no owned frame stream');
-  let source:MjpegFrameSource;source=new MjpegFrameSource(this.device.id,url,{onClose:()=>{if(this.frameSource===source)this.frameSource=undefined;}});this.frameSource=source;
+  if(!this.transport!.openFrameSource)throw new ActionRejectedError('The iOS transport has no owned frame stream');
+  let source:DeviceFrameSource;source=this.transport!.openFrameSource(this.device.id,()=>{if(this.frameSource===source)this.frameSource=undefined;});this.frameSource=source;
   try{await source.next({timeoutMs:5000});return source;}catch(error){try{await source.close();}catch(cleanup){throw new AggregateError([error,cleanup],'iOS frame source startup and cleanup failed');}throw error;}
  }
  private async find(target:Element){const type='XCUIElementType'+target.className;const terms=[`type == ${quoted(type)}`];if(!target.password)terms.push(`label == ${quoted(target.description)}`);if(target.resourceId)terms.push(`name == ${quoted(target.resourceId)}`);const candidates=await this.call('POST',this.route('/elements'),{using:'predicate string',value:terms.join(' AND ')});const matched:string[]=[];

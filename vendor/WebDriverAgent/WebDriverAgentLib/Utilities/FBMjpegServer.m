@@ -50,6 +50,8 @@ static NSUInteger FBNormalizedMjpegFramerate(NSUInteger framerate)
 @property (nonatomic, assign) NSUInteger droppedFramesCount;
 // Frames submitted but not sent yet, per client. Guarded by @synchronized (self.listeningClients).
 @property (nonatomic, readonly) NSMapTable<id, NSNumber *> *pendingFrameCounts;
+// Vela authenticates the complete HTTP header before admitting a stream reader.
+@property (nonatomic, readonly) NSMapTable<id, NSMutableData *> *pendingRequests;
 
 @end
 
@@ -66,6 +68,8 @@ static NSUInteger FBNormalizedMjpegFramerate(NSUInteger framerate)
     _listeningClients = [NSMutableArray array];
     _pendingFrameCounts = [NSMapTable mapTableWithKeyOptions:(NSPointerFunctionsOptions)(NSMapTableObjectPointerPersonality | NSMapTableStrongMemory)
                                                 valueOptions:(NSPointerFunctionsOptions)NSMapTableStrongMemory];
+    _pendingRequests = [NSMapTable mapTableWithKeyOptions:(NSPointerFunctionsOptions)(NSMapTableObjectPointerPersonality | NSMapTableStrongMemory)
+                                            valueOptions:(NSPointerFunctionsOptions)NSMapTableStrongMemory];
     _imageProcessor = [[FBImageProcessor alloc] init];
     _mainScreenID = [XCUIScreen.mainScreen displayID];
     dispatch_queue_attr_t queueAttributes = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);
@@ -195,23 +199,72 @@ static NSUInteger FBNormalizedMjpegFramerate(NSUInteger framerate)
 
 - (void)didClientConnect:(nw_connection_t)newClient
 {
-  [FBLogger log:@"Got screenshots broadcast client connection"];
-  // FBTCPSocket already schedules the receive that -client:didReceiveData: relies on below.
+  @synchronized (self.listeningClients) {
+    if (!self.isStreaming || self.pendingRequests.count + self.listeningClients.count >= 16) {
+      nw_connection_cancel(newClient);
+      return;
+    }
+    [self.pendingRequests setObject:[NSMutableData data] forKey:newClient];
+  }
+  __weak typeof(self) weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), self.backgroundQueue, ^{
+    __strong typeof(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) return;
+    @synchronized (strongSelf.listeningClients) {
+      if ([strongSelf.pendingRequests objectForKey:newClient]) {
+        [strongSelf.pendingRequests removeObjectForKey:newClient];
+        nw_connection_cancel(newClient);
+      }
+    }
+  });
 }
 
 - (void)client:(nw_connection_t)client didReceiveData:(NSData *)data
 {
+  NSString *header;
   @synchronized (self.listeningClients) {
-    if ([self.listeningClients containsObject:client]) {
+    NSMutableData *pending = [self.pendingRequests objectForKey:client];
+    if (!self.isStreaming || pending == nil) return;
+    if (pending.length + data.length > 8192) {
+      [self.pendingRequests removeObjectForKey:client];
+      nw_connection_cancel(client);
       return;
     }
+    [pending appendData:data];
+    NSData *terminator = [@"\r\n\r\n" dataUsingEncoding:NSASCIIStringEncoding];
+    NSRange end = [pending rangeOfData:terminator options:(NSDataSearchOptions)0 range:NSMakeRange(0, pending.length)];
+    if (end.location == NSNotFound) return;
+    if (NSMaxRange(end) != pending.length) {
+      [self.pendingRequests removeObjectForKey:client];
+      nw_connection_cancel(client);
+      return;
+    }
+    header = [[NSString alloc] initWithData:[pending subdataWithRange:NSMakeRange(0, end.location)] encoding:NSUTF8StringEncoding];
+    [self.pendingRequests removeObjectForKey:client];
   }
-
-  [FBLogger log:@"Starting screenshots broadcast for the client"];
+  NSArray<NSString *> *lines = [header componentsSeparatedByString:@"\r\n"];
+  BOOL valid = [lines.firstObject isEqualToString:@"GET / HTTP/1.1"] || [lines.firstObject isEqualToString:@"GET / HTTP/1.0"];
+  NSMutableDictionary<NSString *, NSString *> *headers = [NSMutableDictionary dictionary];
+  for (NSUInteger index = 1; valid && index < lines.count; index++) {
+    NSString *line = lines[index];
+    NSRange separator = [line rangeOfString:@":"];
+    if (separator.location == NSNotFound || separator.location == 0) { valid = NO; break; }
+    NSString *name = [[line substringToIndex:separator.location] lowercaseString];
+    if (headers[name] != nil) { valid = NO; break; }
+    headers[name] = [[line substringFromIndex:separator.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  }
+  NSString *expected = NSProcessInfo.processInfo.environment[@"VELA_WDA_TOKEN"];
+  if (!valid || expected.length == 0 || ![headers[@"x-vela-token"] isEqualToString:expected]
+      || headers[@"transfer-encoding"] != nil || (headers[@"content-length"] != nil && ![headers[@"content-length"] isEqualToString:@"0"])) {
+    NSData *denied = [@"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" dataUsingEncoding:NSUTF8StringEncoding];
+    [self.socket writeData:denied toClient:client completion:^(BOOL didSucceed) { nw_connection_cancel(client); }];
+    return;
+  }
   NSString *streamHeader = [NSString stringWithFormat:@"HTTP/1.0 200 OK\r\nServer: %@\r\nConnection: close\r\nMax-Age: 0\r\nExpires: 0\r\nCache-Control: no-cache, private\r\nPragma: no-cache\r\nContent-Type: multipart/x-mixed-replace; boundary=--BoundaryString\r\n\r\n", SERVER_NAME];
   [self.socket writeData:(id)[streamHeader dataUsingEncoding:NSUTF8StringEncoding] toClient:client];
   @synchronized (self.listeningClients) {
-    [self.listeningClients addObject:client];
+    if (self.isStreaming) [self.listeningClients addObject:client];
+    else nw_connection_cancel(client);
   }
 }
 
@@ -220,6 +273,7 @@ static NSUInteger FBNormalizedMjpegFramerate(NSUInteger framerate)
   @synchronized (self.listeningClients) {
     [self.listeningClients removeObject:client];
     [self.pendingFrameCounts removeObjectForKey:client];
+    [self.pendingRequests removeObjectForKey:client];
   }
   [FBLogger log:@"Disconnected a client from screenshots broadcast"];
 }
@@ -229,11 +283,14 @@ static NSUInteger FBNormalizedMjpegFramerate(NSUInteger framerate)
   self.isStreaming = NO;
   @synchronized (self.listeningClients) {
     NSArray<nw_connection_t> *clients = self.listeningClients.copy;
+    NSArray *pending = self.pendingRequests.keyEnumerator.allObjects;
     [self.listeningClients removeAllObjects];
     [self.pendingFrameCounts removeAllObjects];
+    [self.pendingRequests removeAllObjects];
     for (nw_connection_t client in clients) {
       nw_connection_cancel(client);
     }
+    for (nw_connection_t client in pending) nw_connection_cancel(client);
   }
 }
 

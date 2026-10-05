@@ -12,6 +12,8 @@ Driver 负责设备发现、App 身份、启动、观察、受保护动作、可
 
 `next()` 默认等待本次调用之后的新帧；指定 `afterSequence` 才能读取较早请求之后保留的帧。`DeviceSession.trackedDriver` 返回的帧源继续使用同一设备队列，原生采集未结束时不会派发其他设备操作或释放租约。MJPEG 断流会清空保留的画面并拒绝后续读取；需要显式关闭并重新打开帧源。
 
+iOS 图像流与主控制端口使用同一个会话令牌，无有效令牌时不发送截图。运行器清单必须声明 `authenticated-loopback-mjpeg` 合同；旧 WDA 产物会在启动前拒绝，需要重新构建对应的模拟器或真机产物。
+
 `elementId` 是一次 `Observation` 内部的原生节点引用，仅供 Driver 在当前观察上
 执行原子动作；它不是测试作者可保存的 Locator。VelaWright 负责把 role、文本、
 resource ID、层级和状态组合成稳定 Locator，并在执行前解析成新的 `elementId`。

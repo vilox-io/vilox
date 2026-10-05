@@ -862,6 +862,7 @@ static const int64_t FBStaleConnectionSweepIntervalSec = 10;
   if (shouldClose) {
     __weak typeof(self) weakSelf = self;
     [self.socket writeData:payload toClient:client completion:^(BOOL didSucceed) {
+      [response notifySent:didSucceed];
       [weakSelf closeClient:client];
     }];
   } else {
@@ -870,6 +871,7 @@ static const int64_t FBStaleConnectionSweepIntervalSec = 10;
     // pipelines without reading responses pile up rendered responses inside Network.framework.
     __weak typeof(self) weakSelf = self;
     [self.socket writeData:payload toClient:client completion:^(BOOL didSucceed) {
+      [response notifySent:didSucceed];
       __strong typeof(weakSelf) strongSelf = weakSelf;
       if (nil == strongSelf) {
         return;

@@ -7,6 +7,7 @@ export {resolveFresh} from './target.js';
 export {DeviceLock,processExited,type DeviceLockOwner} from './lease.js';
 export {DeviceCriteriaSchema,matchDevice,type DeviceCriteria,type DeviceAllocator,type DeviceLeaseStore} from './allocator.js';
 export {wdaAvailable} from './ios-wda.js';
+export {iosSimulatorRunnerStopped} from './ios-simulator.js';
 export {SUPPORTED_COLLECTOR_REVISION} from './android-tree.js';
 export {SessionQueue,DeviceSession} from './session.js';
 export {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';

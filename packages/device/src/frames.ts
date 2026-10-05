@@ -129,7 +129,8 @@ export class MjpegFrameSource implements DeviceFrameSource {
   private lastError?:unknown;
   private readonly changed=new Set<()=>void>();
 
-  constructor(readonly deviceId:string,private readonly url:string,dependencies:MjpegDependencies={}){
+  constructor(readonly deviceId:string,private readonly url:string,private readonly token:string,dependencies:MjpegDependencies={}){
+    if(!token||/[\r\n]/.test(token))throw new Error('MJPEG requires a valid session token');
     const parsed=new URL(url);
     if(parsed.protocol!=='http:'||parsed.hostname!=='127.0.0.1'||!parsed.port||parsed.username||parsed.password||parsed.hash)throw new Error('MJPEG source must use an explicit loopback HTTP port');
     this.request=dependencies.fetch??fetch;
@@ -177,7 +178,7 @@ export class MjpegFrameSource implements DeviceFrameSource {
 
   private async run(signal:AbortSignal){
     try{
-        const response=await this.request(this.url,{signal,cache:'no-store',redirect:'error'});
+        const response=await this.request(this.url,{signal,cache:'no-store',redirect:'error',headers:{'X-Vela-Token':this.token}});
         if(!response.ok||!response.body||!/^multipart\/x-mixed-replace\b/i.test(response.headers.get('content-type')??'')){
           await response.body?.cancel();throw new Error('MJPEG listener returned an invalid stream response');
         }

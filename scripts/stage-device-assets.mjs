@@ -75,7 +75,7 @@ try {
 
   const wda = path.join(source, 'ios-wda', 'simulator');
   const wdaManifest = JSON.parse(await readFile(path.join(wda, 'manifest.json'), 'utf8'));
-  if (wdaManifest.kind !== 'simulator' || wdaManifest.backend !== 'vela-vendored-wda' || !/^[A-Za-z0-9_.-]+\.xctestrun$/.test(wdaManifest.xctestrun ?? '')) fail('Simulator WDA metadata is invalid');
+  if (wdaManifest.kind !== 'simulator' || wdaManifest.backend !== 'vela-vendored-wda' || wdaManifest.frameStream !== 'authenticated-loopback-mjpeg' || !/^[A-Za-z0-9_.-]+\.xctestrun$/.test(wdaManifest.xctestrun ?? '')) fail('Simulator WDA metadata is invalid or has no authenticated stream contract');
   await verifySources(wdaManifest.sourceFiles, 'Simulator WDA');
   const wdaFiles = await inventory(wda);
   if (!wdaManifest.productFiles || typeof wdaManifest.productFiles !== 'object' || Array.isArray(wdaManifest.productFiles)) fail('Simulator WDA has no product inventory');

@@ -293,11 +293,14 @@ static NSString *const FBServerURLEndMarker = @"<-ServerURLHere";
       return;
     }
     [response respondWithString:@"Shutting down"];
-    // Deferred so the "Shutting down" response is written to the client before
-    // webServerDidRequestShutdown: tears down the server's socket out from under it.
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [strongSelf.delegate webServerDidRequestShutdown:strongSelf];
-    });
+    // Main-queue dispatch alone races the HTTP/socket queues. Stop only after
+    // the response bytes have actually completed their native send.
+    response.onSend = ^(BOOL didSucceed) {
+      if (!didSucceed) return;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [strongSelf.delegate webServerDidRequestShutdown:strongSelf];
+      });
+    };
   }];
 
   [self registerRouteHandlers:@[FBUnknownCommands.class]];
