@@ -10,6 +10,7 @@ import {targetRect} from './viewport.js';
 import {roleFor} from './roles.js';
 import {sameTargetRegion} from './pixels.js';
 import {id} from './identity.js';
+import {SnapshotFrameSource,type DeviceFrameSource} from './frames.js';
 const bool=(value:unknown)=>value===true||value==='true'||value===1||value==='1';
 const optionalBool=(value:unknown):boolean|undefined=>value===true||value==='true'||value===1||value==='1'?true:value===false||value==='false'||value===0||value==='0'?false:undefined;
 const bounds=(value:unknown):[number,number,number,number]|undefined=>{const match=typeof value==='string'?/^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(value):null;if(!match)return;return match.slice(1).map(Number) as [number,number,number,number];};
@@ -40,13 +41,13 @@ export function harmonyEntry(output:string,appId:string){
 }
 export class HarmonyDriver implements Driver {
  readonly validatesCurrentContext=true as const;
- private control:HarmonyControl;
+ private control:HarmonyControl;private frameSource?:DeviceFrameSource;
  get requiresLaunchForSession(){return this.control.source==='harmony-testkit';}
  constructor(readonly device:Device,private controlFactory:(device:Device)=>HarmonyControl=defaultHarmonyControl){
   this.control=controlFactory(device);
  }
  async prepare(){await this.control.ready();}
- async close(){await this.control.close();}
+ async close(){const errors:unknown[]=[];if(this.frameSource)try{await this.frameSource.close();}catch(error){errors.push(error);}try{await this.control.close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Harmony driver cleanup failed');}
  async reconnect(appId:string){await this.close();this.control=this.controlFactory(this.device);await this.launch(appId);}
  private shell(args:string[],timeout?:number){return harmonyShell(this.device.id,args,timeout);}
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
@@ -92,6 +93,11 @@ export class HarmonyDriver implements Driver {
   }
   timings.totalMs=performance.now()-started;
   return{...tree,elements:semantic?tree.elements:[],treeComplete:semantic&&tree.treeComplete===true,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:semantic?JSON.stringify({elements:tree.elements}):'',treeFormat:'json',treeSource:this.control.source,treeScope:semantic?'visible-merged-windows':'screenshot-only',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
+ }
+ async openFrameSource(){
+  if(this.frameSource)throw new ActionRejectedError('A Harmony frame source is already owned by this driver');
+  let source:SnapshotFrameSource;source=new SnapshotFrameSource(this.device.id,'harmony-uitest-snapshot',async()=>{const observation=await this.observe({screenshot:true,tree:false});if(!observation.screenshot)throw new ObservationUnavailableError('Harmony screenshot changed during capture');return{bytes:Buffer.from(observation.screenshot,'base64'),mimeType:'image/png'};},{onClose:()=>{if(this.frameSource===source)this.frameSource=undefined;}});this.frameSource=source;
+  try{await source.next({timeoutMs:5000});return source;}catch(error){try{await source.close();}catch(cleanup){throw new AggregateError([error,cleanup],'Harmony frame source startup and cleanup failed');}throw error;}
  }
  private async fill(target:Element,fresh:Observation,text:string,sensitive=false){
   if(sensitive)throw new ActionRejectedError('Harmony sensitive fill is unsupported until a native secret input contract is available');

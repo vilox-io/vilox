@@ -38,4 +38,9 @@ export interface ObservationReviewer {
 export interface ObservationQuerier {
   query(input:{project:Pick<Project,'appId'|'platform'>;instruction:string;schema:Record<string,unknown>;observation:ModelObservation},signal?:AbortSignal):Promise<unknown>;
 }
-export type WrightModel = PlanningModel & ExplorationModel & Partial<ObservationReviewer&ObservationQuerier>;
+export interface ModelTimelineFrame {sequence:number;receivedAt:string;mimeType:'image/jpeg'|'image/png';imageHash:string;screenshot:string}
+export interface ModelTimeline {source:string;mode:'continuous'|'snapshot';startedAt:string;endedAt:string;startObservationId:string;endObservationId:string;frames:ModelTimelineFrame[]}
+export interface TimelineQuerier {
+  queryTimeline(input:{project:Pick<Project,'appId'|'platform'>;instruction:string;schema:Record<string,unknown>;observation:ModelObservation;timeline:ModelTimeline},signal?:AbortSignal):Promise<unknown>;
+}
+export type WrightModel = PlanningModel & ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier>;
