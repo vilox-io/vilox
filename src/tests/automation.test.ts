@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {access,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {ObservationUnavailableError, type Driver} from '@vela/device/integration';
@@ -166,4 +166,35 @@ await test('Harmony waits for observed focus after one acknowledged click withou
  const target:any={resourceId:'input',packageName:'dev.vela.demo',className:'TextInput',text:'',bounds:[0,0,100,50]};
  const control=new HarmonyCliControl('fixture',async(_serial:string,args:string[])=>{if(args[1]==='--version')return'5.1.1.1';calls.push(args);return'';},async()=>Buffer.from(JSON.stringify({attributes:{bundleName:'dev.vela.demo',focused:++observations>=2?'true':'false'},children:[{attributes:{id:'input',type:'TextInput',focused:observations>=3?'true':'false',enabled:'true',text:'',bounds:'[0,0][100,50]'}}]})));
  await control.inputText(target,10,10,'Vela');assert.equal(observations,3);assert.deepEqual(calls.map(args=>args[2]),['click','text']);
+});
+
+await test('Harmony reuses isolated capture artifacts until its driver session closes',async()=>{
+ const {HarmonyArtifactCapture}=await import(process.cwd()+'/packages/device/dist/harmony-official.js');
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-harmony-capture-test-')),shellCalls:string[][]=[],receiveCalls:string[][]=[],removed:Array<{file:string;recursive:boolean}>=[];let directories=0;
+ const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(16)]);
+ const capture=new HarmonyArtifactCapture('fixture',{
+  createId:()=> 'session-one',temporaryRoot:()=>root,
+  makeTempDirectory:async(prefix:string)=>{directories++;return mkdtemp(prefix);},
+  shell:async(_serial:string,args:string[])=>{shellCalls.push(args);return'';},
+  receive:async(_serial:string,args:string[])=>{receiveCalls.push(args);await writeFile(args[3]!,args[2]!.endsWith('.png')?png:Buffer.from('{"round":1}'));return'';},
+  remove:async(file:string,options:{recursive?:boolean;force?:boolean})=>{removed.push({file,recursive:options.recursive===true});await rm(file,options);},
+ });
+ try{
+  assert.equal((await capture.capture('json')).toString(),'{"round":1}');await capture.capture('json');assert.deepEqual(await capture.capture('png'),png);
+  assert.equal(directories,1);assert.equal(new Set(receiveCalls.filter(call=>call[2]!.endsWith('.json')).map(call=>call[2])).size,1);assert.equal(new Set(receiveCalls.map(call=>path.dirname(call[3]!))).size,1);
+  await capture.close();await capture.close();assert.equal(shellCalls.filter(call=>call[0]==='rm').length,1);assert.equal(removed.filter(call=>call.recursive).length,1);await assert.rejects(access(path.dirname(receiveCalls[0]![3]!)));
+  await assert.rejects(capture.capture('json'),/closed/);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('Harmony capture failure remains separate from final artifact cleanup',async()=>{
+ const {HarmonyArtifactCapture}=await import(process.cwd()+'/packages/device/dist/harmony-official.js');
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-harmony-capture-failure-'));let cleanup=0;
+ const capture=new HarmonyArtifactCapture('fixture',{
+  createId:()=> 'session-failure',temporaryRoot:()=>root,
+  shell:async(_serial:string,args:string[])=>{if(args[0]==='rm'){cleanup++;throw Error('fixture cleanup failure');}return'[Fail] fixture capture failure';},
+  receive:async()=>{throw Error('receive must not run');},
+ });
+ try{await assert.rejects(capture.capture('json'),/fixture capture failure/);await assert.rejects(capture.close(),/artifact cleanup failed/);await assert.rejects(capture.close(),/artifact cleanup failed/);assert.equal(cleanup,1);}
+ finally{await rm(root,{recursive:true,force:true});}
 });
