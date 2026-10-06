@@ -1,3 +1,6 @@
+import http from '@ohos.net.http'
+
+interface ContractResponse { message: string }
 // Immutable rows; the Demo never changes the data source after construction.
 class DemoRows implements IDataSource {
   totalCount(): number { return 80 }
@@ -9,6 +12,9 @@ class DemoRows implements IDataSource {
 @Entry
 @Component
 struct Index {
+  @State checked: boolean = false
+  @State proxy: string = ''
+  @State networkResult: string = 'Network: idle'
   @State value: string = ''
   @State submitted: string = ''
   @State taps: number = 0
@@ -33,6 +39,19 @@ struct Index {
     }.id('vela-pane-' + side).width('48%').height(280)
       .cachedCount(2)
       .nestedScroll({ scrollForward: NestedScrollMode.SELF_ONLY, scrollBackward: NestedScrollMode.SELF_ONLY })
+  }
+
+  async sendRequest() {
+    const parts: string[] = this.proxy.split(':')
+    if (parts.length !== 2 || Number(parts[1]) < 1 || Number(parts[1]) > 65535) { this.networkResult = 'Network error: Proxy host:port required'; return }
+    this.networkResult = 'Network: pending'
+    const request = http.createHttp()
+    try {
+      const response = await request.request('http://vela.invalid/contract', { method: http.RequestMethod.GET, usingProxy: { host: parts[0], port: Number(parts[1]), exclusionList: [] }, connectTimeout: 10000, readTimeout: 10000 })
+      const body: ContractResponse = JSON.parse(response.result.toString()) as ContractResponse
+      this.networkResult = 'Network: ' + body.message
+    } catch (error) { this.networkResult = 'Network error: ' + String(error) }
+    finally { request.destroy() }
   }
 
   build() {
@@ -148,6 +167,10 @@ struct Index {
             .borderRadius(12)
             .width('100%')
         }, (index: number) => index.toString())
+        TextInput({ text: this.proxy, placeholder: 'Proxy host:port' }).id('vela-proxy').onChange((value: string) => { this.proxy = value }).onSubmit(() => { this.getUIContext().getFocusController().clearFocus() })
+        Text(this.networkResult).id('vela-network-result')
+        Button('Send request').id('vela-network-send').onClick(() => { this.sendRequest() })
+        Row() { Checkbox({ name: 'Enabled' }).id('vela-toggle').select(this.checked).onChange((checked: boolean) => { this.checked = checked }); Text('Enabled') }
       }
       .width('100%')
       .padding({ left: 20, right: 20, top: 24, bottom: 32 })

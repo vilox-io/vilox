@@ -42,7 +42,7 @@ export function normalizeTree(input: unknown): Element[] {
         textAvailable:!protectedValue&&(typeof node.text==='string'||typeof node['@_text']==='string'),
         placeholder:text(node.placeholder??(editable===true||role==='textbox'?node.hint:undefined)),hint:text(node.hint),stateDescription:text(node.state_description),errorText:text(node.error),paneTitle:text(node.pane_title),heading,drawingOrder:integer(node['drawing-order']??node.drawingOrder),
         enabled: bool(node.enabled ?? node.isEnabled), visible: bool(node.visible ?? node.isVisibleToUser ?? node['visible-to-user']),
-        selected: bool(node.selected), checked: bool(node.checked), focused: bool(node.focused ?? node.isFocused), editable, scrollable: bool(node.scrollable ?? node.isScrollable), clickable: bool(node.clickable ?? node.isClickable) === true,
+        checkable: bool(node.checkable), selected: bool(node.selected), checked: bool(node.checked), focused: bool(node.focused ?? node.isFocused), editable, scrollable: bool(node.scrollable ?? node.isScrollable), clickable: bool(node.clickable ?? node.isClickable) === true,
       });
     }
     visit(node.children, id, protectedValue,window);

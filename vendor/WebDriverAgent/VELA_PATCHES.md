@@ -20,3 +20,5 @@ Native element cache, visibility, lookup, typing, clearing, gesture execution an
 7. Categories/XCUIApplication+FBHelpers.m exposes the native accessibility UID in JSON snapshots. This binds observation deltas to native identities without turning partial tree membership into proof of UI absence.
 
 - JSON observation includes native `hasKeyboardFocus`; text input focus must not use the tvOS-style WebDriver focus flag.
+
+- Native selected state is retained in JSON observations; Switch checked state uses the native value, not a guessed label.

@@ -110,7 +110,9 @@ export async function executeSuite(host:SuiteHost,configFile:string,selection:Ru
         await worker?.close();worker=undefined;
         await reservation.releaseUnclaimed();reservation=undefined;
         const attempt=await host.call<RunAttempt>('run.get',{id:report.attemptId}),evidence=await host.call<EvidenceBundle>('evidence.get',{id:report.evidenceBundleId}),events=await host.call<RunEvent[]>('run.events',{id:report.attemptId});
-        const artifacts=evidence.artifacts.length?await host.call<SuiteAttempt['artifacts']>('artifact.describe',{paths:evidence.artifacts}):[],record=attemptRecord(job.target,device,report,attempt,events,artifacts);
+        const artifacts:SuiteAttempt['artifacts']=[];
+        for(let offset=0;offset<evidence.artifacts.length;offset+=500)artifacts.push(...await host.call<SuiteAttempt['artifacts']>('artifact.describe',{paths:evidence.artifacts.slice(offset,offset+500)}));
+        const record=attemptRecord(job.target,device,report,attempt,events,artifacts);
         for(const caseId of selectedIds){
           const result=report.caseResults.find(r=>r.caseId===caseId),infrastructureFailed=Boolean(attempt.error)||attempt.cleanup?.status!=='complete';
           const caseStart=events.findIndex(event=>event.type==='case_started'&&(event.data as any)?.caseId===caseId),caseEnd=events.findIndex(event=>event.type==='case_completed'&&(event.data as any)?.caseId===caseId);

@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct ContentView: View {
+    @State private var checked = false
+    @State private var proxy = ""
+    @State private var networkResult = "Network: idle"
     @State private var value = ""
     @State private var submitted = ""
     @State private var taps = 0
@@ -10,6 +13,7 @@ struct ContentView: View {
     @State private var pinches = 0
     @State private var drops = 0
     @FocusState private var inputFocused: Bool
+    @FocusState private var proxyFocused: Bool
     private let velaPink = Color(red: 251 / 255, green: 114 / 255, blue: 153 / 255)
     private let velaNavy = Color(red: 24 / 255, green: 32 / 255, blue: 52 / 255)
 
@@ -102,6 +106,10 @@ struct ContentView: View {
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(red: 222 / 255, green: 227 / 255, blue: 236 / 255)))
                         .accessibilityIdentifier("vela-row-\(index)")
                 }
+                TextField("Proxy host:port", text: $proxy).textFieldStyle(.roundedBorder).focused($proxyFocused).onSubmit { proxyFocused = false }.accessibilityIdentifier("vela-proxy")
+                Text(networkResult).accessibilityIdentifier("vela-network-result")
+                Button("Send request") { Task { await sendRequest() } }.accessibilityIdentifier("vela-network-send")
+                Toggle("Enabled", isOn: $checked).accessibilityIdentifier("vela-toggle")
             }
             .padding(20)
         }
@@ -109,6 +117,23 @@ struct ContentView: View {
         .accessibilityIdentifier("vela-list")
         }
     }
+
+    @MainActor private func sendRequest() async {
+        let parts = proxy.split(separator: ":")
+        guard parts.count == 2, let port = Int(parts[1]), port > 0, port < 65536 else { networkResult = "Network error: Proxy host:port required"; return }
+        networkResult = "Network: pending"
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = ["HTTPEnable": 1, "HTTPProxy": String(parts[0]), "HTTPPort": port]
+        config.timeoutIntervalForRequest = 10
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (data, _) = try await session.data(from: URL(string: "http://vela.invalid/contract")!)
+            let response = try JSONDecoder().decode(ContractResponse.self, from: data)
+            networkResult = "Network: " + response.message
+        } catch { networkResult = "Network error: " + error.localizedDescription }
+    }
+    private struct ContractResponse: Decodable { let message: String }
 
     private func listPane(_ side: String) -> some View {
         ScrollView {

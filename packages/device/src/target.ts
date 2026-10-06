@@ -47,7 +47,7 @@ export function resolveFresh(target:Element,previous:Observation,fresh:Observati
   const parents=lineage(target,previous);
   const identity={resourceId:target.resourceId,text:target.text,description:target.description,className:target.className};
   const matches=fresh.elements.filter(element=>Object.entries(identity).every(([key,value])=>element[key as keyof Element]===value)&&element.nativeId===target.nativeId&&element.packageName===target.packageName&&isDeepStrictEqual(lineage(element,fresh),parents));
-  const exact=matches.filter(element=>element.bounds.every((value,index)=>Math.abs(value-target.bounds[index]!)<5));
+  const exact=matches.filter(element=>element.bounds.every((value,index)=>Math.abs(value-target.bounds[index]!)<5)&&['checked','selected'].every(state=>target[state as 'checked'|'selected']===undefined||element[state as 'checked'|'selected']===target[state as 'checked'|'selected']));
   if(exact.length!==1||!targetRect(exact[0]!,fresh))throw new TargetChangedError('Target moved or is ambiguous, disabled or hidden');
   return exact[0]!;
 }

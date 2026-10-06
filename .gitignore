@@ -25,3 +25,5 @@ ios-demo/*.xcodeproj/
 # Local browser verification output.
 /.playwright-cli/
 /output/
+
+/ios-demo/Info.plist

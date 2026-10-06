@@ -91,3 +91,16 @@ for(const platform of ['android','ios'] as const)test(`${platform} 双指缩放`
   await screen.getByTestId('vela-open-lists').tap();const pad=screen.getByTestId('vela-gesture-pad');await pad.scrollIntoViewIfNeeded({timeoutMs:30000});
   await pad.pinch(1.8,{timeoutMs:10000,durationMs:800});await expect(screen.getByTestId('vela-pinch-result')).toHaveText('Pinch count: 1');
 });
+
+
+test('勾选设置可重复执行且原生状态准确',{tags:['state']},async({screen})=>{
+ const toggle=screen.getByTestId('vela-toggle');await toggle.scrollIntoViewIfNeeded({timeoutMs:30000});
+ await expect(await toggle.count()).toBe(1);await expect(toggle).not.toBeChecked();
+ await toggle.check();await toggle.check();await expect(toggle).toBeChecked();
+ await toggle.uncheck();await toggle.uncheck();await expect(toggle).not.toBeChecked();
+});
+
+test('后台切回保留 App 状态',{tags:['lifecycle']},async({screen,device})=>{
+ await screen.getByTestId('vela-counter').tap();await device.background(1000);
+ await expect(screen.getByTestId('vela-counter')).toHaveText('Tap count: 1');
+});

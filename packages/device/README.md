@@ -12,6 +12,8 @@ Driver 负责设备发现、App 身份、启动、观察、受保护动作、可
 
 `next()` 默认等待本次调用之后的新帧；指定 `afterSequence` 才能读取较早请求之后保留的帧。`DeviceSession.trackedDriver` 返回的帧源继续使用同一设备队列，原生采集未结束时不会派发其他设备操作或释放租约。MJPEG 断流会清空保留的画面并拒绝后续读取；需要显式关闭并重新打开帧源。
 
+同一 Driver 的 `FrameSourcePool` 让时间窗观察和录像共享一个原生帧源；每个消费者持有独立 lease，关闭观察不会关闭仍在录像的源。最后一个 lease 关闭才释放原生源，失败关闭保留归属并可重试。录像后台快照仍进入设备队列，避免与前台动作交错。
+
 iOS 图像流与主控制端口使用同一个会话令牌，无有效令牌时不发送截图。运行器清单必须声明 `authenticated-loopback-mjpeg` 合同；旧 WDA 产物会在启动前拒绝，需要重新构建对应的模拟器或真机产物。
 
 `elementId` 是一次 `Observation` 内部的原生节点引用，仅供 Driver 在当前观察上
@@ -34,7 +36,11 @@ npm run check -w @vela/device
 
 本地原生资源由 `VELA_DEVICE_ASSETS` 指定；iOS 真机 WDA 产物由 `VELA_IOS_WDA_ROOT` 指定，不进入通用 Mac 包。
 
-原生子进程由创建它的资源所有者登记和关闭；关闭等待实际 close 事件，持久归属记录不能作为直接 kill 某个 PID 的授权。iOS WDA 可通过本次运行的认证 endpoint 请求冷恢复，确认资源退出后才释放设备。Android 录像采用原生 MP4，单段最长 180 秒；iOS 模拟器使用 simctl 录像；HarmonyOS 录像仍未支持。
+原生子进程由创建它的资源所有者登记和关闭；关闭等待实际 close 事件，持久归属记录不能作为直接 kill 某个 PID 的授权。iOS WDA 可通过本次运行的认证 endpoint 请求冷恢复，确认资源退出后才释放设备。
+
+`createRecording(sink, runId)` 无副作用地构造 `Recording`，会话先登记清理，再调用 `start()`。关闭前 `quiesce()` 停止生产新任务，`stop()` 等待在途采集、编码、归档与源关闭，并返回 artifacts、completeness、source 和 mode。Android 原生 MP4 按 180 秒上限自动续段；iOS 模拟器/真机共用认证 WDA MJPEG，Harmony 模拟器/真机共用 UiTest 采样，均由受管 FFmpeg 编码。鸿蒙采样媒体属于低频画面证据；帧日志记录真实收帧/写入时间、序号、尺寸与 hash。没有音频，产物或写入不完整明确返回 partial。
+
+`openTunnel(hostPort, devicePort)` 只在拥有会话的 Android/Harmony 创建新的反向 TCP 映射；先落盘归属，核对原生读回，关闭时只删除仍匹配的映射。既有或被替换的路由保留。Network 如何使用该路由由 Product 决定，Device 不拥有代理、证书或协议断言。
 
 
 ### 原生操作与观察
@@ -43,6 +49,6 @@ npm run check -w @vela/device
 
 安装回执仅表示原生包管理器确认，不证明安装了某个源码构建。卸载还会核对 inventory；启动核对前台 App。权限管理回执不替代被测 App 的权限 UI 行为断言。Android 旋转设置核对 WindowManager 策略，App 的 manifest 仍可能限制界面方向。
 
-`diffObservation` 通过原生节点身份计算新增、删除、改变、顺序和本地 ID 映射；`applyObservationDelta` 验证基线再重建。作用域不完整、原生身份缺失/重复、设备/App/方向改变时返回全量。iOS/Harmony 当前树范围通常不满足删除证明，因此不能声称三端都已经有完整增量树。
+`diffObservation` 通过原生节点身份计算新增、删除、改变、顺序和本地 ID 映射；`applyObservationDelta` 验证基线再重建。三端均支持已观察集合的增量；个别缺失/重复身份节点完整刷新，部分树保留 treeComplete:false。没有共有原生身份、设备/App/方向改变或读取失败时返回全量；removed 不证明元素从整个 App 消失。
 
 iOS `keyboard.hide` 在键盘可见时要求显式的 `dismissKey`，例如已观察到的 `Return`；只允许键盘内唯一匹配的原生 Key/Button，执行后核对键盘消失。该按键可能触发表单提交，因此引擎不会猜测一个按键或盲点空白区域。

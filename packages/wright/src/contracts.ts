@@ -31,6 +31,7 @@ export const ProjectSchema = z.object({
   modelRoles:z.object({planner:ModelConfigSchema.optional(),actor:ModelConfigSchema.optional(),reviewer:ModelConfigSchema.optional(),insight:ModelConfigSchema.optional()}).strict().optional(),
   secretEnv: z.record(Identifier, z.string().regex(/^[A-Z][A-Z0-9_]*$/)).default({}),
   schemaPath: z.string().min(1).optional(),
+  networkRoute:z.object({mode:z.literal('app-proxy'),host:z.ipv4().default('127.0.0.1'),port:z.number().int().min(1024).max(65535),devicePort:z.number().int().min(1024).max(65535).optional(),tokenEnv:z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional()}).strict().refine(route=>route.host==='127.0.0.1'||Boolean(route.tokenEnv),'A LAN proxy requires an explicit proxy credential environment variable').optional(),
   schemaSnapshot: z.object({
     reference: z.string().min(1),
     hash: z.string().min(1),
@@ -225,6 +226,7 @@ const ScrollToActionSchema=z.object({type:z.literal('scroll_to'),...StepTarget,t
 const PinchActionSchema=z.object({type:z.literal('pinch'),...StepTarget,scale:z.number().min(.25).max(4).refine(value=>value!==1),durationMs:z.number().int().min(100).max(2000).default(500)}).strict();
 const DragActionSchema=z.object({type:z.literal('drag'),...StepTarget,target:LocatorSchema,durationMs:z.number().int().min(100).max(3000).default(700)}).strict();
 const PressActionSchema=z.object({type:z.literal('press'),key:KeySchema}).strict();
+const CheckedActionSchema=z.object({type:z.literal('set_checked'),...StepTarget,checked:z.boolean()}).strict();
 export const StepActionSchema = z.discriminatedUnion('type', [
   VisualActionSchema,ImageAnchorActionSchema,
   z.object({type: z.literal('observe'), screenshot: z.boolean().default(true), tree: z.boolean().default(true)}).strict().refine(value => value.screenshot || value.tree, 'Observe must capture screenshot or tree'),
@@ -234,7 +236,7 @@ export const StepActionSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('double_tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('wait_for'), ...StepTarget}).strict(),
   ScrollToActionSchema,
-  PinchActionSchema,DragActionSchema,PressActionSchema,
+  PinchActionSchema,DragActionSchema,PressActionSchema,CheckedActionSchema,
   z.object({type: z.literal('agent'), goal: z.string().trim().min(1).max(4000), constraints: z.array(z.string().min(1)).max(40).default([]), maxDecisions: z.number().int().min(1).max(40).default(12), strategy:z.enum(['direct','planned']).default('direct'), allowUnchangedRepeat:z.boolean().default(false), maxModelCalls:z.number().int().min(1).max(80).default(24), cache: z.enum(['strict', 'fallback', 'off']).default('fallback')}).strict(),
   z.object({type: z.literal('fill_secret'), ...StepTarget, secretName: Identifier}).strict(),
   z.object({type: z.literal('open_url'), url: z.string().url().max(4096)}).strict(),
@@ -249,11 +251,12 @@ export type StepAction = z.infer<typeof StepActionSchema>;
 export const ExplorationActionSchema = z.discriminatedUnion('type', [
   VisualActionSchema,
   ScrollToActionSchema,
-  PinchActionSchema,DragActionSchema,PressActionSchema,
+  PinchActionSchema,DragActionSchema,PressActionSchema,CheckedActionSchema,
   z.object({type: z.literal('tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
   z.object({type: z.literal('wait_for'), ...StepTarget}).strict(),
   z.object({type: z.literal('swipe'), fromX: z.number().min(0).max(1), fromY: z.number().min(0).max(1), toX: z.number().min(0).max(1), toY: z.number().min(0).max(1), durationMs: z.number().int().min(100).max(3000)}).strict(),
+  z.object({type: z.literal('background'),milliseconds:z.number().int().min(0).max(30000)}).strict(),
   z.object({type: z.literal('back')}).strict(),
   z.object({type: z.literal('open_url'), url: z.string().url().max(4096)}).strict(),
 ]);

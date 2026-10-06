@@ -66,7 +66,8 @@ Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP �
 - Vela Network 的核心只处理通用 HTTP、JSON、gRPC/PB、WebSocket、Mock 和证据归档；业务协议通过 Profile 注入。
 - `@vela/profile-bilibili` 是可选依赖，独立提供广告位、Fixture、Bilibili
   协议扩展和业务判定；只有显式设置 `profileId: "bilibili"` 的项目使用它。
-- 当前自动网络代理接入 Android；请求 iOS 或 HarmonyOS 内置网络采集会在动作前明确阻断。
+- 三端支持网络捕获与 Mock；Android 可自动接入系统代理，三端也可显式配置 `Project.networkRoute` 与 App 代理。HTTPS 仍需被测 App 信任 Vela CA，证书固定不会被绕过。
+- Android 使用自动分段的原生 MP4；iOS 使用认证 WDA 连续帧，HarmonyOS 使用官方 UiTest 截图采样，两者由 FFmpeg 编码。鸿蒙采样录像不能当作高帧率录屏。
 - 1.0 只读取当前合同和当前 workspace，不包含旧 schema、迁移器或兼容运行时。
 - 公开发布前仍需完成 `android-helper/PROVENANCE.md` 记录的内部来源权利确认，
   或替换该组件；其余固定第三方来源由许可证与哈希检查覆盖。
@@ -77,3 +78,5 @@ Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP �
 - [架构、分层与代码组织](docs/ARCHITECTURE.md)
 - [哔哩哔哩 Profile](docs/BILIBILI_AUTOMATION.md)
 - [开发与三端验证](docs/DEVELOPMENT.md)
+
+三端验收使用 `npm run test:platforms -- --target android=ID --target ios=ID --target harmony=ID --hdc-path /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc`，依次运行统一 UI/CLI/MCP、真实代理与 Mock、媒体与取消清理；加 `--long` 检查 Android 跨原生录像分段。先安装同一版本的三端 Demo 和所需原生资源，入口不会自动安装或替换设备。

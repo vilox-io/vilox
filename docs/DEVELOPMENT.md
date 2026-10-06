@@ -7,6 +7,7 @@
 - Android SDK、JDK、Python 3；
 - Xcode、XcodeGen 和可用开发团队（iOS 真机 WDA/Demo）；
 - DevEco Studio 与 HarmonyOS SDK。
+- FFmpeg/ffprobe，FFmpeg 需支持 libx264（iOS/Harmony 媒体编码和验收）。
 
 HarmonyOS 设备操作统一使用：
 
@@ -72,7 +73,7 @@ MCP 启动后应列出 19 个工具，并至少验证：
 
 Android、iOS、HarmonyOS Demo 都使用 `dev.vela.demo`，界面和能力一致：文本输入与实时回显、提交与结果回读、点击计数、12 行滚动列表。
 
-当前三端统一验收包含输入提交、文本替换与清空、按键/键盘/前台读取、Locator 裁图、计数器、末项滚动定位、80 行嵌套双列列表、横向往返、拖动及原生确认弹窗；Android/iOS 另外验收双指缩放，Harmony 验收键盘收起；取消验收需让三个目标都到达观察断言屏障，再取消 suite，检查 fixture 与设备清理后重跑。录像应检查媒体帧和时间戳，不能只检查文件存在。
+当前三端统一验收包含输入提交、文本替换与清空、按键/键盘/前台读取、Locator 裁图、计数器、末项滚动定位、80 行嵌套双列列表、横向往返、拖动、幂等勾选、后台恢复及原生确认弹窗；Android/iOS 另外验收双指缩放，Harmony 验收键盘收起；取消验收需让三个目标都到达观察断言屏障，再取消 suite，检查 fixture 与设备清理后重跑。三个 Demo 均提供显式代理输入、HTTP 请求与 UI 回读。录像应解码检查媒体帧和时间戳，不能只检查文件存在。
 
 稳定语义标识：
 
@@ -191,7 +192,7 @@ npm run test:device -- \
 
 App 身份不再以版本号冒充内容证明：Android 校验全部安装 APK/split APK；iOS 模拟器覆盖完整 bundle，包括 debug dylib、framework 和资源。模拟器实际运行验证了这些身份读取；split APK 集的变更与拒绝语义由受控传输回归验证，尚未安装真实 split App 做设备验收。Harmony 本机读取安装 HAP 被系统拒绝，iOS 真机也没有当前内容证明；两者严格回放明确不可用，正常 UI 测试不受影响。
 
-此前原生截图与语义证据保留在 `output/native-observation-20261005/`，其延迟数据对应当时的 Demo 构建，不与本轮 80 行列表场景混作同一基线。真机目前离线；真实模型任务成功率、复杂业务 App、Android 高频流、Harmony 常驻观察、iOS/Harmony 网络和公开分发来源审核仍需独立完成。
+此前原生截图与语义证据保留在 `output/native-observation-20261005/`，其延迟数据对应当时的 Demo 构建，不与本轮 80 行列表场景混作同一基线。真机目前离线；真实模型任务成功率、复杂业务 App、Android 高频流、Harmony 常驻观察和公开分发来源审核仍需独立完成。三端显式网络与媒体扩展见 2026-10-06 记录。
 
 测试预算：Project 保存默认 `caseTimeoutMs`（600000）和 `caseMaxActions`（40）；authoring 的顶层 `caseTimeoutMs` 可以覆盖用例时限。`suiteTimeoutMs` 可选且默认不设置。RunSpec 只保存解析后的当前合同，不保留旧的 `timeoutMs` / `maxActions` 字段。`allocationTimeoutMs`、`setupTimeoutMs`、`cleanupTimeoutMs` 分别限制设备获取、原生准备和清理等待；用户 fixture 的 `teardownTimeoutMs` 独立计算。Service、CLI 和 MCP 使用同名字段。每个 case 与每次重试都会重置时间和动作预算；显式 suite 超时停止剩余 case，但不释放仍在执行的原生工作。
 
@@ -207,7 +208,7 @@ Android split 安装通过公共操作提交：`{"operation":"apps.install","dev
 
 `npm run test:packages` 将四个 workspace 包打成临时 tarball，在仓库外安装并检验公开导入和 CLI 收集；不发布。安装遵循 npm registry/cache 配置。当前机器全局 registry 是 HTTP 地址而缓存是 HTTPS，验收使用临时环境变量 `npm_config_registry=https://mirrors.cloud.tencent.com/npm/ npm_config_offline=true`，没有修改全局 npm 配置。这证明独立消费合同，不证明无缓存新机器的联网安装。
 
-### 本轮结果（2026-10-05）
+### 前一轮结果（2026-10-05）
 
 固定对照范围与上游 SHA 见 PRODUCT.md；原始下载清单与读取失败记录保留于 `output/functional-audit-20261005/source-manifest.json`，不是只对照 README。未下载成功的文件不算已审查。
 
@@ -225,3 +226,30 @@ Android split 安装通过公共操作提交：`{"operation":"apps.install","dev
 验收遇到的过冲、窄边滚动区域、键盘焦点、鸿蒙窗口总数语义和匿名/重复原生 ID 问题都保留失败证据并修复；最终成功运行没有通过放宽断言或测试重试抹去问题。鸿蒙窗口解析核对了 OpenHarmony `SceneSessionManager::GetAllSessionDumpInfo`：总数包括未打印的 null/无效会话，完整性根据表头、每行格式、唯一窗口 ID 与结束标志校验。
 
 设备验收之后仅补充通用值比较的属性/同步 Schema/无穷值语义及不支持录像时不遗留资源的合同回归；没有再修改三端 Driver、设备验收用例或增量算法。最终源码与设备验收 runtime 身份分别记录，后续通用断言更改以 Worker 合同回归验证。TypeScript/Web、Go 网络测试、许可证标识/固定源哈希检查和最终 diff 检查通过，具体日志在同一目录；这些不替代真机、真实模型、无缓存新机器或公开来源授权验证。
+
+### 网络与媒体扩展验收（2026-10-06）
+
+入口复用上述现有 Service/Wright 引擎；只顺序调度三个验收脚本，无额外 runner：
+
+```sh
+npm run test:platforms -- \
+  --target android=emulator-5560 \
+  --target ios=C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4 \
+  --target harmony=127.0.0.1:5555 \
+  --hdc-path /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc \
+  --long
+```
+
+三端 Demo、Helper 与 WDA 必须先安装好。每个入口创建独立 evidence/workspace，失败保留；`--long` 增加 Android 超过单段时限的验收。可分别用 `test:device`、`test:network-device`、`test:media` 执行。不会自动配置业务 App 的代理、证书信任或凭据。网络断言按真实流量校验，不把 listener/readiness 当成请求成功。
+
+| 已执行验收 | 实际结果与本地证据 |
+| --- | --- |
+| UI/CLI/MCP/定位/取消 | 36/36，14 个收集用例、19 个 MCP 工具，三个报告导出/核验；三端 delta 重建、弹窗 Guard、同时取消和再次复用 3/3；`output/product-parity-20261005/acceptance/run-RjipCq/acceptance.json` |
+| UI 与真实协议 | 3/3 并行通过；原生 Demo 使用真实代理/受管 tunnel，请求命中 Mock，UI 回读、response JSON Pointer、请求数=1 一起通过；`output/product-parity-20261005/network/run-y9jjeV/network.json` |
+| 媒体/时间窗共存/长录 | 7/7；两次 case 与 agent.watch 共用原生源，Android 190 秒用例产生第二段，三端取消后无待清理/恢复资源；`output/product-parity-20261005/media/run-ztYmzh/suite.json` 和 `media.json` |
+| 修复后的媒体复验 | 6/6，真实解码、共存与三端取消清理通过；`output/product-parity-20261005/media-final/run-9zEiop/suite.json` 和 `cancelled.json`；未重复 190 秒分段用例 |
+| 真实解码 | iOS 230 帧/24 秒/1206×2622，Harmony 19 帧/58.44 秒/1320×2856；Android 两段分别 284 帧/189.54 秒与 3 帧/30.57 秒，1080×2400；ffprobe 实际解码并核对非空帧/尺寸/时长 |
+
+Android 命令段上限为 180 秒，但模拟器原生 PTS 与墙钟时长有差异，不能宣称播放段长精确 180 秒。Harmony 的低频采样不足以验证短暂 UI 状态或动画；frame journal 明确记录时间与末帧保持。三端没有音频。`agent.watch` 的本轮 insight 是帧数量合同 fixture，不能当作真实 AI 理解质量证据。
+
+最终审查修复停止阶段吞掉帧写入失败、缺失 ADB 被误记为启动结果未知；新增故障回归确认 partial 和可关闭状态。Node 关键合同 131/131、TS/Web、Go 网络、243 文件 staging、独立四包消费和 diff 检查通过，日志统一保留在 `output/product-parity-20261005/`。设备证据有各自 runtime/source 身份；不能与修改后静态检查混作同一运行。当前无在线真机或模型凭据，未做真实模型成功率或真机验收；隔离包消费使用现有 npm 缓存，不是全新无缓存机器安装。公开来源审核仍按 PROVENANCE 单独判断。

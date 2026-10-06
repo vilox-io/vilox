@@ -1,5 +1,5 @@
 type Platform = 'android' | 'ios' | 'harmony';
-export const deviceRoles=['button','textbox','checkbox','switch','link','image','list','text','heading'] as const;
+export const deviceRoles=['button','textbox','checkbox','radio','switch','link','image','list','text','heading'] as const;
 export type DeviceRole=typeof deviceRoles[number];
 
 const androidRoles: Record<string, DeviceRole> = {
@@ -17,6 +17,8 @@ const androidRoles: Record<string, DeviceRole> = {
   'androidx.appcompat.widget.AppCompatEditText': 'textbox',
   TextInputEditText: 'textbox',
   'com.google.android.material.textfield.TextInputEditText': 'textbox',
+  RadioButton: 'radio',
+  'android.widget.RadioButton': 'radio',
   CheckBox: 'checkbox',
   Checkbox: 'checkbox',
   'android.widget.CheckBox': 'checkbox',

@@ -1,11 +1,8 @@
-import {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {mkdir,stat,lstat} from 'node:fs/promises';
+import {lstat} from 'node:fs/promises';
 import {installedBundleContent} from './app-content.js';
 import path from 'node:path';
-import type {CaptureSink} from './contracts.js';
-import {id} from './identity.js';
 
 const exec=promisify(execFile);
 
@@ -62,20 +59,4 @@ export async function iosSimulatorRuntimeContext(deviceId:string){
   const [list,display,locale,languages,theme,font]=await Promise.all([read(['list','--json']),read(['io',deviceId,'enumerate']),read(['spawn',deviceId,'defaults','read','NSGlobalDomain','AppleLocale']),read(['spawn',deviceId,'defaults','read','NSGlobalDomain','AppleLanguages']),read(['ui',deviceId,'appearance']),read(['ui',deviceId,'content_size'])]);
   let runtime:any,device:any;if(list){const all=JSON.parse(list);for(const [key,devices] of Object.entries(all.devices??{})){const selected=(devices as any[]).find(item=>item.udid===deviceId&&item.state==='Booted');if(selected){device=selected;runtime=all.runtimes?.find((item:any)=>item.identifier===key);break;}}}
   return{os:runtime?.version&&runtime?.buildversion?runtime.version+' ('+runtime.buildversion+')':null,model:device?.deviceTypeIdentifier??null,display:display?iosSimulatorDisplay(display):null,locale,languages,theme,font};
-}
-
-/** Simulator-only media capture; all UI control goes through IosDriver/WDA. */
-export async function startIosSimulatorCapture(deviceId:string,store:CaptureSink,runId:string,ownership?:DeviceOwnership){
-  const relative=`artifacts/${runId}/${id('recording')}.mp4`,local=store.file(relative);
-  await mkdir(path.dirname(local),{recursive:true,mode:0o700});
-  const owned=await OwnedNativeProcess.start('xcrun',['simctl','io',deviceId,'recordVideo','--codec=h264','--force',local],{stdio:['ignore','ignore','pipe']},ownership,'simulator_video');
-  const video=owned.child;
-  let error='';video.on('error',e=>{error=e.message});video.stderr?.on('data',chunk=>{error=(error+chunk.toString()).slice(-1000);});
-  try{await store.event(runId,'capture_started',{source:'simctl',recordingLimitSeconds:null});}
-  catch(cause){await owned.stop();throw cause;}
-  return async()=>{
-    await owned.stop('SIGINT',5000);
-    try{const size=(await stat(local)).size;if(size<32)throw new Error('empty recording');await store.event(runId,'video_coverage',{path:relative,bytes:size});return[relative];}
-    catch(cause){await store.event(runId,'capture_warning',{message:error||String(cause),evidenceMissing:'video'});return[];}
-  };
 }

@@ -1,7 +1,7 @@
 import {spawn,type ChildProcess,type SpawnOptions} from 'node:child_process';
 import type {DeviceLeaseStore} from './allocator.js';
 
-export interface DeviceOwnership {sessionId:string;deviceId:string;store:DeviceLeaseStore;retainProcess?:(reference:string,cleanup:()=>Promise<void>)=>Promise<void>}
+export interface DeviceOwnership {sessionId:string;deviceId:string;store:DeviceLeaseStore;retainProcess?:(reference:string,cleanup:()=>Promise<void>)=>Promise<void>;retainResource?:(name:string,cleanup:()=>Promise<void>,reference:string)=>Promise<void>;schedule?<T>(operation:()=>Promise<T>):Promise<T>}
 
 interface NativeProcessRecord {id:string;sessionId?:string;deviceId?:string;ownerPid:number;role:string;command:string;args:string[];state:'starting'|'running'|'closed';createdAt:string;pid?:number;exitCode?:number|null;signal?:NodeJS.Signals|null;closedAt?:string}
 

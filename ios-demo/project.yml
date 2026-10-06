@@ -11,6 +11,11 @@ targets:
     platform: iOS
     sources:
       - VelaDemo
+    info:
+      path: Info.plist
+      properties:
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.vela.demo
