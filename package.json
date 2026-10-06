@@ -25,6 +25,7 @@
     "test:native-staging": "node scripts/test-native-staging.mjs",
     "test:ios-frames": "npm run build:ts && node scripts/test-ios-frames.mjs",
     "test:device": "npm run build:ts && node scripts/test-device-acceptance.mjs",
+    "test:verification-device": "npm run build:ts && node scripts/test-verification-devices.mjs",
     "test:network-device": "npm run build:ts && npm run build:network && node scripts/test-network-devices.mjs",
     "test:media": "npm run build:ts && node scripts/test-media-devices.mjs",
     "test:platforms": "npm run build:ts && npm run build:network && node scripts/test-platforms.mjs",

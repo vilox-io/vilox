@@ -1,5 +1,13 @@
 # Device-helper source provenance
 
+Collector revision 31 adds focused clipboard read/write with exact readback and
+foreground restoration, native PackageManager permission readback, and persistent
+pending-Activity ownership after an unknown launch outcome. Every response binds
+to the current service instance; reconnecting cannot certify an earlier operation
+as cleaned. Requests are bounded at 512 KiB to carry the declared text limit.
+These additions use public Android APIs. Full observation explicitly requests
+all interactive windows and invisible nodes from the same ARTEMIS collector.
+
 Collector revision 29 adds bounded two-finger paths for pinch through Android's
 public GestureDescription API, using the same operation lane, target validation
 and completion receipt as other gestures. Non-finite coordinates are rejected

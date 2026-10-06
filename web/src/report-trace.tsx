@@ -1,7 +1,7 @@
 import React,{useEffect,useMemo,useState,useRef} from 'react';
 import {call,loadArtifact} from './api';
 
-type Row={id:string;at:string;type:string;category:string;data:unknown;screenshot?:string;tree?:string;attachment?:string;observationId?:string};
+type Row={id:string;at:string;type:string;category:string;data:unknown;screenshot?:string;tree?:string;attachment?:string;observationId?:string;baseline?:string;diff?:string};
 type Trace={report:any;attempt:any;evidence:any;rows:Row[];checks:any[];artifacts:string[];networkFlowIds:string[]};
 function Artifact({path,image=false}:{path:string;image?:boolean}){
  const [url,setUrl]=useState(''),[error,setError]=useState('');
@@ -24,7 +24,7 @@ export function ReportTrace({id}:{id:string}){
   {trace.evidence.warnings.length>0&&<details><summary>证据限制（{trace.evidence.warnings.length}）</summary><ul>{trace.evidence.warnings.map((text:string,index:number)=><li key={index}>{text}</li>)}</ul></details>}
   <div className="trace-filters"><label>类别 <select value={category} onChange={event=>setCategory(event.target.value)}>{Object.entries(labels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><label>搜索 <input value={search} onChange={event=>setSearch(event.target.value)} placeholder="动作、控件或错误"/></label><span>{rows.length} 个事件</span></div>
   <div className="trace-layout"><ol className="trace-events">{rows.map(row=><li key={row.id}><button className={row.id===selected?'selected':''} onClick={()=>setSelected(row.id)}><time>{new Date(row.at).toLocaleTimeString()}</time><b>{row.type}</b><small>{labels[row.category]}</small></button></li>)}</ol>
-   <article className="trace-detail">{current?<><h4>{current.type}</h4><p>{current.observationId??current.id}</p>{current.screenshot&&<Artifact path={current.screenshot} image/>}{current.tree&&<Artifact path={current.tree}/>} {current.attachment&&<Artifact path={current.attachment}/>}<details open={!current.screenshot}><summary>事件详情</summary><pre className="json">{JSON.stringify(current.data,null,2)}</pre></details></>:<p>选择一个事件查看证据。</p>}</article></div>
+   <article className="trace-detail">{current?<><h4>{current.type}</h4><p>{current.observationId??current.id}</p>{current.baseline&&<><h5>基线</h5><Artifact path={current.baseline} image/></>}{current.screenshot&&<><h5>实际画面</h5><Artifact path={current.screenshot} image/></>}{current.diff&&<><h5>差异（红色为变化，蓝色为显式遮罩）</h5><Artifact path={current.diff} image/></>}{current.tree&&<Artifact path={current.tree}/>} {current.attachment&&<Artifact path={current.attachment}/>}<details open={!current.screenshot}><summary>事件详情</summary><pre className="json">{JSON.stringify(current.data,null,2)}</pre></details></>:<p>选择一个事件查看证据。</p>}</article></div>
   <h4>断言与证据</h4><div className="trace-checks">{trace.checks.map((check:any,index:number)=><article key={index}><span className={`status status-${check.verdict}`}>{check.verdict}</span><b>{check.description}</b><p>{check.reason}</p>{check.evidence.map((e:any)=><span key={e.id}>{e.eventId?<button onClick={()=>{setSelected(e.eventId);setCategory('all');setSearch('');}}>{e.id}</button>:<code>{e.network?'协议流：':''}{e.id}</code>}</span>)}</article>)}</div>
   <details><summary>协议流（{trace.networkFlowIds.length}）与全部附件（{trace.artifacts.length}）</summary>{trace.networkFlowIds.map(flow=><code key={flow}>{flow} </code>)}{trace.artifacts.map(file=><details key={file}><summary>{file.split('/').at(-1)}</summary><Artifact path={file}/></details>)}</details>
  </section>;

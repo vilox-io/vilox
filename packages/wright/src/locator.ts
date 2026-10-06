@@ -2,13 +2,21 @@ import {z} from 'zod';
 import type {Element,Observation} from '@vela/device/protocol';
 import {ActionRejectedError,targetGeometry,type TargetGeometry} from '@vela/device/integration';
 
+export const TextPatternSchema=z.object({pattern:z.string().max(1000),flags:z.string().regex(/^[imsuv]*$/)}).strict().superRefine((value,context)=>{try{new RegExp(value.pattern,value.flags);}catch{context.addIssue({code:'custom',message:'Invalid or stateful text pattern'});}});
+export type TextPattern=z.infer<typeof TextPatternSchema>;
+export type TextMatcher=string|TextPattern;
+const textMatcher=z.union([z.string().min(1),TextPatternSchema]);
+export function serializeText(value:string|RegExp):TextMatcher{return value instanceof RegExp?TextPatternSchema.parse({pattern:value.source,flags:value.flags}):textMatcher.parse(value);}
+export function matchText(value:string,matcher:TextMatcher,contains=false){return typeof matcher==='string'?(contains?value.includes(matcher):value===matcher):new RegExp(matcher.pattern,matcher.flags).test(value);}
+
 export interface LocatorIdentity {
   resourceId?:string;
-  text?:string;
+  text?:TextMatcher;
   textContains?:string;
-  description?:string;
+  description?:TextMatcher;
   descriptionContains?:string;
-  placeholder?:string;
+  placeholder?:TextMatcher;
+  placeholderContains?:string;
   className?:string;
   role?:string;
   windowId?:number;
@@ -19,13 +27,13 @@ export interface LocatorIdentity {
 export type LocatorExpression=LocatorIdentity
   | {kind:'and';locators:LocatorExpression[]}
   | {kind:'or';locators:LocatorExpression[]}
-  | {kind:'filter';locator:LocatorExpression;hasText?:string;hasNotText?:string;has?:LocatorExpression;hasNot?:LocatorExpression}
+  | {kind:'filter';locator:LocatorExpression;hasText?:TextMatcher;hasNotText?:TextMatcher;has?:LocatorExpression;hasNot?:LocatorExpression}
   | {kind:'descendant';ancestor:LocatorExpression;locator:LocatorExpression}
   | {kind:'nth';locator:LocatorExpression;index:number};
 
 const identity={
-  resourceId:z.string().min(1).optional(),text:z.string().min(1).optional(),textContains:z.string().min(1).optional(),
-  description:z.string().min(1).optional(),descriptionContains:z.string().min(1).optional(),placeholder:z.string().min(1).optional(),
+  resourceId:z.string().min(1).optional(),text:textMatcher.optional(),textContains:z.string().min(1).optional(),
+  description:textMatcher.optional(),descriptionContains:z.string().min(1).optional(),placeholder:textMatcher.optional(),placeholderContains:z.string().min(1).optional(),
   className:z.string().min(1).optional(),role:z.string().min(1).max(80).optional(),
   windowId:z.number().int().optional(),windowType:z.number().int().optional(),
   state:z.enum(['enabled','visible','selected','checked','focused','editable','clickable']).optional(),
@@ -37,7 +45,7 @@ export const LocatorSchema:z.ZodType<LocatorExpression>=z.lazy(()=>z.union([
   scopedIdentity,
   z.object({kind:z.literal('and'),locators:z.array(LocatorSchema).min(2).max(16)}).strict(),
   z.object({kind:z.literal('or'),locators:z.array(LocatorSchema).min(2).max(16)}).strict(),
-  z.object({kind:z.literal('filter'),locator:LocatorSchema,hasText:z.string().min(1).optional(),hasNotText:z.string().min(1).optional(),has:LocatorSchema.optional(),hasNot:LocatorSchema.optional()}).strict()
+  z.object({kind:z.literal('filter'),locator:LocatorSchema,hasText:textMatcher.optional(),hasNotText:textMatcher.optional(),has:LocatorSchema.optional(),hasNot:LocatorSchema.optional()}).strict()
     .refine(value=>value.hasText!==undefined||value.hasNotText!==undefined||value.has!==undefined||value.hasNot!==undefined,'Filter requires a condition'),
   z.object({kind:z.literal('descendant'),ancestor:LocatorSchema,locator:LocatorSchema}).strict(),
   z.object({kind:z.literal('nth'),locator:LocatorSchema,index:z.number().int().min(-10000).max(10000)}).strict(),
@@ -46,11 +54,13 @@ export const LocatorSchema:z.ZodType<LocatorExpression>=z.lazy(()=>z.union([
 function isIdentity(locator:LocatorExpression):locator is LocatorIdentity{return !('kind'in locator);}
 function matches(element:Element,locator:LocatorIdentity){
   if(locator.resourceId!==undefined&&element.resourceId!==locator.resourceId)return false;
-  if(locator.text!==undefined&&element.text!==locator.text)return false;
+  if((locator.text!==undefined||locator.textContains!==undefined)&&element.textAvailable===false)return false;
+  if(locator.text!==undefined&&!matchText(element.text,locator.text))return false;
   if(locator.textContains!==undefined&&!element.text.includes(locator.textContains))return false;
-  if(locator.description!==undefined&&element.description!==locator.description)return false;
+  if(locator.description!==undefined&&!matchText(element.description,locator.description))return false;
   if(locator.descriptionContains!==undefined&&!element.description.includes(locator.descriptionContains))return false;
-  if(locator.placeholder!==undefined&&element.placeholder!==locator.placeholder)return false;
+  if(locator.placeholder!==undefined&&(element.placeholder===undefined||!matchText(element.placeholder,locator.placeholder)))return false;
+  if(locator.placeholderContains!==undefined&&!element.placeholder?.includes(locator.placeholderContains))return false;
   if(locator.className!==undefined&&element.className!==locator.className)return false;
   if(locator.role!==undefined&&element.role!==locator.role)return false;
   if(locator.windowId!==undefined&&element.windowId!==locator.windowId)return false;
@@ -110,8 +120,9 @@ function locateWithContext(elements:Element[],locator:LocatorExpression,context:
   }
   return locateWithContext(elements,locator.locator,context).filter(element=>{
     const children=context.descendants.get(element.id)??[],text=[reading(element),...children.map(reading)].join(' ');
-    if(locator.hasText!==undefined&&!text.includes(locator.hasText))return false;
-    if(locator.hasNotText!==undefined&&text.includes(locator.hasNotText))return false;
+    if((locator.hasText!==undefined||locator.hasNotText!==undefined)&&[element,...children].some(node=>node.textAvailable===false))throw new ActionRejectedError('Text filters require readable text throughout the candidate scope');
+    if(locator.hasText!==undefined&&!matchText(text,locator.hasText,true))return false;
+    if(locator.hasNotText!==undefined&&matchText(text,locator.hasNotText,true))return false;
     if(locator.has!==undefined&&!optionalLocate(children,locator.has,context).length)return false;
     if(locator.hasNot!==undefined&&optionalLocate(children,locator.hasNot,context).length)return false;
     return true;
@@ -138,12 +149,36 @@ export function locateObservation(observation:Observation,locator:LocatorExpress
  return locate(applicationElements(observation),locator);
 }
 
+/** Read a state without requiring actionability or inferring absence from a partial tree. */
+export async function waitForLocatorState(read:()=>Promise<Observation>,locator:LocatorExpression,options:{state:'attached'|'visible'|'hidden'|'detached';timeoutMs:number;appId:string;cancelled?:()=>boolean}){
+ const end=performance.now()+options.timeoutMs;let diagnostic:TargetWaitDiagnostic|undefined;
+ while(true){
+  if(options.cancelled?.())throw new ActionRejectedError('Execution cancelled');
+  const observation=await read();
+  diagnostic={reason:'not_found',locator,observationId:observation.id,candidateRefs:[],treeComplete:observation.treeComplete};
+  if(observation.appId!==options.appId)throw new TargetWaitError('Foreground App changed while waiting for Locator state',{...diagnostic,reason:'foreground_changed',expectedAppId:options.appId,actualAppId:observation.appId});
+  if(!observation.treeError){
+   let candidates:Element[]=[];
+   try{candidates=locateObservation(observation,locator);}catch(error){if(!(error instanceof LocatorScopeMissingError))throw error;}
+   diagnostic.candidateRefs=candidates.slice(0,16).map(element=>element.id);
+   if(candidates.length>1&&options.state!=='detached')throw new TargetWaitError('Locator is ambiguous; narrow it before waiting',{...diagnostic,reason:'ambiguous'});
+   const element=candidates[0],geometry=element?targetGeometry({...element,enabled:true},observation):undefined;
+   const visible=element?.visible===true&&Boolean(geometry?.rect),hidden=element?.visible===false||element?.visible===true&&!geometry?.rect;
+   const ready=options.state==='attached'?Boolean(element):options.state==='visible'?visible:options.state==='detached'?candidates.length===0&&observation.treeComplete===true:hidden||!element&&observation.treeComplete===true;
+   if(ready&&performance.now()<end)return observation;
+   diagnostic.reason=element?(geometry?.reason??'deadline'):'not_found';
+  }else{diagnostic.reason='tree_unavailable';diagnostic.treeError=observation.treeError;}
+  if(performance.now()>=end)throw new TargetWaitError(`Timed out waiting for Locator state ${options.state}`,diagnostic);
+  await new Promise(resolve=>setTimeout(resolve,Math.min(100,Math.max(0,end-performance.now()))));
+ }
+}
+
 export async function waitForLocator(read:()=>Promise<Observation>,locator:LocatorExpression,options:{timeoutMs:number;actionable?:boolean;cancelled?:()=>boolean;appId?:string;initialObservation?:Observation}){
   const deadline=performance.now()+options.timeoutMs;let last:Element|undefined;let initial=options.initialObservation;
   while(true){
     if(options.cancelled?.())throw new ActionRejectedError('Execution cancelled');
     const age=initial?Date.now()-Date.parse(initial.at):NaN;
-    const reusable=initial&&Number.isFinite(age)&&age>=0&&age<=1000&&initial.tree&&!initial.treeError&&!initial.treeErrorCode&&(!options.appId||initial.appId===options.appId);
+    const reusable=initial&&Number.isFinite(age)&&age>=0&&age<=1000&&initial.tree&&!initial.treeError&&!initial.treeErrorCode&&(!locatorNeedsCompleteTree(locator)||initial.treeComplete===true)&&(!options.appId||initial.appId===options.appId);
     const observation=reusable?initial!:await read();initial=undefined;
     const detail=(reason:TargetWaitDiagnostic['reason'],candidates:Element[]=[],extra:Partial<TargetWaitDiagnostic>={}):TargetWaitDiagnostic=>({reason,locator:structuredClone(locator),observationId:observation.id,candidateRefs:candidates.slice(0,16).map(element=>element.id),...(observation.treeComplete===undefined?{}:{treeComplete:observation.treeComplete}),...extra});
     if(options.appId&&observation.appId!==options.appId)throw new TargetWaitError(`Foreground App changed: expected ${options.appId}, observed ${observation.appId||'(unknown)'}. No action dispatched.`,detail('foreground_changed',[],{expectedAppId:options.appId,actualAppId:observation.appId,treeError:observation.treeError}));

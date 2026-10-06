@@ -21,7 +21,7 @@ import org.json.JSONObject;
 /** UID-restricted, length-framed endpoint owned by one AccessibilityService instance. */
 final class DeviceEndpoint implements AutoCloseable {
     interface RequestHandler { JSONObject handle(JSONObject request) throws Exception; }
-    private static final int MAX_REQUEST_BYTES = 32 * 1024;
+    private static final int MAX_REQUEST_BYTES = 512 * 1024;
     private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
     private final String socketName;

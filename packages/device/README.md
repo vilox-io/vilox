@@ -45,10 +45,16 @@ npm run check -w @vela/device
 
 ### 原生操作与观察
 
-集成端口 `DeviceOperationSchema` / `deviceOperation` 和操作目录由 CLI/MCP 共用；调用方必须持有 `DeviceSession`。`apps.*` 提供清单、身份、安装、卸载、启动和终止。系统端口提供有条件支持的 `logs.read`、`keyboard.*`、`clipboard.*`、`orientation.*`、`permissions.set`。支持状态会区分 available / requires_setup / unsupported / unavailable，并列出原生条件；没有跨平台成功占位。
+集成端口 `DeviceOperationSchema` / `deviceOperation` 和操作目录由 CLI/MCP 共用；调用方必须持有 `DeviceSession`。`apps.*` 提供清单、身份、安装、卸载、启动和终止。系统端口提供有条件支持的 `logs.read`、`keyboard.*`、`clipboard.*`、`orientation.*`、`permissions.read/set`。支持状态会区分 available / requires_setup / unsupported / unavailable，并列出原生条件；没有跨平台成功占位。
 
 安装回执仅表示原生包管理器确认，不证明安装了某个源码构建。卸载还会核对 inventory；启动核对前台 App。权限管理回执不替代被测 App 的权限 UI 行为断言。Android 旋转设置核对 WindowManager 策略，App 的 manifest 仍可能限制界面方向。
 
 `diffObservation` 通过原生节点身份计算新增、删除、改变、顺序和本地 ID 映射；`applyObservationDelta` 验证基线再重建。三端均支持已观察集合的增量；个别缺失/重复身份节点完整刷新，部分树保留 treeComplete:false。没有共有原生身份、设备/App/方向改变或读取失败时返回全量；removed 不证明元素从整个 App 消失。
 
 iOS `keyboard.hide` 在键盘可见时要求显式的 `dismissKey`，例如已观察到的 `Return`；只允许键盘内唯一匹配的原生 Key/Button，执行后核对键盘消失。该按键可能触发表单提交，因此引擎不会猜测一个按键或盲点空白区域。
+
+`observe({completeTree:true})` 请求当次完整原生可访问范围，默认仍可使用轻量观察。Android 包含不可见节点和全部交互窗口；iOS 接受 WDA 原生深度/子节点/总数回执；Harmony 使用未过滤 UiTest 窗口并校验前后原生上下文。截断、无效节点或上下文变化不能形成完整性证明；零面积节点仍保留，完整范围不包含未加载的 UI。
+
+`tap_point` 可携带归一化 `region`，要求点击位于其中，三端派发前核对该区域全部像素。Device 不判断基线是否业务正确，也不调用定位模型。
+
+Android clipboard 需要 `foreground:true`，临时聚焦同一 Helper 的 Activity 后恢复原 App；确认销毁前不释放 pending 操作或端口。权限通过当前用户的 PackageManager 读取，pm grant/revoke 后再次核对；未确认结果返回 unknown。iOS 模拟器使用 simctl pasteboard/privacy；真机和 Harmony 未提供已验证的通用剪贴板/权限端口时仍明确 unsupported。

@@ -253,3 +253,36 @@ npm run test:platforms -- \
 Android 命令段上限为 180 秒，但模拟器原生 PTS 与墙钟时长有差异，不能宣称播放段长精确 180 秒。Harmony 的低频采样不足以验证短暂 UI 状态或动画；frame journal 明确记录时间与末帧保持。三端没有音频。`agent.watch` 的本轮 insight 是帧数量合同 fixture，不能当作真实 AI 理解质量证据。
 
 最终审查修复停止阶段吞掉帧写入失败、缺失 ADB 被误记为启动结果未知；新增故障回归确认 partial 和可关闭状态。Node 关键合同 131/131、TS/Web、Go 网络、243 文件 staging、独立四包消费和 diff 检查通过，日志统一保留在 `output/product-parity-20261005/`。设备证据有各自 runtime/source 身份；不能与修改后静态检查混作同一运行。当前无在线真机或模型凭据，未做真实模型成功率或真机验收；隔离包消费使用现有 npm 缓存，不是全新无缓存机器安装。公开来源审核仍按 PROVENANCE 单独判断。
+
+### 完整观察、视觉回归与最终复验（2026-10-06）
+
+本轮在同一 Wright/Service 链路补齐正则 Locator、attached/visible/hidden/detached 等待、selected/editable 断言、按需完整原生树、冻结 PNG 基线比较、独立 insight 定位与整块目标区域校验，以及 Android 前台剪贴板和权限原生回读。基线属于 `config.inputs` 与冻结 SourceBundle；Worker 和宿主分别核对身份，baseline/actual/diff 进入同一证据时间线及导出完整性校验。
+
+`test:platforms` 现在顺序执行 UI、verification、network、media 四阶段。新增 `test:verification-device` 可以单独执行完整树、截图、视觉 Guard 与系统回读，但仍复用现有引擎。所有目标必须明确指定；测试不更换设备，也不通过整个测试重试处理失败。
+
+最终总入口：`output/product-parity-20261005/platforms-final-complete/run-U5VL8y/platforms.json`，四阶段均为 passed。UI 和 verification 记录的 runtime buildId 为 `238bd0b79aafcad53f08048ce140b3b69af363e62ca32f58cfb081b79718d34d`，验收后再次读取相同；四阶段运行期间未重建或替换共享 dist。原生产物另按安装记录、manifest 和 staging 校验，不能仅凭该 buildId 推断所有原生构建身份。
+
+| 最终实际验收 | 结果与证据（相对上述总入口目录） |
+| --- | --- |
+| UI、CLI、MCP 与设备生命周期 | 36/36，无测试重试；14 个代码用例收集、19 个 MCP 工具、三端报告导出/核验、delta 重建、弹窗 Guard、同时取消和复用 3/3；`ui/run-LgzvDo/acceptance.json` |
+| CLI 与运行时完整原生范围 | Android 60、iOS 44、Harmony 76 个节点，均有完整性回执；各平台只证明当次原生可访问范围，不证明未加载列表或不可访问内容 |
+| 正则、数量、否定筛选、弹窗消失、冻结截图、视觉动作、系统回读 | 12/12；Android/iOS 剪贴板精确回读并恢复原 App，Android 权限写后回读并恢复原值；`verification/run-Yv7rOw/suite.json` |
+| 故意制造的差异与无效视觉目标 | 九项均按预期结束：截图 failed 3、歧义/过期目标 inconclusive 6；视觉拒绝无 native tap_point intent，代码与原生清理 complete，baseline/actual/diff 导出和 hash 核验通过；`verification/run-Yv7rOw/changed.json` |
+| 截图环境恢复 | 仅对选定 Android 模拟器临时关闭 show_touches/pointer_location，结束后恢复原值 1/1，settingsRestored=true；不修改像素、不提高容差或扩张遮罩；`verification/run-Yv7rOw/verification.json` |
+| UI 与真实 HTTP 协议 | 3/3；真实代理、受管 tunnel、Mock 命中、字段/次数与 UI 回读同时成立；`network/run-IfJRvP/network.json` |
+| 录像、时间窗共存与取消 | 6/6，ffprobe 实际解码；Android 183 帧/11.6664 秒/1080×2400，iOS 241 帧/25.32 秒/1206×2622，Harmony 19 帧/57.04 秒/1320×2856；三端同时取消后原生和代码清理 complete，无 pendingCleanup/pendingRecovery；`media/run-0Jh2fD/media.json`、`suite.json`、`cancelled.json` |
+
+本次未重复 Android 190 秒续段：该能力在上一节的独立长录运行中已通过，当前媒体运行不冒充同一次长录证据。保留他人 ADB forward `emulator-5560 tcp:19877 tcp:19820`；全部验收后读取仍存在。
+
+验收过程中发现并修复的合同问题保留原始失败：
+
+- 空字符串断言不应经过 Locator 的非空身份序列化，`toHaveValue('')` / `toHaveText('')` 已恢复，真实 Worker 验证；失败原件为 `output/product-parity-20261005/ui-final/run-xbIVss/`。
+- 最后一次原生复核的 `TARGET_CHANGED + dispatched:false` 不应绕过语义动作的 auto-wait：点击、输入、长按、双击使用原 Locator 和原剩余预算重新定位，所有拒绝留事件；已完成/unknown/传输失败不重放。此前失败为 `platforms-final/run-aU2Ewa/verification/run-CmcrLe/`，相对 `output/product-parity-20261005/`。当时未记录具体变化字段，不能猜测动画或缓存原因；新增诊断保留身份、状态、祖先与几何结果，不含控件文本。
+- Helper 在截图上下文校验阶段返回已结束的 `SCREENSHOT_CONTEXT_UNAVAILABLE` 读取，宿主此前直接终止。现只将身份匹配、指定上下文阶段的明确窗口暂不可用错误映射为有界 observation-unavailable；超时、传输失败、受保护画面、错误阶段与身份不符不进入重读。失败原件为 `platforms-acceptance/run-iGnea5/ui/run-0G1Exk/`。动作不随读取重新派发。
+- 截图采集与像素比较均计入原预算；迟到匹配不通过，零预算只读一帧。原生丢弃的 UI 变化画面保留 unavailable 样本；最终 actual/diff 绑定实际比较的那一帧。Worker 正常完成后的宿主操作失败保留，但不误报 codeCleanup unknown。
+
+最终实际源码审查覆盖 native 完整性生产/正规化/否定证明、SourceBundle/IPC/基线身份、视觉区域的两次校验、原生拒绝与 unknown 的派发边界、预算、剪贴板 pending/服务实例/forward 归属、权限回读、清理和报告 hash。上述发现已修复并复验；没有增加旧版合同或兼容分支。
+
+最新 Node 合同 141/141（含 TS 与全部包编译）：`contracts-final-4.log`；最终四包在仓库外安装、公开导入与 CLI 收集通过：`packages-final-complete.log`。两者位于 `output/product-parity-20261005/`。Web TypeScript/Vite、Go、243 文件 staging、三端树 conformance、许可证标识/固定源 hash 与 schema 检查也通过；这些检查早于最后的 TS 读取错误分类修复，该修复由最新 141 合同和上述完整设备运行验证。四包消费使用既有缓存及临时 HTTPS registry/offline 环境变量，不证明无缓存新机器联网安装，也不是公开发布。
+
+当前实际连接的是三个模拟器；iOS 真机显示 unavailable，Android/Harmony 未枚举到在线真机。本轮 grounding/watch 使用明确标记的 scripted fixture，验证原生执行合同，不证明真实模型定位或长任务成功率。Android/Harmony 时间窗仍是截图采样，Harmony 保留低频限制，三端无音频；缺少强安装内容身份的平台不能严格跨运行回放。报告导出和 hash 已核验，自动审批拒绝打开本地 file:// 报告，浏览器视觉检查未完成。真实业务包/模型/真机、同条件吞吐对照、干净环境分发和 Helper 来源发布授权仍按 PRODUCT.md 单独记录，不与本轮通过的功能验收混为一项。

@@ -8,9 +8,9 @@ export function assembleTrace(report:TestReport,attempt:RunAttempt,evidence:Evid
  for(const event of events){const data=event.data as any;if(event.type==='observation'&&typeof data?.id==='string')observations.set(data.id,{eventId:event.id,screenshot:artifact(data.artifacts?.screenshot),tree:artifact(data.artifacts?.tree)});}
  const rows=events.map(event=>{
   const data=event.data as any,observationId=event.type==='observation'?data?.id:data?.action?.observationId??data?.observationId;
-  const category=event.type==='observation'?'observation':/check|assert/.test(event.type)?'assertion':/model|agent_plan/.test(event.type)?'model':/network|traffic|fixture/.test(event.type)?'protocol':/cleanup|closed|release/.test(event.type)?'cleanup':/attachment/.test(event.type)?'attachment':/action|step|operation/.test(event.type)?'action':'lifecycle';
+  const category=event.type==='observation'?'observation':/check|assert|screenshot_comparison/.test(event.type)?'assertion':/model|agent_plan/.test(event.type)?'model':/network|traffic|fixture/.test(event.type)?'protocol':/cleanup|closed|release/.test(event.type)?'cleanup':/attachment/.test(event.type)?'attachment':/action|step|operation|target_revalidation/.test(event.type)?'action':'lifecycle';
   const referenced=typeof observationId==='string'?observations.get(observationId):undefined;
-  return{...event,category,observationId,...referenced,attachment:artifact(data?.path)};
+  return{...event,category,observationId,...referenced,attachment:artifact(data?.path),...(event.type==='screenshot_comparison'?{baseline:artifact(data?.baseline),diff:artifact(data?.diff)}:{})};
  });
  const eventIds=new Set(events.map(event=>event.id));
  const checks=report.caseResults.flatMap(result=>result.checks.map(check=>({...check,caseId:result.caseId,evidence:check.evidenceIds.map(id=>({id,...(eventIds.has(id)?{eventId:id}:{}),...observations.get(id),network:evidence.networkFlowIds.includes(id)}))})));

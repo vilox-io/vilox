@@ -1,4 +1,5 @@
 import {FrameSourcePool} from './frames.js';
+import type {SystemRequest} from './system-operations.js';
 import {AndroidRecording} from './android-recording.js';
 import type {DeviceOwnership} from './native-process.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,linuxAppLogIdentity,linuxAppLogWindow,type AppLogOptions} from './app-logs.js';
@@ -8,7 +9,7 @@ import {androidScreenState} from './screen-state.js';
 import {androidLaunchWindowState} from './android-launch.js';
 import {ObservationUnavailableError} from './errors.js';
 import {targetRect} from './viewport.js';
-import {sameTargetRegion} from './pixels.js';
+import {sameTargetRegion,sameImageRegion} from './pixels.js';
 import {AndroidWebViews,type WebViewAction} from './webview.js';
 import {AndroidForwardOwner,AndroidForwardOwnershipError} from './android-forwards.js';
 import {resolveFresh} from './target.js';
@@ -97,7 +98,17 @@ export class AndroidDriver implements Driver {
   private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private helperChecksLock=false;private frameSources=new FrameSourcePool();
   async prepare(){await this.assertUnlocked();await this.treeReader.read();}
   async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action)}
-  async close(){const errors:unknown[]=[];for(const close of [()=>this.frameSources.close(),()=>this.webviews.close(),()=>this.treeReader.close(),()=>this.forwardOwner.close()])try{await close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Android driver cleanup failed');}
+  async system(request:SystemRequest){
+    if(request.operation==='permissions.read')return this.treeReader.permissions(request.appId,request.permission);
+    if(request.operation!=='clipboard.read'&&request.operation!=='clipboard.write')throw new ActionRejectedError('Android system operation is unavailable in this driver');
+    if(request.foreground!==true)throw new ActionRejectedError('Android clipboard requires explicit temporary Helper foreground permission');
+    const before=await this.foreground();if(before.appId==='dev.vela.helper')throw new ActionRejectedError('Clipboard operation requires a foreground App to restore');
+    let result:unknown,error:unknown;
+    try{result=await this.treeReader.clipboard(request.operation,request.operation==='clipboard.write'?request.text:undefined);}catch(failure){error=failure;}
+    try{await this.treeReader.quiesce();await this.launch(before.appId);if((await this.foreground()).appId!==before.appId)throw Error('Foreground App restoration is unconfirmed');}catch(cleanup){throw new AggregateError([error,cleanup].filter(Boolean),'Clipboard operation or foreground restoration failed');}
+    if(error)throw error;return result;
+  }
+  async close(){const errors:unknown[]=[];for(const close of [()=>this.frameSources.close(),()=>this.webviews.close()])try{await close();}catch(error){errors.push(error);}try{await this.treeReader.close();await this.forwardOwner.close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Android driver cleanup failed');}
   async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id);this.webviews=new AndroidWebViews(this,this.device.id);}
   constructor(readonly device: Device,private ownership?:DeviceOwnership) {this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
   openTunnel(hostPort:number,devicePort:number){return DeviceTunnel.open(this.device,hostPort,devicePort,this.ownership,async args=>(await this.adb(args)).toString());}
@@ -171,7 +182,7 @@ export class AndroidDriver implements Driver {
       note:'Only process records within this run window are shown. No matching record does not prove that the App process survived.'};
   }
   async screenState(){return androidScreenState((await this.shell(['dumpsys','window','policy'],5000)).toString());}
-  async foreground(){const observation=await this.observe({screenshot:false});if(!observation.appId)throw new ObservationUnavailableError('Foreground App is unavailable');return{appId:observation.appId};}
+  async foreground(){const observation=await this.observe({screenshot:false,tree:false});if(!observation.appId)throw new ObservationUnavailableError('Foreground App is unavailable');return{appId:observation.appId};}
   private async assertUnlocked(){if((await this.screenState()).locked)throw new ActionRejectedError('设备已锁屏，请先解锁后继续验证');}
   async launch(appId: string, coldStart=false) {
     if (!/^[a-zA-Z0-9_.]+$/.test(appId)) throw new Error('Invalid app ID');
@@ -191,7 +202,7 @@ export class AndroidDriver implements Driver {
     this.launchPendingApp=appId;
     return{mode:coldStart?'restarted' as const:'activated' as const};
   }
-  async observe(options:{screenshot?:boolean;tree?:boolean}={}): Promise<Observation> {
+  async observe(options:{screenshot?:boolean;tree?:boolean;completeTree?:boolean}={}): Promise<Observation> {
     const started=performance.now(),timings:Record<string,number>={};
     const timed=async<T>(key:string,call:()=>Promise<T>)=>{const t=performance.now();try{return await call();}finally{timings[key]=Math.round(performance.now()-t);}};
     const nativeScreenshot=options.screenshot!==false&&await this.treeReader.screenshotBackend()==='accessibility';
@@ -204,12 +215,16 @@ export class AndroidDriver implements Driver {
       if(state!=='ready')throw new ObservationUnavailableError(state==='pending'?'Android 启动窗口仍在变化；尚未开放语义操作':'Android 启动窗口就绪证据不完整；尚未开放语义操作');
       this.launchPendingApp=undefined;
     }
-    let snapshot=options.tree===false?{value:undefined,error:'本观察仅采集截图，UI 树尚未采集',errorCode:'SCREENSHOT_ONLY'}:await timed('treeMs',()=>this.treeReader.read()).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
+    const readTree=()=>this.treeReader.read({includeInvisible:options.completeTree===true});
+    let snapshot=options.tree===false?{value:undefined,error:'本观察仅采集截图，UI 树尚未采集',errorCode:'SCREENSHOT_ONLY'}:await timed('treeMs',readTree).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
     this.helperChecksLock=snapshot.value?.unlocked===true;
     if(!this.helperChecksLock&&!checkedLock&&!nativeScreenshot)await timed('lockStateMs',()=>this.assertUnlocked());
     let screen:AndroidScreenshot|undefined;
     if(nativeScreenshot)screen=await timed('screenshotMs',()=>this.treeReader.screenshot()).catch(error=>{
-      if(error instanceof HelperReadError&&['SCREENSHOT_CONTEXT_CHANGED','SCREENSHOT_DISPLAY_CHANGED'].includes(error.code))throw new ObservationUnavailableError(error.message,{cause:error});
+      if(error instanceof HelperReadError&&(
+        error.phase==='screenshot-validation'&&['SCREENSHOT_CONTEXT_CHANGED','SCREENSHOT_DISPLAY_CHANGED'].includes(error.code)
+        ||['screenshot-context','screenshot-validation'].includes(error.phase)&&['NO_ACTIVE_WINDOW','STALE_ACTIVE_ROOT','SCREENSHOT_CONTEXT_UNAVAILABLE'].includes(error.code)
+      ))throw new ObservationUnavailableError(error.message,{cause:error});
       throw error;
     });
     // Android 10 has no AccessibilityService screenshot API. Its declared ADB
@@ -217,7 +232,7 @@ export class AndroidDriver implements Driver {
     let png=options.screenshot===false?undefined:nativeScreenshot?screen!.bytes:await timed('screenshotMs',()=>this.adb(['exec-out','screencap','-p']));
     if(png&&snapshot.value){
       const before=snapshot.value;
-      const after=await timed('consistencyTreeMs',()=>this.treeReader.read()).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
+      const after=await timed('consistencyTreeMs',readTree).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
       const signature=(tree:NonNullable<typeof snapshot.value>)=>JSON.stringify({state:tree.deviceState?{appId:tree.deviceState.appId,width:tree.deviceState.width,height:tree.deviceState.height,rotation:tree.deviceState.rotation}:undefined,elements:tree.elements??parseElements(tree.raw)});
       if(!after.value){snapshot=after;png=undefined;}
       else{
@@ -293,7 +308,7 @@ export class AndroidDriver implements Driver {
       const fresh=await this.observe({screenshot:true,tree:false}).catch(()=>{throw new ActionRejectedError('Pixel target changed or unavailable; observe again')});
       if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height||(observed.rotation!==undefined&&fresh.rotation!==observed.rotation))throw new ActionRejectedError('Screen changed');
       const png=Buffer.from(fresh.screenshot!,'base64');
-      if (!sameTargetRegion(Buffer.from(observed.screenshot,'base64'),png,action.x,action.y)) throw new ActionRejectedError('Pixel target changed; select an element or observe again');
+      if (!(action.region?sameImageRegion(Buffer.from(observed.screenshot,'base64'),png,action.region):sameTargetRegion(Buffer.from(observed.screenshot,'base64'),png,action.x,action.y))) throw new ActionRejectedError('Pixel target changed; select an element or observe again');
       await this.shell(['input', 'tap', String(Math.min(observed.width-1,Math.round(action.x*observed.width))), String(Math.min(observed.height-1,Math.round(action.y*observed.height)))]);
     } else if (action.type === 'swipe'||action.type==='scroll') {
       const fresh=await this.observe({screenshot:false});

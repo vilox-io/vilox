@@ -5,15 +5,15 @@ import type {Element} from './contracts.js';
 import type {HarmonyControl} from './harmony-control.js';
 
 type Shell=typeof harmonyShell;
-type Capture=(serial:string,kind:'json'|'png')=>Promise<Buffer>;
+type Capture=(serial:string,kind:'json'|'png',options?:{unfiltered?:boolean})=>Promise<Buffer>;
 
 /** Documented UiTest commands; no installed Vela package or test process. */
 export class HarmonyCliControl implements HarmonyControl {
   readonly source='harmony-uitest-cli' as const;
   private focusedTextSupported?:boolean;
-  private readonly artifacts:{capture(kind:'json'|'png'):Promise<Buffer>;close():Promise<void>};
+  private readonly artifacts:{capture(kind:'json'|'png',options?:{unfiltered?:boolean}):Promise<Buffer>;close():Promise<void>};
   constructor(private serial:string,private shell:Shell=harmonyShell,capture?:Capture){
-    this.artifacts=capture?{capture:kind=>capture(serial,kind),close:async()=>{}}:new HarmonyArtifactCapture(serial,{shell});
+    this.artifacts=capture?{capture:(kind,options)=>capture(serial,kind,options),close:async()=>{}}:new HarmonyArtifactCapture(serial,{shell});
   }
   async ready(){
     const version=(await this.shell(this.serial,['uitest','--version'],5000)).trim();
@@ -24,7 +24,7 @@ export class HarmonyCliControl implements HarmonyControl {
     if(parts.some(part=>!Number.isSafeInteger(part)))throw Error('Harmony UiTest CLI is unavailable: '+version.slice(0,160));
     this.focusedTextSupported=first<0||parts[first]!>minimum[first]!;
   }
-  async tree(){return JSON.parse((await this.artifacts.capture('json')).toString('utf8'));}
+  async tree(options:{unfiltered?:boolean}={}){return JSON.parse((await this.artifacts.capture('json',options)).toString('utf8'));}
   screenshot(){return this.artifacts.capture('png');}
   private async input(args:string[]){
     const output=await this.shell(this.serial,['uitest','uiInput',...args],15000);

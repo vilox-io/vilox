@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
+import path from 'node:path';
+import os from 'node:os';
+import {encodePng,describeSystemOperations,deviceOperation,isReadOnlyDeviceOperation,sameImageRegion,sameTargetRegion,TargetChangedError,UnknownActionOutcomeError,type Driver} from '@vela/device/integration';
+import {LocatorSchema,locate,serializeText,waitForLocatorState,CaseExecutor,EvidenceCollector,VerdictEngine,CaseSchema,CheckSchema,ProjectSchema,RunSpecSchema,WrightCorePolicy,compareScreenshots,collectFromConfig,type TestRuntime} from '@vela/wright';
+import {Store} from '../store.js';
+import {createServer} from 'node:net';
+import type {Device,Observation,Action} from '@vela/device/protocol';
+
+const device:Device={id:'contract-device',name:'Fixture',platform:'android',kind:'simulator',status:'device'},appId='dev.vela.demo';
+const hash=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
+const pixels=Buffer.alloc(128*128*4,255),baseline=encodePng(128,128,pixels);
+const node={id:'button',text:'Submit 42',description:'Send form',resourceId:'submit',className:'Button',role:'button',clickable:true,enabled:true,visible:true,textAvailable:true,bounds:[10,10,80,50] as [number,number,number,number]};
+let sequence=0;
+const observation=(extra:Partial<Observation>={}):Observation=>({id:'obs_'+ ++sequence,at:new Date().toISOString(),deviceId:device.id,appId,width:128,height:128,tree:'{}',treeComplete:true,elements:[node],...extra});
+
+await test('text patterns survive JSON/IPC, reject stateful patterns and never match protected empty text',()=>{
+ const selector=LocatorSchema.parse(JSON.parse(JSON.stringify({text:serializeText(/^submit\s+\d+$/i)})));
+ assert.deepEqual(locate([node],selector).map(n=>n.id),['button']);
+ assert.throws(()=>serializeText(/Submit/g),/pattern|flags/);
+ assert.equal(locate([{...node,text:'',textAvailable:false}],{text:serializeText(/^$/)}).length,0);
+ assert.throws(()=>locate([{...node,textAvailable:false}],{kind:'filter',locator:{role:'button'},hasNotText:'Secret'}),/readable/);
+ const state=observation({elements:[{...node,visible:true,bounds:[200,200,210,210]}]});
+ const check=CheckSchema.parse({id:'visibility',kind:'ui_locator',description:'Offscreen is not visible',elementSelector:{resourceId:'submit'},locatorProperty:'visible',expected:false});
+ assert.equal(new VerdictEngine(new WrightCorePolicy()).evaluate(check,state,undefined).verdict,'passed');
+});
+
+await test('wait states prove disappearance only with a complete scope and keep foreground ownership',async()=>{
+ await waitForLocatorState(async()=>observation(),{text:serializeText(/Submit/)},{state:'attached',timeoutMs:1000,appId});
+ await waitForLocatorState(async()=>observation({elements:[{...node,visible:false}]}),{resourceId:'submit'},{state:'hidden',timeoutMs:1000,appId});
+ await waitForLocatorState(async()=>observation({elements:[]}),{resourceId:'submit'},{state:'detached',timeoutMs:1000,appId});
+ await assert.rejects(waitForLocatorState(async()=>observation({elements:[],treeComplete:false}),{resourceId:'submit'},{state:'detached',timeoutMs:20,appId}),/Timed out/);
+ await assert.rejects(waitForLocatorState(async()=>observation({appId:'another.app'}),{resourceId:'submit'},{state:'visible',timeoutMs:1000,appId}),/Foreground/);
+});
+
+await test('native full scopes preserve zero-area nodes and refuse limits, malformed or missing completeness receipts',async()=>{
+ const {normalizeTree}=await import('../../packages/device/dist/android-tree.js'),{harmonyTree}=await import('../../packages/device/dist/harmony.js'),{wdaElements,wdaSnapshotComplete}=await import('../../packages/device/dist/ios-wda.js');
+ assert.equal(normalizeTree({bounds:[0,0,0,0],text:'hidden',children:[]},true).length,1);
+ assert.throws(()=>normalizeTree({bounds:[0,0,10,-1]},true),/incomplete/);
+ const app={attributes:{bounds:'[0,0][128,128]',focused:'true',bundleName:appId,hashcode:'88:0',displayId:'0',type:'root'},children:[{attributes:{bounds:'[0,0][0,0]',visible:'false',text:'Hidden',hashcode:'88:1',id:'hidden',type:'Text'}}]},merged={attributes:{bounds:'[0,0][128,128]'},children:[app]};
+ assert.equal(harmonyTree(merged).treeComplete,false);
+ const full=harmonyTree(merged,[app]);assert.equal(full.treeComplete,true);assert.ok(full.elements.some(element=>element.resourceId==='hidden'&&element.bounds[2]===0));
+ assert.throws(()=>harmonyTree(merged,[{...app,attributes:{...app.attributes,hashcode:'other'}}]),/identity changed/);
+ assert.equal(harmonyTree(merged,[{...app,children:[{attributes:{bounds:'bad'}}]}]).treeComplete,false);
+ const native={type:'Application',rect:{x:0,y:0,width:128,height:128},children:[{type:'StaticText',label:'Hidden',rect:{x:0,y:0,width:0,height:0}}],velaSnapshot:{scope:'app-accessibility-snapshot',complete:true,nodeCount:2,depthLimit:50,childLimit:100}};
+ assert.equal(wdaSnapshotComplete(native),true);assert.equal(wdaElements(native).length,2);
+ assert.equal(wdaSnapshotComplete({...native,velaSnapshot:{...native.velaSnapshot,depthLimit:1}}),false);
+ assert.equal(wdaSnapshotComplete({...native,velaSnapshot:undefined}),false);
+ assert.equal(wdaSnapshotComplete({...native,children:[{type:'StaticText'}]}),false);
+});
+
+await test('a helper reconnect cannot release an earlier pending native operation or its forward',async()=>{
+ const {AndroidTreeReader,SUPPORTED_COLLECTOR_REVISION}=await import('@vela/device/integration');
+ let instance='original',busy=false;const removed:string[][]=[];
+ const server=createServer(socket=>{let input=Buffer.alloc(0);socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(input.length<4||input.length<input.readUInt32BE(0)+4)return;const request=JSON.parse(input.toString('utf8',4));if(request.command==='clipboard')busy=true;const body=Buffer.from(JSON.stringify({protocol:1,requestId:request.requestId,collectorRevision:SUPPORTED_COLLECTOR_REVISION,instance,busy,ok:request.command!=='clipboard',connected:true,screenshotBackend:'accessibility',error:'CLIPBOARD_OUTCOME_UNKNOWN'})),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.end(Buffer.concat([header,body]));});});
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();assert.ok(address&&typeof address!=='string');
+ const reader=new AndroidTreeReader({adb:async args=>{if(args[1]==='--remove')removed.push(args);return Buffer.from(String(address.port));},shell:async args=>Buffer.from(args[0]==='pm'?'package:dev.vela.helper':'dev.vela.helper/.TreeService')},'fixture');
+ try{await assert.rejects(reader.clipboard('clipboard.read'),/outcome/);instance='reconnected';await assert.rejects(reader.close(),/instance changed/);assert.equal(removed.length,0);instance='original';busy=false;await reader.close();assert.equal(removed.length,1);}
+ finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
+});
+
+await test('pixel comparison preserves dimensions, tolerance, unmasked denominator and corrupt-image failures',()=>{
+ const changed=Buffer.from(pixels);changed[0]=0;const image=encodePng(128,128,changed);
+ assert.equal(compareScreenshots(baseline,baseline).passed,true);
+ const difference=compareScreenshots(baseline,image);assert.equal(difference.changedPixels,1);assert.equal(difference.passed,false);assert.ok(difference.diff);
+ assert.equal(compareScreenshots(baseline,image,{maxDiffPixels:1}).passed,true);
+ const masked=compareScreenshots(baseline,image,{masks:[{x:0,y:0,width:.5,height:1}]});assert.equal(masked.passed,true);assert.equal(masked.comparedPixels,128*64);
+ assert.throws(()=>compareScreenshots(baseline,image,{masks:[{x:0,y:0,width:1,height:1}]}),/every pixel/);
+ assert.equal(compareScreenshots(baseline,encodePng(1,1,Buffer.alloc(4,255))).dimensionsMatched,false);
+ const corrupt=Buffer.from(baseline);corrupt[40]=corrupt[40]!^1;assert.throws(()=>compareScreenshots(baseline,corrupt),/checksum/);
+ const rgb=encodePng(128,128,Buffer.alloc(128*128*3,255),3);assert.equal(compareScreenshots(baseline,rgb).passed,true);
+ assert.equal(sameTargetRegion(baseline,image,.5,.5),true);assert.equal(sameImageRegion(baseline,image,{x:0,y:0,width:1,height:1}),false);
+});
+
+await test('permission writes require declared runtime scope and native readback; foreground clipboard is a mutation',async()=>{
+ assert.equal(describeSystemOperations(device).find(operation=>operation.operation==='clipboard.read')!.readOnly,false);
+ let granted=false,ignoreWrite=false;const commands:string[][]=[];
+ const driver={device,system:async()=>({uid:10001,runtime:true,declared:true,granted}),shell:async(args:string[])=>{commands.push(args);if(args[0]==='am')return Buffer.from('0');if(!ignoreWrite)granted=args[1]==='grant';return Buffer.alloc(0);}} as unknown as Driver;
+ const request={operation:'permissions.set',deviceId:device.id,appId,permission:'android.permission.CAMERA',state:'grant'};
+ assert.equal((await deviceOperation(device,driver,request) as any).verified,true);
+ ignoreWrite=true;await assert.rejects(deviceOperation(device,driver,{...request,state:'revoke'}),(error:any)=>error.name==='UnknownActionOutcomeError');
+ assert.equal(isReadOnlyDeviceOperation({operation:'clipboard.read'}),true);assert.equal(isReadOnlyDeviceOperation({operation:'clipboard.read',foreground:true}),false);
+ const count=commands.length;await assert.rejects(deviceOperation(device,driver,{operation:'clipboard.read',deviceId:device.id}),/foreground:true/);assert.equal(commands.length,count);
+});
+
+await test('baseline inputs and regular expressions cross the real code worker without filesystem drift',async()=>{
+ const {CodeWorker}=await import(process.cwd()+'/packages/wright/dist/authoring/worker-client.js');
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-screenshot-worker-'));
+ try{
+  const api=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href,config=path.join(root,'vela.config.mjs');
+  await writeFile(path.join(root,'baseline.png'),baseline);
+  await writeFile(config,'export default '+JSON.stringify({testDir:'.',inputs:['baseline.png'],reporters:[],targets:[{name:'local',project:{id:'local',name:'Local',platform:'android',appId}}]}));
+  await writeFile(path.join(root,'sample.vela.mjs'),`import {test,expect} from ${JSON.stringify(api)};test('Baseline',async({screen})=>{await expect(screen.getByText(/^submit\\s+\\d+$/i)).toBeVisible();await expect(screen.getByTestId('empty-input')).toHaveValue('');await expect(screen.getByTestId('empty-label')).toHaveText('');await expect(screen).toHaveScreenshot('baseline.png');});`);
+  const collected=await collectFromConfig(config),selected=collected.cases[0]!,checks:unknown[]=[],requests:unknown[]=[];
+  const runtime:TestRuntime={signal:new AbortController().signal,deadline:Date.now()+15000,action:async()=>{},check:async(check)=>{checks.push(check);},observe:async()=>observation(),screenshot:async request=>{requests.push(request);assert.equal(request.sha256,hash(baseline));assert.equal(request.baseline,baseline.toString('base64'));}};
+  let worker=new CodeWorker({bundle:collected.bundle,config,selection:{}});
+  try{await worker.execute(selected.id,selected.codeHash!,runtime,true);}finally{await worker.close();}
+  assert.equal(checks.length,3);assert.equal((checks[1] as any).expected,'');assert.equal((checks[2] as any).expected,'');assert.deepEqual((checks[0] as any).elementSelector,{text:{pattern:'^submit\\s+\\d+$',flags:'i'}});assert.equal(requests.length,1);
+  await writeFile(path.join(root,'baseline.png'),'changed');worker=new CodeWorker({bundle:collected.bundle,config,selection:{}});
+  try{await assert.rejects(worker.execute(selected.id,selected.codeHash!,runtime,true),/bundle input changed/);}finally{await worker.close();}
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('grounding performs one insight call, refuses ambiguity and changed pixels, and never supplies a verdict',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-grounding-'));
+ try{
+  const store=new Store(root);await store.init();const profile=new WrightCorePolicy(),project=ProjectSchema.parse({id:'fixture',name:'Fixture',platform:'android',appId,updatedAt:new Date().toISOString()}),actions:Action[]=[],queries:unknown[]=[];
+  let image=baseline,status:'found'|'ambiguous'='found';
+  const driver={device,launch:async()=>{},observe:async()=>observation({screenshot:image.toString('base64')}),act:async(action:Action)=>{actions.push(action);}} as unknown as Driver;
+  const model={decide:async()=>{throw Error('Actor must not be invoked');},query:async(input:unknown)=>{queries.push(input);return status==='found'?{status,bounds:{x:.2,y:.2,width:.2,height:.2},reason:'unique target'}:{status,reason:'two targets'};}};
+  const run=async(name:string,code:(runtime:TestRuntime)=>Promise<void>)=>{
+   const spec=RunSpecSchema.parse({id:name,projectId:project.id,planId:'plan',deviceId:device.id,caseIds:['case'],appId,platform:'android',createdAt:new Date().toISOString(),captureNetwork:false,captureVideo:false});
+   const executor=new CaseExecutor(driver,new EvidenceCollector(store,name),new VerdictEngine(profile),spec,undefined,undefined,project,profile,model,async(_case,runtime)=>code(runtime));
+   return executor.execute(CaseSchema.parse({id:'case',title:name,goal:name,mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}));
+  };
+  const target=async(runtime:TestRuntime)=>{const result=await runtime.locate!({instruction:'Submit button'});await runtime.action('tap',{type:'tap_image',reference:result.reference,imageHash:result.imageHash,x:.3,y:.3,searchRadiusPx:0});};
+  const noAssertion=await run('ground_no_assertion',target);assert.notEqual(noAssertion.verdict,'passed');assert.equal(actions.length,1);assert.equal(queries.length,1);assert.equal('history'in (queries[0] as any),false);
+  status='ambiguous';const ambiguous=await run('ground_ambiguous',target);assert.notEqual(ambiguous.verdict,'passed');assert.equal(actions.length,1);
+  status='found';await run('ground_stale',async runtime=>{const result=await runtime.locate!({instruction:'Submit button'});image=encodePng(128,128,Buffer.alloc(128*128*4,0));await runtime.observe({screenshot:true});await runtime.action('tap',{type:'tap_image',reference:result.reference,imageHash:result.imageHash,x:.3,y:.3,searchRadiusPx:0});});assert.equal(actions.length,1);
+  image=baseline;status='found';const comparison=await run('ground_compare',async runtime=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:5000},soft:false});});assert.equal(comparison.verdict,'passed');
+  status='ambiguous';const caught=await run('ground_caught',async runtime=>{try{await runtime.locate!({instruction:'ambiguous'});}catch{}await runtime.assertValue!({description:'Expected refusal',verdict:'passed',actual:'rejected',expected:'rejected',reason:'Verified refusal',soft:false});});assert.equal(caught.codeCleanup,'complete');assert.equal(caught.verdict,'blocked');
+  const events=await store.events('ground_compare');assert.ok(events.some(event=>event.type==='screenshot_comparison'&&(event.data as any).baselineHash===hash(baseline)));
+  const file=events.find(event=>event.type==='screenshot_comparison')!.data as any;assert.equal(hash(Buffer.from(await store.readArtifact(file.baseline))),hash(baseline));
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('screenshot auto-wait retains differing samples without relaxing the frozen baseline',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-screenshot-wait-'));
+ try{
+  const store=new Store(root);await store.init();const profile=new WrightCorePolicy(),project=ProjectSchema.parse({id:'fixture',name:'Fixture',platform:'android',appId,updatedAt:new Date().toISOString()}),spec=RunSpecSchema.parse({id:'wait',projectId:project.id,planId:'plan',deviceId:device.id,caseIds:['case'],appId,platform:'android',createdAt:new Date().toISOString(),captureNetwork:false,captureVideo:false});
+  let reads=0;const driver={device,launch:async()=>{},observe:async()=>observation({screenshot:(++reads>=3?baseline:encodePng(128,128,Buffer.alloc(pixels.length,0))).toString('base64')}),act:async()=>{}} as unknown as Driver;
+  const executor=new CaseExecutor(driver,new EvidenceCollector(store,'wait'),new VerdictEngine(profile),spec,undefined,undefined,project,profile,undefined,async(_case,runtime)=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:1000},soft:false});});
+  const result=await executor.execute(CaseSchema.parse({id:'case',title:'Wait for native pixels',goal:'Wait for native pixels',mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}));assert.equal(result.verdict,'passed');
+  const data=(await store.events('wait')).find(event=>event.type==='screenshot_comparison')!.data as any;assert.equal(data.samples.length,2);assert.equal(data.samples[0].passed,false);assert.equal(data.samples[1].passed,true);
+  reads=0;
+  const slow={...driver,observe:async()=>{if(++reads>=2)await new Promise(resolve=>setTimeout(resolve,40));return observation({screenshot:baseline.toString('base64')});}} as Driver;
+  const late=new CaseExecutor(slow,new EvidenceCollector(store,'late'),new VerdictEngine(profile),spec,undefined,undefined,project,profile,undefined,async(_case,runtime)=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:10},soft:false});});
+  const lateResult=await late.execute(CaseSchema.parse({id:'late',title:'Late pixels',goal:'Reject late matching capture',mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}));
+  assert.equal(lateResult.verdict,'inconclusive');const lateData=(await store.events('late')).find(event=>event.type==='screenshot_comparison')!.data as any;
+  assert.equal(lateData.samples.length,1);assert.equal(lateData.samples[0].matched,true);assert.equal(lateData.samples[0].withinBudget,false);assert.equal(lateData.passed,false);
+  reads=0;
+  const single=new CaseExecutor(slow,new EvidenceCollector(store,'single'),new VerdictEngine(profile),spec,undefined,undefined,project,profile,undefined,async(_case,runtime)=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:0},soft:false});});
+  assert.equal((await single.execute(CaseSchema.parse({id:'single',title:'Single capture',goal:'One fresh capture without polling',mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}))).verdict,'passed');assert.equal(reads,2);
+  reads=0;
+  const settling={...driver,observe:async()=>observation(++reads===2?{screenshot:undefined,warnings:['UI changed during screenshot capture; image discarded']}:{screenshot:baseline.toString('base64')})} as Driver;
+  const settled=new CaseExecutor(settling,new EvidenceCollector(store,'settling'),new VerdictEngine(profile),spec,undefined,undefined,project,profile,undefined,async(_case,runtime)=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:1000},soft:false});});
+  assert.equal((await settled.execute(CaseSchema.parse({id:'settling',title:'Wait for stable pixels',goal:'Keep discarded capture evidence',mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}))).verdict,'passed');
+  const settlingData=(await store.events('settling')).find(event=>event.type==='screenshot_comparison')!.data as any;assert.equal(settlingData.samples[0].reason,'pixels_unavailable');assert.equal(settlingData.samples[0].passed,false);assert.equal(settlingData.samples[1].passed,true);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('Locator auto-wait re-resolves only a known pre-dispatch rejection and never replays unknown native input',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-target-revalidation-'));
+ try{
+  const store=new Store(root);await store.init();const profile=new WrightCorePolicy(),project=ProjectSchema.parse({id:'fixture',name:'Fixture',platform:'android',appId,updatedAt:new Date().toISOString()}),spec=RunSpecSchema.parse({id:'revalidation',projectId:project.id,planId:'plan',deviceId:device.id,caseIds:['case'],appId,platform:'android',createdAt:new Date().toISOString(),captureNetwork:false,captureVideo:false});
+  let requests=0,accepted=0,mode:'changed'|'unknown'|'blocked'='changed';
+  const driver={device,launch:async()=>{},observe:async()=>observation(),act:async()=>{requests++;if(mode==='blocked'||mode==='changed'&&requests===1)throw new TargetChangedError('Target changed before dispatch');accepted++;if(mode==='unknown')throw new UnknownActionOutcomeError('Native acknowledgement lost');}} as unknown as Driver;
+  const run=async(name:string,timeoutMs:number)=>new CaseExecutor(driver,new EvidenceCollector(store,name),new VerdictEngine(profile),spec,undefined,undefined,project,profile,undefined,async(_case,runtime)=>{await runtime.action('Tap submit',{type:'tap',selector:{resourceId:'submit'},timeoutMs});await runtime.assertValue!({description:'Native input completed once',verdict:'passed',actual:'1',expected:'1',reason:'Confirmed receipt',soft:false});}).execute(CaseSchema.parse({id:name,title:name,goal:'Wait within the original Locator budget',mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}));
+  assert.equal((await run('changed',1000)).verdict,'passed');assert.equal(requests,2);assert.equal(accepted,1);assert.equal((await store.events('changed')).filter(event=>event.type==='target_revalidation_rejected').length,1);
+  requests=0;accepted=0;mode='unknown';assert.equal((await run('unknown',1000)).verdict,'inconclusive');assert.equal(requests,1);assert.equal(accepted,1);
+  requests=0;accepted=0;mode='blocked';assert.notEqual((await run('blocked',250)).verdict,'passed');assert.equal(accepted,0);assert.ok(requests<=2);
+ }finally{await rm(root,{recursive:true,force:true});}
+});

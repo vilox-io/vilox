@@ -270,10 +270,10 @@ export class Service {
   }
 
   private async debugObserve(input: unknown) {
-    const value = z.object({sessionId: z.string().min(1), sinceObservationId:z.string().optional(), screenshot: z.boolean().default(true), tree: z.boolean().default(true)}).strict().parse(input);
+    const value = z.object({sessionId: z.string().min(1), sinceObservationId:z.string().optional(), screenshot: z.boolean().default(true), tree: z.boolean().default(true),completeTree:z.boolean().default(false)}).strict().parse(input);
     const session = this.debugSession(value.sessionId);
     const previous=session.observation;
-    const observation = await session.driver.observe({screenshot: value.screenshot, tree: value.tree});
+    const observation = await session.driver.observe({screenshot: value.screenshot, tree: value.tree,completeTree:value.completeTree});
     if(observation.appId!==session.appId)throw new ActionRejectedError(`Foreground App is ${observation.appId||'(unknown)'}, expected ${session.appId}`);
     session.observation = observation;session.needsObservation=false;
     await this.store.event(session.id, 'debug_observation', {id: observation.id, appId: observation.appId, at: observation.at});

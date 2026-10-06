@@ -35,7 +35,7 @@ export interface InspectorCandidate {
   locatorCode:string;
 }
 
-function literal(value:string){return JSON.stringify(value);}
+function literal(value:string|{pattern:string;flags:string}){return typeof value==='string'?JSON.stringify(value):`new RegExp(${JSON.stringify(value.pattern)}, ${JSON.stringify(value.flags)})`;}
 function objectCode(value:unknown){return JSON.stringify(value);}
 function isIdentity(locator:LocatorExpression):locator is Exclude<LocatorExpression,{kind:string}>{return !('kind' in locator);}
 

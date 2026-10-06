@@ -94,11 +94,12 @@ export async function serveMcp(root: string) {
     restartApp: z.boolean().optional(),
     screenshot: z.boolean().optional(),
     tree: z.boolean().optional(),
+    completeTree:z.boolean().optional(),
     sinceObservationId:z.string().optional(),
     action: ActionSchema.optional(),
   }, async input => {
     if (input.operation === 'start') return connection.call('debug.start', {deviceId: input.deviceId, appId: input.appId, restartApp: input.restartApp});
-    if (input.operation === 'observe') return connection.call('debug.observe', {sessionId: input.sessionId, screenshot: input.screenshot, tree: input.tree,sinceObservationId:input.sinceObservationId});
+    if (input.operation === 'observe') return connection.call('debug.observe', {sessionId: input.sessionId, screenshot: input.screenshot, tree: input.tree,completeTree:input.completeTree,sinceObservationId:input.sinceObservationId});
     if (input.operation === 'act') return connection.call('debug.act', {sessionId: input.sessionId, action: input.action});
     return connection.call('debug.close', {sessionId: input.sessionId});
   }, {openWorld: true});

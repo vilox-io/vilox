@@ -1,5 +1,6 @@
 import {parseExactJSON,exactNumberLiteral} from './exact-json.js';
-import {locateObservation,applicationElements,locatorNeedsCompleteTree} from './locator.js';
+import {locateObservation,applicationElements,locatorNeedsCompleteTree,TextPatternSchema,matchText} from './locator.js';
+import {targetRect} from '@vela/device/integration';
 import { isDeepStrictEqual } from 'node:util';
 import type { Check, CheckResult, NetworkObservation, Observation } from './contracts.js';
 import { getField } from './scenarios.js';
@@ -20,10 +21,16 @@ export function matchesEndpoint(raw:string,target:string):boolean {
     return url.host===wanted.host&&url.pathname===wanted.pathname&&(!wanted.search||url.search===wanted.search);
   }catch{return false;}
 }
+export function checkNeedsCompleteTree(check:Check){
+  if(check.elementSelector&&locatorNeedsCompleteTree(check.elementSelector)||check.geometry&&locatorNeedsCompleteTree(check.geometry.relativeTo))return true;
+  if(check.kind==='ui_locator')return check.locatorProperty==='count'||check.locatorProperty==='present'||check.locatorProperty==='visible'&&check.expected===false;
+  return check.kind==='ui_text'&&check.operator==='absent'||check.kind==='ui_element'&&(check.operator==='absent'||!check.elementState&&check.expected===false);
+}
 export function evaluate(check:Check,observation:Observation|undefined,network:NetworkObservation|undefined):CheckResult {
   const base={checkId:check.id,description:check.description,expected:check.expected,evidenceIds:[] as string[]};
   if(check.kind==='profile')return{...base,verdict:'blocked',reason:'Profile check reached Wright Core without its profile evaluator'};
   if(check.kind==='visual')return{...base,verdict:'inconclusive',reason:'需要独立视觉模型或人工证据审核'};
+  if(check.kind==='screenshot')return{...base,verdict:'inconclusive',reason:'Screenshot baselines must be resolved by the evidence-owning executor'};
   if(check.kind==='ui_geometry'){
     if(!observation||observation.treeError||!check.elementSelector||!check.geometry)return{...base,verdict:'inconclusive',reason:'几何检查需要可读取的界面与明确的控件关系'};
     if(observation.treeComplete!==true&&(locatorNeedsCompleteTree(check.elementSelector)||locatorNeedsCompleteTree(check.geometry.relativeTo)))return{...base,verdict:'inconclusive',reason:'Negative Locator filters require a complete UI scope',evidenceIds:[observation.id]};
@@ -56,7 +63,9 @@ export function evaluate(check:Check,observation:Observation|undefined,network:N
     if(matches.length>1)return{...base,actual:{count:matches.length},evidenceIds:[observation.id],verdict:'inconclusive',reason:'Locator 目标不唯一'};
     const element=matches[0]!,actual=property==='text'||property==='value'?element.text:element[property];
     if(actual===undefined||(property==='text'||property==='value')&&element.textAvailable===false)return{...base,actual,evidenceIds:[observation.id],verdict:'inconclusive',reason:'平台没有提供该 Locator 属性的可验证值'};
-    const passed=check.operator==='absent'?!compare(actual,check.expected,'equals'):compare(actual,check.expected,check.operator);return{...base,actual,evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'Locator 属性符合预期':'Locator 属性不符合预期'};
+    const pattern=TextPatternSchema.safeParse(check.expected),value=property==='visible'?Boolean(targetRect({...element,enabled:true},observation)):actual;
+    const matched=pattern.success&&typeof value==='string'?matchText(value,pattern.data):compare(value,check.expected,check.operator==='absent'?'equals':check.operator);
+    const passed=check.operator==='absent'?!matched:matched;return{...base,actual:value,evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'Locator 属性符合预期':'Locator 属性不符合预期'};
   }
   if(check.kind==='ui_text'||check.kind==='ui_element'||check.kind==='foreground'){
     if(check.kind!=='ui_element'){
@@ -76,6 +85,7 @@ export function evaluate(check:Check,observation:Observation|undefined,network:N
     }
     const values=check.kind==='foreground'?[observation.appId]:applicationElements(observation).filter(e=>e.visible!==false).flatMap(e=>check.textSource==='text'?[e.text]:check.textSource==='description'?[e.description]:[e.text,e.description]).filter(Boolean);
     const matched=check.operator==='absent'?!values.some(v=>v.includes(check.target)):values.some(v=>compare(v,check.expected??check.target,check.operator));
+    if(check.kind==='ui_text'&&!matched&&observation.treeComplete!==true)return{...base,actual:values,evidenceIds:[observation.id],verdict:'inconclusive',reason:'不完整界面树不能证明预期文本缺失'};
     if(check.kind==='ui_text'&&check.textSource!=='description'&&(check.operator==='absent'?matched:!matched)&&applicationElements(observation).some(e=>e.visible!==false&&e.textAvailable===false&&!e.password))
       return{...base,actual:values,evidenceIds:[observation.id],verdict:'inconclusive',reason:'部分可见控件的原生文本不可读取，不能据此断言所需文本缺失'};
     return{...base,actual:values,evidenceIds:[observation.id],verdict:matched?'passed':'failed',reason:matched?'当前观察满足检查':'当前观察与预期不一致'};

@@ -7,7 +7,7 @@ import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { Element } from './contracts.js';
 
 interface Transport { adb(args: string[], timeout?: number): Promise<Buffer>; shell(args: string[], timeout?: number): Promise<Buffer>; }
-export const SUPPORTED_COLLECTOR_REVISION=29;
+export const SUPPORTED_COLLECTOR_REVISION=31;
 export type AndroidScreenshotBackend='accessibility'|'adb';
 export interface AndroidScreenshot { bytes:Buffer; capturedUptimeMs:number; context:{appId:string;windowId:number;width:number;height:number;rotation:number}; }
 export interface TreeSnapshot { unlocked?: boolean; visibilityModel?: 'per-node'|'ancestor-clipped'; collectorTimings?: Record<string,number>; treeComplete?: boolean; treeScope?: string; raw: string; format: 'json'|'xml'; source: string; elements?: Element[]; warnings: string[]; deviceState?: { appId: string; width: number; height: number; rotation: number; snapshotId: string; capturedAtMs: number }; }
@@ -15,7 +15,7 @@ export interface TreeSnapshot { unlocked?: boolean; visibilityModel?: 'per-node'
 const bool = (value: unknown): boolean|undefined => value === true || value === 'true' || value === 1 ? true : value === false || value === 'false' || value === 0 ? false : undefined;
 function bounds(value: unknown): Element['bounds']|undefined {
   const values = typeof value === 'string' ? value.match(/-?\d+/g)?.map(Number) : Array.isArray(value) ? value : value && typeof value === 'object' && 'right' in value ? [(value as any).left,(value as any).top,(value as any).right,(value as any).bottom] : undefined;
-  return Array.isArray(values) && values.length === 4 && values.every(Number.isFinite) && values[2] > values[0] && values[3] > values[1] ? values as Element['bounds'] : undefined;
+  return Array.isArray(values) && values.length === 4 && values.every(Number.isFinite) && values[2] >= values[0] && values[3] >= values[1] ? values as Element['bounds'] : undefined;
 }
 function password(node: any) {
   const attributes = node?.[':@'];
@@ -24,12 +24,13 @@ function password(node: any) {
 const integer=(value:unknown):number|undefined=>Number.isInteger(value)?value as number:undefined;
 const windowTypes:Record<string,number>={application:1,input_method:2,system:3,accessibility_overlay:4,split_screen_divider:5};
 type WindowContext=Pick<Element,'windowId'|'windowLayer'|'windowType'>;
-export function normalizeTree(input: unknown): Element[] {
+export function normalizeTree(input: unknown,strict=false): Element[] {
   const elements: Element[] = [];
   const visit = (node: any, parentId?: string, inheritedPassword = false, inheritedWindow:WindowContext={}) => {
     if (Array.isArray(node)) return node.forEach(child => visit(child, parentId, inheritedPassword,inheritedWindow));
-    if (!node || typeof node !== 'object') return;
+    if (!node || typeof node !== 'object') {if(strict)throw Error('Invalid native tree node');return;}
     const protectedValue = inheritedPassword || password(node), rect = bounds(node.bounds ?? node.boundsInScreen ?? node.rect);
+    if(strict&&(!rect||elements.length>=12000||node.children!==undefined&&!Array.isArray(node.children)))throw Error('Native tree normalization is incomplete');
     const window:WindowContext={windowId:integer(node.windowId??node.window_id)??inheritedWindow.windowId,windowLayer:integer(node.windowLayer??node.window_layer)??inheritedWindow.windowLayer,windowType:integer(node.windowType)??(Object.hasOwn(windowTypes,node.window_type)?windowTypes[node.window_type]:undefined)??inheritedWindow.windowType};
     let id = parentId;
     if (rect) {
@@ -45,7 +46,7 @@ export function normalizeTree(input: unknown): Element[] {
         checkable: bool(node.checkable), selected: bool(node.selected), checked: bool(node.checked), focused: bool(node.focused ?? node.isFocused), editable, scrollable: bool(node.scrollable ?? node.isScrollable), clickable: bool(node.clickable ?? node.isClickable) === true,
       });
     }
-    visit(node.children, id, protectedValue,window);
+    if(node.children!==undefined)visit(node.children, id, protectedValue,window);
   };
   visit(input); return elements;
 }
@@ -87,6 +88,7 @@ export function validateVelaScreenshot(value:any,requestId:string):AndroidScreen
 export class AndroidTreeReader {
   private transportFailure?: HelperTransportError;
   private actionsAvailable = false; private forward?: string; private forwardSocket?: string; private helperEnabled?: boolean;private backend?:AndroidScreenshotBackend;
+  private nativePending=false;private helperInstance?:string;
   constructor(private transport: Transport, private serial: string) {}
   private async enabled() {
     if (this.helperEnabled !== undefined) return this.helperEnabled;
@@ -97,7 +99,8 @@ export class AndroidTreeReader {
   }
   private async exchange(request: string) {
     if (!this.forward) { const port = (await this.transport.adb(['forward','tcp:0','localabstract:vela_a11y_v1'])).toString().trim(); if (!/^\d+$/.test(port)) throw Error('Invalid helper forward port'); this.forward = 'tcp:' + port; this.forwardSocket = 'vela_a11y_v1'; }
-    const requestBytes=Buffer.from(request,'utf8');if(requestBytes.length<2||requestBytes.length>32*1024)throw Error('Helper request size is invalid');const header=Buffer.alloc(4);header.writeUInt32BE(requestBytes.length);
+    const requestBytes=Buffer.from(request,'utf8');if(requestBytes.length<2||requestBytes.length>512*1024)throw Error('Helper request size is invalid');const header=Buffer.alloc(4);header.writeUInt32BE(requestBytes.length);
+    const sent=JSON.parse(request),mutation=sent.command!=='health';if(mutation)this.nativePending=true;
     const text = await new Promise<string>((resolve,reject) => {
       const socket = createConnection({ host: '127.0.0.1', port: Number(this.forward!.slice(4)) });let chunks:Buffer[]=[],received=0,expected:number|undefined,done=false;
       const end = (error?: Error,value?:string) => { if (done) return; done = true; socket.destroy(); error ? reject(error) : resolve(value!); };
@@ -105,9 +108,11 @@ export class AndroidTreeReader {
       socket.on('data',(chunk:Buffer)=>{chunks.push(Buffer.from(chunk));received+=chunk.length;if(received>8*1024*1024+4){end(Error('Helper tree too large'));return;}if(expected===undefined&&received>=4){const data=Buffer.concat(chunks,received);expected=data.readUInt32BE(0);if(expected<2||expected>8*1024*1024){end(Error('Helper response size is invalid'));return;}chunks=[data];}if(expected!==undefined&&received>=expected+4){if(received!==expected+4){end(Error('Helper response framing is invalid'));return;}const data=Buffer.concat(chunks,received);end(undefined,data.toString('utf8',4));}});
       socket.on('end', () => end(new HelperTransportError(received)));
     }).catch(error => { if (error instanceof HelperTransportError) this.transportFailure = error; throw error; });
-    return JSON.parse(text);
+    const value=JSON.parse(text);
+    if(this.helperInstance&&value.instance!==this.helperInstance)throw Error('Helper instance changed before operation completion was confirmed');
+    if(value.busy===false&&value.protocol===1&&value.requestId===sent.requestId&&value.collectorRevision===SUPPORTED_COLLECTOR_REVISION&&value.instance===this.helperInstance)this.nativePending=false;return value;
   }
-  async health() { const requestId = randomUUID(), value = await this.exchange(JSON.stringify({ protocol: 1, requestId, command: 'health' })); if (value.protocol !== 1 || value.requestId !== requestId || value.ok !== true || value.connected !== true) throw Error('Vela Helper health unavailable'); return { collectorRevision: Number(value.collectorRevision), screenshotBackend:value.screenshotBackend as unknown, instance: String(value.instance), busy: Boolean(value.busy), phase: String(value.phase), operationAgeMs: Number(value.operationAgeMs), lastFailurePhase: String(value.lastFailurePhase ?? ''), lastOperationDurationMs: Number(value.lastOperationDurationMs ?? 0), collectorTimings: value.collectorTimings ?? {} }; }
+  async health() { const requestId = randomUUID(), value = await this.exchange(JSON.stringify({ protocol: 1, requestId, command: 'health' })); if (value.protocol !== 1 || value.requestId !== requestId || value.ok !== true || value.connected !== true||typeof value.busy!=='boolean'||!Number.isSafeInteger(value.collectorRevision)||typeof value.instance!=='string'||!value.instance) throw Error('Vela Helper health unavailable');this.helperInstance??=value.instance;return { collectorRevision: Number(value.collectorRevision), screenshotBackend:value.screenshotBackend as unknown, instance: String(value.instance), busy: value.busy as boolean, phase: String(value.phase), operationAgeMs: Number(value.operationAgeMs), lastFailurePhase: String(value.lastFailurePhase ?? ''), lastOperationDurationMs: Number(value.lastOperationDurationMs ?? 0), collectorTimings: value.collectorTimings ?? {} }; }
   async screenshotBackend():Promise<AndroidScreenshotBackend>{
     if(this.transportFailure)throw this.transportFailure;
     if(!await this.enabled())throw Error('Vela Helper unavailable: install and enable accessibility');
@@ -120,14 +125,33 @@ export class AndroidTreeReader {
     const requestId=randomUUID();return validateVelaScreenshot(await this.exchange(JSON.stringify({protocol:1,requestId,command:'screenshot'})),requestId);
   }
   async action(payload: Record<string,unknown>) { if (!this.actionsAvailable) return false; const requestId = randomUUID(), value = await this.exchange(JSON.stringify({ protocol: 1, requestId, command: 'action', ...payload })); if (value.requestId !== requestId || value.protocol !== 1) throw Error('Helper action outcome unavailable'); if (value.actionStatus === 'rejected' && value.dispatched === false) throw new ActionRejectedError('Helper rejected gesture before dispatch'); if (value.ok !== true || value.actionStatus && value.actionStatus !== 'completed') throw Error('Helper action outcome unknown'); return true; }
+  async clipboard(operation:'clipboard.read'|'clipboard.write',text?:string){
+    await this.screenshotBackend();this.actionsAvailable=false;const requestId=randomUUID(),value=await this.exchange(JSON.stringify({protocol:1,requestId,command:'clipboard',operation,foreground:true,...(text===undefined?{}:{text})}));
+    if(value.protocol!==1||value.requestId!==requestId||value.collectorRevision!==SUPPORTED_COLLECTOR_REVISION||value.ok!==true||!value.result)throw new Error('Clipboard native outcome is unavailable');
+    if(operation==='clipboard.read'&&(typeof value.result.text!=='string'||value.result.text.length>65536)||operation==='clipboard.write'&&value.result.verified!==true)throw new Error('Clipboard receipt is invalid');
+    return value.result as {text?:string;verified?:true};
+  }
+  async permissions(appId:string,permission:string){
+    await this.screenshotBackend();const requestId=randomUUID(),value=await this.exchange(JSON.stringify({protocol:1,requestId,command:'permissions',appId,permission})),state=value.result;
+    if(value.protocol!==1||value.requestId!==requestId||value.collectorRevision!==SUPPORTED_COLLECTOR_REVISION||value.ok!==true||state?.appId!==appId||state.permission!==permission||state.declared!==true||typeof state.granted!=='boolean'||typeof state.runtime!=='boolean'||!Number.isSafeInteger(state.uid)||state.uid<0||state.source!=='android-package-manager')throw new ActionRejectedError('Native App permission state is unavailable');
+    return state as {appId:string;permission:string;uid:number;granted:boolean;declared:true;runtime:boolean;source:string};
+  }
+  async quiesce(){
+    const end=Date.now()+5000;
+    while(this.nativePending){const health=await this.health();if(health.collectorRevision!==SUPPORTED_COLLECTOR_REVISION)throw Error('Helper instance changed before native cleanup was confirmed');if(health.busy){if(Date.now()>=end)throw Error('Helper native operation cleanup is unconfirmed');await new Promise(resolve=>setTimeout(resolve,50));}else this.nativePending=false;}
+  }
   async read(options: { includeInvisible?: boolean; clearCache?: boolean } = {}): Promise<TreeSnapshot> {
     this.actionsAvailable = false; if (this.transportFailure) throw this.transportFailure; if (!await this.enabled()) throw Error('Vela Helper unavailable: install and enable accessibility');
     try {
       await this.screenshotBackend();
       const requestId = randomUUID(), value = validateVelaSnapshot(await this.exchange(JSON.stringify({ protocol: 1, requestId, command: 'snapshot', includeInvisible: options.includeInvisible === true, scope: options.includeInvisible ? 'all' : 'active', ...(options.clearCache ? { clearCache: true } : {}) })), requestId);
       this.actionsAvailable = value.actionsAvailable === true;
-      return { unlocked: value.unlocked === true, visibilityModel: value.visibilityModel, collectorTimings: value.collectorTimings, treeComplete: value.treeComplete === true, treeScope: value.treeScope ?? 'unknown', raw: redactAndroidTree(JSON.stringify(value), 'json'), format: 'json', source: value.collector === 'artemis' ? 'artemis-helper' : 'vela-helper', elements: normalizeTree(value.hierarchy), deviceState: { appId: value.appId, width: value.screen.width, height: value.screen.height, rotation: value.screen.rotation, snapshotId: value.snapshotId, capturedAtMs: value.capturedAtMs }, warnings: [] };
+      return { unlocked: value.unlocked === true, visibilityModel: value.visibilityModel, collectorTimings: value.collectorTimings, treeComplete: value.treeComplete === true, treeScope: value.treeScope ?? 'unknown', raw: redactAndroidTree(JSON.stringify(value), 'json'), format: 'json', source: value.collector === 'artemis' ? 'artemis-helper' : 'vela-helper', elements: normalizeTree(value.hierarchy,true), deviceState: { appId: value.appId, width: value.screen.width, height: value.screen.height, rotation: value.screen.rotation, snapshotId: value.snapshotId, capturedAtMs: value.capturedAtMs }, warnings: [] };
     } catch (error) { if (error instanceof AndroidForwardOwnershipError) throw error; throw error; }
   }
-  async close() { if (!this.forward) return; const forward = this.forward; this.forward = undefined; this.forwardSocket = undefined; await this.transport.adb(['forward','--remove',forward]); }
+  async close() {
+    if(!this.forward)return;
+    await this.quiesce();
+    const forward=this.forward;await this.transport.adb(['forward','--remove',forward]);this.forward=undefined;this.forwardSocket=undefined;
+  }
 }

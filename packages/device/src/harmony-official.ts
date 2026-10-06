@@ -46,9 +46,9 @@ export class HarmonyArtifactCapture {
     this.remote={json:prefix+'.json',png:prefix+'.png'};
   }
 
-  capture(kind:Kind):Promise<Buffer>{
+  capture(kind:Kind,options:{unfiltered?:boolean}={}):Promise<Buffer>{
     if(this.closing)return Promise.reject(new Error('Harmony artifact capture is closed'));
-    const operation=this.tail.then(()=>this.captureNow(kind));
+    const operation=this.tail.then(()=>this.captureNow(kind,options));
     this.tail=operation.then(()=>undefined,()=>undefined);
     return operation;
   }
@@ -57,7 +57,7 @@ export class HarmonyArtifactCapture {
     return this.localDirectory??=this.makeTempDirectory(path.join(this.temporaryRoot(),'vela-harmony-session-'));
   }
 
-  private async captureNow(kind:Kind){
+  private async captureNow(kind:Kind,options:{unfiltered?:boolean}){
     const local=path.join(await this.directory(),'capture.'+kind);
     // A failed receive must never expose bytes from an earlier observation.
     await this.remove(local,{force:true});
@@ -65,7 +65,7 @@ export class HarmonyArtifactCapture {
     // Official screenCap opens with O_CREAT but without O_TRUNC. A smaller
     // image must not retain the tail of the previous capture at this path.
     if(kind==='png')await this.shell(this.serial,['rm','-f',remote]);
-    const command=kind==='json'?['uitest','dumpLayout','-p',remote]:['uitest','screenCap','-p',remote];
+    const command=kind==='json'?['uitest','dumpLayout',...(options.unfiltered?['-i']:[]),'-p',remote]:['uitest','screenCap','-p',remote];
     const output=await this.shell(this.serial,command,15000);
     if(/\[Fail\]|error|failed/i.test(output))throw Error('UiTest '+kind+' capture failed: '+output.slice(0,300));
     await this.receive(this.serial,['file','recv',remote,local],15000);

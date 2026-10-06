@@ -11,6 +11,7 @@ export type Device=z.infer<typeof DeviceSchema>;
 export const KeySchema=z.enum(['Enter','Backspace','Tab','Escape','ArrowLeft','ArrowRight','ArrowUp','ArrowDown']);
 export type Key=z.infer<typeof KeySchema>;
 export const ScrollDirectionSchema=z.enum(['up','down','left','right']);
+export const ImageRegionSchema=z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),width:z.number().positive().max(1),height:z.number().positive().max(1)}).strict().refine(region=>region.x+region.width<=1&&region.y+region.height<=1,'Image region must stay inside the screenshot');
 
 // Explicit false means native text was unavailable or redacted, not proven empty.
 export interface Element {checkable?:boolean;windowId?:number;windowLayer?:number;zIndex?:number;stateDescription?:string;hint?:string;errorText?:string;paneTitle?:string;heading?:boolean;rawBounds?:[number,number,number,number];drawingOrder?:number;windowType?:number;password?:boolean;placeholder?:string;nativeId?:string;parentId?:string;enabled?:boolean;visible?:boolean;selected?:boolean;checked?:boolean;focused?:boolean;editable?:boolean;role?:string;packageName?:string;scrollable?:boolean;id:string;text:string;textAvailable?:boolean;description:string;resourceId:string;className:string;clickable:boolean;bounds:[number,number,number,number]}
@@ -19,7 +20,7 @@ export interface Observation {visibilityModel?:'per-node'|'ancestor-clipped';tre
 export const ActionSchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('open_url'),observationId:z.string(),url:z.string().max(4096).regex(/^[A-Za-z][A-Za-z0-9+.-]*:/)}),
   z.object({type:z.literal('tap'),observationId:z.string(),elementId:z.string()}),
-  z.object({type:z.literal('tap_point'),observationId:z.string(),x:z.number().min(0).max(1),y:z.number().min(0).max(1)}),
+  z.object({type:z.literal('tap_point'),observationId:z.string(),x:z.number().min(0).max(1),y:z.number().min(0).max(1),region:ImageRegionSchema.optional()}).superRefine((action,context)=>{if(action.region&&(action.x<action.region.x||action.y<action.region.y||action.x>action.region.x+action.region.width||action.y>action.region.y+action.region.height))context.addIssue({code:'custom',message:'Tap must stay inside the verified image region'});}),
   z.object({type:z.literal('swipe'),observationId:z.string(),fromX:z.number().min(0).max(1),fromY:z.number().min(0).max(1),toX:z.number().min(0).max(1),toY:z.number().min(0).max(1),durationMs:z.number().int().min(100).max(3000)}),
   z.object({type:z.literal('scroll'),observationId:z.string(),elementId:z.string(),direction:ScrollDirectionSchema,distance:z.number().min(.01).max(.8).optional(),durationMs:z.number().int().min(100).max(3000)}),
   z.object({type:z.literal('press'),observationId:z.string(),key:KeySchema}),

@@ -35,6 +35,8 @@ try{
  const state=await call('vela_state'),profiles=await call('vela_profiles'),inventory=await call('vela_devices'),doctor=await call('vela_doctor');clean(state);
  for(const target of targets)assert.ok(inventory.result.some(d=>d.id===target.id&&d.platform===target.platform&&d.kind==='simulator'&&d.status==='device'),`Target must be the specified ready simulator: ${target.id}`);
  await writeFile(path.join(output,'preflight.json'),JSON.stringify({state,profiles,inventory,doctor},null,2));phase('preflight',{tools:tools.tools.length});
+ const complete=await Promise.allSettled(targets.map(async target=>{const snapshot=await cli('debug','observe','--device',target.id,'--app-id','dev.vela.demo','--restart','--complete-tree');assert.equal(snapshot.observation.treeComplete,true,target.platform+': CLI complete native scope');return{platform:target.platform,scope:snapshot.observation.treeScope,nodes:snapshot.observation.elements.length};}));
+ const failedScopes=complete.filter(result=>result.status==='rejected');if(failedScopes.length)throw new AggregateError(failedScopes.map(result=>result.reason),'CLI full-scope acceptance failed');phase('cli-complete-tree',{captures:complete.map(result=>result.value)});
  const mainConfig=await config('demo',path.join(root,'examples/wright/tests')),listed=await cli('list','--config',mainConfig);assert.ok(listed.some(t=>t.tags.includes('scope'))&&listed.some(t=>t.tags.includes('dialog')));
  const suite=await call('vela_test',{config:mainConfig});await writeFile(path.join(output,'suite.json'),JSON.stringify(suite,null,2));
  phase('three-platform-demo',{summary:suite.report.summary});assert.equal(suite.report.status,'passed',suite.text);

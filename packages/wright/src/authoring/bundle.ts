@@ -70,5 +70,12 @@ export class SourceBundle {
     return{nodeVersion:process.version,files,inputs,hash};
   }
   verify(){for(const file of [...this.files.values(),...this.inputs.values()])this.verifyDisk(file);}
+  readDeclaredInput(filename:string){
+    const url=pathToFileURL(realpathSync(filename)).href,file=this.expectedInputs.get(url)??this.inputs.get(url);
+    if(!file)throw new BundleError('Screenshot baseline must be declared in config.inputs','TEST_INPUT_UNDECLARED');
+    this.verifyDisk(file);const bytes=readFileSync(fileURLToPath(url));
+    if(bytes.length>8*1024*1024)throw new BundleError('Screenshot baseline exceeds 8 MiB');
+    return{bytes,sha256:file.sha256};
+  }
   close(){this.hooks.deregister();}
 }

@@ -1,7 +1,7 @@
 export * from './index.js';
 export * from './errors.js';
 export * from './screen-state.js';
-export {sameTargetRegion,findTargetRegion,cropPng} from './pixels.js';
+export {sameTargetRegion,sameImageRegion,findTargetRegion,cropPng,decodePng,encodePng} from './pixels.js';
 export {inside,targetGeometry,targetRect,type TargetGeometry} from './viewport.js';
 export {resolveFresh} from './target.js';
 export {scrollRect,resolveScroll} from './scroll.js';
@@ -20,7 +20,7 @@ export {ApplicationRequestSchema,applicationOperation,installedApplications,Unsu
 export {applicationOperations,describeApplicationOperations,parseApplicationCommand} from './operation-catalog.js';
 export {DevicePool,DeviceReservation} from './pool.js';
 
-export {DeviceOperationSchema,SystemRequestSchema,systemOperations,describeSystemOperations,deviceOperation,type SystemRequest,type BoundDeviceOperation} from './system-operations.js';
+export {DeviceOperationSchema,SystemRequestSchema,systemOperations,describeSystemOperations,deviceOperation,isReadOnlyDeviceOperation,type SystemRequest,type BoundDeviceOperation} from './system-operations.js';
 
 export type {Recording,RecordingResult} from './recording.js';
 export {FrameRecording} from './frame-recording.js';

@@ -1,9 +1,23 @@
 import {crc32,deflateSync,inflateSync} from 'node:zlib';
-function decode(png:Buffer){
+import type {z} from 'zod';
+import type {ImageRegionSchema} from './contracts.js';
+export function decodePng(png:Buffer){
  if(png.length<33||png.toString('hex',0,8)!=='89504e470d0a1a0a')throw Error('Invalid PNG');
  const width=png.readUInt32BE(16),height=png.readUInt32BE(20),depth=png[24],color=png[25],channels=color===6?4:color===2?3:0;
  if(!channels||depth!==8||png[28]!==0||width<1||height<1||width*height>16000000)throw Error('Unsupported screenshot encoding');
- const data:Buffer[]=[];for(let offset=8;offset+12<=png.length;){const length=png.readUInt32BE(offset);if(offset+length+12>png.length)throw Error('Truncated PNG');if(png.toString('ascii',offset+4,offset+8)==='IDAT')data.push(png.subarray(offset+8,offset+8+length));offset+=length+12;}
+ const data:Buffer[]=[];let ended=false,dataClosed=false,palette=false;
+ for(let offset=8;offset+12<=png.length;){
+  const length=png.readUInt32BE(offset),end=offset+length+12;if(end>png.length)throw Error('Truncated PNG');const name=png.toString('ascii',offset+4,offset+8);
+  if(!/^[A-Za-z]{2}[A-Z][A-Za-z]$/.test(name))throw Error('PNG chunk type is invalid');
+  if(png.readUInt32BE(end-4)!==crc32(png.subarray(offset+4,end-4)))throw Error('PNG checksum differs');
+  if(offset===8&&(name!=='IHDR'||length!==13)||offset!==8&&name==='IHDR')throw Error('PNG header is invalid');
+  if(name==='tRNS'||name[0]===name[0]!.toUpperCase()&&!['IHDR','IDAT','IEND','PLTE'].includes(name))throw Error('Unsupported PNG chunk');
+  if(name==='IDAT'){if(dataClosed)throw Error('PNG image chunks are out of order');data.push(png.subarray(offset+8,end-4));}
+  else if(data.length)dataClosed=true;
+  if(name==='PLTE'){if(palette||data.length||!length||length%3||length>768)throw Error('PNG palette is invalid');palette=true;}
+  if(name==='IEND'){if(length||end!==png.length)throw Error('PNG ending is invalid');ended=true;break;}offset=end;
+ }
+ if(!ended||!data.length||png[26]!==0||png[27]!==0)throw Error('Incomplete PNG');
  const stride=width*channels,raw=inflateSync(Buffer.concat(data),{maxOutputLength:(stride+1)*height});if(raw.length!==(stride+1)*height)throw Error('Invalid PNG rows');
  const pixels=Buffer.alloc(stride*height);
  // PNG chooses one predictor per row. Do not compute Paeth for simpler rows.
@@ -18,8 +32,17 @@ function decode(png:Buffer){
  }
  return{width,height,channels,pixels};
 }
+const decode=decodePng;
 
 function chunk(name:string,data:Buffer){const result=Buffer.alloc(data.length+12);result.writeUInt32BE(data.length);result.write(name,4);data.copy(result,8);result.writeUInt32BE(crc32(result.subarray(4,8+data.length)),8+data.length);return result;}
+
+export function encodePng(width:number,height:number,pixels:Buffer,channels:3|4=4){
+ if(![3,4].includes(channels)||!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<=0||height<=0||width*height>16000000||pixels.length!==width*height*channels)throw Error('Invalid PNG geometry');
+ const stride=width*channels,raw=Buffer.alloc((stride+1)*height);
+ for(let row=0;row<height;row++)pixels.copy(raw,row*(stride+1)+1,row*stride,(row+1)*stride);
+ const header=Buffer.alloc(13);header.writeUInt32BE(width);header.writeUInt32BE(height,4);header[8]=8;header[9]=channels===4?6:2;
+ return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);
+}
 
 /** Crop a normalized screenshot region while preserving lossless RGB/RGBA pixels. */
 export function cropPng(input:Buffer,rect:{x:number;y:number;width:number;height:number}){
@@ -28,6 +51,16 @@ export function cropPng(input:Buffer,rect:{x:number;y:number;width:number;height
  for(let row=0;row<height;row++){raw[row*(stride+1)]=0;source.pixels.copy(raw,row*(stride+1)+1,(top+row)*sourceStride+left*source.channels,(top+row)*sourceStride+right*source.channels);}
  const header=Buffer.alloc(13);header.writeUInt32BE(width);header.writeUInt32BE(height,4);header[8]=8;header[9]=source.channels===4?6:2;
  return{png:Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),chunk('IDAT',deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]),width,height,rect:{x:left/source.width,y:top/source.height,width:width/source.width,height:height/source.height}};
+}
+/** Grounded targets validate the whole selected region, not only the center patch. */
+export function sameImageRegion(before:Buffer,after:Buffer,region:z.infer<typeof ImageRegionSchema>){
+ try{
+  const a=decodePng(before),b=decodePng(after);
+  if(a.width!==b.width||a.height!==b.height||![region.x,region.y,region.width,region.height].every(Number.isFinite)||region.x<0||region.y<0||region.width<=0||region.height<=0||region.x+region.width>1||region.y+region.height>1)return false;
+  const left=Math.floor(region.x*a.width),right=Math.ceil((region.x+region.width)*a.width),top=Math.floor(region.y*a.height),bottom=Math.ceil((region.y+region.height)*a.height);
+  for(let y=top;y<bottom;y++)for(let x=left;x<right;x++)for(let c=0;c<4;c++){const index=y*a.width+x,av=c===3&&a.channels===3?255:a.pixels[index*a.channels+c],bv=c===3&&b.channels===3?255:b.pixels[index*b.channels+c];if(av!==bv)return false;}
+  return true;
+ }catch{return false;}
 }
 /** Exact local pixels; unsupported encodings reject rather than guess coordinates. */
 export function sameTargetRegion(before:Buffer,after:Buffer,x:number,y:number){

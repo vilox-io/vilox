@@ -33,8 +33,8 @@ ${applicationOperations.map(operation=>`  vela device ${operation.cli}${operatio
   vela inspect --device DEVICE_ID --app-id APP_ID [--restart]
   vela codegen --device DEVICE_ID --app-id APP_ID --file COMMANDS.json [--output TEST.vela.ts] [--title TITLE] [--restart]
   vela debug devices
-  vela debug observe --device DEVICE_ID --app-id APP_ID [--restart]
-  vela debug run --device DEVICE_ID --app-id APP_ID --file ACTIONS.json [--restart]
+  vela debug observe --device DEVICE_ID --app-id APP_ID [--restart] [--complete-tree]
+  vela debug run --device DEVICE_ID --app-id APP_ID --file ACTIONS.json [--restart] [--complete-tree]
   vela mcp [--home PATH]
 
 REQUEST.json contains {project?, request, sourcePaths?}. EXPLORATION.json contains {project?, exploration}.
@@ -73,6 +73,7 @@ export async function main(argv: string[]) {
       network: {type: 'boolean'},
       video: {type: 'boolean'},
       restart: {type: 'boolean'},
+      'complete-tree': {type: 'boolean'},
       'app-id': {type: 'string'},
       help: {type: 'boolean'},
     },
@@ -188,21 +189,21 @@ export async function main(argv: string[]) {
       if (!values.device || !values['app-id']) throw new Error(`debug ${mode} requires --device and --app-id`);
       const started: any = await service.call('debug.start', {deviceId: values.device, appId: values['app-id'], restartApp: values.restart === true});
       try {
-        if (mode === 'observe') { print(started); return; }
+        if (mode === 'observe') { print(values['complete-tree'] ? {...started, ...await service.call('debug.observe', {sessionId: started.sessionId, screenshot: true, tree: true, completeTree: true}) as object} : started); return; }
         if (mode !== 'run' || !values.file) throw new Error('debug run requires --file ACTIONS.json');
         const raw = parseExactJSON(await readFile(path.resolve(values.file), 'utf8'));
         if (!Array.isArray(raw)) throw new Error('Debug action file must contain an array');
-        let observation = started.observation;
+        let observation = values['complete-tree'] ? (await service.call('debug.observe', {sessionId: started.sessionId, screenshot: true, tree: true, completeTree: true}) as any).observation : started.observation;
         const receipts: unknown[] = [];
         for (const item of raw) {
           if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('Each debug action must be an object');
           const action = {...item} as Record<string, unknown>;
           if (action.type !== 'wait' && action.type !== 'observe' && action.observationId === undefined) action.observationId = observation.id;
           const result: any = action.type === 'observe'
-            ? await service.call('debug.observe', {sessionId: started.sessionId, screenshot: true, tree: true})
+            ? await service.call('debug.observe', {sessionId: started.sessionId, screenshot: true, tree: true, completeTree: values['complete-tree'] === true})
             : await service.call('debug.act', {sessionId: started.sessionId, action});
           observation = result.observation;
-          if(result.requiresObservation){const refreshed:any=await service.call('debug.observe',{sessionId:started.sessionId,screenshot:true,tree:true});observation=refreshed.observation;}
+          if(result.requiresObservation){const refreshed:any=await service.call('debug.observe',{sessionId:started.sessionId,screenshot:true,tree:true,completeTree:values['complete-tree']===true});observation=refreshed.observation;}
           receipts.push({action, observationId: observation.id, appId: observation.appId});
         }
         print({sessionId: started.sessionId, receipts, observation});

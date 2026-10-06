@@ -15,6 +15,10 @@ Vela 用证据约束智能能力：模型负责理解目标、生成候选用例
 过滤、组合与位置选择，并在动作前 auto-wait。Inspector 可以在真实设备上选择
 元素、执行受保护动作，并生成同样 API 的可编辑代码；临时 `elementId` 不进入代码。
 
+`agent.locate` 用独立 insight 从当前 App 画面返回唯一目标的归一化边界；找不到或歧义时明确拒绝。`agent.tap` 等于定位后执行一次动作。目标绑定观察和图像身份，Wright 与三端 Driver 都会核对整个选定区域；目标变化时重新定位，不自动重放。定位本身不提供 verdict。
+
+`expect(screen).toHaveScreenshot` 对声明在 `config.inputs` 的 PNG 基线做确定性像素比较，在明确预算内等待当前画面匹配。尺寸不缩放，阈值和遮罩必须显式配置，不自动改基线；失败报告保留 baseline/actual/diff、逐次观察与 hash。
+
 `agent.query` 使用单独的 insight 模型从当前观察提取 Zod 约束的结构化数据。它没有 actor 历史或动作权限，返回结果会在代码子进程里再次校验；查询本身不是断言，不能凭模型输出把用例判为通过。
 
 `agent.watch` 对 Android、iOS、HarmonyOS 采集一个有上限的屏幕时间窗口，并由 insight 模型返回 Zod 约束的结构化结果。iOS 使用 WDA MJPEG 连续帧；Android/HarmonyOS 当前明确标记为按需截图采样。帧序号、主机收帧时间、hash、实际来源和去重关系进入证据；最终语义树在窗口后采集。时间窗口结果也不是 verdict，测试仍需确定性断言。
@@ -128,21 +132,21 @@ v2/v7 分支、旧命令别名或第二执行引擎。研究材料可以保留�
 - OpenAI Responses、Anthropic Messages、Gemini generateContent 共用模型领域合同，可分别配置 planner / actor / reviewer。协议回归已经验证；真实模型准确率和付费额度不由这些回归证明。
 - 桌面时间线连接观察、动作、断言、模型调用、附件和协议流身份；CLI 可导出离线报告及完整性清单。评测使用独立 ground truth 和相同源码 hash，未知结果不会计入正确结果。
 
-原生能力按 `vela device capabilities` 实时返回的操作目录判断。App 安装、卸载、枚举、身份、启动和终止已贯通三端；日志支持 Android/Harmony 与 iOS 模拟器；键盘读取覆盖三端，收起覆盖 Android/Harmony 及有明确 dismissKey 的 iOS；旋转控制覆盖 Android/iOS；剪贴板只在 iOS 模拟器有已验证端口；权限控制覆盖 Android 和 iOS 模拟器明确列出的权限。Harmony 官方 CLI 的 pinch、旋转与其他未提供的系统控制仍明确不可用；网络与媒体按上述接入条件及来源声明判断。
+原生能力按 `vela device capabilities` 实时返回的操作目录判断。App 安装、卸载、枚举、身份、启动和终止已贯通三端；日志支持 Android/Harmony 与 iOS 模拟器；键盘读取覆盖三端，收起覆盖 Android/Harmony 及有明确 dismissKey 的 iOS；旋转控制覆盖 Android/iOS；剪贴板覆盖 Android 显式前台 Helper 和 iOS 模拟器，Android 会恢复原 App；Android 权限通过原生 PackageManager 读取与写后核验，iOS 模拟器权限按 simctl 的明确列表控制。Harmony 官方 CLI 的 pinch、旋转与其他未提供的系统控制仍明确不可用；网络与媒体按上述接入条件及来源声明判断。
 
 ## 竞争力验收
 
 当前可以采用的是已验证的三端 UI 测试、受保护动作、回放和证据报告。不能据此宣称全面替代 Mobile Next、agent-device、e2e、Mobilerun、ARTEMIS 或 Midscene。高频视觉采集、复杂真实 App 定位、长任务的模型成功率、三端真机稳定性和干净环境接入还需要同条件对照。
 
-Android 的原生截图与 ARTEMIS 语义现在贯通 Device、Wright Locator、模型观察和回放身份：输入提示、表单错误和窗口层级不再在中间层丢失。原生快照仍有系统限频，Harmony 的完整观察仍需两次 UiTest 树采集；这些限制不能用降低一致性检查来掩盖。具体本地结果与验收范围见 `DEVELOPMENT.md`。
+Android 的原生截图与 ARTEMIS 语义现在贯通 Device、Wright Locator、模型观察和回放身份：输入提示、表单错误和窗口层级不再在中间层丢失。原生快照仍有系统限频，Harmony 的完整观察按需使用未过滤窗口树，并由前后原生 App/视口读数校验；这些限制不能用降低一致性检查来掩盖。具体本地结果与验收范围见 `DEVELOPMENT.md`。
 
 嵌套回收/懒加载列表、原生弹窗遮挡、页面过渡、三端同时取消与设备复用已进入同一个自动化验收入口。CLI/MCP 操作同一个 Service，测试失败的结构化诊断能进入可导出并核验的时间线。回放必须有已验证的 App 内容身份；当前 HarmonyOS 与 iOS 真机不能用版本号开启严格回放。
 
-剩余范围和验收条件以以下固定表为准。真实模型对照必须固定模型、预算、App 与设备，独立统计误判、成功率和成本。
+下面统一记录对照能力、实现和设备证据。真实模型对照必须固定模型、预算、App 与设备，独立统计误判、成功率和成本。
 
-## 固定功能范围与完成条件（2026-10-05）
+## 对照能力、实现与证据（2026-10-06）
 
-本表固定 Vela 1.0 的移动智能测试范围。功能存在、实现闭合和设备验收分别判断；不再把 Demo 通过等同于全部功能追平，也不把七个不同产品的功能并集当作 Vela 的范围。新增需求或新上游版本另行记录，不修改本轮完成口径。
+功能实现、设备验收和同条件对照分别记录。此表用于完整盘点已复核的七个上游与 Vela 的移动智能测试能力；未完成的能力不能改列为已完成，Demo 通过也不能证明任意业务 App 的成功率。对照源码和版本变化均保留身份，以便复核。
 
 对照源码固定于 mobile-mcp `2c6413c8`、mobilewright `c9dedecd`、agent-device `14e1bd7f`、e2e `fd3a0c76`、ARTEMIS `351ca842`、Mobilerun `1935ada39`、Midscene `1c2d8f7d`。HEAD 回读和文件 SHA-256 在 `output/functional-audit-20261005/`。四个上游相对上次复核已更新。
 
@@ -152,7 +156,9 @@ Android 的原生截图与 ARTEMIS 语义现在贯通 Device、Wright Locator、
 | A2 | 输入/点击/长按/滚动/视觉动作使用新观察，unknown 不重放 | 已有 | 保留并回归 |
 | A3 | 作用域、重复项、嵌套/回收列表和原生弹窗 | 已有，三端通过 | 保留并回归 |
 | F1 | 通用值断言、软断言、有预算的只读轮询，进入统一 verdict/报告 | 缺失 | 已实现；跨 Worker 验证软失败、禁止轮询动作、未 await 断言、对象/属性/Schema 匹配 |
-| F2 | Locator 状态、输入值、边界、集合和元素截图 | 部分 | 已实现；三端输入读取、焦点、边界、裁图和幂等 check/uncheck 通过；count 读取观察集合，严格数量/不存在断言保留完整性要求 |
+| F2 | Locator 状态、输入值、边界、集合和元素截图 | 部分 | 已实现；正则文本/标签/占位符及筛选跨 Worker；attached/visible/hidden/detached 等待；精确数量与否定筛选按需获取完整原生范围；count 仍不代表懒加载列表总数 |
+| F7 | 冻结截图基线与确定性视觉回归 | 缺失 | PNG 基线属于 TestBundle inputs；有预算的匹配等待、显式阈值/遮罩、baseline/actual/diff 与完整性导出 |
+| F8 | 独立视觉定位与动作前校验 | 部分 | agent.locate/tap 使用 insight；整个目标区域绑定截图并贯通三端原生复核；歧义或变化拒绝派发；真实模型成绩单独记录 |
 | F3 | 跳过、聚焦选择、CI 禁止 only，跳过不能冒充 passed | 缺失 | 已实现；依赖被跳过时 blocked，各 reporter 单独统计 skipped |
 | F4 | 横向滚动、按键、拖动、双指手势及能力声明 | 部分 | 三端横向往返、Backspace、拖动通过；Android/iOS pinch 通过；Harmony 官方 CLI 未提供 pinch，明确不可用 |
 | F5 | 分包安装、前台 App 查询、模拟器构建入口和独立包接入 | 部分 | 已实现；三端前台读取、iOS 模拟器构建安装、四包独立安装通过；真实 split App 安装仍待设备验收 |
@@ -161,12 +167,12 @@ Android 的原生截图与 ARTEMIS 语义现在贯通 Device、Wright Locator、
 | A5 | 自然语言规划、分解/检查点、单帧/时间窗提取、独立复核 | 已有 | 保留并回归；真实模型成绩单独验收 |
 | A6 | 冻结、语义/图像回放、内容身份失效、多模型角色 | 已有，部分平台无强内容身份 | 保留严格拒绝，不能用版本号放行 |
 | A7 | CLI/MCP/桌面共享 Service；图片、诊断、报告导出与完整性校验 | 已有 | 保留并回归 |
-| P1 | 剪贴板、键盘、权限、定位、旋转等系统控制 | 各平台不同 | 三端键盘读取、鸿蒙收起通过；新增模拟器位置/硬件按键；剪贴板仍限 iOS 模拟器，权限/旋转按目录声明 |
+| P1 | 剪贴板、键盘、权限、定位、旋转等系统控制 | 各平台不同 | 三端键盘读取、鸿蒙收起通过；模拟器位置/硬件按键已提供；Android/iOS 模拟器剪贴板与 App 恢复，Android 权限读写/回读；其余权限/旋转按目录声明 |
 | P2 | 网络捕获与 Mock | Android 已有；iOS/Harmony 未接入 | 已实现三端显式 App 代理、受管 reverse tunnel、代理认证和代码协议断言；三端真实 HTTP Mock/UI 通过；HTTPS 与真机路由须按 App 条件验证 |
 | P3 | 录像/媒体证据 | Android、iOS 模拟器已有；iOS 真机/Harmony 缺失 | 已实现 Android 自动续段、iOS 双设备类型的 WDA 帧编码、Harmony 双设备类型的采样编码；三模拟器解码/共存/取消通过，真机待验证，Harmony 保留低频限制 |
 | V1 | 真机、真实业务包、真实模型的成功率与误判率 | 未完成 | 属于验证缺口，不与 F/P 功能项混合 |
 | V2 | 高频采集、Harmony 常驻观察、长运行及干净机器安装 | 未完成 | 分开记录吞吐能力、稳定性和分发证据 |
 
-Mobilerun 当前仍依赖外部 `mobilerun-core-local[cloud]`，其公开主仓不足以证明外部核心实现。云设备租赁、RDP/桌面控制、React/Metro 开发工具、浏览器整套自动化、运营商设备管理不属于本轮移动测试内核，不会为了功能数量拼进 Vela。来源授权与正式发布是发布门槛，不能由功能验收代替。
+Mobilerun 当前仍依赖外部 `mobilerun-core-local[cloud]`，其公开主仓不足以证明外部核心实现。对照采用实际移动测试流程和可检查源码，不将未公开的核心当作已审透。Vela 保持 Wright 的统一作者 API、Device 原生能力和 Network 协议证据；来源授权与正式发布分别记录，功能验收不能代替它们。
 
-本轮 F1–F6 与 P2/P3 的实现已闭合并有三模拟器证据；P1 保留明确的平台差异，V1/V2 保留真实业务、模型、真机与性能验收边界。当前三端 UI+协议回归、可信动作、资源管理和失败取证具备可对标能力，不能据此宣称全面替代七个上游。已有同等流程也不代表逐个兼容其他框架的方法名、配置或插件。最新结果见 DEVELOPMENT.md 的 2026-10-06 验收记录。
+F1–F8 与 P2/P3 均有同一执行引擎下的实现和自动化入口；本轮新增设备结果见 DEVELOPMENT.md。P1 保留明确的平台差异，V1/V2 保留真实业务、模型、真机与性能验收边界。当前三端 UI+协议回归、可信动作、资源管理和失败取证具备可对标能力，不能据此宣称全面替代七个上游。已有同等流程也不代表逐个兼容其他框架的方法名、配置或插件。最新结果见 DEVELOPMENT.md 的 2026-10-06 验收记录。
