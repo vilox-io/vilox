@@ -66,7 +66,7 @@ Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP �
 - Vela Network 的核心只处理通用 HTTP、JSON、gRPC/PB、WebSocket、Mock 和证据归档；业务协议通过 Profile 注入。
 - `@vela/profile-bilibili` 是可选依赖，独立提供广告位、Fixture、Bilibili
   协议扩展和业务判定；只有显式设置 `profileId: "bilibili"` 的项目使用它。
-- 当前自动网络代理接入 Android；iOS 与 HarmonyOS 的网络检查会明确标成 unsupported 或 inconclusive。
+- 当前自动网络代理接入 Android；请求 iOS 或 HarmonyOS 内置网络采集会在动作前明确阻断。
 - 1.0 只读取当前合同和当前 workspace，不包含旧 schema、迁移器或兼容运行时。
 - 公开发布前仍需完成 `android-helper/PROVENANCE.md` 记录的内部来源权利确认，
   或替换该组件；其余固定第三方来源由许可证与哈希检查覆盖。

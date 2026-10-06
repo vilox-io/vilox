@@ -41,9 +41,30 @@ await test('native app commands share CLI/schema semantics and do not invent suc
   const apk=path.join(root,'Vela demo.apk');await writeFile(apk,'fixture');
   const request=parseApplicationCommand('install',apk,device.id);assert.equal(request.operation,'apps.install');
   const receipt:any=await applicationOperation(device,driver,request);assert.equal(receipt.receipt,'native-package-manager-acknowledged');assert.equal(receipt.installed,undefined);assert.deepEqual(calls[0],['install','--no-incremental','-r',apk]);
+  const split=path.join(root,'config.arm64.apk');await writeFile(split,'split fixture');
+  await applicationOperation(device,driver,{operation:'apps.install',deviceId:device.id,path:apk,splits:[split]});assert.deepEqual(calls.at(-1),['install-multiple','--no-incremental','-r',apk,split]);
+  const before=calls.length;await assert.rejects(applicationOperation(device,driver,{operation:'apps.install',deviceId:device.id,path:apk,splits:[apk]}),/duplicate/);await assert.rejects(applicationOperation({...device,platform:'ios'},driver,{operation:'apps.install',deviceId:device.id,path:apk,splits:[split]}),/Android-only/);assert.equal(calls.length,before);
   const removed:any=await applicationOperation(device,driver,parseApplicationCommand('uninstall','dev.vela.demo',device.id));assert.equal(removed.installed,false);assert.ok(calls.some(args=>args[0]==='pm'));
   assert.throws(()=>parseApplicationCommand('uninstall','bad; shell',device.id));
  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('scroll correction and native input state preserve platform geometry and focus semantics',async()=>{
+ const {scrollAdjustment,scrollTargetVisible}=await import('../../packages/wright/dist/scroll.js'),{resolveScroll,harmonyKeyboardState,describeActions}=await import('@vela/device/integration'),{wdaElements}=await import('../../packages/device/dist/ios-wda.js');
+ const container:any={id:'list',resourceId:'list',text:'',description:'',className:'List',clickable:false,scrollable:true,visible:true,bounds:[10,100,190,400]};
+ const target:any={...container,id:'row',parentId:'list',resourceId:'row',scrollable:false,bounds:[10,100,190,125],rawBounds:[10,75,190,125]};
+ const observation:any={id:'current',deviceId:device.id,at:new Date().toISOString(),appId:'dev.vela.demo',width:200,height:500,tree:'{}',elements:[container,target]};
+ assert.equal(scrollTargetVisible(target,observation),false);const adjustment=scrollAdjustment(container,target,observation,'up');assert.equal(adjustment.direction,'down');assert.equal(adjustment.distance,.5);
+ const swipe=resolveScroll({type:'scroll',elementId:'list',observationId:'current',durationMs:350,...adjustment},observation,observation);assert.ok(swipe.toY>swipe.fromY);
+ const input=wdaElements({type:'TextField',rect:{x:0,y:0,width:100,height:30},rawValue:'value',isFocused:'0',hasKeyboardFocus:true})[0]!;assert.equal(input.focused,true);
+ assert.equal(wdaElements({type:'TextField',rect:{x:0,y:0,width:100,height:30},isFocused:'0'})[0]!.focused,undefined);
+ const header='WindowName DisplayId Pid WinId Type Mode Flag ZOrd Orientation [ x y w h ]\n';
+ const footer='Focus window: 25\nTotal window num: 4\nHighlighted windows: 25\n';
+ assert.equal(harmonyKeyboardState(header+'IME 0 123 25 2105 1 0 5 0 [ 0 400 200 100 ]\n'+footer).visible,true);
+ assert.equal(harmonyKeyboardState(header+'IME 0 123 25 2105 1 0 -1 0 [ 0 400 200 100 ]\n'+footer).visible,false);
+ assert.throws(()=>harmonyKeyboardState(header+'IME 0 123 25 2105 1 0 5 0 [ 0 400 200 100 ]\ntruncated window\n'+footer),/incomplete/);
+ assert.throws(()=>harmonyKeyboardState(header+'Total window num: 1\n'),/incomplete/);
+ assert.equal(describeActions({...device,status:'offline'}).find(a=>a.type==='pinch')!.availability,'unavailable');assert.equal(describeActions({...device,platform:'harmony'}).find(a=>a.type==='pinch')!.availability,'unsupported');
 });
 await test('native mutation errors remain unknown and a read-only inventory has a discoverable schema',async()=>{
  const driver={device,shell:async()=>{throw new Error('transport lost');}} as unknown as Driver;
@@ -71,7 +92,7 @@ await test('system controls distinguish native receipts, readback failures and u
  await deviceOperation(device,driver,{operation:'keyboard.hide',deviceId:device.id});assert.equal(calls.filter(c=>c[0]==='input').length,1);
  assert.equal((await deviceOperation(device,driver,{operation:'orientation.set',deviceId:device.id,orientation:'landscape'}) as any).policy,'lock 1');
  await assert.rejects(deviceOperation(device,driver,{operation:'clipboard.write',deviceId:device.id,text:'text'}),(error:any)=>error.code==='UNSUPPORTED_CAPABILITY');
- assert.equal(describeSystemOperations({...device,platform:'harmony'}).find(c=>c.operation==='keyboard.hide')?.availability,'unsupported');
+ assert.equal(describeSystemOperations({...device,platform:'harmony'}).find(c=>c.operation==='keyboard.hide')?.availability,'available');
 });
 
 await test('package inventory errors cannot become proof that an App was uninstalled',async()=>{
@@ -111,10 +132,10 @@ await test('frame sources require a newer sequence and close their owned capture
 });
 
 await test('Android helper transport uses one bounded length-framed request and response',async()=>{
- const requests:any[]=[],server=createServer(socket=>{let input=Buffer.alloc(0),expected:number|undefined;socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(expected===undefined&&input.length>=4)expected=input.readUInt32BE(0);if(expected===undefined||input.length<expected+4)return;requests.push(JSON.parse(input.toString('utf8',4)));const body=Buffer.from(JSON.stringify({protocol:1,requestId:requests[0].requestId,ok:true,connected:true,collectorRevision:28,screenshotBackend:'accessibility',instance:'fixture',busy:false,phase:'idle',operationAgeMs:0,lastFailurePhase:'',lastOperationDurationMs:1,collectorTimings:{}})),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.write(header.subarray(0,2));socket.write(Buffer.concat([header.subarray(2),body.subarray(0,5)]));socket.end(body.subarray(5));});});
+ const requests:any[]=[],server=createServer(socket=>{let input=Buffer.alloc(0),expected:number|undefined;socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(expected===undefined&&input.length>=4)expected=input.readUInt32BE(0);if(expected===undefined||input.length<expected+4)return;requests.push(JSON.parse(input.toString('utf8',4)));const body=Buffer.from(JSON.stringify({protocol:1,requestId:requests[0].requestId,ok:true,connected:true,collectorRevision:29,screenshotBackend:'accessibility',instance:'fixture',busy:false,phase:'idle',operationAgeMs:0,lastFailurePhase:'',lastOperationDurationMs:1,collectorTimings:{}})),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.write(header.subarray(0,2));socket.write(Buffer.concat([header.subarray(2),body.subarray(0,5)]));socket.end(body.subarray(5));});});
  await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});const address=server.address();if(!address||typeof address==='string')throw Error('fixture server address');const calls:string[][]=[];
  const {AndroidTreeReader}=await import('@vela/device/integration'),reader=new AndroidTreeReader({adb:async(args:string[])=>{calls.push(args);return Buffer.from(args[0]==='forward'&&args[1]==='tcp:0'?String(address.port):'');},shell:async()=>Buffer.alloc(0)},'fixture');
- try{const health=await reader.health();assert.equal(health.collectorRevision,28);assert.equal(health.instance,'fixture');assert.equal(requests.length,1);assert.equal(requests[0].command,'health');await reader.close();assert.deepEqual(calls.at(-1),['forward','--remove','tcp:'+address.port]);}
+ try{const health=await reader.health();assert.equal(health.collectorRevision,29);assert.equal(health.instance,'fixture');assert.equal(requests.length,1);assert.equal(requests[0].command,'health');await reader.close();assert.deepEqual(calls.at(-1),['forward','--remove','tcp:'+address.port]);}
  finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
 
@@ -123,7 +144,7 @@ await test('native Android frames bind image geometry and foreground identity wi
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII=','base64');
  const context={appId:'dev.vela.demo',windowId:1,width:1,height:1,rotation:0},commands:string[]=[],shellCalls:string[][]=[];let mode='valid';
  const server=createServer(socket=>{let input=Buffer.alloc(0);socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(input.length<4||input.length<input.readUInt32BE(0)+4)return;const request=JSON.parse(input.toString('utf8',4));commands.push(request.command);
-  const response:any={protocol:1,requestId:request.requestId,collectorRevision:28,ok:true,...(request.command==='health'?{connected:true,instance:'fixture',screenshotBackend:'accessibility'}:{unlocked:true,image:{mimeType:'image/png',base64:png.toString('base64'),width:1,height:1,capturedUptimeMs:100},context})};
+  const response:any={protocol:1,requestId:request.requestId,collectorRevision:29,ok:true,...(request.command==='health'?{connected:true,instance:'fixture',screenshotBackend:'accessibility'}:{unlocked:true,image:{mimeType:'image/png',base64:png.toString('base64'),width:1,height:1,capturedUptimeMs:100},context})};
   if(request.command==='screenshot'){if(mode==='geometry')response.context={...context,width:2};if(mode==='identity')response.requestId='foreign';if(mode==='protected')Object.assign(response,{ok:false,error:'SCREENSHOT_NATIVE_ERROR_6',failurePhase:'screenshot'});if(mode==='transition')Object.assign(response,{ok:false,error:'SCREENSHOT_CONTEXT_CHANGED',failurePhase:'screenshot-validation'});if(mode==='truncated')response.image.base64=png.subarray(0,-1).toString('base64');}
   const body=Buffer.from(JSON.stringify(response)),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.end(Buffer.concat([header,body]));
  });});

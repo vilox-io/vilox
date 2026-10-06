@@ -6,7 +6,7 @@ const ElementCommandBase={elementId:z.string().min(1)};
 export const InspectorCommandSchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('tap'),...ElementCommandBase}).strict(),
   z.object({type:z.literal('double_tap'),...ElementCommandBase}).strict(),
-  z.object({type:z.literal('long_press'),...ElementCommandBase,durationMs:z.number().int().min(300).max(3000).default(700)}).strict(),
+  z.object({type:z.literal('long_press'),...ElementCommandBase,durationMs:z.number().int().min(300).max(3000).default(1500)}).strict(),
   z.object({type:z.literal('fill'),...ElementCommandBase,text:z.string().max(4000)}).strict(),
   z.object({type:z.literal('expect_visible'),...ElementCommandBase,visible:z.boolean().default(true)}).strict(),
   z.object({type:z.literal('expect_enabled'),...ElementCommandBase,enabled:z.boolean().default(true)}).strict(),

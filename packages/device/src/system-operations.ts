@@ -6,6 +6,8 @@ import type {Driver} from './driver.js';
 import {ApplicationRequestSchema,applicationOperation,UnsupportedDeviceOperation,type ApplicationTransport} from './applications.js';
 import {AppLogRequest,validateAppLogCapture} from './app-logs.js';
 import {ActionRejectedError,UnknownActionOutcomeError} from './errors.js';
+import {harmonyShell} from './harmony-transport.js';
+import {harmonyKeyboardState} from './screen-state.js';
 
 const exec=promisify(execFile),deviceId=z.string().min(1),appId=z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/);
 export const SystemRequestSchema=z.discriminatedUnion('operation',[
@@ -17,6 +19,9 @@ export const SystemRequestSchema=z.discriminatedUnion('operation',[
  z.object({operation:z.literal('orientation.read'),deviceId}).strict(),
  z.object({operation:z.literal('orientation.set'),deviceId,orientation:z.enum(['portrait','landscape'])}).strict(),
  z.object({operation:z.literal('permissions.set'),deviceId,appId,permission:z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]*$/),state:z.enum(['grant','revoke'])}).strict(),
+ z.object({operation:z.literal('buttons.press'),deviceId,button:z.enum(['home','volume_up','volume_down'])}).strict(),
+ z.object({operation:z.literal('location.set'),deviceId,latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180)}).strict(),
+ z.object({operation:z.literal('location.clear'),deviceId}).strict(),
 ]);
 export type SystemRequest=z.infer<typeof SystemRequestSchema>;
 export const DeviceOperationSchema=z.union([ApplicationRequestSchema,SystemRequestSchema]);
@@ -31,10 +36,15 @@ export const systemOperations=[
  {operation:'orientation.read',description:'Read device rotation policy or iOS interface orientation',readOnly:true},
  {operation:'orientation.set',description:'Set portrait or landscape through the native device control',readOnly:false},
  {operation:'permissions.set',description:'Grant or revoke one explicitly named App permission',readOnly:false},
+ {operation:'buttons.press',description:'Press one explicitly selected hardware button',readOnly:false},
+ {operation:'location.set',description:'Set simulator GPS coordinates through native simulator control',readOnly:false},
+ {operation:'location.clear',description:'Clear an iOS simulator location override',readOnly:false},
 ] as const;
 export function describeSystemOperations(device:Device){return systemOperations.map(operation=>{
  let reason:string|undefined;
- if(device.platform==='harmony'&&operation.operation!=='logs.read')reason='The current HDC UiTest transport does not expose a verified native contract for this operation';
+ if(device.platform==='harmony'&&!['logs.read','keyboard.read','keyboard.hide','buttons.press'].includes(operation.operation))reason='The current HDC UiTest transport does not expose a verified native contract for this operation';
+ if(operation.operation.startsWith('location.')&&(device.kind!=='simulator'||device.platform==='harmony'))reason='Location overrides require an Android or iOS simulator';
+ if(operation.operation==='location.clear'&&device.platform!=='ios')reason='Android emulator console has no location-clear contract; set an explicit replacement location';
  if(operation.operation.startsWith('clipboard.')&&(device.platform!=='ios'||device.kind!=='simulator'))reason='Clipboard access is currently verified only through iOS simctl; other platforms do not expose an unrestricted shell pasteboard';
  if(device.platform==='ios'&&device.kind==='physical'&&(operation.operation==='logs.read'||operation.operation==='permissions.set'))reason='This operation requires an iOS simulator';
  const nativeOnly=operation.operation.startsWith('clipboard.')||operation.operation==='permissions.set';
@@ -49,6 +59,15 @@ export async function deviceOperation(device:Device,driver:Driver,raw:unknown,si
  const system=SystemRequestSchema.parse(request),capability=describeSystemOperations(device).find(item=>item.operation===system.operation)!;
  if(capability.availability!=='available')throw new UnsupportedDeviceOperation(capability.conditions[0]??'Operation requires native setup');
  if(system.operation==='logs.read'){if(!driver.logs)throw new UnsupportedDeviceOperation('App logs are unavailable');return validateAppLogCapture(await driver.logs(system.appId,system.options,signal),system.appId,device.platform,system.options);}
+ if(system.operation==='location.set'||system.operation==='location.clear')return mutate(async()=>{
+  if(device.platform==='android'){const response=(await(driver as unknown as ApplicationTransport).adb(['emu','geo','fix',String((system as Extract<SystemRequest,{operation:'location.set'}>).longitude),String((system as Extract<SystemRequest,{operation:'location.set'}>).latitude)])).toString();if(!/\bOK\b/.test(response)||/\bKO\b/.test(response))throw new Error('Emulator did not acknowledge location');}
+  else await exec('xcrun',['simctl','location',device.id,...(system.operation==='location.clear'?['clear']:['set',`${system.latitude},${system.longitude}`])],{timeout:10000});
+  return{receipt:'native-simulator-location-acknowledged',operation:system.operation};
+ });
+ if(system.operation==='buttons.press'){
+  if(device.platform==='ios'){if(device.kind==='simulator'&&system.button!=='home')throw new UnsupportedDeviceOperation('iOS simulator volume buttons are unavailable');if(!driver.system)throw new UnsupportedDeviceOperation('iOS native control is unavailable');return mutate(()=>driver.system!(system));}
+  return mutate(async()=>{if(device.platform==='android')await(driver as unknown as ApplicationTransport).shell(['input','keyevent',{home:'3',volume_up:'24',volume_down:'25'}[system.button]]);else{const response=await harmonyShell(device.id,['uitest','uiInput','keyEvent',{home:'Home',volume_up:'16',volume_down:'17'}[system.button]]);if(/\[Fail\]|Error:|Missing parameter/i.test(response))throw new Error('Harmony button input failed');}return{button:system.button,receipt:'native-input-acknowledged'};});
+ }
  if(system.operation==='clipboard.read')return{text:await pasteboard(device)};
  if(system.operation==='clipboard.write')return mutate(async()=>{await new Promise<void>((resolve,reject)=>{const child=execFile('xcrun',['simctl','pbcopy',device.id],{timeout:10000,maxBuffer:262144},error=>error?reject(error):resolve());child.stdin?.end(system.text);});if(await pasteboard(device)!==system.text)throw Error('Clipboard text readback differs');return{verified:true};});
  if(system.operation==='permissions.set'){
@@ -56,6 +75,11 @@ export async function deviceOperation(device:Device,driver:Driver,raw:unknown,si
   return mutate(async()=>{if(device.platform==='android'){const native=driver as unknown as ApplicationTransport,user=(await native.shell(['am','get-current-user'])).toString().trim();if(!/^\d+$/.test(user))throw Error('Android current user is unavailable');await native.shell(['pm',system.state,'--user',user,system.appId,system.permission]);}
    else await exec('xcrun',['simctl','privacy',device.id,system.state,system.permission,system.appId],{timeout:15000});
    return{appId:system.appId,permission:system.permission,state:system.state,receipt:'native-permission-manager-acknowledged'};});
+ }
+ if(device.platform==='harmony'){
+  const state=async()=>harmonyKeyboardState(await harmonyShell(device.id,['hidumper','-s','WindowManagerService','-a','-a']));
+  if(system.operation==='keyboard.read')return state();
+  if(system.operation==='keyboard.hide'){if(system.dismissKey)throw new UnsupportedDeviceOperation('dismissKey is an iOS option');if(!(await state()).visible)return{visible:false,changed:false};return mutate(async()=>{const response=await harmonyShell(device.id,['uitest','uiInput','keyEvent','Back']);if(/\[Fail\]|Error:/i.test(response))throw new Error('Keyboard dismissal failed');const end=Date.now()+2000;while((await state()).visible){if(Date.now()>=end)throw new Error('Keyboard remained visible');await new Promise(resolve=>setTimeout(resolve,50));}return{visible:false,changed:true};});}
  }
  if(device.platform==='ios'){if(!driver.system)throw new UnsupportedDeviceOperation('Native iOS controls are unavailable');return system.operation.endsWith('.read')?driver.system(system):mutate(()=>driver.system!(system));}
  const native=driver as unknown as ApplicationTransport;

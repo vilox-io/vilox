@@ -12,7 +12,8 @@ export function assembleTrace(report:TestReport,attempt:RunAttempt,evidence:Evid
   const referenced=typeof observationId==='string'?observations.get(observationId):undefined;
   return{...event,category,observationId,...referenced,attachment:artifact(data?.path)};
  });
- const checks=report.caseResults.flatMap(result=>result.checks.map(check=>({...check,caseId:result.caseId,evidence:check.evidenceIds.map(id=>({id,...observations.get(id),network:evidence.networkFlowIds.includes(id)}))})));
+ const eventIds=new Set(events.map(event=>event.id));
+ const checks=report.caseResults.flatMap(result=>result.checks.map(check=>({...check,caseId:result.caseId,evidence:check.evidenceIds.map(id=>({id,...(eventIds.has(id)?{eventId:id}:{}),...observations.get(id),network:evidence.networkFlowIds.includes(id)}))})));
  return{report,attempt,evidence,rows,checks,networkFlowIds:evidence.networkFlowIds,artifacts:evidence.artifacts};
 }
 export async function reportTrace(store:Store,id:string){

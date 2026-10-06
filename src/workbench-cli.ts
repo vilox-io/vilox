@@ -95,7 +95,7 @@ export async function main(argv: string[]) {
   if(command==='verify-report'){if(!positionals[1])throw Error('verify-report requires a directory');const {verifyReportExport}=await import('./report-export.js');print(await verifyReportExport(positionals[1]));return;}
   if(command==='list'){
     const collected=await collectFromConfig(path.resolve(values.config??'vela.config.ts'),testSelection());
-    print(collected.cases.map(testCase=>({id:testCase.id,title:testCase.title,tags:testCase.tags,platform:testCase.platform,dependsOn:testCase.dependsOn,source:testCase.source,sourceHash:testCase.codeHash})));
+    print(collected.definitions.map(({testCase,selection})=>({selection,id:testCase.id,title:testCase.title,tags:testCase.tags,platform:testCase.platform,dependsOn:testCase.dependsOn,source:testCase.source,sourceHash:testCase.codeHash})));
     return;
   }
 

@@ -9,6 +9,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {startServer} from '../dist/server.js';
 import {runtimeIdentity} from '../dist/runtime-identity.js';
+import {applyObservationDelta} from '@vela/device/integration';
 
 const exec=promisify(callback),root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const {values}=parseArgs({options:{target:{type:'string',multiple:true},output:{type:'string'},'hdc-path':{type:'string'}}});
@@ -40,6 +41,24 @@ try{
  const reports=[...new Set(suite.report.tests.flatMap(t=>t.attempts.map(a=>a.reportId)))];
  for(const id of reports){const trace=await call('vela_report',{id,trace:true});assert.ok(trace.rows.some(row=>row.type==='action_intent'&&row.data.action?.type==='scroll'));assert.ok(trace.checks.some(check=>check.evidence.length));const exported=await cli('report',id,'--output',path.join(output,'exports',id)),verified=await cli('verify-report',exported.directory);assert.equal(verified.verified,true);}
  phase('cli-mcp-report-contract',{collected:listed.length,reports:reports.length,verified:true});clean(await call('vela_state'));
+
+ const deltaResults=await Promise.allSettled(targets.map(async target=>{
+  const opened=await call('vela_debug',{operation:'start',deviceId:target.id,appId:'dev.vela.demo',restartApp:true});
+  try{
+   const changed=await call('vela_debug',{operation:'observe',sessionId:opened.sessionId,sinceObservationId:opened.observation.id,screenshot:false});
+   await writeFile(path.join(output,'delta-'+target.platform+'.json'),JSON.stringify({baseline:opened.observation,delta:changed.delta},null,2));
+   assert.equal(changed.delta.kind,'delta',target.platform+': native identities must support snapshot deltas');
+   const current=applyObservationDelta({...opened.observation,tree:''},changed.delta);
+   assert.equal(current.treeComplete,changed.delta.treeComplete);assert.ok(current.elements.every(e=>!e.parentId||current.elements.some(p=>p.id===e.parentId)));
+   const counter=current.elements.filter(e=>e.resourceId==='vela-counter'||e.description==='vela-counter');assert.equal(counter.length,1);
+   const acted=await call('vela_debug',{operation:'act',sessionId:opened.sessionId,action:{type:'tap',observationId:current.id,elementId:counter[0].id}});
+   assert.equal(acted.requiresObservation,false);assert.ok(acted.observation.elements.some(e=>(e.resourceId==='vela-counter'||e.description==='vela-counter')&&e.text==='Tap count: 1'));
+   return{platform:target.platform,delta:changed.delta,reconstructedElements:current.elements.length,currentIdsUsable:true};
+  }finally{await call('vela_debug',{operation:'close',sessionId:opened.sessionId});}
+ }));
+ const deltaErrors=deltaResults.filter(result=>result.status==='rejected');if(deltaErrors.length)throw new AggregateError(deltaErrors.map(result=>result.reason),'Native snapshot delta acceptance failed');
+ const deltas=deltaResults.map(result=>result.value);
+ await writeFile(path.join(output,'deltas.json'),JSON.stringify(deltas,null,2));phase('native-snapshot-deltas',{verified:true,targets:deltas.length});clean(await call('vela_state'));
 
  const guards=path.join(output,'guard-tests');await mkdir(guards);await writeFile(path.join(guards,'modal.vela.mjs'),`import {test,expect} from '@vela/wright';
 test('Reject interaction behind a native dialog',async({screen,testInfo})=>{

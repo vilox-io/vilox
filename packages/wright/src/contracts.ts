@@ -1,4 +1,4 @@
-import {DeviceSchema, Platform} from '@vela/device/protocol';
+import {DeviceSchema, Platform,KeySchema,ScrollDirectionSchema} from '@vela/device/protocol';
 import {z} from 'zod';
 import {LocatorSchema} from './locator.js';
 
@@ -221,16 +221,20 @@ const PlannedWebViewAction = z.discriminatedUnion('type', [
 ]);
 export const VisualActionSchema=z.object({type:z.literal('tap_visual'),observationId:Identifier,imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1)}).strict();
 export const ImageAnchorActionSchema=z.object({type:z.literal('tap_image'),reference:z.string().min(1),imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1),searchRadiusPx:z.number().int().min(0).max(256).default(0)}).strict();
-const ScrollToActionSchema=z.object({type:z.literal('scroll_to'),...StepTarget,timeoutMs:z.number().int().min(0).max(120000).default(10000),container:LocatorSchema.optional(),direction:z.enum(['up','down']).default('up'),maxSwipes:z.number().int().min(1).max(40).default(10)}).strict();
+const ScrollToActionSchema=z.object({type:z.literal('scroll_to'),...StepTarget,timeoutMs:z.number().int().min(0).max(120000).default(10000),container:LocatorSchema.optional(),direction:ScrollDirectionSchema.default('up'),maxSwipes:z.number().int().min(1).max(40).default(10)}).strict();
+const PinchActionSchema=z.object({type:z.literal('pinch'),...StepTarget,scale:z.number().min(.25).max(4).refine(value=>value!==1),durationMs:z.number().int().min(100).max(2000).default(500)}).strict();
+const DragActionSchema=z.object({type:z.literal('drag'),...StepTarget,target:LocatorSchema,durationMs:z.number().int().min(100).max(3000).default(700)}).strict();
+const PressActionSchema=z.object({type:z.literal('press'),key:KeySchema}).strict();
 export const StepActionSchema = z.discriminatedUnion('type', [
   VisualActionSchema,ImageAnchorActionSchema,
   z.object({type: z.literal('observe'), screenshot: z.boolean().default(true), tree: z.boolean().default(true)}).strict().refine(value => value.screenshot || value.tree, 'Observe must capture screenshot or tree'),
   z.object({type: z.literal('tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
-  z.object({type: z.literal('long_press'), ...StepTarget, durationMs: z.number().int().min(300).max(3000).default(700)}).strict(),
+  z.object({type: z.literal('long_press'), ...StepTarget, durationMs: z.number().int().min(300).max(3000).default(1500)}).strict(),
   z.object({type: z.literal('double_tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('wait_for'), ...StepTarget}).strict(),
   ScrollToActionSchema,
+  PinchActionSchema,DragActionSchema,PressActionSchema,
   z.object({type: z.literal('agent'), goal: z.string().trim().min(1).max(4000), constraints: z.array(z.string().min(1)).max(40).default([]), maxDecisions: z.number().int().min(1).max(40).default(12), strategy:z.enum(['direct','planned']).default('direct'), allowUnchangedRepeat:z.boolean().default(false), maxModelCalls:z.number().int().min(1).max(80).default(24), cache: z.enum(['strict', 'fallback', 'off']).default('fallback')}).strict(),
   z.object({type: z.literal('fill_secret'), ...StepTarget, secretName: Identifier}).strict(),
   z.object({type: z.literal('open_url'), url: z.string().url().max(4096)}).strict(),
@@ -245,6 +249,7 @@ export type StepAction = z.infer<typeof StepActionSchema>;
 export const ExplorationActionSchema = z.discriminatedUnion('type', [
   VisualActionSchema,
   ScrollToActionSchema,
+  PinchActionSchema,DragActionSchema,PressActionSchema,
   z.object({type: z.literal('tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
   z.object({type: z.literal('wait_for'), ...StepTarget}).strict(),

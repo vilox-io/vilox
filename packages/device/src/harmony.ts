@@ -6,6 +6,7 @@ import type {Driver} from './driver.js';
 import {ActionSchema,type Device,type Element,type Observation,type Action,type CaptureSink} from './contracts.js';
 import {ActionRejectedError,ObservationUnavailableError} from './errors.js';
 import {resolveScroll} from './scroll.js';
+import {gestureTarget,harmonyKeys} from './gestures.js';
 import {resolveFresh} from './target.js';
 import {targetRect} from './viewport.js';
 import {roleFor} from './roles.js';
@@ -27,7 +28,7 @@ export function harmonyTree(raw:any){
   if(rect&&rect[2]>rect[0]&&rect[3]>rect[1]){
    parent=String(elements.length);const password=optionalBool(a.password)===true||optionalBool(a.isPassword)===true,type=String(a.type??''),editable=optionalBool(a.editable??a.isEditable);
    const windowId=Number(a.hostWindowId),zIndex=Number(a.zIndex);
-   elements.push({id:parent,parentId,nativeId:a.hashcode||a.hierarchy,packageName,className:type,resourceId:a.id??'',text:password?'':typeof a.text==='string'?a.text:'',textAvailable:!password&&typeof a.text==='string',description:password?'':String(a.description??''),password,role:roleFor('harmony',type),bounds:rect,visible:a.visible===undefined?undefined:bool(a.visible),enabled:a.enabled===undefined?undefined:bool(a.enabled),focused:bool(a.focused),checked:a.checked===undefined?undefined:bool(a.checked),selected:a.selected===undefined?undefined:bool(a.selected),editable,clickable:bool(a.clickable),scrollable:bool(a.scrollable),drawingOrder,...(Number.isFinite(windowId)&&a.hostWindowId!==undefined?{windowId}:{}),...(Number.isFinite(zIndex)&&a.zIndex!==undefined?{zIndex}:{})});  }
+   elements.push({id:parent,parentId,nativeId:a.hashcode||a.hierarchy,packageName,className:type,resourceId:a.id??'',text:password?'':typeof a.text==='string'?a.text:'',textAvailable:!password&&typeof a.text==='string',description:password?'':String(a.description??''),password,role:roleFor('harmony',type),bounds:rect,rawBounds:bounds(a.origBounds),visible:a.visible===undefined?undefined:bool(a.visible),enabled:a.enabled===undefined?undefined:bool(a.enabled),focused:bool(a.focused),checked:a.checked===undefined?undefined:bool(a.checked),selected:a.selected===undefined?undefined:bool(a.selected),editable,clickable:bool(a.clickable),scrollable:bool(a.scrollable),drawingOrder,...(Number.isFinite(windowId)&&a.hostWindowId!==undefined?{windowId}:{}),...(Number.isFinite(zIndex)&&a.zIndex!==undefined?{zIndex}:{})});  }
   for(const [index,child] of (n.children??[]).entries())visit(child,parent,packageName,depth+1,index);
  }
  // Official dumpLayout filters invisible nodes and merges windows by default.
@@ -42,12 +43,13 @@ export function harmonyEntry(output:string,appId:string){
 }
 export class HarmonyDriver implements Driver {
  readonly validatesCurrentContext=true as const;
+ readonly recordingSupported=false;
  private control:HarmonyControl;private frameSource?:DeviceFrameSource;
- get requiresLaunchForSession(){return this.control.source==='harmony-testkit';}
  constructor(readonly device:Device,private controlFactory:(device:Device)=>HarmonyControl=defaultHarmonyControl){
   this.control=controlFactory(device);
  }
  async prepare(){await this.control.ready();}
+ async foreground(){await this.control.ready();return{appId:harmonyTree(await this.control.tree()).appId};}
  async close(){const errors:unknown[]=[];if(this.frameSource)try{await this.frameSource.close();}catch(error){errors.push(error);}try{await this.control.close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Harmony driver cleanup failed');}
  async reconnect(appId:string){await this.close();this.control=this.controlFactory(this.device);await this.launch(appId);}
  private shell(args:string[],timeout?:number){return harmonyShell(this.device.id,args,timeout);}
@@ -70,7 +72,7 @@ export class HarmonyDriver implements Driver {
  }
  async launch(appId:string,coldStart=false){
   const app=await this.appIdentity(appId);
-  // Starting a TestKit Ability can take foreground focus. Do it before the target launch.
+  // Establish the native control before launching the target.
   await this.control.ready();
   if(!coldStart){try{const current=await this.observe({screenshot:false});if(current.appId===appId)return{mode:'reused' as const};}catch(error){if(!(error instanceof ObservationUnavailableError))throw error;}}
   if(coldStart)await this.shell(['aa','force-stop',appId]);
@@ -126,6 +128,9 @@ export class HarmonyDriver implements Driver {
   if(action.type==='switch_context'){if(fresh.appId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');return;}
   if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('App or display geometry changed');
   if(action.type==='scroll')action=resolveScroll(action,observed,fresh);
+  if(action.type==='pinch')throw new ActionRejectedError('Harmony UiTest CLI does not expose a pinch operation');
+  if(action.type==='press'){const output=await this.shell(['uitest','uiInput','keyEvent',harmonyKeys[action.key]]);if(/^\s*(?:\[Fail\]|Error:|Failed\b|Missing parameter\b)/im.test(output))throw new Error('Harmony key input failed');return;}
+  if(action.type==='drag'){const from=gestureTarget(action.elementId,observed,fresh),to=gestureTarget(action.targetId,observed,fresh),velocity=Math.round(Math.hypot(to.x-from.x,to.y-from.y)*1000/action.durationMs);if(velocity<200||velocity>40000)throw new ActionRejectedError('Drag duration is unsupported for this distance');const output=await this.shell(['uitest','uiInput','drag',...[from.x,from.y,to.x,to.y,velocity].map(value=>String(Math.round(value)))]);if(/^\s*(?:\[Fail\]|Error:|Failed\b|Missing parameter\b)/im.test(output))throw new Error('Harmony drag failed');return;}
   if('elementId' in action){
    const target=observed.elements.find(e=>e.id===action.elementId);if(!target)throw new ActionRejectedError('Unknown element');
    const chosen=resolveFresh(target,observed,fresh),rect=targetRect(chosen,fresh)!;

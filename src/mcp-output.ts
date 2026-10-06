@@ -10,9 +10,10 @@ export function mcpResult(value:unknown):CallToolResult{
     const object=input as Record<string,unknown>;
     if(typeof object.id==='string'&&typeof object.deviceId==='string'&&Array.isArray(object.elements)&&typeof object.appId==='string'){
       const projected=modelObservation(object as unknown as Observation),{screenshot,...observation}=projected;
+      const {elements:_,tree:__,screenshot:___,...metadata}=object;
       let imageIndex:number|undefined;
       if(screenshot){imageIndex=images.length;images.push({type:'image',data:screenshot,mimeType:'image/png'});}
-      return{...observation,deviceId:object.deviceId,treeScope:object.treeScope,visibilityModel:object.visibilityModel,...(imageIndex===undefined?{}:{image:{contentIndex:imageIndex+1,mimeType:'image/png'}})};
+      return{...metadata,...observation,...(imageIndex===undefined?{}:{image:{contentIndex:imageIndex+1,mimeType:'image/png'}})};
     }
     if(typeof object.screenshot==='string'&&typeof object.id==='string'&&typeof object.width==='number'&&typeof object.height==='number'){const {screenshot,...rest}=object;const imageIndex=images.length;images.push({type:'image',data:screenshot,mimeType:'image/png'});return{...visit(rest) as object,image:{contentIndex:imageIndex+1,mimeType:'image/png'}};}
     return Object.fromEntries(Object.entries(object).map(([key,item])=>[key,visit(item)]));

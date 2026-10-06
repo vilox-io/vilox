@@ -14,6 +14,8 @@ struct Index {
   @State taps: number = 0
   @State listsVisible: boolean = false
   @State confirmations: number = 0
+  @State pinches: number = 0
+  @State drops: number = 0
   private rows: number[] = Array.from({ length: 12 }, (_: undefined, index: number) => index)
   private repeatedRows: DemoRows = new DemoRows()
 
@@ -40,6 +42,22 @@ struct Index {
           Button('Back').id('vela-close-lists').onClick(() => { this.listsVisible = false })
           Text('Independent lists').fontSize(24).width('100%')
           Row({ space: 8 }) { this.listPane('left'); this.listPane('right') }.width('100%')
+          Scroll() {
+            Row() {
+              ForEach([0, 1, 2, 3], (index: number) => {
+                Text('Horizontal page ' + index.toString()).id('vela-page-' + index.toString()).width(240).height(80).textAlign(TextAlign.Center)
+              }, (index: number) => index.toString())
+            }
+          }.scrollable(ScrollDirection.Horizontal).id('vela-horizontal').width('100%').height(80)
+          Text('Pinch count: ' + this.pinches.toString()).id('vela-pinch-result')
+          Text('Gesture pad').id('vela-gesture-pad').width('100%').height(180).textAlign(TextAlign.Center).backgroundColor('#DBEAFE')
+            .gesture(PinchGesture().onActionEnd(() => { this.pinches += 1 }))
+          Text('Drop count: ' + this.drops.toString()).id('vela-drag-result')
+          Row() {
+            Text('Drag source').id('vela-drag-source').width('50%').height(70).textAlign(TextAlign.Center)
+              .gesture(PanGesture({ direction: PanDirection.Horizontal }).onActionEnd((event: GestureEvent) => { if (event.offsetX > 80) { this.drops += 1 } }))
+            Text('Drop target').id('vela-drag-target').width('50%').height(70).textAlign(TextAlign.Center)
+          }.width('100%')
           Text('Each list scrolls independently.').padding({ bottom: 400 })
         }.width('100%').padding(20)
       }.id('vela-nested-page').width('100%').height('100%')

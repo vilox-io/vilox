@@ -3,6 +3,8 @@ import type {Check,Observation,StepAction,TestCase} from './contracts.js';
 import {z} from 'zod';
 
 export interface ObservationQueryRequest {instruction:string;schema:Record<string,unknown>}
+export const AuthoredAssertionSchema=z.object({description:z.string().min(1).max(1000),verdict:z.enum(['passed','failed','inconclusive']),actual:z.string().max(16000),expected:z.string().max(16000),reason:z.string().min(1).max(4000),soft:z.boolean()}).strict();
+export type AuthoredAssertion=z.infer<typeof AuthoredAssertionSchema>;
 export const TimelineQueryRequestSchema=z.object({instruction:z.string().trim().min(1).max(4000),schema:z.record(z.string(),z.unknown()),durationMs:z.number().int().min(500).max(15000).default(2500),intervalMs:z.number().int().min(50).max(5000).default(500),maxFrames:z.number().int().min(2).max(12).default(6)}).strict().refine(value=>value.durationMs>=value.intervalMs,{message:'Temporal duration must include at least one sampling interval'});
 export type TimelineQueryRequest=z.infer<typeof TimelineQueryRequestSchema>;
 
@@ -12,8 +14,9 @@ export interface TestRuntime {
   readonly signal:AbortSignal;
   readonly deadline:number;
   action(title:string,action:StepAction):Promise<void>;
-  check(check:Omit<Check,'id'|'phase'|'afterStepId'|'sourceIds'>):Promise<void>;
-  observe():Promise<Observation>;
+  check(check:Omit<Check,'id'|'phase'|'afterStepId'|'sourceIds'>,options?:{soft?:boolean}):Promise<void>;
+  assertValue?(assertion:AuthoredAssertion):Promise<void>;
+  observe(options?:{screenshot?:boolean;scope?:'project'|'device'}):Promise<Observation>;
   query?(request:ObservationQueryRequest):Promise<unknown>;
   watch?(request:TimelineQueryRequest):Promise<unknown>;
   deviceOperation?(request:BoundDeviceOperation):Promise<unknown>;

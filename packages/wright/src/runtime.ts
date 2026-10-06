@@ -5,7 +5,7 @@ import {
   ActionRejectedError,
   DeviceOperationSchema,deviceOperation,applicationOperations,systemOperations,
   sameTargetRegion,findTargetRegion,
-  targetRect,
+  resolveFresh,
   verifiedAppContent,
   LocalDeviceAllocator,
   DeviceSession,
@@ -51,11 +51,11 @@ import {evaluate} from './verdict.js';
 import type {ExplorationModel,PlanningModel,ModelTimelineFrame} from './model.js';
 import type {TestProfile} from './profile.js';
 import {locateObservation,waitForLocator} from './locator.js';
-import {scrollContainer} from './scroll.js';
+import {scrollAdjustment,scrollContainer,scrollTargetVisible} from './scroll.js';
 import {SecretLedger} from './secrecy.js';
 import {focusedModelObservation,modelObservation,resolveFocusedVisualAction,type ModelObservation} from './observation.js';
 import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type ObservationQuerier,type ObservationReviewer,type TimelineQuerier} from './model.js';
-import {CodeExecutionError,TimelineQueryRequestSchema,withAbort,type CodeExecutor} from './execution.js';
+import {CodeExecutionError,AuthoredAssertionSchema,TimelineQueryRequestSchema,withAbort,type CodeExecutor} from './execution.js';
 import {AgentProgressGuard,AgentTraceIndexSchema,AgentTraceSchema,agentTraceFamilyId,agentTraceId,observationFingerprint,traceAction,type AgentTrace} from './agent.js';
 import {captureTimeline,type CapturedTimeline} from './timeline.js';
 
@@ -512,15 +512,25 @@ export class CaseExecutor {
         if(observation.appId!==this.spec.appId)throw new ActionRejectedError('Foreground App changed before scrolling');
         const matches=locateObservation(observation,action.selector);
         if(matches.length>1)throw new ActionRejectedError('Scroll target is ambiguous; narrow its Locator before scrolling');
-        const selected=action.container?scrollContainer(observation,action.selector,matches[0],action.container):undefined;
-        if(matches.length===1&&targetRect(matches[0]!,observation))return observation;
+        const selected=action.container?scrollContainer(observation,action.selector,matches[0],action.container,action.direction):undefined;
+        if(matches.length===1&&scrollTargetVisible(matches[0]!,observation))return observation;
         if(index===action.maxSwipes||Date.now()>=end)throw new ActionRejectedError('Target was not visible within the scroll budget');
-        const container=selected??scrollContainer(observation,action.selector,matches[0]);
-        const direction=matches[0]&&matches[0].bounds[3]<=container.bounds[1]?'down':action.direction;
-        const scroll:Action={type:'scroll',observationId:observation.id,elementId:container.id,direction,durationMs:350};
+        const container=selected??scrollContainer(observation,action.selector,matches[0],undefined,action.direction);
+        const scroll:Action={type:'scroll',observationId:observation.id,elementId:container.id,...scrollAdjustment(container,matches[0],observation,action.direction),durationMs:350};
         await this.dispatch(scroll,observation,step,end);observation=await this.observe({screenshot:false,tree:true},end);
       }
       throw new ActionRejectedError('Scroll target unavailable');
+    }
+    if(action.type==='press'){
+      const observed=await this.observe({screenshot:false,tree:true});if(observed.appId!==this.spec.appId)throw new ActionRejectedError('Keyboard input belongs to another foreground App');
+      await this.dispatch({type:'press',observationId:observed.id,key:action.key},observed,step,deadline);return this.observe({screenshot:true,tree:true});
+    }
+    if(action.type==='pinch'||action.type==='drag'){
+      const end=Math.min(deadline,Date.now()+action.timeoutMs);
+      const from=await waitForLocator(()=>this.observe({screenshot:false,tree:true}),action.selector,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});
+      if(action.type==='pinch'){await this.dispatch({type:'pinch',observationId:from.observation.id,elementId:from.element.id,scale:action.scale,durationMs:action.durationMs},from.observation,step,end);}
+      else{const to=await waitForLocator(()=>this.observe({screenshot:false,tree:true}),action.target,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});const source=resolveFresh(from.element,from.observation,to.observation);if(source.id===to.element.id)throw new ActionRejectedError('Drag requires a distinct destination');await this.dispatch({type:'drag',observationId:to.observation.id,elementId:source.id,targetId:to.element.id,durationMs:action.durationMs},to.observation,step,end);}
+      return this.observe({screenshot:true,tree:true});
     }
     if (['tap', 'fill', 'fill_secret', 'long_press', 'double_tap', 'wait_for'].includes(action.type)) {
       const targetAction = action as Extract<typeof action, {selector: unknown; timeoutMs: number}>;
@@ -643,9 +653,15 @@ export class CaseExecutor {
           await this.executeCode(testCase,{
             signal:this.signal,deadline,workerOwnership:this.workerOwnership,
             attach:(name,attachment)=>queued(()=>this.collector.attachment(testCase.id,name,attachment)),
+            assertValue:input=>queued(async()=>{
+              const value=AuthoredAssertionSchema.parse(input),result:CheckResult=this.collector.secrets.check({checkId:`check_${checkResults.size+1}`,verdict:value.verdict,description:value.description,expected:value.expected,actual:value.actual,evidenceIds:[],reason:value.reason,observedAt:new Date().toISOString()});
+              const event=await this.collector.action('authored_assertion',{caseId:testCase.id,source:'test-code',result});result.evidenceIds=[event.id];checkResults.set(result.checkId,result);
+              await this.collector.action('check_completed',{caseId:testCase.id,result});
+              if(!value.soft&&result.verdict!=='passed')throw new AssertionFailure(result);
+            }),
             event:event=>queued(async()=>{await this.collector.action('test_step',{caseId:testCase.id,...event});}),
             action:(title,action)=>queued(async()=>{current=await this.perform(TestStepSchema.parse({id:`step_${++sequence}`,title,action}),current,deadline);}),
-            observe:()=>queued(async()=>{if(Date.now()>=deadline)throw new ActionRejectedError('Test deadline reached');current=await this.observe({screenshot:false,tree:true});return current;}),
+            observe:options=>queued(async()=>{if(Date.now()>=deadline)throw new ActionRejectedError('Test deadline reached');current=await this.observe({screenshot:options?.screenshot===true,tree:true});if(options?.scope!=='device'&&current.appId!==this.spec.appId)throw new ActionRejectedError('Locator observation belongs to another foreground App');return current;}),
             query:request=>queued(async()=>{
               if(!this.agentModel?.query||!this.project)throw new ActionRejectedError('Observation query requires an explicitly configured insight model');
               current=await this.observe({screenshot:true,tree:true});const started=performance.now(),identity=this.agentModel.identities?.insight??this.agentModel.identity;
@@ -678,13 +694,13 @@ export class CaseExecutor {
                 await this.collector.action('device_operation_completed',{caseId:testCase.id,operation:request.operation,result:request.operation==='clipboard.read'?{text:'[WITHHELD]'}:result});return result;
               }catch(error){if(error instanceof UnknownActionOutcomeError||!descriptor.readOnly&&this.signal.aborted)this.actionUnknown=true;await this.collector.action('device_operation_failed',{caseId:testCase.id,operation:request.operation,error:error instanceof Error?error.message:String(error)});throw error;}
             }),
-            check:input=>queued(async()=>{
+            check:(input,options)=>queued(async()=>{
               const check=CheckSchema.parse({...input,id:`check_${checkResults.size+1}`,phase:'final',sourceIds:[]});
               current=await this.observe({screenshot:false,tree:true});
               const evaluated=await this.evaluateChecks([check],current,checkResults,deadline);current=evaluated.observation;
               const result=evaluated.results[0]!;
               await this.collector.action('check_completed',{caseId:testCase.id,result});
-              if(result.verdict!=='passed')throw new AssertionFailure(result);
+              if(options?.soft!==true&&result.verdict!=='passed')throw new AssertionFailure(result);
             }),
           });
         }finally{active=false;await tail;}
@@ -760,7 +776,7 @@ export interface RunCoordinatorOptions {
   fixtureCompiler?: FixtureCompiler;
   verdictEngine?: VerdictEngine;
   reportBuilder?: ReportBuilder;
-  trafficFactory?: (store: ArtifactStore, attemptId: string, device: Device, driver: Driver, project: Project, scenario?: Scenario) => TrafficProvider;
+  trafficFactory?: (store: ArtifactStore, attemptId: string, device: Device, driver: Driver, project: Project, scenario?: Scenario) => TrafficProvider|undefined;
   secretResolver?: (name:string,project:Project)=>string|undefined;
   model?: ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier>;
 }
@@ -834,7 +850,7 @@ export class RunCoordinator {
     let traffic: TrafficProvider | undefined;
     let stopCapture: (() => Promise<string[]>) | undefined;
     let network: NetworkObservation | undefined;
-    const networkSupported = selected.platform === 'android';
+    let networkSupported = Boolean(this.trafficFactory);
     let video: EvidenceBundle['completeness']['video'] = spec.captureVideo ? 'partial' : 'not_requested';
     const cleanupErrors: unknown[] = [];
     let acquiring:Promise<DeviceSession>|undefined,allocationSettled=false;
@@ -859,15 +875,13 @@ export class RunCoordinator {
         await this.store.event(attempt.id, 'app_identity', identity);
       } else collector.warn('Platform driver does not expose installed build identity');
       if (spec.captureNetwork) {
-        if (networkSupported) {
-          budget.check();
-          if (!this.trafficFactory) throw new Error('No TrafficProvider is configured for this Vela host');
-          traffic = this.trafficFactory(this.store, attempt.id, selected, owner!.driver, project, scenario);
-          await budget.step(()=>owner!.addCleanup('network',()=>traffic!.close(),attempt.id));
-          await budget.step(()=>owner!.run(()=>traffic!.start()));
-        } else collector.warn(`${selected.platform} network capture is unsupported; network checks cannot pass`);
+        budget.check();traffic=this.trafficFactory?.(this.store,attempt.id,selected,owner!.driver,project,scenario);networkSupported=Boolean(traffic);
+        if(!traffic)throw new ActionRejectedError('Requested network capture has no provider for this device');
+        await budget.step(()=>owner!.addCleanup('network',()=>traffic!.close(),attempt.id));
+        await budget.step(()=>owner!.run(()=>traffic!.start()));
       }
       if (spec.captureVideo) {
+        if(driver!.recordingSupported===false){video='unsupported';throw new ActionRejectedError('Requested recording is unsupported by this native driver');}
         try {
           budget.check();
           await budget.step(()=>owner!.addCleanup('recording',async()=>{

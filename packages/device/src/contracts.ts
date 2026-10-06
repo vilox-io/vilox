@@ -8,6 +8,9 @@ export const DeviceSchema=z.object({
   wdaUrl:z.string().url().optional(),
 });
 export type Device=z.infer<typeof DeviceSchema>;
+export const KeySchema=z.enum(['Enter','Backspace','Tab','Escape','ArrowLeft','ArrowRight','ArrowUp','ArrowDown']);
+export type Key=z.infer<typeof KeySchema>;
+export const ScrollDirectionSchema=z.enum(['up','down','left','right']);
 
 // Explicit false means native text was unavailable or redacted, not proven empty.
 export interface Element {windowId?:number;windowLayer?:number;zIndex?:number;stateDescription?:string;hint?:string;errorText?:string;paneTitle?:string;heading?:boolean;rawBounds?:[number,number,number,number];drawingOrder?:number;windowType?:number;password?:boolean;placeholder?:string;nativeId?:string;parentId?:string;enabled?:boolean;visible?:boolean;selected?:boolean;checked?:boolean;focused?:boolean;editable?:boolean;role?:string;packageName?:string;scrollable?:boolean;id:string;text:string;textAvailable?:boolean;description:string;resourceId:string;className:string;clickable:boolean;bounds:[number,number,number,number]}
@@ -18,9 +21,12 @@ export const ActionSchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('tap'),observationId:z.string(),elementId:z.string()}),
   z.object({type:z.literal('tap_point'),observationId:z.string(),x:z.number().min(0).max(1),y:z.number().min(0).max(1)}),
   z.object({type:z.literal('swipe'),observationId:z.string(),fromX:z.number().min(0).max(1),fromY:z.number().min(0).max(1),toX:z.number().min(0).max(1),toY:z.number().min(0).max(1),durationMs:z.number().int().min(100).max(3000)}),
-  z.object({type:z.literal('scroll'),observationId:z.string(),elementId:z.string(),direction:z.enum(['up','down']),durationMs:z.number().int().min(100).max(3000)}),
+  z.object({type:z.literal('scroll'),observationId:z.string(),elementId:z.string(),direction:ScrollDirectionSchema,distance:z.number().min(.01).max(.8).optional(),durationMs:z.number().int().min(100).max(3000)}),
+  z.object({type:z.literal('press'),observationId:z.string(),key:KeySchema}),
+  z.object({type:z.literal('drag'),observationId:z.string(),elementId:z.string(),targetId:z.string(),durationMs:z.number().int().min(100).max(3000).default(700)}),
+  z.object({type:z.literal('pinch'),observationId:z.string(),elementId:z.string(),scale:z.number().min(.25).max(4).refine(value=>value!==1),durationMs:z.number().int().min(100).max(2000).default(500)}),
   z.object({type:z.literal('fill'),observationId:z.string(),elementId:z.string(),text:z.string().max(4000),sensitive:z.literal(true).optional()}),
-  z.object({type:z.literal('long_press'),observationId:z.string(),elementId:z.string(),durationMs:z.number().int().min(300).max(3000).default(700)}),
+  z.object({type:z.literal('long_press'),observationId:z.string(),elementId:z.string(),durationMs:z.number().int().min(300).max(3000).default(1500)}),
   z.object({type:z.literal('double_tap'),observationId:z.string(),elementId:z.string()}),
   z.object({type:z.literal('type'),observationId:z.string(),text:z.string().max(4000)}),
   z.object({type:z.literal('background'),observationId:z.string(),milliseconds:z.number().int().min(0).max(30000)}),

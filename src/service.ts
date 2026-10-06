@@ -3,7 +3,7 @@ import {exportReport} from './report-export.js';
 import {reportTrace} from './report-trace.js';
 import {DeviceOperationSchema,deviceOperation,describeSystemOperations} from '@vela/device/integration';
 import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, ProjectSchema, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type TestReport} from '@vela/wright';
-import {executeSuite,RunSelectionSchema,type CodeExecutor,RunCoordinator, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vela/wright';
+import {executeSuite,RunSelectionSchema,modelObservation,type CodeExecutor,RunCoordinator, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vela/wright';
 import {runtimeIdentity} from './runtime-identity.js';
 import {recoverDevice,recoveryStatus} from './recovery.js';
 import {modelProvider} from './model.js';
@@ -24,7 +24,7 @@ import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {DevicePool,type DeviceReservation,describeApplicationOperations,diffObservation,ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
+import {DevicePool,type DeviceReservation,describeActions,describeApplicationOperations,diffObservation,ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
 import {ProfileRegistry,loadInstalledProfilePlugins,type ProductProfilePlugin} from './profiles.js';
 import {GoTrafficProvider} from './traffic-provider.js';
@@ -154,7 +154,7 @@ export class Service {
       deviceAllocator:this.deviceAllocator,
       executeCode,reservation,environmentSignature:this.buildId,
       onCleanupFailure:(id,session)=>this.cleanupSessions.set(id,session),
-      trafficFactory: (...args) => new GoTrafficProvider(...args),
+      trafficFactory: (...args) => args[2].platform==='android'?new GoTrafficProvider(...args):undefined,
       secretResolver: (name, selectedProject) => selectedProject.secretEnv[name] ? process.env[selectedProject.secretEnv[name]!] : undefined,
       model: this.modelFactory(project, profile),
     }).run(spec, project, plan, scenario, baseline);
@@ -277,7 +277,10 @@ export class Service {
     if(observation.appId!==session.appId)throw new ActionRejectedError(`Foreground App is ${observation.appId||'(unknown)'}, expected ${session.appId}`);
     session.observation = observation;session.needsObservation=false;
     await this.store.event(session.id, 'debug_observation', {id: observation.id, appId: observation.appId, at: observation.at});
-    return value.sinceObservationId===undefined?{sessionId: session.id, observation: this.publicObservation(observation)}:{sessionId:session.id,delta:diffObservation(value.sinceObservationId===previous.id?previous:undefined,observation)};
+    if(value.sinceObservationId===undefined)return{sessionId:session.id,observation:this.publicObservation(observation)};
+    const completeProjection=(frame:Observation)=>{const view=modelObservation(frame,false);return!view.omittedElements&&!view.truncatedFields;};
+    const delta=diffObservation(value.sinceObservationId===previous.id&&completeProjection(previous)&&completeProjection(observation)?previous:undefined,observation);
+    return{sessionId:session.id,delta};
   }
 
   private async debugAct(input: unknown) {
@@ -408,7 +411,7 @@ export class Service {
         try{return await executeSuite({allocate:(criteria,signal,timeoutMs)=>this.devicePool.reserve(this.store,criteria,{signal,timeoutMs}),call:<T>(method:string,input?:unknown)=>this.dispatch(method,input) as Promise<T>,executeCode:(input,execute,signal,reservation)=>this.executeRun(input,false,execute,AbortSignal.any([controller.signal,signal]),reservation)},value.config,value.selection,controller.signal);}
         finally{this.activeOperations.delete(operationId);}
       }
-      case 'device.operations': {const value=z.object({deviceId:z.string().optional()}).strict().parse(input);const devices=await this.deviceAllocator.list();return devices.filter(device=>!value.deviceId||device.id===value.deviceId).map(device=>({device,operations:[...describeApplicationOperations(device),...describeSystemOperations(device)]}));}
+      case 'device.operations': {const value=z.object({deviceId:z.string().optional()}).strict().parse(input);const devices=await this.deviceAllocator.list();return devices.filter(device=>!value.deviceId||device.id===value.deviceId).map(device=>({device,operations:[...describeApplicationOperations(device),...describeSystemOperations(device)],actions:describeActions(device)}));}
       case 'device.execute': return this.deviceOperation(input);
       case 'service.info': return {product: {name: 'Vela', apiVersion: 1, profiles: this.profiles.list()}};
       case 'workspace.state': return this.state();

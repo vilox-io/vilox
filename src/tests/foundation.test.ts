@@ -46,6 +46,42 @@ async function codeConfig(root:string,source:string){
   await writeFile(path.join(root,'case.vela.mjs'),`import {test,expect,beforeEach,afterEach} from ${JSON.stringify(module)};\n${source}`);
   const config=path.join(root,'vela.config.mjs');await writeFile(config,`export default {testDir:'.',workers:1,retries:0,reporters:[],targets:[{name:'fixture',project:{id:'fixture',name:'Fixture',platform:'android',appId:'dev.example'}}]};`);return config;
 }
+
+await test('authored value, soft and polling assertions share the final report and cannot poll mutations',async()=>{
+ const f=await fixture();
+ try{
+  const config=await codeConfig(f.root,`test('values',async({screen})=>{await expect({n:2,list:['a']}).toMatchObject({n:2});await expect(NaN).toBe(NaN);await expect([1,2]).toContain(2);let reads=0;await expect.poll(()=>++reads,{timeoutMs:500,intervalMs:10}).toBeGreaterThan(2);await expect.soft(1).toBe(2);await screen.getByTestId('next').tap();await expect(screen.getByText('Done')).toBeVisible();});`);
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'failed');assert.equal(f.driver.actions,1);assert.ok(result.report.tests[0]!.attempts[0]!.checks.some(check=>check.description==='Value toBe'&&check.verdict==='failed'));
+  const readonly=await codeConfig(f.root,`test('read only',async({screen})=>{await expect.poll(()=>screen.getByTestId('next').tap(),{timeoutMs:100,intervalMs:10}).toBeUndefined();});`);
+  const blocked=await runConfig(f.service,readonly);assert.equal(blocked.report.status,'inconclusive');assert.equal(f.driver.actions,1);
+  const matching=await codeConfig(f.root,`import {z} from ${JSON.stringify(import.meta.resolve('zod'))};test('comparison edge cases',async()=>{const actual={n:1};actual.self=actual;const expected={n:1};expected.self=expected;await expect(actual).toMatchObject(expected);await expect({when:new Date(0)}).not.toMatchObject({when:new Date(1)});await expect([1,2]).not.toMatchObject([1]);await expect({items:[{optional:undefined}]}).toHaveProperty(['items',0,'optional'],undefined);const parsed=await expect({n:'4'}).toMatchSchema(z.object({n:z.coerce.number()}));await expect(parsed).toEqual({n:4});await expect(Infinity).toBeCloseTo(Infinity);expect.poll(async()=>{await new Promise(r=>setTimeout(r,20));return 7;},{timeoutMs:300,intervalMs:10}).toBe(7);});`);
+  const matched=await runConfig(f.service,matching);assert.equal(matched.report.summary.passed,1);assert.equal(matched.report.tests[0]!.attempts[0]!.checks.length,8);
+ }finally{await f.close();}
+});
+
+await test('unsupported recording is rejected without creating an orphan cleanup resource',async()=>{
+ const f=await fixture();let captures=0;
+ try{
+  Object.defineProperty(f.driver,'recordingSupported',{value:false});f.driver.startCapture=async()=>{captures++;throw Error('must not start');};
+  const config=await codeConfig(f.root,`test('requires video',async({screen})=>{await screen.getByTestId('next').tap();});`);
+  await writeFile(config,(await readFile(config,'utf8')).replace("name:'fixture',project:","name:'fixture',captureVideo:true,project:"));
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'inconclusive');assert.equal(captures,0);assert.equal(f.driver.actions,0);assert.equal(f.releases(),1);assert.equal(result.report.tests[0]!.attempts[0]!.cleanup,'complete');
+  assert.equal((await f.service.call<any>('workspace.state')).pendingCleanup.length,0);
+ }finally{await f.close();}
+});
+
+await test('skip and focus are collection decisions, never device successes',async()=>{
+ const f=await fixture();
+ try{
+  const skipped=await codeConfig(f.root,`test.skip('not ready','Waiting for an explicit fixture',()=>{throw Error('must not execute');});`);
+  const result=await runConfig(f.service,skipped);assert.equal(result.report.status,'skipped');assert.equal(result.report.summary.skipped,1);assert.equal(result.report.summary.passed,0);assert.equal(f.releases(),0);
+  const dependent=await codeConfig(f.root,`test('base',{id:'base',skip:'Missing explicit fixture'},()=>{throw Error('must not execute');});test('dependent',{dependsOn:['base']},()=>{throw Error('must not execute');});`);
+  const blocked=await runConfig(f.service,dependent);assert.equal(blocked.report.summary.skipped,1);assert.equal(blocked.report.summary.inconclusive,1);assert.equal(f.releases(),0);
+  const only=await codeConfig(f.root,`test('ignored',()=>{throw Error('must not execute');});test.only('selected',async()=>{await expect(2+2).toBe(4);});`);
+  const focused=await runConfig(f.service,only);assert.equal(focused.report.summary.passed,1);assert.equal(focused.report.tests.length,1);
+  const text=await readFile(only,'utf8');await writeFile(only,text.replace("testDir:'.'","testDir:'.',forbidOnly:true"));await assert.rejects(runConfig(f.service,only),/Focused tests are forbidden/);
+ }finally{await f.close();}
+});
 await test('one Service session serializes mutations and refuses an observation consumed by another request',async()=>{
   const f=await fixture();try{
     const s=await f.service.call<any>('debug.start',{deviceId:device.id,appId:'dev.example'});
@@ -220,7 +256,9 @@ await test('observation deltas reconstruct current IDs, parent links and order w
  const before={...initial,elements:[root,child]},after={...initial,id:'after',elements:[{...root,id:'new-root'},{...child,id:'new-child',parentId:'new-root',text:'After'},{...child,id:'added',nativeId:'added',parentId:'new-root',text:'New'}]};
  const delta=diffObservation(before,after);assert.equal(delta.kind,'delta');assert.equal(delta.changed.length,1);assert.equal(delta.added.length,1);assert.deepEqual(applyObservationDelta(before,delta).elements,after.elements);
  assert.throws(()=>applyObservationDelta({...before,id:'other'},delta),/baseline/);
- const incomplete=diffObservation(before,{...after,treeComplete:false,elements:[after.elements[0]!]});assert.equal(incomplete.kind,'full');assert.deepEqual(incomplete.removed,[]);
+ const incomplete=diffObservation(before,{...after,treeComplete:false,elements:[after.elements[0]!]});assert.equal(incomplete.kind,'delta');assert.deepEqual(incomplete.removed,['old-child']);const restored=applyObservationDelta(before,incomplete);assert.equal(restored.treeComplete,false);assert.deepEqual(restored.elements,[after.elements[0]!]);
+ const anonymous={...root,nativeId:undefined},mixedBefore={...before,elements:[anonymous,child,{...child,id:'duplicate-a',nativeId:'duplicate'},{...child,id:'duplicate-b',nativeId:'duplicate'}]},mixedAfter={...after,elements:[{...anonymous,id:'new-root'},{...child,id:'new-child',parentId:'new-root'},{...child,id:'duplicate-new-a',nativeId:'duplicate',parentId:'new-root'},{...child,id:'duplicate-new-b',nativeId:'duplicate',parentId:'new-root'}]};
+ const mixed=diffObservation(mixedBefore,mixedAfter);assert.equal(mixed.kind,'delta');assert.equal(mixed.changed.length,1);assert.equal(mixed.added.length,3);assert.deepEqual(applyObservationDelta(mixedBefore,mixed).elements,mixedAfter.elements);
 });
 
 await test('test steps, attachments and worker console output share redacted attempt evidence',async()=>{

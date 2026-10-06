@@ -72,8 +72,9 @@ export class CodeWorker {
   try{
    let value:unknown;const runtime=active.runtime;
    if(message.method==='action')value=await runtime.action(message.title,message.input);
-   else if(message.method==='check')value=await runtime.check(message.input);
-   else if(message.method==='observe')value=await runtime.observe();
+   else if(message.method==='check')value=await runtime.check(message.input.check,message.input.options);
+   else if(message.method==='assertValue'&&runtime.assertValue)value=await runtime.assertValue(message.input);
+   else if(message.method==='observe')value=await runtime.observe(message.input);
    else if(message.method==='query'&&runtime.query)value=await runtime.query(message.input);
    else if(message.method==='watch'&&runtime.watch)value=await runtime.watch(message.input);
    else if(message.method==='deviceOperation'&&runtime.deviceOperation)value=await runtime.deviceOperation(message.input);

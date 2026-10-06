@@ -167,6 +167,15 @@ public final class MainActivity extends Activity {
                 }
             });
         }
+        android.widget.HorizontalScrollView horizontal=add(content,new android.widget.HorizontalScrollView(this),20);horizontal.setContentDescription("vela-horizontal");
+        LinearLayout pages=new LinearLayout(this);pages.setOrientation(LinearLayout.HORIZONTAL);horizontal.addView(pages);
+        for(int i=0;i<4;i++){TextView page=new TextView(this);page.setText("Horizontal page "+i);page.setContentDescription("vela-page-"+i);page.setGravity(android.view.Gravity.CENTER);pages.addView(page,new LinearLayout.LayoutParams(dp(240),dp(80)));}
+        TextView pinchResult=add(content,new TextView(this),14);pinchResult.setText("Pinch count: 0");pinchResult.setContentDescription("vela-pinch-result");
+        TextView pad=add(content,new TextView(this),8);pad.setText("Gesture pad");pad.setGravity(android.view.Gravity.CENTER);pad.setMinHeight(dp(180));pad.setContentDescription("vela-gesture-pad");pad.setBackground(background(Color.rgb(219,234,254),12,Color.TRANSPARENT));
+        int[] pinches={0};android.view.ScaleGestureDetector detector=new android.view.ScaleGestureDetector(this,new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(android.view.ScaleGestureDetector d){return true;}@Override public void onScaleEnd(android.view.ScaleGestureDetector d){pinchResult.setText("Pinch count: "+(++pinches[0]));}});pad.setOnTouchListener((view,event)->{view.getParent().requestDisallowInterceptTouchEvent(true);detector.onTouchEvent(event);return true;});
+        TextView dropResult=add(content,new TextView(this),14);dropResult.setText("Drop count: 0");dropResult.setContentDescription("vela-drag-result");
+        LinearLayout dragRow=add(content,new LinearLayout(this),8);TextView source=new TextView(this),target=new TextView(this);source.setText("Drag source");target.setText("Drop target");source.setContentDescription("vela-drag-source");target.setContentDescription("vela-drag-target");source.setGravity(android.view.Gravity.CENTER);target.setGravity(android.view.Gravity.CENTER);dragRow.addView(source,new LinearLayout.LayoutParams(0,dp(70),1));dragRow.addView(target,new LinearLayout.LayoutParams(0,dp(70),1));
+        int[] drops={0};source.setOnTouchListener((view,event)->{view.getParent().requestDisallowInterceptTouchEvent(true);if(event.getActionMasked()==android.view.MotionEvent.ACTION_UP){android.graphics.Rect destination=new android.graphics.Rect();target.getGlobalVisibleRect(destination);if(destination.contains((int)event.getRawX(),(int)event.getRawY()))dropResult.setText("Drop count: "+(++drops[0]));}return true;});
         TextView footer=add(content,new TextView(this),24);footer.setText("Each list scrolls independently.");footer.setPadding(0,0,0,dp(400));
         setContentView(outer);
     }

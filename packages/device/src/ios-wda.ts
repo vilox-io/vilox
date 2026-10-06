@@ -8,6 +8,7 @@ import {mkdtemp,readFile,writeFile,access,mkdir,chmod,rm} from 'node:fs/promises
 import {existsSync,openSync,closeSync} from 'node:fs';import path from 'node:path';import os from 'node:os';import {randomUUID,createHash} from 'node:crypto';import {fileURLToPath} from 'node:url';
 import {roleFor} from './roles.js';
 import {resolveScroll} from './scroll.js';
+import {gestureTarget,pinchPoints,iosKeys} from './gestures.js';
 import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError} from './errors.js';import {resolveFresh,nativeSelectorFor,selectNativeElements,type NativeSelector} from './target.js';import {sameTargetRegion} from './pixels.js';import {id} from './identity.js';import {startIosSimulatorCapture,iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';import {MjpegFrameSource,type DeviceFrameSource} from './frames.js';
 const exec=promisify(execFile),sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 function products(device:Pick<Device,'kind'>){return path.join(process.env.VELA_IOS_WDA_ROOT??nativeAsset('ios-wda'),device.kind);}
@@ -74,7 +75,7 @@ export function wdaElements(tree:any):Element[]{
    const type=iosType(n.type),editable=optionalBool(n.isEditable??n.editable);
    parent=String(out.length);
    const value=Object.hasOwn(n,'rawValue')?n.rawValue:n.value,input=['TextField','SecureTextField','TextView','SearchField'].includes(type),text=password?'':String(input?value??'':n.label??value??'');
-   out.push({id:parent,parentId,role:roleFor('ios',type),className:type,resourceId:n.rawIdentifier??'',description:password?'':n.label??'',text,textAvailable:!password,password,placeholder:password?'':n.placeholderValue??n.placeholder,hint:password?'':n.hint,enabled:optionalBool(n.isEnabled),visible:optionalBool(n.isVisible),focused:optionalBool(n.isFocused??n.focused),editable,scrollable:['ScrollView','Table','CollectionView'].includes(type),clickable:['Button','Cell','Link','Tab','Switch','TextField','TextView','SearchField','Image'].includes(type),bounds:[r.x,r.y,r.x+r.width,r.y+r.height]});
+   out.push({id:parent,parentId,nativeId:typeof n.nativeId==='string'?n.nativeId:undefined,role:roleFor('ios',type),className:type,resourceId:n.rawIdentifier??'',description:password?'':n.label??'',text,textAvailable:!password,password,placeholder:password?'':n.placeholderValue??n.placeholder,hint:password?'':n.hint,enabled:optionalBool(n.isEnabled),visible:optionalBool(n.isVisible),focused:optionalBool(input?n.hasKeyboardFocus:n.isFocused??n.focused),editable,scrollable:['ScrollView','Table','CollectionView'].includes(type),clickable:['Button','Cell','Link','Tab','Switch','TextField','TextView','SearchField','Image'].includes(type),bounds:[r.x,r.y,r.x+r.width,r.y+r.height]});
   }
   if(Array.isArray(n.children))n.children.forEach((child:any)=>visit(child,parent,password));
  }
@@ -153,6 +154,7 @@ export async function startWda(device:Device,ownership?:DeviceOwnership):Promise
 }
 const quoted=(s:string)=>'"'+s.replaceAll('\\','\\\\').replaceAll('"','\\"').replaceAll('\n','\\n')+'"';
 export class IosDriver implements Driver{
+ get recordingSupported(){return this.device.kind==='simulator';}
  readonly validatesCurrentContext=true as const;
  private transport?:WdaTransport;private session='';private appId='';private frameSource?:DeviceFrameSource;
  readonly appIdentity?:Driver['appIdentity'];readonly runtimeContext?:Driver['runtimeContext'];
@@ -191,8 +193,10 @@ export class IosDriver implements Driver{
   await this.call('POST',this.route('/wda/apps/terminate'),{bundleId:appId});
   if(await this.call('POST',this.route('/wda/apps/state'),{bundleId:appId})!==1)throw Error('iOS App termination was not confirmed');
  }
+ async foreground(){await this.controlSession();const value=await this.call('GET',this.route('/wda/activeAppInfo'));if(typeof value?.bundleId!=='string'||!value.bundleId)throw new ActionRejectedError('Foreground App is unavailable');return{appId:value.bundleId};}
  async system(request:SystemRequest){
   await this.controlSession();
+  if(request.operation==='buttons.press'){await this.call('POST',this.route('/wda/pressButton'),{name:{home:'home',volume_up:'volumeup',volume_down:'volumedown'}[request.button]});return{button:request.button,receipt:'native-input-acknowledged'};}
   if(request.operation==='orientation.read')return{orientation:await this.call('GET',this.route('/orientation'))};
   if(request.operation==='orientation.set'){const orientation=request.orientation.toUpperCase();await this.call('POST',this.route('/orientation'),{orientation});const actual=await this.call('GET',this.route('/orientation'));if(actual!==orientation)throw Error('Interface orientation did not match requested orientation');return{orientation:actual,verified:true};}
   const state=async()=>{const elements=wdaElements(await this.call('GET',this.route('/source?format=json')));return{elements,keyboards:elements.filter(element=>element.className==='Keyboard'&&element.visible!==false)};};
@@ -246,7 +250,15 @@ export class IosDriver implements Driver{
  async act(action:Action,obs:Observation){if(action.type==='observe')return;if(action.type==='wait'){await sleep(action.milliseconds);return;}if(action.type==='switch_context'){const current=await this.call('GET',this.route('/wda/activeAppInfo'));if(current.bundleId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');this.appId=action.appId;return;}
   if(action.type==='back'||action.type==='background')throw new ActionRejectedError('iOS requires an explicit page navigation control');
   if(action.observationId!==obs.id||obs.deviceId!==this.device.id||Date.now()-Date.parse(obs.at)>30000)throw new ActionRejectedError('Stale iOS observation');const fresh=await this.observe({screenshot:false});if(fresh.appId!==obs.appId||fresh.width!==obs.width||fresh.height!==obs.height)throw new ActionRejectedError('App or display geometry changed');
-  if(action.type==='scroll')action=resolveScroll(action,obs,fresh);
+  const scrolling=action.type==='scroll';if(action.type==='scroll')action=resolveScroll(action,obs,fresh);
+  if(action.type==='press'){const key=iosKeys[action.key];if(key===undefined)throw new ActionRejectedError('This key is unsupported by the iOS input backend');if(!fresh.elements.some(e=>e.className==='Keyboard'&&e.visible!==false))throw new ActionRejectedError('Key input requires an observed iOS keyboard');await this.call('POST',this.route('/wda/keys'),{value:[key]});return;}
+  if(action.type==='pinch'||action.type==='drag'){
+   const from=gestureTarget(action.elementId,obs,fresh);
+   const duration=action.durationMs;
+   const pointer=(id:string,x:number,y:number,x2:number,y2:number,hold=0)=>({type:'pointer',id,parameters:{pointerType:'touch'},actions:[{type:'pointerMove',duration:0,origin:'viewport',x:Math.round(x),y:Math.round(y)},{type:'pointerDown',button:0},...(hold?[{type:'pause',duration:hold}]:[]),{type:'pointerMove',duration,origin:'viewport',x:Math.round(x2),y:Math.round(y2)},{type:'pointerUp',button:0}]});
+   if(action.type==='pinch'){const p=pinchPoints(from.rect,action.scale);await this.call('POST',this.route('/actions'),{actions:[pointer('vela-left',p.center.x-p.start,p.center.y,p.center.x-p.end,p.center.y),pointer('vela-right',p.center.x+p.start,p.center.y,p.center.x+p.end,p.center.y)]});}
+   else{const to=gestureTarget(action.targetId,obs,fresh);await this.call('POST',this.route('/actions'),{actions:[pointer('vela-drag',from.x,from.y,to.x,to.y,1500)]});}return;
+  }
   if(['tap','fill','long_press','double_tap'].includes(action.type)){
    if(!('elementId'in action))throw new ActionRejectedError('Missing element');const original=obs.elements.find(e=>e.id===action.elementId);if(!original)throw new ActionRejectedError('Unknown element');const target=resolveFresh(original,obs,fresh);const uuid=await this.find(target);const base=`/element/${uuid}`;
    if(action.type==='fill'){if(!canFillIos(target)||target.enabled===false)throw new ActionRejectedError('Not an editable target');if(target.password&&action.sensitive!==true)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');if(action.sensitive===true&&target.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');const selector=this.stableInputSelector(target,fresh);await this.call('POST',this.route(base+'/clear'),{});if(target.password){if(action.text)await this.call('POST',this.route(`/element/${uuid}/value`),{text:action.text});}else{const cleared=await this.confirm(selector,'');if(action.text){const currentUuid=await this.find(cleared);await this.call('POST',this.route(`/element/${currentUuid}/value`),{text:action.text});await this.confirm(selector,action.text);}}}
@@ -260,6 +272,7 @@ export class IosDriver implements Driver{
     {type:'pointerMove',duration:0,origin:'viewport',...point(action.fromX,action.fromY)},
     {type:'pointerDown',button:0},
     {type:'pointerMove',duration:action.durationMs,origin:'viewport',...point(action.toX,action.toY)},
+    ...(scrolling?[{type:'pause',duration:150}]:[]),
     {type:'pointerUp',button:0},
    ]}]});
   }

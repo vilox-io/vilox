@@ -13,10 +13,11 @@ const exec=promisify(execFile);
 const AppId=z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/);
 export const ApplicationRequestSchema=z.discriminatedUnion('operation',[
  z.object({operation:z.literal('apps.list'),deviceId:z.string().min(1)}).strict(),
+ z.object({operation:z.literal('apps.foreground'),deviceId:z.string().min(1)}).strict(),
  z.object({operation:z.literal('apps.info'),deviceId:z.string().min(1),appId:AppId,strong:z.boolean().default(false)}).strict(),
  z.object({operation:z.literal('apps.launch'),deviceId:z.string().min(1),appId:AppId,restart:z.boolean().default(false)}).strict(),
  z.object({operation:z.literal('apps.terminate'),deviceId:z.string().min(1),appId:AppId}).strict(),
- z.object({operation:z.literal('apps.install'),deviceId:z.string().min(1),path:z.string().min(1)}).strict(),
+ z.object({operation:z.literal('apps.install'),deviceId:z.string().min(1),path:z.string().min(1),splits:z.array(z.string().min(1)).max(127).default([])}).strict(),
  z.object({operation:z.literal('apps.uninstall'),deviceId:z.string().min(1),appId:AppId}).strict(),
 ]);
 export type ApplicationRequest=z.infer<typeof ApplicationRequestSchema>;
@@ -56,19 +57,21 @@ export async function applicationOperation(device:Device,driver:Driver,raw:Appli
  const request=ApplicationRequestSchema.parse(raw);
  if(request.deviceId!==device.id)throw new Error('Application operation device identity differs');
  if(request.operation==='apps.list')return{applications:(await installedApplications(device,driver)).sort((a,b)=>a.appId.localeCompare(b.appId))};
+ if(request.operation==='apps.foreground'){if(!driver.foreground)throw new UnsupportedDeviceOperation('Foreground identity is unavailable');return driver.foreground();}
  if(request.operation==='apps.info'){if(!driver.appIdentity)throw new UnsupportedDeviceOperation('Installed App identity is unavailable');return driver.appIdentity(request.appId,{strong:request.strong});}
  if(request.operation==='apps.launch')return mutation(async()=>{await driver.launch(request.appId,request.restart);const observed=await driver.observe({screenshot:false,tree:false});if(observed.appId!==request.appId)throw new Error('Requested App was not confirmed foreground');return{appId:request.appId,foreground:true};});
  if(device.platform==='ios'&&device.kind==='physical'&&request.operation==='apps.terminate'&&driver.terminate)return mutation(async()=>{await driver.terminate!(request.appId);return{appId:request.appId,receipt:'native-termination-acknowledged'};});
  if(device.platform==='ios'&&device.kind==='physical'&&request.operation==='apps.terminate')throw new UnsupportedDeviceOperation('Physical iOS termination requires WDA App control');
  if(request.operation==='apps.install'){
-  const info=await stat(request.path),extension=path.extname(request.path).toLowerCase(),expected=device.platform==='android'?'.apk':device.platform==='harmony'?'.hap':'.app';
-  if(extension!==expected||(device.platform==='ios'?!info.isDirectory():!info.isFile()))throw new UnsupportedDeviceOperation(`This native installer requires ${expected}; provide an extracted, platform-compatible artifact`);
+  if(request.splits.length&&device.platform!=='android')throw new UnsupportedDeviceOperation('Split APK installation is Android-only');
+  const files=[request.path,...request.splits].map(file=>path.resolve(file));if(new Set(files).size!==files.length)throw new ActionRejectedError('Installation contains duplicate artifacts');
+  for(const file of files){const info=await stat(file),extension=path.extname(file).toLowerCase(),expected=device.platform==='android'?'.apk':device.platform==='harmony'?'.hap':'.app';if(extension!==expected||(device.platform==='ios'?!info.isDirectory():!info.isFile()))throw new UnsupportedDeviceOperation(`This native installer requires ${expected}; provide an extracted, platform-compatible artifact`);}
  }
  return mutation(async()=>{
  if(device.platform==='android'){
   const native=driver as unknown as ApplicationTransport;
   if(request.operation==='apps.terminate')await native.shell(['am','force-stop',request.appId]);
-  else{const output=(await native.adb(request.operation==='apps.install'?['install','--no-incremental','-r',path.resolve(request.path)]:['uninstall',request.appId],120000)).toString();if(!/^Success\s*$/m.test(output))throw new Error('Android package manager did not confirm success');}
+  else{const output=(await native.adb(request.operation==='apps.install'?[request.splits.length?'install-multiple':'install','--no-incremental','-r',...[request.path,...request.splits].map(file=>path.resolve(file))]:['uninstall',request.appId],120000)).toString();if(!/^Success\s*$/m.test(output))throw new Error('Android package manager did not confirm success');}
  }else if(device.platform==='harmony'){
   if(request.operation==='apps.terminate'){const receipt=await harmonyShell(device.id,['aa','force-stop',request.appId]);if(!/force stop process successfully/i.test(receipt))throw Error('Harmony did not acknowledge termination');}
   else{const output=await hdc(device.id,request.operation==='apps.install'?['install','-r',path.resolve(request.path)]:['uninstall',request.appId],120000);if(!/(?:install|uninstall) bundle successfully/i.test(output))throw new Error('Harmony package manager did not confirm success');}
@@ -78,7 +81,7 @@ export async function applicationOperation(device:Device,driver:Driver,raw:Appli
   await appleJson(['device',request.operation==='apps.install'?'install':'uninstall','app','--device',device.id,request.operation==='apps.install'?path.resolve(request.path):request.appId]);
  }
  if(request.operation==='apps.terminate')return{appId:request.appId,receipt:'native-termination-acknowledged'};
- if(request.operation==='apps.install')return{artifact:path.resolve(request.path),receipt:'native-package-manager-acknowledged'};
+ if(request.operation==='apps.install')return{artifacts:[request.path,...request.splits].map(file=>path.resolve(file)),receipt:'native-package-manager-acknowledged'};
  const installed=(await installedApplications(device,driver)).some(app=>app.appId===request.appId);if(installed)throw new Error('Uninstalled App remains in native inventory');
  return{appId:request.appId,installed:false,receipt:'native-acknowledgement-and-inventory-readback'};
  });

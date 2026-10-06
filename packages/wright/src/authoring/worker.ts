@@ -23,7 +23,7 @@ async function execute(input:{requestId:number;testId:string;codeHash:string;dea
   sourceBundle!.verify();const definition=collected.definitions.find(d=>d.testCase.id===input.testId);
   if(!definition||definition.testCase.codeHash!==input.codeHash)throw new Error('Test source changed after collection');
   const call=(method:string,data?:unknown,title?:string)=>operation(input.requestId,signal,method,data,title);
-  const runtime:TestRuntime={signal,deadline:input.deadline,action:(title,data)=>call('action',data,title),check:data=>call('check',data),observe:()=>call('observe'),query:input=>call('query',input),watch:input=>call('watch',input),deviceOperation:input=>call('deviceOperation',input),attach:(name,data)=>call('attach',data,name),event:data=>call('event',data)};
+  const runtime:TestRuntime={signal,deadline:input.deadline,action:(title,data)=>call('action',data,title),check:(data,options)=>call('check',{check:data,options}),assertValue:data=>call('assertValue',data),observe:options=>call('observe',options),query:input=>call('query',input),watch:input=>call('watch',input),deviceOperation:input=>call('deviceOperation',input),attach:(name,data)=>call('attach',data,name),event:data=>call('event',data)};
   await executeDefinition(definition,runtime,input.variables,collected.config.teardownTimeoutMs,workers);
   if(input.last){closing=true;await closeScopes();sourceBundle?.close();}
   port.postMessage({type:'complete',requestId:input.requestId});
@@ -39,7 +39,7 @@ port.on('message',message=>{
 try{
  if(request.mode!=='collect'&&!request.bundle)throw new Error('Code execution requires a frozen test bundle');
  sourceBundle=new SourceBundle(request.bundle);collected=await collectLocal(request.config,request.selection,sourceBundle);
- if(request.mode==='collect'){port.postMessage({type:'complete',value:{...collected,definitions:collected.definitions.map(d=>({testCase:d.testCase,titlePath:d.titlePath}))}});sourceBundle.close();}
+ if(request.mode==='collect'){port.postMessage({type:'complete',value:{...collected,definitions:collected.definitions.map(d=>({testCase:d.testCase,titlePath:d.titlePath,selection:d.selection}))}});sourceBundle.close();}
  else port.postMessage({type:'ready'});
 }catch(error){sourceBundle?.close();port.postMessage({type:'failed',...failure(error)});}
 

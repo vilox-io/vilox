@@ -55,3 +55,39 @@ test('弹窗确认后回读结果与底层页面状态',{tags:['dialog']},async(
   await expect(screen.getByTestId('vela-dialog-result')).toHaveText('Dialog confirmations: 1');
   await expect(screen.getByTestId('vela-counter')).toHaveText('Tap count: 0');
 });
+
+test('输入按键和 Locator 读取',{tags:['input','api']},async({screen,device,testInfo})=>{
+  const input=screen.getByTestId('vela-input');await input.fill('VelaX');await input.tap();await device.press('Backspace');
+  await expect(input).toHaveValue('Vela');await expect(await input.inputValue()).toBe('Vela');
+  await expect(await input.isEnabled()).toBe(true);await expect(await input.isFocused()).toBe(true);
+  await expect((await device.execute({operation:'keyboard.read'}) as {visible:boolean}).visible).toBe(true);
+  await expect((await device.execute({operation:'apps.foreground'}) as {appId:string}).appId).toBe('dev.vela.demo');
+  const box=await input.boundingBox();await expect(box?.width).toBeGreaterThan(0);
+  const image=await input.screenshot();await expect(image.byteLength).toBeGreaterThan(24);await testInfo.attach('input-element',{contentType:'image/png',body:image});
+  await input.clear();await expect(input).toHaveValue('');
+});
+
+test('鸿蒙键盘状态与收起',{platform:'harmony',tags:['input','system']},async({screen,device})=>{
+  await screen.getByTestId('vela-input').fill('keyboard');
+  await expect((await device.execute({operation:'keyboard.read'}) as {visible:boolean}).visible).toBe(true);
+  await device.execute({operation:'keyboard.hide'});
+  await expect((await device.execute({operation:'keyboard.read'}) as {visible:boolean}).visible).toBe(false);
+  await expect((await device.execute({operation:'apps.foreground'}) as {appId:string}).appId).toBe('dev.vela.demo');
+});
+
+test('横向容器可往返定位',{tags:['scroll','horizontal']},async({screen})=>{
+  await screen.getByTestId('vela-open-lists').tap();const pane=screen.getByTestId('vela-horizontal');
+  await pane.scrollIntoViewIfNeeded({timeoutMs:30000});
+  const end=pane.getByText('Horizontal page 3');await end.scrollIntoViewIfNeeded({direction:'left',timeoutMs:30000});await expect(end).toBeVisible();
+  const start=pane.getByText('Horizontal page 0');await start.scrollIntoViewIfNeeded({direction:'right',timeoutMs:30000});await expect(start).toBeVisible();
+});
+
+test('拖动绑定源与目标元素',{tags:['gesture']},async({screen})=>{
+  await screen.getByTestId('vela-open-lists').tap();const source=screen.getByTestId('vela-drag-source');await source.scrollIntoViewIfNeeded({container:screen.getByTestId('vela-nested-page'),timeoutMs:30000});
+  await source.dragTo(screen.getByTestId('vela-drag-target'),{timeoutMs:10000});await expect(screen.getByTestId('vela-drag-result')).toHaveText('Drop count: 1');
+});
+
+for(const platform of ['android','ios'] as const)test(`${platform} 双指缩放`,{platform,tags:['gesture','pinch']},async({screen})=>{
+  await screen.getByTestId('vela-open-lists').tap();const pad=screen.getByTestId('vela-gesture-pad');await pad.scrollIntoViewIfNeeded({timeoutMs:30000});
+  await pad.pinch(1.8,{timeoutMs:10000,durationMs:800});await expect(screen.getByTestId('vela-pinch-result')).toHaveText('Pinch count: 1');
+});
