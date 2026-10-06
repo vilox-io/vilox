@@ -127,8 +127,19 @@ struct ContentView: View {
         config.timeoutIntervalForRequest = 10
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
+        var request = URLRequest(url: URL(string: "http://vela.invalid/contract")!)
+        switch ProxyAuthentication.configuration {
+        case .none: break
+        case .invalid:
+            networkResult = "Network error: Invalid or expired proxy authentication"
+            return
+        case .credential(let credential):
+            guard credential.address == proxy, credential.expiresAt > Date().timeIntervalSince1970 else { networkResult = "Network error: Proxy authentication address differs or expired"; return }
+            let authorization = Data(("vela:" + credential.token).utf8).base64EncodedString()
+            request.setValue("Basic " + authorization, forHTTPHeaderField: "Proxy-Authorization")
+        }
         do {
-            let (data, _) = try await session.data(from: URL(string: "http://vela.invalid/contract")!)
+            let (data, _) = try await session.data(for: request)
             let response = try JSONDecoder().decode(ContractResponse.self, from: data)
             networkResult = "Network: " + response.message
         } catch { networkResult = "Network error: " + error.localizedDescription }

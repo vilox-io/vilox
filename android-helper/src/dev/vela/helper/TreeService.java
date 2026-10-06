@@ -31,7 +31,7 @@ import org.json.JSONObject;
 
 /** Bounded local device service. Actions require the last fresh snapshot and an explicit target. */
 public final class TreeService extends AccessibilityService {
-    private static final int COLLECTOR_REVISION = 31;
+    private static final int COLLECTOR_REVISION = 34;
     private static final String SOCKET_NAME = "vela_a11y_v1";
     private static final AtomicReference<TreeService> activeService = new AtomicReference<>();
     // A Binder call may outlive a service reconnect. Keep one process-wide lane;
@@ -414,6 +414,7 @@ public final class TreeService extends AccessibilityService {
         try {
             if(!root.refresh() || !lastApp.equals(NodeValues.string(root.getPackageName())))throw new IllegalStateException("APP_CHANGED");
             String type=request.getString("type");
+            final boolean scrolling="scroll".equals(type);
             if("back".equals(type)) { requireActionBudget(); lastSnapshot=""; actionDispatched=true; if(!performGlobalAction(GLOBAL_ACTION_BACK)){actionDispatched=false;throw new IllegalStateException("BACK_REJECTED");} return new JSONObject().put("ok",true); }
             if("fill".equals(type)) {
                 AccessibilityNodeInfo node=resolveTarget(request,root);
@@ -451,7 +452,7 @@ public final class TreeService extends AccessibilityService {
             float x=(float)request.getDouble("x"),y=(float)request.getDouble("y");
             float x2=(float)request.optDouble("x2",x),y2=(float)request.optDouble("y2",y);
             if(!Float.isFinite(x)||!Float.isFinite(y)||!Float.isFinite(x2)||!Float.isFinite(y2)||x<0||y<0||x>=size.x||y>=size.y||x2<0||y2<0||x2>=size.x||y2>=size.y)throw new IllegalStateException("INVALID_COORDINATE");
-            if(!"tap".equals(type)&&!"swipe".equals(type)&&!"pinch".equals(type)&&!"long_press".equals(type)&&!"double_tap".equals(type))throw new IllegalStateException("UNSUPPORTED_ACTION");
+            if(!"tap".equals(type)&&!"swipe".equals(type)&&!scrolling&&!"pinch".equals(type)&&!"long_press".equals(type)&&!"double_tap".equals(type))throw new IllegalStateException("UNSUPPORTED_ACTION");
             float radius=0,scale=1;
             if("pinch".equals(type)){radius=(float)request.getDouble("radius");scale=(float)request.getDouble("scale");if(!Float.isFinite(radius)||!Float.isFinite(scale)||radius<10||scale<.25||scale>4||scale==1||x-radius<0||x+radius>=size.x)throw new IllegalStateException("INVALID_PINCH");}
             if (!"swipe".equals(type)) {
@@ -459,12 +460,31 @@ public final class TreeService extends AccessibilityService {
                 try {
                     Rect rect=new Rect(); target.getBoundsInScreen(rect);
                     if (!rect.contains((int)x,(int)y)) throw new IllegalStateException("TARGET_CHANGED");
+                    if(scrolling&&(!target.isScrollable()||!rect.contains((int)x2,(int)y2)))throw new IllegalStateException("TARGET_CHANGED");
                     if("pinch".equals(type)&&(!rect.contains((int)(x-radius),(int)y)||!rect.contains((int)(x+radius),(int)y)))throw new IllegalStateException("TARGET_CHANGED");
+                    if("tap".equals(type)&&target.isCheckable()){
+                        // A scrolling parent can consume a pointer tap. Use this
+                        // native control's click action once, with current window
+                        // and checked-state proof; never retry a dispatched click.
+                        JSONObject expected=lastNodes.get(request.getString("nativeId"));
+                        if(target.getWindowId()!=root.getWindowId()||target.isChecked()!=expected.getBoolean("checked"))throw new IllegalStateException("TARGET_CHANGED");
+                        requireActionBudget();lastSnapshot="";actionDispatched=true;
+                        if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))throw new IllegalStateException("CLICK_REJECTED");
+                        return new JSONObject().put("ok",true);
+                    }
                 } finally { target.recycle(); }
             }
-            Path stroke=new Path();stroke.moveTo(x,y);if("swipe".equals(type))stroke.lineTo(x2,y2);
+            Path stroke=new Path();stroke.moveTo(x,y);if("swipe".equals(type)||scrolling)stroke.lineTo(x2,y2);
             long duration="tap".equals(type)||"double_tap".equals(type)?50:Math.max(100,Math.min(3000,request.optLong("durationMs",700)));
-            GestureDescription.Builder builder=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(stroke,0,duration));
+            final GestureDescription.StrokeDescription movement=new GestureDescription.StrokeDescription(stroke,0,duration,scrolling);
+            GestureDescription.Builder builder=new GestureDescription.Builder().addStroke(movement);
+            Path settling=new Path();settling.moveTo(x2,y2);
+            // Android omits MOVE events for a stationary stroke. ListView computes
+            // velocity before consuming UP, so a hold alone retains fling velocity.
+            // Finish with a two-pixel slow movement inside the same drag segment.
+            // Both callbacks must complete; raw swipes keep their normal inertia.
+            if(scrolling)settling.lineTo(x2+Math.signum(x-x2)*Math.min(2,Math.abs(x-x2)),y2+Math.signum(y-y2)*Math.min(2,Math.abs(y-y2)));
+            final GestureDescription release=scrolling?new GestureDescription.Builder().addStroke(movement.continueStroke(settling,0,250,false)).build():null;
             if("pinch".equals(type)){
                 float from=radius/Math.max(1,scale),to=from*scale;
                 Path left=new Path();left.moveTo(x-from,y);left.lineTo(x-to,y);
@@ -479,7 +499,16 @@ public final class TreeService extends AccessibilityService {
                 if(completion.isDone())return;
                 if(activeService.get()!=this || runtimeGeneration.get()!=operationGeneration || SystemClock.elapsedRealtime()-operationStartedAt>=5000){completion.complete("rejected");return;}
                 actionDispatched=true; boolean accepted=dispatchGesture(gesture,new GestureResultCallback(){
-                @Override public void onCompleted(GestureDescription g){completion.complete("completed");}
+                @Override public void onCompleted(GestureDescription g){
+                    if(!scrolling){completion.complete("completed");return;}
+                    if(completion.isDone())return;
+                    try {
+                        if(!dispatchGesture(release,new GestureResultCallback(){
+                            @Override public void onCompleted(GestureDescription held){completion.complete("completed");}
+                            @Override public void onCancelled(GestureDescription held){completion.complete("cancelled");}
+                        },null))completion.complete("unknown");
+                    }catch(RuntimeException error){completion.complete("unknown");}
+                }
                 @Override public void onCancelled(GestureDescription g){completion.complete("cancelled");}
             },null);if(!accepted){actionDispatched=false;completion.complete("rejected");}
             } catch(RuntimeException error) { completion.complete("unknown"); }});

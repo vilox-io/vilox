@@ -67,7 +67,7 @@ MCP 启动后应列出 19 个工具，并至少验证：
 
 离线探索验收可注入脚本模型，验证动作 Guard 与 Freeze 合同，不需要外部模型凭据。本地 HTTP Responses 测试覆盖真实 SDK 序列化、图像输入和复核格式；它不证明模型识别正确。配置模型后的在线推理应作为单独证据报告。
 
-资源恢复验收使用独立测试工作空间和锁目录，实际启动子进程并 SIGKILL，再通过新 Service 读取持久记录和调用 cleanup。覆盖清理完成后的释放、活动原生资源继续阻止、未知端口分配、映射被替换、落盘失败重试及跨工作空间拒绝。ADB/设备设置由受控 transport 模拟；这些结果不等于三端真机故障恢复验收。
+资源恢复验收使用独立测试工作空间和锁目录，实际启动子进程并 SIGKILL，再通过新 Service 读取持久记录和调用 cleanup。覆盖清理完成后的释放、活动原生资源继续阻止、未知端口分配、映射被替换、落盘失败重试及跨工作空间拒绝。ADB/设备设置由受控 transport 模拟；这些结果不等于三端真机故障恢复验收。Android 冷恢复不能仅凭 owner 退出、Helper 空闲或代理关闭就释放仍有 Driver 资源的租约：这些证据不覆盖所有 ADB 工作；清理无法完整确认时继续保留占用。
 
 ## 三端 Demo
 
@@ -285,4 +285,54 @@ Android 命令段上限为 180 秒，但模拟器原生 PTS 与墙钟时长有�
 
 最新 Node 合同 141/141（含 TS 与全部包编译）：`contracts-final-4.log`；最终四包在仓库外安装、公开导入与 CLI 收集通过：`packages-final-complete.log`。两者位于 `output/product-parity-20261005/`。Web TypeScript/Vite、Go、243 文件 staging、三端树 conformance、许可证标识/固定源 hash 与 schema 检查也通过；这些检查早于最后的 TS 读取错误分类修复，该修复由最新 141 合同和上述完整设备运行验证。四包消费使用既有缓存及临时 HTTPS registry/offline 环境变量，不证明无缓存新机器联网安装，也不是公开发布。
 
-当前实际连接的是三个模拟器；iOS 真机显示 unavailable，Android/Harmony 未枚举到在线真机。本轮 grounding/watch 使用明确标记的 scripted fixture，验证原生执行合同，不证明真实模型定位或长任务成功率。Android/Harmony 时间窗仍是截图采样，Harmony 保留低频限制，三端无音频；缺少强安装内容身份的平台不能严格跨运行回放。报告导出和 hash 已核验，自动审批拒绝打开本地 file:// 报告，浏览器视觉检查未完成。真实业务包/模型/真机、同条件吞吐对照、干净环境分发和 Helper 来源发布授权仍按 PRODUCT.md 单独记录，不与本轮通过的功能验收混为一项。
+本节验收连接的是三个模拟器；当时 iOS 真机显示 unavailable，Android/Harmony 未枚举到在线真机。本轮 grounding/watch 使用明确标记的 scripted fixture，验证原生执行合同，不证明真实模型定位或长任务成功率。Android/Harmony 时间窗仍是截图采样，Harmony 保留低频限制，三端无音频；缺少强安装内容身份的平台不能严格跨运行回放。报告导出和 hash 已核验，自动审批拒绝打开本地 file:// 报告，浏览器视觉检查未完成。真实业务包/模型/真机、同条件吞吐对照、干净环境分发和 Helper 来源发布授权仍按 PRODUCT.md 单独记录，不与本轮通过的功能验收混为一项。
+
+### 三真机入口与环境（2026-10-06）
+
+同一四阶段入口支持 `--kind physical`；未指定时为 `simulator`。必须提供三个平台的确切 ID，inventory 同时核对平台、设备类型和在线状态，不会用其他在线设备替代。iOS 真机连接主机 LAN 代理，必须提供本机非 loopback IPv4；Android/Harmony 使用各自受管 reverse tunnel。
+
+```sh
+node scripts/test-platforms.mjs --kind physical \
+  --target android=ANDROID_ID \
+  --target ios=IOS_ID \
+  --target harmony=HARMONY_ID \
+  --ios-proxy-host=HOST_LAN_IPV4 \
+  --hdc-path /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc \
+  --output output/physical-acceptance --long
+```
+
+先准备三端 `dev.vela.demo`、对应当前宿主版本的 Android Helper 与已签名 WDA。iOS Demo 声明局域网用途；真机网络脚本经 CoreDevice 将短期随机代理凭据写入 Demo 私有缓存，App 启动时读取后删除。请求认证头不会通过 UI 输入，代理在捕获前验证并移除认证头；结束后核对缓存删除、证据中无凭据和资源清理。既有配置不被覆盖。该流程只属于开发 Demo，业务 App 的接入和证书信任仍须明确配置。
+
+verification 按设备操作目录执行剪贴板用例；iOS 真机/Harmony 的未支持能力单独记录，并验证明确拒绝，不能算作成功读写。截图基线仍冻结，Android 触摸显示设置、剪贴板和权限测试保留原值并在结束后回读恢复。
+
+本轮原生动作与宿主合同修复：
+
+- Helper 34 的语义滚动绑定当前原生容器，并用同一次连续手势缓慢释放，避免列表惯性过冲；普通 swipe 保留原有语义。原生 checkable 控件只调用一次 ACTION_CLICK。
+- Helper 的读取与动作回执严格核对 protocol、requestId 和 collectorRevision。只有明确的 `TARGET_CHANGED + dispatched:false` 可以在原预算内重新定位；unknown、已完成动作和传输失败不重放。
+- `set_checked` 只以动作后且预算内的原生状态作判定，不用动作前状态或迟到读数。Android 已确认的界面移动与截图/树不一致进入有界只读观察；其他失败保留原分类。
+- MCP 的点击完成与随后观察失败分别记录。增量验收核对只有一次 intent/completed，再按 `requiresObservation` 补读当前状态并保存原回执；不能要求动作后的首帧必然可用。
+- Android 剪贴板先确认显式允许的 Helper 前台，再执行原生操作；等待原生静止并恢复原 App。CLI/MCP attached 请求使用一次 Node HTTP 请求，移除 fetch 独立的五分钟响应头限制，执行预算与取消仍由 Service 管理。
+- iOS 在 runner 退出、传输/响应读取失败和响应解析失败时保留 WDA diagnostics。父审查撤掉仅凭 Helper 空闲就认证整个 Android 崩溃 Driver 已清理的路径；代理或网络完成仍不能释放未确认的 Driver 租约。
+
+### 三真机验收结果（2026-10-06）
+
+本轮同时选择 vivo V2183A / Android 16、iPhone 12 / iOS 26.1、ALN-AL80 / HarmonyOS 6.1.1.120，使用统一 `dev.vela.demo`。证据根为 `output/physical-acceptance-20261006/`。
+
+主 UI 完成 36/36 后，Android 在等待其他平台结束时自动锁屏，原总入口 `platforms-delivery/run-gYEuaE/platforms.json` 仍保留 failed。用户解锁后只续跑剩余环节；`continued-delivery/run-2ACoDw/platforms.json` 的四阶段通过，其 resumeOf 指向原失败入口，UI 文件标记 continuedPhasesOnly，不冒充一次完整入口通过。
+
+| 验收范围 | 实际结果与证据（相对证据根） |
+| --- | --- |
+| 三端 UI、系统动作、Locator、CLI/MCP 与报告 | 36/36，无测试重试；14 个代码用例收集、19 个 MCP 工具、三端报告导出和完整性核验；`platforms-delivery/run-gYEuaE/ui/run-7oppS4/suite.json` 与 `acceptance.json` 中相应 phase |
+| 增量快照、原生弹窗、取消与复用 | 三端 delta 重建后当次 elementId 可用，只有一次点击 intent/completed；Android 实际验证 requiresObservation 补读；三端弹窗前拒绝、同时取消与复用 3/3 通过；`continued-delivery/run-2ACoDw/ui/run-Kgxdle/acceptance.json` |
+| 完整范围、正则/数量/筛选、像素基线、视觉 Guard 与系统回读 | 11/11；Android 剪贴板及原 App 恢复、权限原值恢复通过；三端完整原生范围通过；`continued-delivery/run-2ACoDw/verification/run-ULg7Qb/suite.json` |
+| 预期失败与未支持能力 | 像素差异 failed 3、视觉歧义/过期拒绝 inconclusive 6、iOS 真机/Harmony 剪贴板拒绝 inconclusive 2；均按预期留证与完整清理，负向报告导出/hash 核验通过；同 verification 目录的 `changed.json` 与 `verification.json` |
+| HTTP 协议与 UI | 三真机 3/3；真实 Mock 命中、响应字段、请求数=1 和 UI 回读通过；iOS 一次性缓存凭据已删除且未进入证据；`continued-delivery/run-2ACoDw/network/run-uFuFWs/network.json` 与 `proxy-cleanup.json` |
+| 媒体、时间窗共存、长录与取消 | 7/7；两轮共存及 Android 190 秒用例通过，三端同时取消后代码/原生 cleanup complete；`continued-delivery/run-2ACoDw/media/run-htplCU/suite.json`、`media.json`、`cancelled.json` |
+| 真实视频解码 | iOS 328 帧/33.64 秒/1170×2532，Harmony 23 帧/93.68 秒/1260×2720；Android 两段 299 帧/182.38 秒与 26 帧/32.94 秒，1080×2400；ffprobe 实际解码，原生 PTS 不冒充精确墙钟段长 |
+| 资源和环境恢复 | 五个最终工作空间的 session 资源已清空、原生进程记录 closed，三台设备的机器租约均不存在；Android reverse 与 Harmony fport 清空，原外部 forward `emulator-5560 tcp:19877 tcp:19820` 保留；触摸显示恢复 0/0，原 stay_on_while_plugged_in=15 未改 |
+
+最终运行时在主 UI 前与续跑结束后均为 `7dad75633542ccd5dd99e19eea9325da8e11c4ea6c109107300fa79e8439b073`，见 `runtime-delivery.json` / `runtime-delivery-after.json`；运行期间未构建或替换共享产物。Helper 34 APK SHA-256 为 `2509f1c5b1196a9207cbe64bd5017221295c08a999ff436f2902c3264c5a13c4`；真机 WDA manifest SHA-256 为 `d269e0b4c7472f5b8144e9de3ef963af714448e7e1e3804719a54a9b679d1fc0`。运行时 hash 与原生产物/安装身份分别核验，不能互相替代。
+
+父审查覆盖最终 native/Device/Wright、CLI/MCP、Demo 认证、验收脚本和清理合同；发现的过宽冷恢复认证已撤掉，点击后观察的验收误判已修复并在 Android 真机实际覆盖。最新 Node 合同 141/141（含 TS/全部包编译，未增加测试数量），日志为 `contracts-delivery.log`；Go 网络合同通过见 `network-contracts-final.log`。全部修改的 MJS 语法、报告 artifact 大小/sha256 和最终 diff 检查通过，原始失败及续跑证据保留。
+
+grounding/watch 使用显式 scripted fixture，不证明真实模型准确率。当前结论覆盖这三台真机的统一 Demo；真实业务包、真实模型成功率/误判率、长期稳定性、高频采集、干净机器接入及公开来源授权仍未由本轮验证。Harmony 保留低频采样、三端无音频，iOS 真机/Harmony 缺少强安装内容身份时严格回放仍不可用。

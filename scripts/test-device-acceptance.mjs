@@ -1,3 +1,4 @@
+import {acceptanceTargets,assertReadyTargets} from './acceptance-targets.mjs';
 import assert from 'node:assert/strict';
 import {execFile as callback} from 'node:child_process';
 import {mkdtemp,mkdir,writeFile} from 'node:fs/promises';
@@ -12,10 +13,8 @@ import {runtimeIdentity} from '../dist/runtime-identity.js';
 import {applyObservationDelta} from '@vela/device/integration';
 
 const exec=promisify(callback),root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const {values}=parseArgs({options:{target:{type:'string',multiple:true},output:{type:'string'},'hdc-path':{type:'string'}}});
-const targets=(values.target??[]).map(value=>{const split=value.indexOf('=');return{platform:value.slice(0,split),id:value.slice(split+1)};});
-assert.deepEqual(targets.map(t=>t.platform).sort(),['android','harmony','ios'],'Provide exactly --target android=ID --target ios=ID --target harmony=ID');
-assert.ok(targets.every(t=>t.id&&!t.id.startsWith('-')));
+const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'},'hdc-path':{type:'string'}}});
+const targets=acceptanceTargets(values);
 process.env.VELA_DEVICE_ASSETS??=path.join(root,'bin');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
 if(values['hdc-path'])process.env.VELA_HDC_PATH=path.resolve(values['hdc-path']);
 const parent=path.resolve(values.output??path.join(root,'output/device-acceptance'));await mkdir(parent,{recursive:true});
@@ -26,16 +25,16 @@ const save=()=>writeFile(path.join(output,'acceptance.json'),JSON.stringify(evid
 const phase=(name,data)=>{evidence.phases.push({name,at:new Date().toISOString(),...data});console.log(JSON.stringify({phase:name,...data}));};
 const call=async(name,args={})=>{const result=await client.callTool({name,arguments:args},undefined,{timeout:600000});if(result.isError)throw new Error(`${name}: ${JSON.stringify(result.structuredContent)}`);return result.structuredContent;};
 const cli=async(...args)=>JSON.parse((await exec(process.execPath,[path.join(root,'dist/cli.js'),...args,'--home',workspace],{cwd:root,env:process.env,timeout:120000,maxBuffer:16*1024*1024})).stdout);
-const config=async(name,testDir)=>{const file=path.join(output,name+'.config.mjs');await writeFile(file,'export default '+JSON.stringify({testDir,workers:3,retries:0,reporters:['json','junit','html'],outputDir:path.join(output,name),targets:targets.map(t=>({name:t.platform,device:{id:t.id,kind:'simulator'},project:{id:'acceptance-'+t.platform,name:'Vela Demo '+t.platform,platform:t.platform,appId:'dev.vela.demo'}}))})+';\n');return file;};
+const config=async(name,testDir)=>{const file=path.join(output,name+'.config.mjs');await writeFile(file,'export default '+JSON.stringify({testDir,workers:3,retries:0,reporters:['json','junit','html'],outputDir:path.join(output,name),targets:targets.map(t=>({name:t.platform,device:{id:t.id,kind:t.kind},project:{id:'acceptance-'+t.platform,name:'Vela Demo '+t.platform,platform:t.platform,appId:'dev.vela.demo'}}))})+';\n');return file;};
 const clean=state=>{assert.equal(state.activeOperations.length,0);assert.equal(state.pendingCleanup.length,0);assert.equal(state.pendingRecovery.devices.length,0);assert.equal(state.pendingRecovery.proxies.length,0);};
 let running;
 try{
  await client.connect(transport);
  const tools=await client.listTools();assert.equal(tools.tools.length,19);
  const state=await call('vela_state'),profiles=await call('vela_profiles'),inventory=await call('vela_devices'),doctor=await call('vela_doctor');clean(state);
- for(const target of targets)assert.ok(inventory.result.some(d=>d.id===target.id&&d.platform===target.platform&&d.kind==='simulator'&&d.status==='device'),`Target must be the specified ready simulator: ${target.id}`);
+ assertReadyTargets(inventory.result,targets);
  await writeFile(path.join(output,'preflight.json'),JSON.stringify({state,profiles,inventory,doctor},null,2));phase('preflight',{tools:tools.tools.length});
- const complete=await Promise.allSettled(targets.map(async target=>{const snapshot=await cli('debug','observe','--device',target.id,'--app-id','dev.vela.demo','--restart','--complete-tree');assert.equal(snapshot.observation.treeComplete,true,target.platform+': CLI complete native scope');return{platform:target.platform,scope:snapshot.observation.treeScope,nodes:snapshot.observation.elements.length};}));
+ const complete=await Promise.allSettled(targets.map(async target=>{const snapshot=await cli('debug','observe','--device',target.id,'--app-id','dev.vela.demo','--restart','--complete-tree');await writeFile(path.join(output,'cli-complete-'+target.platform+'.json'),JSON.stringify(snapshot,null,2));assert.equal(snapshot.observation.treeComplete,true,target.platform+': CLI complete native scope');return{platform:target.platform,scope:snapshot.observation.treeScope,nodes:snapshot.observation.elements.length};}));
  const failedScopes=complete.filter(result=>result.status==='rejected');if(failedScopes.length)throw new AggregateError(failedScopes.map(result=>result.reason),'CLI full-scope acceptance failed');phase('cli-complete-tree',{captures:complete.map(result=>result.value)});
  const mainConfig=await config('demo',path.join(root,'examples/wright/tests')),listed=await cli('list','--config',mainConfig);assert.ok(listed.some(t=>t.tags.includes('scope'))&&listed.some(t=>t.tags.includes('dialog')));
  const suite=await call('vela_test',{config:mainConfig});await writeFile(path.join(output,'suite.json'),JSON.stringify(suite,null,2));
@@ -54,7 +53,15 @@ try{
    assert.equal(current.treeComplete,changed.delta.treeComplete);assert.ok(current.elements.every(e=>!e.parentId||current.elements.some(p=>p.id===e.parentId)));
    const counter=current.elements.filter(e=>e.resourceId==='vela-counter'||e.description==='vela-counter');assert.equal(counter.length,1);
    const acted=await call('vela_debug',{operation:'act',sessionId:opened.sessionId,action:{type:'tap',observationId:current.id,elementId:counter[0].id}});
-   assert.equal(acted.requiresObservation,false);assert.ok(acted.observation.elements.some(e=>(e.resourceId==='vela-counter'||e.description==='vela-counter')&&e.text==='Tap count: 1'));
+   let confirmed=acted.observation;
+   if(acted.requiresObservation){
+    assert.ok(acted.observationError,'A completed action requiring observation must retain its read failure');
+    confirmed=(await call('vela_debug',{operation:'observe',sessionId:opened.sessionId,screenshot:false})).observation;
+   }
+   const events=await owner.service.store.events(opened.sessionId);
+   assert.equal(events.filter(event=>event.type==='debug_action_intent').length,1);assert.equal(events.filter(event=>event.type==='debug_action_completed').length,1);assert.equal(events.some(event=>event.type==='debug_action_failed'),false);
+   await writeFile(path.join(output,'delta-action-'+target.platform+'.json'),JSON.stringify({acted,confirmed},null,2));
+   assert.ok(confirmed.elements.some(e=>(e.resourceId==='vela-counter'||e.description==='vela-counter')&&e.text==='Tap count: 1'));
    return{platform:target.platform,delta:changed.delta,reconstructedElements:current.elements.length,currentIdsUsable:true};
   }finally{await call('vela_debug',{operation:'close',sessionId:opened.sessionId});}
  }));

@@ -96,8 +96,8 @@ for(const platform of ['android','ios'] as const)test(`${platform} 双指缩放`
 test('勾选设置可重复执行且原生状态准确',{tags:['state']},async({screen})=>{
  const toggle=screen.getByTestId('vela-toggle');await toggle.scrollIntoViewIfNeeded({timeoutMs:30000});
  await expect(await toggle.count()).toBe(1);await expect(toggle).not.toBeChecked();
- await toggle.check();await toggle.check();await expect(toggle).toBeChecked();
- await toggle.uncheck();await toggle.uncheck();await expect(toggle).not.toBeChecked();
+ await toggle.check({timeoutMs:15000});await toggle.check({timeoutMs:15000});await expect(toggle).toBeChecked();
+ await toggle.uncheck({timeoutMs:15000});await toggle.uncheck({timeoutMs:15000});await expect(toggle).not.toBeChecked();
 });
 
 test('后台切回保留 App 状态',{tags:['lifecycle']},async({screen,device})=>{

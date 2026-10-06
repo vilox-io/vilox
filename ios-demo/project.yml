@@ -14,6 +14,7 @@ targets:
     info:
       path: Info.plist
       properties:
+        NSLocalNetworkUsageDescription: Vela Demo connects to your explicitly configured test proxy to verify network responses.
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
     settings:

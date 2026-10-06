@@ -104,7 +104,11 @@ export class AndroidDriver implements Driver {
     if(request.foreground!==true)throw new ActionRejectedError('Android clipboard requires explicit temporary Helper foreground permission');
     const before=await this.foreground();if(before.appId==='dev.vela.helper')throw new ActionRejectedError('Clipboard operation requires a foreground App to restore');
     let result:unknown,error:unknown;
-    try{result=await this.treeReader.clipboard(request.operation,request.operation==='clipboard.write'?request.text:undefined);}catch(failure){error=failure;}
+    try{
+      await this.launch('dev.vela.helper');
+      if((await this.foreground()).appId!=='dev.vela.helper')throw new ActionRejectedError('Clipboard Helper foreground is unconfirmed');
+      result=await this.treeReader.clipboard(request.operation,request.operation==='clipboard.write'?request.text:undefined);
+    }catch(failure){error=failure;}
     try{await this.treeReader.quiesce();await this.launch(before.appId);if((await this.foreground()).appId!==before.appId)throw Error('Foreground App restoration is unconfirmed');}catch(cleanup){throw new AggregateError([error,cleanup].filter(Boolean),'Clipboard operation or foreground restoration failed');}
     if(error)throw error;return result;
   }
@@ -208,7 +212,11 @@ export class AndroidDriver implements Driver {
     const nativeScreenshot=options.screenshot!==false&&await this.treeReader.screenshotBackend()==='accessibility';
     const checkedLock=!nativeScreenshot&&(!this.helperChecksLock||options.tree===false);
     if(checkedLock)await timed('lockStateMs',()=>this.assertUnlocked());
-    const treeFailure=(error:Error)=>{if(error instanceof AndroidForwardOwnershipError)throw error;return{value:undefined,error:String(error.message),errorCode:'code'in error?String(error.code):undefined};};
+    const treeFailure=(error:Error)=>{
+      if(error instanceof AndroidForwardOwnershipError)throw error;
+      if(error instanceof HelperReadError&&error.code==='READ_MOVING'&&['scroll-settle','validate-root'].includes(error.phase))throw new ObservationUnavailableError(error.message,{cause:error});
+      return{value:undefined,error:String(error.message),errorCode:'code'in error?String(error.code):undefined};
+    };
     if(this.launchPendingApp&&options.tree!==false){
       const window=(await timed('launchWindowMs',()=>this.shell(['dumpsys','window','-a'],5000))).toString();
       const state=androidLaunchWindowState(window,this.launchPendingApp);
@@ -241,6 +249,7 @@ export class AndroidDriver implements Driver {
         if(signature(before)!==signature(after.value)||screen&&(!state||screen.context.appId!==state.appId||screen.context.width!==state.width||screen.context.height!==state.height||screen.context.rotation!==state.rotation)){
           png=undefined;
           after.value.warnings.push('截图期间界面树发生变化，已丢弃未对齐的截图；需要视觉证据时请重新观察');
+          throw new ObservationUnavailableError('Android tree or screenshot context changed during capture; no aligned pixels returned');
         }
       }
     }
@@ -314,7 +323,15 @@ export class AndroidDriver implements Driver {
       const fresh=await this.observe({screenshot:false});
       if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('Screen changed');
       const gesture=action.type==='scroll'?resolveScroll(action,observed,fresh):action;
-      if(await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'swipe',x:Math.min(observed.width-1,gesture.fromX*observed.width),y:Math.min(observed.height-1,gesture.fromY*observed.height),x2:Math.min(observed.width-1,gesture.toX*observed.width),y2:Math.min(observed.height-1,gesture.toY*observed.height),durationMs:gesture.durationMs}))return;
+      const scrolling=action.type==='scroll';
+      let container:Element|undefined;
+      if(scrolling){
+        const original=observed.elements.find(element=>element.id===action.elementId);
+        if(!original)throw new ActionRejectedError('Unknown scroll container');
+        container=resolveFresh(original,observed,fresh);
+      }
+      if(await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:scrolling?'scroll':'swipe',...(scrolling?{nativeId:container?.nativeId}:{}),x:Math.min(observed.width-1,gesture.fromX*observed.width),y:Math.min(observed.height-1,gesture.fromY*observed.height),x2:Math.min(observed.width-1,gesture.toX*observed.width),y2:Math.min(observed.height-1,gesture.toY*observed.height),durationMs:gesture.durationMs}))return;
+      if(scrolling)throw new ActionRejectedError('Semantic scrolling requires the current native Helper');
       const xy = [gesture.fromX*observed.width,gesture.fromY*observed.height,gesture.toX*observed.width,gesture.toY*observed.height].map(n => String(Math.round(n)));
       await this.shell(['input', 'swipe', ...xy, String(action.durationMs)]);
     } else if (action.type === 'back') {const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');if(!await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'back'}))await this.shell(['input','keyevent','4']);}

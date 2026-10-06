@@ -514,7 +514,8 @@ export class CaseExecutor {
 
     if(action.type==='scroll_to'){
       const end=Date.now()+Math.min(action.timeoutMs,Math.max(0,deadline-Date.now())),completeTree=locatorNeedsCompleteTree(action.selector)||Boolean(action.container&&locatorNeedsCompleteTree(action.container));let observation:Observation|undefined;
-      for(let index=0;index<=action.maxSwipes;index++){
+      let swipes=0;
+      for(;;){
         observation=observation??await this.observe({screenshot:false,tree:true,completeTree},end);
         if(Date.now()>=end)throw new ActionRejectedError('Scroll observation exceeded its timeout');
         if(observation.appId!==this.spec.appId)throw new ActionRejectedError('Foreground App changed before scrolling');
@@ -522,25 +523,31 @@ export class CaseExecutor {
         if(matches.length>1)throw new ActionRejectedError('Scroll target is ambiguous; narrow its Locator before scrolling');
         const selected=action.container?scrollContainer(observation,action.selector,matches[0],action.container,action.direction):undefined;
         if(matches.length===1&&scrollTargetVisible(matches[0]!,observation))return observation;
-        if(index===action.maxSwipes||Date.now()>=end)throw new ActionRejectedError('Target was not visible within the scroll budget');
+        if(swipes===action.maxSwipes||Date.now()>=end)throw new ActionRejectedError('Target was not visible within the scroll budget');
         const container=selected??scrollContainer(observation,action.selector,matches[0],undefined,action.direction);
         const scroll:Action={type:'scroll',observationId:observation.id,elementId:container.id,...scrollAdjustment(container,matches[0],observation,action.direction),durationMs:350};
-        await this.dispatch(scroll,observation,step,end);observation=await this.observe({screenshot:false,tree:true,completeTree},end);
+        try{await this.dispatch(scroll,observation,step,end);}
+        catch(error){
+          if(!(error instanceof TargetChangedError)||error.dispatched!==false||this.signal.aborted||Date.now()>=end)throw error;
+          await this.collector.action('target_revalidation_rejected',{caseId:this.caseId,stepId:step.id,code:error.code,dispatched:false,diagnostic:error.diagnostic});
+          observation=undefined;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});continue;
+        }
+        swipes++;observation=await this.observe({screenshot:false,tree:true,completeTree},end);
       }
-      throw new ActionRejectedError('Scroll target unavailable');
     }
     if(action.type==='set_checked'){
       const end=Math.min(deadline,Date.now()+action.timeoutMs),target=await waitForLocator(()=>this.observe({screenshot:false,tree:true,completeTree:locatorNeedsCompleteTree(action.selector)}),action.selector,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});
       if((target.element.checkable!==true&&!['checkbox','switch','radio'].includes(target.element.role??''))||typeof target.element.checked!=='boolean')throw new ActionRejectedError('The native element does not expose checked state');
       if(target.element.checked===action.checked)return target.observation;
       await this.dispatch({type:'tap',observationId:target.observation.id,elementId:target.element.id},target.observation,step,end);
-      let observed=target.observation,actual:unknown=target.element.checked;
+      let observed:Observation|undefined,actual:unknown;
       while(Date.now()<end){
         observed=await this.observe({screenshot:false,tree:true,completeTree:locatorNeedsCompleteTree(action.selector)},end);const matches=observed.appId===this.spec.appId?locateObservation(observed,action.selector):[];actual=matches.length===1?matches[0]!.checked:undefined;
+        if(Date.now()>=end){actual=undefined;break;}
         if(actual===action.checked)return observed;
         await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.min(100,end-Date.now()))));
       }
-      throw new AssertionFailure({checkId:'action_'+step.id,description:'Checked state after one native action',expected:action.checked,actual,evidenceIds:[observed.id],verdict:typeof actual==='boolean'?'failed':'inconclusive',reason:'Native checked state did not reach the requested value; no second tap dispatched'});
+      throw new AssertionFailure({checkId:'action_'+step.id,description:'Checked state after one native action',expected:action.checked,actual,evidenceIds:observed?[observed.id]:[],verdict:typeof actual==='boolean'?'failed':'inconclusive',reason:typeof actual==='boolean'?'Native checked state did not reach the requested value; no second tap dispatched':'Checked state was not confirmed within the action budget; no second tap dispatched'});
     }
     if(action.type==='press'){
       const observed=await this.observe({screenshot:false,tree:true});if(observed.appId!==this.spec.appId)throw new ActionRejectedError('Keyboard input belongs to another foreground App');

@@ -98,14 +98,22 @@ export function wdaSnapshotComplete(tree:any){
 export interface WdaTransport {openFrameSource?(deviceId:string,onClose:()=>void):DeviceFrameSource;call(method:string,route:string,body?:unknown,signal?:AbortSignal):Promise<any>;close():Promise<void>}
 class WdaStartupError extends Error{constructor(cause:unknown,cleanup:unknown,readonly transport:WdaTransport){super('WDA startup and cleanup failed',{cause:new AggregateError([cause,cleanup])});}}
 class ManagedWda implements WdaTransport{
+ private retainDiagnostics=false;
  constructor(private url:string,private frameUrl:string,private token:string,private runner:OwnedNativeProcess,private forwards:OwnedNativeProcess[],readonly diagnostics:string,private work:string,private ownership?:DeviceOwnership){}
  openFrameSource(deviceId:string,onClose:()=>void){return new MjpegFrameSource(deviceId,this.frameUrl,this.token,{onClose});}
- async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(this.runner.child.exitCode!==null||this.runner.child.signalCode!==null)throw Error('iOS runner exited; no replay');let response:Response;const timeout=method==='POST'&&route==='/session'?90000:route.endsWith('/wda/deactivateApp')?45000:25000;try{response=await fetch(this.url+route,{method,headers:{'Content-Type':'application/json','X-Vela-Token':this.token},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});}catch{throw Error('iOS transport outcome unknown; no automatic replay');}const raw=await response.text();let data:any;try{data=JSON.parse(raw);}catch{throw Error(`iOS HTTP ${response.status}: invalid response`);}if(!response.ok||data.value?.error)throw Error('iOS '+(data.value?.error??response.status)+': '+(data.value?.message??'request failed'));return data;}
+ async call(method:string,route:string,body?:unknown,signal?:AbortSignal){
+  if(this.runner.child.exitCode!==null||this.runner.child.signalCode!==null){this.retainDiagnostics=true;throw Error('iOS runner exited; no replay; diagnostics: '+this.diagnostics);}
+  let response:Response,raw:string;const timeout=method==='POST'&&route==='/session'?90000:route.endsWith('/wda/deactivateApp')?45000:25000;
+  try{response=await fetch(this.url+route,{method,headers:{'Content-Type':'application/json','X-Vela-Token':this.token},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});raw=await response.text();}
+  catch(cause){this.retainDiagnostics=true;throw new Error('iOS transport outcome unknown; no automatic replay; diagnostics: '+this.diagnostics,{cause});}
+  let data:any;try{data=JSON.parse(raw);}catch{this.retainDiagnostics=true;throw Error(`iOS HTTP ${response.status}: invalid response; diagnostics: ${this.diagnostics}`);}
+  if(!response.ok||data.value?.error)throw Error('iOS '+(data.value?.error??response.status)+': '+(data.value?.message??'request failed'));return data;
+ }
  async close(){
   const errors:unknown[]=[];
   try{const response=await fetch(this.url+'/wda/shutdown',{headers:{'X-Vela-Token':this.token},signal:AbortSignal.timeout(2000)});if(!response.ok||(await response.text()).trim()!=='Shutting down')throw Error('WDA rejected owned shutdown');}catch(error){if(this.runner.child.exitCode===null&&this.runner.child.signalCode===null)errors.push(error);}
   for(const owned of [this.runner,...this.forwards])try{await owned.stop();}catch(error){errors.push(error);}
-  if(!errors.length)try{await rm(this.work,{recursive:true,force:true});}catch(error){errors.push(error);}
+  if(!errors.length&&!this.retainDiagnostics)try{await rm(this.work,{recursive:true,force:true});}catch(error){errors.push(error);}
   if(errors.length)throw new AggregateError(errors,'iOS runner cleanup failed');
   if(this.ownership)await this.ownership.store.put('native-drivers',this.ownership.sessionId,{id:this.ownership.sessionId,ownerPid:process.pid,deviceId:this.ownership.deviceId,kind:'wda',state:'closed'});
  }

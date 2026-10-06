@@ -1,4 +1,4 @@
-import { ActionRejectedError } from './errors.js';
+import { ActionRejectedError,TargetChangedError } from './errors.js';
 import { AndroidForwardOwnershipError } from './android-forwards.js';
 import { roleFor } from './roles.js';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +7,7 @@ import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { Element } from './contracts.js';
 
 interface Transport { adb(args: string[], timeout?: number): Promise<Buffer>; shell(args: string[], timeout?: number): Promise<Buffer>; }
-export const SUPPORTED_COLLECTOR_REVISION=31;
+export const SUPPORTED_COLLECTOR_REVISION=34;
 export type AndroidScreenshotBackend='accessibility'|'adb';
 export interface AndroidScreenshot { bytes:Buffer; capturedUptimeMs:number; context:{appId:string;windowId:number;width:number;height:number;rotation:number}; }
 export interface TreeSnapshot { unlocked?: boolean; visibilityModel?: 'per-node'|'ancestor-clipped'; collectorTimings?: Record<string,number>; treeComplete?: boolean; treeScope?: string; raw: string; format: 'json'|'xml'; source: string; elements?: Element[]; warnings: string[]; deviceState?: { appId: string; width: number; height: number; rotation: number; snapshotId: string; capturedAtMs: number }; }
@@ -69,8 +69,9 @@ export function redactAndroidTree(raw: string, format: 'json'|'xml') {
 export class HelperTransportError extends Error { readonly code = 'HELPER_CONNECTION_CLOSED'; constructor(readonly receivedBytes: number) { super(`Vela Helper connection closed after ${receivedBytes} bytes`); } }
 export class HelperReadError extends Error { constructor(readonly code: string, readonly phase: string, readonly timings: Record<string,number>) { super(`Vela Helper: ${code}; phase=${phase}`); } }
 export function validateVelaSnapshot(value: any, requestId: string) {
-  if (value?.ok === false && value?.requestId === requestId && typeof value.error === 'string') throw new HelperReadError(value.error, String(value.failurePhase ?? value.phase ?? 'unknown'), value.collectorTimings ?? {});
-  if (!value || value.ok !== true || value.protocol !== 1 || value.collectorRevision!==SUPPORTED_COLLECTOR_REVISION || value.requestId !== requestId || value.degraded === true || !Array.isArray(value.hierarchy) || !value.appId || !value.snapshotId || !Number.isFinite(value.capturedAtMs) || !value.screen || !Number.isInteger(value.screen.width) || !Number.isInteger(value.screen.height)) throw Error('Vela Helper did not return a complete current snapshot');
+  if(value?.protocol!==1||value?.collectorRevision!==SUPPORTED_COLLECTOR_REVISION||value?.requestId!==requestId)throw Error('Vela Helper snapshot identity mismatch');
+  if (value.ok === false && typeof value.error === 'string') throw new HelperReadError(value.error, String(value.failurePhase ?? value.phase ?? 'unknown'), value.collectorTimings ?? {});
+  if (value.ok !== true || value.degraded === true || !Array.isArray(value.hierarchy) || !value.appId || !value.snapshotId || !Number.isFinite(value.capturedAtMs) || !value.screen || !Number.isInteger(value.screen.width) || !Number.isInteger(value.screen.height)) throw Error('Vela Helper did not return a complete current snapshot');
   if (!Number.isInteger(value.activeWindowId) || !value.hierarchy.some((root: any) => root?.windowId === value.activeWindowId && root?.package === value.appId)) throw Error('Vela Helper tree does not cover the active App');
   if (value.treeComplete === true && (value.truncated === true || value.incomplete === true)) throw Error('Contradictory helper completeness');
   return value.treeScope === 'active-window-and-ime-with-occluders' ? { ...value, treeComplete: false } : value;
@@ -124,7 +125,18 @@ export class AndroidTreeReader {
     if(await this.screenshotBackend()!=='accessibility')throw Error('Native accessibility screenshots require Android 11 or later');
     const requestId=randomUUID();return validateVelaScreenshot(await this.exchange(JSON.stringify({protocol:1,requestId,command:'screenshot'})),requestId);
   }
-  async action(payload: Record<string,unknown>) { if (!this.actionsAvailable) return false; const requestId = randomUUID(), value = await this.exchange(JSON.stringify({ protocol: 1, requestId, command: 'action', ...payload })); if (value.requestId !== requestId || value.protocol !== 1) throw Error('Helper action outcome unavailable'); if (value.actionStatus === 'rejected' && value.dispatched === false) throw new ActionRejectedError('Helper rejected gesture before dispatch'); if (value.ok !== true || value.actionStatus && value.actionStatus !== 'completed') throw Error('Helper action outcome unknown'); return true; }
+  async action(payload: Record<string,unknown>) {
+    if (!this.actionsAvailable) return false;
+    const requestId = randomUUID(), value = await this.exchange(JSON.stringify({ protocol: 1, requestId, command: 'action', ...payload }));
+    if (value.requestId !== requestId || value.protocol !== 1 || value.collectorRevision!==SUPPORTED_COLLECTOR_REVISION) throw Error('Helper action outcome unavailable');
+    if (value.actionStatus === 'rejected' && value.dispatched === false){
+      if(value.error==='TARGET_CHANGED')throw new TargetChangedError('Vela Helper TARGET_CHANGED before dispatch');
+      const nativeCode=typeof value.error==='string'&&/^[A-Z0-9_]{1,80}$/.test(value.error)?value.error:'UNSPECIFIED';
+      throw new ActionRejectedError('Vela Helper rejected gesture before dispatch: '+nativeCode);
+    }
+    if (value.ok !== true || value.actionStatus !== 'completed' || value.dispatched!==true) throw Error('Helper action outcome unknown');
+    return true;
+  }
   async clipboard(operation:'clipboard.read'|'clipboard.write',text?:string){
     await this.screenshotBackend();this.actionsAvailable=false;const requestId=randomUUID(),value=await this.exchange(JSON.stringify({protocol:1,requestId,command:'clipboard',operation,foreground:true,...(text===undefined?{}:{text})}));
     if(value.protocol!==1||value.requestId!==requestId||value.collectorRevision!==SUPPORTED_COLLECTOR_REVISION||value.ok!==true||!value.result)throw new Error('Clipboard native outcome is unavailable');
