@@ -132,10 +132,27 @@ await test('frame sources require a newer sequence and close their owned capture
 });
 
 await test('Android helper transport uses one bounded length-framed request and response',async()=>{
- const requests:any[]=[],server=createServer(socket=>{let input=Buffer.alloc(0),expected:number|undefined;socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(expected===undefined&&input.length>=4)expected=input.readUInt32BE(0);if(expected===undefined||input.length<expected+4)return;requests.push(JSON.parse(input.toString('utf8',4)));const body=Buffer.from(JSON.stringify({protocol:1,requestId:requests[0].requestId,ok:true,connected:true,collectorRevision:31,screenshotBackend:'accessibility',instance:'fixture',busy:false,phase:'idle',operationAgeMs:0,lastFailurePhase:'',lastOperationDurationMs:1,collectorTimings:{}})),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.write(header.subarray(0,2));socket.write(Buffer.concat([header.subarray(2),body.subarray(0,5)]));socket.end(body.subarray(5));});});
+ let mode='changed';const requests:any[]=[],server=createServer(socket=>{let input=Buffer.alloc(0),expected:number|undefined;socket.on('data',chunk=>{
+  input=Buffer.concat([input,Buffer.from(chunk)]);if(expected===undefined&&input.length>=4)expected=input.readUInt32BE(0);if(expected===undefined||input.length<expected+4)return;
+  const request=JSON.parse(input.toString('utf8',4));requests.push(request);
+  const response:any={protocol:1,requestId:request.requestId,ok:true,connected:true,collectorRevision:34,screenshotBackend:'accessibility',instance:'fixture',busy:false,phase:'idle',operationAgeMs:0,lastFailurePhase:'',lastOperationDurationMs:1,collectorTimings:{}};
+  if(request.command==='snapshot')Object.assign(response,{actionsAvailable:true,appId:'dev.vela.demo',snapshotId:'current',capturedAtMs:100,screen:{width:100,height:100,rotation:0},activeWindowId:1,hierarchy:[{nodeId:'w1',windowId:1,package:'dev.vela.demo',bounds:[0,0,100,100]}],treeComplete:true,treeScope:'all-interactive-windows'});
+  if(request.command==='action')Object.assign(response,{ok:mode==='completed',...(mode==='completed'?{}:{error:'TARGET_CHANGED'}),actionStatus:mode==='completed'?'completed':mode==='changed'||mode==='foreign'?'rejected':'unknown',dispatched:mode!=='changed'&&mode!=='foreign',...(mode==='foreign'?{collectorRevision:33}:{})});
+  const body=Buffer.from(JSON.stringify(response)),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.write(header.subarray(0,2));socket.write(Buffer.concat([header.subarray(2),body.subarray(0,5)]));socket.end(body.subarray(5));
+ });});
  await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});const address=server.address();if(!address||typeof address==='string')throw Error('fixture server address');const calls:string[][]=[];
- const {AndroidTreeReader}=await import('@vela/device/integration'),reader=new AndroidTreeReader({adb:async(args:string[])=>{calls.push(args);return Buffer.from(args[0]==='forward'&&args[1]==='tcp:0'?String(address.port):'');},shell:async()=>Buffer.alloc(0)},'fixture');
- try{const health=await reader.health();assert.equal(health.collectorRevision,31);assert.equal(health.instance,'fixture');assert.equal(requests.length,1);assert.equal(requests[0].command,'health');await reader.close();assert.deepEqual(calls.at(-1),['forward','--remove','tcp:'+address.port]);}
+ const {AndroidTreeReader,TargetChangedError}=await import('@vela/device/integration'),reader=new AndroidTreeReader({adb:async(args:string[])=>{calls.push(args);return Buffer.from(args[0]==='forward'&&args[1]==='tcp:0'?String(address.port):'');},shell:async(args:string[])=>Buffer.from(args[0]==='pm'?'package:dev.vela.helper':'dev.vela.helper/.TreeService')},'fixture');
+ try{
+  const health=await reader.health();assert.equal(health.collectorRevision,34);assert.equal(health.instance,'fixture');assert.equal(requests.length,1);assert.equal(requests[0].command,'health');
+  for(const outcome of ['changed','unknown','foreign','completed']){
+   mode=outcome;await reader.read();const before:number=requests.length,action=reader.action({type:'scroll',snapshotId:'current',nativeId:'w1'});
+   if(outcome==='changed')await assert.rejects(action,(error:any)=>error instanceof TargetChangedError&&error.dispatched===false);
+   else if(outcome==='completed')assert.equal(await action,true);
+   else await assert.rejects(action,(error:any)=>!(error instanceof TargetChangedError));
+   assert.equal(requests.length,before+1,'One native request per action, including unknown outcomes');
+  }
+  await reader.close();assert.deepEqual(calls.at(-1),['forward','--remove','tcp:'+address.port]);
+ }
  finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
 
@@ -144,8 +161,14 @@ await test('native Android frames bind image geometry and foreground identity wi
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII=','base64');
  const context={appId:'dev.vela.demo',windowId:1,width:1,height:1,rotation:0},commands:string[]=[],shellCalls:string[][]=[];let mode='valid';
  const server=createServer(socket=>{let input=Buffer.alloc(0);socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(input.length<4||input.length<input.readUInt32BE(0)+4)return;const request=JSON.parse(input.toString('utf8',4));commands.push(request.command);
-  const response:any={protocol:1,requestId:request.requestId,collectorRevision:31,ok:true,busy:false,instance:'fixture',...(request.command==='health'?{connected:true,instance:'fixture',screenshotBackend:'accessibility'}:{unlocked:true,image:{mimeType:'image/png',base64:png.toString('base64'),width:1,height:1,capturedUptimeMs:100},context})};
+  const response:any={protocol:1,requestId:request.requestId,collectorRevision:34,ok:true,busy:false,instance:'fixture',...(request.command==='health'?{connected:true,instance:'fixture',screenshotBackend:'accessibility'}:{unlocked:true,image:{mimeType:'image/png',base64:png.toString('base64'),width:1,height:1,capturedUptimeMs:100},context})};
   if(request.command==='screenshot'){if(mode==='geometry')response.context={...context,width:2};if(mode==='identity')response.requestId='foreign';if(mode==='protected')Object.assign(response,{ok:false,error:'SCREENSHOT_NATIVE_ERROR_6',failurePhase:'screenshot'});if(mode==='transition')Object.assign(response,{ok:false,error:'SCREENSHOT_CONTEXT_CHANGED',failurePhase:'screenshot-validation'});if(['SCREENSHOT_CONTEXT_UNAVAILABLE','NO_ACTIVE_WINDOW','STALE_ACTIVE_ROOT','READ_TIMEOUT'].includes(mode))Object.assign(response,{ok:false,error:mode,failurePhase:'screenshot-context'});if(mode==='foreign-transition')Object.assign(response,{ok:false,error:'SCREENSHOT_CONTEXT_UNAVAILABLE',failurePhase:'screenshot-context',requestId:'foreign'});if(mode==='wrong-phase')Object.assign(response,{ok:false,error:'SCREENSHOT_CONTEXT_UNAVAILABLE',failurePhase:'screenshot'});if(mode==='truncated')response.image.base64=png.subarray(0,-1).toString('base64');}
+  if(request.command==='snapshot'){
+   Object.assign(response,{ok:false,error:mode==='tree-timeout'?'READ_TIMEOUT':'READ_MOVING',failurePhase:mode==='tree-scroll'?'scroll-settle':mode==='tree-wrong-phase'?'collect-tree':'validate-root'});
+   if(mode==='tree-foreign-request')response.requestId='foreign';
+   if(mode==='tree-foreign-revision')response.collectorRevision--;
+   if(mode==='tree-foreign-protocol')response.protocol=2;
+  }
   const body=Buffer.from(JSON.stringify(response)),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.end(Buffer.concat([header,body]));
  });});
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('fixture server');
@@ -159,6 +182,8 @@ await test('native Android frames bind image geometry and foreground identity wi
   for(const failure of ['SCREENSHOT_CONTEXT_UNAVAILABLE','NO_ACTIVE_WINDOW','STALE_ACTIVE_ROOT']){mode=failure;await assert.rejects(driver.observe({tree:false}),(error:any)=>error.code==='OBSERVATION_UNAVAILABLE'&&error.cause?.code===failure);}
   for(const failure of ['READ_TIMEOUT','foreign-transition','wrong-phase']){mode=failure;await assert.rejects(driver.observe({tree:false}),(error:any)=>error.code!=='OBSERVATION_UNAVAILABLE');}
   assert.deepEqual(commands,['health',...Array(12).fill('screenshot')]);assert.deepEqual(shellCalls.map(args=>args[0]),['pm','settings']);
+  for(const failure of ['tree-root','tree-scroll']){mode=failure;const before=commands.length;await assert.rejects(driver.observe(),(error:any)=>error.code==='OBSERVATION_UNAVAILABLE'&&error.cause?.code==='READ_MOVING');assert.deepEqual(commands.slice(before),['snapshot']);}
+  for(const failure of ['tree-timeout','tree-wrong-phase','tree-foreign-request','tree-foreign-revision','tree-foreign-protocol']){mode=failure;const partial=await driver.observe();assert.equal(partial.treeComplete,false);assert.equal(partial.treeErrorCode,failure==='tree-timeout'?'READ_TIMEOUT':failure==='tree-wrong-phase'?'READ_MOVING':undefined);if(failure.startsWith('tree-foreign'))assert.match(partial.treeError!,/identity mismatch/);}
   mode='valid';const streams=await Promise.allSettled([driver.openFrameSource(),driver.openFrameSource()]);assert.equal(streams.filter(result=>result.status==='fulfilled').length,2);for(const result of streams)if(result.status==='fulfilled')await result.value.close();
  }finally{await driver.close();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });

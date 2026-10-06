@@ -3,7 +3,7 @@ import test from 'node:test';
 import {access,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {ObservationUnavailableError, type Driver} from '@vela/device/integration';
+import {ObservationUnavailableError,TargetChangedError, type Driver} from '@vela/device/integration';
 import type {Action, Device, Element, Observation} from '@vela/device/protocol';
 import {WrightCorePolicy, RunCoordinator, type DeviceAllocator, type TrafficProvider} from '@vela/wright';
 import {ProjectSchema, RunSpecSchema, TestPlanSchema, type NetworkObservation} from '@vela/wright';
@@ -68,10 +68,12 @@ await test('scoped scroll searches only its owner and refuses ambiguous containe
  assert.ok(gesture.fromX<.48&&gesture.fromY<.7&&gesture.toY>.2);
  const moved=structuredClone(frame);moved.elements[1]!.bounds=[520,200,980,700];assert.throws(()=>resolveScroll({type:'scroll',observationId:frame.id,elementId:'left',direction:'up',durationMs:350},frame,moved),/Target moved/);
  class ScrollDriver extends FakeDriver{
+  requests=0;
+  override async act(action:Action){if(++this.requests===1)throw new TargetChangedError('Container changed before native dispatch');await super.act(action);}
   override async observe(){const current={...frame,id:'scoped_'+ ++this.observations,at:now(),elements:[...frame.elements]};if(this.actions.length)current.elements.push(element('goal',[40,250,400,310],{parentId:'left',text:'Repeated row 20'}));return current;}
  }
- const {root,store}=await workspace(),driver=new ScrollDriver(),devices=new FakeDevices(driver),testPlan=plan({type:'scroll_to',selector,timeoutMs:5000,maxSwipes:3},{id:'foreground',kind:'foreground',description:'foreground',expected:project.appId});
- try{const report=await new RunCoordinator(store,profile,{deviceAllocator:devices}).run(spec(testPlan),project,testPlan);assert.equal(report.verdict,'passed');assert.deepEqual(driver.actions.map(a=>a.type==='scroll'?a.elementId:a.type),['left']);}
+ const {root,store}=await workspace(),driver=new ScrollDriver(),devices=new FakeDevices(driver),testPlan=plan({type:'scroll_to',selector,timeoutMs:5000,maxSwipes:1},{id:'foreground',kind:'foreground',description:'foreground',expected:project.appId});
+ try{const report=await new RunCoordinator(store,profile,{deviceAllocator:devices}).run(spec(testPlan),project,testPlan);assert.equal(report.verdict,'passed');assert.equal(driver.requests,2);assert.deepEqual(driver.actions.map(a=>a.type==='scroll'?a.elementId:a.type),['left']);}
  finally{store.close();await rm(root,{recursive:true,force:true});}
 });
 

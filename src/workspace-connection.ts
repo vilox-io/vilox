@@ -1,6 +1,7 @@
 import {assertServiceRuntime} from './runtime-identity.js';
 import {startServer} from './server.js';
 import {Store} from './store.js';
+import {request as httpRequest} from 'node:http';
 
 export interface WorkspaceConnection {
   mode: 'attached' | 'owned';
@@ -34,15 +35,25 @@ export async function connectWorkspace(root: string): Promise<WorkspaceConnectio
       if (!response.ok) throw new Error(`Owning Vela service refused attachment (${response.status})`);
       await assertServiceRuntime(info);
       const call = async <T>(method: string, input: unknown = {}): Promise<T> => {
-        const result = await fetch(`${endpoint!.url}/api/call`, {
-          method: 'POST',
-          headers: {Authorization: `Bearer ${endpoint!.token}`, 'Content-Type': 'application/json'},
-          body: JSON.stringify({method, input}),
-          signal: AbortSignal.timeout(86_700_000),
+        // fetch's independent five-minute response-header timeout can interrupt
+        // a still-running suite. Keep one request under the explicit transport
+        // ceiling; execution deadlines and cancellation belong to the Service.
+        return new Promise<T>((resolve,reject)=>{
+          const body=JSON.stringify({method,input});
+          const request=httpRequest(`${endpoint!.url}/api/call`,{
+            method:'POST',
+            headers:{Authorization:`Bearer ${endpoint!.token}`,'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)},
+            signal:AbortSignal.timeout(86_700_000),
+          },async response=>{
+            try{
+              const chunks:Buffer[]=[];for await(const chunk of response)chunks.push(Buffer.from(chunk));
+              const value:any=JSON.parse(Buffer.concat(chunks).toString('utf8')),status=response.statusCode??0;
+              if(status<200||status>=300)throw Object.assign(new Error(value.error??`Vela service error ${status}`),{code:value.code,details:value.details});
+              resolve(value as T);
+            }catch(error){reject(error);}
+          });
+          request.once('error',reject);request.end(body);
         });
-        const value: any = await result.json();
-        if (!result.ok) throw Object.assign(new Error(value.error ?? `Vela service error ${result.status}`),{code:value.code,details:value.details});
-        return value as T;
       };
       return {mode: 'attached', url: endpoint.url, launchUrl: `${endpoint.url}/#token=${endpoint.token}`, call, close: async () => {}};
     }

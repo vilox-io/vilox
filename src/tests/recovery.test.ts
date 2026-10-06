@@ -81,6 +81,9 @@ await test('active native resources survive in the journal; restoring the proxy 
     const result=await recoverDevice(f.store,allocator,owner.id,route);assert.equal(result.released,false);assert.equal(result.unresolved.length,2);assert.equal(route.proxy,'null');
     await assert.rejects(new DeviceLock().acquire(f.store,device.id),/retained/);
     const writes=route.writes.length;const retried=await recoverDevice(f.store,allocator,owner.id,route);assert.equal(retried.released,false);assert.equal(route.writes.length,writes);
+    await f.store.put('traffic-cleanup','attempt_recovery',{id:'attempt_recovery',deviceId:device.id,ownerPid:owner.ownerPid,workerStopped:true});
+    const quiet=await recoverDevice(f.store,allocator,owner.id,route);assert.equal(quiet.released,false);assert.deepEqual(quiet.unresolved,['driver: cleanup completion is unconfirmed']);
+    await assert.rejects(new DeviceLock().acquire(f.store,device.id),/retained/);
   }finally{await f.close();}
 });
 await test('Service status discovers an abandoned clean journal and existing cleanup command finalizes it',async()=>{

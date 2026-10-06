@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
-import {encodePng,describeSystemOperations,deviceOperation,isReadOnlyDeviceOperation,sameImageRegion,sameTargetRegion,TargetChangedError,UnknownActionOutcomeError,type Driver} from '@vela/device/integration';
+import {encodePng,describeSystemOperations,deviceOperation,isReadOnlyDeviceOperation,sameImageRegion,sameTargetRegion,ObservationUnavailableError,TargetChangedError,UnknownActionOutcomeError,type Driver} from '@vela/device/integration';
 import {LocatorSchema,locate,serializeText,waitForLocatorState,CaseExecutor,EvidenceCollector,VerdictEngine,CaseSchema,CheckSchema,ProjectSchema,RunSpecSchema,WrightCorePolicy,compareScreenshots,collectFromConfig,type TestRuntime} from '@vela/wright';
 import {Store} from '../store.js';
 import {createServer} from 'node:net';
@@ -123,6 +123,10 @@ await test('grounding performs one insight call, refuses ambiguity and changed p
   status='found';await run('ground_stale',async runtime=>{const result=await runtime.locate!({instruction:'Submit button'});image=encodePng(128,128,Buffer.alloc(128*128*4,0));await runtime.observe({screenshot:true});await runtime.action('tap',{type:'tap_image',reference:result.reference,imageHash:result.imageHash,x:.3,y:.3,searchRadiusPx:0});});assert.equal(actions.length,1);
   image=baseline;status='found';const comparison=await run('ground_compare',async runtime=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:5000},soft:false});});assert.equal(comparison.verdict,'passed');
   status='ambiguous';const caught=await run('ground_caught',async runtime=>{try{await runtime.locate!({instruction:'ambiguous'});}catch{}await runtime.assertValue!({description:'Expected refusal',verdict:'passed',actual:'rejected',expected:'rejected',reason:'Verified refusal',soft:false});});assert.equal(caught.codeCleanup,'complete');assert.equal(caught.verdict,'blocked');
+  let transitions=0;const nativeObserve=driver.observe.bind(driver);
+  driver.observe=async options=>{if(++transitions===2)throw new ObservationUnavailableError('Tree changed during native screenshot capture');return nativeObserve(options);};
+  status='found';const settled=await run('ground_transition',async runtime=>{await target(runtime);await runtime.assertValue!({description:'One guarded action',verdict:'passed',actual:'completed',expected:'completed',reason:'Fresh native pixels after a completed transition read',soft:false});});
+  assert.equal(settled.verdict,'passed');assert.equal(queries.length,5);assert.equal(actions.length,2);assert.ok((await store.events('ground_transition')).some(event=>event.type==='observation_unavailable'));
   const events=await store.events('ground_compare');assert.ok(events.some(event=>event.type==='screenshot_comparison'&&(event.data as any).baselineHash===hash(baseline)));
   const file=events.find(event=>event.type==='screenshot_comparison')!.data as any;assert.equal(hash(Buffer.from(await store.readArtifact(file.baseline))),hash(baseline));
  }finally{await rm(root,{recursive:true,force:true});}
@@ -153,7 +157,7 @@ await test('screenshot auto-wait retains differing samples without relaxing the 
  }finally{await rm(root,{recursive:true,force:true});}
 });
 
-await test('Locator auto-wait re-resolves only a known pre-dispatch rejection and never replays unknown native input',async()=>{
+await test('Locator auto-wait re-resolves only a known pre-dispatch rejection and never replays unknown native input',async(context)=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-target-revalidation-'));
  try{
   const store=new Store(root);await store.init();const profile=new WrightCorePolicy(),project=ProjectSchema.parse({id:'fixture',name:'Fixture',platform:'android',appId,updatedAt:new Date().toISOString()}),spec=RunSpecSchema.parse({id:'revalidation',projectId:project.id,planId:'plan',deviceId:device.id,caseIds:['case'],appId,platform:'android',createdAt:new Date().toISOString(),captureNetwork:false,captureVideo:false});
@@ -163,5 +167,11 @@ await test('Locator auto-wait re-resolves only a known pre-dispatch rejection an
   assert.equal((await run('changed',1000)).verdict,'passed');assert.equal(requests,2);assert.equal(accepted,1);assert.equal((await store.events('changed')).filter(event=>event.type==='target_revalidation_rejected').length,1);
   requests=0;accepted=0;mode='unknown';assert.equal((await run('unknown',1000)).verdict,'inconclusive');assert.equal(requests,1);assert.equal(accepted,1);
   requests=0;accepted=0;mode='blocked';assert.notEqual((await run('blocked',250)).verdict,'passed');assert.equal(accepted,0);assert.ok(requests<=2);
+  let checked=false,taps=0,slow=false,virtualNow=0;
+  const checkboxDriver={device,launch:async()=>{},observe:async()=>observation({elements:[{...node,checkable:true,checked}]}),act:async()=>{taps++;checked=true;if(slow)virtualNow+=2000;}} as unknown as Driver;
+  const setChecked=async(name:string,timeoutMs:number)=>new CaseExecutor(checkboxDriver,new EvidenceCollector(store,name),new VerdictEngine(profile),spec,undefined,undefined,project,profile,undefined,async(_case,runtime)=>{await runtime.action('Set checked',{type:'set_checked',selector:{resourceId:'submit'},checked:true,timeoutMs});await runtime.action('Set checked again',{type:'set_checked',selector:{resourceId:'submit'},checked:true,timeoutMs});await runtime.assertValue!({description:'Current native state',verdict:checked?'passed':'failed',actual:String(checked),expected:'true',reason:'Fixture state after the single native input',soft:false});}).execute(CaseSchema.parse({id:name,title:name,goal:'Confirm only a post-action state inside the original budget',mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}));
+  assert.equal((await setChecked('checkbox',1000)).verdict,'passed');assert.equal(taps,1);
+  checked=false;taps=0;slow=true;virtualNow=Date.now();const clock=context.mock.method(Date,'now',()=>virtualNow);
+  try{const late=await setChecked('late-checkbox',1000);assert.equal(late.verdict,'inconclusive');assert.equal(taps,1);assert.equal(late.checks[0]?.actual,undefined);assert.deepEqual(late.checks[0]?.evidenceIds,[]);}finally{clock.mock.restore();}
  }finally{await rm(root,{recursive:true,force:true});}
 });

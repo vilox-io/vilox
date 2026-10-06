@@ -1,3 +1,4 @@
+import {acceptanceTargets,assertReadyTargets} from './acceptance-targets.mjs';
 import assert from 'node:assert/strict';
 import {execFile as callback} from 'node:child_process';
 import {mkdir,mkdtemp,writeFile} from 'node:fs/promises';
@@ -9,13 +10,11 @@ import {Store} from '../dist/store.js';
 import {runtimeIdentity} from '../dist/runtime-identity.js';
 import {verifyReportExport} from '../dist/report-export.js';
 import {runConfig} from '@vela/wright';
-import {adbPath} from '@vela/device/integration';
+import {adbPath,describeSystemOperations} from '@vela/device/integration';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const {values}=parseArgs({options:{target:{type:'string',multiple:true},output:{type:'string'},'hdc-path':{type:'string'}}});
-const targets=(values.target??[]).map(value=>{const at=value.indexOf('=');return{platform:value.slice(0,at),id:value.slice(at+1)};});
-assert.deepEqual(targets.map(target=>target.platform).sort(),['android','harmony','ios']);
-assert.ok(targets.every(target=>target.id&&!target.id.startsWith('-')));
+const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'},'hdc-path':{type:'string'}}});
+const targets=acceptanceTargets(values);
 process.env.VELA_DEVICE_ASSETS??=path.join(root,'bin');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
 if(values['hdc-path'])process.env.VELA_HDC_PATH=path.resolve(values['hdc-path']);
 const parent=path.resolve(values.output??path.join(root,'output/verification-devices'));await mkdir(parent,{recursive:true});
@@ -35,11 +34,16 @@ const exec=promisify(callback),android=targets.find(target=>target.platform==='a
 const setting=async(...args)=>(await exec(await adbPath(),['-s',android.id,'shell','settings',...args],{timeout:15000})).stdout.trim();
 const clean=async()=>{const state=await service.call('workspace.state');assert.equal(state.activeOperations.length,0);assert.equal(state.pendingCleanup.length,0);assert.equal(state.pendingRecovery.devices.length,0);assert.equal(state.pendingRecovery.proxies.length,0);};
 const configure=async(name,testDir)=>{
- const file=path.join(output,name+'.config.mjs');await writeFile(file,'export default '+JSON.stringify({testDir,inputs:targets.map(target=>'baseline-'+target.platform+'.png'),workers:3,retries:0,caseTimeoutMs:120000,reporters:['json','junit','html'],outputDir:path.join(output,name),targets:targets.map(target=>({name:target.platform,project:{id:'verification-'+target.platform,name:'Verification '+target.platform,platform:target.platform,appId:'dev.vela.demo'},device:{id:target.id,kind:'simulator'}}))})+';\n');return file;
+ const file=path.join(output,name+'.config.mjs');await writeFile(file,'export default '+JSON.stringify({testDir,inputs:targets.map(target=>'baseline-'+target.platform+'.png'),workers:3,retries:0,caseTimeoutMs:120000,reporters:['json','junit','html'],outputDir:path.join(output,name),targets:targets.map(target=>({name:target.platform,project:{id:'verification-'+target.platform,name:'Verification '+target.platform,platform:target.platform,appId:'dev.vela.demo'},device:{id:target.id,kind:target.kind}}))})+';\n');return file;
 };
 try{
  const inventory=await service.call('devices');
- assert.ok(inventory.some(device=>device.id===android.id&&device.kind==='simulator'&&device.status==='device'),'Screenshot preparation requires the exact ready Android simulator');
+ assertReadyTargets(inventory,targets);
+ const capabilities=targets.map(target=>({target,operations:describeSystemOperations(inventory.find(device=>device.id===target.id&&device.platform===target.platform))}));
+ evidence.capabilities=capabilities;
+ const clipboardPlatforms=capabilities.filter(item=>item.operations.find(operation=>operation.operation==='clipboard.read').availability==='available').map(item=>item.target.platform);
+ const unsupportedClipboard=capabilities.filter(item=>item.operations.find(operation=>operation.operation==='clipboard.read').availability==='unsupported').map(item=>item.target.platform);
+ evidence.unsupported=capabilities.flatMap(item=>item.operations.filter(operation=>operation.availability==='unsupported').map(operation=>({platform:item.target.platform,operation:operation.operation,reason:operation.conditions[0]})));
  // Developer touch overlays are part of native pixels. Prepare the test environment,
  // retaining the originals instead of weakening the screenshot comparator.
  for(const key of ['show_touches','pointer_location']){
@@ -50,11 +54,32 @@ try{
  const captures=await Promise.allSettled(targets.map(async target=>{
   const opened=await service.call('debug.start',{deviceId:target.id,appId:'dev.vela.demo',restartApp:true});
   try{
-   const full=await service.call('debug.observe',{sessionId:opened.sessionId,screenshot:false,completeTree:true});
+   const capture=async(options,name)=>{
+    const end=Date.now()+15000,attempts=[];
+    try{
+     for(;;){
+      try{
+       const result=await service.call('debug.observe',{sessionId:opened.sessionId,...options}),observation=result.observation;
+       attempts.push({at:observation.at,id:observation.id,screenshot:Boolean(observation.screenshot),treeError:observation.treeError,warnings:observation.warnings,timings:observation.timings});
+       await writeFile(path.join(output,name+'-'+target.platform+'-'+attempts.length+'.json'),JSON.stringify(observation,null,2));
+       assert.ok(Date.now()<end,'Native preflight observation exceeded its budget');
+       if(!options.screenshot||observation.screenshot)return result;
+       assert.equal(observation.treeError,undefined,'A failed native read cannot prepare a pixel baseline');
+       assert.ok(observation.warnings?.length,'A missing screenshot must have explicit capture diagnostics');
+      }catch(error){
+       if(error.code!=='OBSERVATION_UNAVAILABLE')throw error;
+       attempts.push({at:new Date().toISOString(),error:error.message,code:error.code,phase:error.cause?.phase});
+      }
+      assert.ok(Date.now()<end,'Native preflight did not produce a consistent observation');
+      await new Promise(resolve=>setTimeout(resolve,Math.min(100,end-Date.now())));
+     }
+    }finally{await writeFile(path.join(output,name+'-'+target.platform+'-reads.json'),JSON.stringify(attempts,null,2));}
+   };
+   const full=await capture({screenshot:false,completeTree:true},'scope');
    assert.equal(full.observation.treeComplete,true,target.platform+': native full-scope proof');
    assert.ok(full.observation.elements.some(element=>element.resourceId==='vela-counter'||element.description==='vela-counter'));
    await writeFile(path.join(output,'scope-'+target.platform+'.json'),JSON.stringify(full.observation,null,2));
-   const visual=await service.call('debug.observe',{sessionId:opened.sessionId,screenshot:true});assert.ok(visual.observation.screenshot);
+   const visual=await capture({screenshot:true},'visual');assert.ok(visual.observation.screenshot);
    await writeFile(path.join(output,'baseline-'+target.platform+'.png'),Buffer.from(visual.observation.screenshot,'base64'));
    return{platform:target.platform,scope:full.observation.treeScope,complete:true,nodes:full.observation.elements.length};
   }finally{await service.call('debug.close',{sessionId:opened.sessionId});}
@@ -75,7 +100,7 @@ test('Frozen pixel baseline passes without updating',async({screen,workerInfo})=
 test('Grounding executes one guarded action',async({screen,agent})=>{
  const target=await agent.locate('fixture:counter');await expect(target.bounds.width).toBeGreaterThan(0);await expect(target.observationId).toContain('obs_');await target.tap();await expect(screen.getByTestId('vela-counter')).toHaveText('Tap count: 1');
 });
-for(const platform of ['android','ios'])test(platform+' clipboard roundtrip and foreground restoration',{platform},async({device})=>{
+for(const platform of ${JSON.stringify(clipboardPlatforms)})test(platform+' clipboard roundtrip and foreground restoration',{platform},async({device})=>{
  const foreground=platform==='android'?{foreground:true}:{};const before=await device.execute({operation:'clipboard.read',...foreground});
  try{await device.execute({operation:'clipboard.write',text:'Vela clipboard contract',...foreground});await expect((await device.execute({operation:'clipboard.read',...foreground})).text).toBe('Vela clipboard contract');await expect((await device.execute({operation:'apps.foreground'})).appId).toBe('dev.vela.demo');}
  finally{await device.execute({operation:'clipboard.write',text:before.text,...foreground});}
@@ -90,17 +115,19 @@ test('Android permission native readback and state restoration',{platform:'andro
  const negatives=path.join(output,'negative-tests');await mkdir(negatives);await writeFile(path.join(negatives,'difference.vela.mjs'),`import {test,expect} from '@vela/wright';
  test('Changed counter fails the frozen pixel baseline',async({screen,workerInfo})=>{await screen.getByTestId('vela-counter').tap();await expect(screen).toHaveScreenshot('baseline-'+workerInfo.target+'.png',{masks:[{x:0,y:0,width:1,height:.08},{x:0,y:.95,width:1,height:.05}]});});
  test('Ambiguous grounding dispatches no action',async({agent})=>{await agent.locate('fixture:ambiguous');});
- test('Changed grounding region is rejected before native dispatch',async({screen,agent})=>{const target=await agent.locate('fixture:counter');await screen.getByTestId('vela-counter').tap();await target.tap();});\n`);
+ test('Changed grounding region is rejected before native dispatch',async({screen,agent})=>{const target=await agent.locate('fixture:counter');await screen.getByTestId('vela-counter').tap();await target.tap();});
+ for(const platform of ${JSON.stringify(unsupportedClipboard)})test(platform+' explicitly rejects unsupported clipboard access',{platform},async({device})=>{await device.execute({operation:'clipboard.read'});});\n`);
  const changed=await runConfig(service,await configure('negative',negatives));await writeFile(path.join(output,'changed.json'),JSON.stringify(changed,null,2));
- assert.equal(changed.report.summary.failed,3);assert.equal(changed.report.summary.inconclusive,6);
+ assert.equal(changed.report.summary.failed,3);assert.equal(changed.report.summary.inconclusive,6+unsupportedClipboard.length);
  for(const entry of changed.report.tests)for(const attempt of entry.attempts){
   assert.equal(attempt.cleanup,'complete');assert.equal(attempt.codeCleanup,'complete');
   const trace=await service.call('report.trace',{id:attempt.reportId});
   if(entry.title.startsWith('Changed counter')){const comparison=trace.rows.find(row=>row.type==='screenshot_comparison');assert.ok(comparison?.data.diff&&comparison.data.changedPixels>0);}
+  else if(entry.title.includes('unsupported clipboard')){assert.ok(trace.rows.some(row=>row.type==='test_operation_failed'&&row.data.caseId===entry.id&&row.data.code==='UNSUPPORTED_CAPABILITY'));assert.equal(trace.rows.some(row=>row.type==='device_operation_completed'&&row.data.caseId===entry.id&&row.data.operation==='clipboard.read'),false);}
   else{const rejected=trace.rows.filter(row=>row.type==='test_operation_failed'&&row.data.caseId===entry.id);assert.ok(rejected.some(row=>row.data.dispatched===false));assert.equal(trace.rows.some(row=>row.type==='action_intent'&&row.data.caseId===entry.id&&row.data.action?.type==='tap_point'),false);}
   const exported=await service.call('report.export',{id:attempt.reportId,directory:path.join(output,'exports',entry.id+'-'+attempt.reportId)});assert.equal((await verifyReportExport(exported.directory)).verified,true);
  }
- phase('intentional-pixel-difference',{expectedPixelFailures:3,expectedGuardRejections:6,baselineActualDiffExportVerified:true});await clean();evidence.status='passed';
+ phase('intentional-pixel-difference',{expectedPixelFailures:3,expectedGuardRejections:6,expectedUnsupportedRejections:unsupportedClipboard.length,baselineActualDiffExportVerified:true});await clean();evidence.status='passed';
 }catch(error){evidence.status='failed';evidence.error=error instanceof Error?error.message:String(error);if(error instanceof AggregateError)evidence.causes=error.errors.map(item=>String(item));throw error;}
 finally{
  try{await service.close();}
