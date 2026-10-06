@@ -213,6 +213,7 @@ NSDictionary<NSString *, NSString *> *customExclusionAttributesMap(void) {
   info[@"nativeId"] = FBValueOrNull([FBXCElementSnapshotWrapper wdUIDWithSnapshot:snapshot]);
   // Vela: keyboard focus differs from the tvOS-style WebDriver focus attribute.
   info[@"hasKeyboardFocus"] = @(snapshot.hasKeyboardFocus);
+  info[@"isSelected"] = @([wrappedSnapshot isWDSelected]);
   info[@"name"] = FBValueOrNull(wrappedSnapshot.wdName);
   info[@"value"] = FBValueOrNull(wrappedSnapshot.wdValue);
   // Vela: keep raw input content separate from WebDriver's placeholder fallback.

@@ -24,10 +24,10 @@ import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {DevicePool,type DeviceReservation,describeActions,describeApplicationOperations,diffObservation,ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
+import {DevicePool,type DeviceReservation,deviceCapabilities,describeActions,describeApplicationOperations,diffObservation,ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
 import {ProfileRegistry,loadInstalledProfilePlugins,type ProductProfilePlugin} from './profiles.js';
-import {GoTrafficProvider} from './traffic-provider.js';
+import {GoTrafficProvider,networkCapabilities} from './traffic-provider.js';
 
 const ProjectInputSchema = ProjectSchema.omit({updatedAt: true});
 const PlanCreateSchema = z.object({project: ProjectInputSchema.optional(), request: TestRequestInputSchema}).strict();
@@ -154,7 +154,7 @@ export class Service {
       deviceAllocator:this.deviceAllocator,
       executeCode,reservation,environmentSignature:this.buildId,
       onCleanupFailure:(id,session)=>this.cleanupSessions.set(id,session),
-      trafficFactory: (...args) => args[2].platform==='android'?new GoTrafficProvider(...args):undefined,
+      trafficFactory: (...args) => args[2].platform==='android'||args[4].networkRoute?new GoTrafficProvider(...args):undefined,
       secretResolver: (name, selectedProject) => selectedProject.secretEnv[name] ? process.env[selectedProject.secretEnv[name]!] : undefined,
       model: this.modelFactory(project, profile),
     }).run(spec, project, plan, scenario, baseline);
@@ -411,7 +411,7 @@ export class Service {
         try{return await executeSuite({allocate:(criteria,signal,timeoutMs)=>this.devicePool.reserve(this.store,criteria,{signal,timeoutMs}),call:<T>(method:string,input?:unknown)=>this.dispatch(method,input) as Promise<T>,executeCode:(input,execute,signal,reservation)=>this.executeRun(input,false,execute,AbortSignal.any([controller.signal,signal]),reservation)},value.config,value.selection,controller.signal);}
         finally{this.activeOperations.delete(operationId);}
       }
-      case 'device.operations': {const value=z.object({deviceId:z.string().optional()}).strict().parse(input);const devices=await this.deviceAllocator.list();return devices.filter(device=>!value.deviceId||device.id===value.deviceId).map(device=>({device,operations:[...describeApplicationOperations(device),...describeSystemOperations(device)],actions:describeActions(device)}));}
+      case 'device.operations': {const value=z.object({deviceId:z.string().optional()}).strict().parse(input);const devices=await this.deviceAllocator.list();return devices.filter(device=>!value.deviceId||device.id===value.deviceId).map(device=>({device,capabilities:{...deviceCapabilities(device),network:networkCapabilities(device)},operations:[...describeApplicationOperations(device),...describeSystemOperations(device)],actions:describeActions(device)}));}
       case 'device.execute': return this.deviceOperation(input);
       case 'service.info': return {product: {name: 'Vela', apiVersion: 1, profiles: this.profiles.list()}};
       case 'workspace.state': return this.state();

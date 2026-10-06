@@ -83,12 +83,18 @@ Device 拥有发现、`LocalDeviceAllocator`、独占租约和 `Driver`。Driver
 
 图像流入口验证当前 WDA 会话令牌后才发送帧，构建清单绑定认证合同。经 `trackedDriver` 返回的 FrameSource 读取与关闭仍进入 DeviceSession 队列；流中断结束本次采集，下一次采集显式重开。Wright 根据帧数预算调整整个时间窗口内的采样间隔，并保留窗口末尾新帧。
 
+`FrameSourcePool` 为每个消费者发放 lease，共享当前 Driver 的唯一原生源；关闭时间窗只释放其 lease，最后一个消费者才关闭源，失败关闭保留待清理状态。`Recording` 构造没有副作用，资源在 start 前登记，Session.close 先 quiesce 再关闭设备队列并等待在途采集。后台快照和前台动作共用串行队列，后台采样不冒充前台未结束动作来阻断下个 case。编码与帧日志写入失败即使发生在 quiesce 后也保留为 partial。
+
+`AndroidRecording` 管理原生 screenrecord 的自动分段和精确 PID/命令核对；`FrameRecording` 管理 iOS WDA 连续帧与 Harmony UiTest 快照的 FFmpeg 编码。帧日志保存源序号、主机时间、尺寸和图像 hash，末帧保持明确标注。后两者共用同一实现，mode 保留 continuous/snapshot 的差异。被请求的录像未达到 complete 会让原本 passed 的 attempt 降为 inconclusive。
+
 所有目标动作绑定当前 observation。`elementId` 只是这次 observation 内的原生
 节点引用，不是公开 Locator。Wright 先用 Locator 在新观察上唯一定位，再把
 `observationId + elementId` 交给 Driver。Driver 会重新观察，并拒绝过期、歧义、
 不可见、禁用或跨 App 的目标。网络传输失败代表结果未知，调用方不会自动重放。
 
 容器滚动使用同一分层：Wright 的 `scroll_to` 解析 Locator 作用域或明确的 `container`，Device 只接收当前观察上的 `scroll + elementId + direction` 与可选距离比例。三端 Driver 在派发前重新定位容器，共用拖动区域计算，排除遮挡和嵌套滚动区域。目标/容器歧义、树不可用或前台改变时拒绝派发；每一次原生滚动都占用既有动作预算。自然语言探索、冻结计划与代码测试使用同一个滚动合同。横向与纵向使用对应轴；已找到但被裁切的目标根据真实边界做短距离修正，iOS 容器滚动在抬指前停留以避免惯性过冲。
+
+`set_checked` 的幂等语义属于 Wright：原生状态已满足时不派发，否则只执行一次 Device tap，并在剩余预算里验证状态。目标状态在原生派发前变化则拒绝，不用重复点击伪装稳定。Harmony 输入在键盘改变布局后核对同一原生 hash、字段 ID、前台与焦点，要求 UiTest 5.1.1.1+ 的 focus-only text，不保留旧坐标输入兼容路径。
 
 已确认完成的读取若明确报告 UI 过渡，Wright 可在最多 2 秒的重读窗口及当前执行预算内等待新观察；动作和失败的传输不重试。Worker 保留设备错误码、`dispatched:false` 与定位诊断，`test_operation_failed` 事件连接到对应观察；捕获异常不会从最终结果中删除失败。
 
@@ -107,7 +113,9 @@ Agent 回放的 App 身份必须含 `contentIdentity`。Android 核对完整安�
 
 `network.ProtocolProfile` 是业务扩展端口，拥有 Header metadata、业务 rule mode、业务 Patch Guard 和请求匹配。`network/providers/bilibili/` 实现 Bilibili 协议；Network Core 源文件中没有 Bilibili endpoint、Header 或广告字段。
 
-Product 层的 `GoTrafficProvider` 拥有 Network 子进程和 Android 代理租约，并在激活 Scene 时传入 Project 的 `profileId`。Wright 的 `trafficFactory` 根据设备返回 provider 或明确不可用，不再硬编码平台名称；内置组合根目前仍只实现 Android，用户请求未支持的网络采集会在动作前阻断。
+Product 层的 `GoTrafficProvider` 拥有 Network 子进程、Android 自动系统代理租约或三端显式 `Project.networkRoute`，并在激活 Scene 时传入 Project 的 `profileId`。Wright 的 `trafficFactory` 根据设备与路由返回 provider 或明确不可用；FixtureCompiler 不按平台拒绝 Scene。代码 `network` fixture 复用同一 case scope 和 VerdictEngine，不建立第二套协议 runner。
+
+`DeviceTunnel` 只拥有 Android/Harmony 新建的反向端口，与协议无关；创建前落盘、创建后读回，关闭/冷恢复核对原记录与当前映射，不替换既有映射。iOS 模拟器直接使用宿主 loopback，真机使用可达 IPv4 地址及显式 App/Wi-Fi 代理。LAN listener 要求至少 24 字符的环境凭据；Basic 代理认证在 capture 前校验并移除认证头。Network 管理 API 仍只监听 loopback。Product 组合网络能力到 doctor/设备目录，Device 能力目录不宣称代理或 Mock。
 
 ## `@vela/profile-bilibili`：独立业务包
 
@@ -181,9 +189,9 @@ Vela 的产品入口保持 `@vela/wright`；不照搬上游包布局，不把多
 
 `DeviceSession` 在资源使用前保存清理清单，成功关闭一项才移除该项；录像清理在启动前登记。Network Worker 已停止的证据与代理已恢复的证据分别记录。恢复时只有资源清单为空，或剩余 network 项能同时证明子进程已关闭和代理已恢复，才释放机器级锁；`released:false` 与 `unresolved` 明确表示设备仍不可复用。
 
-`OwnedNativeProcess` 在 spawn 前保存意图，记录 session、设备、宿主 PID 与实际 child PID；正常关闭等待 child 的 close 事件，并持久化完成证据。父资源先完成自己的收尾，底层子进程保留清理随后兜底执行；未确认 close 不释放租约。WDA、iproxy、Android 录像/日志进程与 iOS 模拟器录像使用这一合同。
+`OwnedNativeProcess` 在 spawn 前保存意图，记录 session、设备、宿主 PID 与实际 child PID；正常关闭等待 child 的 close 事件，并持久化完成证据。父资源先完成自己的收尾，底层子进程保留清理随后兜底执行；未确认 close 不释放租约。WDA、iproxy、Android 录像/日志进程与 FFmpeg 编码器使用这一合同。
 
-iOS WDA 冷恢复使用保存的单次认证 endpoint 请求 shutdown，并确认记录中的原生进程已经退出；不会根据磁盘中的 PID 发送信号。模拟器已验证 SIGKILL → 保留锁 → 认证 shutdown → 释放 → 重开。物理机 iproxy 若仍存活，继续保留未解决状态。Android 原生 MP4 录像保留设备时间戳，当前单段上限 180 秒；超过上限不作为完整窗口录像。已移除时长异常的原始 H.264 重封装链路。
+iOS WDA 冷恢复使用保存的单次认证 endpoint 请求 shutdown，并确认记录中的原生进程已经退出；不会根据磁盘中的 PID 发送信号。模拟器已验证 SIGKILL → 保留锁 → 认证 shutdown → 释放 → 重开。物理机 iproxy 若仍存活，继续保留未解决状态。Android 原生 MP4 录像保留设备时间戳，按命令的 180 秒上限自动续段并报告间隙；模拟器媒体 PTS 时长不保证与主机墙钟相同。已移除原始 H.264 重封装与独立 simctl 录像链路。
 
 当前不会自动杀掉归属不明的 WDA/录像/网络进程，也不会把一个新 Driver 的 close 当作旧 Driver 已关闭。仍活动的 Driver、未知子进程终止、未知端口分配、恢复流程本身中途死亡留下的 guard、损坏或缺失的清单，都会保留阻止状态，需要后续平台级核验。仅用于保护原子归属记录更新的短期 mutex 与设备资源租约区分处理。
 

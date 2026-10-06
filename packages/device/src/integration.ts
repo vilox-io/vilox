@@ -14,9 +14,13 @@ export {iosSimulatorRunnerStopped} from './ios-simulator.js';
 export {SUPPORTED_COLLECTOR_REVISION} from './android-tree.js';
 export {SessionQueue,DeviceSession} from './session.js';
 export {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
+export {DeviceTunnel,tunnelRoutes} from './tunnel.js';
 export {diffObservation,applyObservationDelta,type ObservationDelta} from './observation-diff.js';
 export {ApplicationRequestSchema,applicationOperation,installedApplications,UnsupportedDeviceOperation,type ApplicationRequest} from './applications.js';
 export {applicationOperations,describeApplicationOperations,parseApplicationCommand} from './operation-catalog.js';
 export {DevicePool,DeviceReservation} from './pool.js';
 
 export {DeviceOperationSchema,SystemRequestSchema,systemOperations,describeSystemOperations,deviceOperation,type SystemRequest,type BoundDeviceOperation} from './system-operations.js';
+
+export type {Recording,RecordingResult} from './recording.js';
+export {FrameRecording} from './frame-recording.js';

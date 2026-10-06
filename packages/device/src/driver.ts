@@ -3,6 +3,7 @@ import type {AppLogOptions,AppLogCapture} from './app-logs.js';
 import type {WebViewAction} from './webview.js';
 import type {Action,Device,Observation,CaptureSink} from './contracts.js';
 import type {DeviceFrameSource} from './frames.js';
+import type {Recording} from './recording.js';
 
 /** The only platform boundary Vela's automation core uses. */
 export interface Driver{
@@ -16,6 +17,7 @@ export interface Driver{
   diagnoseForeground?(expectedAppId:string,since:string):Promise<Record<string,unknown>>;
   appIdentity?(appId:string,options?:{strong?:boolean}):Promise<Record<string,unknown>>;
   foreground?():Promise<{appId:string}>;
+  openTunnel?(hostPort:number,devicePort:number):Promise<{address:string;close():Promise<void>}>;
   system?(request:SystemRequest):Promise<unknown>;
   terminate?(appId:string):Promise<void>;
   launch(appId:string,coldStart?:boolean):Promise<void|{mode:'reused'|'activated'|'restarted'}>;
@@ -24,6 +26,6 @@ export interface Driver{
   act(action:Action,observed:Observation):Promise<void>;
   reconnect?(appId:string):Promise<void>;
   close?():Promise<void>;
-  startCapture(sink:CaptureSink,runId:string):Promise<()=>Promise<string[]>>;
+  createRecording(sink:CaptureSink,runId:string):Recording;
 }
 export {ActionRejectedError} from './errors.js';

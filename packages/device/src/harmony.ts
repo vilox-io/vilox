@@ -1,3 +1,5 @@
+import {FrameSourcePool} from './frames.js';
+import {FrameRecording} from './frame-recording.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,linuxAppLogIdentity,harmonyAppLogWindow,type AppLogOptions} from './app-logs.js';
 import {hdcPath,harmonyShell} from './harmony-transport.js';
 import {HarmonyCliControl} from './harmony-cli-control.js';
@@ -7,12 +9,14 @@ import {ActionSchema,type Device,type Element,type Observation,type Action,type 
 import {ActionRejectedError,ObservationUnavailableError} from './errors.js';
 import {resolveScroll} from './scroll.js';
 import {gestureTarget,harmonyKeys} from './gestures.js';
+import {DeviceTunnel} from './tunnel.js';
+import type {DeviceOwnership} from './native-process.js';
 import {resolveFresh} from './target.js';
 import {targetRect} from './viewport.js';
 import {roleFor} from './roles.js';
 import {sameTargetRegion} from './pixels.js';
 import {id} from './identity.js';
-import {SnapshotFrameSource,type DeviceFrameSource} from './frames.js';
+import {SnapshotFrameSource} from './frames.js';
 const bool=(value:unknown)=>value===true||value==='true'||value===1||value==='1';
 const optionalBool=(value:unknown):boolean|undefined=>value===true||value==='true'||value===1||value==='1'?true:value===false||value==='false'||value===0||value==='0'?false:undefined;
 const bounds=(value:unknown):[number,number,number,number]|undefined=>{const match=typeof value==='string'?/^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(value):null;if(!match)return;return match.slice(1).map(Number) as [number,number,number,number];};
@@ -43,14 +47,15 @@ export function harmonyEntry(output:string,appId:string){
 }
 export class HarmonyDriver implements Driver {
  readonly validatesCurrentContext=true as const;
- readonly recordingSupported=false;
- private control:HarmonyControl;private frameSource?:DeviceFrameSource;
- constructor(readonly device:Device,private controlFactory:(device:Device)=>HarmonyControl=defaultHarmonyControl){
+ readonly recordingSupported=true;
+ private control:HarmonyControl;private frameSources=new FrameSourcePool();
+ constructor(readonly device:Device,private controlFactory:(device:Device)=>HarmonyControl=defaultHarmonyControl,private ownership?:DeviceOwnership){
   this.control=controlFactory(device);
  }
  async prepare(){await this.control.ready();}
+ openTunnel(hostPort:number,devicePort:number){return DeviceTunnel.open(this.device,hostPort,devicePort,this.ownership);}
  async foreground(){await this.control.ready();return{appId:harmonyTree(await this.control.tree()).appId};}
- async close(){const errors:unknown[]=[];if(this.frameSource)try{await this.frameSource.close();}catch(error){errors.push(error);}try{await this.control.close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Harmony driver cleanup failed');}
+ async close(){const errors:unknown[]=[];try{await this.frameSources.close();}catch(error){errors.push(error);}try{await this.control.close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Harmony driver cleanup failed');}
  async reconnect(appId:string){await this.close();this.control=this.controlFactory(this.device);await this.launch(appId);}
  private shell(args:string[],timeout?:number){return harmonyShell(this.device.id,args,timeout);}
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
@@ -98,9 +103,8 @@ export class HarmonyDriver implements Driver {
   return{...tree,elements:semantic?tree.elements:[],treeComplete:semantic&&tree.treeComplete===true,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:semantic?JSON.stringify({elements:tree.elements}):'',treeFormat:'json',treeSource:this.control.source,treeScope:semantic?'visible-merged-windows':'screenshot-only',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
  }
  async openFrameSource(){
-  if(this.frameSource)throw new ActionRejectedError('A Harmony frame source is already owned by this driver');
-  let source:SnapshotFrameSource;source=new SnapshotFrameSource(this.device.id,'harmony-uitest-snapshot',async()=>{const observation=await this.observe({screenshot:true,tree:false});if(!observation.screenshot)throw new ObservationUnavailableError('Harmony screenshot changed during capture');return{bytes:Buffer.from(observation.screenshot,'base64'),mimeType:'image/png'};},{onClose:()=>{if(this.frameSource===source)this.frameSource=undefined;}});this.frameSource=source;
-  try{await source.next({timeoutMs:5000});return source;}catch(error){try{await source.close();}catch(cleanup){throw new AggregateError([error,cleanup],'Harmony frame source startup and cleanup failed');}throw error;}
+
+  return this.frameSources.open(()=>new SnapshotFrameSource(this.device.id,'harmony-uitest-snapshot',async()=>{const observation=await this.observe({screenshot:true,tree:false});if(!observation.screenshot)throw new ObservationUnavailableError('Screenshot changed during capture');return{bytes:Buffer.from(observation.screenshot,'base64'),mimeType:'image/png'};}));
  }
  private async fill(target:Element,fresh:Observation,text:string,sensitive=false){
   if(sensitive)throw new ActionRejectedError('Harmony sensitive fill is unsupported until a native secret input contract is available');
@@ -128,6 +132,7 @@ export class HarmonyDriver implements Driver {
   if(action.type==='switch_context'){if(fresh.appId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');return;}
   if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('App or display geometry changed');
   if(action.type==='scroll')action=resolveScroll(action,observed,fresh);
+  if(action.type==='background'){const receipt=await this.shell(['uitest','uiInput','keyEvent','Home']);if(/\[Fail\]|Error:/.test(receipt))throw new Error('Harmony home transition failed');await new Promise(resolve=>setTimeout(resolve,action.milliseconds));await this.launch(observed.appId,false);if((await this.foreground()).appId!==observed.appId)throw new Error('Harmony did not restore the expected App');return;}
   if(action.type==='pinch')throw new ActionRejectedError('Harmony UiTest CLI does not expose a pinch operation');
   if(action.type==='press'){const output=await this.shell(['uitest','uiInput','keyEvent',harmonyKeys[action.key]]);if(/^\s*(?:\[Fail\]|Error:|Failed\b|Missing parameter\b)/im.test(output))throw new Error('Harmony key input failed');return;}
   if(action.type==='drag'){const from=gestureTarget(action.elementId,observed,fresh),to=gestureTarget(action.targetId,observed,fresh),velocity=Math.round(Math.hypot(to.x-from.x,to.y-from.y)*1000/action.durationMs);if(velocity<200||velocity>40000)throw new ActionRejectedError('Drag duration is unsupported for this distance');const output=await this.shell(['uitest','uiInput','drag',...[from.x,from.y,to.x,to.y,velocity].map(value=>String(Math.round(value)))]);if(/^\s*(?:\[Fail\]|Error:|Failed\b|Missing parameter\b)/im.test(output))throw new Error('Harmony drag failed');return;}
@@ -155,12 +160,10 @@ export class HarmonyDriver implements Driver {
   }else if(action.type==='open_url'){
    const out=await this.shell(['aa','start','-b',fresh.appId,'-U',action.url]);
    if(!/start ability successfully/.test(out))throw Error('URL launch failed: '+out);
-  }else throw new ActionRejectedError('Harmony background transition is not supported');
+  }else throw new ActionRejectedError('Unsupported Harmony action');
  }
- async startCapture(sink:CaptureSink,runId:string):Promise<()=>Promise<string[]>>{
-  await sink.event(runId,'capture_warning',{message:'Harmony video/log recording is unavailable; snapshots and action receipts remain available',evidenceMissing:'video'});
-  throw new ActionRejectedError('Harmony video recording is unavailable; screenshots and action receipts remain available');
- }
+ createRecording(sink:CaptureSink,runId:string){return new FrameRecording(sink,runId,()=>this.openFrameSource(),this.ownership);}
+
 }
 
 function defaultHarmonyControl(device:Device):HarmonyControl{return new HarmonyCliControl(device.id);}

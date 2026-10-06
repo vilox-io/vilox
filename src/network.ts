@@ -2,6 +2,7 @@ import {parseExactJSON} from '@vela/wright';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import {isIP} from 'node:net';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +35,7 @@ async function macSystemProxyEnv(){
 type WorkerInfo={proxy:string;admin:string;ca:string};
 type SpawnWorker=(binary:string,args:string[],options:Parameters<typeof spawn>[2])=>ChildProcess;
 export interface NetworkWorkerOptions {
+  proxy?:{host:string;port:number;token?:string};
   spawn?:SpawnWorker;
   binary?:string;
   args?:string[];
@@ -57,8 +59,9 @@ const workerInfo=(value:unknown):WorkerInfo=>{
   const v=value as Record<string,unknown>;
   const address=(key:string)=>{
     const raw=v[key];
-    if(typeof raw!=='string'||raw.length>128||!/^(?:127\.0\.0\.1|\[::1\]):[1-9]\d{0,4}$/.test(raw)||Number(raw.slice(raw.lastIndexOf(':')+1))>65535)throw new Error(`Network worker readiness has invalid ${key}`);
-    return raw;
+    const match=typeof raw==='string'?/^(\d+\.\d+\.\d+\.\d+|\[::1\]):([1-9]\d{0,4})$/.exec(raw):undefined;
+    if(!match||Number(match[2])>65535||!isIP(match[1]==='[::1]'?'::1':match[1]!)||key==='admin'&&!['127.0.0.1','[::1]'].includes(match[1]!))throw new Error(`Network worker readiness has invalid ${key}`);
+    return raw as string;
   };
   const ca=v.ca;
   if(typeof ca!=='string'||!ca||ca.length>4096||/[\r\n\0]/.test(ca))throw new Error('Network worker readiness has invalid ca');
@@ -91,10 +94,10 @@ export class NetworkWorker {
 
   private async launch(generation:number):Promise<WorkerInfo>{
     const binary=this.options.binary??process.env.VELA_NETWORK_BINARY??path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/vela-network');
-    const args=this.options.args??['--data',this.store.file('network'),...(this.runId?['--archive',this.store.file('artifacts',this.runId,'network')]:[])];
+    const args=this.options.args??['--data',this.store.file('network'),...(this.options.proxy?['--proxy',`${this.options.proxy.host}:${this.options.proxy.port}`]:[]),...(this.runId?['--archive',this.store.file('artifacts',this.runId,'network')]:[])];
     const upstreamEnv=await (this.options.upstreamEnv??macSystemProxyEnv)();
     if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled before spawn');
-    const child=(this.options.spawn??spawn)(binary,args,{env:{...process.env,...upstreamEnv,VELA_NETWORK_TOKEN:this.token},stdio:['ignore','pipe','pipe']});
+    const child=(this.options.spawn??spawn)(binary,args,{env:{...process.env,...upstreamEnv,VELA_NETWORK_TOKEN:this.token,VELA_PROXY_TOKEN:this.options.proxy?.token??''},stdio:['ignore','pipe','pipe']});
     let resolveClose!:()=>void;
     const owned:OwnedChild={child,generation,closed:false,closePromise:new Promise<void>(resolve=>{resolveClose=resolve;}),resolveClose:()=>resolveClose()};
     this.owned=owned;child.stderr?.resume();
@@ -109,6 +112,8 @@ export class NetworkWorker {
 
     try{
       const info=await this.readiness(owned);
+      if(!this.options.proxy&&!/^(?:127\.0\.0\.1|\[::1\]):/.test(info.proxy))throw new Error('An external proxy address was not requested');
+      if(this.options.proxy&&info.proxy!==`${this.options.proxy.host}:${this.options.proxy.port}`)throw new Error('Network worker bound a different proxy route');
       if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled during readiness');
       this.info=info;
       return info;

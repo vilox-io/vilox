@@ -22,7 +22,7 @@ class MockDriver implements Driver {
   async act(action:Action){this.active++;this.peak=Math.max(this.peak,this.active);try{this.onAct?.();await this.pause;await new Promise(r=>setTimeout(r,10));this.actions++;if(this.failAction)throw new Error('Transport outcome unknown');if(action.type==='back')this.backs++;else this.done=true;}finally{this.active--;}}
   async openFrameSource(){let sequence=0,current:any,closed=false;const pixels=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII=','base64');return{deviceId:this.device.id,source:'fixture-snapshot',mode:'snapshot' as const,latest:()=>closed?undefined:current,next:async(request:any={})=>{if(closed)throw Error('closed');if(current&&current.sequence>(request.afterSequence??0))return current;current={sequence:++sequence,receivedAt:new Date(Date.now()+sequence).toISOString(),mimeType:'image/png' as const,bytes:pixels};return current;},close:async()=>{closed=true;current=undefined;}};}
   async close(){this.closed++;if(this.failClose)throw new Error('Native process still alive');}
-  async startCapture(){return async()=>[];}
+  createRecording(){return{start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})};}
 }
 async function fixture(modelFactory?:()=>WrightModel){
   const root=await mkdtemp(path.join(os.tmpdir(),'vela-foundation-')),driver=new MockDriver();let releases=0;
@@ -62,7 +62,7 @@ await test('authored value, soft and polling assertions share the final report a
 await test('unsupported recording is rejected without creating an orphan cleanup resource',async()=>{
  const f=await fixture();let captures=0;
  try{
-  Object.defineProperty(f.driver,'recordingSupported',{value:false});f.driver.startCapture=async()=>{captures++;throw Error('must not start');};
+  Object.defineProperty(f.driver,'recordingSupported',{value:false});f.driver.createRecording=()=>{captures++;throw Error('must not start');};
   const config=await codeConfig(f.root,`test('requires video',async({screen})=>{await screen.getByTestId('next').tap();});`);
   await writeFile(config,(await readFile(config,'utf8')).replace("name:'fixture',project:","name:'fixture',captureVideo:true,project:"));
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'inconclusive');assert.equal(captures,0);assert.equal(f.driver.actions,0);assert.equal(f.releases(),1);assert.equal(result.report.tests[0]!.attempts[0]!.cleanup,'complete');
@@ -284,7 +284,7 @@ await test('code-suite action budgets apply to each test rather than being consu
 await test('fully parallel independent cases reserve different matching devices from one target',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-parallel-')),store=new Store(root),held=new Set<string>();let peak=0;
  const devices=[{...device,id:'parallel-one'},{...device,id:'parallel-two'}];
- const service=new Service(store,{profilePlugins:[],deviceAllocator:{list:async()=>devices,open:selected=>{const observed=new MockDriver();return{device:selected,appIdentity:async()=>({appId:'dev.example'}),launch:async()=>{await new Promise(resolve=>setTimeout(resolve,100));},observe:async()=>({...await observed.observe(),deviceId:selected.id}),act:async()=>{},close:async()=>{},startCapture:async()=>async()=>[]};},acquire:async(_store,id)=>{held.add(id);peak=Math.max(peak,held.size);return async()=>{held.delete(id);};}}});await service.init();
+ const service=new Service(store,{profilePlugins:[],deviceAllocator:{list:async()=>devices,open:selected=>{const observed=new MockDriver();return{device:selected,appIdentity:async()=>({appId:'dev.example'}),launch:async()=>{await new Promise(resolve=>setTimeout(resolve,100));},observe:async()=>({...await observed.observe(),deviceId:selected.id}),act:async()=>{},close:async()=>{},createRecording:()=>({start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})})};},acquire:async(_store,id)=>{held.add(id);peak=Math.max(peak,held.size);return async()=>{held.delete(id);};}}});await service.init();
  try{
   const config=await codeConfig(root,`for(const name of ['first','second'])test(name,async({screen})=>{await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});`);
   await writeFile(config,(await readFile(config,'utf8')).replace('workers:1','workers:2,fullyParallel:true'));

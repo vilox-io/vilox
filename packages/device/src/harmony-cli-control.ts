@@ -19,8 +19,7 @@ export class HarmonyCliControl implements HarmonyControl {
     const version=(await this.shell(this.serial,['uitest','--version'],5000)).trim();
     if(!/^\d+\.\d+\.\d+\.\d+$/.test(version))throw Error('Harmony UiTest CLI is unavailable: '+version.slice(0,160));
     // The official release history introduces focus-only `text` in 5.1.1.1.
-    // Older documented CLIs retain coordinate input; never retry a failed input
-    // by switching commands after clearing or typing has started.
+    // Focused input is the required contract; no coordinate input fallback.
     const parts=version.split('.').map(Number),minimum=[5,1,1,1],first=parts.findIndex((part,index)=>part!==minimum[index]);
     if(parts.some(part=>!Number.isSafeInteger(part)))throw Error('Harmony UiTest CLI is unavailable: '+version.slice(0,160));
     this.focusedTextSupported=first<0||parts[first]!>minimum[first]!;
@@ -63,7 +62,8 @@ export class HarmonyCliControl implements HarmonyControl {
       if(found.length>1||found[0]?.attrs.enabled==='false')throw new ActionRejectedError('Harmony input field is ambiguous or disabled in the focused App window');
       if(found.length===0){if(Date.now()>=deadline)throw new ActionRejectedError('Harmony focused App window did not settle before typing');await new Promise(resolve=>setTimeout(resolve,80));continue;}
       const attrs=found[0]!.attrs,match=/^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(String(attrs.bounds??''));
-      if(!match||match.slice(1).some((value,index)=>Math.abs(Number(value)-target.bounds[index]!)>=4))throw new ActionRejectedError('Harmony input field moved before typing');
+      if(!match||Number(match[3])<=Number(match[1])||Number(match[4])<=Number(match[2])||attrs.visible==='false')throw new ActionRejectedError('Harmony focused field has no visible bounds');
+      if(!attrs.hashcode||attrs.hashcode!==target.nativeId)throw new ActionRejectedError('Harmony input field identity changed after focus');
       if(attrs.focused==='true'&&(expectedText===undefined||attrs.text===expectedText))return attrs;
       if(Date.now()>=deadline)throw new ActionRejectedError('Harmony input focus or clearing did not settle before the deadline');
       // UiTest can acknowledge the click before ArkUI commits focus. Observe only;
@@ -72,8 +72,9 @@ export class HarmonyCliControl implements HarmonyControl {
     }
   }
   async inputText(target:Element,x:number,y:number,text:string){
-    if(!target.resourceId||!target.packageName)throw new ActionRejectedError('Harmony CLI input requires a stable field ID');
+    if(!target.resourceId||!target.packageName||!target.nativeId)throw new ActionRejectedError('Harmony CLI input requires stable field and native IDs');
     if(this.focusedTextSupported===undefined)await this.ready();
+    if(!this.focusedTextSupported)throw new ActionRejectedError('Focused input requires UiTest 5.1.1.1 or newer');
     // Coordinate focus is followed by native identity and bounds checks.
     // Clearing requires another check; the driver verifies the final value.
     await this.input(['click',String(x),String(y)]);
@@ -89,7 +90,7 @@ export class HarmonyCliControl implements HarmonyControl {
       }
       // Official `text` writes to the verified focused field. Coordinate
       // `inputText` would click it again and wait another fixed 500 ms.
-      if(text)await this.input(this.focusedTextSupported?['text',text]:['inputText',String(x),String(y),text]);
+      if(text)await this.input(['text',text]);
     }catch(error){
       // Even the focus click was dispatched. A later guard failure cannot be
       // reported as a pre-dispatch rejection or safely replayed by the caller.

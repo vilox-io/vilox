@@ -22,6 +22,24 @@ export interface DeviceFrameSource {
   close():Promise<void>;
 }
 
+/** Consumers share one native source; closing a timeline must not stop an active recording. */
+export class FrameSourcePool {
+ private source?:DeviceFrameSource;private opening?:Promise<DeviceFrameSource>;private epoch=0;
+ private closing?:Promise<void>;private closeFailed=false;
+ private readonly leases=new Set<{closed:boolean}>();
+ async open(factory:()=>Promise<DeviceFrameSource>|DeviceFrameSource):Promise<DeviceFrameSource>{
+  if(this.closing||this.closeFailed)throw new Error('Frame source cleanup is not complete');
+  const epoch=this.epoch;
+  const pending=this.opening??=Promise.resolve().then(factory);
+  let source:DeviceFrameSource;try{source=await pending;}catch(error){if(this.opening===pending)this.opening=undefined;throw error;}
+  if(epoch!==this.epoch){await this.closing;throw new Error('Frame source closed during startup');}
+  this.source=source;const lease={closed:false};this.leases.add(lease);
+  return{deviceId:source.deviceId,source:source.source,mode:source.mode,latest:()=>lease.closed?undefined:source.latest(),next:request=>lease.closed?Promise.reject(new Error('Frame source lease closed')):source.next(request),close:async()=>{if(lease.closed)return;lease.closed=true;this.leases.delete(lease);if(!this.leases.size)await this.close();}};
+ }
+ close(){if(this.closing)return this.closing;const closing=this.finishClose();this.closing=closing;void closing.then(()=>{this.closing=undefined;},()=>{this.closing=undefined;this.closeFailed=true;});return closing;}
+ private async finishClose(){this.epoch++;for(const lease of this.leases)lease.closed=true;this.leases.clear();const source=this.source??await this.opening?.catch(()=>undefined);await source?.close();this.source=undefined;this.opening=undefined;this.closeFailed=false;}
+}
+
 interface SnapshotFrameSourceDependencies {
   now?:()=>number;
   onClose?:()=>void;

@@ -24,7 +24,9 @@ await row.scrollIntoViewIfNeeded({timeoutMs: 60000, maxSwipes: 12});
 await expect(row).toBeVisible();
 ```
 
-`scrollIntoViewIfNeeded` 从 Locator 作用域、目标祖先或唯一滚动区域确定容器，也接受显式 `{container: list}`。多容器、重复目标、不可读的树不会变成屏幕中线滑动。方向 `up/down` 表示手指滑动方向；操作时限最多 120000 ms，每次滑动仍受 case 动作预算约束。容器可能复用列表节点，每次派发前都会重新核对身份和可用区域。
+`scrollIntoViewIfNeeded` 从 Locator 作用域、目标祖先或唯一滚动区域确定容器，也接受显式 `{container: list}`。多容器、重复目标、不可读的树不会变成屏幕中线滑动。方向 `up/down/left/right` 表示手指滑动方向；操作时限最多 120000 ms，每次滑动仍受 case 动作预算约束。容器可能复用列表节点，每次派发前都会重新核对身份和可用区域。
+
+`count()`、`all()` 和 `allTextContents()` 读取当前观察中的匹配集合，不代表整个懒加载列表的总数。精确数量断言和不存在断言仍要求足够的采集完整性。`check()`、`uncheck()` 和 `setChecked(boolean)` 要求原生可勾选状态；已达目标时不点击，否则只派发一次 tap 后核对状态，失败不再次切换。`device.background(ms)` 将当前 App 放到后台后恢复，并核对前台 App。
 
 ```sh
 npm run build -w @vela/wright
@@ -132,3 +134,20 @@ test('带证据的流程', async ({screen, testInfo}) => {
 `evaluateSuite(report, manifest)` 使用 `{name, sourceHash, cases: [{id, target, expected: 'passed' | 'failed'}]}` 作为独立 ground truth。源码 hash 和用例覆盖必须完全匹配。结果包含 false pass / false failure / abstention、每用例延迟和所有尝试的模型用量；价格未提供时成本为 null。
 
 `device.execute({operation: 'apps.info', appId: 'dev.vela.demo'})` 等原生操作使用当前测试已持有的设备会话，输入不需要 deviceId；不会另开租约。修改类操作计入动作预算、使当前观察与 replay 环境失效；未知结果停止后续动作。可选操作仍受 Device 操作目录的原生能力限制。
+
+### UI 与协议共同断言
+
+代码测试的 `network` fixture 使用同一用例的网络证据和 VerdictEngine：
+
+```ts
+test('提交后 UI 与协议一致', async ({screen, network}) => {
+  await screen.getByTestId('submit').tap();
+  await expect(screen.getByText('Saved')).toBeVisible();
+  await network.expectResponse('api.example.com/save', '/status', 'saved');
+  await network.expectRequest('api.example.com/save', '/name', 'Vela');
+  await network.expectCount('api.example.com/save', 1);
+  await network.expectMock('save-result');
+});
+```
+
+字段路径为 JSON Pointer；`expectCount` 可指定 equals/gte/lte，`expectMock` 要求至少指定次数。启用 `captureNetwork`，按需选择冻结 Scenario；每个 case 从 App 启动前的新基线读取流量，不能使用上一 case 的命中。Product 的三端代理接入条件见产品文档的网络路由合同；所需请求或 Mock 缺失不会被当作成功，数量为零只说明该采集窗口里没有记录，不能证明 App 的全部流量经过代理。

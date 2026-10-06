@@ -19,7 +19,7 @@ class BudgetDriver implements Driver{
  async observe():Promise<Observation>{this.observations++;await this.observeGate;return{id:'frame_'+ ++this.sequence,deviceId:device.id,appId:project.appId,at:new Date().toISOString(),width:100,height:100,tree:'{}',treeComplete:true,elements:[{id:'label',text:'Ready',description:'',resourceId:'ready',className:'Text',visible:true,enabled:true,clickable:false,bounds:[0,0,50,50]}]};}
  async act(){this.actions++;}
  async close(){this.closes++;await this.closeGate;if(this.closeDelay)await pause(this.closeDelay);}
- async startCapture(){return async()=>[];}
+ createRecording(){return{start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})};}
 }
 async function fixture(){const root=await mkdtemp(path.join(os.tmpdir(),'vela-budgets-')),store=new Store(root);await store.init();const driver=new BudgetDriver();let held=false,releases=0;const allocator:DeviceAllocator={list:async()=>[device],open:()=>driver,acquire:async()=>{if(held)throw new DeviceBusyError('held');held=true;return async()=>{held=false;releases++;};}};return{root,store,driver,allocator,held:()=>held,releases:()=>releases,close:async()=>{store.close();await rm(root,{recursive:true,force:true});}};}
 function plan(actions:StepAction[]):TestPlan{return TestPlanSchema.parse({id:'plan',requestId:'request',projectId:project.id,project:{appId:project.appId,platform:'android'},title:'Budget cases',sourceHash:'b'.repeat(64),createdAt:new Date().toISOString(),cases:actions.map((action,i)=>({id:'case_'+i,title:'Case '+i,goal:'Ready',steps:[{id:'step',title:'Step',action}],checks:[{id:'ready',kind:'foreground',description:'App foreground',expected:project.appId}]}))});}

@@ -40,6 +40,7 @@ export class DeviceSession {
   private readonly queue=new SessionQueue();
   private readonly resources=new Map<string,()=>Promise<void>>();
   private readonly references=new Map<string,string>();
+  private readonly quiescence=new Map<string,()=>void>();
   private admitted=0;
   private tracked?:Driver;
   private constructor(readonly driver:Driver,private readonly release:()=>Promise<void>,private readonly store:DeviceLeaseStore,readonly id:string,private readonly nativeProcesses:Map<string,()=>Promise<void>>){
@@ -50,7 +51,7 @@ export class DeviceSession {
     const sessionId=claim?.sessionId??id('session'),release=claim?.release??await allocator.acquire(store,device.id,sessionId,options.signal);
     if(options.signal?.aborted){await release();throw options.signal.reason;}
     let session:DeviceSession|undefined;const nativeProcesses=new Map<string,()=>Promise<void>>();
-    try{session=new DeviceSession(allocator.open(device,{store,sessionId,deviceId:device.id,retainProcess:async(reference,cleanup)=>{nativeProcesses.set(reference,cleanup);if(!session)throw new Error('Device owner is not initialized');await session.persist();}}),release,store,sessionId,nativeProcesses);await session.persist();return session;}
+    try{session=new DeviceSession(allocator.open(device,{store,sessionId,deviceId:device.id,retainProcess:async(reference,cleanup)=>{nativeProcesses.set(reference,cleanup);if(!session)throw new Error('Device owner is not initialized');await session.persist();},retainResource:async(name,cleanup,reference)=>{if(!session)throw new Error('Device owner is not initialized');await session.addCleanup(name,cleanup,reference);},schedule:operation=>{if(!session)throw new Error('Device owner is not initialized');return session.queue.run(operation);}}),release,store,sessionId,nativeProcesses);await session.persist();return session;}
     catch(error){if(session)await session.close();else await release();throw error;}
   }
   get ownership():DeviceOwnership{return{store:this.store,sessionId:this.id,deviceId:this.driver.device.id,retainProcess:async(reference,cleanup)=>{this.nativeProcesses.set(reference,cleanup);await this.persist();}};}
@@ -58,6 +59,10 @@ export class DeviceSession {
   /** Root calls are queued; the native method keeps its original receiver so nested calls do not queue recursively. */
   get trackedDriver():Driver{return this.tracked??=new Proxy(this.driver,{get:(target,key)=>{
     const value=Reflect.get(target,key);
+    if(key==='createRecording'&&typeof value==='function')return(sink:import('./contracts.js').CaptureSink,runId:string)=>{
+      const recording:import('./recording.js').Recording=Reflect.apply(value,target,[sink,runId]);let registered=false;
+      return{start:()=>this.run(async()=>{if(!registered){await this.addCleanup('recording:'+runId,async()=>{await recording.stop();},runId,()=>recording.quiesce());registered=true;}await recording.start();}),quiesce:()=>recording.quiesce(),stop:()=>{recording.quiesce();return this.run(()=>recording.stop());}};
+    };
     if(key==='openFrameSource'&&typeof value==='function')return()=>this.run(async()=>{
       const source:DeviceFrameSource=await Reflect.apply(value,target,[]);
       return{
@@ -71,15 +76,16 @@ export class DeviceSession {
   }});}
   run<T>(operation:()=>Promise<T>){this.admitted++;return this.queue.run(operation).finally(()=>{this.admitted--;});}
   private persist(){return this.store.put('device-sessions',this.id,{id:this.id,device:this.driver.device,ownerPid:process.pid,resources:[...[...this.resources.keys()].map(name=>({name,reference:this.references.get(name)})),...[...this.nativeProcesses.keys()].map(reference=>({name:'native-process',reference}))],updatedAt:new Date().toISOString()});}
-  async addCleanup(name:string,cleanup:()=>Promise<void>,reference?:string){
+  async addCleanup(name:string,cleanup:()=>Promise<void>,reference?:string,quiesce?:()=>void){
     if(this.resources.has(name))throw new Error(`Resource already owned: ${name}`);
-    this.resources.set(name,cleanup);if(reference)this.references.set(name,reference);await this.persist();
+    this.resources.set(name,cleanup);if(quiesce)this.quiescence.set(name,quiesce);if(reference)this.references.set(name,reference);await this.persist();
   }
   close(options:{timeoutMs?:number}={}){
+    for(const quiesce of this.quiescence.values())quiesce();
     const closing=this.queue.close(async()=>{
       const errors:unknown[]=[];
       for(const [name,cleanup] of [...this.resources].reverse()){
-        try{await cleanup();this.resources.delete(name);await this.persist();}catch(error){errors.push(error);}
+        try{await cleanup();this.resources.delete(name);this.quiescence.delete(name);await this.persist();}catch(error){errors.push(error);}
       }
       for(const [reference,cleanup] of this.nativeProcesses)try{await cleanup();this.nativeProcesses.delete(reference);await this.persist();}catch(error){errors.push(error);}
       if(errors.length)throw new AggregateError(errors,'Device session cleanup incomplete; lease retained: '+errors.map(error=>error instanceof Error?error.message:String(error)).join('; '),{cause:errors[0]});

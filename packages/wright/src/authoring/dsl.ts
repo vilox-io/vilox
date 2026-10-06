@@ -13,7 +13,7 @@ import {applicationOperations,systemOperations,targetRect,cropPng} from '@vela/d
 
 export interface TestOptions {fixtures?:string[];id?:string;tags?:string[];dependsOn?:string[];platform?:Project['platform'];profileData?:unknown;skip?:string;only?:boolean}
 export interface AgentOptions {strategy?:'direct'|'planned';allowUnchangedRepeat?:boolean;maxModelCalls?:number;constraints?:string[];maxDecisions?:number;cache?:'strict'|'fallback'|'off'}
-export interface TestFixtures {workerInfo:WorkerInfo;screen:Screen;agent:AgentFixture;device:DeviceFixture;vars:Readonly<Record<string,string>>;signal:AbortSignal;testInfo:TestInfo}
+export interface TestFixtures {workerInfo:WorkerInfo;screen:Screen;agent:AgentFixture;device:DeviceFixture;network:NetworkFixture;vars:Readonly<Record<string,string>>;signal:AbortSignal;testInfo:TestInfo}
 export type TestBody<Fixtures=TestFixtures>=(fixtures:Fixtures)=>void|Promise<void>;
 interface Hook {body:TestBody<any>;fixtures:FixtureRegistry}
 interface Suite {title?:string;before:Hook[];after:Hook[]}
@@ -62,7 +62,7 @@ export async function collectDefinitions(root:string,load:()=>Promise<void>):Pro
   for(const definition of scope.definitions){if(ids.has(definition.testCase.id))throw new Error(`Duplicate test ID: ${definition.testCase.id}`);ids.add(definition.testCase.id);}
   return scope.definitions;
 }
-const builtinNames=new Set(['screen','agent','device','vars','signal','testInfo','workerInfo']);
+const builtinNames=new Set(['screen','agent','device','network','vars','signal','testInfo','workerInfo']);
 function createTest<Fixtures>(registry:FixtureRegistry):TestType<Fixtures>{
   const declare=((title:string,optionsOrBody:TestOptions|TestBody<Fixtures>,body?:TestBody<Fixtures>)=>{
     const scope=current(),options=typeof optionsOrBody==='function'?{}:optionsOrBody,callback=typeof optionsOrBody==='function'?optionsOrBody:body;
@@ -124,7 +124,7 @@ async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime
   };
   execution.getStore()!.runtime=live;
   const testInfo:TestInfo={id:definition.testCase.id,title:definition.testCase.title,source:definition.testCase.source,attach:(name,attachment)=>{if(!runtime.attach)throw new Error('Attachments are unavailable in this execution host');return runtime.attach(name,attachment);}};
-  const builtins:TestFixtures={workerInfo:workers.info,testInfo,screen:new Screen(live),device:new DeviceFixture(live),agent:new AgentFixture(live),vars:Object.freeze({...variables}),signal};
+  const builtins:TestFixtures={workerInfo:workers.info,testInfo,screen:new Screen(live),device:new DeviceFixture(live),network:new NetworkFixture(live),agent:new AgentFixture(live),vars:Object.freeze({...variables}),signal};
   let pool:FixturePool|undefined;const errors:unknown[]=[],cleanupErrors:unknown[]=[];
   const entered:Suite[]=[];let fixtures:Record<string,unknown>|undefined;
   try{
@@ -174,12 +174,15 @@ export class Locator{
   longPress(options:{timeoutMs?:number;durationMs?:number}={}){return this.runtime.action('Long press locator',{type:'long_press',selector:this.expression,timeoutMs:options.timeoutMs??5000,durationMs:options.durationMs??1500});}
   fill(text:string,options:{timeoutMs?:number}={}){return this.runtime.action('Fill locator',{type:'fill',selector:this.expression,timeoutMs:options.timeoutMs??5000,text});}
   clear(options:{timeoutMs?:number}={}){return this.fill('',options);}
+  setChecked(checked:boolean,options:{timeoutMs?:number}={}){return this.runtime.action('Set checked state',{type:'set_checked',selector:this.expression,checked,timeoutMs:options.timeoutMs??5000});}
+  check(options:{timeoutMs?:number}={}){return this.setChecked(true,options);}
+  uncheck(options:{timeoutMs?:number}={}){return this.setChecked(false,options);}
   pinch(scale:number,options:{timeoutMs?:number;durationMs?:number}={}){return this.runtime.action('Pinch locator',{type:'pinch',selector:this.expression,scale,durationMs:options.durationMs??500,timeoutMs:options.timeoutMs??5000});}
   dragTo(target:Locator,options:{timeoutMs?:number;durationMs?:number}={}){if(target.runtime!==this.runtime)throw new Error('Drag destination belongs to another test');return this.runtime.action('Drag locator',{type:'drag',selector:this.expression,target:target.expression,durationMs:options.durationMs??700,timeoutMs:options.timeoutMs??5000});}
   fillSecret(secretName:string,options:{timeoutMs?:number}={}){return this.runtime.action('Fill secret',{type:'fill_secret',selector:this.expression,timeoutMs:options.timeoutMs??5000,secretName});}
   waitFor(options:{timeoutMs?:number}={}){return this.runtime.action('Wait for locator',{type:'wait_for',selector:this.expression,timeoutMs:options.timeoutMs??5000});}
   scrollIntoViewIfNeeded(options:{timeoutMs?:number;maxSwipes?:number;direction?:'up'|'down'|'left'|'right';container?:Locator}={}){if(options.container&&options.container.runtime!==this.runtime)throw new Error('Scroll container belongs to another test runtime');return this.runtime.action('Scroll locator into view',{type:'scroll_to',selector:this.expression,container:options.container?.expression,timeoutMs:options.timeoutMs??10000,maxSwipes:options.maxSwipes??10,direction:options.direction??'up'});}
-  async count(){const observation=await this.runtime.observe();if(observation.treeError||observation.treeComplete!==true)throw new Error('Exact count requires a complete UI scope');return locateObservation(observation,this.expression).length;}
+  async count(){const observation=await this.runtime.observe();return locateObservation(observation,this.expression).length;}
   async textContent(){const observation=await this.runtime.observe(),matches=locateObservation(observation,this.expression);if(observation.treeError||matches.length!==1||matches[0]!.textAvailable===false)throw new Error('Text requires one readable element');return matches[0]!.text;}
   private async read(){const observation=await this.runtime.observe(),matches=locateObservation(observation,this.expression);if(matches.length>1)throw new Error('Locator is ambiguous');if(!matches.length&&observation.treeComplete!==true)throw new Error('Incomplete observation cannot prove Locator absence');return{observation,element:matches[0]};}
   async isVisible(){const {observation,element}=await this.read();return Boolean(element&&targetRect({...element,enabled:true},observation));}
@@ -220,7 +223,15 @@ class AgentFixture{constructor(private runtime:TestRuntime){}
     return schema.parse(await this.runtime.watch({instruction,schema:jsonSchema,durationMs:options.durationMs??2500,intervalMs:options.intervalMs??500,maxFrames:options.maxFrames??6}));
   }
   act(goal:string,options:AgentOptions={}){return this.runtime.action(`Agent: ${goal}`,{type:'agent',goal,constraints:options.constraints??[],maxDecisions:options.maxDecisions??12,strategy:options.strategy??'direct',allowUnchangedRepeat:options.allowUnchangedRepeat??false,maxModelCalls:options.maxModelCalls??24,cache:options.cache??'fallback'});}}
-class DeviceFixture{constructor(private runtime:TestRuntime){}execute(request:BoundDeviceOperation){if(!this.runtime.deviceOperation)throw new Error('Native device operations are unavailable in this test host');return this.runtime.deviceOperation(request);}press(key:import('@vela/device/protocol').Key){return this.runtime.action('Press key',{type:'press',key});}openUrl(url:string){return this.runtime.action('Open URL',{type:'open_url',url});}back(){return this.runtime.action('Back',{type:'back'});}wait(milliseconds:number){return this.runtime.action('Wait',{type:'wait',milliseconds});}swipe(direction:'up'|'down'){return this.runtime.action(`Swipe ${direction}`,{type:'swipe',fromX:.5,fromY:direction==='up'?.75:.25,toX:.5,toY:direction==='up'?.25:.75,durationMs:350});}observe(){return this.runtime.observe({scope:'device'});}}
+class NetworkFixture {
+ constructor(private runtime:TestRuntime){}
+ expectResponse(endpoint:string,field:string,expected:unknown){return this.field(endpoint,field,expected,'response');}
+ expectRequest(endpoint:string,field:string,expected:unknown){return this.field(endpoint,field,expected,'request');}
+ private field(endpoint:string,field:string,expected:unknown,direction:'request'|'response'){return this.runtime.check({kind:'network_field',description:`Network ${direction} ${endpoint} ${field}`,target:endpoint,field,expected,direction,operator:'equals',textSource:'either'});}
+ expectCount(endpoint:string,count:number,operator:'equals'|'gte'|'lte'='equals'){return this.runtime.check({kind:'network_count',description:`Network count ${endpoint}`,target:endpoint,field:'',expected:count,direction:'response',operator,textSource:'either'});}
+ expectMock(ruleId:string,count=1){return this.runtime.check({kind:'mock_hit',description:`Mock hit ${ruleId}`,target:ruleId,ruleId,field:'',expected:count,direction:'response',operator:'gte',textSource:'either'});}
+}
+class DeviceFixture{constructor(private runtime:TestRuntime){}background(milliseconds:number){return this.runtime.action('Background and resume App',{type:'background',milliseconds});}execute(request:BoundDeviceOperation){if(!this.runtime.deviceOperation)throw new Error('Native device operations are unavailable in this test host');return this.runtime.deviceOperation(request);}press(key:import('@vela/device/protocol').Key){return this.runtime.action('Press key',{type:'press',key});}openUrl(url:string){return this.runtime.action('Open URL',{type:'open_url',url});}back(){return this.runtime.action('Back',{type:'back'});}wait(milliseconds:number){return this.runtime.action('Wait',{type:'wait',milliseconds});}swipe(direction:'up'|'down'){return this.runtime.action(`Swipe ${direction}`,{type:'swipe',fromX:.5,fromY:direction==='up'?.75:.25,toX:.5,toY:direction==='up'?.25:.75,durationMs:350});}observe(){return this.runtime.observe({scope:'device'});}}
 interface ExpectOptions{timeoutMs?:number}
 class LocatorExpectation{
  constructor(private locator:Locator,private negated=false,private soft=false){}

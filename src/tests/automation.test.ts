@@ -28,7 +28,7 @@ class FakeDriver implements Driver {
   async act(action: Action) { this.acts++;this.actions.push(action); if (this.failAction) throw new Error('transport outcome unknown'); }
   async webview(_appId: string, action: any) { this.webviews.push(action); return action.type === 'list' ? {targets: [{id: 'runtime-target', title: 'fixture', url: 'https://example.test/page'}]} : {dispatched: true}; }
   async close() { this.closes++; }
-  async startCapture() { return async () => []; }
+  createRecording(){return{start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})};}
 }
 class FakeDevices implements DeviceAllocator {
   acquired = 0;
@@ -190,8 +190,8 @@ await test('network assertions are scoped to each case instead of reusing a prev
 await test('Harmony waits for observed focus after one acknowledged click without redispatching input',async()=>{
  const {HarmonyCliControl}=await import(process.cwd()+'/packages/device/dist/harmony-cli-control.js');
  let observations=0;const calls:string[][]=[];
- const target:any={resourceId:'input',packageName:'dev.vela.demo',className:'TextInput',text:'',bounds:[0,0,100,50]};
- const control=new HarmonyCliControl('fixture',async(_serial:string,args:string[])=>{if(args[1]==='--version')return'5.1.1.1';calls.push(args);return'';},async()=>Buffer.from(JSON.stringify({attributes:{bundleName:'dev.vela.demo',focused:++observations>=2?'true':'false'},children:[{attributes:{id:'input',type:'TextInput',focused:observations>=3?'true':'false',enabled:'true',text:'',bounds:'[0,0][100,50]'}}]})));
+ const target:any={nativeId:'window:field',resourceId:'input',packageName:'dev.vela.demo',className:'TextInput',text:'',bounds:[0,0,100,50]};
+ const control=new HarmonyCliControl('fixture',async(_serial:string,args:string[])=>{if(args[1]==='--version')return'5.1.1.1';calls.push(args);return'';},async()=>Buffer.from(JSON.stringify({attributes:{bundleName:'dev.vela.demo',focused:++observations>=2?'true':'false'},children:[{attributes:{hashcode:'window:field',id:'input',type:'TextInput',focused:observations>=3?'true':'false',enabled:'true',text:'',bounds:'[0,100][100,150]'}}]})));
  await control.inputText(target,10,10,'Vela');assert.equal(observations,3);assert.deepEqual(calls.map(args=>args[2]),['click','text']);
 });
 

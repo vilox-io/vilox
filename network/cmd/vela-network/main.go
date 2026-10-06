@@ -49,6 +49,10 @@ func main() {
 	fatal(s.SetArchive(*archive))
 	proxyListener, err := net.Listen("tcp", *proxyAddr)
 	fatal(err)
+	proxyToken := os.Getenv("VELA_PROXY_TOKEN")
+	if !proxyListener.Addr().(*net.TCPAddr).IP.IsLoopback() && len(proxyToken) < 24 {
+		fatal(fmt.Errorf("a non-loopback proxy requires VELA_PROXY_TOKEN with at least 24 characters"))
+	}
 	adminListener, err := net.Listen("tcp", *adminAddr)
 	fatal(err)
 	if !adminListener.Addr().(*net.TCPAddr).IP.IsLoopback() {
@@ -123,7 +127,7 @@ func main() {
 		}
 		mux.ServeHTTP(w, r)
 	}), ReadHeaderTimeout: 10 * time.Second}
-	proxy := &http.Server{Handler: s.Proxy, ReadHeaderTimeout: 15 * time.Second}
+	proxy := &http.Server{Handler: network.AuthenticatedProxy(s.Proxy, proxyToken), ReadHeaderTimeout: 15 * time.Second}
 	go func() {
 		if e := proxy.Serve(proxyListener); e != nil && e != http.ErrServerClosed {
 			fmt.Fprintln(os.Stderr, e)

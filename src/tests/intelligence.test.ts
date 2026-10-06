@@ -41,7 +41,7 @@ class FakeDriver implements Driver {
   async act(action: Action) { this.actions.push(action); }
   async close() { this.closed = true; }
   async appIdentity(appId: string) { return {appId, source: 'fixture',contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}}; }
-  async startCapture() { return async () => []; }
+  createRecording(){return{start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})};}
 }
 class FakeDevices implements DeviceAllocator {
   released = false;

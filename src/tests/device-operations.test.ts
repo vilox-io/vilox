@@ -157,7 +157,7 @@ await test('native Android frames bind image geometry and foreground identity wi
   for(const [failure,pattern] of [['geometry',/geometry mismatch/],['identity',/identity mismatch/],['protected',/SCREENSHOT_NATIVE_ERROR_6/],['truncated',/complete PNG/]] as const){mode=failure;await assert.rejects(driver.observe({tree:false}),pattern);}
   mode='transition';await assert.rejects(driver.observe({tree:false}),(error:any)=>error.code==='OBSERVATION_UNAVAILABLE'&&error.cause?.code==='SCREENSHOT_CONTEXT_CHANGED');
   assert.deepEqual(commands,['health',...Array(6).fill('screenshot')]);assert.deepEqual(shellCalls.map(args=>args[0]),['pm','settings']);
-  mode='valid';const streams=await Promise.allSettled([driver.openFrameSource(),driver.openFrameSource()]);assert.equal(streams.filter(result=>result.status==='fulfilled').length,1);assert.equal(streams.filter(result=>result.status==='rejected').length,1);
+  mode='valid';const streams=await Promise.allSettled([driver.openFrameSource(),driver.openFrameSource()]);assert.equal(streams.filter(result=>result.status==='fulfilled').length,2);for(const result of streams)if(result.status==='fulfilled')await result.value.close();
  }finally{await driver.close();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
 
@@ -179,4 +179,41 @@ await test('ARTEMIS semantics reach Locator, occlusion, model observations and r
  assert.equal(redactAndroidTree(JSON.stringify(raw),'json').includes(secret),false);
  assert.equal(redactAndroidTree(`<hierarchy><node password="true" text="${secret}" state-description="${secret}" error="${secret}"><node pane-title="${secret}"/></node></hierarchy>`,'xml').includes(secret),false);
  const before=observationFingerprint(observation),changed=structuredClone(observation);changed.elements.find((e:any)=>e.id===input.id).errorText='Invalid address';assert.notEqual(observationFingerprint(changed),before);
+});
+
+await test('shared frame leases preserve recording readers and retain failed source cleanup',async()=>{
+ const {FrameSourcePool}=await import('../../packages/device/dist/frames.js');let starts=0,closes=0,fail=true;
+ const pool=new FrameSourcePool(),factory=()=>{starts++;return{deviceId:'fixture',source:'fixture',mode:'continuous' as const,latest:()=>undefined,next:async()=>({sequence:1,receivedAt:new Date().toISOString(),mimeType:'image/png' as const,bytes:Buffer.alloc(0)}),close:async()=>{closes++;if(fail)throw Error('stream cleanup pending');}};};
+ const [recording,timeline]=await Promise.all([pool.open(factory),pool.open(factory)]);assert.equal(starts,1);await timeline.close();assert.equal(closes,0);await recording.next();
+ await assert.rejects(recording.close(),/pending/);await assert.rejects(pool.open(factory),/cleanup/);fail=false;await pool.close();assert.equal(closes,2);
+ await assert.rejects(recording.next(),/closed/);
+});
+
+await test('recording shutdown retains frame-write failures and missing ADB never creates unknown ownership',async()=>{
+ const {FrameRecording}=await import('../../packages/device/dist/frame-recording.js'),{AndroidRecording}=await import('../../packages/device/dist/android-recording.js');
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-recording-fault-')),previous=process.env.VELA_FFMPEG_PATH;
+ // The encoder fixture only acknowledges bytes; real decoding is checked by test:media.
+ const encoder=path.join(root,'encoder');await writeFile(encoder,"#!/usr/bin/env node\nconst fs=require('node:fs');process.stdin.resume();process.stdin.on('end',()=>fs.writeFileSync(process.argv.at(-1),Buffer.alloc(64)));\n",{mode:0o700});
+ process.env.VELA_FFMPEG_PATH=encoder;
+ const sink={file:(...parts:string[])=>path.join(root,...parts),event:async()=>{},blob:async(runId:string,name:string,data:string|Uint8Array)=>{const relative=path.join('artifacts',runId,name);await writeFile(path.join(root,relative),data);return relative;}};
+ let recording:InstanceType<typeof FrameRecording>|undefined,sequence=0,closed=false;const valid=Buffer.alloc(24);valid.writeUInt32BE(2,16);valid.writeUInt32BE(2,20);
+ try{
+  recording=new FrameRecording(sink,'fixture',async()=>({deviceId:device.id,source:'fault-fixture',mode:'continuous',latest:()=>undefined,next:async()=>{sequence++;if(sequence===3)recording!.quiesce();return{sequence,receivedAt:new Date().toISOString(),mimeType:'image/png',bytes:sequence===3?Buffer.alloc(24):valid};},close:async()=>{closed=true;}}));
+  await recording.start();while(sequence<3)await new Promise(resolve=>setImmediate(resolve));
+  const result=await recording.stop();assert.equal(result.completeness,'partial');assert.match(result.reason!,/dimensions/);assert.equal(closed,true);
+  let calls=0;const android=new AndroidRecording(device,{adb:async()=>{calls++;return Buffer.alloc(0);},shell:async()=>{calls++;return Buffer.alloc(0);}},async()=>{throw Error('ADB not found');},sink,'fixture');
+  await assert.rejects(android.start(),/ADB not found/);const missing=await android.stop();assert.equal(missing.completeness,'partial');assert.match(missing.reason!,/ADB not found/);assert.equal(calls,0);
+ }finally{await recording?.stop();if(previous===undefined)delete process.env.VELA_FFMPEG_PATH;else process.env.VELA_FFMPEG_PATH=previous;await rm(root,{recursive:true,force:true});}
+});
+
+await test('owned device reverse routes preserve existing and replaced mappings',async()=>{
+ const {DeviceTunnel,tunnelRoutes}=await import('@vela/device/integration');
+ assert.deepEqual(tunnelRoutes('127.0.0.1:5555 tcp:1111 ark:1@2 [Forward]\n127.0.0.1:5555 tcp:22334 tcp:33445 [Reverse]','harmony','127.0.0.1:5555'),[{devicePort:22334,hostPort:33445}]);
+ const records=new Map<string,unknown>(),commands:string[][]=[];let route='',cleanup:(()=>Promise<void>)|undefined;
+ const ownership:any={sessionId:'session_fixture',deviceId:device.id,store:{put:async(_kind:string,key:string,value:unknown)=>{records.set(key,structuredClone(value));},get:async(_kind:string,key:string)=>records.get(key)},retainResource:async(_name:string,close:()=>Promise<void>)=>{cleanup=close;}};
+ const bridge=async(args:string[])=>{commands.push(args);if(args[1]==='--list')return route;if(args[1]==='--no-rebind'){route='usb tcp:22334 tcp:33445';return'';}if(args[1]==='--remove'){route='';return'';}throw Error('unexpected bridge operation');};
+ const tunnel=await DeviceTunnel.open(device,33445,22334,ownership,bridge);assert.equal(tunnel.address,'127.0.0.1:22334');
+ await assert.rejects(DeviceTunnel.open(device,33445,22334,ownership,bridge),/already has an owner/);
+ route='usb tcp:22334 tcp:44444';await assert.rejects(tunnel.close(),/replaced/);assert.equal(commands.some(command=>command[1]==='--remove'),false);
+ route='usb tcp:22334 tcp:33445';await cleanup!();assert.equal(route,'');assert.equal([...records.values()].every((value:any)=>value.state==='closed'),true);
 });

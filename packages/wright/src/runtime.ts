@@ -116,7 +116,6 @@ export class FixtureCompiler {
       if (selected.some(testCase => testCase.checks.some(check => check.requiresMock || check.ruleRef === 'scenario'))) throw new Error('Selected cases require a frozen fixture scenario');
       return ordered.map(testCase => CaseSchema.parse({...testCase, checks: this.profile.bindChecks(testCase.checks, undefined)}));
     }
-    if (project.platform !== 'android') throw new Error('Traffic fixtures are currently executable only on Android');
     validateScenario(scenario);
     this.profile.validateScenario(scenario);
     if (scenario.projectId !== project.id) throw new Error('Scenario belongs to another project');
@@ -521,6 +520,19 @@ export class CaseExecutor {
       }
       throw new ActionRejectedError('Scroll target unavailable');
     }
+    if(action.type==='set_checked'){
+      const end=Math.min(deadline,Date.now()+action.timeoutMs),target=await waitForLocator(()=>this.observe({screenshot:false,tree:true}),action.selector,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});
+      if((target.element.checkable!==true&&!['checkbox','switch','radio'].includes(target.element.role??''))||typeof target.element.checked!=='boolean')throw new ActionRejectedError('The native element does not expose checked state');
+      if(target.element.checked===action.checked)return target.observation;
+      await this.dispatch({type:'tap',observationId:target.observation.id,elementId:target.element.id},target.observation,step,end);
+      let observed=target.observation,actual:unknown=target.element.checked;
+      while(Date.now()<end){
+        observed=await this.observe({screenshot:false,tree:true},end);const matches=observed.appId===this.spec.appId?locateObservation(observed,action.selector):[];actual=matches.length===1?matches[0]!.checked:undefined;
+        if(actual===action.checked)return observed;
+        await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.min(100,end-Date.now()))));
+      }
+      throw new AssertionFailure({checkId:'action_'+step.id,description:'Checked state after one native action',expected:action.checked,actual,evidenceIds:[observed.id],verdict:typeof actual==='boolean'?'failed':'inconclusive',reason:'Native checked state did not reach the requested value; no second tap dispatched'});
+    }
     if(action.type==='press'){
       const observed=await this.observe({screenshot:false,tree:true});if(observed.appId!==this.spec.appId)throw new ActionRejectedError('Keyboard input belongs to another foreground App');
       await this.dispatch({type:'press',observationId:observed.id,key:action.key},observed,step,deadline);return this.observe({screenshot:true,tree:true});
@@ -642,6 +654,7 @@ export class CaseExecutor {
         const queued=<T>(operation:()=>Promise<T>):Promise<T>=>{
           if(!active)return Promise.reject(new ActionRejectedError('Test attempt has ended'));
           const result=tail.then(operation).catch(async error=>{
+            if(error instanceof AssertionFailure&&!checkResults.has(error.result.checkId)){checkResults.set(error.result.checkId,error.result);await this.collector.action('check_completed',{caseId:testCase.id,result:error.result});}
             operationErrors.push(error);
             const detail=error as {code?:unknown;diagnostic?:{observationId?:string};dispatched?:unknown};
             await this.collector.action('test_operation_failed',{caseId:testCase.id,message:error instanceof Error?error.message:String(error),code:detail?.code,diagnostic:detail?.diagnostic,observationId:detail?.diagnostic?.observationId??current?.id,...(detail?.dispatched===false?{dispatched:false}:{})});
@@ -723,6 +736,7 @@ export class CaseExecutor {
       }));
       return {caseId: testCase.id, scenarioId: scenario?.id ?? null, status: 'completed', verdict: aggregate(ordered), checks: ordered,...(testCase.mode==='code'?{codeCleanup:'complete' as const}:{})};
     } catch (error) {
+      if(error instanceof AssertionFailure&&!checkResults.has(error.result.checkId)){checkResults.set(error.result.checkId,error.result);await this.collector.action('check_completed',{caseId:testCase.id,result:error.result});}
       const rejected = error instanceof ActionRejectedError;
       const unknown = this.actionUnknown||error instanceof UnknownActionOutcomeError;
       const asserted=[...checkResults.values()].some(check=>check.verdict==='failed');
@@ -848,10 +862,10 @@ export class RunCoordinator {
     let driver: Driver | undefined;
     let appIdentity:Record<string,unknown>|undefined;
     let traffic: TrafficProvider | undefined;
-    let stopCapture: (() => Promise<string[]>) | undefined;
+    let recording: import('@vela/device/integration').Recording | undefined;
     let network: NetworkObservation | undefined;
     let networkSupported = Boolean(this.trafficFactory);
-    let video: EvidenceBundle['completeness']['video'] = spec.captureVideo ? 'partial' : 'not_requested';
+    const media:{video:EvidenceBundle['completeness']['video']}={video:spec.captureVideo?'partial':'not_requested'};
     const cleanupErrors: unknown[] = [];
     let acquiring:Promise<DeviceSession>|undefined,allocationSettled=false;
     const phase=async<T>(name:string,timeoutMs:number,work:(budget:ExecutionBudget)=>Promise<T>)=>{
@@ -881,26 +895,17 @@ export class RunCoordinator {
         await budget.step(()=>owner!.run(()=>traffic!.start()));
       }
       if (spec.captureVideo) {
-        if(driver!.recordingSupported===false){video='unsupported';throw new ActionRejectedError('Requested recording is unsupported by this native driver');}
-        try {
-          budget.check();
-          await budget.step(()=>owner!.addCleanup('recording',async()=>{
-            if(!stopCapture)throw new Error('Recording startup outcome is unknown');
-            const paths=await stopCapture!();collector.addArtifacts(paths);
-            video=paths.some(file=>/\.(mp4|webm|mov)$/.test(file))?'complete':'partial';
-            if(video==='partial')collector.warn('Recording produced no video artifact');
-          },attempt.id));
-          await budget.step(()=>owner!.run(async()=>{stopCapture=await owner!.driver.startCapture(this.store,attempt.id);}));
-        }
-        catch (error) {
-          if(budget.signal.aborted)throw error;
-          video = 'unsupported';
-          collector.warn(`Video capture unavailable: ${error instanceof Error ? error.message : String(error)}`);
-        }
+        if(driver!.recordingSupported===false){media.video='unsupported';throw new ActionRejectedError('Requested recording is unsupported by this native driver');}
+        budget.check();recording=owner!.driver.createRecording(this.store,attempt.id);
+        await budget.step(()=>owner!.addCleanup('recording',async()=>{
+          const result=await recording!.stop();collector.addArtifacts(result.artifacts);media.video=result.completeness;
+          if(result.completeness!=='complete'){collector.warn(result.reason??'Recording is incomplete');attempt.error=result.reason??'Requested recording is incomplete';}
+        },attempt.id,()=>recording!.quiesce()));
+        await budget.step(()=>owner!.run(()=>recording!.start()));
       }
       });
       const caseTraffic=traffic?new CaseTrafficScope({start:()=>traffic!.start(),snapshot:()=>owner!.run(()=>traffic!.snapshot()),close:()=>traffic!.close()}):undefined;
-      const executor = new CaseExecutor(driver, collector, this.verdictEngine, spec, caseTraffic,name=>this.secretResolver(name,project),project,this.profile,this.model,this.executeCode,signal,this.environmentSignature&&appIdentity&&verifiedAppContent(appIdentity)?digest({host:this.environmentSignature,app:appIdentity,device:{platform:selected.platform,kind:selected.kind,os:selected.osVersion,model:selected.model},source:plan.sourceHash,scenario:scenario?digest(scenario):null,model:{default:project.model??null,roles:project.modelRoles??null},policy:this.profile.planningInstructions(project)}):undefined,owner!.ownership);
+      const executor = new CaseExecutor(driver, collector, this.verdictEngine, spec, caseTraffic,name=>this.secretResolver(name,project),project,this.profile,this.model,this.executeCode,signal,this.environmentSignature&&appIdentity&&verifiedAppContent(appIdentity)?digest({host:this.environmentSignature,app:appIdentity,device:{platform:selected.platform,kind:selected.kind,os:selected.osVersion,model:selected.model},source:plan.sourceHash,networkRoute:project.networkRoute??null,scenario:scenario?digest(scenario):null,model:{default:project.model??null,roles:project.modelRoles??null},policy:this.profile.planningInstructions(project)}):undefined,owner!.ownership);
       const deadline = Infinity; // The outer signal owns the optional suite deadline, including setup.
       for (const [index, testCase] of cases.entries()) {
         if (signal.aborted||Date.now() >= deadline) {
@@ -939,7 +944,7 @@ export class RunCoordinator {
       }
       if(owner)try{await owner.close({timeoutMs:Math.max(1,cleanup.deadline-Date.now())});}catch(error){
         cleanupErrors.push(error);this.onCleanupFailure?.(attempt.id,owner);
-        if(spec.captureVideo)video='partial';
+        if(spec.captureVideo)media.video='partial';
       }
       cleanup.close();await collector.action(cleanupErrors.length?'phase_failed':'phase_completed',{phase:'cleanup',durationMs:performance.now()-started,errors:cleanupErrors.map(String)});
     }
@@ -949,9 +954,9 @@ export class RunCoordinator {
     attempt.cleanup = cleanupErrors.length
       ? {status: 'failed', reason: collector.secrets.text(cleanupErrors.map(error => error instanceof Error ? error.message : String(error)).join('; ')), updatedAt: attempt.endedAt}
       : {status: 'complete', updatedAt: attempt.endedAt};
-    if (cleanupErrors.length && attempt.verdict === 'passed') attempt.verdict = 'inconclusive';
+    if ((cleanupErrors.length||spec.captureVideo&&media.video!=='complete') && attempt.verdict === 'passed') attempt.verdict = 'inconclusive';
     if (cleanupErrors.length) attempt.status = 'blocked';
-    const evidence = collector.bundle(network, video, spec.captureNetwork, networkSupported);
+    const evidence = collector.bundle(network, media.video, spec.captureNetwork, networkSupported);
     attempt.evidenceBundleId = evidence.id;
     await this.store.put('evidence-bundles', evidence.id, evidence, true);
     await this.store.put('run-attempts', attempt.id, RunAttemptSchema.parse(attempt));

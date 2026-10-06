@@ -1,4 +1,4 @@
-import {DeviceLock,processExited,iosSimulatorRunnerStopped,type DeviceAllocator} from '@vela/device/integration';
+import {AndroidDriver,DeviceTunnel,DeviceLock,processExited,iosSimulatorRunnerStopped,type DeviceAllocator} from '@vela/device/integration';
 import path from 'node:path';
 import {DeviceSchema} from '@vela/device/protocol';
 import {z} from 'zod';
@@ -91,6 +91,7 @@ export async function recoverDevice(store:Store,allocator:DeviceAllocator,recove
         let cleaned=false;
         if(resource.name==='driver'&&session.device.platform==='ios'){try{cleaned=await recoverWda(store,session.id,owner.deviceId,owner.pid,session.device.kind);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
         if(resource.name==='native-process'&&resource.reference){try{cleaned=await nativeProcessClosed(store,resource.reference,session.id,owner.deviceId,owner.pid);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
+        if(resource.name.startsWith('tunnel:')&&resource.reference)cleaned=await DeviceTunnel.restoreAbandoned(session.device,resource.reference,{store,deviceId:owner.deviceId,sessionId:session.id},owner.pid,async args=>(await new AndroidDriver(session!.device).adb(args)).toString());
         if(resource.name==='network'&&resource.reference){
           try{
             const traffic=TrafficCleanupSchema.parse(await store.get('traffic-cleanup',resource.reference));

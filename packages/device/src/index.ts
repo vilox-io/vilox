@@ -1,4 +1,6 @@
-import {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
+import {FrameSourcePool} from './frames.js';
+import {AndroidRecording} from './android-recording.js';
+import type {DeviceOwnership} from './native-process.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,linuxAppLogIdentity,linuxAppLogWindow,type AppLogOptions} from './app-logs.js';
 import {HarmonyDriver} from './harmony.js';
 import {hdcPath,harmonyShell} from './harmony-transport.js';
@@ -12,19 +14,20 @@ import {AndroidForwardOwner,AndroidForwardOwnershipError} from './android-forwar
 import {resolveFresh} from './target.js';
 import {resolveScroll} from './scroll.js';
 import {gestureTarget,pinchPoints,androidKeys} from './gestures.js';
+import {DeviceTunnel} from './tunnel.js';
 import {normalizeTree,AndroidTreeReader,HelperReadError,type AndroidScreenshot} from './android-tree.js';
 import {roleFor} from './roles.js';
 import {IosDriver,wdaAvailable,discoverPhysicalIos} from './ios-wda.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { access, stat, chmod } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { XMLParser } from 'fast-xml-parser';
 import { ActionSchema, type Action, type Device, type Element, type Observation, type CaptureSink } from './contracts.js';
 import { id } from './identity.js';
 import {ActionRejectedError,type Driver} from './driver.js';
-import {SnapshotFrameSource,type DeviceFrameSource} from './frames.js';
+import {SnapshotFrameSource} from './frames.js';
 import {DeviceLock} from './lease.js';
 import type {DeviceAllocator,DeviceLeaseStore} from './allocator.js';
 export {ActionSchema,DeviceSchema,Platform} from './contracts.js';
@@ -91,12 +94,13 @@ export function parseElements(xml: string): Element[] {
 export class AndroidDriver implements Driver {
   private launchPendingApp?:string;
   readonly validatesCurrentContext=true as const;
-  private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private helperChecksLock=false;private frameSource?:DeviceFrameSource;
+  private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private helperChecksLock=false;private frameSources=new FrameSourcePool();
   async prepare(){await this.assertUnlocked();await this.treeReader.read();}
   async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action)}
-  async close(){const errors:unknown[]=[];for(const close of [()=>this.frameSource?.close(),()=>this.webviews.close(),()=>this.treeReader.close(),()=>this.forwardOwner.close()])try{await close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Android driver cleanup failed');}
+  async close(){const errors:unknown[]=[];for(const close of [()=>this.frameSources.close(),()=>this.webviews.close(),()=>this.treeReader.close(),()=>this.forwardOwner.close()])try{await close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Android driver cleanup failed');}
   async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id);this.webviews=new AndroidWebViews(this,this.device.id);}
   constructor(readonly device: Device,private ownership?:DeviceOwnership) {this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
+  openTunnel(hostPort:number,devicePort:number){return DeviceTunnel.open(this.device,hostPort,devicePort,this.ownership,async args=>(await this.adb(args)).toString());}
   private async rawAdb(args:string[],timeout=15000){return runCommand(await adbPath(),['-s',this.device.id,...args],timeout);}
   async adb(args: string[], timeout = 15000) {
     if(args[0]==='forward'&&args[1]==='tcp:0'&&args.length===3)return this.forwardOwner.allocate(args[2]!,timeout);
@@ -245,12 +249,10 @@ export class AndroidDriver implements Driver {
     for(const [key,value] of Object.entries(tree?.collectorTimings??{}))if(Number.isFinite(value)&&value>=0)timings['collector.'+key]=value;
     return{visibilityModel:tree?.visibilityModel,treeComplete:tree?.treeComplete===true&&!snapshot.error,treeScope:tree?.treeScope??'unknown',captureStartedAt:new Date(Date.now()-(performance.now()-started)).toISOString(),captureEndedAt:new Date().toISOString(),rotation,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),appId:focused,width,height,screenshot:png?.toString('base64'),tree:tree?.raw??'',treeFormat:tree?.format,treeSource:tree?.source,deviceSnapshotId:helper?.snapshotId,deviceCapturedAtMs:helper?.capturedAtMs,elements:tree?.elements??(tree?parseElements(tree.raw):[]),treeError:snapshot.error,treeErrorCode:snapshot.errorCode,warnings:tree?.warnings,timings};
   }
-  async openFrameSource(){
-    const backend=await this.treeReader.screenshotBackend();
-    if(this.frameSource)throw new ActionRejectedError('An Android frame source is already owned by this driver');
-    let source:SnapshotFrameSource;source=new SnapshotFrameSource(this.device.id,backend==='accessibility'?'android-accessibility-snapshot':'android-screencap-snapshot',async()=>{const observation=await this.observe({screenshot:true,tree:false});if(!observation.screenshot)throw new ObservationUnavailableError('Android screenshot changed during capture');return{bytes:Buffer.from(observation.screenshot,'base64'),mimeType:'image/png'};},{onClose:()=>{if(this.frameSource===source)this.frameSource=undefined;}});this.frameSource=source;
-    try{await source.next({timeoutMs:5000});return source;}catch(error){try{await source.close();}catch(cleanup){throw new AggregateError([error,cleanup],'Android frame source startup and cleanup failed');}throw error;}
-  }
+ async openFrameSource(){
+  const backend=await this.treeReader.screenshotBackend();
+  return this.frameSources.open(()=>new SnapshotFrameSource(this.device.id,backend==='accessibility'?'android-accessibility-snapshot':'android-screencap-snapshot',async()=>{const observation=await this.observe({screenshot:true,tree:false});if(!observation.screenshot)throw new ObservationUnavailableError('Screenshot changed during capture');return{bytes:Buffer.from(observation.screenshot,'base64'),mimeType:'image/png'};}));
+ }
   async act(input: Action, observed: Observation) {
     const action = ActionSchema.parse(input);
     if (action.type === 'observe') return;
@@ -311,53 +313,14 @@ export class AndroidDriver implements Driver {
       await this.shell(['input', 'text', action.text.replaceAll('%', '\\%').replaceAll(' ', '%s')]);
     }
   }
-  async startCapture(store: CaptureSink, runId: string) {
-    await this.assertUnlocked();
-    const remote = `/sdcard/vela-${runId}.mp4`;
-    const adb = await adbPath();
-    const startedAt = Date.now();
-    const script = `screenrecord --time-limit 180 --bit-rate 2000000 ${quote(remote)} & recording_pid=$!; echo VELA_PID=$recording_pid; wait $recording_pid`;
-    const videoOwner=await OwnedNativeProcess.start(adb,['-s',this.device.id,'shell',script],{stdio:['ignore','pipe','pipe']},this.ownership,'recording_source'),video=videoOwner.child;
-    let error = '', pidOutput = '', remotePid: string | undefined;
-    video.stdout?.on('data', d => { pidOutput += d.toString(); remotePid = /VELA_PID=(\d+)/.exec(pidOutput)?.[1]; });
-    video.stderr?.on('data', d => { error = (error + d.toString()).slice(-2000); });
-    video.on('error', e => { error = e.message; });
-    const logsOwner=await OwnedNativeProcess.start(adb,['-s',this.device.id,'logcat','-v','threadtime','-T','1'],{stdio:['ignore','pipe','ignore']},this.ownership,'recording_logs'),logs=logsOwner.child;
-    logs.on('error', e => { error += `; logcat: ${e.message}`; });
-    const parts: Buffer[] = []; let size = 0, logTruncated = false;
-    logs.stdout?.on('data', d => { if (size < 2 * 1024 * 1024) { parts.push(d); size += d.length; } else logTruncated = true; });
-    await store.event(runId, 'capture_started', { recordingLimitSeconds: 180, logsLimitBytes: 2 * 1024 * 1024 });
-    return async () => {
-      if (remotePid && video.exitCode === null) await this.shell(['kill', '-INT', remotePid]).catch(e => { error += e.message; });
-      else if (video.exitCode === null) video.kill('SIGTERM');
-      await logsOwner.stop();
-      if(!await videoOwner.wait(5000))throw new Error('Android recorder did not confirm finalization; ownership retained');
-      await videoOwner.stop();
-      const paths: string[] = [];
-      const relative = `artifacts/${runId}/${id('recording')}.mp4`;
-      const local = store.file(relative);
-      try {
-        await this.adb(['pull', remote, local], 45000);
-        await chmod(local, 0o600);
-        const info = await stat(local);
-        if (info.size < 32) throw new Error('Recording file is empty');
-        paths.push(relative);
-        await store.event(runId, 'video_coverage', { path: relative, completeWindow: Date.now() - startedAt < 180000, bytes: info.size });
-      } catch (e: any) {
-        await store.event(runId, 'capture_warning', { message: error || e.message, evidenceMissing: 'video' });
-      }
-      paths.push(await store.blob(runId, id('logcat') + '.log', Buffer.concat(parts)));
-      if (logTruncated) await store.event(runId, 'capture_warning', { message: 'Log capture reached its size limit', evidenceTruncated: 'logcat' });
-      await this.shell(['rm', '-f', remote]).catch(() => {});
-      return paths;
-    };
-  }
+  createRecording(store:CaptureSink,runId:string){return new AndroidRecording(this.device,this,adbPath,store,runId,this.ownership);}
+
 }
 
 export function driverFor(device: Device,ownership?:DeviceOwnership): Driver {
   if (device.platform === 'android') return new AndroidDriver(device,ownership);
   if (device.platform === 'ios') return new IosDriver(device,undefined,ownership);
-  if (device.platform === 'harmony' && device.status === 'device') return new HarmonyDriver(device);
+  if (device.platform === 'harmony' && device.status === 'device') return new HarmonyDriver(device,undefined,ownership);
   throw new Error(`${device.platform} execution is not yet implemented; this device cannot be marked verified`);
 }
 

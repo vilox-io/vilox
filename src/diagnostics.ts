@@ -1,3 +1,4 @@
+import {networkCapabilities} from './traffic-provider.js';
 import {AndroidTreeReader,AndroidDriver,devices,adbPath,hdcPath,runCommand} from '@vela/device/integration';
 import {deviceCapabilities} from '@vela/device/integration';
 import {wdaAvailable} from '@vela/device/integration';
@@ -18,13 +19,7 @@ export async function doctor(){
    finally{await reader.close().catch(()=>{});await driver.close();}
    checks.push({name:'certificate' ,status:'not_checked',detail:'是否可信需通过本次代理 HTTPS 试验验证，不能由已安装证书推断'});
   }else if(device.platform==='ios')checks.push({name:'runner',status:await wdaAvailable(device.kind)?'ready':'unavailable',detail:'WDA 构建产物；实际签名、信任与连接需单独验证'});
-  return{device,capabilities:deviceCapabilities(device),checks};
+  return{device,capabilities:{...deviceCapabilities(device),network:networkCapabilities(device)},checks};
  }));
  return{schema:'vela-doctor-v1',at:new Date().toISOString(),tools,devices:details};
-}
-export function timingReport(events:{type:string;data:unknown}[]){
- const samples:Record<string,number[]>={};
- for(const event of events){const d=event.data as any;for(const [name,value] of Object.entries(d?.timings??{}))if(typeof value==='number'&&Number.isFinite(value))(samples[name]??=[]).push(value);}
- const timing=Object.fromEntries(Object.entries(samples).map(([name,values])=>{values.sort((a,b)=>a-b);return[name,{count:values.length,p50:values[Math.max(0,Math.ceil(values.length*.5)-1)],p95:values[Math.max(0,Math.ceil(values.length*.95)-1)],total:values.reduce((a,b)=>a+b,0)}]}));
- return{timing,observations:events.filter(e=>e.type==='observation').length,screenshots:events.filter(e=>e.type==='observation'&&(e.data as any)?.screenshot).length,actions:events.filter(e=>e.type==='action').length,unknownActions:events.filter(e=>e.type==='action_error').length};
 }
