@@ -39,7 +39,7 @@ Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试�
 | 类或模块 | 职责 |
 | --- | --- |
 | `test` / fixtures / hooks | 收集源码身份；在独立 Worker 内实时执行测试与 hooks，经同一 CaseExecutor 调用设备 |
-| `Locator` / `expect` | 组合语义定位、auto-wait 与确定性检查 |
+| `Locator` / `expect` | 组合语义定位、auto-wait、状态/集合/裁图读取与确定性检查 |
 | Inspector/codegen | 将观察内临时节点转成稳定 Locator 和可编辑测试代码 |
 | `TestPlanner` | 把显式用例或 `PlanningModel` 输出冻结为 `TestPlan` |
 | `ExplorationCoordinator` | 在设备、时间、决策和动作预算内驱动智能探索 |
@@ -69,7 +69,7 @@ Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试�
 - `inspector.ts`：Inspector 命令与 VelaWright 代码生成。
 - `agent.ts`：语义轨迹身份、缓存和 replay 合同。
 - `timeline.ts`：三端 FrameSource 的有界采样、时间和关闭合同。
-- `authoring/`：测试 DSL、配置、runner 和 reporters。
+- `authoring/`：测试 DSL、配置、runner 和 reporters；`value-expect.ts` 在源码 Worker 内执行通用值比较，宿主记录结果并汇总 verdict。
 
 ## `@vela/device`：三端设备层
 
@@ -88,7 +88,7 @@ Device 拥有发现、`LocalDeviceAllocator`、独占租约和 `Driver`。Driver
 `observationId + elementId` 交给 Driver。Driver 会重新观察，并拒绝过期、歧义、
 不可见、禁用或跨 App 的目标。网络传输失败代表结果未知，调用方不会自动重放。
 
-容器滚动使用同一分层：Wright 的 `scroll_to` 解析 Locator 作用域或明确的 `container`，Device 只接收当前观察上的 `scroll + elementId + direction`。三端 Driver 在派发前重新定位容器，共用拖动区域计算，排除遮挡和嵌套滚动区域。目标/容器歧义、树不可用或前台改变时拒绝派发；每一次原生滚动都占用既有动作预算。自然语言探索、冻结计划与代码测试使用同一个滚动合同。
+容器滚动使用同一分层：Wright 的 `scroll_to` 解析 Locator 作用域或明确的 `container`，Device 只接收当前观察上的 `scroll + elementId + direction` 与可选距离比例。三端 Driver 在派发前重新定位容器，共用拖动区域计算，排除遮挡和嵌套滚动区域。目标/容器歧义、树不可用或前台改变时拒绝派发；每一次原生滚动都占用既有动作预算。自然语言探索、冻结计划与代码测试使用同一个滚动合同。横向与纵向使用对应轴；已找到但被裁切的目标根据真实边界做短距离修正，iOS 容器滚动在抬指前停留以避免惯性过冲。
 
 已确认完成的读取若明确报告 UI 过渡，Wright 可在最多 2 秒的重读窗口及当前执行预算内等待新观察；动作和失败的传输不重试。Worker 保留设备错误码、`dispatched:false` 与定位诊断，`test_operation_failed` 事件连接到对应观察；捕获异常不会从最终结果中删除失败。
 
@@ -107,7 +107,7 @@ Agent 回放的 App 身份必须含 `contentIdentity`。Android 核对完整安�
 
 `network.ProtocolProfile` 是业务扩展端口，拥有 Header metadata、业务 rule mode、业务 Patch Guard 和请求匹配。`network/providers/bilibili/` 实现 Bilibili 协议；Network Core 源文件中没有 Bilibili endpoint、Header 或广告字段。
 
-Product 层的 `GoTrafficProvider` 拥有 Network 子进程和 Android 代理租约，并在激活 Scene 时传入 Project 的 `profileId`。
+Product 层的 `GoTrafficProvider` 拥有 Network 子进程和 Android 代理租约，并在激活 Scene 时传入 Project 的 `profileId`。Wright 的 `trafficFactory` 根据设备返回 provider 或明确不可用，不再硬编码平台名称；内置组合根目前仍只实现 Android，用户请求未支持的网络采集会在动作前阻断。
 
 ## `@vela/profile-bilibili`：独立业务包
 
@@ -127,7 +127,7 @@ Wright Core 和 Network Core 都不会硬编码这些内容。Product 的 `profi
 | 路径 | 内容 |
 | --- | --- |
 | `src/service.ts` | Desktop、CLI、MCP 的唯一应用入口 |
-| `src/model.ts` | OpenAI Responses 的 `WrightModel` 适配器 |
+| `src/model.ts` / `src/model-transport.ts` | 模型角色组合与 OpenAI Responses、Anthropic Messages、Gemini 协议适配 |
 | `src/profiles.ts` | Profile 注册和选择 |
 | `src/traffic-provider.ts` | Wright `TrafficProvider` 到 Go Network 的适配 |
 | `src/store.ts` | 当前 SQLite records/events 与 artifact 文件 |
@@ -193,18 +193,7 @@ fixture 属于 Wright 作者运行时，Device 不拥有业务 fixture。每次�
 
 Responses 适配器将截图放入 `input_image`；规划与动作使用 JSON mode，再用领域 Zod 合同完整校验。递归 Locator、可选字段和任意业务 JSON 不直接冒充供应商严格结构化 schema；简单复核结果使用独立的严格结构化 schema。协议依据：[图像输入](https://developers.openai.com/api/docs/guides/images-vision)、[结构化输出约束](https://developers.openai.com/api/docs/guides/structured-outputs)。供应商不支持所需输入/输出协议时明确失败，不静默切换。
 
-剩余对标验收：
-
-| 方向 | 本批已落实 | 下一项可验证交付 |
-| --- | --- | --- |
-| Device（参考 agent-device/Midscene） | 会话串行、定位身份核对、持久资源清单、子进程退出确认、设备池、App/日志/系统操作目录、iOS 模拟器 WDA 崩溃恢复 | Android/Harmony 活动资源崩溃恢复、物理机故障矩阵、受控连续帧源 |
-| Wright（参考 mobilewright/e2e） | 实时测试、test/worker/lazy fixture、反序有界 teardown、代码子进程、suite/探索取消、分片、依赖重试、独立阶段/case 预算 | 真实 CI 长运行、更多数据参数化与公开分发验收 |
-| Agent（参考 ARTEMIS/Mobilerun/e2e/Midscene） | 环境绑定回放、视觉锚点、最多两层证据绑定 focus crop、子目标/检查点、planner/actor/reviewer/insight、多供应商、`act/check/waitFor/query` | 真实模型任务成功率/误判/成本对照与定位缓存失效评测 |
-| 证据与隐私 | 已登记秘密的文本脱敏；输入后停止截图；禁止与录像、日志或网络录制同时使用 | 各平台真实密码输入验收，完整网络/日志暴露策略 |
-| 性能 | 主机 Locator 与三端同机同 App 的 cold start、hot observation p50/p95、原生时序和清理证据 | 动作延迟、错误动作、连续帧收益与长运行资源曲线 |
-
-本批不把原来的两条 Demo×三端成绩当作新运行时的设备验收，不宣称已整体追平上述项目。
-
+功能范围、剩余平台缺口与验证缺口统一以 [PRODUCT.md 的固定功能表](PRODUCT.md#固定功能范围与完成条件2026-10-05) 为准；本文件不维护第二份推进清单。
 
 ## 源码、执行和模型的补充合同
 
@@ -215,3 +204,9 @@ Responses 适配器将截图放入 `input_image`；规划与动作使用 JSON mo
 `src/model-transport.ts` 只处理供应商 HTTP、原生图片与完成性；`src/model.ts` 共用规划/执行/复核/查询提示及领域校验，再按 planner、actor、reviewer、insight 角色组合模型。Wright 的 model port 不依赖 OpenAI/Anthropic/Gemini。结构化 query 的 JSON Schema 发送给模型，原始 Zod schema 留在代码 Worker 做最终解析。`reasoningEffort` 仅传给 Responses，其它协议明确拒绝，不做未经证实的思考等级映射。
 
 `src/report-trace.ts` 从同一次 attempt / evidence 组装引用；`report-export.ts` 复制已拥有的证据并生成离线 HTML、JSON 与 hash 清单。导出目录必须不存在，避免覆盖旧证据。`authoring/evaluation.ts` 独立比较预声明 ground truth；不会把模型自述、低测试数量或单轮通过当成竞争力证据。
+
+通用值断言由已绑定源码的 Worker 计算，`assertValue` 端口只对代码测试开放。宿主保存 `authored_assertion → check_completed` 与最终结果；这类证据表示测试代码比较，不冒充设备观察或模型独立判定。`expect.soft` 允许继续执行但不能抹去失败。`expect.poll` 共享 case 时限，回调中的设备动作和有副作用的系统操作被拒绝；未 await 的断言仍纳入用例生命周期。
+
+`test.skip`、`test.only` 和 `forbidOnly` 属于收集/调度层。skip 保留原因、不会获取设备或启动 fixtures，依赖它的用例 blocked；JSON、JUnit、HTML、Markdown 和文本报告都单独统计 skipped。Core 的业务 verdict 不新增 skipped。
+
+快照增量只表示两次已观察节点集合的变化。没有任何可用的共有原生身份、读取失败、App/视口变化或 MCP 投影截断时返回 full；个别无身份或重复身份节点每次完整发送，其余节点可以增量更新；部分树的 delta 保留 `treeComplete:false`，removed 不证明控件已从 App 中消失。MCP 保留平台、采集范围与旋转元数据，图片仍使用原生 image 内容块。

@@ -11,6 +11,7 @@ import {AndroidWebViews,type WebViewAction} from './webview.js';
 import {AndroidForwardOwner,AndroidForwardOwnershipError} from './android-forwards.js';
 import {resolveFresh} from './target.js';
 import {resolveScroll} from './scroll.js';
+import {gestureTarget,pinchPoints,androidKeys} from './gestures.js';
 import {normalizeTree,AndroidTreeReader,HelperReadError,type AndroidScreenshot} from './android-tree.js';
 import {roleFor} from './roles.js';
 import {IosDriver,wdaAvailable,discoverPhysicalIos} from './ios-wda.js';
@@ -166,6 +167,7 @@ export class AndroidDriver implements Driver {
       note:'Only process records within this run window are shown. No matching record does not prove that the App process survived.'};
   }
   async screenState(){return androidScreenState((await this.shell(['dumpsys','window','policy'],5000)).toString());}
+  async foreground(){const observation=await this.observe({screenshot:false});if(!observation.appId)throw new ObservationUnavailableError('Foreground App is unavailable');return{appId:observation.appId};}
   private async assertUnlocked(){if((await this.screenState()).locked)throw new ActionRejectedError('设备已锁屏，请先解锁后继续验证');}
   async launch(appId: string, coldStart=false) {
     if (!/^[a-zA-Z0-9_.]+$/.test(appId)) throw new Error('Invalid app ID');
@@ -278,6 +280,12 @@ export class AndroidDriver implements Driver {
       if(action.type==='fill'||action.type==='double_tap')throw new ActionRejectedError('This action requires the current Vela helper');
       if(action.type==='long_press')await this.shell(['input','swipe',String(payload.x),String(payload.y),String(payload.x),String(payload.y),String(action.durationMs)]);
       else await this.shell(['input','tap',String(payload.x),String(payload.y)]);
+    } else if(action.type==='press'||action.type==='pinch'||action.type==='drag'){
+      const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('Gesture context changed');
+      if(action.type==='press'){await this.shell(['input','keyevent',androidKeys[action.key]]);return;}
+      const from=gestureTarget(action.elementId,observed,fresh);
+      if(action.type==='pinch'){const points=pinchPoints(from.rect,action.scale);if(!await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'pinch',nativeId:from.element.nativeId,x:points.center.x,y:points.center.y,radius:points.radius,scale:action.scale,durationMs:action.durationMs}))throw new ActionRejectedError('Pinch requires the current native helper');return;}
+      const to=gestureTarget(action.targetId,observed,fresh);await this.shell(['input','touchscreen','draganddrop',...([from.x,from.y,to.x,to.y].map(value=>String(Math.round(value)))),String(action.durationMs)]);
     } else if (action.type === 'tap_point') {
       if(!observed.screenshot)throw new ActionRejectedError('Pixel target needs a fresh screenshot; request visual observation');
       const fresh=await this.observe({screenshot:true,tree:false}).catch(()=>{throw new ActionRejectedError('Pixel target changed or unavailable; observe again')});

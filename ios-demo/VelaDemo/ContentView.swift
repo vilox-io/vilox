@@ -7,6 +7,8 @@ struct ContentView: View {
     @State private var listsVisible = false
     @State private var dialogVisible = false
     @State private var confirmations = 0
+    @State private var pinches = 0
+    @State private var drops = 0
     @FocusState private var inputFocused: Bool
     private let velaPink = Color(red: 251 / 255, green: 114 / 255, blue: 153 / 255)
     private let velaNavy = Color(red: 24 / 255, green: 32 / 255, blue: 52 / 255)
@@ -21,6 +23,26 @@ struct ContentView: View {
                         listPane("left")
                         listPane("right")
                     }
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 0) { ForEach(0..<4, id: \.self) { index in
+                            Text("Horizontal page \(index)").frame(width: 240, height: 80).accessibilityIdentifier("vela-page-\(index)")
+                        } }
+                    }.accessibilityIdentifier("vela-horizontal")
+                    Text("Pinch count: \(pinches)").accessibilityIdentifier("vela-pinch-result")
+                    Text("Gesture pad").frame(maxWidth: .infinity).frame(height: 180)
+                        .background(Color.blue.opacity(0.15)).contentShape(Rectangle())
+                        .gesture(MagnificationGesture().onEnded { _ in pinches += 1 })
+                        .accessibilityIdentifier("vela-gesture-pad")
+                    Text("Drop count: \(drops)").accessibilityIdentifier("vela-drag-result")
+                    GeometryReader { geometry in
+                        HStack(spacing: 0) {
+                            Text("Drag source").frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                                .gesture(DragGesture(coordinateSpace: .named("vela-drag-space")).onEnded { value in
+                                    if value.location.x > geometry.size.width / 2 && value.location.x < geometry.size.width && value.location.y >= 0 && value.location.y < 70 { drops += 1 }
+                                }).accessibilityIdentifier("vela-drag-source")
+                            Text("Drop target").frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityIdentifier("vela-drag-target")
+                        }.coordinateSpace(name: "vela-drag-space")
+                    }.frame(height: 70)
                     Text("Each list scrolls independently.").padding(.bottom, 400)
                 }.padding(20)
             }.accessibilityIdentifier("vela-nested-page")

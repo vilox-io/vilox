@@ -9,12 +9,13 @@ export interface Driver{
   device:Device;
   prepare?():Promise<void>;
   readonly validatesCurrentContext?:true;
-  readonly requiresLaunchForSession?:boolean;
+  readonly recordingSupported?:boolean;
   webview?(appId:string,action:WebViewAction):Promise<unknown>;
   logs?(appId:string,options:AppLogOptions,signal?:AbortSignal):Promise<AppLogCapture>;
   runtimeContext?(appId?:string):Promise<Record<string,unknown>>;
   diagnoseForeground?(expectedAppId:string,since:string):Promise<Record<string,unknown>>;
   appIdentity?(appId:string,options?:{strong?:boolean}):Promise<Record<string,unknown>>;
+  foreground?():Promise<{appId:string}>;
   system?(request:SystemRequest):Promise<unknown>;
   terminate?(appId:string):Promise<void>;
   launch(appId:string,coldStart?:boolean):Promise<void|{mode:'reused'|'activated'|'restarted'}>;

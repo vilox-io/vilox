@@ -18,6 +18,7 @@ export const VelaConfigSchema=z.object({
   testDir:z.string().min(1).default('tests'),testMatch:z.array(z.string().min(1)).default(['**/*.vela.{ts,js,mjs}']),
   targets:z.array(TargetSchema).min(1),workers:z.number().int().min(1).max(32).default(1),retries:z.number().int().min(0).max(5).default(0),
   fullyParallel:z.boolean().default(false),
+  forbidOnly:z.boolean().default(false),
   allocationTimeoutMs:z.number().int().min(100).max(600000).default(30000),
   suiteTimeoutMs:z.number().int().min(1000).max(86400000).optional(),
   setupTimeoutMs:z.number().int().min(100).max(600000).default(120000),

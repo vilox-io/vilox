@@ -1,5 +1,5 @@
-import {ActionRejectedError,inside,scrollRect} from '@vela/device/integration';
-import type {Element,Observation} from '@vela/device/protocol';
+import {ActionRejectedError,inside,scrollRect,targetRect} from '@vela/device/integration';
+import type {Action,Element,Observation} from '@vela/device/protocol';
 import {applicationElements,locateObservation,type LocatorExpression} from './locator.js';
 
 function scopeOf(locator:LocatorExpression):LocatorExpression|undefined{
@@ -14,7 +14,8 @@ function scopeOf(locator:LocatorExpression):LocatorExpression|undefined{
 }
 
 /** Choose a proven scroll owner, never a screen-centre gesture or first-match guess. */
-export function scrollContainer(observation:Observation,selector:LocatorExpression,target?:Element,explicit?:LocatorExpression):Element{
+export function scrollContainer(observation:Observation,selector:LocatorExpression,target?:Element,explicit?:LocatorExpression,direction='up'):Element{
+  const horizontal=direction==='left'||direction==='right',region=(element:Element)=>scrollRect(element,observation,horizontal);
   let candidates:Element[];
   if(explicit){
     candidates=locateObservation(observation,explicit);
@@ -22,13 +23,31 @@ export function scrollContainer(observation:Observation,selector:LocatorExpressi
     if(target&&!inside(target,candidates[0]!,observation.elements))throw new ActionRejectedError('Scroll target is outside the selected container');
   }else if(target){
     const byId=new Map(observation.elements.map(element=>[element.id,element])),seen=new Set<string>();let parent=target.parentId;candidates=[];
-    while(parent&&!seen.has(parent)){seen.add(parent);const node=byId.get(parent);if(!node)break;if(node.scrollable===true&&scrollRect(node,observation)){candidates=[node];break;}parent=node.parentId;}
+    while(parent&&!seen.has(parent)){seen.add(parent);const node=byId.get(parent);if(!node)break;if(node.scrollable===true&&region(node)){candidates=[node];break;}parent=node.parentId;}
   }else{
     const scope=scopeOf(selector),roots=scope?locateObservation(observation,scope):undefined;
     if(roots&&roots.length!==1)throw new ActionRejectedError('Scroll Locator scope is missing or ambiguous');
-    candidates=applicationElements(observation).filter(element=>element.scrollable===true&&element.role!=='textbox'&&element.editable!==true&&(!roots||element.id===roots[0]!.id||inside(element,roots[0]!,observation.elements))&&scrollRect(element,observation));
+    candidates=applicationElements(observation).filter(element=>element.scrollable===true&&element.role!=='textbox'&&element.editable!==true&&(!roots||element.id===roots[0]!.id||inside(element,roots[0]!,observation.elements))&&region(element));
   }
   if(candidates.length!==1)throw new ActionRejectedError('Select one scroll container for this Locator; no gesture dispatched');
-  if(!scrollRect(candidates[0]!,observation))throw new ActionRejectedError('Scroll container is hidden, occluded or has no drag region');
+  if(!region(candidates[0]!))throw new ActionRejectedError('Scroll container is hidden, occluded or has no drag region');
   return candidates[0]!;
+}
+
+export function scrollTargetVisible(element:Element,observation:Observation){
+ const visible=targetRect({...element,enabled:true},observation);if(!visible)return false;
+ const raw=element.rawBounds??element.bounds;let width=Math.min(raw[2]-raw[0],observation.width),height=Math.min(raw[3]-raw[1],observation.height);
+ const byId=new Map(observation.elements.map(item=>[item.id,item])),seen=new Set<string>();let parent=element.parentId;
+ while(parent&&!seen.has(parent)){seen.add(parent);const node=byId.get(parent);if(!node)break;if(node.scrollable){width=Math.min(width,node.bounds[2]-node.bounds[0]);height=Math.min(height,node.bounds[3]-node.bounds[1]);}parent=node.parentId;}
+ return visible[2]-visible[0]>=width-2&&visible[3]-visible[1]>=height-2;
+}
+
+/** Once found, centre the target with a short correction instead of another full-page fling. */
+export function scrollAdjustment(container:Element,target:Element|undefined,observation:Observation,direction:Extract<Action,{type:'scroll'}>['direction']):Pick<Extract<Action,{type:'scroll'}>,'direction'|'distance'>{
+ if(!target)return{direction};
+ const horizontal=direction==='left'||direction==='right',region=scrollRect(container,observation,horizontal),viewport=targetRect(container,observation);
+ if(!region||!viewport)throw new ActionRejectedError('Scroll container has no usable viewport');
+ const axis=horizontal?0:1,raw=target.rawBounds??target.bounds,delta=(raw[axis]!+raw[axis+2]!-viewport[axis]!-viewport[axis+2]!)/2;
+ if(Math.abs(delta)<2)throw new ActionRejectedError('Target is occluded and cannot be exposed by scrolling this container');
+ return{direction:horizontal?(delta>0?'left':'right'):(delta>0?'up':'down'),distance:Math.max(.04,Math.min(.64,Math.abs(delta)/(region[axis+2]!-region[axis]!)))};
 }

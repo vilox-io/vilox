@@ -16,3 +16,7 @@ Native element cache, visibility, lookup, typing, clearing, gesture execution an
 5. WebDriverAgentRunner/Info.plist: Vela Run test bundle display name. The first-party packaging script brands the generated outer XCTest runner and re-signs it using its original identity (simulator: ad-hoc).
 
 6. Routing/RouteResponse.h/.m and FBHTTPServer.m expose a one-shot send completion. FBWebServer.m waits for the authenticated shutdown receipt to finish sending before stopping the server, preventing main-queue teardown from closing its response socket early.
+
+7. Categories/XCUIApplication+FBHelpers.m exposes the native accessibility UID in JSON snapshots. This binds observation deltas to native identities without turning partial tree membership into proof of UI absence.
+
+- JSON observation includes native `hasKeyboardFocus`; text input focus must not use the tvOS-style WebDriver focus flag.

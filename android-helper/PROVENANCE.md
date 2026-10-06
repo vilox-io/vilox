@@ -1,5 +1,10 @@
 # Device-helper source provenance
 
+Collector revision 29 adds bounded two-finger paths for pinch through Android's
+public GestureDescription API, using the same operation lane, target validation
+and completion receipt as other gestures. Non-finite coordinates are rejected
+before dispatch. No additional input server or compatibility transport is used.
+
 Collector revision 27 introduced Vela's `DeviceEndpoint` using Android
 `LocalServerSocket`: 32-bit big-endian length framing, at most two admitted
 clients with no waiting queue, peer-UID restriction, bounded payloads and a

@@ -6,18 +6,20 @@ import {CaseSchema,type Check,type Project,type StepAction,type TestCase,type Ob
 import {CodeExecutionError,withAbort,type TestRuntime} from '../execution.js';
 import {FixturePool,WorkerFixtures,type WorkerInfo,type FixtureDefinition,type FixtureDefinitions,type FixtureRegistry} from './fixtures.js';
 import {digest,id} from '../identity.js';
-import {locateObservation,type LocatorExpression} from '../locator.js';
+import {locateObservation,suggestLocator,type LocatorExpression} from '../locator.js';
 import {z} from 'zod';
+import {ValueExpectation,type ValueExpectContext} from './value-expect.js';
+import {applicationOperations,systemOperations,targetRect,cropPng} from '@vela/device/integration';
 
-export interface TestOptions {fixtures?:string[];id?:string;tags?:string[];dependsOn?:string[];platform?:Project['platform'];profileData?:unknown}
+export interface TestOptions {fixtures?:string[];id?:string;tags?:string[];dependsOn?:string[];platform?:Project['platform'];profileData?:unknown;skip?:string;only?:boolean}
 export interface AgentOptions {strategy?:'direct'|'planned';allowUnchangedRepeat?:boolean;maxModelCalls?:number;constraints?:string[];maxDecisions?:number;cache?:'strict'|'fallback'|'off'}
 export interface TestFixtures {workerInfo:WorkerInfo;screen:Screen;agent:AgentFixture;device:DeviceFixture;vars:Readonly<Record<string,string>>;signal:AbortSignal;testInfo:TestInfo}
 export type TestBody<Fixtures=TestFixtures>=(fixtures:Fixtures)=>void|Promise<void>;
 interface Hook {body:TestBody<any>;fixtures:FixtureRegistry}
 interface Suite {title?:string;before:Hook[];after:Hook[]}
-export interface TestDefinition {requestedFixtures:readonly string[];testCase:TestCase;titlePath:string[];body:TestBody<any>;scopes:Suite[];fixtures:FixtureRegistry}
+export interface TestDefinition {requestedFixtures:readonly string[];testCase:TestCase;titlePath:string[];selection:{skip?:string;only?:boolean};body:TestBody<any>;scopes:Suite[];fixtures:FixtureRegistry}
 export interface TestInfo {id:string;title:string;source:TestCase['source'];attach(name:string,attachment:{contentType:string;body:string|Uint8Array}):Promise<void>}
-interface ExecutionContext {runtime:TestRuntime;lifecycle:{phase:'test'|'teardown'|'finished'};parentId?:string}
+interface ExecutionContext {runtime:TestRuntime;lifecycle:{phase:'test'|'teardown'|'finished'};parentId?:string;readOnly?:boolean;track?<T>(task:Promise<T>):Promise<T>}
 const execution=new AsyncLocalStorage<ExecutionContext>();
 async function testStep<T>(title:string,body:()=>T|Promise<T>):Promise<T>{
   const context=execution.getStore();if(!context?.runtime.event)throw new Error('test.step requires an active instrumented test');
@@ -35,6 +37,8 @@ export interface TestType<Fixtures> {
   extend<Added extends object>(fixtures:FixtureDefinitions<Added,Fixtures & Added>):TestType<Fixtures & Added>;
   beforeEach(body:TestBody<Fixtures>):void;
   afterEach(body:TestBody<Fixtures>):void;
+  only(title:string,body:TestBody<Fixtures>):void;
+  skip(title:string,reason:string,body?:TestBody<Fixtures>):void;
 }
 interface Collection {root:string;definitions:TestDefinition[];scopes:Suite[]}
 const collection=new AsyncLocalStorage<Collection>();
@@ -66,9 +70,12 @@ function createTest<Fixtures>(registry:FixtureRegistry):TestType<Fixtures>{
     const source=sourceLocation(),titlePath=[...scope.scopes.flatMap(s=>s.title?[s.title]:[]),title];
     const id=options.id??`case_${digest({file:path.relative(scope.root,source.file).split(path.sep).join('/'),titlePath}).slice(0,16)}`;
     const testCase=CaseSchema.parse({id,title,goal:titlePath.join(' › '),mode:'code',source,tags:options.tags,dependsOn:options.dependsOn,platform:options.platform,profileData:options.profileData,steps:[],checks:[]});
-    scope.definitions.push({requestedFixtures:options.fixtures??[],testCase,titlePath,body:callback,scopes:[...scope.scopes],fixtures:registry});
+    if(options.skip!==undefined&&(!options.skip.trim()||options.skip.length>1000))throw new Error('Skipped tests need a reason of at most 1000 characters');
+    scope.definitions.push({requestedFixtures:options.fixtures??[],testCase,titlePath,selection:{skip:options.skip,only:options.only},body:callback,scopes:[...scope.scopes],fixtures:registry});
   }) as TestType<Fixtures>;
   declare.step=testStep;
+  declare.only=(title,body)=>declare(title,{only:true},body);
+  declare.skip=(title,reason,body)=>declare(title,{skip:reason},body??(()=>{}));
   declare.extend=<Added extends object>(definitions:FixtureDefinitions<Added,Fixtures & Added>)=>{
     const extended=new Map(registry);
     for(const [name,definition] of Object.entries(definitions) as [string,FixtureDefinition<unknown,Fixtures & Added>][] ){
@@ -100,17 +107,20 @@ async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime
   const timer=setTimeout(()=>deadline.abort(new Error('Test deadline reached')),Math.max(0,runtime.deadline-Date.now()));
   const signal=AbortSignal.any([runtime.signal,deadline.signal,ended.signal]);
   const pending=new Set<Promise<unknown>>();
+  const assertionErrors:unknown[]=[];
+  execution.getStore()!.track=<T>(task:Promise<T>)=>{pending.add(task);void task.then(()=>pending.delete(task),error=>{pending.delete(task);assertionErrors.push(error);});return task;};
   const admit=<T>(operation:()=>Promise<T>)=>{
     signal.throwIfAborted();const task=operation();pending.add(task);
     void task.then(()=>pending.delete(task),()=>pending.delete(task));return task;
   };
   const live:TestRuntime={...runtime,signal,
-    action:(title,action)=>admit(()=>runtime.action(title,action)),
-    check:check=>admit(()=>runtime.check(check)),
-    observe:()=>admit(()=>runtime.observe()),
+    action:(title,action)=>{if(execution.getStore()?.readOnly)throw new Error('expect.poll callbacks cannot perform device actions');return admit(()=>runtime.action(title,action));},
+    check:(check,options)=>admit(()=>runtime.check(check,options)),
+    ...(runtime.assertValue?{assertValue:(input:Parameters<NonNullable<TestRuntime['assertValue']>>[0])=>admit(()=>runtime.assertValue!(input))}:{}),
+    observe:options=>admit(()=>runtime.observe(options)),
     ...(runtime.query?{query:(request:Parameters<NonNullable<TestRuntime['query']>>[0])=>admit(()=>runtime.query!(request))}:{}),
     ...(runtime.watch?{watch:(request:Parameters<NonNullable<TestRuntime['watch']>>[0])=>admit(()=>runtime.watch!(request))}:{}),
-    ...(runtime.deviceOperation?{deviceOperation:(request:BoundDeviceOperation)=>admit(()=>runtime.deviceOperation!(request))}:{}),
+    ...(runtime.deviceOperation?{deviceOperation:(request:BoundDeviceOperation)=>{if(execution.getStore()?.readOnly&&![...applicationOperations,...systemOperations].some(operation=>operation.operation===request.operation&&operation.readOnly))throw new Error('expect.poll callbacks cannot mutate device state');return admit(()=>runtime.deviceOperation!(request));}}:{}),
   };
   execution.getStore()!.runtime=live;
   const testInfo:TestInfo={id:definition.testCase.id,title:definition.testCase.title,source:definition.testCase.source,attach:(name,attachment)=>{if(!runtime.attach)throw new Error('Attachments are unavailable in this execution host');return runtime.attach(name,attachment);}};
@@ -143,7 +153,7 @@ async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime
     }catch(error){cleanupErrors.push(error);}
     finally{clearTimeout(cleanupTimer);execution.getStore()!.lifecycle.phase='finished';ended.abort(new Error('Test attempt ended'));}
   }
-  if(errors.length||cleanupErrors.length)throw new CodeExecutionError([...errors,...cleanupErrors].map(error=>error instanceof Error?error.message:String(error)).join('; '),cleanupErrors.length?'failed':'complete');
+  if(errors.length||cleanupErrors.length||assertionErrors.length)throw new CodeExecutionError([...errors,...assertionErrors,...cleanupErrors].map(error=>error instanceof Error?error.message:String(error)).join('; '),cleanupErrors.length?'failed':'complete');
 }
 
 export class Locator{
@@ -161,14 +171,29 @@ export class Locator{
   first(){return this.nth(0);}last(){return this.nth(-1);}
   tap(options:{timeoutMs?:number}={}){return this.runtime.action('Tap locator',{type:'tap',selector:this.expression,timeoutMs:options.timeoutMs??5000});}
   doubleTap(options:{timeoutMs?:number}={}){return this.runtime.action('Double tap locator',{type:'double_tap',selector:this.expression,timeoutMs:options.timeoutMs??5000});}
-  longPress(options:{timeoutMs?:number;durationMs?:number}={}){return this.runtime.action('Long press locator',{type:'long_press',selector:this.expression,timeoutMs:options.timeoutMs??5000,durationMs:options.durationMs??700});}
+  longPress(options:{timeoutMs?:number;durationMs?:number}={}){return this.runtime.action('Long press locator',{type:'long_press',selector:this.expression,timeoutMs:options.timeoutMs??5000,durationMs:options.durationMs??1500});}
   fill(text:string,options:{timeoutMs?:number}={}){return this.runtime.action('Fill locator',{type:'fill',selector:this.expression,timeoutMs:options.timeoutMs??5000,text});}
+  clear(options:{timeoutMs?:number}={}){return this.fill('',options);}
+  pinch(scale:number,options:{timeoutMs?:number;durationMs?:number}={}){return this.runtime.action('Pinch locator',{type:'pinch',selector:this.expression,scale,durationMs:options.durationMs??500,timeoutMs:options.timeoutMs??5000});}
+  dragTo(target:Locator,options:{timeoutMs?:number;durationMs?:number}={}){if(target.runtime!==this.runtime)throw new Error('Drag destination belongs to another test');return this.runtime.action('Drag locator',{type:'drag',selector:this.expression,target:target.expression,durationMs:options.durationMs??700,timeoutMs:options.timeoutMs??5000});}
   fillSecret(secretName:string,options:{timeoutMs?:number}={}){return this.runtime.action('Fill secret',{type:'fill_secret',selector:this.expression,timeoutMs:options.timeoutMs??5000,secretName});}
   waitFor(options:{timeoutMs?:number}={}){return this.runtime.action('Wait for locator',{type:'wait_for',selector:this.expression,timeoutMs:options.timeoutMs??5000});}
-  scrollIntoViewIfNeeded(options:{timeoutMs?:number;maxSwipes?:number;direction?:'up'|'down';container?:Locator}={}){if(options.container&&options.container.runtime!==this.runtime)throw new Error('Scroll container belongs to another test runtime');return this.runtime.action('Scroll locator into view',{type:'scroll_to',selector:this.expression,container:options.container?.expression,timeoutMs:options.timeoutMs??10000,maxSwipes:options.maxSwipes??10,direction:options.direction??'up'});}
+  scrollIntoViewIfNeeded(options:{timeoutMs?:number;maxSwipes?:number;direction?:'up'|'down'|'left'|'right';container?:Locator}={}){if(options.container&&options.container.runtime!==this.runtime)throw new Error('Scroll container belongs to another test runtime');return this.runtime.action('Scroll locator into view',{type:'scroll_to',selector:this.expression,container:options.container?.expression,timeoutMs:options.timeoutMs??10000,maxSwipes:options.maxSwipes??10,direction:options.direction??'up'});}
   async count(){const observation=await this.runtime.observe();if(observation.treeError||observation.treeComplete!==true)throw new Error('Exact count requires a complete UI scope');return locateObservation(observation,this.expression).length;}
   async textContent(){const observation=await this.runtime.observe(),matches=locateObservation(observation,this.expression);if(observation.treeError||matches.length!==1||matches[0]!.textAvailable===false)throw new Error('Text requires one readable element');return matches[0]!.text;}
-  _check(description:string,property:NonNullable<Check['locatorProperty']>,expected:unknown,operator:Check['operator']='equals',timeoutMs=5000){return this.runtime.check({kind:'ui_locator',description,elementSelector:this.expression,locatorProperty:property,expected,operator,timeoutMs,target:'',direction:'response',field:'',textSource:'either'});}
+  private async read(){const observation=await this.runtime.observe(),matches=locateObservation(observation,this.expression);if(matches.length>1)throw new Error('Locator is ambiguous');if(!matches.length&&observation.treeComplete!==true)throw new Error('Incomplete observation cannot prove Locator absence');return{observation,element:matches[0]};}
+  async isVisible(){const {observation,element}=await this.read();return Boolean(element&&targetRect({...element,enabled:true},observation));}
+  async isEnabled(){const {element}=await this.read();if(!element||element.enabled===undefined)throw new Error('Enabled state is unavailable');return element.enabled;}
+  async isChecked(){const {element}=await this.read();if(!element||element.checked===undefined)throw new Error('Checked state is unavailable');return element.checked;}
+  async isFocused(){const {element}=await this.read();if(!element||element.focused===undefined)throw new Error('Focus state is unavailable');return element.focused;}
+  async isSelected(){const {element}=await this.read();if(!element||element.selected===undefined)throw new Error('Selected state is unavailable');return element.selected;}
+  async exists(){return Boolean((await this.read()).element);}
+  async inputValue(){const {element}=await this.read();if(!element||!(element.editable===true||element.role==='textbox')||element.password||element.textAvailable===false)throw new Error('Readable input value is unavailable');return element.text;}
+  async boundingBox(){const {observation,element}=await this.read(),rect=element&&targetRect({...element,enabled:true},observation);return rect?{x:rect[0],y:rect[1],width:rect[2]-rect[0],height:rect[3]-rect[1]}:null;}
+  async all(){const observation=await this.runtime.observe();return locateObservation(observation,this.expression).map(element=>{const selector=suggestLocator(element,observation.elements);if(!selector)throw new Error('A matched element has no stable Locator');return new Locator(this.runtime,selector);});}
+  async allTextContents(){const observation=await this.runtime.observe(),elements=locateObservation(observation,this.expression);if(elements.some(element=>element.textAvailable===false))throw new Error('Matched text is unavailable or protected');return elements.map(element=>element.text);}
+  async screenshot(){const observation=await this.runtime.observe({screenshot:true}),elements=locateObservation(observation,this.expression);if(elements.length!==1||!observation.screenshot)throw new Error('Element screenshot needs one target and available pixels');const rect=targetRect({...elements[0]!,enabled:true},observation);if(!rect)throw new Error('Screenshot target is not visible');return cropPng(Buffer.from(observation.screenshot,'base64'),{x:rect[0]/observation.width,y:rect[1]/observation.height,width:(rect[2]-rect[0])/observation.width,height:(rect[3]-rect[1])/observation.height}).png;}
+  _check(description:string,property:NonNullable<Check['locatorProperty']>,expected:unknown,operator:Check['operator']='equals',timeoutMs=5000,soft=false){return this.runtime.check({kind:'ui_locator',description,elementSelector:this.expression,locatorProperty:property,expected,operator,timeoutMs,target:'',direction:'response',field:'',textSource:'either'},{soft});}
 }
 function roleExpression(role:string,name?:string):LocatorExpression{return name?{kind:'and',locators:[{role},{kind:'or',locators:[{text:name},{description:name}]}]}:{role};}
 function testIdExpression(testId:string):LocatorExpression{return{kind:'or',locators:[{resourceId:testId},{description:testId}]};}
@@ -195,7 +220,37 @@ class AgentFixture{constructor(private runtime:TestRuntime){}
     return schema.parse(await this.runtime.watch({instruction,schema:jsonSchema,durationMs:options.durationMs??2500,intervalMs:options.intervalMs??500,maxFrames:options.maxFrames??6}));
   }
   act(goal:string,options:AgentOptions={}){return this.runtime.action(`Agent: ${goal}`,{type:'agent',goal,constraints:options.constraints??[],maxDecisions:options.maxDecisions??12,strategy:options.strategy??'direct',allowUnchangedRepeat:options.allowUnchangedRepeat??false,maxModelCalls:options.maxModelCalls??24,cache:options.cache??'fallback'});}}
-class DeviceFixture{constructor(private runtime:TestRuntime){}execute(request:BoundDeviceOperation){if(!this.runtime.deviceOperation)throw new Error('Native device operations are unavailable in this test host');return this.runtime.deviceOperation(request);}openUrl(url:string){return this.runtime.action('Open URL',{type:'open_url',url});}back(){return this.runtime.action('Back',{type:'back'});}wait(milliseconds:number){return this.runtime.action('Wait',{type:'wait',milliseconds});}swipe(direction:'up'|'down'){return this.runtime.action(`Swipe ${direction}`,{type:'swipe',fromX:.5,fromY:direction==='up'?.75:.25,toX:.5,toY:direction==='up'?.25:.75,durationMs:350});}observe(){return this.runtime.observe();}}
+class DeviceFixture{constructor(private runtime:TestRuntime){}execute(request:BoundDeviceOperation){if(!this.runtime.deviceOperation)throw new Error('Native device operations are unavailable in this test host');return this.runtime.deviceOperation(request);}press(key:import('@vela/device/protocol').Key){return this.runtime.action('Press key',{type:'press',key});}openUrl(url:string){return this.runtime.action('Open URL',{type:'open_url',url});}back(){return this.runtime.action('Back',{type:'back'});}wait(milliseconds:number){return this.runtime.action('Wait',{type:'wait',milliseconds});}swipe(direction:'up'|'down'){return this.runtime.action(`Swipe ${direction}`,{type:'swipe',fromX:.5,fromY:direction==='up'?.75:.25,toX:.5,toY:direction==='up'?.25:.75,durationMs:350});}observe(){return this.runtime.observe({scope:'device'});}}
 interface ExpectOptions{timeoutMs?:number}
-class LocatorExpectation{constructor(private locator:Locator,private negated=false){}get not(){return new LocatorExpectation(this.locator,!this.negated);}toBeVisible(o:ExpectOptions={}){return this.locator._check('Locator visibility','visible',!this.negated,'equals',o.timeoutMs);}toBeEnabled(o:ExpectOptions={}){return this.locator._check('Locator enabled state','enabled',!this.negated,'equals',o.timeoutMs);}toBeChecked(o:ExpectOptions={}){return this.locator._check('Locator checked state','checked',!this.negated,'equals',o.timeoutMs);}toBeFocused(o:ExpectOptions={}){return this.locator._check('Locator focused state','focused',!this.negated,'equals',o.timeoutMs);}toHaveText(text:string,o:ExpectOptions={}){return this.locator._check('Locator text','text',text,this.negated?'absent':'equals',o.timeoutMs);}toHaveValue(value:string,o:ExpectOptions={}){return this.locator._check('Locator value','value',value,this.negated?'absent':'equals',o.timeoutMs);}toHaveCount(count:number,o:ExpectOptions={}){return this.locator._check('Locator count','count',count,this.negated?'absent':'equals',o.timeoutMs);}toExist(o:ExpectOptions={}){return this.locator._check('Locator presence','present',!this.negated,'equals',o.timeoutMs);}}
-export function expect(locator:Locator){return new LocatorExpectation(locator);}
+class LocatorExpectation{
+ constructor(private locator:Locator,private negated=false,private soft=false){}
+ get not(){return new LocatorExpectation(this.locator,!this.negated,this.soft);}
+ private check(description:string,property:NonNullable<Check['locatorProperty']>,expected:unknown,operator:Check['operator'],options:ExpectOptions){return this.locator._check(description,property,expected,operator,options.timeoutMs,this.soft);}
+ toBeVisible(o:ExpectOptions={}){return this.check('Locator visibility','visible',!this.negated,'equals',o);}
+ toBeEnabled(o:ExpectOptions={}){return this.check('Locator enabled state','enabled',!this.negated,'equals',o);}
+ toBeChecked(o:ExpectOptions={}){return this.check('Locator checked state','checked',!this.negated,'equals',o);}
+ toBeFocused(o:ExpectOptions={}){return this.check('Locator focused state','focused',!this.negated,'equals',o);}
+ toHaveText(text:string,o:ExpectOptions={}){return this.check('Locator text','text',text,this.negated?'absent':'equals',o);}
+ toHaveValue(value:string,o:ExpectOptions={}){return this.check('Locator value','value',value,this.negated?'absent':'equals',o);}
+ toHaveCount(count:number,o:ExpectOptions={}){return this.check('Locator count','count',count,this.negated?'absent':'equals',o);}
+ toExist(o:ExpectOptions={}){return this.check('Locator presence','present',!this.negated,'equals',o);}
+}
+function valueContext():ValueExpectContext{
+ const context=execution.getStore();if(!context)throw new Error('Authored assertions require an active test');
+ if(!context.track)throw new Error('Authored assertions require the test lifecycle owner');
+ return{runtime:context.runtime,readOnly:async work=>execution.run({...context,readOnly:true},work),track:context.track};
+}
+function expectation(actual:Locator):LocatorExpectation;
+function expectation(actual:unknown):ValueExpectation;
+function expectation(actual:unknown){return actual instanceof Locator?new LocatorExpectation(actual):new ValueExpectation(actual,valueContext);}
+function soft(actual:Locator):LocatorExpectation;
+function soft(actual:unknown):ValueExpectation;
+function soft(actual:unknown){return actual instanceof Locator?new LocatorExpectation(actual,false,true):new ValueExpectation(actual,valueContext,{soft:true});}
+export const expect=Object.assign(expectation,{
+ soft,
+ poll:(read:()=>unknown|Promise<unknown>,options:{timeoutMs?:number;intervalMs?:number;soft?:boolean}={})=>{
+  const timeoutMs=options.timeoutMs??5000,intervalMs=options.intervalMs??100;
+  if(!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>120000||!Number.isInteger(intervalMs)||intervalMs<10||intervalMs>timeoutMs)throw new Error('Invalid assertion polling budget');
+  return new ValueExpectation(read,valueContext,{soft:options.soft,poll:{timeoutMs,intervalMs}});
+ },
+});

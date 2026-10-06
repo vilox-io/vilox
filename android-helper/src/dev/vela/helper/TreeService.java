@@ -31,7 +31,7 @@ import org.json.JSONObject;
 
 /** Bounded local device service. Actions require the last fresh snapshot and an explicit target. */
 public final class TreeService extends AccessibilityService {
-    private static final int COLLECTOR_REVISION = 28;
+    private static final int COLLECTOR_REVISION = 29;
     private static final String SOCKET_NAME = "vela_a11y_v1";
     private static final AtomicReference<TreeService> activeService = new AtomicReference<>();
     // A Binder call may outlive a service reconnect. Keep one process-wide lane;
@@ -447,25 +447,35 @@ public final class TreeService extends AccessibilityService {
             Point size=new Point();((WindowManager)getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealSize(size);
             float x=(float)request.getDouble("x"),y=(float)request.getDouble("y");
             float x2=(float)request.optDouble("x2",x),y2=(float)request.optDouble("y2",y);
-            if(x<0||y<0||x>=size.x||y>=size.y||x2<0||y2<0||x2>=size.x||y2>=size.y)throw new IllegalStateException("INVALID_COORDINATE");
-            if(!"tap".equals(type)&&!"swipe".equals(type)&&!"long_press".equals(type)&&!"double_tap".equals(type))throw new IllegalStateException("UNSUPPORTED_ACTION");
+            if(!Float.isFinite(x)||!Float.isFinite(y)||!Float.isFinite(x2)||!Float.isFinite(y2)||x<0||y<0||x>=size.x||y>=size.y||x2<0||y2<0||x2>=size.x||y2>=size.y)throw new IllegalStateException("INVALID_COORDINATE");
+            if(!"tap".equals(type)&&!"swipe".equals(type)&&!"pinch".equals(type)&&!"long_press".equals(type)&&!"double_tap".equals(type))throw new IllegalStateException("UNSUPPORTED_ACTION");
+            float radius=0,scale=1;
+            if("pinch".equals(type)){radius=(float)request.getDouble("radius");scale=(float)request.getDouble("scale");if(!Float.isFinite(radius)||!Float.isFinite(scale)||radius<10||scale<.25||scale>4||scale==1||x-radius<0||x+radius>=size.x)throw new IllegalStateException("INVALID_PINCH");}
             if (!"swipe".equals(type)) {
                 AccessibilityNodeInfo target=resolveTarget(request,root);
                 try {
                     Rect rect=new Rect(); target.getBoundsInScreen(rect);
                     if (!rect.contains((int)x,(int)y)) throw new IllegalStateException("TARGET_CHANGED");
+                    if("pinch".equals(type)&&(!rect.contains((int)(x-radius),(int)y)||!rect.contains((int)(x+radius),(int)y)))throw new IllegalStateException("TARGET_CHANGED");
                 } finally { target.recycle(); }
             }
             Path stroke=new Path();stroke.moveTo(x,y);if("swipe".equals(type))stroke.lineTo(x2,y2);
             long duration="tap".equals(type)||"double_tap".equals(type)?50:Math.max(100,Math.min(3000,request.optLong("durationMs",700)));
             GestureDescription.Builder builder=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(stroke,0,duration));
+            if("pinch".equals(type)){
+                float from=radius/Math.max(1,scale),to=from*scale;
+                Path left=new Path();left.moveTo(x-from,y);left.lineTo(x-to,y);
+                Path right=new Path();right.moveTo(x+from,y);right.lineTo(x+to,y);
+                builder=new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(left,0,duration)).addStroke(new GestureDescription.StrokeDescription(right,0,duration));
+            }
             if("double_tap".equals(type))builder.addStroke(new GestureDescription.StrokeDescription(stroke,130,50));
             CompletableFuture<String> completion=new CompletableFuture<>();lastSnapshot="";
             requireActionBudget();
+            final GestureDescription gesture=builder.build();
             boolean posted=new Handler(Looper.getMainLooper()).post(()->{try {
                 if(completion.isDone())return;
                 if(activeService.get()!=this || runtimeGeneration.get()!=operationGeneration || SystemClock.elapsedRealtime()-operationStartedAt>=5000){completion.complete("rejected");return;}
-                actionDispatched=true; boolean accepted=dispatchGesture(builder.build(),new GestureResultCallback(){
+                actionDispatched=true; boolean accepted=dispatchGesture(gesture,new GestureResultCallback(){
                 @Override public void onCompleted(GestureDescription g){completion.complete("completed");}
                 @Override public void onCancelled(GestureDescription g){completion.complete("cancelled");}
             },null);if(!accepted){actionDispatched=false;completion.complete("rejected");}

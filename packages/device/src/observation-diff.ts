@@ -10,12 +10,12 @@ const screenKey=(o:Observation)=>stableJson({device:o.deviceId,app:o.appId,width
 /** Observation-local element IDs are never presumed stable across captures. */
 function key(element:Element){return element.nativeId?stableJson([element.packageName,element.windowId,element.nativeId]):undefined;}
 function identityMap(elements:Element[]){
-  const result=new Map<string,Element>();for(const element of elements){const identity=key(element);if(!identity||result.has(identity))return;result.set(identity,element);}return result;
+  const result=new Map<string,Element>(),ambiguous=new Set<string>();
+  for(const element of elements){const identity=key(element);if(!identity||ambiguous.has(identity))continue;if(result.has(identity)){result.delete(identity);ambiguous.add(identity);}else result.set(identity,element);}return result;
 }
-function comparable(element:Element,elements:Map<string,Element>){
+function comparable(element:Element){
   const {id,parentId,...facts}=element;
-  const parent=parentId?elements.get(parentId):undefined;
-  return stableJson({...facts,parent:parent?key(parent):parentId});
+  return stableJson(facts);
 }
 export function diffObservation(previous:Observation|undefined,current:Observation):ObservationDelta{
   const {elements,tree,screenshot,...metadata}=current;
@@ -24,14 +24,20 @@ export function diffObservation(previous:Observation|undefined,current:Observati
   const full=(reason:string):ObservationDelta=>({...base,kind:'full',added:elements,removed:[],changed:[],unchanged:0,idMap:{},reason,...(screenshot?{screenshot}:{})});
   if(!previous)return full('No baseline');
   if(screenKey(previous)!==screenKey(current))return full('Observation context changed');
-  if(previous.treeError||current.treeError||previous.treeComplete!==true||current.treeComplete!==true)return full('An incomplete scope cannot establish removals');
+  if(previous.treeError||current.treeError)return full('A failed read cannot establish snapshot membership');
   const before=identityMap(previous.elements),after=identityMap(current.elements);
-  if(!before||!after)return full('Native identities are absent or ambiguous');
-  const beforeIds=new Map(previous.elements.map(e=>[e.id,e])),afterIds=new Map(current.elements.map(e=>[e.id,e]));
   const added:Element[]=[],changed:Element[]=[],removed:string[]=[],idMap:Record<string,string>={};let unchanged=0;
-  for(const [identity,element] of after){const old=before.get(identity);if(!old)added.push(element);else{idMap[old.id]=element.id;if(comparable(old,beforeIds)!==comparable(element,afterIds))changed.push(element);else unchanged++;}}
-  for(const [identity,element] of before)if(!after.has(identity))removed.push(element.id);
-  return{...base,kind:'delta',baseObservationId:previous.id,idMap,added,changed,removed,unchanged};
+  for(const [identity,element] of after){const old=before.get(identity);if(old)idMap[old.id]=element.id;}
+  if(!Object.keys(idMap).length)return full('No shared unambiguous native identities');
+  // Anonymous or duplicate identities are sent in full, never guessed from a path.
+  for(const element of elements){
+    const identity=key(element),old=identity&&after.get(identity)===element?before.get(identity):undefined;
+    if(!old){added.push(element);continue;}
+    const sameParent=old.parentId===undefined?element.parentId===undefined:idMap[old.parentId]!==undefined&&idMap[old.parentId]===element.parentId;
+    if(!sameParent||comparable(old)!==comparable(element))changed.push(element);else unchanged++;
+  }
+  for(const element of previous.elements)if(idMap[element.id]===undefined)removed.push(element.id);
+  return{...base,kind:'delta',baseObservationId:previous.id,idMap,added,changed,removed,unchanged,...(current.treeComplete!==true?{reason:'Changes describe observed snapshot membership, not proof of UI absence'}:{})};
 }
 
 /** Reconstruct a current frame without retaining stale element IDs or screenshot bytes. */
@@ -39,7 +45,7 @@ export function applyObservationDelta(previous:Observation|undefined,delta:Obser
   const {kind,baseObservationId,idMap,order,added,removed,changed,unchanged,screenshotChanged,hasScreenshot,screenshot,reason,...metadata}=delta;
   const nodes=new Map<string,Element>();
   if(kind==='delta'){
-    if(!previous||previous.id!==baseObservationId||previous.treeComplete!==true||screenKey(previous)!==screenKey({...metadata,elements:[],tree:''}))throw new Error('Observation delta baseline is missing, incomplete or belongs to another context');
+    if(!previous||previous.id!==baseObservationId||previous.treeError||metadata.treeError||screenKey(previous)!==screenKey({...metadata,elements:[],tree:''}))throw new Error('Observation delta baseline is missing, failed or belongs to another context');
     const removedIds=new Set(removed);
     for(const old of previous.elements){if(removedIds.has(old.id))continue;const id=idMap[old.id];if(!id)throw new Error('Delta is missing a surviving element identity');nodes.set(id,{...old,id,...(old.parentId?{parentId:idMap[old.parentId]}:{})});}
   }

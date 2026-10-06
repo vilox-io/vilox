@@ -28,8 +28,9 @@ async function files(root:string,patterns:string[],base=root):Promise<string[]>{
 }
 function selected(definitions:TestDefinition[],selection:RunSelection){
   const pattern=selection.grep?new RegExp(selection.grep,'i'):undefined;
+  const focused=definitions.some(definition=>definition.selection.only);
   const byId=new Map(definitions.map(d=>[d.testCase.id,d]));
-  const chosen=new Set(definitions.filter(({testCase:c})=>(!pattern||pattern.test(c.title+' '+c.goal))&&(!selection.tags?.length||selection.tags.every(tag=>c.tags.includes(tag)))&&(!selection.shard||parseInt(digest(c.id).slice(0,8),16)%selection.shard.total===selection.shard.index-1)).map(d=>d.testCase.id));
+  const chosen=new Set(definitions.filter(({testCase:c,selection:flags})=>(!focused||flags.only)&&(!pattern||pattern.test(c.title+' '+c.goal))&&(!selection.tags?.length||selection.tags.every(tag=>c.tags.includes(tag)))&&(!selection.shard||parseInt(digest(c.id).slice(0,8),16)%selection.shard.total===selection.shard.index-1)).map(d=>d.testCase.id));
   const visiting=new Set<string>(),visited=new Set<string>();
   const include=(id:string)=>{if(visiting.has(id))throw new Error('Cyclic test dependency');if(visited.has(id))return;const d=byId.get(id);if(!d)throw new Error(`Unknown test dependency ${id}`);visiting.add(id);for(const dep of d.testCase.dependsOn){chosen.add(dep);include(dep);}visiting.delete(id);visited.add(id);};
   for(const id of [...chosen])include(id);
@@ -45,6 +46,7 @@ export async function collectLocal(configFile:string,raw:RunSelection,sourceBund
   }));
   const ids=new Set<string>();
   for(const definition of collected){if(ids.has(definition.testCase.id))throw new Error(`Duplicate test ID: ${definition.testCase.id}`);ids.add(definition.testCase.id);}
+  if(loaded.config.forbidOnly&&collected.some(definition=>definition.selection.only))throw new Error('Focused tests are forbidden by this configuration');
   const definitions=selected(collected,selection);
   if(!definitions.length)throw new Error('No tests selected');
   const {agentCache:_runtimeReplayPolicy,...collectionSelection}=selection;
@@ -52,7 +54,7 @@ export async function collectLocal(configFile:string,raw:RunSelection,sourceBund
   for(const definition of definitions)definition.testCase.codeHash=bundle.hash;
   return{bundle,config:loaded.config,root:loaded.root,cases:definitions.map(d=>d.testCase),definitions};
 }
-type CollectedTests=Omit<Awaited<ReturnType<typeof collectLocal>>,'definitions'>&{definitions:Pick<TestDefinition,'testCase'|'titlePath'>[]};
+type CollectedTests=Omit<Awaited<ReturnType<typeof collectLocal>>,'definitions'>&{definitions:Pick<TestDefinition,'testCase'|'titlePath'|'selection'>[]};
 export function collectFromConfig(configFile:string,selection:RunSelection={},signal?:AbortSignal):Promise<CollectedTests>{
   return collectWorker({config:path.resolve(configFile),selection:RunSelectionSchema.parse(selection)},30000,signal);
 }
@@ -80,10 +82,16 @@ export async function executeSuite(host:SuiteHost,configFile:string,selection:Ru
   const variables={...config.variables,...selection.variables},byId=new Map(definitions.map(d=>[d.testCase.id,d]));
   const tests=new Map<string,SuiteReport['tests'][number]>(definitions.map(d=>[d.testCase.id,{id:d.testCase.id,title:d.testCase.title,titlePath:d.titlePath,tags:d.testCase.tags,source:d.testCase.source,attempts:[]}]));
   let cursor=0;
-  const targets=config.targets.map(target=>({target,groups:executionGroups(cases.filter(c=>!c.platform||c.platform===target.project.platform),config.fullyParallel).filter(group=>group.length)}));
+  const unavailable=new Map(definitions.filter(d=>d.selection.skip).map(d=>[d.testCase.id,{skipped:true,reason:d.selection.skip!}]));
+  for(let changed=true;changed;){changed=false;for(const c of cases)if(!unavailable.has(c.id)&&c.dependsOn.some(id=>unavailable.has(id))){unavailable.set(c.id,{skipped:false,reason:'A required test was skipped: '+c.dependsOn.filter(id=>unavailable.has(id)).join(', ')});changed=true;}}
+  const targets=config.targets.map(target=>{
+    const applicable=cases.filter(c=>!c.platform||c.platform===target.project.platform);
+    for(const c of applicable){const reason=unavailable.get(c.id);if(reason)tests.get(c.id)!.attempts.push({target:target.name,platform:target.project.platform,deviceId:target.device.id??'unallocated',verdict:reason.skipped?'skipped':'blocked',status:reason.skipped?'skipped':'blocked',cleanup:'not_required',model:noModel(),checks:[],artifacts:[],error:reason.reason});}
+    return{target,groups:executionGroups(applicable.filter(c=>!unavailable.has(c.id)),config.fullyParallel).filter(group=>group.length)};
+  });
   const jobs:{target:VelaConfig['targets'][number];cases:TestCase[]}[]=[];
   for(let index=0;targets.some(target=>target.groups[index]);index++)for(const target of targets)if(target.groups[index])jobs.push({target:target.target,cases:target.groups[index]!});
-  if(!jobs.length)throw new Error('Selected tests do not match any configured target platform');
+  if(!jobs.length&&![...tests.values()].some(test=>test.attempts.length))throw new Error('Selected tests do not match any configured target platform');
   const runJob=async(job:typeof jobs[number])=>{
     let reservation:DeviceReservation|undefined,worker:CodeWorker|undefined;
     try{
@@ -121,8 +129,8 @@ export async function executeSuite(host:SuiteHost,configFile:string,selection:Ru
     }finally{try{await worker?.close();}finally{await reservation?.releaseUnclaimed();}}
   };
   await Promise.allSettled(Array.from({length:Math.min(config.workers,jobs.length)},async()=>{while(cursor<jobs.length){const job=jobs[cursor++];if(job)await runJob(job);}}));
-  const testList=[...tests.values()],attempts=finalSuiteAttempts(testList),summary={total:attempts.length,passed:attempts.filter(a=>a.verdict==='passed').length,failed:attempts.filter(a=>a.verdict==='failed').length,inconclusive:attempts.filter(a=>!['passed','failed'].includes(a.verdict)).length};
-  const status=summary.failed?'failed':summary.inconclusive||!summary.total?'inconclusive':'passed';
-  const report=SuiteReportSchema.parse({schemaVersion:'vela-suite-report-1',sourceHash:bundle.hash,runner:{name:'vela',version:'1.0.0'},startedAt,finishedAt:new Date().toISOString(),status,exitCode:status==='passed'?0:status==='failed'?1:2,tests:testList,summary});
+  const testList=[...tests.values()],attempts=finalSuiteAttempts(testList),summary={total:attempts.length,passed:attempts.filter(a=>a.verdict==='passed').length,failed:attempts.filter(a=>a.verdict==='failed').length,inconclusive:attempts.filter(a=>!['passed','failed','skipped'].includes(a.verdict)).length,skipped:attempts.filter(a=>a.verdict==='skipped').length};
+  const status=summary.failed?'failed':summary.inconclusive||!summary.total?'inconclusive':summary.skipped===summary.total?'skipped':'passed';
+  const report=SuiteReportSchema.parse({schemaVersion:'vela-suite-report-1',sourceHash:bundle.hash,runner:{name:'vela',version:'1.0.0'},startedAt,finishedAt:new Date().toISOString(),status,exitCode:status==='passed'||status==='skipped'?0:status==='failed'?1:2,tests:testList,summary});
   return{report,written:await writeReports(report,config.reporters,path.resolve(root,config.outputDir)),text:reportText(report)};
 }

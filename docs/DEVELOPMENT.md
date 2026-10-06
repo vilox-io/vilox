@@ -72,7 +72,7 @@ MCP 启动后应列出 19 个工具，并至少验证：
 
 Android、iOS、HarmonyOS Demo 都使用 `dev.vela.demo`，界面和能力一致：文本输入与实时回显、提交与结果回读、点击计数、12 行滚动列表。
 
-当前三端统一验收包含输入提交、文本替换与清空、计数器、末项滚动定位、80 行嵌套双列列表及原生确认弹窗；取消验收需让三个目标都到达观察断言屏障，再取消 suite，检查 fixture 与设备清理后重跑。录像应检查媒体帧和时间戳，不能只检查文件存在。
+当前三端统一验收包含输入提交、文本替换与清空、按键/键盘/前台读取、Locator 裁图、计数器、末项滚动定位、80 行嵌套双列列表、横向往返、拖动及原生确认弹窗；Android/iOS 另外验收双指缩放，Harmony 验收键盘收起；取消验收需让三个目标都到达观察断言屏障，再取消 suite，检查 fixture 与设备清理后重跑。录像应检查媒体帧和时间戳，不能只检查文件存在。
 
 稳定语义标识：
 
@@ -90,7 +90,7 @@ Android、iOS、HarmonyOS Demo 都使用 `dev.vela.demo`，界面和能力一致
 
 ```sh
 npm run build:demo:android
-npm run build:demo:ios
+npm run build:demo:ios -- --simulator --device SIMULATOR_UDID --install
 npm run build:demo:harmony
 ```
 
@@ -175,7 +175,7 @@ npm run test:device -- \
 
 入口为 `scripts/test-device-acceptance.mjs`。它只操作显式选择的三个模拟器，不安装 App、不替换目标；每轮创建独立工作空间，失败证据保留。CLI 与 MCP 连接同一个 Service，核心链不使用旁路 runner。
 
-本轮完整通过的证据：`output/scoped-scroll-20261005/acceptance/run-g4ptdn/acceptance.json`。
+上一基线 `e44abe7` 的通过证据：`output/scoped-scroll-20261005/acceptance/run-g4ptdn/acceptance.json`。该 18 项结果只证明当时的基线，当前扩展功能验收见本节末尾。
 
 | 验收链路 | 实际结果 |
 | --- | --- |
@@ -187,10 +187,41 @@ npm run test:device -- \
 | 取消后复用 | 三端重新运行计数器用例，3/3 通过 |
 | 回放合同 | 六个脚本模型场景通过：录制、零模型严格回放、开始状态变化、环境变化、无内容证明时重新执行、无内容证明时拒绝严格回放 |
 
-当前第一方合同测试、TypeScript/Web、Go 网络测试、三端 Demo 构建、原生 staging 与许可证清单检查通过。Worker 的错误码和定位诊断进入时间线；捕获异常不会从最终 verdict 中抹去失败。离线报告的导出与哈希校验已完成，浏览器安全策略拒绝打开本地 `file://`，本轮未完成浏览器视觉检查。
+该基线的第一方合同测试、TypeScript/Web、Go 网络测试、三端 Demo 构建、原生 staging 与许可证清单检查通过。Worker 的错误码和定位诊断进入时间线；捕获异常不会从最终 verdict 中抹去失败。离线报告的导出与哈希校验已完成，浏览器安全策略拒绝打开本地 `file://`，本轮未完成浏览器视觉检查。
 
 App 身份不再以版本号冒充内容证明：Android 校验全部安装 APK/split APK；iOS 模拟器覆盖完整 bundle，包括 debug dylib、framework 和资源。模拟器实际运行验证了这些身份读取；split APK 集的变更与拒绝语义由受控传输回归验证，尚未安装真实 split App 做设备验收。Harmony 本机读取安装 HAP 被系统拒绝，iOS 真机也没有当前内容证明；两者严格回放明确不可用，正常 UI 测试不受影响。
 
 此前原生截图与语义证据保留在 `output/native-observation-20261005/`，其延迟数据对应当时的 Demo 构建，不与本轮 80 行列表场景混作同一基线。真机目前离线；真实模型任务成功率、复杂业务 App、Android 高频流、Harmony 常驻观察、iOS/Harmony 网络和公开分发来源审核仍需独立完成。
 
 测试预算：Project 保存默认 `caseTimeoutMs`（600000）和 `caseMaxActions`（40）；authoring 的顶层 `caseTimeoutMs` 可以覆盖用例时限。`suiteTimeoutMs` 可选且默认不设置。RunSpec 只保存解析后的当前合同，不保留旧的 `timeoutMs` / `maxActions` 字段。`allocationTimeoutMs`、`setupTimeoutMs`、`cleanupTimeoutMs` 分别限制设备获取、原生准备和清理等待；用户 fixture 的 `teardownTimeoutMs` 独立计算。Service、CLI 和 MCP 使用同名字段。每个 case 与每次重试都会重置时间和动作预算；显式 suite 超时停止剩余 case，但不释放仍在执行的原生工作。
+
+### 当前功能扩展的使用合同
+
+`expect(value)` 支持值比较、对象/属性匹配、同步 Zod Schema、集合、字符串和数值检查；`expect.soft` 继续运行但保留失败，`expect.poll` 使用有界只读回调。所有 matcher 都应 await，结果通过 Worker IPC 进入统一报告。不要在 poll 内调用 tap、fill、Agent 动作或有副作用的 `device.execute`。
+
+`Locator` 新增 `clear`、`inputValue`、`isVisible/isEnabled/isChecked/isFocused/isSelected`、`exists`、`boundingBox`、`all`、`allTextContents`、`screenshot`、`dragTo` 与 `pinch`。集合读取只返回当前观察中的匹配项；未知状态会明确报错，部分树不证明不存在或精确总数。`scrollIntoViewIfNeeded` 支持四个方向，在多滚动容器页面用 scoped Locator 或 `container` 指定归属。Harmony 官方 UiTest CLI 未提供 pinch；iOS 通用 Back 也不伪装成原生能力。
+
+`test.skip(title, reason)` 和 `test.only(title, body)` 是收集期选择；CI 设置 `forbidOnly:true`。CLI list 显示选择标记，跳过项进入各 reporter 的 skipped 统计，不算 passed。
+
+Android split 安装通过公共操作提交：`{"operation":"apps.install","deviceId":"DEVICE_ID","path":"base.apk","splits":["split_config.arm64_v8a.apk"]}`。文件集合在派发前验证；不同平台安装产物不能混用。`apps.foreground` 返回当前原生 App 身份。系统和手势的可用性、输入 schema 与条件都通过 `vela device capabilities` 读取。
+
+`npm run test:packages` 将四个 workspace 包打成临时 tarball，在仓库外安装并检验公开导入和 CLI 收集；不发布。安装遵循 npm registry/cache 配置。当前机器全局 registry 是 HTTP 地址而缓存是 HTTPS，验收使用临时环境变量 `npm_config_registry=https://mirrors.cloud.tencent.com/npm/ npm_config_offline=true`，没有修改全局 npm 配置。这证明独立消费合同，不证明无缓存新机器的联网安装。
+
+### 本轮结果（2026-10-05）
+
+固定对照范围与上游 SHA 见 PRODUCT.md；原始下载清单与读取失败记录保留于 `output/functional-audit-20261005/source-manifest.json`，不是只对照 README。未下载成功的文件不算已审查。
+
+完整设备证据：`output/functional-audit-20261005/acceptance/run-32cwvW/acceptance.json`。
+
+| 本轮验收 | 结果 |
+| --- | --- |
+| 三端 UI/系统/Locator | 30/30；无测试重试，包含横向往返、拖动、按键/前台读取、元素裁图、Android/iOS 双指缩放、鸿蒙键盘显示和收起 |
+| 三端 MCP 增量快照 | 部分树和混合原生身份正确重建，重建后的当次 elementId 可执行受保护动作；不知道身份的节点不做身份猜测 |
+| CLI/MCP/报告 | 19 个工具；收集、执行、读取、三个平台报告导出和完整性校验通过 |
+| 原生弹窗与取消 | 三端均拒绝遮挡目标；三端到达屏障后取消、清理，再次复用 3/3 通过，无 pendingCleanup/pendingRecovery |
+| 原生资源 | Helper 29、更新后的 WDA 和三个 Demo 构建/安装；staging 243 文件，重复 staging 内容一致 |
+| 独立消费 | 四个临时 tarball 在仓库外安装，公开导入与 CLI list 通过；非公开发布 |
+
+验收遇到的过冲、窄边滚动区域、键盘焦点、鸿蒙窗口总数语义和匿名/重复原生 ID 问题都保留失败证据并修复；最终成功运行没有通过放宽断言或测试重试抹去问题。鸿蒙窗口解析核对了 OpenHarmony `SceneSessionManager::GetAllSessionDumpInfo`：总数包括未打印的 null/无效会话，完整性根据表头、每行格式、唯一窗口 ID 与结束标志校验。
+
+设备验收之后仅补充通用值比较的属性/同步 Schema/无穷值语义及不支持录像时不遗留资源的合同回归；没有再修改三端 Driver、设备验收用例或增量算法。最终源码与设备验收 runtime 身份分别记录，后续通用断言更改以 Worker 合同回归验证。TypeScript/Web、Go 网络测试、许可证标识/固定源哈希检查和最终 diff 检查通过，具体日志在同一目录；这些不替代真机、真实模型、无缓存新机器或公开来源授权验证。

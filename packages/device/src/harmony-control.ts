@@ -1,8 +1,8 @@
 import type {Element} from './contracts.js';
 
-/** Same official TestKit and UiTest operations on phones and simulators. */
+/** Official UiTest operations on phones and simulators. */
 export interface HarmonyControl {
-  readonly source:'harmony-testkit'|'harmony-uitest-cli';
+  readonly source:'harmony-uitest-cli';
   ready():Promise<void>;
   tree():Promise<unknown>;
   screenshot():Promise<Buffer>;
