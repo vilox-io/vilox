@@ -60,7 +60,7 @@ Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP �
 ## 当前边界
 
 - `@vela/wright` 是测试作者的唯一导入入口，提供 test/fixtures/Locator/expect、
-  Inspector/codegen、Agent、规划、探索、执行、判定与报告。
+  Inspector/codegen、Agent、独立视觉定位、冻结截图基线、规划、探索、执行、判定与报告。
 - `@vela/device` 提供三端唯一 Driver、发现、租约、原生观察与原子动作，不拥有
   Locator、auto-wait、expect、用例、Agent 或报告。
 - Vela Network 的核心只处理通用 HTTP、JSON、gRPC/PB、WebSocket、Mock 和证据归档；业务协议通过 Profile 注入。
@@ -79,4 +79,4 @@ Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP �
 - [哔哩哔哩 Profile](docs/BILIBILI_AUTOMATION.md)
 - [开发与三端验证](docs/DEVELOPMENT.md)
 
-三端验收使用 `npm run test:platforms -- --target android=ID --target ios=ID --target harmony=ID --hdc-path /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc`，依次运行统一 UI/CLI/MCP、真实代理与 Mock、媒体与取消清理；加 `--long` 检查 Android 跨原生录像分段。先安装同一版本的三端 Demo 和所需原生资源，入口不会自动安装或替换设备。
+三端验收使用 `npm run test:platforms -- --target android=ID --target ios=ID --target harmony=ID --hdc-path /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc`，依次运行统一 UI/CLI/MCP、完整原生观察/截图回归/视觉 Guard/系统回读、真实代理与 Mock、媒体与取消清理；加 `--long` 检查 Android 跨原生录像分段。先安装同一版本的三端 Demo 和所需原生资源，入口不会自动安装或替换设备。

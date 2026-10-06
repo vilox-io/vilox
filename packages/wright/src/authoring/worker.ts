@@ -4,6 +4,7 @@ import {executeDefinition} from './dsl.js';
 import {WorkerFixtures} from './fixtures.js';
 import {CodeExecutionError,type TestRuntime} from '../execution.js';
 import type {WorkerRequest} from './worker-client.js';
+import path from 'node:path';
 
 const request=await new Promise<WorkerRequest>(resolve=>process.once('message',(message:any)=>resolve(message.request)));
 const port={postMessage:(message:unknown)=>{if(process.connected)process.send!(message);},on:(_event:string,listener:(message:any)=>void)=>process.on('message',listener)},workers=new WorkerFixtures(request.workerInfo);
@@ -24,6 +25,9 @@ async function execute(input:{requestId:number;testId:string;codeHash:string;dea
   if(!definition||definition.testCase.codeHash!==input.codeHash)throw new Error('Test source changed after collection');
   const call=(method:string,data?:unknown,title?:string)=>operation(input.requestId,signal,method,data,title);
   const runtime:TestRuntime={signal,deadline:input.deadline,action:(title,data)=>call('action',data,title),check:(data,options)=>call('check',{check:data,options}),assertValue:data=>call('assertValue',data),observe:options=>call('observe',options),query:input=>call('query',input),watch:input=>call('watch',input),deviceOperation:input=>call('deviceOperation',input),attach:(name,data)=>call('attach',data,name),event:data=>call('event',data)};
+  runtime.loadBaseline=async file=>{const {bytes,sha256}=sourceBundle!.readDeclaredInput(path.resolve(path.dirname(request.config),file));return{baseline:bytes.toString('base64'),sha256};};
+  runtime.screenshot=input=>call('screenshot',input);
+  runtime.locate=input=>call('locate',input);
   await executeDefinition(definition,runtime,input.variables,collected.config.teardownTimeoutMs,workers);
   if(input.last){closing=true;await closeScopes();sourceBundle?.close();}
   port.postMessage({type:'complete',requestId:input.requestId});

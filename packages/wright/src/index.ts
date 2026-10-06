@@ -5,6 +5,7 @@ export * from './model.js';
 export * from './profile.js';
 export * from './scenarios.js';
 export * from './verdict.js';
+export {compareScreenshots,ScreenshotOptionsSchema,type ScreenshotOptions} from './screenshot.js';
 export * from './runtime.js';
 export * from './intelligence.js';
 export * from './locator.js';

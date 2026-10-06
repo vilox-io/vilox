@@ -40,6 +40,7 @@ Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试�
 | --- | --- |
 | `test` / fixtures / hooks | 收集源码身份；在独立 Worker 内实时执行测试与 hooks，经同一 CaseExecutor 调用设备 |
 | `Locator` / `expect` | 组合语义定位、auto-wait、状态/集合/裁图读取与确定性检查 |
+| screenshot / grounding | Wright 拥有冻结基线、比较策略、insight 目标和断言；Device 只提供像素解码及原生区域校验 |
 | Inspector/codegen | 将观察内临时节点转成稳定 Locator 和可编辑测试代码 |
 | `TestPlanner` | 把显式用例或 `PlanningModel` 输出冻结为 `TestPlan` |
 | `ExplorationCoordinator` | 在设备、时间、决策和动作预算内驱动智能探索 |
@@ -96,7 +97,7 @@ Device 拥有发现、`LocalDeviceAllocator`、独占租约和 `Driver`。Driver
 
 `set_checked` 的幂等语义属于 Wright：原生状态已满足时不派发，否则只执行一次 Device tap，并在剩余预算里验证状态。目标状态在原生派发前变化则拒绝，不用重复点击伪装稳定。Harmony 输入在键盘改变布局后核对同一原生 hash、字段 ID、前台与焦点，要求 UiTest 5.1.1.1+ 的 focus-only text，不保留旧坐标输入兼容路径。
 
-已确认完成的读取若明确报告 UI 过渡，Wright 可在最多 2 秒的重读窗口及当前执行预算内等待新观察；动作和失败的传输不重试。Worker 保留设备错误码、`dispatched:false` 与定位诊断，`test_operation_failed` 事件连接到对应观察；捕获异常不会从最终结果中删除失败。
+已确认完成的读取若明确报告 UI 过渡，Wright 可在最多 2 秒的重读窗口及当前执行预算内等待新观察。语义点击、输入、长按、双击在最终原生目标复核返回 `TARGET_CHANGED + dispatched:false` 时，用原来的 Locator 和剩余预算重新定位；每次拒绝都留事件和候选身份/几何诊断。只有确认尚未派发输入的目标变化进入此等待，已经执行或结果未知的动作、失败传输均不重放。Worker 保留设备错误码、`dispatched:false` 与定位诊断，`test_operation_failed` 事件连接到对应观察；捕获异常不会从最终结果中删除终止错误。
 
 Agent 回放的 App 身份必须含 `contentIdentity`。Android 核对完整安装 APK 集（包括 split APK）；iOS 模拟器核对整个安装 bundle，覆盖 debug dylib、framework 和资源。缺少可验证的内容身份时，严格回放拒绝，普通执行仍可用。当前 HarmonyOS 与 iOS 真机只能提供元数据，不能据此启用跨运行缓存。
 
@@ -201,7 +202,7 @@ fixture 属于 Wright 作者运行时，Device 不拥有业务 fixture。每次�
 
 Responses 适配器将截图放入 `input_image`；规划与动作使用 JSON mode，再用领域 Zod 合同完整校验。递归 Locator、可选字段和任意业务 JSON 不直接冒充供应商严格结构化 schema；简单复核结果使用独立的严格结构化 schema。协议依据：[图像输入](https://developers.openai.com/api/docs/guides/images-vision)、[结构化输出约束](https://developers.openai.com/api/docs/guides/structured-outputs)。供应商不支持所需输入/输出协议时明确失败，不静默切换。
 
-功能范围、剩余平台缺口与验证缺口统一以 [PRODUCT.md 的固定功能表](PRODUCT.md#固定功能范围与完成条件2026-10-05) 为准；本文件不维护第二份推进清单。
+对照能力、剩余平台限制与验证证据统一记录于 [PRODUCT.md](PRODUCT.md#对照能力实现与证据2026-10-06) 与 DEVELOPMENT.md；本文件说明实际代码边界。
 
 ## 源码、执行和模型的补充合同
 
@@ -218,3 +219,13 @@ Responses 适配器将截图放入 `input_image`；规划与动作使用 JSON mo
 `test.skip`、`test.only` 和 `forbidOnly` 属于收集/调度层。skip 保留原因、不会获取设备或启动 fixtures，依赖它的用例 blocked；JSON、JUnit、HTML、Markdown 和文本报告都单独统计 skipped。Core 的业务 verdict 不新增 skipped。
 
 快照增量只表示两次已观察节点集合的变化。没有任何可用的共有原生身份、读取失败、App/视口变化或 MCP 投影截断时返回 full；个别无身份或重复身份节点每次完整发送，其余节点可以增量更新；部分树的 delta 保留 `treeComplete:false`，removed 不证明控件已从 App 中消失。MCP 保留平台、采集范围与旋转元数据，图片仍使用原生 image 内容块。
+
+## 完整观察与视觉回归的执行链
+
+Wright 按 Locator 和 Check 的证明需求请求 `completeTree`。Android 通过同一 ARTEMIS 采集器获取所有交互窗口和不可见节点；iOS 的 WDA 生产方报告原生快照深度、子节点和总数，触及上限则不完整；Harmony 通过 UiTest `dumpLayout -i` 获取未过滤窗口，并用前后 App/视口身份校验。零面积节点保留在集合内，不能被正规化阶段删除后用于证明不存在。完整性只覆盖当次原生可访问树，不覆盖尚未加载的列表或不可访问内容。MCP debug.observe 可显式请求此范围，delta 保留相同完整性与采集范围。
+
+`authoring/bundle.ts` 只读取已声明并核对 hash 的基线输入；Worker 通过同一个 IPC 发送截图断言。宿主再次核对原始 bytes，在现有 CaseExecutor 中执行有预算的像素匹配与判定。PNG 解码拒绝损坏、未知关键块或不支持的透明编码。差异图与基线由 EvidenceCollector 保存，Product 报告和离线导出均核对原记录的 hash。没有单独的图像 runner、基线自动更新或第二套 verdict。
+
+`agent.locate` 与 `query` 共用 insight 端口，但定位结果额外经过 found/not_found/ambiguous 和归一化边界合同。宿主绑定当前 observation、image hash 与 artifact，`VisualTarget.tap` 将完整区域送入 image-anchor 动作。Wright 先核对基线与当前区域，Driver 在最终原生点击前再核对整个区域；坐标仍由 Device 执行。模型不生成证据身份、变更检查项或宣布通过。
+
+Android 剪贴板必须显式选择临时 Helper 前台；Activity 销毁后才确认完成，原生 pending 状态和服务实例身份贯通 health/close。未确认销毁时保留 native pending 和 forward，不能用重连健康状态放行旧工作。Android 权限在派发前核对当前用户与原生声明，写后用 PackageManager 核验；前台 App 查询不等待语义窗口渲染。代码 Worker 已完成的清理与宿主随后发现的检查/操作错误分开记录，不能误记为代码清理 unknown。

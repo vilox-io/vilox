@@ -4,6 +4,7 @@ import {startCodeProcess} from './code-process.js';
 import {CodeExecutionError,type TestRuntime} from '../execution.js';
 import type {TestBundle} from './bundle.js';
 import type {RunSelection} from './runner.js';
+import {ScreenshotAssertionSchema} from '../screenshot.js';
 
 export interface WorkerRequest {
   mode:'collect'|'session';workerInfo?:{workerId:string;target:string};bundle?:TestBundle;config:string;selection:RunSelection;
@@ -76,7 +77,15 @@ export class CodeWorker {
    else if(message.method==='assertValue'&&runtime.assertValue)value=await runtime.assertValue(message.input);
    else if(message.method==='observe')value=await runtime.observe(message.input);
    else if(message.method==='query'&&runtime.query)value=await runtime.query(message.input);
+   else if(message.method==='locate'&&runtime.locate)value=await runtime.locate(message.input);
    else if(message.method==='watch'&&runtime.watch)value=await runtime.watch(message.input);
+   else if(message.method==='screenshot'){
+    const input=ScreenshotAssertionSchema.parse(message.input),baseline=Buffer.from(input.baseline,'base64');
+    if(baseline.length>8*1024*1024||baseline.toString('base64')!==input.baseline||!this.request.bundle?.inputs.some(file=>file.sha256===input.sha256))throw new Error('Screenshot baseline is outside the frozen input bundle');
+    // Only the device owner may persist the baseline and compare observations.
+    if(!runtime.screenshot)throw new Error('Screenshot assertions are unavailable');
+    value=await runtime.screenshot(input);
+   }
    else if(message.method==='deviceOperation'&&runtime.deviceOperation)value=await runtime.deviceOperation(message.input);
    else if(message.method==='attach'&&runtime.attach)value=await runtime.attach(message.title,message.input);
    else if(message.method==='event'&&runtime.event)value=await runtime.event(message.input);

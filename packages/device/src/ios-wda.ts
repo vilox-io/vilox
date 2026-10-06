@@ -12,7 +12,7 @@ import {existsSync,openSync,closeSync} from 'node:fs';import path from 'node:pat
 import {roleFor} from './roles.js';
 import {resolveScroll} from './scroll.js';
 import {gestureTarget,pinchPoints,iosKeys} from './gestures.js';
-import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError} from './errors.js';import {resolveFresh,nativeSelectorFor,selectNativeElements,type NativeSelector} from './target.js';import {sameTargetRegion} from './pixels.js';import {id} from './identity.js';import {iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';import {MjpegFrameSource,type DeviceFrameSource} from './frames.js';
+import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError} from './errors.js';import {resolveFresh,nativeSelectorFor,selectNativeElements,type NativeSelector} from './target.js';import {sameTargetRegion,sameImageRegion} from './pixels.js';import {id} from './identity.js';import {iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';import {MjpegFrameSource,type DeviceFrameSource} from './frames.js';
 const exec=promisify(execFile),sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 function products(device:Pick<Device,'kind'>){return path.join(process.env.VELA_IOS_WDA_ROOT??nativeAsset('ios-wda'),device.kind);}
 function validateWdaManifest(manifest:any,kind:Device['kind']){
@@ -74,7 +74,7 @@ export function wdaElements(tree:any):Element[]{
   if(Array.isArray(n)){n.forEach(child=>visit(child,parentId,inPassword));return;}
   if(!n||typeof n!=='object')return;
   const password=inPassword||isIosPassword(n),r=n.rect;let parent=parentId;
-  if(r&&[r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.width>0&&r.height>0){
+  if(r&&[r.x,r.y,r.width,r.height].every(Number.isFinite)&&r.width>=0&&r.height>=0){
    const type=iosType(n.type),editable=optionalBool(n.isEditable??n.editable);
    parent=String(out.length);
    const value=Object.hasOwn(n,'rawValue')?n.rawValue:n.value,input=['TextField','SecureTextField','TextView','SearchField'].includes(type),text=password?'':String(input?value??'':n.label??value??'');
@@ -83,6 +83,17 @@ export function wdaElements(tree:any):Element[]{
   if(Array.isArray(n.children))n.children.forEach((child:any)=>visit(child,parent,password));
  }
  visit(tree);return out;
+}
+export function wdaSnapshotComplete(tree:any){
+ const proof=tree?.velaSnapshot;
+ if(proof?.scope!=='app-accessibility-snapshot'||proof.complete!==true||![proof.depthLimit,proof.childLimit,proof.nodeCount].every(value=>Number.isSafeInteger(value)&&value>0)||proof.nodeCount>12000)return false;
+ let count=0;const pending=[{node:tree,depth:0}];
+ while(pending.length){
+  const {node,depth}=pending.pop()!,r=node?.rect,children=node?.children??[];
+  if(!node||typeof node!=='object'||!r||![r.x,r.y,r.width,r.height].every(Number.isFinite)||r.width<0||r.height<0||!Array.isArray(children)||depth>=proof.depthLimit||depth>128||children.length>=proof.childLimit||++count>12000)return false;
+  for(const child of children)pending.push({node:child,depth:depth+1});
+ }
+ return count===proof.nodeCount;
 }
 export interface WdaTransport {openFrameSource?(deviceId:string,onClose:()=>void):DeviceFrameSource;call(method:string,route:string,body?:unknown,signal?:AbortSignal):Promise<any>;close():Promise<void>}
 class WdaStartupError extends Error{constructor(cause:unknown,cleanup:unknown,readonly transport:WdaTransport){super('WDA startup and cleanup failed',{cause:new AggregateError([cause,cleanup])});}}
@@ -216,7 +227,7 @@ export class IosDriver implements Driver{
   throw new ActionRejectedError('iOS control operation is unavailable');
  }
  async launch(appId:string,coldStart=false){await this.connect();if((await this.transport!.call('GET','/wda/locked')).value===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');const r=await this.transport!.call('POST','/session',{capabilities:{alwaysMatch:{bundleId:appId,forceAppLaunch:coldStart,shouldTerminateApp:false,shouldWaitForQuiescence:false,waitForIdleTimeout:2}}});this.session=r.sessionId??r.value?.sessionId;if(!this.session)throw Error('iOS session not established');this.appId=appId;await this.call('POST',this.route('/appium/settings'),{settings:{respectSystemAlerts:true}});}
- async observe(options:{screenshot?:boolean;tree?:boolean}={}):Promise<Observation>{
+ async observe(options:{screenshot?:boolean;tree?:boolean;completeTree?:boolean}={}):Promise<Observation>{
   const started=performance.now(),timings:Record<string,number>={},timed=async<T>(name:string,work:()=>Promise<T>)=>{const before=performance.now();try{return await work();}finally{timings[name]=performance.now()-before;}};
   if(await timed('lockStateMs',()=>this.call('GET','/wda/locked'))===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');
   const active=await timed('activeAppMs',()=>this.call('GET',this.route('/wda/activeAppInfo'))),source='/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame';
@@ -226,7 +237,7 @@ export class IosDriver implements Driver{
   if(screenshot&&before){tree=await timed('consistencyTreeMs',()=>this.call('GET',this.route(source)));if(JSON.stringify(tree)!==JSON.stringify(before)){screenshot=undefined;warnings.push('UI changed during screenshot capture; image discarded');}}
   const finalApp=await timed('finalAppMs',()=>this.call('GET',this.route('/wda/activeAppInfo')));if(finalApp.bundleId!==active.bundleId)throw Error('Foreground changed during observation');const png=screenshot?Buffer.from(screenshot,'base64'):undefined;
   const safeTree=redactWdaTree(tree??{});
-  timings.totalMs=performance.now()-started;return{visibilityModel:'per-node',id:id('obs'),deviceId:this.device.id,appId:active.bundleId,at:new Date().toISOString(),width:size.width,height:size.height,tree:JSON.stringify(safeTree),treeFormat:'json',treeSource:'vela-wda',treeComplete:false,treeScope:'target-app-xctest-snapshot',elements:tree?wdaElements(safeTree):[],screenshot,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
+  timings.totalMs=performance.now()-started;return{visibilityModel:'per-node',id:id('obs'),deviceId:this.device.id,appId:active.bundleId,at:new Date().toISOString(),width:size.width,height:size.height,tree:JSON.stringify(safeTree),treeFormat:'json',treeSource:'vela-wda',treeComplete:Boolean(tree&&wdaSnapshotComplete(safeTree)),treeScope:'target-app-xctest-snapshot',elements:tree?wdaElements(safeTree):[],screenshot,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
  }
  async openFrameSource(){
   await this.connect();if(!this.transport!.openFrameSource)throw new ActionRejectedError('The iOS transport has no owned frame stream');
@@ -279,7 +290,7 @@ export class IosDriver implements Driver{
    ]}]});
   }
   else if(action.type==='open_url'){await this.call('POST',this.route('/url'),{url:action.url,bundleId:obs.appId});}
-  else if(action.type==='tap_point'){if(!obs.screenshot)throw new ActionRejectedError('Pixel action requires screenshot');const visual=await this.observe({screenshot:true,tree:false});if(!visual.screenshot||visual.appId!==obs.appId||visual.width!==obs.width||visual.height!==obs.height||!sameTargetRegion(Buffer.from(obs.screenshot,'base64'),Buffer.from(visual.screenshot,'base64'),action.x,action.y))throw new ActionRejectedError('Pixel target changed');await this.call('POST',this.route('/wda/tap'),{x:action.x*visual.width,y:action.y*visual.height});}
+  else if(action.type==='tap_point'){if(!obs.screenshot)throw new ActionRejectedError('Pixel action requires screenshot');const visual=await this.observe({screenshot:true,tree:false});if(!visual.screenshot||visual.appId!==obs.appId||visual.width!==obs.width||visual.height!==obs.height||!(action.region?sameImageRegion(Buffer.from(obs.screenshot,'base64'),Buffer.from(visual.screenshot,'base64'),action.region):sameTargetRegion(Buffer.from(obs.screenshot,'base64'),Buffer.from(visual.screenshot,'base64'),action.x,action.y)))throw new ActionRejectedError('Pixel target changed');await this.call('POST',this.route('/wda/tap'),{x:action.x*visual.width,y:action.y*visual.height});}
   else throw new ActionRejectedError('Unsupported iOS action');
  }
  async reconnect(appId:string){if(!this.transport||!this.session)throw Error('iOS runner unavailable; open a new session');await this.transport!.call('GET','/status');this.appId=appId;}

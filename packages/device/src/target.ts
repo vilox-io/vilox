@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import type {Element,Observation} from './contracts.js';
-import {targetRect,inside} from './viewport.js';
+import {targetRect,targetGeometry,inside} from './viewport.js';
 import {ActionRejectedError,TargetChangedError} from './errors.js';
 import {deviceRoles} from './roles.js';
 import {isDeepStrictEqual} from 'node:util';
@@ -48,6 +48,9 @@ export function resolveFresh(target:Element,previous:Observation,fresh:Observati
   const identity={resourceId:target.resourceId,text:target.text,description:target.description,className:target.className};
   const matches=fresh.elements.filter(element=>Object.entries(identity).every(([key,value])=>element[key as keyof Element]===value)&&element.nativeId===target.nativeId&&element.packageName===target.packageName&&isDeepStrictEqual(lineage(element,fresh),parents));
   const exact=matches.filter(element=>element.bounds.every((value,index)=>Math.abs(value-target.bounds[index]!)<5)&&['checked','selected'].every(state=>target[state as 'checked'|'selected']===undefined||element[state as 'checked'|'selected']===target[state as 'checked'|'selected']));
-  if(exact.length!==1||!targetRect(exact[0]!,fresh))throw new TargetChangedError('Target moved or is ambiguous, disabled or hidden');
+  if(exact.length!==1||!targetRect(exact[0]!,fresh))throw new TargetChangedError('Target moved or is ambiguous, disabled or hidden',{
+    observationId:fresh.id,previousObservationId:previous.id,elementId:target.id,
+    candidates:fresh.elements.filter(element=>element.resourceId===target.resourceId&&element.className===target.className).slice(0,16).map(element=>({elementId:element.id,nativeId:element.nativeId,bounds:element.bounds,identityMatched:matches.includes(element),ancestryMatched:isDeepStrictEqual(lineage(element,fresh),parents),stateMatched:['checked','selected'].every(state=>target[state as 'checked'|'selected']===undefined||element[state as 'checked'|'selected']===target[state as 'checked'|'selected']),geometry:targetGeometry(element,fresh)})),
+  });
   return exact[0]!;
 }

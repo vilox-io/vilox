@@ -21,7 +21,7 @@ export interface Driver{
   system?(request:SystemRequest):Promise<unknown>;
   terminate?(appId:string):Promise<void>;
   launch(appId:string,coldStart?:boolean):Promise<void|{mode:'reused'|'activated'|'restarted'}>;
-  observe(options?:{screenshot?:boolean;tree?:boolean}):Promise<Observation>;
+  observe(options?:{screenshot?:boolean;tree?:boolean;completeTree?:boolean}):Promise<Observation>;
   openFrameSource?():Promise<DeviceFrameSource>;
   act(action:Action,observed:Observation):Promise<void>;
   reconnect?(appId:string):Promise<void>;

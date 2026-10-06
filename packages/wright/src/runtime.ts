@@ -1,10 +1,12 @@
 import {setTimeout as pause} from 'node:timers/promises';
+import {z} from 'zod';
 import {ExecutionBudget,BudgetExceededError} from './budget.js';
 import {UnknownActionOutcomeError} from '@vela/device/integration';
 import {
   ActionRejectedError,
-  DeviceOperationSchema,deviceOperation,applicationOperations,systemOperations,
-  sameTargetRegion,findTargetRegion,
+  TargetChangedError,
+  DeviceOperationSchema,deviceOperation,isReadOnlyDeviceOperation,
+  sameTargetRegion,sameImageRegion,findTargetRegion,
   resolveFresh,
   verifiedAppContent,
   LocalDeviceAllocator,
@@ -47,10 +49,12 @@ import {
 } from './contracts.js';
 import {validateScenario} from './scenarios.js';
 import {bytesHash,digest, id} from './identity.js';
-import {evaluate} from './verdict.js';
+import {evaluate,checkNeedsCompleteTree} from './verdict.js';
 import type {ExplorationModel,PlanningModel,ModelTimelineFrame} from './model.js';
 import type {TestProfile} from './profile.js';
-import {locateObservation,waitForLocator} from './locator.js';
+import {locateObservation,locatorNeedsCompleteTree,waitForLocator,waitForLocatorState} from './locator.js';
+import {ScreenshotAssertionSchema,compareScreenshots} from './screenshot.js';
+import {GroundingRequestSchema,GroundingDecisionSchema,GroundedTargetSchema} from './grounding.js';
 import {scrollAdjustment,scrollContainer,scrollTargetVisible} from './scroll.js';
 import {SecretLedger} from './secrecy.js';
 import {focusedModelObservation,modelObservation,resolveFocusedVisualAction,type ModelObservation} from './observation.js';
@@ -170,6 +174,10 @@ export class EvidenceCollector {
   constructor(private readonly store: ArtifactStore, readonly attemptId: string) {}
 
   async readImage(reference:string){if(!this.store.readArtifact)throw new ActionRejectedError('This artifact store cannot read image anchors');return Buffer.from(await this.store.readArtifact(reference));}
+  async imageArtifact(name:string,bytes:Buffer){
+    if(!this.secrets.pixelsAllowed)throw new ActionRejectedError('Image evidence is unavailable after secret input');
+    const file=await this.store.blob(this.attemptId,id(name)+'.png',bytes);this.artifacts.push(file);return file;
+  }
 
   async attachment(caseId:string,name:string,input:{contentType:string;body:string|Uint8Array}){
     if(!name||name.length>200||!input.contentType||input.contentType.length>100)throw new Error('Attachment metadata is invalid');
@@ -302,7 +310,7 @@ export class CaseExecutor {
     if(this.actions>=this.spec.caseMaxActions)throw new ActionRejectedError('Test action budget exhausted');
   }
 
-  private async observe(options: {screenshot?: boolean; tree?: boolean} = {},deadline=this.caseBudget?.deadline??Infinity) {
+  private async observe(options: {screenshot?: boolean; tree?: boolean;completeTree?:boolean} = {},deadline=this.caseBudget?.deadline??Infinity) {
     const end=Math.min(deadline,Date.now()+2000);
     for(;;){
       if(this.signal.aborted)throw new ActionRejectedError('Run cancelled');
@@ -460,13 +468,14 @@ export class CaseExecutor {
       }else{
         const reference=await this.collector.readImage(action.reference),actual=Buffer.from(observed.screenshot,'base64');
         if(bytesHash(reference)!==action.imageHash)throw new ActionRejectedError('Image anchor content changed');
+        if(action.region&&!sameImageRegion(reference,actual,action.region))throw new ActionRejectedError('Grounded image region changed; locate the target again');
         if(!sameTargetRegion(reference,actual,x,y)){
           const found=action.searchRadiusPx?findTargetRegion(reference,actual,x,y,action.searchRadiusPx):undefined;
           if(!found)throw new ActionRejectedError('Image anchor is changed, missing or ambiguous');x=found.x;y=found.y;
         }
       }
       await this.collector.action('visual_reference_matched',{caseId:this.caseId,stepId:step.id,observationId:observed.id,imageHash:action.imageHash,reference:action.type==='tap_image'?action.reference:undefined,x,y});
-      await this.dispatch({type:'tap_point',observationId:observed.id,x,y},observed,step,deadline);
+      await this.dispatch({type:'tap_point',observationId:observed.id,x,y,...(action.type==='tap_image'&&action.region?{region:action.region}:{})},observed,step,deadline);
       return this.observe({screenshot:true,tree:true});
     }
     if(action.type==='wait'){this.assertBudget(deadline);this.actions++;await this.collector.action('wait_started',{caseId:this.caseId,caseStepId:step.id,milliseconds:action.milliseconds});await pause(action.milliseconds,undefined,{signal:this.signal});return this.observe({screenshot:true,tree:true});}
@@ -504,9 +513,9 @@ export class CaseExecutor {
     }
 
     if(action.type==='scroll_to'){
-      const end=Date.now()+Math.min(action.timeoutMs,Math.max(0,deadline-Date.now()));let observation:Observation|undefined;
+      const end=Date.now()+Math.min(action.timeoutMs,Math.max(0,deadline-Date.now())),completeTree=locatorNeedsCompleteTree(action.selector)||Boolean(action.container&&locatorNeedsCompleteTree(action.container));let observation:Observation|undefined;
       for(let index=0;index<=action.maxSwipes;index++){
-        observation=observation??await this.observe({screenshot:false,tree:true},end);
+        observation=observation??await this.observe({screenshot:false,tree:true,completeTree},end);
         if(Date.now()>=end)throw new ActionRejectedError('Scroll observation exceeded its timeout');
         if(observation.appId!==this.spec.appId)throw new ActionRejectedError('Foreground App changed before scrolling');
         const matches=locateObservation(observation,action.selector);
@@ -516,18 +525,18 @@ export class CaseExecutor {
         if(index===action.maxSwipes||Date.now()>=end)throw new ActionRejectedError('Target was not visible within the scroll budget');
         const container=selected??scrollContainer(observation,action.selector,matches[0],undefined,action.direction);
         const scroll:Action={type:'scroll',observationId:observation.id,elementId:container.id,...scrollAdjustment(container,matches[0],observation,action.direction),durationMs:350};
-        await this.dispatch(scroll,observation,step,end);observation=await this.observe({screenshot:false,tree:true},end);
+        await this.dispatch(scroll,observation,step,end);observation=await this.observe({screenshot:false,tree:true,completeTree},end);
       }
       throw new ActionRejectedError('Scroll target unavailable');
     }
     if(action.type==='set_checked'){
-      const end=Math.min(deadline,Date.now()+action.timeoutMs),target=await waitForLocator(()=>this.observe({screenshot:false,tree:true}),action.selector,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});
+      const end=Math.min(deadline,Date.now()+action.timeoutMs),target=await waitForLocator(()=>this.observe({screenshot:false,tree:true,completeTree:locatorNeedsCompleteTree(action.selector)}),action.selector,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});
       if((target.element.checkable!==true&&!['checkbox','switch','radio'].includes(target.element.role??''))||typeof target.element.checked!=='boolean')throw new ActionRejectedError('The native element does not expose checked state');
       if(target.element.checked===action.checked)return target.observation;
       await this.dispatch({type:'tap',observationId:target.observation.id,elementId:target.element.id},target.observation,step,end);
       let observed=target.observation,actual:unknown=target.element.checked;
       while(Date.now()<end){
-        observed=await this.observe({screenshot:false,tree:true},end);const matches=observed.appId===this.spec.appId?locateObservation(observed,action.selector):[];actual=matches.length===1?matches[0]!.checked:undefined;
+        observed=await this.observe({screenshot:false,tree:true,completeTree:locatorNeedsCompleteTree(action.selector)},end);const matches=observed.appId===this.spec.appId?locateObservation(observed,action.selector):[];actual=matches.length===1?matches[0]!.checked:undefined;
         if(actual===action.checked)return observed;
         await new Promise(resolve=>setTimeout(resolve,Math.max(0,Math.min(100,end-Date.now()))));
       }
@@ -539,34 +548,44 @@ export class CaseExecutor {
     }
     if(action.type==='pinch'||action.type==='drag'){
       const end=Math.min(deadline,Date.now()+action.timeoutMs);
-      const from=await waitForLocator(()=>this.observe({screenshot:false,tree:true}),action.selector,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});
+      const from=await waitForLocator(()=>this.observe({screenshot:false,tree:true,completeTree:locatorNeedsCompleteTree(action.selector)}),action.selector,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});
       if(action.type==='pinch'){await this.dispatch({type:'pinch',observationId:from.observation.id,elementId:from.element.id,scale:action.scale,durationMs:action.durationMs},from.observation,step,end);}
-      else{const to=await waitForLocator(()=>this.observe({screenshot:false,tree:true}),action.target,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});const source=resolveFresh(from.element,from.observation,to.observation);if(source.id===to.element.id)throw new ActionRejectedError('Drag requires a distinct destination');await this.dispatch({type:'drag',observationId:to.observation.id,elementId:source.id,targetId:to.element.id,durationMs:action.durationMs},to.observation,step,end);}
+      else{const to=await waitForLocator(()=>this.observe({screenshot:false,tree:true,completeTree:locatorNeedsCompleteTree(action.target)}),action.target,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});const source=resolveFresh(from.element,from.observation,to.observation);if(source.id===to.element.id)throw new ActionRejectedError('Drag requires a distinct destination');await this.dispatch({type:'drag',observationId:to.observation.id,elementId:source.id,targetId:to.element.id,durationMs:action.durationMs},to.observation,step,end);}
       return this.observe({screenshot:true,tree:true});
     }
-    if (['tap', 'fill', 'fill_secret', 'long_press', 'double_tap', 'wait_for'].includes(action.type)) {
+    if(action.type==='wait_for')return waitForLocatorState(()=>this.observe({screenshot:false,tree:true,completeTree:action.state==='hidden'||action.state==='detached'||locatorNeedsCompleteTree(action.selector)}),action.selector,{state:action.state,timeoutMs:Math.min(action.timeoutMs,Math.max(0,deadline-Date.now())),appId:this.spec.appId,cancelled:()=>this.signal.aborted});
+    if (['tap', 'fill', 'fill_secret', 'long_press', 'double_tap'].includes(action.type)) {
       const targetAction = action as Extract<typeof action, {selector: unknown; timeoutMs: number}>;
-      const target = await waitForLocator(
-        () => this.observe({screenshot: false, tree: true}),
-        targetAction.selector,
-        {timeoutMs: Math.min(targetAction.timeoutMs, Math.max(0, deadline - Date.now())), actionable: action.type !== 'wait_for', appId: this.spec.appId, initialObservation: current},
-      );
-      if (action.type === 'wait_for') return target.observation;
-      if(action.type==='fill_secret'&&target.element.password!==true)throw new ActionRejectedError('Secrets may only be filled into a platform-confirmed password field');
-      if(action.type==='fill_secret'&&(this.spec.captureVideo||this.spec.captureNetwork))throw new ActionRejectedError('Secret input cannot run while video, log or network recording is enabled');
-      const secret=action.type==='fill_secret'?this.secretResolver(action.secretName):undefined;
-      if(action.type==='fill_secret'&&secret===undefined)throw new ActionRejectedError(`Missing secret ${action.secretName}`);
-      if(action.type==='fill_secret'){this.collector.secrets.protect(secret!);this.collector.warn('Screenshots withheld after sensitive input');}
-      const deviceAction: Action = action.type === 'tap'
-        ? {type: 'tap', observationId: target.observation.id, elementId: target.element.id}
-        : action.type === 'fill'||action.type==='fill_secret'
-          ? {type: 'fill', observationId: target.observation.id, elementId: target.element.id, text: action.type==='fill'?action.text:secret!,...(action.type==='fill_secret'?{sensitive:true as const}:{})}
-          : action.type === 'long_press'
-            ? {type: 'long_press', observationId: target.observation.id, elementId: target.element.id, durationMs: action.durationMs}
-            : {type: 'double_tap', observationId: target.observation.id, elementId: target.element.id};
-      await this.dispatch(deviceAction,target.observation,step,deadline,action.type==='fill_secret'?{type:'fill_secret',secretName:action.secretName,elementId:target.element.id}:deviceAction);
-      if(action.type==='fill_secret')this.collector.warn('Secret fill was acknowledged by the platform without reading the secret value back');
-      return this.observe({screenshot: true, tree: true});
+      const end=Math.min(deadline,Date.now()+targetAction.timeoutMs);let initial=current;
+      while(true){
+        const target = await waitForLocator(
+          () => this.observe({screenshot: false, tree: true,completeTree:locatorNeedsCompleteTree(targetAction.selector)}),
+          targetAction.selector,
+          {timeoutMs: Math.max(0,end-Date.now()), actionable: true, appId: this.spec.appId, initialObservation: initial},
+        );
+        if(action.type==='fill_secret'&&target.element.password!==true)throw new ActionRejectedError('Secrets may only be filled into a platform-confirmed password field');
+        if(action.type==='fill_secret'&&(this.spec.captureVideo||this.spec.captureNetwork))throw new ActionRejectedError('Secret input cannot run while video, log or network recording is enabled');
+        const secret=action.type==='fill_secret'?this.secretResolver(action.secretName):undefined;
+        if(action.type==='fill_secret'&&secret===undefined)throw new ActionRejectedError(`Missing secret ${action.secretName}`);
+        if(action.type==='fill_secret'){this.collector.secrets.protect(secret!);this.collector.warn('Screenshots withheld after sensitive input');}
+        const deviceAction: Action = action.type === 'tap'
+          ? {type: 'tap', observationId: target.observation.id, elementId: target.element.id}
+          : action.type === 'fill'||action.type==='fill_secret'
+            ? {type: 'fill', observationId: target.observation.id, elementId: target.element.id, text: action.type==='fill'?action.text:secret!,...(action.type==='fill_secret'?{sensitive:true as const}:{})}
+            : action.type === 'long_press'
+              ? {type: 'long_press', observationId: target.observation.id, elementId: target.element.id, durationMs: action.durationMs}
+              : {type: 'double_tap', observationId: target.observation.id, elementId: target.element.id};
+        try{await this.dispatch(deviceAction,target.observation,step,end,action.type==='fill_secret'?{type:'fill_secret',secretName:action.secretName,elementId:target.element.id}:deviceAction);}
+        catch(error){
+          // Revalidation rejected before native input. Resolve the original Locator
+          // again within its original budget; completed/unknown actions never retry.
+          if(!(error instanceof TargetChangedError)||error.dispatched!==false||this.signal.aborted||Date.now()>=end)throw error;
+          await this.collector.action('target_revalidation_rejected',{caseId:this.caseId,stepId:step.id,code:error.code,dispatched:false,diagnostic:error.diagnostic});
+          initial=undefined;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});continue;
+        }
+        if(action.type==='fill_secret')this.collector.warn('Secret fill was acknowledged by the platform without reading the secret value back');
+        return this.observe({screenshot: true, tree: true});
+      }
     }
 
     const observed = current ?? await this.observe({screenshot: true, tree: true});
@@ -612,11 +631,39 @@ export class CaseExecutor {
     const needsNetwork = checks.some(check => this.verdicts.needsNetwork(check));
     const network = needsNetwork&&this.traffic ? await withAbort(this.traffic.snapshot(),this.signal) : undefined;
     let visualObservation = observation;
-    if (checks.some(check => check.kind === 'visual'&&check.timeoutMs===undefined)) visualObservation = await this.observe({screenshot: true, tree: true});
+    const pixels=checks.some(check=>check.kind==='visual'&&check.timeoutMs===undefined),complete=checks.some(checkNeedsCompleteTree);
+    if(pixels||complete&&visualObservation?.treeComplete!==true)visualObservation=await this.observe({screenshot:pixels,tree:true,completeTree:complete});
     const results: CheckResult[] = [];let current=visualObservation;
     for (const check of checks) {
       if (check.window?.afterCheckId && !existing.has(check.window.afterCheckId)) {
         results.push({checkId: check.id, verdict: 'blocked', description: check.description, expected: check.expected, evidenceIds: [], reason: `Missing anchor check ${check.window.afterCheckId}`});
+      } else if(check.kind==='screenshot'){
+        const base={checkId:check.id,description:check.description,expected:check.screenshot,actual:undefined as unknown,evidenceIds:current?[current.id]:[]};
+        try{
+          const reference=check.screenshot!,started=performance.now(),end=Math.min(deadline,Date.now()+reference.options.timeoutMs);
+          if(!this.collector.secrets.pixelsAllowed)throw new ActionRejectedError('Screenshot comparison needs readable target-App pixels');
+          const baseline=await this.collector.readImage(reference.reference);if(bytesHash(baseline)!==reference.sha256)throw new ActionRejectedError('Screenshot baseline content changed');
+          const samples:Array<{observationId:string;changedPixels?:number;matched?:boolean;reason?:string;withinBudget:boolean;passed:boolean;elapsedMs:number}>=[];
+          let comparison:ReturnType<typeof compareScreenshots>|undefined,comparedObservation:Observation|undefined;
+          while(true){
+            if(Date.now()>=deadline)throw new ActionRejectedError('Screenshot case deadline reached');
+            current=await this.observe({screenshot:true,tree:true},end);
+            if(current.appId!==this.spec.appId)throw new ActionRejectedError('Screenshot comparison lost the foreground target App');
+            if(!current.screenshot&&current.treeError)throw new ActionRejectedError('Screenshot observation failed: '+current.treeError);
+            if(current.screenshot){comparison=compareScreenshots(baseline,Buffer.from(current.screenshot,'base64'),reference.options);comparedObservation=current;}
+            // Zero requests one fresh capture without polling. Positive budgets include
+            // acquisition and comparison; a slow native read cannot pass after expiry.
+            const withinBudget=Date.now()<deadline&&(reference.options.timeoutMs===0||Date.now()<=end);
+            samples.push({observationId:current.id,...(current.screenshot?{changedPixels:comparison!.changedPixels,matched:comparison!.passed}:{reason:'pixels_unavailable'}),withinBudget,passed:Boolean(current.screenshot&&comparison!.passed&&withinBudget),elapsedMs:performance.now()-started});
+            if(current.screenshot&&comparison!.passed||reference.options.timeoutMs===0||Date.now()>=end)break;
+            await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});
+            if(Date.now()>=end)break;
+          }
+          const passed=samples.some(sample=>sample.passed),verdict=passed?'passed':samples.some(sample=>sample.matched===false&&sample.withinBudget)?'failed':'inconclusive';
+          const {diff,...stats}=comparison??{},diffPath=diff?await this.collector.imageArtifact('screenshot_diff',diff):undefined,actualImage=comparedObservation?this.collector.screenshots[comparedObservation.id]:undefined;
+          const actual={method:'pixel_comparison',...stats,passed,timeoutMs:reference.options.timeoutMs,elapsedMs:performance.now()-started,samples,baseline:reference.reference,baselineHash:reference.sha256,actual:actualImage?.path,actualHash:actualImage?.sha256,diff:diffPath,diffHash:diff?bytesHash(diff):undefined},event=await this.collector.action('screenshot_comparison',{caseId:this.caseId,checkId:check.id,observationId:comparedObservation?.id??current.id,...actual});
+          results.push({...base,actual,evidenceIds:[...samples.map(sample=>sample.observationId),event.id],verdict,reason:passed?'Screenshot pixels satisfy the frozen baseline and explicit tolerances':verdict==='inconclusive'?'No target-App screenshot was compared within the assertion budget':comparison?.passed?'Matching pixels arrived after the assertion budget':comparison?.dimensionsMatched?'Screenshot pixels differ beyond the allowed tolerances':'Screenshot dimensions differ from the baseline'});
+        }catch(error){results.push({...base,verdict:'inconclusive',reason:error instanceof Error?error.message:String(error)});}
       } else if(check.kind==='visual'&&check.timeoutMs!==undefined){
         const end=Math.min(deadline,Date.now()+check.timeoutMs);let result:CheckResult;
         while(true){current=await this.observe({screenshot:true,tree:true});result=await this.reviewObservation(check,current,Math.min(deadline,end));if(result.verdict==='passed'||Date.now()>=end)break;await pause(Math.min(check.pollIntervalMs??3000,Math.max(0,end-Date.now())),undefined,{signal:this.signal});}
@@ -625,7 +672,7 @@ export class CaseExecutor {
         results.push(await this.reviewObservation(check,visualObservation,deadline));
       } else if(check.kind==='ui_locator'&&(check.timeoutMs??0)>0){
         const end=Math.min(deadline,Date.now()+check.timeoutMs!);let result:CheckResult;
-        while(true){result=this.verdicts.evaluate(check,current,network);if(result.verdict==='passed'||Date.now()>=end)break;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});if(Date.now()>=end)break;current=await this.observe({screenshot:false,tree:true});}
+        while(true){result=this.verdicts.evaluate(check,current,network);if(result.verdict==='passed'||Date.now()>=end)break;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});if(Date.now()>=end)break;current=await this.observe({screenshot:false,tree:true,completeTree:checkNeedsCompleteTree(check)||result.verdict==='inconclusive'});}
         results.push(result);
       } else results.push(this.verdicts.evaluate(check,current,network));
     }
@@ -644,7 +691,7 @@ export class CaseExecutor {
       error: [...testCase.preconditions, ...testCase.unresolved].join('; '),
     };
     this.caseId=testCase.id;this.actions=0;this.caseBudget=new ExecutionBudget('case '+testCase.id,Math.max(0,deadline-Date.now()),this.runSignal);const checkResults = new Map<string, CheckResult>();
-    let current: Observation | undefined;let codeStarted=false;
+    let current: Observation | undefined;let codeStarted=false,codeCompleted=false;
     try {
       if(this.traffic?.beginCase)await withAbort(this.traffic.beginCase(),this.signal);
       current = await this.start(deadline, this.spec.restartApp, testCase.id);
@@ -674,14 +721,32 @@ export class CaseExecutor {
             }),
             event:event=>queued(async()=>{await this.collector.action('test_step',{caseId:testCase.id,...event});}),
             action:(title,action)=>queued(async()=>{current=await this.perform(TestStepSchema.parse({id:`step_${++sequence}`,title,action}),current,deadline);}),
-            observe:options=>queued(async()=>{if(Date.now()>=deadline)throw new ActionRejectedError('Test deadline reached');current=await this.observe({screenshot:options?.screenshot===true,tree:true});if(options?.scope!=='device'&&current.appId!==this.spec.appId)throw new ActionRejectedError('Locator observation belongs to another foreground App');return current;}),
+            observe:options=>queued(async()=>{if(Date.now()>=deadline)throw new ActionRejectedError('Test deadline reached');current=await this.observe({screenshot:options?.screenshot===true,tree:true,completeTree:options?.completeTree===true});if(options?.scope!=='device'&&current.appId!==this.spec.appId)throw new ActionRejectedError('Locator observation belongs to another foreground App');return current;}),
             query:request=>queued(async()=>{
               if(!this.agentModel?.query||!this.project)throw new ActionRejectedError('Observation query requires an explicitly configured insight model');
-              current=await this.observe({screenshot:true,tree:true});const started=performance.now(),identity=this.agentModel.identities?.insight??this.agentModel.identity;
+              current=await this.observe({screenshot:true,tree:true});if(current.appId!==this.project.appId)throw new ActionRejectedError('Observation query belongs to another foreground App');const started=performance.now(),identity=this.agentModel.identities?.insight??this.agentModel.identity;
               await this.collector.action('model_call_started',{role:'insight',caseId:testCase.id,identity,instruction:request.instruction});
               try{const result=await withAbort(this.agentModel.query(this.collector.secrets.modelInput({project:{appId:this.project.appId,platform:this.project.platform},instruction:request.instruction,schema:request.schema,observation:modelObservation(current,this.collector.secrets.pixelsAllowed)}),this.signal),this.signal);this.signal.throwIfAborted();
                 const safe=this.collector.secrets.redact(result);await this.collector.action('model_call_completed',{role:'insight',caseId:testCase.id,durationMs:performance.now()-started,identity,...this.agentModel.telemetry?.(),result:safe});return safe;
               }catch(error){await this.collector.action('model_call_failed',{role:'insight',caseId:testCase.id,durationMs:performance.now()-started,identity,error:error instanceof Error?error.message:String(error)});throw error;}
+            }),
+            locate:input=>queued(async()=>{
+              const request=GroundingRequestSchema.parse(input);
+              if(!this.agentModel?.query||!this.project)throw new ActionRejectedError('Visual locating requires an explicitly configured insight model');
+              if(!this.collector.secrets.pixelsAllowed)throw new ActionRejectedError('Visual locating is unavailable after secret input');
+              current=await this.observe({screenshot:true,tree:true});
+              if(current.appId!==this.project.appId||!current.screenshot)throw new ActionRejectedError('Visual locating requires current target-App pixels');
+              const observation=modelObservation(current,true),anchor=this.collector.screenshots[current.id];if(!anchor||!observation.imageHash)throw new ActionRejectedError('Visual locating screenshot evidence is missing');
+              const started=performance.now(),identity=this.agentModel.identities?.insight??this.agentModel.identity;
+              await this.collector.action('model_call_started',{role:'insight',purpose:'locate',caseId:testCase.id,identity,instruction:request.instruction,observationId:current.id});
+              let result:z.infer<typeof GroundingDecisionSchema>;
+              try{
+                result=GroundingDecisionSchema.parse(this.collector.secrets.redact(await withAbort(this.agentModel.query(this.collector.secrets.modelInput({project:{appId:this.project.appId,platform:this.project.platform},instruction:`Locate exactly one visible target matching this instruction in the current screenshot: ${request.instruction}. Return not_found if missing or ambiguous if more than one target fits. For found, return its tight normalized bounds relative to the full screenshot. Do not perform actions or infer test success.`,schema:z.toJSONSchema(GroundingDecisionSchema),observation}),this.signal),this.signal)));this.signal.throwIfAborted();
+                await this.collector.action('model_call_completed',{role:'insight',purpose:'locate',caseId:testCase.id,identity,durationMs:performance.now()-started,...this.agentModel.telemetry?.(),result});
+              }catch(error){await this.collector.action('model_call_failed',{role:'insight',purpose:'locate',caseId:testCase.id,identity,durationMs:performance.now()-started,error:error instanceof Error?error.message:String(error)});throw error;}
+              if(result.status!=='found')throw new ActionRejectedError(`Visual target ${result.status}: ${result.reason}`);
+              if(result.bounds.width*current.width<1||result.bounds.height*current.height<1)throw new ActionRejectedError('Visual target region is smaller than one native pixel');
+              return GroundedTargetSchema.parse({observationId:current.id,appId:current.appId,imageHash:anchor.sha256,reference:anchor.path,bounds:result.bounds,reason:result.reason});
             }),
             watch:input=>queued(async()=>{
               const request=TimelineQueryRequestSchema.parse(input);if(JSON.stringify(request.schema).length>32768)throw new ActionRejectedError('Temporal observation schema exceeds 32 KiB');
@@ -696,16 +761,24 @@ export class CaseExecutor {
                 const safe=this.collector.secrets.redact(result);await this.collector.action('model_call_completed',{role:'insight',caseId:testCase.id,durationMs:performance.now()-started,identity,temporal:true,frameCount:frames.length,...this.agentModel.telemetry?.(),result:safe});return safe;
               }catch(error){await this.collector.action('model_call_failed',{role:'insight',caseId:testCase.id,durationMs:performance.now()-started,identity,temporal:true,error:error instanceof Error?error.message:String(error)});throw error;}
             }),
+            screenshot:input=>queued(async()=>{
+              const request=ScreenshotAssertionSchema.parse(input),bytes=Buffer.from(request.baseline,'base64');
+              if(bytes.length>8*1024*1024||bytes.toString('base64')!==request.baseline||bytesHash(bytes)!==request.sha256)throw new ActionRejectedError('Screenshot baseline bytes differ from their frozen identity');
+              const reference=await this.collector.imageArtifact('screenshot_baseline',bytes),check=CheckSchema.parse({id:`check_${checkResults.size+1}`,kind:'screenshot',description:`Screenshot: ${request.name}`,screenshot:{reference,sha256:request.sha256,options:request.options},phase:'final',sourceIds:[]});
+              const evaluated=await this.evaluateChecks([check],current,checkResults,deadline);current=evaluated.observation;const result=evaluated.results[0]!;
+              await this.collector.action('check_completed',{caseId:testCase.id,result});
+              if(!request.soft&&result.verdict!=='passed')throw new AssertionFailure(result);
+            }),
             deviceOperation:input=>queued(async()=>{
-              const request=DeviceOperationSchema.parse({...input,deviceId:this.driver.device.id}),descriptor=[...applicationOperations,...systemOperations].find(item=>item.operation===request.operation)!;
+              const request=DeviceOperationSchema.parse({...input,deviceId:this.driver.device.id}),readOnly=isReadOnlyDeviceOperation(request);
               if(this.signal.aborted||Date.now()>=deadline)throw new ActionRejectedError('Native operation deadline reached or cancelled');
-              if(!descriptor.readOnly)this.assertBudget(deadline);
+              if(!readOnly)this.assertBudget(deadline);
               const safe=request.operation==='clipboard.write'?{...request,text:'[WITHHELD]'}:request;
               await this.collector.action('device_operation_intent',{caseId:testCase.id,request:safe});
               try{const result=await withAbort(deviceOperation(this.driver.device,this.driver,request,this.signal),this.signal);
-                if(!descriptor.readOnly){this.actions++;current=undefined;this.environmentHash=undefined;}
+                if(!readOnly){this.actions++;current=undefined;this.environmentHash=undefined;}
                 await this.collector.action('device_operation_completed',{caseId:testCase.id,operation:request.operation,result:request.operation==='clipboard.read'?{text:'[WITHHELD]'}:result});return result;
-              }catch(error){if(error instanceof UnknownActionOutcomeError||!descriptor.readOnly&&this.signal.aborted)this.actionUnknown=true;await this.collector.action('device_operation_failed',{caseId:testCase.id,operation:request.operation,error:error instanceof Error?error.message:String(error)});throw error;}
+              }catch(error){if(error instanceof UnknownActionOutcomeError||!readOnly&&this.signal.aborted)this.actionUnknown=true;await this.collector.action('device_operation_failed',{caseId:testCase.id,operation:request.operation,error:error instanceof Error?error.message:String(error)});throw error;}
             }),
             check:(input,options)=>queued(async()=>{
               const check=CheckSchema.parse({...input,id:`check_${checkResults.size+1}`,phase:'final',sourceIds:[]});
@@ -715,7 +788,7 @@ export class CaseExecutor {
               await this.collector.action('check_completed',{caseId:testCase.id,result});
               if(options?.soft!==true&&result.verdict!=='passed')throw new AssertionFailure(result);
             }),
-          });
+          });codeCompleted=true;
         }finally{active=false;await tail;}
         if(this.actionUnknown)throw new UnknownActionOutcomeError('An action in this attempt has an unknown outcome');
         if(operationErrors.length)throw operationErrors[0];
@@ -741,7 +814,7 @@ export class CaseExecutor {
       const unknown = this.actionUnknown||error instanceof UnknownActionOutcomeError;
       const asserted=[...checkResults.values()].some(check=>check.verdict==='failed');
       const timedOut=this.caseBudget.signal.reason instanceof BudgetExceededError&&this.caseBudget.signal.reason.phase===this.caseBudget.phase;
-      const codeCleanup=!codeStarted?'complete' as const:error instanceof CodeExecutionError?error.cleanup:'unknown' as const;
+      const codeCleanup=!codeStarted||codeCompleted?'complete' as const:error instanceof CodeExecutionError?error.cleanup:'unknown' as const;
       return {
         caseId: testCase.id,
         scenarioId: scenario?.id ?? null,

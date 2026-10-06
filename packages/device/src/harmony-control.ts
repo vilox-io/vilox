@@ -4,7 +4,7 @@ import type {Element} from './contracts.js';
 export interface HarmonyControl {
   readonly source:'harmony-uitest-cli';
   ready():Promise<void>;
-  tree():Promise<unknown>;
+  tree(options?:{unfiltered?:boolean}):Promise<unknown>;
   screenshot():Promise<Buffer>;
   click(appId:string,x:number,y:number,width:number,height:number):Promise<void>;
   doubleClick(appId:string,x:number,y:number,width:number,height:number):Promise<void>;

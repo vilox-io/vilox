@@ -17,7 +17,7 @@ if(values['hdc-path'])env.VELA_HDC_PATH=path.resolve(values['hdc-path']);
 const evidence={status:'running',targets,long:Boolean(values.long),stages:[]};
 const save=()=>writeFile(path.join(output,'platforms.json'),JSON.stringify(evidence,null,2));
 try{
- for(const [name,script] of [['ui','test-device-acceptance.mjs'],['network','test-network-devices.mjs'],['media','test-media-devices.mjs']]){
+ for(const [name,script] of [['ui','test-device-acceptance.mjs'],['verification','test-verification-devices.mjs'],['network','test-network-devices.mjs'],['media','test-media-devices.mjs']]){
   const args=[path.join(root,'scripts',script),...targets.flatMap(target=>['--target',`${target.platform}=${target.id}`]),'--output',path.join(output,name),...(name==='media'&&values.long?['--long']:[])];
   const stage={name,output:path.join(output,name),status:'running'};evidence.stages.push(stage);await save();
   await new Promise((resolve,reject)=>{const child=spawn(process.execPath,args,{cwd:root,env,stdio:'inherit'});child.once('error',reject);child.once('close',(code,signal)=>{if(code===0)resolve();else reject(new Error(`${name} acceptance exited with ${signal??code}`));});});

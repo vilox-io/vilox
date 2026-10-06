@@ -22,3 +22,5 @@ Native element cache, visibility, lookup, typing, clearing, gesture execution an
 - JSON observation includes native `hasKeyboardFocus`; text input focus must not use the tvOS-style WebDriver focus flag.
 
 - Native selected state is retained in JSON observations; Switch checked state uses the native value, not a guessed label.
+
+8. Categories/XCUIApplication+FBHelpers.m declares the current unfiltered native App snapshot scope and measures depth, children and node count against native traversal limits. Reaching a limit remains incomplete. The host preserves zero-area nodes and checks the complete producer receipt; this does not claim unloaded lists or inaccessible App content are present.

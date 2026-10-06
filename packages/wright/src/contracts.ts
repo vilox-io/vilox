@@ -1,6 +1,7 @@
-import {DeviceSchema, Platform,KeySchema,ScrollDirectionSchema} from '@vela/device/protocol';
+import {DeviceSchema, Platform,KeySchema,ScrollDirectionSchema,ImageRegionSchema} from '@vela/device/protocol';
 import {z} from 'zod';
-import {LocatorSchema} from './locator.js';
+import {LocatorSchema,TextPatternSchema} from './locator.js';
+import {ScreenshotCheckSchema} from './screenshot.js';
 
 export {ActionSchema, DeviceSchema, Platform} from '@vela/device/protocol';
 export type {Action, Device, Element, Observation} from '@vela/device/protocol';
@@ -134,7 +135,8 @@ const EventConditionSchema = z.object({
 
 export const CheckSchema = z.object({
   id: Identifier,
-  kind: z.enum(['ui_text', 'ui_element', 'ui_locator', 'ui_geometry', 'foreground', 'visual', 'network_count', 'network_field', 'event_count', 'mock_hit', 'profile']),
+  kind: z.enum(['ui_text', 'ui_element', 'ui_locator', 'ui_geometry', 'screenshot', 'foreground', 'visual', 'network_count', 'network_field', 'event_count', 'mock_hit', 'profile']),
+  screenshot:ScreenshotCheckSchema.optional(),
   profileCheck: Identifier.optional(),
   profileData: JsonValue.optional(),
   description: z.string().min(1),
@@ -179,6 +181,8 @@ export const CheckSchema = z.object({
   ruleRef: z.literal('scenario').optional(),
   sourceIds: z.array(z.string()).default([]),
 }).strict().superRefine((check, context) => {
+  if((check.kind==='screenshot')!==Boolean(check.screenshot))context.addIssue({code:'custom',path:['screenshot'],message:'Only screenshot checks require a frozen image reference'});
+  if(check.kind==='screenshot'&&check.operator!=='equals')context.addIssue({code:'custom',path:['operator'],message:'Screenshot checks require equals'});
   if (['ui_text', 'foreground'].includes(check.kind)) {
     if (check.expected !== undefined && typeof check.expected !== 'string') context.addIssue({code: 'custom', path: ['expected'], message: 'Text checks require a string expected value'});
     if (!['equals', 'contains', 'absent'].includes(check.operator)) context.addIssue({code: 'custom', path: ['operator'], message: 'Text checks require a text operator'});
@@ -192,7 +196,7 @@ export const CheckSchema = z.object({
   if(check.pollIntervalMs!==undefined&&(check.kind!=='visual'||check.timeoutMs===undefined))context.addIssue({code:'custom',path:['pollIntervalMs'],message:'Polling applies only to a timed visual check'});
   if (check.kind === 'ui_locator' && ['present','visible','enabled','selected','checked','focused','editable'].includes(check.locatorProperty ?? '') && typeof check.expected !== 'boolean') context.addIssue({code:'custom',path:['expected'],message:'Locator presence and state checks require a boolean expected value'});
   if (check.kind === 'ui_locator' && ['present','visible','enabled','selected','checked','focused','editable'].includes(check.locatorProperty ?? '') && check.operator !== 'equals') context.addIssue({code:'custom',path:['operator'],message:'Locator presence and state checks require equals'});
-  if (check.kind === 'ui_locator' && ['text','value'].includes(check.locatorProperty ?? '') && typeof check.expected !== 'string') context.addIssue({code:'custom',path:['expected'],message:'Locator text and value checks require a string expected value'});
+  if (check.kind === 'ui_locator' && ['text','value'].includes(check.locatorProperty ?? '') && typeof check.expected !== 'string'&&!TextPatternSchema.safeParse(check.expected).success) context.addIssue({code:'custom',path:['expected'],message:'Locator text and value checks require text or a stateless text pattern'});
   if (check.kind === 'ui_locator' && ['text','value'].includes(check.locatorProperty ?? '') && !['equals','contains','absent'].includes(check.operator)) context.addIssue({code:'custom',path:['operator'],message:'Locator text and value checks require a text operator'});
   if (check.kind === 'ui_locator' && check.locatorProperty === 'count' && (!Number.isInteger(check.expected) || Number(check.expected) < 0)) context.addIssue({code:'custom',path:['expected'],message:'Locator count checks require a non-negative integer expected value'});
   if (check.kind === 'ui_locator' && check.locatorProperty === 'count' && !['equals','absent','gte','lte'].includes(check.operator)) context.addIssue({code:'custom',path:['operator'],message:'Locator count checks require equals, absent, gte or lte'});
@@ -221,7 +225,7 @@ const PlannedWebViewAction = z.discriminatedUnion('type', [
   z.object({type: z.literal('fill'), targetUrl: z.string().url(), rootPath: WebRootPath, selector: z.string().min(1).max(1000), expectedUrl: z.string().url(), text: z.string().max(4000)}).strict(),
 ]);
 export const VisualActionSchema=z.object({type:z.literal('tap_visual'),observationId:Identifier,imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1)}).strict();
-export const ImageAnchorActionSchema=z.object({type:z.literal('tap_image'),reference:z.string().min(1),imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1),searchRadiusPx:z.number().int().min(0).max(256).default(0)}).strict();
+export const ImageAnchorActionSchema=z.object({type:z.literal('tap_image'),reference:z.string().min(1),imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1),region:ImageRegionSchema.optional(),searchRadiusPx:z.number().int().min(0).max(256).default(0)}).strict().superRefine((action,context)=>{if(action.region&&(action.searchRadiusPx!==0||action.x<action.region.x||action.y<action.region.y||action.x>action.region.x+action.region.width||action.y>action.region.y+action.region.height))context.addIssue({code:'custom',message:'Region-bound image targets cannot translate or tap outside their verified region'});});
 const ScrollToActionSchema=z.object({type:z.literal('scroll_to'),...StepTarget,timeoutMs:z.number().int().min(0).max(120000).default(10000),container:LocatorSchema.optional(),direction:ScrollDirectionSchema.default('up'),maxSwipes:z.number().int().min(1).max(40).default(10)}).strict();
 const PinchActionSchema=z.object({type:z.literal('pinch'),...StepTarget,scale:z.number().min(.25).max(4).refine(value=>value!==1),durationMs:z.number().int().min(100).max(2000).default(500)}).strict();
 const DragActionSchema=z.object({type:z.literal('drag'),...StepTarget,target:LocatorSchema,durationMs:z.number().int().min(100).max(3000).default(700)}).strict();
@@ -234,7 +238,7 @@ export const StepActionSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
   z.object({type: z.literal('long_press'), ...StepTarget, durationMs: z.number().int().min(300).max(3000).default(1500)}).strict(),
   z.object({type: z.literal('double_tap'), ...StepTarget}).strict(),
-  z.object({type: z.literal('wait_for'), ...StepTarget}).strict(),
+  z.object({type: z.literal('wait_for'), ...StepTarget, state:z.enum(['attached','visible','hidden','detached']).default('visible')}).strict(),
   ScrollToActionSchema,
   PinchActionSchema,DragActionSchema,PressActionSchema,CheckedActionSchema,
   z.object({type: z.literal('agent'), goal: z.string().trim().min(1).max(4000), constraints: z.array(z.string().min(1)).max(40).default([]), maxDecisions: z.number().int().min(1).max(40).default(12), strategy:z.enum(['direct','planned']).default('direct'), allowUnchangedRepeat:z.boolean().default(false), maxModelCalls:z.number().int().min(1).max(80).default(24), cache: z.enum(['strict', 'fallback', 'off']).default('fallback')}).strict(),
@@ -254,7 +258,7 @@ export const ExplorationActionSchema = z.discriminatedUnion('type', [
   PinchActionSchema,DragActionSchema,PressActionSchema,CheckedActionSchema,
   z.object({type: z.literal('tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
-  z.object({type: z.literal('wait_for'), ...StepTarget}).strict(),
+  z.object({type: z.literal('wait_for'), ...StepTarget, state:z.enum(['attached','visible','hidden','detached']).default('visible')}).strict(),
   z.object({type: z.literal('swipe'), fromX: z.number().min(0).max(1), fromY: z.number().min(0).max(1), toX: z.number().min(0).max(1), toY: z.number().min(0).max(1), durationMs: z.number().int().min(100).max(3000)}).strict(),
   z.object({type: z.literal('background'),milliseconds:z.number().int().min(0).max(30000)}).strict(),
   z.object({type: z.literal('back')}).strict(),

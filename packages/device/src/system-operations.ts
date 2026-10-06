@@ -4,6 +4,7 @@ import {z} from 'zod';
 import type {Device} from './contracts.js';
 import type {Driver} from './driver.js';
 import {ApplicationRequestSchema,applicationOperation,UnsupportedDeviceOperation,type ApplicationTransport} from './applications.js';
+import {applicationOperations} from './operation-catalog.js';
 import {AppLogRequest,validateAppLogCapture} from './app-logs.js';
 import {ActionRejectedError,UnknownActionOutcomeError} from './errors.js';
 import {harmonyShell} from './harmony-transport.js';
@@ -14,11 +15,12 @@ export const SystemRequestSchema=z.discriminatedUnion('operation',[
  z.object({operation:z.literal('logs.read'),deviceId,appId,options:AppLogRequest}).strict(),
  z.object({operation:z.literal('keyboard.read'),deviceId}).strict(),
  z.object({operation:z.literal('keyboard.hide'),deviceId,dismissKey:z.string().min(1).max(100).optional()}).strict(),
- z.object({operation:z.literal('clipboard.read'),deviceId}).strict(),
- z.object({operation:z.literal('clipboard.write'),deviceId,text:z.string().max(65536)}).strict(),
+ z.object({operation:z.literal('clipboard.read'),deviceId,foreground:z.boolean().optional()}).strict(),
+ z.object({operation:z.literal('clipboard.write'),deviceId,text:z.string().max(65536),foreground:z.boolean().optional()}).strict(),
  z.object({operation:z.literal('orientation.read'),deviceId}).strict(),
  z.object({operation:z.literal('orientation.set'),deviceId,orientation:z.enum(['portrait','landscape'])}).strict(),
  z.object({operation:z.literal('permissions.set'),deviceId,appId,permission:z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]*$/),state:z.enum(['grant','revoke'])}).strict(),
+ z.object({operation:z.literal('permissions.read'),deviceId,appId,permission:z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]*$/)}).strict(),
  z.object({operation:z.literal('buttons.press'),deviceId,button:z.enum(['home','volume_up','volume_down'])}).strict(),
  z.object({operation:z.literal('location.set'),deviceId,latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180)}).strict(),
  z.object({operation:z.literal('location.clear'),deviceId}).strict(),
@@ -31,24 +33,27 @@ export const systemOperations=[
  {operation:'logs.read',description:'Read bounded logs attributed to the current App process',readOnly:true},
  {operation:'keyboard.read',description:'Read native keyboard visibility',readOnly:true},
  {operation:'keyboard.hide',description:'Dismiss a visible keyboard and verify it is hidden',readOnly:false},
- {operation:'clipboard.read',description:'Read the selected simulator pasteboard',readOnly:true},
- {operation:'clipboard.write',description:'Set the selected simulator pasteboard and verify exact text',readOnly:false},
+ {operation:'clipboard.read',description:'Read native text clipboard; Android requires explicit temporary Helper foreground access',readOnly:true},
+ {operation:'clipboard.write',description:'Set native text clipboard and verify exact text',readOnly:false},
  {operation:'orientation.read',description:'Read device rotation policy or iOS interface orientation',readOnly:true},
  {operation:'orientation.set',description:'Set portrait or landscape through the native device control',readOnly:false},
  {operation:'permissions.set',description:'Grant or revoke one explicitly named App permission',readOnly:false},
+ {operation:'permissions.read',description:'Read declared App permission state through native PackageManager',readOnly:true},
  {operation:'buttons.press',description:'Press one explicitly selected hardware button',readOnly:false},
  {operation:'location.set',description:'Set simulator GPS coordinates through native simulator control',readOnly:false},
  {operation:'location.clear',description:'Clear an iOS simulator location override',readOnly:false},
 ] as const;
+export function isReadOnlyDeviceOperation(request:{operation:string;foreground?:boolean}){return [...applicationOperations, ...systemOperations].some(operation=>operation.operation===request.operation&&operation.readOnly)&&!(request.operation==='clipboard.read'&&request.foreground===true);}
 export function describeSystemOperations(device:Device){return systemOperations.map(operation=>{
  let reason:string|undefined;
  if(device.platform==='harmony'&&!['logs.read','keyboard.read','keyboard.hide','buttons.press'].includes(operation.operation))reason='The current HDC UiTest transport does not expose a verified native contract for this operation';
  if(operation.operation.startsWith('location.')&&(device.kind!=='simulator'||device.platform==='harmony'))reason='Location overrides require an Android or iOS simulator';
  if(operation.operation==='location.clear'&&device.platform!=='ios')reason='Android emulator console has no location-clear contract; set an explicit replacement location';
- if(operation.operation.startsWith('clipboard.')&&(device.platform!=='ios'||device.kind!=='simulator'))reason='Clipboard access is currently verified only through iOS simctl; other platforms do not expose an unrestricted shell pasteboard';
+ if(operation.operation.startsWith('clipboard.')&&device.platform!=='android'&&(device.platform!=='ios'||device.kind!=='simulator'))reason='Clipboard is exposed through Android focused Helper and iOS simctl; the current native backend has no verified clipboard port on this device';
+ if(operation.operation==='permissions.read'&&device.platform!=='android')reason='Native permission readback is currently provided by Android PackageManager';
  if(device.platform==='ios'&&device.kind==='physical'&&(operation.operation==='logs.read'||operation.operation==='permissions.set'))reason='This operation requires an iOS simulator';
- const nativeOnly=operation.operation.startsWith('clipboard.')||operation.operation==='permissions.set';
- return{...operation,availability:reason?'unsupported':!['device','driver_unavailable'].includes(device.status)?'unavailable':device.status==='driver_unavailable'&&!nativeOnly?'requires_setup':'available',conditions:reason?[reason]:operation.operation==='keyboard.hide'&&device.platform==='ios'?['Requires an explicitly named, uniquely observed dismissKey inside the keyboard; that key may submit the current form']:operation.operation==='permissions.set'?['Explicit App-specific permission change; may terminate the target App']:[],inputSchema:z.toJSONSchema(SystemRequestSchema.options.find(schema=>schema.shape.operation.value===operation.operation)!,{io:'input'})};
+ const nativeOnly=device.platform==='ios'&&device.kind==='simulator'&&(operation.operation.startsWith('clipboard.')||operation.operation==='permissions.set');
+ return{...operation,readOnly:operation.operation==='clipboard.read'&&device.platform==='android'?false:operation.readOnly,availability:reason?'unsupported':!['device','driver_unavailable'].includes(device.status)?'unavailable':device.status==='driver_unavailable'&&!nativeOnly?'requires_setup':'available',conditions:reason?[reason]:operation.operation.startsWith('clipboard.')&&device.platform==='android'?['Requires foreground:true; temporarily focuses the Vela Helper and restores the original App; counts as a device mutation']:operation.operation==='keyboard.hide'&&device.platform==='ios'?['Requires an explicitly named, uniquely observed dismissKey inside the keyboard; that key may submit the current form']:operation.operation==='permissions.set'?['Explicit App-specific permission change; may terminate the target App']:[],inputSchema:z.toJSONSchema(SystemRequestSchema.options.find(schema=>schema.shape.operation.value===operation.operation)!,{io:'input'})};
 });}
 async function mutate(work:()=>Promise<unknown>){try{return await work();}catch(error){if(error instanceof ActionRejectedError||error instanceof UnsupportedDeviceOperation)throw error;throw new UnknownActionOutcomeError(error instanceof Error?error.message:String(error),{cause:error});}}
 async function keyboard(driver:Driver){const text=(await(driver as unknown as ApplicationTransport).shell(['dumpsys','input_method'])).toString(),matches=[...text.matchAll(/\bmInputShown=(true|false)\b/g)];if(matches.length!==1)throw new ActionRejectedError('Native keyboard visibility is unavailable or ambiguous');return matches[0]![1]==='true';}
@@ -68,11 +73,20 @@ export async function deviceOperation(device:Device,driver:Driver,raw:unknown,si
   if(device.platform==='ios'){if(device.kind==='simulator'&&system.button!=='home')throw new UnsupportedDeviceOperation('iOS simulator volume buttons are unavailable');if(!driver.system)throw new UnsupportedDeviceOperation('iOS native control is unavailable');return mutate(()=>driver.system!(system));}
   return mutate(async()=>{if(device.platform==='android')await(driver as unknown as ApplicationTransport).shell(['input','keyevent',{home:'3',volume_up:'24',volume_down:'25'}[system.button]]);else{const response=await harmonyShell(device.id,['uitest','uiInput','keyEvent',{home:'Home',volume_up:'16',volume_down:'17'}[system.button]]);if(/\[Fail\]|Error:|Missing parameter/i.test(response))throw new Error('Harmony button input failed');}return{button:system.button,receipt:'native-input-acknowledged'};});
  }
+ if(system.operation.startsWith('clipboard.')&&device.platform==='android'){if(!('foreground'in system)||system.foreground!==true)throw new ActionRejectedError('Android clipboard requires explicit foreground:true');if(!driver.system)throw new UnsupportedDeviceOperation('Android Helper system port is unavailable');return mutate(()=>driver.system!(system));}
  if(system.operation==='clipboard.read')return{text:await pasteboard(device)};
  if(system.operation==='clipboard.write')return mutate(async()=>{await new Promise<void>((resolve,reject)=>{const child=execFile('xcrun',['simctl','pbcopy',device.id],{timeout:10000,maxBuffer:262144},error=>error?reject(error):resolve());child.stdin?.end(system.text);});if(await pasteboard(device)!==system.text)throw Error('Clipboard text readback differs');return{verified:true};});
+ if(system.operation==='permissions.read'){if(!driver.system)throw new UnsupportedDeviceOperation('Native permission state is unavailable');return driver.system(system);}
  if(system.operation==='permissions.set'){
   if(device.platform==='ios'&&!['calendar','contacts-limited','contacts','location','location-always','photos-add','photos','media-library','microphone','motion','reminders','siri'].includes(system.permission))throw new UnsupportedDeviceOperation('Permission is not supported by simctl privacy');
-  return mutate(async()=>{if(device.platform==='android'){const native=driver as unknown as ApplicationTransport,user=(await native.shell(['am','get-current-user'])).toString().trim();if(!/^\d+$/.test(user))throw Error('Android current user is unavailable');await native.shell(['pm',system.state,'--user',user,system.appId,system.permission]);}
+  let user:string|undefined;
+  if(device.platform==='android'){
+    if(!driver.system)throw new UnsupportedDeviceOperation('Native permission readback requires Vela Helper');
+    user=(await(driver as unknown as ApplicationTransport).shell(['am','get-current-user'])).toString().trim();
+    const before=await driver.system({operation:'permissions.read',deviceId:device.id,appId:system.appId,permission:system.permission}) as {uid:number;runtime:boolean};
+    if(!/^\d+$/.test(user)||Math.floor(before.uid/100000)!==Number(user)||before.runtime!==true)throw new ActionRejectedError('Permission must be a declared runtime permission for the current Android user');
+  }
+  return mutate(async()=>{if(device.platform==='android'){const native=driver as unknown as ApplicationTransport;await native.shell(['pm',system.state,'--user',user!,system.appId,system.permission]);const after=await driver.system!({operation:'permissions.read',deviceId:device.id,appId:system.appId,permission:system.permission}) as {granted:boolean;uid:number};if(Math.floor(after.uid/100000)!==Number(user)||after.granted!==(system.state==='grant'))throw Error('Permission native readback differs');return{appId:system.appId,permission:system.permission,state:system.state,granted:after.granted,verified:true,receipt:'native-package-manager-readback'};}
    else await exec('xcrun',['simctl','privacy',device.id,system.state,system.permission,system.appId],{timeout:15000});
    return{appId:system.appId,permission:system.permission,state:system.state,receipt:'native-permission-manager-acknowledged'};});
  }

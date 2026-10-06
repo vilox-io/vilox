@@ -10,6 +10,7 @@
 
 #import "FBActiveAppDetectionPoint.h"
 #import "FBElementTypeTransformer.h"
+#import "FBConfiguration.h"
 #import "FBKeyboard.h"
 #import "FBLogger.h"
 #import "FBExceptions.h"
@@ -120,6 +121,18 @@ NSDictionary<NSString *, NSString *> *customExclusionAttributesMap(void) {
   return result;
 }
 
+// Vela: completeness refers to the current native accessibility snapshot only.
+// Reaching a native depth/children cap is unknown, even when the frontier is a leaf.
+static BOOL VelaSnapshotScopeComplete(id<FBXCElementSnapshot> snapshot, NSUInteger depth,
+                                      NSUInteger depthLimit, NSUInteger childLimit, NSUInteger *count)
+{
+  if (++(*count) > 12000 || depth >= depthLimit || snapshot.children.count >= childLimit) return NO;
+  for (id<FBXCElementSnapshot> child in snapshot.children) {
+    if (!VelaSnapshotScopeComplete(child, depth + 1, depthLimit, childLimit, count)) return NO;
+  }
+  return YES;
+}
+
 @implementation XCUIApplication (FBHelpers)
 
 - (BOOL)fb_waitForAppElement:(NSTimeInterval)timeout
@@ -190,9 +203,17 @@ NSDictionary<NSString *, NSString *> *customExclusionAttributesMap(void) {
 - (NSDictionary *)fb_tree:(nullable NSSet<NSString *> *)excludedAttributes
 {
   id<FBXCElementSnapshot> snapshot = [self fb_standardSnapshot];
-  return [self.class dictionaryForElement:snapshot
-                                recursive:YES
-                       excludedAttributes:excludedAttributes];
+  NSMutableDictionary *tree = [[self.class dictionaryForElement:snapshot
+                                                      recursive:YES
+                                             excludedAttributes:excludedAttributes] mutableCopy];
+  int depthLimit = FBConfiguration.sharedInstance.snapshotMaxDepth;
+  int childLimit = FBConfiguration.sharedInstance.snapshotMaxChildren;
+  NSUInteger count = 0;
+  BOOL complete = depthLimit > 0 && childLimit > 0
+    && VelaSnapshotScopeComplete(snapshot, 0, (NSUInteger)depthLimit, (NSUInteger)childLimit, &count);
+  tree[@"velaSnapshot"] = @{@"scope": @"app-accessibility-snapshot", @"complete": @(complete),
+                            @"depthLimit": @(depthLimit), @"childLimit": @(childLimit), @"nodeCount": @(count)};
+  return tree;
 }
 
 - (NSDictionary *)fb_accessibilityTree

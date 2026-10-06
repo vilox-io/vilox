@@ -151,3 +151,21 @@ test('提交后 UI 与协议一致', async ({screen, network}) => {
 ```
 
 字段路径为 JSON Pointer；`expectCount` 可指定 equals/gte/lte，`expectMock` 要求至少指定次数。启用 `captureNetwork`，按需选择冻结 Scenario；每个 case 从 App 启动前的新基线读取流量，不能使用上一 case 的命中。Product 的三端代理接入条件见产品文档的网络路由合同；所需请求或 Mock 缺失不会被当作成功，数量为零只说明该采集窗口里没有记录，不能证明 App 的全部流量经过代理。
+
+### 精确定位与视觉回归
+
+`getByText/getByLabel/getByPlaceholder`、role name 和文本筛选接受字符串或不含 `g/y` 的 RegExp，正则在 JSON/IPC 中保存为 pattern/flags。`Locator.waitFor` 支持 attached、visible、hidden、detached；否定筛选、精确数量和消失按需请求完整原生范围。它不代表整个懒加载列表。
+
+```ts
+await screen.getByText(/^Order \d+$/).waitFor({state: 'visible'});
+await expect(screen.getByTestId('loading')).not.toExist();
+await expect(screen).toHaveScreenshot('baselines/order.png', {timeoutMs: 5000});
+const target = await agent.locate('唯一的提交按钮');
+await target.tap();
+```
+
+截图基线必须声明在 `defineConfig({inputs: ['baselines/order.png'], ...})` 中。支持 8 位 RGB/RGBA PNG，保持原尺寸；默认不容许差异，不自动生成或改写基线。可显式设置整数 `pixelThreshold`、`maxDiffPixels`、`maxDiffRatio` 与归一化 masks；mask 覆盖全部像素会拒绝比较。截图匹配在 timeoutMs 与 case 预算内获取新观察，采集和比较都计入时限，迟到匹配不能通过；timeoutMs 为 0 时只获取一帧、不轮询。原生层因 UI 变化丢弃的画面保留为 unavailable 样本，在原预算内等新画面；传输错误、前台 App 变化和读树失败不会被当成像素不匹配继续尝试。保留不同样本和最终 baseline/actual/diff。确定性回归的设备环境应关闭开发者触摸/指针覆盖层；引擎不抹除原始像素。
+
+语义动作的 auto-wait 包含最后一刻的原生目标校验：只有 `TARGET_CHANGED` 明确证明尚未派发输入时，才在原超时内重新解析同一 Locator。成功派发过的动作和 unknown outcome 不重放，原生拒绝与候选几何都进入时间线。
+
+`agent.locate/tap` 使用独立 insight，不提供 verdict；not_found/ambiguous 明确拒绝，目标的整个区域在 Wright 和三端 Driver 动作前重新核对。参数、像素、App 或身份改变后必须重新定位，动作不重放。真实模型定位准确率需要另外的 ground truth 对照。

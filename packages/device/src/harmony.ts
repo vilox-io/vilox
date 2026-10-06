@@ -14,14 +14,14 @@ import type {DeviceOwnership} from './native-process.js';
 import {resolveFresh} from './target.js';
 import {targetRect} from './viewport.js';
 import {roleFor} from './roles.js';
-import {sameTargetRegion} from './pixels.js';
+import {sameTargetRegion,sameImageRegion} from './pixels.js';
 import {id} from './identity.js';
 import {SnapshotFrameSource} from './frames.js';
 const bool=(value:unknown)=>value===true||value==='true'||value===1||value==='1';
 const optionalBool=(value:unknown):boolean|undefined=>value===true||value==='true'||value===1||value==='1'?true:value===false||value==='false'||value===0||value==='0'?false:undefined;
 const bounds=(value:unknown):[number,number,number,number]|undefined=>{const match=typeof value==='string'?/^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/.exec(value):null;if(!match)return;return match.slice(1).map(Number) as [number,number,number,number];};
 /** Preserve window ancestry and raw identities; redact passwords before host publication. */
-export function harmonyTree(raw:any){
+export function harmonyTree(raw:any,unfiltered?:unknown){
  const geometry=bounds(raw?.attributes?.bounds);if(!geometry||geometry[0]!==0||geometry[1]!==0||geometry[2]<=0||geometry[3]<=0)throw Error('UiTest screen geometry unavailable');
  const windows=(raw.children??[]).filter((n:any)=>bool(n.attributes?.focused)&&n.attributes?.bundleName);
  const apps=[...new Set<string>(windows.map((n:any)=>n.attributes.bundleName))];if(apps.length!==1)throw new ObservationUnavailableError('UiTest foreground window is missing or ambiguous');
@@ -29,16 +29,26 @@ export function harmonyTree(raw:any){
  function visit(n:any,parentId?:string,packageName='',depth=0,drawingOrder=0){
   if(depth>128||elements.length>=12000){complete=false;return;}if(!n||typeof n!=='object'){complete=false;return;}
   const a=n.attributes??{},rect=bounds(a.bounds);packageName=a.bundleName||packageName;let parent=parentId;
-  if(rect&&rect[2]>rect[0]&&rect[3]>rect[1]){
+  if(!rect||rect[2]<rect[0]||rect[3]<rect[1]||n.children!==undefined&&!Array.isArray(n.children)){complete=false;return;}
+  if(rect){
    parent=String(elements.length);const password=optionalBool(a.password)===true||optionalBool(a.isPassword)===true,type=String(a.type??''),editable=optionalBool(a.editable??a.isEditable);
    const windowId=Number(a.hostWindowId),zIndex=Number(a.zIndex);
    elements.push({id:parent,parentId,nativeId:a.hashcode||a.hierarchy,packageName,className:type,resourceId:a.id??'',text:password?'':typeof a.text==='string'?a.text:'',textAvailable:!password&&typeof a.text==='string',description:password?'':String(a.description??''),password,role:roleFor('harmony',type),bounds:rect,rawBounds:bounds(a.origBounds),visible:a.visible===undefined?undefined:bool(a.visible),enabled:a.enabled===undefined?undefined:bool(a.enabled),focused:bool(a.focused),checked:a.checked===undefined?undefined:bool(a.checked),selected:a.selected===undefined?undefined:bool(a.selected),editable,clickable:bool(a.clickable),scrollable:bool(a.scrollable),drawingOrder,...(Number.isFinite(windowId)&&a.hostWindowId!==undefined?{windowId}:{}),...(Number.isFinite(zIndex)&&a.zIndex!==undefined?{zIndex}:{})});  }
   for(const [index,child] of (n.children??[]).entries())visit(child,parent,packageName,depth+1,index);
  }
- // Official dumpLayout filters invisible nodes and merges windows by default.
- // Exhausting the returned JSON does not prove that an absent target does not exist.
- visit(raw);return{elements,treeComplete:false,reportedTreeComplete:complete,width:geometry[2],height:geometry[3],appId:apps[0]!};
+ // Default UiTest dumps filter invisible nodes. Only the explicitly unfiltered
+ // window list, bracketed by matching foreground/viewport reads, proves its scope.
+ if(unfiltered!==undefined){
+  if(!Array.isArray(unfiltered)||!unfiltered.length)throw new ObservationUnavailableError('UiTest unfiltered windows are unavailable');
+  const focused=unfiltered.filter(n=>bool(n?.attributes?.focused)&&n?.attributes?.bundleName),window=windows.find((n:any)=>n.attributes.bundleName===apps[0]);
+  if(focused.length!==1||focused[0]?.attributes.bundleName!==apps[0]||!window?.attributes?.hashcode||focused[0]?.attributes.hashcode!==window.attributes.hashcode)throw new ObservationUnavailableError('UiTest window identity changed during full capture');
+  const displays=new Set(unfiltered.map(n=>n?.attributes?.displayId));
+  if(displays.size!==1||displays.has(undefined))throw new ObservationUnavailableError('UiTest full scope spans unknown or multiple displays');
+  unfiltered.forEach(n=>visit(n));
+ }else visit(raw);
+ return{elements,treeComplete:unfiltered!==undefined&&complete,reportedTreeComplete:complete,width:geometry[2],height:geometry[3],appId:apps[0]!};
 }
+function treeSignature(tree:ReturnType<typeof harmonyTree>){return JSON.stringify({appId:tree.appId,width:tree.width,height:tree.height,elements:tree.elements.filter(element=>element.packageName===tree.appId)});}
 export function harmonyEntry(output:string,appId:string){
  const start=output.indexOf('{');if(start<0)throw Error(`目标鸿蒙 App ${appId} 未安装，或系统无法读取其身份`);
  const data=JSON.parse(output.slice(start));if(data.name!==appId)throw Error('Bundle identity mismatch');
@@ -85,22 +95,29 @@ export class HarmonyDriver implements Driver {
   if(!/start ability successfully/.test(output))throw Error('Ability launch failed: '+output);
   return{mode:coldStart?'restarted' as const:'activated' as const};
  }
- async observe(options:{screenshot?:boolean;tree?:boolean}={}):Promise<Observation>{
+ private async readTree(complete:boolean){
+  const raw=await this.control.tree(),before=harmonyTree(raw);
+  if(!complete)return before;
+  const full=await this.control.tree({unfiltered:true}),after=await this.control.tree(),current=harmonyTree(after);
+  if(treeSignature(before)!==treeSignature(current))throw new ObservationUnavailableError('UiTest App changed during full scope capture');
+  return harmonyTree(after,full);
+ }
+ async observe(options:{screenshot?:boolean;tree?:boolean;completeTree?:boolean}={}):Promise<Observation>{
   const started=performance.now(),timings:Record<string,number>={},semantic=options.tree!==false;
-  let tree=harmonyTree(await this.control.tree());timings.treeMs=performance.now()-started;
+  const complete=semantic&&options.completeTree===true;
+  let tree=await this.readTree(complete);timings.treeMs=performance.now()-started;
   let png:Buffer|undefined;const warnings:string[]=[];
   if(options.screenshot!==false){
    const t=performance.now();png=await this.control.screenshot();timings.screenshotMs=performance.now()-t;
-   const consistencyStarted=performance.now(),next=harmonyTree(await this.control.tree());timings.consistencyTreeMs=performance.now()-consistencyStarted;
-   const signature=(value:ReturnType<typeof harmonyTree>)=>JSON.stringify({appId:value.appId,width:value.width,height:value.height,elements:value.elements.filter(element=>element.packageName===value.appId).map(element=>({className:element.className,resourceId:element.resourceId,text:element.text,bounds:element.bounds,visible:element.visible,enabled:element.enabled,focused:element.focused}))});
-   const changed=semantic?signature(tree)!==signature(next):tree.appId!==next.appId||tree.width!==next.width||tree.height!==next.height;
+   const consistencyStarted=performance.now(),next=await this.readTree(complete);timings.consistencyTreeMs=performance.now()-consistencyStarted;
+   const changed=semantic?treeSignature(tree)!==treeSignature(next):tree.appId!==next.appId||tree.width!==next.width||tree.height!==next.height;
    if(changed||png.readUInt32BE(16)!==next.width||png.readUInt32BE(20)!==next.height){
     png=undefined;warnings.push('UI changed during screenshot; image discarded');
    }
    tree=next;
   }
   timings.totalMs=performance.now()-started;
-  return{...tree,elements:semantic?tree.elements:[],treeComplete:semantic&&tree.treeComplete===true,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:semantic?JSON.stringify({elements:tree.elements}):'',treeFormat:'json',treeSource:this.control.source,treeScope:semantic?'visible-merged-windows':'screenshot-only',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
+  return{...tree,elements:semantic?tree.elements:[],treeComplete:semantic&&tree.treeComplete===true,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:semantic?JSON.stringify({elements:tree.elements}):'',treeFormat:'json',treeSource:this.control.source,treeScope:semantic?complete?'all-unfiltered-windows':'visible-merged-windows':'screenshot-only',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
  }
  async openFrameSource(){
 
@@ -155,7 +172,7 @@ export class HarmonyDriver implements Driver {
    if(fields.length!==1)throw new ActionRejectedError('Typing requires one focused field');
    await this.fill(fields[0]!,fresh,fields[0]!.text+action.text);
   }else if(action.type==='tap_point'){
-   if(!observed.screenshot||!fresh.screenshot||!sameTargetRegion(Buffer.from(observed.screenshot,'base64'),Buffer.from(fresh.screenshot,'base64'),action.x,action.y))throw new ActionRejectedError('Pixel target changed or missing');
+   if(!observed.screenshot||!fresh.screenshot||!(action.region?sameImageRegion(Buffer.from(observed.screenshot,'base64'),Buffer.from(fresh.screenshot,'base64'),action.region):sameTargetRegion(Buffer.from(observed.screenshot,'base64'),Buffer.from(fresh.screenshot,'base64'),action.x,action.y)))throw new ActionRejectedError('Pixel target changed or missing');
    await this.control.click(fresh.appId,Math.min(fresh.width-1,Math.round(action.x*fresh.width)),Math.min(fresh.height-1,Math.round(action.y*fresh.height)),fresh.width,fresh.height);
   }else if(action.type==='open_url'){
    const out=await this.shell(['aa','start','-b',fresh.appId,'-U',action.url]);

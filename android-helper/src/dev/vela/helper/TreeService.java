@@ -31,7 +31,7 @@ import org.json.JSONObject;
 
 /** Bounded local device service. Actions require the last fresh snapshot and an explicit target. */
 public final class TreeService extends AccessibilityService {
-    private static final int COLLECTOR_REVISION = 29;
+    private static final int COLLECTOR_REVISION = 31;
     private static final String SOCKET_NAME = "vela_a11y_v1";
     private static final AtomicReference<TreeService> activeService = new AtomicReference<>();
     // A Binder call may outlive a service reconnect. Keep one process-wide lane;
@@ -116,7 +116,7 @@ public final class TreeService extends AccessibilityService {
             .put("screenshotBackend", Build.VERSION.SDK_INT >= 30 ? "accessibility" : "adb")
             .put("collectorTimings", collectorTimings())
             .put("lastFailurePhase", lastFailurePhase).put("lastOperationDurationMs", lastOperationDurationMs)
-            .put("connected", endpoint != null && endpoint.isListening()).put("busy", readBusy.get() || nativeOperations.getActiveCount()>0).put("phase", phase)
+            .put("connected", endpoint != null && endpoint.isListening()).put("busy", readBusy.get() || nativeOperations.getActiveCount()>0 || ClipboardActivity.hasPending()).put("phase", phase)
             .put("operationAgeMs", readBusy.get() ? SystemClock.elapsedRealtime()-operationStartedAt : 0);
     }
 
@@ -161,7 +161,8 @@ public final class TreeService extends AccessibilityService {
             String command = request.getString("command"); requestedCommand = command;
             if ("health".equals(command)) reply = health();
             else {
-                if (!"snapshot".equals(command) && !"screenshot".equals(command) && !"action".equals(command)) throw new IllegalStateException("UNSUPPORTED_COMMAND");
+                if (!"snapshot".equals(command) && !"screenshot".equals(command) && !"action".equals(command) && !"clipboard".equals(command) && !"permissions".equals(command)) throw new IllegalStateException("UNSUPPORTED_COMMAND");
+                if (ClipboardActivity.hasPending()) throw new IllegalStateException("CLIPBOARD_CLEANUP_PENDING");
                 if (!readBusy.compareAndSet(false, true)) throw new IllegalStateException("READ_BUSY");
                 ownsOperation = true; actionDispatched = false;
                 operationGeneration = generation;
@@ -173,6 +174,8 @@ public final class TreeService extends AccessibilityService {
                     future = nativeOperations.submit(() -> {
                         try {
                             requireCurrentService();
+                            if ("permissions".equals(command)) return new JSONObject().put("ok",true).put("result",PermissionState.read(this,request));
+                            if ("clipboard".equals(command)) { requireUnlocked(); lastSnapshot=""; lastNodes.clear(); requireActionBudget(); actionDispatched=true; return new JSONObject().put("ok",true).put("result",ClipboardActivity.execute(this,request)); }
                             if ("screenshot".equals(command)) return screenshot();
                             if ("snapshot".equals(command)) {
                                 JSONObject result;
@@ -210,7 +213,7 @@ public final class TreeService extends AccessibilityService {
             reply.put("actionStatus", reply.optBoolean("ok") ? "completed" : dispatched ? "unknown" : "rejected")
                 .put("dispatched", dispatched);
         }
-        reply.put("protocol", 1).put("requestId", requestId).put("collectorRevision", COLLECTOR_REVISION).put("phase", phase).put("failurePhase", lastFailurePhase).put("operationDurationMs", lastOperationDurationMs).put("busy", readBusy.get());
+        reply.put("protocol", 1).put("requestId", requestId).put("collectorRevision", COLLECTOR_REVISION).put("instance", instance).put("phase", phase).put("failurePhase", lastFailurePhase).put("operationDurationMs", lastOperationDurationMs).put("busy", readBusy.get() || nativeOperations.getActiveCount()>0 || ClipboardActivity.hasPending());
         return reply;
     }
     private void requireUnlocked() {
