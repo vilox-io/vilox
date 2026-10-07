@@ -233,7 +233,7 @@ fixture 属于 Wright 作者运行时，Device 不拥有业务 fixture。每次�
 
 Responses 适配器将截图放入 `input_image`；规划与动作使用 JSON mode，再用领域 Zod 合同完整校验。递归 Locator、可选字段和任意业务 JSON 不直接冒充供应商严格结构化 schema；简单复核结果使用独立的严格结构化 schema。协议依据：[图像输入](https://developers.openai.com/api/docs/guides/images-vision)、[结构化输出约束](https://developers.openai.com/api/docs/guides/structured-outputs)。供应商不支持所需输入/输出协议时明确失败，不静默切换。
 
-对照能力、剩余平台限制与验证证据统一记录于 [PRODUCT.md](PRODUCT.md#对照能力实现与证据2026-10-06) 与 DEVELOPMENT.md；本文件说明实际代码边界。
+对照能力、剩余平台限制与验证证据统一记录于 [PRODUCT.md](PRODUCT.md#底座对照差距与完成条件2026-10-06) 与 DEVELOPMENT.md；本文件说明实际代码边界。
 
 ## 源码、执行和模型的补充合同
 
