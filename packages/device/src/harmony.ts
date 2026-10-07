@@ -95,7 +95,11 @@ export class HarmonyDriver implements Driver {
   const app=await this.appIdentity(appId);
   // Establish the native control before launching the target.
   await this.control.ready();
-  if(harmonyScreenConfigured())await(this.screenshotFrames??=this.signedFrameSource(app));
+  // A rejected promise is still truthy, so a plain `??=` would cache the first
+  // open failure forever and re-throw it on every later observe/launch until
+  // close()/reconnect(). Clear the slot on rejection so a recovered device can
+  // re-open, while the awaiting caller still sees this attempt's error.
+  if(harmonyScreenConfigured())await(this.screenshotFrames??=this.signedFrameSource(app).catch(error=>{this.screenshotFrames=undefined;throw error;}));
   if(!coldStart){try{const current=await this.observe({screenshot:false});if(current.appId===appId)return{mode:'reused' as const};}catch(error){if(!(error instanceof ObservationUnavailableError))throw error;}}
   if(coldStart)await this.shell(['aa','force-stop',appId]);
   const output=await this.shell(['aa','start','-b',appId,'-a',app.ability,'-m',app.module]);
@@ -117,7 +121,7 @@ export class HarmonyDriver implements Driver {
   if(options.screenshot!==false){
    const t=performance.now();
    if(harmonyScreenConfigured()){
-    const source=await(this.screenshotFrames??=this.openFrameSource());
+    const source=await(this.screenshotFrames??=this.openFrameSource().catch(error=>{this.screenshotFrames=undefined;throw error;}));
     if(!source.captureFresh)throw Error('Selected Harmony source does not prove capture after the observation request');
     const frame=await source.captureFresh({timeoutMs:15000});
     if(frame.mimeType!=='image/png')throw Error('Selected Harmony screenshot source did not return PNG');

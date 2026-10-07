@@ -168,7 +168,14 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
       try { await store.delete('runtime', 'service'); } catch (error) { cleanupErrors.push(error); }
       try { await service.close(); } catch (error) { cleanupErrors.push(error); }
       try { await serverClosed; } catch (error) { cleanupErrors.push(error); }
-      if(!cleanupErrors.length&&releaseLease)try { await releaseLease(); } catch (error) { cleanupErrors.push(error); }
+      // The endpoint record and the owner lease must come down together: the
+      // endpoint was deleted above regardless of outcome, so releasing the lease
+      // must NOT be gated on service.close() succeeding, or a failed service
+      // cleanup would leave an owner lock with no endpoint — the exact orphan the
+      // lease helper warns about, which wedges connectWorkspace between attach and
+      // recovery while this pid is still alive. releaseLease validates its own
+      // token ownership, so running it after a partial cleanup is safe.
+      if(releaseLease)try { await releaseLease(); } catch (error) { cleanupErrors.push(error); }
       if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Vela server cleanup failed');
       stopped=true;
     })();
