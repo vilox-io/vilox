@@ -1,0 +1,11 @@
+{
+  "formatVersion": 1,
+  "note": "Explicit, reviewed exceptions to the permissive-license allowlist in scripts/check-licenses.mjs. Each entry widens the acceptable set for packages whose name starts with `match`, and ONLY for the exact `license` identifiers listed in `allow`. If a matched package's declared license identifier changes so an `allow` entry is no longer what satisfies it, or if an exception matches no installed package, the gate fails: an exception is a recorded decision about a known license, not a blanket mute. AGPL/SSPL/Commons-Clause/BUSL/FSL can never appear in `allow`.",
+  "exceptions": [
+    {
+      "match": "@img/sharp",
+      "allow": ["LGPL-3.0-or-later"],
+      "reason": "sharp bundles libvips as a dynamically-linked, independently-replaceable native addon (.node / .wasm). LGPL-3.0 §4 is satisfied by dynamic linking against an unmodified library, so even on distribution Vela incurs only the (already met) relink/replace obligation, and pure internal use triggers nothing. sharp provides the screenshot pixel-diff path and has no permissive drop-in. The Apache-2.0/MIT operands in the win32 and wasm variants are already permissive; this exception only clears the LGPL operand."
+    }
+  ]
+}
