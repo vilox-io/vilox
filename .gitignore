@@ -18,6 +18,7 @@ outputs/
 
 # Generated bundled helper; rebuild and stage from authoritative native sources.
 packages/device/assets/
+packages/device/src/generated/
 
 android-demo/build/
 ios-demo/*.xcodeproj/

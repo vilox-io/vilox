@@ -3,7 +3,7 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {JsonValue,CaseSchema,type Check,type Project,type StepAction,type TestCase,type Observation} from '../contracts.js';
-import {CodeExecutionError,withAbort,type TestRuntime} from '../execution.js';
+import {AgentToolDescriptorsSchema,CodeExecutionError,withAbort,type TestRuntime,type AgentToolDescriptor,type RuntimeAgentTools} from '../execution.js';
 import {FixturePool,WorkerFixtures,type WorkerInfo,type FixtureDefinition,type FixtureDefinitions,type FixtureRegistry} from './fixtures.js';
 import {digest,id} from '../identity.js';
 import {locateObservation,locatorNeedsCompleteTree,suggestLocator,serializeText,type TextMatcher,type LocatorExpression} from '../locator.js';
@@ -16,7 +16,7 @@ import {GroundedTargetSchema,type GroundedTarget} from '../grounding.js';
 
 export interface GroupOptions {timeoutMs?:number;retries?:number;mode?:'serial'|'parallel'}
 export interface TestOptions {timeoutMs?:number;retries?:number;fixtures?:string[];id?:string;tags?:string[];dependsOn?:string[];platform?:Project['platform'];profileData?:unknown;skip?:string;only?:boolean}
-export interface AgentOptions {strategy?:'direct'|'planned';allowUnchangedRepeat?:boolean;maxModelCalls?:number;constraints?:string[];maxDecisions?:number;cache?:'strict'|'fallback'|'off'}
+export interface AgentOptions {strategy?:'direct'|'planned';allowUnchangedRepeat?:boolean;maxModelCalls?:number;constraints?:string[];maxDecisions?:number;cache?:'strict'|'fallback'|'off';tools?:readonly RegisteredAction<any,any>[]}
 export interface TestFixtures {workerInfo:WorkerInfo;screen:Screen;agent:AgentFixture;device:DeviceFixture;network:NetworkFixture;vars:Readonly<Record<string,string>>;signal:AbortSignal;testInfo:TestInfo}
 export type TestBody<Fixtures=TestFixtures>=(fixtures:Fixtures)=>void|Promise<void>;
 interface Hook {body:TestBody<any>;fixtures:FixtureRegistry}
@@ -115,22 +115,27 @@ export const beforeEach=test.beforeEach;
 export const afterEach=test.afterEach;
 export function defineFlow<Params>(body:(fixtures:TestFixtures,params:Params)=>void|Promise<void>){return body;}
 
-export interface ActionDefinition<Input,Result> {name:string;parameters:z.ZodType<Input>;result:z.ZodType<Result>;call(input:Input,fixtures:Readonly<TestFixtures>):Promise<Result>}
+export interface ActionDefinition<Input,Result> {name:string;description?:string;effect?:AgentToolDescriptor['effect'];parameters:z.ZodType<Input>;result:z.ZodType<Result>;call(input:Input,fixtures:Readonly<TestFixtures>):Promise<Result>}
+export type RegisteredAction<Input,Result>=(input:Input)=>Promise<Result>;
+const registeredActions=new WeakMap<Function,AgentToolDescriptor>();
 /** A registered action can only receive the active Wright ports, never a native Driver. */
 export function defineAction<Input,Result>(definition:ActionDefinition<Input,Result>){
+ definition=Object.freeze({...definition});
  if(!/^[A-Za-z][A-Za-z0-9_.-]{0,79}$/.test(definition.name)||typeof definition.call!=='function')throw new Error('Invalid registered action');
  const inputSchema=z.toJSONSchema(definition.parameters),outputSchema=z.toJSONSchema(definition.result);
  if(JSON.stringify([inputSchema,outputSchema]).length>32768)throw new Error('Registered action schemas exceed 32 KiB');
- return(input:Input):Promise<Result>=>{
+ const invoke:RegisteredAction<Input,Result>=(input:Input):Promise<Result>=>{
   const context=execution.getStore();if(!context?.fixtures||!context.runtime.registeredActionEvent||!context.track)throw new Error('Registered actions require an active evidence-owned test');
   if(context.readOnly)throw new Error('expect.poll cannot execute registered actions');
   return context.track((async()=>{
    context.runtime.signal.throwIfAborted();const parsed=definition.parameters.parse(input),actionId=id('registered_action');JsonValue.parse(parsed);if(JSON.stringify(parsed).length>32768)throw new Error('Registered action input exceeds 32 KiB');
    await context.runtime.registeredActionEvent!({phase:'started',id:actionId,name:definition.name,input:parsed as any,inputSchema,outputSchema});
-   try{const result=definition.result.parse(await definition.call(parsed,context.fixtures!));JsonValue.parse(result);if(JSON.stringify(result).length>32768)throw new Error('Registered action result exceeds 32 KiB');await context.runtime.registeredActionEvent!({phase:'completed',id:actionId,result:result as any});return result;}
+   try{context.runtime.signal.throwIfAborted();const result=definition.result.parse(await definition.call(parsed,context.fixtures!));JsonValue.parse(result);if(JSON.stringify(result).length>32768)throw new Error('Registered action result exceeds 32 KiB');await context.runtime.registeredActionEvent!({phase:'completed',id:actionId,result:result as any});return result;}
    catch(error){await context.runtime.registeredActionEvent!({phase:'failed',id:actionId,error:String(error).slice(0,4000)});throw error;}
   })());
  };
+ if(definition.description!==undefined&&definition.effect!==undefined)registeredActions.set(invoke,{name:definition.name,description:definition.description,effect:definition.effect,parameters:inputSchema,result:outputSchema});
+ return invoke;
 }
 
 /** Suite resources belong to a top-level group in this worker attempt, never to a device epoch. */
@@ -192,7 +197,7 @@ async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime
     void task.then(()=>pending.delete(task),()=>pending.delete(task));return task;
   };
   const live:TestRuntime={...runtime,signal,
-    action:(title,action)=>{if(execution.getStore()?.readOnly)throw new Error('expect.poll callbacks cannot perform device actions');return admit(()=>runtime.action(title,action));},
+    action:(title,action,tools)=>{if(execution.getStore()?.readOnly)throw new Error('expect.poll callbacks cannot perform device actions');return admit(()=>runtime.action(title,action,tools));},
     check:(check,options)=>admit(()=>runtime.check(check,options)),
     ...(runtime.assertValue?{assertValue:(input:Parameters<NonNullable<TestRuntime['assertValue']>>[0])=>admit(()=>runtime.assertValue!(input))}:{}),
     observe:options=>admit(()=>runtime.observe(options)),
@@ -316,7 +321,17 @@ class AgentFixture{constructor(private runtime:TestRuntime){}
     const jsonSchema=z.toJSONSchema(schema,{io:'output'}) as Record<string,unknown>;if(JSON.stringify(jsonSchema).length>32768)throw new Error('Temporal observation schema exceeds 32 KiB');
     return schema.parse(await this.runtime.watch({instruction,schema:jsonSchema,durationMs:options.durationMs??2500,intervalMs:options.intervalMs??500,maxFrames:options.maxFrames??6}));
   }
-  act(goal:string,options:AgentOptions={}){return this.runtime.action(`Agent: ${goal}`,{type:'agent',goal,constraints:options.constraints??[],maxDecisions:options.maxDecisions??12,strategy:options.strategy??'direct',allowUnchangedRepeat:options.allowUnchangedRepeat??false,maxModelCalls:options.maxModelCalls??24,cache:options.cache??'fallback'});}}
+  act(goal:string,options:AgentOptions={}){
+   let tools:RuntimeAgentTools|undefined;
+   if(options.tools!==undefined){
+    if(options.cache!=='off')throw new Error('Agent tools require explicit cache: off; arbitrary tool side effects cannot be replayed');
+    const context=execution.getStore();if(!context?.fixtures)throw new Error('Agent tools require an active test');
+    const definitions=AgentToolDescriptorsSchema.parse(options.tools.map(tool=>{const metadata=registeredActions.get(tool);if(!metadata)throw new Error('Agent tools must be defined actions with a description and effect');return metadata;}));
+    const handlers=new Map(definitions.map((definition,index)=>[definition.name,options.tools![index]!]));
+    tools={definitions,invoke:async(name,input)=>{const handler=handlers.get(name);if(!handler)throw new Error('Unregistered agent tool');return execution.run(context,()=>handler(input));}};
+   }
+   return this.runtime.action(`Agent: ${goal}`,{type:'agent',goal,constraints:options.constraints??[],maxDecisions:options.maxDecisions??12,strategy:options.strategy??'direct',allowUnchangedRepeat:options.allowUnchangedRepeat??false,maxModelCalls:options.maxModelCalls??24,cache:options.cache??'fallback'},tools);
+  }}
 export class VisualTarget{
  constructor(private readonly runtime:TestRuntime,private readonly target:GroundedTarget){}
  get bounds(){return Object.freeze({...this.target.bounds});}

@@ -50,6 +50,59 @@ async function codeConfig(root:string,source:string){
   const config=path.join(root,'vela.config.mjs');await writeFile(config,`export default {testDir:'.',workers:1,retries:0,reporters:[],targets:[{name:'fixture',project:{id:'fixture',name:'Fixture',platform:'android',appId:'dev.example'}}]};`);return config;
 }
 
+await test('Agent tools cross the isolated worker, use owned native ports and return typed results to the next decision',async()=>{
+ const f=await fixture(()=>({plan:async()=>[],decide:async input=>{
+  assert.equal(input.tools?.[0]?.name,'advance');assert.equal(input.tools?.[0]?.description,'Tap one observed test control');
+  if(!input.history.length)return{status:'tool',name:'advance',input:{id:'next'},rationale:'Use the declared action'};
+  assert.deepEqual(input.history[0],{action:{type:'tool',name:'advance',input:{id:'next'}},outcome:'completed',result:{done:true}});
+  assert.equal(input.observation.elements[0]?.text,'Done');return{status:'done',summary:'Done is now visible'};
+ }}));
+ try{
+  const config=await codeConfig(f.root,`const advance=defineAction({name:'advance',description:'Tap one observed test control',effect:'device',parameters:actionSchema.object({id:actionSchema.string()}),result:actionSchema.object({done:actionSchema.boolean()}),call:async({id},{screen})=>{await screen.getByTestId(id).tap();return{done:true};}});test('tool task',async({agent,screen})=>{await agent.act('Reach Done',{tools:[advance],cache:'off'});await expect(screen.getByText('Done')).toBeVisible({timeoutMs:0});});`);
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed',JSON.stringify(result.report));assert.equal(f.driver.actions,1);assert.equal(f.driver.peak,1);
+  const events=await f.store.events(result.report.tests[0]!.attempts[0]!.attemptId!);assert.ok(events.some(e=>e.type==='agent_tool_completed'&&(e.data as any).nativeActions===1));assert.ok(events.some(e=>e.type==='registered_action_completed'&&(e.data as any).dispatch==='completed'));assert.equal(f.releases(),1);
+ }finally{await f.close();}
+});
+
+await test('Agent tools reject unregistered names and invalid inputs before dispatch; an unknown native result is never retried',async()=>{
+ for(const mode of ['unregistered','invalid','unknown'] as const){
+  let calls=0;const f=await fixture(()=>({plan:async()=>[],decide:async()=>{calls++;return{status:'tool',name:mode==='unregistered'?'undeclared':'advance',input:{id:mode==='invalid'?7:'next'},rationale:'Fixture invocation'};}}));
+  try{
+   f.driver.failAction=mode==='unknown';
+   const config=await codeConfig(f.root,`const advance=defineAction({name:'advance',description:'Tap an observed control',effect:'device',parameters:actionSchema.object({id:actionSchema.string()}),result:actionSchema.object({done:actionSchema.boolean()}),call:async({id},{screen})=>{await screen.getByTestId(id).tap();return{done:true};}});test('tool rejection',async({agent})=>{await agent.act('Try tool',{tools:[advance],cache:'off'});});`);
+   if(mode==='unknown')await writeFile(config,(await readFile(config,'utf8')).replace('retries:0','retries:2'));
+   const result=await runConfig(f.service,config);assert.notEqual(result.report.status,'passed');assert.equal(f.driver.actions,mode==='unknown'?1:0);assert.equal(calls,1);assert.equal(f.releases(),1);
+   if(mode==='unknown'){assert.equal(result.report.tests[0]!.attempts.length,1);assert.equal(result.report.tests[0]!.attempts[0]!.outcome,'action_unknown');const events=await f.store.events(result.report.tests[0]!.attempts[0]!.attemptId!);assert.ok(events.some(e=>e.type==='agent_tool_failed'&&(e.data as any).dispatch==='unknown'));}
+  }finally{await f.close();}
+ }
+});
+
+await test('Agent tool cancellation drains the worker audit and nested Agent execution cannot enter the device queue',async()=>{
+ for(const nested of [false,true]){
+  const f=await fixture(()=>({plan:async()=>[],decide:async()=>({status:'tool',name:'guarded',input:{},rationale:'Fixture callback'})}));
+  try{
+   const body=nested?"await agent.act('nested',{cache:'off'});":"await device.wait(2000);";
+   const config=await codeConfig(f.root,`const guarded=defineAction({name:'guarded',description:'Exercise bounded callback ownership',effect:'device',parameters:actionSchema.object({}),result:actionSchema.object({done:actionSchema.boolean()}),call:async(_,{agent,device})=>{${body}return{done:true};}});test('bounded tool',{timeoutMs:1000},async({agent})=>{await agent.act('Try tool',{tools:[guarded],cache:'off'});});`);
+   const result=await runConfig(f.service,config);assert.notEqual(result.report.status,'passed');assert.equal(f.driver.actions,0);assert.equal(f.releases(),1);
+   const attempt=result.report.tests[0]!.attempts[0]!,events=await f.store.events(attempt.attemptId!);assert.equal(attempt.codeCleanup,'complete');assert.ok(events.some(e=>e.type==='registered_action_failed'));
+   if(nested)assert.ok(events.some(e=>e.type==='test_operation_failed'&&String((e.data as any).message).includes('nested Agent')));
+  }finally{await f.close();}
+ }
+});
+
+await test('read-only tools cannot mutate and an unconfirmed external callback disables whole-test retries',async()=>{
+ for(const effect of ['read','external'] as const){
+  const f=await fixture(()=>({plan:async()=>[],decide:async()=>({status:'tool',name:'guarded',input:{},rationale:'Exercise declared effect'})}));
+  try{
+   const body=effect==='read'?"await screen.getByTestId('next').tap();":"throw Error('External callback failed after admission');";
+   const config=await codeConfig(f.root,`const guarded=defineAction({name:'guarded',description:'Exercise effect ownership',effect:${JSON.stringify(effect)},parameters:actionSchema.object({}),result:actionSchema.object({done:actionSchema.boolean()}),call:async(_,{screen})=>{${body}return{done:true};}});test('tool effect',async({agent})=>{await agent.act('Try tool',{tools:[guarded],cache:'off'});});`);
+   await writeFile(config,(await readFile(config,'utf8')).replace('retries:0','retries:2'));
+   const result=await runConfig(f.service,config);assert.notEqual(result.report.status,'passed');assert.equal(f.driver.actions,0);
+   if(effect==='external'){assert.equal(result.report.tests[0]!.attempts.length,1);assert.equal(result.report.tests[0]!.attempts[0]!.outcome,'action_unknown');}
+  }finally{await f.close();}
+ }
+});
+
 await test('serial groups reset and retry together, retain App state, clean suite resources and share final reporter results',async()=>{
  const f=await fixture();let restarts=0;
  try{
@@ -159,8 +212,8 @@ await test('native and DOM author assertions share one result; document changes 
  try{
   const bounds={x:0,y:0,width:80,height:30,top:0,right:80,bottom:30,left:0};
   (f.driver as any).webview=async(_app:string,a:any)=>{requests.push(a);if(a.type==='list')return{targets:[{id:'app-owned',title:'Hybrid',url:'https://vela.invalid/hybrid'}]};if(a.expectedDocumentId&&a.expectedDocumentId!==epoch)throw new (await import('@vela/device/integration')).ActionRejectedError('WebView document changed; no mutation dispatched');if(a.type==='fill'){text=a.text;return{dispatched:true,value:text};}if(a.type==='click'){epoch='document-2';return{dispatched:true};}return{documentId:epoch,contextId:epoch,scope:'main-document',rootPath:[],url:a.expectedUrl,contextUrl:a.expectedUrl,title:'Hybrid',elementQuery:a.selector??'input,button,a,[role],textarea,select,h1,h2,h3,p,iframe',totalElements:1,complete:true,elements:[{tag:'INPUT',id:'input',role:null,text:'Hybrid value',textComplete:true,value:text,valueAvailable:true,receivesEvents:true,enabled:true,editable:true,focused:true,visible:true,bounds}]};};
-  const config=await codeConfig(f.root,`test('hybrid',async({screen})=>{await expect(screen.getByText('Before')).toBeVisible();const page=await screen.webview({url:'https://vela.invalid/hybrid'});await page.locator('#input').fill('Vela');await expect(page.locator('#input')).toHaveValue('Vela');await expect(page.locator('#input')).toHaveText('Hybrid value');});`);
-  const passed=await runConfig(f.service,config);assert.equal(passed.report.status,'passed');assert.equal(passed.report.tests[0]!.attempts[0]!.checks.length,3);assert.ok(requests.find(a=>a.type==='fill'&&a.expectedDocumentId==='document-1'));
+  const config=await codeConfig(f.root,`test('hybrid',async({screen})=>{await expect(screen.getByText('Before')).toBeVisible();const page=await screen.webview({url:'https://vela.invalid/hybrid'});let invalidWait=false;try{await page.locator('#input').waitFor({state:'invalid'});}catch(error){if(error.message!=='Invalid DOM wait state')throw error;invalidWait=true;}await expect(invalidWait).toBe(true);await page.locator('#input').fill('Vela');await expect(page.locator('#input')).toHaveValue('Vela');await expect(page.locator('#input')).toHaveText('Hybrid value');});`);
+  const passed=await runConfig(f.service,config);assert.equal(passed.report.status,'passed');assert.equal(passed.report.tests[0]!.attempts[0]!.checks.length,4);assert.ok(requests.find(a=>a.type==='fill'&&a.expectedDocumentId==='document-1'));
   const stale=await codeConfig(f.root,`test('navigation',async({screen})=>{const page=await screen.webview({url:'https://vela.invalid/hybrid'});await page.locator('#navigate').click();await page.locator('#input').fill('must not dispatch');});`);
   const blocked=await runConfig(f.service,stale);assert.notEqual(blocked.report.status,'passed');assert.equal(requests.filter(a=>a.type==='fill'&&a.text==='must not dispatch').length,1);assert.equal(text,'Vela');assert.match(blocked.report.tests[0]!.attempts[0]!.error!,/document changed/);
   let discovery=0;const webview=(f.driver as any).webview;(f.driver as any).webview=async(app:string,a:any)=>{if(a.type==='list'&&++discovery===2)await new Promise(resolve=>setTimeout(resolve,200));return webview(app,a);};

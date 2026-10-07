@@ -191,18 +191,36 @@ Locator 输入、手势和按键的完成回读使用新 UI 树，保存语义�
 
 `defineAction({name,parameters:zSchema,result:zSchema,call})` 提供作者端可复用的 typed action。call 只拿到当前测试的 Wright fixtures，输入/输出及 schema 有预算，动作前后均记录实际原生派发状态。调用须逐个 await；嵌套或并发调用不能混淆归属。unknown 后不会重试该动作。它不增加 Agent 的 verdict 权限，也不是绕过 Device 的原生 Driver 入口。
 
+向模型开放工具时，补充 `description` 和明确的 `effect: 'read' | 'device' | 'external'`，通过 `agent.act(goal, {tools:[action], cache:'off'})` 选择本次允许的工具。模型收到描述、输入和结果 schema；函数仍在冻结的测试进程执行，结果回到下一次决策。`read` 不得修改设备；设备动作继续共用预算、租约、派发证据和未知结果停止规则。未确认结果的 external 回调使整次尝试成为 action_unknown，禁止整例自动重试。工具回调及结果属于可信作者代码和不可信返回数据，不是多租户沙箱；预声明的独立断言决定任务是否通过。任意回调副作用不能通过跳过回调来回放，所以工具必须显式关闭缓存。
+
+```ts
+const submitForm = defineAction({
+  name: 'submit_demo_form', description: '填写 Demo 并提交表单', effect: 'device',
+  parameters: z.object({name: z.string()}), result: z.object({submitted: z.string()}),
+  call: async ({name}, {screen}) => {
+    await screen.getByTestId('vela-input').fill(name);
+    await screen.getByTestId('vela-submit').tap();
+    return {submitted: await screen.getByTestId('vela-submitted').textContent()};
+  },
+});
+await agent.act('调用 submit_demo_form，填写 Vela 并提交', {tools: [submitForm], cache: 'off'});
+await expect(screen.getByTestId('vela-submitted')).toHaveText('Submitted: Vela');
+```
+
+`openai` 使用 Responses；`openai-chat` 使用 Chat Completions，供提供该协议的 Qwen/UI-TARS 等服务使用；其他入口为 `anthropic` / `gemini`。视觉文本格式会在传输层保留 text，不强制 JSON。Qwen 的 `vision.request` 可显式声明 `jsonMode:false`、`temperature`、`qwen.thinking:{enabled,budgetTokens}`，或 Qwen 2.5 的 `qwen.highResolution:true`；不同代际参数不能混用。这些是定位适配，并不宣称实现了 Midscene 的全部专用模型 planner。
+
 ### 原生与 DOM 混合测试
 
 ```ts
 const page = await screen.webview({url: 'file:///android_asset/hybrid.html'});
-await page.getByTestId('web-name').fill('Vela');
+await page.getByLabel('Name').fill('Vela');
 await expect(page.getByTestId('web-name')).toHaveValue('Vela');
-await page.getByTestId('web-submit').click();
+await page.getByRole('button', {name: 'Submit'}).click();
 await expect(page.getByTestId('web-result')).toHaveText('Submitted: Vela');
 const frame = await page.frame('#frame', 'about:srcdoc');
 const shadow = await page.shadow('#shadow');
 ```
 
-同一个用例可组合三端 native Locator 和 CSS DOM Locator/expect。DOM 绑定所选 App 的唯一 URL、主文档 epoch 和 frame/root，支持同源 frame 与 open shadow root；点击和输入核对可见、稳定、遮挡、DOM 焦点及读回。DOM 焦点表示可见文档中的 activeElement，不代表硬件键盘路由。初次连接可等待目标暴露；导航后旧引用拒绝，使用 `screen.webview({url:newUrl})` 或同 URL 的 `page.refresh()` 明确重新绑定。只读检查可轮询，未知输入不重放，已准入修改先等待原生结算再记录结果。Android 必须由 App 暴露可调试 WebView；iOS 需要 inspectable WKWebView；Harmony 需要 API 20+ 显式 TCP 调试端口及 `VELA_HARMONY_WEBVIEW_PORT`。同一 HTML 的三端 Demo 和远程验收入口见 Workbench 的 `scripts/test-device-host.mjs`；基础作者示例在 `examples/wright/hybrid/hybrid.vela.mjs`。
+同一个用例可组合三端 native Locator 和 DOM Locator/expect。支持 CSS、角色/无障碍名称、标签、文本/正则、placeholder/title/alt/test-id、作用域筛选和 first/last/nth，查询在每次读/写时重新解析。角色与名称复用 MIT dom-accessibility-api；不是自行猜测 ARIA 名称。支持状态读取、waitFor、文本列表、值、数量、可见、禁用、可编辑、选中与焦点断言。DOM 绑定所选 App 的唯一 URL、主文档 epoch 和 frame/root，支持同源 frame 与 open shadow root；点击和输入核对可见、稳定、遮挡、DOM 焦点及读回。DOM 焦点表示可见文档中的 activeElement，不代表硬件键盘路由。初次连接可等待目标暴露；导航后旧引用拒绝，使用 `screen.webview({url:newUrl})` 或同 URL 的 `page.refresh()` 明确重新绑定。只读检查可轮询，未知输入不重放，已准入修改先等待原生结算再记录结果。Android 必须由 App 暴露可调试 WebView；iOS 需要 inspectable WKWebView；Harmony 需要 API 20+ 显式 TCP 调试端口及 `VELA_HARMONY_WEBVIEW_PORT`。同一 HTML 的三端 Demo 和远程验收入口见 Workbench 的 `scripts/test-device-host.mjs`；基础作者示例在 `examples/wright/hybrid/hybrid.vela.mjs`。
 
 自定义 reporter 用 `{type:'custom',module:'./reporter.mjs',options:{...}}` 注册，导出 Reporter 或 factory，提供 `onEnd`，可提供 `onTestEnd`。它读取与内置报告相同的最终尝试及完整历史，结果不可变；每轮使用新进程加载已冻结的模块和 helper，30 秒预算结束后确认进程关闭，不复用旧 ESM 缓存。

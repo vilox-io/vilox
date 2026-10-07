@@ -9,7 +9,7 @@ import path from 'node:path';
 import type {Action, Device, Observation} from '@vela/device/protocol';
 import type {Driver} from '@vela/device/integration';
 import {
-  modelObservation,CaseSchema,TestRequestSchema,
+  modelObservation,GroundingDecisionSchema,CaseSchema,TestRequestSchema,
   ExplorationCoordinator,
   WrightCorePolicy,
   ProjectSchema,
@@ -204,6 +204,37 @@ await test('Agent refuses repeated mutation on an unchanged observation',async()
  const plan=TestPlanSchema.parse({id:'repeat_plan',requestId:'request',projectId:project.id,project:{appId:project.appId,platform:project.platform},title:'Repeat',sourceHash:'c'.repeat(64),createdAt,cases:[{id:'task',title:'Task',goal:'Go',steps:[{id:'agent',title:'Agent',action:{type:'agent',goal:'Go',cache:'off',maxDecisions:8}}],checks:[{id:'foreground',kind:'foreground',description:'App',expected:project.appId}]}]});
  try{const report=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:new FakeDevices(driver),model}).run(RunSpecSchema.parse({id:'repeat_run',projectId:project.id,planId:plan.id,caseIds:['task'],deviceId:device.id,appId:project.appId,platform:project.platform,suiteTimeoutMs:30000,caseMaxActions:10,createdAt}),project,plan);assert.notEqual(report.verdict,'passed');assert.equal(driver.actions.length,1);assert.ok((await store.events(report.attemptId)).some(event=>event.type==='agent_action_rejected'));}
  finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('declared visual text survives every transport and Qwen Chat settings do not force JSON mode',async()=>{
+ const requests:{url:string;body:any}[]=[];let text="click(start_box='(64,64)')",incomplete=false,failure=false;
+ const server=createServer(async(req,res)=>{
+  let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);requests.push({url:req.url!,body});
+  if(failure){res.writeHead(429);res.end();return;}res.setHeader('Content-Type','application/json');
+  res.end(JSON.stringify(req.url?.endsWith('/chat/completions')?{choices:[{finish_reason:incomplete?'length':'stop',message:{role:'assistant',content:text}}],usage:{prompt_tokens:3,completion_tokens:4}}:req.url?.endsWith('/responses')?{id:'resp',object:'response',status:incomplete?'incomplete':'completed',output:[{type:'message',id:'msg',role:'assistant',status:'completed',content:[{type:'output_text',text,annotations:[]}]}]}:req.url?.endsWith('/messages')?{stop_reason:incomplete?'max_tokens':'end_turn',content:[{type:'text',text}]}:{candidates:[{finishReason:incomplete?'MAX_TOKENS':'STOP',content:{parts:[{text}]}}]}));
+ });
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('address');
+ const observed=modelObservation({...observation(),screenshot:fixturePng().toString('base64')});
+ const config=(provider:string,vision:unknown)=>ProjectSchema.parse({...project,model:{provider,model:'declared-visual-model',baseUrl:`http://127.0.0.1:${address.port}/v1`,apiKeyEnv:'FIXTURE_KEY',maxOutputTokens:1024,vision}}).model!;
+ try{
+  for(const provider of ['openai','openai-chat','anthropic','gemini']){
+   const model=new ConfiguredModelProvider(config(provider,{family:'ui-tars',coordinates:'pixels',output:'ui-tars-text'}),new WrightCorePolicy(),()=> 'fixture-key');
+   assert.equal(GroundingDecisionSchema.parse(await model.locate({project,instruction:'The visible control',stage:'precise',observation:observed})).status,'found');const request=requests.at(-1)!;
+   if(provider==='openai')assert.deepEqual(request.body.text.format,{type:'text'});
+   if(provider==='openai-chat')assert.equal('response_format' in request.body,false);
+   if(provider==='gemini')assert.equal(request.body.generationConfig.responseMimeType,'text/plain');
+  }
+  text=JSON.stringify({status:'found',coordinates:[100,100,250,250],reason:'Declared target box'});
+  const qwen=new ConfiguredModelProvider(config('openai-chat',{family:'qwen-vl',coordinates:'normalized-1000',output:'coordinates-json',request:{jsonMode:false,temperature:0.2,qwen:{thinking:{enabled:true,budgetTokens:128}}}}),new WrightCorePolicy(),()=> 'fixture-key');
+  assert.equal(GroundingDecisionSchema.parse(await qwen.locate({project,instruction:'The visible control',stage:'precise',observation:observed})).status,'found');
+  const sent=requests.at(-1)!;assert.equal('response_format' in sent.body,false);assert.equal(sent.body.temperature,0.2);assert.equal(sent.body.enable_thinking,true);assert.equal(sent.body.thinking_budget,128);
+  assert.match(sent.body.messages[1].content[1].image_url.url,/^data:image\/png;base64,/);assert.equal(qwen.telemetry()?.inputTokens,3);
+  text=JSON.stringify({observationId:observed.id,verdict:'passed',reason:'Visible fixture only',evidence:'Fixture target'});
+  const chat=new ConfiguredModelProvider(config('openai-chat',undefined),new WrightCorePolicy(),()=> 'fixture-key');await chat.review({project,expectation:'Fixture target',observation:observed});
+  assert.equal(requests.at(-1)!.body.response_format.json_schema.name,'vela_observation_review');assert.equal(requests.at(-1)!.body.response_format.json_schema.strict,true);
+  incomplete=true;await assert.rejects(qwen.locate({project,instruction:'Target',stage:'precise',observation:observed}),/incomplete/);incomplete=false;
+  failure=true;const before=requests.length;await assert.rejects(qwen.locate({project,instruction:'Target',stage:'precise',observation:observed}),/429/);assert.equal(requests.length,before+1);assert.equal(qwen.telemetry(),undefined);
+ }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
 
 await test('Anthropic and Gemini adapters preserve images, require complete responses and never replay HTTP failures',async()=>{
