@@ -489,3 +489,20 @@ VELA_HARMONY_WEBVIEW_PORT=9222 node scripts/test-device-host.mjs \
 相关合同回归 84/84，包括请求丢失不重发、runtime 固定、服务退出排空、迟到 DOM 原生拒绝、ArkWeb socket UID/进程复用/映射替换保护；`output/foundation-remote-contracts.log`。TS/全部包构建、根/Web 类型、脚本语法及 diff 检查通过；构建日志为 `output/foundation-remote-build.log`。独立 HTTPS 正向验收用正常证书信任链核对认证和证据 bytes，并确认未信任证书拒绝：`output/foundation-device-host-tls.json`；它仍是同宿主 loopback，没有声称已验证跨宿主网络。
 
 当前发现 Android/iOS/Harmony 三个模拟器在线，iPhone Ha 为 offline，未发现在线 Android/Harmony 真机。因此新的 iPhone/Harmony DOM 不沿用以前真机的验收结果。此轮未改设备环境设置、清数据或启用账号 provisioning，也未制作新发行包。`npm audit` 的公开 registry 结果为 0 critical、3 high、8 moderate，详见 `output/foundation-dependency-audit.json`；新增依赖的 shell-quote critical 已由锁定的 1.12.0 override 解决。Appium 的可选 Sharp/libvips 及 unorm 许可证声明触发现有分发门禁，`output/foundation-remote-licenses.log` 保持失败；没有扩大 optional omission、降低门禁或把前一轮许可证成绩当作新依赖集合通过。
+
+### Agent 工具、实时语义 DOM 与模型传输收尾（2026-10-07）
+
+`defineAction` 可通过显式 `tools` 集合供模型调用；回调留在冻结 Worker，读写继续使用同一 CaseExecutor 的设备端口。schema、作用类型、结果反馈、取消末尾审计和未知副作用不重试均有合同回归。DOM 查询覆盖角色/名称、显式标签、文本/正则、作用域、序号、状态等待和列表断言；角色/名称复用 MIT dom-accessibility-api 0.7.1，构建时生成自包含源码并嵌入完整许可证。四种模型传输保留声明的视觉文本格式，Chat 正确包装严格 JSON schema，Qwen 参数必须明确选择；不自动换供应商或重发 HTTP 请求。桌面默认模型配置暴露四种接口，Responses 之外不显示或提交 reasoningEffort。
+
+| 最终检查 | 实际结果与本地证据 |
+| --- | --- |
+| 三端模拟器 DOM、CLI/MCP 与导出 | `output/foundation-tools-dom-reviewed/run-NBmOoC/acceptance.json`：混合 native/DOM 3/3、标签误选反例 3/3、禁用输入拒绝 3/3、过期文档拒绝 3/3，报告认证下载及 hash/size 核验通过；代码/原生 cleanup complete，无活动或待恢复资源。 |
+| 最终真实模型 | `output/foundation-tools-real-model-final/run-i54jiH/intelligence.json` 与 `suite.json`：五场景 × 三端 15/15 正确判定，12 正例与 3 正确反例，误通过/误失败/无法判定均为 0。模型为 `gpt-6.1-sol`、Responses、low；45 次调用，独立 native 断言验证工具提交、规划提交与视觉点击，query/reviewer 验证结构化查询和反例，所有报告导出校验及资源清理通过。 |
+| Worker 与模型协议合同 | `output/foundation-tools-final-regression.log`：相关合同 80/80；之后增加非法 DOM wait 状态的明确拒绝，在真实冻结 Worker 定向复验 1/1，见 `foundation-tools-reviewed-dom-contract.log`。没有增加重复实现或整例自动重试。 |
+| 构建、类型与生成源码 | `foundation-tools-reviewed-build.log`、`foundation-tools-reviewed-types.log`、`foundation-tools-reviewed-web-types.log`；Web Vite 结果为 `foundation-tools-web-build.log`。脚本语法、生成源码内完整 MIT 文本和最终 diff 检查通过；这些不等于新的桌面 GUI 运行或正式分发验收。 |
+
+上表日志均位于 `output/`。最终 DOM 与模型运行使用同一个 runtime：`b5986472f7f9c81ba99f863f8d34826f1af7251c4940bd690a636bae23edc6ca`，过程中未替换 dist。最终源码审查覆盖 author DSL → Worker 双向 IPC → 作用域队列 → 原生端口 → 结果反馈/独立断言、文档身份/查询重解析、四种模型传输及界面配置。修复审查发现的标签误选、非法 wait 状态被当作 hidden、frame selector 两层 schema 不一致和过期文档锚点后复验；源码 hash 与检查回执保存在 `output/foundation-tools-reviewed-source.json`。
+
+供应商失败保留原件：`foundation-tools-real-model/run-7X72Hg` 的 401，以及 `run-G7VTui` 的 8 项 HTTP 502 无法判定。明确选择受影响场景后的补跑为 `foundation-tools-real-model-rerun/run-AunCY8`，9/9 判断正确；最后再对修复后的构建完成上表完整 15 项验收。没有删除失败，也没有把首次 7/15 改成成功。未提供模型价格，费用保持 null。
+
+收尾期间 Android 真机 `NAB0220331004941` 曾在线且已安装 Demo/Helper，但注册工具验收报 Helper response timeout，之后 ADB 只枚举到模拟器；失败及 cleanup complete 保留于 `foundation-tools-real-model-physical/run-uRHg7F`。iPhone Ha 能通过 CoreDevice 读取 Demo 安装信息，details 曾显示配对/局域网 tunnel，但 Vela 准入时仍为 offline，两次尝试未进入设备动作，见同目录 `run-tzcpUo` 与 `run-7lbRia`。不能仅凭配对或一次 App 清单读取宣称自动化通道可用，也不能把 Android 超时猜成助手版本问题。指定 DevEco HDC 只枚举到鸿蒙模拟器，本轮新增能力不沿用历史三真机成绩。未修改系统设置、重装真机助手、切换账号或制作发行包。相同条件的竞品对照、专用视觉规划与模型效果、云厂商接入、跨宿主 TLS 和新的真机 DOM 验收仍按 PRODUCT.md 的范围记录。

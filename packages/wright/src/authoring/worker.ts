@@ -5,15 +5,18 @@ import {WorkerFixtures} from './fixtures.js';
 import {CodeExecutionError,type TestRuntime} from '../execution.js';
 import type {WorkerRequest} from './worker-client.js';
 import path from 'node:path';
+import {AsyncLocalStorage} from 'node:async_hooks';
+import type {RuntimeAgentTools} from '../execution.js';
 
 const request=await new Promise<WorkerRequest>(resolve=>process.once('message',(message:any)=>resolve(message.request)));
 const port={postMessage:(message:unknown)=>{if(process.connected)process.send!(message);},on:(_event:string,listener:(message:any)=>void)=>process.on('message',listener)},workers=new WorkerFixtures(request.workerInfo),suites=new SuiteLifecycle();
 let sequence=0,controller=new AbortController(),requestId=0,busy=false,closing=false;
 const pending=new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void}>();
-const operation=(epoch:number,signal:AbortSignal,method:string,input?:unknown,title?:string)=>new Promise<any>((resolve,reject)=>{
+const tools=new Map<number,RuntimeAgentTools>(),toolCall=new AsyncLocalStorage<number>();let activeRuntime:TestRuntime|undefined;
+const operation=(epoch:number,signal:AbortSignal,method:string,input?:unknown,title?:string,extra?:object)=>new Promise<any>((resolve,reject)=>{
  const audit=['attach','event'].includes(method)||method==='registeredActionEvent'&&(input as {phase?:string})?.phase!=='started';
  if(epoch!==requestId||(closing||signal.aborted)&&!audit){reject(new Error('Test execution has ended'));return;}
- const id=++sequence;pending.set(id,{resolve,reject});port.postMessage({type:'operation',requestId:epoch,method,id,input,title});
+ const id=++sequence;pending.set(id,{resolve,reject});port.postMessage({type:'operation',requestId:epoch,method,id,input,title,toolCallId:toolCall.getStore(),...extra});
 });
 const failure=(error:unknown)=>({error:error instanceof Error?error.message:String(error),cleanup:error instanceof CodeExecutionError?error.cleanup:'unknown',code:(error as {code?:string})?.code});
 let sourceBundle:SourceBundle|undefined,collected:Awaited<ReturnType<typeof collectLocal>>;
@@ -29,13 +32,28 @@ async function execute(input:{requestId:number;testId:string;codeHash:string;dea
   runtime.loadBaseline=async file=>{const {bytes,sha256}=sourceBundle!.readDeclaredInput(path.resolve(path.dirname(request.config),file));return{baseline:bytes.toString('base64'),sha256};};
   runtime.screenshot=input=>call('screenshot',input);
   runtime.locate=input=>call('locate',input);
+  runtime.action=async(title,data,registered)=>{
+   if(!registered)return call('action',data,title);
+   const registrationId=++sequence;tools.set(registrationId,registered);
+   try{return await operation(input.requestId,signal,'action',data,title,{registrationId,tools:registered.definitions});}
+   finally{tools.delete(registrationId);}
+  };
+  activeRuntime=runtime;
   await executeDefinition(definition,runtime,input.variables,collected.config.teardownTimeoutMs,workers,suites);
   if(input.last){closing=true;await closeScopes(runtime);sourceBundle?.close();}
   port.postMessage({type:'complete',requestId:input.requestId});
  }catch(error){closing=true;try{await closeScopes(runtime);}catch(cleanup){error=new CodeExecutionError(failure(error).error+'; '+failure(cleanup).error,'failed');}sourceBundle?.close();port.postMessage({type:'failed',requestId:input.requestId,...failure(error)});}
- finally{controller.abort(new Error('Test execution ended'));busy=false;}
+ finally{controller.abort(new Error('Test execution ended'));tools.clear();activeRuntime=undefined;busy=false;}
 }
 port.on('message',message=>{
+ if(message.type==='invoke-tool'){
+  const registered=tools.get(message.registrationId);
+  if(message.requestId!==requestId||!registered||!activeRuntime||closing||controller.signal.aborted){port.postMessage({type:'tool-result',requestId:message.requestId,toolCallId:message.toolCallId,error:{message:'Agent tool registration is no longer active'}});return;}
+  void toolCall.run(message.toolCallId,()=>registered.invoke(message.name,message.input,activeRuntime!)).then(
+   value=>port.postMessage({type:'tool-result',requestId:message.requestId,toolCallId:message.toolCallId,value}),
+   error=>port.postMessage({type:'tool-result',requestId:message.requestId,toolCallId:message.toolCallId,error:{message:failure(error).error,code:failure(error).code}}),
+  );return;
+ }
  if(message.type==='cancel'){controller.abort(new Error(message.reason??'Run cancelled'));return;}
  if(message.type==='result'){const waiter=pending.get(message.id);if(!waiter)return;pending.delete(message.id);if(message.error){const detail=message.error;waiter.reject(Object.assign(new Error(detail.message),{code:detail.code,diagnostic:detail.diagnostic,...(detail.dispatched===false?{dispatched:false}:{})}));}else waiter.resolve(message.value);return;}
  if(message.type==='execute'){void execute(message);return;}

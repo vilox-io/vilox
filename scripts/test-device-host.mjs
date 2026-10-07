@@ -34,12 +34,25 @@ try{
     const bind=`const page=await screen.webview({url:${JSON.stringify(urls.get(target.platform))}});`;
     return `test('Remote native + DOM ${target.platform}',{platform:${JSON.stringify(target.platform)},tags:['positive']},async({screen,device})=>{
       ${open}${bind}
+      await expect(page.locator('button')).toHaveText(['Submit','Unavailable action','Change URL']);
+      await expect(page.locator('button').filter({hasText:'Submit'}).first()).toHaveCount(1);
+      await page.getByText('Submit').waitFor({state:'visible'});
+      await expect(page.getByRole('button',{name:/^Submit$/})).toHaveCount(1);
+      await expect(page.getByLabel('Submit')).toHaveCount(0);
+      await expect(page.getByRole('textbox',{name:'Name'})).toBeEditable();
+      await expect(page.getByText('Unavailable action')).toBeDisabled();
+      await expect(page.locator('input').first()).toBeEditable();
+      await expect(page.locator('input').last()).toBeDisabled();
+      await expect(page.locator('button').nth(99)).toBeHidden({timeoutMs:0});
+      await page.locator('button').nth(99).waitFor({state:'detached',timeoutMs:0});
       await expect(page.getByTestId('web-disabled')).not.toBeEnabled();
       await expect(page.getByTestId('web-aria-disabled')).not.toBeEnabled();
-      await page.getByTestId('web-name').fill('Vela DeviceHost');
+      await expect(page.locator('label').filter({hasText:'Name'}).locator('input')).toHaveCount(1);
+      await page.getByLabel('Name').fill('Vela DeviceHost');
       await expect(page.getByTestId('web-name')).toHaveValue('Vela DeviceHost');
+      await expect(page.getByTestId('web-name')).toBeFocused();
       ${target.platform==='android'?"await device.execute({operation:'keyboard.hide'});":""}
-      await page.getByTestId('web-submit').click();
+      await page.getByRole('button',{name:'Submit'}).click();
       await expect(page.getByTestId('web-result')).toHaveText('Submitted: Vela DeviceHost');
       const frame=await page.frame('#frame','about:srcdoc');await frame.getByTestId('frame-button').click();await expect(frame.getByTestId('frame-button')).toHaveText('Frame done');
       const shadow=await page.shadow('#shadow');await shadow.getByTestId('shadow-button').click();await expect(shadow.getByTestId('shadow-button')).toHaveText('Shadow done');

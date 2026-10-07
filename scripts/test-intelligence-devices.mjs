@@ -26,8 +26,18 @@ await service.init();
 try{
  assertReadyTargets(await service.call('devices'),targets);
  const tests=path.join(output,'tests');await mkdir(tests);
- await writeFile(path.join(tests,'intelligence.vela.mjs'),`import {test,expect} from '@vela/wright';
+ await writeFile(path.join(tests,'intelligence.vela.mjs'),`import {test,expect,defineAction} from '@vela/wright';
 import {z} from 'zod';
+const submitForm=defineAction({name:'submit_demo_form',description:'Fill the Demo name field, press Submit, and read the visible submitted result.',effect:'device',parameters:z.object({name:z.literal('Vela Tools')}).strict(),result:z.object({submitted:z.string()}).strict(),call:async({name},{screen,device,workerInfo})=>{
+ await screen.getByTestId('vela-input').fill(name);
+ if(workerInfo.target==='android')await device.execute({operation:'keyboard.hide'});
+ await screen.getByTestId('vela-submit').tap();
+ return{submitted:await screen.getByTestId('vela-submitted').textContent()};
+}});
+test('Registered action task',async({agent,screen})=>{
+ await agent.act('必须调用已注册工具 submit_demo_form，参数 name 为 Vela Tools。依据返回结果确认表单已提交；不要以原始动作替代该工具。',{tools:[submitForm],cache:'off',maxDecisions:6,maxModelCalls:6});
+ await expect(screen.getByTestId('vela-submitted')).toHaveText('Submitted: Vela Tools');
+});
 test('Planned form submission',async({agent,screen})=>{
  await agent.act('在当前 Vela Demo 中，将输入框填写为 Vela Intelligence，再点击 Submit 提交。完成后页面应显示 Submitted: Vela Intelligence。',{strategy:'planned',maxModelCalls:16});
  await expect(screen.getByTestId('vela-submitted')).toHaveText('Submitted: Vela Intelligence');
@@ -49,13 +59,18 @@ test('Negative visual expectation',async({agent})=>{
  const config=path.join(output,'vela.config.mjs');
  await writeFile(config,'export default '+JSON.stringify({testDir:tests,workers:3,retries:0,caseTimeoutMs:240000,setupTimeoutMs:150000,cleanupTimeoutMs:30000,reporters:['json','junit','html'],outputDir:path.join(output,'reports'),targets:targets.map(target=>({name:target.platform,project:{id:'intelligence-'+target.platform,name:'Intelligence '+target.platform,platform:target.platform,appId:'dev.vela.demo',caseMaxActions:24,model},device:{id:target.id,kind:target.kind}}))})+';\n');
  const collected=await collectFromConfig(config);
- const truth={'Planned form submission':'passed','Visual target action':'passed','Structured observation and independent check':'passed','Negative visual expectation':'failed'};
+ const truth={'Registered action task':'passed','Planned form submission':'passed','Visual target action':'passed','Structured observation and independent check':'passed','Negative visual expectation':'failed'};
  assert.equal(collected.cases.length,Object.keys(truth).length);
  for(const test of collected.cases)assert.ok(Object.hasOwn(truth,test.title),'Ground truth must be declared before execution');
  const manifest={name:'Vela three-platform real-model Demo',sourceHash:collected.bundle.hash,cases:collected.cases.flatMap(test=>targets.map(target=>({id:test.id,target:target.platform,expected:truth[test.title]})))};
  await writeFile(path.join(output,'ground-truth.json'),JSON.stringify(manifest,null,2));await save();
  const result=await runConfig(service,config,{agentCache:'off'});
  await writeFile(path.join(output,'suite.json'),JSON.stringify(result,null,2));
+ const toolCase=collected.cases.find(test=>test.title==='Registered action task');
+ for(const entry of result.report.tests.filter(entry=>entry.id===toolCase.id))for(const attempt of entry.attempts){
+  const events=await store.events(attempt.attemptId);
+  assert.ok(events.some(event=>event.type==='agent_tool_completed'&&event.data.name==='submit_demo_form'),'Real model must execute the declared tool, not bypass it with raw actions');
+ }
  evidence.evaluation=evaluateSuite(result.report,manifest);
  const reports=[...new Set(result.report.tests.flatMap(entry=>entry.attempts.map(attempt=>attempt.reportId).filter(Boolean)))];
  for(const reportId of reports){

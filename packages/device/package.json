@@ -29,8 +29,8 @@
   },
   "scripts": {
     "prebuild": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
-    "build": "tsc -p tsconfig.json",
-    "check": "tsc -p tsconfig.json --noEmit"
+    "build": "node scripts/build-dom-accessibility.mjs && tsc -p tsconfig.json",
+    "check": "node scripts/build-dom-accessibility.mjs && tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@yume-chan/adb": "2.6.3",
@@ -39,9 +39,13 @@
     "@yume-chan/scrcpy": "2.3.0",
     "@yume-chan/stream-extra": "2.6.1",
     "appium-remote-debugger": "17.5.8",
+    "dom-accessibility-api": "0.7.1",
     "fast-xml-parser": "5.11.1",
     "json5": "2.2.3",
     "zod": "4.6.5"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "rolldown": "1.2.9"
+  }
 }

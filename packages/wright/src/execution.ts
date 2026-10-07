@@ -16,12 +16,21 @@ export const RegisteredActionEventSchema=z.discriminatedUnion('phase',[
 ]);
 export type RegisteredActionEvent=z.infer<typeof RegisteredActionEventSchema>;
 
+export const AgentToolDescriptorSchema=z.object({name:z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,79}$/),description:z.string().trim().min(1).max(2000),effect:z.enum(['read','device','external']),parameters:z.record(z.string(),z.unknown()),result:z.record(z.string(),z.unknown())}).strict();
+export const AgentToolDescriptorsSchema=z.array(AgentToolDescriptorSchema).min(1).max(32).superRefine((tools,ctx)=>{
+ if(new Set(tools.map(tool=>tool.name)).size!==tools.length)ctx.addIssue({code:'custom',message:'Agent tool names must be unique'});
+ if(JSON.stringify(tools).length>65536)ctx.addIssue({code:'custom',message:'Agent tool schemas exceed 64 KiB'});
+});
+export type AgentToolDescriptor=z.infer<typeof AgentToolDescriptorSchema>;
+/** Callbacks stay in the frozen code worker; only descriptors cross into model input. */
+export interface RuntimeAgentTools {definitions:AgentToolDescriptor[];invoke(name:string,input:unknown,runtime:TestRuntime):Promise<unknown>}
+
 /** Live test semantics owned by Wright, independent of any authoring or worker adapter. */
 export interface TestRuntime {
   readonly workerOwnership?:DeviceOwnership;
   readonly signal:AbortSignal;
   readonly deadline:number;
-  action(title:string,action:StepAction):Promise<void>;
+  action(title:string,action:StepAction,tools?:RuntimeAgentTools):Promise<void>;
   check(check:Omit<Check,'id'|'phase'|'afterStepId'|'sourceIds'>,options?:{soft?:boolean}):Promise<void>;
   assertValue?(assertion:AuthoredAssertion):Promise<void>;
   observe(options?:{screenshot?:boolean;scope?:'project'|'device';completeTree?:boolean}):Promise<Observation>;

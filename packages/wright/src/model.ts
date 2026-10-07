@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import type {ModelObservation} from './observation.js';
 import type {ExplorationDecision, Project, SourceDocument, TestCase, TestRequest} from './contracts.js';
+import type {AgentToolDescriptor} from './execution.js';
 
 export interface PlanningModel {
   plan(project: Project, request: TestRequest, sources: SourceDocument[], signal?: AbortSignal): Promise<TestCase[]>;
@@ -18,9 +19,10 @@ export interface ExplorationModel {
     goal: string;
     overallGoal?:string;
     completedSubgoals?:readonly string[];
+    tools?:readonly AgentToolDescriptor[];
     constraints: readonly string[];
     observation: ModelObservation;
-    history: readonly {action: unknown; outcome: 'completed'|'rejected'; error?:string}[];
+    history: readonly {action: unknown; outcome: 'completed'|'rejected'; error?:string;result?:unknown}[];
     remainingDecisions: number;
     remainingActions: number;
     profileInstructions: readonly string[];

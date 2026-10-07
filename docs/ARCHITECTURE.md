@@ -231,9 +231,9 @@ fixture 属于 Wright 作者运行时，Device 不拥有业务 fixture。每次�
 
 观察投影对节点、字段和总体积设界限，并将截断标成不完整证据。独立 `ObservationReviewer` 只收到预声明期望、App 身份和当前观察，没有 actor 历史或动作权限。模型结论只用于显式 visual 检查，并记录模型方法、观察 ID、解释和用量。它不改写网络/业务规则，也不能把探索 done 变成通过。
 
-Responses 适配器将截图放入 `input_image`；规划与动作使用 JSON mode，再用领域 Zod 合同完整校验。递归 Locator、可选字段和任意业务 JSON 不直接冒充供应商严格结构化 schema；简单复核结果使用独立的严格结构化 schema。协议依据：[图像输入](https://developers.openai.com/api/docs/guides/images-vision)、[结构化输出约束](https://developers.openai.com/api/docs/guides/structured-outputs)。供应商不支持所需输入/输出协议时明确失败，不静默切换。
+Responses 适配器将截图放入 `input_image`；显式 openai-chat 适配器使用 Chat 文本/图片消息并转换严格 JSON schema 的包装，视觉输出可选择纯文本。Qwen 的 thinking/high-resolution 请求只走声明的 Chat 端口，不按模型名猜测参数，也不把 OpenAI reasoningEffort 翻译成其他供应商的 thinking。规划与动作使用 JSON mode，再用领域 Zod 合同完整校验。递归 Locator、可选字段和任意业务 JSON 不直接冒充供应商严格结构化 schema；简单复核结果使用独立的严格结构化 schema。协议依据：[图像输入](https://developers.openai.com/api/docs/guides/images-vision)、[结构化输出约束](https://developers.openai.com/api/docs/guides/structured-outputs)。供应商不支持所需输入/输出协议时明确失败，不静默切换。
 
-对照能力、剩余平台限制与验证证据统一记录于 [PRODUCT.md](PRODUCT.md#底座对照差距与完成条件2026-10-06) 与 DEVELOPMENT.md；本文件说明实际代码边界。
+对照能力、剩余平台限制与验证证据统一记录于 [PRODUCT.md](PRODUCT.md#底座对照差距与完成条件2026-10-07) 与 DEVELOPMENT.md；本文件说明实际代码边界。
 
 ## 源码、执行和模型的补充合同
 
@@ -265,11 +265,11 @@ Android 剪贴板必须显式选择临时 Helper 前台；Activity 销毁后才�
 
 `authoring/dsl.ts` 收集组/用例预算、suite hooks 和 typed action；`SuiteLifecycle` 在当前 worker 尝试中拥有 suite fixture，限制其依赖到 suite/worker 及不可变运行数据。`runner.ts` 合并 serial/dependency 运行单元、原子选择/分片、按整个 serial 组恢复与重试；maxFailures 停止新运行组。取消不禁止末尾审计事件，清理不能开启新的设备动作。自定义 reporter 由 `reporter-worker.ts` 在资源收尾后加载冻结源码，只消费不可变最终结果，并经同一 OwnedNativeProcess 确认退出。
 
-`authoring/dom.ts` 的 DomPage/DomLocator/expect 属于 Wright。它们通过现有 CaseExecutor 的 webview 端口调用 Device：Android/Harmony 使用共用 CDP 执行器，iOS 使用 WebKit Inspector。三端共用 `webViewExpression` 的文档/frame/shadow、actionability 和 renderer deadline 语义，没有第二个 runner。Device 核对目标属于 App、执行上下文、文档/frame URL、可操作状态和回执；Wright 负责超时、断言、动作预算及 unknown 停止规则。取消会禁止新输入，已准入的原生修改必须先结算，再把真实回执记录为 completed、rejected 或 unknown；宿主 timer 不能覆盖原生拒绝。
+`authoring/dom.ts` 的 DomPage/DomLocator/expect 属于 Wright。它们通过现有 CaseExecutor 的 webview 端口调用 Device：Android/Harmony 使用共用 CDP 执行器，iOS 使用 WebKit Inspector。三端共用 `webViewExpression` 的文档/frame/shadow、actionability 和 renderer deadline 语义，没有第二个 runner。Wright 将角色、标签、文本、作用域和序号选择编译为有界查询步骤；Device 的当前文档端口在读取和修改前重新解析，角色/名称算法复用 MIT dom-accessibility-api，构建脚本生成自包含浏览器源码并保留许可证。Device 核对目标属于 App、执行上下文、文档/frame URL、可操作状态和回执；Wright 负责超时、断言、动作预算及 unknown 停止规则。取消会禁止新输入，已准入的原生修改必须先结算，再把真实回执记录为 completed、rejected 或 unknown；宿主 timer 不能覆盖原生拒绝。
 
 `ios-webview.ts` 用当前 Appium iOS monorepo 的 RemoteDebugger 传输，模拟器从所选 UDID 的 launchd 查询官方 Inspector socket，真机用 USB Inspector。目标绑定已安装 App 的 native PID/可执行路径，文档有独立 nonce；初始化超时后，关闭仍会排空已启动的连接准备，防止退出后晚到的 socket。`harmony-webview.ts` 只接受 App 显式启用的 TCP port，核对 PID/start/UID、唯一监听 socket inode；forward 意图与 cleanup resource 在创建前持久化，收尾/冷恢复只移除仍与记录相符的映射。不会替换 agent.so 或猜测旧调试 socket。
 
-`vision.ts` 声明模型坐标合同，Product 的 `vision-adapter.ts` 对实际 PNG 缩放/补边并将指定格式映射回输入图；不能按名称推测模型坐标。Wright 的 grounding 先搜索、再裁图精定位，并把精定位映射回原始证据。区域校验及独立断言保持原有执行路径。typed action 只使用当前 fixture 端口，schema/结果与原生派发状态进入事件；它不提供 actor 通过权。
+`vision.ts` 声明模型坐标合同，Product 的 `vision-adapter.ts` 对实际 PNG 缩放/补边并将指定格式映射回输入图；不能按名称推测模型坐标。Wright 的 grounding 先搜索、再裁图精定位，并把精定位映射回原始证据。区域校验及独立断言保持原有执行路径。typed action 只使用当前 fixture 端口，schema/结果与原生派发状态进入事件。Agent 的 tools 集合显式选择可调用函数、描述/schema 和 read/device/external 作用类型；函数不离开冻结 Worker。CodeWorker 将回调的原生请求路由到同一 CaseExecutor 的作用域队列，等待回调期间不阻塞该队列，也不放开其他测试的设备端口。回调结束即撤销端口，取消仅保留末尾审计；read 禁止原生修改，外部副作用未确认则停止整例重试。回调结果返回下一次模型决策，独立断言负责最终通过判定；任意工具副作用不缓存为可跳过回调的回放。
 
 Device 的 `environment.ts` 与 `diagnostics.ts` 提供可核验的原生事务和数据。RunCoordinator 在写环境前登记恢复，在 case 后按请求收集 App 诊断，报告时间线区分数据与 unavailable。设置恢复不完整会保留设备租约并降级运行结果；性能/崩溃数据不直接成为业务断言。
 

@@ -19,8 +19,9 @@ import {
   type Driver,
 } from '@vela/device/integration';
 import type {Action, Device, Element, Observation} from '@vela/device/protocol';
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {
-  PlannedWebViewAction,
+  JsonValue,PlannedWebViewAction,
   CaseSchema,
   CheckSchema,
   ExplorationDecisionSchema,
@@ -61,7 +62,7 @@ import {actionScroll,scrollAdjustment,scrollContainer,scrollTargetVisible} from 
 import {SecretLedger} from './secrecy.js';
 import {focusedModelObservation,modelObservation,resolveFocusedVisualAction,type ModelObservation} from './observation.js';
 import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type GroundingModel,type ObservationQuerier,type ObservationReviewer,type TimelineQuerier} from './model.js';
-import {CodeExecutionError,RegisteredActionEventSchema,AuthoredAssertionSchema,TimelineQueryRequestSchema,withAbort,type CodeExecutor} from './execution.js';
+import {AgentToolDescriptorsSchema,CodeExecutionError,RegisteredActionEventSchema,AuthoredAssertionSchema,TimelineQueryRequestSchema,withAbort,type CodeExecutor,type TestRuntime,type RuntimeAgentTools} from './execution.js';
 import {AgentProgressGuard,AgentTraceIndexSchema,AgentTraceSchema,agentTraceFamilyId,agentTraceId,observationFingerprint,traceAction,type AgentTrace} from './agent.js';
 import {captureTimeline,type CapturedTimeline} from './timeline.js';
 
@@ -81,6 +82,7 @@ export interface TrafficProvider {
   snapshot(): Promise<NetworkObservation>;
   close(): Promise<void>;
 }
+type OwnedAgentTools=Pick<RuntimeAgentTools,'definitions'>&{invoke(name:string,input:unknown):Promise<unknown>};
 
 /** Network assertions see only evidence first observed during the current case. */
 export class CaseTrafficScope implements TrafficProvider {
@@ -370,9 +372,12 @@ export class CaseExecutor {
     return this.perform(TestStepSchema.parse({id, title, action}), current, deadline);
   }
 
-  private async performAgent(step:TestStep&{action:Extract<StepAction,{type:'agent'}>},current:Observation|undefined,deadline:number){
+  private async performAgent(step:TestStep&{action:Extract<StepAction,{type:'agent'}>},current:Observation|undefined,deadline:number,tools?:OwnedAgentTools){
     if(!this.project||!this.profile)throw new ActionRejectedError('Agent step requires a project and policy');
-    if(!current||this.collector.secrets.pixelsAllowed&&!current.screenshot)current=await this.observe({screenshot:true,tree:true});const action={...step.action,cache:this.spec.agentCache??step.action.cache},startFingerprint=observationFingerprint(current),traceId=agentTraceId(this.project,this.caseId,step.id,action.goal,action.constraints,startFingerprint,this.environmentHash??'uncacheable'),traceFamilyId=agentTraceFamilyId(this.project,this.caseId,step.id,action.goal,action.constraints),history:{action:unknown;outcome:'completed'|'rejected';error?:string}[]=[],recorded:AgentTrace['actions']=[],checkpoints:AgentTrace['checkpoints']=[];let modelCalls=0;
+    if(!current||this.collector.secrets.pixelsAllowed&&!current.screenshot)current=await this.observe({screenshot:true,tree:true});const action={...step.action,cache:this.spec.agentCache??step.action.cache},startFingerprint=observationFingerprint(current),traceId=agentTraceId(this.project,this.caseId,step.id,action.goal,action.constraints,startFingerprint,this.environmentHash??'uncacheable'),traceFamilyId=agentTraceFamilyId(this.project,this.caseId,step.id,action.goal,action.constraints),history:{action:unknown;outcome:'completed'|'rejected';error?:string;result?:unknown}[]=[],recorded:AgentTrace['actions']=[],checkpoints:AgentTrace['checkpoints']=[];let modelCalls=0;
+    const toolDefinitions=tools?AgentToolDescriptorsSchema.parse(tools.definitions):undefined;
+    if(tools&&action.cache!=='off')throw new ActionRejectedError('Agent tools require explicit cache: off');
+    let previousToolMutation:{signature:string;fingerprint:string}|undefined;
     const claimModelCall=()=>{if(++modelCalls>action.maxModelCalls)throw new ActionRejectedError('Agent model-call budget exhausted');};
     const checkpoint=async(goalId:string,expectation:string)=>{claimModelCall();current=await this.observe({screenshot:true,tree:true});const check=CheckSchema.parse({id:`agent_check_${checkpoints.length+1}`,kind:'visual',description:expectation,expected:expectation});const result=await this.reviewObservation(check,current,deadline);await this.collector.action('agent_checkpoint',{caseId:this.caseId,stepId:step.id,goalId,result});if(result.verdict!=='passed')throw new ActionRejectedError('Agent checkpoint is not established: '+result.reason);checkpoints.push({afterAction:recorded.length,goalId,expectation});};
     let cached:ReturnType<typeof AgentTraceSchema.safeParse>|undefined,replayMiss:string|undefined;
@@ -423,7 +428,7 @@ export class CaseExecutor {
       claimModelCall();const started=performance.now();await this.collector.action('model_call_started',{caseId:this.caseId,stepId:step.id,index:decisionIndex,identity:this.agentModel.identity});
       let decision:Awaited<ReturnType<ExplorationModel['decide']>>;
       const modelSignal=AbortSignal.any([this.signal,AbortSignal.timeout(Math.max(1,remaining))]);
-      try{decision=await withAbort(this.agentModel.decide(this.collector.secrets.modelInput({project:this.project,goal:taskPlan?.subgoals[subgoalIndex]?.goal??action.goal,overallGoal:action.goal,completedSubgoals:taskPlan?.subgoals.slice(0,subgoalIndex).map(goal=>goal.id),constraints:action.constraints,observation:modelFrame,history,remainingDecisions:action.maxDecisions-decisionIndex,remainingActions:this.remainingActions,profileInstructions:this.profile.planningInstructions(this.project)}),modelSignal),modelSignal);this.signal.throwIfAborted();}
+      try{decision=await withAbort(this.agentModel.decide(this.collector.secrets.modelInput({project:this.project,goal:taskPlan?.subgoals[subgoalIndex]?.goal??action.goal,overallGoal:action.goal,completedSubgoals:taskPlan?.subgoals.slice(0,subgoalIndex).map(goal=>goal.id),tools:toolDefinitions,constraints:action.constraints,observation:modelFrame,history,remainingDecisions:action.maxDecisions-decisionIndex,remainingActions:this.remainingActions,profileInstructions:this.profile.planningInstructions(this.project)}),modelSignal),modelSignal);this.signal.throwIfAborted();}
       catch(error){await this.collector.action('model_call_failed',{caseId:this.caseId,stepId:step.id,index:decisionIndex,durationMs:performance.now()-started,...this.agentModel.identity,error:error instanceof Error?error.message:String(error)});throw error;}
       decision=ExplorationDecisionSchema.parse(decision);
       const usage=this.agentModel.telemetry?.()??{};await this.collector.action('model_call_completed',{caseId:this.caseId,stepId:step.id,index:decisionIndex,durationMs:performance.now()-started,status:decision.status,...this.agentModel.identity,...usage});
@@ -434,6 +439,23 @@ export class CaseExecutor {
         const now=new Date().toISOString(),trace=AgentTraceSchema.parse({id:traceId,projectId:this.project.id,caseId:this.caseId,stepId:step.id,goal:action.goal,constraints:action.constraints,environmentHash:this.environmentHash??'0'.repeat(64),startFingerprint,actions:recorded,checkpoints,complete:true,summary:decision.summary,model:this.agentModel.identity,createdAt:now,updatedAt:now});if(action.cache!=='off'&&this.environmentHash&&this.collector.secrets.canPersist(trace)){await this.collector.putRecord('action-traces',trace.id,trace);await this.collector.putRecord('agent-trace-indexes',traceFamilyId,AgentTraceIndexSchema.parse({id:traceFamilyId,traceId:trace.id,environmentHash:this.environmentHash,startFingerprint,updatedAt:now}));}await this.collector.action('agent_step_completed',{traceId,actions:recorded.length,summary:decision.summary});return current;
       }
       if(decision.status==='blocked')throw new ActionRejectedError(decision.reason);
+      if(decision.status==='tool'){
+        if(!tools||!toolDefinitions?.some(tool=>tool.name===decision.name))throw new ActionRejectedError('Agent requested an unregistered tool; no tool was invoked');
+        const signature=digest({name:decision.name,input:decision.input}),fingerprint=observationFingerprint(current);
+        if(!action.allowUnchangedRepeat&&previousToolMutation?.signature===signature&&previousToolMutation.fingerprint===fingerprint)throw new ActionRejectedError('Repeated tool mutation has no observed progress');
+        if(JSON.stringify(decision.input).length>32768)throw new ActionRejectedError('Agent tool input exceeds 32 KiB');
+        const nativeBefore=this.nativeCompleted,intent=await this.collector.action('agent_tool_started',{caseId:this.caseId,stepId:step.id,index:decisionIndex,name:decision.name,input:decision.input,rationale:decision.rationale});
+        try{
+          const result=JsonValue.parse(await withAbort(tools.invoke(decision.name,decision.input),modelSignal));
+          if(this.actionUnknown)throw new UnknownActionOutcomeError('Agent tool native outcome is unknown');
+          if(JSON.stringify(result).length>32768)throw new ActionRejectedError('Agent tool result exceeds 32 KiB');
+          this.signal.throwIfAborted();if(Date.now()>=deadline)throw new ActionRejectedError('Agent tool deadline reached');
+          await this.collector.action('agent_tool_completed',{intentId:intent.id,caseId:this.caseId,name:decision.name,result,nativeActions:this.nativeCompleted-nativeBefore});
+          history.push({action:{type:'tool',name:decision.name,input:decision.input},outcome:'completed',result:this.collector.secrets.redact(result)});
+          if(this.nativeCompleted>nativeBefore||toolDefinitions.find(tool=>tool.name===decision.name)?.effect==='external')previousToolMutation={signature,fingerprint};
+          current=await this.observe({screenshot:true,tree:true});presented=undefined;continue;
+        }catch(error){await this.collector.action('agent_tool_failed',{intentId:intent.id,caseId:this.caseId,name:decision.name,dispatch:this.actionUnknown?'unknown':this.nativeCompleted>nativeBefore?'completed':'not_dispatched',error:String(error)});throw error;}
+      }
       const before=current,proposed=resolveFocusedVisualAction(decision.action,modelFrame);
       try{
         progress.check(proposed,current);
@@ -489,7 +511,7 @@ export class CaseExecutor {
     const result=await this.resolveActionTargets([selector],step,deadline,initial,reveal,interaction);return{element:result.elements[0]!,observation:result.observation};
   }
 
-  private async perform(step: TestStep, current: Observation | undefined, deadline: number): Promise<Observation> {
+  private async perform(step: TestStep, current: Observation | undefined, deadline: number,tools?:OwnedAgentTools): Promise<Observation> {
     if(this.signal.aborted)throw new ActionRejectedError('Run cancelled');
     if(this.actionUnknown)throw new UnknownActionOutcomeError('Previous action outcome is unknown; no further actions dispatched');
     if (Date.now() >= deadline) throw new ActionRejectedError('Run timeout reached before the next step');
@@ -516,7 +538,7 @@ export class CaseExecutor {
     }
     if(action.type==='wait'){this.assertBudget(deadline);this.actions++;await this.collector.action('wait_started',{caseId:this.caseId,caseStepId:step.id,milliseconds:action.milliseconds});await pause(action.milliseconds,undefined,{signal:this.signal});return this.observe({screenshot:true,tree:true});}
     if (action.type === 'observe') return this.observe({screenshot: action.screenshot, tree: action.tree});
-    if(action.type==='agent')return this.performAgent(step as TestStep&{action:Extract<StepAction,{type:'agent'}>},current,deadline);
+    if(action.type==='agent')return this.performAgent(step as TestStep&{action:Extract<StepAction,{type:'agent'}>},current,deadline,tools);
 
     if (action.type === 'webview') {await this.executeWebView(action.action,step.id,deadline);return action.action.type==='click'||action.action.type==='fill'||!current?this.observe({screenshot:true,tree:true}):current;}
 
@@ -756,29 +778,48 @@ export class CaseExecutor {
       if(testCase.mode==='code'){
         if(!this.executeCode)throw new ActionRejectedError('Code tests must be run from their source through vela test');
         let sequence=0,active=true,tail=Promise.resolve();const registered=new Map<string,{nativeCompleted:number}>();const operationErrors:unknown[]=[];
-        const queued=<T>(operation:()=>Promise<T>):Promise<T>=>{
+        const toolContext=new AsyncLocalStorage<{active:boolean;tail:Promise<void>;effect:'read'|'device'|'external';entered:boolean}>();
+        const queued=<T>(operation:()=>Promise<T>,audit=false):Promise<T>=>{
+          const scope=toolContext.getStore();
+          if(scope&&!scope.active&&!audit)return Promise.reject(new ActionRejectedError('Agent tool invocation has ended'));
           if(!active)return Promise.reject(new ActionRejectedError('Test attempt has ended'));
-          const result=tail.then(operation).catch(async error=>{
+          const result=(scope?.tail??tail).then(operation).catch(async error=>{
             if(error instanceof AssertionFailure&&!checkResults.has(error.result.checkId)){checkResults.set(error.result.checkId,error.result);await this.collector.action('check_completed',{caseId:testCase.id,result:error.result});}
             operationErrors.push(error);
             const detail=error as {code?:unknown;diagnostic?:{observationId?:string};dispatched?:unknown};
             await this.collector.action('test_operation_failed',{caseId:testCase.id,message:error instanceof Error?error.message:String(error),code:detail?.code,diagnostic:detail?.diagnostic,observationId:detail?.diagnostic?.observationId??current?.id,...(detail?.dispatched===false?{dispatched:false}:{})});
             throw error;
-          });tail=result.then(()=>{},()=>{});return result;
+          });if(scope)scope.tail=result.then(()=>{},()=>{});else tail=result.then(()=>{},()=>{});return result;
         };
         try{
           codeStarted=true;
-          await this.executeCode(testCase,{
+          const runtime:TestRuntime={
             signal:this.signal,deadline,workerOwnership:this.workerOwnership,
-            attach:(name,attachment)=>queued(()=>this.collector.attachment(testCase.id,name,attachment)),
+            attach:(name,attachment)=>queued(()=>this.collector.attachment(testCase.id,name,attachment),true),
             assertValue:input=>queued(async()=>{
               const value=AuthoredAssertionSchema.parse(input),result:CheckResult=this.collector.secrets.check({checkId:`check_${checkResults.size+1}`,verdict:value.verdict,description:value.description,expected:value.expected,actual:value.actual,evidenceIds:[],reason:value.reason,observedAt:new Date().toISOString()});
               const event=await this.collector.action('authored_assertion',{caseId:testCase.id,source:'test-code',result});result.evidenceIds=[event.id];checkResults.set(result.checkId,result);
               await this.collector.action('check_completed',{caseId:testCase.id,result});
               if(!value.soft&&result.verdict!=='passed')throw new AssertionFailure(result);
             }),
-            event:event=>queued(async()=>{await this.collector.action('test_step',{caseId:testCase.id,...event});}),
-            action:(title,action)=>queued(async()=>{current=await this.perform(TestStepSchema.parse({id:`step_${++sequence}`,title,action}),current,deadline);}),
+            event:event=>queued(async()=>{await this.collector.action('test_step',{caseId:testCase.id,...event});},true),
+            action:(title,action,tools)=>queued(async()=>{
+              if(toolContext.getStore()?.effect==='read'&&!['observe','wait'].includes(action.type))throw new ActionRejectedError('Read-only Agent tools cannot mutate the device');
+              if(toolContext.getStore()&&action.type==='agent')throw new ActionRejectedError('Agent tools cannot start nested Agent tasks');
+              if(tools&&action.type!=='agent')throw new ActionRejectedError('Tools belong only to an Agent task');
+              const definitions=tools?AgentToolDescriptorsSchema.parse(tools.definitions):undefined;
+              const ownedTools=tools?{definitions:definitions!,invoke:async(name:string,input:unknown)=>{
+                const effect=definitions!.find(tool=>tool.name===name)?.effect;if(!effect)throw new ActionRejectedError('Unregistered agent tool');
+                const scope={active:true,tail:Promise.resolve(),effect,entered:false};
+                // Reverse worker calls receive these scoped ports, so they enter
+                // a child queue while the owning Agent holds the outer queue.
+                const ports=Object.fromEntries(Object.entries(runtime).map(([key,value])=>[key,typeof value==='function'?(...args:unknown[])=>toolContext.run(scope,()=>value(...args)):value])) as unknown as TestRuntime;
+                try{return await toolContext.run(scope,()=>tools.invoke(name,input,ports));}
+                catch(error){if(scope.effect==='external'&&scope.entered){this.actionUnknown=true;throw new UnknownActionOutcomeError('External agent tool did not confirm its outcome',{cause:error});}throw error;}
+                finally{scope.active=false;await scope.tail;}
+              }}:undefined;
+              current=await this.perform(TestStepSchema.parse({id:`step_${++sequence}`,title,action}),current,deadline,ownedTools);
+            }),
             observe:options=>queued(async()=>{if(Date.now()>=deadline)throw new ActionRejectedError('Test deadline reached');current=await this.observe({screenshot:options?.screenshot===true,tree:true,completeTree:options?.completeTree===true});if(options?.scope!=='device'&&current.appId!==this.spec.appId)throw new ActionRejectedError('Locator observation belongs to another foreground App');return current;}),
             query:request=>queued(async()=>{
               if(!this.agentModel?.query||!this.project)throw new ActionRejectedError('Observation query requires an explicitly configured insight model');
@@ -838,14 +879,15 @@ export class CaseExecutor {
               if(!request.soft&&result.verdict!=='passed')throw new AssertionFailure(result);
             }),
             registeredActionEvent:raw=>queued(async()=>{
-              const event=RegisteredActionEventSchema.parse(raw);if(JSON.stringify(event).length>65536)throw new ActionRejectedError('Registered action evidence exceeds 64 KiB');if(event.phase==='started'){if(registered.size)throw new ActionRejectedError('Registered actions cannot overlap; await each invocation');registered.set(event.id,{nativeCompleted:this.nativeCompleted});}
+              const event=RegisteredActionEventSchema.parse(raw);if(JSON.stringify(event).length>65536)throw new ActionRejectedError('Registered action evidence exceeds 64 KiB');if(event.phase==='started'){const scope=toolContext.getStore();if(scope)scope.entered=true;if(registered.size)throw new ActionRejectedError('Registered actions cannot overlap; await each invocation');registered.set(event.id,{nativeCompleted:this.nativeCompleted});}
               else if(!registered.has(event.id))throw new ActionRejectedError('Registered action has no owned invocation');
               const dispatch=event.phase==='started'?'not_dispatched':this.actionUnknown?'unknown':this.nativeCompleted>registered.get(event.id)!.nativeCompleted?'completed':'not_dispatched';
               await this.collector.action('registered_action_'+event.phase,{caseId:testCase.id,...event,dispatch});if(event.phase!=='started')registered.delete(event.id);
-            }),
-            webview:input=>queued(()=>this.executeWebView(input,`step_${++sequence}`,deadline)),
+            },raw.phase!=='started'),
+            webview:input=>queued(()=>{if(toolContext.getStore()?.effect==='read'&&['click','fill'].includes(input.type))throw new ActionRejectedError('Read-only Agent tools cannot mutate DOM');return this.executeWebView(input,`step_${++sequence}`,deadline);}),
             deviceOperation:input=>queued(async()=>{
               const request=DeviceOperationSchema.parse({...input,deviceId:this.driver.device.id});if(request.operation==='appData.reset'&&request.appId!==this.spec.appId)throw new ActionRejectedError('Data reset is restricted to the selected test App');const readOnly=isReadOnlyDeviceOperation(request);
+              if(toolContext.getStore()?.effect==='read'&&!readOnly)throw new ActionRejectedError('Read-only Agent tools cannot mutate the device');
               if(this.signal.aborted||Date.now()>=deadline)throw new ActionRejectedError('Native operation deadline reached or cancelled');
               if(!readOnly)this.assertBudget(deadline);
               const safe=request.operation==='clipboard.write'?{...request,text:'[WITHHELD]'}:request;
@@ -863,7 +905,8 @@ export class CaseExecutor {
               await this.collector.action('check_completed',{caseId:testCase.id,result});
               if(options?.soft!==true&&result.verdict!=='passed')throw new AssertionFailure(result);
             }),
-          });if(registered.size)throw new CodeExecutionError('A registered action did not finish','unknown');codeCompleted=true;
+          };
+          await this.executeCode(testCase,runtime);if(registered.size)throw new CodeExecutionError('A registered action did not finish','unknown');codeCompleted=true;
         }finally{active=false;await tail;}
         if(this.actionUnknown)throw new UnknownActionOutcomeError('An action in this attempt has an unknown outcome');
         if(operationErrors.length)throw operationErrors[0];

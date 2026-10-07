@@ -1,7 +1,7 @@
 import type {ChildProcess} from 'node:child_process';
 import type {DeviceOwnership,OwnedNativeProcess} from '@vela/device/integration';
 import {startCodeProcess} from './code-process.js';
-import {CodeExecutionError,type TestRuntime} from '../execution.js';
+import {AgentToolDescriptorsSchema,CodeExecutionError,type TestRuntime} from '../execution.js';
 import type {TestBundle} from './bundle.js';
 import type {RunSelection} from './runner.js';
 import {ScreenshotAssertionSchema} from '../screenshot.js';
@@ -34,6 +34,8 @@ export class CodeWorker {
  private readonly ready:Promise<void>;private readyResolve!:()=>void;private readyReject!:(error:Error)=>void;
  private active?:{id:number;runtime:TestRuntime;resolve:()=>void;reject:(error:Error)=>void;dispose:()=>void};
  private sequence=0;private dead=false;private closing?:Promise<void>;
+ private toolSequence=0;
+ private readonly toolCalls=new Map<number,{runtime:TestRuntime;revoked:boolean;resolve:(value:unknown)=>void;reject:(error:Error)=>void;dispose:()=>void}>();
  private closeResolve?:()=>void;private closeReject?:(error:Error)=>void;
  private readonly output={stdout:[] as Buffer[],stderr:[] as Buffer[]};private readonly sizes={stdout:0,stderr:0};private readonly truncated={stdout:false,stderr:false};
  constructor(private readonly request:Omit<WorkerRequest,'mode'>,ownership?:DeviceOwnership){
@@ -50,9 +52,21 @@ export class CodeWorker {
  private post(message:Record<string,any>){void this.starting.then(()=>{if(this.worker?.connected)this.worker.send!(message);}).catch(error=>this.crashed(error));}
  private async terminate(){await this.starting.catch(()=>{});await this.native?.stop();}
 
+ private invokeTool(active:NonNullable<CodeWorker['active']>,registrationId:number,name:string,input:unknown,runtime:TestRuntime){
+  if(this.active!==active||runtime.signal.aborted||!Number.isSafeInteger(registrationId))return Promise.reject(new Error('Agent tool owner is no longer active'));
+  return new Promise<unknown>((resolve,reject)=>{
+   const toolCallId=++this.toolSequence;
+   const cancel=()=>{const call=this.toolCalls.get(toolCallId);if(call)call.revoked=true;reject(new Error('Agent tool cancelled'));};
+   this.toolCalls.set(toolCallId,{runtime,revoked:false,resolve,reject,dispose:()=>runtime.signal.removeEventListener('abort',cancel)});
+   runtime.signal.addEventListener('abort',cancel,{once:true});
+   this.post({type:'invoke-tool',requestId:active.id,toolCallId,registrationId,name,input});
+  });
+ }
+ private endTools(error:Error){for(const call of this.toolCalls.values()){call.dispose();call.reject(error);}this.toolCalls.clear();}
+
  get reusable(){return!this.dead&&!this.closing;}
  private crashed(error:Error){
-  if(this.dead)return;this.dead=true;this.readyReject(error);this.closeReject?.(error);const active=this.active;this.active=undefined;active?.dispose();
+  if(this.dead)return;this.dead=true;this.endTools(error);this.readyReject(error);this.closeReject?.(error);const active=this.active;this.active=undefined;active?.dispose();
   void this.terminate().then(()=>this.flush(active?.runtime)).then(()=>active?.reject(error instanceof CodeExecutionError?error:new CodeExecutionError(error.message,'unknown')),cleanup=>active?.reject(new CodeExecutionError(error.message+'; process cleanup/log capture: '+String(cleanup),'unknown')));
  }
  private async flush(runtime?:TestRuntime){
@@ -65,14 +79,23 @@ export class CodeWorker {
   if(message.type==='close-failed'){this.closeReject?.(new CodeExecutionError(message.error,message.cleanup??'unknown',message.code));return;}
   if(message.type==='failed'&&message.requestId===undefined){this.crashed(new CodeExecutionError(message.error,message.cleanup??'unknown',message.code));return;}
   const active=this.active;if(!active||message.requestId!==undefined&&message.requestId!==active.id)return;
+  if(message.type==='tool-result'){
+   const call=this.toolCalls.get(message.toolCallId);if(!call)return;this.toolCalls.delete(message.toolCallId);call.dispose();
+   if(message.error)call.reject(Object.assign(new Error(message.error.message),{code:message.error.code}));else call.resolve(message.value);return;
+  }
   if(message.type==='complete'||message.type==='failed'){
+   this.endTools(new Error('Code worker test epoch has ended'));
    active.dispose();await this.flush(active.runtime);this.active=undefined;
    if(message.type==='failed'){this.dead=true;await this.terminate();active.reject(new CodeExecutionError(message.error,['complete','failed'].includes(message.cleanup)?message.cleanup:'unknown',message.code));}else active.resolve();return;
   }
   if(message.type!=='operation')return;
   try{
-   let value:unknown;const runtime=active.runtime;
-   if(message.method==='action')value=await runtime.action(message.title,message.input);
+   const tool=message.toolCallId===undefined?undefined:this.toolCalls.get(message.toolCallId);
+   const audit=['attach','event'].includes(message.method)||message.method==='registeredActionEvent'&&message.input?.phase!=='started';
+   let value:unknown;const runtime=message.toolCallId===undefined?active.runtime:tool?.runtime;
+   if(!runtime)throw new Error('Agent tool invocation has ended');
+   if(tool?.revoked&&!audit)throw new Error('Agent tool cancelled; only final audit may be written');
+   if(message.method==='action')value=await runtime.action(message.title,message.input,message.tools===undefined?undefined:{definitions:AgentToolDescriptorsSchema.parse(message.tools),invoke:(name,input,ports)=>this.invokeTool(active,message.registrationId,name,input,ports)});
    else if(message.method==='check')value=await runtime.check(message.input.check,message.input.options);
    else if(message.method==='assertValue'&&runtime.assertValue)value=await runtime.assertValue(message.input);
    else if(message.method==='observe')value=await runtime.observe(message.input);

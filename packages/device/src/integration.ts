@@ -30,6 +30,7 @@ export {HarmonyScreenSource} from './harmony-screen.js';
 export {HarmonyWebViews} from './harmony-webview.js';
 
 export {WebViewAction,WebViewTargets,WebViewInspection,WebViewResult,parseWebViewResult,type WebViewResultFor} from './webview.js';
+export {WebViewSelector} from './webview-selector.js';
 
 export {EnvironmentSettingsSchema,EnvironmentTransaction,environmentSupport,type EnvironmentSettings} from './environment.js';
 

@@ -86,6 +86,7 @@ export class ExplorationCoordinator {
         if(decision.status==='observe'){current=await executor.performAction(`observe_${decisionIndex}`,decision.reason,{type:'observe',screenshot:decision.screenshot,tree:true},current,deadline);presented=modelObservation(current);observationIds.push(current.id);continue;}
         if (decision.status === 'done') { status = 'completed'; summary = decision.summary; break; }
         if (decision.status === 'blocked') { status = 'blocked'; reason = decision.reason; break; }
+        if(decision.status==='tool')throw new ActionRejectedError('This exploration has no registered tools; no tool was invoked');
         const proposed=resolveFocusedVisualAction(decision.action,presented);progress.check(proposed,current);
         const beforeFrame=current;
         const stepId = `step_${decisionIndex + 1}`, before = current.id, stepStartedAt = new Date().toISOString();

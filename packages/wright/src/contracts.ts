@@ -1,4 +1,4 @@
-import {EnvironmentSettingsSchema} from '@vela/device/integration';
+import {WebViewSelector,EnvironmentSettingsSchema} from '@vela/device/integration';
 import {DeviceSchema, Platform,KeySchema,ScrollDirectionSchema,ImageRegionSchema} from '@vela/device/protocol';
 import {z} from 'zod';
 import {LocatorSchema,TextPatternSchema} from './locator.js';
@@ -224,9 +224,9 @@ const WebRootPath = z.array(z.discriminatedUnion('kind', [
 const WebDocumentBinding={expectedDocumentId:z.string().min(1).optional(),expectedContextId:z.string().min(1).optional()};
 export const PlannedWebViewAction = z.discriminatedUnion('type', [
   z.object({type: z.literal('list')}).strict(),
-  z.object({type: z.literal('inspect'), ...WebDocumentBinding,timeoutMs:z.number().int().min(0).max(30000).optional(),selector:z.string().min(1).max(1000).optional(), targetUrl: z.string().url(), expectedUrl: z.string().url(), rootPath: WebRootPath}).strict(),
-  z.object({type: z.literal('click'), ...WebDocumentBinding,timeoutMs:z.number().int().min(0).max(30000).optional(),targetUrl: z.string().url(), rootPath: WebRootPath, selector: z.string().min(1).max(1000), expectedUrl: z.string().url()}).strict(),
-  z.object({type: z.literal('fill'), ...WebDocumentBinding,timeoutMs:z.number().int().min(0).max(30000).optional(),targetUrl: z.string().url(), rootPath: WebRootPath, selector: z.string().min(1).max(1000), expectedUrl: z.string().url(), text: z.string().max(4000)}).strict(),
+  z.object({type: z.literal('inspect'), ...WebDocumentBinding,timeoutMs:z.number().int().min(0).max(30000).optional(),selector:WebViewSelector.optional(), targetUrl: z.string().url(), expectedUrl: z.string().url(), rootPath: WebRootPath}).strict(),
+  z.object({type: z.literal('click'), ...WebDocumentBinding,timeoutMs:z.number().int().min(0).max(30000).optional(),targetUrl: z.string().url(), rootPath: WebRootPath, selector: WebViewSelector, expectedUrl: z.string().url()}).strict(),
+  z.object({type: z.literal('fill'), ...WebDocumentBinding,timeoutMs:z.number().int().min(0).max(30000).optional(),targetUrl: z.string().url(), rootPath: WebRootPath, selector: WebViewSelector, expectedUrl: z.string().url(), text: z.string().max(4000)}).strict(),
 ]);
 export type PlannedWebViewAction=z.infer<typeof PlannedWebViewAction>;
 export const VisualActionSchema=z.object({type:z.literal('tap_visual'),observationId:Identifier,imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1)}).strict();
@@ -272,6 +272,7 @@ export const ExplorationActionSchema = z.discriminatedUnion('type', [
 export type ExplorationAction = z.infer<typeof ExplorationActionSchema>;
 const VisualFocusSchema=z.object({status:z.literal('focus'),observationId:Identifier,imageHash:z.string().regex(/^[a-f0-9]{64}$/),region:z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),width:z.number().min(.05).max(1),height:z.number().min(.05).max(1)}).strict(),reason:z.string().min(1).max(1000)}).strict().superRefine((value,context)=>{if(value.region.x+value.region.width>1||value.region.y+value.region.height>1)context.addIssue({code:'custom',path:['region'],message:'Visual focus region must stay inside the current image'});if(value.region.width*value.region.height>.64)context.addIssue({code:'custom',path:['region'],message:'Visual focus must reduce the presented image area'});});
 export const ExplorationDecisionSchema = z.discriminatedUnion('status', [
+  z.object({status:z.literal('tool'),name:z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,79}$/),input:JsonValue,rationale:z.string().min(1).max(2000)}).strict(),
   z.object({status:z.literal('observe'),screenshot:z.boolean().default(true),reason:z.string().min(1).max(1000)}).strict(),
   VisualFocusSchema,
   z.object({status: z.literal('action'), action: ExplorationActionSchema, rationale: z.string().min(1).max(1000)}).strict(),

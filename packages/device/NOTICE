@@ -11,6 +11,10 @@ iOS WebKit Inspector transport uses the Apache-2.0 appium-remote-debugger
 The pinned upstream gitHead is f674d8563c83ddaf61921464dfa6cc4618ef8e5e.
 Its npm dependency licenses are separate from the bundled native notices.
 
+DOM role and accessible-name queries bundle dom-accessibility-api 0.7.1
+under MIT, copyright 2020 Sebastian Silbermann. Its full MIT license is
+included in the generated browser source distributed under dist.
+
 The bundled Android helper uses Vela's length-framed local transport and the
 pinned ARTEMIS collector adaptation. See assets/notices/ANDROID-HELPER-PROVENANCE.md
 and ARTEMIS-PROVENANCE.md. Vela's service, observation, target validation and

@@ -144,7 +144,7 @@ Android 的原生截图与 ARTEMIS 语义现在贯通 Device、Wright Locator、
 
 下面统一记录对照能力、实现和设备证据。真实模型对照必须固定模型、预算、App 与设备，独立统计误判、成功率和成本。
 
-## 底座对照、差距与完成条件（2026-10-06）
+## 底座对照、差距与完成条件（2026-10-07）
 
 结论：Vela 已有可用的三端移动智能测试主链。2026-10-07 已落实此次确定的四项扩展：测试生命周期、native/DOM 作者 API、声明式视觉模型适配与深定位、设备环境事务与原生诊断。功能、平台支持和设备证明分别记录；仍没有同条件竞品运行结果，不能宣称全面追平或超越。
 
@@ -168,9 +168,9 @@ Android 的原生截图与 ARTEMIS 语义现在贯通 Device、Wright Locator、
 | --- | --- | --- |
 | 设备所有权、会话和调度 | agent-device 的平台运行时准入与受管资源；Mobilewright 的设备池；mobile-mcp 的远程分配入口 | `device/session.ts`、`pool.ts`、`native-process.ts` 与唯一 Service 提供独占租约、设备匹配/排队/取消、在途动作排空和关闭凭据。`vela host` 将同一 Service 暴露给远程 CLI/MCP，强制认证和 runtime 绑定，公网/LAN 绑定要求 TLS；未实现云厂商设备创建或计费。三端模拟器已通过远程组合测试及资源收回，真实跨宿主 TLS 和云厂商接入尚未验收。 |
 | 观察、实时 Locator 和动作 | Mobilewright 的实时定位/auto-wait；ARTEMIS 的原生语义采集；agent-device 的平台动作和快照 | 已有角色/正则/组合/作用域定位、嵌套与回收列表、窗口遮挡、完整范围证明、delta 重建、原生再核验和 unknown 禁止重放。此次修复父容器中心落入可点击子控件的误触，touch 使用独立落点，读/滚动保留布局范围。新修复只有宿主合同验证，未借用旧真机结果。 |
-| 原生与 WebView 混合测试 | [Mobilewright WebViewLocator.page()][mw-webview] 连接原生 Locator 与 Playwright Page/expect；实际可用性取决于 Driver 的 bridge | `screen.webview` 提供三端 DOM Locator/expect、同源 frame、open shadow root 与显式重绑定，复用 CaseExecutor 和报告。Android 使用 CDP；iOS 使用 Appium 当前 monorepo 发布的 WebKit Inspector 传输并绑定 native App PID；Harmony 使用官方 API 20+ 显式 TCP 调试端口并核对 App PID/start/UID 与唯一监听 inode。三端核对文档/frame 身份、禁用/遮挡/焦点和预算，unknown 不重放；统一混合 Demo 已在三端模拟器验收，新 iPhone/Harmony DOM 后端尚未做真机验收。 |
+| 原生与 WebView 混合测试 | [Mobilewright WebViewLocator.page()][mw-webview] 连接原生 Locator 与 Playwright Page/expect；实际可用性取决于 Driver 的 bridge | `screen.webview` 提供三端 DOM Locator/expect、同源 frame、open shadow root 与显式重绑定，复用 CaseExecutor 和报告。角色/无障碍名称使用维护中的 MIT dom-accessibility-api 0.7.1，支持标签、文本/正则、作用域、first/last/nth、状态读取/等待和列表文本断言；每次操作都在绑定文档中重新解析。Android 使用 CDP；iOS 使用 Appium 当前 monorepo 发布的 WebKit Inspector 传输并绑定 native App PID；Harmony 使用官方 API 20+ 显式 TCP 调试端口并核对 App PID/start/UID 与唯一监听 inode。三端核对文档/frame 身份、禁用/遮挡/焦点和预算，unknown 不重放；统一混合 Demo 已在三端模拟器验收，新 iPhone/Harmony DOM 后端尚未做真机验收。 |
 | 测试生命周期与 CI | [e2e registry][e2e-registry] 的组/用例配置、串行单元；[scheduler][e2e-scheduler] 的 maxFailures；Mobilewright 复用 Playwright 生命周期与 reporter 生态 | 已补用例/组 timeout/retry 继承、串行组原子选择/分片/恢复/重试、maxFailures、suite fixture/beforeAll/afterAll 和冻结源码的独立 reporter 进程。maxFailures 停止新作业，排空已准入运行；suite hook 只使用 suite/worker fixture，不拿已结束用例的设备端口。自定义 reporter 与内置报告共享不可变最终结果及完整尝试历史。 |
-| 智能任务与视觉定位 | [Midscene 模型适配][ms-adapter] 和 [DeepLocate][ms-deep]；[Mobilerun ToolRegistry][mr-tools]、FastAgent/Manager/Executor 的反馈循环 | 已补 generic/UI-TARS/Qwen-VL/Gemini 声明式格式、坐标尺度/轴序与缩放/补边适配，默认先搜索区域、再精定位并回到原图锚点。`defineAction` 为作者工具声明输入/输出 schema、现有 fixture 归属和原生派发证据；它不动态扩张 Agent 的 actionSpace 或 verdict 权限。真实通用模型正反例通过；专用家族的坐标转换已做合同验证，其实际模型质量尚未实测。 |
+| 智能任务与视觉定位 | [Midscene 模型适配][ms-adapter] 和 [DeepLocate][ms-deep]；[Mobilerun ToolRegistry][mr-tools]、FastAgent/Manager/Executor 的反馈循环 | 已补声明式定位格式、坐标尺度/轴序与缩放/补边，默认先搜索再精定位。Responses/Chat/Anthropic/Gemini 保留声明的文本格式；Qwen Chat 可明确选择 JSON mode、temperature、thinking 或 2.5 高分辨率请求。`defineAction` 现在可通过显式 tools 集合进入模型决策：描述/schema → 冻结 Worker 回调 → 同一 CaseExecutor 原生端口 → 结果反馈 → 独立断言。工具声明 read/device/external，取消撤销操作权限并保留末尾审计；未知外部副作用禁止整例重试，工具必须 cache:off。Midscene 的专用 UI-TARS planner、各家族真实效果和相同任务的对照成绩仍不能由坐标适配或通用模型 Demo 推断。 |
 | 探索沉淀与可信回放 | [Mobilerun 宏分歧转 Agent][mr-replay]；e2e 的 agent 录制/回放；ARTEMIS 的动作/轨迹合同 | Vela 同一 CaseExecutor 负责探索与回归；预期、检查点、语义/像素目标和源码身份冻结，结果由独立观察复核。Android 与 iOS 模拟器可绑定已安装内容；真机 iPhone/Harmony 当前无强内容身份，严格回放明确拒绝。回放 fallback 策略必须显式选择，不能用版本号替代内容身份。 |
 | 原生环境与故障诊断 | [agent-device Android 设置][ad-settings] 的主题/字号/动画/清数据；[Android][ad-perf-android]/[iOS][ad-perf]/[Harmony][ad-perf-harmony] 性能采集的 native 方法；mobile-mcp 崩溃清单/详情入口 | 已补环境准备/精确恢复事务、所选 App 清数据、`perf.sample`、`crashes.list/detail` 和失败时间线。Android 支持主题/字体/动画，iOS 模拟器支持主题/字体分类；Android/Harmony 性能绑定 PID/start/UID，iOS 模拟器绑定宿主进程，iPhone 内存使用受管 xctrace。崩溃绑定原生 App/时间窗/内容 hash；保留清单不证明全历史无崩溃。不支持的环境写入、iPhone CPU 和 iPhone/Harmony 清数据明确拒绝。 |
 | 媒体、协议与报告 | Midscene 时间窗观察与 action/report；agent-device 原生日志/录屏；e2e 事件与 reporter | Android scrcpy 连续帧/播放 PCM、iOS 认证 WDA MJPEG、Harmony 可选签名 TestKit 连续 PNG 均有统一生命周期。UI、真实 HTTP Mock/协议断言、媒体、动作、模型和附件进入同一次运行的证据/时间线，可离线导出及校验。三端 Demo 已验收；HTTPS 固定证书、业务接入、高频/长期稳定和同条件性能仍不能从 Demo 推断。 |
@@ -183,7 +183,7 @@ Vela 对应实现集中在 `packages/device/src/{session,pool,viewport,target,sc
 - e2e 的 [移动引擎合同][e2e-mobile] 明确不提供 `test.setup` 保存会话和 `session:`。浏览器能力不能算作已经验证的移动优势；它的串行单元、超时/重试及 reporter 设计仍值得借鉴。
 - Midscene 的 [iOS 帧源][ms-ios] 是 opt-in MJPEG，默认截图；[Harmony Device][ms-harmony] 读取原生截图。三端支持不等于三端都有高帧率连续语义采集。Vela Harmony 的实际 PNG 间隔必须继续公开，不以“连续”保证动画捕获质量。
 - agent-device 的 [真机 Apple 日志][ad-console] 使用 CoreDevice console。Vela 真机 `logs.launch` 也是需要显式重启的有界 stdout 采集，不是历史统一日志。iOS/Harmony 播放音频缺失也不能自动推导为所有上游已有。
-- mobile-mcp 的远程设备、部分新系统/崩溃能力通过外部 mobilecli 调用；Mobilerun 的 `mobilerun-core-local[cloud]>=0.6.1` 是外部依赖。本轮已审查主仓的调用、公开算法和失败路径，未审透外部依赖核心，也没有运行竞品三端验收。
+- mobile-mcp 的远程设备和部分新系统/崩溃能力通过外部 mobilecli 调用。Mobilerun 的 `mobilerun-core-local` 0.6.1 已在 PyPI 公开，MIT 源码包 SHA-256 为 `e27becfc1cfb12b99bf82d1daad89b975c0e4e16923a318e26dfe472abd2c8ec`；本轮核对 Driver supported 声明、Android ADB/Portal、iOS Portal HTTP/WDA 的坐标和失败路径。其 iOS local 明确不支持 uninstall，Android ADB drag 仍未实现，Portal 输入失败可以转 ADB；Vela 保留自己对未知修改禁止重发的合同。云入口仍委托 mobilerun-sdk，这不等于 Vela 已实现云厂商 provisioning 或已运行竞品三端验收。
 
 ### 自己的产品方向与有限的底座交付项
 
@@ -195,10 +195,12 @@ Vela 的产品主线是 **三端智能移动测试：自然语言探索沉淀为
 | --- | --- | --- |
 | 完整测试生命周期 | Wright | 用例/组超时与重试继承清楚；串行组按一个单元恢复和重试；maxFailures 停止新调度并排空已有设备工作；suite fixture/hook 清理有证据；自定义 reporter 与内置报告共享最终结果，不能重新实现另一套执行器。 |
 | 原生 + DOM 作者 API | Wright 作者入口 + Device DOM 端口 | 同一份测试组合三端 native 和 DOM 定位/断言；目标、窗口/frame、导航身份和 actionability 显式核验；统一 Demo、禁用输入和页面重启后的旧引用在三端模拟器分别验收；未开放调试或不可核验归属的 App 明确拒绝。 |
-| 可扩展视觉智能 | Product 模型适配 + Wright | 专用模型输出经声明的格式/坐标/图像预处理转换；定位支持有预算的区域搜索再精定位；typed action 明确 schema、设备所有权、派发结果和证据；Actor 完成不代替独立验收；用相同任务/模型预算统计误判、成功率、延迟和成本。 |
+| 可扩展视觉智能 | Product 模型适配 + Wright | 专用模型输出经声明的格式/坐标/图像预处理转换；定位支持有预算的区域搜索再精定位；模型可调用的 typed action 明确 schema、描述、作用类型、设备所有权、派发结果和反馈证据；Actor 完成不代替独立验收；用相同任务/模型预算统计误判、成功率、延迟和成本。 |
 | 可复现环境与原生诊断 | Device 能力 + Product 证据 | 每项设置有明确支持范围、读回和恢复；清数据仅作用于所选 App；崩溃/性能绑定 App、PID/进程身份、时间窗及原生方法，拒绝缺失/变化数据；结果串入失败时间线。远程 DeviceHost 已复用同一 lease/cleanup 合同，云厂商分配仍需明确实现与接入验收。 |
 
 四项实现共用现有 Wright/Device/Product 合同，具体 API 见各包 README，可重复验收入口及结果见 DEVELOPMENT.md。已完成串行状态/suite 清理、原生性能读取、三端模拟器 native/DOM/frame/shadow、陈旧引用拒绝、真实 Demo 崩溃与真实模型正反例。远程 CLI、MCP、三端调度、认证报告下载及字节校验共用同一 Service。环境事务的部分写入恢复、外部改动拒绝已通过受控传输验证；设备环境写入/恢复及清数据验收仍等显式授权。新后端不套用此前真机的成绩。
+
+本轮最终构建已完成三端模拟器的语义 DOM、远程 CLI/MCP、拒绝与报告导出验收；真实 `gpt-6.1-sol` 完成五个场景 × 三端共 15/15 正确判定（12 正例、3 正确反例），其中注册工具必须实际执行，结果再由独立原生断言核验，误通过/误失败/无法判定均为 0。最终 runtime 为 `b5986472f7f9c81ba99f863f8d34826f1af7251c4940bd690a636bae23edc6ca`；原始供应商失败、显式补跑和真机连接失败均保留，详见 DEVELOPMENT.md。小样本证明这些链路可运行，不能推广为专用模型质量、长任务成功率或竞品排名。
 
 竞争力判断仍需相同 App、设备、源码、模型/预算与任务集的对照运行，分别报告确定性回归、真实 Agent 成功率/误通过、观察/动作延迟、成本、取消清理和长期稳定；不能用本机 microbenchmark 或统一 Demo 成绩宣称“更快/更准”。跨宿主 TLS、云厂商分配、新 iPhone/Harmony DOM 真机验收和专用视觉模型的真实效果仍未验证。打包问题另行处理；当前 Appium 的可选 Sharp/libvips 和 unorm 许可证声明触发现有门禁，不把旧包的许可证检查套用给新依赖。
 
