@@ -15,7 +15,7 @@ import {adbPath,describeSystemOperations} from '@vela/device/integration';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'},'hdc-path':{type:'string'}}});
 const targets=acceptanceTargets(values);
-process.env.VELA_DEVICE_ASSETS??=path.join(root,'bin');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
+process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
 if(values['hdc-path'])process.env.VELA_HDC_PATH=path.resolve(values['hdc-path']);
 const parent=path.resolve(values.output??path.join(root,'output/verification-devices'));await mkdir(parent,{recursive:true});
 const output=await mkdtemp(path.join(parent,'run-')),store=new Store(path.join(output,'workspace'));
@@ -101,7 +101,7 @@ test('Grounding executes one guarded action',async({screen,agent})=>{
  const target=await agent.locate('fixture:counter');await expect(target.bounds.width).toBeGreaterThan(0);await expect(target.observationId).toContain('obs_');await target.tap();await expect(screen.getByTestId('vela-counter')).toHaveText('Tap count: 1');
 });
 for(const platform of ${JSON.stringify(clipboardPlatforms)})test(platform+' clipboard roundtrip and foreground restoration',{platform},async({device})=>{
- const foreground=platform==='android'?{foreground:true}:{};const before=await device.execute({operation:'clipboard.read',...foreground});
+ const foreground=platform==='android'||${JSON.stringify(targets.find(target=>target.platform==='ios').kind==='physical')}?{foreground:true}:{};const before=await device.execute({operation:'clipboard.read',...foreground});
  try{await device.execute({operation:'clipboard.write',text:'Vela clipboard contract',...foreground});await expect((await device.execute({operation:'clipboard.read',...foreground})).text).toBe('Vela clipboard contract');await expect((await device.execute({operation:'apps.foreground'})).appId).toBe('dev.vela.demo');}
  finally{await device.execute({operation:'clipboard.write',text:before.text,...foreground});}
 });

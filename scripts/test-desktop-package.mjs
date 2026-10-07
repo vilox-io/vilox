@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFile as callback} from 'node:child_process';
 import {promisify} from 'node:util';
-import {lstat, readdir, readFile, writeFile, mkdir, mkdtemp, rm} from 'node:fs/promises';
+import {lstat, readdir, readFile, writeFile, mkdir, mkdtemp, rm, access} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -50,6 +50,8 @@ try {
   const packaged = await files(native);
   assert.deepEqual(packaged.filter(item => item.path !== 'inventory.json'), sourceInventory.files);
   assert.equal(packaged.some(item => item.path.includes('/physical/') || /\.(p12|mobileprovision|cer)$/.test(item.path)), false);
+  assert.ok(packaged.some(item=>item.path==='ios-wda/source/scripts/build-ios-wda.mjs'),'Installed iPhone setup has no build entrypoint');
+  assert.ok(packaged.some(item=>item.path==='harmony-runner/source/scripts/build-harmony-runner.mjs'),'Installed Harmony setup has no build entrypoint');
   report.checks.push({name: 'native-assets', status: 'passed', files: packaged.length});
 
   const archiveEntries = asar.listPackage(archive).map(value => value.replace(/^\//, ''));
@@ -72,6 +74,26 @@ try {
   const health = await execFile(network, ['--help'], {timeout: 10000}).then(() => 'available', error => String(error.stdout ?? error.stderr ?? error));
   assert.ok(health.length > 0);
   report.checks.push({name: 'packaged-cli-and-network', status: 'passed'});
+  const environment={...process.env,ELECTRON_RUN_AS_NODE:'1'};
+  for(const key of ['VELA_DEVICE_ASSETS','VELA_IOS_WDA_ROOT','VELA_HELPER_APK','VELA_NETWORK_BINARY'])delete environment[key];
+  const module=pathToFileURL(path.join(archive,'dist/native-assets.js')).href,helperModule=pathToFileURL(path.join(archive,'dist/helper-install.js')).href;
+  const resolutionRoot=await mkdtemp(path.join(os.tmpdir(),'vela-packaged-startup-'));
+  try{
+    const cliModule=pathToFileURL(path.join(archive,'dist/workbench-cli.js')).href,deviceModule=pathToFileURL(path.join(archive,'node_modules/@vela/device/dist/integration.js')).href;
+    const code='import {networkBinary} from '+JSON.stringify(module)+';import {helperArtifact} from '+JSON.stringify(helperModule)+';import {main} from '+JSON.stringify(cliModule)+';import {wdaAvailable} from '+JSON.stringify(deviceModule)+';await main(["status","--home",'+JSON.stringify(resolutionRoot)+']);console.log(JSON.stringify({network:networkBinary(),helper:await helperArtifact(),simulator:await wdaAvailable("simulator")}));';
+    const result=await execFile(executable,['--input-type=module','-e',code],{env:environment,timeout:30000});
+    const resolved=JSON.parse(result.stdout.trim().split('\n').at(-1));
+    assert.equal(resolved.network,network);
+    assert.equal(resolved.helper.apk,path.join(native,'vela-helper.apk'));
+    assert.equal(resolved.helper.sha256,sourceInventory.files.find(file=>file.path==='vela-helper.apk').sha256);
+    assert.equal(resolved.simulator,true);
+    const prepared=await execFile(executable,[path.join(archive,'dist/cli.js'),'setup','harmony','--prepare','--output',path.join(resolutionRoot,'harmony-prepare')],{env:environment,timeout:30000});
+    const setup=JSON.parse(prepared.stdout.trim().split('\n').at(-1));
+    assert.equal(setup.prepared,true);assert.equal(setup.bundleId,'dev.vela.helper');
+    await access(path.join(setup.project,'entry/src/ohosTest/ets/test/Capture.test.ets'));
+    assert.equal(await access(path.join(resolutionRoot,'runtime/owner.json')).then(()=>true,()=>false),false);
+    report.checks.push({name:'packaged-native-resolution-after-cli-startup',status:'passed'});
+  }finally{await rm(resolutionRoot,{recursive:true,force:true});}
   const testRoot=await mkdtemp(path.join(os.tmpdir(),'vela-packaged-worker-'));
   try{
     const config=path.join(testRoot,'vela.config.mjs'),module=pathToFileURL(path.join(archive,'node_modules/@vela/wright/dist/index.js')).href;

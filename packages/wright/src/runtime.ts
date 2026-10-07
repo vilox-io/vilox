@@ -52,10 +52,10 @@ import {bytesHash,digest, id} from './identity.js';
 import {evaluate,checkNeedsCompleteTree} from './verdict.js';
 import type {ExplorationModel,PlanningModel,ModelTimelineFrame} from './model.js';
 import type {TestProfile} from './profile.js';
-import {locateObservation,locatorNeedsCompleteTree,waitForLocator,waitForLocatorState} from './locator.js';
+import {locateObservation,locatorNeedsCompleteTree,waitForLocators,waitForLocatorState,reusableLocatorObservation,LocatorScopeMissingError,type LocatorExpression} from './locator.js';
 import {ScreenshotAssertionSchema,compareScreenshots} from './screenshot.js';
 import {GroundingRequestSchema,GroundingDecisionSchema,GroundedTargetSchema} from './grounding.js';
-import {scrollAdjustment,scrollContainer,scrollTargetVisible} from './scroll.js';
+import {actionScroll,scrollAdjustment,scrollContainer,scrollTargetVisible} from './scroll.js';
 import {SecretLedger} from './secrecy.js';
 import {focusedModelObservation,modelObservation,resolveFocusedVisualAction,type ModelObservation} from './observation.js';
 import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type ObservationQuerier,type ObservationReviewer,type TimelineQuerier} from './model.js';
@@ -311,7 +311,7 @@ export class CaseExecutor {
   }
 
   private async observe(options: {screenshot?: boolean; tree?: boolean;completeTree?:boolean} = {},deadline=this.caseBudget?.deadline??Infinity) {
-    const end=Math.min(deadline,Date.now()+2000);
+    const end=Math.min(deadline,this.caseBudget?.deadline??Infinity,Date.now()+15000);
     for(;;){
       if(this.signal.aborted)throw new ActionRejectedError('Run cancelled');
       try{
@@ -453,6 +453,27 @@ export class CaseExecutor {
     }
   }
 
+  private resolveActionTargets(selectors:LocatorExpression[],step:TestStep,deadline:number,initial?:Observation,reveal=true){
+    let swipes=0;const selector=selectors[0]!,completeTree=selectors.some(locatorNeedsCompleteTree);
+    return waitForLocators(async()=>{
+      const observed=await this.observe({screenshot:false,tree:true,completeTree},deadline);
+      if(reveal&&swipes<10&&!observed.treeError&&observed.appId===this.spec.appId){
+        let matches:Element[];
+        try{matches=locateObservation(observed,selector);}catch(error){if(error instanceof LocatorScopeMissingError)return observed;throw error;}
+        const scroll=matches.length===1?actionScroll(observed,selector,matches[0]!):undefined;
+        if(scroll){
+          try{await this.dispatch(scroll,observed,step,deadline);swipes++;}
+          catch(error){if(!(error instanceof TargetChangedError)||error.dispatched!==false)throw error;await this.collector.action('target_revalidation_rejected',{caseId:this.caseId,stepId:step.id,code:error.code,dispatched:false,diagnostic:error.diagnostic});}
+          return this.observe({screenshot:false,tree:true,completeTree},deadline);
+        }
+      }
+      return observed;
+    },selectors,{timeoutMs:Math.max(0,deadline-Date.now()),actionable:true,appId:this.spec.appId,initialObservation:initial,cancelled:()=>this.signal.aborted});
+  }
+  private async resolveActionTarget(selector:LocatorExpression,step:TestStep,deadline:number,initial?:Observation,reveal=true){
+    const result=await this.resolveActionTargets([selector],step,deadline,initial,reveal);return{element:result.elements[0]!,observation:result.observation};
+  }
+
   private async perform(step: TestStep, current: Observation | undefined, deadline: number): Promise<Observation> {
     if(this.signal.aborted)throw new ActionRejectedError('Run cancelled');
     if(this.actionUnknown)throw new UnknownActionOutcomeError('Previous action outcome is unknown; no further actions dispatched');
@@ -476,7 +497,7 @@ export class CaseExecutor {
       }
       await this.collector.action('visual_reference_matched',{caseId:this.caseId,stepId:step.id,observationId:observed.id,imageHash:action.imageHash,reference:action.type==='tap_image'?action.reference:undefined,x,y});
       await this.dispatch({type:'tap_point',observationId:observed.id,x,y,...(action.type==='tap_image'&&action.region?{region:action.region}:{})},observed,step,deadline);
-      return this.observe({screenshot:true,tree:true});
+      return this.observe({screenshot:true,tree:true},deadline);
     }
     if(action.type==='wait'){this.assertBudget(deadline);this.actions++;await this.collector.action('wait_started',{caseId:this.caseId,caseStepId:step.id,milliseconds:action.milliseconds});await pause(action.milliseconds,undefined,{signal:this.signal});return this.observe({screenshot:true,tree:true});}
     if (action.type === 'observe') return this.observe({screenshot: action.screenshot, tree: action.tree});
@@ -513,7 +534,7 @@ export class CaseExecutor {
     }
 
     if(action.type==='scroll_to'){
-      const end=Date.now()+Math.min(action.timeoutMs,Math.max(0,deadline-Date.now())),completeTree=locatorNeedsCompleteTree(action.selector)||Boolean(action.container&&locatorNeedsCompleteTree(action.container));let observation:Observation|undefined;
+      const end=Date.now()+Math.min(action.timeoutMs,Math.max(0,deadline-Date.now())),completeTree=locatorNeedsCompleteTree(action.selector)||Boolean(action.container&&locatorNeedsCompleteTree(action.container));let observation=reusableLocatorObservation(current,{appId:this.spec.appId,completeTree})?current:undefined;
       let swipes=0;
       for(;;){
         observation=observation??await this.observe({screenshot:false,tree:true,completeTree},end);
@@ -536,7 +557,7 @@ export class CaseExecutor {
       }
     }
     if(action.type==='set_checked'){
-      const end=Math.min(deadline,Date.now()+action.timeoutMs),target=await waitForLocator(()=>this.observe({screenshot:false,tree:true,completeTree:locatorNeedsCompleteTree(action.selector)}),action.selector,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});
+      const end=Math.min(deadline,Date.now()+action.timeoutMs),target=await this.resolveActionTarget(action.selector,step,end);
       if((target.element.checkable!==true&&!['checkbox','switch','radio'].includes(target.element.role??''))||typeof target.element.checked!=='boolean')throw new ActionRejectedError('The native element does not expose checked state');
       if(target.element.checked===action.checked)return target.observation;
       await this.dispatch({type:'tap',observationId:target.observation.id,elementId:target.element.id},target.observation,step,end);
@@ -551,25 +572,28 @@ export class CaseExecutor {
     }
     if(action.type==='press'){
       const observed=await this.observe({screenshot:false,tree:true});if(observed.appId!==this.spec.appId)throw new ActionRejectedError('Keyboard input belongs to another foreground App');
-      await this.dispatch({type:'press',observationId:observed.id,key:action.key},observed,step,deadline);return this.observe({screenshot:true,tree:true});
+      await this.dispatch({type:'press',observationId:observed.id,key:action.key},observed,step,deadline);return this.observe({screenshot:false,tree:true},deadline);
     }
     if(action.type==='pinch'||action.type==='drag'){
       const end=Math.min(deadline,Date.now()+action.timeoutMs);
-      const from=await waitForLocator(()=>this.observe({screenshot:false,tree:true,completeTree:locatorNeedsCompleteTree(action.selector)}),action.selector,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});
-      if(action.type==='pinch'){await this.dispatch({type:'pinch',observationId:from.observation.id,elementId:from.element.id,scale:action.scale,durationMs:action.durationMs},from.observation,step,end);}
-      else{const to=await waitForLocator(()=>this.observe({screenshot:false,tree:true,completeTree:locatorNeedsCompleteTree(action.target)}),action.target,{timeoutMs:Math.max(0,end-Date.now()),actionable:true,appId:this.spec.appId});const source=resolveFresh(from.element,from.observation,to.observation);if(source.id===to.element.id)throw new ActionRejectedError('Drag requires a distinct destination');await this.dispatch({type:'drag',observationId:to.observation.id,elementId:source.id,targetId:to.element.id,durationMs:action.durationMs},to.observation,step,end);}
-      return this.observe({screenshot:true,tree:true});
+      if(action.type==='pinch'){
+        const from=await this.resolveActionTarget(action.selector,step,end,current);await this.dispatch({type:'pinch',observationId:from.observation.id,elementId:from.element.id,scale:action.scale,durationMs:action.durationMs},from.observation,step,end);
+      }else{
+        const targets=await this.resolveActionTargets([action.selector,action.target],step,end,current),[source,target]=targets.elements;
+        if(source!.id===target!.id)throw new ActionRejectedError('Drag requires a distinct destination');
+        await this.dispatch({type:'drag',observationId:targets.observation.id,elementId:source!.id,targetId:target!.id,durationMs:action.durationMs},targets.observation,step,end);
+      }
+      return this.observe({screenshot:false,tree:true},end);
     }
-    if(action.type==='wait_for')return waitForLocatorState(()=>this.observe({screenshot:false,tree:true,completeTree:action.state==='hidden'||action.state==='detached'||locatorNeedsCompleteTree(action.selector)}),action.selector,{state:action.state,timeoutMs:Math.min(action.timeoutMs,Math.max(0,deadline-Date.now())),appId:this.spec.appId,cancelled:()=>this.signal.aborted});
+    if(action.type==='wait_for'){
+      const end=Math.min(deadline,Date.now()+action.timeoutMs);
+      return waitForLocatorState(()=>this.observe({screenshot:false,tree:true,completeTree:action.state==='hidden'||action.state==='detached'||locatorNeedsCompleteTree(action.selector)},end),action.selector,{state:action.state,timeoutMs:Math.max(0,end-Date.now()),appId:this.spec.appId,cancelled:()=>this.signal.aborted});
+    }
     if (['tap', 'fill', 'fill_secret', 'long_press', 'double_tap'].includes(action.type)) {
       const targetAction = action as Extract<typeof action, {selector: unknown; timeoutMs: number}>;
       const end=Math.min(deadline,Date.now()+targetAction.timeoutMs);let initial=current;
       while(true){
-        const target = await waitForLocator(
-          () => this.observe({screenshot: false, tree: true,completeTree:locatorNeedsCompleteTree(targetAction.selector)}),
-          targetAction.selector,
-          {timeoutMs: Math.max(0,end-Date.now()), actionable: true, appId: this.spec.appId, initialObservation: initial},
-        );
+        const target = await this.resolveActionTarget(targetAction.selector,step,end,initial,action.type!=='fill_secret');
         if(action.type==='fill_secret'&&target.element.password!==true)throw new ActionRejectedError('Secrets may only be filled into a platform-confirmed password field');
         if(action.type==='fill_secret'&&(this.spec.captureVideo||this.spec.captureNetwork))throw new ActionRejectedError('Secret input cannot run while video, log or network recording is enabled');
         const secret=action.type==='fill_secret'?this.secretResolver(action.secretName):undefined;
@@ -591,7 +615,9 @@ export class CaseExecutor {
           initial=undefined;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});continue;
         }
         if(action.type==='fill_secret')this.collector.warn('Secret fill was acknowledged by the platform without reading the secret value back');
-        return this.observe({screenshot: true, tree: true});
+        // Semantic input is confirmed from native state. Pixel evidence is acquired
+        // separately by visual actions/checks, which keep their own strict budget.
+        return this.observe({screenshot: false, tree: true},end);
       }
     }
 
@@ -673,13 +699,13 @@ export class CaseExecutor {
         }catch(error){results.push({...base,verdict:'inconclusive',reason:error instanceof Error?error.message:String(error)});}
       } else if(check.kind==='visual'&&check.timeoutMs!==undefined){
         const end=Math.min(deadline,Date.now()+check.timeoutMs);let result:CheckResult;
-        while(true){current=await this.observe({screenshot:true,tree:true});result=await this.reviewObservation(check,current,Math.min(deadline,end));if(result.verdict==='passed'||Date.now()>=end)break;await pause(Math.min(check.pollIntervalMs??3000,Math.max(0,end-Date.now())),undefined,{signal:this.signal});}
+        while(true){current=await this.observe({screenshot:true,tree:true},Math.min(deadline,end));result=await this.reviewObservation(check,current,Math.min(deadline,end));if(result.verdict==='passed'||Date.now()>=end)break;await pause(Math.min(check.pollIntervalMs??3000,Math.max(0,end-Date.now())),undefined,{signal:this.signal});}
         results.push(result);
       } else if(check.kind==='visual'){
         results.push(await this.reviewObservation(check,visualObservation,deadline));
       } else if(check.kind==='ui_locator'&&(check.timeoutMs??0)>0){
         const end=Math.min(deadline,Date.now()+check.timeoutMs!);let result:CheckResult;
-        while(true){result=this.verdicts.evaluate(check,current,network);if(result.verdict==='passed'||Date.now()>=end)break;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});if(Date.now()>=end)break;current=await this.observe({screenshot:false,tree:true,completeTree:checkNeedsCompleteTree(check)||result.verdict==='inconclusive'});}
+        while(true){result=this.verdicts.evaluate(check,current,network);if(result.verdict==='passed'||Date.now()>=end)break;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});if(Date.now()>=end)break;current=await this.observe({screenshot:false,tree:true,completeTree:checkNeedsCompleteTree(check)||result.verdict==='inconclusive'},Math.min(deadline,end));}
         results.push(result);
       } else results.push(this.verdicts.evaluate(check,current,network));
     }
@@ -806,7 +832,7 @@ export class CaseExecutor {
           const checkpoints = testCase.checks.filter(check => check.phase === 'after_step' && check.afterStepId === step.id);
           if (checkpoints.length) current=(await this.evaluateChecks(checkpoints,current,checkResults,deadline)).observation;
         }
-        current = await this.observe({screenshot: true, tree: true});
+        current = await this.observe({screenshot: false, tree: true});
         current=(await this.evaluateChecks(testCase.checks.filter(check => check.phase === 'final'),current,checkResults,deadline)).observation;
       }
       this.caseBudget.check();

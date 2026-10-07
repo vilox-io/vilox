@@ -10,7 +10,7 @@ export type AppLogCapture=z.infer<typeof AppLogResult>;
 
 const nonnegative=z.number().int().nonnegative();
 export const AppLogResult=z.object({
- appId:z.string().min(1),pid:z.number().int().positive(),source:z.enum(['android-logcat','ios-log-show','ios-log-stream','harmony-hilog']),mode:z.enum(['recent','follow']).optional(),captureId:AppLogCaptureId.optional(),durationMs:z.number().int().min(1000).max(120000).optional(),
+ appId:z.string().min(1),pid:z.number().int().positive(),source:z.enum(['android-logcat','ios-log-show','ios-log-stream','ios-coredevice-console','harmony-hilog']),mode:z.enum(['recent','follow']).optional(),captureId:AppLogCaptureId.optional(),durationMs:z.number().int().min(1000).max(120000).optional(),
  startedAt:z.iso.datetime(),endedAt:z.iso.datetime(),endReason:z.enum(['limit','source-exit','duration']),
  entries:z.array(z.object({timestamp:z.string().min(1),pid:z.number().int().positive(),text:z.string()}).strict()).max(1000),
  bytes:nonnegative.max(262144),sha256:z.string().regex(/^[a-f0-9]{64}$/),truncated:z.boolean(),

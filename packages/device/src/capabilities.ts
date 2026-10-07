@@ -1,6 +1,10 @@
 import type {Device} from './contracts.js';
+import {harmonyScreenConfigured} from './harmony-screen.js';
 export function deviceCapabilities(device:Device){
  const ready=device.status==='device',android=device.platform==='android';
- const recording={available:ready,format:'video/mp4',audio:false,mode:android?'native':device.platform==='ios'?'continuous':'snapshot',source:android?'android-screenrecord':device.platform==='ios'?'ios-wda-mjpeg':'harmony-uitest-snapshot',conditions:android?['Native recording automatically continues in segments of up to 180 seconds']:['Requires FFmpeg with libx264',...(device.platform==='harmony'?['Snapshot sampling is not high-frame-rate video']:['Requires the authenticated WDA frame stream'])]};
- return{tree:ready,screenshot:ready,actions:ready,recording,webview:android&&ready,systemWindows:android&&ready,reason:ready?'Platform implementation is available; doctor and operation conditions describe native setup':`${device.platform} / ${device.kind} requires native setup`};
+ const signed=harmonyScreenConfigured(),harmonySource=signed?'harmony-testkit-screen':'harmony-uitest-snapshot',harmonyMode=signed?'continuous':'snapshot';
+ const conditions=android?['Requires the bundled scrcpy 3.3.3 server, local TCP ADB and FFmpeg H.264/MJPEG support; no input or settings channel']:device.platform==='ios'?['Requires the authenticated WDA frame stream']:signed?['Requires the explicitly selected, signed and installed Vela TestKit runner; no fallback on startup failure','Read-only native PNG capture; device-dependent cadence, no guaranteed frame rate']:['Bounded official UiTest screenshot sampling; no native stream is configured'];
+ const recording={available:ready,format:'video/mp4',audio:false,mode:android?'native':device.platform==='ios'?'continuous':harmonyMode,source:android?'android-screenrecord':device.platform==='ios'?'ios-wda-mjpeg':harmonySource,conditions:android?['Native recording automatically continues in segments of up to 180 seconds']:['Requires FFmpeg with libx264',...conditions]};
+ const frames={available:ready,mode:device.platform==='harmony'?harmonyMode:'continuous',source:android?'android-scrcpy-h264':device.platform==='ios'?'ios-wda-mjpeg':harmonySource,conditions};
+ return{tree:ready,screenshot:ready,actions:ready,recording,frames,webview:android&&ready,systemWindows:android&&ready,reason:ready?'Platform implementation is available; doctor and operation conditions describe native setup':`${device.platform} / ${device.kind} requires native setup`};
 }

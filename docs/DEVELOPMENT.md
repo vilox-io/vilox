@@ -131,12 +131,12 @@ git diff --check
 
 ## 公开发布门槛
 
-ARTEMIS 与 WebDriverAgent 的固定来源、许可证、哈希和 Vela 改动说明已纳入
-仓库与 staging 校验。Android collector revision 27 替换了 socket 传输，但
-`TreeService` 和文本归一化仍保留历史演化代码；需继续逐段核实来源或取得所有者
-授权，不能据此宣称当前源码已满足公开分发条件。导出源码快照只能隔离旧 Git
-历史，不能自动解决保留代码的来源。公开二进制还需发行签名；开发 keystore 和
-模拟器验收不证明公开发行已完成。
+ARTEMIS、WebDriverAgent 和 scrcpy 的固定来源、许可证、哈希与 Vela 改动说明
+纳入仓库和 staging 校验。Android collector revision 35 已使用公开 Android API
+完整替换原服务与文本归一化实现，当前实现见 android-helper/PROVENANCE.md。
+分发包不包含 Git 历史、开发 keystore 或真机私有签名产物。历史源码仍保留在原
+Git 仓库中；当前实现替换不代表对历史仓库作出权利认证。公开二进制仍需发行签名，
+本地开发签名与验收成功不能替代签名和公证。
 
 
 ## 当前底座验收入口
@@ -160,7 +160,7 @@ iOS 原生产物的构建清单需声明 `authenticated-loopback-mjpeg`，模拟
 
 系统操作示例：`{"operation":"logs.read","deviceId":"emulator-5560","appId":"dev.vela.demo","options":{"seconds":5}}`。可用性必须查看 operation catalog；不要从平台名称推断所有能力可用。
 
-本轮实施与三端证据保存在 `output/implementation-20261004/`；该目录是本地验收输出，不是公开发行内容。上游对比固定版本见 `output/competitive-review-20261004/`。`android-helper/PROVENANCE.md` 的来源与发行决策仍需单独解决。
+2026-10-04 历史实施与三端证据保存在 `output/implementation-20261004/`；该目录是本地验收输出，不是公开发行内容。上游对比固定版本见 `output/competitive-review-20261004/`。当时未完成的 Helper 来源替换已在下文“独立交付与真实模型验收”完成，当前来源见 `android-helper/PROVENANCE.md`。
 
 ## 当前三端完整验收（2026-10-05）
 
@@ -192,7 +192,7 @@ npm run test:device -- \
 
 App 身份不再以版本号冒充内容证明：Android 校验全部安装 APK/split APK；iOS 模拟器覆盖完整 bundle，包括 debug dylib、framework 和资源。模拟器实际运行验证了这些身份读取；split APK 集的变更与拒绝语义由受控传输回归验证，尚未安装真实 split App 做设备验收。Harmony 本机读取安装 HAP 被系统拒绝，iOS 真机也没有当前内容证明；两者严格回放明确不可用，正常 UI 测试不受影响。
 
-此前原生截图与语义证据保留在 `output/native-observation-20261005/`，其延迟数据对应当时的 Demo 构建，不与本轮 80 行列表场景混作同一基线。真机目前离线；真实模型任务成功率、复杂业务 App、Android 高频流、Harmony 常驻观察和公开分发来源审核仍需独立完成。三端显式网络与媒体扩展见 2026-10-06 记录。
+此前原生截图与语义证据保留在 `output/native-observation-20261005/`，其延迟数据对应当时的 Demo 构建，不与本轮 80 行列表场景混作同一基线。该历史轮次真机离线；后续三真机、真实模型、原生帧源及来源替换的结果见 2026-10-06 记录。复杂业务 App 和长期性能仍须独立验证。
 
 测试预算：Project 保存默认 `caseTimeoutMs`（600000）和 `caseMaxActions`（40）；authoring 的顶层 `caseTimeoutMs` 可以覆盖用例时限。`suiteTimeoutMs` 可选且默认不设置。RunSpec 只保存解析后的当前合同，不保留旧的 `timeoutMs` / `maxActions` 字段。`allocationTimeoutMs`、`setupTimeoutMs`、`cleanupTimeoutMs` 分别限制设备获取、原生准备和清理等待；用户 fixture 的 `teardownTimeoutMs` 独立计算。Service、CLI 和 MCP 使用同名字段。每个 case 与每次重试都会重置时间和动作预算；显式 suite 超时停止剩余 case，但不释放仍在执行的原生工作。
 
@@ -336,3 +336,119 @@ verification 按设备操作目录执行剪贴板用例；iOS 真机/Harmony 的
 父审查覆盖最终 native/Device/Wright、CLI/MCP、Demo 认证、验收脚本和清理合同；发现的过宽冷恢复认证已撤掉，点击后观察的验收误判已修复并在 Android 真机实际覆盖。最新 Node 合同 141/141（含 TS/全部包编译，未增加测试数量），日志为 `contracts-delivery.log`；Go 网络合同通过见 `network-contracts-final.log`。全部修改的 MJS 语法、报告 artifact 大小/sha256 和最终 diff 检查通过，原始失败及续跑证据保留。
 
 grounding/watch 使用显式 scripted fixture，不证明真实模型准确率。当前结论覆盖这三台真机的统一 Demo；真实业务包、真实模型成功率/误判率、长期稳定性、高频采集、干净机器接入及公开来源授权仍未由本轮验证。Harmony 保留低频采样、三端无音频，iOS 真机/Harmony 缺少强安装内容身份时严格回放仍不可用。
+
+### 独立交付与真实模型验收（2026-10-06）
+
+本轮以 `a7333ba6` 为基线，使用上述三台真机与统一 Demo，替换 Helper 服务实现并补齐原生媒体、iOS 剪贴板和独立 PB 导入。当前源码和分发包不寻找内部工具安装目录，不加载旧测试项目或其 protoc/Python 模块。Helper 35 的生命周期、观察、目标复核和输入来自 Vela 的公开 Android API 实现；保留授权明确的 ARTEMIS 采集器。来源记录见 `android-helper/PROVENANCE.md` 和 Device NOTICE；旧 Git 历史未重写。
+
+| 验收范围 | 结果及证据 |
+| --- | --- |
+| Helper 安装身份 | vivo 与 Android 模拟器安装 APK 的实际字节均与当前产物一致：`ab204cad8eb324d8f01758f0247b118f7de02ebae368b6897f8697b1b5dcc1f4`；开发签名，不是正式发布签名 |
+| 原生端口 | `output/closure-native-ports-delivery/run-qxCzCe/`：5/5；三端时间窗、Android 播放 PCM、iOS 真机剪贴板读取及原 App 恢复；FFmpeg 归属记录的 command 为显式 `/opt/homebrew/bin/ffmpeg`，所有 capture/decoder 关闭 |
+| 媒体与取消 | `output/closure-media-physical/run-1z7ovh/`：两轮录像/时间窗共存 6/6，三端同时取消后清理完整；ffprobe 解码 Android 184 帧/27.9754 秒、iOS 330 帧/33.6 秒、Harmony 21 帧/87.52 秒。未重复上一轮 Android 190 秒验收 |
+| 真实模型智能 | `output/closure-real-intelligence/run-Gr4Nk0/intelligence.json`：OpenAI Responses / gpt-6.1-sol / high；四任务 × 三真机，12/12 与预声明 truth 一致；9 正例通过、3 错误期望正确失败，误通过/误失败/无法判定均为 0；无测试重试，agent cache off |
+| 模型用量 | 同评测：161217 ms、37 次调用、408228 input tokens / 4185 output tokens；未配置价格，不计算费用。`ground-truth.json` 在运行前生成；规划提交、视觉点击、结构化查询、独立正反检查均使用真实供应商响应，代码断言验证最终 Demo 状态 |
+| 无缓存独立安装 | `output/closure-package-install-delivery.json`：四个 tgz 在仓库外、空 npm 缓存、显式公开 registry 安装；公开导入与 CLI 测试收集通过；拒绝签名凭据、真机 Runner 和 output 进入包。仍是当前 Mac 上的验证，不等于另一台全新机器 |
+| 实际桌面包 | `build/desktop/mac-arm64/Vela.app`；`output/closure-desktop-package-final.json` 的五项检查通过；实际 GUI 空工作区启动、报告空页、三端真实模型报告、类别筛选、反例断言及截图关联通过，均正常退出；`output/closure-desktop-gui.json`。macOS arm64 未签名开发包 |
+| PB 独立编译 | Go 回归验证 Vela 编译完整导入图，冻结后删除源文件仍可解析 transitive/Any，拒绝覆盖目标；`output/closure-network-delivery.log`。`protocol.local-bapis` 必须显式给出干净 bapis 的 sourceRoot；所提供调研目录缺少完整 bapis 子模块，因此未声称实际业务全量导入通过 |
+| 合同与构建 | Node 关键合同 144/144、最后模型合同 13/13、TS/Web/网络构建及 Go 检查通过；`output/closure-contracts-delivery-2.log`、`closure-model-contracts-final.log`、`closure-build-final.log`、`closure-network-delivery.log`；441 锁定依赖及 8 固定来源文件检查通过，见 `closure-licenses-final.log` |
+
+真实模型评测的 runtime 为 `0a94fc10426f8985da8adc7a6d0d68ecdba87108dea43eac95b6691a6194333b`。之后仅让 Android 解码器使用已有 `VELA_FFMPEG_PATH` 显式配置；最终原生端口与桌面构建包含该更改，原生验收 runtime 为 `bade143dafa74c7c460e422b3bab0897d9fcd274a3dad62e1985d8dea40fad38`。模型评测不冒充修改后同一次运行，规划/actor/reviewer 代码在最终原生复验期间未改动。凭据仅从配置的 apiKeyEnv 提供，产品不会发现其他工具的账号配置。
+
+原始失败保留：真实模型 `run-9i8khQ` 的错误凭据/准备问题、`run-IRoSgL` 的 JSON mode 输入要求、`run-XrBLq1` 的单帧检查点试图证明过去动作。后两项已分别修复 transport 输入及规划合同，再得到上述 12 项正确判定。原生 `run-ZwkEhi` 的音频元数据解析导致宿主退出；修复 audio-only 元数据及提前观察流异常后正常通过。该崩溃产生的三个旧租约只在用户授权并保留失败及不完整 Driver 清理凭据后释放，见 `output/closure-native-ports-physical/run-ZwkEhi/operator-release.json`；不伪造旧会话 cleanup complete。最终 `run-keVIU2` 的 Android 锁屏两项仍保留 inconclusive，用户解锁后的 `run-qxCzCe` 才是完整 5/5。
+
+父审查检查了最终 Helper 回调归属、原生 PID/文件/decoder 归属与恢复、iOS App 还原、PB 编译/冻结/消费、模型上下文及真实产物内容。发现的问题已在本轮修复并复验，最终 diff 检查通过。桌面正常退出后的服务 owner 文件、设备租约与 capture/decoder 状态在 `output/closure-final-resource-readback.json` 单独回读。
+
+本轮可交付当前支持能力的本地开发产物。Harmony 仍无连续高帧率和播放音频后端，当前官方 CLI 的 pinch、旋转、剪贴板仍不支持；iOS 真机/Harmony 没有强安装内容 hash 时不能严格跨运行回放。iOS 剪贴板写入未覆盖用户真机内容；Demo 的 12 项不是复杂业务 App、长任务或七个上游的同条件公开 benchmark。真机 iOS 需要用户自己的签名 WDA，SDK/FFmpeg 等平台前提仍须准备；正式签名、公证、公开发布及全局已安装插件升级不属于本轮已完成证据。
+
+### 最终同构建三真机与交付验收（2026-10-06）
+
+最终运行时为 `4198e46a6d5307037aef98548350c0fe75b436f8b14bd088e38c273488297490`。
+下列 UI、真实模型、媒体、原生端口、网络和实际桌面包使用同一套冻结的可执行
+产物；运行期间没有重建或替换 dist、Helper、WDA 和原生 staging。源码基线仍为
+`main / a7333ba6`，本任务修改未提交。证据根为 `output/parity-native-20261006/`，
+下表路径均相对此目录；此前各节结果保留为历史轮次。
+
+| 验收范围 | 最终实际结果与证据 |
+| --- | --- |
+| 三真机 UI 与完整范围 | 36/36，无测试重试；CLI 三端完整原生范围、14 个代码用例收集、19 个 MCP 工具、三份报告导出/hash 核验；`physical-ui-capture-barrier-clear/run-URN6fe/acceptance.json` |
+| 增量、弹窗、取消与复用 | 三端 delta 重建后的 elementId 可执行一次受保护点击；弹窗遮挡在 native dispatch 前拒绝；同时取消、用户 teardown、原生清理和复用 3/3 通过；同上 acceptance 的全部 phase |
+| 真实模型智能 | OpenAI Responses / gpt-6.1-sol / high；四任务 × 三真机，12/12 与预声明 truth 一致，9 正例通过、3 错误期望正确失败，误通过/误失败/无法判定均为 0；retries=0、agent cache off；`physical-intelligence-capture-barrier-reviewed/run-XDLms8/intelligence.json` |
+| 模型用量 | 131052 ms、37 次调用、415075 input tokens / 4133 output tokens；未提供价格，不计算费用。规划提交、视觉点击、结构化查询、独立正反检查使用真实模型响应，代码断言独立回读 Demo 状态；同评测的 `ground-truth.json` 在运行前生成 |
+| 录像、时间窗与取消 | 两轮共存 6/6，ffprobe 实际解码：Android 176 帧/24.008144 秒/1080×2400，iOS 305 帧/31.36 秒/1170×2532，Harmony 70 帧/21.6 秒/1260×2720；三端取消后的代码/原生清理 complete；`physical-media-capture-barrier-reviewed/run-4pt6Gr/`。未重复上一轮 Android 190 秒续段 |
+| 原生能力 | 7/7；三端连续帧来源、Android 设备播放 PCM、iPhone 显式前台剪贴板读取/原 App 恢复、鸿蒙声明权限只读回读、iPhone 显式重启 stdout；`physical-native-capture-barrier-reviewed/run-Ser5NO/acceptance.json` |
+| UI 与真实协议 | 三真机 3/3；真实 HTTP Mock 命中、响应字段、请求数=1 和 UI 回读同时成立；iPhone 一次性缓存凭据已删除且未进入证据；`physical-network-capture-barrier-reviewed/run-AgDP9X/network.json`、`proxy-cleanup.json` |
+| 独立安装 | 四个 tgz 在仓库外、空 npm 缓存、公开 registry 安装；公开导入、CLI 收集/服务启动、启动后原生资源解析、包内 iPhone 构建源码与 Harmony prepare 通过；`packages-capture-barrier-reviewed.json`。最终归档与 SHA-256 为 `delivery-reviewed-packages.json` / `delivery-reviewed-packages/` |
+| 实际桌面交付 | `desktop-capture-barrier-reviewed/mac-arm64/Vela.app` 的五项包验收通过；实际 GUI 显示本轮三平台报告与反例截图，前一失败工作区的不确定结果及类别筛选也已核验，两次均正常退出；`desktop-capture-barrier-reviewed.json`、`desktop-real-gui-final.json`、`desktop-real-gui-reviewed.json`。桌面 runtime 与上述设备 runtime 完全一致 |
+| 构建与合同 | TS/全部包编译通过、关键合同 116/116；`build-capture-barrier-reviewed.log`、`contracts-capture-barrier-reviewed.log`。最终 14 个修改过的 MJS/CJS 语法及八个关键源码 hash 无漂移，见 `final-source-syntax.json`；441 依赖/8 固定来源检查保留于 `licenses-semantic-readiness.log` |
+
+真实模型复验发现过鸿蒙首张图像仍是启动画面、UI 树已进入表单的时序错误。
+修复位于同一原生 TestKit 源：在截图开始前绑定请求编号，`captureFresh` 只接受
+请求编号或后续请求的帧。在途旧帧仍可供录像使用，不能满足读取新 UI 树后的
+截图请求；Device 队列、源 lease 和前后树一致性校验均保留。没有固定 sleep、
+放宽断言、旧图补齐或切换 CLI 截图。原生 producer、帧解析、pool、session、
+Harmony observation 与 Wright 视觉检查路径的最终源码审查及原生产物身份见
+`reviewed-source-capture-barrier.json`。三次冷启动首图实际查看一致，见
+`harmony-capture-barrier-proof/run-mZHnNz/acceptance.json`；最终三端真实模型复验
+才是上述 12/12 的证据。
+
+原始失败保留：`physical-intelligence-semantic-readiness/run-WhMUgX` 的旧凭据 401，
+`physical-intelligence-current-auth/run-3S4Va6` 的过时图像，以及
+`physical-intelligence-capture-barrier/run-wwOLgx` 的 iPhone 锁屏，均未改写为成功。
+`physical-ui-capture-barrier/run-nQWKFR` 的前台确认失败，经原生截图证明为 iOS
+Beta 更新提示；后续提示消失，Demo 前台身份重新确认，见
+`ios-foreground-diagnostic/`，然后完整重跑整条 UI 链。模型凭据仅在验收启动器
+子进程的显式 apiKeyEnv 中提供，不写入项目或交付包；产品仍不读取其他工具账号。
+
+全部最终工作区 session 资源清空，原生进程/capture 关闭，三真机机器租约不存在，
+Android reverse 与 Harmony fport 清空，原外部 ADB forward
+`emulator-5560 tcp:19877 tcp:19820` 保留。临时 `dev.vela.helper` 已按此前授权卸载，
+Demo 安装身份/数据保留，原 `/data/local/tmp/agent.so` SHA-256 仍为
+`950df1c67e0e611808c05a6f85589e93488278a5e4e20b6573665b247fe2da27`；回执为
+`helper-lifecycle/receipt.json`。全证据目录 42 个工作区的只读回读见
+`final-resource-readback.json`：历史 `physical-ui-complete/run-NwtzyY` 仍保留一个
+缺少完整 Driver 清理凭据的失败记录及已退出 owner 文件，不能标作 cleanup complete；
+该记录不占用当前机器租约，最终工作区不含这项未证实状态。
+
+当前可交付本地开发安装包，不能据此标记正式公开发行或全面替代七个上游。
+只读正式分发检查 `production-readiness-reviewed.json` 明确缺少发行方 Android key、
+Developer ID 和 notarytool profile，且源码未提交；未向 Apple 或 npm 发布。
+Harmony 连续 PNG 的帧率仍取决于设备，iOS/Harmony 缺少播放音频后端；官方 Harmony
+CLI 未提供的 pinch/旋转/剪贴板明确不可用。iPhone/Harmony 无强安装内容身份时
+严格跨运行回放仍不可用。复杂业务 App、长任务、跨主机接入、长期稳定性和七个
+上游的同条件性能对照未由统一 Demo 的通过结果证明。
+
+### 独立安装与正式分发
+
+唯一交付入口为 `scripts/release.mjs`：
+
+- `npm run release:check`：只读检查正式签名准备情况，不生成密钥、不导入证书、
+  不提交公证、不发布。缺少条件返回退出码 2。
+- `npm run release:candidate`：构建当前 Helper、Simulator Runner 和产品；
+  将经过来源/字节检查的原生资源及 iPhone 构建源码装入包，在仓库外的空缓存
+  项目安装实际交付的四个 tgz，验证 CLI 服务启动后仍能解析全部包内资源。
+  验证桌面 ASAR 的真实 CLI 服务和资源，生成 App zip、SBOM、哈希与交付清单。
+- `npm run release:mac`：对已提交的最终源码使用发行方 Android key；
+  要求本机 Developer ID Application 和既有 notarytool keychain profile，
+  经 hardened runtime 签名、公证、staple 验证及 Gatekeeper 检查后才标记
+  `production-verified`。调用该命令会向 Apple 提交公证，不会 npm publish、
+  上传 GitHub Release 或推送 Git。
+
+交付目录为 `build/delivery/<version>-<mode>-<id>/`。`delivery.json` 记录
+源码 HEAD/dirty、实际桌面 runtimeId、原生 Helper 版本/证书指纹、包验收、
+构建步骤及每个产物哈希；开发包明确标记 `candidate-verified`。原生 Helper
+自身的版本独立于 npm 产品版本，清单读取实际 Android manifest，不硬编码为产品版本。
+
+正式签名配置为 `VELA_MAC_SIGN_IDENTITY`、`APPLE_KEYCHAIN_PROFILE`（可选
+`APPLE_KEYCHAIN`），以及 `VELA_ANDROID_RELEASE_KEYSTORE`、
+`VELA_ANDROID_RELEASE_ALIAS`、`VELA_ANDROID_STORE_PASSWORD`、
+`VELA_ANDROID_KEY_PASSWORD`。密码只以环境引用传给 apksigner，不写入参数、
+报告或发布包；脚本不创建发行密钥，也不导入未知证书。正式签名缺失不能
+退回开发签名，公证/Gatekeeper 失败不能标记交付完成。
+
+安装后的 `vela setup ios` 从 Device 包内的固定来源构建，在临时目录完成后
+才替换已有的 Vela 生成产物。目标的产品清单及字节必须仍匹配；不覆盖未知
+目录。默认真机输出为当前用户 `~/.vela/ios-wda/physical`，三个产品入口共用。
+`--provision` 必须由调用方显式给出。模拟器重建可用
+`vela setup ios --simulator --output NEW_DIRECTORY`；后续执行需要显式设置
+该输出的 `VELA_IOS_WDA_ROOT`，不改动安装包本身。

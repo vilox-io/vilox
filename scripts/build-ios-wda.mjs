@@ -1,19 +1,99 @@
 import {createHash} from 'node:crypto';
 import {brandIosRunner} from './brand-ios-runner.mjs';
-import {execFile} from 'node:child_process';import {promisify,parseArgs} from 'node:util';import {mkdir,readdir,cp,writeFile,readFile,rm,lstat} from 'node:fs/promises';import path from 'node:path';import {fileURLToPath} from 'node:url';
-const exec=promisify(execFile),root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..'),{values:v}=parseArgs({options:{device:{type:'string'},team:{type:'string'},'bundle-id':{type:'string'},provision:{type:'boolean'}}});
-const physical=!!v.device,kind=physical?'physical':'simulator';if(physical&&(!/^[A-Za-z0-9-]+$/.test(v.device)||!/^[A-Z0-9]{10}$/.test(v.team??'')))throw Error('Physical build requires --device UDID --team TEAM_ID');
-const work=path.join(root,'outputs','ios-wda-build',kind);await rm(work,{recursive:true,force:true});await mkdir(work,{recursive:true});
-const args=['build-for-testing','-project',path.join(root,'vendor/WebDriverAgent/WebDriverAgent.xcodeproj'),'-scheme','WebDriverAgentRunner','-destination',physical?`id=${v.device}`:'generic/platform=iOS Simulator','-derivedDataPath',work,'-quiet','IPHONEOS_DEPLOYMENT_TARGET=17.0'];
-if(physical){const bundle=v['bundle-id']??`dev.vela.${v.team.toLowerCase()}.WebDriverAgentRunner`;if(!/^[A-Za-z0-9.-]+$/.test(bundle))throw Error('Invalid WDA bundle ID base');const config=path.join(work,'Signing.xcconfig');await writeFile(config,`DEVELOPMENT_TEAM = ${v.team}\nCODE_SIGN_STYLE = Automatic\nCODE_SIGNING_ALLOWED = YES\nPRODUCT_BUNDLE_IDENTIFIER = ${bundle}\n`);args.push('-xcconfig',config);if(v.provision)args.push('-allowProvisioningUpdates','-allowProvisioningDeviceRegistration');}else args.push('CODE_SIGNING_ALLOWED=NO');
-await exec('xcodebuild',args,{maxBuffer:8*1024*1024,timeout:300000});const products=path.join(work,'Build/Products'),run=(await readdir(products)).find(n=>n.endsWith('.xctestrun'));if(!run)throw Error('Missing xctestrun');
-const target=path.join(root,'bin/ios-wda',kind);await rm(target,{recursive:true,force:true});await mkdir(target,{recursive:true});await cp(products,path.join(target,'Products'),{recursive:true,force:true});
-await brandIosRunner(path.join(target,'Products',physical?'Debug-iphoneos':'Debug-iphonesimulator','WebDriverAgentRunner-Runner.app'),path.join(root,'assets/brand/vela-run.png'),{physical});
+import {execFile} from 'node:child_process';
+import {promisify,parseArgs} from 'node:util';
+import {mkdir,readdir,cp,writeFile,readFile,rm,lstat,mkdtemp,rename} from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {fileURLToPath} from 'node:url';
+
+const exec=promisify(execFile),root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const {values:v}=parseArgs({options:{device:{type:'string'},team:{type:'string'},'bundle-id':{type:'string'},provision:{type:'boolean'},output:{type:'string'}}});
+const physical=!!v.device,kind=physical?'physical':'simulator';
+if(physical&&(!/^[A-Za-z0-9-]+$/.test(v.device)||!/^[A-Z0-9]{10}$/.test(v.team??'')))throw Error('Physical build requires --device UDID --team TEAM_ID');
+if(!physical&&(v.team||v['bundle-id']||v.provision))throw Error('Simulator builds cannot use device signing options');
+const output=path.resolve(v.output??path.join(root,'bin/ios-wda')),target=path.join(output,kind);
+const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
+const sameInventory=(a,b)=>JSON.stringify(Object.entries(a??{}).sort())===JSON.stringify(Object.entries(b??{}).sort());
+async function productInventory(directory){
+ const files={};
+ async function visit(current,relative='Products'){
+  for(const entry of await readdir(current,{withFileTypes:true})){
+   const file=path.join(current,entry.name),name=path.posix.join(relative,entry.name),info=await lstat(file);
+   if(info.isSymbolicLink())throw Error('WDA product contains a symlink: '+name);
+   if(info.isDirectory())await visit(file,name);
+   else if(info.isFile()){const bytes=await readFile(file);files[name]={bytes:bytes.length,sha256:sha256(bytes)};}
+   else throw Error('WDA product contains an unsupported entry: '+name);
+  }
+ }
+ await visit(directory);return files;
+}
 const sourceFiles={};
-async function hashSources(directory){for(const entry of await readdir(directory,{withFileTypes:true})){if(entry.name.startsWith('.')||entry.name==='build')continue;const file=path.join(directory,entry.name);if(entry.isDirectory())await hashSources(file);else if(entry.isFile())sourceFiles[path.relative(root,file)]=createHash('sha256').update(await readFile(file)).digest('hex');}}
+async function hashSources(directory){
+ for(const entry of await readdir(directory,{withFileTypes:true})){
+  if(entry.name.startsWith('.')||entry.name==='build')continue;
+  const file=path.join(directory,entry.name);
+  if(entry.isSymbolicLink())throw Error('WDA source contains a symlink');
+  if(entry.isDirectory())await hashSources(file);
+  else if(entry.isFile())sourceFiles[path.relative(root,file).split(path.sep).join('/')]=sha256(await readFile(file));
+ }
+}
 await hashSources(path.join(root,'vendor/WebDriverAgent'));
-for(const file of ['scripts/build-ios-wda.mjs','scripts/brand-ios-runner.mjs','assets/brand/vela-run.png'])sourceFiles[file]=createHash('sha256').update(await readFile(path.join(root,file))).digest('hex');
-const productFiles={};
-async function hashProducts(directory,relative='Products'){for(const entry of await readdir(directory,{withFileTypes:true})){const file=path.join(directory,entry.name),name=path.posix.join(relative,entry.name),info=await lstat(file);if(info.isSymbolicLink())throw Error('WDA product contains a symlink: '+name);if(info.isDirectory())await hashProducts(file,name);else if(info.isFile()){const bytes=await readFile(file);productFiles[name]={bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};}else throw Error('WDA product contains an unsupported entry: '+name);}}
-await hashProducts(path.join(target,'Products'));
-await writeFile(path.join(target,'manifest.json'),JSON.stringify({backend:'vela-vendored-wda',frameStream:'authenticated-loopback-mjpeg',sourceFiles,productFiles,upstreamCommit:(await readFile(path.join(root,'vendor/WebDriverAgent/UPSTREAM_COMMIT'),'utf8')).trim(),xctestrun:run,kind,...(physical?{team:v.team,deviceId:v.device}:{})},null,2)+'\n');console.log('Built '+kind+' Vela iOS control component');
+for(const file of ['scripts/build-ios-wda.mjs','scripts/brand-ios-runner.mjs','assets/brand/vela-run.png'])sourceFiles[file]=sha256(await readFile(path.join(root,file)));
+const upstreamCommit=(await readFile(path.join(root,'vendor/WebDriverAgent/UPSTREAM_COMMIT'),'utf8')).trim();
+const sourceManifest=await readFile(path.join(root,'source-manifest.json'),'utf8').then(JSON.parse,error=>{if(error.code!=='ENOENT')throw error;});
+if(sourceManifest&&(sourceManifest.upstreamCommit!==upstreamCommit||JSON.stringify(Object.entries(sourceManifest.sourceFiles??{}).sort())!==JSON.stringify(Object.entries(sourceFiles).sort())))throw Error('Packaged WDA build sources differ from their verified inventory');
+
+// Replace only products previously generated by this builder; never delete arbitrary output.
+let previousManifest;
+const existing=await lstat(target).catch(error=>{if(error.code!=='ENOENT')throw error;});
+if(existing){
+ const info=existing;
+ if(!info.isDirectory()||info.isSymbolicLink())throw Error('WDA output is not a regular directory');
+ previousManifest=JSON.parse(await readFile(path.join(target,'manifest.json'),'utf8'));
+ if(previousManifest.backend!=='vela-vendored-wda'||previousManifest.kind!==kind||(await readdir(target)).some(name=>!['Products','manifest.json'].includes(name)))throw Error('Refusing to replace output that is not owned by Vela');
+ if(!sameInventory(await productInventory(path.join(target,'Products')),previousManifest.productFiles))throw Error('WDA output differs from its generated inventory; replacement stopped');
+}
+
+const work=await mkdtemp(path.join(os.tmpdir(),'vela-wda-build-'));
+let staged,backup;
+try{
+ const args=['build-for-testing','-project',path.join(root,'vendor/WebDriverAgent/WebDriverAgent.xcodeproj'),'-scheme','WebDriverAgentRunner','-destination',physical?'id='+v.device:'generic/platform=iOS Simulator','-derivedDataPath',work,'-quiet','IPHONEOS_DEPLOYMENT_TARGET=17.0'];
+ if(physical){
+  const bundle=v['bundle-id']??'dev.vela.'+v.team.toLowerCase()+'.WebDriverAgentRunner';
+  if(!/^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)+$/.test(bundle))throw Error('Invalid WDA bundle ID base');
+  const config=path.join(work,'Signing.xcconfig');
+  await writeFile(config,'DEVELOPMENT_TEAM = '+v.team+'\nCODE_SIGN_STYLE = Automatic\nCODE_SIGNING_ALLOWED = YES\nPRODUCT_BUNDLE_IDENTIFIER = '+bundle+'\n');
+  args.push('-xcconfig',config);
+  if(v.provision)args.push('-allowProvisioningUpdates','-allowProvisioningDeviceRegistration');
+ }else args.push('CODE_SIGNING_ALLOWED=NO');
+ await exec('xcodebuild',args,{maxBuffer:16*1024*1024,timeout:300000});
+ const inputs={...sourceFiles};for(const name of Object.keys(sourceFiles))delete sourceFiles[name];
+ await hashSources(path.join(root,'vendor/WebDriverAgent'));
+ for(const file of ['scripts/build-ios-wda.mjs','scripts/brand-ios-runner.mjs','assets/brand/vela-run.png'])sourceFiles[file]=sha256(await readFile(path.join(root,file)));
+ if(JSON.stringify(Object.entries(inputs).sort())!==JSON.stringify(Object.entries(sourceFiles).sort()))throw Error('WDA sources changed during build; products were not published');
+ const products=path.join(work,'Build/Products'),runs=(await readdir(products)).filter(n=>n.endsWith('.xctestrun'));
+ if(runs.length!==1)throw Error('Expected exactly one xctestrun');
+ await mkdir(output,{recursive:true});
+ staged=await mkdtemp(path.join(output,'.'+kind+'-stage-'));
+ await cp(products,path.join(staged,'Products'),{recursive:true,force:false,errorOnExist:true});
+ await brandIosRunner(path.join(staged,'Products',physical?'Debug-iphoneos':'Debug-iphonesimulator','WebDriverAgentRunner-Runner.app'),path.join(root,'assets/brand/vela-run.png'),{physical});
+ const productFiles=await productInventory(path.join(staged,'Products'));
+ const manifest={backend:'vela-vendored-wda',frameStream:'authenticated-loopback-mjpeg',sourceFiles,productFiles,upstreamCommit,xctestrun:runs[0],kind,...(physical?{team:v.team,deviceId:v.device}:{})};
+ await writeFile(path.join(staged,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
+ if(previousManifest){
+  if(JSON.stringify(JSON.parse(await readFile(path.join(target,'manifest.json'),'utf8')))!==JSON.stringify(previousManifest)||!sameInventory(await productInventory(path.join(target,'Products')),previousManifest.productFiles))throw Error('WDA output changed during build; replacement stopped');
+  backup=await mkdtemp(path.join(output,'.'+kind+'-backup-'));
+  await rename(target,path.join(backup,kind));
+ }
+ try{await rename(staged,target);staged=undefined;}
+ catch(error){if(backup){await rename(path.join(backup,kind),target);await rm(backup,{recursive:true});backup=undefined;}throw error;}
+ if(backup){await rm(backup,{recursive:true});backup=undefined;}
+ await rm(work,{recursive:true});
+ console.log(JSON.stringify({kind,directory:target,upstreamCommit,provisioning:v.provision===true}));
+}catch(error){
+ if(staged)await rm(staged,{recursive:true});
+ await writeFile(path.join(work,'build-error.log'),String(error.stderr??error.stack??error)+'\n');
+ console.error('Vela iOS build did not complete. Diagnostics: '+path.join(work,'build-error.log'));
+ process.exitCode=1;
+}

@@ -1,4 +1,5 @@
 import {FrameSourcePool} from './frames.js';
+import {AndroidVideoFrameSource,androidAudioProbe} from './android-capture.js';
 import type {SystemRequest} from './system-operations.js';
 import {AndroidRecording} from './android-recording.js';
 import type {DeviceOwnership} from './native-process.js';
@@ -98,7 +99,8 @@ export class AndroidDriver implements Driver {
   private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private helperChecksLock=false;private frameSources=new FrameSourcePool();
   async prepare(){await this.assertUnlocked();await this.treeReader.read();}
   async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action)}
-  async system(request:SystemRequest){
+  async system(request:SystemRequest,signal?:AbortSignal){
+    if(request.operation==='audio.probe'){await this.assertUnlocked();return androidAudioProbe(this.device.id,this,this.ownership,request,signal);}
     if(request.operation==='permissions.read')return this.treeReader.permissions(request.appId,request.permission);
     if(request.operation!=='clipboard.read'&&request.operation!=='clipboard.write')throw new ActionRejectedError('Android system operation is unavailable in this driver');
     if(request.foreground!==true)throw new ActionRejectedError('Android clipboard requires explicit temporary Helper foreground permission');
@@ -274,8 +276,8 @@ export class AndroidDriver implements Driver {
     return{visibilityModel:tree?.visibilityModel,treeComplete:tree?.treeComplete===true&&!snapshot.error,treeScope:tree?.treeScope??'unknown',captureStartedAt:new Date(Date.now()-(performance.now()-started)).toISOString(),captureEndedAt:new Date().toISOString(),rotation,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),appId:focused,width,height,screenshot:png?.toString('base64'),tree:tree?.raw??'',treeFormat:tree?.format,treeSource:tree?.source,deviceSnapshotId:helper?.snapshotId,deviceCapturedAtMs:helper?.capturedAtMs,elements:tree?.elements??(tree?parseElements(tree.raw):[]),treeError:snapshot.error,treeErrorCode:snapshot.errorCode,warnings:tree?.warnings,timings};
   }
  async openFrameSource(){
-  const backend=await this.treeReader.screenshotBackend();
-  return this.frameSources.open(()=>new SnapshotFrameSource(this.device.id,backend==='accessibility'?'android-accessibility-snapshot':'android-screencap-snapshot',async()=>{const observation=await this.observe({screenshot:true,tree:false});if(!observation.screenshot)throw new ObservationUnavailableError('Screenshot changed during capture');return{bytes:Buffer.from(observation.screenshot,'base64'),mimeType:'image/png'};}));
+  await this.assertUnlocked();
+  return this.frameSources.open(()=>AndroidVideoFrameSource.open(this.device.id,this,this.ownership));
  }
   async act(input: Action, observed: Observation) {
     const action = ActionSchema.parse(input);

@@ -1,4 +1,4 @@
-import {ActionRejectedError,inside,scrollRect,targetRect} from '@vela/device/integration';
+import {ActionRejectedError,inside,isKeyboard,scrollRect,targetGeometry,targetRect} from '@vela/device/integration';
 import type {Action,Element,Observation} from '@vela/device/protocol';
 import {applicationElements,locateObservation,type LocatorExpression} from './locator.js';
 
@@ -40,6 +40,22 @@ export function scrollTargetVisible(element:Element,observation:Observation){
  const byId=new Map(observation.elements.map(item=>[item.id,item])),seen=new Set<string>();let parent=element.parentId;
  while(parent&&!seen.has(parent)){seen.add(parent);const node=byId.get(parent);if(!node)break;if(node.scrollable){width=Math.min(width,node.bounds[2]-node.bounds[0]);height=Math.min(height,node.bounds[3]-node.bounds[1]);}parent=node.parentId;}
  return visible[2]-visible[0]>=width-2&&visible[3]-visible[1]>=height-2;
+}
+
+/** Reveal only a geometrically clipped target inside its observed scroll owner. */
+export function actionScroll(observation:Observation,selector:LocatorExpression,target:Element):Extract<Action,{type:'scroll'}>|undefined{
+ if(target.enabled===false||targetRect(target,observation))return;
+ const raw=target.rawBounds??target.bounds;
+ if(raw[2]<=raw[0]||raw[3]<=raw[1])return;
+ for(const direction of ['up','left'] as const){
+  let container:Element;
+  try{container=scrollContainer(observation,selector,target,undefined,direction);}catch(error){if(error instanceof ActionRejectedError)continue;throw error;}
+  const geometry=targetGeometry(container,observation),viewport=geometry.rect;if(!viewport)continue;
+  if(geometry.blockerIds?.some(id=>!isKeyboard(observation.elements.find(element=>element.id===id)!)))return;
+  const axis=direction==='up'?1:0;
+  if(raw[axis+2]!>viewport[axis]!+2&&raw[axis]!<viewport[axis+2]!-2)continue;
+  return{type:'scroll',observationId:observation.id,elementId:container.id,...scrollAdjustment(container,target,observation,direction),durationMs:350};
+ }
 }
 
 /** Once found, centre the target with a short correction instead of another full-page fling. */

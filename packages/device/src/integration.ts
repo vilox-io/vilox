@@ -2,14 +2,14 @@ export * from './index.js';
 export * from './errors.js';
 export * from './screen-state.js';
 export {sameTargetRegion,sameImageRegion,findTargetRegion,cropPng,decodePng,encodePng} from './pixels.js';
-export {inside,targetGeometry,targetRect,type TargetGeometry} from './viewport.js';
+export {inside,isKeyboard,targetGeometry,targetRect,type TargetGeometry} from './viewport.js';
 export {resolveFresh} from './target.js';
 export {scrollRect,resolveScroll} from './scroll.js';
 export {describeActions} from './gestures.js';
 export {installedBundleContent,verifiedAppContent,type AppContentIdentity} from './app-content.js';
 export {DeviceLock,processExited,type DeviceLockOwner} from './lease.js';
 export {DeviceCriteriaSchema,matchDevice,type DeviceCriteria,type DeviceAllocator,type DeviceLeaseStore} from './allocator.js';
-export {wdaAvailable} from './ios-wda.js';
+export {wdaAvailable,iosWdaProducts} from './ios-wda.js';
 export {iosSimulatorRunnerStopped} from './ios-simulator.js';
 export {SUPPORTED_COLLECTOR_REVISION} from './android-tree.js';
 export {SessionQueue,DeviceSession} from './session.js';
@@ -24,3 +24,6 @@ export {DeviceOperationSchema,SystemRequestSchema,systemOperations,describeSyste
 
 export type {Recording,RecordingResult} from './recording.js';
 export {FrameRecording} from './frame-recording.js';
+export {nativeAssetsRoot,nativeAsset} from './native-assets.js';
+export {AndroidCaptureSession} from './android-capture.js';
+export {HarmonyScreenSource} from './harmony-screen.js';

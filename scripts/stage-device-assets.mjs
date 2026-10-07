@@ -7,9 +7,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = path.join(root, 'bin');
 const packageDir = path.join(root, 'packages/device');
 const destination = path.join(packageDir, 'assets');
-const allowed = ['inventory.json', 'ios-wda', 'notices', 'vela-helper.apk', 'vela-helper.json'];
+const allowed = ['inventory.json', 'ios-wda', 'harmony-runner', 'notices', 'vela-helper.apk', 'vela-helper.json', 'scrcpy-server.jar'];
 const notices = [
   ['third_party/artemis/LICENSE', 'ARTEMIS-LICENSE'],
+  ['third_party/scrcpy/LICENSE', 'SCRCPY-LICENSE'],
   ['agents/android/PROVENANCE.md', 'ARTEMIS-PROVENANCE.md'],
   ['android-helper/PROVENANCE.md', 'ANDROID-HELPER-PROVENANCE.md'],
   ['vendor/WebDriverAgent/LICENSE', 'WDA-LICENSE'],
@@ -72,6 +73,19 @@ try {
   await verifySources(helperMetadata.sourceFiles, 'Android helper');
   await copyVerified(path.join(source, 'vela-helper.apk'), path.join(temporary, 'vela-helper.apk'), 'Android helper APK', helperMetadata);
   await copyVerified(helperMetadataFile, path.join(temporary, 'vela-helper.json'), 'Android helper metadata');
+  const sourceLock=JSON.parse(await readFile(path.join(root,'third_party/source-lock.json'),'utf8'));
+  const captureServer=sourceLock.sources.find(source=>source.project==='Genymobile/scrcpy'&&source.version==='3.3.3')?.files.find(file=>file.vendored==='third_party/scrcpy/scrcpy-server.jar');
+  if(!captureServer)fail('Pinned Android capture server is missing');
+  const captureSource=path.join(root,captureServer.vendored);
+  if((await bytes(captureSource,'Android capture server')).sha256!==captureServer.sha256)fail('Android capture server hash differs');
+  await copyVerified(captureSource,path.join(temporary,'scrcpy-server.jar'),'Android capture server');
+
+  // Consumers sign TestKit on their own Mac. Never ship account-bound HAPs or profiles.
+  const harmonySource = path.join(temporary, 'harmony-runner', 'source');
+  for (const relative of ['harmony-runner/Capture.test.ets', 'scripts/build-harmony-runner.mjs']) {
+    const expected = await bytes(path.join(root, relative), 'Harmony runner source ' + relative);
+    await copyVerified(path.join(root, relative), path.join(harmonySource, ...relative.split('/')), 'Harmony runner source ' + relative, expected);
+  }
 
   const wda = path.join(source, 'ios-wda', 'simulator');
   const wdaManifest = JSON.parse(await readFile(path.join(wda, 'manifest.json'), 'utf8'));
@@ -94,6 +108,16 @@ try {
   await cp(wda, path.join(temporary, 'ios-wda', 'simulator'), {recursive: true, force: false, errorOnExist: true});
   const copiedWda = await inventory(path.join(temporary, 'ios-wda', 'simulator'));
   if (JSON.stringify(copiedWda) !== JSON.stringify(wdaFiles)) fail('Simulator WDA changed while copying');
+
+  // iPhone signing happens on the consumer's Mac, using the same licensed sources.
+  const wdaSource = path.join(temporary, 'ios-wda', 'source');
+  for (const [relative, sha256] of Object.entries(wdaManifest.sourceFiles)) {
+    const original = path.join(root, ...relative.split('/'));
+    const expected = await bytes(original, `WDA build source ${relative}`);
+    if (expected.sha256 !== sha256) fail(`WDA build source changed: ${relative}`);
+    await copyVerified(original, path.join(wdaSource, ...relative.split('/')), `WDA build source ${relative}`, expected);
+  }
+  await writeFile(path.join(wdaSource, 'source-manifest.json'), JSON.stringify({upstreamCommit: wdaManifest.upstreamCommit, sourceFiles: wdaManifest.sourceFiles}, null, 2) + '\n', {flag: 'wx'});
 
   for (const [relative, name] of notices) await copyVerified(path.join(root, relative), path.join(temporary, 'notices', name), name);
   const files = await inventory(temporary);

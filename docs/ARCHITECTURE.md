@@ -57,6 +57,12 @@ Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试�
 
 规划、探索和确定性运行共用一套 `CaseExecutor` 动作路径。仓库中没有第二 runner。模型输出必须通过 Zod 合同；Driver 仍会重新观察并核对语义定位。
 
+Locator 等待统一处理一个或多个目标。拖动源与目标必须在同一轮观察中同时唯一、
+可操作且稳定；不分别消耗两套快照预算。滚动只复用一秒内、目标 App 与所需原生
+范围均已确认的观察，派发前仍由 Driver 重新核验。已完成读取明确报告页面过渡时，
+只在原动作/断言及 case 的剩余预算内继续读取，普通单次观察上限为 15 秒；传输
+失败或已确认/unknown 输入不会因等待而重放。
+
 代码位于 `packages/wright/src/`：
 
 - `contracts.ts`：当前领域对象和跨层 schema。
@@ -80,13 +86,31 @@ Device 拥有发现、`LocalDeviceAllocator`、独占租约和 `Driver`。Driver
 - iOS：本地签名 WDA 与 XCTest。
 - HarmonyOS：指定 DevEco SDK 的 HDC 与官方 UiTest。
 
-`Driver.openFrameSource` 统一三端时间窗口采样。iOS WDA MJPEG 在随机端口上只监听 loopback，真机由受管的第二个 iproxy 转发；Android/HarmonyOS 通过各自可信截图路径实现快照源。Android 11+ 由同一个 Helper 的 `ScreenCapture` 采集无损 PNG，使用系统无障碍截图 API，核对前后 App/窗口/显示状态；Android 10 的能力声明明确使用 ADB。系统拒绝截图或截图超时不会切到 ADB。原生截图受系统限频约束，仍声明为 snapshot，不能冒充连续视频流。完整观察继续核对截图前后的语义树。HarmonyOS 在复用远端 PNG 路径前移除旧文件，避免官方 `screenCap` 未截断文件而残留旧帧字节。每帧使用源内序号而不是可伪造的缓存时间，主机收帧时间不冒充设备时钟。FrameSource 由当前 Driver 独占，关闭会等待在途快照并随 Driver 反向清理。
+`Driver.openFrameSource` 统一三端时间窗口采样。iOS WDA MJPEG 在随机端口上只监听 loopback，真机由受管的第二个 iproxy 转发；Android 使用固定版本 scrcpy H.264，经受管 FFmpeg 解码连续帧；Harmony 默认使用官方 UiTest 快照，显式配置签名 Helper 后使用 TestKit 连续 PNG。Android 的语义观察仍由 Helper 的 `ScreenCapture` 采集无损 PNG，核对前后 App/窗口/显示状态；Android 10 的能力声明明确使用 ADB。系统拒绝截图或截图超时不会切到 ADB。完整观察继续核对截图前后的语义树。Harmony 的签名源在目标 App 启动前准备，观察、录像和时间窗共用一个生产者，源失败不切到 CLI 截图。复用 PNG 路径前移除旧文件，避免官方 `screenCap` 未截断文件而残留旧帧字节。每帧使用源内序号而不是可伪造的缓存时间，主机收帧时间不冒充设备时钟。FrameSource 由当前 Driver 独占，关闭会等待在途采集并随 Driver 反向清理。
 
 图像流入口验证当前 WDA 会话令牌后才发送帧，构建清单绑定认证合同。经 `trackedDriver` 返回的 FrameSource 读取与关闭仍进入 DeviceSession 队列；流中断结束本次采集，下一次采集显式重开。Wright 根据帧数预算调整整个时间窗口内的采样间隔，并保留窗口末尾新帧。
 
+连续流的 `next` 只证明主机收到新帧。鸿蒙语义观察通过同一签名源的
+`captureFresh` 请求原生采集屏障：生产者在开始截图前绑定请求编号，宿主只接受
+该编号或后续请求的帧。仍在途的旧帧可以供录像使用，但不能配给已读取的新 UI
+树；请求/图像身份不符明确失败，不用等待固定时长或旧帧补齐截图。
+
 `FrameSourcePool` 为每个消费者发放 lease，共享当前 Driver 的唯一原生源；关闭时间窗只释放其 lease，最后一个消费者才关闭源，失败关闭保留待清理状态。`Recording` 构造没有副作用，资源在 start 前登记，Session.close 先 quiesce 再关闭设备队列并等待在途采集。后台快照和前台动作共用串行队列，后台采样不冒充前台未结束动作来阻断下个 case。编码与帧日志写入失败即使发生在 quiesce 后也保留为 partial。
 
-`AndroidRecording` 管理原生 screenrecord 的自动分段和精确 PID/命令核对；`FrameRecording` 管理 iOS WDA 连续帧与 Harmony UiTest 快照的 FFmpeg 编码。帧日志保存源序号、主机时间、尺寸和图像 hash，末帧保持明确标注。后两者共用同一实现，mode 保留 continuous/snapshot 的差异。被请求的录像未达到 complete 会让原本 passed 的 attempt 降为 inconclusive。
+Android Helper 由 `TreeService`（生命周期与操作所有权）、`DeviceObservation`（有界观察）、
+`SnapshotTargets`（不可变目标签名）与 `NativeInput`（一次原生输入）组成，均使用公开
+Android API。原生截图和手势回调结束前不释放操作；断连不删除已接纳的输入任务。
+
+`AndroidCaptureSession` 独立拥有固定 scrcpy 服务、远端文件与运行实例。它只负责
+视频/播放 PCM，关闭所有输入和设置控制。进程归属核对原生 argv 与 start time，
+区分启动 shell；常规关闭和异常退出恢复共用归属合同。它不替代语义树、截图的
+App/window 校验，也不提供 Locator 或 verdict。
+
+Bilibili Profile 不发现外部工具安装路径。业务协议是显式输入；可选源码导入由
+Vela 自己冻结 Git 源码并调用内置 protocompile，保存可脱离源码加载的 descriptor。
+Fixture 只读取项目显式指定的目录。Desktop 和 CLI 共用包内原生资源解析。
+
+`AndroidRecording` 管理原生 screenrecord 的自动分段和精确 PID/命令核对；`FrameRecording` 管理 iOS WDA 连续帧与 Harmony 所选 UiTest/TestKit 源的 FFmpeg 编码。帧日志保存源序号、主机时间、尺寸和图像 hash，末帧保持明确标注。后两者共用同一实现，mode 保留 continuous/snapshot 的差异。被请求的录像未达到 complete 会让原本 passed 的 attempt 降为 inconclusive。
 
 所有目标动作绑定当前 observation。`elementId` 只是这次 observation 内的原生
 节点引用，不是公开 Locator。Wright 先用 Locator 在新观察上唯一定位，再把

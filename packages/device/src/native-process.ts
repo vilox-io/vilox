@@ -3,7 +3,7 @@ import type {DeviceLeaseStore} from './allocator.js';
 
 export interface DeviceOwnership {sessionId:string;deviceId:string;store:DeviceLeaseStore;retainProcess?:(reference:string,cleanup:()=>Promise<void>)=>Promise<void>;retainResource?:(name:string,cleanup:()=>Promise<void>,reference:string)=>Promise<void>;schedule?<T>(operation:()=>Promise<T>):Promise<T>}
 
-interface NativeProcessRecord {id:string;sessionId?:string;deviceId?:string;ownerPid:number;role:string;command:string;args:string[];state:'starting'|'running'|'closed';createdAt:string;pid?:number;exitCode?:number|null;signal?:NodeJS.Signals|null;closedAt?:string}
+interface NativeProcessRecord {id:string;sessionId?:string;deviceId?:string;ownerPid:number;role:string;command:string;args:string[];processGroup?:true;state:'starting'|'running'|'closed';createdAt:string;pid?:number;exitCode?:number|null;signal?:NodeJS.Signals|null;closedAt?:string}
 
 /** Durable intent precedes spawn. Only the live ChildProcess handle may signal a child. */
 export class OwnedNativeProcess {
@@ -19,11 +19,11 @@ export class OwnedNativeProcess {
     this.child.on('error',()=>{});
   }
   private save(){return this.ownership?.store.put('native-processes',this.record.id,this.record)??Promise.resolve();}
-  static async start(file:string,args:string[],options:SpawnOptions,ownership:DeviceOwnership|undefined,name:string){
-    const record:NativeProcessRecord={id:ownership?`${ownership.sessionId}_${name}`:name,sessionId:ownership?.sessionId,deviceId:ownership?.deviceId,ownerPid:process.pid,role:name,command:file,args,state:'starting',createdAt:new Date().toISOString()};
+  static async start(file:string,args:string[],options:SpawnOptions,ownership:DeviceOwnership|undefined,name:string,observe?:(child:ChildProcess)=>void,recordArgs=args){
+    const record:NativeProcessRecord={id:ownership?`${ownership.sessionId}_${name}`:name,sessionId:ownership?.sessionId,deviceId:ownership?.deviceId,ownerPid:process.pid,role:name,command:file,args:recordArgs,...(options.detached&&process.platform!=='win32'?{processGroup:true as const}:{}),state:'starting',createdAt:new Date().toISOString()};
     if(ownership)await ownership.store.put('native-processes',record.id,record);
     const owned=new OwnedNativeProcess(file,args,options,ownership,record);
-    try{await ownership?.retainProcess?.(record.id,()=>owned.stop());await owned.started;record.pid=owned.child.pid;record.state='running';await owned.save();}catch(error){try{await owned.stop();}catch(cleanup){throw new AggregateError([error,cleanup],'Native startup persistence and cleanup failed');}throw error;}
+    try{observe?.(owned.child);await ownership?.retainProcess?.(record.id,()=>owned.stop());await owned.started;record.pid=owned.child.pid;record.state='running';await owned.save();}catch(error){try{await owned.stop();}catch(cleanup){throw new AggregateError([error,cleanup],'Native startup persistence and cleanup failed');}throw error;}
     return owned;
   }
   async wait(milliseconds:number){
@@ -32,12 +32,21 @@ export class OwnedNativeProcess {
     clearTimeout(timer);return done;
   }
   stop(signal:NodeJS.Signals='SIGTERM',milliseconds=3000):Promise<void>{
+    if(this.record.state==='closed')return this.save();
     if(this.stopping)return this.stopping;
     const operation=(async()=>{
+      const groupAlive=()=>{if(!this.record.processGroup||!this.child.pid)return false;try{process.kill(-this.child.pid,0);return true;}catch(error:any){if(error.code==='ESRCH')return false;throw error;}};
+      const signalGroup=(kind:NodeJS.Signals)=>{if(this.child.pid)try{process.kill(-this.child.pid,kind);}catch(error:any){if(error.code!=='ESRCH')throw error;}};
+      if(groupAlive())signalGroup(signal);
       if(this.child.exitCode===null&&this.child.signalCode===null)this.child.kill(signal);
       if(!await this.wait(milliseconds)){
         if(this.child.exitCode===null&&this.child.signalCode===null)this.child.kill('SIGKILL');
         if(!await this.wait(2000))throw new Error(`Owned ${this.record.role} process did not confirm close`);
+      }
+      if(groupAlive()){
+        signalGroup('SIGKILL');const deadline=Date.now()+2000;
+        while(groupAlive()&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));
+        if(groupAlive())throw new Error(`Owned ${this.record.role} process group did not confirm exit`);
       }
       this.record.state='closed';this.record.exitCode=this.child.exitCode;this.record.signal=this.child.signalCode;
       this.record.closedAt=new Date().toISOString();await this.save();

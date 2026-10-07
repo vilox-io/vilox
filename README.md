@@ -26,13 +26,45 @@ Vela product (Desktop / CLI / MCP / Store)
 
 ## 快速开始
 
+交付包面向 macOS arm64，包含桌面 App、四个 npm 包、原生资源、许可证、
+SBOM、验收记录和 SHA-256 清单。解压桌面 zip 后将 `Vela.app` 放入
+Applications；CLI 和 MCP 可以独立安装在自己的测试项目中，无需源码仓库、
+内部工具或旧测试项目。在交付包目录执行：
+
 ```sh
-npm ci
-npm run check
-npm test
-npm run test:network
-npm run build
+mkdir my-tests
+cd my-tests
+npm init -y
+npm install ../vela-device-1.0.0.tgz ../vela-wright-1.0.0.tgz ../vela-profile-bilibili-1.0.0.tgz ../vela-workbench-1.0.0.tgz
+npx --no-install vela doctor
+npx --no-install vela debug devices
 ```
+
+需要 Node.js ≥22.18。Android 需要 Android SDK 的 adb，并通过 Vela 安装/授权
+Helper；iOS 需要 Xcode，真机另需 iproxy、Developer Mode、UI Automation 和
+用户自己的 Apple Development 签名；HarmonyOS 需要 DevEco SDK 的 HDC/UiTest。
+录像、连续帧解码需要 FFmpeg；`vela doctor` 显示实际缺失项。安装包不包含签名私钥。
+
+iOS 模拟器 Runner 已随包提供。iPhone 首次接入从安装包中的源码构建：
+
+```sh
+npx --no-install vela setup ios --device YOUR_UDID --team YOUR_TEAM_ID
+```
+
+产物保存在当前用户 `~/.vela/ios-wda/physical`，CLI、MCP 与 Desktop 自动使用
+同一份产物。只有显式添加 `--provision` 才允许 Xcode 更新 Apple provisioning
+和注册设备。`--output` 指定其他目录时需显式设置 `VELA_IOS_WDA_ROOT`。
+个人签名的真机 Runner 不会进入通用交付包。
+
+在自己的项目中编写 `vela.config.ts` 和 `*.vela.ts`，只从 `@vela/wright`
+导入 `defineConfig`、`test` 和 `expect`，然后运行 `npx --no-install vela test`。
+现有示例在 Workbench 包的 `examples/wright`；示例使用统一 Vela Demo，
+自己的 App 应配置实际 App ID 和断言。自然语言规划/Agent 另需在 Project
+中显式配置模型及 `apiKeyEnv`，Vela 不读取其他工具的模型账号。
+
+MCP 客户端将 `command` 设为 `node`，`args` 设为安装后的绝对路径
+`/YOUR_PROJECT/node_modules/@vela/workbench/dist/cli.js` 和 `mcp`。
+项目 Skill 在同一包的 `skills/vela-verify`，不依赖旧插件或其他内部工具。
 
 主要 CLI：
 
@@ -67,10 +99,12 @@ Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP �
 - `@vela/profile-bilibili` 是可选依赖，独立提供广告位、Fixture、Bilibili
   协议扩展和业务判定；只有显式设置 `profileId: "bilibili"` 的项目使用它。
 - 三端支持网络捕获与 Mock；Android 可自动接入系统代理，三端也可显式配置 `Project.networkRoute` 与 App 代理。HTTPS 仍需被测 App 信任 Vela CA，证书固定不会被绕过。
-- Android 使用自动分段的原生 MP4；iOS 使用认证 WDA 连续帧，HarmonyOS 使用官方 UiTest 截图采样，两者由 FFmpeg 编码。鸿蒙采样录像不能当作高帧率录屏。
+- Android 时间窗口使用包内 scrcpy H.264 连续流，MP4 使用原生自动分段录像；iOS 使用认证 WDA 连续帧。HarmonyOS 默认使用官方 UiTest 快照，显式配置独立签名的 Vela Helper 后使用官方 TestKit 连续 PNG；观察、录像和时间窗口共用采集源，iOS/Harmony 由 FFmpeg 编码。Android 原生播放音频可通过 `audio.probe` 测量；鸿蒙连续源的实际帧率由设备决定。
 - 1.0 只读取当前合同和当前 workspace，不包含旧 schema、迁移器或兼容运行时。
-- 公开发布前仍需完成 `android-helper/PROVENANCE.md` 记录的内部来源权利确认，
-  或替换该组件；其余固定第三方来源由许可证与哈希检查覆盖。
+- Android Helper 的服务、观察、目标校验和输入由 Vela 使用公开 Android API 实现；无需安装内部工具或旧测试项目。固定第三方来源、许可证和哈希随包提供，正式发行签名仍由发行方完成。
+- `release:candidate` 生成并验证本地验收包；`release:mac` 要求正式 Android 签名、
+  Developer ID 与 Apple 公证，并核对 Gatekeeper。缺少正式凭据直接停止，不转为开发签名。
+  当前签名准备情况使用 `npm run release:check` 查看；发布命令的外部公证提交需发行方明确执行。
 
 ## 文档
 

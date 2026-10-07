@@ -8,7 +8,7 @@
 
 Driver 负责设备发现、App 身份、启动、观察、受保护动作、可选日志/视频/WebView 和资源关闭。它不包含测试规划、业务 Fixture、verdict、业务 Store 实现或模型逻辑。原生资源只通过最小 ownership journal 端口登记归属与关闭证据。
 
-可选 `openFrameSource()` 使用统一的新鲜帧合同：调用方用源内 `sequence` 要求下一张更新帧，`receivedAt` 明确表示主机收到完整图像的时间，并不伪装成设备拍摄时钟。iOS 使用每会话随机端口、只绑定 loopback 的 WDA MJPEG；Android 11+ 使用同一个 Helper 的系统无障碍截图，Android 10 明确使用 `screencap`，原生失败不切换通道；HarmonyOS 使用官方 UiTest 快照。Android 原生截图仍受系统限频限制，不是高帧率视频流。三者共享单一所有者、串行捕获、取消和幂等关闭语义，来源字符串会明确区分连续流与按需快照。
+可选 `openFrameSource()` 使用统一的新鲜帧合同：调用方用源内 `sequence` 要求下一张更新帧，`receivedAt` 表示主机收到完整图像的时间。iOS 使用每会话随机端口、只绑定 loopback 的 WDA MJPEG；Android 使用包内 scrcpy H.264 和 FFmpeg 解码器。HarmonyOS 未配置连续源时明确使用官方 UiTest 快照；显式选择已签名、已安装的独立 Vela Helper 后，使用官方 TestKit 连续获取 PNG，经认证 loopback 通道传回。连续指源持续生产图像，不保证视频帧率；采集请求上限每秒 10 次，实际速率取决于设备。单次 Android 观察的截图仍由 Helper 的无障碍截图提供，Android 10 使用 `screencap`。已选源启动失败直接失败，来源、取消与关闭由同一 Driver 管理。
 
 `next()` 默认等待本次调用之后的新帧；指定 `afterSequence` 才能读取较早请求之后保留的帧。`DeviceSession.trackedDriver` 返回的帧源继续使用同一设备队列，原生采集未结束时不会派发其他设备操作或释放租约。MJPEG 断流会清空保留的画面并拒绝后续读取；需要显式关闭并重新打开帧源。
 
@@ -34,11 +34,16 @@ npm run build -w @vela/device
 npm run check -w @vela/device
 ```
 
-本地原生资源由 `VELA_DEVICE_ASSETS` 指定；iOS 真机 WDA 产物由 `VELA_IOS_WDA_ROOT` 指定，不进入通用 Mac 包。
+安装后的原生资源默认来自本包 `assets`，Desktop 使用外置的 `native-assets`。
+`VELA_DEVICE_ASSETS` 只用于显式覆盖。模拟器 WDA 随包提供；iPhone 的默认产品
+目录为当前用户 `~/.vela/ios-wda/physical`，可通过 `VELA_IOS_WDA_ROOT` 覆盖。
+Workbench 的 `vela setup ios --device UDID --team TEAM_ID` 使用包内
+`assets/ios-wda/source` 构建，只使用用户自己的本机签名，默认不注册设备或
+更新 provisioning。个人签名产品不进入通用包，许可证和构建来源随包保留。
 
 原生子进程由创建它的资源所有者登记和关闭；关闭等待实际 close 事件，持久归属记录不能作为直接 kill 某个 PID 的授权。iOS WDA 可通过本次运行的认证 endpoint 请求冷恢复，确认资源退出后才释放设备。
 
-`createRecording(sink, runId)` 无副作用地构造 `Recording`，会话先登记清理，再调用 `start()`。关闭前 `quiesce()` 停止生产新任务，`stop()` 等待在途采集、编码、归档与源关闭，并返回 artifacts、completeness、source 和 mode。Android 原生 MP4 按 180 秒上限自动续段；iOS 模拟器/真机共用认证 WDA MJPEG，Harmony 模拟器/真机共用 UiTest 采样，均由受管 FFmpeg 编码。鸿蒙采样媒体属于低频画面证据；帧日志记录真实收帧/写入时间、序号、尺寸与 hash。没有音频，产物或写入不完整明确返回 partial。
+`createRecording(sink, runId)` 无副作用地构造 `Recording`，会话先登记清理，再调用 `start()`。关闭前 `quiesce()` 停止生产新任务，`stop()` 等待在途采集、编码、归档与源关闭，并返回 artifacts、completeness、source 和 mode。Android 原生 MP4 按 180 秒上限自动续段；iOS 模拟器/真机共用认证 WDA MJPEG，Harmony 模拟器/真机共用官方 UiTest 原生帧源，均由受管 FFmpeg 编码。帧日志记录真实收帧/写入时间、序号、尺寸与 hash；配置采样间隔不保证设备达到该速率。MP4 不含音频，产物或写入不完整明确返回 partial。Android 11+ 另有 `audio.probe`：使用包内 scrcpy 服务测量整台设备的播放 PCM，返回 RMS/peak 和实际 sample count；它不提供单 App 的声音归属，也不使用宿主机或麦克风声音冒充设备播放。
 
 `openTunnel(hostPort, devicePort)` 只在拥有会话的 Android/Harmony 创建新的反向 TCP 映射；先落盘归属，核对原生读回，关闭时只删除仍匹配的映射。既有或被替换的路由保留。Network 如何使用该路由由 Product 决定，Device 不拥有代理、证书或协议断言。
 
@@ -57,4 +62,21 @@ iOS `keyboard.hide` 在键盘可见时要求显式的 `dismissKey`，例如已�
 
 `tap_point` 可携带归一化 `region`，要求点击位于其中，三端派发前核对该区域全部像素。Device 不判断基线是否业务正确，也不调用定位模型。
 
-Android clipboard 需要 `foreground:true`，临时聚焦同一 Helper 的 Activity 后恢复原 App；确认销毁前不释放 pending 操作或端口。权限通过当前用户的 PackageManager 读取，pm grant/revoke 后再次核对；未确认结果返回 unknown。iOS 模拟器使用 simctl pasteboard/privacy；真机和 Harmony 未提供已验证的通用剪贴板/权限端口时仍明确 unsupported。
+Android clipboard 需要 `foreground:true`，临时聚焦同一 Helper 的 Activity 后恢复原 App；确认销毁前不释放 pending 操作或端口。权限通过当前用户的 PackageManager 读取，pm grant/revoke 后再次核对；未确认结果返回 unknown。iOS 模拟器使用 simctl pasteboard/privacy；iOS 真机剪贴板需要 `foreground:true`，临时聚焦本会话 WDA Runner，读取后恢复并核验原 App。Harmony 的 `permissions.read` 核对当前用户、BundleManager App/UID/token 及声明权限状态。iOS 真机权限管理、Harmony 权限修改和剪贴板仍明确 unsupported。
+
+Android 捕获关闭 input/control/clipboard/settings 通道；每次运行拥有唯一远端 JAR、scid 和核验后的原生进程。异常退出恢复仅在本次原生进程与启动 shell 都已结束、远端文件哈希匹配时释放资源；不依据磁盘 PID 杀进程。
+
+Harmony 连续源使用第一方 `dev.vela.helper` 的已签名 `entry` / `entry_test` 模块，独立于被测 App；被测 App 重启不会终止 Helper。签名源在被测 App 启动前准备，观察、录像和时间窗口共享同一生产者；截图读取必须取得请求之后的新帧，并保留前后 UI 树一致性检查。选定源失败不改走 CLI 截图。Vela 不部署或替换 `/data/local/tmp/agent.so`。每次采集有随机令牌、官方 TestKit 生命周期、独立缓存文件和经核验的 TCP forward；关闭必须同时确认原生缓存清理回执、宿主进程退出和映射删除，未证实就保留归属。冷恢复不杀磁盘记录的 PID。选择签名 manifest 只证明所选本地 HAP 字节和当前运行身份，不构成被测 App 的强内容身份。
+
+签名产品属于使用者，包内仅分发第一方源码与构建入口。先生成新工程，在 DevEco Studio 中为它自动签名并让 product 选择对应的 signingConfig，再构建新输出目录：
+
+```sh
+vela setup harmony --prepare --output /absolute/new-signing-directory
+vela setup harmony --signing-project /absolute/prepared-project --output /absolute/new-build-directory
+```
+
+用公开 App 安装端口显式安装 manifest 的 `entryHap.file` 和 `hap`，执行时设置
+`VELA_HARMONY_SCREEN_RUNNER=/absolute/new-build-directory/manifest.json`。
+该配置不会自动签名、安装或改设备权限；包内不含账号证书、profile 或个人 HAP。
+
+iPhone `logs.launch` 必须显式设置 `restartApp:true` 与有界 `follow` 选项。它通过 CoreDevice 重启所选 App、读取 stdout，停止时终止该 App；不依赖 WDA，也不冒充 `logs.read` 的历史日志或统一系统日志。结果保留真实启动 PID、captureId、完整性限制与字节 hash。XCTest 启动失败会保留诊断日志，日志采集子进程和 Unix 进程组均登记退出证据。

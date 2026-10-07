@@ -38,6 +38,25 @@
           "sha256": "4fde6a96f857a2b976714d620efc29ccb7209810a36992a5343bcfe0240b6826"
         }
       ]
+    },
+    {
+      "project": "Genymobile/scrcpy",
+      "url": "https://github.com/Genymobile/scrcpy",
+      "commit": "e5e58b1b307d92cbe3432431a9e22cd648f8d4d1",
+      "license": "Apache-2.0",
+      "version": "3.3.3",
+      "files": [
+        {
+          "source": "https://github.com/Genymobile/scrcpy/releases/download/v3.3.3/scrcpy-server-v3.3.3",
+          "vendored": "third_party/scrcpy/scrcpy-server.jar",
+          "sha256": "7e70323ba7f259649dd4acce97ac4fefbae8102b2c6d91e2e7be613fd5354be0"
+        },
+        {
+          "source": "LICENSE",
+          "vendored": "third_party/scrcpy/LICENSE",
+          "sha256": "5e6597827749877cca06765747bf29ed9205ed5021c6aec1ad42373711bcda05"
+        }
+      ]
     }
   ]
 }

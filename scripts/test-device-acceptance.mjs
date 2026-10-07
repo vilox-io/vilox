@@ -15,7 +15,7 @@ import {applyObservationDelta} from '@vela/device/integration';
 const exec=promisify(callback),root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'},'hdc-path':{type:'string'}}});
 const targets=acceptanceTargets(values);
-process.env.VELA_DEVICE_ASSETS??=path.join(root,'bin');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
+process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
 if(values['hdc-path'])process.env.VELA_HDC_PATH=path.resolve(values['hdc-path']);
 const parent=path.resolve(values.output??path.join(root,'output/device-acceptance'));await mkdir(parent,{recursive:true});
 const output=await mkdtemp(path.join(parent,'run-')),workspace=path.join(output,'workspace');

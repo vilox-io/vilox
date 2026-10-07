@@ -32,12 +32,6 @@ ipcMain.handle('vela:choose-file', async (event, kind) => {
 });
 
 app.whenReady().then(async () => {
-  process.env.VELA_DEVICE_ASSETS ??= app.isPackaged ? path.join(process.resourcesPath, 'native-assets') : path.join(__dirname, '../packages/device/assets');
-  if (!app.isPackaged) process.env.VELA_IOS_WDA_ROOT ??= path.join(__dirname, '../bin/ios-wda');
-  if (app.isPackaged) {
-    process.env.VELA_NETWORK_BINARY = path.join(process.resourcesPath, 'bin', 'vela-network');
-    process.env.VELA_HELPER_APK = path.join(process.env.VELA_DEVICE_ASSETS, 'vela-helper.apk');
-  }
   const {connectWorkspace} = await import('../dist/workspace-connection.js');
   const root = process.env.VELA_HOME || path.join(os.homedir(), '.vela');
   backend = await connectWorkspace(root);

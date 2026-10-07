@@ -50,6 +50,6 @@ export function targetGeometry(element:Element,obs:Pick<Observation,'elements'|'
   if(!regions.length)return{reason:'occluded',blockerIds};
   if(regions.length>256)return{reason:'geometry_limit',blockerIds};
  }
- return{rect:regions.sort((a,b)=>area(b)-area(a))[0]};
+ return{rect:regions.sort((a,b)=>area(b)-area(a))[0],...(blockerIds.length?{blockerIds}:{})};
 }
 export function inside(element:Element,container:Element,elements:Element[]){const byId=new Map(elements.map(e=>[e.id,e]));let parent=element.parentId;const seen=new Set<string>();while(parent&&!seen.has(parent)){if(parent===container.id)return true;seen.add(parent);parent=byId.get(parent)?.parentId;}return false;}

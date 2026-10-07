@@ -2,11 +2,16 @@ Vela Device
 Copyright 2026 Vela contributors
 
 The package contains Google ARTEMIS adaptations under Apache-2.0 and an Appium
-WebDriverAgent distribution under BSD-3-Clause. Their licenses and provenance
-are included under assets/notices.
+WebDriverAgent distribution under BSD-3-Clause, and the official scrcpy 3.3.3
+server under Apache-2.0. Their licenses and provenance are included under
+assets/notices; scrcpy source and release hashes are pinned by Vela.
 
 The bundled Android helper uses Vela's length-framed local transport and the
 pinned ARTEMIS collector adaptation. See assets/notices/ANDROID-HELPER-PROVENANCE.md
-and ARTEMIS-PROVENANCE.md. Retained helper service and text-normalization code
-still require provenance review or owner permission before public distribution.
+and ARTEMIS-PROVENANCE.md. Vela's service, observation, target validation and
+input implementation use public Android APIs and no private-tool runtime.
 Binary release signing remains a distributor task.
+
+The first-party Harmony capture source uses the public HarmonyOS TestKit APIs.
+Consumers build and sign its independent Helper using their own DevEco setup.
+Account-bound HAPs, certificates and profiles are not distributed in this package.
