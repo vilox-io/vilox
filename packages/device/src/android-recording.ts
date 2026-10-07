@@ -6,7 +6,7 @@ import type {CaptureSink,Device} from './contracts.js';
 import type {Recording,RecordingResult} from './recording.js';
 
 interface Transport {adb(args:string[],timeout?:number):Promise<Buffer>;shell(args:string[],timeout?:number):Promise<Buffer>}
-interface Segment {owner:OwnedNativeProcess;remote:string;pid?:string;starttime?:string;exit?:number;stderr:string;startedAt:number}
+interface Segment {owner:OwnedNativeProcess;remote:string;index:number;pid?:string;starttime?:string;exit?:number;stderr:string;startedAt:number}
 
 // Extract /proc stat field 22 (starttime, clock ticks since boot). The `comm`
 // field may contain spaces or parentheses, so we split from the last `) ` and
@@ -32,7 +32,7 @@ export class AndroidRecording implements Recording {
    const executable=await this.adb();
    this.uncertainStart=true;
    const owner=await OwnedNativeProcess.start(executable,['-s',this.device.id,'shell',script],{stdio:['ignore','pipe','pipe']},this.ownership,`recording_${this.key}_${index}`);
-   const segment:Segment={owner,remote,stderr:'',startedAt:Date.now()};this.current=segment;this.uncertainStart=false;
+   const segment:Segment={owner,remote,index,stderr:'',startedAt:Date.now()};this.current=segment;this.uncertainStart=false;
    let output='';owner.child.stdout!.on('data',chunk=>{output=(output+chunk.toString()).slice(-2048);segment.pid=/VELA_PID=(\d+)/.exec(output)?.[1];const exited=/VELA_EXIT=(\d+)/.exec(output);if(exited)segment.exit=Number(exited[1]);});
    owner.child.stderr!.on('data',chunk=>{segment.stderr=(segment.stderr+chunk.toString()).slice(-2048);});
    const deadline=Date.now()+3000;while(!segment.pid){if(Date.now()>=deadline||owner.child.exitCode!==null)throw new Error('Android recording did not return its owned PID');await new Promise(resolve=>setTimeout(resolve,20));}
@@ -56,7 +56,7 @@ export class AndroidRecording implements Recording {
    const ended=await Promise.race([owner.wait(185000),this.stopSignal.then(()=>false)]);
    if(!ended)await this.stopNative(segment);
    if(!await owner.wait(5000)||segment.exit===undefined)throw new Error('Android recorder exit is unconfirmed');
-   lastEnd=Date.now();await owner.stop();await this.archive(segment,index++);this.current=undefined;
+   lastEnd=Date.now();await owner.stop();await this.archive(segment);index++;this.current=undefined;
    if(!this.stopping&&lastEnd-segment.startedAt<170000)throw new Error('Android recorder ended before its segment limit: '+segment.stderr);
   }
  }
@@ -74,8 +74,13 @@ export class AndroidRecording implements Recording {
   const command=cmdline.split('\0');if(!command[0]?.endsWith('screenrecord')||!command.includes(segment.remote))throw new Error('Recorder PID belongs to another command; preserved');
   await this.transport.shell(['kill','-INT',segment.pid]);
  }
- private async archive(segment:Segment,index:number){
-  const relative=`artifacts/${this.runId}/${this.key}-${index}.mp4`,local=this.sink.file(relative);await mkdir(path.dirname(local),{recursive:true,mode:0o700});
+ private async archive(segment:Segment){
+  // Name by the segment's own monotonic index, never by paths.length: an earlier
+  // segment whose archive failed advances index without pushing a path, so
+  // paths.length lags the true segment count and would alias this file onto an
+  // already-archived segment's name — overwriting a referenced video and pushing
+  // a duplicate path.
+  const relative=`artifacts/${this.runId}/${this.key}-${segment.index}.mp4`,local=this.sink.file(relative);await mkdir(path.dirname(local),{recursive:true,mode:0o700});
   try{await this.transport.adb(['pull',segment.remote,local],45000);await chmod(local,0o600);if((await stat(local)).size<32)throw new Error('Video is empty');this.paths.push(relative);await this.transport.shell(['rm','-f',segment.remote]);}
   catch(error){this.warnings.push(error instanceof Error?error.message:String(error));}
  }
@@ -83,7 +88,7 @@ export class AndroidRecording implements Recording {
  private async finish():Promise<RecordingResult>{
   this.quiesce();await this.task?.catch(()=>{});
   if(this.uncertainStart)throw new Error('Native recording startup outcome is unknown');
-  if(this.current){await this.stopNative(this.current);if(!await this.current.owner.wait(5000)||this.current.exit===undefined)throw new Error('Native recorder cleanup is unconfirmed');await this.current.owner.stop();await this.archive(this.current,this.paths.length);this.current=undefined;}
+  if(this.current){await this.stopNative(this.current);if(!await this.current.owner.wait(5000)||this.current.exit===undefined)throw new Error('Native recorder cleanup is unconfirmed');await this.current.owner.stop();await this.archive(this.current);this.current=undefined;}
   const reason=[this.failure instanceof Error?this.failure.message:undefined,...this.warnings].filter(Boolean).join('; ');
   const result:RecordingResult={artifacts:this.paths,source:'android-screenrecord',mode:'native',completeness:this.paths.length&&!reason?'complete':'partial',...(reason?{reason}:{})};
   await this.sink.event(this.runId,'video_coverage',{...result,segments:this.paths.length});this.result=result;return result;
