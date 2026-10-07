@@ -1,4 +1,6 @@
 import {ActionSchema} from './contracts.js';
+import {IosWebViews} from './ios-webview.js';
+import type {WebViewAction} from './webview.js';
 import {FrameSourcePool} from './frames.js';
 import {FrameRecording} from './frame-recording.js';
 import type {SystemRequest} from './system-operations.js';
@@ -186,11 +188,14 @@ export class IosDriver implements Driver{
  readonly recordingSupported=true;
  readonly validatesCurrentContext=true as const;
  private transport?:WdaTransport;private session='';private appId='';private frameSources=new FrameSourcePool();
+ private readonly webviews:IosWebViews;
  readonly appIdentity?:Driver['appIdentity'];readonly runtimeContext?:Driver['runtimeContext'];
  constructor(readonly device:Device,private factory:(device:Device)=>Promise<WdaTransport>=(device)=>startWda(device,ownership),private ownership?:DeviceOwnership){
+  this.webviews=new IosWebViews(device,this);
   if(device.kind==='simulator'){this.appIdentity=(appId,options)=>iosSimulatorAppIdentity(device.id,appId,options);this.runtimeContext=()=>iosSimulatorRuntimeContext(device.id);}
   else{this.appIdentity=appId=>physicalIosAppIdentity(device.id,appId);this.runtimeContext=async()=>{const data=await physicalIosDetails(device.id),value=data?.result;return{os:value?.deviceProperties?.osVersionNumber,build:value?.deviceProperties?.osBuildUpdate,model:value?.hardwareProperties?.marketingName,developerMode:value?.deviceProperties?.developerModeStatus,source:'coredevice'};};}
  }
+ async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action);}
  private async call(method:string,route:string,body?:unknown,signal?:AbortSignal){if(!this.transport)throw Error('iOS session not opened');return(await this.transport!.call(method,route,body,signal)).value;}
  private route(suffix:string){if(!this.session)throw Error('iOS session missing');return'/session/'+encodeURIComponent(this.session)+suffix;}
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
@@ -367,6 +372,7 @@ export class IosDriver implements Driver{
  async reconnect(appId:string){if(!this.transport||!this.session)throw Error('iOS runner unavailable; open a new session');await this.transport!.call('GET','/status');this.appId=appId;}
  async close(){
   const errors:unknown[]=[];try{await this.frameSources.close();}catch(error){errors.push(error);}
+  try{await this.webviews.close();}catch(error){errors.push(error);}
   if(!this.transport){if(this.ownership){let recorded:{state:string}|undefined;try{recorded=await this.ownership.store.get('native-drivers',this.ownership.sessionId);}catch(error:any){if(error.code!=='ENOENT')errors.push(error);}if(recorded&&recorded.state!=='closed')errors.push(new Error('WDA startup resource cleanup is unconfirmed; ownership retained'));}}
   else try{await this.transport.close();this.transport=undefined;this.session='';}catch(error){errors.push(error);}
   if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'iOS driver cleanup failed');

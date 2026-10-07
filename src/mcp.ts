@@ -9,12 +9,13 @@ import {operationError} from './errors.js';
 import {applicationOperations} from '@vela/device/integration';
 import {mcpResult} from './mcp-output.js';
 import {connectWorkspace} from './workspace-connection.js';
+import type {RemoteWorkspaceOptions} from './remote-workspace.js';
 
 const ProjectInputSchema = ProjectSchema.omit({updatedAt: true});
 const RunInput=RunInputSchema.shape;
 
-export async function serveMcp(root: string) {
-  const connection = await connectWorkspace(root);
+export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
+  const connection = await connectWorkspace(root,remote);
   const server = new McpServer({name: 'vela', version: '1.0.0'});
   let closing: Promise<void> | undefined;
   const close = () => closing ??= connection.close();
@@ -51,7 +52,7 @@ export async function serveMcp(root: string) {
   tool('vela_scenarios', 'List immutable network fixture scenarios.', {}, () => connection.call('scenario.list'), {readOnly: true});
   tool('vela_test','Collect and run VelaWright code tests through the same Service, Device and evidence engine.',{
     agentCache:z.enum(['strict','fallback','off']).optional(),config:z.string().default('vela.config.ts'),grep:z.string().optional(),tags:z.array(z.string()).optional(),shard:z.object({index:z.number().int().positive(),total:z.number().int().positive()}).optional(),variables:z.record(z.string(),z.string()).optional(),
-  },input=>runConfig(connection,path.resolve(input.config),{agentCache:input.agentCache,grep:input.grep,tags:input.tags,shard:input.shard,variables:input.variables}),{openWorld:true});
+  },input=>connection.call('suite.execute',{config:remote?input.config:path.resolve(input.config),selection:{agentCache:input.agentCache,grep:input.grep,tags:input.tags,shard:input.shard,variables:input.variables}}),{openWorld:true});
   tool('vela_plan', 'Create a reviewed, immutable TestPlan from an explicit project and request. Supplied source paths are imported as evidence.', {
     project: ProjectInputSchema.optional(),
     request: TestRequestInputSchema,

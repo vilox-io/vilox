@@ -9,6 +9,9 @@ import {connectWorkspace} from './workspace-connection.js';
 const help = `Vela — intelligent mobile testing
 
 Commands:
+  vela host --token-env NAME [--home PATH] [--port N]
+       [--bind ADDRESS --public-url HTTPS_URL --tls-key FILE --tls-cert FILE]
+  Remote commands: --host URL --token-env NAME (config and App paths belong to the host)
   vela test [--config vela.config.ts] [--grep TEXT] [--tag TAG] [--shard INDEX/TOTAL] [--var NAME=VALUE]
   vela list [--config vela.config.ts]
   vela device execute --file OPERATION.json
@@ -53,6 +56,8 @@ export async function main(argv: string[]) {
     allowPositionals: true,
     options: {
       home: {type: 'string'},
+      host:{type:'string'},'token-env':{type:'string'},bind:{type:'string'},port:{type:'string'},
+      'public-url':{type:'string'},'tls-key':{type:'string'},'tls-cert':{type:'string'},
       file: {type: 'string'},
       output:{type:'string'},
       title:{type:'string'},
@@ -99,9 +104,24 @@ export async function main(argv: string[]) {
     return;
   }
   const root = path.resolve(values.home ?? process.env.VELA_HOME ?? path.join(os.homedir(), '.vela'));
+  const remote=values.host?{url:values.host,tokenEnv:values['token-env']??'VELA_DEVICE_HOST_TOKEN'}:undefined;
+  if(command==='host'){
+    if(values.host)throw new Error('host starts a DeviceHost; --host selects an existing one');
+    const name=values['token-env'];if(!name||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))throw new Error('host requires --token-env NAME');
+    const token=process.env[name];if(!token)throw new Error('DeviceHost token environment variable is missing');
+    if(!!values['tls-key']!==!!values['tls-cert'])throw new Error('Both --tls-key and --tls-cert are required');
+    const port=values.port===undefined?0:Number(values.port);if(!Number.isInteger(port)||port<0||port>65535)throw new Error('Invalid DeviceHost port');
+    const {startServer}=await import('./server.js');
+    const owner=await startServer(root,port,{bind:values.bind,publicUrl:values['public-url'],token,tls:values['tls-key']?{key:values['tls-key'],cert:values['tls-cert']!}:undefined});
+    console.log(JSON.stringify({product:'Vela DeviceHost',url:owner.url,tokenEnv:name}));
+    await new Promise<void>((resolve,reject)=>{
+      const shutdown=()=>{process.off('SIGINT',shutdown);process.off('SIGTERM',shutdown);void owner.close().then(resolve,reject);};
+      process.once('SIGINT',shutdown);process.once('SIGTERM',shutdown);
+    });return;
+  }
   if (command === 'mcp') {
     const {serveMcp} = await import('./mcp.js');
-    await serveMcp(root);
+    await serveMcp(root,remote);
     return;
   }
 
@@ -112,20 +132,21 @@ export async function main(argv: string[]) {
   };
   if(command==='evaluate'){if(!values.file||!values.expectations)throw Error('evaluate requires --file and --expectations');print(evaluateSuite(parseExactJSON(await readFile(values.file,'utf8')),parseExactJSON(await readFile(values.expectations,'utf8'))));return;}
   if(command==='verify-report'){if(!positionals[1])throw Error('verify-report requires a directory');const {verifyReportExport}=await import('./report-export.js');print(await verifyReportExport(positionals[1]));return;}
-  if(command==='list'){
+  if(command==='list'&&!remote){
     const collected=await collectFromConfig(path.resolve(values.config??'vela.config.ts'),testSelection());
     print(collected.definitions.map(({testCase,selection})=>({selection,id:testCase.id,title:testCase.title,tags:testCase.tags,platform:testCase.platform,dependsOn:testCase.dependsOn,source:testCase.source,sourceHash:testCase.codeHash})));
     return;
   }
 
-  const connection = await connectWorkspace(root);
+  const connection = await connectWorkspace(root,remote);
   const service = {call: connection.call};
   try {
+    if(command==='list'){print(await connection.call('suite.collect',{config:values.config??'vela.config.ts',selection:testSelection()}));return;}
     if(command==='device'){if(positionals[1]==='capabilities')print(await service.call('device.operations',{deviceId:values.device}));else if(positionals[1]==='execute'){if(!values.file)throw Error('device execute requires --file');print(await service.call('device.execute',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));}else print(await service.call('device.execute',parseApplicationCommand(positionals[1]??'',positionals[2],values.device,values.restart)));return;}
     if(command==='status'){print(await service.call('workspace.state'));return;}
     if (command === 'doctor') { print(await service.call('doctor')); return; }
     if(command==='test'){
-      const output=await runConfig(connection,path.resolve(values.config??'vela.config.ts'),testSelection());process.stdout.write(output.text);if(output.written.length)console.log('Reports:',output.written.join(', '));process.exitCode=output.report.exitCode;return;
+      const output=remote?await connection.call<Awaited<ReturnType<typeof runConfig>>>('suite.execute',{config:values.config??'vela.config.ts',selection:testSelection()}):await runConfig(connection,path.resolve(values.config??'vela.config.ts'),testSelection());process.stdout.write(output.text);if(output.written.length)console.log('Reports:',output.written.join(', '));process.exitCode=output.report.exitCode;return;
     }
     if (command === 'profiles') { print(await service.call('profile.list')); return; }
     if (command === 'plan') {
@@ -177,7 +198,8 @@ export async function main(argv: string[]) {
     if (command === 'report') {
       const reportId = positionals[1];
       if (!reportId) throw new Error('report requires REPORT_ID');
-      print(await service.call(values.output?'report.export':values.trace?'report.trace':'report.get', {id: reportId,...(values.output?{directory:path.resolve(values.output)}:{})}));
+      if(remote&&values.output){const {exportRemoteReport}=await import('./report-export.js');print(await exportRemoteReport(connection,reportId,values.output));return;}
+      print(await service.call(values.output?'report.export':values.trace?'report.trace':'report.get', {id: reportId,...(values.output?{directory:remote?values.output:path.resolve(values.output)}:{})}));
       return;
     }
     if(command==='inspect'||command==='codegen'){

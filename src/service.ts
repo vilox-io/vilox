@@ -3,7 +3,7 @@ import {exportReport} from './report-export.js';
 import {reportTrace} from './report-trace.js';
 import {DeviceOperationSchema,deviceOperation,describeSystemOperations} from '@vela/device/integration';
 import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, ProjectSchema, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type TestReport} from '@vela/wright';
-import {executeSuite,RunSelectionSchema,modelObservation,type CodeExecutor,RunCoordinator, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vela/wright';
+import {collectFromConfig,executeSuite,RunSelectionSchema,modelObservation,type CodeExecutor,RunCoordinator, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vela/wright';
 import {runtimeIdentity} from './runtime-identity.js';
 import {recoverDevice,recoveryStatus} from './recovery.js';
 import {modelProvider} from './model.js';
@@ -415,6 +415,12 @@ export class Service {
         const operationId=id('suite'),controller=new AbortController();this.activeOperations.set(operationId,{kind:'suite',controller});
         try{return await executeSuite({allocate:(criteria,signal,timeoutMs)=>this.devicePool.reserve(this.store,criteria,{signal,timeoutMs}),call:<T>(method:string,input?:unknown)=>this.dispatch(method,input) as Promise<T>,executeCode:(input,execute,signal,reservation)=>this.executeRun(input,false,execute,AbortSignal.any([controller.signal,signal]),reservation)},value.config,value.selection,controller.signal);}
         finally{this.activeOperations.delete(operationId);}
+      }
+      case 'suite.collect': {
+        await this.assertCurrentRuntime();
+        const value=z.object({config:z.string().min(1),selection:RunSelectionSchema.default({})}).strict().parse(input);
+        const collected=await collectFromConfig(path.resolve(value.config),value.selection);
+        return collected.definitions.map(({testCase,selection})=>({selection,id:testCase.id,title:testCase.title,tags:testCase.tags,platform:testCase.platform,dependsOn:testCase.dependsOn,source:testCase.source,sourceHash:testCase.codeHash}));
       }
       case 'device.operations': {const value=z.object({deviceId:z.string().optional()}).strict().parse(input);const devices=await this.deviceAllocator.list();return devices.filter(device=>!value.deviceId||device.id===value.deviceId).map(device=>({device,capabilities:{...deviceCapabilities(device),network:networkCapabilities(device)},operations:[...describeApplicationOperations(device),...describeSystemOperations(device)],actions:describeActions(device)}));}
       case 'device.execute': return this.deviceOperation(input);

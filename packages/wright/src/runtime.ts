@@ -709,7 +709,7 @@ export class CaseExecutor {
     if(!this.driver.webview)throw new ActionRejectedError('Selected platform does not expose a DOM backend');
     const mutating=action.type==='click'||action.type==='fill',end=Math.min(deadline,Date.now()+(action.type==='list'?0:action.timeoutMs??5000));
     if(mutating)this.assertBudget(deadline);
-    const intent=await this.collector.action('webview_intent',{caseId:this.caseId,caseStepId:stepId,action});let mutationCall=false;
+    const intent=await this.collector.action('webview_intent',{caseId:this.caseId,caseStepId:stepId,action});let mutationCall=false,mutationComplete=false;
     const budget=new ExecutionBudget('DOM operation',action.type==='list'||action.timeoutMs===0?undefined:Math.max(0,end-Date.now()),this.signal);
     try{
       for(;;){
@@ -723,14 +723,18 @@ export class CaseExecutor {
           const {targetUrl:_targetUrl,...planned}=action;delete (planned as any).timeoutMs;resolved={...planned,targetId:matches[0]!.id,...(action.timeoutMs!==0?{timeoutMs:Math.max(1,end-Date.now())}:{})};
         }
         try{
-          mutationCall=mutating;const result=parseWebViewResult(resolved,await withAbort(this.driver.webview(this.spec.appId,resolved),budget.signal));
-          if(mutating){this.actions++;this.nativeCompleted++;}
-          await this.collector.action('webview_completed',{intentId:intent.id,caseId:this.caseId,caseStepId:stepId,actionType:action.type,result});return result;
+          mutationCall=mutating;
+          // Stop new work on cancellation, but settle an admitted input before
+          // classifying its outcome. A host timer is not a native rejection.
+          const native=this.driver.webview(this.spec.appId,resolved);
+          const result=parseWebViewResult(resolved,await(mutating?native:withAbort(native,budget.signal)));
+          if(mutating){mutationComplete=true;this.actions++;this.nativeCompleted++;}
+          await this.collector.action('webview_completed',{intentId:intent.id,caseId:this.caseId,caseStepId:stepId,actionType:action.type,result});budget.check();return result;
         }catch(error){
           if(error instanceof ActionRejectedError&&mutating&&Date.now()<end&&/Target (?:not actionable|covered|missing or ambiguous|changed)/.test(error.message)){mutationCall=false;await pause(Math.min(100,end-Date.now()),undefined,{signal:budget.signal});continue;}throw error;
         }
       }
-    }catch(error){const rejected=error instanceof ActionRejectedError;await this.collector.action('webview_failed',{intentId:intent.id,caseId:this.caseId,caseStepId:stepId,actionType:action.type,dispatched:rejected||!mutationCall?false:'unknown',error:String(error)});if(mutationCall&&!rejected){this.actionUnknown=true;throw new UnknownActionOutcomeError(String(error),{cause:error});}throw error;}finally{budget.close();}
+    }catch(error){const rejected=error instanceof ActionRejectedError;await this.collector.action('webview_failed',{intentId:intent.id,caseId:this.caseId,caseStepId:stepId,actionType:action.type,dispatched:mutationComplete?true:rejected||!mutationCall?false:'unknown',error:String(error)});if(mutationCall&&!rejected&&!mutationComplete){this.actionUnknown=true;throw new UnknownActionOutcomeError(String(error),{cause:error});}throw error;}finally{budget.close();}
   }
 
   private readonly startedSerialGroups=new Set<string>();

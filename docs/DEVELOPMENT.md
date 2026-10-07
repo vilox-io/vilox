@@ -469,6 +469,23 @@ node scripts/test-foundation-devices.mjs \
 
 环境恢复使用显式 `--environment FILE`，文件格式为 `{"targets":[{"deviceId":"...","platform":"android","kind":"simulator","environment":{"fontScale":1.1}}]}`，逐台声明目标；清数据另需 `--reset-demo`。这两个验收仅接受模拟器，按 AGENTS.md 需先获得设置/清数据授权。脚本核对成功与故意失败后的精确恢复，不改真机亮屏策略。未授权前只运行受控传输和 Service 合同验证。
 
-能力限制见 Device/Wright README 和 PRODUCT.md：Android DOM 需 App 暴露调试端口，iOS/Harmony DOM 不支持；iPhone 的性能端口只实现内存，Harmony/iPhone 新诊断后端仍需在线设备验证。视觉 family 声明不等于各家真实模型均已验收。模型价格未配置时成本报告为 null，不编造费用，也不从小样本推导竞品优势。
+能力限制见 Device/Wright README 和 PRODUCT.md：三端 DOM 均要求 App 显式开放调试，条件与后续三端验收见下文；iPhone 的性能端口只实现内存，Harmony/iPhone 新诊断后端仍需在线设备验证。视觉 family 声明不等于各家真实模型均已验收。模型价格未配置时成本报告为 null，不编造费用，也不从小样本推导竞品优势。
 
-本轮最终设备记录为 `output/foundation-devices/run-Dipkmv/acceptance.json`：Android/iOS 模拟器的串行状态、suite 收尾与原生内存/CPU/保留崩溃读取 4/4；Android native/DOM/frame/shadow 通过，陈旧引用及禁用 fieldset 输入均在派发前拒绝；故意 Demo 崩溃的清单、详情 hash 和失败诊断通过。真实 `gpt-6.1-sol` 的 deep locate 正例与独立视觉反例共 4/4 判断正确，无误通过，6 次调用；它是小样本证据，不是竞品成功率排名。最终相关合同回归 127/127、TypeScript/Web、Web 构建、许可证及 diff 检查通过；日志为 `output/foundation-implementation-contracts.log`、`foundation-implementation-build.log` 和 `foundation-final-check.log`。环境事务在受控 Service 主链验证了成功和部分准备失败后的恢复，真实设置/清数据仍未授权执行；当前发现只有两个模拟器可用，真机/Harmony 不借用旧成绩。
+前一轮最终设备记录为 `output/foundation-devices/run-Dipkmv/acceptance.json`：Android/iOS 模拟器的串行状态、suite 收尾与原生内存/CPU/保留崩溃读取 4/4；Android native/DOM/frame/shadow 通过，陈旧引用及禁用 fieldset 输入均在派发前拒绝；故意 Demo 崩溃的清单、详情 hash 和失败诊断通过。真实 `gpt-6.1-sol` 的 deep locate 正例与独立视觉反例共 4/4 判断正确，无误通过，6 次调用；它是小样本证据，不是竞品成功率排名。该轮相关合同回归 127/127、TypeScript/Web、Web 构建、许可证及 diff 检查通过；日志为 `output/foundation-implementation-contracts.log`、`foundation-implementation-build.log` 和 `foundation-final-check.log`。环境事务在受控 Service 主链验证了成功和部分准备失败后的恢复，真实设置/清数据仍未授权执行；该轮只有两个模拟器可用，真机/Harmony 不借用旧成绩。
+
+### 远程 DeviceHost 与三端 DOM 验收（2026-10-07）
+
+安装三端当前 Demo 后，启动同一 Service，真实连接 CLI/MCP 并行运行：
+
+```sh
+VELA_HARMONY_WEBVIEW_PORT=9222 node scripts/test-device-host.mjs \
+  --target android=emulator-5560 \
+  --target ios=C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4 \
+  --target harmony=127.0.0.1:5555
+```
+
+最终记录为 `output/device-host-acceptance/run-rRO67H/acceptance.json`。三端模拟器的 native/DOM 填写、提交、独立读回、同源 frame 和 open shadow 3/3；CLI 收集与 MCP 的 19 个工具来自同一宿主；三份报告在客户端认证下载后通过离线 hash/size 校验。禁用输入 3/3 明确拒绝为 Target not actionable；App 重启后先确认同 URL 的新页面，再对旧绑定输入，3/3 明确拒绝文档变化。反例结果保持 inconclusive，验收要求真实拒绝、dispatched:false、无完成/unknown 输入以及代码/原生 cleanup complete，不能改写为成功用例。最终 activeOperations、pendingCleanup 和 pendingRecovery 均为空。
+
+相关合同回归 84/84，包括请求丢失不重发、runtime 固定、服务退出排空、迟到 DOM 原生拒绝、ArkWeb socket UID/进程复用/映射替换保护；`output/foundation-remote-contracts.log`。TS/全部包构建、根/Web 类型、脚本语法及 diff 检查通过；构建日志为 `output/foundation-remote-build.log`。独立 HTTPS 正向验收用正常证书信任链核对认证和证据 bytes，并确认未信任证书拒绝：`output/foundation-device-host-tls.json`；它仍是同宿主 loopback，没有声称已验证跨宿主网络。
+
+当前发现 Android/iOS/Harmony 三个模拟器在线，iPhone Ha 为 offline，未发现在线 Android/Harmony 真机。因此新的 iPhone/Harmony DOM 不沿用以前真机的验收结果。此轮未改设备环境设置、清数据或启用账号 provisioning，也未制作新发行包。`npm audit` 的公开 registry 结果为 0 critical、3 high、8 moderate，详见 `output/foundation-dependency-audit.json`；新增依赖的 shell-quote critical 已由锁定的 1.12.0 override 解决。Appium 的可选 Sharp/libvips 及 unorm 许可证声明触发现有分发门禁，`output/foundation-remote-licenses.log` 保持失败；没有扩大 optional omission、降低门禁或把前一轮许可证成绩当作新依赖集合通过。

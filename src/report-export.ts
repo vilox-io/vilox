@@ -3,11 +3,21 @@ import {createReadStream,constants} from 'node:fs';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import type {Store} from './store.js';
+import type {WorkspaceConnection} from './workspace-connection.js';
 import {reportTrace} from './report-trace.js';
 const html=(value:unknown)=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 async function hashFile(file:string){const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');}
 export async function exportReport(store:Store,id:string,directory:string){
- const trace=await reportTrace(store,id),target=path.resolve(directory);
+ return writeReportExport(await reportTrace(store,id),id,directory,async(source,output)=>{const owned=await store.ownedArtifact(source);await copyFile(owned.path,output,constants.COPYFILE_EXCL);});
+}
+export async function exportRemoteReport(connection:WorkspaceConnection,id:string,directory:string){
+ if(!connection.artifact)throw new Error('DeviceHost artifact transport is unavailable');
+ const trace=await connection.call<Awaited<ReturnType<typeof reportTrace>>>('report.trace',{id});
+ const descriptors=await connection.call<Array<{path:string;size:number;sha256:string}>>('artifact.describe',{paths:trace.artifacts}),byPath=new Map(descriptors.map(d=>[d.path,d]));
+ return writeReportExport(trace,id,directory,async(source,output)=>{const descriptor=byPath.get(source);if(!descriptor)throw new Error('DeviceHost omitted an artifact identity');await writeFile(output,await connection.artifact!(source,descriptor),{flag:'wx',mode:0o600});});
+}
+async function writeReportExport(trace:Awaited<ReturnType<typeof reportTrace>>,id:string,directory:string,copy:(source:string,output:string)=>Promise<void>){
+ const target=path.resolve(directory);
  await mkdir(path.dirname(target),{recursive:true,mode:0o700});
  // Export always creates a new directory. Existing files are never overwritten.
  await mkdir(target,{recursive:false,mode:0o700});await mkdir(path.join(target,'files'),{mode:0o700});
@@ -20,8 +30,8 @@ export async function exportReport(store:Store,id:string,directory:string){
   }
  }
  for(const [index,source] of trace.artifacts.entries()){
-  const owned=await store.ownedArtifact(source),extension=path.extname(source),file=`files/${index.toString().padStart(4,'0')}${extension}`,output=path.join(target,file);
-  await copyFile(owned.path,output,constants.COPYFILE_EXCL);const sha256=await hashFile(output),size=(await stat(output)).size;
+  const extension=path.extname(source),file=`files/${index.toString().padStart(4,'0')}${extension}`,output=path.join(target,file);
+  await copy(source,output);const sha256=await hashFile(output),size=(await stat(output)).size;
   const expected=expectedHashes.get(source);if(expected&&expected!==sha256)throw new Error('Screenshot bytes differ from the recorded evidence hash');
   artifacts.push({source,file,size,sha256});files.set(source,file);
  }

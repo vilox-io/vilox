@@ -1,4 +1,4 @@
-import {AndroidDriver,AndroidCaptureSession,HarmonyScreenSource,DeviceTunnel,DeviceLock,processExited,iosSimulatorRunnerStopped,type DeviceAllocator} from '@vela/device/integration';
+import {AndroidDriver,AndroidCaptureSession,HarmonyScreenSource,HarmonyWebViews,DeviceTunnel,DeviceLock,processExited,iosSimulatorRunnerStopped,type DeviceAllocator} from '@vela/device/integration';
 import path from 'node:path';
 import {DeviceSchema} from '@vela/device/protocol';
 import {z} from 'zod';
@@ -92,6 +92,7 @@ export async function recoverDevice(store:Store,allocator:DeviceAllocator,recove
         let cleaned=false;
         if(resource.name==='driver'&&session.device.platform==='ios'){try{cleaned=await recoverWda(store,session.id,owner.deviceId,owner.pid,session.device.kind);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
         if(resource.name==='native-process'&&resource.reference){try{cleaned=await nativeProcessClosed(store,resource.reference,session.id,owner.deviceId,owner.pid);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
+        if(resource.reference&&resource.name==='harmony-webview:'+resource.reference&&session.device.platform==='harmony')cleaned=await HarmonyWebViews.restoreAbandoned(owner.deviceId,resource.reference,{store,sessionId:session.id},owner.pid);
         if(resource.reference&&resource.name==='android-capture:'+resource.reference&&session.device.platform==='android')cleaned=await AndroidCaptureSession.restoreAbandoned(owner.deviceId,resource.reference,{store,deviceId:owner.deviceId,sessionId:session.id},owner.pid,new AndroidDriver(session.device));
         if(resource.reference&&resource.name==='harmony-screen:'+resource.reference&&session.device.platform==='harmony')cleaned=await HarmonyScreenSource.restoreAbandoned(owner.deviceId,resource.reference,{store,deviceId:owner.deviceId,sessionId:session.id},owner.pid);
         if(resource.name.startsWith('tunnel:')&&resource.reference)cleaned=await DeviceTunnel.restoreAbandoned(session.device,resource.reference,{store,deviceId:owner.deviceId,sessionId:session.id},owner.pid,async args=>(await new AndroidDriver(session!.device).adb(args)).toString());

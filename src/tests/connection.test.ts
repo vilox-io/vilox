@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {startServer} from '../server.js';
 import {connectWorkspace} from '../workspace-connection.js';
 import {Store} from '../store.js';
+import {connectRemoteWorkspace} from '../remote-workspace.js';
+import {randomBytes,createHash} from 'node:crypto';
 
 await test('CLI and MCP connections attach to one owning workspace service', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vela-connection-'));
@@ -41,4 +43,60 @@ await test('CLI and MCP connections attach to one owning workspace service', asy
     await owner?.close().catch(() => {});
     await rm(root, {recursive: true, force: true});
   }
+});
+
+await test('DeviceHost authenticates, pins runtime, shares one Service and never replays a lost request',async()=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'vela-host-')),token=randomBytes(32).toString('hex'),name='VELA_TEST_DEVICE_HOST_TOKEN',previous=process.env[name];
+  process.env[name]=token;let owner:Awaited<ReturnType<typeof startServer>>|undefined;
+  try{
+    owner=await startServer(root,0,{token});
+    const unauthorized=await fetch(owner.url+'/api/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method:'service.info'})});assert.equal(unauthorized.status,401);
+    const first=await connectRemoteWorkspace({url:owner.url,tokenEnv:name}),second=await connectRemoteWorkspace({url:owner.url,tokenEnv:name});
+    assert.equal(first.mode,'remote');assert.equal(first.launchUrl.includes(token),false);
+    const actual=owner.service.call.bind(owner.service);let dispatched=0;
+    owner.service.call=async<T>(method:string,input?:unknown):Promise<T>=>{
+      if(method==='connection.shared')return{dispatchCount:dispatched} as T;
+      if(method==='connection.lost'){dispatched++;owner!.server.closeAllConnections();return{dispatched:true} as T;}
+      return actual<T>(method,input);
+    };
+    const stale=await fetch(owner.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Vela-Runtime':'0'.repeat(64)},body:JSON.stringify({method:'connection.lost'})});assert.equal(stale.status,409);assert.equal(dispatched,0);
+    await assert.rejects(first.call('connection.lost'));assert.equal(dispatched,1);
+    assert.deepEqual(await second.call('connection.shared'),{dispatchCount:1});
+    await first.close();await assert.rejects(first.call('service.info'),/closed/);
+    assert.equal((await second.call<any>('service.info')).product.name,'Vela');
+    const bytes=Buffer.from('Frozen Vela artifact'),source=await owner.service.store.blob('host-test','evidence.txt',bytes),descriptor={size:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')};
+    assert.deepEqual(await second.artifact!(source,descriptor),bytes);
+    await assert.rejects(second.artifact!(source,{...descriptor,sha256:'0'.repeat(64)}),/identity changed/);
+    await assert.rejects(second.artifact!(source,{...descriptor,size:bytes.length-1}),/size changed/);
+    await assert.rejects(second.artifact!('artifacts/host-test/../../workspace.sqlite',descriptor));
+    await second.close();
+    await assert.rejects(connectRemoteWorkspace({url:owner.url+'/path',tokenEnv:name}),/root HTTPS/);
+    process.env[name]='incorrect'.repeat(8);await assert.rejects(connectRemoteWorkspace({url:owner.url,tokenEnv:name}),/Unauthorized/);
+  }finally{if(previous===undefined)delete process.env[name];else process.env[name]=previous;await owner?.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('a public DeviceHost refuses plaintext and incomplete TLS before taking a workspace lease',async()=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'vela-host-config-'));
+  try{
+    await assert.rejects(startServer(root,0,{bind:'0.0.0.0',token:'x'.repeat(64)}),/requires TLS/);
+    await assert.rejects(startServer(root,0,{token:'short'}),/32–512/);
+    const key=path.join(root,'key.pem'),cert=path.join(root,'cert.pem');await writeFile(key,'invalid key');await writeFile(cert,'invalid cert');
+    await assert.rejects(startServer(root,0,{token:'x'.repeat(64),tls:{key,cert}}));
+    const owner=await startServer(root);await owner.close();
+  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('DeviceHost shutdown cancels service work before waiting for active HTTP requests',async()=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'vela-host-stop-')),token=randomBytes(32).toString('hex'),name='VELA_TEST_STOP_TOKEN';process.env[name]=token;
+  let owner:Awaited<ReturnType<typeof startServer>>|undefined,finish:()=>void=()=>{};
+  try{
+    owner=await startServer(root,0,{token});const client=await connectRemoteWorkspace({url:owner.url,tokenEnv:name}),actual=owner.service.call.bind(owner.service),close=owner.service.close.bind(owner.service);
+    let entered!:()=>void;const started=new Promise<void>(resolve=>{entered=resolve;}),pending=new Promise<void>(resolve=>{finish=resolve;});
+    owner.service.call=async<T>(method:string,input?:unknown)=>{if(method!=='connection.wait')return actual<T>(method,input);entered();await pending;return{cancelled:true} as T;};
+    owner.service.close=async()=>{finish();await close();};
+    const request=client.call('connection.wait');await started;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try{await Promise.race([owner.close(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Host did not cancel the admitted request')),2000);})]);}finally{clearTimeout(timer);}
+    assert.deepEqual(await request,{cancelled:true});owner=undefined;await client.close();
+  }finally{finish();delete process.env[name];await owner?.close();await rm(root,{recursive:true,force:true});}
 });

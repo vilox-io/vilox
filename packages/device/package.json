@@ -38,9 +38,10 @@
     "@yume-chan/adb-server-node-tcp": "2.5.2",
     "@yume-chan/scrcpy": "2.3.0",
     "@yume-chan/stream-extra": "2.6.1",
+    "appium-remote-debugger": "17.5.8",
     "fast-xml-parser": "5.11.1",
-    "zod": "4.6.5",
-    "json5": "2.2.3"
+    "json5": "2.2.3",
+    "zod": "4.6.5"
   },
   "license": "Apache-2.0"
 }

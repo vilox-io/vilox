@@ -2,16 +2,19 @@ import {assertServiceRuntime} from './runtime-identity.js';
 import {startServer} from './server.js';
 import {Store} from './store.js';
 import {request as httpRequest} from 'node:http';
+import {connectRemoteWorkspace,type RemoteWorkspaceOptions} from './remote-workspace.js';
 
 export interface WorkspaceConnection {
-  mode: 'attached' | 'owned';
+  mode: 'attached' | 'owned' | 'remote';
   url: string;
   launchUrl: string;
   call<T = unknown>(method: string, input?: unknown): Promise<T>;
+  artifact?(relative:string,expected:{size:number;sha256:string}):Promise<Buffer>;
   close(): Promise<void>;
 }
 
-export async function connectWorkspace(root: string): Promise<WorkspaceConnection> {
+export async function connectWorkspace(root: string, remote?:RemoteWorkspaceOptions): Promise<WorkspaceConnection> {
+  if(remote)return connectRemoteWorkspace(remote);
   const probe = new Store(root);
   await probe.init();
   let endpoint: {url: string; token: string} | undefined;
@@ -20,7 +23,7 @@ export async function connectWorkspace(root: string): Promise<WorkspaceConnectio
   finally { probe.close(); }
 
   if (endpoint) {
-    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint.url) || !/^[a-f0-9]{64}$/.test(endpoint.token)) throw new Error('Workspace service record is invalid');
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint.url) || typeof endpoint.token!=='string'||endpoint.token.length<32||endpoint.token.length>512||! /^[\x21-\x7e]+$/.test(endpoint.token)) throw new Error('Workspace service record is invalid; select a public DeviceHost explicitly with --host');
     let response: Response | undefined;
     try {
       response = await fetch(`${endpoint.url}/api/call`, {
@@ -42,7 +45,7 @@ export async function connectWorkspace(root: string): Promise<WorkspaceConnectio
           const body=JSON.stringify({method,input});
           const request=httpRequest(`${endpoint!.url}/api/call`,{
             method:'POST',
-            headers:{Authorization:`Bearer ${endpoint!.token}`,'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)},
+            headers:{Authorization:`Bearer ${endpoint!.token}`,'Content-Type':'application/json','Content-Length':Buffer.byteLength(body),'X-Vela-Runtime':info.buildId},
             signal:AbortSignal.timeout(86_700_000),
           },async response=>{
             try{

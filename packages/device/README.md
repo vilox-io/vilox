@@ -25,6 +25,12 @@ Android 的 ARTEMIS 语义投影保留窗口归属/层级、绘制顺序、标�
 
 动作绑定当前 observation。Driver 在派发前重新观察，拒绝过期、歧义、不可见、禁用或跨 App 的目标。传输错误保留 unknown outcome，由 Wright 停止后续动作。
 
+WebView 原生端口可用于 Android、iOS、Harmony。Android 需所选 App 暴露调试 WebView；iOS 需 inspectable WKWebView，WebKit Inspector 目标绑定已安装 App 的 native PID。iOS 传输依赖 `appium-remote-debugger@17.5.8`，维护源为 [Appium iOS monorepo](https://github.com/appium/appium-ios/tree/f674d8563c83ddaf61921464dfa6cc4618ef8e5e/packages/remote-debugger)，不是已迁移的旧独立仓库。
+
+Harmony 需 API 20+ 的 `WebviewController.setWebDebuggingAccess(true, PORT)`，并让宿主 `VELA_HARMONY_WEBVIEW_PORT` 指向同一端口。归属核验要求读取 native App PID/start/UID 与 `/proc/net/tcp{,6}` 中唯一监听 inode；无法核验时拒绝。forward 创建前登记持久归属，关闭只移除仍与记录相符的 route；不部署或替换 agent.so。三端都拒绝过期文档/frame、禁用或遮挡目标；Locator、auto-wait 与断言仍属于 Wright。
+
+当前 WebKit 依赖的可选 Sharp/libvips 与 unorm 许可证声明触发 Workbench 的许可证门禁，公开分发仍需处理此门禁；使用过往发行包的许可证结果不能证明这个依赖集合已通过。
+
 `scroll` 是绑定容器 `elementId` 的设备动作。三端先用新观察确认容器，再计算位于可交互区域且不经过嵌套滚动子区域的拖动；Locator 的搜索和停止策略仍属于 Wright。
 
 `appIdentity(appId, {strong:true})` 的 `contentIdentity` 使用 SHA-256 与明确覆盖范围。Android 覆盖全部安装 APK/split APK；iOS 模拟器覆盖整个安装 bundle，包括主程序之外的动态库和资源。两次清单/文件状态核对期间有变化即拒绝发布身份。iOS 真机和 HarmonyOS 的版本元数据不等于内容身份，Wright 不使用它们启用严格回放。

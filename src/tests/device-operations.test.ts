@@ -363,3 +363,31 @@ await test('owned device reverse routes preserve existing and replaced mappings'
  route='usb tcp:22334 tcp:44444';await assert.rejects(tunnel.close(),/replaced/);assert.equal(commands.some(command=>command[1]==='--remove'),false);
  route='usb tcp:22334 tcp:33445';await cleanup!();assert.equal(route,'');assert.equal([...records.values()].every((value:any)=>value.state==='closed'),true);
 });
+
+await test('ArkWeb binds native socket UID and process start, journals forwards before creation and preserves replacement routes',async()=>{
+ const {HarmonyWebViews}=await import('@vela/device/integration'),{createServer}=await import('node:http');
+ const rows=new Map<string,unknown>();let retained=false,foreign=false,reused=false,identityReads=0,hostPort=0,routePort=9222,removes=0;
+ const server=createServer((_request,response)=>{response.setHeader('Content-Type','application/json');response.end(JSON.stringify([{type:'page',id:'demo',title:'Demo',url:'resource://rawfile/hybrid.html',webSocketDebuggerUrl:'ws://localhost:9222/devtools/page/demo'}]));});
+ const store={put:async(kind:string,key:string,value:unknown)=>{rows.set(kind+'/'+key,structuredClone(value));},get:async(kind:string,key:string)=>rows.get(kind+'/'+key)} as any;
+ const ownership={store,deviceId:'harmony-contract',sessionId:'owned-session',retainResource:async()=>{retained=true;}};
+ const bridge={shell:async(args:string[])=>{
+  const command=args.join(' ');if(command==='pidof dev.vela.demo'){identityReads++;return'40';}if(command==='cat /proc/40/cmdline')return'dev.vela.demo\0';
+  if(command==='cat /proc/40/stat')return'40 (dev.vela.demo) S '+Array.from({length:49},(_,i)=>String(i===18?(reused&&identityReads>1?200:100):0)).join(' ');
+  if(command==='cat /proc/40/status')return'Uid:\t20020073\t20020073\t20020073\t20020073\n';
+  if(command==='cat /proc/net/tcp /proc/net/tcp6')return` sl local_address rem_address st\n 0: 00000000:2406 00000000:0000 0A 0:0 00:0 0 ${foreign?'20020074':'20020073'} 0 64703\n`;
+  throw Error('Unexpected discovery read '+command);
+ },hdc:async(args:string[])=>{
+  if(args.join(' ')==='fport ls')return hostPort?`harmony-contract tcp:${hostPort} tcp:${routePort} [Forward]`:'[Empty]';
+  if(args[0]==='fport'&&args[1]==='rm'){removes++;hostPort=0;return'OK';}
+  assert.ok(retained);assert.ok([...rows.values()].some((r:any)=>r.state==='starting'),'Durable intent must precede native route creation');
+  hostPort=Number(args[1]!.slice(4));await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(hostPort,'127.0.0.1',resolve);});return'Forwardport result:OK';
+ }};
+ const views=new HarmonyWebViews('harmony-contract',ownership,'9222',bridge);
+ try{
+  foreign=true;await assert.rejects(views.execute('dev.vela.demo',{type:'list'}),/App UID/);assert.equal(hostPort,0);foreign=false;
+  assert.equal((await views.execute('dev.vela.demo',{type:'list'}) as any).targets[0].id,'demo');
+  reused=true;identityReads=0;await assert.rejects(views.execute('dev.vela.demo',{type:'click',selector:'#submit',targetId:'demo',expectedUrl:'resource://rawfile/hybrid.html'}),/process or ArkWeb socket changed/);
+  routePort=9223;await assert.rejects(views.close(),/owner changed/);assert.equal(removes,0);
+  routePort=9222;await views.close();assert.equal(removes,1);assert.ok([...rows.values()].every((r:any)=>r.state==='closed'));
+ }finally{routePort=9222;await views.close();if(server.listening)await new Promise<void>(resolve=>server.close(()=>resolve()));}
+});

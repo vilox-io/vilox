@@ -203,6 +203,6 @@ const frame = await page.frame('#frame', 'about:srcdoc');
 const shadow = await page.shadow('#shadow');
 ```
 
-同一个用例可组合 native Locator 和 CSS DOM Locator/expect。DOM 绑定所选 App 的唯一 URL、主文档 epoch 和 frame/root，支持同源 frame 与 open shadow root；点击和输入核对可见、稳定、遮挡、焦点及读回。初次连接可等待目标暴露；导航后旧引用拒绝，使用 `screen.webview({url:newUrl})` 或同 URL 的 `page.refresh()` 明确重新绑定。只读检查可轮询，未知输入不重放。Android 必须由 App 暴露可调试 WebView；iOS/Harmony 目前没有 DOM 后端，会明确拒绝。完整 Demo 在 `examples/wright/hybrid/hybrid.vela.mjs`。
+同一个用例可组合三端 native Locator 和 CSS DOM Locator/expect。DOM 绑定所选 App 的唯一 URL、主文档 epoch 和 frame/root，支持同源 frame 与 open shadow root；点击和输入核对可见、稳定、遮挡、DOM 焦点及读回。DOM 焦点表示可见文档中的 activeElement，不代表硬件键盘路由。初次连接可等待目标暴露；导航后旧引用拒绝，使用 `screen.webview({url:newUrl})` 或同 URL 的 `page.refresh()` 明确重新绑定。只读检查可轮询，未知输入不重放，已准入修改先等待原生结算再记录结果。Android 必须由 App 暴露可调试 WebView；iOS 需要 inspectable WKWebView；Harmony 需要 API 20+ 显式 TCP 调试端口及 `VELA_HARMONY_WEBVIEW_PORT`。同一 HTML 的三端 Demo 和远程验收入口见 Workbench 的 `scripts/test-device-host.mjs`；基础作者示例在 `examples/wright/hybrid/hybrid.vela.mjs`。
 
 自定义 reporter 用 `{type:'custom',module:'./reporter.mjs',options:{...}}` 注册，导出 Reporter 或 factory，提供 `onEnd`，可提供 `onTestEnd`。它读取与内置报告相同的最终尝试及完整历史，结果不可变；每轮使用新进程加载已冻结的模块和 helper，30 秒预算结束后确认进程关闭，不复用旧 ESM 缓存。

@@ -535,3 +535,18 @@ await test('120 dependency-ordered cases each receive a fresh action budget with
   const source=await readFile(config,'utf8');await writeFile(config,source.replace("appId:'dev.example'","appId:'dev.example',caseMaxActions:1"));const result=await runConfig(f.service,config);assert.equal(result.report.summary.passed,120);assert.equal(f.driver.backs,120);assert.equal(f.releases(),1);
  }finally{await f.close();}
 });
+
+await test('DOM deadlines settle the admitted native input and preserve a confirmed rejection instead of a timer-based unknown outcome',async()=>{
+ const f=await fixture();let filled=0;
+ try{
+  const bounds={x:0,y:0,width:80,height:30,top:0,right:80,bottom:30,left:0};
+  (f.driver as any).webview=async(_app:string,a:any)=>{
+   if(a.type==='list')return{targets:[{id:'owned',title:'Hybrid',url:'https://vela.invalid/hybrid'}]};
+   if(a.type==='fill'){filled++;await new Promise(resolve=>setTimeout(resolve,80));throw new (await import('@vela/device/integration')).ActionRejectedError('Target not actionable; no mutation dispatched');}
+   return{documentId:'doc',contextId:'doc',scope:'main-document',rootPath:[],url:a.expectedUrl,contextUrl:a.expectedUrl,title:'Hybrid',elementQuery:a.selector??'input,button,a,[role],textarea,select,h1,h2,h3,p,iframe',totalElements:1,complete:true,elements:[{tag:'INPUT',id:'input',role:null,text:'',textComplete:true,value:'',valueAvailable:true,receivesEvents:true,enabled:false,editable:false,focused:false,visible:true,bounds}]};
+  };
+  const config=await codeConfig(f.root,`test('settled DOM input',async({screen})=>{const page=await screen.webview({url:'https://vela.invalid/hybrid'});await page.locator('#input').fill('forbidden',{timeoutMs:30});});`);
+  const result=await runConfig(f.service,config),attempt=result.report.tests[0]!.attempts[0]!;assert.notEqual(attempt.verdict,'passed');assert.equal(attempt.cleanup,'complete');assert.equal(filled,1);
+  const events=await f.store.events(attempt.attemptId!);assert.ok(events.some(e=>e.type==='webview_failed'&&(e.data as any).dispatched===false));assert.equal(events.some(e=>e.type==='action_unknown'),false);
+ }finally{await f.close();}
+});

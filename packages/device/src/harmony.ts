@@ -1,4 +1,6 @@
 import {FrameSourcePool} from './frames.js';
+import {HarmonyWebViews} from './harmony-webview.js';
+import type {WebViewAction} from './webview.js';
 import {FrameRecording} from './frame-recording.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,linuxAppLogIdentity,harmonyAppLogWindow,type AppLogOptions} from './app-logs.js';
 import {hdcPath,harmonyShell} from './harmony-transport.js';
@@ -60,14 +62,17 @@ export class HarmonyDriver implements Driver {
  readonly validatesCurrentContext=true as const;
  readonly recordingSupported=true;
  private control:HarmonyControl;private frameSources=new FrameSourcePool();private screenshotFrames?:Promise<DeviceFrameSource>;
+ private webviews:HarmonyWebViews;
  constructor(readonly device:Device,private controlFactory:(device:Device)=>HarmonyControl=defaultHarmonyControl,private ownership?:DeviceOwnership){
   this.control=controlFactory(device);
+  this.webviews=new HarmonyWebViews(device.id,ownership);
  }
+ async webview(appId:string,action:WebViewAction){if((action.type==='click'||action.type==='fill')&&(await this.foreground()).appId!==appId)throw new ActionRejectedError('Selected App is no longer foreground; no input dispatched');return this.webviews.execute(appId,action);}
  async prepare(){await this.control.ready();}
  openTunnel(hostPort:number,devicePort:number){return DeviceTunnel.open(this.device,hostPort,devicePort,this.ownership);}
  async foreground(){await this.control.ready();return{appId:harmonyTree(await this.control.tree()).appId};}
- async close(){const errors:unknown[]=[];try{await this.frameSources.close();this.screenshotFrames=undefined;}catch(error){errors.push(error);}try{await this.control.close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Harmony driver cleanup failed');}
- async reconnect(appId:string){await this.close();this.control=this.controlFactory(this.device);await this.launch(appId);}
+ async close(){const errors:unknown[]=[];try{await this.frameSources.close();this.screenshotFrames=undefined;}catch(error){errors.push(error);}try{await this.webviews.close();}catch(error){errors.push(error);}try{await this.control.close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Harmony driver cleanup failed');}
+ async reconnect(appId:string){await this.close();this.control=this.controlFactory(this.device);this.webviews=new HarmonyWebViews(this.device.id,this.ownership);await this.launch(appId);}
  private shell(args:string[],timeout?:number){return harmonyShell(this.device.id,args,timeout);}
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
   const options=AppLogRequest.parse(input),budget=new AppLogBudget(options.timeoutMs,signal),shell=(args:string[],timeout?:number)=>budget.read(ms=>this.shell(args,ms),timeout);

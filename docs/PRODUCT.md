@@ -166,9 +166,9 @@ Android 的原生截图与 ARTEMIS 语义现在贯通 Device、Wright Locator、
 
 | 底座方向 | 上游值得吸收的实现 | Vela 当前实现与判断 |
 | --- | --- | --- |
-| 设备所有权、会话和调度 | agent-device 的平台运行时准入与受管资源；Mobilewright 的设备池；mobile-mcp 的远程分配入口 | `device/session.ts`、`pool.ts`、`native-process.ts` 与唯一 Service 已提供独占租约、设备匹配/排队/取消、在途动作排空和关闭凭据。三端取消及复用已有实测；公共远程 DeviceHost/云分配产品尚未实现，本地池不等于云设备池。 |
+| 设备所有权、会话和调度 | agent-device 的平台运行时准入与受管资源；Mobilewright 的设备池；mobile-mcp 的远程分配入口 | `device/session.ts`、`pool.ts`、`native-process.ts` 与唯一 Service 提供独占租约、设备匹配/排队/取消、在途动作排空和关闭凭据。`vela host` 将同一 Service 暴露给远程 CLI/MCP，强制认证和 runtime 绑定，公网/LAN 绑定要求 TLS；未实现云厂商设备创建或计费。三端模拟器已通过远程组合测试及资源收回，真实跨宿主 TLS 和云厂商接入尚未验收。 |
 | 观察、实时 Locator 和动作 | Mobilewright 的实时定位/auto-wait；ARTEMIS 的原生语义采集；agent-device 的平台动作和快照 | 已有角色/正则/组合/作用域定位、嵌套与回收列表、窗口遮挡、完整范围证明、delta 重建、原生再核验和 unknown 禁止重放。此次修复父容器中心落入可点击子控件的误触，touch 使用独立落点，读/滚动保留布局范围。新修复只有宿主合同验证，未借用旧真机结果。 |
-| 原生与 WebView 混合测试 | [Mobilewright WebViewLocator.page()][mw-webview] 连接原生 Locator 与 Playwright Page/expect；实际可用性取决于 Driver 的 bridge | `screen.webview` 提供 DOM Locator/expect、同源 frame、open shadow root 与显式重绑定，复用 CaseExecutor 和报告。Android CDP 核对唯一 App URL、文档 epoch、frame 身份、禁用/遮挡/焦点及剩余预算；迟到发现不派发输入，unknown 不重放。Android 真实混合 Demo 已跑通；iOS/Harmony 没有 DOM 后端，明确拒绝。 |
+| 原生与 WebView 混合测试 | [Mobilewright WebViewLocator.page()][mw-webview] 连接原生 Locator 与 Playwright Page/expect；实际可用性取决于 Driver 的 bridge | `screen.webview` 提供三端 DOM Locator/expect、同源 frame、open shadow root 与显式重绑定，复用 CaseExecutor 和报告。Android 使用 CDP；iOS 使用 Appium 当前 monorepo 发布的 WebKit Inspector 传输并绑定 native App PID；Harmony 使用官方 API 20+ 显式 TCP 调试端口并核对 App PID/start/UID 与唯一监听 inode。三端核对文档/frame 身份、禁用/遮挡/焦点和预算，unknown 不重放；统一混合 Demo 已在三端模拟器验收，新 iPhone/Harmony DOM 后端尚未做真机验收。 |
 | 测试生命周期与 CI | [e2e registry][e2e-registry] 的组/用例配置、串行单元；[scheduler][e2e-scheduler] 的 maxFailures；Mobilewright 复用 Playwright 生命周期与 reporter 生态 | 已补用例/组 timeout/retry 继承、串行组原子选择/分片/恢复/重试、maxFailures、suite fixture/beforeAll/afterAll 和冻结源码的独立 reporter 进程。maxFailures 停止新作业，排空已准入运行；suite hook 只使用 suite/worker fixture，不拿已结束用例的设备端口。自定义 reporter 与内置报告共享不可变最终结果及完整尝试历史。 |
 | 智能任务与视觉定位 | [Midscene 模型适配][ms-adapter] 和 [DeepLocate][ms-deep]；[Mobilerun ToolRegistry][mr-tools]、FastAgent/Manager/Executor 的反馈循环 | 已补 generic/UI-TARS/Qwen-VL/Gemini 声明式格式、坐标尺度/轴序与缩放/补边适配，默认先搜索区域、再精定位并回到原图锚点。`defineAction` 为作者工具声明输入/输出 schema、现有 fixture 归属和原生派发证据；它不动态扩张 Agent 的 actionSpace 或 verdict 权限。真实通用模型正反例通过；专用家族的坐标转换已做合同验证，其实际模型质量尚未实测。 |
 | 探索沉淀与可信回放 | [Mobilerun 宏分歧转 Agent][mr-replay]；e2e 的 agent 录制/回放；ARTEMIS 的动作/轨迹合同 | Vela 同一 CaseExecutor 负责探索与回归；预期、检查点、语义/像素目标和源码身份冻结，结果由独立观察复核。Android 与 iOS 模拟器可绑定已安装内容；真机 iPhone/Harmony 当前无强内容身份，严格回放明确拒绝。回放 fallback 策略必须显式选择，不能用版本号替代内容身份。 |
@@ -194,13 +194,13 @@ Vela 的产品主线是 **三端智能移动测试：自然语言探索沉淀为
 | 交付项 | 所属层 | 完成条件 |
 | --- | --- | --- |
 | 完整测试生命周期 | Wright | 用例/组超时与重试继承清楚；串行组按一个单元恢复和重试；maxFailures 停止新调度并排空已有设备工作；suite fixture/hook 清理有证据；自定义 reporter 与内置报告共享最终结果，不能重新实现另一套执行器。 |
-| 原生 + DOM 作者 API | Wright 作者入口 + Device DOM 端口 | 同一份测试组合 native 和 DOM 定位/断言；目标、窗口/frame、导航身份和 actionability 显式核验；Android 真实混合 Demo 跑通，iOS/Harmony 的端口可用性单独证明；不支持的后端不能靠坐标点击冒充 DOM。 |
+| 原生 + DOM 作者 API | Wright 作者入口 + Device DOM 端口 | 同一份测试组合三端 native 和 DOM 定位/断言；目标、窗口/frame、导航身份和 actionability 显式核验；统一 Demo、禁用输入和页面重启后的旧引用在三端模拟器分别验收；未开放调试或不可核验归属的 App 明确拒绝。 |
 | 可扩展视觉智能 | Product 模型适配 + Wright | 专用模型输出经声明的格式/坐标/图像预处理转换；定位支持有预算的区域搜索再精定位；typed action 明确 schema、设备所有权、派发结果和证据；Actor 完成不代替独立验收；用相同任务/模型预算统计误判、成功率、延迟和成本。 |
-| 可复现环境与原生诊断 | Device 能力 + Product 证据 | 每项设置有明确支持范围、读回和恢复；清数据仅作用于所选 App；崩溃/性能绑定 App、PID/进程身份、时间窗及原生方法，拒绝缺失/变化数据；结果串入失败时间线。公开远程 DeviceHost/云分配是规模化扩展，须复用同一 lease/cleanup 合同。 |
+| 可复现环境与原生诊断 | Device 能力 + Product 证据 | 每项设置有明确支持范围、读回和恢复；清数据仅作用于所选 App；崩溃/性能绑定 App、PID/进程身份、时间窗及原生方法，拒绝缺失/变化数据；结果串入失败时间线。远程 DeviceHost 已复用同一 lease/cleanup 合同，云厂商分配仍需明确实现与接入验收。 |
 
-四项实现共用现有 Wright/Device/Product 合同，具体 API 见各包 README，可重复验收入口及结果见 DEVELOPMENT.md。已完成串行状态/suite 清理、原生性能读取、Android native/DOM/frame/shadow、陈旧引用拒绝、真实 Demo 崩溃与真实模型正反例。环境事务的部分写入恢复、外部改动拒绝已通过受控传输验证；设备环境写入/恢复及清数据验收仍等显式授权。当前可用设备为 Android/iOS 模拟器，真机和 Harmony 本轮离线；新后端不套用此前真机的成绩。
+四项实现共用现有 Wright/Device/Product 合同，具体 API 见各包 README，可重复验收入口及结果见 DEVELOPMENT.md。已完成串行状态/suite 清理、原生性能读取、三端模拟器 native/DOM/frame/shadow、陈旧引用拒绝、真实 Demo 崩溃与真实模型正反例。远程 CLI、MCP、三端调度、认证报告下载及字节校验共用同一 Service。环境事务的部分写入恢复、外部改动拒绝已通过受控传输验证；设备环境写入/恢复及清数据验收仍等显式授权。新后端不套用此前真机的成绩。
 
-竞争力判断仍需相同 App、设备、源码、模型/预算与任务集的对照运行，分别报告确定性回归、真实 Agent 成功率/误通过、观察/动作延迟、成本、取消清理和长期稳定；不能用本机 microbenchmark 或统一 Demo 成绩宣称“更快/更准”。公共远程 DeviceHost/云分配、iOS/Harmony DOM 和专用视觉模型的真实效果不在此次已验证能力内。打包问题另行处理。
+竞争力判断仍需相同 App、设备、源码、模型/预算与任务集的对照运行，分别报告确定性回归、真实 Agent 成功率/误通过、观察/动作延迟、成本、取消清理和长期稳定；不能用本机 microbenchmark 或统一 Demo 成绩宣称“更快/更准”。跨宿主 TLS、云厂商分配、新 iPhone/Harmony DOM 真机验收和专用视觉模型的真实效果仍未验证。打包问题另行处理；当前 Appium 的可选 Sharp/libvips 和 unorm 许可证声明触发现有门禁，不把旧包的许可证检查套用给新依赖。
 
 `db6fd3e` 的三真机验收入口为 `output/parity-native-20261006/delivery-acceptance-reviewed.json`：UI 36/36、真实模型判定 12/12（9 正例、3 正确反例）、媒体 6/6、原生 7/7、网络 3/3。其冻结 runtime 为 `4198e46a6d5307037aef98548350c0fe75b436f8b14bd088e38c273488297490`。2026-10-06 独立触摸区域修复的 TS 编译及相关合同回归 **91/91** 通过，日志在 `output/foundation-review-20261006/contracts.log`；使用 fake native transport 核对三端派发和拒绝，尚未重跑修改后真机，不能套用旧 runtime 的设备结果。
 

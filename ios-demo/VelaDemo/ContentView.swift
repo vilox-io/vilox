@@ -1,4 +1,17 @@
 import SwiftUI
+import WebKit
+
+private struct HybridView: UIViewRepresentable {
+    func makeUIView(context: Context) -> WKWebView {
+        let view = WKWebView()
+        if #available(iOS 16.4, *) { view.isInspectable = true }
+        if let url = Bundle.main.url(forResource: "hybrid", withExtension: "html") {
+            view.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        }
+        return view
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+}
 
 struct ContentView: View {
     @State private var checked = false
@@ -8,6 +21,7 @@ struct ContentView: View {
     @State private var submitted = ""
     @State private var taps = 0
     @State private var listsVisible = false
+    @State private var hybridVisible = false
     @State private var dialogVisible = false
     @State private var confirmations = 0
     @State private var pinches = 0
@@ -18,7 +32,12 @@ struct ContentView: View {
     private let velaNavy = Color(red: 24 / 255, green: 32 / 255, blue: 52 / 255)
 
     var body: some View {
-        if listsVisible {
+        if hybridVisible {
+            VStack {
+                Button("Back") { hybridVisible = false }.accessibilityIdentifier("vela-close-webview")
+                HybridView().accessibilityIdentifier("vela-webview")
+            }
+        } else if listsVisible {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Button("Back") { listsVisible = false }.accessibilityIdentifier("vela-close-lists")
@@ -63,6 +82,8 @@ struct ContentView: View {
                     .accessibilityIdentifier("vela-subtitle")
                 Button("Nested lists") { inputFocused = false; listsVisible = true }
                     .accessibilityIdentifier("vela-open-lists")
+                Button("Hybrid form") { inputFocused = false; hybridVisible = true }
+                    .accessibilityIdentifier("vela-open-webview")
                 TextField("Enter test text", text: $value)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 17))
