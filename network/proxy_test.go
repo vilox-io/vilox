@@ -174,6 +174,56 @@ func TestPinnedReplacementAndSchemaReloadKeepActiveRulesConsistent(t *testing.T)
 	}
 }
 
+func TestOversizeMockRequestBodyReleasesInflight(t *testing.T) {
+	s, client := testService(t)
+	// A rule whose request body is read for matching triggers the capture-limit
+	// branch; an oversize body returns 413 before the upstream is contacted.
+	scene := Scene{ProfileID: "core", ID: "big", Rules: []Rule{{ID: "r", Host: "fixture.invalid", Path: "/upload", Method: "POST", Protocol: "json", Body: json.RawMessage(`{"ok":true}`), Status: 200}}}
+	if e := s.Activate(scene); e != nil {
+		t.Fatal(e)
+	}
+	body := bytes.Repeat([]byte("x"), MaxMessage+1)
+	res, e := client.Post("http://fixture.invalid/upload", "application/octet-stream", bytes.NewReader(body))
+	if e != nil {
+		t.Fatal(e)
+	}
+	io.Copy(io.Discard, res.Body)
+	res.Body.Close()
+	if res.StatusCode != 413 {
+		t.Fatalf("expected 413, got %d", res.StatusCode)
+	}
+	// The flow must settle to exactly zero in-flight; a negative value means the
+	// slot was released twice and would let Activate/LoadSchema proceed while a
+	// genuine request is still active.
+	if inflight := s.Snapshot()["inflight"].(int); inflight != 0 {
+		t.Fatalf("inflight did not settle to zero after 413: got %d", inflight)
+	}
+	if e := s.Activate(scene); e != nil {
+		t.Fatalf("scene switch refused after settled 413: %v", e)
+	}
+}
+
+func TestFailedUpstreamRoundTripReleasesInflight(t *testing.T) {
+	s, client := testService(t)
+	// No rule matches, no strict host: the request is forwarded to a real upstream
+	// over MITM TLS. fixture.invalid never resolves, so RoundTrip fails — the path
+	// that skips OnResponse entirely and historically leaked the in-flight slot.
+	if e := s.Activate(Scene{ProfileID: "core", ID: "passthrough"}); e != nil {
+		t.Fatal(e)
+	}
+	res, e := client.Get("https://fixture.invalid/anything")
+	if e == nil {
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+	}
+	if inflight := s.Snapshot()["inflight"].(int); inflight != 0 {
+		t.Fatalf("inflight leaked after failed upstream round trip: got %d", inflight)
+	}
+	if e := s.Activate(Scene{ProfileID: "core", ID: "next"}); e != nil {
+		t.Fatalf("scene switch blocked by leaked in-flight slot: %v", e)
+	}
+}
+
 func TestIdenticalSchemaLoadDoesNotMutateInflightRegistry(t *testing.T) {
 	s, _ := testService(t)
 	file := filepath.Join(t.TempDir(), "same.proto")

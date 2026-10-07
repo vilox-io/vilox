@@ -128,6 +128,22 @@ type transaction struct {
 	method          string
 	requestEncoding string
 	profile         ProtocolProfile
+	released        bool
+}
+
+// releaseInflight decrements the in-flight counter exactly once per transaction,
+// no matter which termination path fires. The counter has a single increment (in
+// request) but several possible endings — a captured response body reaching EOF,
+// a nil response, a WebSocket upgrade, or an upstream RoundTrip failure that
+// bypasses OnResponse entirely — and the Activate/LoadSchema guard breaks if a
+// slot is released twice (negative counter admits a change mid-request) or never
+// (positive counter wedges the workspace). Callers must hold s.mu.
+func (s *Service) releaseInflight(tx *transaction) {
+	if tx.released {
+		return
+	}
+	tx.released = true
+	s.inflight--
 }
 type captureReader struct {
 	source    io.ReadCloser
@@ -388,6 +404,24 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 		tx.requestEncoding = req.Header.Get("Content-Encoding")
 	}
 	ctx.UserData = tx
+	// The MITM and HTTP/2 dispatch loops return immediately on an upstream
+	// RoundTrip error WITHOUT calling OnResponse, so s.response never runs and the
+	// in-flight slot would leak (unlike plaintext HTTP, where filterResponse(nil)
+	// still runs and hits s.response's nil branch). Wrap the transport so a failed
+	// forward releases the slot and records the failure on every path. Release is
+	// idempotent, so the plaintext nil branch re-running is harmless.
+	ctx.RoundTripper = goproxy.RoundTripperFunc(func(r *http.Request, _ *goproxy.ProxyCtx) (*http.Response, error) {
+		res, err := s.Proxy.Tr.RoundTrip(r)
+		if err != nil {
+			s.mu.Lock()
+			f.Error = err.Error()
+			f.EndedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			s.persist(f)
+			s.releaseInflight(tx)
+			s.mu.Unlock()
+		}
+		return res, err
+	})
 	if req.Body != nil {
 		tx.request = &captureReader{source: req.Body, limit: s.captureLimit, onEnd: func(b []byte, tr bool, e error) {
 			s.mu.Lock()
@@ -430,11 +464,10 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 			data, err := io.ReadAll(io.LimitReader(original, MaxMessage+1))
 			original.Close()
 			if err != nil || len(data) > MaxMessage {
-				// Early response bypasses OnResponse: release this flow's inflight slot
-				// here, otherwise Activate/LoadSchema permanently see "requests still active".
-				s.mu.Lock()
-				s.inflight--
-				s.mu.Unlock()
+				// This 413 is returned from OnRequest, but goproxy still runs
+				// OnResponse (filterResponse) on any non-nil response, so s.response
+				// wraps this body and its onEnd releases the slot. Decrementing here
+				// too would release it twice (negative inflight). Just return.
 				return req, goproxy.NewResponse(req, "text/plain", 413, "Mock request body could not be captured within its limit")
 			}
 			req.Body = io.NopCloser(bytes.NewReader(data))
@@ -561,7 +594,7 @@ func (s *Service) response(res *http.Response, ctx *goproxy.ProxyCtx) *http.Resp
 		f.Error = fmt.Sprint(ctx.Error)
 		f.EndedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		s.persist(f)
-		s.inflight--
+		s.releaseInflight(tx)
 		s.mu.Unlock()
 		return res
 	}
@@ -621,7 +654,7 @@ func (s *Service) response(res *http.Response, ctx *goproxy.ProxyCtx) *http.Resp
 			f.Error = "missing gRPC completion status"
 		}
 		s.persist(f)
-		s.inflight--
+		s.releaseInflight(tx)
 	}}
 	return res
 }

@@ -172,7 +172,7 @@ func (s *Service) captureWebSocket(res *http.Response, tx *transaction) bool {
 	f.StreamState = "open"
 	// The HTTP handshake has completed. Future rule switches do not alter this
 	// existing connection, whose frames retain the original scenario identity.
-	s.inflight--
+	s.releaseInflight(tx)
 	s.persist(f)
 	s.mu.Unlock()
 	appendFrame := func(direction string) func(WebSocketFrame) {
