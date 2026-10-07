@@ -379,7 +379,16 @@ func (s *Service) Activate(scene Scene) error {
 	s.droppedInterceptionFailures = 0
 	return nil
 }
-func randomID() string { b := make([]byte, 12); rand.Read(b); return hex.EncodeToString(b) }
+func randomID() string {
+	b := make([]byte, 12)
+	// A silently-ignored short read would yield an all-zero ID that collides and
+	// overwrites an earlier flow's archive. crypto/rand failing means the OS
+	// entropy source is broken, so fail loudly rather than emit a degenerate ID.
+	if _, err := rand.Read(b); err != nil {
+		panic("vela: crypto/rand unavailable: " + err.Error())
+	}
+	return hex.EncodeToString(b)
+}
 func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {
 	s.mu.Lock()
 	scene := s.scene

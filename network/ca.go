@@ -52,6 +52,13 @@ func LoadCA(dir string) (tls.Certificate, error) {
 			}
 			keyBackup := keyPath + "." + leaf.NotAfter.Format("20060102") + ".bak"
 			if err := os.Rename(keyPath, keyBackup); err != nil {
+				// The cert is already renamed away. If we leave it there, the next
+				// load finds no cert but a live key and refuses forever ("key exists
+				// without certificate"). Roll the cert back so the pair stays intact
+				// and this run simply keeps using the not-yet-expired cert.
+				if restore := os.Rename(backup, certPath); restore != nil {
+					return tls.Certificate{}, fmt.Errorf("CA key rotation failed (%w) and certificate restore failed (%v); inspect %s", err, restore, dir)
+				}
 				return tls.Certificate{}, err
 			}
 			// Fall through to the fresh-generation path below.
