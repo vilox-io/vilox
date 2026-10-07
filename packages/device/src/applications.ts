@@ -1,6 +1,6 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {mkdtemp,writeFile,readFile,rm,stat} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,rm,stat,realpath,readdir,lstat} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {z} from 'zod';
@@ -34,10 +34,31 @@ export function parseHarmonyApplications(output:string):InstalledApplication[]{
 
 async function mutation<T>(work:()=>Promise<T>):Promise<T>{try{return await work();}catch(error){if(error instanceof ActionRejectedError)throw error;throw new UnknownActionOutcomeError(error instanceof Error?error.message:String(error),{cause:error});}}
 
-async function appleJson(args:string[]){
+export async function appleJson(args:string[]){
  const directory=await mkdtemp(path.join(os.tmpdir(),'vela-coredevice-')),output=path.join(directory,'result.json');
  try{await exec('xcrun',['devicectl',...args,'--json-output',output],{timeout:120000,maxBuffer:1024*1024});const result=JSON.parse(await readFile(output,'utf8'));if(result.info?.outcome!=='success')throw new Error('CoreDevice did not confirm operation success');return result.result;}
  finally{await rm(directory,{recursive:true,force:true});}
+}
+
+/** Explicit data reset, separate from installation. A physical iPhone or Harmony App is not guessed. */
+export async function resetSelectedAppData(device:Device,driver:Driver,appId:string,confirmAppId:string){
+ AppId.parse(appId);if(confirmAppId!==appId)throw new ActionRejectedError('App data reset requires an exact confirmAppId');
+ if(device.platform==='harmony'||device.platform==='ios'&&device.kind==='physical')throw new UnsupportedDeviceOperation('This backend has no verified selected-App data reset contract');
+ if(!(await installedApplications(device,driver)).some(app=>app.appId===appId))throw new ActionRejectedError('Selected App is not installed');
+ if(device.platform==='android'){
+  const native=driver as unknown as ApplicationTransport,user=(await native.shell(['am','get-current-user'])).toString().trim();if(!/^\d+$/.test(user))throw new ActionRejectedError('Current Android user is unavailable');
+  return mutation(async()=>{await native.shell(['am','force-stop','--user',user,appId]);const receipt=(await native.shell(['pm','clear','--user',user,appId])).toString().trim();if(receipt!=='Success')throw new Error('PackageManager did not confirm the selected data reset');return{appId,user:Number(user),reset:true,method:'android-package-manager-clear',receipt:'native-selected-app-data-clear-acknowledged'};});
+ }
+ const container=(await exec('xcrun',['simctl','get_app_container',device.id,appId,'data'],{timeout:10000})).stdout.trim(),root=await realpath(container),devicesRoot=await realpath(path.join(os.homedir(),'Library/Developer/CoreSimulator/Devices'));
+ if(container!==root||!(await lstat(root)).isDirectory()||!root.startsWith(path.join(devicesRoot,device.id,'data/Containers/Data/Application')+path.sep)||root.slice(path.join(devicesRoot,device.id,'data/Containers/Data/Application').length+1).includes(path.sep))throw new ActionRejectedError('Simulator App data container ownership is unavailable');
+ return mutation(async()=>{
+  if(!driver.terminate)throw new ActionRejectedError('App termination is unavailable; no data reset dispatched');
+  await driver.terminate(appId);
+  const current=(await exec('xcrun',['simctl','get_app_container',device.id,appId,'data'],{timeout:10000})).stdout.trim();if(current!==root)throw new Error('Simulator App container changed before reset');
+  const metadata='.com.apple.mobile_container_manager.metadata.plist';for(const entry of await readdir(root))if(entry!==metadata)await rm(path.join(root,entry),{recursive:true,force:true});
+  if((await readdir(root)).some(entry=>entry!==metadata))throw new Error('Simulator App data reset is incomplete');
+  return{appId,reset:true,method:'simctl-selected-data-container',receipt:'native-container-identity-and-empty-readback'};
+ });
 }
 export async function installedApplications(device:Device,driver:Driver):Promise<InstalledApplication[]>{
  if(device.platform==='android'){const lines=(await (driver as unknown as ApplicationTransport).shell(['pm','list','packages'])).toString().split(/\r?\n/).map(line=>line.trim()).filter(Boolean);if(!lines.length||lines.some(line=>!line.startsWith('package:')))throw new ActionRejectedError('Android App inventory is empty or unavailable');return lines.map(line=>({appId:AppId.parse(line.slice(8).trim())}));}

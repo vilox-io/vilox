@@ -8,7 +8,7 @@ function Artifact({path,image=false}:{path:string;image?:boolean}){
  useEffect(()=>{let active=true,allocated='';setUrl('');setError('');loadArtifact(path).then(blob=>{if(active){allocated=URL.createObjectURL(blob);setUrl(allocated);}}).catch(error=>{if(active)setError(error.message);});return()=>{active=false;if(allocated)URL.revokeObjectURL(allocated);};},[path]);
  return <div className="trace-artifact">{error?<span role="alert">证据读取失败：{error}</span>:url?<>{image&&<img src={url} alt={`观察截图 ${path.split('/').at(-1)}`}/>}<a href={url} download={path.split('/').at(-1)}>{image?'下载截图':path.split('/').at(-1)}</a></>:<span>读取证据…</span>}</div>;
 }
-const labels:Record<string,string>={all:'全部',observation:'观察',action:'动作',assertion:'断言',protocol:'协议',model:'模型',attachment:'附件',cleanup:'清理',lifecycle:'生命周期'};
+const labels:Record<string,string>={all:'全部',observation:'观察',action:'动作',assertion:'断言',protocol:'协议',model:'模型',attachment:'附件',cleanup:'清理',diagnostic:'原生诊断',lifecycle:'生命周期'};
 export function ReportTrace({id}:{id:string}){
  const section=useRef<HTMLElement>(null);
  const [trace,setTrace]=useState<Trace>(),[error,setError]=useState(''),[category,setCategory]=useState('all'),[selected,setSelected]=useState(''),[search,setSearch]=useState('');

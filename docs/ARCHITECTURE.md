@@ -260,3 +260,13 @@ Wright 按 Locator 和 Check 的证明需求请求 `completeTree`。Android 通�
 `agent.locate` 与 `query` 共用 insight 端口，但定位结果额外经过 found/not_found/ambiguous 和归一化边界合同。宿主绑定当前 observation、image hash 与 artifact，`VisualTarget.tap` 将完整区域送入 image-anchor 动作。Wright 先核对基线与当前区域，Driver 在最终原生点击前再核对整个区域；坐标仍由 Device 执行。模型不生成证据身份、变更检查项或宣布通过。
 
 Android 剪贴板必须显式选择临时 Helper 前台；Activity 销毁后才确认完成，原生 pending 状态和服务实例身份贯通 health/close。未确认销毁时保留 native pending 和 forward，不能用重连健康状态放行旧工作。Android 权限在派发前核对当前用户与原生声明，写后用 PackageManager 核验；前台 App 查询不等待语义窗口渲染。代码 Worker 已完成的清理与宿主随后发现的检查/操作错误分开记录，不能误记为代码清理 unknown。
+
+## 生命周期、混合页面与诊断
+
+`authoring/dsl.ts` 收集组/用例预算、suite hooks 和 typed action；`SuiteLifecycle` 在当前 worker 尝试中拥有 suite fixture，限制其依赖到 suite/worker 及不可变运行数据。`runner.ts` 合并 serial/dependency 运行单元、原子选择/分片、按整个 serial 组恢复与重试；maxFailures 停止新运行组。取消不禁止末尾审计事件，清理不能开启新的设备动作。自定义 reporter 由 `reporter-worker.ts` 在资源收尾后加载冻结源码，只消费不可变最终结果，并经同一 OwnedNativeProcess 确认退出。
+
+`authoring/dom.ts` 的 DomPage/DomLocator/expect 属于 Wright。它们通过现有 CaseExecutor 的 webview 端口调用 Device 的 CDP 后端，没有第二个 runner。Device 核对目标属于 App、唯一主执行上下文、文档/frame URL、可操作状态和回执；Wright 负责超时、断言、动作预算及 unknown 停止规则。iOS/Harmony 没有端口时明确拒绝。
+
+`vision.ts` 声明模型坐标合同，Product 的 `vision-adapter.ts` 对实际 PNG 缩放/补边并将指定格式映射回输入图；不能按名称推测模型坐标。Wright 的 grounding 先搜索、再裁图精定位，并把精定位映射回原始证据。区域校验及独立断言保持原有执行路径。typed action 只使用当前 fixture 端口，schema/结果与原生派发状态进入事件；它不提供 actor 通过权。
+
+Device 的 `environment.ts` 与 `diagnostics.ts` 提供可核验的原生事务和数据。RunCoordinator 在写环境前登记恢复，在 case 后按请求收集 App 诊断，报告时间线区分数据与 unavailable。设置恢复不完整会保留设备租约并降级运行结果；性能/崩溃数据不直接成为业务断言。远程 DeviceHost/云分配仍是单独的规模扩展，不能由本地 DevicePool 宣称已支持。

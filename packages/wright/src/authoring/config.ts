@@ -1,17 +1,21 @@
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {z} from 'zod';
-import {ProjectSchema} from '../contracts.js';
+import {EnvironmentSettingsSchema} from '@vela/device/integration';
+import {JsonValue,ProjectSchema} from '../contracts.js';
 
 const ProjectInputSchema=ProjectSchema.omit({updatedAt:true});
 export const DeviceCriteriaSchema=z.object({id:z.string().min(1).optional(),kind:z.enum(['physical','simulator']).optional(),name:z.string().min(1).optional(),osVersion:z.string().min(1).optional()}).strict();
 export const TargetSchema=z.object({
+  environment:EnvironmentSettingsSchema.optional(),
+  diagnostics:z.object({performance:z.boolean().default(false),crashes:z.boolean().default(true)}).strict().optional(),
   name:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/),project:ProjectInputSchema,device:DeviceCriteriaSchema.default({}),
   captureNetwork:z.boolean().default(false),captureVideo:z.boolean().default(false),scenarioId:z.string().optional(),
 }).strict();
 export const ReporterSchema=z.union([
   z.enum(['line','json','junit','html','markdown']),
   z.object({type:z.enum(['json','junit','html','markdown']),output:z.string().min(1)}).strict(),
+  z.object({type:z.literal('custom'),module:z.string().min(1),options:z.record(z.string(),JsonValue).optional()}).strict(),
 ]);
 export const VelaConfigSchema=z.object({
   inputs:z.array(z.string().min(1)).default([]),
@@ -19,6 +23,7 @@ export const VelaConfigSchema=z.object({
   targets:z.array(TargetSchema).min(1),workers:z.number().int().min(1).max(32).default(1),retries:z.number().int().min(0).max(5).default(0),
   fullyParallel:z.boolean().default(false),
   forbidOnly:z.boolean().default(false),
+  maxFailures:z.number().int().min(0).max(100000).default(0),
   allocationTimeoutMs:z.number().int().min(100).max(600000).default(30000),
   suiteTimeoutMs:z.number().int().min(1000).max(86400000).optional(),
   setupTimeoutMs:z.number().int().min(100).max(600000).default(120000),

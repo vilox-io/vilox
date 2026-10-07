@@ -1,18 +1,24 @@
+import {DiagnosticRequestSchema,diagnosticOperation} from './diagnostics.js';
+import type {DeviceOwnership} from './native-process.js';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {z} from 'zod';
 import type {Device} from './contracts.js';
 import type {Driver} from './driver.js';
-import {ApplicationRequestSchema,applicationOperation,UnsupportedDeviceOperation,type ApplicationTransport} from './applications.js';
+import {ApplicationRequestSchema,resetSelectedAppData,applicationOperation,UnsupportedDeviceOperation,type ApplicationTransport} from './applications.js';
 import {applicationOperations} from './operation-catalog.js';
 import {AppLogRequest,validateAppLogCapture} from './app-logs.js';
 import {ActionRejectedError,UnknownActionOutcomeError} from './errors.js';
 import {harmonyShell} from './harmony-transport.js';
 import {harmonyKeyboardState} from './screen-state.js';
+import {EnvironmentTransaction,environmentSupport} from './environment.js';
 import {readHarmonyPermission} from './harmony-permissions.js';
 
 const exec=promisify(execFile),deviceId=z.string().min(1),appId=z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/);
 export const SystemRequestSchema=z.discriminatedUnion('operation',[
+ ...DiagnosticRequestSchema.options,
+ z.object({operation:z.literal('appData.reset'),deviceId,appId,confirmAppId:appId}).strict(),
+ z.object({operation:z.literal('environment.read'),deviceId,setting:z.enum(['appearance','fontScale','animationScale','contentSize'])}).strict(),
  z.object({operation:z.literal('logs.read'),deviceId,appId,options:AppLogRequest}).strict(),
  z.object({operation:z.literal('logs.launch'),deviceId,appId,restartApp:z.literal(true),options:AppLogRequest.refine(value=>value.mode==='follow','Console launch requires follow mode')}).strict(),
  z.object({operation:z.literal('keyboard.read'),deviceId}).strict(),
@@ -33,6 +39,11 @@ export const DeviceOperationSchema=z.union([ApplicationRequestSchema,SystemReque
 type BindDevice<T>=T extends {deviceId:string}?Omit<T,'deviceId'>:never;
 export type BoundDeviceOperation=BindDevice<z.input<typeof DeviceOperationSchema>>;
 export const systemOperations=[
+ {operation:'perf.sample',description:'Capture native App memory or CPU with stable process identity and a bounded window',readOnly:true},
+ {operation:'crashes.list',description:'List native retained crashes for one App and explicit time window',readOnly:true},
+ {operation:'crashes.detail',description:'Read one immutable crash identity within the selected App and time window',readOnly:true},
+ {operation:'appData.reset',description:'Explicitly clear only the selected App data; confirmAppId must match',readOnly:false},
+ {operation:'environment.read',description:'Read an exact native environment setting without writing defaults',readOnly:true},
  {operation:'logs.read',description:'Read bounded logs attributed to the current App process',readOnly:true},
  {operation:'logs.launch',description:'Explicitly restart an iOS App and capture bounded stdout; stopping ends that App',readOnly:false},
  {operation:'keyboard.read',description:'Read native keyboard visibility',readOnly:true},
@@ -51,25 +62,30 @@ export const systemOperations=[
 export function isReadOnlyDeviceOperation(request:{operation:string;foreground?:boolean}){return [...applicationOperations, ...systemOperations].some(operation=>operation.operation===request.operation&&operation.readOnly)&&!(request.operation==='clipboard.read'&&request.foreground===true);}
 export function describeSystemOperations(device:Device){return systemOperations.map(operation=>{
  let reason:string|undefined;
+ if(operation.operation==='appData.reset'&&(device.platform==='harmony'||device.platform==='ios'&&device.kind==='physical'))reason='This transport has no verified App-data-reset contract';
+ if(operation.operation==='environment.read'&&device.platform!=='android'&&!(device.platform==='ios'&&device.kind==='simulator'))reason='Native environment readback requires Android or an iOS simulator';
  if(operation.operation==='logs.launch'&&(device.platform!=='ios'||device.kind!=='physical'))reason='CoreDevice console launch requires a physical iOS device';
  if(operation.operation==='audio.probe'&&device.platform!=='android')reason='This native playback backend currently requires Android 11 or newer; host or microphone audio is not device playback evidence';
- if(device.platform==='harmony'&&!['logs.read','keyboard.read','keyboard.hide','buttons.press','permissions.read'].includes(operation.operation))reason='The current HDC UiTest transport does not expose a verified native contract for this operation';
+ if(device.platform==='harmony'&&!['logs.read','keyboard.read','keyboard.hide','buttons.press','permissions.read','perf.sample','crashes.list','crashes.detail'].includes(operation.operation))reason='The current HDC UiTest transport does not expose a verified native contract for this operation';
  if(operation.operation.startsWith('location.')&&(device.kind!=='simulator'||device.platform==='harmony'))reason='Location overrides require an Android or iOS simulator';
  if(operation.operation==='location.clear'&&device.platform!=='ios')reason='Android emulator console has no location-clear contract; set an explicit replacement location';
  if(operation.operation.startsWith('clipboard.')&&device.platform!=='android'&&device.platform!=='ios')reason='The current Harmony HDC transport has no native clipboard port';
  if(operation.operation==='permissions.read'&&device.platform==='ios')reason='iOS does not expose native App permission readback through this transport';
  if(device.platform==='ios'&&device.kind==='physical'&&(operation.operation==='logs.read'||operation.operation==='permissions.set'))reason='This operation requires an iOS simulator';
- const nativeOnly=device.platform==='ios'&&(operation.operation==='logs.launch'||device.kind==='simulator'&&(operation.operation.startsWith('clipboard.')||operation.operation==='permissions.set'));
- return{...operation,readOnly:operation.operation==='clipboard.read'&&(device.platform==='android'||device.platform==='ios'&&device.kind==='physical')?false:operation.readOnly,availability:reason?'unsupported':!['device','driver_unavailable'].includes(device.status)?'unavailable':device.status==='driver_unavailable'&&!nativeOnly?'requires_setup':'available',conditions:reason?[reason]:operation.operation==='logs.launch'?['Requires restartApp:true and follow options; captures stdout and terminates the selected App at the end']:operation.operation.startsWith('clipboard.')&&(device.platform==='android'||device.platform==='ios'&&device.kind==='physical')?['Requires foreground:true; temporarily focuses the owned native helper and restores the original App; counts as a device mutation']:operation.operation==='keyboard.hide'&&device.platform==='ios'?['Requires an explicitly named, uniquely observed dismissKey inside the keyboard; that key may submit the current form']:operation.operation==='permissions.set'?['Explicit App-specific permission change; may terminate the target App']:[],inputSchema:z.toJSONSchema(SystemRequestSchema.options.find(schema=>schema.shape.operation.value===operation.operation)!,{io:'input'})};
+ const nativeOnly=device.platform==='ios'&&(operation.operation==='logs.launch'||operation.operation==='perf.sample'||operation.operation.startsWith('crashes.')||device.kind==='simulator'&&(operation.operation.startsWith('clipboard.')||operation.operation==='permissions.set'||operation.operation==='environment.read'||operation.operation==='appData.reset'));
+ return{...operation,readOnly:operation.operation==='clipboard.read'&&(device.platform==='android'||device.platform==='ios'&&device.kind==='physical')?false:operation.readOnly,availability:reason?'unsupported':!['device','driver_unavailable'].includes(device.status)?'unavailable':device.status==='driver_unavailable'&&!nativeOnly?'requires_setup':'available',conditions:reason?[reason]:operation.operation.startsWith('crashes.')?['Requires readable native retained crash storage and an explicit App/time window; retained inventory never proves all-history absence']:operation.operation==='perf.sample'?device.platform==='ios'&&device.kind==='physical'?['Requires unlocked, trusted iPhone and xctrace Activity Monitor; memory only']:['Requires stable App PID and complete native memory/CPU clocks']:operation.operation==='environment.read'?['Only native-supported appearance, Android font/animation scale or iOS simulator content size']:operation.operation==='appData.reset'?['Destructive selected-App operation; confirmAppId must exactly match; Android or iOS simulator only']:operation.operation==='logs.launch'?['Requires restartApp:true and follow options; captures stdout and terminates the selected App at the end']:operation.operation.startsWith('clipboard.')&&(device.platform==='android'||device.platform==='ios'&&device.kind==='physical')?['Requires foreground:true; temporarily focuses the owned native helper and restores the original App; counts as a device mutation']:operation.operation==='keyboard.hide'&&device.platform==='ios'?['Requires an explicitly named, uniquely observed dismissKey inside the keyboard; that key may submit the current form']:operation.operation==='permissions.set'?['Explicit App-specific permission change; may terminate the target App']:[],inputSchema:z.toJSONSchema(SystemRequestSchema.options.find(schema=>schema.shape.operation.value===operation.operation)!,{io:'input'})};
 });}
 async function mutate(work:()=>Promise<unknown>){try{return await work();}catch(error){if(error instanceof ActionRejectedError||error instanceof UnsupportedDeviceOperation)throw error;throw new UnknownActionOutcomeError(error instanceof Error?error.message:String(error),{cause:error});}}
 async function keyboard(driver:Driver){const text=(await(driver as unknown as ApplicationTransport).shell(['dumpsys','input_method'])).toString(),matches=[...text.matchAll(/\bmInputShown=(true|false)\b/g)];if(matches.length!==1)throw new ActionRejectedError('Native keyboard visibility is unavailable or ambiguous');return matches[0]![1]==='true';}
 async function pasteboard(device:Device){return(await exec('xcrun',['simctl','pbpaste',device.id],{timeout:10000,maxBuffer:262144})).stdout;}
-export async function deviceOperation(device:Device,driver:Driver,raw:unknown,signal?:AbortSignal):Promise<unknown>{
+export async function deviceOperation(device:Device,driver:Driver,raw:unknown,signal?:AbortSignal,ownership?:DeviceOwnership):Promise<unknown>{
  const request=DeviceOperationSchema.parse(raw);if(request.deviceId!==device.id)throw new ActionRejectedError('Operation device identity differs');signal?.throwIfAborted();
  if(request.operation.startsWith('apps.'))return applicationOperation(device,driver,ApplicationRequestSchema.parse(request));
  const system=SystemRequestSchema.parse(request),capability=describeSystemOperations(device).find(item=>item.operation===system.operation)!;
  if(capability.availability!=='available')throw new UnsupportedDeviceOperation(capability.conditions[0]??'Operation requires native setup');
+ if(system.operation==='perf.sample'||system.operation.startsWith('crashes.'))return diagnosticOperation(device,driver,system,signal,ownership);
+ if(system.operation==='appData.reset')return resetSelectedAppData(device,driver,system.appId,system.confirmAppId);
+ if(system.operation==='environment.read'){if(!environmentSupport(device,system.setting))throw new UnsupportedDeviceOperation('This setting is not readable on this platform');return{deviceId:device.id,setting:system.setting,values:await new EnvironmentTransaction(device,driver).read(system.setting),source:'native-setting-readback'};}
  if(system.operation==='logs.read'){if(!driver.logs)throw new UnsupportedDeviceOperation('App logs are unavailable');return validateAppLogCapture(await driver.logs(system.appId,system.options,signal),system.appId,device.platform,system.options);}
  if(system.operation==='logs.launch'){if(!driver.system)throw new UnsupportedDeviceOperation('CoreDevice console control is unavailable');return mutate(async()=>{const result=await driver.system!(system,signal);try{return validateAppLogCapture(result,system.appId,device.platform,system.options,'launch');}catch(cause){throw new Error('CoreDevice console result failed its App and capture contract',{cause});}});}
  if(system.operation==='audio.probe'){if(!driver.system)throw new UnsupportedDeviceOperation('Native audio probe is unavailable');return mutate(()=>driver.system!(system,signal));}

@@ -86,6 +86,8 @@ export class CodeWorker {
     if(!runtime.screenshot)throw new Error('Screenshot assertions are unavailable');
     value=await runtime.screenshot(input);
    }
+   else if(message.method==='registeredActionEvent'&&runtime.registeredActionEvent)value=await runtime.registeredActionEvent(message.input);
+   else if(message.method==='webview'&&runtime.webview)value=await runtime.webview(message.input);
    else if(message.method==='deviceOperation'&&runtime.deviceOperation)value=await runtime.deviceOperation(message.input);
    else if(message.method==='attach'&&runtime.attach)value=await runtime.attach(message.title,message.input);
    else if(message.method==='event'&&runtime.event)value=await runtime.event(message.input);

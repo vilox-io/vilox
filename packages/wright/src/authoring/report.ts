@@ -1,5 +1,7 @@
 import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
+import {type TestBundle} from './bundle.js';
+import {startCodeProcess} from './code-process.js';
 import {z} from 'zod';
 import {CheckResultSchema,JsonValue} from '../contracts.js';
 
@@ -20,7 +22,21 @@ export const SuiteReportSchema=z.object({
   tests:z.array(SuiteTestSchema),summary:z.object({total:z.number().int().nonnegative(),passed:z.number().int().nonnegative(),failed:z.number().int().nonnegative(),inconclusive:z.number().int().nonnegative(),skipped:z.number().int().nonnegative().default(0)}).strict(),
 }).strict().superRefine((report,context)=>{const total=report.summary.passed+report.summary.failed+report.summary.inconclusive+report.summary.skipped;if(total!==report.summary.total)context.addIssue({code:'custom',path:['summary'],message:'Suite summary counts do not add up'});const status=report.summary.failed?'failed':report.summary.inconclusive||!report.summary.total?'inconclusive':report.summary.skipped===report.summary.total?'skipped':'passed',exitCode=status==='passed'||status==='skipped'?0:status==='failed'?1:2;if(report.status!==status)context.addIssue({code:'custom',path:['status'],message:'Suite status disagrees with summary'});if(report.exitCode!==exitCode)context.addIssue({code:'custom',path:['exitCode'],message:'Suite exit code disagrees with status'});if(Date.parse(report.finishedAt)<Date.parse(report.startedAt))context.addIssue({code:'custom',path:['finishedAt'],message:'Suite finished before it started'});});
 export type SuiteReport=z.infer<typeof SuiteReportSchema>;
-export type ReporterConfig='line'|'json'|'junit'|'html'|'markdown'|{type:'json'|'junit'|'html'|'markdown';output:string};
+export type ReporterConfig='line'|'json'|'junit'|'html'|'markdown'|{type:'json'|'junit'|'html'|'markdown';output:string}|{type:'custom';module:string;options?:Record<string,unknown>};
+export interface Reporter {
+ onTestEnd?(result:ReturnType<typeof finalSuiteResults>[number]):void|Promise<void>;
+ onEnd(report:Readonly<SuiteReport>,context:{outputDir:string}):void|Promise<void>;
+}
+export type ReporterFactory=(options:Record<string,unknown>)=>Reporter;
+export interface ReporterWorkerRequest {root:string;module:string;options?:Record<string,unknown>;outputDir:string;bundle:TestBundle;report:SuiteReport}
+async function customReport(request:ReporterWorkerRequest){
+ const process=await startCodeProcess(request,undefined,'reporter-worker'),child=process.child;child.stdout!.resume();child.stderr!.resume();
+ try{await new Promise<void>((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(new Error('Custom reporter exceeded 30 seconds')),30000),finish=(error?:Error)=>{clearTimeout(timer);error?reject(error):resolve();};
+  child.once('error',finish);child.once('exit',code=>finish(new Error(`Custom reporter exited without a result (${code})`)));
+  child.once('message',(message:any)=>finish(message.type==='complete'?undefined:new Error(message.type==='failed'?message.error:'Custom reporter attempted a runtime operation')));process.start();
+ });}finally{await process.owned.stop();}
+}
 export function finalSuiteResults<T extends {attempts:SuiteAttempt[]}>(tests:readonly T[]){
   return tests.flatMap(test=>{
     const targets=new Map<string,SuiteAttempt[]>();
@@ -55,4 +71,7 @@ export function reportHtml(report:SuiteReport){
   const rows=finalSuiteResults(report.tests).map(({test,attempt,history,flaky})=>`<tr><td>${escapeHtml(attempt.target)}</td><td>${escapeHtml(`${attempt.deviceModel??attempt.deviceId} · ${attempt.platform} ${attempt.osVersion??''}`)}</td><td>${escapeHtml(test.title)}</td><td class="${attempt.verdict}">${attempt.verdict}${flaky?' (flaky)':''}</td><td><details><summary>${history.length} attempt(s)</summary><pre>${escapeHtml(JSON.stringify(historyData(history),null,2))}</pre></details></td><td><code>${escapeHtml(attempt.reportId??'—')}</code></td></tr>`);
   return`<!doctype html><meta charset="utf-8"><title>Vela report</title><style>body{font:14px system-ui;margin:32px;color:#172033}table{border-collapse:collapse;width:100%}th,td{padding:10px;border-bottom:1px solid #ddd;text-align:left}.passed{color:#18794e}.failed{color:#b42318}.blocked,.inconclusive{color:#9a6700}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>Vela test report</h1><p>${report.summary.passed} passed · ${report.summary.failed} failed · ${report.summary.inconclusive} inconclusive · ${report.summary.skipped} skipped</p><table><thead><tr><th>Target</th><th>Device</th><th>Test</th><th>Verdict</th><th>Attempts</th><th>Report</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
 }
-export async function writeReports(report:SuiteReport,configs:ReporterConfig[],outputDir:string){await mkdir(outputDir,{recursive:true});const written:string[]=[];for(const config of configs){const type=typeof config==='string'?config:config.type;if(type==='line')continue;const fallback=type==='json'?'report.json':type==='junit'?'junit.xml':type==='html'?'report.html':'report.md',file=path.resolve(outputDir,typeof config==='string'?fallback:config.output);if(file!==path.resolve(outputDir)&&!file.startsWith(path.resolve(outputDir)+path.sep))throw new Error('Reporter output must stay inside outputDir');const value=type==='json'?JSON.stringify(report,null,2)+'\n':type==='junit'?reportJunit(report):type==='html'?reportHtml(report):reportMarkdown(report);await mkdir(path.dirname(file),{recursive:true});await writeFile(file,value);written.push(file);}return written;}
+export async function writeReports(report:SuiteReport,configs:ReporterConfig[],outputDir:string,context?:{root:string;bundle:TestBundle}){await mkdir(outputDir,{recursive:true});const written:string[]=[];for(const config of configs){const type=typeof config==='string'?config:config.type;if(typeof config!=='string'&&config.type==='custom'){
+ if(!context)throw new Error('Custom reporters require a frozen source bundle');
+ await customReport({...context,module:config.module,options:config.options,outputDir,report});continue;
+ }if(type==='line')continue;const fallback=type==='json'?'report.json':type==='junit'?'junit.xml':type==='html'?'report.html':'report.md',file=path.resolve(outputDir,typeof config==='string'?fallback:(config as {output:string}).output);if(file!==path.resolve(outputDir)&&!file.startsWith(path.resolve(outputDir)+path.sep))throw new Error('Reporter output must stay inside outputDir');const value=type==='json'?JSON.stringify(report,null,2)+'\n':type==='junit'?reportJunit(report):type==='html'?reportHtml(report):reportMarkdown(report);await mkdir(path.dirname(file),{recursive:true});await writeFile(file,value);written.push(file);}return written;}

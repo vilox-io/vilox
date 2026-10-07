@@ -15,3 +15,7 @@ export type {DeviceAllocator,DeviceCriteria} from '@vela/device/integration';
 export type {TestRuntime,CodeExecutor} from './execution.js';
 export {modelObservation,type ModelObservation} from './observation.js';
 export {z} from 'zod';
+
+export * from './vision.js';
+
+export * from './grounding.js';

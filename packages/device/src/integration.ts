@@ -27,3 +27,9 @@ export {FrameRecording} from './frame-recording.js';
 export {nativeAssetsRoot,nativeAsset} from './native-assets.js';
 export {AndroidCaptureSession} from './android-capture.js';
 export {HarmonyScreenSource} from './harmony-screen.js';
+
+export {WebViewAction,WebViewTargets,WebViewInspection,WebViewResult,parseWebViewResult,type WebViewResultFor} from './webview.js';
+
+export {EnvironmentSettingsSchema,EnvironmentTransaction,environmentSupport,type EnvironmentSettings} from './environment.js';
+
+export {DiagnosticRequestSchema,diagnosticOperation,parseHarmonyFaultlog,parseLinuxPerfStat,parseProcMemory,parseAndroidExitRecords,parseIpsCrash,parseActivityMonitor,type DiagnosticRequest} from './diagnostics.js';

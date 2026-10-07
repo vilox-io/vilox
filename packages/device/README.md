@@ -80,3 +80,11 @@ vela setup harmony --signing-project /absolute/prepared-project --output /absolu
 该配置不会自动签名、安装或改设备权限；包内不含账号证书、profile 或个人 HAP。
 
 iPhone `logs.launch` 必须显式设置 `restartApp:true` 与有界 `follow` 选项。它通过 CoreDevice 重启所选 App、读取 stdout，停止时终止该 App；不依赖 WDA，也不冒充 `logs.read` 的历史日志或统一系统日志。结果保留真实启动 PID、captureId、完整性限制与字节 hash。XCTest 启动失败会保留诊断日志，日志采集子进程和 Unix 进程组均登记退出证据。
+
+`EnvironmentTransaction` 只拥有原生设置的读取、写入与恢复，测试生命周期属于 Wright。Android 支持主题、fontScale、三项 animationScale；iOS 模拟器支持 appearance/contentSize；真机 iOS/Harmony 不提供这些设置的控制。缺失 Android 设置按 absent row 恢复，不发明默认值。部分写失败仍可反序恢复，中途独立改动时保留失败清理。
+
+`appData.reset` 需要 `confirmAppId` 与 appId 完全相同，Wright 另限制为所选被测 App。Android 使用当前用户的 PackageManager clear；iOS 模拟器先核验系统返回的唯一 data container、终止 App、再次确认归属，保留系统 container metadata 后核对清空。iPhone/Harmony 不提供该合同，不能用卸载重装冒充清数据。
+
+`perf.sample` 读取稳定 App/PID/start/UID 绑定的原生内存或 CPU 窗口。Android 使用 /proc 与 PID/App 绑定的 dumpsys meminfo；Harmony 使用 /proc；iOS 模拟器使用原生宿主进程 RSS/CPU 累计时间，iPhone 使用受管 xctrace Activity Monitor 的 RSS 与进程 lifetime reference。iPhone CPU 明确 unsupported，缺失样本或进程变化直接拒绝。
+
+`crashes.list/detail` 要求 App 和显式 UTC 时间窗，detail 以原始记录 SHA-256 定位。来源分别为 Android ApplicationExitInfo、iOS IPS/CoreDevice systemCrashLogs、Harmony 原生 faultlogger；进程、时间、原生方法与 bytes hash 随结果保留。Android 同时报告设备毫秒时钟校准及不确定度；iOS/Harmony 按原生日志 UTC 窗口过滤，未证实宿主偏移。`complete` 只表示本次受限的保留清单未被截断，`historyComplete:false` 永远不能证明历史上没有崩溃。

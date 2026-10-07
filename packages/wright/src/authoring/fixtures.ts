@@ -2,7 +2,7 @@ import {withAbort} from '../execution.js';
 
 /** Explicit dependencies avoid parsing callback source or guessing fixture order. */
 export interface FixtureDefinition<Value, Fixtures> {
-  scope?:'test'|'worker';
+  scope?:'test'|'worker'|'suite';
   auto?:boolean;
   deps: readonly (keyof Fixtures & string)[];
   setup(fixtures: Readonly<Fixtures>, use: (value: Value) => Promise<void>): Promise<void>;

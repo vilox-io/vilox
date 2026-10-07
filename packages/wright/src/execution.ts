@@ -1,5 +1,5 @@
 import type {DeviceOwnership,BoundDeviceOperation} from '@vela/device/integration';
-import type {Check,Observation,StepAction,TestCase} from './contracts.js';
+import {JsonValue,type Check,type Observation,type StepAction,type TestCase,type PlannedWebViewAction} from './contracts.js';
 import {z} from 'zod';
 import type {ScreenshotAssertion} from './screenshot.js';
 import type {GroundedTarget} from './grounding.js';
@@ -9,6 +9,12 @@ export const AuthoredAssertionSchema=z.object({description:z.string().min(1).max
 export type AuthoredAssertion=z.infer<typeof AuthoredAssertionSchema>;
 export const TimelineQueryRequestSchema=z.object({instruction:z.string().trim().min(1).max(4000),schema:z.record(z.string(),z.unknown()),durationMs:z.number().int().min(500).max(15000).default(2500),intervalMs:z.number().int().min(50).max(5000).default(500),maxFrames:z.number().int().min(2).max(12).default(6)}).strict().refine(value=>value.durationMs>=value.intervalMs,{message:'Temporal duration must include at least one sampling interval'});
 export type TimelineQueryRequest=z.infer<typeof TimelineQueryRequestSchema>;
+export const RegisteredActionEventSchema=z.discriminatedUnion('phase',[
+ z.object({phase:z.literal('started'),id:z.string().min(1),name:z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,79}$/),input:JsonValue,inputSchema:z.record(z.string(),z.unknown()),outputSchema:z.record(z.string(),z.unknown())}).strict(),
+ z.object({phase:z.literal('completed'),id:z.string().min(1),result:JsonValue}).strict(),
+ z.object({phase:z.literal('failed'),id:z.string().min(1),error:z.string().max(4000)}).strict(),
+]);
+export type RegisteredActionEvent=z.infer<typeof RegisteredActionEventSchema>;
 
 /** Live test semantics owned by Wright, independent of any authoring or worker adapter. */
 export interface TestRuntime {
@@ -20,10 +26,12 @@ export interface TestRuntime {
   assertValue?(assertion:AuthoredAssertion):Promise<void>;
   observe(options?:{screenshot?:boolean;scope?:'project'|'device';completeTree?:boolean}):Promise<Observation>;
   query?(request:ObservationQueryRequest):Promise<unknown>;
-  locate?(request:{instruction:string}):Promise<GroundedTarget>;
+  locate?(request:{instruction:string;deep?:boolean;maxModelCalls?:number}):Promise<GroundedTarget>;
   watch?(request:TimelineQueryRequest):Promise<unknown>;
   loadBaseline?(file:string):Promise<{baseline:string;sha256:string}>;
   screenshot?(request:ScreenshotAssertion):Promise<void>;
+  webview?(request:PlannedWebViewAction):Promise<import('@vela/device/integration').WebViewResult>;
+  registeredActionEvent?(event:RegisteredActionEvent):Promise<void>;
   deviceOperation?(request:BoundDeviceOperation):Promise<unknown>;
   attach?(name:string,attachment:{contentType:string;body:string|Uint8Array}):Promise<void>;
   event?(event:{id:string;parentId?:string;title:string;phase:'started'|'completed'|'failed';error?:string}):Promise<void>;

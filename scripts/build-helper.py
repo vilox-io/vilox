@@ -24,7 +24,7 @@ classes=out/'classes';classes.mkdir(exist_ok=True)
 for old in classes.rglob('*.class'):old.unlink()
 def run(args):subprocess.run([str(a) for a in args],check=True,cwd=root,env={**os.environ,'JAVA_HOME':str(java)})
 run([bt/'aapt2','compile','--dir',source/'res','-o',out/'resources.zip'])
-run([bt/'aapt2','link','-o',out/'base.apk','-I',android,'--manifest',source/'AndroidManifest.xml',out/'resources.zip'])
+run([bt/'aapt2','link','-o',out/'base.apk','-I',android,'--manifest',source/'AndroidManifest.xml',*(['-A',source/'assets'] if (source/'assets').exists() else []),out/'resources.zip'])
 run([java/'bin/javac','-encoding','UTF-8','-source','11','-target','11','-classpath',android,'-d',classes,*sorted((source/'src').rglob('*.java')),*([] if is_demo else sorted((root/'agents/android/src').rglob('*.java')))])
 run([java/'bin/java','-cp',bt/'lib/d8.jar','com.android.tools.r8.D8','--min-api','29','--lib',android,'--output',out,*classes.rglob('*.class')])
 # Keep identical source builds byte-identical; timestamps must not force phone updates.
