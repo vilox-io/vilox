@@ -2,7 +2,24 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {lstat} from 'node:fs/promises';
+import {createRequire} from 'node:module';
 import {RemoteDebugger,RemoteDebuggerRealDevice} from 'appium-remote-debugger';
+
+// Pinned Appium transport surface. The WebKit mutation path reaches into
+// `connection.appDict[appKey].isActive`, `requireRpcClient(true).selectApp`,
+// `getTarget`, and `sendToDevice` — all private helpers whose shape is not
+// covered by the published type surface. A silent upstream rename would fail
+// as "unknown error" mid-mutation; verify the version at module load so the
+// refusal surfaces at Service.Activate instead. Use createRequire so this
+// resolves through the same node_modules tree the import above used.
+const APPIUM_REMOTE_DEBUGGER_PIN='17.5.8';
+try{
+  const manifest=createRequire(import.meta.url)('appium-remote-debugger/package.json') as {version?:unknown};
+  if(typeof manifest.version==='string'&&manifest.version!==APPIUM_REMOTE_DEBUGGER_PIN)throw new Error(`appium-remote-debugger ${manifest.version} is loaded; Vela iOS WebView is pinned to ${APPIUM_REMOTE_DEBUGGER_PIN}. Re-pin and audit the private surface before upgrading.`);
+}catch(error){
+  if(error instanceof Error&&error.message.includes('is pinned to'))throw error;
+  // A missing manifest is reported at use time by the normal import failure.
+}
 import type {Device} from './contracts.js';
 import type {Driver} from './driver.js';
 import {iosAppProcess} from './diagnostics.js';

@@ -13,6 +13,12 @@ export class OwnedNativeProcess {
   private stopping?:Promise<void>;
   private constructor(file:string,args:string[],options:SpawnOptions,private ownership:DeviceOwnership|undefined,private record:NativeProcessRecord){
     this.child=spawn(file,args,options);
+    // Node sets child.pid synchronously when spawn hands off to the OS, before the
+    // 'spawn' event fires. Record it immediately so a Service crash between the
+    // durable 'starting' write and the 'running' promotion still leaves recovery
+    // a signal target; without this the record keeps state='starting' with no
+    // pid and nativeProcessClosed can never reap it.
+    if(this.child.pid)this.record.pid=this.child.pid;
     this.started=new Promise<void>((resolve,reject)=>{this.child.once('spawn',resolve);this.child.once('error',reject);});void this.started.catch(()=>{});
     this.closed=new Promise<void>(resolve=>{this.child.once('close',()=>resolve());});
     // Spawn errors are observed even before the caller can install its listeners.
@@ -21,9 +27,11 @@ export class OwnedNativeProcess {
   private save(){return this.ownership?.store.put('native-processes',this.record.id,this.record)??Promise.resolve();}
   static async start(file:string,args:string[],options:SpawnOptions,ownership:DeviceOwnership|undefined,name:string,observe?:(child:ChildProcess)=>void,recordArgs=args){
     const record:NativeProcessRecord={id:ownership?`${ownership.sessionId}_${name}`:name,sessionId:ownership?.sessionId,deviceId:ownership?.deviceId,ownerPid:process.pid,role:name,command:file,args:recordArgs,...(options.detached&&process.platform!=='win32'?{processGroup:true as const}:{}),state:'starting',createdAt:new Date().toISOString()};
-    if(ownership)await ownership.store.put('native-processes',record.id,record);
+    // The initial 'starting' record is intent only; spawn in the constructor fills
+    // record.pid synchronously, and the save below in the try block upgrades the
+    // same row to include it before any observer or caller sees 'running'.
     const owned=new OwnedNativeProcess(file,args,options,ownership,record);
-    try{observe?.(owned.child);await ownership?.retainProcess?.(record.id,()=>owned.stop());await owned.started;record.pid=owned.child.pid;record.state='running';await owned.save();}catch(error){try{await owned.stop();}catch(cleanup){throw new AggregateError([error,cleanup],'Native startup persistence and cleanup failed');}throw error;}
+    try{if(ownership)await ownership.store.put('native-processes',record.id,record);observe?.(owned.child);await ownership?.retainProcess?.(record.id,()=>owned.stop());await owned.started;record.pid=owned.child.pid;record.state='running';await owned.save();}catch(error){try{await owned.stop();}catch(cleanup){throw new AggregateError([error,cleanup],'Native startup persistence and cleanup failed');}throw error;}
     return owned;
   }
   async wait(milliseconds:number){

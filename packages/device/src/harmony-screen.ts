@@ -129,8 +129,18 @@ export class HarmonyScreenSource implements DeviceFrameSource {
   if(record.id!==reference||record.deviceId!==deviceId||record.sessionId!==ownership.sessionId||record.ownerPid!==ownerPid)throw Error('Signed Harmony recovery ownership differs');
   if(record.state==='closed')return true;
   if(!record.proof||!record.processRef)return false;
-  const process=await ownership.store.get('native-processes',record.processRef) as {state?:string;ownerPid?:number};
-  if(process?.state!=='closed'||process.ownerPid!==ownerPid)return false;
+  const nativeProcess=await ownership.store.get('native-processes',record.processRef) as {state?:string;ownerPid?:number;pid?:number;processGroup?:boolean};
+  if(nativeProcess?.ownerPid!==ownerPid)return false;
+  // The sibling native-process resource is reaped on a later recovery-loop
+  // iteration; blocking on `state==='closed'` here would leave the harmony
+  // screen resource unresolved for the whole run and prevent release. With
+  // OwnedNativeProcess now capturing child.pid synchronously, probe it
+  // directly: when the host-side hdc child is gone (and its process group,
+  // if detached, is also gone), the capture is effectively finished.
+  if(nativeProcess.state!=='closed'){
+   if(!nativeProcess.pid||!processExited(nativeProcess.pid))return false;
+   if(nativeProcess.processGroup){try{process.kill(-nativeProcess.pid,0);return false;}catch(error:any){if(error.code!=='ESRCH')throw error;}}
+  }
   const source=new HarmonyScreenSource(deviceId,record,ownership);await source.removeRoute();await source.save('closed');return true;
  }
 }
