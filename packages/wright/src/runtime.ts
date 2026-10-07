@@ -689,18 +689,25 @@ export class CaseExecutor {
           if(!this.collector.secrets.pixelsAllowed)throw new ActionRejectedError('Screenshot comparison needs readable target-App pixels');
           const baseline=await this.collector.readImage(reference.reference);if(bytesHash(baseline)!==reference.sha256)throw new ActionRejectedError('Screenshot baseline content changed');
           const samples:Array<{observationId:string;changedPixels?:number;matched?:boolean;reason?:string;withinBudget:boolean;passed:boolean;elapsedMs:number}>=[];
-          let comparison:ReturnType<typeof compareScreenshots>|undefined,comparedObservation:Observation|undefined;
+          let comparison:ReturnType<typeof compareScreenshots>|undefined,comparedObservation:Observation|undefined,unavailable=0;
           while(true){
             if(Date.now()>=deadline)throw new ActionRejectedError('Screenshot case deadline reached');
             current=await this.observe({screenshot:true,tree:true},end);
             if(current.appId!==this.spec.appId)throw new ActionRejectedError('Screenshot comparison lost the foreground target App');
             if(!current.screenshot&&current.treeError)throw new ActionRejectedError('Screenshot observation failed: '+current.treeError);
-            if(current.screenshot){comparison=compareScreenshots(baseline,Buffer.from(current.screenshot,'base64'),reference.options);comparedObservation=current;}
+            if(current.screenshot){comparison=compareScreenshots(baseline,Buffer.from(current.screenshot,'base64'),reference.options);comparedObservation=current;unavailable=0;}
+            else unavailable++;
             // Zero requests one fresh capture without polling. Positive budgets include
             // acquisition and comparison; a slow native read cannot pass after expiry.
             const withinBudget=Date.now()<deadline&&(reference.options.timeoutMs===0||Date.now()<=end);
             samples.push({observationId:current.id,...(current.screenshot?{changedPixels:comparison!.changedPixels,matched:comparison!.passed}:{reason:'pixels_unavailable'}),withinBudget,passed:Boolean(current.screenshot&&comparison!.passed&&withinBudget),elapsedMs:performance.now()-started});
             if(current.screenshot&&comparison!.passed||reference.options.timeoutMs===0||Date.now()>=end)break;
+            // A device that never yields pixels would otherwise be re-observed
+            // every ~100 ms until the budget expires, emitting one identical
+            // pixels_unavailable sample per iteration. Bound the dry streak so
+            // the recorded sample count stays meaningful and the verdict below
+            // can name pixel availability, not just budget exhaustion.
+            if(unavailable>=8)break;
             await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});
             if(Date.now()>=end)break;
           }
@@ -770,7 +777,7 @@ export class CaseExecutor {
       error: [...testCase.preconditions, ...testCase.unresolved].join('; '),
     };
     this.caseId=testCase.id;this.actions=0;this.nativeCompleted=0;this.caseBudget=new ExecutionBudget('case '+testCase.id,Math.max(0,deadline-Date.now()),this.runSignal);const checkResults = new Map<string, CheckResult>();
-    let current: Observation | undefined;let codeStarted=false,codeCompleted=false;
+    let current: Observation | undefined;let codeStarted=false,codeCompleted=false,registeredHang:string|undefined;
     try {
       if(this.traffic?.beginCase)await withAbort(this.traffic.beginCase(),this.signal);
       current = await this.start(deadline, this.spec.restartApp&&(!testCase.execution?.serialGroup||!this.startedSerialGroups.has(testCase.execution.serialGroup)), testCase.id);
@@ -781,15 +788,23 @@ export class CaseExecutor {
         const toolContext=new AsyncLocalStorage<{active:boolean;tail:Promise<void>;effect:'read'|'device'|'external';entered:boolean}>();
         const queued=<T>(operation:()=>Promise<T>,audit=false):Promise<T>=>{
           const scope=toolContext.getStore();
+          // `audit` only exempts a call from the revocation check below; it must
+          // never chain onto a scope tail the owner has already stopped awaiting.
+          // The Agent tool invoke finally sets scope.active=false then awaits
+          // scope.tail to drain its own work; an audit event that arrives after
+          // that point and still appends to scope.tail lands outside the await.
+          // Fall back to the outer tail so `finally{active=false;await tail;}`
+          // at the end of executeCode can actually observe it.
+          const owner=scope&&scope.active?scope:undefined;
           if(scope&&!scope.active&&!audit)return Promise.reject(new ActionRejectedError('Agent tool invocation has ended'));
           if(!active)return Promise.reject(new ActionRejectedError('Test attempt has ended'));
-          const result=(scope?.tail??tail).then(operation).catch(async error=>{
+          const result=(owner?.tail??tail).then(operation).catch(async error=>{
             if(error instanceof AssertionFailure&&!checkResults.has(error.result.checkId)){checkResults.set(error.result.checkId,error.result);await this.collector.action('check_completed',{caseId:testCase.id,result:error.result});}
             operationErrors.push(error);
             const detail=error as {code?:unknown;diagnostic?:{observationId?:string};dispatched?:unknown};
             await this.collector.action('test_operation_failed',{caseId:testCase.id,message:error instanceof Error?error.message:String(error),code:detail?.code,diagnostic:detail?.diagnostic,observationId:detail?.diagnostic?.observationId??current?.id,...(detail?.dispatched===false?{dispatched:false}:{})});
             throw error;
-          });if(scope)scope.tail=result.then(()=>{},()=>{});else tail=result.then(()=>{},()=>{});return result;
+          });if(owner)owner.tail=result.then(()=>{},()=>{});else tail=result.then(()=>{},()=>{});return result;
         };
         try{
           codeStarted=true;
@@ -906,7 +921,15 @@ export class CaseExecutor {
               if(options?.soft!==true&&result.verdict!=='passed')throw new AssertionFailure(result);
             }),
           };
-          await this.executeCode(testCase,runtime);if(registered.size)throw new CodeExecutionError('A registered action did not finish','unknown');codeCompleted=true;
+          await this.executeCode(testCase,runtime);
+          // A registered action that started and never reported a terminal phase
+          // is an unknown native outcome regardless of what the test body did
+          // with the rejection. Record the identity here rather than throwing:
+          // executeCode's own failure would abort this line entirely, and
+          // `operationErrors[0]` below may be an unrelated earlier device
+          // failure that would otherwise mask which action hung.
+          if(registered.size){registeredHang=[...registered.keys()].join(', ');throw new CodeExecutionError('A registered action did not finish: '+registeredHang,'unknown');}
+          codeCompleted=true;
         }finally{active=false;await tail;}
         if(this.actionUnknown)throw new UnknownActionOutcomeError('An action in this attempt has an unknown outcome');
         if(operationErrors.length)throw operationErrors[0];

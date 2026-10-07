@@ -45,8 +45,14 @@ export class AndroidRecording implements Recording {
    const starttime=statStarttime(stat);
    if(!starttime)throw new Error('Android recorder /proc stat is unreadable; ownership unverified');
    segment.starttime=starttime;
-   if(lastEnd&&segment.startedAt-lastEnd>2000)this.warnings.push('A recording segment gap exceeded two seconds');
-   await this.sink.event(this.runId,'capture_started',{source:'android-screenrecord',mode:'native',segment:index,segmentLimitSeconds:180,remote});this.ready();
+   // A continuation gap is silent video loss: screenrecord exited and the next
+   // segment had not started capturing yet. Record the wall-clock span on the
+   // event itself so a consumer can correlate the gap with a video offset
+   // instead of scraping the host log. `startedAt` is the segment's own start,
+   // so the gap runs from the previous segment's end to it.
+   const gapMs=lastEnd?segment.startedAt-lastEnd:0;
+   if(gapMs>2000)this.warnings.push(`A recording segment gap of ${gapMs} ms preceded segment ${index}`);
+   await this.sink.event(this.runId,'capture_started',{source:'android-screenrecord',mode:'native',segment:index,segmentLimitSeconds:180,remote,startedAt:new Date(segment.startedAt).toISOString(),...(gapMs>0?{gapMs,gapStart:new Date(lastEnd).toISOString(),gapEnd:new Date(segment.startedAt).toISOString()}:{})});this.ready();
    const ended=await Promise.race([owner.wait(185000),this.stopSignal.then(()=>false)]);
    if(!ended)await this.stopNative(segment);
    if(!await owner.wait(5000)||segment.exit===undefined)throw new Error('Android recorder exit is unconfirmed');

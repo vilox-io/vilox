@@ -24,6 +24,48 @@ Vela product (Desktop / CLI / MCP / Store)
 
 `Goal → bounded ExplorationTrace → reviewed checks → frozen TestPlan → deterministic run`
 
+## 为什么选 Vela
+
+AI 驱动的 UI 测试普遍能生成动作，但很少能在 CI 里被信任——因为完成声明不是通过，模型推断不是证据。Vela 的目标不是“又一个 agent”，而是“AI 测试到 CI 可复现、verdict 可审计、evidence 可签名”的三端引擎。
+
+|                                            | Vela | Playwright | Mobile-MCP | Midscene | Appium |
+| ------------------------------------------ | :--: | :--------: | :--------: | :------: | :----: |
+| 三端原生（含 HarmonyOS）                   |  ✅  |     ❌     |     ❌     |    ❌    |  部分  |
+| 4 态 verdict（含 inconclusive）            |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
+| Agent trace 可复放缓存（fingerprint 校验） |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
+| unknown outcome 禁重放                     |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
+| EvidenceBundle 四态 completeness           |  ✅  |    部分    |     ❌     |    ❌    |   ❌   |
+| 协议级 MITM（protobuf Any/oneof patching） |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
+| Desktop / CLI / MCP 共用单一 Service       |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
+| 跨 Service 崩溃的 DeviceSession 恢复       |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
+
+对比的不是功能数量，是**可信任承诺**。verdict=inconclusive 时 trace 能指出哪一帧 observation 的 fingerprint 变了导致 replay miss；completeness 四态分别追踪 device/screenshots/network/video 的采集完整度；unknown outcome 的用例永远不会被当作 pass 再跑一次。这些机制合起来是开源 AI 测试工具链目前没有的类目。
+
+## 三十秒上手
+
+```ts
+// vela.config.ts
+import {defineConfig} from '@vela/wright';
+export default defineConfig({
+  testDir:'./tests',
+  targets:[{name:'android',project:{appId:'com.example.app',platform:'android'}}],
+});
+
+// tests/login.vela.ts
+import {expect,test} from '@vela/wright';
+test('登录流程',{tags:['smoke']},async({screen})=>{
+  await screen.getByTestId('username').fill('demo');
+  await screen.getByTestId('submit').tap();
+  await expect(screen.getByTestId('welcome')).toHaveText('Hello, demo');
+});
+```
+
+```sh
+npx --no-install vela test
+```
+
+跑完产出 `TestReport` + `EvidenceBundle`：`verdict` 四态、每步 observation 带 fingerprint、断言附带截图/UI 树证据、cleanup 状态可审计。失败时 `vela report ID --trace` 在 Workbench 里打开时间线，可直接点出 fingerprint 变化点。Agent/规划/探索可选：`vela plan --file request.json` 让模型根据项目源码生成 TestPlan，`vela explore` 做有界探索再 `vela freeze` 冻结成确定性用例，模型跑在显式配置的 planner / actor / reviewer / insight 四角色里，证据与裁决始终由执行引擎根据实际 observation 判定。
+
 ## 快速开始
 
 交付包面向 macOS arm64，包含桌面 App、四个 npm 包、原生资源、许可证、

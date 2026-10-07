@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 import {lstat} from 'node:fs/promises';
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {RemoteDebugger,RemoteDebuggerRealDevice} from 'appium-remote-debugger';
 
@@ -12,12 +13,23 @@ import {RemoteDebugger,RemoteDebuggerRealDevice} from 'appium-remote-debugger';
 // as "unknown error" mid-mutation; verify the version at module load so the
 // refusal surfaces at Service.Activate instead. Use createRequire so this
 // resolves through the same node_modules tree the import above used.
-const APPIUM_REMOTE_DEBUGGER_PIN='17.5.8';
+// Derive the expected pin from this package's own dependency declaration so
+// there is exactly one place to bump. A second literal here previously had no
+// link to `packages/device/package.json`, so the two could drift: editing one
+// left the guard comparing against a version nothing installs, and the guard
+// would still pass while a different build was present.
+const declaredPin=()=>{
+  const manifest=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')) as {dependencies?:Record<string,string>};
+  const declared=manifest.dependencies?.['appium-remote-debugger'];
+  if(typeof declared!=='string'||!/^\d+\.\d+\.\d+$/.test(declared))throw new Error('appium-remote-debugger must stay pinned to an exact version in @vela/device');
+  return declared;
+};
 try{
+  const pin=declaredPin();
   const manifest=createRequire(import.meta.url)('appium-remote-debugger/package.json') as {version?:unknown};
-  if(typeof manifest.version==='string'&&manifest.version!==APPIUM_REMOTE_DEBUGGER_PIN)throw new Error(`appium-remote-debugger ${manifest.version} is loaded; Vela iOS WebView is pinned to ${APPIUM_REMOTE_DEBUGGER_PIN}. Re-pin and audit the private surface before upgrading.`);
+  if(typeof manifest.version==='string'&&manifest.version!==pin)throw new Error(`appium-remote-debugger ${manifest.version} is loaded; Vela iOS WebView is pinned to ${pin}. Re-pin and audit the private surface before upgrading.`);
 }catch(error){
-  if(error instanceof Error&&error.message.includes('is pinned to'))throw error;
+  if(error instanceof Error&&/is pinned to|must stay pinned/.test(error.message))throw error;
   // A missing manifest is reported at use time by the normal import failure.
 }
 import type {Device} from './contracts.js';
