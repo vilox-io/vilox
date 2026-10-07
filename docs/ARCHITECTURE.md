@@ -68,7 +68,7 @@ Device 的共享几何区分布局范围与独立触摸区域：点击、长按�
 动作等待采用相同触摸策略，读取与滚动继续使用布局范围；已满足的 check/uncheck
 不派发触摸，确需切换状态时才等待独立落点。iOS 在 WDA 元素身份
 与 native rect 核对后，把安全落点转换为元素相对坐标；不改成未绑定元素的
-屏幕点击。底座能力对照、缺口和完成条件统一记录在 [PRODUCT.md](PRODUCT.md#底座对照差距与完成条件2026-10-06)。
+屏幕点击。底座能力对照、缺口和完成条件统一记录在 [PRODUCT.md](PRODUCT.md#底座对照差距与完成条件2026-10-07)。
 
 代码位于 `packages/wright/src/`：
 
@@ -167,7 +167,7 @@ Wright Core 和 Network Core 都不会硬编码这些内容。Product 的 `profi
 | 路径 | 内容 |
 | --- | --- |
 | `src/service.ts` | Desktop、CLI、MCP 的唯一应用入口 |
-| `src/model.ts` / `src/model-transport.ts` | 模型角色组合与 OpenAI Responses、Anthropic Messages、Gemini 协议适配 |
+| `src/model.ts` / `src/model-transport.ts` | 模型角色组合与 OpenAI Responses、OpenAI 兼容 Chat、Anthropic Messages、Gemini 协议适配 |
 | `src/profiles.ts` | Profile 注册和选择 |
 | `src/traffic-provider.ts` | Wright `TrafficProvider` 到 Go Network 的适配 |
 | `src/store.ts` | 当前 SQLite records/events 与 artifact 文件 |
@@ -191,8 +191,10 @@ Desktop、CLI 和 MCP 先通过 workspace lease 找到同一个 Service owner。
   `dependsOn`、`defineFlow`、语义 trace 和连续拒绝保护。
 - SimUse（Apache-2.0）保留为后续 iOS provider benchmark 候选；当前唯一 iOS
   Driver 仍是已固定并加固的 WDA，不存在运行时旁路。
-- MobileRun 的公开 MIT 部分用于接口比较，但关键本地 core 源链不完整，因此
-  没有作为 Vela 依赖或复制来源。FSL 项目只用于产品比较，不复制实现。
+- Mobilerun 及公开 MIT 的 `mobilerun-core-local` 0.6.1 已核对工具注册、反馈循环、
+  回放及 Android/iOS Driver 原理；固定来源、哈希和边界见 PRODUCT.md。
+  Vela 在自己的执行合同内实现相关能力，不依赖 Mobilerun 运行时。
+  FSL 项目只用于产品比较，不复制实现。
 - Midscene（MIT）按固定 commit 复核了 Core 与 Android、iOS、Harmony 三端实现。Vela 借鉴统一 Agent API、深度视觉定位、连续帧观察、缓存失效、交互报告和公开 benchmark 的合同；不复制其包结构、兼容 YAML 层或向模型暴露任意 ADB/WDA/HDC 命令。Vela 继续用 DeviceSession、动作回执、冻结断言和 UI+协议证据形成自己的产品边界。
 
 Vela 自己拥有 Project/TestPlan/ExplorationTrace/RunAttempt/EvidenceBundle/TestReport 合同、三端一致的失败语义以及 Profile 边界。开源发布时可以发布通用 Product、Wright、Device 与 Network；Bilibili Profile 可作为独立包单独决定发布范围。

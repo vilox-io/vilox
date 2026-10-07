@@ -129,7 +129,7 @@ v2/v7 分支、旧命令别名或第二执行引擎。研究材料可以保留�
 - DevicePool 使用真实设备租约分配设备，支持本地排队、取消、超时、多台匹配和按条件公平分配。默认同目标串行；fullyParallel 明确开启独立用例调度，依赖用例保留在同组。
 - test / worker fixture、按需 fixture、嵌套 test.step、附件和有界 stdout/stderr 共用一次尝试的证据；设备清理与代码清理分别报告。
 - Agent planned 策略先给出子目标，每个检查点与最终目标均重新观察并独立复核。未解决前置条件会阻断；相同画面下重复派发同一变更默认被拒绝。
-- OpenAI Responses、Anthropic Messages、Gemini generateContent 共用模型领域合同，可分别配置 planner / actor / reviewer。协议回归已经验证；真实模型准确率和付费额度不由这些回归证明。
+- OpenAI Responses、OpenAI 兼容 Chat、Anthropic Messages、Gemini generateContent 共用模型领域合同，可分别配置 planner / actor / reviewer / insight。协议回归已经验证；真实模型准确率和付费额度不由这些回归证明。
 - 桌面时间线连接观察、动作、断言、模型调用、附件和协议流身份；CLI 可导出离线报告及完整性清单。评测使用独立 ground truth 和相同源码 hash，未知结果不会计入正确结果。
 
 原生能力按 `vela device capabilities` 实时返回的操作目录判断。App 安装、卸载、枚举、身份、启动和终止已贯通三端；日志读取支持 Android/Harmony 与 iOS 模拟器，iOS 真机的 `logs.launch` 显式重启所选 App 并采集有界 stdout，结束时终止该 App，不冒充历史统一日志；键盘读取覆盖三端，收起覆盖 Android/Harmony 及有明确 dismissKey 的 iOS；旋转控制覆盖 Android/iOS；剪贴板覆盖 Android 显式前台 Helper、iOS 模拟器和显式前台 WDA 的 iOS 真机；临时聚焦助手后会核验并恢复原 App；Android 权限通过原生 PackageManager 读取与写后核验，Harmony 按当前用户的 BundleManager 清单只读回读已声明权限，iOS 模拟器权限按 simctl 的明确列表控制。Harmony 官方 CLI 的 pinch、旋转与其他未提供的系统控制仍明确不可用；网络与媒体按上述接入条件及来源声明判断。
