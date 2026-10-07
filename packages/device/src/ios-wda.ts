@@ -12,6 +12,7 @@ import {mkdtemp,readFile,writeFile,access,mkdir,chmod,rm} from 'node:fs/promises
 import {existsSync,openSync,closeSync} from 'node:fs';import path from 'node:path';import os from 'node:os';import {randomUUID,createHash} from 'node:crypto';import {fileURLToPath} from 'node:url';
 import {roleFor} from './roles.js';
 import {resolveScroll} from './scroll.js';
+import {targetRect} from './viewport.js';
 import {gestureTarget,pinchPoints,iosKeys} from './gestures.js';
 import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError,ObservationUnavailableError,TargetChangedError} from './errors.js';import {resolveFresh,nativeSelectorFor,selectNativeElements,type NativeSelector} from './target.js';import {sameTargetRegion,sameImageRegion} from './pixels.js';import {id} from './identity.js';import {iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';import {MjpegFrameSource,type DeviceFrameSource} from './frames.js';
 const exec=promisify(execFile),sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
@@ -304,8 +305,8 @@ export class IosDriver implements Driver{
   await this.connect();if(!this.transport!.openFrameSource)throw new ActionRejectedError('The iOS transport has no owned frame stream');
   return this.frameSources.open(()=>this.transport!.openFrameSource!(this.device.id,()=>{}));
  }
- private async find(target:Element){const type='XCUIElementType'+target.className;const terms=[`type == ${quoted(type)}`];if(!target.password)terms.push(`label == ${quoted(target.description)}`);if(target.resourceId)terms.push(`name == ${quoted(target.resourceId)}`);const candidates=await this.call('POST',this.route('/elements'),{using:'predicate string',value:terms.join(' AND ')});const matched:string[]=[];
-  for(const candidate of candidates){const uuid=candidate['element-6066-11e4-a52e-4f735466cecf']??candidate.ELEMENT;if(!uuid)continue;const r=await this.call('GET',this.route(`/element/${uuid}/rect`));if([r.x,r.y,r.x+r.width,r.y+r.height].every((n,i)=>Math.abs(n-target.bounds[i]!)<4))matched.push(uuid);}
+ private async find(target:Element){const type='XCUIElementType'+target.className;const terms=[`type == ${quoted(type)}`];if(!target.password)terms.push(`label == ${quoted(target.description)}`);if(target.resourceId)terms.push(`name == ${quoted(target.resourceId)}`);const candidates=await this.call('POST',this.route('/elements'),{using:'predicate string',value:terms.join(' AND ')});const matched:{uuid:string;bounds:Element['bounds']}[]=[];
+  for(const candidate of candidates){const uuid=candidate['element-6066-11e4-a52e-4f735466cecf']??candidate.ELEMENT;if(!uuid)continue;const r=await this.call('GET',this.route(`/element/${uuid}/rect`)),bounds:Element['bounds']=[r.x,r.y,r.x+r.width,r.y+r.height];if(bounds.every((n,i)=>Math.abs(n-target.bounds[i]!)<4))matched.push({uuid,bounds});}
   if(matched.length!==1)throw new ActionRejectedError('iOS target changed or ambiguous');return matched[0]!;
  }
  private stableInputSelector(target:Element,obs:Observation):NativeSelector{
@@ -336,10 +337,17 @@ export class IosDriver implements Driver{
    else{const to=gestureTarget(action.targetId,obs,fresh);await this.call('POST',this.route('/actions'),{actions:[pointer('vela-drag',from.x,from.y,to.x,to.y,1500)]});}return;
   }
   if(['tap','fill','long_press','double_tap'].includes(action.type)){
-   if(!('elementId'in action))throw new ActionRejectedError('Missing element');const original=obs.elements.find(e=>e.id===action.elementId);if(!original)throw new ActionRejectedError('Unknown element');const target=resolveFresh(original,obs,fresh);const uuid=await this.find(target);const base=`/element/${uuid}`;
-   if(action.type==='fill'){if(!canFillIos(target)||target.enabled===false)throw new ActionRejectedError('Not an editable target');if(target.password&&action.sensitive!==true)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');if(action.sensitive===true&&target.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');const selector=this.stableInputSelector(target,fresh);await this.call('POST',this.route(base+'/clear'),{});if(target.password){if(action.text)await this.call('POST',this.route(`/element/${uuid}/value`),{text:action.text});}else{const cleared=await this.confirm(selector,'');if(action.text){const currentUuid=await this.find(cleared);await this.call('POST',this.route(`/element/${currentUuid}/value`),{text:action.text});await this.confirm(selector,action.text);}}}
-   else if(action.type==='tap')await this.call('POST',this.route(base+'/click'),{});
-   else await this.call('POST',this.route(`/wda/element/${uuid}/${action.type==='double_tap'?'doubleTap':'touchAndHold'}`),action.type==='long_press'?{duration:action.durationMs/1000}:{});
+   if(!('elementId'in action))throw new ActionRejectedError('Missing element');const original=obs.elements.find(e=>e.id===action.elementId);if(!original)throw new ActionRejectedError('Unknown element');const target=resolveFresh(original,obs,fresh);const {uuid,bounds}=await this.find(target);const base=`/element/${uuid}`;
+   if(action.type==='fill'){if(!canFillIos(target)||target.enabled===false)throw new ActionRejectedError('Not an editable target');if(target.password&&action.sensitive!==true)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');if(action.sensitive===true&&target.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');const selector=this.stableInputSelector(target,fresh);await this.call('POST',this.route(base+'/clear'),{});if(target.password){if(action.text)await this.call('POST',this.route(`/element/${uuid}/value`),{text:action.text});}else{const cleared=await this.confirm(selector,'');if(action.text){const currentUuid=(await this.find(cleared)).uuid;await this.call('POST',this.route(`/element/${currentUuid}/value`),{text:action.text});await this.confirm(selector,action.text);}}}
+   else{
+    const rect=targetRect(target,fresh,'touch');if(!rect)throw new ActionRejectedError('Target has no independent touch region');
+    const x=Math.round((rect[0]+rect[2])/2),y=Math.round((rect[1]+rect[3])/2);
+    if(x<bounds[0]||x>=bounds[2]||y<bounds[1]||y>=bounds[3])throw new TargetChangedError('Native target moved outside its independent touch region');
+    // WDA offsets are relative to the element's current native rect, not the viewport.
+    const offset=rect.some((value,index)=>value!==target.bounds[index])?{x:x-bounds[0],y:y-bounds[1]}:undefined;
+    if(action.type==='tap')await this.call('POST',this.route(offset?`/wda/element/${uuid}/tap`:base+'/click'),offset??{});
+    else await this.call('POST',this.route(`/wda/element/${uuid}/${action.type==='double_tap'?'doubleTap':'touchAndHold'}`),{...offset,...(action.type==='long_press'?{duration:action.durationMs/1000}:{})});
+   }
   }else if(action.type==='swipe'){
    // WDA's dragfromtoforduration holds first, then drags at XCTest's speed.
    // A W3C pointer move makes durationMs the actual motion duration instead.

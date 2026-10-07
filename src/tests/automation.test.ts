@@ -56,6 +56,23 @@ function spec(testPlan: ReturnType<typeof plan>, network = false) {
 }
 async function workspace() { const root = await mkdtemp(path.join(os.tmpdir(), 'vela-run-')); const store = new Store(root); await store.init(); return {root, store}; }
 
+await test('Wright waits for an independent parent touch region and reports child blockers without dispatch',async()=>{
+ const {root,store}=await workspace();
+ class CoveredDriver extends FakeDriver{
+  override async observe(){const value=await super.observe();Object.assign(value.elements[0]!,{checkable:true,checked:true});value.elements.push({...value.elements[0]!,id:'child',parentId:'button',resourceId:'child'});return value;}
+ }
+ const driver=new CoveredDriver(),testPlan=plan({type:'tap',selector:{resourceId:'go'},timeoutMs:30},{id:'foreground',kind:'foreground',description:'foreground',expected:project.appId});
+ try{
+  const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver)}).run(spec(testPlan),project,testPlan);assert.equal(report.verdict,'blocked');assert.equal(driver.acts,0);
+  assert.match(report.caseResults[0]!.error!,/occluded; blocked by child/);
+  assert.equal((await store.events(report.attemptId)).some(event=>event.type==='action_intent'),false);
+  for(const checked of [true,false]){
+   const checkedPlan=TestPlanSchema.parse({...plan({type:'set_checked',selector:{resourceId:'go'},checked,timeoutMs:500},{id:'foreground',kind:'foreground',description:'foreground',expected:project.appId}),id:'plan_checked_'+checked});
+   const checkedReport=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver)}).run({...spec(checkedPlan),id:'run_checked_'+checked},project,checkedPlan);assert.equal(checkedReport.verdict,checked?'passed':'blocked');assert.equal(driver.acts,0,'An already satisfied checked state requires no touch');
+  }
+ }finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
 await test('scoped scroll searches only its owner and refuses ambiguous containers before dispatch',async()=>{
  const {scrollContainer}=await import('../../packages/wright/dist/scroll.js');
  const {scrollRect,resolveScroll}=await import('@vela/device/integration');

@@ -144,35 +144,85 @@ Android 的原生截图与 ARTEMIS 语义现在贯通 Device、Wright Locator、
 
 下面统一记录对照能力、实现和设备证据。真实模型对照必须固定模型、预算、App 与设备，独立统计误判、成功率和成本。
 
-## 对照能力、实现与证据（2026-10-06）
+## 底座对照、差距与完成条件（2026-10-06）
 
-功能实现、设备验收和同条件对照分别记录。此表用于完整盘点已复核的七个上游与 Vela 的移动智能测试能力；未完成的能力不能改列为已完成，Demo 通过也不能证明任意业务 App 的成功率。对照源码和版本变化均保留身份，以便复核。
+结论：Vela 已有可用的三端移动智能测试主链，设备所有权、受保护动作、确定性断言、探索转回归和 UI/协议证据具备可对标的实现；混合 WebView 作者 API、测试生命周期的完整语义、专用视觉模型适配、环境及性能诊断仍有实质功能差距。当前没有同条件竞品运行结果，不能宣称全面追平或超越。
 
-对照源码固定于 mobile-mcp `2c6413c8`、mobilewright `c9dedecd`、agent-device `14e1bd7f`、e2e `fd3a0c76`、ARTEMIS `351ca842`、Mobilerun `1935ada39`、Midscene `1c2d8f7d`。HEAD 回读和文件 SHA-256 在 `output/functional-audit-20261005/`。四个上游相对上次复核已更新。
+本次重新读取七个仓库的固定版本源码，HEAD 回读时间为 **2026-10-07 05:47 UTC**。Vela 对照基线为本地提交 `db6fd3e`，不只检查单个历史提交或 README。完整下载归档及 SHA-256 保存在本地 `output/foundation-review-20261006/source-archives.json`，HEAD 清单为同目录 `upstream-heads.json`；公开复核使用下面的固定提交链接。本轮排除打包、签名和发布问题。
 
-| 编号 | 产品能力与完成条件 | e44abe7 基线 | 本轮处理 |
-| --- | --- | --- | --- |
-| A1 | 同一份测试、三端 Driver、独占租约、设备池、取消与清理 | 已有，三端通过 | 保留并回归 |
-| A2 | 输入/点击/长按/滚动/视觉动作使用新观察，unknown 不重放 | 已有 | 保留并回归 |
-| A3 | 作用域、重复项、嵌套/回收列表和原生弹窗 | 已有，三端通过 | 保留并回归 |
-| F1 | 通用值断言、软断言、有预算的只读轮询，进入统一 verdict/报告 | 缺失 | 已实现；跨 Worker 验证软失败、禁止轮询动作、未 await 断言、对象/属性/Schema 匹配 |
-| F2 | Locator 状态、输入值、边界、集合和元素截图 | 部分 | 已实现；正则文本/标签/占位符及筛选跨 Worker；attached/visible/hidden/detached 等待；精确数量与否定筛选按需获取完整原生范围；count 仍不代表懒加载列表总数 |
-| F7 | 冻结截图基线与确定性视觉回归 | 缺失 | PNG 基线属于 TestBundle inputs；有预算的匹配等待、显式阈值/遮罩、baseline/actual/diff 与完整性导出 |
-| F8 | 独立视觉定位与动作前校验 | 部分 | agent.locate/tap 使用 insight；整个目标区域绑定截图并贯通三端原生复核；歧义或变化拒绝派发；真实模型成绩单独记录 |
-| F3 | 跳过、聚焦选择、CI 禁止 only，跳过不能冒充 passed | 缺失 | 已实现；依赖被跳过时 blocked，各 reporter 单独统计 skipped |
-| F4 | 横向滚动、按键、拖动、双指手势及能力声明 | 部分 | 三端横向往返、Backspace、拖动通过；Android/iOS pinch 通过；Harmony 官方 CLI 未提供 pinch，明确不可用 |
-| F5 | 分包安装、前台 App 查询、模拟器构建入口和独立包接入 | 部分 | 已实现；三端前台读取、iOS 模拟器构建安装、四包在仓库外空缓存安装通过；实际 macOS 包启动/报告通过；真实 split App 安装仍待设备验收 |
-| F6 | 快照差异正确重建当前观察；不借差异伪造完整性 | 有接口，部分范围退回全量 | 三端 MCP delta 重建后可用当前 ID 点击；未知/重复身份节点完整刷新，保留 treeComplete:false |
-| A4 | test/worker fixture、按需建立、hooks、源码身份、重试、分片、调度 | 已有 | 保留并回归；worker fixture 已提供一次性资源生命周期，不为语法别名另造运行时 |
-| A5 | 自然语言规划、分解/检查点、单帧/时间窗提取、独立复核 | 已有 | 保留并回归；真实模型成绩单独验收 |
-| A6 | 冻结、语义/图像回放、内容身份失效、多模型角色 | 已有，部分平台无强内容身份 | 保留严格拒绝，不能用版本号放行 |
-| A7 | CLI/MCP/桌面共享 Service；图片、诊断、报告导出与完整性校验 | 已有 | 保留并回归 |
-| P1 | 剪贴板、键盘、权限、定位、旋转等系统控制 | 各平台不同 | 三端键盘读取、鸿蒙收起通过；模拟器位置/硬件按键已提供；Android 模拟器/真机和 iOS 模拟器剪贴板与 App 恢复、Android 权限读写/回读通过；iOS 真机显式 foreground:true 的原生读取及 App 恢复通过，写入端口已有合同回归，未覆盖用户真机剪贴板；Harmony 剪贴板仍按目录拒绝 |
-| P2 | 网络捕获与 Mock | Android 已有；iOS/Harmony 未接入 | 三模拟器与三真机 Demo 的显式 App 代理、受管 reverse tunnel、iOS LAN 代理认证、真实 HTTP Mock/协议断言/UI 回读通过；业务 App 接入与 HTTPS 仍须按 App 条件验证 |
-| P3 | 录像/媒体证据 | Android、iOS 模拟器已有；iOS 真机/Harmony 缺失 | Android 自动续段、原生 H.264 连续观察及设备播放 PCM、iOS WDA 连续帧编码、Harmony 可选签名 TestKit 连续 PNG 已实现；三真机实际解码、时间窗共存及取消清理通过；Android 真机超过 180 秒续段已有独立证据。MP4 无音频，Harmony 无帧率保证；最新运行身份和证据见 DEVELOPMENT.md |
-| V1 | 真机、真实业务包、真实模型的成功率与误判率 | 未完成 | 三真机统一 Demo 的真实模型评测 12/12 符合预声明判定，9 正例通过、3 反例正确失败，无测试重试/缓存；复杂业务 App 与长任务尚未验证 |
-| V2 | 高频采集、Harmony 常驻观察、长运行及干净机器安装 | 未完成 | 三端连续原生源、Harmony 独立签名 Helper、媒体清理与本机仓库外空缓存包安装已验证；Harmony 未配置 Helper 时为快照，配置后连续生产也不保证高帧率。跨主机安装、长期稳定性与同条件吞吐仍未验证 |
+| 上游 | 固定提交 | 本次核对的实际实现 |
+| --- | --- | --- |
+| mobile-next/mobile-mcp | [8793e415][mcp-head] | MCP 工具、mobilecli 边界、本地/远程分配、批量、录屏及崩溃入口 |
+| mobile-next/mobilewright | [b81210f9][mw-head] | Screen/Locator、原生与 DOM 桥、设备池和 Playwright fixtures/expect |
+| callstack/agent-device | [ff685ad8][ad-head] | 会话/资源管理、原生设置、日志、性能、鸿蒙动作支持范围 |
+| tester-army/e2e | [b7ba0097][e2e-head] | 收集、串行组、超时/重试、调度中止、reporter 与移动引擎限制 |
+| google/artemis | [351ca842][artemis-head] | Android 语义采集、截图、原生 Operator 与 Validator 动作合同 |
+| droidrun/mobilerun | [1935ada3][mobilerun-head] | FastAgent、Manager/Executor、工具注册、轨迹及宏回放分歧处理 |
+| web-infra-dev/midscene | [1c2d8f7d][midscene-head] | 模型家族定位适配、DeepLocate、typed actionSpace、Android/iOS/Harmony Device |
 
-Mobilerun 当前仍依赖外部 `mobilerun-core-local[cloud]`，其公开主仓不足以证明外部核心实现。对照采用实际移动测试流程和可检查源码，不将未公开的核心当作已审透。Vela 保持 Wright 的统一作者 API、Device 原生能力和 Network 协议证据；来源授权与正式发布分别记录，功能验收不能代替它们。
+### 按完整执行链判断
 
-F1–F8 与 P2/P3 均有同一执行引擎下的实现和自动化入口；本轮新增设备结果见 DEVELOPMENT.md。P1 保留明确的平台差异，V1/V2 保留真实业务、模型、长期稳定性与性能验收边界。当前三端 UI+协议回归、可信动作、资源管理和失败取证具备可对标能力，不能据此宣称全面替代七个上游。已有同等流程也不代表逐个兼容其他框架的方法名、配置或插件。最新结果见 DEVELOPMENT.md 的 2026-10-06 验收记录。
+每一行都区分已有实现和可复现的功能缺口；功能相近不代表方法名、插件或配置可以直接互换。
+
+| 底座方向 | 上游值得吸收的实现 | Vela 当前实现与判断 |
+| --- | --- | --- |
+| 设备所有权、会话和调度 | agent-device 的平台运行时准入与受管资源；Mobilewright 的设备池；mobile-mcp 的远程分配入口 | `device/session.ts`、`pool.ts`、`native-process.ts` 与唯一 Service 已提供独占租约、设备匹配/排队/取消、在途动作排空和关闭凭据。三端取消及复用已有实测；公共远程 DeviceHost/云分配产品尚未实现，本地池不等于云设备池。 |
+| 观察、实时 Locator 和动作 | Mobilewright 的实时定位/auto-wait；ARTEMIS 的原生语义采集；agent-device 的平台动作和快照 | 已有角色/正则/组合/作用域定位、嵌套与回收列表、窗口遮挡、完整范围证明、delta 重建、原生再核验和 unknown 禁止重放。此次修复父容器中心落入可点击子控件的误触，touch 使用独立落点，读/滚动保留布局范围。新修复只有宿主合同验证，未借用旧真机结果。 |
+| 原生与 WebView 混合测试 | [Mobilewright WebViewLocator.page()][mw-webview] 连接原生 Locator 与 Playwright Page/expect；实际可用性取决于 Driver 的 bridge | Vela Android CDP 已支持显式 URL 目标、同源 frame/shadow 根、受保护 click/fill，且冻结计划的 `webview` 步骤实际使用它。`wright/authoring/dsl.ts` 的 Screen 尚无统一 DOM Locator/expect 作者 API，iOS/Harmony 也没有 DOM Driver；这属于实质差距。 |
+| 测试生命周期与 CI | [e2e registry][e2e-registry] 的组/用例配置、串行单元；[scheduler][e2e-scheduler] 的 maxFailures；Mobilewright 复用 Playwright 生命周期与 reporter 生态 | Vela 已有 test/worker fixture、依赖图、hooks、独立进程、源码冻结、动作/断言预算、并行/分片、取消、有限重试、附件和最终尝试报告。仍缺按用例/组覆盖超时和重试、显式串行组整体重试、失败阈值中止、自定义 reporter 接口。当前 worker fixture 能覆盖一次性资源生命周期，但不能冒充完整 suite hook 语义。 |
+| 智能任务与视觉定位 | [Midscene 模型适配][ms-adapter] 和 [DeepLocate][ms-deep]；[Mobilerun ToolRegistry][mr-tools]、FastAgent/Manager/Executor 的反馈循环 | Vela 已有子目标/检查点、planner/actor/reviewer/insight 分工、三种模型协议、有预算的 focus 裁图、query/watch 与 image-bound locate/tap。传输协议适配不等于视觉模型家族适配；尚缺专用坐标格式/图像预处理适配、统一的分区再精定位和公共 typed action 注册机制。 |
+| 探索沉淀与可信回放 | [Mobilerun 宏分歧转 Agent][mr-replay]；e2e 的 agent 录制/回放；ARTEMIS 的动作/轨迹合同 | Vela 同一 CaseExecutor 负责探索与回归；预期、检查点、语义/像素目标和源码身份冻结，结果由独立观察复核。Android 与 iOS 模拟器可绑定已安装内容；真机 iPhone/Harmony 当前无强内容身份，严格回放明确拒绝。回放 fallback 策略必须显式选择，不能用版本号替代内容身份。 |
+| 原生环境与故障诊断 | [agent-device Android 设置][ad-settings] 的主题/字号/动画/清数据；[Android][ad-perf-android]/[iOS][ad-perf]/[Harmony][ad-perf-harmony] 性能采集的 native 方法；mobile-mcp 崩溃清单/详情入口 | App 生命周期、键盘、按能力声明的权限/剪贴板/旋转/模拟器定位、日志及 Android foreground/exit-info 已有；仍缺一套可复现的环境准备/恢复、App 数据重置/模拟器生命周期、结构化崩溃检索与性能采集。读取 locale/theme/font 身份不是控制这些设置，已有采集耗时不是 App 性能指标。 |
+| 媒体、协议与报告 | Midscene 时间窗观察与 action/report；agent-device 原生日志/录屏；e2e 事件与 reporter | Android scrcpy 连续帧/播放 PCM、iOS 认证 WDA MJPEG、Harmony 可选签名 TestKit 连续 PNG 均有统一生命周期。UI、真实 HTTP Mock/协议断言、媒体、动作、模型和附件进入同一次运行的证据/时间线，可离线导出及校验。三端 Demo 已验收；HTTPS 固定证书、业务接入、高频/长期稳定和同条件性能仍不能从 Demo 推断。 |
+
+Vela 对应实现集中在 `packages/device/src/{session,pool,viewport,target,scroll,frames,system-operations,applications,webview}.ts`、`packages/wright/src/{locator,runtime,intelligence,agent,grounding,timeline}.ts`、`packages/wright/src/authoring/` 以及 Product 的 `src/{service,model,model-transport,mcp,diagnostics}.ts` 和 Network。修复及扩展沿这些职责推进，不新增第二执行引擎，也不把 Locator/Agent 逻辑放进硬件控制入口。
+
+### 已核实的平台范围，避免错误对标
+
+- agent-device 的 [Harmony 动作后端][ad-harmony-input] 同样拒绝 pinch/multitouch 与 orientation，其 [Interactor][ad-harmony-interactor] 拒绝 clipboard。这些是当前公开后端共享的边界，不能仅凭总功能表说它已在鸿蒙完成全部能力。Vela 的能力目录仍必须准确声明自己的支持范围。
+- e2e 的 [移动引擎合同][e2e-mobile] 明确不提供 `test.setup` 保存会话和 `session:`。浏览器能力不能算作已经验证的移动优势；它的串行单元、超时/重试及 reporter 设计仍值得借鉴。
+- Midscene 的 [iOS 帧源][ms-ios] 是 opt-in MJPEG，默认截图；[Harmony Device][ms-harmony] 读取原生截图。三端支持不等于三端都有高帧率连续语义采集。Vela Harmony 的实际 PNG 间隔必须继续公开，不以“连续”保证动画捕获质量。
+- agent-device 的 [真机 Apple 日志][ad-console] 使用 CoreDevice console。Vela 真机 `logs.launch` 也是需要显式重启的有界 stdout 采集，不是历史统一日志。iOS/Harmony 播放音频缺失也不能自动推导为所有上游已有。
+- mobile-mcp 的远程设备、部分新系统/崩溃能力通过外部 mobilecli 调用；Mobilerun 的 `mobilerun-core-local[cloud]>=0.6.1` 是外部依赖。本轮已审查主仓的调用、公开算法和失败路径，未审透外部依赖核心，也没有运行竞品三端验收。
+
+### 自己的产品方向与有限的底座交付项
+
+Vela 的产品主线是 **三端智能移动测试：自然语言探索沉淀为可回归用例，UI 与协议独立核验，失败可沿同一时间线定位**。测试作者通过 Wright 入口完成任务；Device 管理原生设备与资源，Network 提供协议证据，业务 Profile 可选。优秀上游的语义与算法按这条主线吸收，不靠扩大命令数量或重新命名制造竞争力。
+
+把已确认的功能差距收敛为以下四项，每项以真实行为验收，不能以接口声明和单测数量结项：
+
+| 交付项 | 所属层 | 完成条件 |
+| --- | --- | --- |
+| 完整测试生命周期 | Wright | 用例/组超时与重试继承清楚；串行组按一个单元恢复和重试；maxFailures 停止新调度并排空已有设备工作；suite fixture/hook 清理有证据；自定义 reporter 与内置报告共享最终结果，不能重新实现另一套执行器。 |
+| 原生 + DOM 作者 API | Wright 作者入口 + Device DOM 端口 | 同一份测试组合 native 和 DOM 定位/断言；目标、窗口/frame、导航身份和 actionability 显式核验；Android 真实混合 Demo 跑通，iOS/Harmony 的端口可用性单独证明；不支持的后端不能靠坐标点击冒充 DOM。 |
+| 可扩展视觉智能 | Product 模型适配 + Wright | 专用模型输出经声明的格式/坐标/图像预处理转换；定位支持有预算的区域搜索再精定位；typed action 明确 schema、设备所有权、派发结果和证据；Actor 完成不代替独立验收；用相同任务/模型预算统计误判、成功率、延迟和成本。 |
+| 可复现环境与原生诊断 | Device 能力 + Product 证据 | 每项设置有明确支持范围、读回和恢复；清数据仅作用于所选 App；崩溃/性能绑定 App、PID/进程身份、时间窗及原生方法，拒绝缺失/变化数据；结果串入失败时间线。公开远程 DeviceHost/云分配是规模化扩展，须复用同一 lease/cleanup 合同。 |
+
+竞争力判断另需相同 App、设备、源码、模型/预算与任务集的对照运行，分别报告确定性回归、真实 Agent 成功率/误通过、观察/动作延迟、成本、取消清理和长期稳定；不能用本机 microbenchmark 或统一 Demo 成绩宣称“更快/更准”。本轮只完成源码对比与确认缺陷修复，上表其余差距尚未实现，打包问题另行处理。
+
+`db6fd3e` 的三真机验收入口为 `output/parity-native-20261006/delivery-acceptance-reviewed.json`：UI 36/36、真实模型判定 12/12（9 正例、3 正确反例）、媒体 6/6、原生 7/7、网络 3/3。其冻结 runtime 为 `4198e46a6d5307037aef98548350c0fe75b436f8b14bd088e38c273488297490`。本轮独立触摸区域修复的 TS 编译及相关合同回归 **91/91** 通过，日志在 `output/foundation-review-20261006/contracts.log`；使用 fake native transport 核对三端派发和拒绝，尚未重跑修改后真机，不能套用旧 runtime 的设备结果。
+
+[mcp-head]: https://github.com/mobile-next/mobile-mcp/tree/8793e415a4e0bba68cff8b91d3c5637fae7c2b9e
+[mw-head]: https://github.com/mobile-next/mobilewright/tree/b81210f9e544c4e4e686b02f1ec1d9b52e7370ed
+[ad-head]: https://github.com/callstack/agent-device/tree/ff685ad80054e874d1044b2888ffa7fcfe5ae673
+[e2e-head]: https://github.com/tester-army/e2e/tree/b7ba0097abe950b6cd3da25c45e58087fc77b668
+[artemis-head]: https://github.com/google/artemis/tree/351ca8422f7b5b54e80a9c1ce03a222e02415b6b
+[mobilerun-head]: https://github.com/droidrun/mobilerun/tree/1935ada390f4e82c93daa97bd2c58f4794fc1699
+[midscene-head]: https://github.com/web-infra-dev/midscene/tree/1c2d8f7d0ab1d45d8d60e3ec476d90c6777f8a2b
+[mw-webview]: https://github.com/mobile-next/mobilewright/blob/b81210f9e544c4e4e686b02f1ec1d9b52e7370ed/packages/mobilewright-core/src/webview-locator.ts
+[e2e-registry]: https://github.com/tester-army/e2e/blob/b7ba0097abe950b6cd3da25c45e58087fc77b668/packages/e2e/src/collect/registry.ts
+[e2e-scheduler]: https://github.com/tester-army/e2e/blob/b7ba0097abe950b6cd3da25c45e58087fc77b668/packages/e2e/src/run/scheduler.ts
+[ms-adapter]: https://github.com/web-infra-dev/midscene/blob/1c2d8f7d0ab1d45d8d60e3ec476d90c6777f8a2b/packages/core/src/ai-model/models/ui-tars/adapter.ts
+[ms-deep]: https://github.com/web-infra-dev/midscene/blob/1c2d8f7d0ab1d45d8d60e3ec476d90c6777f8a2b/packages/core/src/agent/task-builder.ts
+[mr-tools]: https://github.com/droidrun/mobilerun/blob/1935ada390f4e82c93daa97bd2c58f4794fc1699/mobilerun/agent/tool_registry.py
+[mr-replay]: https://github.com/droidrun/mobilerun/blob/1935ada390f4e82c93daa97bd2c58f4794fc1699/mobilerun/macro/replay.py
+[ad-settings]: https://github.com/callstack/agent-device/blob/ff685ad80054e874d1044b2888ffa7fcfe5ae673/packages/platform-android/src/settings.ts
+[ad-perf]: https://github.com/callstack/agent-device/blob/ff685ad80054e874d1044b2888ffa7fcfe5ae673/packages/platform-apple/src/core/perf.ts
+[ad-harmony-input]: https://github.com/callstack/agent-device/blob/ff685ad80054e874d1044b2888ffa7fcfe5ae673/packages/platform-harmonyos/src/input-actions.ts
+[ad-harmony-interactor]: https://github.com/callstack/agent-device/blob/ff685ad80054e874d1044b2888ffa7fcfe5ae673/src/core/interactors/harmonyos.ts
+[e2e-mobile]: https://github.com/tester-army/e2e/blob/b7ba0097abe950b6cd3da25c45e58087fc77b668/docs/reference/mobile.mdx
+[ms-ios]: https://github.com/web-infra-dev/midscene/blob/1c2d8f7d0ab1d45d8d60e3ec476d90c6777f8a2b/packages/ios/src/device.ts
+[ms-harmony]: https://github.com/web-infra-dev/midscene/blob/1c2d8f7d0ab1d45d8d60e3ec476d90c6777f8a2b/packages/harmony/src/device.ts
+[ad-console]: https://github.com/callstack/agent-device/blob/ff685ad80054e874d1044b2888ffa7fcfe5ae673/packages/platform-apple/src/logs/coredevice-console.ts
+[ad-perf-android]: https://github.com/callstack/agent-device/blob/ff685ad80054e874d1044b2888ffa7fcfe5ae673/packages/platform-android/src/perf.ts
+[ad-perf-harmony]: https://github.com/callstack/agent-device/blob/ff685ad80054e874d1044b2888ffa7fcfe5ae673/packages/platform-harmonyos/src/perf.ts

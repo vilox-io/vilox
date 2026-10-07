@@ -177,7 +177,7 @@ export function reusableLocatorObservation(observation:Observation|undefined,opt
   const age=observation?Date.now()-Date.parse(observation.at):NaN;
   return Boolean(observation&&Number.isFinite(age)&&age>=0&&age<=1000&&observation.tree&&!observation.treeError&&!observation.treeErrorCode&&(!options.completeTree||observation.treeComplete===true)&&(!options.appId||observation.appId===options.appId));
 }
-type LocatorWaitOptions={timeoutMs:number;actionable?:boolean;cancelled?:()=>boolean;appId?:string;initialObservation?:Observation};
+type LocatorWaitOptions={timeoutMs:number;actionable?:boolean;interaction?:'touch';cancelled?:()=>boolean;appId?:string;initialObservation?:Observation};
 
 /** Resolve every target against the same two observations, under one wait budget. */
 export async function waitForLocators(read:()=>Promise<Observation>,locators:LocatorExpression[],options:LocatorWaitOptions){
@@ -199,7 +199,7 @@ export async function waitForLocators(read:()=>Promise<Observation>,locators:Loc
       let scopeMissing=false;let candidates:Element[];
       try{candidates=locateObservation(observation,locator);}catch(error){if(error instanceof LocatorScopeMissingError){candidates=[];scopeMissing=true;}else throw error;}
       if(candidates.length>1)throw new TargetWaitError('Locator is ambiguous; narrow it before acting.',detail(locator,'ambiguous',candidates));
-      const element=candidates[0],geometry=element&&options.actionable?targetGeometry(element,observation):undefined,previous=last[index];
+      const element=candidates[0],geometry=element&&options.actionable?targetGeometry(element,observation,options.interaction):undefined,previous=last[index];
       const ready=Boolean(element&&element.visible!==false&&(!options.actionable||(geometry?.rect&&previous&&element.bounds.every((value,axis)=>Math.abs(value-previous.bounds[axis]!)<2))));
       const reason:TargetWaitDiagnostic['reason']=!element?(scopeMissing?'scope_missing':'not_found'):element.visible===false?'hidden':geometry?.reason??(ready?'deadline':'unstable');
       return{element,ready,reason,diagnostic:detail(locator,reason,candidates,{...(geometry?.blockerIds?{blockerRefs:geometry.blockerIds}:{})})};

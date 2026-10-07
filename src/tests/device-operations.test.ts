@@ -4,9 +4,60 @@ import {mkdtemp,writeFile,rm,mkdir,symlink} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import os from 'node:os';import path from 'node:path';
 import {applicationOperation,describeApplicationOperations,parseApplicationCommand,type Driver} from '@vela/device/integration';
-import type {Device} from '@vela/device/protocol';
+import type {Action,Device,Element,Observation} from '@vela/device/protocol';
 
 const device:Device={id:'local',platform:'android',kind:'simulator',name:'Fixture',status:'device'};
+await test('parent touch regions exclude nested controls without hiding readable or scrollable content',async()=>{
+ const {targetRect,targetGeometry,scrollRect}=await import('@vela/device/integration');
+ const parent:Element={id:'row',nativeId:'row',resourceId:'row',text:'Row',description:'',className:'Cell',clickable:true,scrollable:true,enabled:true,visible:true,bounds:[20,40,120,140]};
+ const container:Element={...parent,id:'content',nativeId:'content',resourceId:'content',parentId:'row',clickable:false,scrollable:false};
+ const child:Element={...container,id:'button',nativeId:'button',resourceId:'button',parentId:'content',className:'Button',clickable:true,bounds:[55,75,85,105]};
+ const frame:Observation={id:'frame',deviceId:device.id,at:new Date().toISOString(),appId:'dev.vela.demo',width:200,height:250,tree:'{}',elements:[parent,container,child]};
+ const rect=targetRect(parent,frame,'touch')!;const x=Math.round((rect[0]+rect[2])/2),y=Math.round((rect[1]+rect[3])/2);
+ assert.ok(x<child.bounds[0]||x>=child.bounds[2]||y<child.bounds[1]||y>=child.bounds[3]);
+ assert.deepEqual(targetGeometry(parent,frame,'touch').blockerIds,['button']);
+ assert.deepEqual(targetRect(parent,frame),parent.bounds);assert.deepEqual(scrollRect(parent,frame),parent.bounds);
+ for(const state of [{clickable:false},{enabled:false},{visible:false}])assert.deepEqual(targetRect(parent,{...frame,elements:[parent,{...child,parentId:'row',...state}]},'touch'),parent.bounds);
+ const covered={...frame,elements:[parent,{...child,parentId:'row',bounds:parent.bounds}]};
+ assert.equal(targetGeometry(parent,covered,'touch').reason,'occluded');assert.deepEqual(targetRect(parent,covered),parent.bounds);
+ const narrow={...parent,bounds:[0,0,1,20] as Element['bounds']},rounded={...frame,elements:[narrow,{...child,parentId:'row',bounds:[0,0,.5,20] as Element['bounds']}]};
+ assert.equal(targetRect(narrow,rounded,'touch'),undefined,'Rounding cannot move the dispatch point outside its unblocked region');
+});
+await test('three native drivers dispatch parent touches outside child controls and reject fully covered targets',async()=>{
+ const {AndroidDriver}=await import('@vela/device/integration'),{HarmonyDriver}=await import('../../packages/device/dist/harmony.js'),{IosDriver}=await import('../../packages/device/dist/ios-wda.js');
+ const parent:Element={id:'row',nativeId:'row',resourceId:'row',text:'Row',description:'Row',className:'Cell',clickable:true,enabled:true,visible:true,bounds:[20,40,120,140]};
+ const child:Element={...parent,id:'button',nativeId:'button',resourceId:'button',parentId:'row',className:'Button',bounds:[55,75,85,105]};
+ for(const platform of ['android','harmony','ios'] as const){
+  const selected:Device={...device,platform},mutations:{type:string;x:number;y:number;duration?:number}[]=[];
+  let covered=false;
+  const observed:Observation={id:'frame',deviceId:selected.id,at:new Date().toISOString(),appId:'dev.vela.demo',width:200,height:250,tree:'{}',deviceSnapshotId:'native',elements:[parent,child]};
+  let driver:Driver & {close():Promise<void>};
+  if(platform==='android'){
+   const android=new AndroidDriver(selected);(android as any).treeReader.action=async(body:any)=>{mutations.push({type:body.type,x:body.x,y:body.y,duration:body.durationMs});assert.deepEqual(body.bounds,parent.bounds);assert.equal(body.nativeId,parent.nativeId);return true;};
+   android.shell=async()=>{throw Error('Unexpected shell mutation');};driver=android;
+  }else if(platform==='harmony')driver=new HarmonyDriver(selected,()=>({source:'harmony-uitest-cli',ready:async()=>{},tree:async()=>{throw Error('Unexpected native tree');},screenshot:async()=>{throw Error('Unexpected screenshot');},click:async(_app,x,y)=>{mutations.push({type:'tap',x,y});},doubleClick:async(_app,x,y)=>{mutations.push({type:'double_tap',x,y});},longClick:async(_app,x,y,duration)=>{mutations.push({type:'long_press',x,y,duration});},swipe:async()=>{throw Error('Unexpected swipe');},back:async()=>{throw Error('Unexpected back');},inputText:async()=>{throw Error('Unexpected input');},close:async()=>{}}));
+  else{
+   const native={call:async(method:string,route:string,body?:any)=>{
+    if(route==='/wda/locked')return{value:false};if(route==='/session')return{sessionId:'owned'};if(route.endsWith('/appium/settings'))return{value:null};if(route.endsWith('/wda/apps/state'))return{value:4};if(route.endsWith('/wda/activeAppInfo'))return{value:{bundleId:observed.appId}};
+    if(route.endsWith('/elements'))return{value:[{ELEMENT:'native-row'}]};if(route.endsWith('/element/native-row/rect'))return{value:{x:23,y:42,width:100,height:100}};
+    const action=route.match(/\/wda\/element\/native-row\/(tap|doubleTap|touchAndHold)$/);
+    if(action){assert.equal(method,'POST');mutations.push({type:action[1]==='tap'?'tap':action[1]==='doubleTap'?'double_tap':'long_press',x:body.x+23,y:body.y+42,duration:body.duration===undefined?undefined:body.duration*1000});return{value:null};}
+    if(method==='DELETE')return{value:null};throw Error('Unexpected WDA request: '+route);
+   },close:async()=>{}};
+   const ios=new IosDriver(selected,async()=>native);await ios.launch(observed.appId);driver=ios;
+  }
+  driver.observe=async()=>({...observed,id:'fresh',at:new Date().toISOString(),elements:[parent,covered?{...child,bounds:parent.bounds}:child]});
+  try{
+   for(const type of ['tap','long_press','double_tap'] as const){
+    const action:Action=type==='long_press'?{type,observationId:observed.id,elementId:parent.id,durationMs:800}:{type,observationId:observed.id,elementId:parent.id};
+    await driver.act(action,observed);const last=mutations.at(-1)!;assert.equal(last.type,type);assert.deepEqual([last.x,last.y],[70,58],'Small native rect drift must not shift the selected point');
+    assert.ok(last.x>=20&&last.x<120&&last.y>=40&&last.y<140);assert.ok(last.x<55||last.x>=85||last.y<75||last.y>=105,platform+' must avoid the child');if(type==='long_press')assert.equal(last.duration,800);
+    covered=true;const count=mutations.length;await assert.rejects(driver.act(action,observed),/independent touch region/);assert.equal(mutations.length,count,'Covered targets never reach native mutation');covered=false;
+   }
+   assert.equal(mutations.length,3);
+  }finally{await driver.close();}
+ }
+});
 await test('iOS launch waits for native foreground without dispatching another launch',async()=>{
  const {IosDriver}=await import('../../packages/device/dist/ios-wda.js');
  for(const exited of [false,true]){
