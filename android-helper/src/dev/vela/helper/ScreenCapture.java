@@ -20,6 +20,15 @@ final class ScreenCapture {
     private AccessibilityService.ScreenshotResult result;
     private int error;
     private boolean abandoned;
+    private boolean callbackEnded;
+
+    private synchronized void callbackFinished(TreeService.Operation operation) {
+        if (callbackEnded) return;
+        callbackEnded = true;
+        inFlight.compareAndSet(this, null);
+        completed.countDown();
+        operation.callbackFinished();
+    }
 
     static void awaitInterval() throws InterruptedException {
         // Android enforces an interval between screenshot requests. Admit once
@@ -28,9 +37,10 @@ final class ScreenCapture {
         if (remaining > 0) Thread.sleep(remaining);
     }
 
-    static JSONObject capture(AccessibilityService service) throws Exception {
+    static JSONObject capture(AccessibilityService service, TreeService.Operation operation) throws Exception {
         ScreenCapture capture = new ScreenCapture();
         if (!inFlight.compareAndSet(null, capture)) throw new IllegalStateException("SCREENSHOT_BUSY");
+        operation.callbackStarted();
         try {
             lastRequestAt = SystemClock.uptimeMillis();
             service.takeScreenshot(Display.DEFAULT_DISPLAY, Runnable::run, new AccessibilityService.TakeScreenshotCallback() {
@@ -39,11 +49,11 @@ final class ScreenCapture {
                         if (capture.abandoned) value.getHardwareBuffer().close();
                         else capture.result = value;
                     }
-                    inFlight.compareAndSet(capture, null);capture.completed.countDown();
+                    capture.callbackFinished(operation);
                 }
                 @Override public void onFailure(int code) {
                     synchronized(capture) { capture.error = code; }
-                    inFlight.compareAndSet(capture, null);capture.completed.countDown();
+                    capture.callbackFinished(operation);
                 }
             });
         } catch (Exception error) {
@@ -51,7 +61,7 @@ final class ScreenCapture {
                 capture.abandoned = true;
                 if (capture.result != null) { capture.result.getHardwareBuffer().close();capture.result = null; }
             }
-            inFlight.compareAndSet(capture, null);throw error;
+            capture.callbackFinished(operation);throw error;
         }
 
         AccessibilityService.ScreenshotResult screenshot;

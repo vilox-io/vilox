@@ -2,11 +2,12 @@ import {createHash} from 'node:crypto';
 import {readFile,readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {networkBinary,helperApk} from './native-assets.js';
 
 /** Capture once at service startup, so replacing files cannot relabel an old process. */
 export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.meta.url)),nativeFiles:Record<string,string>={
- network:process.env.VELA_NETWORK_BINARY??path.resolve(dist,'../bin/vela-network'),
- helper:process.env.VELA_HELPER_APK??path.resolve(dist,'../bin/vela-helper.apk'),
+ network:networkBinary(dist),
+ helper:helperApk(),
 },packageDirectories?:Record<string,string>){
  const directories:Record<string,string>=packageDirectories??{
   device:path.dirname(fileURLToPath(import.meta.resolve('@vela/device'))),

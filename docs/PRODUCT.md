@@ -21,7 +21,7 @@ Vela 用证据约束智能能力：模型负责理解目标、生成候选用例
 
 `agent.query` 使用单独的 insight 模型从当前观察提取 Zod 约束的结构化数据。它没有 actor 历史或动作权限，返回结果会在代码子进程里再次校验；查询本身不是断言，不能凭模型输出把用例判为通过。
 
-`agent.watch` 对 Android、iOS、HarmonyOS 采集一个有上限的屏幕时间窗口，并由 insight 模型返回 Zod 约束的结构化结果。iOS 使用 WDA MJPEG 连续帧；Android/HarmonyOS 当前明确标记为按需截图采样。帧序号、主机收帧时间、hash、实际来源和去重关系进入证据；最终语义树在窗口后采集。时间窗口结果也不是 verdict，测试仍需确定性断言。
+`agent.watch` 对 Android、iOS、HarmonyOS 采集一个有上限的屏幕时间窗口，并由 insight 模型返回 Zod 约束的结构化结果。Android 使用内置 scrcpy 3.3.3 H.264 连续流，经受管 FFmpeg 解码；iOS 使用 WDA MJPEG 连续帧；HarmonyOS 默认使用按需 UiTest 快照，显式配置独立签名 Helper 后使用官方 TestKit 连续 PNG。帧序号、主机收帧时间、hash、实际来源和去重关系进入证据；最终语义树在窗口后采集。时间窗口结果也不是 verdict，测试仍需确定性断言。
 
 `agent.waitFor` 对一个预声明视觉期望重复获取新 observation，并由 reviewer 逐次独立判断；它不会要求 actor 继续点击来“尝试成功”。到期结果保留最后一帧的 failed 或 inconclusive 证据。
 
@@ -89,7 +89,7 @@ device_capabilities、device、test、plan、explore、freeze、run、regress、
 | 模拟器 | 支持 | 支持 | 支持 |
 | App 身份核对 | APK / PackageManager | Simulator 或 CoreDevice | BundleManager |
 | 网络捕获与 Mock | 自动系统代理或显式 App 代理 | 显式 App 代理 | 显式 App 代理与受管反向端口 |
-| 视频 | 原生 MP4 自动续段 | WDA 连续帧 + FFmpeg | UiTest 截图采样 + FFmpeg |
+| 视频 | 原生 MP4 自动续段 | WDA 连续帧 + FFmpeg | UiTest 快照或显式签名 TestKit 连续 PNG + FFmpeg |
 
 三端 Demo 使用同一包名 `dev.vela.demo`、同一语义标识和同一功能合同，用于验证 Device 层。真实业务包用于验证业务 Profile；两类结果分别报告。
 
@@ -112,9 +112,9 @@ networkRoute: {
 
 ### 媒体证据合同
 
-录像生命周期是先登记归属再启动，关闭前停止生成新任务，最后确认原生资源、编码器和帧源关闭。明确请求的视频不足或写入失败会使原本 passed 的运行降为 inconclusive。Android 使用原生 180 秒上限并自动续段；iOS 模拟器与真机共用认证 WDA MJPEG；Harmony 共用可信 UiTest 快照，受管 FFmpeg 编码为 MP4。采样/连续来源、主机收帧时间、hash、尺寸和末帧保持进入证据，不以文件存在冒充完整性。
+录像生命周期是先登记归属再启动，关闭前停止生成新任务，最后确认原生资源、编码器和帧源关闭。明确请求的视频不足或写入失败会使原本 passed 的运行降为 inconclusive。Android 使用原生 180 秒上限并自动续段；iOS 模拟器与真机共用认证 WDA MJPEG；Harmony 使用所选 UiTest 快照或签名 TestKit 连续 PNG，受管 FFmpeg 编码为 MP4。采样/连续来源、主机收帧时间、hash、尺寸和末帧保持进入证据，不以文件存在冒充完整性。
 
-Harmony 的模拟器与真机媒体均属于低频截图采样，不能验证短暂闪烁或高帧率动画；实际解码帧数、时长和设备范围见 DEVELOPMENT.md。iOS/Harmony 均需要支持 libx264 的 FFmpeg。三端没有音频采集。媒体源可与 `agent.watch` 共存，关闭时间窗消费者不会中止录像。
+Harmony 未配置独立签名 Helper 时使用官方 UiTest 快照采样；显式配置后使用官方 TestKit 连续 PNG 源。声明连续生产不保证高帧率，也不足以证明短暂闪烁或动画检测质量；实际帧间隔、解码帧数和设备范围见 DEVELOPMENT.md。iOS/Harmony 均需要支持 libx264 的 FFmpeg。MP4 不含音频；Android 11+ 的 `audio.probe` 可采集设备播放 PCM 并返回 RMS、peak、sample count。它是整台设备的播放流，不能据此把声音归属某个 App，iOS/HarmonyOS 没有对应的播放音频后端。媒体源可与 `agent.watch` 共存，关闭时间窗消费者不会中止录像。
 
 ## 1.0 版本策略
 
@@ -132,11 +132,11 @@ v2/v7 分支、旧命令别名或第二执行引擎。研究材料可以保留�
 - OpenAI Responses、Anthropic Messages、Gemini generateContent 共用模型领域合同，可分别配置 planner / actor / reviewer。协议回归已经验证；真实模型准确率和付费额度不由这些回归证明。
 - 桌面时间线连接观察、动作、断言、模型调用、附件和协议流身份；CLI 可导出离线报告及完整性清单。评测使用独立 ground truth 和相同源码 hash，未知结果不会计入正确结果。
 
-原生能力按 `vela device capabilities` 实时返回的操作目录判断。App 安装、卸载、枚举、身份、启动和终止已贯通三端；日志支持 Android/Harmony 与 iOS 模拟器；键盘读取覆盖三端，收起覆盖 Android/Harmony 及有明确 dismissKey 的 iOS；旋转控制覆盖 Android/iOS；剪贴板覆盖 Android 显式前台 Helper 和 iOS 模拟器，Android 会恢复原 App；Android 权限通过原生 PackageManager 读取与写后核验，iOS 模拟器权限按 simctl 的明确列表控制。Harmony 官方 CLI 的 pinch、旋转与其他未提供的系统控制仍明确不可用；网络与媒体按上述接入条件及来源声明判断。
+原生能力按 `vela device capabilities` 实时返回的操作目录判断。App 安装、卸载、枚举、身份、启动和终止已贯通三端；日志读取支持 Android/Harmony 与 iOS 模拟器，iOS 真机的 `logs.launch` 显式重启所选 App 并采集有界 stdout，结束时终止该 App，不冒充历史统一日志；键盘读取覆盖三端，收起覆盖 Android/Harmony 及有明确 dismissKey 的 iOS；旋转控制覆盖 Android/iOS；剪贴板覆盖 Android 显式前台 Helper、iOS 模拟器和显式前台 WDA 的 iOS 真机；临时聚焦助手后会核验并恢复原 App；Android 权限通过原生 PackageManager 读取与写后核验，Harmony 按当前用户的 BundleManager 清单只读回读已声明权限，iOS 模拟器权限按 simctl 的明确列表控制。Harmony 官方 CLI 的 pinch、旋转与其他未提供的系统控制仍明确不可用；网络与媒体按上述接入条件及来源声明判断。
 
 ## 竞争力验收
 
-当前可以采用的是已验证的三端 UI 测试、受保护动作、回放和证据报告。不能据此宣称全面替代 Mobile Next、agent-device、e2e、Mobilerun、ARTEMIS 或 Midscene。高频视觉采集、复杂真实 App 定位、长任务的模型成功率、真实业务 App 上的三端长期稳定性和干净环境接入还需要同条件对照。
+当前可以采用的是已验证的三端 UI 测试、受保护动作、回放和证据报告。真实模型在三台真机统一 Demo 上的 12 项判定与预声明结果一致：9 个正例通过、3 个错误期望正确失败，未出现误通过。四个 npm 包已在本机仓库外以空缓存、公开 registry 安装，实际 macOS 桌面包已验证启动及三端报告显示。复杂业务 App、长任务、跨主机接入、三端长期稳定性与同条件性能对照仍待验收，不能据此宣称全面替代 Mobile Next、agent-device、e2e、Mobilerun、ARTEMIS 或 Midscene。
 
 Android 的原生截图与 ARTEMIS 语义现在贯通 Device、Wright Locator、模型观察和回放身份：输入提示、表单错误和窗口层级不再在中间层丢失。原生快照仍有系统限频，Harmony 的完整观察按需使用未过滤窗口树，并由前后原生 App/视口读数校验；这些限制不能用降低一致性检查来掩盖。具体本地结果与验收范围见 `DEVELOPMENT.md`。
 
@@ -161,17 +161,17 @@ Android 的原生截图与 ARTEMIS 语义现在贯通 Device、Wright Locator、
 | F8 | 独立视觉定位与动作前校验 | 部分 | agent.locate/tap 使用 insight；整个目标区域绑定截图并贯通三端原生复核；歧义或变化拒绝派发；真实模型成绩单独记录 |
 | F3 | 跳过、聚焦选择、CI 禁止 only，跳过不能冒充 passed | 缺失 | 已实现；依赖被跳过时 blocked，各 reporter 单独统计 skipped |
 | F4 | 横向滚动、按键、拖动、双指手势及能力声明 | 部分 | 三端横向往返、Backspace、拖动通过；Android/iOS pinch 通过；Harmony 官方 CLI 未提供 pinch，明确不可用 |
-| F5 | 分包安装、前台 App 查询、模拟器构建入口和独立包接入 | 部分 | 已实现；三端前台读取、iOS 模拟器构建安装、四包独立安装通过；真实 split App 安装仍待设备验收 |
+| F5 | 分包安装、前台 App 查询、模拟器构建入口和独立包接入 | 部分 | 已实现；三端前台读取、iOS 模拟器构建安装、四包在仓库外空缓存安装通过；实际 macOS 包启动/报告通过；真实 split App 安装仍待设备验收 |
 | F6 | 快照差异正确重建当前观察；不借差异伪造完整性 | 有接口，部分范围退回全量 | 三端 MCP delta 重建后可用当前 ID 点击；未知/重复身份节点完整刷新，保留 treeComplete:false |
 | A4 | test/worker fixture、按需建立、hooks、源码身份、重试、分片、调度 | 已有 | 保留并回归；worker fixture 已提供一次性资源生命周期，不为语法别名另造运行时 |
 | A5 | 自然语言规划、分解/检查点、单帧/时间窗提取、独立复核 | 已有 | 保留并回归；真实模型成绩单独验收 |
 | A6 | 冻结、语义/图像回放、内容身份失效、多模型角色 | 已有，部分平台无强内容身份 | 保留严格拒绝，不能用版本号放行 |
 | A7 | CLI/MCP/桌面共享 Service；图片、诊断、报告导出与完整性校验 | 已有 | 保留并回归 |
-| P1 | 剪贴板、键盘、权限、定位、旋转等系统控制 | 各平台不同 | 三端键盘读取、鸿蒙收起通过；模拟器位置/硬件按键已提供；Android 模拟器/真机和 iOS 模拟器剪贴板与 App 恢复、Android 权限读写/回读通过；iOS 真机/Harmony 剪贴板明确拒绝，其他能力按目录声明 |
+| P1 | 剪贴板、键盘、权限、定位、旋转等系统控制 | 各平台不同 | 三端键盘读取、鸿蒙收起通过；模拟器位置/硬件按键已提供；Android 模拟器/真机和 iOS 模拟器剪贴板与 App 恢复、Android 权限读写/回读通过；iOS 真机显式 foreground:true 的原生读取及 App 恢复通过，写入端口已有合同回归，未覆盖用户真机剪贴板；Harmony 剪贴板仍按目录拒绝 |
 | P2 | 网络捕获与 Mock | Android 已有；iOS/Harmony 未接入 | 三模拟器与三真机 Demo 的显式 App 代理、受管 reverse tunnel、iOS LAN 代理认证、真实 HTTP Mock/协议断言/UI 回读通过；业务 App 接入与 HTTPS 仍须按 App 条件验证 |
-| P3 | 录像/媒体证据 | Android、iOS 模拟器已有；iOS 真机/Harmony 缺失 | Android 自动续段、iOS WDA 帧编码、Harmony 采样编码已实现；三模拟器与三真机实际解码/时间窗共存/取消清理通过，Android 真机超过 180 秒续段通过；Harmony 保留低频限制 |
-| V1 | 真机、真实业务包、真实模型的成功率与误判率 | 未完成 | 三真机 Demo 验收已有设备证据；真实业务包和真实模型成功率/误判率尚未验证 |
-| V2 | 高频采集、Harmony 常驻观察、长运行及干净机器安装 | 未完成 | 分开记录吞吐能力、稳定性和分发证据 |
+| P3 | 录像/媒体证据 | Android、iOS 模拟器已有；iOS 真机/Harmony 缺失 | Android 自动续段、原生 H.264 连续观察及设备播放 PCM、iOS WDA 连续帧编码、Harmony 可选签名 TestKit 连续 PNG 已实现；三真机实际解码、时间窗共存及取消清理通过；Android 真机超过 180 秒续段已有独立证据。MP4 无音频，Harmony 无帧率保证；最新运行身份和证据见 DEVELOPMENT.md |
+| V1 | 真机、真实业务包、真实模型的成功率与误判率 | 未完成 | 三真机统一 Demo 的真实模型评测 12/12 符合预声明判定，9 正例通过、3 反例正确失败，无测试重试/缓存；复杂业务 App 与长任务尚未验证 |
+| V2 | 高频采集、Harmony 常驻观察、长运行及干净机器安装 | 未完成 | 三端连续原生源、Harmony 独立签名 Helper、媒体清理与本机仓库外空缓存包安装已验证；Harmony 未配置 Helper 时为快照，配置后连续生产也不保证高帧率。跨主机安装、长期稳定性与同条件吞吐仍未验证 |
 
 Mobilerun 当前仍依赖外部 `mobilerun-core-local[cloud]`，其公开主仓不足以证明外部核心实现。对照采用实际移动测试流程和可检查源码，不将未公开的核心当作已审透。Vela 保持 Wright 的统一作者 API、Device 原生能力和 Network 协议证据；来源授权与正式发布分别记录，功能验收不能代替它们。
 

@@ -228,6 +228,18 @@ export class Service {
     }
   }
 
+  private async readDebugObservation(driver:Driver,options:{screenshot?:boolean;tree?:boolean;completeTree?:boolean},eventOwner?:string){
+    const deadline=Date.now()+15000;
+    for(;;){
+      try{return await driver.observe(options);}
+      catch(error){
+        if(!(error instanceof ObservationUnavailableError)||Date.now()>=deadline)throw error;
+        if(eventOwner)await this.store.event(eventOwner,'debug_observation_unavailable',{code:error.code,message:error.message});
+        await new Promise(resolve=>setTimeout(resolve,Math.min(100,Math.max(1,deadline-Date.now()))));
+      }
+    }
+  }
+
   private async debugStart(input: unknown) {
     await this.assertCurrentRuntime();
     const value = z.object({deviceId: z.string().min(1), appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), restartApp: z.boolean().default(false)}).strict().parse(input);
@@ -237,15 +249,7 @@ export class Service {
     const driver=owner.driver;
     try {
       const launch = await driver.launch(value.appId, value.restartApp);
-      const deadline = Date.now() + 15_000;
-      let observation: Observation;
-      while (true) {
-        try { observation = await driver.observe({screenshot: true, tree: true}); break; }
-        catch (error) {
-          if (!(error instanceof ObservationUnavailableError) || Date.now() >= deadline) throw error;
-          await new Promise(resolve => setTimeout(resolve, 100));
-        }
-      }
+      const observation = await this.readDebugObservation(driver,{screenshot:true,tree:true},owner.id);
       if (observation.appId !== value.appId) throw new Error(`Foreground App is ${observation.appId || '(unknown)'}`);
       const session: DebugSession = {id: id('debug'), device, appId: value.appId, driver, owner, observation, startedAt: new Date().toISOString(),needsObservation:false,outcomeUnknown:false};
       await this.store.event(session.id, 'debug_started', {device, appId: value.appId, launch});
@@ -273,7 +277,7 @@ export class Service {
     const value = z.object({sessionId: z.string().min(1), sinceObservationId:z.string().optional(), screenshot: z.boolean().default(true), tree: z.boolean().default(true),completeTree:z.boolean().default(false)}).strict().parse(input);
     const session = this.debugSession(value.sessionId);
     const previous=session.observation;
-    const observation = await session.driver.observe({screenshot: value.screenshot, tree: value.tree,completeTree:value.completeTree});
+    const observation = await this.readDebugObservation(session.driver,{screenshot:value.screenshot,tree:value.tree,completeTree:value.completeTree},session.id);
     if(observation.appId!==session.appId)throw new ActionRejectedError(`Foreground App is ${observation.appId||'(unknown)'}, expected ${session.appId}`);
     session.observation = observation;session.needsObservation=false;
     await this.store.event(session.id, 'debug_observation', {id: observation.id, appId: observation.appId, at: observation.at});

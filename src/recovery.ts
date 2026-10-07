@@ -1,4 +1,4 @@
-import {AndroidDriver,DeviceTunnel,DeviceLock,processExited,iosSimulatorRunnerStopped,type DeviceAllocator} from '@vela/device/integration';
+import {AndroidDriver,AndroidCaptureSession,HarmonyScreenSource,DeviceTunnel,DeviceLock,processExited,iosSimulatorRunnerStopped,type DeviceAllocator} from '@vela/device/integration';
 import path from 'node:path';
 import {DeviceSchema} from '@vela/device/protocol';
 import {z} from 'zod';
@@ -9,7 +9,7 @@ const SessionSchema=z.object({
   id:z.string(),ownerPid:z.number().int().positive(),device:DeviceSchema,
   resources:z.array(z.object({name:z.string(),reference:z.string().optional()}).strict()),updatedAt:z.string(),
 }).strict();
-const NativeProcessSchema=z.object({id:z.string(),sessionId:z.string(),deviceId:z.string(),ownerPid:z.number().int().positive(),state:z.enum(['starting','running','closed']),pid:z.number().int().positive().optional()}).passthrough();
+const NativeProcessSchema=z.object({id:z.string(),sessionId:z.string(),deviceId:z.string(),ownerPid:z.number().int().positive(),processGroup:z.literal(true).optional(),state:z.enum(['starting','running','closed']),pid:z.number().int().positive().optional()}).passthrough();
 const TrafficCleanupSchema=z.object({id:z.string(),deviceId:z.string(),ownerPid:z.number().int().positive(),workerStopped:z.boolean()}).strict();
 
 async function nativeProcessClosed(store:Store,reference:string,sessionId:string,deviceId:string,ownerPid:number){
@@ -17,7 +17,8 @@ async function nativeProcessClosed(store:Store,reference:string,sessionId:string
   if(record.id!==reference||record.sessionId!==sessionId||record.deviceId!==deviceId||record.ownerPid!==ownerPid)throw new Error('Native process ownership differs');
   if(record.state==='closed')return true;
   if(!record.pid||!processExited(record.pid))return false;
-  await store.put('native-processes',reference,{...record,state:'closed',closeProof:'recorded PID no longer exists',closedAt:new Date().toISOString()});
+  if(record.processGroup)try{process.kill(-record.pid,0);return false;}catch(error:any){if(error.code!=='ESRCH')throw error;}
+  await store.put('native-processes',reference,{...record,state:'closed',closeProof:record.processGroup?'recorded PID and process group no longer exist':'recorded PID no longer exists',closedAt:new Date().toISOString()});
   return true;
 }
 async function recoverWda(store:Store,sessionId:string,deviceId:string,ownerPid:number,kind:'simulator'|'physical'){
@@ -91,6 +92,8 @@ export async function recoverDevice(store:Store,allocator:DeviceAllocator,recove
         let cleaned=false;
         if(resource.name==='driver'&&session.device.platform==='ios'){try{cleaned=await recoverWda(store,session.id,owner.deviceId,owner.pid,session.device.kind);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
         if(resource.name==='native-process'&&resource.reference){try{cleaned=await nativeProcessClosed(store,resource.reference,session.id,owner.deviceId,owner.pid);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
+        if(resource.reference&&resource.name==='android-capture:'+resource.reference&&session.device.platform==='android')cleaned=await AndroidCaptureSession.restoreAbandoned(owner.deviceId,resource.reference,{store,deviceId:owner.deviceId,sessionId:session.id},owner.pid,new AndroidDriver(session.device));
+        if(resource.reference&&resource.name==='harmony-screen:'+resource.reference&&session.device.platform==='harmony')cleaned=await HarmonyScreenSource.restoreAbandoned(owner.deviceId,resource.reference,{store,deviceId:owner.deviceId,sessionId:session.id},owner.pid);
         if(resource.name.startsWith('tunnel:')&&resource.reference)cleaned=await DeviceTunnel.restoreAbandoned(session.device,resource.reference,{store,deviceId:owner.deviceId,sessionId:session.id},owner.pid,async args=>(await new AndroidDriver(session!.device).adb(args)).toString());
         if(resource.name==='network'&&resource.reference){
           try{

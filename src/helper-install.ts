@@ -1,8 +1,9 @@
-import {readFile} from 'node:fs/promises';import path from 'node:path';import {fileURLToPath} from 'node:url';
+import {readFile} from 'node:fs/promises';import path from 'node:path';
+import {helperApk} from './native-assets.js';
 import {bytesHash,Store} from './store.js';import {AndroidDriver,DeviceLock,AndroidTreeReader} from '@vela/device/integration';import type {Device} from '@vela/wright';
 import {SUPPORTED_COLLECTOR_REVISION} from '@vela/device/integration';
 export async function helperArtifact(){
- const apk=process.env.VELA_HELPER_APK??path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../bin/vela-helper.apk');
+ const apk=helperApk();
  const manifest=JSON.parse(await readFile(path.join(path.dirname(apk),'vela-helper.json'),'utf8'));
  const bytes=await readFile(apk);
  if(manifest.package!=='dev.vela.helper'||manifest.protocol!==1||manifest.collectorRevision!==SUPPORTED_COLLECTOR_REVISION||bytesHash(bytes)!==manifest.sha256)throw new Error('手机助手文件校验失败，请重新构建或安装 Vela');

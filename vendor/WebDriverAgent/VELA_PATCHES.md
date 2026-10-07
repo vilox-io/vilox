@@ -24,3 +24,5 @@ Native element cache, visibility, lookup, typing, clearing, gesture execution an
 - Native selected state is retained in JSON observations; Switch checked state uses the native value, not a guessed label.
 
 8. Categories/XCUIApplication+FBHelpers.m declares the current unfiltered native App snapshot scope and measures depth, children and node count against native traversal limits. Reaching a limit remains incomplete. The host preserves zero-area nodes and checks the complete producer receipt; this does not claim unloaded lists or inaccessible App content are present.
+
+9. Categories/XCUIApplication+FBHelpers.m honors an explicit `customActions` JSON attribute exclusion. The Vela adapter does not consume that attribute and excludes its per-node native queries in both observations and keyboard-state reads. Native visibility, focus, identity, bounds and the completeness receipt remain included.

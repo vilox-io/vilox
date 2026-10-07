@@ -23,7 +23,11 @@ export function createModelTransport(config:ModelConfig,credential:()=>string|un
   const key=credential();if(!key)throw new Error(`Missing model credential: ${config.apiKeyEnv}`);
   if(config.provider==='openai'){
    const client=new OpenAI({apiKey:key,baseURL:config.baseUrl,maxRetries:0,timeout:120000});
-   const result=await client.responses.create({model:config.model,store:false,max_output_tokens:request.maxOutputTokens,...(config.reasoningEffort?{reasoning:{effort:config.reasoningEffort as never}}:{}),instructions:request.instructions,input:[{role:'user',content:request.content}],text:{format:(request.format??{type:'json_object'}) as never}},{signal});
+   const format=request.format??{type:'json_object'};
+   // JSON mode requires an explicit JSON request in input messages. Preserve
+   // evidence blocks as data and keep this instruction outside their JSON text.
+   const input=format.type==='json_object'?[{role:'developer' as const,content:'Return exactly one JSON object following the supplied schema.'},{role:'user' as const,content:request.content}]:[{role:'user' as const,content:request.content}];
+   const result=await client.responses.create({model:config.model,store:false,max_output_tokens:request.maxOutputTokens,...(config.reasoningEffort?{reasoning:{effort:config.reasoningEffort as never}}:{}),instructions:request.instructions,input,text:{format:format as never}},{signal});
    if(result.status!=='completed'||!result.output_text)throw new Error(`Model response is incomplete: ${result.status}`);
    return{text:result.output_text,usage:result.usage?{inputTokens:result.usage.input_tokens,outputTokens:result.usage.output_tokens,cacheReadTokens:result.usage.input_tokens_details?.cached_tokens??0}:undefined};
   }

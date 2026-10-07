@@ -17,6 +17,6 @@ export function createBilibiliProductPlugin(store:Store):ProductProfilePlugin{
     'fixture.read':async input=>{const value=z.object({projectId:z.string(),id:z.string(),kind:z.string(),index:z.number().int().nonnegative()}).strict().parse(input);return readAdFixture(await project(value.projectId),value.id,value.kind as any,value.index);},
     'baseline.create':async input=>{const value=z.object({projectId:z.string(),attemptId:z.string(),flowId:z.string()}).strict().parse(input);return baselineFromFlow(store,runId=>readTraffic(store,runId),await project(value.projectId),value.attemptId,value.flowId);},
     'baseline.read':async input=>{const value=z.object({projectId:z.string(),id:z.string(),field:z.string().default('')}).strict().parse(input);return readBaseline(store,await project(value.projectId),value.id,value.field);},
-    'protocol.local-bapis':async input=>{const value=z.object({projectId:z.string(),root:z.string().optional()}).strict().parse(input);return importLocalBapis(store,await project(value.projectId),()=>new NetworkWorker(store),value.root);},
+    'protocol.local-bapis':async input=>{const value=z.object({projectId:z.string(),sourceRoot:z.string().min(1)}).strict().parse(input);return importLocalBapis(store,await project(value.projectId),()=>new NetworkWorker(store),value);},
   }};
 }

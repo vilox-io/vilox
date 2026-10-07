@@ -168,4 +168,6 @@ await target.tap();
 
 语义动作的 auto-wait 包含最后一刻的原生目标校验：只有 `TARGET_CHANGED` 明确证明尚未派发输入时，才在原超时内重新解析同一 Locator。成功派发过的动作和 unknown outcome 不重放，原生拒绝与候选几何都进入时间线。
 
+Locator 输入、手势和按键的完成回读使用新 UI 树，保存语义状态与动作回执；不强制等待像素对齐。截图断言、视觉定位、Agent 的图像决策和 reviewer 按各自预算明确采集图像，缺失或未对齐的图像不能作为视觉通过依据。语义通过也不代表截图检查通过。
+
 `agent.locate/tap` 使用独立 insight，不提供 verdict；not_found/ambiguous 明确拒绝，目标的整个区域在 Wright 和三端 Driver 动作前重新核对。参数、像素、App 或身份改变后必须重新定位，动作不重放。真实模型定位准确率需要另外的 ground truth 对照。

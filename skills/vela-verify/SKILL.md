@@ -49,8 +49,11 @@ Every action uses current semantic identities and a current observation. A
 transport failure is an unknown outcome: inspect evidence and stop; never replay
 it automatically. Finish owned debug sessions and verify proxy/device cleanup.
 
-Android currently supports Vela Network capture and Mock. iOS and HarmonyOS
-network checks remain unsupported and must stay unsupported or inconclusive.
+Android supports owned system-proxy capture and Mock. iOS and HarmonyOS require
+an explicit Project app-proxy route and a target App configured to use it.
+Check the selected route's capability and actual captured traffic; a Demo route
+does not prove that a business App supports proxying or TLS interception.
+Missing route, trust or traffic evidence remains unsupported or inconclusive.
 For HarmonyOS use only:
 
 `/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc`

@@ -241,7 +241,9 @@ static BOOL VelaSnapshotScopeComplete(id<FBXCElementSnapshot> snapshot, NSUInteg
   info[@"rawValue"] = FBValueOrNull(snapshot.value);
   info[@"label"] = FBValueOrNull(wrappedSnapshot.wdLabel);
   info[@"rect"] = wrappedSnapshot.wdRect;
-  info[@"customActions"] = FBValueOrNull(wrappedSnapshot.wdCustomActions);
+  if (excludedAttributes == nil || ![excludedAttributes containsObject:@"customActions"]) {
+    info[@"customActions"] = FBValueOrNull(wrappedSnapshot.wdCustomActions);
+  }
   
   NSDictionary<NSString *, NSString *(^)(void)> *attributeBlocks = [self fb_attributeBlockMapForWrappedSnapshot:wrappedSnapshot];
 

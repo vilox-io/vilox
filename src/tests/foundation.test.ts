@@ -4,7 +4,7 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
-import {resolveFresh,type Driver,type DeviceAllocator} from '@vela/device/integration';
+import {ObservationUnavailableError,resolveFresh,type Driver,type DeviceAllocator} from '@vela/device/integration';
 import {CheckSchema,EvidenceCollector,evaluate,runConfig,type WrightModel,type Action,type Device,type Observation} from '@vela/wright';
 import {Service} from '../service.js';
 import {Store} from '../store.js';
@@ -95,8 +95,12 @@ await test('unknown manual action cannot be retried by observing again',async()=
   const f=await fixture();try{
     const s=await f.service.call<any>('debug.start',{deviceId:device.id,appId:'dev.example'});f.driver.failAction=true;
     await assert.rejects(f.service.call('debug.act',{sessionId:s.sessionId,action:{type:'back',observationId:s.observation.id}}),/unknown/);
+    let transitions=0;f.driver.onObserve=()=>{if(++transitions<=2)throw new ObservationUnavailableError('Completed native read during window transition');};
     const fresh=await f.service.call<any>('debug.observe',{sessionId:s.sessionId});
+    assert.equal(transitions,3);assert.equal((await f.store.events(s.sessionId)).filter(event=>event.type==='debug_observation_unavailable').length,2);
     await assert.rejects(f.service.call('debug.act',{sessionId:s.sessionId,action:{type:'back',observationId:fresh.observation.id}}),/unknown/);assert.equal(f.driver.actions,1);
+    let failedReads=0;f.driver.onObserve=()=>{failedReads++;throw Error('Read transport closed');};
+    await assert.rejects(f.service.call('debug.observe',{sessionId:s.sessionId}),/transport closed/);assert.equal(failedReads,1);
   }finally{await f.close();}
 });
 await test('fresh target resolution preserves ancestor identity while observation-local IDs change',()=>{

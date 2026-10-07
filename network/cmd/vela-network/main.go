@@ -82,6 +82,27 @@ func main() {
 		}
 		write(w, 200, map[string]string{"scenarioId": scene.ID})
 	})
+	mux.HandleFunc("POST /schema/export", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Path        string `json:"path"`
+			Destination string `json:"destination"`
+		}
+		decoder := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil {
+			write(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		registry, err := network.LoadSchema(input.Path)
+		if err == nil {
+			err = registry.ExportDescriptor(input.Destination)
+		}
+		if err != nil {
+			write(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
+		write(w, 200, map[string]any{"exported": true, "hash": registry.Hash})
+	})
 	mux.HandleFunc("POST /schema", func(w http.ResponseWriter, r *http.Request) {
 		var v struct {
 			Path string `json:"path"`

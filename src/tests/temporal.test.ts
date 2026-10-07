@@ -5,7 +5,7 @@ import {DeviceSession,type Driver,type DeviceLeaseStore} from '@vela/device/inte
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {SnapshotFrameSource,MjpegFrameSource} from '../../packages/device/dist/frames.js';
+import {SnapshotFrameSource,MjpegFrameSource,type FrameRequest} from '../../packages/device/dist/frames.js';
 import {captureTimeline} from '../../packages/wright/dist/timeline.js';
 
 const device={id:'temporal-fixture',name:'Temporal fixture',platform:'android' as const,kind:'simulator' as const,status:'device'};
@@ -22,19 +22,22 @@ await test('a capped temporal window still captures a late transition and closes
  assert.ok(result.frames.at(-1)!.bytes.includes(Buffer.from('late')));assert.equal(closed,1);
 });
 
-await test('frame reads share the device queue and keep the lease until native capture settles',async()=>{
+await test('frame reads and native capture barriers keep the device queue and lease until capture settles',async()=>{
+ for(const method of ['next','captureFresh'] as const){
  const gate=deferred(),entered=deferred();let reads=0,released=0,closed=0;
  const source=new SnapshotFrameSource(device.id,'fixture',async()=>{entered.resolve();await gate.promise;return{bytes:png,mimeType:'image/png'};});
- const driver={device,openFrameSource:async()=>source,observe:async()=>{reads++;return{};},close:async()=>{await source.close();closed++;}} as unknown as Driver;
+ const native=Object.assign(source,{captureFresh:(request?:FrameRequest)=>source.next(request)});
+ const driver={device,openFrameSource:async()=>native,observe:async()=>{reads++;return{};},close:async()=>{await source.close();closed++;}} as unknown as Driver;
  const records=new Map<string,unknown>(),store={file:()=>'',put:async(kind:string,key:string,value:unknown)=>{records.set(kind+key,value);},get:async<T>(kind:string,key:string)=>records.get(kind+key) as T} satisfies DeviceLeaseStore;
  const owner=await DeviceSession.acquire({list:async()=>[device],open:()=>driver,acquire:async()=>async()=>{released++;}},store,device);
  try{
-  const frames=await owner.trackedDriver.openFrameSource!(),reading=frames.next();await entered.promise;
+  const frames=await owner.trackedDriver.openFrameSource!(),reading=frames[method]!();await entered.promise;
   const observation=owner.trackedDriver.observe();await flush();assert.equal(reads,0);assert.equal(owner.pendingWork,2);
   await assert.rejects(owner.close({timeoutMs:20}),/cleanup exceeded/);assert.equal(released,0);assert.equal(closed,0);
   gate.resolve();await reading;await observation;await owner.close();assert.equal(released,1);assert.equal(closed,1);
-  await assert.rejects(frames.next(),/closed/);
+  await assert.rejects(frames[method]!(),/closed/);
  }finally{gate.resolve();await owner.close();}
+ }
 });
 
 await test('an aborted queued frame request never starts another capture or returns cached pixels',async()=>{

@@ -4,8 +4,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {isIP} from 'node:net';
 import { promisify } from 'node:util';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {networkBinary} from './native-assets.js';
 import { Store } from './store.js';
 import { validateScenario } from '@vela/wright';
 import type { NetworkObservation, Scenario } from '@vela/wright';
@@ -93,7 +92,7 @@ export class NetworkWorker {
   }
 
   private async launch(generation:number):Promise<WorkerInfo>{
-    const binary=this.options.binary??process.env.VELA_NETWORK_BINARY??path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/vela-network');
+    const binary=this.options.binary??networkBinary();
     const args=this.options.args??['--data',this.store.file('network'),...(this.options.proxy?['--proxy',`${this.options.proxy.host}:${this.options.proxy.port}`]:[]),...(this.runId?['--archive',this.store.file('artifacts',this.runId,'network')]:[])];
     const upstreamEnv=await (this.options.upstreamEnv??macSystemProxyEnv)();
     if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled before spawn');

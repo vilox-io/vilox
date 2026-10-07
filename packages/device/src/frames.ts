@@ -19,6 +19,8 @@ export interface DeviceFrameSource {
   readonly mode:'continuous'|'snapshot';
   latest():DeviceFrame|undefined;
   next(request?:FrameRequest):Promise<DeviceFrame>;
+  /** Optional native barrier: capture starts after this request, rather than only arriving later. */
+  captureFresh?(request?:Pick<FrameRequest,'timeoutMs'|'signal'>):Promise<DeviceFrame>;
   close():Promise<void>;
 }
 
@@ -34,7 +36,7 @@ export class FrameSourcePool {
   let source:DeviceFrameSource;try{source=await pending;}catch(error){if(this.opening===pending)this.opening=undefined;throw error;}
   if(epoch!==this.epoch){await this.closing;throw new Error('Frame source closed during startup');}
   this.source=source;const lease={closed:false};this.leases.add(lease);
-  return{deviceId:source.deviceId,source:source.source,mode:source.mode,latest:()=>lease.closed?undefined:source.latest(),next:request=>lease.closed?Promise.reject(new Error('Frame source lease closed')):source.next(request),close:async()=>{if(lease.closed)return;lease.closed=true;this.leases.delete(lease);if(!this.leases.size)await this.close();}};
+  return{deviceId:source.deviceId,source:source.source,mode:source.mode,latest:()=>lease.closed?undefined:source.latest(),next:request=>lease.closed?Promise.reject(new Error('Frame source lease closed')):source.next(request),...(source.captureFresh?{captureFresh:(request?:Pick<FrameRequest,'timeoutMs'|'signal'>)=>lease.closed?Promise.reject(new Error('Frame source lease closed')):source.captureFresh!(request)}:{}),close:async()=>{if(lease.closed)return;lease.closed=true;this.leases.delete(lease);if(!this.leases.size)await this.close();}};
  }
  close(){if(this.closing)return this.closing;const closing=this.finishClose();this.closing=closing;void closing.then(()=>{this.closing=undefined;},()=>{this.closing=undefined;this.closeFailed=true;});return closing;}
  private async finishClose(){this.epoch++;for(const lease of this.leases)lease.closed=true;this.leases.clear();const source=this.source??await this.opening?.catch(()=>undefined);await source?.close();this.source=undefined;this.opening=undefined;this.closeFailed=false;}

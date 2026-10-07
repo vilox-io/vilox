@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -78,5 +79,71 @@ func TestFramesCompressionAndTruncation(t *testing.T) {
 	}
 	if _, e := r.Decode("/example.Search/Find", compressed, "unsupported", false); e == nil {
 		t.Fatal("unnegotiated compression accepted")
+	}
+}
+
+func TestExportDescriptorRemainsUsableWithoutSource(t *testing.T) {
+	directory := t.TempDir()
+	source := filepath.Join(directory, "probe.proto")
+	dependency := filepath.Join(directory, "types.proto")
+	for name, content := range map[string]string{
+		source:     `syntax="proto3";package example;import "types.proto";import "google/protobuf/any.proto";message Request{Detail input=1;}message Response{google.protobuf.Any payload=1;}service Probe{rpc Get(Request)returns(Response);}`,
+		dependency: `syntax="proto3";package example;message Detail{string name=1;}`,
+	} {
+		if err := os.WriteFile(name, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	registry, err := LoadSchema(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := filepath.Join(directory, "frozen.pb")
+	if err = registry.ExportDescriptor(destination); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = registry.ExportDescriptor(destination); err == nil {
+		t.Fatal("existing descriptor was overwritten")
+	}
+	after, err := os.ReadFile(destination)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("failed export changed existing bytes")
+	}
+	for _, name := range []string{source, dependency} {
+		if err = os.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	frozen, err := LoadSchema(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if frozen.Hash != registry.Hash {
+		t.Fatal("descriptor identity changed after export")
+	}
+	for _, request := range []bool{true, false} {
+		input := json.RawMessage(`{"payload":{"@type":"type.googleapis.com/example.Detail","name":"Vela"}}`)
+		if request {
+			input = json.RawMessage(`{"input":{"name":"Vela"}}`)
+		}
+		encoded, err := frozen.Encode("/example.Probe/Get", input, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := frozen.Decode("/example.Probe/Get", encoded, "", request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var expected, actual any
+		if json.Unmarshal(input, &expected) != nil || json.Unmarshal(decoded, &actual) != nil {
+			t.Fatal("invalid roundtrip JSON")
+		}
+		if !reflect.DeepEqual(expected, actual) {
+			t.Fatalf("transitive/Any roundtrip lost data: %s", decoded)
+		}
 	}
 }

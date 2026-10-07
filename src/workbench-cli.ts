@@ -2,7 +2,6 @@ import {parseArgs} from 'node:util';
 import {readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {fileURLToPath} from 'node:url';
 import {applicationOperations,parseApplicationCommand} from '@vela/device/integration';
 import {collectFromConfig,parseExactJSON,runConfig,RunSelectionSchema,evaluateSuite} from '@vela/wright';
 import {connectWorkspace} from './workspace-connection.js';
@@ -17,6 +16,10 @@ Commands:
 ${applicationOperations.map(operation=>`  vela device ${operation.cli}${operation.argument?' '+operation.argument.toUpperCase():''} --device DEVICE_ID`).join('\n')}
   vela status [--home PATH]
   vela doctor [--home PATH]
+  vela setup ios --device UDID --team TEAM_ID [--bundle-id ID] [--provision]
+  vela setup ios --simulator --output NEW_DIRECTORY
+  vela setup harmony --prepare --output NEW_DIRECTORY [--bundle-id ID]
+  vela setup harmony --signing-project EXISTING_PROJECT --output NEW_DIRECTORY [--bundle-id ID]
   vela profiles [--home PATH]
   vela plan --file REQUEST.json [--home PATH]
   vela explore --file EXPLORATION.json [--home PATH]
@@ -45,9 +48,6 @@ the current observationId is inserted when the field is omitted.`;
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 
 export async function main(argv: string[]) {
-  const localAssets = fileURLToPath(new URL('../bin/', import.meta.url));
-  process.env.VELA_DEVICE_ASSETS ??= localAssets;
-  process.env.VELA_IOS_WDA_ROOT ??= path.join(localAssets, 'ios-wda');
   const {values, positionals} = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -63,6 +63,12 @@ export async function main(argv: string[]) {
       var: {type:'string',multiple:true},
       plan: {type: 'string'},
       device: {type: 'string'},
+      team: {type: 'string'},
+      'bundle-id': {type: 'string'},
+      'signing-project': {type: 'string'},
+      provision: {type: 'boolean'},
+      prepare: {type: 'boolean'},
+      simulator: {type: 'boolean'},
       'agent-cache':{type:'string'},
       'case-timeout-ms':{type:'string'},'suite-timeout-ms':{type:'string'},'allocation-timeout-ms':{type:'string'},'setup-timeout-ms':{type:'string'},'cleanup-timeout-ms':{type:'string'},'case-max-actions':{type:'string'},
       trace:{type:'boolean'},
@@ -80,6 +86,18 @@ export async function main(argv: string[]) {
   });
   const command = positionals[0] ?? 'help';
   if (command === 'help' || values.help) { console.log(help); return; }
+  if(command==='setup'){
+    const {setupIos,setupHarmony}=await import('./device-setup.js');
+    if(positionals[1]==='ios'){
+      if(values.prepare||values['signing-project'])throw Error('iOS setup does not accept Harmony signing options');
+      await setupIos({device:values.device,team:values.team,bundleId:values['bundle-id'],provision:values.provision,simulator:values.simulator,output:values.output});
+    }else if(positionals[1]==='harmony'){
+      if(values.device||values.team||values.provision||values.simulator)throw Error('Harmony setup does not accept iOS signing options');
+      await setupHarmony({signingProject:values['signing-project'],bundleId:values['bundle-id'],output:values.output,prepare:values.prepare});
+    }
+    else throw Error('setup requires ios or harmony');
+    return;
+  }
   const root = path.resolve(values.home ?? process.env.VELA_HOME ?? path.join(os.homedir(), '.vela'));
   if (command === 'mcp') {
     const {serveMcp} = await import('./mcp.js');

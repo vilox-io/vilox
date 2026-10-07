@@ -21,6 +21,9 @@
     "start": "npm run electron:install && electron .",
     "check": "npm run build:packages && tsc --noEmit && tsc -p tsconfig.web.json",
     "package:mac": "npm run build && npm run stage:device && electron-builder --mac --dir -c.electronDist=node_modules/electron/dist",
+    "release:check": "node scripts/release.mjs --mode production --check",
+    "release:candidate": "node scripts/release.mjs --mode candidate",
+    "release:mac": "node scripts/release.mjs --mode production",
     "test:desktop-package": "node scripts/test-desktop-package.mjs",
     "test:native-staging": "node scripts/test-native-staging.mjs",
     "test:ios-frames": "npm run build:ts && node scripts/test-ios-frames.mjs",
@@ -50,12 +53,13 @@
     "build:demo:android": "python3 scripts/build-helper.py --demo",
     "build:demo:ios": "node scripts/build-ios-demo.mjs",
     "build:demo:harmony": "node scripts/build-harmony-demo.mjs",
-    "generate:report-schema": "npm run build:wright && node scripts/generate-report-schema.mjs"
+    "generate:report-schema": "npm run build:wright && node scripts/generate-report-schema.mjs",
+    "build:harmony-runner": "node scripts/build-harmony-runner.mjs"
   },
   "files": [
     "dist",
     "web-dist",
-    "bin",
+    "bin/vela-network",
     "electron",
     "third_party",
     "README.md",
@@ -65,14 +69,15 @@
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
+    "@vela/device": "1.0.0",
+    "@vela/wright": "1.0.0",
     "fast-xml-parser": "5.11.1",
     "fflate": "0.8.3",
+    "json5": "2.2.3",
     "openai": "7.23.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "zod": "4.6.5",
-    "@vela/device": "1.0.0",
-    "@vela/wright": "1.0.0"
+    "zod": "4.6.5"
   },
   "optionalDependencies": {
     "@vela/profile-bilibili": "1.0.0"

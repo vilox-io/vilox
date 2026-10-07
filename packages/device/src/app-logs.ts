@@ -1,9 +1,10 @@
 import {AppLogResult,type AppLogOptions,type AppLogCapture} from './app-logs-contract.js';
 export {AppLogRequest,AppLogResult,AppLogCaptureId} from './app-logs-contract.js';
 export type {AppLogOptions,AppLogCapture} from './app-logs-contract.js';
-import {spawn} from 'node:child_process';
-import {createHash} from 'node:crypto';
+import {spawn,type ChildProcess} from 'node:child_process';
+import {createHash,randomBytes} from 'node:crypto';
 import {ActionRejectedError} from './errors.js';
+import {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
 
 export class AppLogCancelledError extends ActionRejectedError {}
 /** Keep ownership until each underlying read settles, including timeout cleanup. */
@@ -28,14 +29,14 @@ export class AppLogBudget {
  close(){clearTimeout(this.timer);this.external?.removeEventListener('abort',this.abort);}
 }
 
-export function validateAppLogCapture(value:unknown,appId:string,platform:string,options:AppLogOptions):AppLogCapture{
+export function validateAppLogCapture(value:unknown,appId:string,platform:string,options:AppLogOptions,operation:'read'|'launch'='read'):AppLogCapture{
  const result=AppLogResult.parse(value),text=result.entries.map(entry=>entry.text).join('\n');
- if(result.appId!==appId||result.source!==({android:'android-logcat',ios:options.mode==='follow'?'ios-log-stream':'ios-log-show',harmony:'harmony-hilog'} as Record<string,string>)[platform]||
+ if(result.appId!==appId||result.source!==(operation==='launch'&&platform==='ios'?'ios-coredevice-console':({android:'android-logcat',ios:options.mode==='follow'?'ios-log-stream':'ios-log-show',harmony:'harmony-hilog'} as Record<string,string>)[platform])||
   (options.mode==='follow'&&(result.mode!=='follow'||result.captureId!==options.captureId||result.durationMs!==options.durationMs||result.endReason==='source-exit'))||
   (options.mode!=='follow'&&result.endReason==='duration')||result.captureId!==options.captureId||
   result.entries.length>options.maxEntries||result.bytes>options.maxBytes||result.bytes!==Buffer.byteLength(text)||
   result.sha256!==createHash('sha256').update(text).digest('hex')||Date.parse(result.endedAt)<Date.parse(result.startedAt)||
-  result.entries.some(entry=>entry.pid!==result.pid||!Number.isFinite(result.source.startsWith('ios-log-')?Date.parse(entry.timestamp):Number(entry.timestamp))))
+  result.entries.some(entry=>entry.pid!==result.pid||!Number.isFinite(result.source.startsWith('ios-')?Date.parse(entry.timestamp):Number(entry.timestamp))))
   throw new ActionRejectedError('App 日志结果不符合当前会话的归属或有界完整性契约');
  return result;
 }
@@ -43,25 +44,33 @@ export type LogShell=(args:string[],timeout?:number)=>Promise<string|Buffer>;
 const sleep=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
 
 /** Own one finite Unix process group. Return only after the child and group have exited. */
-export async function captureLogProcess(file:string,args:string[],options:AppLogOptions,signal?:AbortSignal){
+export async function captureLogProcess(file:string,args:string[],options:AppLogOptions,signal?:AbortSignal,ownership?:DeviceOwnership){
  if(process.platform==='win32')throw new ActionRejectedError('Bounded log capture requires a Unix process group');
  if(signal?.aborted)throw new AppLogCancelledError('日志采集已取消，未启动进程');
  if(options.mode==='follow'&&options.timeoutMs<=options.durationMs!+300)throw new ActionRejectedError('日志跟随剩余预算不足以完成时长和进程清理，未启动通道');
  let reason:'limit'|'source-exit'|'duration'='source-exit',cancelled=false,timedOut=false,stopping=false,error:Error|undefined,stderr='',bytes=0,truncated=false;
- const parts:Buffer[]=[],startedAt=new Date().toISOString(),child=spawn(file,args,{detached:true,stdio:['ignore','pipe','pipe']});
- const groupAlive=()=>{if(!child.pid)return false;try{process.kill(-child.pid,0);return true;}catch(e:any){if(e.code==='ESRCH')return false;throw e;}};
- const kill=(kind:'SIGTERM'|'SIGKILL')=>{if(child.pid)try{process.kill(-child.pid,kind);}catch(e:any){if(e.code!=='ESRCH')throw e;}};
+ const parts:Buffer[]=[],startedAt=new Date().toISOString();let child:ChildProcess,owned:OwnedNativeProcess|undefined;
+ const groupAlive=()=>{if(!child?.pid)return false;try{process.kill(-child.pid,0);return true;}catch(e:any){if(e.code==='ESRCH')return false;throw e;}};
+ const kill=(kind:'SIGTERM'|'SIGKILL')=>{if(child?.pid)try{process.kill(-child.pid,kind);}catch(e:any){if(e.code!=='ESRCH')throw e;}};
  let killTimer:ReturnType<typeof setTimeout>|undefined,durationTimer:ReturnType<typeof setTimeout>|undefined,followTimer:ReturnType<typeof setTimeout>|undefined;
  const stop=()=>{if(stopping)return;stopping=true;if(durationTimer)clearTimeout(durationTimer);if(followTimer)clearTimeout(followTimer);kill('SIGTERM');killTimer=setTimeout(()=>kill('SIGKILL'),300);};
  const abort=()=>{if(stopping)return;cancelled=true;stop();};signal?.addEventListener('abort',abort,{once:true});
- child.once('spawn',()=>{durationTimer=setTimeout(()=>{timedOut=true;stop();},options.timeoutMs);if(options.mode==='follow')followTimer=setTimeout(()=>{reason='duration';stop();},options.durationMs!);if(signal?.aborted)abort();});
- child.once('error',e=>{error=e;});
- child.stdout.on('data',(part:Buffer)=>{if(stopping)return;const room=options.maxBytes-bytes;if(part.length>room){truncated=true;reason='limit';if(room)parts.push(part.subarray(0,room));bytes+=room;stop();}else{parts.push(part);bytes+=part.length;}});
- child.stderr.on('data',(part:Buffer)=>{stderr=(stderr+part.toString()).slice(-1000);});
- const closed=await new Promise<{code:number|null;signal:NodeJS.Signals|null}>(resolve=>child.once('close',(code,signal)=>resolve({code,signal})));
+ let resolveClosed!:(value:{code:number|null;signal:NodeJS.Signals|null})=>void;const closure=new Promise<{code:number|null;signal:NodeJS.Signals|null}>(resolve=>{resolveClosed=resolve;});
+ const observe=(native:ChildProcess)=>{
+  child=native;
+  child.once('spawn',()=>{if(stopping){kill('SIGTERM');if(killTimer)clearTimeout(killTimer);killTimer=setTimeout(()=>kill('SIGKILL'),300);return;}durationTimer=setTimeout(()=>{timedOut=true;stop();},options.timeoutMs);if(options.mode==='follow')followTimer=setTimeout(()=>{reason='duration';stop();},options.durationMs!);if(signal?.aborted)abort();});
+  child.once('error',e=>{error=e;});
+  child.stdout!.on('data',(part:Buffer)=>{if(stopping)return;const room=options.maxBytes-bytes;if(part.length>room){truncated=true;reason='limit';if(room)parts.push(part.subarray(0,room));bytes+=room;stop();}else{parts.push(part);bytes+=part.length;}});
+  child.stderr!.on('data',(part:Buffer)=>{stderr=(stderr+part.toString()).slice(-1000);});
+  child.once('close',(code,signal)=>resolveClosed({code,signal}));
+ };
+ try{if(ownership)owned=await OwnedNativeProcess.start(file,args,{detached:true,stdio:['ignore','pipe','pipe']},ownership,'app_log_'+randomBytes(8).toString('hex'),observe);else observe(spawn(file,args,{detached:true,stdio:['ignore','pipe','pipe']}));}
+ catch(error){if(durationTimer)clearTimeout(durationTimer);if(followTimer)clearTimeout(followTimer);if(killTimer)clearTimeout(killTimer);signal?.removeEventListener('abort',abort);throw error;}
+ const closed=await closure;
  if(durationTimer)clearTimeout(durationTimer);if(followTimer)clearTimeout(followTimer);if(killTimer)clearTimeout(killTimer);signal?.removeEventListener('abort',abort);
  // A descendant can close its pipes but stay alive after its parent exits.
  if(groupAlive()){kill('SIGKILL');const until=Date.now()+1000;while(groupAlive()&&Date.now()<until)await sleep(10);if(groupAlive())throw Error('App log process group cleanup is unconfirmed');}
+ await owned?.stop();
  if(cancelled)throw new AppLogCancelledError('日志采集已取消，所属进程已结束');
  if(timedOut)throw new ActionRejectedError('App 日志读取超过预算，所属主机进程已结束，未把部分读取当作完整结果');
  if(error)throw new ActionRejectedError('无法启动 App 日志通道：'+error.message);
@@ -116,7 +125,7 @@ export async function harmonyAppLogWindow(shell:LogShell,pid:number,seconds:numb
  return Math.max(before-seconds,after-elapsed+1);
 }
 
-export function decodeAppLogs(capture:Awaited<ReturnType<typeof captureLogProcess>>,appId:string,pid:number,source:AppLogCapture['source'],sinceEpoch:number,options:AppLogOptions):AppLogCapture{
+export function decodeAppLogText(capture:Pick<Awaited<ReturnType<typeof captureLogProcess>>,'raw'|'truncated'>){
  let raw=capture.raw,text:string|undefined;
  for(let trim=0;trim<=3;trim++){
   if(trim){
@@ -127,6 +136,11 @@ export function decodeAppLogs(capture:Awaited<ReturnType<typeof captureLogProces
   try{text=new TextDecoder('utf-8',{fatal:true}).decode(raw.subarray(0,raw.length-trim));break;}catch{}
  }
  if(text===undefined)throw new ActionRejectedError('App 日志不是有效 UTF-8');
+ return text;
+}
+
+export function decodeAppLogs(capture:Awaited<ReturnType<typeof captureLogProcess>>,appId:string,pid:number,source:AppLogCapture['source'],sinceEpoch:number,options:AppLogOptions):AppLogCapture{
+ const text=decodeAppLogText(capture);
  let unparsedLines=0,excludedLines=0,truncated=capture.truncated;const entries:AppLogCapture['entries']=[];
  const lines=(text??'').split('\n');if(lines.at(-1))truncated=true;lines.pop();
  for(const line of lines){if(!line.trim())continue;let timestamp:string|undefined,recordPid:number|undefined,epoch:number|undefined;

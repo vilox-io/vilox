@@ -1,11 +1,11 @@
 import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {constants} from 'node:fs';
-import {chmod,copyFile, mkdir, mkdtemp, readFile, realpath, rm} from 'node:fs/promises';
+import {chmod,copyFile,mkdir,mkdtemp,readFile,readdir,realpath,rm,writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
-import {id, type ArtifactStore, type Project} from '@vela/wright';
+import {id,type ArtifactStore,type Project} from '@vela/wright';
 
 const exec=promisify(execFile);
 const entries=[
@@ -16,62 +16,64 @@ const entries=[
  'bilibili/app/viewunite/pugvanymodel/model.proto',
 ];
 const command=async(file:string,args:string[],cwd?:string)=>(await exec(file,args,{cwd,timeout:120000,maxBuffer:2<<20})).stdout.trim();
-
-export async function discoverGoblinRoot(explicit?:string){
- if(explicit)return realpath(path.resolve(explicit));
- if(process.env.VELA_GOBLIN_ROOT)return realpath(path.resolve(process.env.VELA_GOBLIN_ROOT));
- for(const candidate of ['/opt/homebrew/bin/gcli','/usr/local/bin/gcli']){
-  try{const resolved=await realpath(candidate);return path.dirname(resolved);}catch{}
+async function validateSources(directory:string){
+ for(const entry of await readdir(directory,{withFileTypes:true})){
+  if(entry.isSymbolicLink()||!entry.isFile()&&!entry.isDirectory())throw Error('Frozen bapis sources must contain only regular files and directories');
+  if(entry.isDirectory())await validateSources(path.join(directory,entry.name));
  }
- const executable=await command('which',['gcli']);return path.dirname(await realpath(executable));
 }
 
-/** Compile only the playback RPC and its dynamic Any types from a clean local bapis checkout. */
+/** Optional development import from explicit inputs. No tool-installation discovery. */
+export interface LocalBapisInput {sourceRoot:string}
 export interface SchemaWorker {
- start(): Promise<unknown>;
- call<T>(route:string, body?:unknown):Promise<T>;
+ start():Promise<unknown>;
+ call<T>(route:string,body?:unknown):Promise<T>;
  stop():Promise<void>;
 }
 
-export async function importLocalBapis(store:ArtifactStore,project:Project,createWorker:()=>SchemaWorker,rootInput?:string){
- const root=await discoverGoblinRoot(rootInput);
- const bapis=await realpath(path.join(root,'bapis'));
- if(path.dirname(bapis)!==root)throw new Error('Goblin bapis checkout must be inside the selected installation');
- const commit=await command('git',['-C',bapis,'rev-parse','HEAD']);
- if(await command('git',['-C',bapis,'status','--porcelain']))throw new Error('本机 bapis 工作区有未提交改动，不能冻结可靠的协议版本');
- const info=JSON.parse(await readFile(path.join(root,'pb','info.json'),'utf8'));
- if(info.commit!==commit)throw new Error('哥布林 pb 编译产物与 bapis 源码不是同一提交，请先核对版本');
- const protoc=path.join(root,'protoc','protoc');
- const version=await command(protoc,['--version']);
- const temp=await mkdtemp(path.join(os.tmpdir(),'vela-bapis-'));
- let worker:SchemaWorker|undefined;let snapshot:Record<string,unknown>|undefined;let failure:unknown;
+export async function importLocalBapis(store:ArtifactStore,project:Project,createWorker:()=>SchemaWorker,input:LocalBapisInput){
+ const sourceRoot=await realpath(path.resolve(input.sourceRoot));
+ if(await realpath(await command('git',['-C',sourceRoot,'rev-parse','--show-toplevel']))!==sourceRoot)throw new Error('Select the root of the bapis source repository');
+ if(await command('git',['-C',sourceRoot,'status','--porcelain']))throw new Error('bapis source must be clean before freezing');
+ const commit=await command('git',['-C',sourceRoot,'rev-parse','HEAD']);
+ const temporary=await mkdtemp(path.join(os.tmpdir(),'vela-bapis-'));
+ let worker:SchemaWorker|undefined,snapshot:Record<string,unknown>|undefined,failure:unknown;
  try{
-  const generated=path.join(temp,'view-ad.pb');
-  await command(protoc,[`--proto_path=${bapis}`,`--proto_path=${path.join(bapis,'third_party')}`,`--descriptor_set_out=${generated}`,'--include_imports',...entries],root);
+  // Compile an immutable Git export, including transitive imports, rather than
+  // mutable source or another application's precompiled protobuf modules.
+  const archive=path.join(temporary,'source.tar'),source=path.join(temporary,'source');
+  await mkdir(source);
+  await command('git',['-C',sourceRoot,'archive','--format=tar','--output='+archive,commit]);
+  await command('tar',['-xf',archive,'-C',source]);
+  await validateSources(source);
+  const generated=path.join(temporary,'view-ad.pb');
+  const manifest=path.join(temporary,'sources.json');
+  await writeFile(manifest,JSON.stringify({format:'vela-proto-source',roots:[source,path.join(source,'third_party')],files:entries}),{mode:0o600});
+  worker=createWorker();await worker.start();
+  const compiled=await worker.call<{exported:boolean;hash:string}>('/schema/export',{path:manifest,destination:generated});
+  if(!compiled.exported||!compiled.hash)throw new Error('Vela could not compile the selected bapis source');
   const bytes=await readFile(generated);
-  if(!bytes.length||bytes.length>128<<20)throw new Error('本地 descriptor 为空或超出大小限制');
+  if(!bytes.length||bytes.length>128<<20)throw new Error('Descriptor is empty or exceeds the size limit');
+  const fileSha256=createHash('sha256').update(bytes).digest('hex');
   await mkdir(store.file('schemas'),{recursive:true,mode:0o700});
-  const fileHash=createHash('sha256').update(bytes).digest('hex');
-  const selected=store.file('schemas',`goblin-${fileHash}.pb`);
-  try{await copyFile(generated,selected,constants.COPYFILE_EXCL);}catch(e:any){
-   if(e.code!=='EEXIST'||!(await readFile(selected)).equals(bytes))throw e;
+  const selected=store.file('schemas','bapis-'+fileSha256+'.pb');
+  try{await copyFile(generated,selected,constants.COPYFILE_EXCL);}catch(error:any){
+   if(error.code!=='EEXIST'||!(await readFile(selected)).equals(bytes))throw error;
   }
   await chmod(selected,0o600);
-  worker=createWorker();
-  await worker.start();
   const validated=await worker.call<{loaded:boolean;hash:string}>('/schema',{path:selected});
-  if(!validated.loaded||!validated.hash)throw new Error('Vela 不能加载本机 descriptor');
-  snapshot={source:'goblin-local-bapis',root,bapisCommit:commit,protocVersion:version,files:entries,path:selected,hash:validated.hash,fileSha256:fileHash,selectedAt:new Date().toISOString()};
+  if(!validated.loaded||validated.hash!==compiled.hash||validated.hash!==fileSha256)throw new Error('Vela could not load the descriptor');
+  snapshot={source:'local-bapis',sourceRoot,bapisCommit:commit,compiler:'vela-network/protocompile',files:entries,path:selected,hash:validated.hash,fileSha256,selectedAt:new Date().toISOString()};
   await store.put('schemas',id('snapshot'),snapshot,true);
   project.schemaPath=selected;
-  project.schemaSnapshot={reference:`git:${commit}`,hash:validated.hash,moduleCommits:{bapis:commit},failedModules:{}};
+  project.schemaSnapshot={reference:'git:'+commit,hash:validated.hash,moduleCommits:{bapis:commit},failedModules:{}};
   await store.put('projects',project.id,project);
  }catch(error){failure=error;}
  const cleanupErrors:unknown[]=[];
  try{await worker?.stop();}catch(error){cleanupErrors.push(error);}
- try{await rm(temp,{recursive:true,force:true});}catch(error){cleanupErrors.push(error);}
- if(failure&&cleanupErrors.length)throw new AggregateError([failure,...cleanupErrors],`Local bapis import failed and cleanup was incomplete: ${String(failure)}`);
+ try{await rm(temporary,{recursive:true,force:true});}catch(error){cleanupErrors.push(error);}
+ if(failure&&cleanupErrors.length)throw new AggregateError([failure,...cleanupErrors],'bapis import failed and cleanup was incomplete');
  if(failure)throw failure;
- if(cleanupErrors.length)throw new AggregateError(cleanupErrors,'Local bapis import cleanup failed');
+ if(cleanupErrors.length)throw new AggregateError(cleanupErrors,'bapis import cleanup failed');
  return snapshot!;
 }

@@ -19,7 +19,10 @@ extraResources:
       - inventory.json
       - vela-helper.apk
       - vela-helper.json
+      - scrcpy-server.jar
       - ios-wda/simulator/**
+      - ios-wda/source/**
+      - harmony-runner/source/**
       - notices/**
 mac:
   icon: assets/Vela.icns

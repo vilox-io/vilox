@@ -30,6 +30,18 @@ TypeScript 实现位于 `packages/profile-bilibili/`，Go 协议实现位于 `ne
 
 当前 recipe 覆盖代码中已声明的播放页框下、暂停/结束页、评论、动态、搜索、热门、Story、天马、视频弹幕、直播 Tab、个人空间、PGC、开屏与 TopView 等广告位。具体合同以 `placement-contracts.ts` 和 `placement-recipes.ts` 为准。
 
+## 协议与素材输入
+
+安装 Vela 不需要其他内部工具或旧测试工程。JSON 流量与通用 UI 测试无需 bapis。
+PB 测试由项目明确指定 `.pb` descriptor 或 `.proto`/`vela-proto-source` manifest。
+`protocol.local-bapis` 是可选的开发导入：输入为 `{projectId, sourceRoot}`，其中
+`sourceRoot` 必须指向一个干净的 bapis 源码仓库根目录。Vela 导出指定 Git 提交、
+拒绝链接到外部文件的源码，使用包内 Network/protocompile 编译器冻结全部传递依赖
+和动态 Any 类型，再按 descriptor SHA-256 保存。无需外部 protoc 或 Python PB 模块。
+
+Fixture 只读取项目显式配置的 `fixtureRoots`；这些目录可保存用户提供的 JSON 样本，
+默认不寻找其他工具、其他工程或它们的安装目录。
+
 ## 业务判定
 
 View 曝光使用 `aid + creativeId + requestId + sourceId + resourceId` 关联广告响应和后续 wise 上传。Feed 曝光使用本次注入 marker、rule ID 与广告身份关联。wise 请求必须在广告响应后出现、完整解码并获得成功业务应答。

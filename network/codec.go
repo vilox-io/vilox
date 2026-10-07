@@ -29,9 +29,10 @@ import (
 const MaxMessage = 8 << 20
 
 type Registry struct {
-	Files *protoregistry.Files
-	Types *dynamicpb.Types
-	Hash  string
+	Files      *protoregistry.Files
+	Types      *dynamicpb.Types
+	Hash       string
+	descriptor []byte
 }
 
 func LoadSchema(name string) (*Registry, error) {
@@ -99,7 +100,39 @@ func LoadSchema(name string) (*Registry, error) {
 		return nil, err
 	}
 	hash := sha256.Sum256(encoded)
-	return &Registry{Files: files, Types: dynamicpb.NewTypes(files), Hash: hex.EncodeToString(hash[:])}, nil
+	return &Registry{Files: files, Types: dynamicpb.NewTypes(files), Hash: hex.EncodeToString(hash[:]), descriptor: encoded}, nil
+}
+
+// ExportDescriptor freezes the complete compiled graph, including imported types.
+// An existing destination is never replaced.
+func (r *Registry) ExportDescriptor(destination string) error {
+	if r == nil || len(r.descriptor) == 0 || len(r.descriptor) > 128<<20 {
+		return fmt.Errorf("compiled descriptor is unavailable or exceeds the limit")
+	}
+	if !filepath.IsAbs(destination) {
+		return fmt.Errorf("descriptor destination must be absolute")
+	}
+	file, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	written, writeErr := file.Write(r.descriptor)
+	if writeErr == nil && written != len(r.descriptor) {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	closeErr := file.Close()
+	if writeErr != nil {
+		_ = os.Remove(destination)
+		return writeErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(destination)
+		return closeErr
+	}
+	return nil
 }
 
 func (r *Registry) message(method string, request bool) (*dynamicpb.Message, error) {

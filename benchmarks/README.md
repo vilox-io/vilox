@@ -42,6 +42,12 @@ npm run benchmark:timeline -- \
 Snapshot sources may finish their final admitted native capture after the
 requested duration. The report preserves the actual timestamps instead of
 claiming the configured cadence was achieved.
+Harmony selects the installed signed TestKit Helper only when
+`VELA_HARMONY_SCREEN_RUNNER` names its verified manifest; otherwise it declares
+the official UiTest snapshot source. Compare the reported source and mode as
+well as observed cadence. A continuous PNG producer does not guarantee a video
+frame rate. Setup and device evidence are recorded in Device README and
+DEVELOPMENT.md.
 The frame cap spreads samples across the requested duration, including a fresh
 final frame. Results from the earlier implementation, which stopped at the cap,
 do not measure an equivalent observation window.

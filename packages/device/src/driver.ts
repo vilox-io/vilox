@@ -18,7 +18,7 @@ export interface Driver{
   appIdentity?(appId:string,options?:{strong?:boolean}):Promise<Record<string,unknown>>;
   foreground?():Promise<{appId:string}>;
   openTunnel?(hostPort:number,devicePort:number):Promise<{address:string;close():Promise<void>}>;
-  system?(request:SystemRequest):Promise<unknown>;
+  system?(request:SystemRequest,signal?:AbortSignal):Promise<unknown>;
   terminate?(appId:string):Promise<void>;
   launch(appId:string,coldStart?:boolean):Promise<void|{mode:'reused'|'activated'|'restarted'}>;
   observe(options?:{screenshot?:boolean;tree?:boolean;completeTree?:boolean}):Promise<Observation>;

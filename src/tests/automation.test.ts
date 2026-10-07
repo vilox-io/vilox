@@ -6,7 +6,7 @@ import path from 'node:path';
 import {ObservationUnavailableError,TargetChangedError, type Driver} from '@vela/device/integration';
 import type {Action, Device, Element, Observation} from '@vela/device/protocol';
 import {WrightCorePolicy, RunCoordinator, type DeviceAllocator, type TrafficProvider} from '@vela/wright';
-import {ProjectSchema, RunSpecSchema, TestPlanSchema, type NetworkObservation} from '@vela/wright';
+import {ProjectSchema, RunSpecSchema, TestPlanSchema, CheckSchema, type NetworkObservation} from '@vela/wright';
 import {Store} from '../store.js';
 
 const device: Device = {id: 'android_physical', name: 'Android phone', platform: 'android', kind: 'physical', status: 'device'};
@@ -77,6 +77,28 @@ await test('scoped scroll searches only its owner and refuses ambiguous containe
  finally{store.close();await rm(root,{recursive:true,force:true});}
 });
 
+await test('actions reveal a clipped target through its proven owner and preserve dispatch guards',async()=>{
+ const {root,store}=await workspace();
+ const node=(id:string,bounds:Element['bounds'],extra:Partial<Element>={}):Element=>({id,nativeId:id,resourceId:id,text:'',description:'',className:'View',packageName:project.appId,enabled:true,visible:true,clickable:false,bounds,...extra});
+ class ClippedDriver extends FakeDriver{
+  override async observe(){const value=await super.observe(),revealed=this.actions.some(action=>action.type==='scroll');value.elements=this.observations<3?[]:[node('list',[0,200,1080,1600],{scrollable:true}),node('input',revealed?[100,400,500,500]:[100,-200,500,-100],{parentId:'list',className:'EditText',role:'textbox',editable:true,clickable:true})];return value;}
+ }
+ const driver=new ClippedDriver(),testPlan=plan({type:'fill',selector:{resourceId:'input',within:{resourceId:'list'}},text:'replacement',timeoutMs:2000},{id:'foreground',kind:'foreground',description:'foreground',expected:project.appId});
+ try{
+  const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver)}).run(spec(testPlan),project,testPlan);
+  assert.equal(report.verdict,'passed');assert.deepEqual(driver.actions.map(action=>action.type),['scroll','fill']);
+  assert.equal((driver.actions[0] as Extract<Action,{type:'scroll'}>).direction,'down');assert.equal((driver.actions[0] as any).elementId,'list');
+  const {actionScroll}=await import('../../packages/wright/dist/scroll.js'),frame=await driver.observe();
+  const field=frame.elements[1]!;field.bounds=[100,300,500,400];field.visible=false;
+  assert.equal(actionScroll(frame,{resourceId:'input'},field),undefined,'Logical hiding must not cause a gesture');
+  field.bounds=[100,-200,500,-100];field.visible=true;
+  frame.elements.push(node('dialog',[0,200,1080,1000],{clickable:true}));
+  assert.equal(actionScroll(frame,{resourceId:'input'},field),undefined,'Modal obstruction must not cause a background scroll');
+  frame.elements.pop();field.enabled=false;
+  assert.equal(actionScroll(frame,{resourceId:'input'},field),undefined);
+ }finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
 await test('RunCoordinator produces a passing report and releases every owned resource', async () => {
   const {root, store} = await workspace();
   const driver = new FakeDriver(); const devices = new FakeDevices(driver);
@@ -103,10 +125,42 @@ await test('launch readiness retries observation only and does not dispatch an a
 
 await test('post-action UI transitions wait for a fresh read without redispatching the acknowledged mutation',async()=>{
  const {root,store}=await workspace();
- class TransitionDriver extends FakeDriver{transitions=0;override async act(action:Action){await super.act(action);this.transitions=2;}override async observe(){if(this.transitions-->0)throw new ObservationUnavailableError('dialog is changing');return super.observe();}}
- const driver=new TransitionDriver(),testPlan=plan({type:'tap',selector:{resourceId:'go'},timeoutMs:1000},{id:'foreground',kind:'foreground',description:'foreground',expected:project.appId});
+ class TransitionDriver extends FakeDriver{transitions=0;override async act(action:Action){await super.act(action);this.transitions=2;}override async observe(){if(this.transitions>0){if(this.transitions===2)await new Promise(resolve=>setTimeout(resolve,2100));this.transitions--;throw new ObservationUnavailableError('keyboard is changing');}return super.observe();}}
+ const driver=new TransitionDriver(),testPlan=plan({type:'tap',selector:{resourceId:'go'},timeoutMs:5000},{id:'foreground',kind:'foreground',description:'foreground',expected:project.appId});
  try{const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver)}).run(spec(testPlan),project,testPlan);assert.equal(report.verdict,'passed');assert.equal(driver.acts,1);const events=await store.events(report.attemptId);assert.equal(events.filter(event=>event.type==='observation_unavailable').length,2);}
  finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('semantic action readback does not require pixels while visual checks still require aligned evidence',async()=>{
+ for(const visual of [false,true]){
+  const {root,store}=await workspace();
+  class AnimatedDriver extends FakeDriver{
+   override async observe(options:{screenshot?:boolean}={}){if(this.acts&&options.screenshot!==false)throw new ObservationUnavailableError('Animated pixels are not aligned');return super.observe();}
+  }
+  const driver=new AnimatedDriver(),check=CheckSchema.parse(visual?{id:'visual',kind:'visual',description:'Visual result',expected:'Aligned screen',timeoutMs:10}:{id:'foreground',kind:'foreground',description:'foreground',expected:project.appId});
+  const testPlan=plan({type:'tap',selector:{resourceId:'go'},timeoutMs:1000},check);
+  try{
+   const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver)}).run(spec(testPlan),project,testPlan);
+   assert.equal(report.verdict,visual?'inconclusive':'passed');assert.equal(driver.acts,1);
+   assert.equal((await store.events(report.attemptId)).filter(event=>event.type==='action_completed').length,1);
+  }finally{store.close();await rm(root,{recursive:true,force:true});}
+ }
+});
+
+await test('drag resolves both targets in shared snapshots and refuses an ambiguous destination before dispatch',async()=>{
+ for(const ambiguous of [false,true]){
+  const {root,store}=await workspace();
+  class DragDriver extends FakeDriver{
+   override async observe(){const value=await super.observe();value.elements.push({...value.elements[0]!,id:'destination',resourceId:'drop',bounds:[600,100,900,300]});if(ambiguous)value.elements.push({...value.elements[1]!,id:'duplicate'});return value;}
+   override async act(action:Action){assert.ok(action.type==='drag');assert.equal(action.observationId,'obs_'+this.observations);assert.equal(this.observations,2,'Source and destination must share the same two snapshots');await super.act(action);}
+  }
+  const driver=new DragDriver(),testPlan=plan({type:'drag',selector:{resourceId:'go'},target:{resourceId:'drop'},timeoutMs:1000,durationMs:700},{id:'foreground',kind:'foreground',description:'foreground',expected:project.appId});
+  try{
+   const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver)}).run(spec(testPlan),project,testPlan);
+   assert.equal(report.verdict,ambiguous?'blocked':'passed');assert.equal(driver.acts,ambiguous?0:1);
+   if(!ambiguous)assert.deepEqual(driver.actions.map(action=>action.type==='drag'?[action.elementId,action.targetId]:action.type),[['button','destination']]);
+  }finally{store.close();await rm(root,{recursive:true,force:true});}
+ }
 });
 
 await test('Locator expectations auto-wait for a later complete observation',async()=>{

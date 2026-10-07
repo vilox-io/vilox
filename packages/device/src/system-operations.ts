@@ -9,11 +9,14 @@ import {AppLogRequest,validateAppLogCapture} from './app-logs.js';
 import {ActionRejectedError,UnknownActionOutcomeError} from './errors.js';
 import {harmonyShell} from './harmony-transport.js';
 import {harmonyKeyboardState} from './screen-state.js';
+import {readHarmonyPermission} from './harmony-permissions.js';
 
 const exec=promisify(execFile),deviceId=z.string().min(1),appId=z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_.-]*$/);
 export const SystemRequestSchema=z.discriminatedUnion('operation',[
  z.object({operation:z.literal('logs.read'),deviceId,appId,options:AppLogRequest}).strict(),
+ z.object({operation:z.literal('logs.launch'),deviceId,appId,restartApp:z.literal(true),options:AppLogRequest.refine(value=>value.mode==='follow','Console launch requires follow mode')}).strict(),
  z.object({operation:z.literal('keyboard.read'),deviceId}).strict(),
+ z.object({operation:z.literal('audio.probe'),deviceId,source:z.literal('device-output'),durationMs:z.number().int().min(250).max(30000),bucketMs:z.number().int().min(50).max(2000).default(250)}).strict(),
  z.object({operation:z.literal('keyboard.hide'),deviceId,dismissKey:z.string().min(1).max(100).optional()}).strict(),
  z.object({operation:z.literal('clipboard.read'),deviceId,foreground:z.boolean().optional()}).strict(),
  z.object({operation:z.literal('clipboard.write'),deviceId,text:z.string().max(65536),foreground:z.boolean().optional()}).strict(),
@@ -31,7 +34,9 @@ type BindDevice<T>=T extends {deviceId:string}?Omit<T,'deviceId'>:never;
 export type BoundDeviceOperation=BindDevice<z.input<typeof DeviceOperationSchema>>;
 export const systemOperations=[
  {operation:'logs.read',description:'Read bounded logs attributed to the current App process',readOnly:true},
+ {operation:'logs.launch',description:'Explicitly restart an iOS App and capture bounded stdout; stopping ends that App',readOnly:false},
  {operation:'keyboard.read',description:'Read native keyboard visibility',readOnly:true},
+ {operation:'audio.probe',description:'Measure native playback PCM in bounded RMS/peak buckets',readOnly:false},
  {operation:'keyboard.hide',description:'Dismiss a visible keyboard and verify it is hidden',readOnly:false},
  {operation:'clipboard.read',description:'Read native text clipboard; Android requires explicit temporary Helper foreground access',readOnly:true},
  {operation:'clipboard.write',description:'Set native text clipboard and verify exact text',readOnly:false},
@@ -46,14 +51,16 @@ export const systemOperations=[
 export function isReadOnlyDeviceOperation(request:{operation:string;foreground?:boolean}){return [...applicationOperations, ...systemOperations].some(operation=>operation.operation===request.operation&&operation.readOnly)&&!(request.operation==='clipboard.read'&&request.foreground===true);}
 export function describeSystemOperations(device:Device){return systemOperations.map(operation=>{
  let reason:string|undefined;
- if(device.platform==='harmony'&&!['logs.read','keyboard.read','keyboard.hide','buttons.press'].includes(operation.operation))reason='The current HDC UiTest transport does not expose a verified native contract for this operation';
+ if(operation.operation==='logs.launch'&&(device.platform!=='ios'||device.kind!=='physical'))reason='CoreDevice console launch requires a physical iOS device';
+ if(operation.operation==='audio.probe'&&device.platform!=='android')reason='This native playback backend currently requires Android 11 or newer; host or microphone audio is not device playback evidence';
+ if(device.platform==='harmony'&&!['logs.read','keyboard.read','keyboard.hide','buttons.press','permissions.read'].includes(operation.operation))reason='The current HDC UiTest transport does not expose a verified native contract for this operation';
  if(operation.operation.startsWith('location.')&&(device.kind!=='simulator'||device.platform==='harmony'))reason='Location overrides require an Android or iOS simulator';
  if(operation.operation==='location.clear'&&device.platform!=='ios')reason='Android emulator console has no location-clear contract; set an explicit replacement location';
- if(operation.operation.startsWith('clipboard.')&&device.platform!=='android'&&(device.platform!=='ios'||device.kind!=='simulator'))reason='Clipboard is exposed through Android focused Helper and iOS simctl; the current native backend has no verified clipboard port on this device';
- if(operation.operation==='permissions.read'&&device.platform!=='android')reason='Native permission readback is currently provided by Android PackageManager';
+ if(operation.operation.startsWith('clipboard.')&&device.platform!=='android'&&device.platform!=='ios')reason='The current Harmony HDC transport has no native clipboard port';
+ if(operation.operation==='permissions.read'&&device.platform==='ios')reason='iOS does not expose native App permission readback through this transport';
  if(device.platform==='ios'&&device.kind==='physical'&&(operation.operation==='logs.read'||operation.operation==='permissions.set'))reason='This operation requires an iOS simulator';
- const nativeOnly=device.platform==='ios'&&device.kind==='simulator'&&(operation.operation.startsWith('clipboard.')||operation.operation==='permissions.set');
- return{...operation,readOnly:operation.operation==='clipboard.read'&&device.platform==='android'?false:operation.readOnly,availability:reason?'unsupported':!['device','driver_unavailable'].includes(device.status)?'unavailable':device.status==='driver_unavailable'&&!nativeOnly?'requires_setup':'available',conditions:reason?[reason]:operation.operation.startsWith('clipboard.')&&device.platform==='android'?['Requires foreground:true; temporarily focuses the Vela Helper and restores the original App; counts as a device mutation']:operation.operation==='keyboard.hide'&&device.platform==='ios'?['Requires an explicitly named, uniquely observed dismissKey inside the keyboard; that key may submit the current form']:operation.operation==='permissions.set'?['Explicit App-specific permission change; may terminate the target App']:[],inputSchema:z.toJSONSchema(SystemRequestSchema.options.find(schema=>schema.shape.operation.value===operation.operation)!,{io:'input'})};
+ const nativeOnly=device.platform==='ios'&&(operation.operation==='logs.launch'||device.kind==='simulator'&&(operation.operation.startsWith('clipboard.')||operation.operation==='permissions.set'));
+ return{...operation,readOnly:operation.operation==='clipboard.read'&&(device.platform==='android'||device.platform==='ios'&&device.kind==='physical')?false:operation.readOnly,availability:reason?'unsupported':!['device','driver_unavailable'].includes(device.status)?'unavailable':device.status==='driver_unavailable'&&!nativeOnly?'requires_setup':'available',conditions:reason?[reason]:operation.operation==='logs.launch'?['Requires restartApp:true and follow options; captures stdout and terminates the selected App at the end']:operation.operation.startsWith('clipboard.')&&(device.platform==='android'||device.platform==='ios'&&device.kind==='physical')?['Requires foreground:true; temporarily focuses the owned native helper and restores the original App; counts as a device mutation']:operation.operation==='keyboard.hide'&&device.platform==='ios'?['Requires an explicitly named, uniquely observed dismissKey inside the keyboard; that key may submit the current form']:operation.operation==='permissions.set'?['Explicit App-specific permission change; may terminate the target App']:[],inputSchema:z.toJSONSchema(SystemRequestSchema.options.find(schema=>schema.shape.operation.value===operation.operation)!,{io:'input'})};
 });}
 async function mutate(work:()=>Promise<unknown>){try{return await work();}catch(error){if(error instanceof ActionRejectedError||error instanceof UnsupportedDeviceOperation)throw error;throw new UnknownActionOutcomeError(error instanceof Error?error.message:String(error),{cause:error});}}
 async function keyboard(driver:Driver){const text=(await(driver as unknown as ApplicationTransport).shell(['dumpsys','input_method'])).toString(),matches=[...text.matchAll(/\bmInputShown=(true|false)\b/g)];if(matches.length!==1)throw new ActionRejectedError('Native keyboard visibility is unavailable or ambiguous');return matches[0]![1]==='true';}
@@ -64,6 +71,8 @@ export async function deviceOperation(device:Device,driver:Driver,raw:unknown,si
  const system=SystemRequestSchema.parse(request),capability=describeSystemOperations(device).find(item=>item.operation===system.operation)!;
  if(capability.availability!=='available')throw new UnsupportedDeviceOperation(capability.conditions[0]??'Operation requires native setup');
  if(system.operation==='logs.read'){if(!driver.logs)throw new UnsupportedDeviceOperation('App logs are unavailable');return validateAppLogCapture(await driver.logs(system.appId,system.options,signal),system.appId,device.platform,system.options);}
+ if(system.operation==='logs.launch'){if(!driver.system)throw new UnsupportedDeviceOperation('CoreDevice console control is unavailable');return mutate(async()=>{const result=await driver.system!(system,signal);try{return validateAppLogCapture(result,system.appId,device.platform,system.options,'launch');}catch(cause){throw new Error('CoreDevice console result failed its App and capture contract',{cause});}});}
+ if(system.operation==='audio.probe'){if(!driver.system)throw new UnsupportedDeviceOperation('Native audio probe is unavailable');return mutate(()=>driver.system!(system,signal));}
  if(system.operation==='location.set'||system.operation==='location.clear')return mutate(async()=>{
   if(device.platform==='android'){const response=(await(driver as unknown as ApplicationTransport).adb(['emu','geo','fix',String((system as Extract<SystemRequest,{operation:'location.set'}>).longitude),String((system as Extract<SystemRequest,{operation:'location.set'}>).latitude)])).toString();if(!/\bOK\b/.test(response)||/\bKO\b/.test(response))throw new Error('Emulator did not acknowledge location');}
   else await exec('xcrun',['simctl','location',device.id,...(system.operation==='location.clear'?['clear']:['set',`${system.latitude},${system.longitude}`])],{timeout:10000});
@@ -73,10 +82,10 @@ export async function deviceOperation(device:Device,driver:Driver,raw:unknown,si
   if(device.platform==='ios'){if(device.kind==='simulator'&&system.button!=='home')throw new UnsupportedDeviceOperation('iOS simulator volume buttons are unavailable');if(!driver.system)throw new UnsupportedDeviceOperation('iOS native control is unavailable');return mutate(()=>driver.system!(system));}
   return mutate(async()=>{if(device.platform==='android')await(driver as unknown as ApplicationTransport).shell(['input','keyevent',{home:'3',volume_up:'24',volume_down:'25'}[system.button]]);else{const response=await harmonyShell(device.id,['uitest','uiInput','keyEvent',{home:'Home',volume_up:'16',volume_down:'17'}[system.button]]);if(/\[Fail\]|Error:|Missing parameter/i.test(response))throw new Error('Harmony button input failed');}return{button:system.button,receipt:'native-input-acknowledged'};});
  }
- if(system.operation.startsWith('clipboard.')&&device.platform==='android'){if(!('foreground'in system)||system.foreground!==true)throw new ActionRejectedError('Android clipboard requires explicit foreground:true');if(!driver.system)throw new UnsupportedDeviceOperation('Android Helper system port is unavailable');return mutate(()=>driver.system!(system));}
+ if(system.operation.startsWith('clipboard.')&&(device.platform==='android'||device.platform==='ios'&&device.kind==='physical')){if(!('foreground'in system)||system.foreground!==true)throw new ActionRejectedError('Native clipboard access requires explicit foreground:true');if(!driver.system)throw new UnsupportedDeviceOperation('Native clipboard system port is unavailable');return mutate(()=>driver.system!(system));}
  if(system.operation==='clipboard.read')return{text:await pasteboard(device)};
  if(system.operation==='clipboard.write')return mutate(async()=>{await new Promise<void>((resolve,reject)=>{const child=execFile('xcrun',['simctl','pbcopy',device.id],{timeout:10000,maxBuffer:262144},error=>error?reject(error):resolve());child.stdin?.end(system.text);});if(await pasteboard(device)!==system.text)throw Error('Clipboard text readback differs');return{verified:true};});
- if(system.operation==='permissions.read'){if(!driver.system)throw new UnsupportedDeviceOperation('Native permission state is unavailable');return driver.system(system);}
+ if(system.operation==='permissions.read'){if(device.platform==='harmony')return readHarmonyPermission(device.id,system.appId,system.permission,signal);if(!driver.system)throw new UnsupportedDeviceOperation('Native permission state is unavailable');return driver.system(system);}
  if(system.operation==='permissions.set'){
   if(device.platform==='ios'&&!['calendar','contacts-limited','contacts','location','location-always','photos-add','photos','media-library','microphone','motion','reminders','siri'].includes(system.permission))throw new UnsupportedDeviceOperation('Permission is not supported by simctl privacy');
   let user:string|undefined;

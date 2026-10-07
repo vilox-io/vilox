@@ -17,6 +17,11 @@ await test('native staging is deterministic and contains only current Driver ass
   const inventory = JSON.parse(first);
   assert.equal(inventory.kind, 'vela-native-assets');
   assert.ok(inventory.files.some(item => item.path === 'vela-helper.apk'));
+  assert.ok(inventory.files.some(item => item.path === 'harmony-runner/source/harmony-runner/Capture.test.ets'));
+  assert.ok(inventory.files.some(item => item.path === 'harmony-runner/source/scripts/build-harmony-runner.mjs'));
+  assert.equal(inventory.files.some(item => /\.(hap|p7b)$/.test(item.path)), false);
   assert.ok(inventory.files.some(item => item.path.includes('ios-wda/simulator/Products/')));
+  assert.ok(inventory.files.some(item=>item.path==='ios-wda/source/vendor/WebDriverAgent/WebDriverAgent.xcodeproj/project.pbxproj'));
+  assert.ok(inventory.files.some(item=>item.path==='ios-wda/source/scripts/build-ios-wda.mjs'));
   assert.equal(inventory.files.some(item => item.path.includes('/physical/') || /\.(p12|mobileprovision|cer)$/.test(item.path)), false);
 });

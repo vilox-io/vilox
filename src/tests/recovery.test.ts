@@ -14,6 +14,28 @@ import {AndroidProxyLease,type ProxyTransport} from '../proxy-lease.js';
 import {recoverDevice,recoveryStatus} from '../recovery.js';
 
 const device:Device={id:'recovery-device',name:'Recovery',platform:'android',kind:'physical',status:'device'};
+await test('abandoned Android capture recovery preserves live launchers and removes only the pinned owned server',async()=>{
+ const {AndroidCaptureSession}=await import('@vela/device/integration');
+ const reference='12345678-1234-4234-8234-123456789abc',scid='abc123',remote='/data/local/tmp/vela-capture-'+reference+'.jar';
+ const record={id:reference,deviceId:device.id,sessionId:'session_fixture',ownerPid:123,state:'unresolved',version:'3.3.3',serverHash:'7e70323ba7f259649dd4acce97ac4fefbae8102b2c6d91e2e7be613fd5354be0',remote,scid};
+ let mode='both',hash=record.serverHash;const commands:string[][]=[];let saved:any=record;
+ const store:any={get:async()=>saved,put:async(_kind:string,_key:string,value:any)=>{saved=structuredClone(value);}};
+ const suffix=Array(20).fill('0');suffix[0]='S';suffix[19]='123';
+ const shell=async(args:string[])=>{
+  commands.push(args);
+  if(args[0]==='ps')return Buffer.from(mode==='gone'?'':`11 sh -c CLASSPATH=${remote} app_process / com.genymobile.scrcpy.Server 3.3.3 scid=${scid}\n`+(mode==='both'?`12 app_process / com.genymobile.scrcpy.Server 3.3.3 scid=${scid}\n`:''));
+  if(args[0]==='sh')return Buffer.from(args.at(-1)===remote?'present':'live');
+  if(args[0]==='cat')return Buffer.from(args[1]!.endsWith('/stat')?'11 (app_process) '+suffix.join(' '):args[1]!.includes('/11/')?`sh\0-c\0CLASSPATH=${remote} app_process / com.genymobile.scrcpy.Server 3.3.3 scid=${scid}\0`:['app_process','/','com.genymobile.scrcpy.Server','3.3.3','scid='+scid,''].join('\0'));
+  if(args[0]==='sha256sum')return Buffer.from(hash+'  '+remote);
+  if(args[0]==='rm')return Buffer.alloc(0);
+  throw Error('Unexpected recovery command');
+ };
+ const restore=()=>AndroidCaptureSession.restoreAbandoned(device.id,reference,{store,sessionId:record.sessionId,deviceId:device.id},record.ownerPid,{shell,adb:async()=>{throw Error('Unexpected recovery ADB command');}});
+ assert.equal(await restore(),false);mode='launcher';assert.equal(await restore(),false);
+ assert.equal(commands.some(args=>args[0]==='kill'||args[0]==='rm'),false);
+ mode='gone';hash='a'.repeat(64);await assert.rejects(restore(),/replaced/);assert.equal(saved.state,'unresolved');assert.equal(commands.some(args=>args[0]==='rm'),false);
+ hash=record.serverHash;assert.equal(await restore(),true);assert.equal(saved.state,'closed');assert.deepEqual(commands.filter(args=>args[0]==='rm'),[['rm','-f',remote]]);
+});
 class Route implements ProxyTransport {
   proxy='null';target='tcp:44000';remote='tcp:35000';mapped=false;writes:string[][]=[];beforeAllocate?:()=>Promise<void>;failAllocate=false;onRestore?:()=>void;
   async shell(args:string[]){

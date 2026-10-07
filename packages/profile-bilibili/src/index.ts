@@ -7,4 +7,4 @@ export {listAdFixtures, readAdFixture} from './ad-fixture-catalog.js';
 export {linkViewAdExposure, linkFeedAdExposure} from './ad-exposure.js';
 export {bilibiliPatchValue} from './patches.js';
 export {baselineFromFlow, baselineSummary, readBaseline, verifyBaselineEvidence, type TrafficReader} from './baselines.js';
-export {discoverGoblinRoot, importLocalBapis, type SchemaWorker} from './local-bapis.js';
+export {importLocalBapis, type LocalBapisInput, type SchemaWorker} from './local-bapis.js';
