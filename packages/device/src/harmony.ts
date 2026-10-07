@@ -147,7 +147,7 @@ export class HarmonyDriver implements Driver {
   if(sensitive&&target.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');
   const unique=fresh.elements.filter(e=>e.className===target.className&&e.resourceId===target.resourceId);
   if(unique.length!==1)throw new ActionRejectedError('Input requires a unique stable field identity');
-  const rect=targetRect(target,fresh);
+  const rect=targetRect(target,fresh,'touch');
   if(!rect)throw new ActionRejectedError('Input target is no longer actionable');
   if(!sensitive&&target.text===text)return;
   await this.control.inputText(target,Math.round((rect[0]+rect[2])/2),Math.round((rect[1]+rect[3])/2),text);
@@ -173,7 +173,8 @@ export class HarmonyDriver implements Driver {
   if(action.type==='drag'){const from=gestureTarget(action.elementId,observed,fresh),to=gestureTarget(action.targetId,observed,fresh),velocity=Math.round(Math.hypot(to.x-from.x,to.y-from.y)*1000/action.durationMs);if(velocity<200||velocity>40000)throw new ActionRejectedError('Drag duration is unsupported for this distance');const output=await this.shell(['uitest','uiInput','drag',...[from.x,from.y,to.x,to.y,velocity].map(value=>String(Math.round(value)))]);if(/^\s*(?:\[Fail\]|Error:|Failed\b|Missing parameter\b)/im.test(output))throw new Error('Harmony drag failed');return;}
   if('elementId' in action){
    const target=observed.elements.find(e=>e.id===action.elementId);if(!target)throw new ActionRejectedError('Unknown element');
-   const chosen=resolveFresh(target,observed,fresh),rect=targetRect(chosen,fresh)!;
+   const chosen=resolveFresh(target,observed,fresh),rect=targetRect(chosen,fresh,'touch');
+   if(!rect)throw new ActionRejectedError('Target has no independent touch region');
    const x=Math.round((rect[0]+rect[2])/2),y=Math.round((rect[1]+rect[3])/2);
    if(action.type==='fill')return this.fill(chosen,fresh,action.text,action.sensitive===true);
    if(action.type==='long_press')return this.control.longClick(fresh.appId,x,y,action.durationMs,fresh.width,fresh.height);

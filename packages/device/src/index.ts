@@ -302,7 +302,9 @@ export class AndroidDriver implements Driver {
       if(action.type==='fill'&&chosen.password&&action.sensitive!==true)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');
       if(action.type==='fill'&&action.sensitive===true&&chosen.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');
       if(action.type==='fill'&&chosen.editable===false)throw new ActionRejectedError('Cannot fill a read-only element');
-      const [x1,y1,x2,y2]=targetRect(chosen,fresh)!;
+      const rect=targetRect(chosen,fresh,action.type==='fill'?undefined:'touch');
+      if(!rect)throw new ActionRejectedError('Target has no independent touch region');
+      const [x1,y1,x2,y2]=rect;
       const payload={snapshotId:fresh.deviceSnapshotId,type:action.type,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),nativeId:chosen.nativeId,bounds:chosen.bounds,resourceId:chosen.resourceId,...('text'in action?{text:action.text}:{}),...(action.type==='fill'&&action.sensitive?{sensitive:true}:{}),...('durationMs'in action?{durationMs:action.durationMs}:{})};
       if(await this.treeReader.action(payload))return;
       if(action.type==='fill'||action.type==='double_tap')throw new ActionRejectedError('This action requires the current Vela helper');

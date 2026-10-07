@@ -453,7 +453,7 @@ export class CaseExecutor {
     }
   }
 
-  private resolveActionTargets(selectors:LocatorExpression[],step:TestStep,deadline:number,initial?:Observation,reveal=true){
+  private resolveActionTargets(selectors:LocatorExpression[],step:TestStep,deadline:number,initial?:Observation,reveal=true,interaction?:'touch'){
     let swipes=0;const selector=selectors[0]!,completeTree=selectors.some(locatorNeedsCompleteTree);
     return waitForLocators(async()=>{
       const observed=await this.observe({screenshot:false,tree:true,completeTree},deadline);
@@ -468,10 +468,10 @@ export class CaseExecutor {
         }
       }
       return observed;
-    },selectors,{timeoutMs:Math.max(0,deadline-Date.now()),actionable:true,appId:this.spec.appId,initialObservation:initial,cancelled:()=>this.signal.aborted});
+    },selectors,{timeoutMs:Math.max(0,deadline-Date.now()),actionable:true,interaction:interaction??(['tap','long_press','double_tap'].includes(step.action.type)?'touch':undefined),appId:this.spec.appId,initialObservation:initial,cancelled:()=>this.signal.aborted});
   }
-  private async resolveActionTarget(selector:LocatorExpression,step:TestStep,deadline:number,initial?:Observation,reveal=true){
-    const result=await this.resolveActionTargets([selector],step,deadline,initial,reveal);return{element:result.elements[0]!,observation:result.observation};
+  private async resolveActionTarget(selector:LocatorExpression,step:TestStep,deadline:number,initial?:Observation,reveal=true,interaction?:'touch'){
+    const result=await this.resolveActionTargets([selector],step,deadline,initial,reveal,interaction);return{element:result.elements[0]!,observation:result.observation};
   }
 
   private async perform(step: TestStep, current: Observation | undefined, deadline: number): Promise<Observation> {
@@ -557,7 +557,10 @@ export class CaseExecutor {
       }
     }
     if(action.type==='set_checked'){
-      const end=Math.min(deadline,Date.now()+action.timeoutMs),target=await this.resolveActionTarget(action.selector,step,end);
+      const end=Math.min(deadline,Date.now()+action.timeoutMs);let target=await this.resolveActionTarget(action.selector,step,end);
+      if((target.element.checkable!==true&&!['checkbox','switch','radio'].includes(target.element.role??''))||typeof target.element.checked!=='boolean')throw new ActionRejectedError('The native element does not expose checked state');
+      if(target.element.checked===action.checked)return target.observation;
+      target=await this.resolveActionTarget(action.selector,step,end,target.observation,true,'touch');
       if((target.element.checkable!==true&&!['checkbox','switch','radio'].includes(target.element.role??''))||typeof target.element.checked!=='boolean')throw new ActionRejectedError('The native element does not expose checked state');
       if(target.element.checked===action.checked)return target.observation;
       await this.dispatch({type:'tap',observationId:target.observation.id,elementId:target.element.id},target.observation,step,end);
