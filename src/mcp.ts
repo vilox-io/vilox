@@ -44,6 +44,16 @@ export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
 
   tool('vela_device_capabilities','Describe native device operations, input schemas and setup conditions.',{deviceId:z.string().optional()},input=>connection.call('device.operations',input),{readOnly:true});
   tool('vela_device',[...applicationOperations,...systemOperations].map(operation=>operation.operation+': '+operation.description).join('; '),{request:DeviceOperationSchema},input=>connection.call('device.execute',input.request),{openWorld:true});
+  // Thin aliases for the five most common app-level primitives. They route to the
+  // same device.execute entry as vela_device so action_intent/completed, evidence
+  // capture and verdict policy are identical; the point is only a Mobile-MCP-style
+  // name surface so Claude Desktop users don't have to compose a DeviceOperation
+  // schema by hand. Keep the names flat and the schemas narrow.
+  tool('vela_launch','Launch one application and confirm foreground identity.',{deviceId:z.string().min(1),appId:z.string().min(1),restart:z.boolean().optional()},input=>connection.call('device.execute',{operation:'apps.launch',deviceId:input.deviceId,appId:input.appId,...(input.restart===undefined?{}:{restart:input.restart})}),{openWorld:true});
+  tool('vela_foreground','Read the currently foreground native application on one device.',{deviceId:z.string().min(1)},input=>connection.call('device.execute',{operation:'apps.foreground',deviceId:input.deviceId}),{readOnly:true});
+  tool('vela_apps','List installed applications on one device.',{deviceId:z.string().min(1)},input=>connection.call('device.execute',{operation:'apps.list',deviceId:input.deviceId}),{readOnly:true});
+  tool('vela_terminate','Terminate one application through its native platform.',{deviceId:z.string().min(1),appId:z.string().min(1)},input=>connection.call('device.execute',{operation:'apps.terminate',deviceId:input.deviceId,appId:input.appId}),{openWorld:true});
+  tool('vela_press','Press one of the native physical buttons (home, volume_up, volume_down).',{deviceId:z.string().min(1),button:z.enum(['home','volume_up','volume_down'])},input=>connection.call('device.execute',{operation:'buttons.press',deviceId:input.deviceId,button:input.button}),{openWorld:true});
   tool('vela_doctor', 'Inspect local tools, platform drivers, connected devices, and current readiness without running a test.', {}, () => connection.call('doctor'), {readOnly: true});
   tool('vela_devices', 'List connected Android, iOS, and Harmony devices and simulators.', {}, () => connection.call('devices'), {readOnly: true});
   tool('vela_state', 'Read Vela projects, intelligent explorations, plans, attempts, reports, active operations and debug sessions.', {}, () => connection.call('workspace.state'), {readOnly: true});

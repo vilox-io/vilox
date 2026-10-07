@@ -145,6 +145,7 @@ export class MjpegFrameSource implements DeviceFrameSource {
   private closePromise?:Promise<void>;
   private current?:DeviceFrame;
   private sequence=0;
+  private dropped=0;
   private closed=false;
   private lastError?:unknown;
   private readonly changed=new Set<()=>void>();
@@ -160,6 +161,11 @@ export class MjpegFrameSource implements DeviceFrameSource {
 
   latest(){return this.closed?undefined:this.current;}
 
+  /** Frames overwritten before any consumer observed them. `publish` keeps one
+   * slot, so a slow reader silently skips past a sequence rather than growing
+   * memory; without this counter that loss is invisible to the run. */
+  droppedFrames(){return this.dropped;}
+
   next(request:FrameRequest={}):Promise<DeviceFrame>{
     if(this.closed)return Promise.reject(new Error('MJPEG frame source is closed'));
     if(request.signal?.aborted)return Promise.reject(request.signal.reason??new Error('Frame request aborted'));
@@ -170,6 +176,10 @@ export class MjpegFrameSource implements DeviceFrameSource {
     if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)return Promise.reject(new Error('Frame timeout must be from 1 to 30000 ms'));
     this.start();
     if(this.current&&this.current.sequence>after)return Promise.resolve(this.current);
+    // Bound concurrent readers for parity with the Harmony screen source. An
+    // unbounded waiter set turns a leaked consumer into an unbounded listener
+    // list on a long-lived device stream.
+    if(this.changed.size>=8)return Promise.reject(new Error('Too many concurrent MJPEG frame readers'));
     return new Promise<DeviceFrame>((resolve,reject)=>{
       let settled=false;
       const finish=(error?:unknown,frame?:DeviceFrame)=>{
@@ -192,6 +202,10 @@ export class MjpegFrameSource implements DeviceFrameSource {
 
   private publish(bytes:Buffer){
     this.lastError=undefined;
+    // Count a frame as dropped only when it replaces one nobody has read yet.
+    // An acknowledged frame (current already consumed via latest/next) is not
+    // loss, so this tracks overwrite-before-observation, not raw frame rate.
+    if(this.current)this.dropped++;
     this.current={sequence:++this.sequence,receivedAt:new Date(this.now()).toISOString(),mimeType:'image/jpeg',bytes};
     for(const notify of [...this.changed])notify();
   }
