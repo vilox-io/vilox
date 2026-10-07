@@ -15,6 +15,7 @@ export {SUPPORTED_COLLECTOR_REVISION} from './android-tree.js';
 export {SessionQueue,DeviceSession} from './session.js';
 export {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
 export {DeviceTunnel,tunnelRoutes} from './tunnel.js';
+export {AndroidForwardOwner,AndroidForwardOwnershipError} from './android-forwards.js';
 export {diffObservation,applyObservationDelta,type ObservationDelta} from './observation-diff.js';
 export {ApplicationRequestSchema,applicationOperation,installedApplications,UnsupportedDeviceOperation,type ApplicationRequest} from './applications.js';
 export {applicationOperations,describeApplicationOperations,parseApplicationCommand} from './operation-catalog.js';
