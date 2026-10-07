@@ -391,3 +391,33 @@ await test('ArkWeb binds native socket UID and process start, journals forwards 
   routePort=9222;await views.close();assert.equal(removes,1);assert.ok([...rows.values()].every((r:any)=>r.state==='closed'));
  }finally{routePort=9222;await views.close();if(server.listening)await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
+
+await test('a transient adb failure does not permanently block later Android forward allocation in the same process',async()=>{
+ const {AndroidForwardOwner,AndroidForwardOwnershipError}=await import('@vela/device/integration');
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-forward-'));
+ try{
+  let mode:'fail'|'badport'|'ok'='fail';const forwards=new Map<string,string>();let next=41000;
+  const adb=async(args:string[])=>{
+   if(args[0]==='forward'&&args[1]==='tcp:0'){
+    if(mode==='fail')throw new Error('adb: device offline');
+    if(mode==='badport')return Buffer.from('not-a-port');
+    const port='tcp:'+(next++);forwards.set(port,args[2]!);return Buffer.from(String(port.slice(4)));
+   }
+   if(args[0]==='forward'&&args[1]==='--list')return Buffer.from([...forwards].map(([l,r])=>'serial '+l+' '+r).join('\n'));
+   if(args[0]==='forward'&&args[1]==='--remove'){forwards.delete(args[2]!);return Buffer.from('');}
+   throw new Error('unexpected adb '+args.join(' '));
+  };
+  const owner=new AndroidForwardOwner('serial',adb,root);
+  // Transient failure, then a malformed port — neither must leave a durable
+  // 'allocating' record that wedges recover() for the rest of the process.
+  await assert.rejects(owner.allocate('localabstract:vela.helper'),/device offline/);
+  mode='badport';await assert.rejects(owner.allocate('localabstract:vela.helper'),/durable allocation remains unconfirmed/);
+  // adb recovers: the same live owner must now succeed, not throw the ownership guard.
+  mode='ok';const out=await owner.allocate('localabstract:vela.helper');
+  assert.match(out.toString(),/^\d+$/);
+  // And it must not be mistaken for an unconfirmed allocation on the next call.
+  const out2=await owner.allocate('localabstract:vela.other');
+  assert.match(out2.toString(),/^\d+$/);
+  await owner.close();
+ }finally{await rm(root,{recursive:true,force:true});}
+});

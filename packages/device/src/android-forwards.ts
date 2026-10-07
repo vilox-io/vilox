@@ -72,8 +72,20 @@ export class AndroidForwardOwner {
    this.owned.set(record.id,record);
    // Persist intent before ADB. A crash before recording its chosen port must
    // block recovery, rather than guess which mapping a different client owns.
-   const output=await this.adb(['forward','tcp:0',remote],timeout),port=output.toString().trim();
-   if(!/^[1-9][0-9]{0,4}$/.test(port)||Number(port)>65535)throw Error('Invalid Android forward port; durable allocation remains unconfirmed');
+   let output:Buffer,port:string;
+   try{
+    output=await this.adb(['forward','tcp:0',remote],timeout);port=output.toString().trim();
+    if(!/^[1-9][0-9]{0,4}$/.test(port)||Number(port)>65535)throw Error('Invalid Android forward port; durable allocation remains unconfirmed');
+   }catch(error){
+    // This record is ours: recover() ran under the same exclusive lock, so a live
+    // process can have no legitimate in-flight allocation here. A transient adb
+    // failure left no durable port, so drop the unconfirmed record instead of
+    // letting it wedge every future allocate() at recover()'s allocating guard.
+    // The dead-owner case is untouched — it is a different pid, blocked at :62.
+    this.owned.delete(record.id);
+    await unlink(this.file(record)).catch(()=>{});
+    throw error;
+   }
    record.local='tcp:'+port;record.state='owned';
    try{await this.save(record);}catch(error){
     try{await this.remove(record);}catch(cleanup){throw new AggregateError([error,cleanup],'Android forward persistence failed and cleanup is unconfirmed');}
