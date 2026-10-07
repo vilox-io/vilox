@@ -2,26 +2,28 @@ import type {BoundDeviceOperation} from '@vela/device/integration';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {CaseSchema,type Check,type Project,type StepAction,type TestCase,type Observation} from '../contracts.js';
+import {JsonValue,CaseSchema,type Check,type Project,type StepAction,type TestCase,type Observation} from '../contracts.js';
 import {CodeExecutionError,withAbort,type TestRuntime} from '../execution.js';
 import {FixturePool,WorkerFixtures,type WorkerInfo,type FixtureDefinition,type FixtureDefinitions,type FixtureRegistry} from './fixtures.js';
 import {digest,id} from '../identity.js';
 import {locateObservation,locatorNeedsCompleteTree,suggestLocator,serializeText,type TextMatcher,type LocatorExpression} from '../locator.js';
 import {z} from 'zod';
+import {DomPage,DomLocator,DomExpectation} from './dom.js';
 import {ValueExpectation,type ValueExpectContext} from './value-expect.js';
 import {isReadOnlyDeviceOperation,targetRect,cropPng} from '@vela/device/integration';
 import {ScreenshotOptionsSchema,type ScreenshotOptions} from '../screenshot.js';
 import {GroundedTargetSchema,type GroundedTarget} from '../grounding.js';
 
-export interface TestOptions {fixtures?:string[];id?:string;tags?:string[];dependsOn?:string[];platform?:Project['platform'];profileData?:unknown;skip?:string;only?:boolean}
+export interface GroupOptions {timeoutMs?:number;retries?:number;mode?:'serial'|'parallel'}
+export interface TestOptions {timeoutMs?:number;retries?:number;fixtures?:string[];id?:string;tags?:string[];dependsOn?:string[];platform?:Project['platform'];profileData?:unknown;skip?:string;only?:boolean}
 export interface AgentOptions {strategy?:'direct'|'planned';allowUnchangedRepeat?:boolean;maxModelCalls?:number;constraints?:string[];maxDecisions?:number;cache?:'strict'|'fallback'|'off'}
 export interface TestFixtures {workerInfo:WorkerInfo;screen:Screen;agent:AgentFixture;device:DeviceFixture;network:NetworkFixture;vars:Readonly<Record<string,string>>;signal:AbortSignal;testInfo:TestInfo}
 export type TestBody<Fixtures=TestFixtures>=(fixtures:Fixtures)=>void|Promise<void>;
 interface Hook {body:TestBody<any>;fixtures:FixtureRegistry}
-interface Suite {title?:string;before:Hook[];after:Hook[]}
+interface Suite {id:string;title?:string;options:GroupOptions;before:Hook[];after:Hook[];beforeAll:Hook[];afterAll:Hook[]}
 export interface TestDefinition {requestedFixtures:readonly string[];testCase:TestCase;titlePath:string[];selection:{skip?:string;only?:boolean};body:TestBody<any>;scopes:Suite[];fixtures:FixtureRegistry}
 export interface TestInfo {id:string;title:string;source:TestCase['source'];attach(name:string,attachment:{contentType:string;body:string|Uint8Array}):Promise<void>}
-interface ExecutionContext {runtime:TestRuntime;lifecycle:{phase:'test'|'teardown'|'finished'};parentId?:string;readOnly?:boolean;track?<T>(task:Promise<T>):Promise<T>}
+interface ExecutionContext {runtime:TestRuntime;fixtures?:TestFixtures;lifecycle:{phase:'test'|'teardown'|'finished'};parentId?:string;readOnly?:boolean;track?<T>(task:Promise<T>):Promise<T>}
 const execution=new AsyncLocalStorage<ExecutionContext>();
 async function testStep<T>(title:string,body:()=>T|Promise<T>):Promise<T>{
   const context=execution.getStore();if(!context?.runtime.event)throw new Error('test.step requires an active instrumented test');
@@ -37,6 +39,8 @@ export interface TestType<Fixtures> {
   (title:string,options:TestOptions,body:TestBody<Fixtures>):void;
   step<T>(title:string,body:()=>T|Promise<T>):Promise<T>;
   extend<Added extends object>(fixtures:FixtureDefinitions<Added,Fixtures & Added>):TestType<Fixtures & Added>;
+  beforeAll(body:TestBody<Omit<Fixtures,keyof TestFixtures>&Pick<TestFixtures,'vars'|'workerInfo'>>):void;
+  afterAll(body:TestBody<Omit<Fixtures,keyof TestFixtures>&Pick<TestFixtures,'vars'|'workerInfo'>>):void;
   beforeEach(body:TestBody<Fixtures>):void;
   afterEach(body:TestBody<Fixtures>):void;
   only(title:string,body:TestBody<Fixtures>):void;
@@ -58,7 +62,7 @@ function sourceLocation(){
 }
 function current(){const scope=collection.getStore();if(!scope)throw new Error('Tests and hooks can only be declared while collecting a Vela test file');return scope;}
 export async function collectDefinitions(root:string,load:()=>Promise<void>):Promise<TestDefinition[]>{
-  const scope:Collection={root,definitions:[],scopes:[{before:[],after:[]}]};
+  const scope:Collection={root,definitions:[],scopes:[{id:'root',options:{},before:[],after:[],beforeAll:[],afterAll:[]}]};
   await collection.run(scope,load);
   const ids=new Set<string>();
   for(const definition of scope.definitions){if(ids.has(definition.testCase.id))throw new Error(`Duplicate test ID: ${definition.testCase.id}`);ids.add(definition.testCase.id);}
@@ -71,7 +75,8 @@ function createTest<Fixtures>(registry:FixtureRegistry):TestType<Fixtures>{
     if(typeof callback!=='function')throw new Error('Test body must be a function');
     const source=sourceLocation(),titlePath=[...scope.scopes.flatMap(s=>s.title?[s.title]:[]),title];
     const id=options.id??`case_${digest({file:path.relative(scope.root,source.file).split(path.sep).join('/'),titlePath}).slice(0,16)}`;
-    const testCase=CaseSchema.parse({id,title,goal:titlePath.join(' › '),mode:'code',source,tags:options.tags,dependsOn:options.dependsOn,platform:options.platform,profileData:options.profileData,steps:[],checks:[]});
+    const inherited=Object.assign({},...scope.scopes.map(s=>s.options),options),serial=scope.scopes.find(s=>s.options.mode==='serial');
+    const testCase=CaseSchema.parse({id,title,execution:{timeoutMs:inherited.timeoutMs,retries:inherited.retries,serialGroup:serial?.id,parallel:!serial&&inherited.mode==='parallel'},goal:titlePath.join(' › '),mode:'code',source,tags:options.tags,dependsOn:options.dependsOn,platform:options.platform,profileData:options.profileData,steps:[],checks:[]});
     if(options.skip!==undefined&&(!options.skip.trim()||options.skip.length>1000))throw new Error('Skipped tests need a reason of at most 1000 characters');
     scope.definitions.push({requestedFixtures:options.fixtures??[],testCase,titlePath,selection:{skip:options.skip,only:options.only},body:callback,scopes:[...scope.scopes],fixtures:registry});
   }) as TestType<Fixtures>;
@@ -83,36 +88,107 @@ function createTest<Fixtures>(registry:FixtureRegistry):TestType<Fixtures>{
     for(const [name,definition] of Object.entries(definitions) as [string,FixtureDefinition<unknown,Fixtures & Added>][] ){
       if(builtinNames.has(name)||extended.has(name))throw new Error(`Fixture ${name} is already defined`);
       if(!definition||!Array.isArray(definition.deps)||typeof definition.setup!=='function')throw new Error(`Invalid fixture definition: ${name}`);
-      if(definition.scope!==undefined&&!['test','worker'].includes(definition.scope)||definition.auto!==undefined&&typeof definition.auto!=='boolean'||definition.deps.some(dep=>typeof dep!=='string')||new Set(definition.deps).size!==definition.deps.length)throw new Error(`Invalid fixture scope or dependencies: ${name}`);
+      if(definition.scope!==undefined&&!['test','worker','suite'].includes(definition.scope)||definition.auto!==undefined&&typeof definition.auto!=='boolean'||definition.deps.some(dep=>typeof dep!=='string')||new Set(definition.deps).size!==definition.deps.length)throw new Error(`Invalid fixture scope or dependencies: ${name}`);
       extended.set(name,{deps:[...definition.deps],setup:definition.setup,auto:definition.auto,scope:definition.scope});
     }
     return createTest<Fixtures & Added>(extended);
   };
+  declare.beforeAll=body=>{current().scopes.at(-1)!.beforeAll.push({body,fixtures:registry});};
+  declare.afterAll=body=>{current().scopes.at(-1)!.afterAll.push({body,fixtures:registry});};
   declare.beforeEach=body=>{current().scopes.at(-1)!.before.push({body,fixtures:registry});};
   declare.afterEach=body=>{current().scopes.at(-1)!.after.push({body,fixtures:registry});};
   return declare;
 }
 export const test=createTest<TestFixtures>(new Map());
-export function describe(title:string,body:()=>void){const scope=current();scope.scopes.push({title,before:[],after:[]});try{const result:unknown=body();if(result&&typeof (result as any).then==='function')throw new Error('describe must be synchronous');}finally{scope.scopes.pop();}}
+export function describe(title:string,body:()=>void):void;
+export function describe(title:string,options:GroupOptions,body:()=>void):void;
+export function describe(title:string,optionsOrBody:GroupOptions|(()=>void),body?:()=>void){
+ const scope=current(),options=typeof optionsOrBody==='function'?{}:z.object({timeoutMs:z.number().int().min(1000).max(3600000).optional(),retries:z.number().int().min(0).max(5).optional(),mode:z.enum(['serial','parallel']).optional()}).strict().parse(optionsOrBody),callback=typeof optionsOrBody==='function'?optionsOrBody:body;
+ if(!callback)throw new Error('describe requires a callback');
+ if(options.mode==='parallel'&&scope.scopes.some(s=>s.options.mode==='serial'))throw new Error('A parallel group cannot split an enclosing serial group');
+ const source=sourceLocation(),groupId='group_'+digest({file:path.relative(scope.root,source.file),line:source.line,titlePath:[...scope.scopes.flatMap(s=>s.title?[s.title]:[]),title]}).slice(0,16);
+ scope.scopes.push({id:groupId,title,options,before:[],after:[],beforeAll:[],afterAll:[]});try{const result:unknown=callback();if(result&&typeof (result as any).then==='function')throw new Error('describe must be synchronous');}finally{scope.scopes.pop();}
+}
+export const beforeAll=test.beforeAll;
+export const afterAll=test.afterAll;
 export const beforeEach=test.beforeEach;
 export const afterEach=test.afterEach;
 export function defineFlow<Params>(body:(fixtures:TestFixtures,params:Params)=>void|Promise<void>){return body;}
 
-export async function executeDefinition(definition:TestDefinition,runtime:TestRuntime,variables:Readonly<Record<string,string>>={},teardownTimeoutMs=5000,workerFixtures?:WorkerFixtures){
-  const workers=workerFixtures??new WorkerFixtures();let failure:unknown;
-  try{await execution.run({runtime,lifecycle:{phase:'test'}},()=>executeWithFixtures(definition,runtime,variables,teardownTimeoutMs,workers));}catch(error){failure=error;}
+export interface ActionDefinition<Input,Result> {name:string;parameters:z.ZodType<Input>;result:z.ZodType<Result>;call(input:Input,fixtures:Readonly<TestFixtures>):Promise<Result>}
+/** A registered action can only receive the active Wright ports, never a native Driver. */
+export function defineAction<Input,Result>(definition:ActionDefinition<Input,Result>){
+ if(!/^[A-Za-z][A-Za-z0-9_.-]{0,79}$/.test(definition.name)||typeof definition.call!=='function')throw new Error('Invalid registered action');
+ const inputSchema=z.toJSONSchema(definition.parameters),outputSchema=z.toJSONSchema(definition.result);
+ if(JSON.stringify([inputSchema,outputSchema]).length>32768)throw new Error('Registered action schemas exceed 32 KiB');
+ return(input:Input):Promise<Result>=>{
+  const context=execution.getStore();if(!context?.fixtures||!context.runtime.registeredActionEvent||!context.track)throw new Error('Registered actions require an active evidence-owned test');
+  if(context.readOnly)throw new Error('expect.poll cannot execute registered actions');
+  return context.track((async()=>{
+   context.runtime.signal.throwIfAborted();const parsed=definition.parameters.parse(input),actionId=id('registered_action');JsonValue.parse(parsed);if(JSON.stringify(parsed).length>32768)throw new Error('Registered action input exceeds 32 KiB');
+   await context.runtime.registeredActionEvent!({phase:'started',id:actionId,name:definition.name,input:parsed as any,inputSchema,outputSchema});
+   try{const result=definition.result.parse(await definition.call(parsed,context.fixtures!));JsonValue.parse(result);if(JSON.stringify(result).length>32768)throw new Error('Registered action result exceeds 32 KiB');await context.runtime.registeredActionEvent!({phase:'completed',id:actionId,result:result as any});return result;}
+   catch(error){await context.runtime.registeredActionEvent!({phase:'failed',id:actionId,error:String(error).slice(0,4000)});throw error;}
+  })());
+ };
+}
+
+/** Suite resources belong to a top-level group in this worker attempt, never to a device epoch. */
+export class SuiteLifecycle {
+ private closed=false;
+ private readonly resources=new Map<Suite,{registry:FixtureRegistry;pool:FixturePool;values:Record<string,unknown>}>();
+ private readonly entered=new Map<Suite,{fixtures:Record<string,unknown>}>();
+ async enter(definition:TestDefinition,workers:WorkerFixtures,variables:Readonly<Record<string,string>>,runtime:TestRuntime,signal:AbortSignal){
+  signal.throwIfAborted();if(this.closed)throw new Error('Suite lifecycle has closed');
+  const registry=new Map([...definition.fixtures].filter(([,d])=>d.scope==='suite')),owner=definition.scopes.find(scope=>[...scope.beforeAll,...scope.afterAll].some(hook=>[...hook.fixtures].some(([name,d])=>d.scope==='suite'&&registry.get(name)===d)))??definition.scopes[1]??definition.scopes[0]!;
+  for(const [name,d] of registry)for(const dep of d.deps)if(!registry.has(dep)&&definition.fixtures.get(dep)?.scope!=='worker'&&!['vars','workerInfo'].includes(dep))throw new Error(`Suite fixture ${name} cannot depend on test-scoped ${dep}`);
+  let resource=this.resources.get(owner);
+  if(resource&&([...registry].some(([name,d])=>resource!.registry.get(name)!==d)||resource.registry.size!==registry.size))throw new Error('Suite fixture definitions changed within the same group');
+  const shared=await workers.setup(definition.fixtures,definition.requestedFixtures,variables);
+  signal.throwIfAborted();if(this.closed)throw new Error('Suite setup was interrupted');
+  if(!resource){const pool=new FixturePool(registry,{vars:Object.freeze({...variables}),workerInfo:workers.info,...shared});resource={registry,pool,values:{}};this.resources.set(owner,resource);}
+  const required=new Set<string>(),visited=new Set<string>();
+  const visit=(name:string)=>{if(visited.has(name))return;visited.add(name);const fixture=definition.fixtures.get(name);if(!fixture)return;if(fixture.scope==='suite')required.add(name);for(const dep of fixture.deps)visit(dep);};
+  for(const [name,fixture] of definition.fixtures)if(fixture.auto!==false)visit(name);for(const name of definition.requestedFixtures)visit(name);
+  resource.values=await resource.pool.setup([...required]);
+  signal.throwIfAborted();if(this.closed)throw new Error('Suite setup was interrupted');
+  const fixtures=new Proxy(Object.freeze({...resource.values,...shared,vars:Object.freeze({...variables}),workerInfo:workers.info}),{get:(target,key)=>{if(typeof key==='string'&&!Object.hasOwn(target,key))throw new Error(`Suite hooks cannot access test-scoped fixture ${key}`);return Reflect.get(target,key);}});
+  for(const suite of definition.scopes){
+   const entered=this.entered.get(suite);if(entered){entered.fixtures=fixtures;continue;}
+   this.entered.set(suite,{fixtures});
+   for(const hook of suite.beforeAll){const hookId=id('suite_hook');for(const [name,fixture] of hook.fixtures)if(definition.fixtures.get(name)!==fixture)throw new Error(`Suite hook fixture ${name} does not belong to this test's fixture set`);await runtime.event?.({id:hookId,title:`beforeAll ${suite.title??'file'}`,phase:'started'});try{await withAbort(Promise.resolve().then(()=>hook.body(fixtures)),signal);await runtime.event?.({id:hookId,title:`beforeAll ${suite.title??'file'}`,phase:'completed'});}catch(error){await runtime.event?.({id:hookId,title:`beforeAll ${suite.title??'file'}`,phase:'failed',error:String(error)});throw error;}}
+  }
+  return Object.fromEntries([...registry.keys()].filter(name=>Object.hasOwn(resource!.values,name)).map(name=>[name,resource!.values[name]]));
+ }
+ async close(signal:AbortSignal,runtime?:TestRuntime){
+  this.closed=true;
+  const errors:unknown[]=[];
+  for(const [suite,state] of [...this.entered].reverse()){
+   for(const hook of suite.afterAll){const hookId=id('suite_hook');try{await runtime?.event?.({id:hookId,title:`afterAll ${suite.title??'file'}`,phase:'started'});await withAbort(Promise.resolve().then(()=>hook.body(state.fixtures)),signal);await runtime?.event?.({id:hookId,title:`afterAll ${suite.title??'file'}`,phase:'completed'});}catch(error){errors.push(error);await runtime?.event?.({id:hookId,title:`afterAll ${suite.title??'file'}`,phase:'failed',error:String(error)});}}
+   const resource=this.resources.get(suite);if(resource){errors.push(...await resource.pool.close(signal));this.resources.delete(suite);}
+  }
+  // Setup can fail before the first hook is entered. Its already acquired resources still close.
+  for(const resource of [...this.resources.values()].reverse())errors.push(...await resource.pool.close(signal));
+  this.resources.clear();this.entered.clear();return errors;
+ }
+}
+
+export async function executeDefinition(definition:TestDefinition,runtime:TestRuntime,variables:Readonly<Record<string,string>>={},teardownTimeoutMs=5000,workerFixtures?:WorkerFixtures,suiteScopes?:SuiteLifecycle){
+  const workers=workerFixtures??new WorkerFixtures(),suites=suiteScopes??new SuiteLifecycle();let failure:unknown;
+  try{await execution.run({runtime,lifecycle:{phase:'test'}},()=>executeWithFixtures(definition,runtime,variables,teardownTimeoutMs,workers,suites));}catch(error){failure=error;}
+  if(!suiteScopes){const errors=await suites.close(AbortSignal.timeout(teardownTimeoutMs),runtime);if(errors.length)failure=new CodeExecutionError([failure,...errors].filter(Boolean).map(error=>error instanceof Error?error.message:String(error)).join('; '),'failed');}
   if(!workerFixtures){const errors=await workers.close(AbortSignal.timeout(teardownTimeoutMs));if(errors.length)failure=new CodeExecutionError([failure,...errors].filter(Boolean).map(error=>error instanceof Error?error.message:String(error)).join('; '),'failed');}
   if(failure)throw failure;
 }
-async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime,variables:Readonly<Record<string,string>>,teardownTimeoutMs:number,workers:WorkerFixtures){
+async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime,variables:Readonly<Record<string,string>>,teardownTimeoutMs:number,workers:WorkerFixtures,suites:SuiteLifecycle){
   const deadline=new AbortController(),ended=new AbortController();
   const timer=setTimeout(()=>deadline.abort(new Error('Test deadline reached')),Math.max(0,runtime.deadline-Date.now()));
   const signal=AbortSignal.any([runtime.signal,deadline.signal,ended.signal]);
   const pending=new Set<Promise<unknown>>();
   const assertionErrors:unknown[]=[];
   execution.getStore()!.track=<T>(task:Promise<T>)=>{pending.add(task);void task.then(()=>pending.delete(task),error=>{pending.delete(task);assertionErrors.push(error);});return task;};
-  const admit=<T>(operation:()=>Promise<T>)=>{
-    signal.throwIfAborted();const task=operation();pending.add(task);
+  const admit=<T>(operation:()=>Promise<T>,audit=false)=>{
+    if(!audit)signal.throwIfAborted();const task=operation();pending.add(task);
     void task.then(()=>pending.delete(task),()=>pending.delete(task));return task;
   };
   const live:TestRuntime={...runtime,signal,
@@ -124,6 +200,8 @@ async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime
     ...(runtime.locate?{locate:(request:Parameters<NonNullable<TestRuntime['locate']>>[0])=>admit(()=>runtime.locate!(request))}:{}),
     ...(runtime.watch?{watch:(request:Parameters<NonNullable<TestRuntime['watch']>>[0])=>admit(()=>runtime.watch!(request))}:{}),
     ...(runtime.screenshot?{screenshot:(request:Parameters<NonNullable<TestRuntime['screenshot']>>[0])=>admit(()=>runtime.screenshot!(request))}:{}),
+    ...(runtime.registeredActionEvent?{registeredActionEvent:(event:import('../execution.js').RegisteredActionEvent)=>admit(()=>runtime.registeredActionEvent!(event),event.phase!=='started')}:{}),
+    ...(runtime.webview?{webview:(request:import('../contracts.js').PlannedWebViewAction)=>{if(execution.getStore()?.readOnly&&['click','fill'].includes(request.type))throw new Error('expect.poll callbacks cannot mutate DOM state');return admit(()=>runtime.webview!(request));}}:{}),
     ...(runtime.deviceOperation?{deviceOperation:(request:BoundDeviceOperation)=>{if(execution.getStore()?.readOnly&&!isReadOnlyDeviceOperation(request))throw new Error('expect.poll callbacks cannot mutate device state');return admit(()=>runtime.deviceOperation!(request));}}:{}),
   };
   execution.getStore()!.runtime=live;
@@ -137,8 +215,10 @@ async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime
       if(definition.fixtures.get(name)!==fixture)throw new Error(`Hook fixture ${name} does not belong to this test's fixture set`);
     }
     const shared=await withAbort(workers.setup(definition.fixtures,definition.requestedFixtures,variables),signal);
-    pool=new FixturePool(definition.fixtures,{...builtins,...shared});
+    const suiteValues=await withAbort(suites.enter(definition,workers,variables,runtime,signal),signal);
+    pool=new FixturePool(definition.fixtures,{...builtins,...shared,...suiteValues});
     fixtures=await withAbort(pool.setup(definition.requestedFixtures),signal);
+    execution.getStore()!.fixtures=fixtures as unknown as TestFixtures;
     for(const suite of definition.scopes){entered.push(suite);for(const hook of suite.before)await withAbort(Promise.resolve().then(()=>{signal.throwIfAborted();return hook.body(fixtures);}),signal);}
     await withAbort(Promise.resolve().then(()=>{signal.throwIfAborted();return definition.body(fixtures);}),signal);
   }catch(error){errors.push(error);}
@@ -208,6 +288,7 @@ function textExpression(field:'text'|'description'|'placeholder',value:string|Re
 function roleExpression(role:string,name?:string|RegExp):LocatorExpression{return name!==undefined?{kind:'and',locators:[{role},{kind:'or',locators:[{text:serializeText(name)},{description:serializeText(name)}]}]}:{role};}
 function testIdExpression(testId:string):LocatorExpression{return{kind:'or',locators:[{resourceId:testId},{description:testId}]};}
 export class Screen{
+  webview(options:{url:string}){return DomPage.connect(this.runtime,options.url);}
   constructor(private readonly runtime:TestRuntime){}
   locator(expression:LocatorExpression){return new Locator(this.runtime,expression);}
   getByRole(role:string,options:{name?:string|RegExp}={}){return this.locator(roleExpression(role,options.name));}
@@ -222,7 +303,7 @@ export class Screen{
 }
 class AgentFixture{constructor(private runtime:TestRuntime){}
   check(expectation:string){return this.runtime.check({kind:'visual',description:expectation,expected:expectation,operator:'equals',target:'',direction:'response',field:'',textSource:'either'});}
-  async locate(instruction:string){if(!this.runtime.locate)throw new Error('Visual locating requires an insight model');return new VisualTarget(this.runtime,GroundedTargetSchema.parse(await this.runtime.locate({instruction})));}
+  async locate(instruction:string,options:{deep?:boolean;maxModelCalls?:number}={}){if(!this.runtime.locate)throw new Error('Visual locating requires an insight model');return new VisualTarget(this.runtime,GroundedTargetSchema.parse(await this.runtime.locate({instruction,...options})));}
   async tap(instruction:string){const target=await this.locate(instruction);await target.tap();}
   waitFor(expectation:string,options:{timeoutMs?:number;intervalMs?:number}={}){return this.runtime.check({kind:'visual',description:expectation,expected:expectation,operator:'equals',target:'',direction:'response',field:'',textSource:'either',timeoutMs:options.timeoutMs??15000,pollIntervalMs:options.intervalMs??3000});}
   async query<T>(instruction:string,schema:z.ZodType<T>){
@@ -272,14 +353,16 @@ function valueContext():ValueExpectContext{
  if(!context.track)throw new Error('Authored assertions require the test lifecycle owner');
  return{runtime:context.runtime,readOnly:async work=>execution.run({...context,readOnly:true},work),track:context.track};
 }
+function expectation(actual:DomLocator):DomExpectation;
 function expectation(actual:Locator):LocatorExpectation;
 function expectation(actual:Screen):ScreenExpectation;
 function expectation(actual:unknown):ValueExpectation;
-function expectation(actual:unknown){return actual instanceof Screen?new ScreenExpectation(actual):actual instanceof Locator?new LocatorExpectation(actual):new ValueExpectation(actual,valueContext);}
+function expectation(actual:unknown){return actual instanceof DomLocator?new DomExpectation(actual,valueContext().track):actual instanceof Screen?new ScreenExpectation(actual):actual instanceof Locator?new LocatorExpectation(actual):new ValueExpectation(actual,valueContext);}
+function soft(actual:DomLocator):DomExpectation;
 function soft(actual:Locator):LocatorExpectation;
 function soft(actual:Screen):ScreenExpectation;
 function soft(actual:unknown):ValueExpectation;
-function soft(actual:unknown){return actual instanceof Screen?new ScreenExpectation(actual,true):actual instanceof Locator?new LocatorExpectation(actual,false,true):new ValueExpectation(actual,valueContext,{soft:true});}
+function soft(actual:unknown){return actual instanceof DomLocator?new DomExpectation(actual,valueContext().track,false,true):actual instanceof Screen?new ScreenExpectation(actual,true):actual instanceof Locator?new LocatorExpectation(actual,false,true):new ValueExpectation(actual,valueContext,{soft:true});}
 class ScreenExpectation{constructor(private screen:Screen,private soft=false){}toHaveScreenshot(baseline:string,options:ScreenshotOptions={}){return this.screen._screenshot(baseline,options,this.soft);}}
 export const expect=Object.assign(expectation,{
  soft,

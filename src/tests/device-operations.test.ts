@@ -7,6 +7,31 @@ import {applicationOperation,describeApplicationOperations,parseApplicationComma
 import type {Action,Device,Element,Observation} from '@vela/device/protocol';
 
 const device:Device={id:'local',platform:'android',kind:'simulator',name:'Fixture',status:'device'};
+await test('environment transactions restore exact absent rows after partial writes and retain cleanup when an external edit appears',async()=>{
+ const {EnvironmentTransaction}=await import('@vela/device/integration'),rows=new Map<string,string>(),operations:string[][]=[];let failKey:string|undefined;
+ const driver={device,shell:async(args:string[])=>{operations.push(args);const [cmd,verb,namespace,key,value]=args;if(cmd!=='settings')throw Error('Unexpected native command');const name=namespace+':'+key;if(verb==='get')return Buffer.from(rows.get(name)??'null');if(key===failKey){failKey=undefined;throw Error('Native write interrupted');}if(verb==='put')rows.set(name,value!);else if(verb==='delete')rows.delete(name);return Buffer.from('');}} as unknown as Driver;
+ const env=new EnvironmentTransaction(device,driver);failKey='transition_animation_scale';await assert.rejects(env.apply({fontScale:1.25,animationScale:0}),/interrupted/);assert.equal(rows.get('system:font_scale'),'1.25');await env.close();assert.equal(rows.size,0);assert.ok(operations.some(args=>args[1]==='delete'));
+ const changed=new EnvironmentTransaction(device,driver);await changed.apply({fontScale:1.25});rows.set('system:font_scale','2');await assert.rejects(changed.close(),/restoration is incomplete/);assert.equal(rows.get('system:font_scale'),'2','An independent device edit must survive');
+});
+
+await test('native performance rejects PID reuse, missing process data and foreign crash records',async()=>{
+ const {diagnosticOperation,parseAndroidExitRecords,parseIpsCrash,parseHarmonyFaultlog}=await import('@vela/device/integration');let reused=false,identityReads=0;
+ const proc=(start:number)=>'40 (dev.vela.demo) S '+Array.from({length:49},(_,i)=>String(i===18?start:0)).join(' ');
+ const driver={device,shell:async(args:string[])=>{
+  const key=args.join(' ');if(key==='pidof dev.vela.demo'){identityReads++;return Buffer.from('40');}if(key==='am get-current-user')return Buffer.from('0');if(key==='cat /proc/40/cmdline')return Buffer.from('dev.vela.demo\0');if(key==='cat /proc/40/stat')return Buffer.from(proc(reused&&identityReads>1?200:100));if(key==='cat /proc/40/status')return Buffer.from('Uid:\t10042\t10042\t10042\t10042\nVmRSS:\t1024 kB\nVmHWM:\t2048 kB\n');if(key==='dumpsys meminfo 40')return Buffer.from('** MEMINFO in pid 40 [dev.vela.demo] **\nTOTAL PSS: 512\n');throw Error(key);
+ }} as unknown as Driver;
+ const request={operation:'perf.sample',deviceId:device.id,appId:'dev.vela.demo'};const memory=await diagnosticOperation(device,driver,request) as any;assert.deepEqual(memory.metrics,{rssKb:1024,peakRssKb:2048,pssKb:512});assert.equal(memory.process.startIdentity,'100');identityReads=0;reused=true;await assert.rejects(diagnosticOperation(device,driver,request),/Process changed/);
+ const raw='ACTIVITY MANAGER PROCESS EXIT INFO (dumpsys activity exit-info)\npackage: dev.vela.demo\nApplicationExitInfo #0:\ntimestamp=2026-10-07 10:00:00.000 pid=40 realUid=10042 packageUid=10042 user=0\nprocess=dev.vela.demo reason=4 (CRASH) subreason=0 (UNKNOWN)\n';
+ const crashes=parseAndroidExitRecords(raw,'dev.vela.demo',Date.parse('2026-10-07T09:00:00Z'),Date.parse('2026-10-07T11:00:00Z'),'+00:00');assert.equal(crashes.length,1);assert.equal(crashes[0]!.pid,40);assert.equal(parseAndroidExitRecords(raw,'dev.vela.demo',Date.parse('2026-10-07T11:00:00Z'),Date.parse('2026-10-07T12:00:00Z'),'+00:00').length,0);assert.throws(()=>parseAndroidExitRecords(raw.replace('pid=40','pid=?'),'dev.vela.demo',0,Infinity,'+00:00'),/incomplete/);
+ const ips=JSON.stringify({timestamp:'2026-10-07T10:00:00Z'})+'\n'+JSON.stringify({bundleInfo:{CFBundleIdentifier:'dev.vela.demo'},pid:40,procPath:'/App/VelaDemo',procLaunch:'2026-10-07T09:00:00Z',captureTime:'2026-10-07T10:00:00Z',exception:{type:'EXC_BAD_ACCESS'}});assert.equal(parseIpsCrash(ips,'dev.vela.demo')!.pid,40);assert.equal(parseIpsCrash(ips,'foreign.app'),undefined);
+ const harmony='Process name: dev.vela.demo\nPid: 40\nUid: 10042\nTimestamp: 2026-10-07 10:00:00.000\nReason: SIGSEGV\n';assert.equal(parseHarmonyFaultlog(harmony,'dev.vela.demo','+00:00')!.pid,40);assert.equal(parseHarmonyFaultlog(harmony,'foreign.app','+00:00'),undefined);
+});
+
+await test('Activity Monitor binds exact native process references and never matches merely by name',async()=>{
+ const {parseActivityMonitor}=await import('@vela/device/integration');
+ const xml='<trace-query-result><node><schema name="activity-monitor-process-live"><col><mnemonic>start</mnemonic></col><col><mnemonic>process</mnemonic></col><col><mnemonic>memory-real</mnemonic></col><col><mnemonic>pid</mnemonic></col></schema><row><start-time>100</start-time><process id="process-40"><pid>40</pid></process><size-in-bytes id="size-1">1048576</size-in-bytes><pid>40</pid></row><row><start-time>200</start-time><process ref="process-40"/><size-in-bytes ref="size-1"/><pid>40</pid></row></node></trace-query-result>';
+ assert.deepEqual(parseActivityMonitor(xml,40).map(s=>s.rssKb),[1024,1024]);assert.throws(()=>parseActivityMonitor(xml,41),/incomplete/);assert.throws(()=>parseActivityMonitor(xml.replace('memory-real','missing'),40),/columns/);
+});
 await test('parent touch regions exclude nested controls without hiding readable or scrollable content',async()=>{
  const {targetRect,targetGeometry,scrollRect}=await import('@vela/device/integration');
  const parent:Element={id:'row',nativeId:'row',resourceId:'row',text:'Row',description:'',className:'Cell',clickable:true,scrollable:true,enabled:true,visible:true,bounds:[20,40,120,140]};

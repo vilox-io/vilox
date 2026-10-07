@@ -1,6 +1,8 @@
+import {EnvironmentSettingsSchema} from '@vela/device/integration';
 import {DeviceSchema, Platform,KeySchema,ScrollDirectionSchema,ImageRegionSchema} from '@vela/device/protocol';
 import {z} from 'zod';
 import {LocatorSchema,TextPatternSchema} from './locator.js';
+import {VisionAdapterSchema} from './vision.js';
 import {ScreenshotCheckSchema} from './screenshot.js';
 
 export {ActionSchema, DeviceSchema, Platform} from '@vela/device/protocol';
@@ -15,6 +17,7 @@ export const ModelConfigSchema = z.object({
   baseUrl: z.string().url().optional(),
   apiKeyEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/).default('OPENAI_API_KEY'),
   reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
+  vision:VisionAdapterSchema.optional(),
   maxOutputTokens: z.number().int().min(512).max(32768).default(8192),
 }).strict();
 export type ModelConfig = z.infer<typeof ModelConfigSchema>;
@@ -218,12 +221,14 @@ const WebRootPath = z.array(z.discriminatedUnion('kind', [
   z.object({kind: z.literal('shadow'), selector: z.string().min(1).max(1000)}).strict(),
   z.object({kind: z.literal('frame'), selector: z.string().min(1).max(1000), expectedUrl: z.string().url()}).strict(),
 ])).max(8).optional();
-const PlannedWebViewAction = z.discriminatedUnion('type', [
+const WebDocumentBinding={expectedDocumentId:z.string().min(1).optional(),expectedContextId:z.string().min(1).optional()};
+export const PlannedWebViewAction = z.discriminatedUnion('type', [
   z.object({type: z.literal('list')}).strict(),
-  z.object({type: z.literal('inspect'), targetUrl: z.string().url(), expectedUrl: z.string().url(), rootPath: WebRootPath}).strict(),
-  z.object({type: z.literal('click'), targetUrl: z.string().url(), rootPath: WebRootPath, selector: z.string().min(1).max(1000), expectedUrl: z.string().url()}).strict(),
-  z.object({type: z.literal('fill'), targetUrl: z.string().url(), rootPath: WebRootPath, selector: z.string().min(1).max(1000), expectedUrl: z.string().url(), text: z.string().max(4000)}).strict(),
+  z.object({type: z.literal('inspect'), ...WebDocumentBinding,timeoutMs:z.number().int().min(0).max(30000).optional(),selector:z.string().min(1).max(1000).optional(), targetUrl: z.string().url(), expectedUrl: z.string().url(), rootPath: WebRootPath}).strict(),
+  z.object({type: z.literal('click'), ...WebDocumentBinding,timeoutMs:z.number().int().min(0).max(30000).optional(),targetUrl: z.string().url(), rootPath: WebRootPath, selector: z.string().min(1).max(1000), expectedUrl: z.string().url()}).strict(),
+  z.object({type: z.literal('fill'), ...WebDocumentBinding,timeoutMs:z.number().int().min(0).max(30000).optional(),targetUrl: z.string().url(), rootPath: WebRootPath, selector: z.string().min(1).max(1000), expectedUrl: z.string().url(), text: z.string().max(4000)}).strict(),
 ]);
+export type PlannedWebViewAction=z.infer<typeof PlannedWebViewAction>;
 export const VisualActionSchema=z.object({type:z.literal('tap_visual'),observationId:Identifier,imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1)}).strict();
 export const ImageAnchorActionSchema=z.object({type:z.literal('tap_image'),reference:z.string().min(1),imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1),region:ImageRegionSchema.optional(),searchRadiusPx:z.number().int().min(0).max(256).default(0)}).strict().superRefine((action,context)=>{if(action.region&&(action.searchRadiusPx!==0||action.x<action.region.x||action.y<action.region.y||action.x>action.region.x+action.region.width||action.y>action.region.y+action.region.height))context.addIssue({code:'custom',message:'Region-bound image targets cannot translate or tap outside their verified region'});});
 const ScrollToActionSchema=z.object({type:z.literal('scroll_to'),...StepTarget,timeoutMs:z.number().int().min(0).max(120000).default(10000),container:LocatorSchema.optional(),direction:ScrollDirectionSchema.default('up'),maxSwipes:z.number().int().min(1).max(40).default(10)}).strict();
@@ -288,6 +293,7 @@ export const CaseSchema = z.object({
   goal: z.string().min(1),
   mode: z.enum(['plan','code']).default('plan'),
   codeHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  execution: z.object({timeoutMs:z.number().int().min(1000).max(3600000).optional(),retries:z.number().int().min(0).max(5).optional(),serialGroup:Identifier.optional(),parallel:z.boolean().optional()}).strict().optional(),
   platform: Platform.optional(),
   profileData: JsonValue.optional(),
   tags: z.array(Identifier).max(40).default([]),
@@ -300,6 +306,7 @@ export const CaseSchema = z.object({
   sourceIds: z.array(z.string()).default([]),
   unresolved: z.array(z.string()).default([]),
 }).strict().superRefine((testCase, context) => {
+  if(testCase.mode!=='code'&&testCase.execution)context.addIssue({code:'custom',path:['execution'],message:'Execution overrides belong to authored code tests'});
   if(testCase.mode==='plan'&&(!testCase.steps.length||!testCase.checks.length))context.addIssue({code:'custom',message:'A frozen plan case requires steps and checks'});
   if(testCase.mode==='code'&&(!testCase.source||testCase.steps.length||testCase.checks.length))context.addIssue({code:'custom',message:'A code case requires a source and records actions and checks during execution'});
   const stepIds = new Set<string>();
@@ -372,6 +379,8 @@ export const RunSpecSchema = z.object({
   captureNetwork: z.boolean().default(false),
   restartApp: z.boolean().default(true),
   captureVideo: z.boolean().default(false),
+  environment:EnvironmentSettingsSchema.optional(),
+  diagnostics:z.object({performance:z.boolean().default(false),crashes:z.boolean().default(true)}).strict().optional(),
   suiteTimeoutMs:z.number().int().min(1000).max(86400000).optional(),
   allocationTimeoutMs:z.number().int().min(100).max(600000).default(30000),
   setupTimeoutMs:z.number().int().min(100).max(600000).default(120000),

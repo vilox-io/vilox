@@ -65,6 +65,19 @@ test('显示欢迎页', async ({screen, scratchDir}) => {
 
 `test.extend` 默认建立 test fixture，显式 `deps` 决定建立顺序；`await use(value)` 挂起资源提供方，hooks 和测试结束后按反序释放。依赖可引用内置 fixture 或本次扩展的其他 fixture；循环、缺失依赖、重名和未声明的依赖访问会失败。`scope: 'worker'` 在同一目标尝试的代码子进程中复用，只能依赖其他 worker fixture、`vars` 和 `workerInfo`；失败或重试会重新建立。`auto: false` 的 fixture 只在测试 `{fixtures: ['name']}` 选中时按依赖建立。未选中的 lazy fixture 不可读取。
 
+`scope: 'suite'` 在当前 worker 尝试的 describe 范围内复用，只能依赖 suite/worker fixture、`vars`、`workerInfo`。`test.beforeAll/afterAll` 每个范围执行一次，不能获取 `screen/device/agent/testInfo` 等 test 资源；重试使用新 worker，重新建立和清理 suite。部分建立失败、取消和清理失败也会保留失败记录。
+
+串行组作为一个调度单元：所有外部依赖先完成，组内遵循冻结声明顺序，不能从其他用例插入 App 重启。用例选择、分片与重试保留完整组；部分组、反向组内依赖和无法按组调度的依赖环明确拒绝。Worker 按这个实际顺序结束，afterAll 可使用后续用例才初始化的 suite fixture。
+
+```ts
+describe('有状态流程', {mode: 'serial', retries: 1, timeoutMs: 120000}, () => {
+  test('填写', async ({screen}) => { /* 明确动作与断言 */ });
+  test('继续', {timeoutMs: 30000}, async ({screen}) => { /* 保留上一用例的 App 状态 */ });
+});
+```
+
+超时和重试按配置 → describe → test 继承。串行组是选择、分片和重试的原子单位，组内重试预算须一致；任何失败阻止后续组内用例，恢复时重新启动 App 并重跑整组。`mode: 'parallel'` 明确开启独立组调度，不能拆开外层 serial。`maxFailures` 停止新运行组调度，已获得设备的运行组按原有生命周期收尾，不强行中断原生操作。
+
 每个文件有独立顶层 hook；`test.beforeEach/afterEach` 可使用扩展 fixture。只为已进入的 describe 层运行 afterEach。setup、hook 或测试失败仍清理已建立的 fixture。取消/超时后禁止新的设备动作，但继续本地资源清理；整段 teardown 由 `teardownTimeoutMs` 限制（默认 5000）。超过期限的 Worker 会终止，外部资源是否释放不能由终止推断。
 
 报告分别记录设备 `cleanup` 与用户代码 `codeCleanup`。代码清理失败或未知时停止后续用例，且不重试；可确认清理完整的断言失败才可重试，重试会重新建立 fixture，并重新执行受失败依赖阻塞的用例。
@@ -106,6 +119,8 @@ await expect(screen.getByText('Ready')).toBeVisible();
 配置 `inputs: ['fixtures/data.json', 'helpers/lazy.mjs']` 声明运行期加载的文件；未声明的 lazy 模块会被拒绝，inputs 当前是文件路径列表，不解释 glob。收集后改 helper、配置或声明输入会使执行失败，而不是运行新代码。
 
 `caseTimeoutMs` 是每个用例的时间预算（默认 600000），`caseMaxActions` 是每个用例的动作预算（默认 40）；两者在重试时完整重置。`suiteTimeoutMs` 是可选整套保险丝，默认不设硬上限。`allocationTimeoutMs`、`setupTimeoutMs`、`cleanupTimeoutMs` 分别限制设备获取、Driver/Network/录像准备和宿主原生清理等待；`teardownTimeoutMs` 只限制用户 fixture 清理。`fullyParallel: true` 调度无依赖用例到不同空闲设备；同一设备始终只有一个所有者。超时后仍在执行的原生调用继续占有设备，确认结束和清理后才释放。
+
+target 可显式配置 `environment`（例如 Android 的 `{appearance:'dark', fontScale:1.1, animationScale:0.5}` 或 iOS 模拟器的 `{appearance:'dark', contentSize:'extra-large'}`）和 `diagnostics:{performance:true,crashes:true}`。环境先读取全部原值，清理先于写入登记，写后及恢复后均核验；用户中途改动设置时拒绝覆盖并保留租约。自动诊断只收集原生数据，不替代断言；读取失败记录 unavailable。
 
 ```ts
 test('带证据的流程', async ({screen, testInfo}) => {
@@ -171,3 +186,23 @@ await target.tap();
 Locator 输入、手势和按键的完成回读使用新 UI 树，保存语义状态与动作回执；不强制等待像素对齐。截图断言、视觉定位、Agent 的图像决策和 reviewer 按各自预算明确采集图像，缺失或未对齐的图像不能作为视觉通过依据。语义通过也不代表截图检查通过。
 
 `agent.locate/tap` 使用独立 insight，不提供 verdict；not_found/ambiguous 明确拒绝，目标的整个区域在 Wright 和三端 Driver 动作前重新核对。参数、像素、App 或身份改变后必须重新定位，动作不重放。真实模型定位准确率需要另外的 ground truth 对照。
+
+默认 locate 先搜索区域，再在原图的裁图中精定位，最后映射回原始 observation/image。`agent.locate(instruction, {deep:true,maxModelCalls:2})` 明确两次模型预算；可选择 `deep:false` 的单次精定位。模型配置的 `vision` 声明 family（generic/ui-tars/qwen-vl/gemini）、坐标尺度（normalized-1/normalized-1000/pixels）、xy/yx、输出格式和可选缩放/补边，不凭名称猜坐标。`bounds-json` 是 normalized-1/xy；UI-TARS 严格只接受一个定位表达式。补边不属于可点击内容，点输出覆盖一个原生坐标单位，保留截图 DPR。
+
+`defineAction({name,parameters:zSchema,result:zSchema,call})` 提供作者端可复用的 typed action。call 只拿到当前测试的 Wright fixtures，输入/输出及 schema 有预算，动作前后均记录实际原生派发状态。调用须逐个 await；嵌套或并发调用不能混淆归属。unknown 后不会重试该动作。它不增加 Agent 的 verdict 权限，也不是绕过 Device 的原生 Driver 入口。
+
+### 原生与 DOM 混合测试
+
+```ts
+const page = await screen.webview({url: 'file:///android_asset/hybrid.html'});
+await page.getByTestId('web-name').fill('Vela');
+await expect(page.getByTestId('web-name')).toHaveValue('Vela');
+await page.getByTestId('web-submit').click();
+await expect(page.getByTestId('web-result')).toHaveText('Submitted: Vela');
+const frame = await page.frame('#frame', 'about:srcdoc');
+const shadow = await page.shadow('#shadow');
+```
+
+同一个用例可组合 native Locator 和 CSS DOM Locator/expect。DOM 绑定所选 App 的唯一 URL、主文档 epoch 和 frame/root，支持同源 frame 与 open shadow root；点击和输入核对可见、稳定、遮挡、焦点及读回。初次连接可等待目标暴露；导航后旧引用拒绝，使用 `screen.webview({url:newUrl})` 或同 URL 的 `page.refresh()` 明确重新绑定。只读检查可轮询，未知输入不重放。Android 必须由 App 暴露可调试 WebView；iOS/Harmony 目前没有 DOM 后端，会明确拒绝。完整 Demo 在 `examples/wright/hybrid/hybrid.vela.mjs`。
+
+自定义 reporter 用 `{type:'custom',module:'./reporter.mjs',options:{...}}` 注册，导出 Reporter 或 factory，提供 `onEnd`，可提供 `onTestEnd`。它读取与内置报告相同的最终尝试及完整历史，结果不可变；每轮使用新进程加载已冻结的模块和 helper，30 秒预算结束后确认进程关闭，不复用旧 ESM 缓存。

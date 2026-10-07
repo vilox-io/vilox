@@ -6,6 +6,7 @@ import type {Device,TestCase,TestReport,RunAttempt,EvidenceBundle,RunEvent} from
 import type {DeviceCriteria,DeviceReservation} from '@vela/device/integration';
 import type {CodeExecutor} from '../execution.js';
 import {digest} from '../identity.js';
+import {orderTestCases} from '../runtime.js';
 import {collectDefinitions,type TestDefinition} from './dsl.js';
 import type {SourceBundle} from './bundle.js';
 import {collectWorker,CodeWorker} from './worker-client.js';
@@ -30,10 +31,10 @@ function selected(definitions:TestDefinition[],selection:RunSelection){
   const pattern=selection.grep?new RegExp(selection.grep,'i'):undefined;
   const focused=definitions.some(definition=>definition.selection.only);
   const byId=new Map(definitions.map(d=>[d.testCase.id,d]));
-  const chosen=new Set(definitions.filter(({testCase:c,selection:flags})=>(!focused||flags.only)&&(!pattern||pattern.test(c.title+' '+c.goal))&&(!selection.tags?.length||selection.tags.every(tag=>c.tags.includes(tag)))&&(!selection.shard||parseInt(digest(c.id).slice(0,8),16)%selection.shard.total===selection.shard.index-1)).map(d=>d.testCase.id));
+  const chosen=new Set(definitions.filter(({testCase:c,selection:flags})=>(!focused||flags.only)&&(!pattern||pattern.test(c.title+' '+c.goal))&&(!selection.tags?.length||selection.tags.every(tag=>c.tags.includes(tag)))&&(!selection.shard||parseInt(digest(c.execution?.serialGroup??c.id).slice(0,8),16)%selection.shard.total===selection.shard.index-1)).map(d=>d.testCase.id));
   const visiting=new Set<string>(),visited=new Set<string>();
   const include=(id:string)=>{if(visiting.has(id))throw new Error('Cyclic test dependency');if(visited.has(id))return;const d=byId.get(id);if(!d)throw new Error(`Unknown test dependency ${id}`);visiting.add(id);for(const dep of d.testCase.dependsOn){chosen.add(dep);include(dep);}visiting.delete(id);visited.add(id);};
-  for(const id of [...chosen])include(id);
+  for(let previous=-1;previous!==chosen.size;){previous=chosen.size;for(const id of [...chosen]){include(id);const group=byId.get(id)!.testCase.execution?.serialGroup;if(group)for(const candidate of definitions)if(candidate.testCase.execution?.serialGroup===group)chosen.add(candidate.testCase.id);}}
   return definitions.filter(d=>chosen.has(d.testCase.id));
 }
 export async function collectLocal(configFile:string,raw:RunSelection,sourceBundle:SourceBundle){
@@ -47,6 +48,8 @@ export async function collectLocal(configFile:string,raw:RunSelection,sourceBund
   const ids=new Set<string>();
   for(const definition of collected){if(ids.has(definition.testCase.id))throw new Error(`Duplicate test ID: ${definition.testCase.id}`);ids.add(definition.testCase.id);}
   if(loaded.config.forbidOnly&&collected.some(definition=>definition.selection.only))throw new Error('Focused tests are forbidden by this configuration');
+  for(const reporter of loaded.config.reporters)if(typeof reporter!=='string'&&reporter.type==='custom')await import(pathToFileURL(path.resolve(loaded.root,reporter.module)).href);
+  const serialRetries=new Map<string,number>();for(const definition of collected){const options=definition.testCase.execution;if(options?.serialGroup){const retries=options.retries??loaded.config.retries;if(serialRetries.has(options.serialGroup)&&serialRetries.get(options.serialGroup)!==retries)throw new Error('Tests in a serial group must inherit the same retry budget');serialRetries.set(options.serialGroup,retries);}}
   const definitions=selected(collected,selection);
   if(!definitions.length)throw new Error('No tests selected');
   const {agentCache:_runtimeReplayPolicy,...collectionSelection}=selection;
@@ -59,9 +62,10 @@ export function collectFromConfig(configFile:string,selection:RunSelection={},si
   return collectWorker({config:path.resolve(configFile),selection:RunSelectionSchema.parse(selection)},30000,signal);
 }
 function executionGroups(cases:TestCase[],parallel:boolean){
-  if(!parallel)return[cases];
   const parent=new Map(cases.map(test=>[test.id,test.id]));
   const find=(id:string):string=>{const p=parent.get(id)!;if(p===id)return id;const root=find(p);parent.set(id,root);return root;};
+  const defaultCases=cases.filter(c=>!parallel&&!c.execution?.parallel);for(const c of defaultCases.slice(1))parent.set(find(c.id),find(defaultCases[0]!.id));
+  const serialGroups=new Map<string,string>();for(const test of cases)if(test.execution?.serialGroup){const first=serialGroups.get(test.execution.serialGroup);if(first)parent.set(find(test.id),find(first));else serialGroups.set(test.execution.serialGroup,test.id);}
   for(const test of cases)for(const dependency of test.dependsOn)if(parent.has(dependency))parent.set(find(test.id),find(dependency));
   const groups=new Map<string,TestCase[]>();for(const test of cases){const root=find(test.id),group=groups.get(root)??[];group.push(test);groups.set(root,group);}return[...groups.values()];
 }
@@ -81,7 +85,7 @@ export async function executeSuite(host:SuiteHost,configFile:string,selection:Ru
   signal=config.suiteTimeoutMs===undefined?(signal??new AbortController().signal):AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(config.suiteTimeoutMs)]);
   const variables={...config.variables,...selection.variables},byId=new Map(definitions.map(d=>[d.testCase.id,d]));
   const tests=new Map<string,SuiteReport['tests'][number]>(definitions.map(d=>[d.testCase.id,{id:d.testCase.id,title:d.testCase.title,titlePath:d.titlePath,tags:d.testCase.tags,source:d.testCase.source,attempts:[]}]));
-  let cursor=0;
+  let cursor=0,failures=0;
   const unavailable=new Map(definitions.filter(d=>d.selection.skip).map(d=>[d.testCase.id,{skipped:true,reason:d.selection.skip!}]));
   for(let changed=true;changed;){changed=false;for(const c of cases)if(!unavailable.has(c.id)&&c.dependsOn.some(id=>unavailable.has(id))){unavailable.set(c.id,{skipped:false,reason:'A required test was skipped: '+c.dependsOn.filter(id=>unavailable.has(id)).join(', ')});changed=true;}}
   const targets=config.targets.map(target=>{
@@ -97,12 +101,14 @@ export async function executeSuite(host:SuiteHost,configFile:string,selection:Ru
     try{
       signal?.throwIfAborted();
       const ids=new Set(job.cases.map(c=>c.id));for(const c of job.cases)for(const dep of c.dependsOn)if(!ids.has(dep))throw new Error(`Dependency ${dep} cannot execute on ${job.target.project.platform}`);
+      job.cases=orderTestCases(job.cases);
       const plan=await host.call<{id:string}>('plan.create',{project:job.target.project,request:{projectId:job.target.project.id,title:`${job.target.name} suite`,goal:'Run code tests',cases:job.cases}});signal?.throwIfAborted();
       let selectedIds=job.cases.map(c=>c.id);
-      for(let retry=0;retry<=config.retries;retry++){
+      const maxRetries=Math.max(...job.cases.map(c=>c.execution?.retries??config.retries));
+      for(let retry=0;retry<=maxRetries;retry++){
         signal?.throwIfAborted();
         reservation=await host.allocate({...job.target.device,platform:job.target.project.platform},signal!,config.allocationTimeoutMs);const device=reservation.device;
-        const report=await host.executeCode({planId:plan.id,deviceId:device.id,caseIds:selectedIds,scenarioId:job.target.scenarioId,captureNetwork:job.target.captureNetwork,captureVideo:job.target.captureVideo,restartApp:true,allocationTimeoutMs:config.allocationTimeoutMs,setupTimeoutMs:config.setupTimeoutMs,cleanupTimeoutMs:config.cleanupTimeoutMs,caseTimeoutMs:config.caseTimeoutMs,caseMaxActions:job.target.project.caseMaxActions,agentCache:selection.agentCache},async(c,runtime)=>{
+        const report=await host.executeCode({planId:plan.id,deviceId:device.id,environment:job.target.environment,diagnostics:job.target.diagnostics,caseIds:selectedIds,scenarioId:job.target.scenarioId,captureNetwork:job.target.captureNetwork,captureVideo:job.target.captureVideo,restartApp:true,allocationTimeoutMs:config.allocationTimeoutMs,setupTimeoutMs:config.setupTimeoutMs,cleanupTimeoutMs:config.cleanupTimeoutMs,caseTimeoutMs:config.caseTimeoutMs,caseMaxActions:job.target.project.caseMaxActions,agentCache:selection.agentCache},async(c,runtime)=>{
           const definition=byId.get(c.id);if(!definition||c.codeHash!==definition.testCase.codeHash)throw new Error('Code test identity changed');
           if(!worker?.reusable){await worker?.close();worker=new CodeWorker({bundle,config:path.resolve(configFile),selection,variables,teardownTimeoutMs:config.teardownTimeoutMs,workerInfo:{workerId:crypto.randomUUID(),target:job.target.name}},runtime.workerOwnership);}
           await worker.execute(c.id,c.codeHash!,runtime,c.id===selectedIds.at(-1));
@@ -121,18 +127,19 @@ export async function executeSuite(host:SuiteHost,configFile:string,selection:Ru
           tests.get(caseId)!.attempts.push({...record,...caseTimes,model:timed.model,verdict:!result?'inconclusive':result.verdict==='passed'&&infrastructureFailed?'inconclusive':result.verdict,status:result?.status??'blocked',checks:result?.checks??[],outcome:result?.outcome,codeCleanup:result?.codeCleanup,error:result?.error??record.error??(!result?'Runner returned no result for the selected case':attempt.cleanup?.status!=='complete'?attempt.cleanup?.reason:undefined)});
         }
         if(signal?.aborted||attempt.cleanup?.status!=='complete'||report.caseResults.some(r=>r.outcome==='action_unknown'||r.codeCleanup==='failed'||r.codeCleanup==='unknown')||report.verdict!=='failed')break;
-        const retryIds=new Set(report.caseResults.filter(r=>r.verdict==='failed').map(r=>r.caseId));
+        const retryIds=new Set(report.caseResults.filter(r=>r.verdict==='failed'&&retry<(byId.get(r.caseId)!.testCase.execution?.retries??config.retries)).map(r=>r.caseId));
         const include=(id:string)=>{for(const dep of byId.get(id)!.testCase.dependsOn)if(!retryIds.has(dep)){retryIds.add(dep);include(dep);}};
-        let expanded=true;while(expanded){const size=retryIds.size;for(const id of [...retryIds])include(id);for(const c of job.cases)if(report.caseResults.some(r=>r.caseId===c.id&&r.status==='blocked')&&c.dependsOn.some(dep=>retryIds.has(dep)))retryIds.add(c.id);expanded=retryIds.size!==size;}
+        let expanded=true;while(expanded){const size=retryIds.size;for(const id of [...retryIds]){include(id);const group=byId.get(id)!.testCase.execution?.serialGroup;if(group)for(const c of job.cases)if(c.execution?.serialGroup===group)retryIds.add(c.id);}for(const c of job.cases)if(report.caseResults.some(r=>r.caseId===c.id&&r.status==='blocked')&&c.dependsOn.some(dep=>retryIds.has(dep)))retryIds.add(c.id);expanded=retryIds.size!==size;}
         selectedIds=job.cases.filter(c=>retryIds.has(c.id)).map(c=>c.id);if(!selectedIds.length)break;
       }
     }catch(error){
       for(const c of job.cases)tests.get(c.id)!.attempts.push({target:job.target.name,platform:job.target.project.platform,deviceId:job.target.device.id??'unallocated',verdict:'inconclusive',status:'blocked',cleanup:'unknown',model:noModel(),checks:[],artifacts:[],error:error instanceof Error?error.message:String(error)});
     }finally{try{await worker?.close();}finally{await reservation?.releaseUnclaimed();}}
   };
-  await Promise.allSettled(Array.from({length:Math.min(config.workers,jobs.length)},async()=>{while(cursor<jobs.length){const job=jobs[cursor++];if(job)await runJob(job);}}));
+  await Promise.allSettled(Array.from({length:Math.min(config.workers,jobs.length)},async()=>{while(cursor<jobs.length&&!signal?.aborted&&(!config.maxFailures||failures<config.maxFailures)){const job=jobs[cursor++];if(job){await runJob(job);failures+=finalSuiteAttempts(job.cases.map(c=>({attempts:tests.get(c.id)!.attempts.filter(a=>a.target===job.target.name)}))).filter(a=>a.verdict==='failed').length;}}}));
+  for(const job of jobs.slice(cursor))for(const c of job.cases)tests.get(c.id)!.attempts.push({target:job.target.name,platform:job.target.project.platform,deviceId:job.target.device.id??'unallocated',verdict:'blocked',status:'blocked',cleanup:'not_required',model:noModel(),checks:[],artifacts:[],error:signal?.aborted?'Suite cancelled before scheduling':'Suite maxFailures threshold reached before scheduling'});
   const testList=[...tests.values()],attempts=finalSuiteAttempts(testList),summary={total:attempts.length,passed:attempts.filter(a=>a.verdict==='passed').length,failed:attempts.filter(a=>a.verdict==='failed').length,inconclusive:attempts.filter(a=>!['passed','failed','skipped'].includes(a.verdict)).length,skipped:attempts.filter(a=>a.verdict==='skipped').length};
   const status=summary.failed?'failed':summary.inconclusive||!summary.total?'inconclusive':summary.skipped===summary.total?'skipped':'passed';
   const report=SuiteReportSchema.parse({schemaVersion:'vela-suite-report-1',sourceHash:bundle.hash,runner:{name:'vela',version:'1.0.0'},startedAt,finishedAt:new Date().toISOString(),status,exitCode:status==='passed'||status==='skipped'?0:status==='failed'?1:2,tests:testList,summary});
-  return{report,written:await writeReports(report,config.reporters,path.resolve(root,config.outputDir)),text:reportText(report)};
+  return{report,written:await writeReports(report,config.reporters,path.resolve(root,config.outputDir),{root,bundle}),text:reportText(report)};
 }

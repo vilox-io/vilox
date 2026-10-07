@@ -20,11 +20,13 @@ if(values['hdc-path'])process.env.VELA_HDC_PATH=path.resolve(values['hdc-path'])
 const parent=path.resolve(values.output??path.join(root,'output/verification-devices'));await mkdir(parent,{recursive:true});
 const output=await mkdtemp(path.join(parent,'run-')),store=new Store(path.join(output,'workspace'));
 // Scripted insight verifies the native execution contract, not model accuracy.
-const model={identity:{provider:'fixture',model:'grounding-contract',policyVersion:'1'},plan:async()=>{throw Error('Planner must not run');},decide:async()=>{throw Error('Actor must not run');},query:async input=>{
+const model={identity:{provider:'fixture',model:'grounding-contract',policyVersion:'1'},plan:async()=>{throw Error('Planner must not run');},decide:async()=>{throw Error('Actor must not run');},locate:async input=>{
  if(input.instruction.includes('fixture:ambiguous'))return{status:'ambiguous',reason:'Explicit ambiguity fixture'};
  const observation=input.observation,candidates=observation.elements.filter(element=>element.resourceId==='vela-counter'||element.description==='vela-counter');assert.equal(candidates.length,1);
  const [left,top,right,bottom]=candidates[0].bounds;
- return{status:'found',bounds:{x:left/observation.width,y:top/observation.height,width:(right-left)/observation.width,height:(bottom-top)/observation.height},reason:'Scripted native counter region'};
+ const bounds={x:left/observation.width,y:top/observation.height,width:(right-left)/observation.width,height:(bottom-top)/observation.height};
+ if(input.stage==='search'){const width=Math.max(.05,bounds.width),height=Math.max(.05,bounds.height);assert.ok(width*height<=.64);return{status:'search_area',bounds:{x:Math.min(bounds.x,1-width),y:Math.min(bounds.y,1-height),width,height},reason:'Scripted native counter search region'};}
+ return{status:'found',bounds,reason:'Scripted native counter region'};
 }};
 const service=new Service(store,{modelFactory:()=>model});await service.init();
 const evidence={output,targets,buildId:await runtimeIdentity(),model:{kind:'scripted-contract-fixture',qualityEvaluated:false},phases:[]};

@@ -43,4 +43,5 @@ export interface ModelTimeline {source:string;mode:'continuous'|'snapshot';start
 export interface TimelineQuerier {
   queryTimeline(input:{project:Pick<Project,'appId'|'platform'>;instruction:string;schema:Record<string,unknown>;observation:ModelObservation;timeline:ModelTimeline},signal?:AbortSignal):Promise<unknown>;
 }
-export type WrightModel = PlanningModel & ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier>;
+export interface GroundingModel {locate?(input:{project:Pick<Project,'appId'|'platform'>;instruction:string;stage:'search'|'precise';observation:ModelObservation},signal?:AbortSignal):Promise<unknown>}
+export type WrightModel = PlanningModel & ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier&GroundingModel>;

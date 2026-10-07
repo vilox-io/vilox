@@ -117,18 +117,41 @@ await test('grounding performs one insight call, refuses ambiguity and changed p
    const executor=new CaseExecutor(driver,new EvidenceCollector(store,name),new VerdictEngine(profile),spec,undefined,undefined,project,profile,model,async(_case,runtime)=>code(runtime));
    return executor.execute(CaseSchema.parse({id:'case',title:name,goal:name,mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}));
   };
-  const target=async(runtime:TestRuntime)=>{const result=await runtime.locate!({instruction:'Submit button'});await runtime.action('tap',{type:'tap_image',reference:result.reference,imageHash:result.imageHash,x:.3,y:.3,searchRadiusPx:0});};
+  const target=async(runtime:TestRuntime)=>{const result=await runtime.locate!({instruction:'Submit button',deep:false});await runtime.action('tap',{type:'tap_image',reference:result.reference,imageHash:result.imageHash,x:.3,y:.3,searchRadiusPx:0});};
   const noAssertion=await run('ground_no_assertion',target);assert.notEqual(noAssertion.verdict,'passed');assert.equal(actions.length,1);assert.equal(queries.length,1);assert.equal('history'in (queries[0] as any),false);
   status='ambiguous';const ambiguous=await run('ground_ambiguous',target);assert.notEqual(ambiguous.verdict,'passed');assert.equal(actions.length,1);
-  status='found';await run('ground_stale',async runtime=>{const result=await runtime.locate!({instruction:'Submit button'});image=encodePng(128,128,Buffer.alloc(128*128*4,0));await runtime.observe({screenshot:true});await runtime.action('tap',{type:'tap_image',reference:result.reference,imageHash:result.imageHash,x:.3,y:.3,searchRadiusPx:0});});assert.equal(actions.length,1);
+  status='found';await run('ground_stale',async runtime=>{const result=await runtime.locate!({instruction:'Submit button',deep:false});image=encodePng(128,128,Buffer.alloc(128*128*4,0));await runtime.observe({screenshot:true});await runtime.action('tap',{type:'tap_image',reference:result.reference,imageHash:result.imageHash,x:.3,y:.3,searchRadiusPx:0});});assert.equal(actions.length,1);
   image=baseline;status='found';const comparison=await run('ground_compare',async runtime=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:5000},soft:false});});assert.equal(comparison.verdict,'passed');
-  status='ambiguous';const caught=await run('ground_caught',async runtime=>{try{await runtime.locate!({instruction:'ambiguous'});}catch{}await runtime.assertValue!({description:'Expected refusal',verdict:'passed',actual:'rejected',expected:'rejected',reason:'Verified refusal',soft:false});});assert.equal(caught.codeCleanup,'complete');assert.equal(caught.verdict,'blocked');
+  status='ambiguous';const caught=await run('ground_caught',async runtime=>{try{await runtime.locate!({instruction:'ambiguous',deep:false});}catch{}await runtime.assertValue!({description:'Expected refusal',verdict:'passed',actual:'rejected',expected:'rejected',reason:'Verified refusal',soft:false});});assert.equal(caught.codeCleanup,'complete');assert.equal(caught.verdict,'blocked');
   let transitions=0;const nativeObserve=driver.observe.bind(driver);
   driver.observe=async options=>{if(++transitions===2)throw new ObservationUnavailableError('Tree changed during native screenshot capture');return nativeObserve(options);};
   status='found';const settled=await run('ground_transition',async runtime=>{await target(runtime);await runtime.assertValue!({description:'One guarded action',verdict:'passed',actual:'completed',expected:'completed',reason:'Fresh native pixels after a completed transition read',soft:false});});
   assert.equal(settled.verdict,'passed');assert.equal(queries.length,5);assert.equal(actions.length,2);assert.ok((await store.events('ground_transition')).some(event=>event.type==='observation_unavailable'));
   const events=await store.events('ground_compare');assert.ok(events.some(event=>event.type==='screenshot_comparison'&&(event.data as any).baselineHash===hash(baseline)));
   const file=events.find(event=>event.type==='screenshot_comparison')!.data as any;assert.equal(hash(Buffer.from(await store.readArtifact(file.baseline))),hash(baseline));
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('visual adapters map declared axes, pixel scales, resizing and padding without accepting extra actions',async()=>{
+ const {prepareVisionImage,decodeVisionTarget}=await import('../vision-adapter.js'),{VisionAdapterSchema}=await import('@vela/wright');
+ const png=encodePng(4,2,Buffer.alloc(4*2*4,255)),frame:any={id:'image',appId,width:4,height:2,at:new Date().toISOString(),elements:[],omittedElements:0,truncatedFields:0,treeComplete:true,screenshot:png.toString('base64')};
+ const qwen=prepareVisionImage(frame,VisionAdapterSchema.parse({family:'qwen-vl',coordinates:'normalized-1000',order:'yx',output:'coordinates-json',image:{maxEdge:64,padToMultiple:4}}));
+ const full=decodeVisionTarget(JSON.stringify({status:'found',coordinates:[0,0,500,1000],reason:'content'}),qwen);assert.equal(full.status,'found');if(full.status==='found')assert.deepEqual(full.bounds,{x:0,y:0,width:1,height:1});
+ assert.throws(()=>decodeVisionTarget(JSON.stringify({status:'found',coordinates:[500,0,1000,1000],reason:'padding'}),qwen),/outside image content/);
+ const tars=prepareVisionImage(frame,VisionAdapterSchema.parse({family:'ui-tars',coordinates:'pixels',output:'ui-tars-text'}));const point=decodeVisionTarget("click(start_box='(2,1)')",tars);assert.equal(point.status,'found');if(point.status==='found')assert.deepEqual(point.bounds,{x:.375,y:.25,width:.25,height:.5});
+ assert.throws(()=>decodeVisionTarget("click(start_box='(2,1)'); click(start_box='(3,1)')",tars),/exactly one/);
+ const retina=prepareVisionImage({...frame,screenshot:encodePng(8,4,Buffer.alloc(8*4*4,255)).toString('base64')},tars.adapter),nativePoint=decodeVisionTarget("click(start_box='(4,2)')",retina);assert.equal(nativePoint.status,'found');if(nativePoint.status==='found'){assert.equal(nativePoint.bounds.width*frame.width,1);assert.equal(nativePoint.bounds.height*frame.height,1);}
+});
+
+await test('deep grounding searches before precision, maps cropped geometry back, and freezes the original image identity',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-deep-grounding-'));
+ try{
+  const store=new Store(root);await store.init();const profile=new WrightCorePolicy(),project=ProjectSchema.parse({id:'deep',name:'Deep',platform:'android',appId,updatedAt:new Date().toISOString()}),calls:any[]=[];
+  const driver={device,launch:async()=>{},observe:async()=>observation({screenshot:baseline.toString('base64')}),act:async()=>{throw Error('Locate must not dispatch');}} as unknown as Driver;
+  const model={decide:async()=>{throw Error('Actor must not run');},locate:async(input:any)=>{calls.push(input);return input.stage==='search'?{status:'search_area',bounds:{x:.25,y:.25,width:.5,height:.5},reason:'bounded area'}:{status:'found',bounds:{x:.25,y:.25,width:.5,height:.5},reason:'precise target'};}};
+  const spec=RunSpecSchema.parse({id:'deep_run',projectId:project.id,planId:'plan',deviceId:device.id,caseIds:['case'],appId,platform:'android',createdAt:new Date().toISOString()});let target:any;
+  const executor=new CaseExecutor(driver,new EvidenceCollector(store,'deep_run'),new VerdictEngine(profile),spec,undefined,undefined,project,profile,model,async(_case,runtime)=>{target=await runtime.locate!({instruction:'one target',maxModelCalls:2});await runtime.assertValue!({description:'Independent code expectation',verdict:'passed',actual:'bound',expected:'bound',reason:'Checked precise crop transform',soft:false});});
+  const result=await executor.execute(CaseSchema.parse({id:'case',title:'deep',goal:'deep',mode:'code',source:{file:'deep.mjs',line:1,column:1},steps:[],checks:[]}));assert.equal(result.verdict,'passed');assert.equal(calls.length,2);assert.equal(calls[1].observation.screenshotWidth,64);assert.equal(calls[1].observation.visualFrame.depth,1);assert.deepEqual(target.bounds,{x:.375,y:.375,width:.25,height:.25});assert.equal(target.imageHash,hash(baseline));assert.equal(calls[1].observation.treeComplete,false);
  }finally{await rm(root,{recursive:true,force:true});}
 });
 

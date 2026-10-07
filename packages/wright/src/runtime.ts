@@ -3,6 +3,7 @@ import {z} from 'zod';
 import {ExecutionBudget,BudgetExceededError} from './budget.js';
 import {UnknownActionOutcomeError} from '@vela/device/integration';
 import {
+  diagnosticOperation,EnvironmentTransaction,WebViewTargets,parseWebViewResult,
   ActionRejectedError,
   TargetChangedError,
   DeviceOperationSchema,deviceOperation,isReadOnlyDeviceOperation,
@@ -19,6 +20,7 @@ import {
 } from '@vela/device/integration';
 import type {Action, Device, Element, Observation} from '@vela/device/protocol';
 import {
+  PlannedWebViewAction,
   CaseSchema,
   CheckSchema,
   ExplorationDecisionSchema,
@@ -54,12 +56,12 @@ import type {ExplorationModel,PlanningModel,ModelTimelineFrame} from './model.js
 import type {TestProfile} from './profile.js';
 import {locateObservation,locatorNeedsCompleteTree,waitForLocators,waitForLocatorState,reusableLocatorObservation,LocatorScopeMissingError,type LocatorExpression} from './locator.js';
 import {ScreenshotAssertionSchema,compareScreenshots} from './screenshot.js';
-import {GroundingRequestSchema,GroundingDecisionSchema,GroundedTargetSchema} from './grounding.js';
+import {GroundingRequestSchema,GroundingDecisionSchema,GroundingSearchDecisionSchema,GroundedTargetSchema} from './grounding.js';
 import {actionScroll,scrollAdjustment,scrollContainer,scrollTargetVisible} from './scroll.js';
 import {SecretLedger} from './secrecy.js';
 import {focusedModelObservation,modelObservation,resolveFocusedVisualAction,type ModelObservation} from './observation.js';
-import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type ObservationQuerier,type ObservationReviewer,type TimelineQuerier} from './model.js';
-import {CodeExecutionError,AuthoredAssertionSchema,TimelineQueryRequestSchema,withAbort,type CodeExecutor} from './execution.js';
+import {GoalPlanSchema,type GoalPlan,ObservationReviewSchema,type GroundingModel,type ObservationQuerier,type ObservationReviewer,type TimelineQuerier} from './model.js';
+import {CodeExecutionError,RegisteredActionEventSchema,AuthoredAssertionSchema,TimelineQueryRequestSchema,withAbort,type CodeExecutor} from './execution.js';
 import {AgentProgressGuard,AgentTraceIndexSchema,AgentTraceSchema,agentTraceFamilyId,agentTraceId,observationFingerprint,traceAction,type AgentTrace} from './agent.js';
 import {captureTimeline,type CapturedTimeline} from './timeline.js';
 
@@ -101,6 +103,20 @@ export class CaseTrafficScope implements TrafficProvider {
   }
 }
 
+/** Serial groups are atomic scheduling units; their frozen declaration order is authoritative. */
+export function orderTestCases(selected:readonly TestCase[],complete:readonly TestCase[]=selected){
+ const selectedIds=new Set(selected.map(c=>c.id)),units=new Map<string,TestCase[]>(),completed=new Set<string>(),ordered:TestCase[]=[];
+ for(const c of selected){for(const dep of c.dependsOn){if(dep===c.id)throw new Error(`Case ${c.id} cannot depend on itself`);if(!selectedIds.has(dep))throw new Error(`Case ${c.id} requires selected dependency ${dep}`);}const key=c.execution?.serialGroup?'serial:'+c.execution.serialGroup:'case:'+c.id;const members=units.get(key)??[];members.push(c);units.set(key,members);}
+ for(const [key,members] of units)if(key.startsWith('serial:')){
+  const declaration=complete.filter(c=>c.execution?.serialGroup===members[0]!.execution!.serialGroup);if(declaration.length!==members.length)throw new Error('A serial group must be selected as a complete unit');
+  const positions=new Map(declaration.map((c,i)=>[c.id,i]));members.sort((a,b)=>positions.get(a.id)!-positions.get(b.id)!);
+  for(const [index,c] of members.entries())for(const dep of c.dependsOn)if(positions.has(dep)&&positions.get(dep)!>=index)throw new Error('Serial dependencies must follow frozen declaration order');
+ }
+ const pending=new Map([...units].map(([key,members])=>{const ids=new Set(members.map(c=>c.id));return[key,{members,dependencies:members.flatMap(c=>c.dependsOn).filter(dep=>!ids.has(dep))}] as const;}));
+ while(pending.size){const ready=[...pending].filter(([,unit])=>unit.dependencies.every(dep=>completed.has(dep)));if(!ready.length)throw new Error('Selected case dependencies cannot be scheduled as atomic units');for(const [key,unit] of ready){ordered.push(...unit.members);for(const c of unit.members)completed.add(c.id);pending.delete(key);}}
+ return ordered;
+}
+
 export class FixtureCompiler {
   constructor(private readonly profile: TestProfile) {}
   compile(project: Project, plan: TestPlan, caseIds: string[], scenario?: Scenario) {
@@ -112,10 +128,7 @@ export class FixtureCompiler {
       return testCase;
     });
     if (new Set(caseIds).size !== caseIds.length) throw new Error('RunSpec contains duplicate case IDs');
-    const selectedIds=new Set(selected.map(testCase=>testCase.id));
-    for(const testCase of selected)for(const dependency of testCase.dependsOn)if(!selectedIds.has(dependency))throw new Error(`Case ${testCase.id} requires selected dependency ${dependency}`);
-    const ordered:TestCase[]=[],pending=new Map(selected.map(testCase=>[testCase.id,testCase]));
-    while(pending.size){const ready=[...pending.values()].filter(testCase=>testCase.dependsOn.every(dependency=>ordered.some(item=>item.id===dependency)));if(!ready.length)throw new Error('Selected case dependencies cannot be scheduled');for(const testCase of ready){ordered.push(testCase);pending.delete(testCase.id);}}
+    const ordered=orderTestCases(selected,plan.cases);
     if (!scenario) {
       if (selected.some(testCase => testCase.checks.some(check => check.requiresMock || check.ruleRef === 'scenario'))) throw new Error('Selected cases require a frozen fixture scenario');
       return ordered.map(testCase => CaseSchema.parse({...testCase, checks: this.profile.bindChecks(testCase.checks, undefined)}));
@@ -284,6 +297,7 @@ class AssertionFailure extends Error {
 }
 export class CaseExecutor {
   private actions = 0;
+  private nativeCompleted = 0;
   private caseId = '';
   private actionUnknown=false;
   private caseBudget?:ExecutionBudget;
@@ -297,7 +311,7 @@ export class CaseExecutor {
     private readonly secretResolver: (name:string)=>string|undefined = () => undefined,
     private readonly project?:Project,
     private readonly profile?:TestProfile,
-    private readonly agentModel?:ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier>,
+    private readonly agentModel?:ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier&GroundingModel>,
     private readonly executeCode?:CodeExecutor,
     private readonly runSignal:AbortSignal=new AbortController().signal,
     private environmentHash?:string,
@@ -437,6 +451,7 @@ export class CaseExecutor {
       this.assertBudget(deadline);dispatched=true;
       await withAbort(this.driver.act(action, observed),this.signal);
       this.actions++;
+      this.nativeCompleted++;
       await this.collector.action('action_completed', {intentId: intent.id, caseStepId: step.id, actionType: action.type});
     } catch (error) {
       const rejected = !dispatched||error instanceof ActionRejectedError;
@@ -503,35 +518,7 @@ export class CaseExecutor {
     if (action.type === 'observe') return this.observe({screenshot: action.screenshot, tree: action.tree});
     if(action.type==='agent')return this.performAgent(step as TestStep&{action:Extract<StepAction,{type:'agent'}>},current,deadline);
 
-    if (action.type === 'webview') {
-      if (!this.driver.webview) throw new ActionRejectedError('Selected platform does not expose a WebView channel');
-      const mutating = action.action.type === 'click' || action.action.type === 'fill';
-      if (mutating) this.assertBudget(deadline);
-      const intent = await this.collector.action('webview_intent', {caseStepId: step.id, action: action.action});
-      let mutationCall = false;
-      try {
-        const plannedAction = action.action;
-        let resolved: any = plannedAction;
-        if (plannedAction.type !== 'list') {
-          const catalog: any = await withAbort(this.driver.webview(this.spec.appId, {type: 'list'}),this.signal);
-          const matches = Array.isArray(catalog?.targets) ? catalog.targets.filter((target: any) => target?.url === plannedAction.targetUrl) : [];
-          if (matches.length !== 1 || typeof matches[0]?.id !== 'string') throw new ActionRejectedError('WebView target URL is missing or ambiguous; no mutation dispatched');
-          const {targetUrl: _targetUrl, ...planned} = plannedAction;
-          resolved = {...planned, targetId: matches[0].id};
-          mutationCall = mutating;
-        }
-        this.signal.throwIfAborted();
-        const result = await withAbort(this.driver.webview(this.spec.appId, resolved),this.signal);
-        if (mutating) this.actions++;
-        await this.collector.action('webview_completed', {intentId: intent.id, caseStepId: step.id, actionType: action.action.type, result});
-      } catch (error) {
-        const rejected = error instanceof ActionRejectedError;
-        await this.collector.action('webview_failed', {intentId: intent.id, caseStepId: step.id, actionType: action.action.type, dispatched: rejected || !mutationCall ? false : 'unknown', error: error instanceof Error ? error.message : String(error)});
-        if (mutationCall && !rejected) {this.actionUnknown=true;throw new UnknownActionOutcomeError(error instanceof Error ? error.message : String(error), {cause: error});}
-        throw error;
-      }
-      return mutating || !current ? this.observe({screenshot: true, tree: true}) : current;
-    }
+    if (action.type === 'webview') {await this.executeWebView(action.action,step.id,deadline);return action.action.type==='click'||action.action.type==='fill'||!current?this.observe({screenshot:true,tree:true}):current;}
 
     if(action.type==='scroll_to'){
       const end=Date.now()+Math.min(action.timeoutMs,Math.max(0,deadline-Date.now())),completeTree=locatorNeedsCompleteTree(action.selector)||Boolean(action.container&&locatorNeedsCompleteTree(action.container));let observation=reusableLocatorObservation(current,{appId:this.spec.appId,completeTree})?current:undefined;
@@ -717,6 +704,36 @@ export class CaseExecutor {
     return{results,observation:current};
   }
 
+  private async executeWebView(raw:unknown,stepId:string,deadline:number){
+    const action=PlannedWebViewAction.parse(raw);
+    if(!this.driver.webview)throw new ActionRejectedError('Selected platform does not expose a DOM backend');
+    const mutating=action.type==='click'||action.type==='fill',end=Math.min(deadline,Date.now()+(action.type==='list'?0:action.timeoutMs??5000));
+    if(mutating)this.assertBudget(deadline);
+    const intent=await this.collector.action('webview_intent',{caseId:this.caseId,caseStepId:stepId,action});let mutationCall=false;
+    const budget=new ExecutionBudget('DOM operation',action.type==='list'||action.timeoutMs===0?undefined:Math.max(0,end-Date.now()),this.signal);
+    try{
+      for(;;){
+        budget.check();if(Date.now()>=deadline)throw new ActionRejectedError('DOM operation deadline reached');
+        let resolved:any=action;
+        if(action.type!=='list'){
+          const catalog=WebViewTargets.parse(await withAbort(this.driver.webview(this.spec.appId,{type:'list'}),budget.signal)),matches=catalog.targets.filter(target=>target.url===action.targetUrl);
+          budget.check();
+          if(!matches.length&&!action.expectedDocumentId&&Date.now()<end){await pause(Math.min(100,end-Date.now()),undefined,{signal:budget.signal});continue;}
+          if(matches.length!==1)throw new ActionRejectedError('WebView target URL is missing or ambiguous; no mutation dispatched');
+          const {targetUrl:_targetUrl,...planned}=action;delete (planned as any).timeoutMs;resolved={...planned,targetId:matches[0]!.id,...(action.timeoutMs!==0?{timeoutMs:Math.max(1,end-Date.now())}:{})};
+        }
+        try{
+          mutationCall=mutating;const result=parseWebViewResult(resolved,await withAbort(this.driver.webview(this.spec.appId,resolved),budget.signal));
+          if(mutating){this.actions++;this.nativeCompleted++;}
+          await this.collector.action('webview_completed',{intentId:intent.id,caseId:this.caseId,caseStepId:stepId,actionType:action.type,result});return result;
+        }catch(error){
+          if(error instanceof ActionRejectedError&&mutating&&Date.now()<end&&/Target (?:not actionable|covered|missing or ambiguous|changed)/.test(error.message)){mutationCall=false;await pause(Math.min(100,end-Date.now()),undefined,{signal:budget.signal});continue;}throw error;
+        }
+      }
+    }catch(error){const rejected=error instanceof ActionRejectedError;await this.collector.action('webview_failed',{intentId:intent.id,caseId:this.caseId,caseStepId:stepId,actionType:action.type,dispatched:rejected||!mutationCall?false:'unknown',error:String(error)});if(mutationCall&&!rejected){this.actionUnknown=true;throw new UnknownActionOutcomeError(String(error),{cause:error});}throw error;}finally{budget.close();}
+  }
+
+  private readonly startedSerialGroups=new Set<string>();
   async execute(testCase: TestCase, scenario?: Scenario, deadline = Date.now() + this.spec.caseTimeoutMs): Promise<CaseResult> {
     if (testCase.preconditions.length || testCase.unresolved.length) return {
       caseId: testCase.id,
@@ -726,14 +743,15 @@ export class CaseExecutor {
       checks: [],
       error: [...testCase.preconditions, ...testCase.unresolved].join('; '),
     };
-    this.caseId=testCase.id;this.actions=0;this.caseBudget=new ExecutionBudget('case '+testCase.id,Math.max(0,deadline-Date.now()),this.runSignal);const checkResults = new Map<string, CheckResult>();
+    this.caseId=testCase.id;this.actions=0;this.nativeCompleted=0;this.caseBudget=new ExecutionBudget('case '+testCase.id,Math.max(0,deadline-Date.now()),this.runSignal);const checkResults = new Map<string, CheckResult>();
     let current: Observation | undefined;let codeStarted=false,codeCompleted=false;
     try {
       if(this.traffic?.beginCase)await withAbort(this.traffic.beginCase(),this.signal);
-      current = await this.start(deadline, this.spec.restartApp, testCase.id);
+      current = await this.start(deadline, this.spec.restartApp&&(!testCase.execution?.serialGroup||!this.startedSerialGroups.has(testCase.execution.serialGroup)), testCase.id);
+      if(testCase.execution?.serialGroup)this.startedSerialGroups.add(testCase.execution.serialGroup);
       if(testCase.mode==='code'){
         if(!this.executeCode)throw new ActionRejectedError('Code tests must be run from their source through vela test');
-        let sequence=0,active=true,tail=Promise.resolve();const operationErrors:unknown[]=[];
+        let sequence=0,active=true,tail=Promise.resolve();const registered=new Map<string,{nativeCompleted:number}>();const operationErrors:unknown[]=[];
         const queued=<T>(operation:()=>Promise<T>):Promise<T>=>{
           if(!active)return Promise.reject(new ActionRejectedError('Test attempt has ended'));
           const result=tail.then(operation).catch(async error=>{
@@ -768,21 +786,31 @@ export class CaseExecutor {
             }),
             locate:input=>queued(async()=>{
               const request=GroundingRequestSchema.parse(input);
-              if(!this.agentModel?.query||!this.project)throw new ActionRejectedError('Visual locating requires an explicitly configured insight model');
+              if((!this.agentModel?.query&&!this.agentModel?.locate)||!this.project)throw new ActionRejectedError('Visual locating requires an explicitly configured insight model');
               if(!this.collector.secrets.pixelsAllowed)throw new ActionRejectedError('Visual locating is unavailable after secret input');
               current=await this.observe({screenshot:true,tree:true});
               if(current.appId!==this.project.appId||!current.screenshot)throw new ActionRejectedError('Visual locating requires current target-App pixels');
-              const observation=modelObservation(current,true),anchor=this.collector.screenshots[current.id];if(!anchor||!observation.imageHash)throw new ActionRejectedError('Visual locating screenshot evidence is missing');
-              const started=performance.now(),identity=this.agentModel.identities?.insight??this.agentModel.identity;
-              await this.collector.action('model_call_started',{role:'insight',purpose:'locate',caseId:testCase.id,identity,instruction:request.instruction,observationId:current.id});
-              let result:z.infer<typeof GroundingDecisionSchema>;
-              try{
-                result=GroundingDecisionSchema.parse(this.collector.secrets.redact(await withAbort(this.agentModel.query(this.collector.secrets.modelInput({project:{appId:this.project.appId,platform:this.project.platform},instruction:`Locate exactly one visible target matching this instruction in the current screenshot: ${request.instruction}. Return not_found if missing or ambiguous if more than one target fits. For found, return its tight normalized bounds relative to the full screenshot. Do not perform actions or infer test success.`,schema:z.toJSONSchema(GroundingDecisionSchema),observation}),this.signal),this.signal)));this.signal.throwIfAborted();
-                await this.collector.action('model_call_completed',{role:'insight',purpose:'locate',caseId:testCase.id,identity,durationMs:performance.now()-started,...this.agentModel.telemetry?.(),result});
-              }catch(error){await this.collector.action('model_call_failed',{role:'insight',purpose:'locate',caseId:testCase.id,identity,durationMs:performance.now()-started,error:error instanceof Error?error.message:String(error)});throw error;}
-              if(result.status!=='found')throw new ActionRejectedError(`Visual target ${result.status}: ${result.reason}`);
-              if(result.bounds.width*current.width<1||result.bounds.height*current.height<1)throw new ActionRejectedError('Visual target region is smaller than one native pixel');
-              return GroundedTargetSchema.parse({observationId:current.id,appId:current.appId,imageHash:anchor.sha256,reference:anchor.path,bounds:result.bounds,reason:result.reason});
+              let presented=modelObservation(current,true);const anchor=this.collector.screenshots[current.id];if(!anchor||!presented.imageHash)throw new ActionRejectedError('Visual locating screenshot evidence is missing');
+              const stages:('search'|'precise')[]=request.deep?['search','precise']:['precise'];let result:z.infer<typeof GroundingDecisionSchema>|undefined,calls=0;
+              for(const stage of stages){
+                if(++calls>request.maxModelCalls)throw new ActionRejectedError('Grounding exhausted its model budget');
+                const started=performance.now(),identity=this.agentModel.identities?.insight??this.agentModel.identity;
+                await this.collector.action('model_call_started',{role:'insight',purpose:'locate',stage,caseId:testCase.id,identity,instruction:request.instruction,observationId:current.id,imageHash:presented.imageHash});
+                let completed=false;
+                try{
+                  const schema=stage==='search'?GroundingSearchDecisionSchema:GroundingDecisionSchema;
+                  const modelInput={project:{appId:this.project.appId,platform:this.project.platform},instruction:request.instruction,observation:presented};
+                  const decision=schema.parse(this.collector.secrets.redact(await withAbort(this.agentModel.locate?this.agentModel.locate({...modelInput,stage},this.signal):this.agentModel.query!({...modelInput,instruction:stage==='search'?`Find a bounded search area for exactly one visible target: ${request.instruction}. Return search_area, not_found or ambiguous. The area must have both dimensions at least 5% and at most 64% image area. Do not return a final target.`:`Precisely locate exactly one visible target: ${request.instruction}. Return tight normalized bounds in this supplied image. Do not infer test success.`,schema:z.toJSONSchema(schema)},this.signal),this.signal)));this.signal.throwIfAborted();
+                  await this.collector.action('model_call_completed',{role:'insight',purpose:'locate',stage,caseId:testCase.id,identity,durationMs:performance.now()-started,...this.agentModel.telemetry?.(),result:decision});completed=true;
+                  if(decision.status==='not_found'||decision.status==='ambiguous')throw new ActionRejectedError(`Visual target ${decision.status}: ${decision.reason}`);
+                  if(decision.status==='search_area'){presented=await focusedModelObservation(current,presented,{status:'focus',observationId:current.id,imageHash:presented.imageHash!,region:decision.bounds,reason:decision.reason},true);await this.collector.visualFocus(current.id,presented);}
+                  else result=decision;
+                }catch(error){if(!completed)await this.collector.action('model_call_failed',{role:'insight',purpose:'locate',stage,caseId:testCase.id,identity,durationMs:performance.now()-started,error:String(error)});throw error;}
+              }
+              if(!result||result.status!=='found')throw new ActionRejectedError('Grounding did not produce a precise target');
+              const rect=presented.visualFrame?.rect??{x:0,y:0,width:1,height:1},bounds={x:rect.x+result.bounds.x*rect.width,y:rect.y+result.bounds.y*rect.height,width:result.bounds.width*rect.width,height:result.bounds.height*rect.height};
+              if(bounds.width*current.width<1-1e-6||bounds.height*current.height<1-1e-6)throw new ActionRejectedError('Visual target region is smaller than one native coordinate unit');
+              return GroundedTargetSchema.parse({observationId:current.id,appId:current.appId,imageHash:anchor.sha256,reference:anchor.path,bounds,reason:result.reason});
             }),
             watch:input=>queued(async()=>{
               const request=TimelineQueryRequestSchema.parse(input);if(JSON.stringify(request.schema).length>32768)throw new ActionRejectedError('Temporal observation schema exceeds 32 KiB');
@@ -805,14 +833,21 @@ export class CaseExecutor {
               await this.collector.action('check_completed',{caseId:testCase.id,result});
               if(!request.soft&&result.verdict!=='passed')throw new AssertionFailure(result);
             }),
+            registeredActionEvent:raw=>queued(async()=>{
+              const event=RegisteredActionEventSchema.parse(raw);if(JSON.stringify(event).length>65536)throw new ActionRejectedError('Registered action evidence exceeds 64 KiB');if(event.phase==='started'){if(registered.size)throw new ActionRejectedError('Registered actions cannot overlap; await each invocation');registered.set(event.id,{nativeCompleted:this.nativeCompleted});}
+              else if(!registered.has(event.id))throw new ActionRejectedError('Registered action has no owned invocation');
+              const dispatch=event.phase==='started'?'not_dispatched':this.actionUnknown?'unknown':this.nativeCompleted>registered.get(event.id)!.nativeCompleted?'completed':'not_dispatched';
+              await this.collector.action('registered_action_'+event.phase,{caseId:testCase.id,...event,dispatch});if(event.phase!=='started')registered.delete(event.id);
+            }),
+            webview:input=>queued(()=>this.executeWebView(input,`step_${++sequence}`,deadline)),
             deviceOperation:input=>queued(async()=>{
-              const request=DeviceOperationSchema.parse({...input,deviceId:this.driver.device.id}),readOnly=isReadOnlyDeviceOperation(request);
+              const request=DeviceOperationSchema.parse({...input,deviceId:this.driver.device.id});if(request.operation==='appData.reset'&&request.appId!==this.spec.appId)throw new ActionRejectedError('Data reset is restricted to the selected test App');const readOnly=isReadOnlyDeviceOperation(request);
               if(this.signal.aborted||Date.now()>=deadline)throw new ActionRejectedError('Native operation deadline reached or cancelled');
               if(!readOnly)this.assertBudget(deadline);
               const safe=request.operation==='clipboard.write'?{...request,text:'[WITHHELD]'}:request;
               await this.collector.action('device_operation_intent',{caseId:testCase.id,request:safe});
-              try{const result=await withAbort(deviceOperation(this.driver.device,this.driver,request,this.signal),this.signal);
-                if(!readOnly){this.actions++;current=undefined;this.environmentHash=undefined;}
+              try{const result=await withAbort(deviceOperation(this.driver.device,this.driver,request,this.signal,this.workerOwnership),this.signal);
+                if(!readOnly){this.actions++;if((result as {changed?:boolean}|undefined)?.changed!==false)this.nativeCompleted++;current=undefined;this.environmentHash=undefined;}
                 await this.collector.action('device_operation_completed',{caseId:testCase.id,operation:request.operation,result:request.operation==='clipboard.read'?{text:'[WITHHELD]'}:result});return result;
               }catch(error){if(error instanceof UnknownActionOutcomeError||!readOnly&&this.signal.aborted)this.actionUnknown=true;await this.collector.action('device_operation_failed',{caseId:testCase.id,operation:request.operation,error:error instanceof Error?error.message:String(error)});throw error;}
             }),
@@ -824,7 +859,7 @@ export class CaseExecutor {
               await this.collector.action('check_completed',{caseId:testCase.id,result});
               if(options?.soft!==true&&result.verdict!=='passed')throw new AssertionFailure(result);
             }),
-          });codeCompleted=true;
+          });if(registered.size)throw new CodeExecutionError('A registered action did not finish','unknown');codeCompleted=true;
         }finally{active=false;await tail;}
         if(this.actionUnknown)throw new UnknownActionOutcomeError('An action in this attempt has an unknown outcome');
         if(operationErrors.length)throw operationErrors[0];
@@ -901,7 +936,7 @@ export interface RunCoordinatorOptions {
   reportBuilder?: ReportBuilder;
   trafficFactory?: (store: ArtifactStore, attemptId: string, device: Device, driver: Driver, project: Project, scenario?: Scenario) => TrafficProvider|undefined;
   secretResolver?: (name:string,project:Project)=>string|undefined;
-  model?: ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier>;
+  model?: ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier&GroundingModel>;
 }
 
 export class RunCoordinator {
@@ -913,7 +948,7 @@ export class RunCoordinator {
   private readonly reportBuilder: ReportBuilder;
   private readonly trafficFactory?: RunCoordinatorOptions['trafficFactory'];
   private readonly secretResolver: NonNullable<RunCoordinatorOptions['secretResolver']>;
-  private readonly model?:ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier>;
+  private readonly model?:ExplorationModel & Partial<ObservationReviewer&ObservationQuerier&TimelineQuerier&GroundingModel>;
   private readonly executeCode?:CodeExecutor;
   private readonly signal:AbortSignal;
   private readonly onCleanupFailure?:RunCoordinatorOptions['onCleanupFailure'];
@@ -993,6 +1028,7 @@ export class RunCoordinator {
       driver=owner!.trackedDriver;
       await phase('setup',spec.setupTimeoutMs,async budget=>{
       if(driver!.prepare)await budget.step(()=>driver!.prepare!());
+      if(spec.environment){const environment=new EnvironmentTransaction(selected,owner!.driver);await owner!.addCleanup('environment',async()=>{try{const restored=await environment.close();await collector.action('environment_restored',restored);}catch(error){await collector.action('environment_restore_failed',{error:String(error)});throw error;}},attempt.id);const prepared=await budget.step(()=>owner!.run(()=>environment.apply(spec.environment!,budget.signal)));await collector.action('environment_prepared',prepared);}
       if (driver!.appIdentity) {
         const identity = await budget.step(()=>driver!.appIdentity!(spec.appId, {strong: true}));appIdentity=identity;
         await this.store.event(attempt.id, 'app_identity', identity);
@@ -1016,18 +1052,28 @@ export class RunCoordinator {
       const caseTraffic=traffic?new CaseTrafficScope({start:()=>traffic!.start(),snapshot:()=>owner!.run(()=>traffic!.snapshot()),close:()=>traffic!.close()}):undefined;
       const executor = new CaseExecutor(driver, collector, this.verdictEngine, spec, caseTraffic,name=>this.secretResolver(name,project),project,this.profile,this.model,this.executeCode,signal,this.environmentSignature&&appIdentity&&verifiedAppContent(appIdentity)?digest({host:this.environmentSignature,app:appIdentity,device:{platform:selected.platform,kind:selected.kind,os:selected.osVersion,model:selected.model},source:plan.sourceHash,networkRoute:project.networkRoute??null,scenario:scenario?digest(scenario):null,model:{default:project.model??null,roles:project.modelRoles??null},policy:this.profile.planningInstructions(project)}):undefined,owner!.ownership);
       const deadline = Infinity; // The outer signal owns the optional suite deadline, including setup.
+      const serialFailures=new Set<string>();
       for (const [index, testCase] of cases.entries()) {
+        if(testCase.execution?.serialGroup&&serialFailures.has(testCase.execution.serialGroup)){attempt.results.push({caseId:testCase.id,scenarioId:scenario?.id??null,status:'blocked',verdict:'blocked',checks:[],error:'An earlier test in this serial group did not pass'});continue;}
         if (signal.aborted||Date.now() >= deadline) {
           attempt.results.push({caseId: testCase.id, scenarioId: scenario?.id ?? null, status: 'blocked', verdict: 'blocked', checks: [], error: signal.aborted?'Run cancelled':'Run timeout reached'});
           continue;
         }
         const unmet=testCase.dependsOn.filter(dependency=>attempt.results.find(result=>result.caseId===dependency)?.verdict!=='passed');
         if(unmet.length){attempt.results.push({caseId:testCase.id,scenarioId:scenario?.id??null,status:'blocked',verdict:'blocked',checks:[],error:`Dependencies did not pass: ${unmet.join(', ')}`});continue;}
-        const caseDeadline=spec.caseTimeoutMs?Math.min(deadline,Date.now()+spec.caseTimeoutMs):deadline;
+        const caseDeadline=Math.min(deadline,Date.now()+(testCase.execution?.timeoutMs??spec.caseTimeoutMs));
         await collector.action('case_started',{caseId:testCase.id,title:testCase.title});
         const result = await executor.execute(testCase, scenario, caseDeadline);
         await collector.action('case_completed',{caseId:testCase.id,verdict:result.verdict,codeCleanup:result.codeCleanup});
         attempt.results.push(result);
+        if(spec.diagnostics){const diagnosticSignal=AbortSignal.any([signal,AbortSignal.timeout(15000)]),until=new Date().toISOString();
+          for(const request of [...(spec.diagnostics.performance?[{operation:'perf.sample' as const,metric:'memory' as const}]:[]),...(spec.diagnostics.crashes&&result.verdict!=='passed'?[{operation:'crashes.list' as const,since:attempt.startedAt,until}]:[])])try{
+            if(owner!.pendingWork>0||result.outcome==='action_unknown'||testCase.mode==='code'&&result.codeCleanup!=='complete')throw new ActionRejectedError('Native ownership is unsettled; no diagnostic dispatched');
+            diagnosticSignal.throwIfAborted();
+            const data=await withAbort(owner!.run(()=>diagnosticOperation(selected,owner!.driver,{...request,deviceId:selected.id,appId:spec.appId},diagnosticSignal,owner!.ownership)),diagnosticSignal);await collector.action('native_diagnostic',{caseId:testCase.id,...data});
+          }catch(error){await collector.action('native_diagnostic_unavailable',{caseId:testCase.id,operation:request.operation,error:String(error)});}
+        }
+        if(testCase.execution?.serialGroup&&result.verdict!=='passed')serialFailures.add(testCase.execution.serialGroup);
         if (owner!.pendingWork>0||result.outcome === 'action_unknown'||testCase.mode==='code'&&result.codeCleanup!=='complete') {
           const reason=owner!.pendingWork>0?'Previous native work has not settled':result.outcome==='action_unknown'?'A previous device action has an unknown outcome':'Previous test code cleanup did not complete';
           for (const remaining of cases.slice(index + 1)) attempt.results.push({caseId: remaining.id, scenarioId: scenario?.id ?? null, status: 'blocked', verdict: 'blocked', checks: [], error: `${reason}; no further cases were dispatched`});

@@ -216,7 +216,8 @@ await test('WebView steps resolve a frozen URL to one runtime target before muta
   try {
     const report = await new RunCoordinator(store, profile, {deviceAllocator: devices}).run(spec(testPlan), project, testPlan);
     assert.equal(report.verdict, 'passed');
-    assert.deepEqual(driver.webviews, [{type: 'list'}, {type: 'click', expectedUrl: 'https://example.test/page', selector: '#submit', targetId: 'runtime-target'}]);
+    const {timeoutMs,...action}=driver.webviews[1] as {timeoutMs:number;[key:string]:unknown};assert.ok(timeoutMs>0&&timeoutMs<=5000,'The native renderer receives only the remaining action budget');
+    assert.deepEqual([driver.webviews[0],action], [{type: 'list'}, {type: 'click', expectedUrl: 'https://example.test/page', selector: '#submit', targetId: 'runtime-target'}]);
   } finally { store.close(); await rm(root, {recursive: true, force: true}); }
 });
 

@@ -38,8 +38,30 @@ public final class MainActivity extends Activity {
         return view;
     }
 
+    private void showHybrid() {
+        android.webkit.WebView.setWebContentsDebuggingEnabled(true);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        TextView title = add(page, new TextView(this), 8);
+        title.setText("Native hybrid host");
+        title.setContentDescription("vela-hybrid-host");
+        Button back = add(page, new Button(this), 8);
+        back.setText("Back"); back.setContentDescription("vela-close-hybrid");
+        back.setOnClickListener(view -> finish());
+        android.webkit.WebView web = new android.webkit.WebView(this);
+        web.setContentDescription("vela-hybrid-webview");
+        web.setFocusableInTouchMode(true);
+        web.getSettings().setJavaScriptEnabled(true);
+        page.addView(web, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(page);
+        web.requestFocus();
+        web.loadUrl("file:///android_asset/hybrid.html");
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (getIntent().getData() != null && "vela-demo".equals(getIntent().getData().getScheme()) && "crash".equals(getIntent().getData().getHost())) { throw new IllegalStateException("Vela native crash diagnostic fixture"); }
+        if (getIntent().getData() != null && "vela-demo".equals(getIntent().getData().getScheme()) && "hybrid".equals(getIntent().getData().getHost())) { showHybrid(); return; }
         Window window = getWindow();
         window.setStatusBarColor(Color.rgb(17, 24, 39));
         window.setNavigationBarColor(Color.rgb(17, 24, 39));

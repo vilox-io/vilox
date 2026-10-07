@@ -139,6 +139,7 @@ export class Service {
       captureNetwork: value.captureNetwork ?? Boolean(scenario),
       captureVideo: value.captureVideo,
       restartApp: value.restartApp,
+      environment:value.environment,diagnostics:value.diagnostics,
       suiteTimeoutMs: value.suiteTimeoutMs,
       allocationTimeoutMs:value.allocationTimeoutMs,setupTimeoutMs:value.setupTimeoutMs,cleanupTimeoutMs:value.cleanupTimeoutMs,
       caseTimeoutMs:value.caseTimeoutMs??project.caseTimeoutMs,
@@ -218,7 +219,7 @@ export class Service {
       owner=await DeviceSession.acquire(this.deviceAllocator,this.store,device,{signal:controller.signal});
       controller.signal.throwIfAborted();
       await this.store.event(operationId,'device_operation_started',{request:request.operation==='clipboard.write'?{...request,text:'[WITHHELD]'}:request,device});
-      const result=await owner.run(()=>deviceOperation(device,owner!.driver,request,controller.signal));
+      const result=await owner.run(()=>deviceOperation(device,owner!.driver,request,controller.signal,owner!.ownership));
       await this.store.event(operationId,'device_operation_completed',{result:request.operation==='clipboard.read'?{text:'[WITHHELD]'}:result});
       return{operationId,deviceId:device.id,operation:request.operation,result,cancellationRequested:controller.signal.aborted};
     }catch(error){await this.store.event(operationId,'device_operation_failed',{message:error instanceof Error?error.message:String(error)});throw error;}

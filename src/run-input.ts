@@ -1,3 +1,4 @@
+import {EnvironmentSettingsSchema} from '@vela/device/integration';
 import {z} from 'zod';
 
 export const RunInputSchema = z.object({
@@ -8,6 +9,8 @@ export const RunInputSchema = z.object({
   captureNetwork: z.boolean().optional(),
   captureVideo: z.boolean().default(false),
   restartApp: z.boolean().default(true),
+  environment:EnvironmentSettingsSchema.optional(),
+  diagnostics:z.object({performance:z.boolean().default(false),crashes:z.boolean().default(true)}).strict().optional(),
   suiteTimeoutMs:z.number().int().min(1000).max(86400000).optional(),
   allocationTimeoutMs:z.number().int().min(100).max(600000).optional(),
   setupTimeoutMs:z.number().int().min(100).max(600000).optional(),

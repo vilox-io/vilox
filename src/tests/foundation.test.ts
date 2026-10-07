@@ -17,7 +17,7 @@ class MockDriver implements Driver {
   failIdentity=false;failClose=false;failAction=false;
   pause?:Promise<void>;onAct?:()=>void;onObserve?:()=>void;
   async appIdentity(){if(this.failIdentity)throw new Error('App identity unavailable');return{appId:'dev.example',contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}};}
-  async launch(){this.done=false;}
+  async launch(_appId?:string,restart=true){if(restart)this.done=false;}
   async observe():Promise<Observation>{this.onObserve?.();return{id:`obs_${++this.sequence}`,deviceId:device.id,at:new Date().toISOString(),appId:'dev.example',width:100,height:200,screenshot:this.screenshot,tree:'{}',treeComplete:true,elements:[{id:'next',resourceId:'next',text:this.done?'Done':'Before',description:'',className:'Button',role:'button',visible:true,enabled:true,clickable:true,bounds:[10,10,90,50]}]};}
   async act(action:Action){this.active++;this.peak=Math.max(this.peak,this.active);try{this.onAct?.();await this.pause;await new Promise(r=>setTimeout(r,10));this.actions++;if(this.failAction)throw new Error('Transport outcome unknown');if(action.type==='back')this.backs++;else this.done=true;}finally{this.active--;}}
   async openFrameSource(){let sequence=0,current:any,closed=false;const pixels=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII=','base64');return{deviceId:this.device.id,source:'fixture-snapshot',mode:'snapshot' as const,latest:()=>closed?undefined:current,next:async(request:any={})=>{if(closed)throw Error('closed');if(current&&current.sequence>(request.afterSequence??0))return current;current={sequence:++sequence,receivedAt:new Date(Date.now()+sequence).toISOString(),mimeType:'image/png' as const,bytes:pixels};return current;},close:async()=>{closed=true;current=undefined;}};}
@@ -38,14 +38,137 @@ await test('test workers preserve rejection codes and diagnostics while unknown 
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'inconclusive','Catching an operation error does not erase it from the final verdict');assert.equal(f.driver.actions,1,'The worker inspected the structured rejection before issuing this action');
   f.driver.failAction=true;
   const unknown=await codeConfig(f.root,`test('unknown',async({screen})=>{try{await screen.getByTestId('next').tap();}catch(error){if(error.code!=='ACTION_OUTCOME_UNKNOWN')throw error;}await screen.getByTestId('next').tap();});`);
+  let diagnosticReads=0;(f.driver as any).shell=async()=>{diagnosticReads++;throw Error('No native query may follow an unknown action');};
+  await writeFile(unknown,(await readFile(unknown,'utf8')).replace("name:'fixture',project", "name:'fixture',diagnostics:{performance:true,crashes:true},project"));
   const failed=await runConfig(f.service,unknown);assert.notEqual(failed.report.status,'passed');assert.equal(f.driver.actions,2,'Only the first action in the second run may reach the native driver');
+  assert.equal(diagnosticReads,0);const diagnosticEvents=(await f.store.events(failed.report.tests[0]!.attempts[0]!.attemptId!)).filter(e=>e.type==='native_diagnostic_unavailable');assert.equal(diagnosticEvents.length,2);assert.ok(diagnosticEvents.every(e=>String((e.data as any).error).includes('no diagnostic dispatched')));
  }finally{await f.close();}
 });
 async function codeConfig(root:string,source:string){
   const module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href;
-  await writeFile(path.join(root,'case.vela.mjs'),`import {test,expect,beforeEach,afterEach} from ${JSON.stringify(module)};\n${source}`);
+  await writeFile(path.join(root,'case.vela.mjs'),`import {test,describe,defineAction,z as actionSchema,expect,beforeEach,afterEach} from ${JSON.stringify(module)};\n${source}`);
   const config=path.join(root,'vela.config.mjs');await writeFile(config,`export default {testDir:'.',workers:1,retries:0,reporters:[],targets:[{name:'fixture',project:{id:'fixture',name:'Fixture',platform:'android',appId:'dev.example'}}]};`);return config;
 }
+
+await test('serial groups reset and retry together, retain App state, clean suite resources and share final reporter results',async()=>{
+ const f=await fixture();let restarts=0;
+ try{
+  const launch=f.driver.launch.bind(f.driver),observe=f.driver.observe.bind(f.driver);f.driver.launch=async(app,restart=true)=>{if(restart)restarts++;await launch(app,restart);};f.driver.observe=async()=>{const value=await observe();if(f.driver.done&&restarts===1)value.elements[0]!.text='First attempt incorrect';return value;};
+  const log=path.join(f.root,'lifecycle.log'),custom=path.join(f.root,'custom.json'),reporter=path.join(f.root,'reporter.mjs');
+  const config=await codeConfig(f.root,`import {appendFile} from 'node:fs/promises';
+const t=test.extend({resource:{scope:'suite',auto:false,deps:[],setup:async({},use)=>{await appendFile(${JSON.stringify(log)},'acquire\\n');try{await use('shared');}finally{await appendFile(${JSON.stringify(log)},'release\\n');}}},consumer:{deps:['resource'],setup:async({resource},use)=>{await use(resource);}}});
+describe('stateful',{mode:'serial',retries:1,timeoutMs:2000},()=>{
+ t.beforeAll(async({resource})=>{if(resource!=='shared')throw Error('Missing suite fixture');await appendFile(${JSON.stringify(log)},'beforeAll\\n');});
+ t.afterAll(async({resource})=>{if(resource!=='shared')throw Error('Missing suite fixture');await appendFile(${JSON.stringify(log)},'afterAll\\n');});
+ t('first',async({screen})=>{await expect(screen.getByTestId('next')).toHaveText('Before');await screen.getByTestId('next').tap();});
+ t('second',async({screen})=>{await expect(screen.getByTestId('next')).toHaveText('Done',{timeoutMs:0});});
+ t('third',async({screen})=>{await expect(screen.getByTestId('next')).toHaveText('Done');});
+});`);
+  await writeFile(reporter,`import {writeFile} from 'node:fs/promises';export default ()=>({onEnd:async(report)=>{await writeFile(${JSON.stringify(custom)},JSON.stringify(report));}});`);
+  await writeFile(config,(await readFile(config,'utf8')).replace('reporters:[]',`reporters:['junit',{type:'custom',module:'reporter.mjs'}]`));
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed',JSON.stringify(result.report.tests.map(t=>({title:t.title,attempts:t.attempts.map(a=>({verdict:a.verdict,error:a.error,cleanup:a.codeCleanup}))}))));assert.equal(restarts,2);assert.equal(f.driver.actions,2);
+  assert.deepEqual(result.report.tests.map(t=>t.attempts.map(a=>a.verdict)),[['passed','passed'],['failed','passed'],['blocked','passed']]);
+  assert.deepEqual((await readFile(log,'utf8')).trim().split('\n'),['acquire','beforeAll','afterAll','release','acquire','beforeAll','afterAll','release']);
+  assert.deepEqual(JSON.parse(await readFile(custom,'utf8')),JSON.parse(JSON.stringify(result.report)));assert.match(await readFile(result.written.find(file=>file.endsWith('junit.xml'))!,'utf8'),/failures="0"/);
+  const second=result.report.tests[1]!.attempts.at(-1)!,events=await f.store.events(second.attemptId!);assert.ok(events.some(e=>e.type==='test_step'&&(e.data as any)?.title==='afterAll stateful'&&(e.data as any).phase==='completed'));
+ }finally{await f.close();}
+});
+
+await test('suite teardown sees a lazy resource first acquired by a later test and releases it once',async()=>{
+ const f=await fixture();
+ try{
+  const log=path.join(f.root,'late-suite.log'),config=await codeConfig(f.root,`import {appendFile} from 'node:fs/promises';
+const t=test.extend({resource:{scope:'suite',auto:false,deps:[],setup:async({},use)=>{await appendFile(${JSON.stringify(log)},'acquire\\n');try{await use('late');}finally{await appendFile(${JSON.stringify(log)},'release\\n');}}}});
+describe('lazy suite',{mode:'serial'},()=>{t.afterAll(async({resource})=>{await appendFile(${JSON.stringify(log)},'afterAll:'+resource+'\\n');});t('first',async()=>{await expect(true).toBe(true);});t('second',{fixtures:['resource']},async({resource})=>{await expect(resource).toBe('late');});});`);
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.deepEqual((await readFile(log,'utf8')).trim().split('\n'),['acquire','afterAll:late','release']);assert.equal(f.releases(),1);
+ }finally{await f.close();}
+});
+
+await test('run-owned environment restores exact native values after success and partial setup failure',async()=>{
+ const f=await fixture();let font='1.0';
+ try{
+  (f.driver as any).shell=async(args:string[])=>{assert.equal(args[0],'settings');assert.equal(args[2],'system');assert.equal(args[3],'font_scale');if(args[1]==='get')return Buffer.from(font);assert.equal(args[1],'put');font=args[4]!;return Buffer.alloc(0);};
+  const config=await codeConfig(f.root,`test('prepared environment',async({device})=>{const value=await device.execute({operation:'environment.read',setting:'fontScale'});await expect(value.values).toEqual(['1.1']);});`);
+  await writeFile(config,(await readFile(config,'utf8')).replace("name:'fixture',project", "name:'fixture',environment:{fontScale:1.1},project"));
+  for(const fail of [false,true]){f.driver.failIdentity=fail;const result=await runConfig(f.service,config);assert.equal(result.report.status,fail?'inconclusive':'passed');assert.equal(font,'1.0');const events=await f.store.events(result.report.tests[0]!.attempts[0]!.attemptId!);assert.ok(events.some(e=>e.type==='environment_prepared'));assert.ok(events.some(e=>e.type==='environment_restored'));assert.equal(events.some(e=>e.type==='environment_restore_failed'),false);}
+  assert.equal(f.releases(),2);
+ }finally{f.driver.failIdentity=false;await f.close();}
+});
+
+await test('serial external dependencies finish before the atomic group without closing its worker early',async()=>{
+ const f=await fixture();
+ try{
+  const log=path.join(f.root,'atomic-order.log'),config=await codeConfig(f.root,`import {appendFile} from 'node:fs/promises';
+const t=test.extend({resource:{scope:'worker',deps:[],setup:async({},use)=>{const order=[];try{await use(order);}finally{await appendFile(${JSON.stringify(log)},JSON.stringify(order)+'\\n');}}}});
+describe('atomic state',{mode:'serial'},()=>{
+ t('first',{id:'first'},async({resource,screen})=>{await expect(resource).toEqual(['prepare']);await expect(screen.getByTestId('next')).toHaveText('Before');await screen.getByTestId('next').tap();resource.push('first');});
+ t('second',{id:'second',dependsOn:['prepare']},async({resource,screen})=>{await expect(resource).toEqual(['prepare','first']);await expect(screen.getByTestId('next')).toHaveText('Done');resource.push('second');});
+});
+t('prepare',{id:'prepare'},async({resource,screen})=>{await expect(screen.getByTestId('next')).toHaveText('Before');resource.push('prepare');});`);
+  const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(f.driver.actions,1);assert.equal(f.releases(),1);assert.equal((await readFile(log,'utf8')).trim(),'["prepare","first","second"]');
+  const {collectFromConfig,orderTestCases}=await import('@vela/wright'),collected=await collectFromConfig(config),ordered=orderTestCases(collected.cases);assert.deepEqual(ordered.map(c=>c.id),['prepare','first','second']);assert.throws(()=>orderTestCases(ordered.filter(c=>c.id!=='first'),ordered),/complete unit/);assert.throws(()=>orderTestCases(ordered.map(c=>c.id==='first'?{...c,dependsOn:['second']}:c)),/declaration order/);assert.throws(()=>orderTestCases(ordered.map(c=>c.id==='prepare'?{...c,dependsOn:['first']}:c)),/atomic units/);
+ }finally{await f.close();}
+});
+
+await test('maxFailures stops new jobs, preserves queued results, and fully drains an already admitted native operation',async()=>{
+ const f=await fixture();let started!:()=>void,finish!:()=>void;const ready=new Promise<void>(r=>{started=r;});
+ try{
+  f.driver.onAct=started;f.driver.pause=new Promise<void>(r=>{finish=r;});
+  const config=await codeConfig(f.root,`test('first',async({screen})=>{await screen.getByTestId('next').tap();await expect(1).toBe(2);});test('second',async()=>{await expect(true).toBe(true);});test('third',async()=>{await expect(true).toBe(true);});`);
+  await writeFile(config,(await readFile(config,'utf8')).replace('workers:1','workers:1,fullyParallel:true,maxFailures:1'));
+  const run=runConfig(f.service,config);await ready;assert.equal(f.releases(),0);finish();const result=await run;
+  assert.equal(result.report.summary.failed,1);assert.equal(result.report.summary.inconclusive,2);assert.equal(f.releases(),1);assert.equal(f.driver.active,0);assert.equal(result.report.tests[1]!.attempts[0]!.cleanup,'not_required');assert.match(result.report.tests[1]!.attempts[0]!.error!,/maxFailures/);
+ }finally{finish?.();await f.close();}
+});
+
+await test('custom reporters load changed transitive sources freshly and cannot mutate final test results',async()=>{
+ const f=await fixture();
+ try{
+  const destination=path.join(f.root,'versions.log'),helper=path.join(f.root,'reporter-helper.mjs');
+  await writeFile(helper,`export const version='first';`);
+  await writeFile(path.join(f.root,'reporter.mjs'),`import {version} from './reporter-helper.mjs';import {appendFile} from 'node:fs/promises';export default {onEnd:async(report)=>{let guarded=false;try{report.status='failed';}catch{guarded=true;}if(!guarded)throw Error('Final report was mutable');await appendFile(${JSON.stringify(destination)},version+'\\n');}};`);
+  const config=await codeConfig(f.root,`test('final result',async()=>{await expect(1).toBe(1);});`);await writeFile(config,(await readFile(config,'utf8')).replace('reporters:[]',`reporters:[{type:'custom',module:'reporter.mjs'}]`));
+  const first=await runConfig(f.service,config);assert.equal(first.report.status,'passed');
+  await writeFile(helper,`export const version='second';`);const second=await runConfig(f.service,config);assert.equal(second.report.status,'passed');assert.notEqual(first.report.sourceHash,second.report.sourceHash);assert.deepEqual((await readFile(destination,'utf8')).trim().split('\n'),['first','second']);
+ }finally{await f.close();}
+});
+
+await test('test timeout overrides and retry inheritance reach the device executor, while unknown custom actions never replay',async()=>{
+ const f=await fixture();
+ try{
+  const config=await codeConfig(f.root,`describe('budget',{timeoutMs:3000,retries:1},()=>{test('short',{timeoutMs:1000,retries:0},async({device})=>{await device.wait(1500);});});`);
+  const result=await runConfig(f.service,config);assert.notEqual(result.report.status,'passed');assert.equal(result.report.tests[0]!.attempts.length,1);assert.ok(result.report.tests[0]!.attempts[0]!.durationMs!<2000);assert.equal(f.releases(),1);
+  f.driver.failAction=true;
+  const registered=await codeConfig(f.root,`const move=defineAction({name:'move',parameters:actionSchema.object({id:actionSchema.string()}),result:actionSchema.object({done:actionSchema.boolean()}),call:async(params,{screen})=>{await screen.getByTestId(params.id).tap();return{done:true};}});test('registered',async()=>{await move({id:'next'});await expect(true).toBe(true);});`);
+  await writeFile(registered,(await readFile(registered,'utf8')).replace('retries:0','retries:2'));
+  const unknown=await runConfig(f.service,registered),attempt=unknown.report.tests[0]!.attempts[0]!;assert.equal(unknown.report.tests[0]!.attempts.length,1);assert.equal(attempt.outcome,'action_unknown');assert.equal(f.driver.actions,1);const events=await f.store.events(attempt.attemptId!);assert.ok(events.some(e=>e.type==='registered_action_failed'&&(e.data as any).dispatch==='unknown'));
+ }finally{await f.close();}
+});
+
+await test('registered action cancellation retains its final audit and a wait is never a native dispatch',async()=>{
+ const f=await fixture();
+ try{
+  const registered=await codeConfig(f.root,`const wait=defineAction({name:'delay',parameters:actionSchema.object({ms:actionSchema.number()}),result:actionSchema.object({done:actionSchema.boolean()}),call:async({ms},{device})=>{await device.wait(ms);return{done:true};}});test('short wait',async()=>{await expect((await wait({ms:10})).done).toBe(true);});test('cancelled wait',{timeoutMs:1000},async()=>{await wait({ms:2000});});`);
+  const result=await runConfig(f.service,registered);assert.equal(result.report.tests[0]!.attempts[0]!.verdict,'passed');const attempt=result.report.tests[1]!.attempts[0]!;assert.equal(attempt.verdict,'failed');assert.equal(attempt.codeCleanup,'complete');assert.equal(f.driver.actions,0);
+  const events=await f.store.events(attempt.attemptId!);assert.ok(events.some(e=>e.type==='registered_action_completed'&&(e.data as any).dispatch==='not_dispatched'));assert.ok(events.some(e=>e.type==='registered_action_failed'&&(e.data as any).dispatch==='not_dispatched'));
+ }finally{await f.close();}
+});
+
+await test('native and DOM author assertions share one result; document changes and unsupported backends refuse dispatch',async()=>{
+ const f=await fixture();const requests:any[]=[];let epoch='document-1',text='';
+ try{
+  const bounds={x:0,y:0,width:80,height:30,top:0,right:80,bottom:30,left:0};
+  (f.driver as any).webview=async(_app:string,a:any)=>{requests.push(a);if(a.type==='list')return{targets:[{id:'app-owned',title:'Hybrid',url:'https://vela.invalid/hybrid'}]};if(a.expectedDocumentId&&a.expectedDocumentId!==epoch)throw new (await import('@vela/device/integration')).ActionRejectedError('WebView document changed; no mutation dispatched');if(a.type==='fill'){text=a.text;return{dispatched:true,value:text};}if(a.type==='click'){epoch='document-2';return{dispatched:true};}return{documentId:epoch,contextId:epoch,scope:'main-document',rootPath:[],url:a.expectedUrl,contextUrl:a.expectedUrl,title:'Hybrid',elementQuery:a.selector??'input,button,a,[role],textarea,select,h1,h2,h3,p,iframe',totalElements:1,complete:true,elements:[{tag:'INPUT',id:'input',role:null,text:'Hybrid value',textComplete:true,value:text,valueAvailable:true,receivesEvents:true,enabled:true,editable:true,focused:true,visible:true,bounds}]};};
+  const config=await codeConfig(f.root,`test('hybrid',async({screen})=>{await expect(screen.getByText('Before')).toBeVisible();const page=await screen.webview({url:'https://vela.invalid/hybrid'});await page.locator('#input').fill('Vela');await expect(page.locator('#input')).toHaveValue('Vela');await expect(page.locator('#input')).toHaveText('Hybrid value');});`);
+  const passed=await runConfig(f.service,config);assert.equal(passed.report.status,'passed');assert.equal(passed.report.tests[0]!.attempts[0]!.checks.length,3);assert.ok(requests.find(a=>a.type==='fill'&&a.expectedDocumentId==='document-1'));
+  const stale=await codeConfig(f.root,`test('navigation',async({screen})=>{const page=await screen.webview({url:'https://vela.invalid/hybrid'});await page.locator('#navigate').click();await page.locator('#input').fill('must not dispatch');});`);
+  const blocked=await runConfig(f.service,stale);assert.notEqual(blocked.report.status,'passed');assert.equal(requests.filter(a=>a.type==='fill'&&a.text==='must not dispatch').length,1);assert.equal(text,'Vela');assert.match(blocked.report.tests[0]!.attempts[0]!.error!,/document changed/);
+  let discovery=0;const webview=(f.driver as any).webview;(f.driver as any).webview=async(app:string,a:any)=>{if(a.type==='list'&&++discovery===2)await new Promise(resolve=>setTimeout(resolve,200));return webview(app,a);};
+  const late=await codeConfig(f.root,`test('expired DOM lookup',async({screen})=>{const page=await screen.webview({url:'https://vela.invalid/hybrid'});await page.locator('#input').fill('late input',{timeoutMs:50});});`);
+  const timedOut=await runConfig(f.service,late);assert.notEqual(timedOut.report.status,'passed');assert.equal(requests.filter(a=>a.type==='fill'&&a.text==='late input').length,0,'A catalog response past the action deadline cannot dispatch input');const lateEvents=await f.store.events(timedOut.report.tests[0]!.attempts[0]!.attemptId!);assert.ok(lateEvents.some(e=>e.type==='webview_failed'&&(e.data as any).dispatched===false));assert.equal(lateEvents.some(e=>e.type==='action_unknown'),false);assert.equal(f.releases(),3);
+  delete(f.driver as any).webview;const unavailable=await runConfig(f.service,stale);assert.notEqual(unavailable.report.status,'passed');assert.match(unavailable.report.tests[0]!.attempts[0]!.error!,/DOM backend/);
+ }finally{await f.close();}
+});
 
 await test('authored value, soft and polling assertions share the final report and cannot poll mutations',async()=>{
  const f=await fixture();

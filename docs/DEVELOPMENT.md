@@ -452,3 +452,23 @@ CLI 未提供的 pinch/旋转/剪贴板明确不可用。iPhone/Harmony 无强�
 `--provision` 必须由调用方显式给出。模拟器重建可用
 `vela setup ios --simulator --output NEW_DIRECTORY`；后续执行需要显式设置
 该输出的 `VELA_IOS_WDA_ROOT`，不改动安装包本身。
+
+### 底座四项扩展验收（2026-10-07）
+
+安装当前 Demo 后，复用现有 Service/Wright 运行生命周期、性能/崩溃、Android 混合 DOM 和真实模型任务：
+
+```sh
+npm run build:ts
+node scripts/test-foundation-devices.mjs \
+  --target android=emulator-5560 \
+  --target ios=C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4 \
+  --model-config ./model.json --crash-demo
+```
+
+`model.json` 使用公开 ModelConfig，并通过 `apiKeyEnv` 明确注入凭据；不传 `--model-config` 就不调用真实模型。`--crash-demo` 只对选定的 Android `dev.vela.demo` 触发预设崩溃。每轮 `output/foundation-devices/run-*/acceptance.json` 保存 runtime、设备、分阶段结果；同目录保存独立预声明的 ground truth、评测和完整运行报告。旧页面及禁用控件的拒绝、故意崩溃和错误视觉预期是反例；用预声明判定与未派发输入的证据验收，不能把所有反例要求成 passed。
+
+环境恢复使用显式 `--environment FILE`，文件格式为 `{"targets":[{"deviceId":"...","platform":"android","kind":"simulator","environment":{"fontScale":1.1}}]}`，逐台声明目标；清数据另需 `--reset-demo`。这两个验收仅接受模拟器，按 AGENTS.md 需先获得设置/清数据授权。脚本核对成功与故意失败后的精确恢复，不改真机亮屏策略。未授权前只运行受控传输和 Service 合同验证。
+
+能力限制见 Device/Wright README 和 PRODUCT.md：Android DOM 需 App 暴露调试端口，iOS/Harmony DOM 不支持；iPhone 的性能端口只实现内存，Harmony/iPhone 新诊断后端仍需在线设备验证。视觉 family 声明不等于各家真实模型均已验收。模型价格未配置时成本报告为 null，不编造费用，也不从小样本推导竞品优势。
+
+本轮最终设备记录为 `output/foundation-devices/run-Dipkmv/acceptance.json`：Android/iOS 模拟器的串行状态、suite 收尾与原生内存/CPU/保留崩溃读取 4/4；Android native/DOM/frame/shadow 通过，陈旧引用及禁用 fieldset 输入均在派发前拒绝；故意 Demo 崩溃的清单、详情 hash 和失败诊断通过。真实 `gpt-6.1-sol` 的 deep locate 正例与独立视觉反例共 4/4 判断正确，无误通过，6 次调用；它是小样本证据，不是竞品成功率排名。最终相关合同回归 127/127、TypeScript/Web、Web 构建、许可证及 diff 检查通过；日志为 `output/foundation-implementation-contracts.log`、`foundation-implementation-build.log` 和 `foundation-final-check.log`。环境事务在受控 Service 主链验证了成功和部分准备失败后的恢复，真实设置/清数据仍未授权执行；当前发现只有两个模拟器可用，真机/Harmony 不借用旧成绩。
