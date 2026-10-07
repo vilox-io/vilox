@@ -94,7 +94,7 @@ base('打开详情并检查布局', async ({agent, screen}) => {
 
 `agent.check` 的期望在测试源码中声明，结果复核只接收最新观察和期望，不接收动作模型的历史或完成结论，也没有动作工具。目前可以使用同一配置模型的单独请求，不代表两个不同模型达成共识。视觉判定在报告中标记 `model_review`，属于概率判断；能用 Locator/协议准确断言的条件应优先采用确定性断言。
 
-树节点数量、文本长度和总量截断均显式标记；截图作为图像输入发送。无复核能力、截图缺失或因秘密输入禁止截图、观察身份不符、模型超时/输出错误时均为 inconclusive。Product 层接通 OpenAI Responses、Anthropic Messages 和 Gemini generateContent；本地协议测试不证明真实模型准确率。
+树节点数量、文本长度和总量截断均显式标记；截图作为图像输入发送。无复核能力、截图缺失或因秘密输入禁止截图、观察身份不符、模型超时/输出错误时均为 inconclusive。Product 层接通 OpenAI Responses、OpenAI 兼容 Chat、Anthropic Messages 和 Gemini generateContent；本地协议测试不证明真实模型准确率。
 
 `agent.query(instruction, schema)` 从一次新鲜观察提取结构化数据，不执行动作也不产生 verdict。`schema` 是 Zod schema；Wright 只把其 JSON Schema 投影发给 insight 模型，返回值回到代码子进程后仍由原始 Zod schema 解析。查询只收到当前截图、语义元素、App/平台和指令，没有 actor 历史、网络状态或更早画面。`z` 可直接从 `@vela/wright` 导入。测试仍需用明确断言决定结果。
 
