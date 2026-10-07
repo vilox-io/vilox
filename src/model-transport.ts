@@ -4,10 +4,53 @@ import type {ModelConfig,VisionAdapter} from '@vela/wright';
 export interface ModelMessage {instructions:string;content:({type:'input_text';text:string}|{type:'input_image';image_url:string;detail:'high'})[];maxOutputTokens:number;format?:Record<string,unknown>;visionRequest?:VisionAdapter['request']}
 export interface ModelCompletion {text:string;usage?:{inputTokens:number;outputTokens:number;cacheReadTokens?:number;cacheWriteTokens?:number}}
 
+// Pull a short, non-sensitive error message out of a provider error body.
+// Anthropic/Gemini/OpenAI all document stable envelopes; parse those by shape
+// and otherwise discard the body so echoed user payloads never surface.
+function parseErrorEnvelope(bytes:Uint8Array):{code?:string;message?:string}{
+ try{
+  const parsed=JSON.parse(Buffer.from(bytes).toString('utf8'));
+  const err=parsed?.error;
+  if(err&&typeof err==='object'){
+   const code=typeof err.type==='string'?err.type:typeof err.code==='string'?err.code:undefined;
+   const message=typeof err.message==='string'&&err.message.length<=256?err.message:undefined;
+   return{code,message};
+  }
+ }catch{/* opaque body; swallow */}
+ return{};
+}
+function transportCause(status:number,retryAfter:string|null,envelope:{code?:string;message?:string}):string{
+ const parts=[`HTTP ${status}`];
+ if(envelope.code)parts.push(envelope.code);
+ if(envelope.message)parts.push(envelope.message);
+ if(retryAfter)parts.push(`retry-after=${retryAfter}`);
+ return parts.join(' | ');
+}
 async function jsonRequest(url:string,headers:Record<string,string>,body:unknown,signal?:AbortSignal){
- const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000)});
- // Provider error bodies may echo user data. Publish status, never credentials or payloads.
- if(!response.ok){await response.body?.cancel();throw new Error(`Model request failed (HTTP ${response.status})`);}
+ let response:Response;
+ try{
+  response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000)});
+ }catch(error){
+  if(signal?.aborted)throw signal.reason;
+  const cause=error instanceof Error?error.message:String(error);
+  // Preserve network-level cause: DNS, TLS, aborted stream read differently from a provider rejection.
+  throw new Error(`Model network transport failed: ${cause}`);
+ }
+ if(!response.ok){
+  const retryAfter=response.headers.get('retry-after');
+  // Capture a small bounded body for the envelope; opaque bodies stay discarded.
+  let payload:Uint8Array|undefined;
+  try{
+   const reader=response.body?.getReader();
+   if(reader){
+    const chunks:Uint8Array[]=[];let size=0;
+    for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>16*1024){await reader.cancel();break;}chunks.push(part.value);}
+    reader.releaseLock();
+    if(chunks.length)payload=Buffer.concat(chunks);
+   }
+  }catch{await response.body?.cancel().catch(()=>{});}
+  throw new Error(`Model request failed (${transportCause(response.status,retryAfter,payload?parseErrorEnvelope(payload):{})})`);
+ }
  const reader=response.body?.getReader();if(!reader)throw new Error('Model returned no response body');
  const chunks:Uint8Array[]=[];let size=0;
  try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>4*1024*1024){await reader.cancel();throw new Error('Model response exceeds 4 MiB');}chunks.push(part.value);}}
@@ -16,7 +59,21 @@ async function jsonRequest(url:string,headers:Record<string,string>,body:unknown
 }
 const endpoint=(base:string|undefined,fallback:string,suffix:string)=>(base??fallback).replace(/\/$/,'')+suffix;
 const image=(url:string)=>{const match=/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(url);if(!match)throw new Error('Model image must be an inline PNG or JPEG');return{mimeType:`image/${match[1]}`,data:match[2]!};};
-async function sdkRequest<T>(operation:()=>Promise<T>,signal?:AbortSignal){try{return await operation();}catch(error){if(signal?.aborted)throw signal.reason;if(error instanceof OpenAI.APIError&&error.status)throw new Error(`Model request failed (HTTP ${error.status})`);throw new Error('Model transport failed');}}
+async function sdkRequest<T>(operation:()=>Promise<T>,signal?:AbortSignal){
+ try{return await operation();}
+ catch(error){
+  if(signal?.aborted)throw signal.reason;
+  if(error instanceof OpenAI.APIError){
+   const status=error.status;
+   // The SDK already parses the OpenAI error envelope; keep its code+message.
+   const envelope={code:(error as{code?:unknown}).code?String((error as{code?:unknown}).code):undefined,message:typeof error.message==='string'&&error.message.length<=256?error.message:undefined};
+   const retryAfter=(error.headers as Record<string,string>|undefined)?.['retry-after']??null;
+   if(status)throw new Error(`Model request failed (${transportCause(status,retryAfter,envelope)})`);
+  }
+  const cause=error instanceof Error?error.message:String(error);
+  throw new Error(`Model transport failed: ${cause}`);
+ }
+}
 export function createModelTransport(config:ModelConfig,credential:()=>string|undefined){
  if(!['openai','openai-chat','anthropic','gemini'].includes(config.provider))throw new Error(`Unsupported Wright model provider: ${config.provider}`);
  if(config.provider!=='openai'&&config.reasoningEffort)throw new Error('reasoningEffort is an OpenAI Responses option; it is not translated to other provider thinking settings');

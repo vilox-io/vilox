@@ -178,7 +178,7 @@ func NewService(ca tls.Certificate, profiles ...ProtocolProfile) *Service {
 	p := goproxy.NewProxyHttpServer()
 	p.Logger = interceptionLogger{service: s, delegate: p.Logger}
 	p.AllowHTTP2 = true
-	p.Tr = &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 90 * time.Second}
+	p.Tr = &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: 1 * time.Second, MaxIdleConnsPerHost: 32, MaxConnsPerHost: 128}
 	p.OnRequest().HandleConnect(goproxy.FuncHttpsHandler(func(host string, ctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
 		return &goproxy.ConnectAction{Action: goproxy.ConnectMitm, TLSConfig: goproxy.TLSConfigFromCA(&ca)}, host
 	}))
@@ -430,6 +430,11 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 			data, err := io.ReadAll(io.LimitReader(original, MaxMessage+1))
 			original.Close()
 			if err != nil || len(data) > MaxMessage {
+				// Early response bypasses OnResponse: release this flow's inflight slot
+				// here, otherwise Activate/LoadSchema permanently see "requests still active".
+				s.mu.Lock()
+				s.inflight--
+				s.mu.Unlock()
 				return req, goproxy.NewResponse(req, "text/plain", 413, "Mock request body could not be captured within its limit")
 			}
 			req.Body = io.NopCloser(bytes.NewReader(data))

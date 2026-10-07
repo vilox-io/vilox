@@ -22,7 +22,12 @@ async function nativeProcessClosed(store:Store,reference:string,sessionId:string
   return true;
 }
 async function recoverWda(store:Store,sessionId:string,deviceId:string,ownerPid:number,kind:'simulator'|'physical'){
-  const record=z.object({id:z.string(),ownerPid:z.number(),deviceId:z.string(),kind:z.literal('wda'),state:z.enum(['starting','closed']),url:z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).optional(),token:z.string().regex(/^[a-f0-9-]{72}$/).optional(),processes:z.array(z.string()).optional(),remoteStopped:z.boolean().optional()}).passthrough().parse(await store.get('native-drivers',sessionId));
+  // `work` is the per-run xctestrun scratch directory the WDA bootstrap wrote
+  // at startup. It participates in the cold-recovery proof below and MUST be
+  // bound to the Store's artifact root to prevent a tampered journal from
+  // steering `iosSimulatorRunnerStopped` at arbitrary filesystem paths.
+  const artifactRoot=path.resolve(store.root,'artifacts');
+  const record=z.object({id:z.string(),ownerPid:z.number(),deviceId:z.string(),kind:z.literal('wda'),state:z.enum(['starting','closed']),url:z.string().regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/).optional(),token:z.string().regex(/^[a-f0-9-]{72}$/).optional(),processes:z.array(z.string()).optional(),remoteStopped:z.boolean().optional(),work:z.string().refine(value=>{const resolved=path.resolve(value);return (resolved===artifactRoot||resolved.startsWith(artifactRoot+path.sep))&&!resolved.includes('\0');},'work must be inside the Store artifact root').optional()}).passthrough().parse(await store.get('native-drivers',sessionId));
   if(record.id!==sessionId||record.ownerPid!==ownerPid||record.deviceId!==deviceId)throw new Error('Native driver ownership differs');
   if(record.state==='closed')return true;
   if(!record.url||!record.token||!record.processes?.length)return false;

@@ -30,7 +30,35 @@ func LoadCA(dir string) (tls.Certificate, error) {
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	certPath, keyPath := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "ca-key.pem")
 	if _, err := os.Stat(certPath); err == nil {
-		return tls.LoadX509KeyPair(certPath, keyPath)
+		cert, loadErr := tls.LoadX509KeyPair(certPath, keyPath)
+		if loadErr != nil {
+			return tls.Certificate{}, loadErr
+		}
+		leaf, parseErr := x509.ParseCertificate(cert.Certificate[0])
+		if parseErr != nil {
+			return tls.Certificate{}, parseErr
+		}
+		// Refuse to sign leaves with a non-CA pem; leaf swapped in by mistake
+		// would otherwise sign new certs that clients reject at pinning time.
+		if !leaf.IsCA {
+			return tls.Certificate{}, fmt.Errorf("CA certificate is not marked as a certificate authority; refusing to use")
+		}
+		// Rotate before expiry so freshly signed leaves stay valid for the full
+		// session; a 30-day margin covers the common 24h run window plus slack.
+		if time.Until(leaf.NotAfter) < 30*24*time.Hour {
+			backup := certPath + "." + leaf.NotAfter.Format("20060102") + ".bak"
+			if err := os.Rename(certPath, backup); err != nil {
+				return tls.Certificate{}, err
+			}
+			keyBackup := keyPath + "." + leaf.NotAfter.Format("20060102") + ".bak"
+			if err := os.Rename(keyPath, keyBackup); err != nil {
+				return tls.Certificate{}, err
+			}
+			// Fall through to the fresh-generation path below.
+		} else {
+			cert.Leaf = leaf
+			return cert, nil
+		}
 	} else if !os.IsNotExist(err) {
 		return tls.Certificate{}, err
 	}

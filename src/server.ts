@@ -2,7 +2,9 @@ import http from 'node:http';
 import https from 'node:https';
 import {createSecureContext} from 'node:tls';
 import path from 'node:path';
-import {readFile} from 'node:fs/promises';
+import {readFile,stat} from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import {pipeline} from 'node:stream/promises';
 import {randomBytes, timingSafeEqual} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {runtimeIdentity} from './runtime-identity.js';
@@ -52,9 +54,6 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
   if(tls)createSecureContext(tls);
   const store = new Store(root);
   await store.init();
-  let releaseLease: () => Promise<void>;
-  try { releaseLease = await acquireServiceLease(store); }
-  catch (error) { store.close(); throw error; }
   const service = new Service(store);
   const token = options.token??randomBytes(32).toString('hex');
   let buildId = '';
@@ -111,9 +110,16 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
         if(pinned!==undefined&&pinned!==buildId){json(response,409,{error:'DeviceHost runtime changed',code:'RUNTIME_CHANGED'});return;}
         const relative = decodeURIComponent(url.pathname.slice('/artifact/'.length));
         if (!/^artifacts\/[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(relative)) throw new Error('Invalid artifact path');
-        const data = await readFile((await store.ownedArtifact(relative)).path);
-        response.writeHead(200, headers({'Content-Type': mime[path.extname(relative)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}));
-        response.end(data);
+        const owned = await store.ownedArtifact(relative);
+        const info = await stat(owned.path);
+        // Videos and bundle traces can be large; buffering an entire artifact
+        // into memory per request bricks the Service once a few runs land in
+        // parallel. Stream from disk with a hard upper cap and let the pipeline
+        // tear down the socket if the client aborts.
+        if (info.size > 512 * 1024 * 1024) { json(response, 413, {error: 'Artifact exceeds the 512 MiB transport limit'}); return; }
+        response.writeHead(200, headers({'Content-Type': mime[path.extname(relative)] ?? 'application/octet-stream', 'Content-Length': String(info.size), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}));
+        try { await pipeline(createReadStream(owned.path), response); }
+        catch (error: any) { if (error?.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error; }
         return;
       }
       if (request.method === 'GET') {
@@ -145,6 +151,7 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
   server.requestTimeout = 3_700_000;
   server.headersTimeout = 10_000;
 
+  let releaseLease:(()=>Promise<void>)|undefined;
   let closing: Promise<void> | undefined;
   let stopped=false;
   const close = () => {
@@ -161,7 +168,7 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
       try { await store.delete('runtime', 'service'); } catch (error) { cleanupErrors.push(error); }
       try { await service.close(); } catch (error) { cleanupErrors.push(error); }
       try { await serverClosed; } catch (error) { cleanupErrors.push(error); }
-      if(!cleanupErrors.length)try { await releaseLease(); } catch (error) { cleanupErrors.push(error); }
+      if(!cleanupErrors.length&&releaseLease)try { await releaseLease(); } catch (error) { cleanupErrors.push(error); }
       if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Vela server cleanup failed');
       stopped=true;
     })();
@@ -180,7 +187,14 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
     });
     address = publicUrl?.host??`${bind.includes(':')?'['+bind+']':bind}:${(server.address() as import('node:net').AddressInfo).port}`;
     const url=publicUrl?.origin??`${protocol}//${address}`;
-    await store.put('runtime', 'service', {url, token, pid: process.pid, buildId, startedAt: new Date().toISOString()});
+    // Lease acquisition and endpoint publication must land together: an owner
+    // lock without `runtime/service` leaves connectWorkspace unable to attach,
+    // and an endpoint without a lock lets a second service steal the socket.
+    // The lease helper unlinks the lock if `publish` throws, so we commit the
+    // endpoint record under the same critical section that reserved ownership.
+    releaseLease = await acquireServiceLease(store, async () => {
+      await store.put('runtime', 'service', {url, token, pid: process.pid, buildId, startedAt: new Date().toISOString()});
+    });
     return {service, server, token, url, launchUrl: `${url}/#token=${token}`, close};
   } catch (error) {
     try { await close(); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Vela server startup and cleanup failed'); }

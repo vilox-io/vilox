@@ -174,7 +174,7 @@ func (r *Registry) PatchUnaryWithProfile(method string, wire []byte, encoding st
 				return nil, fmt.Errorf("%s %s: %w", p.Op, p.Path, e)
 			}
 		}
-		if e = r.patchMessage(msg, parts, p); e != nil {
+		if e = r.patchMessage(msg, parts, p, 0); e != nil {
 			return nil, fmt.Errorf("%s %s: %w", p.Op, p.Path, e)
 		}
 	}
@@ -205,7 +205,10 @@ func (r *Registry) PatchUnaryWithProfile(method string, wire []byte, encoding st
 	return append(result, body...), nil
 }
 
-func (r *Registry) patchMessage(m protoreflect.Message, parts []string, p PBPatch) error {
+func (r *Registry) patchMessage(m protoreflect.Message, parts []string, p PBPatch, depth int) error {
+	if depth > 32 {
+		return fmt.Errorf("Any recursion depth exceeded")
+	}
 	if len(parts) == 0 {
 		return fmt.Errorf("missing field")
 	}
@@ -223,7 +226,7 @@ func (r *Registry) patchMessage(m protoreflect.Message, parts []string, p PBPatc
 		if e = (proto.UnmarshalOptions{Resolver: r.Types}).Unmarshal(m.Get(valueField).Bytes(), child.Interface()); e != nil {
 			return e
 		}
-		if e = r.patchMessage(child, parts, p); e != nil {
+		if e = r.patchMessage(child, parts, p, depth+1); e != nil {
 			return e
 		}
 		b, e := proto.Marshal(child.Interface())
@@ -275,10 +278,10 @@ func (r *Registry) patchMessage(m protoreflect.Message, parts []string, p PBPatc
 		return nil
 	}
 	if f.IsList() {
-		return r.patchList(m, f, parts[1:], p)
+		return r.patchList(m, f, parts[1:], p, depth)
 	}
 	if f.IsMap() {
-		return r.patchMap(m, f, parts[1:], p)
+		return r.patchMap(m, f, parts[1:], p, depth)
 	}
 	if f.Message() == nil {
 		return fmt.Errorf("field parent is not a message")
@@ -289,7 +292,7 @@ func (r *Registry) patchMessage(m protoreflect.Message, parts []string, p PBPatc
 		}
 		m.Mutable(f)
 	}
-	return r.patchMessage(m.Mutable(f).Message(), parts[1:], p)
+	return r.patchMessage(m.Mutable(f).Message(), parts[1:], p, depth)
 }
 
 // Parse only the explicitly replaced field; never reparse its sibling fields.
@@ -323,7 +326,7 @@ func listIndex(s string, length int, add bool) (int, error) {
 	}
 	return n, nil
 }
-func (r *Registry) patchList(m protoreflect.Message, f protoreflect.FieldDescriptor, parts []string, p PBPatch) error {
+func (r *Registry) patchList(m protoreflect.Message, f protoreflect.FieldDescriptor, parts []string, p PBPatch, depth int) error {
 	list := m.Mutable(f).List()
 	i, e := listIndex(parts[0], list.Len(), len(parts) == 1 && p.Op == "add")
 	if e != nil {
@@ -333,7 +336,7 @@ func (r *Registry) patchList(m protoreflect.Message, f protoreflect.FieldDescrip
 		if f.Message() == nil {
 			return fmt.Errorf("list item is not a message")
 		}
-		return r.patchMessage(list.Get(i).Message(), parts[1:], p)
+		return r.patchMessage(list.Get(i).Message(), parts[1:], p, depth)
 	}
 	if p.Op == "remove" {
 		for j := i; j < list.Len()-1; j++ {
@@ -362,7 +365,7 @@ func (r *Registry) patchList(m protoreflect.Message, f protoreflect.FieldDescrip
 	list.Set(i, item)
 	return nil
 }
-func (r *Registry) patchMap(m protoreflect.Message, f protoreflect.FieldDescriptor, parts []string, p PBPatch) error {
+func (r *Registry) patchMap(m protoreflect.Message, f protoreflect.FieldDescriptor, parts []string, p PBPatch, depth int) error {
 	key, e := mapKey(f.MapKey(), parts[0])
 	if e != nil {
 		return e
@@ -377,7 +380,7 @@ func (r *Registry) patchMap(m protoreflect.Message, f protoreflect.FieldDescript
 		if f.MapValue().Message() == nil {
 			return fmt.Errorf("map value is not a message")
 		}
-		return r.patchMessage(target.Mutable(key).Message(), parts[1:], p)
+		return r.patchMessage(target.Mutable(key).Message(), parts[1:], p, depth)
 	}
 	if p.Op == "remove" {
 		target.Clear(key)

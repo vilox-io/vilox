@@ -20,7 +20,7 @@ export class GoTrafficProvider implements TrafficProvider {
     const route=project.networkRoute;
     if(!route&&device.platform!=='android')throw new Error('This platform needs an explicit App proxy route');
     if(route?.devicePort&&(route.host!=='127.0.0.1'||!driver.openTunnel))throw new Error('Device reverse routing requires an Android/Harmony loopback proxy');
-    const token=route?.tokenEnv?process.env[route.tokenEnv]:undefined;if(route?.tokenEnv&&(!token||token.length<24))throw new Error('Proxy credential must contain at least 24 characters');
+    const token=route?.tokenEnv?process.env[route.tokenEnv]:undefined;if(route?.tokenEnv&&(!token||token.length<32||token.length>512||!/^[\x21-\x7e]+$/.test(token)))throw new Error('Proxy credential must contain 32-512 printable ASCII characters');
     this.worker = new NetworkWorker(store as Store, attemptId,{...(route?{proxy:{host:route.host,port:route.port,token}}:{})});
   }
   async start() {

@@ -6,7 +6,16 @@ import type {CaptureSink,Device} from './contracts.js';
 import type {Recording,RecordingResult} from './recording.js';
 
 interface Transport {adb(args:string[],timeout?:number):Promise<Buffer>;shell(args:string[],timeout?:number):Promise<Buffer>}
-interface Segment {owner:OwnedNativeProcess;remote:string;pid?:string;exit?:number;stderr:string;startedAt:number}
+interface Segment {owner:OwnedNativeProcess;remote:string;pid?:string;starttime?:string;exit?:number;stderr:string;startedAt:number}
+
+// Extract /proc stat field 22 (starttime, clock ticks since boot). The `comm`
+// field may contain spaces or parentheses, so we split from the last `) ` and
+// index into the trailing numeric fields rather than tokenising the whole line.
+function statStarttime(stat:string){
+ const close=stat.lastIndexOf(') ');if(close<0)return undefined;
+ const fields=stat.slice(close+2).split(/\s+/);if(fields.length<20)return undefined;
+ const value=fields[19];return value&&/^\d+$/.test(value)?value:undefined;
+}
 const quote=(s:string)=>"'"+s.replaceAll("'","'\\''")+"'";
 export class AndroidRecording implements Recording {
  private readonly key=id('video');private readonly paths:string[]=[];private readonly warnings:string[]=[];
@@ -27,6 +36,15 @@ export class AndroidRecording implements Recording {
    let output='';owner.child.stdout!.on('data',chunk=>{output=(output+chunk.toString()).slice(-2048);segment.pid=/VELA_PID=(\d+)/.exec(output)?.[1];const exited=/VELA_EXIT=(\d+)/.exec(output);if(exited)segment.exit=Number(exited[1]);});
    owner.child.stderr!.on('data',chunk=>{segment.stderr=(segment.stderr+chunk.toString()).slice(-2048);});
    const deadline=Date.now()+3000;while(!segment.pid){if(Date.now()>=deadline||owner.child.exitCode!==null)throw new Error('Android recording did not return its owned PID');await new Promise(resolve=>setTimeout(resolve,20));}
+   // Bind the recorder PID to its /proc stat starttime. Android recycles PIDs
+   // aggressively; without this, a later `kill -INT <pid>` could reach an
+   // unrelated process that was assigned the same number after screenrecord
+   // exited. starttime is monotonic clock ticks since boot, so an identity
+   // mismatch is unambiguous evidence the recorder is gone.
+   const stat=(await this.transport.shell(['sh','-c',`if [ -e /proc/${segment.pid}/stat ]; then cat /proc/${segment.pid}/stat; fi`])).toString();
+   const starttime=statStarttime(stat);
+   if(!starttime)throw new Error('Android recorder /proc stat is unreadable; ownership unverified');
+   segment.starttime=starttime;
    if(lastEnd&&segment.startedAt-lastEnd>2000)this.warnings.push('A recording segment gap exceeded two seconds');
    await this.sink.event(this.runId,'capture_started',{source:'android-screenrecord',mode:'native',segment:index,segmentLimitSeconds:180,remote});this.ready();
    const ended=await Promise.race([owner.wait(185000),this.stopSignal.then(()=>false)]);
@@ -38,10 +56,16 @@ export class AndroidRecording implements Recording {
  }
  private async stopNative(segment:Segment){
   if(segment.exit!==undefined)return;
-  if(!segment.pid)throw new Error('Native recording PID is unknown; ownership retained');
-  const evidence=(await this.transport.shell(['sh','-c',`if [ -e /proc/${segment.pid} ]; then cat /proc/${segment.pid}/cmdline; else printf VELA_EXITED; fi`])).toString();
+  if(!segment.pid||!segment.starttime)throw new Error('Native recording PID identity is unknown; ownership retained');
+  // Read /proc stat and cmdline in one shell to defeat PID reuse: a reused PID
+  // under a different starttime, or a cmdline that is not screenrecord against
+  // the exact remote file we spawned, means the recorder is already gone and
+  // signalling would hit an unrelated process.
+  const evidence=(await this.transport.shell(['sh','-c',`if [ -e /proc/${segment.pid}/stat ]; then cat /proc/${segment.pid}/stat; printf VELA_SEP; cat /proc/${segment.pid}/cmdline; else printf VELA_EXITED; fi`])).toString();
   if(evidence==='VELA_EXITED'){if(!await segment.owner.wait(5000))throw new Error('Recorder transport has not completed');return;}
-  const command=evidence.split('\0');if(!command[0]?.endsWith('screenrecord')||!command.includes(segment.remote))throw new Error('Recorder PID belongs to another command; preserved');
+  const [stat,cmdline]=evidence.split('VELA_SEP');if(!stat||cmdline===undefined)throw new Error('Recorder /proc evidence is incomplete; preserved');
+  if(statStarttime(stat)!==segment.starttime)throw new Error('Recorder PID was reused by another process; preserved');
+  const command=cmdline.split('\0');if(!command[0]?.endsWith('screenrecord')||!command.includes(segment.remote))throw new Error('Recorder PID belongs to another command; preserved');
   await this.transport.shell(['kill','-INT',segment.pid]);
  }
  private async archive(segment:Segment,index:number){
