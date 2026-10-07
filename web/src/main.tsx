@@ -68,6 +68,8 @@ function App() {
     finally { setBusy(''); }
   };
   const readyDevices = useMemo(() => devices.filter(device => device.status === 'device'), [devices]);
+  const projectDevices = readyDevices.filter(device => device.platform === project.platform);
+  const projectDeviceId = projectDevices.some(device => device.id === deviceId) ? deviceId : '';
   const plannedRuns=workspace?.plans.filter(plan=>plan.cases.every((testCase:any)=>testCase.mode!=='code'))??[];
   const selectedPlan = plannedRuns.find((candidate: any) => candidate.id === planId);
   const runDevices = readyDevices.filter(device => !selectedPlan || device.platform === selectedPlan.project.platform);
@@ -90,13 +92,13 @@ function App() {
   const execute = () => run('执行测试', () => call('run.execute', {planId, deviceId, scenarioId: runScenarios.some(scenario => scenario.id === scenarioId) ? scenarioId : undefined, captureNetwork, captureVideo, restartApp: true}),'run');
   const explore = () => run('智能探索', async () => {
     await call('project.save', project);
-    const value = await call<any>('exploration.execute', {projectId: project.id, deviceId, goal: explorationGoal, constraints: [], maxDecisions: 12, maxActions: 20, timeoutMs: 120000, restartApp: true});
+    const value = await call<any>('exploration.execute', {projectId: project.id, deviceId: projectDeviceId, goal: explorationGoal, constraints: [], maxDecisions: 12, maxActions: 20, timeoutMs: 120000, restartApp: true});
     setExplorationId(value.id);
     return value;
   },'explore');
   const freeze = () => run('冻结探索', () => call('exploration.freeze', {explorationId, title: freezeTitle, checks: JSON.parse(freezeChecks), sourceIds: []}),'explore');
   const startInspector = () => run('启动检查器', async () => {
-    const value = await call<any>('inspector.start', {deviceId, appId: project.appId, restartApp: false, title: inspectorTitle});
+    const value = await call<any>('inspector.start', {deviceId: projectDeviceId, appId: project.appId, restartApp: false, title: inspectorTitle});
     setInspector(value); setInspectorElementId(value.candidates[0]?.elementId ?? ''); return value;
   });
   const inspectAct = (command: any) => run('执行并录制', async () => {
@@ -171,9 +173,9 @@ function App() {
 
       {tab === 'explore' && <div className="two-col">
         <section className="panel form"><div className="panel-title"><h2>模型受控探索</h2><span>模型只能选择语义动作，不能写测试 verdict</span></div>
-          <label>设备<select value={deviceId} onChange={event => setDeviceId(event.target.value)}>{readyDevices.filter(device => device.platform === project.platform).map(device => <option key={device.id} value={device.id}>{device.name} · {device.platform}</option>)}</select></label>
+          <label>设备<select value={projectDeviceId} onChange={event => setDeviceId(event.target.value)}><option value="">请选择同平台设备</option>{projectDevices.map(device => <option key={device.id} value={device.id}>{device.name} · {device.platform}</option>)}</select></label>
           <label>探索目标<textarea rows={8} value={explorationGoal} onChange={event => setExplorationGoal(event.target.value)} placeholder="例如：进入搜索页，搜索关键词并找到结果列表；不要执行账号或外部副作用操作"/></label>
-          <div className="actions"><button disabled={!project.model || !deviceId || !explorationGoal.trim()} onClick={explore}>开始智能探索</button></div>
+          <div className="actions"><button disabled={!project.model || !projectDeviceId || !explorationGoal.trim()} onClick={explore}>开始智能探索</button></div>
         </section>
         <section className="panel form"><div className="panel-title"><h2>冻结为回归方案</h2><span>必须提供明确人工复核过的检查，探索完成不等于通过</span></div>
           <label>Exploration ID<input value={explorationId} onChange={event => setExplorationId(event.target.value)}/></label>
@@ -187,10 +189,10 @@ function App() {
       {tab === 'inspect' && <div className="two-col inspector-layout">
         <section className="panel form"><div className="panel-title"><h2>实时检查器</h2><span>元素 ID 只绑定当前观察，生成代码使用稳定 Locator</span></div>
           {!inspector && <>
-            <label>设备<select value={deviceId} onChange={event => setDeviceId(event.target.value)}><option value="">请选择设备</option>{readyDevices.filter(device => device.platform === project.platform).map(device => <option key={device.id} value={device.id}>{device.name} · {device.platform}</option>)}</select></label>
+            <label>设备<select value={projectDeviceId} onChange={event => setDeviceId(event.target.value)}><option value="">请选择同平台设备</option>{projectDevices.map(device => <option key={device.id} value={device.id}>{device.name} · {device.platform}</option>)}</select></label>
             <label>App ID<input value={project.appId} onChange={event => setProject({...project, appId: event.target.value})}/></label>
             <label>测试标题<input value={inspectorTitle} onChange={event => setInspectorTitle(event.target.value)}/></label>
-            <div className="actions"><button disabled={!deviceId || !project.appId || !inspectorTitle.trim()} onClick={startInspector}>启动检查器</button></div>
+            <div className="actions"><button disabled={!projectDeviceId || !project.appId || !inspectorTitle.trim()} onClick={startInspector}>启动检查器</button></div>
           </>}
           {inspector && <>
             {inspector.requiresObservation && <div className="notice">动作已经完成，但后续观察失败。刷新观察后才能继续操作。</div>}
@@ -218,7 +220,7 @@ function App() {
           <label>测试方案<select value={planId} onChange={event => setPlanId(event.target.value)}>{plannedRuns.map((plan: any) => <option key={plan.id} value={plan.id}>{plan.title} · {plan.id}</option>)}</select></label>
           <label>设备<select value={runDevices.some(device => device.id === deviceId) ? deviceId : ''} onChange={event => setDeviceId(event.target.value)}><option value="">请选择同平台设备</option>{runDevices.map(device => <option key={device.id} value={device.id}>{device.name} · {device.platform}</option>)}</select></label>
           <label>Fixture 场景<select value={runScenarios.some(scenario => scenario.id === scenarioId) ? scenarioId : ''} onChange={event => {setScenarioId(event.target.value); if (event.target.value) setCaptureNetwork(true);}}><option value="">无</option>{runScenarios.map((scenario: any) => <option key={scenario.id} value={scenario.id}>{scenario.name}</option>)}</select></label>
-          <label className="check"><input type="checkbox" checked={captureNetwork} onChange={event => setCaptureNetwork(event.target.checked)}/>采集网络（当前仅 Android）</label>
+          <label className="check"><input type="checkbox" checked={captureNetwork} onChange={event => setCaptureNetwork(event.target.checked)}/>采集网络（Android 自动代理；三端支持显式网络路由）</label>
           <label className="check"><input type="checkbox" checked={captureVideo} onChange={event => setCaptureVideo(event.target.checked)}/>采集运行录像</label>
           <div className="actions"><button disabled={!planId || !runDevices.some(device => device.id === deviceId)} onClick={execute}>开始运行</button></div>
         </section>

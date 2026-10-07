@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtemp, rm,writeFile} from 'node:fs/promises';
+import {mkdtemp, rm,writeFile,readFile} from 'node:fs/promises';
+import {stripTypeScriptTypes} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import {startServer} from '../server.js';
@@ -8,6 +9,40 @@ import {connectWorkspace} from '../workspace-connection.js';
 import {Store} from '../store.js';
 import {connectRemoteWorkspace} from '../remote-workspace.js';
 import {randomBytes,createHash} from 'node:crypto';
+
+await test('Workbench authenticates and pins one runtime for concurrent calls and artifacts without replaying lost input',async()=>{
+  const root=await mkdtemp(path.join(os.tmpdir(),'vela-workbench-')),nativeFetch=globalThis.fetch,location=Object.getOwnPropertyDescriptor(globalThis,'location');
+  let owner:Awaited<ReturnType<typeof startServer>>|undefined;
+  const requests:{method?:string;runtime:string|null}[]=[];
+  try{
+    owner=await startServer(root,0,{token:randomBytes(32).toString('hex')});
+    Object.defineProperty(globalThis,'location',{value:{hash:new URL(owner.launchUrl).hash},configurable:true});
+    globalThis.fetch=(input,init)=>{
+      requests.push({method:typeof init?.body==='string'?JSON.parse(init.body).method:undefined,runtime:new Headers(init?.headers).get('X-Vela-Runtime')});
+      return nativeFetch(typeof input==='string'?new URL(input,owner!.url):input,init);
+    };
+    const source=stripTypeScriptTypes(await readFile(new URL('../../web/src/api.ts',import.meta.url),'utf8'));
+    const client=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64')+'#'+randomBytes(8).toString('hex'));
+    assert.deepEqual(await Promise.all([client.call('project.list'),client.call('project.list')]),[[],[]]);
+    const handshake=requests.filter(request=>request.method==='service.info');assert.equal(handshake.length,1);assert.equal(handshake[0]!.runtime,null);
+    const pinned=requests.find(request=>request.method==='project.list')!.runtime;assert.match(pinned!,/^[a-f0-9]{64}$/);
+    const bytes=Buffer.from('Workbench evidence'),artifact=await owner.service.store.blob('workbench','evidence.txt',bytes);
+    assert.deepEqual(Buffer.from(await(await client.loadArtifact(artifact)).arrayBuffer()),bytes);
+    assert.ok(requests.filter(request=>request.method!=='service.info').every(request=>request.runtime===pinned));
+    const actual=owner.service.call.bind(owner.service);let mutations=0;
+    owner.service.call=async<T>(method:string,input?:unknown):Promise<T>=>{
+      if(method==='connection.rejected')throw Object.assign(new Error('Rejected before dispatch'),{code:'ACTION_REJECTED',diagnostic:{dispatched:false}});
+      if(method==='connection.lost'){mutations++;owner!.server.closeAllConnections();return{dispatched:true} as T;}
+      return actual<T>(method,input);
+    };
+    await assert.rejects(client.call('connection.rejected'),(error:any)=>error.code==='ACTION_REJECTED'&&error.details?.dispatched===false);
+    await assert.rejects(client.call('connection.lost'));assert.equal(mutations,1);
+    assert.deepEqual(await client.call('project.list'),[]);assert.equal(requests.filter(request=>request.method==='service.info').length,1);
+  }finally{
+    globalThis.fetch=nativeFetch;if(location)Object.defineProperty(globalThis,'location',location);else Reflect.deleteProperty(globalThis,'location');
+    await owner?.close();await rm(root,{recursive:true,force:true});
+  }
+});
 
 await test('CLI and MCP connections attach to one owning workspace service', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'vela-connection-'));
