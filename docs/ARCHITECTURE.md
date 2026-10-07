@@ -265,8 +265,12 @@ Android 剪贴板必须显式选择临时 Helper 前台；Activity 销毁后才�
 
 `authoring/dsl.ts` 收集组/用例预算、suite hooks 和 typed action；`SuiteLifecycle` 在当前 worker 尝试中拥有 suite fixture，限制其依赖到 suite/worker 及不可变运行数据。`runner.ts` 合并 serial/dependency 运行单元、原子选择/分片、按整个 serial 组恢复与重试；maxFailures 停止新运行组。取消不禁止末尾审计事件，清理不能开启新的设备动作。自定义 reporter 由 `reporter-worker.ts` 在资源收尾后加载冻结源码，只消费不可变最终结果，并经同一 OwnedNativeProcess 确认退出。
 
-`authoring/dom.ts` 的 DomPage/DomLocator/expect 属于 Wright。它们通过现有 CaseExecutor 的 webview 端口调用 Device 的 CDP 后端，没有第二个 runner。Device 核对目标属于 App、唯一主执行上下文、文档/frame URL、可操作状态和回执；Wright 负责超时、断言、动作预算及 unknown 停止规则。iOS/Harmony 没有端口时明确拒绝。
+`authoring/dom.ts` 的 DomPage/DomLocator/expect 属于 Wright。它们通过现有 CaseExecutor 的 webview 端口调用 Device：Android/Harmony 使用共用 CDP 执行器，iOS 使用 WebKit Inspector。三端共用 `webViewExpression` 的文档/frame/shadow、actionability 和 renderer deadline 语义，没有第二个 runner。Device 核对目标属于 App、执行上下文、文档/frame URL、可操作状态和回执；Wright 负责超时、断言、动作预算及 unknown 停止规则。取消会禁止新输入，已准入的原生修改必须先结算，再把真实回执记录为 completed、rejected 或 unknown；宿主 timer 不能覆盖原生拒绝。
+
+`ios-webview.ts` 用当前 Appium iOS monorepo 的 RemoteDebugger 传输，模拟器从所选 UDID 的 launchd 查询官方 Inspector socket，真机用 USB Inspector。目标绑定已安装 App 的 native PID/可执行路径，文档有独立 nonce；初始化超时后，关闭仍会排空已启动的连接准备，防止退出后晚到的 socket。`harmony-webview.ts` 只接受 App 显式启用的 TCP port，核对 PID/start/UID、唯一监听 socket inode；forward 意图与 cleanup resource 在创建前持久化，收尾/冷恢复只移除仍与记录相符的映射。不会替换 agent.so 或猜测旧调试 socket。
 
 `vision.ts` 声明模型坐标合同，Product 的 `vision-adapter.ts` 对实际 PNG 缩放/补边并将指定格式映射回输入图；不能按名称推测模型坐标。Wright 的 grounding 先搜索、再裁图精定位，并把精定位映射回原始证据。区域校验及独立断言保持原有执行路径。typed action 只使用当前 fixture 端口，schema/结果与原生派发状态进入事件；它不提供 actor 通过权。
 
-Device 的 `environment.ts` 与 `diagnostics.ts` 提供可核验的原生事务和数据。RunCoordinator 在写环境前登记恢复，在 case 后按请求收集 App 诊断，报告时间线区分数据与 unavailable。设置恢复不完整会保留设备租约并降级运行结果；性能/崩溃数据不直接成为业务断言。远程 DeviceHost/云分配仍是单独的规模扩展，不能由本地 DevicePool 宣称已支持。
+Device 的 `environment.ts` 与 `diagnostics.ts` 提供可核验的原生事务和数据。RunCoordinator 在写环境前登记恢复，在 case 后按请求收集 App 诊断，报告时间线区分数据与 unavailable。设置恢复不完整会保留设备租约并降级运行结果；性能/崩溃数据不直接成为业务断言。
+
+远程 DeviceHost 由现有 `server.ts`/Service 拥有，不另建执行器或资源池。`remote-workspace.ts` 只负责认证、runtime 固定、单次请求和 artifact hash/size 校验；CLI 与 MCP 在远程宿主加载 config/App 路径，报告导出落在客户端。非 loopback 绑定必须有 TLS、显式 token 和 public URL；TLS 在取得 workspace 租约前验证。token 持有者是可信代码调用方，能在宿主执行测试；这不是不可信租户沙箱。关闭先停止准入，再取消/排空 Service，完成中的响应关闭 keepalive，最后释放服务租约。跨宿主 TLS 和云厂商 provisioning 不能由 loopback 验收推断。

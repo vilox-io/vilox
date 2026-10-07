@@ -1,4 +1,5 @@
 import http from '@ohos.net.http'
+import webview from '@ohos.web.webview'
 
 interface ContractResponse { message: string }
 // Immutable rows; the Demo never changes the data source after construction.
@@ -19,6 +20,8 @@ struct Index {
   @State submitted: string = ''
   @State taps: number = 0
   @State listsVisible: boolean = false
+  @State hybridVisible: boolean = false
+  private webController: webview.WebviewController = new webview.WebviewController()
   @State confirmations: number = 0
   @State pinches: number = 0
   @State drops: number = 0
@@ -55,7 +58,12 @@ struct Index {
   }
 
   build() {
-    if (this.listsVisible) {
+    if (this.hybridVisible) {
+      Column() {
+        Button('Back').id('vela-close-webview').onClick(() => { this.hybridVisible = false })
+        Web({ src: $rawfile('hybrid.html'), controller: this.webController }).id('vela-webview').width('100%').layoutWeight(1)
+      }.width('100%').height('100%')
+    } else if (this.listsVisible) {
       Scroll() {
         Column({ space: 20 }) {
           Button('Back').id('vela-close-lists').onClick(() => { this.listsVisible = false })
@@ -94,6 +102,10 @@ struct Index {
           .fontSize(15)
           .fontColor('#667085')
           .width('100%')
+        Button('Hybrid form').id('vela-open-webview').onClick(() => {
+          webview.WebviewController.setWebDebuggingAccess(true, 9222)
+          this.hybridVisible = true
+        })
         Button('Nested lists').id('vela-open-lists').onClick(() => {
           this.getUIContext().getFocusController().clearFocus()
           this.listsVisible = true

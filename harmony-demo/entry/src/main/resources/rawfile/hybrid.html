@@ -1,0 +1,20 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vela hybrid Demo</title>
+<style>body{font:16px system-ui;margin:16px}input,button{font:inherit;padding:12px;margin:6px 0}iframe{width:100%;height:120px;border:1px solid #ddd}</style>
+<h1>Hybrid form</h1>
+<label>Name <input id="name" data-testid="web-name"></label>
+<button id="submit" data-testid="web-submit">Submit</button>
+<p id="result" data-testid="web-result">Submitted: </p>
+<fieldset disabled><label>Disabled <input data-testid="web-disabled"></label></fieldset>
+<div aria-disabled="true"><button data-testid="web-aria-disabled">Unavailable action</button></div>
+<iframe id="frame" title="Independent form" srcdoc="<button data-testid='frame-button' onclick='this.textContent=&quot;Frame done&quot;'>Frame action</button>"></iframe>
+<div id="shadow"></div>
+<button id="navigate" data-testid="web-navigate">Change URL</button>
+<script>
+document.querySelector('#submit').onclick=()=>{document.querySelector('#result').textContent='Submitted: '+document.querySelector('#name').value;};
+document.querySelector('#navigate').onclick=()=>{location.hash='changed';};
+const root=document.querySelector('#shadow').attachShadow({mode:'open'});
+root.innerHTML='<button data-testid="shadow-button">Shadow action</button>';
+root.querySelector('button').onclick=event=>{event.target.textContent='Shadow done';};
+</script>

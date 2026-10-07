@@ -27,6 +27,7 @@ export {FrameRecording} from './frame-recording.js';
 export {nativeAssetsRoot,nativeAsset} from './native-assets.js';
 export {AndroidCaptureSession} from './android-capture.js';
 export {HarmonyScreenSource} from './harmony-screen.js';
+export {HarmonyWebViews} from './harmony-webview.js';
 
 export {WebViewAction,WebViewTargets,WebViewInspection,WebViewResult,parseWebViewResult,type WebViewResultFor} from './webview.js';
 

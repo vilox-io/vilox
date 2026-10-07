@@ -89,6 +89,16 @@ Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP �
 19 个产品工具，涵盖环境、设备、代码测试、检查器、Profile、规划、探索、
 冻结、执行、回归、报告和受约束调试。
 
+共享设备宿主可启动 `vela host --token-env VELA_DEVICE_HOST_TOKEN --port 4310`，
+凭据由调用方通过该环境变量提供（32–512 个可打印 ASCII 字符）。另一客户端
+用 `vela test --host http://127.0.0.1:4310 --token-env VELA_DEVICE_HOST_TOKEN --config /HOST/vela.config.ts`
+连接；MCP 同样支持 `mcp --host URL --token-env NAME`。config、测试及安装的 App
+路径属于宿主；`vela report ID --host URL --token-env NAME --output /CLIENT/new-report`
+把认证且校验字节的报告下载到客户端新目录。连接丢失不会重发操作。
+LAN/公网宿主必须显式指定 `--bind ADDRESS --public-url https://HOST:PORT --tls-key KEY --tls-cert CERT`；
+客户端使用正常证书信任链。token 持有者是可执行宿主测试代码的可信调用方，
+不适合作为不可信多租户沙箱。此入口复用原有租约、调度、取消与清理。
+
 ## 当前边界
 
 - `@vela/wright` 是测试作者的唯一导入入口，提供 test/fixtures/Locator/expect、
@@ -101,6 +111,7 @@ Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP �
 - 三端支持网络捕获与 Mock；Android 可自动接入系统代理，三端也可显式配置 `Project.networkRoute` 与 App 代理。HTTPS 仍需被测 App 信任 Vela CA，证书固定不会被绕过。
 - Android 时间窗口使用包内 scrcpy H.264 连续流，MP4 使用原生自动分段录像；iOS 使用认证 WDA 连续帧。HarmonyOS 默认使用官方 UiTest 快照，显式配置独立签名的 Vela Helper 后使用官方 TestKit 连续 PNG；观察、录像和时间窗口共用采集源，iOS/Harmony 由 FFmpeg 编码。Android 原生播放音频可通过 `audio.probe` 测量；鸿蒙连续源的实际帧率由设备决定。
 - 1.0 只读取当前合同和当前 workspace，不包含旧 schema、迁移器或兼容运行时。
+- 三端 DOM 混合测试需被测 App 显式开放调试：Android debuggable WebView、iOS inspectable WKWebView、Harmony API 20+ TCP port。统一 Demo 已在三端模拟器运行；新 iPhone/Harmony DOM 及跨宿主 TLS 尚未实测。当前 Appium 可选图片依赖触发许可证门禁，新的公开分发检查尚未通过。
 - Android Helper 的服务、观察、目标校验和输入由 Vela 使用公开 Android API 实现；无需安装内部工具或旧测试项目。固定第三方来源、许可证和哈希随包提供，正式发行签名仍由发行方完成。
 - `release:candidate` 生成并验证本地验收包；`release:mac` 要求正式 Android 签名、
   Developer ID 与 Apple 公证，并核对 Gatekeeper。缺少正式凭据直接停止，不转为开发签名。

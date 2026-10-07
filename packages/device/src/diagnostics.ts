@@ -47,7 +47,7 @@ async function linuxPerf(device:Device,driver:Driver,request:Extract<DiagnosticR
  return{deviceId:device.id,appId:request.appId,process:{pid:identity.pid,startIdentity:identity.start,uid:identity.uid},startedAt,endedAt:new Date().toISOString(),metric:request.metric,metrics,method,native:{sha256:sha(native),data:native},complete:true};
 }
 
-async function iosProcess(device:Device,driver:Driver,appId:string){
+export async function iosAppProcess(device:Device,driver:Driver,appId:string){
  const app=(await installedApplications(device,driver)).filter(app=>app.appId===appId);if(app.length!==1||!app[0]!.path)throw new ActionRejectedError('Installed iOS App path is unavailable');
  if(device.kind==='physical'){
   const result=await appleJson(['device','info','processes','--device',device.id]),bundlePath=fileURLToPath(app[0]!.path!),processes=result.runningProcesses;
@@ -73,7 +73,7 @@ export function parseActivityMonitor(xml:string,pid:number){
  if(!samples.length||samples.some(s=>!Number.isFinite(s.timeNs)||s.timeNs<0||!Number.isFinite(s.rssKb)||s.rssKb<0))throw new ActionRejectedError('Activity Monitor sample for the exact App PID is incomplete');return samples.sort((a,b)=>a.timeNs-b.timeNs);
 }
 async function applePerf(device:Device,driver:Driver,request:Extract<DiagnosticRequest,{operation:'perf.sample'}>,signal?:AbortSignal,ownership?:DeviceOwnership){
- const identity=await iosProcess(device,driver,request.appId),startedAt=new Date().toISOString();let metrics:Record<string,number>,native:string,method:string,processReference:string|undefined;
+ const identity=await iosAppProcess(device,driver,request.appId),startedAt=new Date().toISOString();let metrics:Record<string,number>,native:string,method:string,processReference:string|undefined;
  if(device.kind==='simulator'){
   const value=(await exec('ps',['-p',String(identity.pid),'-o','pid=,rss=,pcpu=,lstart=,command='],{timeout:10000})).stdout.trim(),match=/^(\d+)\s+(\d+)\s+([\d.]+)\s+(.{24})\s+(.+)$/.exec(value);
   if(!match||Number(match[1])!==identity.pid||(!('startIdentity'in identity)||match[4]!==identity.startIdentity)||match[5]!==identity.executable)throw new ActionRejectedError('Simulator performance identity changed');metrics={rssKb:Number(match[2])};native=value;method='simulator-host-ps-rss';
@@ -87,7 +87,7 @@ async function applePerf(device:Device,driver:Driver,request:Extract<DiagnosticR
    if((await stat(exported)).size>4*1024*1024)throw new ActionRejectedError('Performance export exceeds its budget');native=await readFile(exported,'utf8');const samples=parseActivityMonitor(native,identity.pid);processReference=samples[0]!.processReference;metrics={rssKb:samples.at(-1)!.rssKb,peakRssKb:Math.max(...samples.map(s=>s.rssKb)),samples:samples.length};method='ios-xctrace-activity-monitor';
   }finally{await rm(directory,{recursive:true,force:true});}
  }
- signal?.throwIfAborted();if(JSON.stringify(await iosProcess(device,driver,request.appId))!==JSON.stringify(identity))throw new ActionRejectedError('iOS process changed during performance capture');
+ signal?.throwIfAborted();if(JSON.stringify(await iosAppProcess(device,driver,request.appId))!==JSON.stringify(identity))throw new ActionRejectedError('iOS process changed during performance capture');
  return{deviceId:device.id,appId:request.appId,process:{...identity,...(processReference?{nativeLifetimeReference:processReference}:{})},startedAt,endedAt:new Date().toISOString(),metric:request.metric,metrics,method,native:{sha256:sha(native),data:native},complete:true};
 }
 
