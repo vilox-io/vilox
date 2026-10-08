@@ -114,7 +114,10 @@ export class AndroidDriver implements Driver {
     try{await this.treeReader.quiesce();await this.launch(before.appId);if((await this.foreground()).appId!==before.appId)throw Error('Foreground App restoration is unconfirmed');}catch(cleanup){throw new AggregateError([error,cleanup].filter(Boolean),'Clipboard operation or foreground restoration failed');}
     if(error)throw error;return result;
   }
-  async close(){const errors:unknown[]=[];for(const close of [()=>this.frameSources.close(),()=>this.webviews.close()])try{await close();}catch(error){errors.push(error);}try{await this.treeReader.close();await this.forwardOwner.close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Android driver cleanup failed');}
+  // Every owned resource closes independently: a failing tree reader must not
+  // skip the forward owner, or adb forwards would leak while cleanup reports
+  // only the first error.
+  async close(){const errors:unknown[]=[];for(const close of [()=>this.frameSources.close(),()=>this.webviews.close(),()=>this.treeReader.close(),()=>this.forwardOwner.close()])try{await close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Android driver cleanup failed');}
   async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id);this.webviews=new AndroidWebViews(this,this.device.id);}
   constructor(readonly device: Device,private ownership?:DeviceOwnership) {this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
   openTunnel(hostPort:number,devicePort:number){return DeviceTunnel.open(this.device,hostPort,devicePort,this.ownership,async args=>(await this.adb(args)).toString());}

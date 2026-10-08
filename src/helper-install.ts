@@ -46,5 +46,12 @@ export async function installHelper(device:Device,store:Store){
   if(!result.current)throw Error('手机仍不是本次助手版本，未声明安装完成');
   if(!result.accessibilityEnabled)await driver.shell(['am','start','-n','dev.vela.helper/.MainActivity']);
   return{...result,updated:true};
- }finally{await driver.close();await lock.release();}
+ }finally{
+  // The machine-wide lease must be released even when driver cleanup fails;
+  // chaining them let one close error leave the device locked to this process.
+  const cleanup:unknown[]=[];
+  try{await driver.close();}catch(error){cleanup.push(error);}
+  try{await lock.release();}catch(error){cleanup.push(error);}
+  if(cleanup.length)throw cleanup.length===1?cleanup[0]:new AggregateError(cleanup,'Device helper install cleanup failed');
+ }
 }
