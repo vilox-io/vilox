@@ -87,6 +87,12 @@ iOS 模拟器 Runner 已随包提供。iPhone 首次接入从安装包中的源�
 npx --no-install vela setup ios --device YOUR_UDID --team YOUR_TEAM_ID
 ```
 
+真机默认使用稳定签名身份 `dev.vela.WebDriverAgentRunner`，设备上的 Runner 为
+`dev.vela.WebDriverAgentRunner.xctrunner`；重复 setup 会覆盖同一身份，不会按 Team
+派生另一个需要重新信任的 App。确有独立签名命名要求时才显式传 `--bundle-id`。
+iPhone 首次运行仍需在「VPN 与设备管理」中信任本次构建实际使用的 Apple
+Development 身份；用于 HTTPS 抓包的 Vela CA 不提供这项 App 信任。
+
 产物保存在当前用户 `~/.vela/ios-wda/physical`，CLI、MCP 与 Desktop 自动使用
 同一份产物。只有显式添加 `--provision` 才允许 Xcode 更新 Apple provisioning
 和注册设备。`--output` 指定其他目录时需显式设置 `VELA_IOS_WDA_ROOT`。

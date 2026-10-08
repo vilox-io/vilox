@@ -60,7 +60,7 @@ let staged,backup;
 try{
  const args=['build-for-testing','-project',path.join(root,'vendor/WebDriverAgent/WebDriverAgent.xcodeproj'),'-scheme','WebDriverAgentRunner','-destination',physical?'id='+v.device:'generic/platform=iOS Simulator','-derivedDataPath',work,'-quiet','IPHONEOS_DEPLOYMENT_TARGET=17.0'];
  if(physical){
-  const bundle=v['bundle-id']??'dev.vela.'+v.team.toLowerCase()+'.WebDriverAgentRunner';
+  const bundle=v['bundle-id']??'dev.vela.WebDriverAgentRunner';
   if(!/^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)+$/.test(bundle))throw Error('Invalid WDA bundle ID base');
   const config=path.join(work,'Signing.xcconfig');
   await writeFile(config,'DEVELOPMENT_TEAM = '+v.team+'\nCODE_SIGN_STYLE = Automatic\nCODE_SIGNING_ALLOWED = YES\nPRODUCT_BUNDLE_IDENTIFIER = '+bundle+'\n');
@@ -79,7 +79,7 @@ try{
  await cp(products,path.join(staged,'Products'),{recursive:true,force:false,errorOnExist:true});
  await brandIosRunner(path.join(staged,'Products',physical?'Debug-iphoneos':'Debug-iphonesimulator','WebDriverAgentRunner-Runner.app'),path.join(root,'assets/brand/vela-run.png'),{physical});
  const productFiles=await productInventory(path.join(staged,'Products'));
- const manifest={backend:'vela-vendored-wda',frameStream:'authenticated-loopback-mjpeg',sourceFiles,productFiles,upstreamCommit,xctestrun:runs[0],kind,...(physical?{team:v.team,deviceId:v.device}:{})};
+ const manifest={backend:'vela-vendored-wda',frameStream:'authenticated-loopback-mjpeg',sourceFiles,productFiles,upstreamCommit,xctestrun:runs[0],kind,...(physical?{team:v.team,deviceId:v.device,bundleId:v['bundle-id']??'dev.vela.WebDriverAgentRunner'}:{})};
  await writeFile(path.join(staged,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
  if(previousManifest){
   if(JSON.stringify(JSON.parse(await readFile(path.join(target,'manifest.json'),'utf8')))!==JSON.stringify(previousManifest)||!sameInventory(await productInventory(path.join(target,'Products')),previousManifest.productFiles))throw Error('WDA output changed during build; replacement stopped');

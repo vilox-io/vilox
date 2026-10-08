@@ -457,6 +457,8 @@ CLI 未提供的 pinch/旋转/剪贴板明确不可用。iPhone/Harmony 无强�
 安装后的 `vela setup ios` 从 Device 包内的固定来源构建，在临时目录完成后
 才替换已有的 Vela 生成产物。目标的产品清单及字节必须仍匹配；不覆盖未知
 目录。默认真机输出为当前用户 `~/.vela/ios-wda/physical`，三个产品入口共用。
+默认 bundle base 固定为 `dev.vela.WebDriverAgentRunner`，避免同一产品因 Team
+派生多个 Runner 和重复设备信任；只有调用方显式给出 `--bundle-id` 才改变身份。
 `--provision` 必须由调用方显式给出。模拟器重建可用
 `vela setup ios --simulator --output NEW_DIRECTORY`；后续执行需要显式设置
 该输出的 `VELA_IOS_WDA_ROOT`，不改动安装包本身。
