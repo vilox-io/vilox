@@ -23,5 +23,7 @@ await test('native staging is deterministic and contains only current Driver ass
   assert.ok(inventory.files.some(item => item.path.includes('ios-wda/simulator/Products/')));
   assert.ok(inventory.files.some(item=>item.path==='ios-wda/source/vendor/WebDriverAgent/WebDriverAgent.xcodeproj/project.pbxproj'));
   assert.ok(inventory.files.some(item=>item.path==='ios-wda/source/scripts/build-ios-wda.mjs'));
+  const iosBuilder=await readFile(path.join(root,'packages/device/assets/ios-wda/source/scripts/build-ios-wda.mjs'),'utf8');
+  assert.match(iosBuilder,/dev\.vela\.WebDriverAgentRunner/);assert.doesNotMatch(iosBuilder,/team\.toLowerCase\(\).*WebDriverAgentRunner/);
   assert.equal(inventory.files.some(item => item.path.includes('/physical/') || /\.(p12|mobileprovision|cer)$/.test(item.path)), false);
 });
