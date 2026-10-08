@@ -1,3 +1,4 @@
+import {LocalDriverOwnership} from './driver-ownership.js';
 import {FrameSourcePool} from './frames.js';
 import {AndroidVideoFrameSource,androidAudioProbe} from './android-capture.js';
 import type {SystemRequest} from './system-operations.js';
@@ -94,6 +95,7 @@ export function parseElements(xml: string): Element[] {
 }
 
 export class AndroidDriver implements Driver {
+  readonly platformTransport={platform:'android' as const,adb:(args:string[],timeout?:number)=>this.adb(args,timeout),shell:(args:string[],timeout?:number)=>this.shell(args,timeout)};
   private launchPendingApp?:string;
   readonly validatesCurrentContext=true as const;
   private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private helperChecksLock=false;private frameSources=new FrameSourcePool();
@@ -119,7 +121,7 @@ export class AndroidDriver implements Driver {
   // only the first error.
   async close(){const errors:unknown[]=[];for(const close of [()=>this.frameSources.close(),()=>this.webviews.close(),()=>this.treeReader.close(),()=>this.forwardOwner.close()])try{await close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Android driver cleanup failed');}
   async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id);this.webviews=new AndroidWebViews(this,this.device.id);}
-  constructor(readonly device: Device,private ownership?:DeviceOwnership) {this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout));this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
+  constructor(readonly device: Device,private ownership?:DeviceOwnership) {this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout),undefined,ownership);this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
   openTunnel(hostPort:number,devicePort:number){return DeviceTunnel.open(this.device,hostPort,devicePort,this.ownership,async args=>(await this.adb(args)).toString());}
   private async rawAdb(args:string[],timeout=15000){return runCommand(await adbPath(),['-s',this.device.id,...args],timeout);}
   async adb(args: string[], timeout = 15000) {
@@ -297,7 +299,22 @@ export class AndroidDriver implements Driver {
       await this.launch(observed.appId,false);return;
     }
     if(action.type==='switch_context'){const fresh=await this.observe({screenshot:false});if(fresh.appId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');return;}
-    if(action.type==='open_url'){const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');const result=(await this.shell(['am','start','-W','-a','android.intent.action.VIEW','-d',action.url,'-p',observed.appId])).toString();if(/Error:|Exception/.test(result))throw Error('URL navigation failed: '+result);return;}
+    if(action.type==='open_url'){
+      const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');
+      let args=['am','start','-W','-a','android.intent.action.VIEW','-d',action.url,'-p',observed.appId];
+      if(action.androidActivity!==undefined){
+        if(!/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(observed.appId))throw new ActionRejectedError('Observed Android package identity is invalid');
+        const user=(await this.shell(['am','get-current-user'])).toString().trim();if(!/^(?:0|[1-9]\d*)$/.test(user))throw new ActionRejectedError('Current Android user is unavailable');
+        const component=observed.appId+'/'+action.androidActivity,qualified=action.androidActivity.startsWith('.')?observed.appId+action.androidActivity:action.androidActivity;
+        const output=(await this.shell(['cmd','package','resolve-activity','--brief','--user',user,'-a','android.intent.action.VIEW','-d',action.url,'-n',component])).toString();
+        const matches=output.split(/\r?\n/).map(line=>line.trim()).filter(line=>/^[A-Za-z0-9_.$]+\/\.?[A-Za-z0-9_.$]+$/.test(line)),resolved=matches[0]?.split('/');
+        if(/Error:|Exception/.test(output)||matches.length!==1||resolved?.[0]!==observed.appId||(resolved[1]!.startsWith('.')?resolved[0]+resolved[1]:resolved[1])!==qualified)throw new ActionRejectedError('The selected Android activity does not resolve to the observed App for the current user');
+        const currentUser=(await this.shell(['am','get-current-user'])).toString().trim(),current=await this.observe({screenshot:false});
+        if(currentUser!==user||current.appId!==observed.appId)throw new ActionRejectedError('App or Android user changed during activity verification');
+        args=['am','start','-W','--user',user,'-a','android.intent.action.VIEW','-d',action.url,'-n',component];
+      }
+      const result=(await this.shell(args)).toString();if(/Error:|Exception/.test(result))throw Error('URL navigation failed: '+result);return;
+    }
     if (action.type === 'tap'||action.type==='fill'||action.type==='long_press'||action.type==='double_tap') {
       const target = observed.elements.find(e => e.id === action.elementId); if (!target) throw new ActionRejectedError('Unknown element');
       const fresh = await this.observe({screenshot:false});
@@ -357,14 +374,15 @@ export class AndroidDriver implements Driver {
 }
 
 export function driverFor(device: Device,ownership?:DeviceOwnership): Driver {
-  if (device.platform === 'android') return new AndroidDriver(device,ownership);
+  if (device.platform === 'android') {const journal=ownership?new LocalDriverOwnership(ownership,'android'):undefined,driver=new AndroidDriver(device,journal?.scope);return journal?.bind(driver)??driver;}
   if (device.platform === 'ios') return new IosDriver(device,undefined,ownership);
-  if (device.platform === 'harmony' && device.status === 'device') return new HarmonyDriver(device,undefined,ownership);
+  if (device.platform === 'harmony' && device.status === 'device') {const journal=ownership?new LocalDriverOwnership(ownership,'harmony'):undefined,driver=new HarmonyDriver(device,undefined,journal?.scope);return journal?.bind(driver)??driver;}
   throw new Error(`${device.platform} execution is not yet implemented; this device cannot be marked verified`);
 }
 
 /** Default local device inventory, driver factory, and exclusive lease owner. */
 export class LocalDeviceAllocator implements DeviceAllocator {
+  readonly acquisitionScope='lease-only' as const;
   list() { return devices(); }
   open(device: Device,ownership?:DeviceOwnership) { return driverFor(device,ownership); }
   async acquire(store: DeviceLeaseStore, deviceId: string, sessionId?:string) {

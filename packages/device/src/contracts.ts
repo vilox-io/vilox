@@ -1,5 +1,7 @@
 import {z} from 'zod';
 
+export const AndroidActivitySchema=z.string().max(512).regex(/^(?:\.[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*|[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)+)(?![\s\S])/,'Use a qualified or dot-relative Android activity class, without a package/component separator or arguments');
+
 export const Platform=z.enum(['android','ios','harmony']);
 export const DeviceSchema=z.object({
   id:z.string(),platform:Platform,name:z.string(),
@@ -18,7 +20,7 @@ export interface Element {checkable?:boolean;windowId?:number;windowLayer?:numbe
 export interface Observation {visibilityModel?:'per-node'|'ancestor-clipped';treeComplete?:boolean;treeScope?:string;captureStartedAt?:string;captureEndedAt?:string;screenshotWidth?:number;screenshotHeight?:number;rotation?:number;id:string;deviceId:string;at:string;width:number;height:number;appId:string;screenshot?:string;tree:string;treeFormat?:'xml'|'json';treeSource?:string;deviceSnapshotId?:string;deviceCapturedAtMs?:number;timings?:Record<string,number>;warnings?:string[];elements:Element[];treeError?:string;treeErrorCode?:string}
 
 export const ActionSchema=z.discriminatedUnion('type',[
-  z.object({type:z.literal('open_url'),observationId:z.string(),url:z.string().max(4096).regex(/^[A-Za-z][A-Za-z0-9+.-]*:/)}),
+  z.object({type:z.literal('open_url'),observationId:z.string(),url:z.string().max(4096).regex(/^[A-Za-z][A-Za-z0-9+.-]*:/),androidActivity:AndroidActivitySchema.optional()}).strict(),
   z.object({type:z.literal('tap'),observationId:z.string(),elementId:z.string()}),
   z.object({type:z.literal('tap_point'),observationId:z.string(),x:z.number().min(0).max(1),y:z.number().min(0).max(1),region:ImageRegionSchema.optional()}).superRefine((action,context)=>{if(action.region&&(action.x<action.region.x||action.y<action.region.y||action.x>action.region.x+action.region.width||action.y>action.region.y+action.region.height))context.addIssue({code:'custom',message:'Tap must stay inside the verified image region'});}),
   z.object({type:z.literal('swipe'),observationId:z.string(),fromX:z.number().min(0).max(1),fromY:z.number().min(0).max(1),toX:z.number().min(0).max(1),toY:z.number().min(0).max(1),durationMs:z.number().int().min(100).max(3000)}),

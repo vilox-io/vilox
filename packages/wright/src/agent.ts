@@ -2,11 +2,14 @@ import {ActionRejectedError,sameTargetRegion} from '@vela/device/integration';
 import {z} from 'zod';
 import type {Observation} from '@vela/device/protocol';
 import {ExplorationActionSchema,ImageAnchorActionSchema,Identifier,Timestamp,type ExplorationAction,type Project} from './contracts.js';
+import {GoalPlanSchema} from './model.js';
+import {SemanticReplaySchema,recordSemanticReplay} from './agent-replay.js';
 import {digest} from './identity.js';
 
-export const AgentTraceStepSchema=z.object({action:z.union([ExplorationActionSchema,ImageAnchorActionSchema]),rationale:z.string(),beforeFingerprint:z.string().regex(/^[a-f0-9]{64}$/),afterFingerprint:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
+export const AgentTraceStepSchema=z.object({semantic:SemanticReplaySchema.optional(),action:z.union([ExplorationActionSchema,ImageAnchorActionSchema]),rationale:z.string(),beforeFingerprint:z.string().regex(/^[a-f0-9]{64}$/),afterFingerprint:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
 export const AgentTraceSchema=z.object({
   id:Identifier,projectId:Identifier,caseId:Identifier,stepId:Identifier,goal:z.string(),constraints:z.array(z.string()),environmentHash:z.string().regex(/^[a-f0-9]{64}$/),startFingerprint:z.string().regex(/^[a-f0-9]{64}$/),
+  plan:GoalPlanSchema.optional(),originalPlan:GoalPlanSchema.optional(),
   checkpoints:z.array(z.object({afterAction:z.number().int().min(0),goalId:z.string(),expectation:z.string().min(1)}).strict()).default([]),
   actions:z.array(AgentTraceStepSchema),complete:z.boolean(),summary:z.string().optional(),model:z.object({provider:z.string(),model:z.string(),policyVersion:z.string()}).strict().optional(),createdAt:Timestamp,updatedAt:Timestamp,
 }).strict();
@@ -32,7 +35,7 @@ export function traceAction(action:AgentTraceStep['action'],rationale:string,bef
   if(!screenshot||screenshot.sha256!==action.imageHash)throw new Error('Visual action has no matching persisted screenshot anchor');
   recorded=ImageAnchorActionSchema.parse({type:'tap_image',reference:screenshot.path,imageHash:screenshot.sha256,x:action.x,y:action.y});
  }
- return AgentTraceStepSchema.parse({action:recorded,rationale,beforeFingerprint:observationFingerprint(before),afterFingerprint:observationFingerprint(after)});
+ return AgentTraceStepSchema.parse({semantic:action.type!=='tap_image'?recordSemanticReplay(action,before,after):undefined,action:recorded,rationale,beforeFingerprint:observationFingerprint(before),afterFingerprint:observationFingerprint(after)});
 }
 
 

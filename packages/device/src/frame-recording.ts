@@ -28,10 +28,12 @@ export class FrameRecording implements Recording {
  private pump?:Promise<void>;
  private stopping?:Promise<RecordingResult>;
  private result?:RecordingResult;
+ private evidence?:{result:RecordingResult;name:string;contents:string;blob?:string};
  private failure?:unknown;
  private frame?:DeviceFrame;
  private startedAt=0;private frames=0;private stderr='';
  private encoderFinalized=false;
+ private sourceClosed=false;
  private started=false;
  private readonly prefix:string;
  constructor(private sink:CaptureSink,private runId:string,private sourceFactory:()=>Promise<DeviceFrameSource>,private ownership?:DeviceOwnership){this.prefix=`artifacts/${runId}/${id('recording')}`;}
@@ -84,11 +86,17 @@ export class FrameRecording implements Recording {
    await this.encoder.stop();
    this.encoderFinalized=true;
   }
-  await this.source?.close();await this.journal?.close();this.journal=undefined;
-  const artifacts:string[]=[];for(const extension of ['.mp4','.frames.jsonl'])try{if((await stat(this.sink.file(this.prefix+extension))).size>32)artifacts.push(this.prefix+extension);}catch{}
-  const complete=!this.failure&&this.frames>1&&artifacts.includes(this.prefix+'.mp4');
-  const result:RecordingResult={artifacts,completeness:complete?'complete':'partial',source:this.source?.source??'unavailable',mode:this.source?.mode??'snapshot',...(!complete?{reason:this.failure instanceof Error?this.failure.message:'Recording did not receive enough frames'}:{})};
-  artifacts.push(await this.sink.blob(this.runId,path.basename(this.prefix)+'.json',JSON.stringify({...result,frames:this.frames,startedAt:this.startedAt?new Date(this.startedAt).toISOString():null,stoppedAt:new Date().toISOString(),clock:'host-receipt',audio:false,terminalFrame:'last captured frame held until stop'})));
-  await this.sink.event(this.runId,'video_coverage',result);this.result=result;return result;
+  if(!this.sourceClosed){await this.source?.close();this.sourceClosed=true;}await this.journal?.close();this.journal=undefined;
+  if(!this.evidence){
+   const artifacts:string[]=[];for(const extension of ['.mp4','.frames.jsonl'])try{if((await stat(this.sink.file(this.prefix+extension))).size>32)artifacts.push(this.prefix+extension);}catch{}
+   const complete=!this.failure&&this.frames>1&&artifacts.includes(this.prefix+'.mp4');
+   const result:RecordingResult={artifacts,completeness:complete?'complete':'partial',source:this.source?.source??'unavailable',mode:this.source?.mode??'snapshot',...(!complete?{reason:this.failure instanceof Error?this.failure.message:'Recording did not receive enough frames'}:{})};
+   this.evidence={result,name:path.basename(this.prefix)+'.json',contents:JSON.stringify({...result,frames:this.frames,startedAt:this.startedAt?new Date(this.startedAt).toISOString():null,stoppedAt:new Date().toISOString(),clock:'host-receipt',audio:false,terminalFrame:'last captured frame held until stop'})};
+  }
+  // An immutable artifact may already exist when the following event write fails.
+  // Keep each acknowledged finalization step; a retry must only write missing evidence.
+  const evidence=this.evidence;
+  if(!evidence.blob){evidence.blob=await this.sink.blob(this.runId,evidence.name,evidence.contents);evidence.result.artifacts.push(evidence.blob);}
+  await this.sink.event(this.runId,'video_coverage',evidence.result);this.result=evidence.result;return this.result;
  }
 }

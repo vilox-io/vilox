@@ -1,5 +1,9 @@
 # Vela 开发与验证
 
+当前实施、失败记录、补验与交付边界统一见 [DELIVERY_REVIEW.md](DELIVERY_REVIEW.md)。
+带日期的既有章节保留原始成功、失败和 runtime 记录，不能套用于当前修改。
+云设备、云厂商 provisioning/计费不在当前范围，不作为本轮验收缺口。
+
 ## 环境
 
 - Node.js 22.18 或更高版本（用于直接加载 `vela.config.ts` 与 `*.vela.ts`）；
@@ -9,13 +13,16 @@
 - DevEco Studio 与 HarmonyOS SDK。
 - FFmpeg/ffprobe，FFmpeg 需支持 libx264（iOS/Harmony 媒体编码和验收）。
 
-HarmonyOS 设备操作统一使用：
+设置 DevEco HDC 目录：
 
-```text
-/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc
+```sh
+export HDC_HOME="/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains"
+export PATH="$HDC_HOME:$PATH"
+"$HDC_HOME/hdc" -v
 ```
 
-不要使用用户目录下其他 Huawei/OpenHarmony SDK 的 HDC。
+Vela 读取 `HDC_HOME/hdc`；未设置时查找 `PATH`，macOS 最后检查标准 DevEco 安装位置。
+不要混用用户目录下其他 Huawei/OpenHarmony SDK 的 HDC。
 
 ## 构建顺序
 
@@ -53,7 +60,7 @@ node dist/cli.js profiles --home /tmp/vela-acceptance
 node dist/cli.js doctor --home /tmp/vela-acceptance
 ```
 
-MCP 启动后应列出 19 个工具，并至少验证：
+MCP 启动后读取当前 `tools/list`，并至少验证：
 
 - `vela_profiles` 只返回已安装的业务 Profile；Wright Core 不作为 Profile 返回；
 - `vela_test` 通过同一 runner、Service 和 Device 执行 `.vela.ts`；
@@ -152,7 +159,9 @@ vela evaluate --file vela-results/report.json --expectations benchmark.json
 npm run generate:report-schema
 ```
 
-模型配置的 provider 为 `openai`、`anthropic` 或 `gemini`。baseUrl 分别是 `/v1` Responses/Messages 根地址，或 Gemini `/v1beta` 根地址；各自明确设置 `apiKeyEnv`，不会从其它工具读取账号。默认 `model` 可被 `modelRoles.planner/actor/reviewer` 的完整配置覆盖；服务不自动重试供应商请求。OpenAI `reasoningEffort` 不翻译为其它供应商思考参数。
+默认使用 GPT / Claude 多模态模型，API 格式为 `openai`（Responses）、`openai-chat`（Chat Completions）或 `anthropic`（Messages）。`baseUrl` 为所选协议的 API 根地址，通常以 `/v1` 结尾；`apiKeyEnv` 只引用凭据环境变量，不读取其他工具账号。一个默认 `model` 可供全部角色使用，`modelRoles.planner/actor/reviewer/insight` 按需覆盖，复核上下文保持独立。Anthropic 默认 `x-api-key`，兼容网关可显式指定 `authentication: "bearer"`；`reasoningEffort` 只用于 Responses。服务不自动重试供应商请求。
+
+UI-TARS/AutoGLM 动作协议和 Qwen/Doubao 视觉协议是已实现的可选扩展；声明坐标与请求合同不等于已验过真实专用模型。当前基础验收使用用户配置的 GPT/Claude，专用模型不是必需依赖。
 
 iOS 原生产物的构建清单需声明 `authenticated-loopback-mjpeg`，模拟器和真机产物分别重建；不能用旧原生包配合新的流认证合同。模拟器 shutdown 回执丢失时，`vela cleanup` 只有在宿主资源已确认关闭、保存的 XCTest 启动参数/令牌/端口吻合、且完整 launchctl 清单证明该 runner 未运行时才释放租约。读取失败或 runner 仍在时继续保留设备占用，真机不使用这项模拟器证明。
 
@@ -162,7 +171,7 @@ iOS 原生产物的构建清单需声明 `authenticated-loopback-mjpeg`，模拟
 
 2026-10-04 历史实施与三端证据保存在 `output/implementation-20261004/`；该目录是本地验收输出，不是公开发行内容。上游对比固定版本见 `output/competitive-review-20261004/`。当时未完成的 Helper 来源替换已在下文“独立交付与真实模型验收”完成，当前来源见 `android-helper/PROVENANCE.md`。
 
-## 当前三端完整验收（2026-10-05）
+## 历史三端完整验收（2026-10-05）
 
 安装当前三端 `dev.vela.demo` 后，用一个命令执行整条产品链：
 
@@ -170,8 +179,7 @@ iOS 原生产物的构建清单需声明 `authenticated-loopback-mjpeg`，模拟
 npm run test:device -- \
   --target android=emulator-5560 \
   --target ios=C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4 \
-  --target harmony=127.0.0.1:5555 \
-  --hdc-path /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc
+  --target harmony=127.0.0.1:5555
 ```
 
 入口为 `scripts/test-device-acceptance.mjs`。它只操作显式选择的三个模拟器，不安装 App、不替换目标；每轮创建独立工作空间，失败证据保留。CLI 与 MCP 连接同一个 Service，核心链不使用旁路 runner。
@@ -196,7 +204,7 @@ App 身份不再以版本号冒充内容证明：Android 校验全部安装 APK/
 
 测试预算：Project 保存默认 `caseTimeoutMs`（600000）和 `caseMaxActions`（40）；authoring 的顶层 `caseTimeoutMs` 可以覆盖用例时限。`suiteTimeoutMs` 可选且默认不设置。RunSpec 只保存解析后的当前合同，不保留旧的 `timeoutMs` / `maxActions` 字段。`allocationTimeoutMs`、`setupTimeoutMs`、`cleanupTimeoutMs` 分别限制设备获取、原生准备和清理等待；用户 fixture 的 `teardownTimeoutMs` 独立计算。Service、CLI 和 MCP 使用同名字段。每个 case 与每次重试都会重置时间和动作预算；显式 suite 超时停止剩余 case，但不释放仍在执行的原生工作。
 
-### 当前功能扩展的使用合同
+### 作者 API 与独立消费
 
 `expect(value)` 支持值比较、对象/属性匹配、同步 Zod Schema、集合、字符串和数值检查；`expect.soft` 继续运行但保留失败，`expect.poll` 使用有界只读回调。所有 matcher 都应 await，结果通过 Worker IPC 进入统一报告。不要在 poll 内调用 tap、fill、Agent 动作或有副作用的 `device.execute`。
 
@@ -206,7 +214,7 @@ App 身份不再以版本号冒充内容证明：Android 校验全部安装 APK/
 
 Android split 安装通过公共操作提交：`{"operation":"apps.install","deviceId":"DEVICE_ID","path":"base.apk","splits":["split_config.arm64_v8a.apk"]}`。文件集合在派发前验证；不同平台安装产物不能混用。`apps.foreground` 返回当前原生 App 身份。系统和手势的可用性、输入 schema 与条件都通过 `vela device capabilities` 读取。
 
-`npm run test:packages` 将四个 workspace 包打成临时 tarball，在仓库外安装并检验公开导入和 CLI 收集；不发布。安装遵循 npm registry/cache 配置。当前机器全局 registry 是 HTTP 地址而缓存是 HTTPS，验收使用临时环境变量 `npm_config_registry=https://mirrors.cloud.tencent.com/npm/ npm_config_offline=true`，没有修改全局 npm 配置。这证明独立消费合同，不证明无缓存新机器的联网安装。
+`npm run test:packages` 默认把 Device/Wright/Workbench 三个 Core 包打成临时 tarball，在仓库外安装并检验公开导入和 CLI；不发布。显式 `-- --profile bilibili` 才选择四包及匹配 Network 扩展。2026-10-05 的旧四包检查使用本机离线缓存，原记录只证明该次消费合同；当前空缓存 Core 证据见本文开头，不能把两轮安装条件混写。
 
 ### 前一轮结果（2026-10-05）
 
@@ -236,7 +244,6 @@ npm run test:platforms -- \
   --target android=emulator-5560 \
   --target ios=C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4 \
   --target harmony=127.0.0.1:5555 \
-  --hdc-path /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc \
   --long
 ```
 
@@ -297,7 +304,6 @@ node scripts/test-platforms.mjs --kind physical \
   --target ios=IOS_ID \
   --target harmony=HARMONY_ID \
   --ios-proxy-host=HOST_LAN_IPV4 \
-  --hdc-path /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc \
   --output output/physical-acceptance --long
 ```
 
@@ -418,21 +424,23 @@ CLI 未提供的 pinch/旋转/剪贴板明确不可用。iPhone/Harmony 无强�
 严格跨运行回放仍不可用。复杂业务 App、长任务、跨主机接入、长期稳定性和七个
 上游的同条件性能对照未由统一 Demo 的通过结果证明。
 
-### 独立安装与正式分发
+## 当前独立安装与正式分发
 
-唯一交付入口为 `scripts/release.mjs`：
+`scripts/release.mjs` 执行完整交付检查，npm 与 Desktop 共用 `scripts/pack-product.mjs` 的 staging：
 
 - `npm run release:check`：只读检查正式签名准备情况，不生成密钥、不导入证书、
   不提交公证、不发布。缺少条件返回退出码 2。
 - `npm run release:candidate`：构建当前 Helper、Simulator Runner 和产品；
   将经过来源/字节检查的原生资源及 iPhone 构建源码装入包，在仓库外的空缓存
-  项目安装实际交付的四个 tgz，验证 CLI 服务启动后仍能解析全部包内资源。
+  项目安装实际交付的三个 Core tgz，验证 CLI 服务启动后仍能解析全部包内资源。
   验证桌面 ASAR 的真实 CLI 服务和资源，生成 App zip、SBOM、哈希与交付清单。
 - `npm run release:mac`：对已提交的最终源码使用发行方 Android key；
   要求本机 Developer ID Application 和既有 notarytool keychain profile，
   经 hardened runtime 签名、公证、staple 验证及 Gatekeeper 检查后才标记
   `production-verified`。调用该命令会向 Apple 提交公证，不会 npm publish、
   上传 GitHub Release 或推送 Git。
+
+上述 release 命令默认 `core`；追加 `-- --profile bilibili` 显式选择第四个业务包、产品适配器及带业务 provider 的 Network 二进制。Core 不要求安装 Bilibili 包。`npm run package:mac` 同样默认构建 Core。
 
 交付目录为 `build/delivery/<version>-<mode>-<id>/`。`delivery.json` 记录
 源码 HEAD/dirty、实际桌面 runtimeId、原生 Helper 版本/证书指纹、包验收、
@@ -453,7 +461,7 @@ CLI 未提供的 pinch/旋转/剪贴板明确不可用。iPhone/Harmony 无强�
 `vela setup ios --simulator --output NEW_DIRECTORY`；后续执行需要显式设置
 该输出的 `VELA_IOS_WDA_ROOT`，不改动安装包本身。
 
-### 底座四项扩展验收（2026-10-07）
+## 历史底座四项扩展验收（2026-10-07）
 
 安装当前 Demo 后，复用现有 Service/Wright 运行生命周期、性能/崩溃、Android 混合 DOM 和真实模型任务：
 
@@ -492,7 +500,7 @@ VELA_HARMONY_WEBVIEW_PORT=9222 node scripts/test-device-host.mjs \
 
 ### Agent 工具、实时语义 DOM 与模型传输收尾（2026-10-07）
 
-`defineAction` 可通过显式 `tools` 集合供模型调用；回调留在冻结 Worker，读写继续使用同一 CaseExecutor 的设备端口。schema、作用类型、结果反馈、取消末尾审计和未知副作用不重试均有合同回归。DOM 查询覆盖角色/名称、显式标签、文本/正则、作用域、序号、状态等待和列表断言；角色/名称复用 MIT dom-accessibility-api 0.7.1，构建时生成自包含源码并嵌入完整许可证。四种模型传输保留声明的视觉文本格式，Chat 正确包装严格 JSON schema，Qwen 参数必须明确选择；不自动换供应商或重发 HTTP 请求。桌面默认模型配置暴露四种接口，Responses 之外不显示或提交 reasoningEffort。
+`defineAction` 可通过显式 `tools` 集合供模型调用；回调留在冻结 Worker，读写继续使用同一 CaseExecutor 的设备端口。schema、作用类型、结果反馈、取消末尾审计和未知副作用不重试均有合同回归。DOM 查询覆盖角色/名称、显式标签、文本/正则、作用域、序号、状态等待和列表断言；角色/名称复用 MIT dom-accessibility-api 0.7.1，构建时生成自包含源码并嵌入完整许可证。四种模型传输保留声明的视觉文本格式，Chat 正确包装严格 JSON schema，Qwen 参数必须明确选择；不自动换供应商或重发 HTTP 请求。当时桌面模型配置暴露四种接口；当前主用范围已收敛为本文前述 GPT/Claude 三种 API 格式，Responses 之外不提交 reasoningEffort。
 
 | 最终检查 | 实际结果与本地证据 |
 | --- | --- |
@@ -505,4 +513,4 @@ VELA_HARMONY_WEBVIEW_PORT=9222 node scripts/test-device-host.mjs \
 
 供应商失败保留原件：`foundation-tools-real-model/run-7X72Hg` 的 401，以及 `run-G7VTui` 的 8 项 HTTP 502 无法判定。明确选择受影响场景后的补跑为 `foundation-tools-real-model-rerun/run-AunCY8`，9/9 判断正确；最后再对修复后的构建完成上表完整 15 项验收。没有删除失败，也没有把首次 7/15 改成成功。未提供模型价格，费用保持 null。
 
-收尾期间 Android 真机 `NAB0220331004941` 曾在线且已安装 Demo/Helper，但注册工具验收报 Helper response timeout，之后 ADB 只枚举到模拟器；失败及 cleanup complete 保留于 `foundation-tools-real-model-physical/run-uRHg7F`。iPhone Ha 能通过 CoreDevice 读取 Demo 安装信息，details 曾显示配对/局域网 tunnel，但 Vela 准入时仍为 offline，两次尝试未进入设备动作，见同目录 `run-tzcpUo` 与 `run-7lbRia`。不能仅凭配对或一次 App 清单读取宣称自动化通道可用，也不能把 Android 超时猜成助手版本问题。指定 DevEco HDC 只枚举到鸿蒙模拟器，本轮新增能力不沿用历史三真机成绩。未修改系统设置、重装真机助手、切换账号或制作发行包。相同条件的竞品对照、专用视觉规划与模型效果、云厂商接入、跨宿主 TLS 和新的真机 DOM 验收仍按 PRODUCT.md 的范围记录。
+收尾期间 Android 真机 `NAB0220331004941` 曾在线且已安装 Demo/Helper，但注册工具验收报 Helper response timeout，之后 ADB 只枚举到模拟器；失败及 cleanup complete 保留于 `foundation-tools-real-model-physical/run-uRHg7F`。iPhone Ha 能通过 CoreDevice 读取 Demo 安装信息，details 曾显示配对/局域网 tunnel，但 Vela 准入时仍为 offline，两次尝试未进入设备动作，见同目录 `run-tzcpUo` 与 `run-7lbRia`。不能仅凭配对或一次 App 清单读取宣称自动化通道可用，也不能把 Android 超时猜成助手版本问题。指定 DevEco HDC 只枚举到鸿蒙模拟器，本轮新增能力不沿用历史三真机成绩。未修改系统设置、重装真机助手、切换账号或制作发行包。该历史轮次未覆盖同条件竞品对照、专用模型效果、跨宿主 TLS 和新真机 DOM；后续证据见当前实施记录。云厂商接入已排除于当前产品范围。

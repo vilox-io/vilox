@@ -6,13 +6,12 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'},'hdc-path':{type:'string'},long:{type:'boolean'},'ios-proxy-host':{type:'string'}}});
+const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'},long:{type:'boolean'},'ios-proxy-host':{type:'string'}}});
 const targets=acceptanceTargets(values);
 iosProxyHost(values,targets);
 const parent=path.resolve(values.output??path.join(root,'output/platform-acceptance'));
 await mkdir(parent,{recursive:true});const output=await mkdtemp(path.join(parent,'run-'));
 const env={...process.env,VELA_DEVICE_ASSETS:process.env.VELA_DEVICE_ASSETS??path.join(root,'packages/device/assets'),VELA_IOS_WDA_ROOT:process.env.VELA_IOS_WDA_ROOT??path.join(root,'bin/ios-wda')};
-if(values['hdc-path'])env.VELA_HDC_PATH=path.resolve(values['hdc-path']);
 const evidence={status:'running',targets,long:Boolean(values.long),stages:[]};
 const save=()=>writeFile(path.join(output,'platforms.json'),JSON.stringify(evidence,null,2));
 try{

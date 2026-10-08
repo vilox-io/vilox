@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFile as callback} from 'node:child_process';
-import {promisify} from 'node:util';
+import {promisify,parseArgs} from 'node:util';
 import {lstat, readdir, readFile, writeFile, mkdir, mkdtemp, rm, access} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import * as asar from '@electron/asar';
+import {releaseProfile,assertSafePackageFiles,artifactIdentity} from './pack-product.mjs';
 
 const execFile = promisify(callback);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.resolve(root, 'build/desktop');
+const {values,positionals}=parseArgs({allowPositionals:true,options:{profile:{type:'string',default:'core'},'staged-product':{type:'string'}}});
+const selectedProfile=releaseProfile(values.profile),stagedProduct=values['staged-product']?path.resolve(values['staged-product']):undefined;
 const reportPath = process.env.VELA_DESKTOP_PACKAGE_REPORT ? path.resolve(process.env.VELA_DESKTOP_PACKAGE_REPORT) : path.join(output, 'desktop-package-acceptance.json');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 async function apps(directory, depth = 0) {
@@ -36,46 +39,59 @@ async function files(directory, relative = '') {
   return result.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-const report = {schema: 1, status: 'running', startedAt: new Date().toISOString(), checks: [], limitations: []};
+const report = {schema: 1, status: 'running', profile:selectedProfile, host:{platform:process.platform,arch:process.arch,node:process.version}, startedAt: new Date().toISOString(), checks: [], limitations: []};
 try {
-  await execFile(process.execPath, ['scripts/stage-device-assets.mjs'], {cwd: root, timeout: 120000});
-  const candidates = process.argv[2] ? [path.resolve(process.argv[2])] : await apps(output);
+  assert.ok(positionals.length<=1,'Expected at most one .app path');
+  const candidates = positionals[0] ? [path.resolve(positionals[0])] : await apps(output);
   assert.equal(candidates.length, 1, `expected one .app, found ${candidates.length}`);
   const app = candidates[0];
   const resources = path.join(app, 'Contents/Resources');
   const archive = path.join(resources, 'app.asar');
   const native = path.join(resources, 'native-assets');
   const network = path.join(resources, 'bin/vela-network');
-  const sourceInventory = JSON.parse(await readFile(path.join(root, 'packages/device/assets/inventory.json'), 'utf8'));
+  const sourceInventory = JSON.parse(await readFile(stagedProduct?path.join(stagedProduct,'node_modules/@vela/device/assets/inventory.json'):path.join(root, 'packages/device/assets/inventory.json'), 'utf8'));
   const packaged = await files(native);
   assert.deepEqual(packaged.filter(item => item.path !== 'inventory.json'), sourceInventory.files);
-  assert.equal(packaged.some(item => item.path.includes('/physical/') || /\.(p12|mobileprovision|cer)$/.test(item.path)), false);
+  assert.deepEqual(JSON.parse(await readFile(path.join(native,'inventory.json'),'utf8')),sourceInventory);
+  assertSafePackageFiles(packaged.map(item=>item.path));
   assert.ok(packaged.some(item=>item.path==='ios-wda/source/scripts/build-ios-wda.mjs'),'Installed iPhone setup has no build entrypoint');
   assert.ok(packaged.some(item=>item.path==='harmony-runner/source/scripts/build-harmony-runner.mjs'),'Installed Harmony setup has no build entrypoint');
   report.checks.push({name: 'native-assets', status: 'passed', files: packaged.length});
 
   const archiveEntries = asar.listPackage(archive).map(value => value.replace(/^\//, ''));
-  for (const required of ['dist/cli.js', 'dist/service.js', 'electron/main.cjs', 'node_modules/@vela/device/package.json', 'node_modules/@vela/device/dist/index.js', 'node_modules/@vela/wright/package.json', 'node_modules/@vela/wright/dist/index.js', 'node_modules/@vela/wright/schema/suite-report.schema.json', 'node_modules/@vela/profile-bilibili/package.json', 'node_modules/@vela/profile-bilibili/dist/index.js']) assert.ok(archiveEntries.includes(required), `missing ${required}`);
+  assertSafePackageFiles(archiveEntries);
+  for (const required of ['dist/cli.js', 'dist/mcp.js', 'dist/service.js', 'electron/main.cjs', 'skills/vela-testing/SKILL.md', 'skills/vela-testing/assets/vela-icon.png', 'LICENSE', 'NOTICE', 'node_modules/@vela/device/package.json', 'node_modules/@vela/device/dist/index.js', 'node_modules/@vela/wright/package.json', 'node_modules/@vela/wright/dist/index.js', 'node_modules/@vela/wright/schema/suite-report.schema.json']) assert.ok(archiveEntries.includes(required), `missing ${required}`);
+  const product=JSON.parse(asar.extractFile(archive,'package.json').toString('utf8'));
+  assert.equal(product.velaDistribution,selectedProfile);
+  if(stagedProduct){
+   const expected=JSON.parse(await readFile(path.join(stagedProduct,'package.json'),'utf8'));
+   assert.equal(product.version,expected.version);assert.deepEqual(product.velaProfiles,expected.velaProfiles);assert.deepEqual(product.optionalDependencies,expected.optionalDependencies);
+  }
   const manifest = JSON.parse(asar.extractFile(archive, 'node_modules/@vela/device/package.json').toString('utf8'));
-  assert.equal(manifest.version, '1.0.0');
+  assert.equal(manifest.version, product.dependencies['@vela/device']);
   assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './integration', './protocol']);
   const wright = JSON.parse(asar.extractFile(archive, 'node_modules/@vela/wright/package.json').toString('utf8'));
-  assert.equal(wright.version, '1.0.0');
-  assert.deepEqual(Object.keys(wright.exports).sort(), ['.', './contracts', './inspector', './intelligence', './locator', './schema/suite-report']);
-  const profile = JSON.parse(asar.extractFile(archive, 'node_modules/@vela/profile-bilibili/package.json').toString('utf8'));
-  assert.equal(profile.version, '1.0.0');
-  assert.deepEqual(Object.keys(profile.exports).sort(), ['.']);
+  assert.equal(wright.version, product.dependencies['@vela/wright']);
+  assert.deepEqual(Object.keys(wright.exports).sort(), ['.', './contracts', './inspector', './intelligence', './locator', './project', './schema/suite-report']);
+  if(selectedProfile==='bilibili'){
+   assert.ok(product.velaProfiles?.bilibili);assert.ok(archiveEntries.includes('dist/profile-bilibili-plugin.js'));assert.ok(archiveEntries.includes('node_modules/@vela/profile-bilibili/dist/index.js'));
+   const profile = JSON.parse(asar.extractFile(archive, 'node_modules/@vela/profile-bilibili/package.json').toString('utf8'));
+   assert.equal(profile.version, product.optionalDependencies['@vela/profile-bilibili']);assert.deepEqual(Object.keys(profile.exports).sort(), ['.']);
+  }else{
+   assert.equal(product.velaProfiles,undefined);assert.equal(product.optionalDependencies?.['@vela/profile-bilibili'],undefined);
+   assert.equal(archiveEntries.some(file=>file.startsWith('node_modules/@vela/profile-bilibili')||file.startsWith('dist/profile-bilibili-plugin.')||file==='docs/BILIBILI_AUTOMATION.md'||file==='skills/vela-testing/references/bilibili.md'),false,'Core Desktop includes business-only resources');
+  }
   report.checks.push({name: 'asar-current-surface', status: 'passed', entries: archiveEntries.length});
 
   const executable = path.join(app, 'Contents/MacOS', path.basename(app, '.app'));
   const {stdout} = await execFile(executable, [path.join(archive, 'dist/cli.js'), 'help'], {env: {...process.env, ELECTRON_RUN_AS_NODE: '1'}, timeout: 30000});
   assert.match(stdout, /vela plan/);
   assert.match(stdout, /vela mcp/);
-  const health = await execFile(network, ['--help'], {timeout: 10000}).then(() => 'available', error => String(error.stdout ?? error.stderr ?? error));
-  assert.ok(health.length > 0);
+  const health = await execFile(network, ['--help'], {timeout: 10000});
+  assert.match(health.stdout+health.stderr,/-proxy/);
   report.checks.push({name: 'packaged-cli-and-network', status: 'passed'});
   const environment={...process.env,ELECTRON_RUN_AS_NODE:'1'};
-  for(const key of ['VELA_DEVICE_ASSETS','VELA_IOS_WDA_ROOT','VELA_HELPER_APK','VELA_NETWORK_BINARY'])delete environment[key];
+  for(const key of ['VELA_DEVICE_ASSETS','VELA_IOS_WDA_ROOT','VELA_HELPER_APK','VELA_NETWORK_BINARY','VELA_DISABLE_PROFILES','NODE_PATH'])delete environment[key];
   const module=pathToFileURL(path.join(archive,'dist/native-assets.js')).href,helperModule=pathToFileURL(path.join(archive,'dist/helper-install.js')).href;
   const resolutionRoot=await mkdtemp(path.join(os.tmpdir(),'vela-packaged-startup-'));
   try{
@@ -87,6 +103,12 @@ try {
     assert.equal(resolved.helper.apk,path.join(native,'vela-helper.apk'));
     assert.equal(resolved.helper.sha256,sourceInventory.files.find(file=>file.path==='vela-helper.apk').sha256);
     assert.equal(resolved.simulator,true);
+    const profiles=JSON.parse((await execFile(executable,[path.join(archive,'dist/cli.js'),'profiles','--home',resolutionRoot],{env:environment,timeout:30000})).stdout);
+    assert.deepEqual(profiles.map(profile=>profile.id),selectedProfile==='bilibili'?['bilibili']:[]);
+    report.profiles=profiles.map(profile=>profile.id);
+    const runtimeModule=pathToFileURL(path.join(archive,'dist/runtime-identity.js')).href;
+    report.runtimeId=(await execFile(executable,['--input-type=module','-e','import {runtimeIdentity} from '+JSON.stringify(runtimeModule)+';console.log(await runtimeIdentity());'],{env:environment,timeout:30000})).stdout.trim();
+    assert.match(report.runtimeId,/^[a-f0-9]{64}$/);
     const prepared=await execFile(executable,[path.join(archive,'dist/cli.js'),'setup','harmony','--prepare','--output',path.join(resolutionRoot,'harmony-prepare')],{env:environment,timeout:30000});
     const setup=JSON.parse(prepared.stdout.trim().split('\n').at(-1));
     assert.equal(setup.prepared,true);assert.equal(setup.bundleId,'dev.vela.helper');
@@ -99,12 +121,15 @@ try {
     const config=path.join(testRoot,'vela.config.mjs'),module=pathToFileURL(path.join(archive,'node_modules/@vela/wright/dist/index.js')).href;
     await writeFile(config,`export default {testDir:'.',targets:[{name:'fixture',project:{id:'fixture',name:'Fixture',platform:'android',appId:'dev.example'}}]};`);
     await writeFile(path.join(testRoot,'packaged.vela.mjs'),`import {test} from ${JSON.stringify(module)};test('packaged worker collection',async()=>{throw new Error('Collection must not execute the test');});`);
-    const result=await execFile(executable,[path.join(archive,'dist/cli.js'),'list','--config',config],{env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},timeout:30000});
+    const workspace=path.join(testRoot,'workspace');
+    const result=await execFile(executable,[path.join(archive,'dist/cli.js'),'list','--config',config,'--home',workspace],{cwd:testRoot,env:environment,timeout:30000});
     const tests=JSON.parse(result.stdout);assert.equal(tests.length,1);assert.equal(tests[0].title,'packaged worker collection');
+    assert.equal(await access(path.join(workspace,'runtime/owner.json')).then(()=>true,()=>false),false,'Packaged worker collection left its owned service lease');
     report.checks.push({name:'packaged-code-worker',status:'passed'});
   }finally{await rm(testRoot,{recursive:true,force:true});}
 
-  report.limitations.push('This check validates package layout and local startup; physical-device and Bilibili business acceptance are separate.');
+  report.artifacts=await Promise.all([archive,network,path.join(native,'inventory.json'),executable].map(artifactIdentity));
+  report.limitations.push('Same-host package layout and startup only; this does not prove clean-machine setup, physical-device, model or business acceptance.');
   report.status = 'passed';
   report.finishedAt = new Date().toISOString();
   report.artifact = app;

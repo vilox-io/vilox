@@ -15,12 +15,13 @@
     "build": "npm run build:ts && npm run build:web && npm run build:network",
     "prebuild:ts": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build:ts": "npm run build:packages && tsc",
-    "build:network": "cd network && go build -o ../bin/vela-network ./cmd/vela-network",
+    "build:network": "cd network && go build -tags vela_bilibili -o ../bin/vela-network ./cmd/vela-network",
+    "build:network:core": "cd network && go build -o ../bin/vela-network ./cmd/vela-network",
     "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js",
     "test:network": "cd network && go test ./...",
     "start": "npm run electron:install && electron .",
     "check": "npm run build:packages && tsc --noEmit && tsc -p tsconfig.web.json",
-    "package:mac": "npm run build && npm run stage:device && electron-builder --mac --dir -c.electronDist=node_modules/electron/dist",
+    "package:mac": "node scripts/pack-product.mjs --desktop",
     "release:check": "node scripts/release.mjs --mode production --check",
     "release:candidate": "node scripts/release.mjs --mode candidate",
     "release:mac": "node scripts/release.mjs --mode production",
@@ -32,7 +33,7 @@
     "test:network-device": "npm run build:ts && npm run build:network && node scripts/test-network-devices.mjs",
     "test:media": "npm run build:ts && node scripts/test-media-devices.mjs",
     "test:platforms": "npm run build:ts && npm run build:network && node scripts/test-platforms.mjs",
-    "test:packages": "npm run build:ts && npm run stage:device && node scripts/test-packages.mjs",
+    "test:packages": "npm run build:ts && npm run build:web && npm run stage:device && node scripts/test-packages.mjs",
     "test:conformance": "npm run build:packages && node scripts/test-conformance.mjs",
     "benchmark:locator": "npm run build:wright && node benchmarks/locator.mjs",
     "benchmark:device": "npm run build:ts && node benchmarks/device.mjs",
@@ -63,6 +64,7 @@
     "electron",
     "third_party",
     "README.md",
+    "NOTICE",
     "examples",
     "docs",
     "skills"
@@ -77,10 +79,14 @@
     "openai": "7.23.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "undici": "7.29.1",
     "zod": "4.6.5"
   },
   "optionalDependencies": {
     "@vela/profile-bilibili": "1.0.0"
+  },
+  "velaProfiles": {
+    "bilibili": {"module": "./dist/profile-bilibili-plugin.js", "export": "createBilibiliProductPlugin"}
   },
   "devDependencies": {
     "@types/node": "26.6.2",

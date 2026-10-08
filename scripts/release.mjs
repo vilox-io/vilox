@@ -1,12 +1,14 @@
 import {execFile,spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {promisify,parseArgs} from 'node:util';
-import {readFile,writeFile,mkdir,mkdtemp,stat,copyFile,realpath} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,mkdtemp,stat,copyFile,realpath,rm} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
+import {releaseProfile,stageProduct,packProduct,prepareDesktop,desktopBuilderArgs} from './pack-product.mjs';
 
 const exec=promisify(execFile),root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const {values}=parseArgs({options:{mode:{type:'string',default:'candidate'},check:{type:'boolean'},output:{type:'string'}}});
+const {values}=parseArgs({options:{mode:{type:'string',default:'candidate'},profile:{type:'string',default:'core'},check:{type:'boolean'},output:{type:'string'}}});
+const profile=releaseProfile(values.profile);
 if(!['candidate','production'].includes(values.mode))throw Error('--mode must be candidate or production');
 const production=values.mode==='production',manifest=JSON.parse(await readFile(path.join(root,'package.json'),'utf8'));
 const gitHead=(await exec('git',['rev-parse','HEAD'],{cwd:root})).stdout.trim();
@@ -30,12 +32,12 @@ if(production){
  if(!process.env.VELA_ANDROID_RELEASE_ALIAS)blockers.push('Set VELA_ANDROID_RELEASE_ALIAS');
  if(!process.env.VELA_ANDROID_STORE_PASSWORD||!process.env.VELA_ANDROID_KEY_PASSWORD)blockers.push('Provide Android signing passwords through VELA_ANDROID_STORE_PASSWORD and VELA_ANDROID_KEY_PASSWORD');
 }
-const readiness={mode:values.mode,version:manifest.version,host:{platform:process.platform,arch:process.arch},gitHead,sourceDirty:dirty,developerIdAvailable,ready:blockers.length===0,blockers};
+const readiness={mode:values.mode,profile,version:manifest.version,host:{platform:process.platform,arch:process.arch},gitHead,sourceDirty:dirty,developerIdAvailable,ready:blockers.length===0,blockers};
 if(values.check){console.log(JSON.stringify(readiness,null,2));process.exitCode=readiness.ready?0:2;}
 else if(blockers.length){console.error(JSON.stringify(readiness,null,2));process.exitCode=2;}
 else{
  const base=path.resolve(values.output??path.join(root,'build/delivery'));await mkdir(base,{recursive:true});
- const directory=await mkdtemp(path.join(base,manifest.version+'-'+values.mode+'-'));
+ const directory=await mkdtemp(path.join(base,manifest.version+'-'+profile+'-'+values.mode+'-'));
  const record={schema:1,...readiness,status:'building',startedAt:new Date().toISOString(),steps:[],artifacts:[],checks:{},limitations:production?[]:['Development signing; this is a local acceptance candidate, not a Gatekeeper-ready release.']};
  const environment={...process.env};
  // Only the configured keychain identity is allowed; no implicit certificate import.
@@ -53,6 +55,7 @@ else{
   const bytes=await readFile(file);
   record.artifacts.push({path:path.relative(directory,file),bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
  }
+ let stage;
  try{
   const oldHelper=await readFile(path.join(root,'bin/vela-helper.json'),'utf8').then(JSON.parse,()=>undefined);
   await run('Android helper','python3',['scripts/build-helper.py',...(production?['--release','--keystore',process.env.VELA_ANDROID_RELEASE_KEYSTORE,'--key-alias',process.env.VELA_ANDROID_RELEASE_ALIAS]:[])]);
@@ -60,25 +63,27 @@ else{
   if(production&&(helper.signing!=='release'||!helper.signerSha256||oldHelper?.signing?.startsWith('development')&&oldHelper.signerSha256===helper.signerSha256))throw Error('Publisher Android signature was not verified');
   record.androidHelper={version:helper.version,versionCode:helper.versionCode,collectorRevision:helper.collectorRevision,signing:helper.signing,signerSha256:helper.signerSha256,sha256:helper.sha256};
   await run('iOS simulator runner',process.execPath,['scripts/build-ios-wda.mjs']);
-  await run('Product build','npm',['run','build']);
+  await run('Product TypeScript build','npm',['run','build:ts']);
+  await run('Product web build','npm',['run','build:web']);
   await run('Verified device resources','npm',['run','test:native-staging']);
   await run('License inventory','npm',['run','check:licenses']);
   await run('Dependency SBOM','npm',['run','sbom']);
   await copyFile(path.join(root,'build/sbom.cdx.json'),path.join(directory,'sbom.cdx.json'));await artifact(path.join(directory,'sbom.cdx.json'));
-  for(const relative of ['packages/device','packages/wright','packages/profile-bilibili','.']){
-   const packed=JSON.parse((await exec('npm',['pack','--json','--pack-destination',directory],{cwd:path.join(root,relative),env:environment,timeout:120000,maxBuffer:4*1024*1024})).stdout)[0];
-   await artifact(path.join(directory,packed.filename));
-  }
+  record.dependencyInventoryScope='Repository lockfile inventory, including development dependencies; artifact contents are recorded separately.';
+  stage=await stageProduct({root,profile});
+  const archives=await packProduct(stage,directory);
+  record.network={sha256:stage.network.sha256,bytes:stage.network.bytes,profile};
+  for(const archive of archives)await artifact(archive.path);
   const packageReport=path.join(directory,'package-acceptance.json');
-  await run('Exact archives in an empty consumer',process.execPath,['scripts/test-packages.mjs','--archives',directory,'--clean','--report',packageReport,...(production?[]:['--keep'])]);
+  await run('Exact archives in an empty consumer',process.execPath,['scripts/test-packages.mjs','--profile',profile,'--archives',directory,'--clean','--report',packageReport,...(production?[]:['--keep'])]);
   record.checks.packages=JSON.parse(await readFile(packageReport,'utf8'));await artifact(packageReport);
   const desktop=path.join(directory,'desktop');
-  const builderArgs=['node_modules/electron-builder/out/cli/cli.js','--mac','--dir','--publish','never','-c.electronDist=node_modules/electron/dist','-c.directories.output='+desktop];
-  if(production)builderArgs.push('--config','electron-builder.release.cjs');
+  await prepareDesktop(stage,archives,{environment});
+  const builderArgs=await desktopBuilderArgs(stage,desktop,{root,production});
   await run('Desktop packaging',process.execPath,builderArgs);
   const app=path.join(desktop,'mac-arm64/Vela.app'),desktopReport=path.join(directory,'desktop-acceptance.json');
   environment.VELA_DESKTOP_PACKAGE_REPORT=desktopReport;
-  await run('Installed Desktop resources',process.execPath,['scripts/test-desktop-package.mjs',app]);
+  await run('Installed Desktop resources',process.execPath,['scripts/test-desktop-package.mjs',app,'--profile',profile,'--staged-product',stage.product]);
   record.checks.desktop=JSON.parse(await readFile(desktopReport,'utf8'));await artifact(desktopReport);
   if(production){
    await exec('/usr/bin/codesign',['--verify','--deep','--strict',app],{timeout:30000});
@@ -96,9 +101,10 @@ else{
   record.runtimeId=(await exec(path.join(app,'Contents/MacOS/Vela'),['--input-type=module','-e','import {runtimeIdentity} from '+JSON.stringify(runtimeModule)+';console.log(await runtimeIdentity());'],{env:runtimeEnvironment,timeout:30000})).stdout.trim();
   if(production&&((await exec('git',['rev-parse','HEAD'],{cwd:root})).stdout.trim()!==gitHead||(await exec('git',['status','--porcelain'],{cwd:root})).stdout.trim()))throw Error('Release source changed during production packaging');
   record.status=production?'production-verified':'candidate-verified';record.finishedAt=new Date().toISOString();
-  await copyFile(path.join(root,'README.md'),path.join(directory,'README.md'));await artifact(path.join(directory,'README.md'));
+  await copyFile(path.join(stage.product,'README.md'),path.join(directory,'README.md'));await artifact(path.join(directory,'README.md'));
   await writeFile(path.join(directory,'SHA256SUMS'),record.artifacts.map(file=>file.sha256+'  '+file.path).join('\n')+'\n');
  }catch(error){record.status='failed';record.failure=String(error.message??error);process.exitCode=1;}
+ finally{if(stage)await rm(stage.directory,{recursive:true,force:true});}
  await writeFile(path.join(directory,'delivery.json'),JSON.stringify(record,null,2)+'\n');
  console.log(JSON.stringify({status:record.status,delivery:path.join(directory,'delivery.json'),failure:record.failure},null,2));
 }

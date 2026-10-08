@@ -16,3 +16,5 @@ export class DeviceBusyError extends ActionRejectedError {override readonly code
 export class DeviceRecoveryRequiredError extends ActionRejectedError {override readonly code='RECOVERY_REQUIRED';}
 
 export class UnknownActionOutcomeError extends Error {readonly code='ACTION_OUTCOME_UNKNOWN';constructor(message:string,options?:ErrorOptions){super(message,options);this.name='UnknownActionOutcomeError';}}
+
+export class UnsupportedDeviceOperation extends Error {readonly code='UNSUPPORTED_CAPABILITY';}

@@ -1,15 +1,19 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {access} from 'node:fs/promises';
+import {constants} from 'node:fs';
+import path from 'node:path';
 
 const exec=promisify(execFile);
 const quote=(value:string)=>"'"+value.replaceAll("'","'\\''")+"'";
 
 export async function hdcPath(){
-  for(const candidate of [process.env.VELA_HDC_PATH,'/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc']){
-    if(candidate)try{await access(candidate);return candidate;}catch{}
+  const home=process.env.HDC_HOME,executable=process.platform==='win32'?'hdc.exe':'hdc';
+  const fromPath=(process.env.PATH??'').split(path.delimiter).filter(Boolean).map(directory=>path.join(directory,executable));
+  for(const candidate of [home&&path.join(home,executable),...fromPath,'/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc']){
+    if(candidate)try{await access(candidate,constants.X_OK);return candidate;}catch{}
   }
-  throw new Error('HDC not found; install DevEco Studio or set VELA_HDC_PATH explicitly');
+  throw new Error('HDC not found; install DevEco Studio and set HDC_HOME to its toolchains directory or add hdc to PATH');
 }
 
 export async function hdc(serial:string,args:string[],timeout=10000){

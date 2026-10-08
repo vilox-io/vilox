@@ -10,7 +10,7 @@ import {nativeAsset} from './native-assets.js';
 import {captureIosConsole} from './ios-console.js';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';import {createServer} from 'node:net';
-import {mkdtemp,readFile,writeFile,access,mkdir,chmod,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,access,mkdir,chmod,rm,lstat,realpath} from 'node:fs/promises';
 import {existsSync,openSync,closeSync} from 'node:fs';import path from 'node:path';import os from 'node:os';import {randomUUID,createHash} from 'node:crypto';import {fileURLToPath} from 'node:url';
 import {roleFor} from './roles.js';
 import {resolveScroll} from './scroll.js';
@@ -152,9 +152,29 @@ async function preparePhysicalRunner(device:Device,app:string){const actual=awai
  if(saved&&actual.url&&saved.url===actual.url&&saved.hash===actual.hash&&saved.bundleId===actual.bundleId)return actual.bundleId;
  await exec('xcrun',['devicectl','device','install','app','--device',device.id,app],{timeout:90000,maxBuffer:2*1024*1024});await recordIosInstallation(device,app);return actual.bundleId;
 }
+export function iosWdaWorkRoot(ownership:Pick<DeviceOwnership,'store'|'sessionId'>){
+ if(!/^[A-Za-z0-9_-]+$/.test(ownership.sessionId))throw Error('Invalid iOS session identity');
+ return ownership.store.file('runtime','wda',ownership.sessionId);
+}
+export async function verifyIosWdaWorkspace(ownership:Pick<DeviceOwnership,'store'|'sessionId'>,work:string){
+ const root=iosWdaWorkRoot(ownership),canonicalRoot=path.join(await realpath(ownership.store.file()),'runtime','wda',ownership.sessionId);
+ if(path.dirname(path.resolve(work))!==root||!path.basename(work).startsWith('run-')||await realpath(root)!==canonicalRoot)throw Error('WDA workspace is outside its private session directory');
+ const info=await lstat(work),resolved=await realpath(work);
+ if(!info.isDirectory()||info.isSymbolicLink()||path.dirname(resolved)!==canonicalRoot)throw Error('WDA workspace cannot be a symbolic link');
+ const run=path.join(work,'run.xctestrun'),file=await lstat(run);
+ if(!file.isFile()||file.isSymbolicLink()||path.dirname(await realpath(run))!==resolved)throw Error('WDA run file cannot be a symbolic link');
+}
+export async function createIosWdaWorkspace(ownership?:DeviceOwnership){
+ const root=ownership?iosWdaWorkRoot(ownership):os.tmpdir();
+ if(ownership){
+  let current=await realpath(ownership.store.file());
+  for(const part of ['runtime','wda',ownership.sessionId]){current=path.join(current,part);try{await mkdir(current,{mode:0o700});}catch(error:any){if(error.code!=='EEXIST')throw error;}const info=await lstat(current);if(!info.isDirectory()||info.isSymbolicLink())throw Error('WDA private runtime cannot contain symbolic links');}
+ }else await mkdir(root,{recursive:true,mode:0o700});
+ const work=await mkdtemp(path.join(root,ownership?'run-':'vela-wda-'));await chmod(work,0o700);return work;
+}
 export async function startWda(device:Device,ownership?:DeviceOwnership):Promise<WdaTransport>{
  const root=path.resolve(products(device)),manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));validateWdaManifest(manifest,device.kind);
- const work=await mkdtemp(path.join(os.tmpdir(),'vela-wda-'));await chmod(work,0o700);
+ const work=await createIosWdaWorkspace(ownership);
  const [port,mjpegPort]=await freePorts(2);if(!port||!mjpegPort)throw Error('Unable to reserve iOS transport ports');const token=randomUUID()+randomUUID(),source=path.join(root,'Products',manifest.xctestrun);
  const run=JSON.parse((await exec('plutil',['-convert','json','-o','-',source])).stdout);
  const rewrite=(value:any):any=>typeof value==='string'?value.replaceAll('__TESTROOT__',path.join(root,'Products')):Array.isArray(value)?value.map(rewrite):value&&typeof value==='object'?Object.fromEntries(Object.entries(value).map(([k,v])=>[k,rewrite(v)])):value;
@@ -182,6 +202,19 @@ export async function startWda(device:Device,ownership?:DeviceOwnership):Promise
  const transport=new ManagedWda(url,frameUrl,token,runner,forwards,diagnostics,work,ownership,runnerBundleId);
 
  try{const deadline=Date.now()+90000;while(Date.now()<deadline){if(error||runner.child.exitCode!==null||runner.child.signalCode!==null||forwards.some(forward=>forward.child.exitCode!==null||forward.child.signalCode!==null))break;try{const r=await fetch(`http://127.0.0.1:${port}/status`,{headers:{'X-Vela-Token':token},signal:AbortSignal.timeout(1500)});const json:any=await r.json();if(r.ok&&json.value?.ready===true)return transport;}catch{}await sleep(300);}throw Error('iOS runner not ready: '+(error?.message??(await readFile(diagnostics,'utf8')).slice(-2000)));}catch(e){transport.preserveDiagnostics();try{await transport.close();}catch(cleanup){throw new WdaStartupError(e,cleanup,transport);}throw e;}
+}
+/** XCTest exposes a SwiftUI Toggle as a labelled Switch containing its anonymous native Switch.
+ * That descendant is the control's hit surface, not an independently selected child button. */
+function iosTouchTarget(target:Element,observation:Observation):Element{
+ if(target.className!=='Switch')return target;
+ const children=new Map<string,Element[]>();for(const element of observation.elements)if(element.parentId){const siblings=children.get(element.parentId)??[];siblings.push(element);children.set(element.parentId,siblings);}
+ const controls:Element[]=[],descendants=[...(children.get(target.id)??[])],seen=new Set([target.id]);
+ for(const element of descendants){if(seen.has(element.id))throw new ActionRejectedError('Composite iOS Switch ancestry is ambiguous');seen.add(element.id);if(element.clickable===true||element.checkable===true||element.editable===true)controls.push(element);descendants.push(...(children.get(element.id)??[]));}
+ if(!controls.length)return target;
+ const leaf=controls[0];
+ if(controls.length!==1||!leaf||(!target.resourceId&&!target.description)||leaf.className!=='Switch'||leaf.resourceId||leaf.description||!leaf.nativeId||leaf.nativeId===target.nativeId||leaf.checkable!==true||typeof target.checked!=='boolean'||leaf.checked!==target.checked||target.enabled!==true||leaf.enabled!==true||target.visible!==true||leaf.visible!==true)
+  throw new ActionRejectedError('Composite iOS Switch has ambiguous or independently identified native controls');
+ return leaf;
 }
 const quoted=(s:string)=>'"'+s.replaceAll('\\','\\\\').replaceAll('"','\\"').replaceAll('\n','\\n')+'"';
 export class IosDriver implements Driver{
@@ -326,7 +359,7 @@ export class IosDriver implements Driver{
   }while(Date.now()<deadline);throw Error('iOS text readback mismatch; no replay');
  }
 
- async act(action:Action,obs:Observation){action=ActionSchema.parse(action);if(action.type==='observe')return;if(action.type==='wait'){await sleep(action.milliseconds);return;}if(action.type==='switch_context'){const current=await this.call('GET',this.route('/wda/activeAppInfo'));if(current.bundleId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');this.appId=action.appId;return;}
+ async act(action:Action,obs:Observation){action=ActionSchema.parse(action);if(action.type==='open_url'&&action.androidActivity!==undefined)throw new ActionRejectedError('androidActivity is only supported on Android');if(action.type==='observe')return;if(action.type==='wait'){await sleep(action.milliseconds);return;}if(action.type==='switch_context'){const current=await this.call('GET',this.route('/wda/activeAppInfo'));if(current.bundleId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');this.appId=action.appId;return;}
   if(action.type==='back')throw new ActionRejectedError('iOS requires an explicit page navigation control');
   if(action.observationId!==obs.id||obs.deviceId!==this.device.id||Date.now()-Date.parse(obs.at)>30000)throw new ActionRejectedError('Stale iOS observation');
   let fresh:Observation;try{fresh=await this.observe({screenshot:false});}catch(error){if(error instanceof ObservationUnavailableError)throw new TargetChangedError(error.message);throw error;}
@@ -342,14 +375,16 @@ export class IosDriver implements Driver{
    else{const to=gestureTarget(action.targetId,obs,fresh);await this.call('POST',this.route('/actions'),{actions:[pointer('vela-drag',from.x,from.y,to.x,to.y,1500)]});}return;
   }
   if(['tap','fill','long_press','double_tap'].includes(action.type)){
-   if(!('elementId'in action))throw new ActionRejectedError('Missing element');const original=obs.elements.find(e=>e.id===action.elementId);if(!original)throw new ActionRejectedError('Unknown element');const target=resolveFresh(original,obs,fresh);const {uuid,bounds}=await this.find(target);const base=`/element/${uuid}`;
+   if(!('elementId'in action))throw new ActionRejectedError('Missing element');const original=obs.elements.find(e=>e.id===action.elementId);if(!original)throw new ActionRejectedError('Unknown element');const target=resolveFresh(original,obs,fresh);let touchTarget=target;
+   if(action.type!=='fill'){const previousTouch=iosTouchTarget(original,obs),currentTouch=iosTouchTarget(target,fresh);touchTarget=previousTouch.id===original.id?target:resolveFresh(previousTouch,obs,fresh);if(touchTarget.id!==currentTouch.id)throw new TargetChangedError('Composite iOS Switch native control changed before dispatch');}
+   const {uuid,bounds}=await this.find(target);const base=`/element/${uuid}`;
    if(action.type==='fill'){if(!canFillIos(target)||target.enabled===false)throw new ActionRejectedError('Not an editable target');if(target.password&&action.sensitive!==true)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');if(action.sensitive===true&&target.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');const selector=this.stableInputSelector(target,fresh);await this.call('POST',this.route(base+'/clear'),{});if(target.password){if(action.text)await this.call('POST',this.route(`/element/${uuid}/value`),{text:action.text});}else{const cleared=await this.confirm(selector,'');if(action.text){const currentUuid=(await this.find(cleared)).uuid;await this.call('POST',this.route(`/element/${currentUuid}/value`),{text:action.text});await this.confirm(selector,action.text);}}}
    else{
-    const rect=targetRect(target,fresh,'touch');if(!rect)throw new ActionRejectedError('Target has no independent touch region');
+    const rect=targetRect(touchTarget,fresh,'touch');if(!rect)throw new ActionRejectedError('Target has no independent touch region');
     const x=Math.round((rect[0]+rect[2])/2),y=Math.round((rect[1]+rect[3])/2);
     if(x<bounds[0]||x>=bounds[2]||y<bounds[1]||y>=bounds[3])throw new TargetChangedError('Native target moved outside its independent touch region');
     // WDA offsets are relative to the element's current native rect, not the viewport.
-    const offset=rect.some((value,index)=>value!==target.bounds[index])?{x:x-bounds[0],y:y-bounds[1]}:undefined;
+    const offset=touchTarget.id!==target.id||rect.some((value,index)=>value!==target.bounds[index])?{x:x-bounds[0],y:y-bounds[1]}:undefined;
     if(action.type==='tap')await this.call('POST',this.route(offset?`/wda/element/${uuid}/tap`:base+'/click'),offset??{});
     else await this.call('POST',this.route(`/wda/element/${uuid}/${action.type==='double_tap'?'doubleTap':'touchAndHold'}`),{...offset,...(action.type==='long_press'?{duration:action.durationMs/1000}:{})});
    }

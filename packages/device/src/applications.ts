@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import {z} from 'zod';
 import type {Device} from './contracts.js';
-import type {Driver} from './driver.js';
-import {ActionRejectedError,UnknownActionOutcomeError} from './errors.js';
+import {requireAndroidTransport,type Driver} from './driver.js';
+import {ActionRejectedError,UnknownActionOutcomeError,UnsupportedDeviceOperation} from './errors.js';
 import {hdc, harmonyShell} from './harmony-transport.js';
 
 const exec=promisify(execFile);
@@ -21,8 +21,8 @@ export const ApplicationRequestSchema=z.discriminatedUnion('operation',[
  z.object({operation:z.literal('apps.uninstall'),deviceId:z.string().min(1),appId:AppId}).strict(),
 ]);
 export type ApplicationRequest=z.infer<typeof ApplicationRequestSchema>;
-export class UnsupportedDeviceOperation extends Error {readonly code='UNSUPPORTED_CAPABILITY';}
-export interface ApplicationTransport {adb(args:string[],timeout?:number):Promise<Buffer>;shell(args:string[],timeout?:number):Promise<Buffer>}
+export {UnsupportedDeviceOperation} from './errors.js';
+
 export interface InstalledApplication {appId:string;name?:string;version?:string;path?:string}
 
 export function parseHarmonyApplications(output:string):InstalledApplication[]{
@@ -46,7 +46,7 @@ export async function resetSelectedAppData(device:Device,driver:Driver,appId:str
  if(device.platform==='harmony'||device.platform==='ios'&&device.kind==='physical')throw new UnsupportedDeviceOperation('This backend has no verified selected-App data reset contract');
  if(!(await installedApplications(device,driver)).some(app=>app.appId===appId))throw new ActionRejectedError('Selected App is not installed');
  if(device.platform==='android'){
-  const native=driver as unknown as ApplicationTransport,user=(await native.shell(['am','get-current-user'])).toString().trim();if(!/^\d+$/.test(user))throw new ActionRejectedError('Current Android user is unavailable');
+  const native=requireAndroidTransport(driver),user=(await native.shell(['am','get-current-user'])).toString().trim();if(!/^\d+$/.test(user))throw new ActionRejectedError('Current Android user is unavailable');
   return mutation(async()=>{await native.shell(['am','force-stop','--user',user,appId]);const receipt=(await native.shell(['pm','clear','--user',user,appId])).toString().trim();if(receipt!=='Success')throw new Error('PackageManager did not confirm the selected data reset');return{appId,user:Number(user),reset:true,method:'android-package-manager-clear',receipt:'native-selected-app-data-clear-acknowledged'};});
  }
  const container=(await exec('xcrun',['simctl','get_app_container',device.id,appId,'data'],{timeout:10000})).stdout.trim(),root=await realpath(container),devicesRoot=await realpath(path.join(os.homedir(),'Library/Developer/CoreSimulator/Devices'));
@@ -61,7 +61,7 @@ export async function resetSelectedAppData(device:Device,driver:Driver,appId:str
  });
 }
 export async function installedApplications(device:Device,driver:Driver):Promise<InstalledApplication[]>{
- if(device.platform==='android'){const lines=(await (driver as unknown as ApplicationTransport).shell(['pm','list','packages'])).toString().split(/\r?\n/).map(line=>line.trim()).filter(Boolean);if(!lines.length||lines.some(line=>!line.startsWith('package:')))throw new ActionRejectedError('Android App inventory is empty or unavailable');return lines.map(line=>({appId:AppId.parse(line.slice(8).trim())}));}
+ if(device.platform==='android'){const lines=(await requireAndroidTransport(driver).shell(['pm','list','packages'])).toString().split(/\r?\n/).map(line=>line.trim()).filter(Boolean);if(!lines.length||lines.some(line=>!line.startsWith('package:')))throw new ActionRejectedError('Android App inventory is empty or unavailable');return lines.map(line=>({appId:AppId.parse(line.slice(8).trim())}));}
  if(device.platform==='harmony')return parseHarmonyApplications(await harmonyShell(device.id,['bm','dump','-a']));
  if(device.kind==='physical'){
   const result=await appleJson(['device','info','apps','--device',device.id]);if(!Array.isArray(result.apps))throw new Error('CoreDevice app inventory is unavailable');
@@ -90,7 +90,7 @@ export async function applicationOperation(device:Device,driver:Driver,raw:Appli
  }
  return mutation(async()=>{
  if(device.platform==='android'){
-  const native=driver as unknown as ApplicationTransport;
+  const native=requireAndroidTransport(driver);
   if(request.operation==='apps.terminate')await native.shell(['am','force-stop',request.appId]);
   else{const output=(await native.adb(request.operation==='apps.install'?[request.splits.length?'install-multiple':'install','--no-incremental','-r',...[request.path,...request.splits].map(file=>path.resolve(file))]:['uninstall',request.appId],120000)).toString();if(!/^Success\s*$/m.test(output))throw new Error('Android package manager did not confirm success');}
  }else if(device.platform==='harmony'){

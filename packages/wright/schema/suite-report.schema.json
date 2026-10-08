@@ -180,14 +180,60 @@
                     "durationMs": {
                       "type": "number",
                       "minimum": 0
+                    },
+                    "usageStatus": {
+                      "type": "string",
+                      "enum": [
+                        "known",
+                        "estimated",
+                        "partial",
+                        "unavailable"
+                      ]
+                    },
+                    "measuredCalls": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "estimatedCalls": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "unavailableCalls": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "measuredInputTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "measuredOutputTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "estimatedInputTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "estimatedOutputTokens": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reservedTokens": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "reservedCostUsd": {
+                      "type": "number",
+                      "minimum": 0
                     }
                   },
-                  "required": [
-                    "calls",
-                    "inputTokens",
-                    "outputTokens",
-                    "durationMs"
-                  ],
                   "additionalProperties": false
                 },
                 "appIdentity": {

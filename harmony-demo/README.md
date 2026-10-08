@@ -23,6 +23,6 @@ node scripts/build-harmony-demo.mjs \
   --device HDC_SERIAL --install
 ```
 
-Use DevEco Studio's HDC at
-`/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc`.
+Set `HDC_HOME` to DevEco Studio's `openharmony/toolchains` directory. Vela uses
+`$HDC_HOME/hdc`; add `HDC_HOME` to `PATH` when invoking `hdc` directly.
 Demo success proves the Provider contract only, not Bilibili business behavior.

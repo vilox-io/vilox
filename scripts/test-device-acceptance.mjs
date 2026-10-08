@@ -13,10 +13,9 @@ import {runtimeIdentity} from '../dist/runtime-identity.js';
 import {applyObservationDelta} from '@vela/device/integration';
 
 const exec=promisify(callback),root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'},'hdc-path':{type:'string'}}});
+const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'}}});
 const targets=acceptanceTargets(values);
 process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
-if(values['hdc-path'])process.env.VELA_HDC_PATH=path.resolve(values['hdc-path']);
 const parent=path.resolve(values.output??path.join(root,'output/device-acceptance'));await mkdir(parent,{recursive:true});
 const output=await mkdtemp(path.join(parent,'run-')),workspace=path.join(output,'workspace');
 const owner=await startServer(workspace),client=new Client({name:'vela-device-acceptance',version:'1.0.0'}),transport=new StdioClientTransport({command:process.execPath,args:[path.join(root,'dist/cli.js'),'mcp','--home',workspace],cwd:root,env:process.env,stderr:'pipe'});
@@ -30,7 +29,13 @@ const clean=state=>{assert.equal(state.activeOperations.length,0);assert.equal(s
 let running;
 try{
  await client.connect(transport);
- const tools=await client.listTools();assert.equal(tools.tools.length,19);
+ const tools=await client.listTools();
+ assert.deepEqual(tools.tools.map(tool=>tool.name).sort(),[
+  'vela_device_capabilities','vela_device','vela_launch','vela_foreground','vela_apps','vela_terminate','vela_press',
+  'vela_doctor','vela_devices','vela_state','vela_profiles','vela_projects','vela_project_save','vela_suites',
+  'vela_recordings','vela_recording_run','vela_export_report','vela_scenarios','vela_test','vela_plan','vela_explore',
+  'vela_freeze','vela_run','vela_regress','vela_cleanup','vela_cancel','vela_report','vela_inspect','vela_debug',
+ ].sort());
  const state=await call('vela_state'),profiles=await call('vela_profiles'),inventory=await call('vela_devices'),doctor=await call('vela_doctor');clean(state);
  assertReadyTargets(inventory.result,targets);
  await writeFile(path.join(output,'preflight.json'),JSON.stringify({state,profiles,inventory,doctor},null,2));phase('preflight',{tools:tools.tools.length});

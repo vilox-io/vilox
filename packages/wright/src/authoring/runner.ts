@@ -1,6 +1,7 @@
 import {readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {summarizeModelUsage} from '../model-context.js';
 import {z} from 'zod';
 import type {Device,TestCase,TestReport,RunAttempt,EvidenceBundle,RunEvent} from '../contracts.js';
 import type {DeviceCriteria,DeviceReservation} from '@vela/device/integration';
@@ -14,7 +15,7 @@ import {loadConfig,type VelaConfig} from './config.js';
 import {SuiteReportSchema,finalSuiteAttempts,reportText,writeReports,type SuiteAttempt,type SuiteReport} from './report.js';
 
 export interface VelaConnection {call<T=unknown>(method:string,input?:unknown):Promise<T>}
-export const RunSelectionSchema=z.object({agentCache:z.enum(['strict','fallback','off']).optional(),grep:z.string().optional(),tags:z.array(z.string()).optional(),shard:z.object({index:z.number().int().positive(),total:z.number().int().positive()}).refine(value=>value.index<=value.total).optional(),variables:z.record(z.string(),z.string()).optional()}).strict();
+export const RunSelectionSchema=z.object({agentCache:z.enum(['strict','fallback','semantic','off']).optional(),grep:z.string().optional(),tags:z.array(z.string()).optional(),shard:z.object({index:z.number().int().positive(),total:z.number().int().positive()}).refine(value=>value.index<=value.total).optional(),variables:z.record(z.string(),z.string()).optional()}).strict();
 export type RunSelection=z.infer<typeof RunSelectionSchema>;
 export interface RunOutput {report:SuiteReport;written:string[];text:string}
 export interface SuiteHost extends VelaConnection {allocate(criteria:DeviceCriteria,signal:AbortSignal,timeoutMs:number):Promise<DeviceReservation>;executeCode(input:unknown,execute:CodeExecutor,signal:AbortSignal,reservation:DeviceReservation):Promise<TestReport>}
@@ -69,10 +70,11 @@ function executionGroups(cases:TestCase[],parallel:boolean){
   for(const test of cases)for(const dependency of test.dependsOn)if(parent.has(dependency))parent.set(find(test.id),find(dependency));
   const groups=new Map<string,TestCase[]>();for(const test of cases){const root=find(test.id),group=groups.get(root)??[];group.push(test);groups.set(root,group);}return[...groups.values()];
 }
-const noModel=()=>({calls:0,inputTokens:0,outputTokens:0,durationMs:0});
+const noModel=()=>summarizeModelUsage(0,[]);
+const unknownModel=():SuiteAttempt['model']=>({usageStatus:'unavailable'});
 function attemptRecord(target:VelaConfig['targets'][number],device:Device,report:TestReport,attempt:RunAttempt,events:RunEvent[],artifacts:SuiteAttempt['artifacts']):SuiteAttempt{
   const finished=events.filter(e=>['model_call_completed','model_call_failed'].includes(e.type)).map(e=>e.data as Record<string,unknown>),appIdentity=events.findLast(e=>e.type==='app_identity')?.data;
-  return{target:target.name,platform:device.platform,deviceId:device.id,deviceModel:device.model,osVersion:device.osVersion,reportId:report.id,attemptId:attempt.id,verdict:report.verdict,status:attempt.status,startedAt:attempt.startedAt,endedAt:attempt.endedAt,durationMs:attempt.endedAt?Date.parse(attempt.endedAt)-Date.parse(attempt.startedAt):undefined,cleanup:attempt.cleanup?.status??'unknown',model:{calls:events.filter(e=>e.type==='model_call_started').length,inputTokens:finished.reduce((n,e)=>n+Number(e.inputTokens??0),0),outputTokens:finished.reduce((n,e)=>n+Number(e.outputTokens??0),0),durationMs:finished.reduce((n,e)=>n+Number(e.durationMs??0),0)},appIdentity:appIdentity&&typeof appIdentity==='object'&&!Array.isArray(appIdentity)?appIdentity as Record<string,unknown>:undefined,checks:[],artifacts,error:attempt.error};
+  return{target:target.name,platform:device.platform,deviceId:device.id,deviceModel:device.model,osVersion:device.osVersion,reportId:report.id,attemptId:attempt.id,verdict:report.verdict,status:attempt.status,startedAt:attempt.startedAt,endedAt:attempt.endedAt,durationMs:attempt.endedAt?Date.parse(attempt.endedAt)-Date.parse(attempt.startedAt):undefined,cleanup:attempt.cleanup?.status??'unknown',model:summarizeModelUsage(events.filter(e=>e.type==='model_call_started').length,finished),appIdentity:appIdentity&&typeof appIdentity==='object'&&!Array.isArray(appIdentity)?appIdentity as Record<string,unknown>:undefined,checks:[],artifacts,error:attempt.error};
 }
 
 /** All test source executes in the Service owning the devices, never during discovery. */
@@ -98,25 +100,41 @@ export async function executeSuite(host:SuiteHost,configFile:string,selection:Ru
   if(!jobs.length&&![...tests.values()].some(test=>test.attempts.length))throw new Error('Selected tests do not match any configured target platform');
   const runJob=async(job:typeof jobs[number])=>{
     let reservation:DeviceReservation|undefined,worker:CodeWorker|undefined;
+    let selectedIds=job.cases.map(c=>c.id);
+    let execution:{device:Device;caseIds:string[];report?:TestReport;attempt?:RunAttempt;events?:RunEvent[];artifacts:SuiteAttempt['artifacts']}|undefined;
+    const recordFailure=(error:unknown,cleanupFailed=false)=>{
+      const message=error instanceof Error?error.message:String(error),report=execution?.report,attempt=execution?.attempt,events=execution?.events;
+      for(const caseId of selectedIds){
+        const attempts=tests.get(caseId)!.attempts,existing=report?attempts.findLast(candidate=>candidate.target===job.target.name&&candidate.attemptId===report.attemptId):undefined;
+        if(existing){existing.error=[existing.error,message].filter(Boolean).join('; ');if(existing.verdict==='passed')existing.verdict='inconclusive';if(cleanupFailed)existing.cleanup='unknown';continue;}
+        const result=report?.caseResults.find(candidate=>candidate.caseId===caseId),start=events?.findIndex(event=>event.type==='case_started'&&(event.data as any)?.caseId===caseId)??-1,end=events?.findIndex(event=>event.type==='case_completed'&&(event.data as any)?.caseId===caseId)??-1;
+        const caseEvents=events&&start>=0&&end>=start?events.slice(start,end+1):undefined;
+        const appIdentity=events?.findLast(event=>event.type==='app_identity')?.data;
+        const model=caseEvents?summarizeModelUsage(caseEvents.filter(event=>event.type==='model_call_started').length,caseEvents.filter(event=>['model_call_completed','model_call_failed'].includes(event.type)).map(event=>event.data as Record<string,unknown>)):execution?unknownModel():noModel();
+        attempts.push({target:job.target.name,platform:execution?.device.platform??job.target.project.platform,deviceId:execution?.device.id??job.target.device.id??'unallocated',deviceModel:execution?.device.model,osVersion:execution?.device.osVersion,reportId:report?.id,attemptId:report?.attemptId,verdict:result?.verdict==='failed'?'failed':'inconclusive',status:result?.status??attempt?.status??'blocked',cleanup:cleanupFailed?'unknown':attempt?.cleanup?.status??'unknown',model,checks:result?.checks??[],outcome:result?.outcome,codeCleanup:result?.codeCleanup,startedAt:caseEvents?.[0]?.at??attempt?.startedAt,endedAt:caseEvents?.at(-1)?.at??attempt?.endedAt,durationMs:caseEvents?.length?Date.parse(caseEvents.at(-1)!.at)-Date.parse(caseEvents[0]!.at):undefined,appIdentity:appIdentity&&typeof appIdentity==='object'&&!Array.isArray(appIdentity)?appIdentity as Record<string,unknown>:undefined,artifacts:execution?.artifacts??[],error:[result?.error,attempt?.error,message].filter(Boolean).join('; ')});
+      }
+    };
     try{
       signal?.throwIfAborted();
       const ids=new Set(job.cases.map(c=>c.id));for(const c of job.cases)for(const dep of c.dependsOn)if(!ids.has(dep))throw new Error(`Dependency ${dep} cannot execute on ${job.target.project.platform}`);
       job.cases=orderTestCases(job.cases);
       const plan=await host.call<{id:string}>('plan.create',{project:job.target.project,request:{projectId:job.target.project.id,title:`${job.target.name} suite`,goal:'Run code tests',cases:job.cases}});signal?.throwIfAborted();
-      let selectedIds=job.cases.map(c=>c.id);
+      selectedIds=job.cases.map(c=>c.id);
       const maxRetries=Math.max(...job.cases.map(c=>c.execution?.retries??config.retries));
       for(let retry=0;retry<=maxRetries;retry++){
-        signal?.throwIfAborted();
-        reservation=await host.allocate({...job.target.device,platform:job.target.project.platform},signal!,config.allocationTimeoutMs);const device=reservation.device;
-        const report=await host.executeCode({planId:plan.id,deviceId:device.id,environment:job.target.environment,diagnostics:job.target.diagnostics,caseIds:selectedIds,scenarioId:job.target.scenarioId,captureNetwork:job.target.captureNetwork,captureVideo:job.target.captureVideo,restartApp:true,allocationTimeoutMs:config.allocationTimeoutMs,setupTimeoutMs:config.setupTimeoutMs,cleanupTimeoutMs:config.cleanupTimeoutMs,caseTimeoutMs:config.caseTimeoutMs,caseMaxActions:job.target.project.caseMaxActions,agentCache:selection.agentCache},async(c,runtime)=>{
+        execution=undefined;signal?.throwIfAborted();
+        reservation=await host.allocate({...job.target.device,platform:job.target.project.platform},signal!,config.allocationTimeoutMs);const device=reservation.device;execution={device,caseIds:[...selectedIds],artifacts:[]};
+        const report=execution.report=await host.executeCode({planId:plan.id,deviceId:device.id,environment:job.target.environment,diagnostics:job.target.diagnostics,caseIds:selectedIds,scenarioId:job.target.scenarioId,captureNetwork:job.target.captureNetwork,captureVideo:job.target.captureVideo,restartApp:true,allocationTimeoutMs:config.allocationTimeoutMs,setupTimeoutMs:config.setupTimeoutMs,cleanupTimeoutMs:config.cleanupTimeoutMs,caseTimeoutMs:config.caseTimeoutMs,caseMaxActions:job.target.project.caseMaxActions,agentCache:selection.agentCache},async(c,runtime)=>{
           const definition=byId.get(c.id);if(!definition||c.codeHash!==definition.testCase.codeHash)throw new Error('Code test identity changed');
           if(!worker?.reusable){await worker?.close();worker=new CodeWorker({bundle,config:path.resolve(configFile),selection,variables,teardownTimeoutMs:config.teardownTimeoutMs,workerInfo:{workerId:crypto.randomUUID(),target:job.target.name}},runtime.workerOwnership);}
           await worker.execute(c.id,c.codeHash!,runtime,c.id===selectedIds.at(-1));
         },signal!,reservation);
         await worker?.close();worker=undefined;
         await reservation.releaseUnclaimed();reservation=undefined;
-        const attempt=await host.call<RunAttempt>('run.get',{id:report.attemptId}),evidence=await host.call<EvidenceBundle>('evidence.get',{id:report.evidenceBundleId}),events=await host.call<RunEvent[]>('run.events',{id:report.attemptId});
-        const artifacts:SuiteAttempt['artifacts']=[];
+        const attempt=execution.attempt=await host.call<RunAttempt>('run.get',{id:report.attemptId});
+        const events=execution.events=await host.call<RunEvent[]>('run.events',{id:report.attemptId});
+        const evidence=await host.call<EvidenceBundle>('evidence.get',{id:report.evidenceBundleId});
+        const artifacts=execution.artifacts;
         for(let offset=0;offset<evidence.artifacts.length;offset+=500)artifacts.push(...await host.call<SuiteAttempt['artifacts']>('artifact.describe',{paths:evidence.artifacts.slice(offset,offset+500)}));
         const record=attemptRecord(job.target,device,report,attempt,events,artifacts);
         for(const caseId of selectedIds){
@@ -124,7 +142,7 @@ export async function executeSuite(host:SuiteHost,configFile:string,selection:Ru
           const caseStart=events.findIndex(event=>event.type==='case_started'&&(event.data as any)?.caseId===caseId),caseEnd=events.findIndex(event=>event.type==='case_completed'&&(event.data as any)?.caseId===caseId);
           const caseEvents=caseStart>=0&&caseEnd>=caseStart?events.slice(caseStart,caseEnd+1):[],timed=attemptRecord(job.target,device,report,attempt,caseEvents,artifacts);
           const caseTimes=caseEvents.length?{startedAt:caseEvents[0]!.at,endedAt:caseEvents.at(-1)!.at,durationMs:Date.parse(caseEvents.at(-1)!.at)-Date.parse(caseEvents[0]!.at)}:{startedAt:undefined,endedAt:undefined,durationMs:undefined};
-          tests.get(caseId)!.attempts.push({...record,...caseTimes,model:timed.model,verdict:!result?'inconclusive':result.verdict==='passed'&&infrastructureFailed?'inconclusive':result.verdict,status:result?.status??'blocked',checks:result?.checks??[],outcome:result?.outcome,codeCleanup:result?.codeCleanup,error:result?.error??record.error??(!result?'Runner returned no result for the selected case':attempt.cleanup?.status!=='complete'?attempt.cleanup?.reason:undefined)});
+          tests.get(caseId)!.attempts.push({...record,...caseTimes,model:caseEvents.length?timed.model:unknownModel(),verdict:!result?'inconclusive':result.verdict==='passed'&&infrastructureFailed?'inconclusive':result.verdict,status:result?.status??'blocked',checks:result?.checks??[],outcome:result?.outcome,codeCleanup:result?.codeCleanup,error:result?.error??record.error??(!result?'Runner returned no result for the selected case':attempt.cleanup?.status!=='complete'?attempt.cleanup?.reason:undefined)});
         }
         if(signal?.aborted||attempt.cleanup?.status!=='complete'||report.caseResults.some(r=>r.outcome==='action_unknown'||r.codeCleanup==='failed'||r.codeCleanup==='unknown')||report.verdict!=='failed')break;
         const retryIds=new Set(report.caseResults.filter(r=>r.verdict==='failed'&&retry<(byId.get(r.caseId)!.testCase.execution?.retries??config.retries)).map(r=>r.caseId));
@@ -132,9 +150,8 @@ export async function executeSuite(host:SuiteHost,configFile:string,selection:Ru
         let expanded=true;while(expanded){const size=retryIds.size;for(const id of [...retryIds]){include(id);const group=byId.get(id)!.testCase.execution?.serialGroup;if(group)for(const c of job.cases)if(c.execution?.serialGroup===group)retryIds.add(c.id);}for(const c of job.cases)if(report.caseResults.some(r=>r.caseId===c.id&&r.status==='blocked')&&c.dependsOn.some(dep=>retryIds.has(dep)))retryIds.add(c.id);expanded=retryIds.size!==size;}
         selectedIds=job.cases.filter(c=>retryIds.has(c.id)).map(c=>c.id);if(!selectedIds.length)break;
       }
-    }catch(error){
-      for(const c of job.cases)tests.get(c.id)!.attempts.push({target:job.target.name,platform:job.target.project.platform,deviceId:job.target.device.id??'unallocated',verdict:'inconclusive',status:'blocked',cleanup:'unknown',model:noModel(),checks:[],artifacts:[],error:error instanceof Error?error.message:String(error)});
-    }finally{try{await worker?.close();}finally{await reservation?.releaseUnclaimed();}}
+    }catch(error){recordFailure(error);}
+    finally{try{await worker?.close();}catch(error){recordFailure(error,true);}try{await reservation?.releaseUnclaimed();}catch(error){recordFailure(error,true);}}
   };
   await Promise.allSettled(Array.from({length:Math.min(config.workers,jobs.length)},async()=>{while(cursor<jobs.length&&!signal?.aborted&&(!config.maxFailures||failures<config.maxFailures)){const job=jobs[cursor++];if(job){await runJob(job);failures+=finalSuiteAttempts(job.cases.map(c=>({attempts:tests.get(c.id)!.attempts.filter(a=>a.target===job.target.name)}))).filter(a=>a.verdict==='failed').length;}}}));
   for(const job of jobs.slice(cursor))for(const c of job.cases)tests.get(c.id)!.attempts.push({target:job.target.name,platform:job.target.project.platform,deviceId:job.target.device.id??'unallocated',verdict:'blocked',status:'blocked',cleanup:'not_required',model:noModel(),checks:[],artifacts:[],error:signal?.aborted?'Suite cancelled before scheduling':'Suite maxFailures threshold reached before scheduling'});

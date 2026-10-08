@@ -6,6 +6,7 @@ export class BudgetExceededError extends Error {
 export class ExecutionBudget {
   readonly signal:AbortSignal;
   readonly deadline:number;
+  private readonly started=performance.now();
   private timer?:ReturnType<typeof setTimeout>;
   constructor(readonly phase:string,readonly timeoutMs:number|undefined,parent?:AbortSignal){
     const controller=new AbortController();
@@ -13,10 +14,26 @@ export class ExecutionBudget {
     this.signal=parent?AbortSignal.any([parent,controller.signal]):controller.signal;
     if(timeoutMs!==undefined)this.timer=setTimeout(()=>controller.abort(new BudgetExceededError(phase,timeoutMs)),Math.max(0,timeoutMs));
   }
-  check(){this.signal.throwIfAborted();if(Date.now()>=this.deadline)throw new BudgetExceededError(this.phase,this.timeoutMs!);}
+  check(){this.signal.throwIfAborted();if(this.timeoutMs!==undefined&&performance.now()-this.started>=this.timeoutMs)throw new BudgetExceededError(this.phase,this.timeoutMs);}
   async step<T>(work:()=>Promise<T>){
     this.check();const task=work(),value=await new Promise<T>((resolve,reject)=>{const abort=()=>reject(this.signal.reason);this.signal.addEventListener('abort',abort,{once:true});task.then(resolve,reject).finally(()=>this.signal.removeEventListener('abort',abort));if(this.signal.aborted)abort();});
     this.check();return value;
   }
   close(){clearTimeout(this.timer);}
+}
+
+/** Assertion time includes its first native sample and review, using monotonic elapsed time. */
+export class AssertionDeadline {
+  private readonly started=performance.now();
+  private readonly allowance:number;
+  readonly deadline:number;
+  constructor(readonly timeoutMs:number,caseDeadline:number){
+    const caseRemaining=Math.max(0,caseDeadline-Date.now());
+    this.allowance=timeoutMs===0?caseRemaining:Math.min(timeoutMs,caseRemaining);
+    this.deadline=Date.now()+this.allowance;
+  }
+  get elapsedMs(){return performance.now()-this.started;}
+  get remainingMs(){return Math.max(0,this.allowance-this.elapsedMs);}
+  get expired(){return this.elapsedMs>=this.allowance;}
+  accepts(){return this.elapsedMs<=this.allowance;}
 }

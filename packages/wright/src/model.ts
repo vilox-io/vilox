@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import type {ModelObservation} from './observation.js';
 import type {ExplorationDecision, Project, SourceDocument, TestCase, TestRequest} from './contracts.js';
+import type {ModelUsage,ContextLedgerEntry} from './model-context.js';
 import type {AgentToolDescriptor} from './execution.js';
 
 export interface PlanningModel {
@@ -10,16 +11,17 @@ export interface PlanningModel {
 export const GoalPlanSchema=z.object({subgoals:z.array(z.object({id:z.string().regex(/^[A-Za-z0-9_.-]+$/),goal:z.string().min(1).max(2000),successCriteria:z.string().min(1).max(2000)}).strict()).min(1).max(8),unresolved:z.array(z.string()).max(20)}).strict().superRefine((plan,ctx)=>{if(new Set(plan.subgoals.map(g=>g.id)).size!==plan.subgoals.length)ctx.addIssue({code:'custom',message:'Subgoal IDs must be unique'});});
 export type GoalPlan=z.infer<typeof GoalPlanSchema>;
 export interface ExplorationModel {
-  planTask?(input:{project:Project;goal:string;constraints:readonly string[];history?:readonly {action:unknown;outcome:'completed'|'rejected';error?:string}[];observation:ModelObservation;profileInstructions:readonly string[]},signal?:AbortSignal):Promise<GoalPlan>;
+  planTask?(input:{project:Project;goal:string;constraints:readonly string[];previousPlan?:GoalPlan;completedSubgoals?:readonly string[];frozenSuccessCriteria?:readonly {id:string;successCriteria:string}[];revisionReason?:string;history?:readonly {action:unknown;outcome:'completed'|'rejected';error?:string}[];observation:ModelObservation;profileInstructions:readonly string[]},signal?:AbortSignal):Promise<GoalPlan>;
   readonly identity?: {provider:string;model:string;policyVersion:string};
   readonly identities?:Partial<Record<'planner'|'actor'|'reviewer'|'insight',{provider:string;model:string;policyVersion:string}>>;
-  telemetry?(): {inputTokens?:number;outputTokens?:number;cacheReadTokens?:number;cacheWriteTokens?:number}|undefined;
+  telemetry?(): ModelUsage|undefined;
   decide(input: {
     project: Project;
     goal: string;
     overallGoal?:string;
     completedSubgoals?:readonly string[];
     tools?:readonly AgentToolDescriptor[];
+    context?:{ledger:ContextLedgerEntry[];historyCount:number;compacted:boolean;measurement:'character-bound-projection';characters:number};
     constraints: readonly string[];
     observation: ModelObservation;
     history: readonly {action: unknown; outcome: 'completed'|'rejected'; error?:string;result?:unknown}[];

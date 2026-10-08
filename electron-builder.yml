@@ -6,14 +6,23 @@ files:
   - dist/**/*
   - web-dist/**/*
   - electron/**/*
+  - skills/**/*
+  - third_party/**/*
+  - docs/**/*
+  - examples/**/*
+  - README.md
+  - LICENSE
+  - NOTICE
   - package.json
+  - '!dist/tests/**'
+  - '!node_modules/@vela/*/dist/tests/**'
   - '!node_modules/@vela/device/assets/**'
   - '!node_modules/@vela/device/src/**'
   - '!node_modules/@vela/device/tsconfig*.json'
 extraResources:
   - from: bin/vela-network
     to: bin/vela-network
-  - from: packages/device/assets
+  - from: node_modules/@vela/device/assets
     to: native-assets
     filter:
       - inventory.json

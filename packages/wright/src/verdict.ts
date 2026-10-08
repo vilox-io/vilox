@@ -1,3 +1,4 @@
+import type {TestProfile} from './profile.js';
 import {parseExactJSON,exactNumberLiteral} from './exact-json.js';
 import {locateObservation,applicationElements,locatorNeedsCompleteTree,TextPatternSchema,matchText} from './locator.js';
 import {targetRect} from '@vela/device/integration';
@@ -81,7 +82,7 @@ export function evaluate(check:Check,observation:Observation|undefined,network:N
       if(!check.elementSelector)return{...base,verdict:'blocked',reason:'缺少明确元素身份'};
       let matches;try{matches=locateObservation(observation,check.elementSelector);}catch(e){return{...base,verdict:'inconclusive',reason:String(e),evidenceIds:[observation.id]};}
       if(check.elementState){const value=matches.length===1?matches[0]![check.elementState]:undefined;return{...base,actual:value,evidenceIds:[observation.id],verdict:value===undefined?'inconclusive':compare(value,check.expected,check.operator)?'passed':'failed',reason:value===undefined?'元素不唯一或状态未知':'按指定控件状态检查'};}
-      const passed=compare(matches.length>0,check.expected,check.operator);return{...base,actual:{present:matches.length>0,count:matches.length},evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'元素存在性符合预期':'元素存在性不符合预期'};
+      const passed=check.operator==='absent'?matches.length===0:compare(matches.length>0,check.expected??true,check.operator);return{...base,actual:{present:matches.length>0,count:matches.length},evidenceIds:[observation.id],verdict:passed?'passed':'failed',reason:passed?'元素存在性符合预期':'元素存在性不符合预期'};
     }
     const values=check.kind==='foreground'?[observation.appId]:applicationElements(observation).filter(e=>e.visible!==false).flatMap(e=>check.textSource==='text'?[e.text]:check.textSource==='description'?[e.description]:[e.text,e.description]).filter(Boolean);
     const matched=check.operator==='absent'?!values.some(v=>v.includes(check.target)):values.some(v=>compare(v,check.expected??check.target,check.operator));
@@ -140,4 +141,12 @@ export function evaluate(check:Check,observation:Observation|undefined,network:N
   if(matching.some(f=>f.grpcStatus!==undefined)&&(check.operator==='absent'||actual.some(v=>!v.exists)))return{...base,actual,verdict:'inconclusive',evidenceIds:matching.map(f=>f.id),reason:'PB 缺失字段需要结合 descriptor 的默认值和 presence 判定，不能只靠 JSON 键缺失'};
   const passed=actual.every(v=>check.operator==='absent'?!v.exists:v.exists&&compare(v.value,check.expected,check.operator));
   return{...base,actual,evidenceIds:matching.map(f=>f.id),verdict:passed?'passed':'failed',reason:passed?'字段检查满足预期':'字段缺失或实际值不符合预期'};
+}
+
+export class VerdictEngine {
+  constructor(private readonly profile: TestProfile) {}
+  needsNetwork(check: Check) { return this.profile.needsNetwork(check); }
+  evaluate(check: Check, observation: Observation | undefined, network: NetworkObservation | undefined): CheckResult {
+    return this.profile.evaluate(check, observation, network) ?? evaluate(check, observation, network);
+  }
 }
