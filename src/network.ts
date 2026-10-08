@@ -1,8 +1,12 @@
 import {parseExactJSON} from '@vela/wright';
-import { spawn, type ChildProcess } from 'node:child_process';
+import type {ChildProcess} from 'node:child_process';
 import { execFile } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes,createHash } from 'node:crypto';
 import {isIP} from 'node:net';
+import {readFile,mkdir} from 'node:fs/promises';
+import {hostname} from 'node:os';
+import {z} from 'zod';
+import {OwnedNativeProcess,processExited,type NativeSpawn} from '@vela/device/integration';
 import { promisify } from 'node:util';
 import {networkBinary} from './native-assets.js';
 import { Store } from './store.js';
@@ -26,16 +30,15 @@ export function parseMacSystemProxy(raw:string, env:NodeJS.ProcessEnv=process.en
   }
   return result;
 }
-async function macSystemProxyEnv(){
+export async function macSystemProxyEnv(){
   if(process.platform!=='darwin')return {};
   try{const {stdout}=await exec('/usr/sbin/scutil',['--proxy'],{timeout:3000});return parseMacSystemProxy(stdout);}catch{return {};}
 }
 
-type WorkerInfo={proxy:string;admin:string;ca:string};
-type SpawnWorker=(binary:string,args:string[],options:Parameters<typeof spawn>[2])=>ChildProcess;
+type WorkerInfo={proxy:string;admin:string;ca:string;workerId:string};
 export interface NetworkWorkerOptions {
   proxy?:{host:string;port:number;token?:string};
-  spawn?:SpawnWorker;
+  spawn?:NativeSpawn;
   binary?:string;
   args?:string[];
   upstreamEnv?:()=>Promise<NodeJS.ProcessEnv>;
@@ -43,161 +46,131 @@ export interface NetworkWorkerOptions {
   terminateTimeoutMs?:number;
   killTimeoutMs?:number;
   maxReadyBytes?:number;
+  deviceId?:string;
+  onCleanupFailure?:(worker:NetworkWorker,error:unknown)=>void|Promise<void>;
+  onClosed?:(worker:NetworkWorker)=>void|Promise<void>;
 }
-interface OwnedChild {
-  child:ChildProcess;
-  generation:number;
-  closed:boolean;
-  closePromise:Promise<void>;
-  resolveClose:()=>void;
-  shutdown?:Promise<void>;
-}
-
-const workerInfo=(value:unknown):WorkerInfo=>{
+const WorkerRecord=z.object({id:z.string().regex(/^[a-zA-Z0-9_.-]+$/),ownerPid:z.number().int().positive(),ownerHost:z.string(),deviceId:z.string().optional(),state:z.enum(['starting','running','closed']),token:z.string().regex(/^[a-f0-9]{64}$/),process:z.string(),info:z.object({proxy:z.string(),admin:z.string(),ca:z.string(),workerId:z.string()}).optional(),closeProof:z.string().optional()}).strict();
+type WorkerRecord=z.infer<typeof WorkerRecord>;
+const tokenHash=(token:string)=>createHash('sha256').update(token).digest('hex');
+const workerInfo=(value:unknown,workerId:string):WorkerInfo=>{
   if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Network worker readiness must be a JSON object');
   const v=value as Record<string,unknown>;
+  if(v.workerId!==workerId)throw new Error('Network worker readiness identity differs');
   const address=(key:string)=>{
-    const raw=v[key];
-    const match=typeof raw==='string'?/^(\d+\.\d+\.\d+\.\d+|\[::1\]):([1-9]\d{0,4})$/.exec(raw):undefined;
+    const raw=v[key],match=typeof raw==='string'?/^(\d+\.\d+\.\d+\.\d+|\[::1\]):([1-9]\d{0,4})$/.exec(raw):undefined;
     if(!match||Number(match[2])>65535||!isIP(match[1]==='[::1]'?'::1':match[1]!)||key==='admin'&&!['127.0.0.1','[::1]'].includes(match[1]!))throw new Error(`Network worker readiness has invalid ${key}`);
     return raw as string;
   };
-  const ca=v.ca;
-  if(typeof ca!=='string'||!ca||ca.length>4096||/[\r\n\0]/.test(ca))throw new Error('Network worker readiness has invalid ca');
-  return{proxy:address('proxy'),admin:address('admin'),ca};
+  if(typeof v.ca!=='string'||!v.ca||v.ca.length>4096||/[\r\n\0]/.test(v.ca))throw new Error('Network worker readiness has invalid ca');
+  return{proxy:address('proxy'),admin:address('admin'),ca:v.ca,workerId};
 };
 
-/** Owns exactly one spawned child and never reports stopped before its close event. */
+/** Network uses the same durable process owner as device native tools. */
 export class NetworkWorker {
-  private token = randomBytes(32).toString('hex');
-  private owned?:OwnedChild;
-  private generation=0;
+  private readonly token=randomBytes(32).toString('hex');
+  readonly id:string;
+  private native?:OwnedNativeProcess;
+  private processCleanup?:()=>Promise<void>;
+  private cleanupNotified=false;
   private starting?:Promise<WorkerInfo>;
   private stopping?:Promise<void>;
+  private generation=0;
+  private record?:WorkerRecord;
   info?:WorkerInfo;
-  constructor(readonly store: Store, readonly runId?:string,private options:NetworkWorkerOptions={}) {}
-
-  start():Promise<WorkerInfo> {
+  constructor(readonly store:Store,readonly runId?:string,private options:NetworkWorkerOptions={}){this.id='network_'+randomBytes(16).toString('hex');}
+  start():Promise<WorkerInfo>{
+    if(this.record?.state==='closed')return Promise.reject(new Error('Network workers are single-use; create a new owner for another operation'));
     if(this.stopping)return Promise.reject(new Error('Network worker shutdown is still in progress'));
     if(this.starting)return this.starting;
-    if(this.owned&&!this.owned.closed){
-      if(this.info)return Promise.resolve(this.info);
-      return Promise.reject(new Error('Network worker startup or cleanup is unresolved'));
-    }
-    const generation=++this.generation;
-    const starting=this.launch(generation);
-    this.starting=starting;
-    void starting.then(()=>{if(this.starting===starting)this.starting=undefined;},()=>{if(this.starting===starting)this.starting=undefined;});
-    return starting;
+    if(this.native){if(this.info)return Promise.resolve(this.info);return Promise.reject(new Error('Network worker cleanup is unresolved'));}
+    const generation=++this.generation,starting=this.launch(generation);this.starting=starting;
+    void starting.then(()=>{if(this.starting===starting)this.starting=undefined;},()=>{if(this.starting===starting)this.starting=undefined;});return starting;
   }
-
-  private async launch(generation:number):Promise<WorkerInfo>{
-    const binary=this.options.binary??networkBinary();
-    const args=this.options.args??['--data',this.store.file('network'),...(this.options.proxy?['--proxy',`${this.options.proxy.host}:${this.options.proxy.port}`]:[]),...(this.runId?['--archive',this.store.file('artifacts',this.runId,'network')]:[])];
-    const upstreamEnv=await (this.options.upstreamEnv??macSystemProxyEnv)();
+  private async launch(generation:number){
+    const binary=this.options.binary??networkBinary(),args=this.options.args??['--data',this.store.file('network'),...(this.options.proxy?['--proxy',`${this.options.proxy.host}:${this.options.proxy.port}`]:[]),...(this.runId?['--archive',this.store.file('artifacts',this.runId,'network')]:[])];
+    const upstreamEnv=await(this.options.upstreamEnv??macSystemProxyEnv)();
     if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled before spawn');
-    const child=(this.options.spawn??spawn)(binary,args,{env:{...process.env,...upstreamEnv,VELA_NETWORK_TOKEN:this.token,VELA_PROXY_TOKEN:this.options.proxy?.token??''},stdio:['ignore','pipe','pipe']});
-    let resolveClose!:()=>void;
-    const owned:OwnedChild={child,generation,closed:false,closePromise:new Promise<void>(resolve=>{resolveClose=resolve;}),resolveClose:()=>resolveClose()};
-    this.owned=owned;child.stderr?.resume();
-    child.once('exit',()=>{
-      if(this.owned===owned&&this.generation===generation)this.info=undefined;
-    });
-    child.once('close',()=>{
-      owned.closed=true;
-      if(this.owned===owned){this.owned=undefined;this.info=undefined;}
-      owned.resolveClose();
-    });
-
+    await mkdir(this.store.file('network-workers'),{recursive:true,mode:0o700});
+    const record:WorkerRecord={id:this.id,ownerPid:process.pid,ownerHost:hostname(),deviceId:this.options.deviceId,state:'starting',token:this.token,process:this.id+'_network'};
+    this.record=record;await this.store.put('network-workers',this.id,record);
+    if(generation!==this.generation||this.stopping){await this.saveClosed('cancelled-before-spawn');throw new Error('Network worker startup cancelled before spawn');}
+    let ready:Promise<WorkerInfo>|undefined;
     try{
-      const info=await this.readiness(owned);
+      const native=await OwnedNativeProcess.start(binary,args,{env:{...process.env,...upstreamEnv,VELA_NETWORK_TOKEN:this.token,VELA_PROXY_TOKEN:this.options.proxy?.token??'',VELA_NETWORK_WORKER_ID:this.id,VELA_NETWORK_OWNER_PID:String(process.pid),VELA_NETWORK_LIFECYCLE:this.store.file('network-workers',this.id+'.json'),VELA_NETWORK_PARENT_PIPE:'1'},stdio:['pipe','pipe','pipe']},{store:this.store,sessionId:this.id,deviceId:this.options.deviceId,retainProcess:async(_reference,cleanup)=>{this.processCleanup=cleanup;if(generation!==this.generation||this.stopping)await cleanup();}},'network',child=>{child.stdin?.on('error',()=>{});child.stderr?.resume();ready=this.readiness(child);void ready.catch(()=>{});},args,this.options.spawn);
+      this.native=native;
+      if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled before readiness');
+      const info=await ready!;
       if(!this.options.proxy&&!/^(?:127\.0\.0\.1|\[::1\]):/.test(info.proxy))throw new Error('An external proxy address was not requested');
       if(this.options.proxy&&info.proxy!==`${this.options.proxy.host}:${this.options.proxy.port}`)throw new Error('Network worker bound a different proxy route');
       if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled during readiness');
-      this.info=info;
-      return info;
+      record.info=info;record.state='running';await this.store.put('network-workers',this.id,record);this.info=info;return info;
     }catch(error){
-      try{await this.terminate(owned);}catch(cleanup){throw new AggregateError([error,cleanup],`Network worker startup failed and child cleanup is unconfirmed: ${String(cleanup)}`);}
+      try{if(this.native||this.processCleanup)await this.stopNative();else await this.saveClosed('native-startup-never-dispatched');}
+      catch(cleanup){await this.options.onCleanupFailure?.(this,cleanup);throw new AggregateError([error,cleanup],'Network worker startup failed and cleanup is unconfirmed');}
       throw error;
     }
   }
-
-  private readiness(owned:OwnedChild):Promise<WorkerInfo>{
-    const child=owned.child,limit=this.options.maxReadyBytes??16*1024;
+  private readiness(child:ChildProcess):Promise<WorkerInfo>{
     return new Promise((resolve,reject)=>{
-      let output='';let settled=false;
+      let output='',settled=false;
       const timeout=setTimeout(()=>finish(new Error('Network worker startup timeout')),this.options.startupTimeoutMs??20000);
-      const finish=(error?:unknown,value?:WorkerInfo)=>{
-        if(settled)return;settled=true;clearTimeout(timeout);
-        child.stdout?.removeListener('data',onData);
-        error?reject(error):resolve(value!);
-      };
-      const onData=(chunk:Buffer|string)=>{
-        output+=chunk.toString();
-        if(Buffer.byteLength(output)>limit){finish(new Error('Network worker readiness exceeds size limit'));return;}
-        const end=output.indexOf('\n');if(end<0)return;
-        try{finish(undefined,workerInfo(parseExactJSON(output.slice(0,end))));}catch(error){finish(error);}
-      };
-      child.stdout?.on('data',onData);
-      child.once('error',error=>finish(error));
-      void owned.closePromise.then(()=>finish(new Error(`Network worker exited before readiness (code ${child.exitCode}, signal ${child.signalCode})`)));
+      const onError=(error:Error)=>finish(error),onClose=()=>finish(new Error('Network worker exited before readiness'));
+      const finish=(error?:unknown,value?:WorkerInfo)=>{if(settled)return;settled=true;clearTimeout(timeout);child.stdout?.removeListener('data',onData);child.removeListener('error',onError);child.removeListener('close',onClose);error?reject(error):resolve(value!);};
+      const onData=(chunk:Buffer|string)=>{output+=chunk.toString();if(Buffer.byteLength(output)>(this.options.maxReadyBytes??16*1024)){finish(new Error('Network worker readiness exceeds size limit'));return;}const end=output.indexOf('\n');if(end<0)return;try{finish(undefined,workerInfo(parseExactJSON(output.slice(0,end)),this.id));}catch(error){finish(error);}};
+      child.stdout?.on('data',onData);child.once('error',onError);child.once('close',onClose);
     });
   }
-
-  private terminate(owned:OwnedChild):Promise<void>{
-    if(owned.shutdown)return owned.shutdown;
-    const shutdown=(async()=>{
-      if(owned.closed)return;
-      try{owned.child.kill('SIGTERM');}catch{}
-      if(await this.waitClosed(owned,this.options.terminateTimeoutMs??4000))return;
-      try{owned.child.kill('SIGKILL');}catch{}
-      if(await this.waitClosed(owned,this.options.killTimeoutMs??1000))return;
-      throw new Error('Network worker child did not confirm termination after SIGTERM and SIGKILL');
-    })();
-    owned.shutdown=shutdown;
-    void shutdown.then(()=>{if(owned.shutdown===shutdown)owned.shutdown=undefined;},()=>{if(owned.shutdown===shutdown)owned.shutdown=undefined;});
-    return shutdown;
-  }
-
-  private async waitClosed(owned:OwnedChild,milliseconds:number){
-    if(owned.closed)return true;
-    let timer:ReturnType<typeof setTimeout>|undefined;
-    const timed=new Promise<boolean>(resolve=>{timer=setTimeout(()=>resolve(false),milliseconds);});
-    const closed=owned.closePromise.then(()=>true);
-    const result=await Promise.race([closed,timed]);if(timer)clearTimeout(timer);return result;
-  }
-
-  stop():Promise<void>{
-    if(this.stopping)return this.stopping;
-    const pending=this.starting,owned=this.owned;
-    this.generation++;this.info=undefined;
-    const stopping=this.stopOwned(owned,pending);
-    this.stopping=stopping;
-    void stopping.then(()=>{if(this.stopping===stopping)this.stopping=undefined;},()=>{if(this.stopping===stopping)this.stopping=undefined;});
-    return stopping;
-  }
-
-  private async stopOwned(owned:OwnedChild|undefined,pending:Promise<WorkerInfo>|undefined){
-    if(owned)await this.terminate(owned);
-    else if(pending){try{await pending;}catch{}const appeared=this.owned;if(appeared)await this.terminate(appeared);}
-    if(this.owned&&!this.owned.closed)throw new Error('Network worker child remains owned after shutdown');
+  private async saveClosed(proof:string){if(this.record){this.record={...this.record,state:'closed',closeProof:proof};await this.store.put('network-workers',this.id,this.record);}}
+  private async notifyClosed(){if(!this.cleanupNotified){await this.options.onClosed?.(this);this.cleanupNotified=true;}}
+  private async stopNative(){
+    if(this.native||this.processCleanup){
+      if(this.native){this.native.child.stdin?.end();await this.native.stop('SIGTERM',this.options.terminateTimeoutMs??4000,this.options.killTimeoutMs??1000);}else await this.processCleanup!();
+      await this.saveClosed('owned-child-close');await this.notifyClosed();this.native=undefined;this.processCleanup=undefined;
+    }
+    if(!this.native&&!this.processCleanup&&this.record?.state==='closed'&&!this.cleanupNotified){await this.saveClosed(this.record.closeProof??'owned-child-close');await this.notifyClosed();}
     this.info=undefined;
   }
-
-  async call<T>(route:string, body?:unknown):Promise<T> {
-    if(this.stopping||!this.info) throw new Error('Network worker not started or is shutting down');
+  stop():Promise<void>{
+    if(this.stopping)return this.stopping;
+    ++this.generation;this.info=undefined;const pending=this.starting;
+    const operation=(async()=>{await this.stopNative();if(pending)try{await pending;}catch{}await this.stopNative();if(this.record&&!this.native&&!this.processCleanup&&(this.record.state!=='closed'||!this.cleanupNotified)){await this.saveClosed(this.record.closeProof??'startup-never-dispatched');await this.notifyClosed();}})().catch(async error=>{await this.options.onCleanupFailure?.(this,error);throw error;});this.stopping=operation;
+    void operation.then(()=>{if(this.stopping===operation)this.stopping=undefined;},()=>{if(this.stopping===operation)this.stopping=undefined;});return operation;
+  }
+  async call<T>(route:string,body?:unknown):Promise<T>{
+    if(this.stopping||!this.info)throw new Error('Network worker not started or is shutting down');
     const res=await fetch(`http://${this.info.admin}${route}`,{method:body===undefined?'GET':'POST',headers:{Authorization:`Bearer ${this.token}`,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
-    const value:any=parseExactJSON(await res.text());if(!res.ok)throw new Error(value.error || `Network error ${res.status}`);return value;
+    const value:any=parseExactJSON(await res.text());if(!res.ok)throw new Error(value.error||`Network error ${res.status}`);return value;
   }
-  async activate(scenario:Scenario,profileId:string,schemaPath?:string) {
-    validateScenario(scenario);await this.start();
-    if(schemaPath)await this.call('/schema',{path:schemaPath});
-    return this.call('/activate',{id:scenario.id,profileId,rules:scenario.rules,strictHosts:scenario.strictHosts});
-  }
-  async capture(profileId:string) {
-    await this.start();
-    return this.call('/activate',{id:this.runId??'capture',profileId,rules:[],strictHosts:[]});
-  }
+  private async configure(profileId:string,schemaPath:string|undefined,scene:{id:string;rules:Scenario['rules'];strictHosts:Scenario['strictHosts']}){await this.start();if(schemaPath)await this.call('/schema',{path:schemaPath});return this.call('/activate',{...scene,profileId});}
+  activate(scenario:Scenario,profileId:string,schemaPath?:string){validateScenario(scenario);return this.configure(profileId,schemaPath,{id:scenario.id,rules:scenario.rules,strictHosts:scenario.strictHosts});}
+  capture(profileId:string,schemaPath?:string){return this.configure(profileId,schemaPath,{id:this.runId??'capture',rules:[],strictHosts:[]});}
   flows(){return this.call<NetworkObservation&{scenarioId:string}>('/flows');}
   snapshot(){return this.call<NetworkObservation&{scenarioId:string;observedRequestsComplete:boolean}>('/flows/full');}
+
+  /** No disk PID is signalled. Shutdown uses the original private bearer and worker identity. */
+  static async restoreAbandoned(store:Store,id:string,ownerPid:number,deviceId?:string){
+    let raw:unknown;try{raw=await store.get('network-workers',id);}catch(error:any){if(error.code==='ENOENT')return true;throw error;}
+    const record=WorkerRecord.parse(raw);
+    if(record.id!==id||record.ownerPid!==ownerPid||record.ownerHost!==hostname()||record.deviceId!==deviceId||!processExited(ownerPid)||record.process!==id+'_network')throw new Error('Network recovery ownership differs or owner is still live');
+    if(record.state==='closed')return true;
+    let rawNative:unknown;try{rawNative=await store.get('native-processes',record.process);}catch(error:any){if(error.code==='ENOENT'){await store.put('network-workers',id,{...record,state:'closed',closeProof:'no-native-spawn-intent'});return true;}throw error;}
+    const native=z.object({id:z.literal(record.process),sessionId:z.literal(id),deviceId:z.string().optional(),ownerPid:z.literal(ownerPid),state:z.enum(['starting','running','closed']),pid:z.number().int().positive().optional()}).passthrough().parse(rawNative);
+    if(native.deviceId!==deviceId)throw new Error('Network native ownership differs');
+    const finish=async(proof:string)=>{await store.put('native-processes',record.process,{...native,state:'closed',closedAt:new Date().toISOString(),closeProof:proof});await store.put('network-workers',id,{...record,state:'closed',closeProof:proof});return true;};
+    if(native.state==='closed')return finish('native-close-record');
+    if(native.pid&&processExited(native.pid))return finish('recorded-child-exited');
+    const receiptSchema=z.object({workerId:z.literal(id),ownerPid:z.literal(ownerPid),pid:z.number().int().positive(),tokenHash:z.literal(tokenHash(record.token)),state:z.enum(['starting','running','closed']),admin:z.string().optional(),proxy:z.string().optional()}).strict();
+    let receipt:z.infer<typeof receiptSchema>;
+    try{receipt=receiptSchema.parse(parseExactJSON(await readFile(store.file('network-workers',id+'.json'),'utf8')));}catch(error:any){if(error.code==='ENOENT')return false;throw error;}
+    if(native.pid&&native.pid!==receipt.pid)throw new Error('Network child receipt PID differs');
+    if(processExited(receipt.pid))return finish('authenticated-child-receipt-and-exit');
+    if(receipt.state!=='closed'&&receipt.admin){
+      const info=workerInfo({proxy:receipt.proxy,admin:receipt.admin,ca:'recovery',workerId:id},id);
+      try{const res=await fetch(`http://${info.admin}/shutdown`,{method:'POST',headers:{Authorization:`Bearer ${record.token}`},signal:AbortSignal.timeout(2000)});if(!res.ok||(await res.json() as {workerId?:string}).workerId!==id)return false;}catch{return false;}
+    }
+    const deadline=Date.now()+5000;
+    while(!processExited(receipt.pid)){if(Date.now()>=deadline)return false;await new Promise(resolve=>setTimeout(resolve,50));}
+    return finish('authenticated-shutdown-and-child-exit');
+  }
 }

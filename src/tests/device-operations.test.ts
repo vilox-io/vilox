@@ -1,15 +1,34 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtemp,writeFile,readFile,readdir,rm,mkdir,symlink} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,readdir,rm,mkdir,symlink,chmod} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import os from 'node:os';import path from 'node:path';
 import {applicationOperation,describeApplicationOperations,parseApplicationCommand,type Driver} from '@vela/device/integration';
 import type {Action,Device,Element,Observation} from '@vela/device/protocol';
 
+function androidFixture(driver:Driver):Driver{
+ const native=driver as Driver & {shell(args:string[],timeout?:number):Promise<Buffer>;adb?(args:string[],timeout?:number):Promise<Buffer>};
+ return {...driver,platformTransport:{platform:'android',shell:(args,timeout)=>native.shell(args,timeout),adb:(args,timeout)=>{if(!native.adb)throw Error('Unexpected ADB call');return native.adb(args,timeout);}}};
+}
+
 const device:Device={id:'local',platform:'android',kind:'simulator',name:'Fixture',status:'device'};
+await test('HDC_HOME supplies the toolchains directory and PATH is the only fallback command source',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-hdc-home-')),home=path.join(root,'toolchains'),pathDirectory=path.join(root,'path');
+ const previous={home:process.env.HDC_HOME,path:process.env.PATH};
+ try{
+  await mkdir(home);await writeFile(path.join(home,process.platform==='win32'?'hdc.exe':'hdc'),'fixture');await chmod(path.join(home,process.platform==='win32'?'hdc.exe':'hdc'),0o700);
+  await mkdir(pathDirectory);await writeFile(path.join(pathDirectory,process.platform==='win32'?'hdc.exe':'hdc'),'fixture');await chmod(path.join(pathDirectory,process.platform==='win32'?'hdc.exe':'hdc'),0o700);process.env.HDC_HOME=home;process.env.PATH=pathDirectory;
+  const {hdcPath}=await import('@vela/device/integration');assert.equal(await hdcPath(),path.join(home,process.platform==='win32'?'hdc.exe':'hdc'));
+  delete process.env.HDC_HOME;assert.equal(await hdcPath(),path.join(pathDirectory,process.platform==='win32'?'hdc.exe':'hdc'));
+ }finally{
+  if(previous.home===undefined)delete process.env.HDC_HOME;else process.env.HDC_HOME=previous.home;
+  if(previous.path===undefined)delete process.env.PATH;else process.env.PATH=previous.path;
+  await rm(root,{recursive:true,force:true});
+ }
+});
 await test('environment transactions restore exact absent rows after partial writes and retain cleanup when an external edit appears',async()=>{
  const {EnvironmentTransaction}=await import('@vela/device/integration'),rows=new Map<string,string>(),operations:string[][]=[];let failKey:string|undefined;
- const driver={device,shell:async(args:string[])=>{operations.push(args);const [cmd,verb,namespace,key,value]=args;if(cmd!=='settings')throw Error('Unexpected native command');const name=namespace+':'+key;if(verb==='get')return Buffer.from(rows.get(name)??'null');if(key===failKey){failKey=undefined;throw Error('Native write interrupted');}if(verb==='put')rows.set(name,value!);else if(verb==='delete')rows.delete(name);return Buffer.from('');}} as unknown as Driver;
+ const driver=androidFixture({device,shell:async(args:string[])=>{operations.push(args);const [cmd,verb,namespace,key,value]=args;if(cmd!=='settings')throw Error('Unexpected native command');const name=namespace+':'+key;if(verb==='get')return Buffer.from(rows.get(name)??'null');if(key===failKey){failKey=undefined;throw Error('Native write interrupted');}if(verb==='put')rows.set(name,value!);else if(verb==='delete')rows.delete(name);return Buffer.from('');}} as unknown as Driver);
  const env=new EnvironmentTransaction(device,driver);failKey='transition_animation_scale';await assert.rejects(env.apply({fontScale:1.25,animationScale:0}),/interrupted/);assert.equal(rows.get('system:font_scale'),'1.25');await env.close();assert.equal(rows.size,0);assert.ok(operations.some(args=>args[1]==='delete'));
  const changed=new EnvironmentTransaction(device,driver);await changed.apply({fontScale:1.25});rows.set('system:font_scale','2');await assert.rejects(changed.close(),/restoration is incomplete/);assert.equal(rows.get('system:font_scale'),'2','An independent device edit must survive');
 });
@@ -17,9 +36,9 @@ await test('environment transactions restore exact absent rows after partial wri
 await test('native performance rejects PID reuse, missing process data and foreign crash records',async()=>{
  const {diagnosticOperation,parseAndroidExitRecords,parseIpsCrash,parseHarmonyFaultlog}=await import('@vela/device/integration');let reused=false,identityReads=0;
  const proc=(start:number)=>'40 (dev.vela.demo) S '+Array.from({length:49},(_,i)=>String(i===18?start:0)).join(' ');
- const driver={device,shell:async(args:string[])=>{
+ const driver=androidFixture({device,shell:async(args:string[])=>{
   const key=args.join(' ');if(key==='pidof dev.vela.demo'){identityReads++;return Buffer.from('40');}if(key==='am get-current-user')return Buffer.from('0');if(key==='cat /proc/40/cmdline')return Buffer.from('dev.vela.demo\0');if(key==='cat /proc/40/stat')return Buffer.from(proc(reused&&identityReads>1?200:100));if(key==='cat /proc/40/status')return Buffer.from('Uid:\t10042\t10042\t10042\t10042\nVmRSS:\t1024 kB\nVmHWM:\t2048 kB\n');if(key==='dumpsys meminfo 40')return Buffer.from('** MEMINFO in pid 40 [dev.vela.demo] **\nTOTAL PSS: 512\n');throw Error(key);
- }} as unknown as Driver;
+ }} as unknown as Driver);
  const request={operation:'perf.sample',deviceId:device.id,appId:'dev.vela.demo'};const memory=await diagnosticOperation(device,driver,request) as any;assert.deepEqual(memory.metrics,{rssKb:1024,peakRssKb:2048,pssKb:512});assert.equal(memory.process.startIdentity,'100');identityReads=0;reused=true;await assert.rejects(diagnosticOperation(device,driver,request),/Process changed/);
  const raw='ACTIVITY MANAGER PROCESS EXIT INFO (dumpsys activity exit-info)\npackage: dev.vela.demo\nApplicationExitInfo #0:\ntimestamp=2026-10-07 10:00:00.000 pid=40 realUid=10042 packageUid=10042 user=0\nprocess=dev.vela.demo reason=4 (CRASH) subreason=0 (UNKNOWN)\n';
  const crashes=parseAndroidExitRecords(raw,'dev.vela.demo',Date.parse('2026-10-07T09:00:00Z'),Date.parse('2026-10-07T11:00:00Z'),'+00:00');assert.equal(crashes.length,1);assert.equal(crashes[0]!.pid,40);assert.equal(parseAndroidExitRecords(raw,'dev.vela.demo',Date.parse('2026-10-07T11:00:00Z'),Date.parse('2026-10-07T12:00:00Z'),'+00:00').length,0);assert.throws(()=>parseAndroidExitRecords(raw.replace('pid=40','pid=?'),'dev.vela.demo',0,Infinity,'+00:00'),/incomplete/);
@@ -83,6 +102,50 @@ await test('three native drivers dispatch parent touches outside child controls 
   }finally{await driver.close();}
  }
 });
+await test('iOS compound SwiftUI switches keep the labelled locator and hit only their unique matching native control',async()=>{
+ const {IosDriver,wdaElements}=await import('../../packages/device/dist/ios-wda.js'),{targetGeometry}=await import('@vela/device/integration');
+ const selected:Device={...device,platform:'ios'},appId='dev.vela.demo',mutations:{route:string;body:{x:number;y:number};absolute:{x:number;y:number}}[]=[];let drift=0;
+ // The saved iOS 27 hierarchy exposes a labelled 362-point row and a nested
+ // 63-point anonymous Switch, whose frame extends one point above the row.
+ const raw=(checked=false)=>({type:'Application',rect:{x:0,y:0,width:402,height:874},children:[{type:'ScrollView',rect:{x:0,y:0,width:402,height:874},isVisible:'1',isEnabled:'1',children:[{
+  type:'Switch',nativeId:'outer-native',rawIdentifier:'vela-toggle',label:'Enabled',rawValue:checked?'1':'0',isVisible:'1',isEnabled:'1',rect:{x:20,y:792,width:362,height:28},children:[
+   {type:'StaticText',nativeId:'label-native',label:'Enabled',isVisible:'1',isEnabled:'1',rect:{x:20,y:795,width:62,height:22}},
+   {type:'Switch',nativeId:'leaf-native',rawIdentifier:null,label:null,rawValue:checked?'1':'0',isVisible:'1',isEnabled:'1',rect:{x:321,y:791,width:63,height:29}},
+  ],
+ }]}]});
+ const observe=(tree:unknown,id='switch-observation'):Observation=>({id,deviceId:selected.id,at:new Date().toISOString(),appId,width:402,height:874,tree:JSON.stringify(tree),treeComplete:true,visibilityModel:'per-node',elements:wdaElements(tree)});
+ let current=observe(raw());
+ const native={call:async(method:string,route:string,body?:any)=>{
+  if(route==='/wda/locked')return{value:false};if(route==='/session')return{sessionId:'owned'};if(route.endsWith('/appium/settings'))return{value:null};if(route.endsWith('/wda/apps/state'))return{value:4};if(route.endsWith('/wda/activeAppInfo'))return{value:{bundleId:appId}};
+  if(route.endsWith('/elements')){assert.match(body.value,/name == "vela-toggle"/);return{value:[{ELEMENT:'native-labelled-switch'}]};}
+  if(route.endsWith('/element/native-labelled-switch/rect'))return{value:{x:20+drift,y:792+drift,width:362,height:28}};
+  if(route.endsWith('/wda/element/native-labelled-switch/tap')){assert.equal(method,'POST');mutations.push({route,body,absolute:{x:body.x+20+drift,y:body.y+792+drift}});return{value:null};}
+  throw Error('Unexpected WDA dispatch: '+route);
+ },close:async()=>{}};
+ const driver=new IosDriver(selected,async()=>native);await driver.launch(appId);driver.observe=async()=>current;
+ try{
+  for(const checked of [false,true]){
+   current=observe(raw(checked));const target=current.elements.find(element=>element.resourceId==='vela-toggle')!,leaf=current.elements.find(element=>element.nativeId==='leaf-native')!;
+   assert.deepEqual(targetGeometry(target,current,'touch').blockerIds,[leaf.id],'The generic nested-control protection stays intact');
+   await driver.act({type:'tap',observationId:current.id,elementId:target.id},current);
+   assert.deepEqual(mutations.at(-1)!.absolute,{x:353,y:806});assert.ok(mutations.at(-1)!.absolute.x>=leaf.bounds[0]&&mutations.at(-1)!.absolute.x<leaf.bounds[2]);drift=2;
+  }
+  const before=mutations.length;
+  for(const invalid of ['multiple','different-state','different-type','identified-child','disabled-child','hidden-child']){
+   const tree=raw(),container=tree.children[0]!.children[0]!,leaf=container.children[1]!;
+   if(invalid==='multiple')container.children.push({...leaf,nativeId:'other-leaf',rect:{x:240,y:791,width:63,height:29}});
+   if(invalid==='different-state')leaf.rawValue='1';
+   if(invalid==='different-type')leaf.type='Button';
+   if(invalid==='identified-child')leaf.rawIdentifier='independent-toggle' as any;
+   if(invalid==='disabled-child')leaf.isEnabled='0';if(invalid==='hidden-child')leaf.isVisible='0';
+   current=observe(tree);const target=current.elements.find(element=>element.resourceId==='vela-toggle')!;
+   await assert.rejects(driver.act({type:'tap',observationId:current.id,elementId:target.id},current),/Composite iOS Switch/);assert.equal(mutations.length,before,invalid+' must not dispatch');
+  }
+  const previous=observe(raw()),changed=raw();changed.children[0]!.children[0]!.children[1]!.nativeId='replacement-leaf';current=observe(changed,'replacement-observation');
+  await assert.rejects(driver.act({type:'tap',observationId:previous.id,elementId:previous.elements.find(element=>element.resourceId==='vela-toggle')!.id},previous),(error:any)=>error.code==='TARGET_CHANGED'&&error.dispatched===false);assert.equal(mutations.length,before);
+ }finally{await driver.close();}
+});
+
 await test('iOS launch waits for native foreground without dispatching another launch',async()=>{
  const {IosDriver}=await import('../../packages/device/dist/ios-wda.js');
  for(const exited of [false,true]){
@@ -156,7 +219,7 @@ await test('Android installed identity binds every split APK and rejects a chang
 });
 await test('native app commands share CLI/schema semantics and do not invent successful installation evidence',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-app-ops-')),calls:string[][]=[];let installed=true;
- const driver={device,shell:async(args:string[])=>{calls.push(args);return Buffer.from(installed?'package:dev.vela.demo\n':'package:android\n');},adb:async(args:string[])=>{calls.push(args);if(args[0]==='uninstall')installed=false;return Buffer.from('Success\n');}} as unknown as Driver;
+ const driver=androidFixture({device,shell:async(args:string[])=>{calls.push(args);return Buffer.from(installed?'package:dev.vela.demo\n':'package:android\n');},adb:async(args:string[])=>{calls.push(args);if(args[0]==='uninstall')installed=false;return Buffer.from('Success\n');}} as unknown as Driver);
  try{
   const apk=path.join(root,'Vela demo.apk');await writeFile(apk,'fixture');
   const request=parseApplicationCommand('install',apk,device.id);assert.equal(request.operation,'apps.install');
@@ -187,7 +250,7 @@ await test('scroll correction and native input state preserve platform geometry 
  assert.equal(describeActions({...device,status:'offline'}).find(a=>a.type==='pinch')!.availability,'unavailable');assert.equal(describeActions({...device,platform:'harmony'}).find(a=>a.type==='pinch')!.availability,'unsupported');
 });
 await test('native mutation errors remain unknown and a read-only inventory has a discoverable schema',async()=>{
- const driver={device,shell:async()=>{throw new Error('transport lost');}} as unknown as Driver;
+ const driver=androidFixture({device,shell:async()=>{throw new Error('transport lost');}} as unknown as Driver);
  await assert.rejects(applicationOperation(device,driver,{operation:'apps.terminate',deviceId:device.id,appId:'dev.vela.demo'}),(error:any)=>error.code==='ACTION_OUTCOME_UNKNOWN');
  const catalog=describeApplicationOperations(device),list=catalog.find(c=>c.operation==='apps.list')!;
  assert.equal(list.readOnly,true);assert.equal(list.inputSchema.type,'object');assert.equal(catalog.find(c=>c.operation==='apps.uninstall')!.readOnly,false);
@@ -196,7 +259,7 @@ await test('native mutation errors remain unknown and a read-only inventory has 
 await test('the device pool assigns distinct matching devices, queues local owners and cancels pending allocation',async()=>{
  const {DevicePool}=await import('@vela/device/integration');const second={...device,id:'second'},held=new Set<string>();
  const pool=new DevicePool({list:async()=>[device,second],open:()=>{throw Error('unused');},acquire:async(_store,id)=>{assert.equal(held.has(id),false);held.add(id);return async()=>{held.delete(id);};}});
- const store:any={file:(...parts:string[])=>path.join(os.tmpdir(),...parts)};
+ const store:any={file:(...parts:string[])=>path.join(os.tmpdir(),...parts),put:async()=>{}};
  try{
   const first=await pool.reserve(store,{platform:'android'}),next=await pool.reserve(store,{platform:'android'});assert.notEqual(first.device.id,next.device.id);
   const controller=new AbortController(),cancelled=pool.reserve(store,{platform:'android'},{signal:controller.signal});controller.abort(new Error('cancel queue'));await assert.rejects(cancelled,/cancel queue/);
@@ -207,7 +270,7 @@ await test('the device pool assigns distinct matching devices, queues local owne
 
 await test('system controls distinguish native receipts, readback failures and unsupported platform surfaces',async()=>{
  const {deviceOperation,describeSystemOperations}=await import('@vela/device/integration');const calls:string[][]=[];let keyboard=true,rotation='free';
- const driver={device,shell:async(args:string[])=>{calls.push(args);if(args[0]==='dumpsys')return Buffer.from('mInputShown='+keyboard);if(args[0]==='input'){keyboard=false;return Buffer.alloc(0);}if(args[0]==='cmd'&&args[2]==='user-rotation'){if(args[3])rotation=args[3]+' '+args[4];return Buffer.from(rotation);}throw Error('unexpected');}} as unknown as Driver;
+ const driver=androidFixture({device,shell:async(args:string[])=>{calls.push(args);if(args[0]==='dumpsys')return Buffer.from('mInputShown='+keyboard);if(args[0]==='input'){keyboard=false;return Buffer.alloc(0);}if(args[0]==='cmd'&&args[2]==='user-rotation'){if(args[3])rotation=args[3]+' '+args[4];return Buffer.from(rotation);}throw Error('unexpected');}} as unknown as Driver);
  assert.deepEqual(await deviceOperation(device,driver,{operation:'keyboard.hide',deviceId:device.id}),{visible:false,changed:true});assert.equal(calls.filter(c=>c[0]==='input').length,1);
  await deviceOperation(device,driver,{operation:'keyboard.hide',deviceId:device.id});assert.equal(calls.filter(c=>c[0]==='input').length,1);
  assert.equal((await deviceOperation(device,driver,{operation:'orientation.set',deviceId:device.id,orientation:'landscape'}) as any).policy,'lock 1');
@@ -219,7 +282,7 @@ await test('package inventory errors cannot become proof that an App was uninsta
  const {parseHarmonyApplications}=await import('../../packages/device/dist/applications.js');
  assert.throws(()=>parseHarmonyApplications('error: permission denied'),/inventory/);assert.throws(()=>parseHarmonyApplications('ID: 100:\ncom.example\nerror'),/inventory/);
  assert.deepEqual(parseHarmonyApplications('ID: 100:\n\tdev.vela.demo\nID: 101:\n\tdev.vela.demo'),[{appId:'dev.vela.demo'}]);
- const {installedApplications}=await import('@vela/device/integration');const broken={device,shell:async()=>Buffer.from('Failure [unknown package manager state]')} as unknown as Driver;
+ const {installedApplications}=await import('@vela/device/integration');const broken=androidFixture({device,shell:async()=>Buffer.from('Failure [unknown package manager state]')} as unknown as Driver);
  await assert.rejects(installedApplications(device,broken),/inventory/);
 });
 
@@ -435,4 +498,37 @@ await test('Android forwards preserve lost allocation outcomes, reconcile absenc
   forwards.set('tcp:'+out.toString(),'localabstract:replacement');await owner.close();
   assert.equal(removals,1);assert.equal(forwards.get('tcp:'+out.toString()),'localabstract:replacement');assert.equal((await records()).length,0);
  }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('Android explicit URL activities are App-bound, verified before dispatch and rejected on other platforms',async()=>{
+ const {AndroidDriver}=await import('@vela/device/integration'),{ActionSchema}=await import('@vela/device/protocol'),{IosDriver}=await import('../../packages/device/dist/ios-wda.js'),{HarmonyDriver}=await import('../../packages/device/dist/harmony.js');
+ const appId='dev.vela.demo',url="bilibili://ksearch?keyword=it's&needle=$(id)",activity='.ui.intent.IntentHandlerActivity';
+ const observed:Observation={id:'url-observation',deviceId:device.id,at:new Date().toISOString(),appId,width:100,height:100,tree:'{}',elements:[]};
+ const driver=new AndroidDriver(device),commands:string[][]=[];let mode='valid',userReads=0,observations=0;
+ driver.observe=async()=>({...observed,id:'fresh',appId:mode==='app-changed'&&++observations>1?'other.app':appId});
+ driver.shell=async args=>{
+  commands.push([...args]);
+  if(args[0]==='am'&&args[1]==='get-current-user')return Buffer.from(mode==='unknown-user'?'unknown':mode==='user-changed'&&++userReads>1?'11':'10');
+  if(args[0]==='cmd')return Buffer.from(mode==='missing'?'No activity found':mode==='foreign'?'other.app/.ui.intent.IntentHandlerActivity':mode==='wrong-class'?appId+'/.Other':appId+'/'+appId+'.ui.intent.IntentHandlerActivity');
+  if(args[0]==='am'&&args[1]==='start'){if(mode==='lost-response')throw Error('Native response lost');return Buffer.from('Status: ok');}
+  throw Error('Unexpected native request');
+ };
+ const action={type:'open_url' as const,observationId:observed.id,url,androidActivity:activity};
+ for(const selected of [activity,appId+activity]){
+  commands.length=0;await driver.act({...action,androidActivity:selected},observed);
+  assert.deepEqual(commands[1],['cmd','package','resolve-activity','--brief','--user','10','-a','android.intent.action.VIEW','-d',url,'-n',appId+'/'+selected]);
+  assert.deepEqual(commands.at(-1),['am','start','-W','--user','10','-a','android.intent.action.VIEW','-d',url,'-n',appId+'/'+selected]);
+  assert.equal(commands.filter(args=>args[1]==='start').length,1);
+ }
+ for(const invalid of ['other.app/.Activity','.Activity --user 0','.Activity;id','.Activity/Other','Activity','..Activity','.Activity\n',''])assert.equal(ActionSchema.safeParse({...action,androidActivity:invalid}).success,false,invalid);
+ for(const failure of ['missing','foreign','wrong-class','unknown-user','user-changed','app-changed']){
+  mode=failure;commands.length=0;userReads=0;observations=0;await assert.rejects(driver.act(action,observed),(error:any)=>error.dispatched===false);assert.equal(commands.filter(args=>args[1]==='start').length,0,failure);
+ }
+ mode='lost-response';commands.length=0;await assert.rejects(driver.act(action,observed),/response lost/);assert.equal(commands.filter(args=>args[1]==='start').length,1,'A lost result cannot trigger an implicit retry');
+ mode='valid';commands.length=0;await driver.act({type:'open_url',observationId:observed.id,url},observed);assert.deepEqual(commands,[['am','start','-W','-a','android.intent.action.VIEW','-d',url,'-p',appId]]);
+ const quoting=new AndroidDriver(device);let wire:string[]=[];quoting.adb=async args=>{wire=args;return Buffer.alloc(0);};await quoting.shell(['am','start','-d',url,'-n',appId+'/.Activity$Nested']);assert.equal(wire[0],'shell');assert.ok(wire[1]!.includes("'bilibili://ksearch?keyword=it'\\''s&needle=$(id)'"));assert.ok(wire[1]!.includes("'dev.vela.demo/.Activity$Nested'"));
+ for(const platform of ['ios','harmony'] as const){
+  let reads=0;const selected={...device,platform};const other=platform==='ios'?new IosDriver(selected,async()=>{reads++;throw Error('Unexpected WDA setup');}):new HarmonyDriver(selected);
+  other.observe=async()=>{reads++;throw Error('Unexpected platform read');};await assert.rejects(other.act(action,{...observed,deviceId:selected.id}),/only supported on Android/);assert.equal(reads,0);
+ }
 });

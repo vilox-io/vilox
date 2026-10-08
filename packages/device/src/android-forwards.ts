@@ -3,7 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 import {createServer} from 'node:net';
 import {z} from 'zod';
-import {DeviceLock} from './lease.js';
+import {DeviceLock,processExited} from './lease.js';
+import type {DeviceOwnership} from './native-process.js';
 import {bytesHash,id} from './identity.js';
 import {ActionRejectedError} from './errors.js';
 
@@ -12,10 +13,11 @@ export class AndroidForwardOwnershipError extends ActionRejectedError {override 
 type Adb=(args:string[],timeout?:number)=>Promise<Buffer>;
 const RecordSchema=z.object({
  version:z.literal(1),id:z.string().regex(/^forward_[a-f0-9]{16}$/),serial:z.string().min(1),
- pid:z.number().int().positive(),remote:z.string().regex(/^localabstract:[A-Za-z0-9_.-]+$/),
+ pid:z.number().int().positive(),sessionId:z.string().optional(),remote:z.string().regex(/^localabstract:[A-Za-z0-9_.-]+$/),
  state:z.enum(['allocating','owned']),local:z.string().regex(/^tcp:[1-9][0-9]{0,4}$/),
 }).strict();
 type ForwardRecord=z.infer<typeof RecordSchema>;
+const ScopedRecordSchema=RecordSchema.extend({sessionId:z.string(),state:z.enum(['allocating','owned','closed'])});
 
 async function reservePort(){
  const server=createServer();
@@ -27,8 +29,9 @@ async function reservePort(){
 /** Durable ownership for AndroidDriver's helper/CDP forwards, separate from device effects. */
 export class AndroidForwardOwner {
  private owned=new Map<string,ForwardRecord>();
+ private readonly closedPorts=new Set<string>();
  private directory:string;
- constructor(private serial:string,private adb:Adb,root=path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'android-forwards')){
+ constructor(private serial:string,private adb:Adb,root=path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'android-forwards'),private ownership?:DeviceOwnership){
   this.directory=path.join(root,bytesHash(Buffer.from(serial)));
  }
  private file(record:ForwardRecord){return path.join(this.directory,record.id+'.json');}
@@ -36,6 +39,7 @@ export class AndroidForwardOwner {
   await mkdir(this.directory,{recursive:true,mode:0o700});
   const file=this.file(record),temporary=file+'.'+id('write')+'.tmp';
   await writeFile(temporary,JSON.stringify(record),{mode:0o600});await rename(temporary,file);
+  if(this.ownership)await this.ownership.store.put('android-forward-resources',record.id,record);
  }
  private async records(){
   let names:string[];try{names=await readdir(this.directory);}catch(error:any){if(error.code==='ENOENT')return[];throw error;}
@@ -51,17 +55,29 @@ export class AndroidForwardOwner {
   try{return await fn();}finally{await lock.release();}
  }
  private async remove(record:ForwardRecord){
-  const saved=RecordSchema.parse(JSON.parse(await readFile(this.file(record),'utf8')));
-  if(saved.id!==record.id||saved.pid!==record.pid||saved.serial!==record.serial||saved.remote!==record.remote||saved.local!==record.local)throw new AndroidForwardOwnershipError('Android forward durable ownership changed; cleanup blocked');
+  if(this.ownership){try{const scoped=ScopedRecordSchema.parse(await this.ownership.store.get('android-forward-resources',record.id));if(scoped.sessionId!==record.sessionId||scoped.serial!==record.serial||scoped.pid!==record.pid||scoped.local!==record.local||scoped.remote!==record.remote)throw new AndroidForwardOwnershipError('Android forward session ownership changed');if(scoped.state==='closed'){this.owned.delete(record.id);this.closedPorts.add(record.local);return;}}catch(error:any){if(error.code!=='ENOENT')throw error;}}
+  let saved:ForwardRecord|undefined;
+  try{saved=RecordSchema.parse(JSON.parse(await readFile(this.file(record),'utf8')));}catch(error:any){if(error.code!=='ENOENT')throw error;}
+  if(saved&&(saved.id!==record.id||saved.pid!==record.pid||saved.sessionId!==record.sessionId||saved.serial!==record.serial||saved.remote!==record.remote||saved.local!==record.local))throw new AndroidForwardOwnershipError('Android forward durable ownership changed; cleanup blocked');
   const rows=await this.inventory();
   if(rows.some(row=>row[0]===this.serial&&row[1]===record.local&&row[2]===record.remote)){
-   if(record.state==='allocating')throw new AndroidForwardOwnershipError('Android forward allocation is unconfirmed; ownership retained at '+this.file(record));
+   if(!saved||saved.state==='allocating')throw new AndroidForwardOwnershipError('Android forward allocation is unconfirmed; ownership retained at '+this.file(record));
    await this.adb(['forward','--remove',record.local]);
    const after=await this.inventory();
    if(after.some(row=>row[0]===this.serial&&row[1]===record.local&&row[2]===record.remote))throw Error('Android forward removal is unconfirmed; ownership retained');
   }
   // An absent or replaced tuple is no longer ours. Never remove a replacement.
-  await unlink(this.file(record));this.owned.delete(record.id);
+  if(saved)await unlink(this.file(record));
+  if(this.ownership)await this.ownership.store.put('android-forward-resources',record.id,{...record,state:'closed'});
+  this.owned.delete(record.id);this.closedPorts.add(record.local);
+ }
+ static async restoreAbandoned(serial:string,reference:string,ownership:DeviceOwnership,ownerPid:number,adb:Adb){
+  if(!processExited(ownerPid))throw new AndroidForwardOwnershipError('Android forward owner is still live');
+  const saved=ScopedRecordSchema.parse(await ownership.store.get('android-forward-resources',reference));
+  if(saved.id!==reference||saved.sessionId!==ownership.sessionId||saved.serial!==serial||saved.serial!==ownership.deviceId||saved.pid!==ownerPid)throw new AndroidForwardOwnershipError('Android forward session ownership differs');
+  if(saved.state==='closed')return true;
+  const record=RecordSchema.parse(saved),owner=new AndroidForwardOwner(serial,adb,undefined,ownership);owner.owned.set(record.id,record);
+  await owner.exclusive(()=>owner.remove(record));return true;
  }
  private async inventory(){
   const text=(await this.adb(['forward','--list'])).toString().trim();
@@ -76,6 +92,7 @@ export class AndroidForwardOwner {
  }
  private async recover(){
   for(const record of await this.records()){
+   if(record.sessionId&&record.sessionId!==this.ownership?.sessionId)continue;
    let dead=false;try{process.kill(record.pid,0);}catch(error:any){dead=error.code==='ESRCH';}
    if(!dead&&record.pid!==process.pid)continue;
    if(!dead&&record.state==='owned')continue;
@@ -89,9 +106,10 @@ export class AndroidForwardOwner {
   return this.exclusive(async()=>{
    await this.recover();
    const reservation=await reservePort();let reserved=true;
-   const record:ForwardRecord={version:1,id:id('forward'),serial:this.serial,pid:process.pid,remote,local:reservation.local,state:'allocating'};
+   const record:ForwardRecord={version:1,id:id('forward'),serial:this.serial,pid:process.pid,sessionId:this.ownership?.sessionId,remote,local:reservation.local,state:'allocating'};
    try{
-    await this.save(record);this.owned.set(record.id,record);
+    this.owned.set(record.id,record);await this.save(record);
+    if(this.ownership){if(!this.ownership.retainResource)throw Error('Android forward requires an owning session');await this.ownership.retainResource('android-forward:'+record.id,()=>this.exclusive(()=>this.remove(record)),record.id);}
     await reservation.close();reserved=false;
     // ADB cannot replace another client's route if it wins the port race.
     await this.adb(['forward','--no-rebind',record.local,remote],timeout);
@@ -105,7 +123,7 @@ export class AndroidForwardOwner {
   });
  }
  async release(local:string){
-  const record=[...this.owned.values()].find(record=>record.local===local);if(!record)throw Error('Android forward is not owned by this driver');
+  const record=[...this.owned.values()].find(record=>record.local===local);if(!record){if(this.closedPorts.has(local))return;throw Error('Android forward is not owned by this driver');}
   await this.exclusive(async()=>{await this.remove(record);});
  }
  async close(){

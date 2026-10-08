@@ -1,7 +1,15 @@
 import {placementRecipes} from './placement-recipes.js';
+import {isDeepStrictEqual} from 'node:util';
 import {exactNumberLiteral, id, digest, getField, RuleSchema, type ArtifactStore, type NetworkFlow, type Project, type RunAttempt} from '@vela/wright';
 
 export type TrafficReader = (runId: string) => Promise<NetworkFlow[]>;
+
+function requestIdentityValue(value:unknown):string|number|boolean|Record<string,string>{
+ if(typeof value==='string'||typeof value==='boolean')return value;
+ if(typeof value==='number'&&Number.isSafeInteger(value))return value;
+ if(exactNumberLiteral(value)!==undefined)return structuredClone(value) as Record<string,string>;
+ throw Error('实测请求身份字段不是受支持的标量');
+}
 
 export async function baselineFromFlow(store:ArtifactStore,readTraffic:TrafficReader,project:Project,runId:string,flowId:string){
  const run=await store.get<RunAttempt>('run-attempts',runId);if(run.projectId!==project.id)throw new Error('探索流量与当前项目不一致');
@@ -21,8 +29,8 @@ export async function baselineFromFlow(store:ArtifactStore,readTraffic:TrafficRe
  if(recipe&&'requestKeys'in recipe&&flow.method==='POST'){
   if(!flow.contentType?.includes('application/grpc')||flow.grpcStatus!=='0'||!flow.requestComplete||flow.requestError||!flow.schemaHash)throw Error('广告位 PB 基准需要完整成功的请求、响应及描述符');
   if(!project.schemaPath||project.schemaSnapshot?.hash&&project.schemaSnapshot.hash!==flow.schemaHash)throw Error('抓包描述符与项目快照不一致');
-  const requestFields:Record<string,string>={};
-  for(const field of recipe.requestKeys){const found=getField(flow.requestJson,field);if(!found.exists)continue;const literal=exactNumberLiteral(found.value);if(typeof found.value==='string'||typeof found.value==='number'||typeof found.value==='boolean'||literal!==undefined)requestFields[field]=literal??String(found.value);}
+  const requestFields:Record<string,ReturnType<typeof requestIdentityValue>>={};
+  for(const field of recipe.requestKeys){const found=getField(flow.requestJson,field);if(!found.exists)continue;requestFields[field]=requestIdentityValue(found.value);}
   if(recipe.requiredRequestKeys.some(field=>!Object.hasOwn(requestFields,field)))throw Error('实测请求缺少广告位身份字段：'+recipe.requiredRequestKeys.join(', '));
   rule=RuleSchema.parse({id:id('rule'),host:url.hostname,path:url.pathname,method:'POST',protocol:'grpc',mode:'pb_patch',schemaHash:flow.schemaHash,requestFields,body:flow.responseJson,status:200,required:true});
   matchScope='placement-specific unary gRPC request identity; guarded patch of the live response';
@@ -59,7 +67,7 @@ export async function verifyBaselineEvidence(store:ArtifactStore,readTraffic:Tra
  if(baseline.rule.protocol==='grpc'){
   if(!flow.requestComplete||flow.requestError||flow.grpcStatus!=='0'||flow.schemaHash!==baseline.rule.schemaHash)throw Error('原始 PB 请求或描述符证据已变化');
   for(const [field,expected] of Object.entries(baseline.rule.requestFields??{})){
-   const found=getField(flow.requestJson,field),literal=exactNumberLiteral(found.value);if(!found.exists||!['string','number','boolean'].includes(typeof found.value)&&literal===undefined||(literal??String(found.value))!==expected)throw Error('原始 PB 请求筛选值已变化');
+   const found=getField(flow.requestJson,field);if(!found.exists||!isDeepStrictEqual(requestIdentityValue(found.value),requestIdentityValue(expected)))throw Error('原始 PB 请求筛选值已变化');
   }
  }
  return flow;

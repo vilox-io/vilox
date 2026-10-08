@@ -14,6 +14,11 @@ import (
 )
 
 func (s *Service) patchPBResponse(res *http.Response, tx *transaction, ctx *goproxy.ProxyCtx) *http.Response {
+	// The original body remains our responsibility on every rejection path.
+	// Defer the captured body, since success replaces res.Body with new bytes.
+	if res != nil && res.Body != nil {
+		defer res.Body.Close()
+	}
 	fail := func(err error) *http.Response {
 		s.mu.Lock()
 		tx.flow.Error = "PB patch not applied: " + err.Error()
@@ -27,7 +32,6 @@ func (s *Service) patchPBResponse(res *http.Response, tx *transaction, ctx *gopr
 		return fail(fmt.Errorf("outer HTTP content encoding is unsupported for PB patches"))
 	}
 	wire, err := io.ReadAll(io.LimitReader(res.Body, MaxMessage+6))
-	res.Body.Close()
 	if err != nil || len(wire) > MaxMessage+5 {
 		return fail(fmt.Errorf("upstream frame is incomplete or too large"))
 	}

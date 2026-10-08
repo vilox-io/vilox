@@ -2,7 +2,7 @@ import {AgentProgressGuard} from './agent.js';
 import {ActionRejectedError, type Driver} from '@vela/device/integration';
 import type {Device,Observation} from '@vela/device/protocol';
 import {
-  CaseSchema,
+  CaseSchema,toProjectInput,freezeRunProject,
   ExplorationDecisionSchema,
   ExplorationInputSchema,
   ExplorationTraceSchema,
@@ -25,10 +25,11 @@ import type {ExplorationModel} from './model.js';
 import type {TestProfile} from './profile.js';
 import type {DeviceAllocator} from '@vela/device/integration';
 import {CaseExecutor, EvidenceCollector, UnknownActionOutcomeError, VerdictEngine, type ArtifactStore} from './runtime.js';
-import {LocalDeviceAllocator,DeviceSession} from '@vela/device/integration';
+import {LocalDeviceAllocator,DeviceSession,OwnedDeviceAcquisition} from '@vela/device/integration';
+import {boundedModelContext} from './model-context.js';
 import {ExecutionBudget} from './budget.js';
 
-export interface ExplorationCoordinatorOptions { deviceAllocator?: DeviceAllocator;signal?:AbortSignal;traceId?:string;onCleanupFailure?:(id:string,session:DeviceSession)=>void }
+export interface ExplorationCoordinatorOptions { deviceAllocator?: DeviceAllocator;signal?:AbortSignal;traceId?:string;onCleanupPending?:(id:string,device:Device,completion:Promise<void>)=>void;onCleanupFailure?:(id:string,session:DeviceSession)=>void }
 
 export class ExplorationCoordinator {
   private readonly devices: DeviceAllocator;
@@ -37,6 +38,7 @@ export class ExplorationCoordinator {
   }
 
   async explore(raw: ExplorationInput, project: Project): Promise<ExplorationTrace> {
+    project=freezeRunProject(project);
     const input = ExplorationInputSchema.parse(raw);
     this.profile.validateProject(project);
     if (input.projectId !== project.id) throw new Error('Exploration belongs to another project');
@@ -49,14 +51,14 @@ export class ExplorationCoordinator {
     const traceId = this.options.traceId??id('exploration'), startedAt = new Date().toISOString(), deadline = overall.deadline;
     const collector = new EvidenceCollector(this.store, traceId), steps: ExplorationTrace['steps'] = [];
     const observationIds: string[] = [];
-    let driver: Driver | undefined, owner:DeviceSession|undefined, current: Observation | undefined,acquiring:Promise<DeviceSession>|undefined,allocationSettled=false;
+    let driver: Driver | undefined, owner:DeviceSession|undefined, current: Observation | undefined,acquisition:OwnedDeviceAcquisition|undefined;
     let status: ExplorationTrace['status'] = 'blocked', summary: string | undefined, reason: string | undefined;
     const cleanupErrors: unknown[] = [];
     try {
       await this.store.event(traceId, 'exploration_started', {projectId: project.id, device, goal: input.goal, limits: {maxDecisions: input.maxDecisions, maxActions: input.maxActions, timeoutMs: input.timeoutMs,allocationTimeoutMs:input.allocationTimeoutMs,setupTimeoutMs:input.setupTimeoutMs,cleanupTimeoutMs:input.cleanupTimeoutMs}});
       overall.check();
       const allocation=new ExecutionBudget('exploration allocation',input.allocationTimeoutMs,overall.signal);
-      try{acquiring=DeviceSession.acquire(this.devices,this.store,device,{signal:allocation.signal});try{owner=await withAbort(acquiring,allocation.signal);}finally{allocationSettled=true;}allocation.check();}finally{allocation.close();}
+      try{acquisition=new OwnedDeviceAcquisition(this.devices,this.store,device,{signal:allocation.signal});owner=await withAbort(acquisition.result,allocation.signal);allocation.check();}finally{allocation.close();}
       driver=owner!.trackedDriver;
       const setup=new ExecutionBudget('exploration setup',input.setupTimeoutMs,overall.signal);
       try{if(driver.prepare)await setup.step(()=>driver!.prepare!());if(driver.appIdentity)await this.store.event(traceId,'app_identity',await setup.step(()=>driver!.appIdentity!(project.appId,{strong:true})));}finally{setup.close();}
@@ -74,18 +76,23 @@ export class ExplorationCoordinator {
         const remaining = deadline - Date.now();
         if (remaining <= 0) { reason = 'Exploration deadline reached'; break; }
         const modelSignal=AbortSignal.any([overall.signal,AbortSignal.timeout(Math.max(1,remaining))]);
-        const decision = ExplorationDecisionSchema.parse(await withAbort(this.model.decide({
+        const modelContext=boundedModelContext(project,presented,history);
+        const started=performance.now();await this.store.event(traceId,'model_call_started',{role:'actor',identity:this.model.identity});
+        let decision:ReturnType<typeof ExplorationDecisionSchema.parse>;
+        try{decision = ExplorationDecisionSchema.parse(await withAbort(this.model.decide({
           project, goal: input.goal, constraints: input.constraints,
-          observation:presented,
-          history, remainingDecisions: input.maxDecisions - decisionIndex, remainingActions: input.maxActions - executor.actionCount,
+          ...modelContext, remainingDecisions: input.maxDecisions - decisionIndex, remainingActions: input.maxActions - executor.actionCount,
           profileInstructions: this.profile.planningInstructions(project),
-        },modelSignal),modelSignal));
+        },modelSignal),modelSignal));}
+        catch(error){await this.store.event(traceId,'model_call_failed',{role:'actor',identity:this.model.identity,durationMs:performance.now()-started,...this.model.telemetry?.(),error:String(error)});throw error;}
         overall.check();
+        await this.store.event(traceId,'model_call_completed',{role:'actor',identity:this.model.identity,durationMs:performance.now()-started,...this.model.telemetry?.()});
         await this.store.event(traceId, 'exploration_decision', {index: decisionIndex, decision});
         if(decision.status==='focus'){presented=await focusedModelObservation(current,presented,decision);await collector.visualFocus(current.id,presented);continue;}
         if(decision.status==='observe'){current=await executor.performAction(`observe_${decisionIndex}`,decision.reason,{type:'observe',screenshot:decision.screenshot,tree:true},current,deadline);presented=modelObservation(current);observationIds.push(current.id);continue;}
         if (decision.status === 'done') { status = 'completed'; summary = decision.summary; break; }
         if (decision.status === 'blocked') { status = 'blocked'; reason = decision.reason; break; }
+        if(decision.status==='replan')throw new ActionRejectedError('Exploration has no frozen plan; use a planned Agent task to revise a plan');
         if(decision.status==='tool')throw new ActionRejectedError('This exploration has no registered tools; no tool was invoked');
         const proposed=resolveFocusedVisualAction(decision.action,presented);progress.check(proposed,current);
         const beforeFrame=current;
@@ -104,8 +111,7 @@ export class ExplorationCoordinator {
       reason = error instanceof Error ? error.message : String(error);
       await this.store.event(traceId, 'exploration_failed', {status, reason});
     } finally {
-      if(acquiring&&!allocationSettled){cleanupErrors.push(new Error('Exploration device allocation is still pending'));void acquiring.then(late=>late.close({timeoutMs:input.cleanupTimeoutMs}).catch(()=>this.options.onCleanupFailure?.(traceId,late)),()=>{});}
-      if(owner)try{await owner.close({timeoutMs:input.cleanupTimeoutMs});}catch(error){cleanupErrors.push(error);this.options.onCleanupFailure?.(traceId,owner);}
+      if(acquisition)try{const pending=!acquisition.settled,closing=acquisition.close({timeoutMs:input.cleanupTimeoutMs,onCleanupFailure:async(session,error)=>{this.options.onCleanupFailure?.(traceId,session);await this.store.event(traceId,'exploration_cleanup_failed',{sessionId:session.id,error:String(error)});}});if(pending)this.options.onCleanupPending?.(traceId,device,acquisition.cleanupCompletion!);await closing;}catch(error){cleanupErrors.push(error);}
       overall.close();
     }
     if (cleanupErrors.length) {
@@ -113,7 +119,7 @@ export class ExplorationCoordinator {
       reason = [reason, ...cleanupErrors.map(error => error instanceof Error ? error.message : String(error))].filter(Boolean).join('; ');
     }
     const trace = ExplorationTraceSchema.parse({
-      id: traceId, projectId: project.id, project: {appId: project.appId, platform: project.platform, profileId: project.profileId}, device,
+      id: traceId, projectId: project.id, projectSnapshot:toProjectInput(project), project: {appId: project.appId, platform: project.platform, profileId: project.profileId}, device,
       goal: input.goal, constraints: input.constraints, status, steps,screenshots:collector.screenshots, observationIds: [...new Set([...observationIds, ...collector.observationIds])],
       summary, reason, startedAt, endedAt: new Date().toISOString(), cleanup: cleanupErrors.length ? {status: 'failed', reason} : {status: 'complete'},
     });
@@ -126,6 +132,7 @@ export class ExplorationCoordinator {
 export function freezeExploration(raw: FreezeExplorationInput, trace: ExplorationTrace, project: Project, profile: TestProfile): {request: TestRequest; plan: TestPlan} {
   const input = FreezeExplorationInputSchema.parse(raw);
   profile.validateProject(project);
+  if(trace.projectSnapshot&&digest(trace.projectSnapshot)!==digest(toProjectInput(project)))throw new Error('Frozen exploration project differs from the supplied configuration');
   if (trace.id !== input.explorationId || trace.projectId !== project.id || trace.project.appId !== project.appId || trace.project.platform !== project.platform || trace.project.profileId !== project.profileId) throw new Error('Exploration identity differs from the selected project');
   if (trace.status !== 'completed' || trace.cleanup.status !== 'complete' || !trace.steps.length) throw new Error('Only a completed, clean exploration with acknowledged actions can be frozen');
   const testCase = CaseSchema.parse({
@@ -140,7 +147,7 @@ export function freezeExploration(raw: FreezeExplorationInput, trace: Exploratio
     sourceIds: input.sourceIds, cases: [testCase], createdAt,
   });
   const plan = TestPlanSchema.parse({
-    id: id('plan'), requestId: request.id, projectId: project.id,
+    id: id('plan'), requestId: request.id, projectId: project.id,projectSnapshot:toProjectInput(project),
     project: {appId: project.appId, platform: project.platform, profileId: project.profileId}, title: input.title, cases: [testCase],
     sourceHash: digest({explorationId: trace.id, steps: trace.steps, checks: input.checks, sourceIds: input.sourceIds}), createdAt,
   });

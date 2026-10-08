@@ -9,7 +9,7 @@ import {runtimeIdentity} from '../dist/runtime-identity.js';
 import {runConfig,collectFromConfig,evaluateSuite,ModelConfigSchema} from '@vela/wright';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'},environment:{type:'string'},'reset-demo':{type:'boolean'},'crash-demo':{type:'boolean'},'model-config':{type:'string'},'hdc-path':{type:'string'}}});
+const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'},environment:{type:'string'},'reset-demo':{type:'boolean'},'crash-demo':{type:'boolean'},'model-config':{type:'string'}}});
 const targets=(values.target??[]).map(value=>{const split=value.indexOf('=');assert.ok(split>0);return{platform:value.slice(0,split),id:value.slice(split+1),kind:values.kind??'simulator'};});
 assert.ok(targets.length&&targets.every(t=>['android','ios','harmony'].includes(t.platform)&&t.id&&!t.id.startsWith('-')&&['physical','simulator'].includes(t.kind)),'Use explicit --target platform=ID and --kind');
 assert.equal(new Set(targets.map(t=>t.platform)).size,targets.length,'Choose one target per platform');
@@ -19,7 +19,6 @@ if(preparation||values['reset-demo'])assert.ok(targets.every(t=>t.kind==='simula
 const model=values['model-config']?ModelConfigSchema.parse(JSON.parse(await readFile(path.resolve(values['model-config']),'utf8'))):undefined;
 if(model)assert.ok(process.env[model.apiKeyEnv],'Configured model credential environment variable is missing');
 process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
-if(values['hdc-path'])process.env.VELA_HDC_PATH=path.resolve(values['hdc-path']);
 const parent=path.resolve(values.output??path.join(root,'output/foundation-devices'));await mkdir(parent,{recursive:true});
 const output=await mkdtemp(path.join(parent,'run-')),store=new Store(path.join(output,'workspace')),service=new Service(store,{profilePlugins:[]});await service.init();
 const evidence={output,targets,buildId:await runtimeIdentity(),phases:[],model:model?{provider:model.provider,model:model.model}:undefined};

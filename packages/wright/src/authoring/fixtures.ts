@@ -26,6 +26,16 @@ export class FixturePool {
     this.values = Object.assign(Object.create(null), builtins);
   }
 
+  /** A longer-lived scope supplies its current resolved dependencies on each admission. */
+  supply(dependencies:Record<string,unknown>){
+    if(this.closing)throw new Error('Fixture pool is closing');
+    for(const [name,value] of Object.entries(dependencies)){
+      if(this.registry.has(name))throw new Error(`Cannot supply owned fixture ${name}`);
+      if(Object.hasOwn(this.values,name)&&this.values[name]!==value)throw new Error(`Fixture dependency ${name} changed within its scope`);
+      this.values[name]=value;
+    }
+  }
+
   private order(requested:readonly string[]): string[] {
     const ordered: string[] = [], visiting = new Set<string>(), visited = new Set<string>();
     const visit = (name: string) => {

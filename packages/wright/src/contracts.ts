@@ -1,52 +1,14 @@
 import {WebViewSelector,EnvironmentSettingsSchema} from '@vela/device/integration';
-import {DeviceSchema, Platform,KeySchema,ScrollDirectionSchema,ImageRegionSchema} from '@vela/device/protocol';
+import {DeviceSchema, Platform,KeySchema,ScrollDirectionSchema,ImageRegionSchema,AndroidActivitySchema} from '@vela/device/protocol';
 import {z} from 'zod';
 import {LocatorSchema,TextPatternSchema} from './locator.js';
-import {VisionAdapterSchema} from './vision.js';
 import {ScreenshotCheckSchema} from './screenshot.js';
 
 export {ActionSchema, DeviceSchema, Platform} from '@vela/device/protocol';
 export type {Action, Device, Element, Observation} from '@vela/device/protocol';
 
-export const Identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/);
-export const Timestamp = z.string().datetime();
-
-export const ModelConfigSchema = z.object({
-  provider: Identifier,
-  model: z.string().min(1),
-  baseUrl: z.string().url().optional(),
-  apiKeyEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/).default('OPENAI_API_KEY'),
-  reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
-  vision:VisionAdapterSchema.optional(),
-  maxOutputTokens: z.number().int().min(512).max(32768).default(8192),
-}).strict();
-export type ModelConfig = z.infer<typeof ModelConfigSchema>;
-
-export const ProjectSchema = z.object({
-  id: Identifier,
-  name: z.string().trim().min(1).max(120),
-  appId: z.string().regex(/^[A-Za-z0-9_.-]+$/),
-  platform: Platform,
-  profileId: Identifier.optional(),
-  repositoryPath: z.string().min(1).optional(),
-  fixtureRoots: z.array(z.string().min(1)).max(8).default([]),
-  deviceId: z.string().min(1).optional(),
-  model: ModelConfigSchema.optional(),
-  modelRoles:z.object({planner:ModelConfigSchema.optional(),actor:ModelConfigSchema.optional(),reviewer:ModelConfigSchema.optional(),insight:ModelConfigSchema.optional()}).strict().optional(),
-  secretEnv: z.record(Identifier, z.string().regex(/^[A-Z][A-Z0-9_]*$/)).default({}),
-  schemaPath: z.string().min(1).optional(),
-  networkRoute:z.object({mode:z.literal('app-proxy'),host:z.ipv4().default('127.0.0.1'),port:z.number().int().min(1024).max(65535),devicePort:z.number().int().min(1024).max(65535).optional(),tokenEnv:z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional()}).strict().refine(route=>route.host==='127.0.0.1'||Boolean(route.tokenEnv),'A LAN proxy requires an explicit proxy credential environment variable').optional(),
-  schemaSnapshot: z.object({
-    reference: z.string().min(1),
-    hash: z.string().min(1),
-    moduleCommits: z.record(z.string(), z.string()),
-    failedModules: z.record(z.string(), z.string()),
-  }).strict().optional(),
-  caseMaxActions: z.number().int().min(1).max(200).default(40),
-  caseTimeoutMs:z.number().int().min(1000).max(3600000).default(600000),
-  updatedAt: Timestamp,
-}).strict();
-export type Project = z.infer<typeof ProjectSchema>;
+export * from './project.js';
+import {Identifier,Timestamp,RunProjectSnapshotSchema} from './project.js';
 
 export interface SourceTopic {
   id: string;
@@ -191,6 +153,7 @@ export const CheckSchema = z.object({
     if (!['equals', 'contains', 'absent'].includes(check.operator)) context.addIssue({code: 'custom', path: ['operator'], message: 'Text checks require a text operator'});
   }
   if(check.kind==='visual'&&(typeof check.expected!=='string'||!check.expected.trim()||check.operator!=='equals'))context.addIssue({code:'custom',path:['expected'],message:'Visual checks require an explicit expected statement and equals'});
+  if(check.kind==='ui_element'&&(!['equals','absent'].includes(check.operator)||check.operator==='absent'&&(check.elementState!==undefined||check.expected===true)))context.addIssue({code:'custom',message:'Element checks accept equals or absent; absent requires no state and expected false or omitted'});
   if (check.kind === 'ui_element' && !check.elementSelector) context.addIssue({code: 'custom', path: ['elementSelector'], message: 'UI element checks require a selector'});
   if (check.kind === 'ui_element' && check.expected !== undefined && typeof check.expected !== 'boolean') context.addIssue({code: 'custom', path: ['expected'], message: 'Element checks require a boolean expected value'});
   if (check.kind === 'ui_locator' && (!check.elementSelector || !check.locatorProperty)) context.addIssue({code: 'custom', message: 'Locator checks require a locator and property'});
@@ -232,6 +195,7 @@ export type PlannedWebViewAction=z.infer<typeof PlannedWebViewAction>;
 export const VisualActionSchema=z.object({type:z.literal('tap_visual'),observationId:Identifier,imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1)}).strict();
 export const ImageAnchorActionSchema=z.object({type:z.literal('tap_image'),reference:z.string().min(1),imageHash:z.string().regex(/^[a-f0-9]{64}$/),x:z.number().min(0).max(1),y:z.number().min(0).max(1),region:ImageRegionSchema.optional(),searchRadiusPx:z.number().int().min(0).max(256).default(0)}).strict().superRefine((action,context)=>{if(action.region&&(action.searchRadiusPx!==0||action.x<action.region.x||action.y<action.region.y||action.x>action.region.x+action.region.width||action.y>action.region.y+action.region.height))context.addIssue({code:'custom',message:'Region-bound image targets cannot translate or tap outside their verified region'});});
 const ScrollToActionSchema=z.object({type:z.literal('scroll_to'),...StepTarget,timeoutMs:z.number().int().min(0).max(120000).default(10000),container:LocatorSchema.optional(),direction:ScrollDirectionSchema.default('up'),maxSwipes:z.number().int().min(1).max(40).default(10)}).strict();
+const ScrollActionSchema=z.object({type:z.literal('scroll'),...StepTarget,direction:ScrollDirectionSchema,distance:z.number().min(.01).max(.8).optional(),durationMs:z.number().int().min(100).max(3000).default(350)}).strict();
 const PinchActionSchema=z.object({type:z.literal('pinch'),...StepTarget,scale:z.number().min(.25).max(4).refine(value=>value!==1),durationMs:z.number().int().min(100).max(2000).default(500)}).strict();
 const DragActionSchema=z.object({type:z.literal('drag'),...StepTarget,target:LocatorSchema,durationMs:z.number().int().min(100).max(3000).default(700)}).strict();
 const PressActionSchema=z.object({type:z.literal('press'),key:KeySchema}).strict();
@@ -244,11 +208,11 @@ export const StepActionSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('long_press'), ...StepTarget, durationMs: z.number().int().min(300).max(3000).default(1500)}).strict(),
   z.object({type: z.literal('double_tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('wait_for'), ...StepTarget, state:z.enum(['attached','visible','hidden','detached']).default('visible')}).strict(),
-  ScrollToActionSchema,
+  ScrollToActionSchema,ScrollActionSchema,
   PinchActionSchema,DragActionSchema,PressActionSchema,CheckedActionSchema,
-  z.object({type: z.literal('agent'), goal: z.string().trim().min(1).max(4000), constraints: z.array(z.string().min(1)).max(40).default([]), maxDecisions: z.number().int().min(1).max(40).default(12), strategy:z.enum(['direct','planned']).default('direct'), allowUnchangedRepeat:z.boolean().default(false), maxModelCalls:z.number().int().min(1).max(80).default(24), cache: z.enum(['strict', 'fallback', 'off']).default('fallback')}).strict(),
+  z.object({type: z.literal('agent'), goal: z.string().trim().min(1).max(4000), constraints: z.array(z.string().min(1)).max(40).default([]), maxDecisions: z.number().int().min(1).max(40).default(12), strategy:z.enum(['direct','planned']).default('direct'), allowUnchangedRepeat:z.boolean().default(false), maxModelCalls:z.number().int().min(1).max(80).default(24), cache: z.enum(['strict', 'fallback', 'semantic', 'off']).default('fallback')}).strict(),
   z.object({type: z.literal('fill_secret'), ...StepTarget, secretName: Identifier}).strict(),
-  z.object({type: z.literal('open_url'), url: z.string().url().max(4096)}).strict(),
+  z.object({type: z.literal('open_url'), url: z.string().url().max(4096),androidActivity:AndroidActivitySchema.optional()}).strict(),
   z.object({type: z.literal('swipe'), fromX: z.number().min(0).max(1), fromY: z.number().min(0).max(1), toX: z.number().min(0).max(1), toY: z.number().min(0).max(1), durationMs: z.number().int().min(100).max(3000)}).strict(),
   z.object({type: z.literal('wait'), milliseconds: z.number().int().min(0).max(10000)}).strict(),
   z.object({type: z.literal('background'), milliseconds: z.number().int().min(0).max(30000)}).strict(),
@@ -259,7 +223,10 @@ export type StepAction = z.infer<typeof StepActionSchema>;
 
 export const ExplorationActionSchema = z.discriminatedUnion('type', [
   VisualActionSchema,
-  ScrollToActionSchema,
+  z.object({type:z.literal('double_tap'),...StepTarget}).strict(),
+  z.object({type:z.literal('long_press'),...StepTarget,durationMs:z.number().int().min(300).max(3000).default(1500)}).strict(),
+  z.object({type:z.literal('wait'),milliseconds:z.number().int().min(0).max(10000)}).strict(),
+  ScrollToActionSchema,ScrollActionSchema,
   PinchActionSchema,DragActionSchema,PressActionSchema,CheckedActionSchema,
   z.object({type: z.literal('tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
@@ -267,11 +234,12 @@ export const ExplorationActionSchema = z.discriminatedUnion('type', [
   z.object({type: z.literal('swipe'), fromX: z.number().min(0).max(1), fromY: z.number().min(0).max(1), toX: z.number().min(0).max(1), toY: z.number().min(0).max(1), durationMs: z.number().int().min(100).max(3000)}).strict(),
   z.object({type: z.literal('background'),milliseconds:z.number().int().min(0).max(30000)}).strict(),
   z.object({type: z.literal('back')}).strict(),
-  z.object({type: z.literal('open_url'), url: z.string().url().max(4096)}).strict(),
+  z.object({type: z.literal('open_url'), url: z.string().url().max(4096),androidActivity:AndroidActivitySchema.optional()}).strict(),
 ]);
 export type ExplorationAction = z.infer<typeof ExplorationActionSchema>;
 const VisualFocusSchema=z.object({status:z.literal('focus'),observationId:Identifier,imageHash:z.string().regex(/^[a-f0-9]{64}$/),region:z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),width:z.number().min(.05).max(1),height:z.number().min(.05).max(1)}).strict(),reason:z.string().min(1).max(1000)}).strict().superRefine((value,context)=>{if(value.region.x+value.region.width>1||value.region.y+value.region.height>1)context.addIssue({code:'custom',path:['region'],message:'Visual focus region must stay inside the current image'});if(value.region.width*value.region.height>.64)context.addIssue({code:'custom',path:['region'],message:'Visual focus must reduce the presented image area'});});
 export const ExplorationDecisionSchema = z.discriminatedUnion('status', [
+  z.object({status:z.literal('replan'),reason:z.string().min(1).max(2000)}).strict(),
   z.object({status:z.literal('tool'),name:z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,79}$/),input:JsonValue,rationale:z.string().min(1).max(2000)}).strict(),
   z.object({status:z.literal('observe'),screenshot:z.boolean().default(true),reason:z.string().min(1).max(1000)}).strict(),
   VisualFocusSchema,
@@ -347,6 +315,7 @@ export const TestRequestSchema = TestRequestInputSchema.safeExtend({
 export type TestRequest = z.infer<typeof TestRequestSchema>;
 
 export const TestPlanSchema = z.object({
+  projectSnapshot:RunProjectSnapshotSchema.optional(),
   id: Identifier,
   requestId: Identifier,
   projectId: Identifier,
@@ -387,7 +356,8 @@ export const RunSpecSchema = z.object({
   setupTimeoutMs:z.number().int().min(100).max(600000).default(120000),
   cleanupTimeoutMs:z.number().int().min(100).max(600000).default(30000),
   caseTimeoutMs:z.number().int().min(1000).max(3600000).default(600000),
-  agentCache:z.enum(['strict','fallback','off']).optional(),
+  agentCache:z.enum(['strict','fallback','semantic','off']).optional(),
+  projectSnapshot:RunProjectSnapshotSchema.optional(),
   caseMaxActions:z.number().int().min(1).max(200).default(40),
   createdAt: Timestamp,
 }).strict();
@@ -418,6 +388,7 @@ export const ExplorationStepSchema = z.object({
 }).strict();
 export type ExplorationStep = z.infer<typeof ExplorationStepSchema>;
 export const ExplorationTraceSchema = z.object({
+  projectSnapshot:RunProjectSnapshotSchema.optional(),
   id: Identifier,
   projectId: Identifier,
   project: z.object({appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), platform: Platform, profileId: Identifier.optional()}).strict(),

@@ -4,7 +4,7 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
-import {ObservationUnavailableError,resolveFresh,type Driver,type DeviceAllocator} from '@vela/device/integration';
+import {ObservationUnavailableError,resolveFresh,type Driver,type AndroidTransport,type DeviceAllocator} from '@vela/device/integration';
 import {CheckSchema,EvidenceCollector,evaluate,runConfig,type WrightModel,type Action,type Device,type Observation} from '@vela/wright';
 import {Service} from '../service.js';
 import {Store} from '../store.js';
@@ -12,6 +12,7 @@ import {Store} from '../store.js';
 const device:Device={id:'foundation-mock',platform:'android',kind:'physical',name:'Fixture',status:'device'};
 class MockDriver implements Driver {
   readonly device=device;
+  platformTransport?:AndroidTransport;
   screenshot?:string;
   sequence=0;active=0;peak=0;actions=0;backs=0;closed=0;done=false;
   failIdentity=false;failClose=false;failAction=false;
@@ -38,7 +39,7 @@ await test('test workers preserve rejection codes and diagnostics while unknown 
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'inconclusive','Catching an operation error does not erase it from the final verdict');assert.equal(f.driver.actions,1,'The worker inspected the structured rejection before issuing this action');
   f.driver.failAction=true;
   const unknown=await codeConfig(f.root,`test('unknown',async({screen})=>{try{await screen.getByTestId('next').tap();}catch(error){if(error.code!=='ACTION_OUTCOME_UNKNOWN')throw error;}await screen.getByTestId('next').tap();});`);
-  let diagnosticReads=0;(f.driver as any).shell=async()=>{diagnosticReads++;throw Error('No native query may follow an unknown action');};
+  let diagnosticReads=0;f.driver.platformTransport={platform:'android',adb:async()=>{throw Error('Unexpected adb');},shell:async()=>{diagnosticReads++;throw Error('No native query may follow an unknown action');}};
   await writeFile(unknown,(await readFile(unknown,'utf8')).replace("name:'fixture',project", "name:'fixture',diagnostics:{performance:true,crashes:true},project"));
   const failed=await runConfig(f.service,unknown);assert.notEqual(failed.report.status,'passed');assert.equal(f.driver.actions,2,'Only the first action in the second run may reach the native driver');
   assert.equal(diagnosticReads,0);const diagnosticEvents=(await f.store.events(failed.report.tests[0]!.attempts[0]!.attemptId!)).filter(e=>e.type==='native_diagnostic_unavailable');assert.equal(diagnosticEvents.length,2);assert.ok(diagnosticEvents.every(e=>String((e.data as any).error).includes('no diagnostic dispatched')));
@@ -81,10 +82,17 @@ await test('Agent tool cancellation drains the worker audit and nested Agent exe
  for(const nested of [false,true]){
   const f=await fixture(()=>({plan:async()=>[],decide:async()=>({status:'tool',name:'guarded',input:{},rationale:'Fixture callback'})}));
   try{
-   const body=nested?"await agent.act('nested',{cache:'off'});":"await device.wait(2000);";
-   const config=await codeConfig(f.root,`const guarded=defineAction({name:'guarded',description:'Exercise bounded callback ownership',effect:'device',parameters:actionSchema.object({}),result:actionSchema.object({done:actionSchema.boolean()}),call:async(_,{agent,device})=>{${body}return{done:true};}});test('bounded tool',{timeoutMs:1000},async({agent})=>{await agent.act('Try tool',{tools:[guarded],cache:'off'});});`);
-   const result=await runConfig(f.service,config);assert.notEqual(result.report.status,'passed');assert.equal(f.driver.actions,0);assert.equal(f.releases(),1);
-   const attempt=result.report.tests[0]!.attempts[0]!,events=await f.store.events(attempt.attemptId!);assert.equal(attempt.codeCleanup,'complete');assert.ok(events.some(e=>e.type==='registered_action_failed'));
+   let entered!:()=>void;const ready=new Promise<void>(resolve=>{entered=resolve;}),event=f.store.event.bind(f.store);
+   f.store.event=async(owner,type,data)=>{const saved=await event(owner,type,data);if(type==='registered_action_started')entered();return saved;};
+   const body=nested?"await agent.act('nested',{cache:'off'});":"await device.wait(30000);";
+   const config=await codeConfig(f.root,`const guarded=defineAction({name:'guarded',description:'Exercise bounded callback ownership',effect:'device',parameters:actionSchema.object({}),result:actionSchema.object({done:actionSchema.boolean()}),call:async(_,{agent,device})=>{${body}return{done:true};}});test('bounded tool',async({agent})=>{await agent.act('Try tool',{tools:[guarded],cache:'off'});});`);
+   const running=runConfig(f.service,config);
+   if(!nested){
+    await Promise.race([ready,running.then(()=>{throw Error('Run ended before the registered callback entered');})]);
+    const state=await f.service.call<any>('workspace.state'),operation=state.activeOperations.find((candidate:any)=>candidate.kind==='run');assert.ok(operation,'The callback must retain its run owner before cancellation');await f.service.call('operation.cancel',{id:operation.id});
+   }
+   const result=await running;assert.notEqual(result.report.status,'passed');assert.equal(f.driver.actions,0);assert.equal(f.releases(),1);
+   const attempt=result.report.tests[0]!.attempts[0]!,events=await f.store.events(attempt.attemptId!);assert.equal(attempt.codeCleanup,'complete');assert.equal(events.filter(e=>e.type==='registered_action_started').length,1);assert.equal(events.filter(e=>e.type==='registered_action_failed').length,1);
    if(nested)assert.ok(events.some(e=>e.type==='test_operation_failed'&&String((e.data as any).message).includes('nested Agent')));
   }finally{await f.close();}
  }
@@ -140,7 +148,7 @@ describe('lazy suite',{mode:'serial'},()=>{t.afterAll(async({resource})=>{await 
 await test('run-owned environment restores exact native values after success and partial setup failure',async()=>{
  const f=await fixture();let font='1.0';
  try{
-  (f.driver as any).shell=async(args:string[])=>{assert.equal(args[0],'settings');assert.equal(args[2],'system');assert.equal(args[3],'font_scale');if(args[1]==='get')return Buffer.from(font);assert.equal(args[1],'put');font=args[4]!;return Buffer.alloc(0);};
+  f.driver.platformTransport={platform:'android',adb:async()=>{throw Error('Unexpected adb');},shell:async(args:string[])=>{assert.equal(args[0],'settings');assert.equal(args[2],'system');assert.equal(args[3],'font_scale');if(args[1]==='get')return Buffer.from(font);assert.equal(args[1],'put');font=args[4]!;return Buffer.alloc(0);}};
   const config=await codeConfig(f.root,`test('prepared environment',async({device})=>{const value=await device.execute({operation:'environment.read',setting:'fontScale'});await expect(value.values).toEqual(['1.1']);});`);
   await writeFile(config,(await readFile(config,'utf8')).replace("name:'fixture',project", "name:'fixture',environment:{fontScale:1.1},project"));
   for(const fail of [false,true]){f.driver.failIdentity=fail;const result=await runConfig(f.service,config);assert.equal(result.report.status,fail?'inconclusive':'passed');assert.equal(font,'1.0');const events=await f.store.events(result.report.tests[0]!.attempts[0]!.attemptId!);assert.ok(events.some(e=>e.type==='environment_prepared'));assert.ok(events.some(e=>e.type==='environment_restored'));assert.equal(events.some(e=>e.type==='environment_restore_failed'),false);}

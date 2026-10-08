@@ -19,7 +19,8 @@ npm run benchmark:device -- \
   --app-id dev.vela.demo --rounds 10 --output vela-device-benchmark.json
 ```
 
-Use the configured DevEco HDC through `VELA_HDC_PATH` or `--hdc-path`. Do not
+Set `HDC_HOME` to the DevEco `openharmony/toolchains` directory and add it to
+`PATH` when invoking `hdc` directly. Do not
 compare numbers from different App builds, host hardware, device/OS versions,
 capture options or warm-up rules. This measures Device observation, not model
 task success.

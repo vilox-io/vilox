@@ -9,11 +9,11 @@ export {describeActions} from './gestures.js';
 export {installedBundleContent,verifiedAppContent,type AppContentIdentity} from './app-content.js';
 export {DeviceLock,processExited,type DeviceLockOwner} from './lease.js';
 export {DeviceCriteriaSchema,matchDevice,type DeviceCriteria,type DeviceAllocator,type DeviceLeaseStore} from './allocator.js';
-export {wdaAvailable,iosWdaProducts} from './ios-wda.js';
+export {wdaAvailable,iosWdaProducts,iosWdaWorkRoot,verifyIosWdaWorkspace} from './ios-wda.js';
 export {iosSimulatorRunnerStopped} from './ios-simulator.js';
 export {SUPPORTED_COLLECTOR_REVISION} from './android-tree.js';
 export {SessionQueue,DeviceSession} from './session.js';
-export {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
+export {OwnedNativeProcess,type DeviceOwnership,type NativeProcessOwnership,type NativeSpawn} from './native-process.js';
 export {DeviceTunnel,tunnelRoutes} from './tunnel.js';
 export {AndroidForwardOwner,AndroidForwardOwnershipError} from './android-forwards.js';
 export {diffObservation,applyObservationDelta,type ObservationDelta} from './observation-diff.js';
@@ -36,3 +36,10 @@ export {WebViewSelector} from './webview-selector.js';
 export {EnvironmentSettingsSchema,EnvironmentTransaction,environmentSupport,type EnvironmentSettings} from './environment.js';
 
 export {DiagnosticRequestSchema,diagnosticOperation,parseHarmonyFaultlog,parseLinuxPerfStat,parseProcMemory,parseAndroidExitRecords,parseIpsCrash,parseActivityMonitor,type DiagnosticRequest} from './diagnostics.js';
+
+export {requireAndroidTransport,type AndroidTransport} from './driver.js';
+export {OwnedDeviceAcquisition} from './acquisition.js';
+
+export {LocalDriverOwnership,LocalDriverRecord} from './driver-ownership.js';
+export {HarmonyArtifactCapture} from './harmony-official.js';
+export {hdcPath} from './harmony-transport.js';

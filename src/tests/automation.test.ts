@@ -296,9 +296,9 @@ await test('Harmony capture failure remains separate from final artifact cleanup
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-harmony-capture-failure-'));let cleanup=0;
  const capture=new HarmonyArtifactCapture('fixture',{
   createId:()=> 'session-failure',temporaryRoot:()=>root,
-  shell:async(_serial:string,args:string[])=>{if(args[0]==='rm'){cleanup++;throw Error('fixture cleanup failure');}return'[Fail] fixture capture failure';},
+  shell:async(_serial:string,args:string[])=>{if(args[0]==='rm'){cleanup++;if(cleanup===1)throw Error('fixture cleanup failure');return'';}return'[Fail] fixture capture failure';},
   receive:async()=>{throw Error('receive must not run');},
  });
- try{await assert.rejects(capture.capture('json'),/fixture capture failure/);await assert.rejects(capture.close(),/artifact cleanup failed/);await assert.rejects(capture.close(),/artifact cleanup failed/);assert.equal(cleanup,1);}
+ try{await assert.rejects(capture.capture('json'),/fixture capture failure/);await assert.rejects(capture.close(),/artifact cleanup failed/);await capture.close();await capture.close();assert.equal(cleanup,2);}
  finally{await rm(root,{recursive:true,force:true});}
 });

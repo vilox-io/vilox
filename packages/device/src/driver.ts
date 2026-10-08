@@ -1,3 +1,4 @@
+import {UnsupportedDeviceOperation} from './errors.js';
 import type {SystemRequest} from './system-operations.js';
 import type {AppLogOptions,AppLogCapture} from './app-logs.js';
 import type {WebViewAction} from './webview.js';
@@ -5,9 +6,23 @@ import type {Action,Device,Observation,CaptureSink} from './contracts.js';
 import type {DeviceFrameSource} from './frames.js';
 import type {Recording} from './recording.js';
 
+export interface AndroidTransport {
+  readonly platform:'android';
+  adb(args:string[],timeout?:number):Promise<Buffer>;
+  shell(args:string[],timeout?:number):Promise<Buffer>;
+}
+/** Require an explicitly supplied native port; a platform label is not a transport. */
+export function requireAndroidTransport(driver:Driver):AndroidTransport {
+  const port=driver.platformTransport;
+  if(port?.platform!=='android')throw new UnsupportedDeviceOperation('Android native transport is unavailable');
+  return port;
+}
+
 /** The only platform boundary Vela's automation core uses. */
 export interface Driver{
   device:Device;
+  readonly platformTransport?:AndroidTransport;
+  initializeOwnership?():Promise<void>;
   prepare?():Promise<void>;
   readonly validatesCurrentContext?:true;
   readonly recordingSupported?:boolean;

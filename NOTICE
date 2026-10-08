@@ -10,10 +10,20 @@ Vela includes a pinned and patched Appium WebDriverAgent distribution,
 licensed under the BSD 3-Clause License. Its upstream license and Vela patch
 notes are kept under vendor/WebDriverAgent.
 
+Installed packages carry the native licenses and adaptation/provenance notes
+under @vela/device/assets/notices. Desktop bundles carry the same files under
+Resources/native-assets/notices, including WDA-LICENSE, WDA-PATCHES.md,
+ARTEMIS-LICENSE, ARTEMIS-PROVENANCE.md and ANDROID-HELPER-PROVENANCE.md.
+
 Third-party notices remain the property of their respective copyright holders.
 
-The Android helper's socket transport has been replaced. Its retained service
-and text-normalization code still require provenance review or owner permission
-before public redistribution; see android-helper/PROVENANCE.md. This notice
-does not assert rights to the internal source retained in private Git history
-or establish that a current source snapshot is cleared for public release.
+The Android Helper service, transport, observation lifecycle, target validation,
+text handling and native input are Vela implementations using public Android
+APIs. Collector revision 35 replaced the earlier service and value-normalization
+implementation in full. The incorporated ARTEMIS collector remains subject to
+its Apache-2.0 license and attribution; see android-helper/PROVENANCE.md and
+agents/android/PROVENANCE.md for the current source boundary.
+
+This notice describes the current source snapshot. It does not assert rights
+to internal source retained in private Git history or replace the license,
+provenance and release-signing checks required for a particular distribution.

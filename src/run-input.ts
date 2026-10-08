@@ -16,7 +16,7 @@ export const RunInputSchema = z.object({
   setupTimeoutMs:z.number().int().min(100).max(600000).optional(),
   cleanupTimeoutMs:z.number().int().min(100).max(600000).optional(),
   caseTimeoutMs:z.number().int().min(1000).max(3600000).optional(),
-  agentCache:z.enum(['strict','fallback','off']).optional(),
+  agentCache:z.enum(['strict','fallback','semantic','off']).optional(),
   caseMaxActions:z.number().int().min(1).max(200).optional(),
   baselineReportId: z.string().min(1).optional(),
 }).strict();

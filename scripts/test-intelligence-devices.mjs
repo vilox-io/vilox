@@ -11,16 +11,17 @@ import {verifyReportExport} from '../dist/report-export.js';
 import {ModelConfigSchema,collectFromConfig,runConfig,evaluateSuite} from '@vela/wright';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},model:{type:'string'},output:{type:'string'},'hdc-path':{type:'string'}}});
+const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},model:{type:'string'},output:{type:'string'},workers:{type:'string',default:'3'}}});
+assert.match(values.workers,/^[1-3]$/,'--workers must be 1, 2 or 3');
+const workers=Number(values.workers);
 assert.ok(values.model,'Provide --model with a ModelConfig JSON file; credentials remain in its apiKeyEnv');
 const model=ModelConfigSchema.parse(JSON.parse(await readFile(path.resolve(values.model),'utf8')));
 assert.ok(process.env[model.apiKeyEnv],'The configured model credential environment variable is missing');
 const targets=acceptanceTargets(values);
 process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
-if(values['hdc-path'])process.env.VELA_HDC_PATH=path.resolve(values['hdc-path']);
 const parent=path.resolve(values.output??path.join(root,'output/intelligence-devices'));await mkdir(parent,{recursive:true});
 const output=await mkdtemp(path.join(parent,'run-')),store=new Store(path.join(output,'workspace')),service=new Service(store);
-const evidence={output,targets,model,kind:'real-provider-device-evaluation',startedAt:new Date().toISOString(),runtime:await runtimeIdentity(),status:'running'};
+const evidence={output,targets,model,workers,kind:'real-provider-device-evaluation',startedAt:new Date().toISOString(),runtime:await runtimeIdentity(),status:'running'};
 const save=()=>writeFile(path.join(output,'intelligence.json'),JSON.stringify(evidence,null,2)+'\n');
 await service.init();
 try{
@@ -57,7 +58,7 @@ test('Negative visual expectation',async({agent})=>{
 });
 `);
  const config=path.join(output,'vela.config.mjs');
- await writeFile(config,'export default '+JSON.stringify({testDir:tests,workers:3,retries:0,caseTimeoutMs:240000,setupTimeoutMs:150000,cleanupTimeoutMs:30000,reporters:['json','junit','html'],outputDir:path.join(output,'reports'),targets:targets.map(target=>({name:target.platform,project:{id:'intelligence-'+target.platform,name:'Intelligence '+target.platform,platform:target.platform,appId:'dev.vela.demo',caseMaxActions:24,model},device:{id:target.id,kind:target.kind}}))})+';\n');
+ await writeFile(config,'export default '+JSON.stringify({testDir:tests,workers,retries:0,caseTimeoutMs:240000,setupTimeoutMs:150000,cleanupTimeoutMs:30000,reporters:['json','junit','html'],outputDir:path.join(output,'reports'),targets:targets.map(target=>({name:target.platform,project:{id:'intelligence-'+target.platform,name:'Intelligence '+target.platform,platform:target.platform,appId:'dev.vela.demo',caseMaxActions:24,model},device:{id:target.id,kind:target.kind}}))})+';\n');
  const collected=await collectFromConfig(config);
  const truth={'Registered action task':'passed','Planned form submission':'passed','Visual target action':'passed','Structured observation and independent check':'passed','Negative visual expectation':'failed'};
  assert.equal(collected.cases.length,Object.keys(truth).length);

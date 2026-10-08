@@ -2,10 +2,10 @@ import {RunInputSchema} from './run-input.js';
 import {exportReport} from './report-export.js';
 import {reportTrace} from './report-trace.js';
 import {DeviceOperationSchema,deviceOperation,describeSystemOperations} from '@vela/device/integration';
-import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, ProjectSchema, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type TestReport} from '@vela/wright';
+import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, ProjectSchema, ProjectInputSchema, toProjectInput, freezeRunProject, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type RunAttempt, type TestReport} from '@vela/wright';
 import {collectFromConfig,executeSuite,RunSelectionSchema,modelObservation,type CodeExecutor,RunCoordinator, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vela/wright';
 import {runtimeIdentity} from './runtime-identity.js';
-import {recoverDevice,recoveryStatus} from './recovery.js';
+import {recoverDevice,recoverNetwork,recoveryStatus} from './recovery.js';
 import {modelProvider} from './model.js';
 import {doctor} from './diagnostics.js';
 import {readSource} from './intake.js';
@@ -21,16 +21,29 @@ import {protocolQuery} from './protocol-query.js';
 import {parseExactJSON} from '@vela/wright';
 import {z} from 'zod';
 import path from 'node:path';
-import {readFile} from 'node:fs/promises';
+import {hostname} from 'node:os';
+import {readFile,writeFile,realpath} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {DevicePool,AndroidDriver,type DeviceReservation,deviceCapabilities,describeActions,describeApplicationOperations,diffObservation,ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
+import {DevicePool,processExited,AndroidDriver,type DeviceReservation,deviceCapabilities,describeActions,describeApplicationOperations,diffObservation,ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
 import {ProfileRegistry,loadInstalledProfilePlugins,type ProductProfilePlugin} from './profiles.js';
 import {GoTrafficProvider,networkCapabilities} from './traffic-provider.js';
 
-const ProjectInputSchema = ProjectSchema.omit({updatedAt: true});
 const PlanCreateSchema = z.object({project: ProjectInputSchema.optional(), request: TestRequestInputSchema}).strict();
+
+
+const RecordingSchema=z.object({
+  id:z.string().min(1),title:z.string().min(1),appId:z.string().min(1),platform:z.enum(['android','ios','harmony']),
+  lines:z.array(z.string()),generatedCode:z.string(),recordedSteps:z.number().int().nonnegative(),
+  createdAt:z.string(),updatedAt:z.string(),closed:z.boolean(),
+}).strict();
+type Recording=z.infer<typeof RecordingSchema>;
+
+
+const SuiteOwnerSchema=z.object({serviceId:z.string().min(1),pid:z.number().int().positive(),host:z.string().min(1),workspace:z.string().min(1),startedAt:z.string().datetime(),runtime:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
+interface SuiteResultRecord {id:string;config:string;startedAt:string;status:string;owner?:unknown;[key:string]:unknown}
+interface SuiteRunLink {suiteId:string;specId:string;planId:string;deviceId:string;sessionId?:string;startedAt:string}
 
 
 interface DebugSession {
@@ -49,6 +62,9 @@ interface DebugSession {
 export class Service {
   private static runtimeBuild?:Promise<string>;
   private buildId?:string;
+  private readonly serviceId=id('service');
+  private readonly serviceStartedAt=new Date().toISOString();
+  private workspacePath?:string;
   private readonly deviceAllocator: DeviceAllocator;
   private readonly devicePool:DevicePool;
   private readonly modelFactory: (project: Project, profile: TestProfile) => WrightModel | undefined;
@@ -58,7 +74,9 @@ export class Service {
   private closing?: Promise<void>;
   private closed = false;
   private readonly cleanupSessions=new Map<string,DeviceSession>();
-  private readonly activeOperations=new Map<string,{kind:'run'|'suite'|'exploration'|'device';controller:AbortController}>();
+  private readonly pendingNetworkCleanup=new Map<string,NetworkWorker>();
+  private readonly pendingAcquisitions=new Map<string,{deviceId:string;completion:Promise<void>}>();
+  private readonly activeOperations=new Map<string,{kind:'run'|'suite'|'exploration'|'device'|'planning';controller:AbortController;startedAt:string;label:string}>();
   private readonly pending=new Set<Promise<unknown>>();
 
   constructor(readonly store: Store, options: {deviceAllocator?: DeviceAllocator; modelFactory?: (project: Project, profile: TestProfile) => WrightModel | undefined;profilePlugins?:ProductProfilePlugin[]} = {}) {
@@ -68,7 +86,38 @@ export class Service {
     this.configuredPlugins=options.profilePlugins;
   }
 
-  async init() { await this.store.init();this.buildId=await (Service.runtimeBuild??=runtimeIdentity());for(const plugin of this.configuredPlugins??await loadInstalledProfilePlugins(this.store))this.profiles.register(plugin); }
+  async init() {
+    await this.store.init();this.workspacePath=await realpath(this.store.root);this.buildId=await (Service.runtimeBuild??=runtimeIdentity());
+    for(const plugin of this.configuredPlugins??await loadInstalledProfilePlugins(this.store,()=>this.createNetworkWorker()))this.profiles.register(plugin);
+    for(const result of await this.suiteResults())if(result.ownership==='owner_exited'){
+      const {ownership:_ownership,...saved}=result;
+      await this.store.put('suite-results',result.id,{...saved,status:'interrupted',interruptedAt:new Date().toISOString(),interruption:{reason:'The owning Vela process exited before completing the suite',proof:'owner_process_exited',observedAt:new Date().toISOString()}});
+    }
+  }
+
+  private operationOwner(){return SuiteOwnerSchema.parse({serviceId:this.serviceId,pid:process.pid,host:hostname(),workspace:this.workspacePath,startedAt:this.serviceStartedAt,runtime:this.buildId});}
+  private suiteOwnership(record:SuiteResultRecord){
+    if(this.activeOperations.has(record.id))return 'active';
+    if(record.status!=='running')return record.status==='interrupted'?'interrupted':'finished';
+    const parsed=SuiteOwnerSchema.safeParse(record.owner);if(!parsed.success)return 'unverified';
+    const owner=parsed.data;if(owner.host!==hostname()||owner.workspace!==this.workspacePath)return 'other_host';
+    return processExited(owner.pid)?'owner_exited':'live_or_unconfirmed';
+  }
+
+  private async suiteResults(recordId?:string){
+    const [records,links,attempts,reports,traffic,recovery]=await Promise.all([
+      recordId?this.store.get<SuiteResultRecord>('suite-results',recordId).then(value=>[value]):this.store.list<SuiteResultRecord>('suite-results'),
+      this.store.list<SuiteRunLink>('suite-runs'),this.store.list<RunAttempt>('run-attempts'),this.store.list<TestReport>('test-reports'),
+      this.store.list<{id:string;workerId?:string}>('traffic-cleanup'),recoveryStatus(this.store),
+    ]);
+    return records.map(record=>{
+      const runs=links.filter(link=>link.suiteId===record.id),specIds=new Set(runs.map(run=>run.specId)),sessions=new Set(runs.map(run=>run.sessionId).filter(Boolean));
+      const ownedAttempts=attempts.filter(attempt=>specIds.has(attempt.specId)),attemptIds=new Set(ownedAttempts.map(attempt=>attempt.id));
+      const workers=new Set(traffic.filter(item=>attemptIds.has(item.id)).map(item=>item.workerId).filter(Boolean));
+      return{...record,ownership:this.suiteOwnership(record),related:{runs,attempts:ownedAttempts.map(attempt=>({id:attempt.id,status:attempt.status,verdict:attempt.verdict,cleanup:attempt.cleanup})),reports:reports.filter(report=>attemptIds.has(report.attemptId)).map(report=>({id:report.id,attemptId:report.attemptId,verdict:report.verdict})),pendingRecoveryIds:[...recovery.devices.filter(item=>item.sessionId&&sessions.has(item.sessionId)).map(item=>item.id),...recovery.networks.filter(item=>workers.has(item.id)).map(item=>item.id)]}};
+    });
+  }
+
 
   private async assertCurrentRuntime(){if(this.buildId!==await runtimeIdentity())throw Object.assign(new Error('Vela runtime files changed; close the owning Service and reconnect before execution'),{code:'RUNTIME_CHANGED'});}
 
@@ -89,16 +138,21 @@ export class Service {
 
   private async createPlan(input: unknown) {
     const value = PlanCreateSchema.parse(input);
-    const project = value.project ? await this.saveProject(value.project) : await this.project(value.request.projectId);
+    if(value.project&&value.request.projectId!==value.project.id)throw new Error('Plan request and project identities differ');
+    const project = freezeRunProject(value.project ? await this.saveProject(value.project) : await this.project(value.request.projectId));
     if (value.request.projectId !== project.id) throw new Error('Plan request and project identities differ');
     const request = TestRequestSchema.parse({...value.request, id: id('request'), createdAt: new Date().toISOString()});
     const sources: SourceDocument[] = [];
     for (const sourceId of request.sourceIds) sources.push(await this.store.get<SourceDocument>('sources', sourceId));
-    const profile = this.profiles.profileFor(project.profileId);
-    const plan = await new TestPlanner(profile, this.modelFactory(project, profile)).plan(project, request, sources);
-    await this.store.put('test-requests', request.id, request, true);
-    await this.store.put('test-plans', plan.id, plan, true);
-    return plan;
+    const profile = this.profiles.profileFor(project.profileId),controller=new AbortController();
+    this.activeOperations.set(request.id,{kind:'planning',controller,startedAt:request.createdAt,label:request.title});
+    try {
+      const plan = await new TestPlanner(profile, this.modelFactory(project, profile)).plan(project, request, sources,controller.signal);
+      controller.signal.throwIfAborted();
+      await this.store.put('test-requests', request.id, request, true);
+      await this.store.put('test-plans', plan.id, plan, true);
+      return plan;
+    }finally{this.activeOperations.delete(request.id);}
   }
 
   private async importSource(filePath: string) {
@@ -117,19 +171,34 @@ export class Service {
     return {sourceId, name: source.name, hash: source.hash, topicCount: source.topics.length, imageCount: Object.keys(source.images).length};
   }
 
-  private async executeRun(input: unknown, requireBaseline = false,executeCode?:CodeExecutor,parentSignal?:AbortSignal,reservation?:DeviceReservation) {
+  private createNetworkWorker() {
+    return new NetworkWorker(this.store,undefined,{
+      onCleanupFailure:worker=>{this.pendingNetworkCleanup.set(worker.id,worker);},
+      onClosed:worker=>{this.pendingNetworkCleanup.delete(worker.id);},
+    });
+  }
+
+  private trackCleanup(id:string,deviceId:string,completion:Promise<void>) {
+    this.pendingAcquisitions.set(id,{deviceId,completion});this.pending.add(completion);
+    const settled=()=>{this.pending.delete(completion);if(this.pendingAcquisitions.get(id)?.completion===completion)this.pendingAcquisitions.delete(id);};
+    void completion.then(settled,settled);
+  }
+
+  private async executeRun(input: unknown, requireBaseline = false,executeCode?:CodeExecutor,parentSignal?:AbortSignal,reservation?:DeviceReservation,suiteId?:string) {
     this.assertOpen();
     await this.assertCurrentRuntime();
     const value = RunInputSchema.parse(input);
     if (requireBaseline && !value.baselineReportId) throw new Error('Regression execution requires baselineReportId');
     const plan = await this.store.get<TestPlan>('test-plans', value.planId);
-    const project = await this.project(plan.projectId);
+    if(!plan.projectSnapshot)throw new Error('Plan has no frozen project configuration; create a new plan before execution');
+    const project = freezeRunProject(ProjectSchema.parse({...plan.projectSnapshot,updatedAt:plan.createdAt}));
     const scenario = value.scenarioId ? ScenarioSchema.parse(await this.store.get<Scenario>('scenarios', value.scenarioId)) : undefined;
     const baseline = value.baselineReportId ? await this.store.get<TestReport>('test-reports', value.baselineReportId) : undefined;
     if (baseline && (baseline.projectId !== project.id || baseline.planId !== plan.id)) throw new Error('Baseline report belongs to another project or plan');
     const spec = RunSpecSchema.parse({
       id: id('run'),
       projectId: project.id,
+      projectSnapshot:toProjectInput(project),
       planId: plan.id,
       caseIds: value.caseIds ?? plan.cases.map(testCase => testCase.id),
       deviceId: value.deviceId,
@@ -149,12 +218,14 @@ export class Service {
     });
     const profile = this.profiles.profileFor(project.profileId);
     this.assertOpen();parentSignal?.throwIfAborted();
-    const controller=new AbortController();this.activeOperations.set(spec.id,{kind:'run',controller});
+    if(suiteId)await this.store.put('suite-runs',spec.id,{suiteId,specId:spec.id,planId:plan.id,deviceId:value.deviceId,sessionId:reservation?.sessionId,startedAt:spec.createdAt},true);
+    const controller=new AbortController();this.activeOperations.set(spec.id,{kind:'run',controller,startedAt:spec.createdAt,label:plan.title});
     try{return await new RunCoordinator(this.store, profile, {
       signal:parentSignal?AbortSignal.any([parentSignal,controller.signal]):controller.signal,
       deviceAllocator:this.deviceAllocator,
       executeCode,reservation,environmentSignature:this.buildId,
       onCleanupFailure:(id,session)=>this.cleanupSessions.set(id,session),
+      onCleanupPending:(id,device,completion)=>this.trackCleanup(id,device.id,completion),
       trafficFactory: (...args) => args[2].platform==='android'||args[4].networkRoute?new GoTrafficProvider(...args):undefined,
       secretResolver: (name, selectedProject) => selectedProject.secretEnv[name] ? process.env[selectedProject.secretEnv[name]!] : undefined,
       model: this.modelFactory(project, profile),
@@ -162,16 +233,32 @@ export class Service {
     }finally{this.activeOperations.delete(spec.id);}
   }
 
+  private async executeSuite(input:unknown) {
+    await this.assertCurrentRuntime();
+    const value=z.object({config:z.string().min(1),selection:RunSelectionSchema.default({})}).strict().parse(input);
+    const operationId=id('suite'),controller=new AbortController(),startedAt=new Date().toISOString(),owner=this.operationOwner();
+    this.activeOperations.set(operationId,{kind:'suite',controller,startedAt,label:path.basename(value.config)});
+    try {
+      await this.store.put('suite-results',operationId,{id:operationId,config:value.config,startedAt,owner,status:'running'});
+      const output=await executeSuite({allocate:(criteria,signal,timeoutMs)=>this.devicePool.reserve(this.store,criteria,{signal,timeoutMs}),call:<T>(method:string,input?:unknown)=>this.dispatch(method,input) as Promise<T>,executeCode:(input,execute,signal,reservation)=>this.executeRun(input,false,execute,AbortSignal.any([controller.signal,signal]),reservation,operationId)},value.config,value.selection,controller.signal);
+      await this.store.put('suite-results',operationId,{id:operationId,config:value.config,startedAt,owner,finishedAt:new Date().toISOString(),status:output.report.status,...output});
+      return{...output,id:operationId};
+    } catch(error) {
+      await this.store.put('suite-results',operationId,{id:operationId,config:value.config,startedAt,owner,finishedAt:new Date().toISOString(),status:controller.signal.aborted?'cancelled':'failed',error:error instanceof Error?error.message:String(error)});
+      throw error;
+    } finally { this.activeOperations.delete(operationId); }
+  }
+
   private async explore(input: unknown) {
     await this.assertCurrentRuntime();
     const operationId=id('exploration'),controller=new AbortController();
-    this.activeOperations.set(operationId,{kind:'exploration',controller});
+    this.activeOperations.set(operationId,{kind:'exploration',controller,startedAt:new Date().toISOString(),label:'智能探索'});
     try{
-      const value = ExplorationInputSchema.parse(input), project = await this.project(value.projectId), profile = this.profiles.profileFor(project.profileId);
+      const value = ExplorationInputSchema.parse(input), project = freezeRunProject(await this.project(value.projectId)), profile = this.profiles.profileFor(project.profileId);
       controller.signal.throwIfAborted();
       const model = this.modelFactory(project, profile);
       if (!model) throw new Error('Intelligent exploration requires an explicitly configured project model');
-      return await new ExplorationCoordinator(this.store, profile, model, {signal:controller.signal,traceId:operationId,deviceAllocator:this.deviceAllocator,onCleanupFailure:(id,session)=>this.cleanupSessions.set(id,session)}).explore(value, project);
+      return await new ExplorationCoordinator(this.store, profile, model, {signal:controller.signal,traceId:operationId,deviceAllocator:this.deviceAllocator,onCleanupFailure:(id,session)=>this.cleanupSessions.set(id,session),onCleanupPending:(id,device,completion)=>this.trackCleanup(id,device.id,completion)}).explore(value, project);
     }finally{this.activeOperations.delete(operationId);}
   }
 
@@ -179,7 +266,7 @@ export class Service {
     const value = FreezeExplorationInputSchema.parse(input);
     for (const sourceId of value.sourceIds) await this.store.get<SourceDocument>('sources', sourceId);
     const trace = ExplorationTraceSchema.parse(await this.store.get<ExplorationTrace>('explorations', value.explorationId));
-    const project = await this.project(trace.projectId), profile = this.profiles.profileFor(project.profileId);
+    const project = ProjectSchema.parse({...trace.projectSnapshot,updatedAt:trace.startedAt}), profile = this.profiles.profileFor(project.profileId);
     const {request, plan} = freezeExploration(value, trace, project, profile);
     await this.store.put('test-requests', request.id, request, true);
     await this.store.put('test-plans', plan.id, plan, true);
@@ -213,10 +300,10 @@ export class Service {
     if(!device||!['device','driver_unavailable'].includes(device.status))throw new ActionRejectedError('Selected device is not online or authorized');
     const capability=[...describeApplicationOperations(device),...describeSystemOperations(device)].find(c=>c.operation===request.operation)!;
     if(capability.availability!=='available')throw Object.assign(new Error('Device operation requires platform setup'),{code:'UNSUPPORTED_CAPABILITY'});
-    const operationId=id('device_operation'),controller=new AbortController();this.activeOperations.set(operationId,{kind:'device',controller});
+    const operationId=id('device_operation'),controller=new AbortController();this.activeOperations.set(operationId,{kind:'device',controller,startedAt:new Date().toISOString(),label:'设备操作'});
     let owner:DeviceSession|undefined;
     try{
-      owner=await DeviceSession.acquire(this.deviceAllocator,this.store,device,{signal:controller.signal});
+      owner=await DeviceSession.acquire(this.deviceAllocator,this.store,device,{signal:controller.signal,onCleanupFailure:session=>{this.cleanupSessions.set(operationId,session);}});
       controller.signal.throwIfAborted();
       await this.store.event(operationId,'device_operation_started',{request:request.operation==='clipboard.write'?{...request,text:'[WITHHELD]'}:request,device});
       const result=await owner.run(()=>deviceOperation(device,owner!.driver,request,controller.signal,owner!.ownership));
@@ -233,10 +320,10 @@ export class Service {
     await this.assertCurrentRuntime();
     const {deviceId}=z.object({deviceId:z.string()}).strict().parse(input),device=(await this.deviceAllocator.list()).find(candidate=>candidate.id===deviceId);
     if(!device||device.platform!=='android'||device.status!=='device')throw new ActionRejectedError('Helper operation requires an online Android device');
-    const operationId=id('helper_operation'),controller=new AbortController();this.activeOperations.set(operationId,{kind:'device',controller});
+    const operationId=id('helper_operation'),controller=new AbortController();this.activeOperations.set(operationId,{kind:'device',controller,startedAt:new Date().toISOString(),label:'设备操作'});
     let owner:DeviceSession|undefined,failure:unknown;
     try{
-      owner=await DeviceSession.acquire(this.deviceAllocator,this.store,device,{signal:controller.signal});
+      owner=await DeviceSession.acquire(this.deviceAllocator,this.store,device,{signal:controller.signal,onCleanupFailure:session=>{this.cleanupSessions.set(operationId,session);}});
       if(!(owner.driver instanceof AndroidDriver))throw new ActionRejectedError('Helper operation requires the local Android driver');
       const driver=owner.driver;controller.signal.throwIfAborted();
       await this.store.event(operationId,'helper_operation_started',{deviceId,operation:install?'install':'status'});
@@ -272,13 +359,14 @@ export class Service {
     const value = z.object({deviceId: z.string().min(1), appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), restartApp: z.boolean().default(false)}).strict().parse(input);
     const device = (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId);
     if (!device || device.status !== 'device') throw new Error('Selected device is not ready');
-    const owner=await DeviceSession.acquire(this.deviceAllocator,this.store,device);
+    const sessionId=id('debug');
+    const owner=await DeviceSession.acquire(this.deviceAllocator,this.store,device,{onCleanupFailure:session=>{this.cleanupSessions.set(sessionId,session);}});
     const driver=owner.driver;
     try {
       const launch = await driver.launch(value.appId, value.restartApp);
       const observation = await this.readDebugObservation(driver,{screenshot:true,tree:true},owner.id);
       if (observation.appId !== value.appId) throw new Error(`Foreground App is ${observation.appId || '(unknown)'}`);
-      const session: DebugSession = {id: id('debug'), device, appId: value.appId, driver, owner, observation, startedAt: new Date().toISOString(),needsObservation:false,outcomeUnknown:false};
+      const session: DebugSession = {id: sessionId, device, appId: value.appId, driver, owner, observation, startedAt: new Date().toISOString(),needsObservation:false,outcomeUnknown:false};
       await this.store.event(session.id, 'debug_started', {device, appId: value.appId, launch});
       this.debugSessions.set(session.id, session);
       return {sessionId: session.id, device, appId: value.appId, observation: this.publicObservation(observation)};
@@ -342,7 +430,7 @@ export class Service {
     return{
       sessionId:session.id,device:session.device,appId:session.appId,startedAt:session.startedAt,
       observation:this.publicObservation(session.observation),candidates:inspectObservation(session.observation),
-      generatedCode:renderInspectorTest(session.inspector.title,session.inspector.lines),
+      recordingId:session.id,title:session.inspector.title,generatedCode:renderInspectorTest(session.inspector.title,session.inspector.lines),
       recordedSteps:session.inspector.lines.length,requiresObservation:session.needsObservation,
     };
   }
@@ -352,6 +440,7 @@ export class Service {
     const started=await this.debugStart({deviceId:value.deviceId,appId:value.appId,restartApp:value.restartApp});
     const session=this.debugSession((started as {sessionId:string}).sessionId);
     session.inspector={title:value.title,lines:[]};
+    await this.persistRecording(session);
     await this.store.event(session.id,'inspector_started',{title:value.title});
     return this.inspectorState(session);
   }
@@ -359,7 +448,8 @@ export class Service {
   private async inspectorObserve(input:unknown){
     const value=z.object({sessionId:z.string().min(1),screenshot:z.boolean().default(true),tree:z.boolean().default(true)}).strict().parse(input);
     await this.debugObserve(value);
-    return this.inspectorState(this.debugSession(value.sessionId));
+    const session=this.debugSession(value.sessionId);await this.persistRecording(session);
+    return this.inspectorState(session);
   }
 
   private async inspectorAct(input:unknown){
@@ -371,26 +461,59 @@ export class Service {
     if(compiled.kind==='action')await this.debugAct({sessionId:session.id,action:compiled.action});
     else if(compiled.kind==='observe')await this.debugObserve({sessionId:session.id,screenshot:true,tree:true});
     session.inspector.lines.push(compiled.code);
+    try{await this.persistRecording(session);}catch(error){session.needsObservation=true;throw error;}
     await this.store.event(session.id,'inspector_step_recorded',{kind:compiled.kind,code:compiled.code,observationId:session.observation.id});
     return this.inspectorState(session);
   }
 
+  private async persistRecording(session:DebugSession,closed=false) {
+    if(!session.inspector)throw new Error('Session is not an Inspector session');
+    const recording=RecordingSchema.parse({id:session.id,title:session.inspector.title,appId:session.appId,platform:session.device.platform,lines:session.inspector.lines,generatedCode:renderInspectorTest(session.inspector.title,session.inspector.lines),recordedSteps:session.inspector.lines.length,createdAt:session.startedAt,updatedAt:new Date().toISOString(),closed});
+    await this.store.put('inspector-recordings',recording.id,recording);
+    return recording;
+  }
+
+  private async runRecording(input:unknown) {
+    const value=z.object({id:z.string().min(1),deviceId:z.string().min(1),project:ProjectInputSchema}).strict().parse(input);
+    const recording=RecordingSchema.parse(await this.store.get('inspector-recordings',value.id));
+    if(this.debugSessions.has(recording.id))throw new Error('Close the recording session before running its test');
+    if(recording.appId!==value.project.appId||recording.platform!==value.project.platform)throw new Error('Recording and selected project App or platform differ');
+    if(!recording.lines.some(line=>line.startsWith('await expect(')))throw new Error('Recording requires an explicit expectation before regression execution');
+    const owner=id('recording_run');
+    // Retain portable source as the artifact. This execution copy resolves the
+    // installed SDK explicitly because a workspace need not contain node_modules.
+    const source=recording.generatedCode.replace("'@vela/wright'",JSON.stringify(import.meta.resolve('@vela/wright')));
+    await this.store.blob(owner,'recording.vela.ts',source);
+    const config=await this.store.blob(owner,'vela.config.mjs',`export default ${JSON.stringify({testDir:'.',testMatch:['recording.vela.ts'],reporters:[],targets:[{name:'recording',device:{id:value.deviceId},project:value.project}]})};\n`);
+    const result=await this.executeSuite({config:this.store.file(config)});
+    await this.store.event(recording.id,'recording_run',{suiteId:result.id});
+    return result;
+  }
+
   private async inspectorClose(input:unknown){
     const value=z.object({sessionId:z.string().min(1)}).strict().parse(input),session=this.debugSession(value.sessionId);
+    // Persist the user artifact independently of the device session. A failed
+    // close retains both the recording and the retryable live owner.
+    await this.persistRecording(session);
     await this.closeDebug(session.id);
-    return{...this.inspectorState(session),closed:true};
+    const recording=RecordingSchema.parse(await this.store.get('inspector-recordings',session.id));
+    return{...this.inspectorState(session),recording,closed:true};
   }
 
   private async closeDebug(sessionId: string) {
     const session = this.debugSession(sessionId);
-    await session.owner.close();
+    try {
+      await session.owner.close();
+      if(session.inspector)await this.persistRecording(session,true);
+      await this.store.event(session.id,'debug_closed',{});
+    }catch(error){this.cleanupSessions.set(sessionId,session.owner);throw error;}
+    this.cleanupSessions.delete(sessionId);
     this.debugSessions.delete(sessionId);
-    await this.store.event(session.id,'debug_closed',{});
     return {sessionId, closed: true};
   }
 
   async state() {
-    const [projects, requests, plans, scenarios, explorations, attempts, reports] = await Promise.all([
+    const [projects, requests, plans, scenarios, explorations, attempts, reports, recordings, suites] = await Promise.all([
       this.store.list<Project>('projects'),
       this.store.list('test-requests'),
       this.store.list<TestPlan>('test-plans'),
@@ -398,6 +521,8 @@ export class Service {
       this.store.list<ExplorationTrace>('explorations'),
       this.store.list('run-attempts'),
       this.store.list<TestReport>('test-reports'),
+      this.store.list<Recording>('inspector-recordings'),
+      this.suiteResults(),
     ]);
     return {
       product: {name: 'Vela', apiVersion: 1, profiles: this.profiles.list()},
@@ -407,11 +532,11 @@ export class Service {
       scenarios: scenarios.map(scenario => ({id: scenario.id, name: scenario.name, projectId: scenario.projectId, caseIds: scenario.caseIds, ruleCount: scenario.rules.length, createdAt: scenario.createdAt})),
       explorations,
       attempts,
-      reports,
+      reports,recordings,suites,
       deviceReservations:this.devicePool.inventory,
-      activeOperations:[...this.activeOperations].map(([id,{kind}])=>({id,kind})),
+      activeOperations:[...this.activeOperations].map(([id,{kind,startedAt,label,controller}])=>({id,kind,startedAt,label,cancellationRequested:controller.signal.aborted})),
       pendingRecovery:await recoveryStatus(this.store),
-      pendingCleanup:[...this.cleanupSessions].map(([id,session])=>({id,deviceId:session.driver.device.id})),
+      pendingCleanup:[...this.devicePool.inventory.filter(reservation=>reservation.cleanupPending).map(reservation=>({id:reservation.sessionId,deviceId:reservation.deviceId,canRetry:true,phase:'pool_cleanup'})),...[...this.pendingNetworkCleanup].map(([id])=>({id,deviceId:undefined,canRetry:true,phase:'network_cleanup'})),...[...this.cleanupSessions].map(([id,session])=>({id,deviceId:session.device.id,canRetry:true,phase:'needs_cleanup'})),...[...this.pendingAcquisitions].filter(([id])=>!this.cleanupSessions.has(id)).map(([id,value])=>({id,deviceId:value.deviceId,canRetry:false,phase:'waiting_for_acquisition'}))],
       debugSessions: [...this.debugSessions.values()].map(session => ({id: session.id, device: session.device, appId: session.appId, startedAt: session.startedAt, observationId: session.observation.id,mode:session.inspector?'inspector':'debug'})),
     };
   }
@@ -426,8 +551,12 @@ export class Service {
     switch (method) {
       case 'cleanup.retry': {
         const {id}=z.object({id:z.string().min(1)}).strict().parse(input);
-        const session=this.cleanupSessions.get(id);if(!session)return recoverDevice(this.store,this.deviceAllocator,id);
-        await session.close();this.cleanupSessions.delete(id);await this.store.event(id,'cleanup_recovered',{});
+        if(this.devicePool.inventory.some(reservation=>reservation.sessionId===id&&reservation.cleanupPending)){await this.devicePool.retryCleanup(id);return{id,released:true};}
+        const network=this.pendingNetworkCleanup.get(id);if(network){await network.stop();this.pendingNetworkCleanup.delete(id);return{id,released:true};}
+        const session=this.cleanupSessions.get(id);if(!session)return id.startsWith('network_')?recoverNetwork(this.store,id):recoverDevice(this.store,this.deviceAllocator,id);
+        await session.close();this.cleanupSessions.delete(id);
+        const debug=this.debugSessions.get(id);if(debug){if(debug.inspector)await this.persistRecording(debug,true);this.debugSessions.delete(id);}
+        await this.store.event(id,'cleanup_recovered',{});
         return{id,released:true};
       }
       case 'operation.cancel': {
@@ -435,13 +564,9 @@ export class Service {
         const operation=this.activeOperations.get(id);if(!operation)throw new Error('Operation is not active');
         operation.controller.abort(new Error('Operation cancelled'));return{id,cancellationRequested:true};
       }
-      case 'suite.execute': {
-        await this.assertCurrentRuntime();
-        const value=z.object({config:z.string().min(1),selection:RunSelectionSchema.default({})}).strict().parse(input);
-        const operationId=id('suite'),controller=new AbortController();this.activeOperations.set(operationId,{kind:'suite',controller});
-        try{return await executeSuite({allocate:(criteria,signal,timeoutMs)=>this.devicePool.reserve(this.store,criteria,{signal,timeoutMs}),call:<T>(method:string,input?:unknown)=>this.dispatch(method,input) as Promise<T>,executeCode:(input,execute,signal,reservation)=>this.executeRun(input,false,execute,AbortSignal.any([controller.signal,signal]),reservation)},value.config,value.selection,controller.signal);}
-        finally{this.activeOperations.delete(operationId);}
-      }
+      case 'suite.execute': return this.executeSuite(input);
+      case 'suite.list': return this.suiteResults();
+      case 'suite.get': return (await this.suiteResults(z.object({id:z.string().min(1)}).strict().parse(input).id))[0];
       case 'suite.collect': {
         await this.assertCurrentRuntime();
         const value=z.object({config:z.string().min(1),selection:RunSelectionSchema.default({})}).strict().parse(input);
@@ -500,9 +625,11 @@ export class Service {
       case 'run.events': return this.store.events(z.object({id: z.string()}).parse(input).id);
       case 'run.traffic': {
         const attemptId = z.object({id: z.string()}).parse(input).id;
-        const attempt = await this.store.get<{projectId: string}>('run-attempts', attemptId);
-        const project = await this.project(attempt.projectId);
-        return trafficReport(this.store, attemptId, this.profiles.profileFor(project.profileId));
+        const attempt = await this.store.get<{specId:string}>('run-attempts', attemptId);
+        const spec=RunSpecSchema.parse(await this.store.get('run-specs',attempt.specId));
+        const plan=await this.store.get<TestPlan>('test-plans',spec.planId);
+        if(plan.projectId!==spec.projectId)throw new Error('Traffic run and plan project identities differ');
+        return trafficReport(this.store, attemptId, this.profiles.profileFor(plan.project.profileId));
       }
       case 'report.export': {const value=z.object({id:z.string(),directory:z.string().min(1)}).strict().parse(input);return exportReport(this.store,value.id,value.directory);}
       case 'report.trace': return reportTrace(this.store,z.object({id:z.string()}).strict().parse(input).id);
@@ -518,7 +645,7 @@ export class Service {
         const value = z.object({deviceId: z.string().optional()}).strict().parse(input);
         const device = value.deviceId ? (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId) : undefined;
         if (value.deviceId && !device) throw new Error('Unknown device');
-        const worker = new NetworkWorker(this.store);
+        const worker = this.createNetworkWorker();
         try { return await prepareCertificate(this.store, worker, device); }
         finally { await worker.stop(); }
       }
@@ -530,6 +657,10 @@ export class Service {
       case 'debug.observe': return this.queuedSession(input,()=>this.debugObserve(input));
       case 'debug.act': return this.queuedSession(input,()=>this.debugAct(input));
       case 'debug.close': return this.closeDebug(z.object({sessionId: z.string()}).parse(input).sessionId);
+      case 'recording.list': return this.store.list('inspector-recordings');
+      case 'recording.get': return this.store.get('inspector-recordings',z.object({id:z.string().min(1)}).strict().parse(input).id);
+      case 'recording.run': return this.runRecording(input);
+      case 'recording.export': {const value=z.object({id:z.string().min(1),file:z.string().min(1)}).strict().parse(input),recording=RecordingSchema.parse(await this.store.get('inspector-recordings',value.id));await writeFile(path.resolve(value.file),recording.generatedCode,{flag:'wx',mode:0o600});return{file:path.resolve(value.file),recordingId:recording.id};}
       case 'inspector.start': return this.inspectorStart(input);
       case 'inspector.observe': return this.queuedSession(input,()=>this.inspectorObserve(input));
       case 'inspector.act': return this.queuedSession(input,()=>this.inspectorAct(input));
@@ -544,10 +675,11 @@ export class Service {
     const closing = (async () => {
       this.devicePool.close();
       for(const {controller} of this.activeOperations.values())controller.abort(new Error('Service is shutting down'));
-      await Promise.allSettled([...this.pending]);
+      while(this.pending.size)await Promise.allSettled([...this.pending]);
       const errors: unknown[] = [];
       for (const sessionId of [...this.debugSessions.keys()]) try { await this.closeDebug(sessionId); } catch (error) { errors.push(error); }
       for(const [id,session] of this.cleanupSessions)try{await session.close();this.cleanupSessions.delete(id);}catch(error){errors.push(error);}
+      for(const [id,worker] of this.pendingNetworkCleanup)try{await worker.stop();this.pendingNetworkCleanup.delete(id);}catch(error){errors.push(error);}
       try{await this.devicePool.closeReservations();}catch(error){errors.push(error);}
       if (errors.length) throw new AggregateError(errors, 'Service cleanup failed');
       // The caller created the Store and closes it after its own final metadata

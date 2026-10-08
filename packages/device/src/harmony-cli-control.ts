@@ -1,3 +1,4 @@
+import type {DeviceOwnership} from './native-process.js';
 import {HarmonyArtifactCapture} from './harmony-official.js';
 import {harmonyShell} from './harmony-transport.js';
 import {ActionRejectedError} from './errors.js';
@@ -12,8 +13,8 @@ export class HarmonyCliControl implements HarmonyControl {
   readonly source='harmony-uitest-cli' as const;
   private focusedTextSupported?:boolean;
   private readonly artifacts:{capture(kind:'json'|'png',options?:{unfiltered?:boolean}):Promise<Buffer>;close():Promise<void>};
-  constructor(private serial:string,private shell:Shell=harmonyShell,capture?:Capture){
-    this.artifacts=capture?{capture:(kind,options)=>capture(serial,kind,options),close:async()=>{}}:new HarmonyArtifactCapture(serial,{shell});
+  constructor(private serial:string,private shell:Shell=harmonyShell,capture?:Capture,ownership?:DeviceOwnership){
+    this.artifacts=capture?{capture:(kind,options)=>capture(serial,kind,options),close:async()=>{}}:new HarmonyArtifactCapture(serial,{shell},ownership);
   }
   async ready(){
     const version=(await this.shell(this.serial,['uitest','--version'],5000)).trim();

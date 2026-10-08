@@ -1,4 +1,4 @@
-import type {EvidenceBundle,RunAttempt,RunEvent,TestReport} from '@vela/wright';
+import type {EvidenceBundle,RunAttempt,RunSpec,RunEvent,TestReport} from '@vela/wright';
 import type {Store} from './store.js';
 
 export function assembleTrace(report:TestReport,attempt:RunAttempt,evidence:EvidenceBundle,events:RunEvent[]){
@@ -19,5 +19,7 @@ export function assembleTrace(report:TestReport,attempt:RunAttempt,evidence:Evid
 export async function reportTrace(store:Store,id:string){
  const report=await store.get<TestReport>('test-reports',id);
  const [attempt,evidence,events,plan]=await Promise.all([store.get<RunAttempt>('run-attempts',report.attemptId),store.get<EvidenceBundle>('evidence-bundles',report.evidenceBundleId),store.events(report.attemptId),store.get('test-plans',report.planId)]);
- return{...assembleTrace(report,attempt,evidence,events),plan};
+ const spec=await store.get<RunSpec>('run-specs',attempt.specId);
+ if(spec.id!==attempt.specId||spec.planId!==report.planId||spec.projectId!==report.projectId)throw new Error('Report execution configuration ownership differs');
+ return{...assembleTrace(report,attempt,evidence,events),plan,spec};
 }

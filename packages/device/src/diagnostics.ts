@@ -9,8 +9,8 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {XMLParser,XMLValidator} from 'fast-xml-parser';
 import {z} from 'zod';
 import type {Device} from './contracts.js';
-import type {Driver} from './driver.js';
-import {appleJson,installedApplications,UnsupportedDeviceOperation,type ApplicationTransport} from './applications.js';
+import {requireAndroidTransport,type Driver} from './driver.js';
+import {appleJson,installedApplications,UnsupportedDeviceOperation} from './applications.js';
 import {ActionRejectedError} from './errors.js';
 import {harmonyShell} from './harmony-transport.js';
 import {linuxAppLogIdentity,AppLogRequest,captureLogProcess} from './app-logs.js';
@@ -24,7 +24,7 @@ export const DiagnosticRequestSchema=z.discriminatedUnion('operation',[
  z.object({operation:z.literal('crashes.detail'),deviceId:z.string().min(1),appId,since:timestamp,until:timestamp,id:z.string().regex(/^[a-f0-9]{64}$/)}).strict().refine(value=>Date.parse(value.until)>=Date.parse(value.since),'Crash time window is reversed'),
 ]);
 export type DiagnosticRequest=z.infer<typeof DiagnosticRequestSchema>;
-const shellFor=(device:Device,driver:Driver)=>(args:string[],timeout=10000)=>device.platform==='android'?(driver as unknown as ApplicationTransport).shell(args,timeout).then(String):harmonyShell(device.id,args,timeout);
+const shellFor=(device:Device,driver:Driver)=>(args:string[],timeout=10000)=>device.platform==='android'?requireAndroidTransport(driver).shell(args,timeout).then(String):harmonyShell(device.id,args,timeout);
 
 export function parseLinuxPerfStat(raw:string){const fields=raw.slice(raw.lastIndexOf(')')+1).trim().split(/\s+/);if(!/^\d+$/.test(fields[11]??'')||!/^\d+$/.test(fields[12]??'')||!/^\d+$/.test(fields[19]??''))throw new ActionRejectedError('Native process counters are incomplete');return{ticks:Number(fields[11])+Number(fields[12]),start:fields[19]!};}
 export function parseProcMemory(raw:string){const rss=[...raw.matchAll(/^VmRSS:\s+(\d+)\s+kB\s*$/gm)],peak=[...raw.matchAll(/^VmHWM:\s+(\d+)\s+kB\s*$/gm)];if(rss.length!==1)throw new ActionRejectedError('Native resident memory is missing or ambiguous');return{rssKb:Number(rss[0]![1]),...(peak.length===1?{peakRssKb:Number(peak[0]![1])}:{})};}

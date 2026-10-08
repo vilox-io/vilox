@@ -2,9 +2,8 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {z} from 'zod';
 import {EnvironmentSettingsSchema} from '@vela/device/integration';
-import {JsonValue,ProjectSchema} from '../contracts.js';
+import {JsonValue,ProjectInputSchema} from '../contracts.js';
 
-const ProjectInputSchema=ProjectSchema.omit({updatedAt:true});
 export const DeviceCriteriaSchema=z.object({id:z.string().min(1).optional(),kind:z.enum(['physical','simulator']).optional(),name:z.string().min(1).optional(),osVersion:z.string().min(1).optional()}).strict();
 export const TargetSchema=z.object({
   environment:EnvironmentSettingsSchema.optional(),

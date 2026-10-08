@@ -79,7 +79,7 @@ await test('pixel comparison preserves dimensions, tolerance, unmasked denominat
 await test('permission writes require declared runtime scope and native readback; foreground clipboard is a mutation',async()=>{
  assert.equal(describeSystemOperations(device).find(operation=>operation.operation==='clipboard.read')!.readOnly,false);
  let granted=false,ignoreWrite=false;const commands:string[][]=[];
- const driver={device,system:async()=>({uid:10001,runtime:true,declared:true,granted}),shell:async(args:string[])=>{commands.push(args);if(args[0]==='am')return Buffer.from('0');if(!ignoreWrite)granted=args[1]==='grant';return Buffer.alloc(0);}} as unknown as Driver;
+ const driver={device,system:async()=>({uid:10001,runtime:true,declared:true,granted}),platformTransport:{platform:'android',adb:async()=>Buffer.alloc(0),shell:async(args:string[])=>{commands.push(args);if(args[0]==='am')return Buffer.from('0');if(!ignoreWrite)granted=args[1]==='grant';return Buffer.alloc(0);}}} as unknown as Driver;
  const request={operation:'permissions.set',deviceId:device.id,appId,permission:'android.permission.CAMERA',state:'grant'};
  assert.equal((await deviceOperation(device,driver,request) as any).verified,true);
  ignoreWrite=true;await assert.rejects(deviceOperation(device,driver,{...request,state:'revoke'}),(error:any)=>error.name==='UnknownActionOutcomeError');
@@ -120,13 +120,22 @@ await test('grounding performs one insight call, refuses ambiguity and changed p
   const target=async(runtime:TestRuntime)=>{const result=await runtime.locate!({instruction:'Submit button',deep:false});await runtime.action('tap',{type:'tap_image',reference:result.reference,imageHash:result.imageHash,x:.3,y:.3,searchRadiusPx:0});};
   const noAssertion=await run('ground_no_assertion',target);assert.notEqual(noAssertion.verdict,'passed');assert.equal(actions.length,1);assert.equal(queries.length,1);assert.equal('history'in (queries[0] as any),false);
   status='ambiguous';const ambiguous=await run('ground_ambiguous',target);assert.notEqual(ambiguous.verdict,'passed');assert.equal(actions.length,1);
-  status='found';await run('ground_stale',async runtime=>{const result=await runtime.locate!({instruction:'Submit button',deep:false});image=encodePng(128,128,Buffer.alloc(128*128*4,0));await runtime.observe({screenshot:true});await runtime.action('tap',{type:'tap_image',reference:result.reference,imageHash:result.imageHash,x:.3,y:.3,searchRadiusPx:0});});assert.equal(actions.length,1);
+  status='found';await run('ground_stale',async runtime=>{const result=await runtime.locate!({instruction:'Submit button',deep:false});image=encodePng(128,128,Buffer.alloc(128*128*4,0));await runtime.action('tap',{type:'tap_image',reference:result.reference,imageHash:result.imageHash,x:.3,y:.3,searchRadiusPx:0});});assert.equal(actions.length,1);
   image=baseline;status='found';const comparison=await run('ground_compare',async runtime=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:5000},soft:false});});assert.equal(comparison.verdict,'passed');
   status='ambiguous';const caught=await run('ground_caught',async runtime=>{try{await runtime.locate!({instruction:'ambiguous',deep:false});}catch{}await runtime.assertValue!({description:'Expected refusal',verdict:'passed',actual:'rejected',expected:'rejected',reason:'Verified refusal',soft:false});});assert.equal(caught.codeCleanup,'complete');assert.equal(caught.verdict,'blocked');
   let transitions=0;const nativeObserve=driver.observe.bind(driver);
   driver.observe=async options=>{if(++transitions===2)throw new ObservationUnavailableError('Tree changed during native screenshot capture');return nativeObserve(options);};
   status='found';const settled=await run('ground_transition',async runtime=>{await target(runtime);await runtime.assertValue!({description:'One guarded action',verdict:'passed',actual:'completed',expected:'completed',reason:'Fresh native pixels after a completed transition read',soft:false});});
   assert.equal(settled.verdict,'passed');assert.equal(queries.length,5);assert.equal(actions.length,2);assert.ok((await store.events('ground_transition')).some(event=>event.type==='observation_unavailable'));
+  let sampled:Observation|undefined,agedId='';
+  driver.observe=async()=>sampled=observation({screenshot:baseline.toString('base64')});
+  model.query=async(input:unknown)=>{queries.push(input);agedId=sampled!.id;sampled!.at=new Date(Date.now()-31000).toISOString();return{status:'found',bounds:{x:.2,y:.2,width:.2,height:.2},reason:'unique target'};};
+  driver.act=async(action:Action)=>{if(action.type!=='tap_point')throw Error('Expected visual tap');assert.equal(action.observationId,sampled!.id);assert.notEqual(action.observationId,agedId);assert.ok(Date.now()-Date.parse(sampled!.at)<30000);actions.push(action);};
+  await run('ground_slow_model',target);assert.equal(actions.length,3,'Slow reasoning uses newly verified pixels without repeating a native action');
+  await run('visual_slow_model',async runtime=>{const original=await runtime.observe({screenshot:true});agedId=original.id;sampled!.at=new Date(Date.now()-31000).toISOString();await runtime.action('visual',{type:'tap_visual',observationId:original.id,imageHash:hash(baseline),x:.3,y:.3});});assert.equal(actions.length,4);
+  let foreign=false;driver.observe=async()=>observation({appId:foreign?'other.app':appId,screenshot:baseline.toString('base64')});
+  model.query=async()=>{foreign=true;return{status:'found',bounds:{x:.2,y:.2,width:.2,height:.2},reason:'unique target'};};
+  const changedApp=await run('ground_foreign_app',target);assert.equal(changedApp.verdict,'inconclusive');assert.match(changedApp.error??'',/another foreground App/);assert.equal(actions.length,4,'Identical pixels in another App cannot authorize a tap');
   const events=await store.events('ground_compare');assert.ok(events.some(event=>event.type==='screenshot_comparison'&&(event.data as any).baselineHash===hash(baseline)));
   const file=events.find(event=>event.type==='screenshot_comparison')!.data as any;assert.equal(hash(Buffer.from(await store.readArtifact(file.baseline))),hash(baseline));
  }finally{await rm(root,{recursive:true,force:true});}
@@ -200,5 +209,12 @@ await test('Locator auto-wait re-resolves only a known pre-dispatch rejection an
   assert.equal((await setChecked('checkbox',1000)).verdict,'passed');assert.equal(taps,1);
   checked=false;taps=0;slow=true;virtualNow=Date.now();const clock=context.mock.method(Date,'now',()=>virtualNow);
   try{const late=await setChecked('late-checkbox',1000);assert.equal(late.verdict,'inconclusive');assert.equal(taps,1);assert.equal(late.checks[0]?.actual,undefined);assert.deepEqual(late.checks[0]?.evidenceIds,[]);}finally{clock.mock.restore();}
+  checked=false;taps=0;virtualNow=Date.now();let readsAfterTap=0,lastTimelyId='';
+  checkboxDriver.act=async()=>{taps++;};
+  checkboxDriver.observe=async()=>{const sample=observation({elements:[{...node,checkable:true,checked}]});if(taps){readsAfterTap++;if(readsAfterTap===1)lastTimelyId=sample.id;else{virtualNow+=2000;sample.elements[0]!.checked=true;}}return sample;};
+  const slowReadClock=context.mock.method(Date,'now',()=>virtualNow);
+  // This direct executor fixture has no worker teardown receipt; assert the
+  // checked-state verdict, without upgrading unknown code cleanup to success.
+  try{const failed=await setChecked('late-checkbox-observation',1000);assert.equal(failed.checks[0]?.verdict,'failed');assert.equal(taps,1);assert.equal(failed.checks[0]?.actual,false);assert.deepEqual(failed.checks[0]?.evidenceIds,[lastTimelyId]);}finally{slowReadClock.mock.restore();}
  }finally{await rm(root,{recursive:true,force:true});}
 });

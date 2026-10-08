@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,rm,readFile} from 'node:fs/promises';
+import {mkdtemp,rm,readFile,stat,mkdir,symlink,writeFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
@@ -54,20 +54,24 @@ async function workspace(){
   process.env.VELA_DEVICE_LOCK_ROOT=path.join(root,'machine-locks');const store=new Store(root);await store.init();
   return{root,store,close:async()=>{store.close();if(previous===undefined)delete process.env.VELA_DEVICE_LOCK_ROOT;else process.env.VELA_DEVICE_LOCK_ROOT=previous;await rm(root,{recursive:true,force:true});}};
 }
-async function killedOwner(root:string,mode:'clean-network'|'active'|'clean'){
+async function killedOwner(root:string,mode:'clean-network'|'active'|'clean'|'reservation'){
   const source=`
 import {Store} from ${JSON.stringify(pathToFileURL(path.resolve('dist/store.js')).href)};
-import {DeviceLock,DeviceSession} from ${JSON.stringify(pathToFileURL(path.resolve('packages/device/dist/integration.js')).href)};
+import {DeviceLock,DeviceSession,DevicePool} from ${JSON.stringify(pathToFileURL(path.resolve('packages/device/dist/integration.js')).href)};
 import {hostname} from 'node:os';
 const store=new Store(${JSON.stringify(root)});await store.init();const device=${JSON.stringify(device)};
-const allocator={list:async()=>[device],open:()=>({device,close:async()=>{}}),acquire:async(store,id,sessionId)=>{const lock=new DeviceLock();await lock.acquire(store,id,sessionId);return ${JSON.stringify(mode)}==='clean'?async()=>{}:()=>lock.release();}};
-const session=await DeviceSession.acquire(allocator,store,device);
-if(${JSON.stringify(mode)}!=='clean'){
+const allocator={acquisitionScope:'lease-only',list:async()=>[device],open:()=>({device,close:async()=>{}}),acquire:async(store,id,sessionId)=>{const lock=new DeviceLock();await lock.acquire(store,id,sessionId);return ${JSON.stringify(mode)}==='clean'?async()=>{}:()=>lock.release();}};
+const session=${JSON.stringify(mode)}==='reservation'?undefined:await DeviceSession.acquire(allocator,store,device);
+if(${JSON.stringify(mode)}==='reservation')await new DevicePool(allocator).reserve(store,{id:device.id});
+if(['active','clean-network'].includes(${JSON.stringify(mode)})){
  await session.addCleanup('network',async()=>{throw new Error('Proxy transport unavailable');},'attempt_recovery');
  await store.put('proxy-leases','proxy_recovery',{id:'proxy_recovery',deviceId:device.id,runId:'attempt_recovery',previous:'null',installed:'127.0.0.1:35000',remote:'tcp:35000',target:'tcp:44000',state:'attached',ownerPid:process.pid,ownerHost:hostname()});
- await store.put('traffic-cleanup','attempt_recovery',{id:'attempt_recovery',deviceId:device.id,ownerPid:process.pid,workerStopped:${JSON.stringify(mode==='clean-network')}});
+ const workerId='network_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+ await store.put('traffic-cleanup','attempt_recovery',{id:'attempt_recovery',deviceId:device.id,ownerPid:process.pid,workerId});
+ await store.put('network-workers',workerId,{id:workerId,ownerPid:process.pid,ownerHost:hostname(),deviceId:device.id,state:${JSON.stringify(mode==='clean-network'?'closed':'starting')},token:'b'.repeat(64),process:workerId+'_network'});
+ await store.put('native-processes',workerId+'_network',{id:workerId+'_network',ownerPid:process.pid,sessionId:workerId,deviceId:device.id,state:'starting'});
 }
-if(${JSON.stringify(mode)}!=='active')try{await session.close();}catch{}
+if(${JSON.stringify(mode)}!=='active')try{await session?.close();}catch{}
 console.log('ready');setInterval(()=>{},1000);
 `;
   const child=spawn(process.execPath,['--input-type=module','-e',source],{env:{...process.env},stdio:['ignore','pipe','pipe']});
@@ -103,7 +107,7 @@ await test('active native resources survive in the journal; restoring the proxy 
     const result=await recoverDevice(f.store,allocator,owner.id,route);assert.equal(result.released,false);assert.equal(result.unresolved.length,2);assert.equal(route.proxy,'null');
     await assert.rejects(new DeviceLock().acquire(f.store,device.id),/retained/);
     const writes=route.writes.length;const retried=await recoverDevice(f.store,allocator,owner.id,route);assert.equal(retried.released,false);assert.equal(route.writes.length,writes);
-    await f.store.put('traffic-cleanup','attempt_recovery',{id:'attempt_recovery',deviceId:device.id,ownerPid:owner.ownerPid,workerStopped:true});
+    const worker=await f.store.get<any>('network-workers','network_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');await f.store.put('network-workers',worker.id,{...worker,state:'closed',closeProof:'fixture-confirmed-worker-exit'});
     const quiet=await recoverDevice(f.store,allocator,owner.id,route);assert.equal(quiet.released,false);assert.deepEqual(quiet.unresolved,['driver: cleanup completion is unconfirmed']);
     await assert.rejects(new DeviceLock().acquire(f.store,device.id),/retained/);
   }finally{await f.close();}
@@ -193,6 +197,37 @@ await test('a missing in-memory WDA transport cannot certify a pending native dr
  }finally{await f.close();}
 });
 
+await test('WDA startup and cold recovery share one private session directory outside report artifacts',async()=>{
+ const f=await workspace();const selected:Device={...device,id:'ios-recovery-fixture',platform:'ios',kind:'simulator'};
+ try{
+  const source=`
+import {Store} from ${JSON.stringify(pathToFileURL(path.resolve('dist/store.js')).href)};
+import {DeviceSession,DeviceLock} from ${JSON.stringify(pathToFileURL(path.resolve('packages/device/dist/integration.js')).href)};
+import {createIosWdaWorkspace} from ${JSON.stringify(pathToFileURL(path.resolve('packages/device/dist/ios-wda.js')).href)};
+const store=new Store(${JSON.stringify(f.root)});await store.init();const device=${JSON.stringify(selected)};
+const allocator={acquisitionScope:'lease-only',list:async()=>[device],open:()=>({device,close:async()=>{}}),acquire:async(s,id,sessionId)=>{const lock=new DeviceLock();await lock.acquire(s,id,sessionId);return()=>lock.release();}};
+const session=await DeviceSession.acquire(allocator,store,device),work=await createIosWdaWorkspace({store,sessionId:session.id,deviceId:device.id}),reference=session.id+'_wda_runner';
+await store.put('native-processes',reference,{id:reference,ownerPid:process.pid,sessionId:session.id,deviceId:device.id,state:'closed'});
+await store.put('native-drivers',session.id,{id:session.id,ownerPid:process.pid,deviceId:device.id,kind:'wda',state:'starting',work,remoteStopped:true,url:'http://127.0.0.1:1',token:'a'.repeat(72),processes:[reference]});
+store.close();process.exit(0);
+`;
+  const child=spawn(process.execPath,['--input-type=module','-e',source],{env:{...process.env},stdio:['ignore','ignore','pipe']});let errors='';child.stderr!.on('data',part=>{errors+=part;});const [code]=await once(child,'exit');assert.equal(code,0,errors);
+  const [owner]=(await recoveryStatus(f.store)).devices;assert.ok(owner);const record=await f.store.get<any>('native-drivers',owner.sessionId!);
+  assert.equal(path.dirname(record.work),f.store.file('runtime','wda',owner.sessionId!));assert.equal((await stat(record.work)).mode&0o077,0);
+  await f.store.put('native-drivers',owner.sessionId!,{...record,work:path.join(os.tmpdir(),'foreign-run')});
+  await assert.rejects(recoverDevice(f.store,allocator,owner.id),/private WDA runtime directory/);
+  const external=path.join(f.root,'foreign-wda'),link=path.join(path.dirname(record.work),'run-link');await mkdir(external);await symlink(external,link);
+  await f.store.put('native-drivers',owner.sessionId!,{...record,work:link,remoteStopped:false});
+  await assert.rejects(recoverDevice(f.store,allocator,owner.id),/symbolic link/);
+  const externalFile=path.join(external,'run.xctestrun');await writeFile(externalFile,'untrusted');await symlink(externalFile,path.join(record.work,'run.xctestrun'));
+  await f.store.put('native-drivers',owner.sessionId!,{...record,remoteStopped:false});
+  await assert.rejects(recoverDevice(f.store,allocator,owner.id),/symbolic link/);
+  await f.store.put('native-drivers',owner.sessionId!,record);
+  assert.equal((await recoverDevice(f.store,allocator,owner.id)).released,true);
+  assert.equal((await f.store.get<any>('native-drivers',owner.sessionId!)).state,'closed');
+ }finally{await f.close();}
+});
+
 await test('simulator runner recovery requires matching launch identity and a complete native inventory',async()=>{
  const {iosSimulatorRunnerStopped}=await import('@vela/device/integration');
  const deviceId='C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',bundleId='dev.vela.runner.xctrunner',configuration={target:{TestBundlePath:'/product/runner.xctest',TestHostPath:'/product/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app',EnvironmentVariables:{VELA_WDA_TOKEN:'fixture-token',USE_PORT:'9101',USE_IP:'127.0.0.1'}}};let nativeReads=0,inventory='PID\tStatus\tLabel\n1\t0\tcom.apple.init\n';
@@ -201,4 +236,79 @@ await test('simulator runner recovery requires matching launch identity and a co
  inventory+='82\t0\tUIKitApplication:'+bundleId+'[owned]\n';assert.equal((await iosSimulatorRunnerStopped(deviceId,'/work/run.xctestrun','fixture-token','9101',read)).stopped,false);
  const before=nativeReads;await assert.rejects(iosSimulatorRunnerStopped(deviceId,'/work/run.xctestrun','wrong-token','9101',read),/identity differs/);assert.equal(nativeReads,before);
  inventory='launchctl failed';await assert.rejects(iosSimulatorRunnerStopped(deviceId,'/work/run.xctestrun','fixture-token','9101',read),/inventory/);
+});
+
+
+await test('an abandoned unclaimed pool reservation has a pre-acquisition journal and can be cold-recovered',async()=>{
+ const f=await workspace();try{
+  await killedOwner(f.root,'reservation');const [owner]=(await recoveryStatus(f.store)).devices;assert.ok(owner);
+  const session=await f.store.get<any>('device-sessions',owner.sessionId!);assert.deepEqual(session.resources,[]);
+  const recovered=await recoverDevice(f.store,allocator,owner.id);assert.equal(recovered.released,true);
+  const next=new DeviceLock();await next.acquire(f.store,device.id);await next.release();
+ }finally{await f.close();}
+});
+
+async function departedLocalDriver(root:string,platform:'android'|'harmony',mode:'idle'|'completed'|'active'|'uncertain'|'custom'|'forward'|'artifacts'){
+ const selected={...device,platform};
+ const source=`
+import {Store} from ${JSON.stringify(pathToFileURL(path.resolve('dist/store.js')).href)};
+import {DeviceLock,DeviceSession,LocalDeviceAllocator,HarmonyArtifactCapture} from ${JSON.stringify(pathToFileURL(path.resolve('packages/device/dist/integration.js')).href)};
+import {readFile,writeFile} from 'node:fs/promises';
+const store=new Store(${JSON.stringify(root)});await store.init();const device=${JSON.stringify(selected)},mode=${JSON.stringify(mode)};
+const allocator=new LocalDeviceAllocator();allocator.list=async()=>[device];allocator.acquire=async(store,id,sessionId)=>{const lock=new DeviceLock();await lock.acquire(store,id,sessionId);return()=>lock.release();};
+if(mode==='custom')allocator.open=()=>({device,close:async()=>{}});
+const session=await DeviceSession.acquire(allocator,store,device);
+if(mode==='forward'){
+ session.driver.rawAdb=async args=>{const file=store.file('forward.json');if(args[0]!=='forward')throw Error('unexpected native command');if(args[1]==='--list'){try{const row=JSON.parse(await readFile(file,'utf8'));return Buffer.from(row?device.id+' '+row.local+' '+row.remote+'\\n':'');}catch(error){if(error.code==='ENOENT')return Buffer.alloc(0);throw error;}}if(args[1]==='--no-rebind'){await writeFile(file,JSON.stringify({local:args[2],remote:args[3]}));return Buffer.alloc(0);}throw Error('Unexpected recovery during host run');};
+ await session.trackedDriver.adb(['forward','tcp:0','localabstract:fixture']);
+}else if(mode==='artifacts'){
+ const raw={attributes:{bounds:'[0,0][100,100]'},children:[{attributes:{bounds:'[0,0][100,100]',bundleName:'dev.vela.demo',focused:'true',hashcode:'window'}}]};
+ const capture=new HarmonyArtifactCapture(device.id,{shell:async()=>'',receive:async(_serial,args)=>{await writeFile(args[3],JSON.stringify(raw));return'';}},session.driver.ownership);
+ session.driver.control={source:'harmony-uitest-cli',ready:async()=>{},tree:async()=>JSON.parse((await capture.capture('json')).toString()),close:()=>capture.close()};
+ await session.trackedDriver.foreground();
+}else if(mode!=='idle'&&mode!=='custom'){
+ session.driver.foreground=mode==='active'?async()=>new Promise(()=>{}):mode==='uncertain'?async()=>{throw Error('native reply lost');}:async()=>({appId:'dev.vela.demo'});
+ const operation=session.trackedDriver.foreground();if(mode==='active'){void operation.catch(()=>{});while(!(await store.get('native-drivers',session.id)).active.length)await new Promise(resolve=>setTimeout(resolve,2));}else try{await operation;}catch{}
+}
+console.log('ready');setInterval(()=>{},1000);`;
+ const child=spawn(process.execPath,['--input-type=module','-e',source],{env:{...process.env},stdio:['ignore','pipe','pipe']});let errors='';child.stderr!.on('data',chunk=>{errors+=chunk;});
+ try{await new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Local driver host timeout: '+errors)),10000);child.stdout!.once('data',()=>{clearTimeout(timer);resolve();});child.once('exit',code=>{clearTimeout(timer);reject(Error('Local driver host exited '+code+': '+errors));});child.once('error',reject);});await kill(child);}finally{await kill(child);}
+ return selected;
+}
+
+await test('default Android and Harmony driver recovery requires idle call provenance; unknown drivers and calls remain fenced',async()=>{
+ for(const platform of ['android','harmony'] as const)for(const mode of ['idle','completed','active','uncertain','custom'] as const){
+  const f=await workspace();try{
+   const selected=await departedLocalDriver(f.root,platform,mode),pending=(await recoveryStatus(f.store)).devices[0]!;
+   const result=await recoverDevice(f.store,{...allocator,list:async()=>[selected]},pending.id);
+   if(mode==='idle'||mode==='completed'){
+    assert.equal(result.released,true,platform+' '+mode);assert.equal((await f.store.get<any>('native-drivers',pending.sessionId!)).state,'closed');
+   }else{
+    assert.equal(result.released,false,platform+' '+mode);assert.ok(result.unresolved.some(reason=>reason.includes(mode==='active'?'in flight':mode==='uncertain'?'unknown':'unconfirmed')));
+    await assert.rejects(new DeviceLock().acquire(f.store,device.id),/retained/);
+   }
+  }finally{await f.close();}
+ }
+});
+
+await test('default Android cold recovery closes only its session-bound forward before releasing its parent driver',async()=>{
+ const f=await workspace();try{
+  await departedLocalDriver(f.root,'android','forward');const owner=(await recoveryStatus(f.store)).devices[0]!,journal=await f.store.get<any>('native-drivers',owner.sessionId!);assert.equal(journal.children.length,1);
+  const resource=(await f.store.get<any>('device-sessions',owner.sessionId!)).resources.find((r:any)=>r.name.startsWith('android-forward:'));assert.equal(resource.parent,'driver');
+  let route=JSON.parse(await readFile(f.store.file('forward.json'),'utf8')),removes=0;
+  const transport:ProxyTransport={shell:async()=>{throw Error('No Helper idle heuristic permitted');},adb:async args=>{if(args[1]==='--list')return Buffer.from(route?`${device.id} ${route.local} ${route.remote}\n`:'');if(args[1]==='--remove'){assert.equal(args[2],route.local);removes++;route=undefined;return Buffer.alloc(0);}throw Error('Unexpected bridge mutation');}};
+  const result=await recoverDevice(f.store,allocator,owner.id,transport);assert.equal(result.released,true);assert.equal(removes,1);assert.equal((await f.store.get<any>('android-forward-resources',resource.reference)).state,'closed');assert.equal((await f.store.get<any>('native-drivers',owner.sessionId!)).state,'closed');
+ }finally{await f.close();}
+});
+
+
+await test('Harmony cold artifact cleanup verifies its precise paths, retries bridge failure, then releases the proven idle driver',async()=>{
+ const {HarmonyArtifactCapture}=await import('@vela/device/integration'),f=await workspace();try{
+  const selected=await departedLocalDriver(f.root,'harmony','artifacts'),owner=(await recoveryStatus(f.store)).devices[0]!,journal=await f.store.get<any>('native-drivers',owner.sessionId!),child=journal.children[0];assert.ok(child.name.startsWith('harmony-artifacts:'));
+  const record=await f.store.get<any>('harmony-artifacts',child.reference),scope={store:f.store,sessionId:owner.sessionId!,deviceId:selected.id},calls:string[][]=[];let fail=true;
+  const shell=async(_serial:string,args:string[])=>{calls.push(args);if(fail)throw Error('Bridge unavailable');return args[0]==='rm'?'':'VELA_ARTIFACTS_ABSENT';};
+  await assert.rejects(HarmonyArtifactCapture.restoreAbandoned(selected.id,child.reference,scope,owner.ownerPid!,shell),/Bridge unavailable/);assert.equal((await f.store.get<any>('harmony-artifacts',child.reference)).state,'open');fail=false;
+  assert.equal(await HarmonyArtifactCapture.restoreAbandoned(selected.id,child.reference,scope,owner.ownerPid!,shell),true);assert.deepEqual(calls[1],['rm','-f','/data/local/tmp/vela-'+record.id+'.json','/data/local/tmp/vela-'+record.id+'.png']);await assert.rejects(readFile(path.join(record.localDirectory,'capture.json')),{code:'ENOENT'});
+  const result=await recoverDevice(f.store,{...allocator,list:async()=>[selected]},owner.id);assert.equal(result.released,true);assert.equal((await f.store.get<any>('native-drivers',owner.sessionId!)).state,'closed');
+ }finally{await f.close();}
 });

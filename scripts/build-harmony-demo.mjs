@@ -52,7 +52,7 @@ const hap = path.join(output, selected);
 if (values.install) {
   if (!values.device) throw new Error('Harmony Demo install requires --device SERIAL');
   if (!signed.length) throw new Error('Physical Harmony installation requires a signed HAP');
-  const hdc = process.env.VELA_HDC_PATH ?? '/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc';
+  const hdc = process.env.HDC_HOME ? path.join(process.env.HDC_HOME, process.platform === 'win32' ? 'hdc.exe' : 'hdc') : 'hdc';
   await execFile(hdc, ['-t', values.device, 'install', '-r', hap], {timeout: 120000, maxBuffer: 4 * 1024 * 1024});
 }
 console.log(JSON.stringify({hap, bundleId, signed: signed.length > 0, device: values.device, installed: values.install === true}, null, 2));

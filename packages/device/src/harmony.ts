@@ -29,15 +29,15 @@ export function harmonyTree(raw:any,unfiltered?:unknown){
  const windows=(raw.children??[]).filter((n:any)=>bool(n.attributes?.focused)&&n.attributes?.bundleName);
  const apps=[...new Set<string>(windows.map((n:any)=>n.attributes.bundleName))];if(apps.length!==1)throw new ObservationUnavailableError('UiTest foreground window is missing or ambiguous');
  const elements:Element[]=[];let complete=true;
- function visit(n:any,parentId?:string,packageName='',depth=0,drawingOrder=0){
+ function visit(n:any,parentId?:string,packageName='',depth=0,drawingOrder=0,inheritedPassword=false){
   if(depth>128||elements.length>=12000){complete=false;return;}if(!n||typeof n!=='object'){complete=false;return;}
-  const a=n.attributes??{},rect=bounds(a.bounds);packageName=a.bundleName||packageName;let parent=parentId;
+  const a=n.attributes??{},rect=bounds(a.bounds),password=inheritedPassword||optionalBool(a.password)===true||optionalBool(a.isPassword)===true;packageName=a.bundleName||packageName;let parent=parentId;
   if(!rect||rect[2]<rect[0]||rect[3]<rect[1]||n.children!==undefined&&!Array.isArray(n.children)){complete=false;return;}
   if(rect){
-   parent=String(elements.length);const password=optionalBool(a.password)===true||optionalBool(a.isPassword)===true,type=String(a.type??''),editable=optionalBool(a.editable??a.isEditable);
+   parent=String(elements.length);const type=String(a.type??''),editable=optionalBool(a.editable??a.isEditable);
    const windowId=Number(a.hostWindowId),zIndex=Number(a.zIndex);
    elements.push({id:parent,parentId,nativeId:a.hashcode||a.hierarchy,packageName,className:type,resourceId:a.id??'',text:password?'':typeof a.text==='string'?a.text:'',textAvailable:!password&&typeof a.text==='string',description:password?'':String(a.description??''),password,role:roleFor('harmony',type),bounds:rect,rawBounds:bounds(a.origBounds),visible:a.visible===undefined?undefined:bool(a.visible),enabled:a.enabled===undefined?undefined:bool(a.enabled),focused:bool(a.focused),checked:a.checked===undefined?undefined:bool(a.checked),selected:a.selected===undefined?undefined:bool(a.selected),editable,clickable:bool(a.clickable),scrollable:bool(a.scrollable),drawingOrder,...(Number.isFinite(windowId)&&a.hostWindowId!==undefined?{windowId}:{}),...(Number.isFinite(zIndex)&&a.zIndex!==undefined?{zIndex}:{})});  }
-  for(const [index,child] of (n.children??[]).entries())visit(child,parent,packageName,depth+1,index);
+  for(const [index,child] of (n.children??[]).entries())visit(child,parent,packageName,depth+1,index,password);
  }
  // Default UiTest dumps filter invisible nodes. Only the explicitly unfiltered
  // window list, bracketed by matching foreground/viewport reads, proves its scope.
@@ -64,7 +64,7 @@ export class HarmonyDriver implements Driver {
  private control:HarmonyControl;private frameSources=new FrameSourcePool();private screenshotFrames?:Promise<DeviceFrameSource>;
  private webviews:HarmonyWebViews;
  constructor(readonly device:Device,private controlFactory:(device:Device)=>HarmonyControl=defaultHarmonyControl,private ownership?:DeviceOwnership){
-  this.control=controlFactory(device);
+  this.control=controlFactory===defaultHarmonyControl?new HarmonyCliControl(device.id,undefined,undefined,ownership):controlFactory(device);
   this.webviews=new HarmonyWebViews(device.id,ownership);
  }
  async webview(appId:string,action:WebViewAction){if((action.type==='click'||action.type==='fill')&&(await this.foreground()).appId!==appId)throw new ActionRejectedError('Selected App is no longer foreground; no input dispatched');return this.webviews.execute(appId,action);}
@@ -72,7 +72,7 @@ export class HarmonyDriver implements Driver {
  openTunnel(hostPort:number,devicePort:number){return DeviceTunnel.open(this.device,hostPort,devicePort,this.ownership);}
  async foreground(){await this.control.ready();return{appId:harmonyTree(await this.control.tree()).appId};}
  async close(){const errors:unknown[]=[];try{await this.frameSources.close();this.screenshotFrames=undefined;}catch(error){errors.push(error);}try{await this.webviews.close();}catch(error){errors.push(error);}try{await this.control.close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Harmony driver cleanup failed');}
- async reconnect(appId:string){await this.close();this.control=this.controlFactory(this.device);this.webviews=new HarmonyWebViews(this.device.id,this.ownership);await this.launch(appId);}
+ async reconnect(appId:string){await this.close();this.control=this.controlFactory===defaultHarmonyControl?new HarmonyCliControl(this.device.id,undefined,undefined,this.ownership):this.controlFactory(this.device);this.webviews=new HarmonyWebViews(this.device.id,this.ownership);await this.launch(appId);}
  private shell(args:string[],timeout?:number){return harmonyShell(this.device.id,args,timeout);}
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
   const options=AppLogRequest.parse(input),budget=new AppLogBudget(options.timeoutMs,signal),shell=(args:string[],timeout?:number)=>budget.read(ms=>this.shell(args,ms),timeout);
@@ -167,6 +167,7 @@ export class HarmonyDriver implements Driver {
  }
  async act(input:Action,observed:Observation){
   let action=ActionSchema.parse(input);
+  if(action.type==='open_url'&&action.androidActivity!==undefined)throw new ActionRejectedError('androidActivity is only supported on Android');
   if(action.type==='observe')return;
   if(action.type==='wait'){const milliseconds=action.milliseconds;await new Promise(r=>setTimeout(r,milliseconds));return;}
   if(action.observationId!==observed.id||observed.deviceId!==this.device.id||Date.now()-Date.parse(observed.at)>30000)throw new ActionRejectedError('Stale or foreign observation');

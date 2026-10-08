@@ -3,7 +3,7 @@ import {DeviceOperationSchema,systemOperations} from '@vela/device/integration';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
-import {ActionSchema, CheckSchema, ExplorationInputSchema, InspectorCommandSchema, ProjectSchema, TestRequestInputSchema,runConfig} from '@vela/wright';
+import {ActionSchema, CheckSchema, ExplorationInputSchema, InspectorCommandSchema, ProjectInputSchema, TestRequestInputSchema,runConfig} from '@vela/wright';
 import path from 'node:path';
 import {operationError} from './errors.js';
 import {applicationOperations} from '@vela/device/integration';
@@ -11,12 +11,11 @@ import {mcpResult} from './mcp-output.js';
 import {connectWorkspace} from './workspace-connection.js';
 import type {RemoteWorkspaceOptions} from './remote-workspace.js';
 
-const ProjectInputSchema = ProjectSchema.omit({updatedAt: true});
 const RunInput=RunInputSchema.shape;
 
 export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
   const connection = await connectWorkspace(root,remote);
-  const server = new McpServer({name: 'vela', version: '1.0.0'});
+  const server = new McpServer({name: 'vela-runtime', version: '1.0.0'});
   let closing: Promise<void> | undefined;
   const close = () => closing ??= connection.close();
   server.server.onclose = () => { void close(); };
@@ -59,9 +58,14 @@ export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
   tool('vela_state', 'Read Vela projects, intelligent explorations, plans, attempts, reports, active operations and debug sessions.', {}, () => connection.call('workspace.state'), {readOnly: true});
   tool('vela_profiles', 'List installed Vela test profiles.', {}, () => connection.call('profile.list'), {readOnly: true});
   tool('vela_projects', 'List configured intelligent mobile test projects.', {}, () => connection.call('project.list'), {readOnly: true});
+  tool('vela_project_save','Save project settings for future plans and explorations. Existing plans retain their frozen settings.',ProjectInputSchema.shape,input=>connection.call('project.save',input));
+  tool('vela_suites','Read persisted code-suite results, including every target and retry.',{id:z.string().optional()},input=>connection.call(input.id?'suite.get':'suite.list',input.id?{id:input.id}:{}),{readOnly:true});
+  tool('vela_recordings','Read durable Inspector recordings after their device sessions close.',{id:z.string().optional()},input=>connection.call(input.id?'recording.get':'recording.list',input.id?{id:input.id}:{}),{readOnly:true});
+  tool('vela_recording_run','Run a saved recording with explicit expectations through the standard code-suite execution engine.',{id:z.string().min(1),deviceId:z.string().min(1),project:ProjectInputSchema},input=>connection.call('recording.run',input),{openWorld:true});
+  tool('vela_export_report','Export a report, evidence files and integrity manifest into a new directory on the owning host.',{id:z.string().min(1),directory:z.string().min(1)},input=>connection.call('report.export',input));
   tool('vela_scenarios', 'List immutable network fixture scenarios.', {}, () => connection.call('scenario.list'), {readOnly: true});
   tool('vela_test','Collect and run VelaWright code tests through the same Service, Device and evidence engine.',{
-    agentCache:z.enum(['strict','fallback','off']).optional(),config:z.string().default('vela.config.ts'),grep:z.string().optional(),tags:z.array(z.string()).optional(),shard:z.object({index:z.number().int().positive(),total:z.number().int().positive()}).optional(),variables:z.record(z.string(),z.string()).optional(),
+    agentCache:z.enum(['strict','fallback','semantic','off']).optional(),config:z.string().default('vela.config.ts'),grep:z.string().optional(),tags:z.array(z.string()).optional(),shard:z.object({index:z.number().int().positive(),total:z.number().int().positive()}).optional(),variables:z.record(z.string(),z.string()).optional(),
   },input=>connection.call('suite.execute',{config:remote?input.config:path.resolve(input.config),selection:{agentCache:input.agentCache,grep:input.grep,tags:input.tags,shard:input.shard,variables:input.variables}}),{openWorld:true});
   tool('vela_plan', 'Create a reviewed, immutable TestPlan from an explicit project and request. Supplied source paths are imported as evidence.', {
     project: ProjectInputSchema.optional(),
@@ -87,7 +91,7 @@ export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
     baselineReportId: z.string().min(1),
   }, input => connection.call('regress.execute', input), {openWorld: true});
   tool('vela_cleanup','Retry live cleanup or reconcile an abandoned device owner from pendingRecovery. released is false while any resource cleanup remains unconfirmed.',{id:z.string().min(1)},input=>connection.call('cleanup.retry',input));
-  tool('vela_cancel','Request cancellation of an active run, suite, or exploration. In-flight device work is allowed to settle before cleanup; no action is replayed.',{id:z.string().min(1)},input=>connection.call('operation.cancel',input));
+  tool('vela_cancel','Request cancellation of an active planning, run, suite, or exploration. In-flight device work is allowed to settle before cleanup; no action is replayed.',{id:z.string().min(1)},input=>connection.call('operation.cancel',input));
   tool('vela_report', 'Read a report, or its linked action/observation/assertion evidence timeline.', {id: z.string().min(1),trace:z.boolean().default(false)}, input => connection.call(input.trace?'report.trace':'report.get', {id:input.id}), {readOnly: true});
   tool('vela_inspect','Inspect one live App, select semantic elements, execute guarded actions, and generate a VelaWright test through the same device lease.',{
     operation:z.enum(['start','observe','act','close']),sessionId:z.string().optional(),deviceId:z.string().optional(),appId:z.string().optional(),restartApp:z.boolean().optional(),title:z.string().optional(),command:InspectorCommandSchema.optional(),

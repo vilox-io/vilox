@@ -15,7 +15,7 @@ flowchart TB
   Product --> Wright
   Product -. "composition · doctor" .-> Device
   Product --> Network
-  Product --> Profile
+  Product -. "explicit optional distribution" .-> Profile
   Wright --> Device
   Profile --> Wright
   Profile -. "implements ProtocolProfile" .-> Network
@@ -27,8 +27,12 @@ flowchart TB
 - 测试作者只使用 Wright。Wright 只知道通用测试合同、Device 合同和
   `TestProfile` 接口，不知道 Bilibili、SQLite、Electron 或模型供应商。
 - Device 不知道 Wright、Network、Profile 和业务规则。
-- Network 核心不知道 Bilibili；二进制入口把可用 `ProtocolProfile` 注册进去，激活时按 `profileId` 选择。
+- Network 核心不知道 Bilibili；Core 二进制不导入业务 provider，显式业务构建才注册对应 `ProtocolProfile`，激活时按 `profileId` 选择。
 - Bilibili Profile 依赖 Wright 的公开合同，不反向依赖 Product 源码。
+
+界面命名与代码分层分开：产品/插件显示为 **Vela**，MCP 服务显示为
+**Vela Runtime**，工作流 Skill 显示为 **Vela Testing**（`$vela-testing`）。
+这些名称不引入第二套执行器；三者仍连接同一个 Service 与领域合同。
 
 ## `@vela/wright`：唯一智能测试引擎
 
@@ -72,16 +76,22 @@ Device 的共享几何区分布局范围与独立触摸区域：点击、长按�
 
 代码位于 `packages/wright/src/`：
 
+- `project.ts`：浏览器可安全导入的 Project / Model DTO、输入 schema 与配置快照；不加载执行器。
 - `contracts.ts`：当前领域对象和跨层 schema。
 - `intelligence.ts`：探索与冻结。
-- `runtime.ts`：规划、执行、证据和报告。
+- `runtime.ts`：公开执行 façade；只重导出同一条执行链，不创建第二套运行时。
+- `planning.ts` / `goal-plan.ts`：冻结计划、子目标与检查点修订。
+- `case-executor.ts` / `run-coordinator.ts`：用例执行与整次运行的资源调度。
+- `runtime-ports.ts` / `traffic.ts`：执行端口及网络检查作用域。
+- `evidence.ts` / `reporting.ts`：证据收集与报告汇总。
 - `profile.ts`：Profile 端口与无业务依赖的 Core policy。
 - `verdict.ts`：通用确定性判定。
 - `scenarios.ts`：通用 Scenario 和 JSON/PB Patch 合同。
 - `model.ts`：规划、探索与结果复核端口；`observation.ts` 统一模型观察投影。
 - `locator.ts`：Locator 代数、auto-wait 和稳定 Locator 建议。
 - `inspector.ts`：Inspector 命令与 VelaWright 代码生成。
-- `agent.ts`：语义轨迹身份、缓存和 replay 合同。
+- `agent.ts` / `agent-replay.ts`：轨迹身份、缓存与显式 semantic replay 合同。
+- `model-context.ts`：有界模型上下文、已完成动作账本与近期观察。
 - `timeline.ts`：三端 FrameSource 的有界采样、时间和关闭合同。
 - `authoring/`：测试 DSL、配置、runner 和 reporters；`value-expect.ts` 在源码 Worker 内执行通用值比较，宿主记录结果并汇总 verdict。
 
@@ -132,6 +142,12 @@ Fixture 只读取项目显式指定的目录。Desktop 和 CLI 共用包内原�
 
 Agent 回放的 App 身份必须含 `contentIdentity`。Android 核对完整安装 APK 集（包括 split APK）；iOS 模拟器核对整个安装 bundle，覆盖 debug dylib、framework 和资源。缺少可验证的内容身份时，严格回放拒绝，普通执行仍可用。当前 HarmonyOS 与 iOS 真机只能提供元数据，不能据此启用跨运行缓存。
 
+`agentCache: "semantic"` 是显式选择的回放策略，不改变 strict 的匹配规则。
+它从完整 App 树记录唯一 Locator、祖先身份及动作前后可观察的语义变化，
+可容忍无关布局和元素临时 ID 变化。缺少可核对结果、树不完整或定位歧义时
+不能生成 semantic 记录；已执行动作的后置结果不匹配时立即停止，不调用
+模型重新派发该动作。semantic 并不等于对任意动态页面保证回放成功。
+
 代码位于 `packages/device/src/`。平台原生源码和构建脚本分别位于 `android-helper/`、`agents/android/`、`vendor/WebDriverAgent/`、`scripts/`。
 
 ## Vela Network：通用网络引擎
@@ -143,7 +159,7 @@ Agent 回放的 App 身份必须含 `contentIdentity`。Android 核对完整安�
 - descriptor 加载、请求身份匹配、完整流量归档；
 - TLS 拦截失败诊断和有界资源控制。
 
-`network.ProtocolProfile` 是业务扩展端口，拥有 Header metadata、业务 rule mode、业务 Patch Guard 和请求匹配。`network/providers/bilibili/` 实现 Bilibili 协议；Network Core 源文件中没有 Bilibili endpoint、Header 或广告字段。
+`network.ProtocolProfile` 是业务扩展端口，拥有 Header metadata、业务 rule mode、业务 Patch Guard 和请求匹配。Capture 与 Mock 共用 schema/profile 初始化，JSON/PB 替换响应都会关闭原始 Body。`network/providers/bilibili/` 实现 Bilibili 协议；Network Core 源文件中没有 Bilibili endpoint、Header 或广告字段。
 
 Product 层的 `GoTrafficProvider` 拥有 Network 子进程、Android 自动系统代理租约或三端显式 `Project.networkRoute`，并在激活 Scene 时传入 Project 的 `profileId`。Wright 的 `trafficFactory` 根据设备与路由返回 provider 或明确不可用；FixtureCompiler 不按平台拒绝 Scene。代码 `network` fixture 复用同一 case scope 和 VerdictEngine，不建立第二套协议 runner。
 
@@ -160,24 +176,41 @@ Product 层的 `GoTrafficProvider` 拥有 Network 子进程、Android 自动系�
 - Bilibili `TestProfile` 的规划提示、Case/Scenario 校验和业务 verdict。
 
 Wright Core 和 Network Core 都不会硬编码这些内容。Product 的 `profiles.ts`
-只注册已安装的可选 Profile，`service.ts` 只负责把扩展能力接到产品操作。
+读取发行包 `velaProfiles` 中显式声明的可选 Profile 工厂；模块路径与 realpath
+必须留在该产品包中，工厂返回的 Profile ID 必须匹配声明。只有声明的直接
+可选依赖未安装才可忽略，插件内部依赖或初始化错误正常失败。
+`service.ts` 负责把扩展能力接到产品操作，不猜测外部工具安装路径。
 
 ## Product 组合层
 
 | 路径 | 内容 |
 | --- | --- |
 | `src/service.ts` | Desktop、CLI、MCP 的唯一应用入口 |
-| `src/model.ts` / `src/model-transport.ts` | 模型角色组合与 OpenAI Responses、OpenAI 兼容 Chat、Anthropic Messages、Gemini 协议适配 |
+| `src/model.ts` / `src/model-transport.ts` | 角色组合、领域校验与主用 OpenAI Responses / Chat、Anthropic Messages 格式适配 |
+| `src/model-budget.ts` / `src/model-adapters/` | 跨角色预算账本与可选专用动作协议 |
 | `src/profiles.ts` | Profile 注册和选择 |
 | `src/traffic-provider.ts` | Wright `TrafficProvider` 到 Go Network 的适配 |
 | `src/store.ts` | 当前 SQLite records/events 与 artifact 文件 |
 | `src/network.ts` | Network 子进程生命周期和管理 API |
 | `src/workbench-cli.ts` | CLI 命令 |
-| `src/mcp.ts` | 19 个 MCP 产品工具 |
-| `web/src/main.tsx` | Desktop 工作台 |
+| `src/mcp.ts` | MCP 产品工具，共用 Service 合同与原生图片返回 |
+| `web/src/main.tsx` / `model-settings.tsx` / `operations.tsx` / `suite-results.tsx` | Desktop 工作台、模型设置、运行与清理状态、套件结果 |
 | `electron/` | Desktop 主进程和安全桥接 |
 
 Desktop、CLI 和 MCP 先通过 workspace lease 找到同一个 Service owner。所有入口使用同一合同和 Store，不复制 Wright 逻辑。
+
+Project 编辑输入采用 `ProjectInputSchema`，持久化对象另含 `updatedAt`；Web
+使用 `@vela/wright/project` 导出。规划、运行和探索复制并冻结当次配置，模型、
+平台和网络资源从该快照构建；保存设置不会改变已存在计划或正在执行的目标。
+Inspector 录制结果独立于设备会话持久化，关闭后仍可重开、导出或经标准 suite
+运行。suite 聚合结果保留目标、重试与报告，Service 重启只在精确核对原宿主
+已退出后把 running 标为 interrupted；未知或仍存活的宿主不被接管。
+
+分发由 `scripts/pack-product.mjs` 在私有 staging 中生成。默认 Core 只有
+Device、Wright、Workbench 三包，不含 Bilibili adapter、业务文档/Skill 引用、
+业务包或 Network provider；`--profile bilibili` 显式选择四包及对应 Go build tag。
+Desktop 和 npm 包共用同一份 staging manifest，避免桌面打包重新带回源码工作区
+的全部可选依赖。产品提供本地设备和可信自有宿主，云设备不在当前范围。
 
 ## 开源能力吸收
 
@@ -221,19 +254,60 @@ Vela 的产品入口保持 `@vela/wright`；不照搬上游包布局，不把多
 
 资源恢复按清理证据推进，不续跑中断用例。`DeviceLock` 同时核对设备、工作空间、进程退出和 session ID；活进程、PID 无法确认退出、归属不符均拒绝接管。代理在 ADB 分配反向端口前保存 allocating 意图；端口结果未落盘时保留未知状态，不枚举后猜一个端口删除。恢复设置前与删除映射前分别核对端口元组，发现他人替换时保留现状。
 
-`DeviceSession` 在资源使用前保存清理清单，成功关闭一项才移除该项；录像清理在启动前登记。Network Worker 已停止的证据与代理已恢复的证据分别记录。恢复时只有资源清单为空，或剩余 network 项能同时证明子进程已关闭和代理已恢复，才释放机器级锁；`released:false` 与 `unresolved` 明确表示设备仍不可复用。
+`DeviceSession` 在资源使用前保存清理清单，成功关闭一项才移除该项；录像清理在启动前登记。Network Worker 已停止的证据与代理已恢复的证据分别记录。恢复按资源类型验证同一 session/device 的身份、子资源和完成记录，所有剩余资源都被确认关闭后才释放机器级锁；`released:false` 与 `unresolved` 明确表示设备仍不可复用。
 
-`OwnedNativeProcess` 在 spawn 前保存意图，记录 session、设备、宿主 PID 与实际 child PID；正常关闭等待 child 的 close 事件，并持久化完成证据。父资源先完成自己的收尾，底层子进程保留清理随后兜底执行；未确认 close 不释放租约。WDA、iproxy、Android 录像/日志进程与 FFmpeg 编码器使用这一合同。
+`OwnedNativeProcess` 在 spawn 前保存意图，记录 session、设备、宿主 PID 与实际 child PID；正常关闭等待 child 的 close 事件，并持久化完成证据。父资源先完成自己的收尾，底层子进程保留清理随后兜底执行；未确认 close 不释放租约。WDA、iproxy、Android 录像/日志进程、FFmpeg 编码器与 Network Worker 使用这一合同。
+Network 在 spawn 前持久化意图，以私有 token/身份回执核对认证恢复端口，
+父进程 stdin EOF 触发收尾；冷恢复不会直接向磁盘保存的 PID 发送终止信号。
+独立证书/Profile 操作的 Network Worker 同样归 Service 所有，失败清理留档。
 
 iOS WDA 冷恢复使用保存的单次认证 endpoint 请求 shutdown，并确认记录中的原生进程已经退出；不会根据磁盘中的 PID 发送信号。模拟器已验证 SIGKILL → 保留锁 → 认证 shutdown → 释放 → 重开。物理机 iproxy 若仍存活，继续保留未解决状态。Android 原生 MP4 录像保留设备时间戳，按命令的 180 秒上限自动续段并报告间隙；模拟器媒体 PTS 时长不保证与主机墙钟相同。已移除原始 H.264 重封装与独立 simctl 录像链路。
 
+`OwnedDeviceAcquisition` 在调用方超时/取消后继续拥有真实获取过程；晚到的
+Driver 仍须清理。DevicePool 排空已经开始的原生获取，再处理未交接的租约，
+不会用提前 rejected 的包装 Promise 冒充获取已经结束。仅明确声明 lease-only
+获取的 allocator 可使用获取前保存的空 session 意图证明未创建 Driver。
+
+默认 Android/Harmony Driver 记录正在执行的方法、未知结果、后台录像和真实
+子资源。原宿主已退出、无在途/未知工作且所有子资源已关闭时，可以确认完成
+冷恢复；自定义 Driver 没有这些证据时保持 unresolved。Android forward 仅按
+已记录的端口元组删除，Harmony 只清理已归属的资源路径。活跃或未知原生调用
+不会因主机进程消失而被推断完成。
+
 当前不会自动杀掉归属不明的 WDA/录像/网络进程，也不会把一个新 Driver 的 close 当作旧 Driver 已关闭。仍活动的 Driver、未知子进程终止、未知端口分配、恢复流程本身中途死亡留下的 guard、损坏或缺失的清单，都会保留阻止状态，需要后续平台级核验。仅用于保护原子归属记录更新的短期 mutex 与设备资源租约区分处理。
 
-fixture 属于 Wright 作者运行时，Device 不拥有业务 fixture。每次尝试建立独立依赖图，先校验再建立，`await use` 将生命周期贯穿 hooks/body/teardown。默认用户 teardown 预算 5 秒；它独立于 case 执行预算和宿主原生 cleanup 预算。Worker 负责用户代码清理，Service 负责原生资源；报告不混同两者，未知代码清理会停止后续用例和重试。
+fixture 属于 Wright 作者运行时，Device 不拥有业务 fixture。每次尝试建立独立依赖图，先校验再建立，`await use` 将生命周期贯穿 hooks/body/teardown。suite fixture 可按需建立，但依赖解析持续引用当前 worker fixture 注册表，不能冻结为早期用例的局部依赖集合。默认用户 teardown 预算 5 秒；它独立于 case 执行预算和宿主原生 cleanup 预算。Worker 负责用户代码清理，Service 负责原生资源；报告不混同两者，未知代码清理会停止后续用例和重试。
 
 观察投影对节点、字段和总体积设界限，并将截断标成不完整证据。独立 `ObservationReviewer` 只收到预声明期望、App 身份和当前观察，没有 actor 历史或动作权限。模型结论只用于显式 visual 检查，并记录模型方法、观察 ID、解释和用量。它不改写网络/业务规则，也不能把探索 done 变成通过。
 
-Responses 适配器将截图放入 `input_image`；显式 openai-chat 适配器使用 Chat 文本/图片消息并转换严格 JSON schema 的包装，视觉输出可选择纯文本。Qwen 的 thinking/high-resolution 请求只走声明的 Chat 端口，不按模型名猜测参数，也不把 OpenAI reasoningEffort 翻译成其他供应商的 thinking。规划与动作使用 JSON mode，再用领域 Zod 合同完整校验。递归 Locator、可选字段和任意业务 JSON 不直接冒充供应商严格结构化 schema；简单复核结果使用独立的严格结构化 schema。协议依据：[图像输入](https://developers.openai.com/api/docs/guides/images-vision)、[结构化输出约束](https://developers.openai.com/api/docs/guides/structured-outputs)。供应商不支持所需输入/输出协议时明确失败，不静默切换。
+GPT / Claude 是默认多模态路线：一个 `Project.model` 可以供全部角色使用，
+`modelRoles` 只覆盖显式配置的角色。Responses 用 `input_image`，OpenAI 兼容
+Chat 用 `image_url`，Anthropic Messages 用原生 base64 image。Anthropic 默认
+`x-api-key`，兼容网关的 Bearer 认证必须显式选择。供应商模型 ID、API 根路径与
+凭据环境变量由 Project 声明，不读取其他工具账号，也不以模型名称猜测协议。
+
+规划、动作和复核输出在供应商适用的格式中请求，再以领域 Zod 合同完整校验；
+递归 Locator、可选字段和任意业务 JSON 不冒充供应商严格结构化 schema。
+供应商协议、输出解析及 schema 失败返回稳定诊断，不透传带凭据的原始响应或
+未知字段名。协议依据：[图像输入](https://developers.openai.com/api/docs/guides/images-vision)、
+[结构化输出约束](https://developers.openai.com/api/docs/guides/structured-outputs)。
+不支持所需图片/输出协议时明确失败，不静默切换。
+
+UI-TARS / AutoGLM 动作语法和 Qwen / Doubao grounding 是可选适配器。
+它们显式声明格式、坐标范围、缩放/补边和供应商参数，不改变 Wright 的动作、
+断言、unknown 或资源所有权语义。普通 GPT / Claude 不需要这些适配器；
+专用动作语法由有限 parser 解析，绝不执行模型返回的代码。
+
+每次规划/探索/运行创建一个共享 `ModelBudgetLedger`，在实际 HTTP 前对最终
+请求同步预留输入、图片、最大输出与费用，避免并发角色重复花费同一余额。
+文本按保守字节上界准入，不能冒充实测 token；图片限额和费用需要用户明确
+提供图片上界与价格。未知/部分用量保留预留，后续账本不能把它算作零；已知
+用量超出限额会阻止继续调用和派发该回答。报告区分实测、估算、不完整及未知，
+累计 budget 与单次 unsettled reservation 分开记录，避免重复累计。
+
+上下文压缩保留全部已完成动作账本与近期观察，子目标修订保留初始成功条件
+及已完成前缀。planned Agent 的最终 goal 由独立 reviewer 检查；普通探索的
+`done` 只完成轨迹，仍需人工检查与冻结期望才能形成回归用例。
 
 对照能力、剩余平台限制与验证证据统一记录于 [PRODUCT.md](PRODUCT.md#底座对照差距与完成条件2026-10-07) 与 DEVELOPMENT.md；本文件说明实际代码边界。
 
@@ -243,9 +317,11 @@ Responses 适配器将截图放入 `input_image`；显式 openai-chat 适配器�
 
 `DevicePool` 持有原生租约，`DeviceReservation` 明确交接给 `DeviceSession`。未交接的 reservation 可被 suite 释放；已经交接而清理失败的租约只能由其 owner 处理，suite 的 finally 不能越权解锁。
 
-`src/model-transport.ts` 只处理供应商 HTTP、原生图片与完成性；`src/model.ts` 共用规划/执行/复核/查询提示及领域校验，再按 planner、actor、reviewer、insight 角色组合模型。Wright 的 model port 不依赖 OpenAI/Anthropic/Gemini。结构化 query 的 JSON Schema 发送给模型，原始 Zod schema 留在代码 Worker 做最终解析。`reasoningEffort` 仅传给 Responses，其它协议明确拒绝，不做未经证实的思考等级映射。
+`src/model-transport.ts` 只处理供应商 HTTP、原生图片与完成性；`src/model.ts` 共用规划/执行/复核/查询提示及领域校验，再按 planner、actor、reviewer、insight 角色组合模型。Wright 的 model port 不依赖模型供应商。结构化 query 的 JSON Schema 发送给模型，原始 Zod schema 留在代码 Worker 做最终解析。`reasoningEffort` 仅传给 Responses，其它协议明确拒绝，不做未经证实的思考等级映射。
 
 `src/report-trace.ts` 从同一次 attempt / evidence 组装引用；`report-export.ts` 复制已拥有的证据并生成离线 HTML、JSON 与 hash 清单。导出目录必须不存在，避免覆盖旧证据。`authoring/evaluation.ts` 独立比较预声明 ground truth；不会把模型自述、低测试数量或单轮通过当成竞争力证据。
+
+断言的截止时间从第一次观察前开始，首次读取和后续等待都占用同一个预算；截止后取得的成功观察不能把超时改成通过。
 
 通用值断言由已绑定源码的 Worker 计算，`assertValue` 端口只对代码测试开放。宿主保存 `authored_assertion → check_completed` 与最终结果；这类证据表示测试代码比较，不冒充设备观察或模型独立判定。`expect.soft` 允许继续执行但不能抹去失败。`expect.poll` 共享 case 时限，回调中的设备动作和有副作用的系统操作被拒绝；未 await 的断言仍纳入用例生命周期。
 
@@ -275,4 +351,4 @@ Android 剪贴板必须显式选择临时 Helper 前台；Activity 销毁后才�
 
 Device 的 `environment.ts` 与 `diagnostics.ts` 提供可核验的原生事务和数据。RunCoordinator 在写环境前登记恢复，在 case 后按请求收集 App 诊断，报告时间线区分数据与 unavailable。设置恢复不完整会保留设备租约并降级运行结果；性能/崩溃数据不直接成为业务断言。
 
-远程 DeviceHost 由现有 `server.ts`/Service 拥有，不另建执行器或资源池。`remote-workspace.ts` 只负责认证、runtime 固定、单次请求和 artifact hash/size 校验；CLI 与 MCP 在远程宿主加载 config/App 路径，报告导出落在客户端。非 loopback 绑定必须有 TLS、显式 token 和 public URL；TLS 在取得 workspace 租约前验证。token 持有者是可信代码调用方，能在宿主执行测试；这不是不可信租户沙箱。关闭先停止准入，再取消/排空 Service，完成中的响应关闭 keepalive，最后释放服务租约。跨宿主 TLS 和云厂商 provisioning 不能由 loopback 验收推断。
+远程 DeviceHost 由现有 `server.ts`/Service 拥有，不另建执行器或资源池。`remote-workspace.ts` 只负责认证、runtime 固定、单次请求和 artifact hash/size 校验；CLI 与 MCP 在远程宿主加载 config/App 路径，报告导出落在客户端。非 loopback 绑定必须有 TLS、显式 token 和 public URL；TLS 在取得 workspace 租约前验证。token 持有者是可信代码调用方，能在宿主执行测试；这不是不可信租户沙箱。关闭先停止准入，再取消/排空 Service，完成中的响应关闭 keepalive，最后释放服务租约。跨宿主 TLS 不能由 loopback 验收推断；云设备和云厂商 provisioning 不在当前范围内。

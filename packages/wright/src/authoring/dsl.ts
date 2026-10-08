@@ -16,7 +16,7 @@ import {GroundedTargetSchema,type GroundedTarget} from '../grounding.js';
 
 export interface GroupOptions {timeoutMs?:number;retries?:number;mode?:'serial'|'parallel'}
 export interface TestOptions {timeoutMs?:number;retries?:number;fixtures?:string[];id?:string;tags?:string[];dependsOn?:string[];platform?:Project['platform'];profileData?:unknown;skip?:string;only?:boolean}
-export interface AgentOptions {strategy?:'direct'|'planned';allowUnchangedRepeat?:boolean;maxModelCalls?:number;constraints?:string[];maxDecisions?:number;cache?:'strict'|'fallback'|'off';tools?:readonly RegisteredAction<any,any>[]}
+export interface AgentOptions {strategy?:'direct'|'planned';allowUnchangedRepeat?:boolean;maxModelCalls?:number;constraints?:string[];maxDecisions?:number;cache?:'strict'|'fallback'|'semantic'|'off';tools?:readonly RegisteredAction<any,any>[]}
 export interface TestFixtures {workerInfo:WorkerInfo;screen:Screen;agent:AgentFixture;device:DeviceFixture;network:NetworkFixture;vars:Readonly<Record<string,string>>;signal:AbortSignal;testInfo:TestInfo}
 export type TestBody<Fixtures=TestFixtures>=(fixtures:Fixtures)=>void|Promise<void>;
 interface Hook {body:TestBody<any>;fixtures:FixtureRegistry}
@@ -155,6 +155,7 @@ export class SuiteLifecycle {
   const required=new Set<string>(),visited=new Set<string>();
   const visit=(name:string)=>{if(visited.has(name))return;visited.add(name);const fixture=definition.fixtures.get(name);if(!fixture)return;if(fixture.scope==='suite')required.add(name);for(const dep of fixture.deps)visit(dep);};
   for(const [name,fixture] of definition.fixtures)if(fixture.auto!==false)visit(name);for(const name of definition.requestedFixtures)visit(name);
+  resource.pool.supply(shared);
   resource.values=await resource.pool.setup([...required]);
   signal.throwIfAborted();if(this.closed)throw new Error('Suite setup was interrupted');
   const fixtures=new Proxy(Object.freeze({...resource.values,...shared,vars:Object.freeze({...variables}),workerInfo:workers.info}),{get:(target,key)=>{if(typeof key==='string'&&!Object.hasOwn(target,key))throw new Error(`Suite hooks cannot access test-scoped fixture ${key}`);return Reflect.get(target,key);}});
@@ -346,7 +347,7 @@ class NetworkFixture {
  expectCount(endpoint:string,count:number,operator:'equals'|'gte'|'lte'='equals'){return this.runtime.check({kind:'network_count',description:`Network count ${endpoint}`,target:endpoint,field:'',expected:count,direction:'response',operator,textSource:'either'});}
  expectMock(ruleId:string,count=1){return this.runtime.check({kind:'mock_hit',description:`Mock hit ${ruleId}`,target:ruleId,ruleId,field:'',expected:count,direction:'response',operator:'gte',textSource:'either'});}
 }
-class DeviceFixture{constructor(private runtime:TestRuntime){}background(milliseconds:number){return this.runtime.action('Background and resume App',{type:'background',milliseconds});}execute(request:BoundDeviceOperation){if(!this.runtime.deviceOperation)throw new Error('Native device operations are unavailable in this test host');return this.runtime.deviceOperation(request);}press(key:import('@vela/device/protocol').Key){return this.runtime.action('Press key',{type:'press',key});}openUrl(url:string){return this.runtime.action('Open URL',{type:'open_url',url});}back(){return this.runtime.action('Back',{type:'back'});}wait(milliseconds:number){return this.runtime.action('Wait',{type:'wait',milliseconds});}swipe(direction:'up'|'down'){return this.runtime.action(`Swipe ${direction}`,{type:'swipe',fromX:.5,fromY:direction==='up'?.75:.25,toX:.5,toY:direction==='up'?.25:.75,durationMs:350});}observe(){return this.runtime.observe({scope:'device'});}}
+class DeviceFixture{constructor(private runtime:TestRuntime){}background(milliseconds:number){return this.runtime.action('Background and resume App',{type:'background',milliseconds});}execute(request:BoundDeviceOperation){if(!this.runtime.deviceOperation)throw new Error('Native device operations are unavailable in this test host');return this.runtime.deviceOperation(request);}press(key:import('@vela/device/protocol').Key){return this.runtime.action('Press key',{type:'press',key});}openUrl(url:string,options:{androidActivity?:string}={}){return this.runtime.action('Open URL',{type:'open_url',url,...options});}back(){return this.runtime.action('Back',{type:'back'});}wait(milliseconds:number){return this.runtime.action('Wait',{type:'wait',milliseconds});}swipe(direction:'up'|'down'){return this.runtime.action(`Swipe ${direction}`,{type:'swipe',fromX:.5,fromY:direction==='up'?.75:.25,toX:.5,toY:direction==='up'?.25:.75,durationMs:350});}observe(){return this.runtime.observe({scope:'device'});}}
 interface ExpectOptions{timeoutMs?:number}
 class LocatorExpectation{
  constructor(private locator:Locator,private negated=false,private soft=false){}

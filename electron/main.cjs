@@ -25,7 +25,7 @@ ipcMain.handle('vela:choose-file', async (event, kind) => {
     ? [{name: 'Vela request', extensions: ['json']}]
     : kind === 'source'
       ? [{name: 'Requirements', extensions: ['xmind', 'xlsx', 'csv', 'docx', 'md', 'txt']}]
-      : undefined;
+      : kind === 'config' ? [{name:'Vela configuration',extensions:['ts','js','mjs']}] : undefined;
   if (!filters) throw new Error('Unsupported file type');
   const value = await dialog.showOpenDialog(window, {properties: ['openFile'], filters});
   return value.canceled ? null : value.filePaths[0];

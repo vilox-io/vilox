@@ -12,6 +12,9 @@ Vela product (Desktop / CLI / MCP / Store)
    └─ optional Profiles     product-specific planning and verdicts
 ```
 
+用户界面统一使用三层名称：**Vela** 是产品和插件，**Vela Runtime** 是 MCP
+执行服务，**Vela Testing** 是可调用的 `$vela-testing` 工作流 Skill。
+
 测试作者只需使用 `@vela/wright`。`@vela/device` 必须存在，但它是 Wright
 下面的设备底座；只有 Driver 或平台集成开发者才直接依赖它。Wright Core
 本身就能运行通用测试，不存在需要用户选择的“Generic Profile”。
@@ -59,16 +62,16 @@ npx --no-install vela test
 
 ## 快速开始
 
-交付包面向 macOS arm64，包含桌面 App、四个 npm 包、原生资源、许可证、
-SBOM、验收记录和 SHA-256 清单。解压桌面 zip 后将 `Vela.app` 放入
-Applications；CLI 和 MCP 可以独立安装在自己的测试项目中，无需源码仓库、
+交付包面向 macOS arm64。默认 Core 包含桌面 App、Device / Wright / Workbench
+三个 npm 包、原生资源、许可证、SBOM、验收记录和 SHA-256 清单。
+解压桌面 zip 后将 `Vela.app` 放入 Applications；CLI 和 MCP 可以独立安装在自己的测试项目中，无需源码仓库、
 内部工具或旧测试项目。在交付包目录执行：
 
 ```sh
 mkdir my-tests
 cd my-tests
 npm init -y
-npm install ../vela-device-1.0.0.tgz ../vela-wright-1.0.0.tgz ../vela-profile-bilibili-1.0.0.tgz ../vela-workbench-1.0.0.tgz
+npm install ../vela-device-1.0.0.tgz ../vela-wright-1.0.0.tgz ../vela-workbench-1.0.0.tgz
 npx --no-install vela doctor
 npx --no-install vela debug devices
 ```
@@ -95,9 +98,15 @@ npx --no-install vela setup ios --device YOUR_UDID --team YOUR_TEAM_ID
 自己的 App 应配置实际 App ID 和断言。自然语言规划/Agent 另需在 Project
 中显式配置模型及 `apiKeyEnv`，Vela 不读取其他工具的模型账号。
 
+Bilibili 业务扩展单独选择：发行方使用 `--profile bilibili` 生成包含第四个
+`@vela/profile-bilibili` 包、业务适配器和匹配 Network 二进制的交付包。使用者
+安装这套包后，为项目设置 `profileId: "bilibili"`；只把 Profile tarball 加到
+Core 安装中不会补齐产品适配器和网络扩展。通用测试不需要 Profile。
+
 MCP 客户端将 `command` 设为 `node`，`args` 设为安装后的绝对路径
 `/YOUR_PROJECT/node_modules/@vela/workbench/dist/cli.js` 和 `mcp`。
-项目 Skill 在同一包的 `skills/vela-verify`，不依赖旧插件或其他内部工具。
+该服务显示为 **Vela Runtime**。项目 Skill 在同一包的 `skills/vela-testing`，显示名为 **Vela Testing**，
+不依赖旧插件或其他内部工具。
 
 主要 CLI：
 
@@ -118,9 +127,9 @@ vela debug devices
 vela mcp
 ```
 
-Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP 当前暴露
-19 个产品工具，涵盖环境、设备、代码测试、检查器、Profile、规划、探索、
-冻结、执行、回归、报告和受约束调试。
+Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP 暴露
+产品工具，涵盖环境、设备、项目设置、代码测试、持久化套件结果与录制、
+Profile、规划、探索、冻结、执行、回归、报告、取消和清理。
 
 共享设备宿主可启动 `vela host --token-env VELA_DEVICE_HOST_TOKEN --port 4310`，
 凭据由调用方通过该环境变量提供（32–512 个可打印 ASCII 字符）。另一客户端
@@ -131,6 +140,36 @@ Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP �
 LAN/公网宿主必须显式指定 `--bind ADDRESS --public-url https://HOST:PORT --tls-key KEY --tls-cert CERT`；
 客户端使用正常证书信任链。token 持有者是可执行宿主测试代码的可信调用方，
 不适合作为不可信多租户沙箱。此入口复用原有租约、调度、取消与清理。
+
+## 模型配置
+
+GPT / Claude 的多模态能力是默认路线；不需要另装专用视觉 Agent。
+在桌面项目设置中选择 API 格式、模型 ID、Base URL 和凭据环境变量名。
+一个默认模型即可用于 planner / actor / reviewer / insight；需要时再单独覆盖角色。
+复核角色只获得期望和当前证据，不接收动作角色的历史或操作工具。
+
+| API 格式 | `model.provider` | 图片与凭据 |
+| --- | --- | --- |
+| OpenAI Responses | `openai` | 原生 `input_image`，Bearer 凭据 |
+| OpenAI Chat Completions | `openai-chat` | 原生 `image_url`，Bearer 凭据 |
+| Anthropic Messages | `anthropic` | 原生 base64 image；默认 `x-api-key`，兼容网关可显式选 `authentication: "bearer"` |
+
+`provider` 表示 API 格式，不是供应商品牌。`baseUrl` 指向该协议的 API 根路径
+（通常以 `/v1` 结尾），`model` 使用供应商实际支持的模型 ID，`apiKeyEnv`
+只保存环境变量名。模型和网关必须实际支持图片与所需输出格式；Vela 不按名称
+推断能力或静默更换协议。`reasoningEffort` 当前只用于 Responses，不能直接
+当作 Claude 的推理设置。
+
+模型请求优先遵循进程的 `HTTP_PROXY`、`HTTPS_PROXY` 和 `NO_PROXY`；macOS
+进程未显式配置时使用当前系统网络代理。loopback 默认直连。代理地址和凭据不写入
+项目、模型事件或报告。
+
+UI-TARS / AutoGLM 动作协议及 Qwen / Doubao 视觉协议是高级可选扩展；
+配置它们时需声明坐标、图像变换及请求参数，不影响普通 GPT / Claude 的使用。
+
+模型调用在同一次操作内共享预算。硬 token 限额需要显式图片 token 上界；
+硬费用限额另需价格及图片 token 或费用上界。用量缺失保留为未知及未结算预留，
+不记成零费用。配置价格得到的是预算核算，实际账单仍以供应商为准。
 
 ## 当前边界
 
@@ -144,17 +183,20 @@ LAN/公网宿主必须显式指定 `--bind ADDRESS --public-url https://HOST:POR
 - 三端支持网络捕获与 Mock；Android 可自动接入系统代理，三端也可显式配置 `Project.networkRoute` 与 App 代理。HTTPS 仍需被测 App 信任 Vela CA，证书固定不会被绕过。
 - Android 时间窗口使用包内 scrcpy H.264 连续流，MP4 使用原生自动分段录像；iOS 使用认证 WDA 连续帧。HarmonyOS 默认使用官方 UiTest 快照，显式配置独立签名的 Vela Helper 后使用官方 TestKit 连续 PNG；观察、录像和时间窗口共用采集源，iOS/Harmony 由 FFmpeg 编码。Android 原生播放音频可通过 `audio.probe` 测量；鸿蒙连续源的实际帧率由设备决定。
 - 1.0 只读取当前合同和当前 workspace，不包含旧 schema、迁移器或兼容运行时。
-- 三端 DOM 混合测试需被测 App 显式开放调试：Android debuggable WebView、iOS inspectable WKWebView、Harmony API 20+ TCP port。统一 Demo 已在三端模拟器运行；新 iPhone/Harmony DOM 及跨宿主 TLS 尚未实测。当前 Appium 可选图片依赖触发许可证门禁，新的公开分发检查尚未通过。
+- 三端 DOM 混合测试需被测 App 显式开放调试：Android debuggable WebView、iOS inspectable WKWebView、Harmony API 20+ TCP port。能否用于某个 App，需在该 App、系统和设备上验收；普通 UI 或 Demo 通过不代替混合页面验收。
 - Android Helper 的服务、观察、目标校验和输入由 Vela 使用公开 Android API 实现；无需安装内部工具或旧测试项目。固定第三方来源、许可证和哈希随包提供，正式发行签名仍由发行方完成。
+- 当前只提供本地连接的设备与模拟器，以及可信自有宿主连接；云设备、云厂商接入和多租户服务不在范围内。
 - `release:candidate` 生成并验证本地验收包；`release:mac` 要求正式 Android 签名、
   Developer ID 与 Apple 公证，并核对 Gatekeeper。缺少正式凭据直接停止，不转为开发签名。
+  默认分发 Core；两种命令均可显式追加 `-- --profile bilibili` 选择业务交付包。
   当前签名准备情况使用 `npm run release:check` 查看；发布命令的外部公证提交需发行方明确执行。
 
 ## 文档
 
 - [产品设计](docs/PRODUCT.md)
 - [架构、分层与代码组织](docs/ARCHITECTURE.md)
-- [哔哩哔哩 Profile](docs/BILIBILI_AUTOMATION.md)
 - [开发与三端验证](docs/DEVELOPMENT.md)
 
-三端验收使用 `npm run test:platforms -- --target android=ID --target ios=ID --target harmony=ID --hdc-path /Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc`，依次运行统一 UI/CLI/MCP、完整原生观察/截图回归/视觉 Guard/系统回读、真实代理与 Mock、媒体与取消清理；加 `--long` 检查 Android 跨原生录像分段。先安装同一版本的三端 Demo 和所需原生资源，入口不会自动安装或替换设备。
+业务使用说明只随 Bilibili 交付包提供，路径为 `docs/BILIBILI_AUTOMATION.md`。
+
+先将 `HDC_HOME` 设为 DevEco SDK 的 `openharmony/toolchains` 目录，并把它加入 `PATH`。三端验收使用 `npm run test:platforms -- --target android=ID --target ios=ID --target harmony=ID`，依次运行统一 UI/CLI/MCP、完整原生观察/截图回归/视觉 Guard/系统回读、真实代理与 Mock、媒体与取消清理；加 `--long` 检查 Android 跨原生录像分段。先安装同一版本的三端 Demo 和所需原生资源，入口不会自动安装或替换设备。

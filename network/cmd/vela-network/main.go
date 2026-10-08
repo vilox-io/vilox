@@ -10,17 +10,35 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
 	"time"
 	network "vela.local/network"
-	"vela.local/network/providers/bilibili"
 )
 
 func main() {
+	code := 0
+	func() {
+		defer func() {
+			if failure := recover(); failure != nil {
+				fmt.Fprintln(os.Stderr, failure)
+				code = 1
+			}
+		}()
+		run()
+	}()
+	os.Exit(code)
+}
+func run() {
 	proxyAddr := flag.String("proxy", "127.0.0.1:0", "proxy bind address")
+	var proxyClients []string
+	flag.Func("proxy-client", "allowed TCP peer IP (repeat for each client; no CIDRs or wildcards)", func(value string) error {
+		proxyClients = append(proxyClients, value)
+		return nil
+	})
 	adminAddr := flag.String("admin", "127.0.0.1:0", "admin bind address")
 	archive := flag.String("archive", "", "run-specific full flow archive")
 	data := flag.String("data", ".vela/network", "private state directory")
@@ -41,23 +59,43 @@ func main() {
 	token := os.Getenv("VELA_NETWORK_TOKEN")
 	if len(token) < 24 {
 		fmt.Fprintln(os.Stderr, "VELA_NETWORK_TOKEN must be set")
-		os.Exit(1)
+		panic("network startup refused")
+	}
+	life, err := newWorkerLifetime(token)
+	fatal(err)
+	defer func() {
+		if err := life.save("closed"); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+	}()
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(stop)
+	if os.Getenv("VELA_NETWORK_PARENT_PIPE") == "1" {
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			select {
+			case stop <- syscall.SIGTERM:
+			default:
+			}
+		}()
 	}
 	ca, err := network.LoadCA(*data)
 	fatal(err)
-	s := network.NewService(ca, bilibili.New())
+	s := network.NewService(ca, protocolProfiles()...)
 	fatal(s.SetArchive(*archive))
-	proxyListener, err := net.Listen("tcp", *proxyAddr)
+	proxyListener, err := listenProxy(*proxyAddr)
 	fatal(err)
+	defer proxyListener.Close()
 	proxyToken := os.Getenv("VELA_PROXY_TOKEN")
-	if !proxyListener.Addr().(*net.TCPAddr).IP.IsLoopback() && len(proxyToken) < 24 {
-		fatal(fmt.Errorf("a non-loopback proxy requires VELA_PROXY_TOKEN with at least 24 characters"))
-	}
+	proxyHandler, err := network.ProxyAccess(s.Proxy, proxyListener.Addr().(*net.TCPAddr).IP, proxyToken, proxyClients)
+	fatal(err)
 	adminListener, err := net.Listen("tcp", *adminAddr)
 	fatal(err)
+	defer adminListener.Close()
 	if !adminListener.Addr().(*net.TCPAddr).IP.IsLoopback() {
 		fmt.Fprintln(os.Stderr, "admin must bind loopback")
-		os.Exit(1)
+		panic("network startup refused")
 	}
 	mux := http.NewServeMux()
 	write := func(w http.ResponseWriter, code int, v any) {
@@ -66,7 +104,14 @@ func main() {
 		json.NewEncoder(w).Encode(v)
 	}
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		write(w, 200, map[string]any{"ready": true, "proxy": proxyListener.Addr().String()})
+		write(w, 200, map[string]any{"ready": true, "proxy": proxyListener.Addr().String(), "workerId": life.WorkerID, "pid": life.PID})
+	})
+	mux.HandleFunc("POST /shutdown", func(w http.ResponseWriter, r *http.Request) {
+		write(w, 200, map[string]string{"workerId": life.WorkerID})
+		select {
+		case stop <- syscall.SIGTERM:
+		default:
+		}
 	})
 	mux.HandleFunc("GET /flows", func(w http.ResponseWriter, r *http.Request) { write(w, 200, s.Snapshot()) })
 	mux.HandleFunc("GET /flows/full", func(w http.ResponseWriter, r *http.Request) { write(w, 200, s.SnapshotFull()) })
@@ -148,16 +193,19 @@ func main() {
 		}
 		mux.ServeHTTP(w, r)
 	}), ReadHeaderTimeout: 10 * time.Second}
-	proxy := &http.Server{Handler: network.AuthenticatedProxy(s.Proxy, proxyToken), ReadHeaderTimeout: 15 * time.Second}
+	proxy := &http.Server{Handler: proxyHandler, ReadHeaderTimeout: 15 * time.Second}
+	defer proxy.Close()
+	defer admin.Close()
 	go func() {
 		if e := proxy.Serve(proxyListener); e != nil && e != http.ErrServerClosed {
 			fmt.Fprintln(os.Stderr, e)
 		}
 	}()
 	go admin.Serve(adminListener)
-	json.NewEncoder(os.Stdout).Encode(map[string]string{"proxy": proxyListener.Addr().String(), "admin": adminListener.Addr().String(), "ca": filepath.Join(*data, "ca.pem")})
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	life.Admin = adminListener.Addr().String()
+	life.Proxy = proxyListener.Addr().String()
+	fatal(life.save("running"))
+	json.NewEncoder(os.Stdout).Encode(map[string]string{"workerId": life.WorkerID, "proxy": proxyListener.Addr().String(), "admin": adminListener.Addr().String(), "ca": filepath.Join(*data, "ca.pem")})
 	<-stop
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -166,7 +214,24 @@ func main() {
 }
 func fatal(err error) {
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		panic(err)
 	}
+}
+
+// Keep a literal bind address in its requested family. In particular, Go's
+// generic tcp listener can turn 0.0.0.0 into [::] on a dual-stack host, changing
+// the address published in the worker's ownership/readiness contract.
+func listenProxy(address string) (net.Listener, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	family := "tcp"
+	if ip, err := netip.ParseAddr(host); err == nil {
+		family = "tcp6"
+		if ip.Is4() {
+			family = "tcp4"
+		}
+	}
+	return net.Listen(family, address)
 }

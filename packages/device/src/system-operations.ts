@@ -4,8 +4,8 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {z} from 'zod';
 import type {Device} from './contracts.js';
-import type {Driver} from './driver.js';
-import {ApplicationRequestSchema,resetSelectedAppData,applicationOperation,UnsupportedDeviceOperation,type ApplicationTransport} from './applications.js';
+import {requireAndroidTransport,type Driver} from './driver.js';
+import {ApplicationRequestSchema,resetSelectedAppData,applicationOperation,UnsupportedDeviceOperation} from './applications.js';
 import {applicationOperations} from './operation-catalog.js';
 import {AppLogRequest,validateAppLogCapture} from './app-logs.js';
 import {ActionRejectedError,UnknownActionOutcomeError} from './errors.js';
@@ -76,7 +76,7 @@ export function describeSystemOperations(device:Device){return systemOperations.
  return{...operation,readOnly:operation.operation==='clipboard.read'&&(device.platform==='android'||device.platform==='ios'&&device.kind==='physical')?false:operation.readOnly,availability:reason?'unsupported':!['device','driver_unavailable'].includes(device.status)?'unavailable':device.status==='driver_unavailable'&&!nativeOnly?'requires_setup':'available',conditions:reason?[reason]:operation.operation.startsWith('crashes.')?['Requires readable native retained crash storage and an explicit App/time window; retained inventory never proves all-history absence']:operation.operation==='perf.sample'?device.platform==='ios'&&device.kind==='physical'?['Requires unlocked, trusted iPhone and xctrace Activity Monitor; memory only']:['Requires stable App PID and complete native memory/CPU clocks']:operation.operation==='environment.read'?['Only native-supported appearance, Android font/animation scale or iOS simulator content size']:operation.operation==='appData.reset'?['Destructive selected-App operation; confirmAppId must exactly match; Android or iOS simulator only']:operation.operation==='logs.launch'?['Requires restartApp:true and follow options; captures stdout and terminates the selected App at the end']:operation.operation.startsWith('clipboard.')&&(device.platform==='android'||device.platform==='ios'&&device.kind==='physical')?['Requires foreground:true; temporarily focuses the owned native helper and restores the original App; counts as a device mutation']:operation.operation==='keyboard.hide'&&device.platform==='ios'?['Requires an explicitly named, uniquely observed dismissKey inside the keyboard; that key may submit the current form']:operation.operation==='permissions.set'?['Explicit App-specific permission change; may terminate the target App']:[],inputSchema:z.toJSONSchema(SystemRequestSchema.options.find(schema=>schema.shape.operation.value===operation.operation)!,{io:'input'})};
 });}
 async function mutate(work:()=>Promise<unknown>){try{return await work();}catch(error){if(error instanceof ActionRejectedError||error instanceof UnsupportedDeviceOperation)throw error;throw new UnknownActionOutcomeError(error instanceof Error?error.message:String(error),{cause:error});}}
-async function keyboard(driver:Driver){const text=(await(driver as unknown as ApplicationTransport).shell(['dumpsys','input_method'])).toString(),matches=[...text.matchAll(/\bmInputShown=(true|false)\b/g)];if(matches.length!==1)throw new ActionRejectedError('Native keyboard visibility is unavailable or ambiguous');return matches[0]![1]==='true';}
+async function keyboard(driver:Driver){const text=(await requireAndroidTransport(driver).shell(['dumpsys','input_method'])).toString(),matches=[...text.matchAll(/\bmInputShown=(true|false)\b/g)];if(matches.length!==1)throw new ActionRejectedError('Native keyboard visibility is unavailable or ambiguous');return matches[0]![1]==='true';}
 async function pasteboard(device:Device){return(await exec('xcrun',['simctl','pbpaste',device.id],{timeout:10000,maxBuffer:262144})).stdout;}
 export async function deviceOperation(device:Device,driver:Driver,raw:unknown,signal?:AbortSignal,ownership?:DeviceOwnership):Promise<unknown>{
  const request=DeviceOperationSchema.parse(raw);if(request.deviceId!==device.id)throw new ActionRejectedError('Operation device identity differs');signal?.throwIfAborted();
@@ -90,13 +90,13 @@ export async function deviceOperation(device:Device,driver:Driver,raw:unknown,si
  if(system.operation==='logs.launch'){if(!driver.system)throw new UnsupportedDeviceOperation('CoreDevice console control is unavailable');return mutate(async()=>{const result=await driver.system!(system,signal);try{return validateAppLogCapture(result,system.appId,device.platform,system.options,'launch');}catch(cause){throw new Error('CoreDevice console result failed its App and capture contract',{cause});}});}
  if(system.operation==='audio.probe'){if(!driver.system)throw new UnsupportedDeviceOperation('Native audio probe is unavailable');return mutate(()=>driver.system!(system,signal));}
  if(system.operation==='location.set'||system.operation==='location.clear')return mutate(async()=>{
-  if(device.platform==='android'){const response=(await(driver as unknown as ApplicationTransport).adb(['emu','geo','fix',String((system as Extract<SystemRequest,{operation:'location.set'}>).longitude),String((system as Extract<SystemRequest,{operation:'location.set'}>).latitude)])).toString();if(!/\bOK\b/.test(response)||/\bKO\b/.test(response))throw new Error('Emulator did not acknowledge location');}
+  if(device.platform==='android'){const response=(await requireAndroidTransport(driver).adb(['emu','geo','fix',String((system as Extract<SystemRequest,{operation:'location.set'}>).longitude),String((system as Extract<SystemRequest,{operation:'location.set'}>).latitude)])).toString();if(!/\bOK\b/.test(response)||/\bKO\b/.test(response))throw new Error('Emulator did not acknowledge location');}
   else await exec('xcrun',['simctl','location',device.id,...(system.operation==='location.clear'?['clear']:['set',`${system.latitude},${system.longitude}`])],{timeout:10000});
   return{receipt:'native-simulator-location-acknowledged',operation:system.operation};
  });
  if(system.operation==='buttons.press'){
   if(device.platform==='ios'){if(device.kind==='simulator'&&system.button!=='home')throw new UnsupportedDeviceOperation('iOS simulator volume buttons are unavailable');if(!driver.system)throw new UnsupportedDeviceOperation('iOS native control is unavailable');return mutate(()=>driver.system!(system));}
-  return mutate(async()=>{if(device.platform==='android')await(driver as unknown as ApplicationTransport).shell(['input','keyevent',{home:'3',volume_up:'24',volume_down:'25'}[system.button]]);else{const response=await harmonyShell(device.id,['uitest','uiInput','keyEvent',{home:'Home',volume_up:'16',volume_down:'17'}[system.button]]);if(/\[Fail\]|Error:|Missing parameter/i.test(response))throw new Error('Harmony button input failed');}return{button:system.button,receipt:'native-input-acknowledged'};});
+  return mutate(async()=>{if(device.platform==='android')await requireAndroidTransport(driver).shell(['input','keyevent',{home:'3',volume_up:'24',volume_down:'25'}[system.button]]);else{const response=await harmonyShell(device.id,['uitest','uiInput','keyEvent',{home:'Home',volume_up:'16',volume_down:'17'}[system.button]]);if(/\[Fail\]|Error:|Missing parameter/i.test(response))throw new Error('Harmony button input failed');}return{button:system.button,receipt:'native-input-acknowledged'};});
  }
  if(system.operation.startsWith('clipboard.')&&(device.platform==='android'||device.platform==='ios'&&device.kind==='physical')){if(!('foreground'in system)||system.foreground!==true)throw new ActionRejectedError('Native clipboard access requires explicit foreground:true');if(!driver.system)throw new UnsupportedDeviceOperation('Native clipboard system port is unavailable');return mutate(()=>driver.system!(system));}
  if(system.operation==='clipboard.read')return{text:await pasteboard(device)};
@@ -107,11 +107,11 @@ export async function deviceOperation(device:Device,driver:Driver,raw:unknown,si
   let user:string|undefined;
   if(device.platform==='android'){
     if(!driver.system)throw new UnsupportedDeviceOperation('Native permission readback requires Vela Helper');
-    user=(await(driver as unknown as ApplicationTransport).shell(['am','get-current-user'])).toString().trim();
+    user=(await requireAndroidTransport(driver).shell(['am','get-current-user'])).toString().trim();
     const before=await driver.system({operation:'permissions.read',deviceId:device.id,appId:system.appId,permission:system.permission}) as {uid:number;runtime:boolean};
     if(!/^\d+$/.test(user)||Math.floor(before.uid/100000)!==Number(user)||before.runtime!==true)throw new ActionRejectedError('Permission must be a declared runtime permission for the current Android user');
   }
-  return mutate(async()=>{if(device.platform==='android'){const native=driver as unknown as ApplicationTransport;await native.shell(['pm',system.state,'--user',user!,system.appId,system.permission]);const after=await driver.system!({operation:'permissions.read',deviceId:device.id,appId:system.appId,permission:system.permission}) as {granted:boolean;uid:number};if(Math.floor(after.uid/100000)!==Number(user)||after.granted!==(system.state==='grant'))throw Error('Permission native readback differs');return{appId:system.appId,permission:system.permission,state:system.state,granted:after.granted,verified:true,receipt:'native-package-manager-readback'};}
+  return mutate(async()=>{if(device.platform==='android'){const native=requireAndroidTransport(driver);await native.shell(['pm',system.state,'--user',user!,system.appId,system.permission]);const after=await driver.system!({operation:'permissions.read',deviceId:device.id,appId:system.appId,permission:system.permission}) as {granted:boolean;uid:number};if(Math.floor(after.uid/100000)!==Number(user)||after.granted!==(system.state==='grant'))throw Error('Permission native readback differs');return{appId:system.appId,permission:system.permission,state:system.state,granted:after.granted,verified:true,receipt:'native-package-manager-readback'};}
    else await exec('xcrun',['simctl','privacy',device.id,system.state,system.permission,system.appId],{timeout:15000});
    return{appId:system.appId,permission:system.permission,state:system.state,receipt:'native-permission-manager-acknowledged'};});
  }
@@ -121,7 +121,7 @@ export async function deviceOperation(device:Device,driver:Driver,raw:unknown,si
   if(system.operation==='keyboard.hide'){if(system.dismissKey)throw new UnsupportedDeviceOperation('dismissKey is an iOS option');if(!(await state()).visible)return{visible:false,changed:false};return mutate(async()=>{const response=await harmonyShell(device.id,['uitest','uiInput','keyEvent','Back']);if(/\[Fail\]|Error:/i.test(response))throw new Error('Keyboard dismissal failed');const end=Date.now()+2000;while((await state()).visible){if(Date.now()>=end)throw new Error('Keyboard remained visible');await new Promise(resolve=>setTimeout(resolve,50));}return{visible:false,changed:true};});}
  }
  if(device.platform==='ios'){if(!driver.system)throw new UnsupportedDeviceOperation('Native iOS controls are unavailable');return system.operation.endsWith('.read')?driver.system(system):mutate(()=>driver.system!(system));}
- const native=driver as unknown as ApplicationTransport;
+ const native=requireAndroidTransport(driver);
  if(system.operation==='keyboard.read')return{visible:await keyboard(driver)};
  if(system.operation==='keyboard.hide'){
   if(system.dismissKey)throw new UnsupportedDeviceOperation('dismissKey is an iOS keyboard option');

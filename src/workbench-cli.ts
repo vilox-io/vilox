@@ -18,6 +18,10 @@ Commands:
   vela device capabilities [--device DEVICE_ID]
 ${applicationOperations.map(operation=>`  vela device ${operation.cli}${operation.argument?' '+operation.argument.toUpperCase():''} --device DEVICE_ID`).join('\n')}
   vela status [--home PATH]
+  vela project [PROJECT_ID] [--file PROJECT.json]
+  vela suites [SUITE_ID]
+  vela recording [RECORDING_ID] [--output NEW_TEST.vela.ts]
+  vela recording run RECORDING_ID --device DEVICE_ID --file PROJECT.json
   vela doctor [--home PATH]
   vela setup ios --device UDID --team TEAM_ID [--bundle-id ID] [--provision]
   vela setup ios --simulator --output NEW_DIRECTORY
@@ -143,6 +147,13 @@ export async function main(argv: string[]) {
   try {
     if(command==='list'){print(await connection.call('suite.collect',{config:values.config??'vela.config.ts',selection:testSelection()}));return;}
     if(command==='device'){if(positionals[1]==='capabilities')print(await service.call('device.operations',{deviceId:values.device}));else if(positionals[1]==='execute'){if(!values.file)throw Error('device execute requires --file');print(await service.call('device.execute',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));}else print(await service.call('device.execute',parseApplicationCommand(positionals[1]??'',positionals[2],values.device,values.restart)));return;}
+    if(command==='project'){print(await service.call(values.file?'project.save':positionals[1]?'project.get':'project.list',values.file?parseExactJSON(await readFile(path.resolve(values.file),'utf8')):positionals[1]?{id:positionals[1]}:{}));return;}
+    if(command==='suites'){print(await service.call(positionals[1]?'suite.get':'suite.list',positionals[1]?{id:positionals[1]}:{}));return;}
+    if(command==='recording'){
+      if(positionals[1]==='run'){if(!positionals[2]||!values.device||!values.file)throw Error('recording run requires RECORDING_ID, --device and --file PROJECT.json');const result:any=await service.call('recording.run',{id:positionals[2],deviceId:values.device,project:parseExactJSON(await readFile(path.resolve(values.file),'utf8'))});print(result);process.exitCode=result.report.exitCode;return;}
+      const recording:any=await service.call(positionals[1]?'recording.get':'recording.list',positionals[1]?{id:positionals[1]}:{});
+      if(values.output){if(!positionals[1])throw Error('recording export requires RECORDING_ID');await writeFile(path.resolve(values.output),recording.generatedCode,{flag:'wx',mode:0o600});print({file:path.resolve(values.output),recordingId:recording.id});}else print(recording);return;
+    }
     if(command==='status'){print(await service.call('workspace.state'));return;}
     if (command === 'doctor') { print(await service.call('doctor')); return; }
     if(command==='test'){
@@ -218,7 +229,7 @@ export async function main(argv: string[]) {
         let state=started;
         for(const item of commands){state=await service.call('inspector.act',{sessionId:started.sessionId,command:item});if(state.requiresObservation)state=await service.call('inspector.observe',{sessionId:started.sessionId,screenshot:true,tree:true});}
         state=await service.call('inspector.close',{sessionId:started.sessionId});closed=true;
-        if(values.output){const destination=path.resolve(values.output);await writeFile(destination,state.generatedCode,'utf8');print({path:destination,recordedSteps:state.recordedSteps});}
+        if(values.output){const destination=path.resolve(values.output);await writeFile(destination,state.generatedCode,{flag:'wx',mode:0o600});print({path:destination,recordedSteps:state.recordedSteps});}
         else process.stdout.write(state.generatedCode);
       }finally{if(!closed)await service.call('inspector.close',{sessionId:started.sessionId}).catch(()=>{});}
       return;

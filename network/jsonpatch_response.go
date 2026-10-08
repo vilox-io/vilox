@@ -13,6 +13,11 @@ import (
 )
 
 func (s *Service) patchJSONResponse(res *http.Response, tx *transaction, ctx *goproxy.ProxyCtx) *http.Response {
+	// The original body remains our responsibility on every rejection path.
+	// Defer the captured body, since success replaces res.Body with new bytes.
+	if res != nil && res.Body != nil {
+		defer res.Body.Close()
+	}
 	fail := func(err error) *http.Response {
 		s.mu.Lock()
 		tx.flow.Error = "JSON patch not applied: " + err.Error()
@@ -23,7 +28,6 @@ func (s *Service) patchJSONResponse(res *http.Response, tx *transaction, ctx *go
 		return fail(fmt.Errorf("upstream is not successful JSON"))
 	}
 	wire, err := io.ReadAll(io.LimitReader(res.Body, MaxMessage+1))
-	res.Body.Close()
 	if err != nil || len(wire) > MaxMessage {
 		return fail(fmt.Errorf("upstream body is incomplete or too large"))
 	}

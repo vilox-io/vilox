@@ -2,8 +2,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {z} from 'zod';
 import type {Device} from './contracts.js';
-import type {Driver} from './driver.js';
-import type {ApplicationTransport} from './applications.js';
+import {requireAndroidTransport,type Driver} from './driver.js';
 import {UnsupportedDeviceOperation} from './applications.js';
 import {ActionRejectedError} from './errors.js';
 
@@ -22,7 +21,7 @@ export class EnvironmentTransaction {
  async read(setting:Setting):Promise<string[]>{
   if(!environmentSupport(this.device,setting))throw new UnsupportedDeviceOperation(`Environment ${setting} is unavailable on ${this.device.platform} ${this.device.kind}`);
   if(this.device.platform==='android'){
-   const shell=(args:string[])=> (this.driver as unknown as ApplicationTransport).shell(args).then(value=>value.toString().trim());
+   const shell=(args:string[])=> (requireAndroidTransport(this.driver)).shell(args).then(value=>value.toString().trim());
    if(setting==='appearance'){const value=await shell(['cmd','uimode','night']),match=/^Night mode:\s*(yes|no|auto|custom)\s*$/i.exec(value);if(!match)throw new ActionRejectedError('Native appearance policy is unavailable');return[match[1]!.toLowerCase()];}
    const namespace=setting==='fontScale'?'system':'global',keys=setting==='fontScale'?['font_scale']:['window_animation_scale','transition_animation_scale','animator_duration_scale'],values:string[]=[];
    for(const key of keys){const value=await shell(['settings','get',namespace,key]);if(value!=='null'&&(!/^\d+(?:\.\d+)?$/.test(value)||!Number.isFinite(Number(value))))throw new ActionRejectedError('Native setting readback is missing or malformed');values.push(value);}return values;
@@ -32,7 +31,7 @@ export class EnvironmentTransaction {
  }
  private async write(setting:Setting,values:string[]){
   if(this.device.platform==='android'){
-   const native=this.driver as unknown as ApplicationTransport;
+   const native=requireAndroidTransport(this.driver);
    if(setting==='appearance')await native.shell(['cmd','uimode','night',values[0]!]);
    else{const keys=setting==='fontScale'?['font_scale']:['window_animation_scale','transition_animation_scale','animator_duration_scale'];for(const [i,key] of keys.entries())await native.shell(['settings',values[i]==='null'?'delete':'put',setting==='fontScale'?'system':'global',key,...(values[i]==='null'?[]:[values[i]!])]);}
   }else await exec('xcrun',['simctl','ui',this.device.id,setting==='appearance'?'appearance':'content_size',values[0]!],{timeout:10000});
