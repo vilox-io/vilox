@@ -19,7 +19,7 @@ Third-party notices remain the property of their respective copyright holders.
 
 The Android Helper service, transport, observation lifecycle, target validation,
 text handling and native input are Vela implementations using public Android
-APIs. Collector revision 35 replaced the earlier service and value-normalization
+APIs. Collector revision 36 replaced the earlier service and value-normalization
 implementation in full. The incorporated ARTEMIS collector remains subject to
 its Apache-2.0 license and attribution; see android-helper/PROVENANCE.md and
 agents/android/PROVENANCE.md for the current source boundary.

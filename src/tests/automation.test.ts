@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {access,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {access,mkdtemp,rm,writeFile,mkdir} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {ObservationUnavailableError,TargetChangedError, type Driver} from '@vela/device/integration';
@@ -8,6 +8,7 @@ import type {Action, Device, Element, Observation} from '@vela/device/protocol';
 import {WrightCorePolicy, RunCoordinator, type DeviceAllocator, type TrafficProvider} from '@vela/wright';
 import {ProjectSchema, RunSpecSchema, TestPlanSchema, CheckSchema, type NetworkObservation} from '@vela/wright';
 import {Store} from '../store.js';
+import {reportTrace} from '../report-trace.js';
 
 const device: Device = {id: 'android_physical', name: 'Android phone', platform: 'android', kind: 'physical', status: 'device'};
 const now = () => new Date().toISOString();
@@ -252,6 +253,17 @@ await test('incomplete network evidence cannot produce a passing verdict', async
   } finally { store.close(); await rm(root, {recursive: true, force: true}); }
 });
 
+await test('one Wright fill accepts 10000 Unicode characters and dispatches bounded confirmed native continuations',async()=>{
+ const {root,store}=await workspace(),text='a'.repeat(3998)+'👩‍🚀'+'b'.repeat(4500);let value='';
+ class LongInputDriver extends FakeDriver{
+  override async observe(){const frame=await super.observe();frame.elements=[{id:'input',nativeId:'input',text:value,textAvailable:true,description:'',resourceId:'input',className:'EditText',role:'textbox',clickable:true,editable:true,focused:true,visible:true,enabled:true,bounds:[0,0,800,120]}];return frame;}
+  override async act(action:Action){this.acts++;this.actions.push(action);if(action.type==='fill')value=action.text;else if(action.type==='append')value+=action.text;}
+ }
+ const driver=new LongInputDriver(),testPlan=plan({type:'fill',selector:{resourceId:'input'},text,timeoutMs:30000},{id:'text',kind:'ui_locator',description:'exact long text',elementSelector:{resourceId:'input'},locatorProperty:'text',expected:text,operator:'equals'});
+ try{const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver)}).run(spec(testPlan),project,testPlan);assert.equal(report.verdict,'passed',JSON.stringify(report));assert.equal(value,text);assert.deepEqual(driver.actions.map(action=>action.type),['fill','append','append']);assert.ok(driver.actions.every(action=>!('text'in action)||action.text.length<=4000));assert.equal(driver.actions.map(action=>'text'in action?action.text:'').join(''),text);}
+ finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
 await test('network assertions are scoped to each case instead of reusing a previous case flow',async()=>{
   const {root,store}=await workspace(),driver=new FakeDriver(),devices=new FakeDevices(driver),flow={id:'flow_one',scenarioId:'scenario',method:'GET',url:'https://api.example.test/items',startedAt:now(),endedAt:now(),status:200,complete:true};let snapshots=0;
   const traffic:TrafficProvider={start:async()=>{},close:async()=>{},snapshot:async()=>({flows:++snapshots>=2?[flow]:[],inflight:0,droppedFlows:0,observedRequestsComplete:true})};
@@ -259,6 +271,13 @@ await test('network assertions are scoped to each case instead of reusing a prev
   const testPlan=TestPlanSchema.parse({...first,cases:[first.cases[0]!,{...first.cases[0]!,id:'case_two',checks:[{...first.cases[0]!.checks[0]!,id:'second_network',description:'second case starts with no request',expected:0}]}]});
   try{const report=await new RunCoordinator(store,profile,{deviceAllocator:devices,trafficFactory:()=>traffic}).run(spec(testPlan,true),project,testPlan);assert.deepEqual(report.caseResults.map(result=>result.verdict),['passed','passed']);}
   finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('report traces and exports discover their run-scoped network artifacts',async()=>{
+ const {root,store}=await workspace(),driver=new FakeDriver(),flow={id:'b'.repeat(24),scenarioId:'scenario',method:'GET',url:'https://api.example.test/items',startedAt:now(),endedAt:now(),status:200,complete:true},traffic=new FakeTraffic({flows:[flow],inflight:0,droppedFlows:0,observedRequestsComplete:true});
+ const testPlan=plan({type:'observe',screenshot:false,tree:true},{id:'network',kind:'network_count',description:'one request',target:'api.example.test/items',expected:1,operator:'equals'});
+ try{await store.put('test-plans',testPlan.id,testPlan,true);const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver),trafficFactory:()=>traffic}).run(spec(testPlan,true),project,testPlan),directory=store.file('artifacts',report.attemptId,'network');await mkdir(directory,{recursive:true});await writeFile(path.join(directory,`flow_${flow.id}.json`),JSON.stringify(flow));const trace=await reportTrace(store,report.id);assert.ok(trace.artifacts.includes(`artifacts/${report.attemptId}/network/flow_${flow.id}.json`));}
+ finally{store.close();await rm(root,{recursive:true,force:true});}
 });
 
 await test('Harmony waits for observed focus after one acknowledged click without redispatching input',async()=>{

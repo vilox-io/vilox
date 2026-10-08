@@ -19,6 +19,6 @@ export function pinchPoints(rect:Element['bounds'],scale:number){
  return{center:{x,y},radius,start,end};
 }
 export function describeActions(device:Device){return ActionSchema.options.map(schema=>{
- const type=schema.shape.type.value,unsupported=device.platform==='harmony'&&type==='pinch'||device.platform==='ios'&&['back','type'].includes(type);
+ const type=schema.shape.type.value,unsupported=device.platform==='harmony'&&type==='pinch'||device.platform==='ios'&&type==='back';
  return{type,availability:unsupported?'unsupported':device.status==='device'?'available':device.status==='driver_unavailable'?'requires_setup':'unavailable',conditions:type==='press'&&device.platform==='ios'?['Enter, Backspace and Tab require an observed keyboard; other keys are unsupported']:type==='long_press'&&device.platform==='harmony'?['UiTest CLI provides a fixed 1500 ms long press']:unsupported?['The current native backend does not expose this gesture']:[],inputSchema:z.toJSONSchema(schema,{io:'input'})};
  });}

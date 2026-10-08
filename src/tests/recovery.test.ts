@@ -54,7 +54,7 @@ async function workspace(){
   process.env.VELA_DEVICE_LOCK_ROOT=path.join(root,'machine-locks');const store=new Store(root);await store.init();
   return{root,store,close:async()=>{store.close();if(previous===undefined)delete process.env.VELA_DEVICE_LOCK_ROOT;else process.env.VELA_DEVICE_LOCK_ROOT=previous;await rm(root,{recursive:true,force:true});}};
 }
-async function killedOwner(root:string,mode:'clean-network'|'active'|'clean'|'reservation'){
+async function killedOwner(root:string,mode:'clean-network'|'clean-network-shared'|'active'|'clean'|'reservation'){
   const source=`
 import {Store} from ${JSON.stringify(pathToFileURL(path.resolve('dist/store.js')).href)};
 import {DeviceLock,DeviceSession,DevicePool} from ${JSON.stringify(pathToFileURL(path.resolve('packages/device/dist/integration.js')).href)};
@@ -63,13 +63,14 @@ const store=new Store(${JSON.stringify(root)});await store.init();const device=$
 const allocator={acquisitionScope:'lease-only',list:async()=>[device],open:()=>({device,close:async()=>{}}),acquire:async(store,id,sessionId)=>{const lock=new DeviceLock();await lock.acquire(store,id,sessionId);return ${JSON.stringify(mode)}==='clean'?async()=>{}:()=>lock.release();}};
 const session=${JSON.stringify(mode)}==='reservation'?undefined:await DeviceSession.acquire(allocator,store,device);
 if(${JSON.stringify(mode)}==='reservation')await new DevicePool(allocator).reserve(store,{id:device.id});
-if(['active','clean-network'].includes(${JSON.stringify(mode)})){
+if(['active','clean-network','clean-network-shared'].includes(${JSON.stringify(mode)})){
  await session.addCleanup('network',async()=>{throw new Error('Proxy transport unavailable');},'attempt_recovery');
- await store.put('proxy-leases','proxy_recovery',{id:'proxy_recovery',deviceId:device.id,runId:'attempt_recovery',previous:'null',installed:'127.0.0.1:35000',remote:'tcp:35000',target:'tcp:44000',state:'attached',ownerPid:process.pid,ownerHost:hostname()});
+ if(${JSON.stringify(mode)}!=='clean-network-shared')await store.put('proxy-leases','proxy_recovery',{id:'proxy_recovery',deviceId:device.id,runId:'attempt_recovery',previous:'null',installed:'127.0.0.1:35000',remote:'tcp:35000',target:'tcp:44000',state:'attached',ownerPid:process.pid,ownerHost:hostname()});
  const workerId='network_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
- await store.put('traffic-cleanup','attempt_recovery',{id:'attempt_recovery',deviceId:device.id,ownerPid:process.pid,workerId});
- await store.put('network-workers',workerId,{id:workerId,ownerPid:process.pid,ownerHost:hostname(),deviceId:device.id,state:${JSON.stringify(mode==='clean-network'?'closed':'starting')},token:'b'.repeat(64),process:workerId+'_network'});
- await store.put('native-processes',workerId+'_network',{id:workerId+'_network',ownerPid:process.pid,sessionId:workerId,deviceId:device.id,state:'starting'});
+ const shared=${JSON.stringify(mode)}==='clean-network-shared';
+ await store.put('traffic-cleanup','attempt_recovery',{id:'attempt_recovery',deviceId:device.id,ownerPid:process.pid,workerId,...(shared?{shared:true,clientIp:'192.168.1.7'}:{})});
+ await store.put('network-workers',workerId,{id:workerId,ownerPid:process.pid,ownerHost:hostname(),...(shared?{}:{deviceId:device.id}),state:${JSON.stringify(['clean-network','clean-network-shared'].includes(mode)?'closed':'starting')},token:'b'.repeat(64),process:workerId+'_network'});
+ await store.put('native-processes',workerId+'_network',{id:workerId+'_network',ownerPid:process.pid,sessionId:workerId,...(shared?{}:{deviceId:device.id}),state:'starting'});
 }
 if(${JSON.stringify(mode)}!=='active')try{await session?.close();}catch{}
 console.log('ready');setInterval(()=>{},1000);
@@ -99,6 +100,10 @@ await test('SIGKILL retains exclusion; confirmed driver/worker cleanup plus exac
     assert.equal((await recoveryStatus(f.store)).devices.length,0);
     const next=new DeviceLock();await next.acquire(f.store,device.id);await next.release();
   }finally{await f.close();}
+});
+await test('shared LAN worker cleanup is certified once and releases each client device without pretending the worker belongs to it',async()=>{
+  const f=await workspace();try{await killedOwner(f.root,'clean-network-shared');const owner=(await recoveryStatus(f.store)).devices[0]!,result=await recoverDevice(f.store,allocator,owner.id);assert.equal(result.released,true);assert.deepEqual(result.restoredProxies,[]);const next=new DeviceLock();await next.acquire(f.store,device.id);await next.release();}
+  finally{await f.close();}
 });
 await test('active native resources survive in the journal; restoring the proxy alone never unlocks the device',async()=>{
   const f=await workspace();try{

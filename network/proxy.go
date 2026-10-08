@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -110,7 +111,11 @@ type Service struct {
 	flows                       []*Flow
 	flowIDs                     []string
 	inflight                    int
+	inflightByClient            map[string]int
 	dropped                     int
+	droppedByClient             map[string]int
+	unassignedDropped           int
+	flowClients                 map[string]string
 	captureLimit                int
 	Proxy                       *goproxy.ProxyHttpServer
 	interceptionFailures        []InterceptionFailure
@@ -118,6 +123,9 @@ type Service struct {
 	droppedInterceptionFailures int
 	profiles                    map[string]ProtocolProfile
 	profile                     ProtocolProfile
+	connectClients              map[uint16]connectClient
+	clientScenarios             map[string]string
+	knownClients                map[string]bool
 }
 type transaction struct {
 	overlay         *Rule
@@ -128,7 +136,13 @@ type transaction struct {
 	method          string
 	requestEncoding string
 	profile         ProtocolProfile
+	clientAddress   string
 	released        bool
+}
+
+type connectClient struct {
+	address string
+	at      time.Time
 }
 
 // releaseInflight decrements the in-flight counter exactly once per transaction,
@@ -144,7 +158,14 @@ func (s *Service) releaseInflight(tx *transaction) {
 	}
 	tx.released = true
 	s.inflight--
+	if tx.clientAddress != "" {
+		s.inflightByClient[tx.clientAddress]--
+		if s.inflightByClient[tx.clientAddress] <= 0 {
+			delete(s.inflightByClient, tx.clientAddress)
+		}
+	}
 }
+
 type captureReader struct {
 	source    io.ReadCloser
 	buf       bytes.Buffer
@@ -185,7 +206,7 @@ func (r *captureReader) Close() error {
 }
 func NewService(ca tls.Certificate, profiles ...ProtocolProfile) *Service {
 	core := CoreProtocolProfile{}
-	s := &Service{captureLimit: 1 << 20, profiles: map[string]ProtocolProfile{core.ID(): core}, profile: core}
+	s := &Service{captureLimit: 1 << 20, profiles: map[string]ProtocolProfile{core.ID(): core}, profile: core, inflightByClient: map[string]int{}, droppedByClient: map[string]int{}, flowClients: map[string]string{}, connectClients: map[uint16]connectClient{}, clientScenarios: map[string]string{}, knownClients: map[string]bool{}}
 	for _, profile := range profiles {
 		if profile != nil {
 			s.profiles[profile.ID()] = profile
@@ -196,6 +217,7 @@ func NewService(ca tls.Certificate, profiles ...ProtocolProfile) *Service {
 	p.AllowHTTP2 = true
 	p.Tr = &http.Transport{ForceAttemptHTTP2: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, Proxy: http.ProxyFromEnvironment, ResponseHeaderTimeout: 30 * time.Second, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: 10 * time.Second, ExpectContinueTimeout: 1 * time.Second, MaxIdleConnsPerHost: 32, MaxConnsPerHost: 128}
 	p.OnRequest().HandleConnect(goproxy.FuncHttpsHandler(func(host string, ctx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
+		s.rememberConnectClient(ctx.Session, ctx.Req.RemoteAddr)
 		return &goproxy.ConnectAction{Action: goproxy.ConnectMitm, TLSConfig: goproxy.TLSConfigFromCA(&ca)}, host
 	}))
 	p.OnRequest().DoFunc(s.request)
@@ -374,6 +396,12 @@ func (s *Service) Activate(scene Scene) error {
 	s.flows = nil
 	s.flowIDs = nil
 	s.dropped = 0
+	s.inflightByClient = map[string]int{}
+	s.droppedByClient = map[string]int{}
+	s.unassignedDropped = 0
+	s.flowClients = map[string]string{}
+	s.clientScenarios = map[string]string{}
+	s.knownClients = map[string]bool{}
 	s.interceptionFailures = nil
 	s.interceptionOverflow = nil
 	s.droppedInterceptionFailures = 0
@@ -389,26 +417,49 @@ func randomID() string {
 	}
 	return hex.EncodeToString(b)
 }
+
+// normalizedClientAddress keeps only the transport peer IP. The proxy never
+// trusts Forwarded/X-Forwarded-For for device attribution.
+func normalizedClientAddress(raw string) string {
+	peer, err := netip.ParseAddrPort(raw)
+	if err != nil {
+		return ""
+	}
+	return peer.Addr().Unmap().String()
+}
 func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {
 	s.mu.Lock()
 	scene := s.scene
 	registry := s.Registry
 	profile := s.profile
-	f := &Flow{ID: randomID(), ScenarioID: scene.ID, Method: req.Method, URL: req.URL.String(), StartedAt: time.Now().UTC().Format(time.RFC3339Nano), RequestComplete: req.Body == nil || req.Body == http.NoBody, RequestHeaders: req.Header.Clone(), Protocol: req.Proto, ClientAddress: req.RemoteAddr}
+	clientAddress := normalizedClientAddress(req.RemoteAddr)
+	if scoped := s.clientScenarios[clientAddress]; scoped != "" {
+		scene.ID = scoped
+	}
+	f := &Flow{ID: randomID(), ScenarioID: scene.ID, Method: req.Method, URL: req.URL.String(), StartedAt: time.Now().UTC().Format(time.RFC3339Nano), RequestComplete: req.Body == nil || req.Body == http.NoBody, RequestHeaders: req.Header.Clone(), Protocol: req.Proto, ClientAddress: clientAddress}
 	if registry != nil {
 		f.SchemaHash = registry.Hash
 	}
 	if len(s.flows) >= 256 {
+		if evicted := s.flows[0]; evicted.ClientAddress != "" && s.knownClients[evicted.ClientAddress] {
+			s.droppedByClient[evicted.ClientAddress]++
+		} else {
+			s.unassignedDropped++
+		}
 		s.flows = s.flows[1:]
 		s.dropped++
 	}
 	f.RequestMetadata = registry.DecodeMetadata(req.Header, profile.MetadataTypes())
 	s.flows = append(s.flows, f)
 	s.flowIDs = append(s.flowIDs, f.ID)
+	s.flowClients[f.ID] = clientAddress
 	s.persist(f)
 	s.inflight++
+	if clientAddress != "" {
+		s.inflightByClient[clientAddress]++
+	}
 	s.mu.Unlock()
-	tx := &transaction{flow: f, registry: registry, profile: profile, grpc: strings.Contains(req.Header.Get("Content-Type"), "application/grpc"), method: req.URL.Path, requestEncoding: req.Header.Get("grpc-encoding")}
+	tx := &transaction{flow: f, registry: registry, profile: profile, clientAddress: clientAddress, grpc: strings.Contains(req.Header.Get("Content-Type"), "application/grpc"), method: req.URL.Path, requestEncoding: req.Header.Get("grpc-encoding")}
 	if !tx.grpc {
 		tx.requestEncoding = req.Header.Get("Content-Encoding")
 	}
@@ -676,6 +727,157 @@ func (s *Service) Snapshot() map[string]any {
 	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": s.dropped, "scenarioId": s.scene.ID, "archiveError": s.archiveError, "interceptionFailures": s.interceptionSnapshot(), "droppedInterceptionFailures": s.droppedInterceptionFailures}
 }
 
+func cloneFlows(input []*Flow, client string) []Flow {
+	selected := make([]*Flow, 0, len(input))
+	for _, flow := range input {
+		if client == "" || flow.ClientAddress == client {
+			selected = append(selected, flow)
+		}
+	}
+	b, _ := json.Marshal(selected)
+	var flows []Flow
+	_ = json.Unmarshal(b, &flows)
+	return flows
+}
+
+func normalizeScopeClient(client string) (string, error) {
+	address, err := netip.ParseAddr(client)
+	if err != nil || address.Zone() != "" || address.IsUnspecified() || address.IsMulticast() {
+		return "", fmt.Errorf("client scope requires one exact unicast IP address")
+	}
+	return address.Unmap().String(), nil
+}
+
+func (s *Service) SetClientScenario(rawClient, scenarioID string) error {
+	client, err := normalizeScopeClient(rawClient)
+	if err != nil {
+		return err
+	}
+	if scenarioID != "" {
+		if len(scenarioID) > 160 {
+			return fmt.Errorf("client scenario identity is too long")
+		}
+		for _, char := range scenarioID {
+			if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '_' || char == '.' || char == '-') {
+				return fmt.Errorf("client scenario identity is invalid")
+			}
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inflightByClient[client] > 0 {
+		return fmt.Errorf("active client requests prevent scenario scope changes")
+	}
+	if scenarioID == "" {
+		delete(s.clientScenarios, client)
+	} else {
+		if s.clientScenarios[client] == scenarioID {
+			return nil
+		}
+		keptFlows := s.flows[:0]
+		for _, flow := range s.flows {
+			if flow.ClientAddress == client {
+				continue
+			}
+			keptFlows = append(keptFlows, flow)
+		}
+		s.flows = keptFlows
+		evicted := make(map[string]bool)
+		for _, id := range s.flowIDs[:min(s.dropped, len(s.flowIDs))] {
+			evicted[id] = true
+		}
+		keptIDs := s.flowIDs[:0]
+		removedEvicted := 0
+		for _, id := range s.flowIDs {
+			if s.flowClients[id] != client {
+				keptIDs = append(keptIDs, id)
+			} else {
+				if evicted[id] {
+					removedEvicted++
+				}
+				delete(s.flowClients, id)
+			}
+		}
+		s.flowIDs = keptIDs
+		s.dropped -= removedEvicted
+		delete(s.droppedByClient, client)
+		keptFailures := s.interceptionFailures[:0]
+		for _, failure := range s.interceptionFailures {
+			if failure.ClientAddress != client {
+				keptFailures = append(keptFailures, failure)
+			}
+		}
+		s.interceptionFailures = keptFailures
+		s.clientScenarios[client] = scenarioID
+		s.knownClients[client] = true
+	}
+	return nil
+}
+
+// SnapshotForClient is the evidence boundary used when several physical
+// devices share one LAN listener and immutable scenario. It excludes other
+// registered peers at the source rather than asking report code to guess.
+func (s *Service) SnapshotForClient(rawClient string, full bool) (map[string]any, error) {
+	client, err := normalizeScopeClient(rawClient)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	flows := cloneFlows(s.flows, client)
+	unassigned := s.unassignedDropped
+	for _, flow := range s.flows {
+		if flow.ClientAddress == "" || !s.knownClients[flow.ClientAddress] {
+			unassigned++
+		}
+	}
+	selectedMissing := s.droppedByClient[client]
+	missing := selectedMissing + unassigned
+	archiveError := s.archiveError
+	if full && selectedMissing > 0 {
+		archived := make([]Flow, 0, selectedMissing)
+		unavailable := 0
+		present := make(map[string]struct{}, len(flows))
+		for i := range flows {
+			present[flows[i].ID] = struct{}{}
+		}
+		for _, id := range s.flowIDs {
+			if s.flowClients[id] != client {
+				continue
+			}
+			if _, ok := present[id]; ok {
+				continue
+			}
+			var flow Flow
+			b, readErr := os.ReadFile(filepath.Join(s.archiveDir, "flow_"+id+".json"))
+			if s.archiveDir == "" || readErr != nil || json.Unmarshal(b, &flow) != nil || flow.ID != id || flow.ClientAddress != client {
+				unavailable++
+				continue
+			}
+			archived = append(archived, flow)
+		}
+		flows = append(archived, flows...)
+		missing = unavailable + unassigned
+		if unavailable > 0 {
+			archiveError = "scoped evicted flow archive unavailable or invalid"
+		}
+	}
+	failures, unassignedFailures := s.interceptionSnapshotForClient(client)
+	droppedFailures := s.droppedInterceptionFailures + unassignedFailures
+	return map[string]any{
+		"flows": flows, "inflight": s.inflightByClient[client], "droppedFlows": missing,
+		"scenarioId": func() string {
+			if scoped := s.clientScenarios[client]; scoped != "" {
+				return scoped
+			}
+			return s.scene.ID
+		}(), "archiveError": archiveError,
+		"observedRequestsComplete": full && missing == 0 && archiveError == "" && droppedFailures == 0,
+		"interceptionFailures":     failures, "droppedInterceptionFailures": droppedFailures,
+		"clientAddress": client, "unattributedFlows": unassigned,
+	}, nil
+}
+
 // SnapshotFull uses one lock boundary for membership and body state. Archive
 // reads outside this boundary can otherwise include requests newer than /flows.
 func (s *Service) SnapshotFull() map[string]any {
@@ -687,7 +889,7 @@ func (s *Service) SnapshotFull() map[string]any {
 	for _, id := range s.flowIDs[:s.dropped] {
 		var f Flow
 		b, err := os.ReadFile(filepath.Join(s.archiveDir, "flow_"+id+".json"))
-		if s.archiveDir == "" || err != nil || json.Unmarshal(b, &f) != nil || f.ID != id || f.ScenarioID != s.scene.ID {
+		if s.archiveDir == "" || err != nil || json.Unmarshal(b, &f) != nil || f.ID != id {
 			missing++
 			archiveError = "evicted flow archive unavailable or invalid"
 			continue

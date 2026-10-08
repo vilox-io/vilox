@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import type {Action,Element,Observation} from '@vela/device/protocol';
-import {suggestLocator,type LocatorExpression} from './locator.js';
+import {suggestLocator,LocatorSchema,type LocatorExpression} from './locator.js';
 
 const ElementCommandBase={elementId:z.string().min(1)};
 export const InspectorCommandSchema=z.discriminatedUnion('type',[
@@ -19,6 +19,20 @@ export const InspectorCommandSchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('observe')}).strict(),
 ]);
 export type InspectorCommand=z.infer<typeof InspectorCommandSchema>;
+
+const ProgramTarget={selector:LocatorSchema};
+export const InspectorProgramStepSchema=z.discriminatedUnion('type',[
+  z.object({type:z.literal('tap'),...ProgramTarget}).strict(),
+  z.object({type:z.literal('double_tap'),...ProgramTarget}).strict(),
+  z.object({type:z.literal('long_press'),...ProgramTarget,durationMs:z.number().int().min(300).max(3000).default(1500)}).strict(),
+  z.object({type:z.literal('fill'),...ProgramTarget,text:z.string().max(4000)}).strict(),
+  z.object({type:z.literal('expect_visible'),...ProgramTarget,visible:z.boolean().default(true)}).strict(),
+  z.object({type:z.literal('expect_enabled'),...ProgramTarget,enabled:z.boolean().default(true)}).strict(),
+  z.object({type:z.literal('expect_checked'),...ProgramTarget,checked:z.boolean().default(true)}).strict(),
+  z.object({type:z.literal('expect_text'),...ProgramTarget,text:z.string(),negated:z.boolean().default(false)}).strict(),
+  ...InspectorCommandSchema.options.filter(option=>!('elementId'in option.shape)),
+]);
+export type InspectorProgramStep=z.infer<typeof InspectorProgramStepSchema>;
 
 export interface InspectorCandidate {
   elementId:string;

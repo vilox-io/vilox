@@ -94,7 +94,7 @@ Opus 对维护成本、设备验证和采用摩擦的担忧成立；但部分事
 | 没有任何设备级证据 | 不成立 | 当前磁盘上存在历史三真机 UI、真实模型和原生清理证据；但旧 runtime 的成绩不覆盖当前全部改动。 |
 | 测试强转证明 Driver 过宽、无法完整实现 | 推论不足 | Driver 有五项必需成员，已有完整 MockDriver。更具体的债务是生产代码接收 Driver 后强转调用合同外的 shell/adb，应显式声明平台能力。 |
 | 拆 runtime.ts 应是最高优先级 | 优先级不当 | 多职责集中影响维护，但先拆文件不能修好配置串用、断言误判和资源遗留。先统一合同，再按职责拆分。 |
-| NOTICE 与 PROVENANCE 一起证明当前源码不可开源 | 引用和结论不准确 | 根 NOTICE 保留旧警告，当前 Helper PROVENANCE 声明 revision 35 完整替换旧实现，二者存在权威冲突。需核对来源后统一，不能直接得出法律禁止或授权完成的结论。 |
+| NOTICE 与 PROVENANCE 一起证明当前源码不可开源 | 引用和结论不准确 | 根 NOTICE 保留旧警告，当前 Helper PROVENANCE 声明 revision 36 完整替换旧实现，二者存在权威冲突。需核对来源后统一，不能直接得出法律禁止或授权完成的结论。 |
 | Bilibili 域名等同内部源码不可公开 | 证据不足 | 域名证明业务针对性，不自动证明秘密或发布权利。业务实现、协议描述、数据和 Git 历史的来源应分别判断。 |
 | 0 用户、没有外部验证 | 无法从当前材料确认 | 不把本地 Git 无法证明的用户、市场和采用情况写成事实。 |
 
@@ -260,10 +260,11 @@ Profile 的运行可选性已存在，保留并作为独立安装验收项。发
 | [e2e 固定审查快照](https://github.com/tester-army/e2e/tree/b7ba0097abe950b6cd3da25c45e58087fc77b668) | `packages/e2e/src/cache/relocate.ts`、`anchors.ts`、`trace.ts`；`agent/replay.ts`、`screen-update.ts`、`observation-feed.ts` | Wright 语义轨迹、作用域重定位、结果锚点和已完成前缀恢复；利用 Device 已有差异观察能力。 | 不以简单删除全树 hash 代替安全回放；不选择模糊目标；不重发未知动作。 |
 | [agent-device 已审查快照](https://github.com/callstack/agent-device/tree/ff685ad80054e874d1044b2888ffa7fcfe5ae673) | `packages/managed-allocation/src/journal.ts`、`journal-action-runtime.ts`、`journal-action-persistence.ts`、`decision.ts`、`transitions.ts`、`fence.ts`；`src/platform-runtime-resource-cleanup.ts` | DeviceSession/Lease/NativeProcess 的意图、归属屏障、取消、清理和恢复；包括 Network，统一 F04/F05/F07。 | 只吸收生命周期机制；不引入云 provider；保留租约不等于已有可执行恢复路径。 |
 | [ARTEMIS](https://github.com/google/artemis/tree/351ca8422f7b5b54e80a9c1ce03a222e02415b6b) | `artemis/agents/planner/planner.py`、`graph/checkpoints.py`、`agents/checker/checker.py`、`memory/transcript.py` | Wright 活动计划、计划修订、检查点账本、上下文与最终核验；Product 展示其证据链。 | 不复制校验异常时绕过校验的行为；模型不能降低预期；不解除预算。 |
+| [iPhone-use 0.3.6](https://github.com/zhongerxin/iPhone-use/tree/23b8c73feb4cfdf6e95b3c25081cacbe4a4a4e41) | `server/wda_client.py`、`wda_controller.py`、`wda_setup.py`、`wda_screen.py`、`wda_text.py`、`iphone_use.py`，以及 batch/list/input/screen/setup/recovery 测试；本地 389 项单测通过。 | 吸收为三端产品合同：Device FrameSource 上的 live screen；Wright grapheme-safe 长输入与列表覆盖；Inspector 当前 Locator batch 屏障；共享 LAN Mock 的 per-client 证据隔离。 | 不引入 Python/iOS 第二引擎，不复用归属不明的长期 WDA，不把预览当证据或动作回执当 verdict；本轮未对该上游执行 iPhone 真机验收。 |
 
 同时保留 mobile-mcp 的设备/App/MCP 使用体验及 Mobilerun 的 FastAgent、Manager/Executor、错误反馈作为产品对照。它们的机制需要按 Vela 测试裁决和副作用合同筛选，不整套搬入。两者当前核对 HEAD 分别为 `a13fba6fee9806088b3aae0ba8a9aa5e8916bbaa`、`1935ada390f4e82c93daa97bd2c58f4794fc1699`。
 
-上游 HEAD 核对时间为 2026-10-07。agent-device 当前 HEAD 为 `e7745952282d0c502d99e5d949e5b70206184952`；表中生命周期机制来自已审查固定快照。e2e 最新变更只核对了指定关键模块，并未逐项审完最近全部提交。版本、能力或论文描述不能代替真实同条件效果比较。
+上游 HEAD 核对时间为 2026-10-08。agent-device 当前 HEAD 为 `e7745952282d0c502d99e5d949e5b70206184952`；表中生命周期机制来自已审查固定快照。e2e 最新变更只核对了指定关键模块，并未逐项审完最近全部提交。版本、能力或论文描述不能代替真实同条件效果比较。
 
 本地参考源码位于 `output/foundation-review-20261006/upstream/`。部分当前 e2e 模块在本次临时调研目录取得；实施时须在引用的固定提交重新核对文件、许可与来源记录。
 
@@ -310,7 +311,7 @@ A/B 中无写入冲突的工作可并行；C 依赖预算和事件合同；D 依
 
 本轮最终许可门禁检查通过：598 个锁定依赖条目、14 个明确版本例外、2 个未安装且不适用于本机的 optional 条目跳过、8 个固定来源文件哈希通过。它证明项目许可策略的元数据检查通过，不证明全部来源权利或实际分发义务已经满足。
 
-当前来源说明见 [根 NOTICE](../NOTICE)、[Helper PROVENANCE](../android-helper/PROVENANCE.md)、[Device NOTICE](../packages/device/NOTICE)。根 NOTICE 已按 revision 35 的当前替换边界与 ARTEMIS/WDA 保留来源统一，另明确私有历史权利不在该当前快照声明之内。初审发现的表述冲突保留在第 2、4 节，不再当成当前未修事实。
+当前来源说明见 [根 NOTICE](../NOTICE)、[Helper PROVENANCE](../android-helper/PROVENANCE.md)、[Device NOTICE](../packages/device/NOTICE)。根 NOTICE 已按 revision 36 的当前替换边界与 ARTEMIS/WDA 保留来源统一，另明确私有历史权利不在该当前快照声明之内。初审发现的表述冲突保留在第 2、4 节，不再当成当前未修事实。
 
 当前 Appium remote debugger 包版本为 17.5.8，安装包 repository 指向 `appium/appium-ios` 的 `packages/remote-debugger`。npm 名称保留 `appium-remote-debugger` 不等于继续使用已迁出的独立仓库开发分支。
 

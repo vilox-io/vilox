@@ -1,5 +1,6 @@
 import type {EvidenceBundle,RunAttempt,RunSpec,RunEvent,TestReport} from '@vela/wright';
 import type {Store} from './store.js';
+import {readdir} from 'node:fs/promises';
 
 export function assembleTrace(report:TestReport,attempt:RunAttempt,evidence:EvidenceBundle,events:RunEvent[]){
  if(report.attemptId!==attempt.id||evidence.attemptId!==attempt.id||report.evidenceBundleId!==evidence.id)throw new Error('Report evidence ownership differs');
@@ -21,5 +22,8 @@ export async function reportTrace(store:Store,id:string){
  const [attempt,evidence,events,plan]=await Promise.all([store.get<RunAttempt>('run-attempts',report.attemptId),store.get<EvidenceBundle>('evidence-bundles',report.evidenceBundleId),store.events(report.attemptId),store.get('test-plans',report.planId)]);
  const spec=await store.get<RunSpec>('run-specs',attempt.specId);
  if(spec.id!==attempt.specId||spec.planId!==report.planId||spec.projectId!==report.projectId)throw new Error('Report execution configuration ownership differs');
- return{...assembleTrace(report,attempt,evidence,events),plan,spec};
+ const trace=assembleTrace(report,attempt,evidence,events),networkNames=new Set(evidence.networkFlowIds.map(networkId=>`flow_${networkId}.json`));
+ try{for(const name of await readdir(store.file('artifacts',attempt.id,'network')))if(/^intercept_[a-f0-9]{24}\.json$/.test(name))networkNames.add(name);}catch(error:any){if(error.code!=='ENOENT')throw error;}
+ const networkArtifacts:string[]=[];for(const name of networkNames){const relative=`artifacts/${attempt.id}/network/${name}`;try{await store.ownedArtifact(relative);networkArtifacts.push(relative);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
+ return{...trace,artifacts:[...new Set([...trace.artifacts,...networkArtifacts])],plan,spec};
 }

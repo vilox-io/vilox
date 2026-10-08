@@ -29,6 +29,7 @@ export const ActionSchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('drag'),observationId:z.string(),elementId:z.string(),targetId:z.string(),durationMs:z.number().int().min(100).max(3000).default(700)}),
   z.object({type:z.literal('pinch'),observationId:z.string(),elementId:z.string(),scale:z.number().min(.25).max(4).refine(value=>value!==1),durationMs:z.number().int().min(100).max(2000).default(500)}),
   z.object({type:z.literal('fill'),observationId:z.string(),elementId:z.string(),text:z.string().max(4000),sensitive:z.literal(true).optional()}),
+  z.object({type:z.literal('append'),observationId:z.string(),elementId:z.string(),text:z.string().min(1).max(4000)}),
   z.object({type:z.literal('long_press'),observationId:z.string(),elementId:z.string(),durationMs:z.number().int().min(300).max(3000).default(1500)}),
   z.object({type:z.literal('double_tap'),observationId:z.string(),elementId:z.string()}),
   z.object({type:z.literal('type'),observationId:z.string(),text:z.string().max(4000)}),

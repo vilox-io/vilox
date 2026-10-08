@@ -75,8 +75,12 @@ func TestDelayedTLSRejectionIsObservedAtFailureTimeAcrossActivation(t *testing.T
 	for time.Now().Before(deadline) {
 		failures := s.SnapshotFull()["interceptionFailures"].([]InterceptionFailure)
 		if len(failures) != 0 {
-			if len(failures) != 1 || failures[0].ScenarioID != "after-handshake-start" || failures[0].Reason != "certificate_rejected" || failures[0].Attribution != "failure_time_only" {
+			if len(failures) != 1 || failures[0].ScenarioID != "after-handshake-start" || failures[0].Reason != "certificate_rejected" || failures[0].Attribution != "failure_time_only" || failures[0].ClientAddress != "127.0.0.1" {
 				t.Fatalf("failure observation has wrong time attribution: %#v", failures)
+			}
+			scoped, scopeErr := s.SnapshotForClient("127.0.0.1", true)
+			if scopeErr != nil || len(scoped["interceptionFailures"].([]InterceptionFailure)) != 1 {
+				t.Fatalf("failure observation lost client scope: %#v %v", scoped, scopeErr)
 			}
 			if len(s.SnapshotFull()["flows"].([]Flow)) != 0 {
 				t.Fatal("TLS policy rejection became an HTTP request")
@@ -154,11 +158,11 @@ func TestInterceptionDiagnosticsAggregateAndRetainOverflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 128; i++ {
-		s.recordInterceptionFailure(fmt.Sprintf("h%d.invalid:443", i), "handshake_failed")
+		s.recordInterceptionFailure(fmt.Sprintf("h%d.invalid:443", i), "handshake_failed", "")
 	}
-	s.recordInterceptionFailure("h0.invalid:443", "handshake_failed")
-	s.recordInterceptionFailure("overflow1.invalid:443", "handshake_failed")
-	s.recordInterceptionFailure("overflow2.invalid:443", "certificate_rejected")
+	s.recordInterceptionFailure("h0.invalid:443", "handshake_failed", "")
+	s.recordInterceptionFailure("overflow1.invalid:443", "handshake_failed", "")
+	s.recordInterceptionFailure("overflow2.invalid:443", "certificate_rejected", "")
 	failures := s.SnapshotFull()["interceptionFailures"].([]InterceptionFailure)
 	if len(failures) != 129 || failures[0].Count != 2 || failures[128].Reason != "diagnostic_limit" || failures[128].Host != "" || failures[128].Count != 2 {
 		t.Fatalf("unbounded or silently dropped diagnostic: %#v", failures)
@@ -175,5 +179,14 @@ func TestInterceptionDiagnosticsAggregateAndRetainOverflow(t *testing.T) {
 		if interceptionHost(raw) != "" {
 			t.Fatalf("unsafe host retained: %q", raw)
 		}
+	}
+}
+
+func TestMaskedProxySessionCollisionNeverGuessesADevice(t *testing.T) {
+	s, _ := testService(t)
+	s.rememberConnectClient(1, "192.168.1.7:1000")
+	s.rememberConnectClient(65537, "192.168.1.13:2000")
+	if client := s.connectClient(1); client != "" {
+		t.Fatalf("masked session collision attributed to %q", client)
 	}
 }

@@ -3,7 +3,7 @@ import {DeviceOperationSchema,systemOperations} from '@vela/device/integration';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
-import {ActionSchema, CheckSchema, ExplorationInputSchema, InspectorCommandSchema, ProjectInputSchema, TestRequestInputSchema,runConfig} from '@vela/wright';
+import {ActionSchema, CheckSchema, ExplorationInputSchema, InspectorCommandSchema,InspectorProgramStepSchema, ProjectInputSchema, TestRequestInputSchema,runConfig} from '@vela/wright';
 import path from 'node:path';
 import {operationError} from './errors.js';
 import {applicationOperations} from '@vela/device/integration';
@@ -94,11 +94,12 @@ export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
   tool('vela_cancel','Request cancellation of an active planning, run, suite, or exploration. In-flight device work is allowed to settle before cleanup; no action is replayed.',{id:z.string().min(1)},input=>connection.call('operation.cancel',input));
   tool('vela_report', 'Read a report, or its linked action/observation/assertion evidence timeline.', {id: z.string().min(1),trace:z.boolean().default(false)}, input => connection.call(input.trace?'report.trace':'report.get', {id:input.id}), {readOnly: true});
   tool('vela_inspect','Inspect one live App, select semantic elements, execute guarded actions, and generate a VelaWright test through the same device lease.',{
-    operation:z.enum(['start','observe','act','close']),sessionId:z.string().optional(),deviceId:z.string().optional(),appId:z.string().optional(),restartApp:z.boolean().optional(),title:z.string().optional(),command:InspectorCommandSchema.optional(),
+    operation:z.enum(['start','observe','act','batch','close']),sessionId:z.string().optional(),deviceId:z.string().optional(),appId:z.string().optional(),restartApp:z.boolean().optional(),title:z.string().optional(),command:InspectorCommandSchema.optional(),steps:z.array(InspectorProgramStepSchema).min(1).max(20).optional(),timeoutMs:z.number().int().min(1000).max(120000).optional(),
   },async input=>{
     if(input.operation==='start')return connection.call('inspector.start',{deviceId:input.deviceId,appId:input.appId,restartApp:input.restartApp,title:input.title});
     if(input.operation==='observe')return connection.call('inspector.observe',{sessionId:input.sessionId,screenshot:true,tree:true});
     if(input.operation==='act')return connection.call('inspector.act',{sessionId:input.sessionId,command:input.command});
+    if(input.operation==='batch')return connection.call('inspector.batch',{sessionId:input.sessionId,steps:input.steps,timeoutMs:input.timeoutMs});
     return connection.call('inspector.close',{sessionId:input.sessionId});
   },{openWorld:true});
   tool('vela_debug', 'Run one bounded manual device session: start, observe, perform one guarded action, or close. Use the current observationId; failed actions are not replayed.', {
@@ -118,6 +119,9 @@ export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
     if (input.operation === 'act') return connection.call('debug.act', {sessionId: input.sessionId, action: input.action});
     return connection.call('debug.close', {sessionId: input.sessionId});
   }, {openWorld: true});
+  tool('vela_screen','Open or poll the memory-only live screen for an existing Vela debug/Inspector session. Continuous platform streams do not add XML reads; snapshot-only sources remain serialized with device actions. Pause clears retained pixels.',{
+    sessionId:z.string().min(1),action:z.enum(['start','frame','pause','resume','stop']),afterSequence:z.number().int().nonnegative().optional(),lastEventId:z.number().int().nonnegative().optional(),timeoutMs:z.number().int().min(100).max(10000).optional(),
+  },input=>connection.call('debug.screen',input),{readOnly:true});
 
   try {
     await server.connect(new StdioServerTransport());

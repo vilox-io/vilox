@@ -204,7 +204,7 @@ export const StepActionSchema = z.discriminatedUnion('type', [
   VisualActionSchema,ImageAnchorActionSchema,
   z.object({type: z.literal('observe'), screenshot: z.boolean().default(true), tree: z.boolean().default(true)}).strict().refine(value => value.screenshot || value.tree, 'Observe must capture screenshot or tree'),
   z.object({type: z.literal('tap'), ...StepTarget}).strict(),
-  z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
+  z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(10000)}).strict(),
   z.object({type: z.literal('long_press'), ...StepTarget, durationMs: z.number().int().min(300).max(3000).default(1500)}).strict(),
   z.object({type: z.literal('double_tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('wait_for'), ...StepTarget, state:z.enum(['attached','visible','hidden','detached']).default('visible')}).strict(),
@@ -426,17 +426,21 @@ export const InterceptionFailureSchema = z.object({
   firstAt: Timestamp,
   lastAt: Timestamp,
   count: z.number().int().positive(),
+  clientAddress:z.union([z.ipv4(),z.ipv6()]).optional(),
 }).strict();
 export type InterceptionFailure = z.infer<typeof InterceptionFailureSchema>;
 
 export interface NetworkObservation {
   flows: NetworkFlow[];
+  scenarioId?:string;
   inflight: number;
   droppedFlows: number;
   observedRequestsComplete?: boolean;
   archiveError?: string;
   interceptionFailures?: InterceptionFailure[];
   droppedInterceptionFailures?: number;
+  clientAddress?:string;
+  unattributedFlows?:number;
 }
 export interface NetworkFlow {
   id: string;
@@ -468,6 +472,7 @@ export interface NetworkFlow {
   protocol?: string;
   requestHeaders?: Record<string, string[]>;
   responseHeaders?: Record<string, string[]>;
+  clientAddress?:string;
 }
 
 export const VerdictSchema = z.enum(['passed', 'failed', 'blocked', 'inconclusive']);

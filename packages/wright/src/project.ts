@@ -38,7 +38,9 @@ export const ProjectSchema = z.object({
   modelRoles:z.object({planner:ModelConfigSchema.optional(),actor:ModelConfigSchema.optional(),reviewer:ModelConfigSchema.optional(),insight:ModelConfigSchema.optional()}).strict().optional(),
   secretEnv: z.record(Identifier, z.string().regex(/^[A-Z][A-Z0-9_]*$/)).default({}),
   schemaPath: z.string().min(1).optional(),
-  networkRoute:z.object({mode:z.literal('app-proxy'),host:z.ipv4().default('127.0.0.1'),port:z.number().int().min(1024).max(65535),devicePort:z.number().int().min(1024).max(65535).optional(),tokenEnv:z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional()}).strict().refine(route=>route.host==='127.0.0.1'||Boolean(route.tokenEnv),'A LAN proxy requires an explicit proxy credential environment variable').optional(),
+  networkRoute:z.object({mode:z.literal('app-proxy'),host:z.ipv4().default('127.0.0.1'),port:z.number().int().min(1024).max(65535),devicePort:z.number().int().min(1024).max(65535).optional(),tokenEnv:z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional(),clientIp:z.ipv4().optional()}).strict()
+    .refine(route=>route.host==='127.0.0.1'||Boolean(route.tokenEnv),'A LAN proxy requires an explicit proxy credential environment variable')
+    .refine(route=>route.clientIp===undefined||route.host!=='127.0.0.1','clientIp scopes a shared LAN listener and is invalid for loopback routing').optional(),
   schemaSnapshot: z.object({
     reference: z.string().min(1),
     hash: z.string().min(1),

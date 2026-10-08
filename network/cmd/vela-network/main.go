@@ -113,8 +113,25 @@ func run() {
 		default:
 		}
 	})
-	mux.HandleFunc("GET /flows", func(w http.ResponseWriter, r *http.Request) { write(w, 200, s.Snapshot()) })
-	mux.HandleFunc("GET /flows/full", func(w http.ResponseWriter, r *http.Request) { write(w, 200, s.SnapshotFull()) })
+	snapshot := func(w http.ResponseWriter, r *http.Request, full bool) {
+		client := r.URL.Query().Get("client")
+		if client == "" {
+			if full {
+				write(w, 200, s.SnapshotFull())
+			} else {
+				write(w, 200, s.Snapshot())
+			}
+			return
+		}
+		value, snapshotErr := s.SnapshotForClient(client, full)
+		if snapshotErr != nil {
+			write(w, 400, map[string]string{"error": snapshotErr.Error()})
+			return
+		}
+		write(w, 200, value)
+	}
+	mux.HandleFunc("GET /flows", func(w http.ResponseWriter, r *http.Request) { snapshot(w, r, false) })
+	mux.HandleFunc("GET /flows/full", func(w http.ResponseWriter, r *http.Request) { snapshot(w, r, true) })
 	mux.HandleFunc("POST /activate", func(w http.ResponseWriter, r *http.Request) {
 		var scene network.Scene
 		if e := json.NewDecoder(io.LimitReader(r.Body, 16<<20)).Decode(&scene); e != nil {
@@ -126,6 +143,23 @@ func run() {
 			return
 		}
 		write(w, 200, map[string]string{"scenarioId": scene.ID})
+	})
+	mux.HandleFunc("POST /scope", func(w http.ResponseWriter, r *http.Request) {
+		var input struct {
+			Client     string `json:"client"`
+			ScenarioID string `json:"scenarioId"`
+		}
+		decoder := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+		decoder.DisallowUnknownFields()
+		if e := decoder.Decode(&input); e != nil {
+			write(w, 400, map[string]string{"error": e.Error()})
+			return
+		}
+		if e := s.SetClientScenario(input.Client, input.ScenarioID); e != nil {
+			write(w, 409, map[string]string{"error": e.Error()})
+			return
+		}
+		write(w, 200, map[string]string{"client": input.Client, "scenarioId": input.ScenarioID})
 	})
 	mux.HandleFunc("POST /schema/export", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {

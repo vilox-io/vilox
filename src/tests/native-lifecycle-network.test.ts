@@ -7,9 +7,35 @@ import path from 'node:path';
 import os from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {NetworkWorker} from '../network.js';
+import {NetworkRuntimePool} from '../network-runtime-pool.js';
+import {GoTrafficProvider} from '../traffic-provider.js';
 import {Store} from '../store.js';
 import {recoveryStatus,recoverNetwork} from '../recovery.js';
 import {processExited} from '@vela/device/integration';
+
+test('one immutable LAN mock runtime isolates concurrent devices by registered client IP',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-network-shared-')),store=new Store(root);await store.init();let activations=0,stops=0;
+ const scopes=new Map<string,string>(),worker:any={id:'network_shared_fixture',info:undefined,activate:async()=>{activations++;worker.info={proxy:'192.168.1.9:8899'};},capture:async()=>{},scope:async(clientIp:string,scenarioId:string)=>{if(scenarioId)scopes.set(clientIp,scenarioId);else scopes.delete(clientIp);},snapshot:async(clientIp:string)=>({clientAddress:clientIp,scenarioId:scopes.get(clientIp),flows:[{id:clientIp,scenarioId:scopes.get(clientIp),method:'GET',url:'https://fixture.invalid',startedAt:new Date().toISOString(),status:200,complete:true,clientAddress:clientIp}],inflight:0,droppedFlows:0,observedRequestsComplete:true}),stop:async()=>{stops++;}};
+ const pool=new NetworkRuntimePool(store,()=>worker),base={id:'project',name:'Project',appId:'dev.example',platform:'android',fixtureRoots:[],secretEnv:{},caseMaxActions:40,caseTimeoutMs:600000,updatedAt:new Date().toISOString(),networkRoute:{mode:'app-proxy',host:'192.168.1.9',port:8899,tokenEnv:'TOKEN'}} as any;
+ const scenario={id:'same-mock',name:'Same Mock',projectId:'project',caseIds:[],rules:[],strictHosts:[],createdAt:new Date().toISOString()} as any,token='t'.repeat(32);
+ try{
+  const android=pool.reserve({attemptId:'android-run',deviceId:'android',project:{...base,networkRoute:{...base.networkRoute,clientIp:'192.168.1.13'}},scenario,token});
+  const ios=pool.reserve({attemptId:'ios-run',deviceId:'ios',project:{...base,platform:'ios',networkRoute:{...base.networkRoute,clientIp:'192.168.1.7'}},scenario,token});
+  const [a,i]=await Promise.all([android.start(),ios.start()]);assert.equal(a.proxy,i.proxy);assert.equal(activations,1);
+  assert.equal((await android.snapshot()).flows[0]!.clientAddress,'192.168.1.13');assert.equal((await ios.snapshot()).flows[0]!.clientAddress,'192.168.1.7');
+  assert.throws(()=>pool.reserve({attemptId:'duplicate',deviceId:'other',project:{...base,networkRoute:{...base.networkRoute,clientIp:'192.168.1.13'}},scenario,token}),/already owned/);
+  assert.throws(()=>pool.reserve({attemptId:'different',deviceId:'other',project:{...base,networkRoute:{...base.networkRoute,port:8899,clientIp:'192.168.1.8'}},scenario:{...scenario,id:'different-mock',rules:[{id:'other'}]},token}),/different Scenario/);
+  await android.close();assert.equal(scopes.has('192.168.1.13'),false);assert.equal(stops,0);await ios.close();assert.equal(stops,1);
+ }finally{await pool.close();store.close();await rm(root,{recursive:true,force:true});}
+});
+
+test('shared LAN snapshots archive only the selected device flows under its own attempt',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-network-scope-archive-')),store=new Store(root);await store.init();const previous=process.env.VELA_SHARED_TEST_TOKEN;process.env.VELA_SHARED_TEST_TOKEN='t'.repeat(32);
+ const scopes=new Map<string,string>(),worker:any={id:'network_shared_archive',info:undefined,activate:async()=>{worker.info={proxy:'192.168.1.9:8899'};},scope:async(client:string,scenario:string)=>scenario?scopes.set(client,scenario):scopes.delete(client),snapshot:async(client:string)=>({clientAddress:client,scenarioId:scopes.get(client),flows:[{id:'a'.repeat(24),scenarioId:scopes.get(client),method:'GET',url:'https://fixture.invalid',startedAt:new Date().toISOString(),status:200,complete:true,clientAddress:client}],inflight:0,droppedFlows:0,observedRequestsComplete:true}),stop:async()=>{}};
+ const pool=new NetworkRuntimePool(store,()=>worker),project:any={id:'project',name:'Project',appId:'dev.example',platform:'ios',fixtureRoots:[],secretEnv:{},caseMaxActions:40,caseTimeoutMs:600000,updatedAt:new Date().toISOString(),networkRoute:{mode:'app-proxy',host:'192.168.1.9',port:8899,tokenEnv:'VELA_SHARED_TEST_TOKEN',clientIp:'192.168.1.7'}},scenario:any={id:'ios-mock',name:'Mock',projectId:'project',caseIds:[],rules:[],strictHosts:[],createdAt:new Date().toISOString()},provider=new GoTrafficProvider(store,'attempt-ios',{id:'ios',name:'iPhone',platform:'ios',kind:'physical',status:'device'} as any,{} as any,project,scenario,pool);
+ try{await provider.start();const snapshot=await provider.snapshot();assert.equal(snapshot.flows.length,1);const archived=JSON.parse(await readFile(store.file('artifacts','attempt-ios','network','flow_'+ 'a'.repeat(24)+'.json'),'utf8'));assert.equal(archived.clientAddress,'192.168.1.7');assert.equal(archived.scenarioId,'ios-mock');await provider.close();}
+ finally{if(previous===undefined)delete process.env.VELA_SHARED_TEST_TOKEN;else process.env.VELA_SHARED_TEST_TOKEN=previous;await pool.close();store.close();await rm(root,{recursive:true,force:true});}
+});
 
 // A real local process implementing the protected channel; Go's parent EOF and
 // binary protocol are independently exercised by its process lifecycle tests.

@@ -12,7 +12,7 @@ const SessionSchema=z.object({
   resources:z.array(z.object({name:z.string(),reference:z.string().optional(),parent:z.literal('driver').optional()}).strict()),updatedAt:z.string(),
 }).strict();
 const NativeProcessSchema=z.object({id:z.string(),sessionId:z.string(),deviceId:z.string(),ownerPid:z.number().int().positive(),processGroup:z.literal(true).optional(),state:z.enum(['starting','running','closed']),pid:z.number().int().positive().optional()}).passthrough();
-const TrafficCleanupSchema=z.object({id:z.string(),deviceId:z.string(),ownerPid:z.number().int().positive(),workerId:z.string().regex(/^network_[a-f0-9]{32}$/)}).strict();
+const TrafficCleanupSchema=z.object({id:z.string(),deviceId:z.string(),ownerPid:z.number().int().positive(),workerId:z.string().regex(/^network_[a-f0-9]{32}$/),shared:z.literal(true).optional(),clientIp:z.ipv4().optional()}).strict().refine(value=>Boolean(value.shared)===Boolean(value.clientIp),'Shared traffic cleanup requires exactly one client IP');
 
 async function nativeProcessClosed(store:Store,reference:string,sessionId:string,deviceId:string,ownerPid:number){
   const record=NativeProcessSchema.parse(await store.get('native-processes',reference));
@@ -128,7 +128,7 @@ export async function recoverDevice(store:Store,allocator:DeviceAllocator,recove
         if(resource.reference&&resource.name==='harmony-screen:'+resource.reference&&session!.device.platform==='harmony')cleaned=await HarmonyScreenSource.restoreAbandoned(owner.deviceId,resource.reference,scope,owner.pid);
         if(resource.name.startsWith('tunnel:')&&resource.reference)cleaned=await DeviceTunnel.restoreAbandoned(session!.device,resource.reference,scope,owner.pid,async args=>(await adb(args)).toString());
         if(resource.name==='network'&&resource.reference){
-          try{const traffic=TrafficCleanupSchema.parse(await store.get('traffic-cleanup',resource.reference));cleaned=traffic.id===resource.reference&&traffic.deviceId===owner.deviceId&&traffic.ownerPid===owner.pid&&await NetworkWorker.restoreAbandoned(store,traffic.workerId,owner.pid,owner.deviceId);}catch(error:any){if(error.code!=='ENOENT')throw error;}
+          try{const traffic=TrafficCleanupSchema.parse(await store.get('traffic-cleanup',resource.reference));cleaned=traffic.id===resource.reference&&traffic.deviceId===owner.deviceId&&traffic.ownerPid===owner.pid&&await NetworkWorker.restoreAbandoned(store,traffic.workerId,owner.pid,traffic.shared?undefined:owner.deviceId);}catch(error:any){if(error.code!=='ENOENT')throw error;}
         }
         completed.set(key,cleaned);return cleaned;
       };

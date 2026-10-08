@@ -190,6 +190,20 @@ await test('physical iOS clipboard writes once and restores foreground after ver
   }finally{await driver.close();}
  }
 });
+await test('iOS append and focused type confirm each new text prefix without clearing or replaying it',async()=>{
+ const {IosDriver}=await import('../../packages/device/dist/ios-wda.js'),selected:Device={...device,platform:'ios'},appId='dev.vela.demo';let text='first',writes=0;
+ const field=():Element=>({id:'field',nativeId:'field-native',resourceId:'input',text,textAvailable:true,description:'Input',className:'TextField',role:'textbox',clickable:true,editable:true,focused:true,visible:true,enabled:true,bounds:[0,0,200,60]});
+ const observed=():Observation=>({id:'input-observation-'+writes,deviceId:selected.id,at:new Date().toISOString(),appId,width:200,height:400,tree:'{}',treeComplete:true,elements:[field()]});
+ const native={call:async(method:string,route:string,body?:any)=>{
+  if(route==='/wda/locked')return{value:false};if(route==='/session')return{sessionId:'owned'};if(route.endsWith('/appium/settings'))return{value:null};if(route.endsWith('/wda/apps/state'))return{value:4};if(route.endsWith('/wda/activeAppInfo'))return{value:{bundleId:appId}};
+  if(route.endsWith('/elements'))return{value:[{ELEMENT:'native-field'}]};if(route.endsWith('/element/native-field/rect'))return{value:{x:0,y:0,width:200,height:60}};
+  if(route.endsWith('/element/native-field/value')){assert.equal(method,'POST');text+=body.text;writes++;return{value:null};}
+  if(method==='DELETE')return{value:null};throw Error('Unexpected WDA request: '+route);
+ },close:async()=>{}};
+ const driver=new IosDriver(selected,async()=>native);await driver.launch(appId);driver.observe=async()=>observed();
+ try{let before=observed();await driver.act({type:'append',observationId:before.id,elementId:'field',text:'-second'},before);assert.equal(text,'first-second');before=observed();await driver.act({type:'type',observationId:before.id,text:'-third'},before);assert.equal(text,'first-second-third');assert.equal(writes,2);}
+ finally{await driver.close();}
+});
 await test('installed App identity includes dynamic libraries and resources, and rejects unbound content',async()=>{
  const {installedBundleContent,verifiedAppContent}=await import('@vela/device/integration');
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-bundle-content-')),bundle=path.join(root,'Example.app');await mkdir(path.join(bundle,'Frameworks'),{recursive:true});
@@ -322,7 +336,7 @@ await test('Android helper transport uses one bounded length-framed request and 
  let mode='changed';const requests:any[]=[],server=createServer(socket=>{let input=Buffer.alloc(0),expected:number|undefined;socket.on('data',chunk=>{
   input=Buffer.concat([input,Buffer.from(chunk)]);if(expected===undefined&&input.length>=4)expected=input.readUInt32BE(0);if(expected===undefined||input.length<expected+4)return;
   const request=JSON.parse(input.toString('utf8',4));requests.push(request);
-  const response:any={protocol:1,requestId:request.requestId,ok:true,connected:true,collectorRevision:35,screenshotBackend:'accessibility',instance:'fixture',busy:false,phase:'idle',operationAgeMs:0,lastFailurePhase:'',lastOperationDurationMs:1,collectorTimings:{}};
+  const response:any={protocol:1,requestId:request.requestId,ok:true,connected:true,collectorRevision:36,screenshotBackend:'accessibility',instance:'fixture',busy:false,phase:'idle',operationAgeMs:0,lastFailurePhase:'',lastOperationDurationMs:1,collectorTimings:{}};
   if(request.command==='snapshot')Object.assign(response,{actionsAvailable:true,appId:'dev.vela.demo',snapshotId:'current',capturedAtMs:100,screen:{width:100,height:100,rotation:0},activeWindowId:1,hierarchy:[{nodeId:'w1',windowId:1,package:'dev.vela.demo',bounds:[0,0,100,100]}],treeComplete:true,treeScope:'all-interactive-windows'});
   if(request.command==='action')Object.assign(response,{ok:mode==='completed',...(mode==='completed'?{}:{error:'TARGET_CHANGED'}),actionStatus:mode==='completed'?'completed':mode==='changed'||mode==='foreign'?'rejected':'unknown',dispatched:mode!=='changed'&&mode!=='foreign',...(mode==='foreign'?{collectorRevision:34}:{})});
   const body=Buffer.from(JSON.stringify(response)),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.write(header.subarray(0,2));socket.write(Buffer.concat([header.subarray(2),body.subarray(0,5)]));socket.end(body.subarray(5));
@@ -330,7 +344,7 @@ await test('Android helper transport uses one bounded length-framed request and 
  await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});const address=server.address();if(!address||typeof address==='string')throw Error('fixture server address');const calls:string[][]=[];
  const {AndroidTreeReader,TargetChangedError}=await import('@vela/device/integration'),reader=new AndroidTreeReader({adb:async(args:string[])=>{calls.push(args);return Buffer.from(args[0]==='forward'&&args[1]==='tcp:0'?String(address.port):'');},shell:async(args:string[])=>Buffer.from(args[0]==='pm'?'package:dev.vela.helper':'dev.vela.helper/.TreeService')},'fixture');
  try{
-  const health=await reader.health();assert.equal(health.collectorRevision,35);assert.equal(health.instance,'fixture');assert.equal(requests.length,1);assert.equal(requests[0].command,'health');
+  const health=await reader.health();assert.equal(health.collectorRevision,36);assert.equal(health.instance,'fixture');assert.equal(requests.length,1);assert.equal(requests[0].command,'health');
   for(const outcome of ['changed','unknown','foreign','completed']){
    mode=outcome;await reader.read();const before:number=requests.length,action=reader.action({type:'scroll',snapshotId:'current',nativeId:'w1'});
    if(outcome==='changed')await assert.rejects(action,(error:any)=>error instanceof TargetChangedError&&error.dispatched===false);
@@ -348,7 +362,7 @@ await test('native Android screenshots bind image geometry and foreground identi
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII=','base64');
  const context={appId:'dev.vela.demo',windowId:1,width:1,height:1,rotation:0},commands:string[]=[],shellCalls:string[][]=[];let mode='valid';
  const server=createServer(socket=>{let input=Buffer.alloc(0);socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(input.length<4||input.length<input.readUInt32BE(0)+4)return;const request=JSON.parse(input.toString('utf8',4));commands.push(request.command);
-  const response:any={protocol:1,requestId:request.requestId,collectorRevision:35,ok:true,busy:false,instance:'fixture',...(request.command==='health'?{connected:true,instance:'fixture',screenshotBackend:'accessibility'}:{unlocked:true,image:{mimeType:'image/png',base64:png.toString('base64'),width:1,height:1,capturedUptimeMs:100},context})};
+  const response:any={protocol:1,requestId:request.requestId,collectorRevision:36,ok:true,busy:false,instance:'fixture',...(request.command==='health'?{connected:true,instance:'fixture',screenshotBackend:'accessibility'}:{unlocked:true,image:{mimeType:'image/png',base64:png.toString('base64'),width:1,height:1,capturedUptimeMs:100},context})};
   if(request.command==='screenshot'){if(mode==='geometry')response.context={...context,width:2};if(mode==='identity')response.requestId='foreign';if(mode==='protected')Object.assign(response,{ok:false,error:'SCREENSHOT_NATIVE_ERROR_6',failurePhase:'screenshot'});if(mode==='transition')Object.assign(response,{ok:false,error:'SCREENSHOT_CONTEXT_CHANGED',failurePhase:'screenshot-validation'});if(['SCREENSHOT_CONTEXT_UNAVAILABLE','NO_ACTIVE_WINDOW','STALE_ACTIVE_ROOT','READ_TIMEOUT'].includes(mode))Object.assign(response,{ok:false,error:mode,failurePhase:'screenshot-context'});if(mode==='foreign-transition')Object.assign(response,{ok:false,error:'SCREENSHOT_CONTEXT_UNAVAILABLE',failurePhase:'screenshot-context',requestId:'foreign'});if(mode==='wrong-phase')Object.assign(response,{ok:false,error:'SCREENSHOT_CONTEXT_UNAVAILABLE',failurePhase:'screenshot'});if(mode==='truncated')response.image.base64=png.subarray(0,-1).toString('base64');}
   if(request.command==='snapshot'){
    Object.assign(response,{ok:false,error:mode==='tree-timeout'?'READ_TIMEOUT':'READ_MOVING',failurePhase:mode==='tree-scroll'?'scroll-settle':mode==='tree-wrong-phase'?'collect-tree':'validate-root'});

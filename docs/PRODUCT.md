@@ -111,7 +111,49 @@ networkRoute: {
 }
 ```
 
-该配置启动 Network listener，并为 Android/Harmony 创建受管 reverse tunnel。App 必须明确配置为使用该地址，`proxy_attached` 只证明监听/映射成立，不证明请求经过代理。iOS 模拟器可直接连接宿主 loopback；iOS 真机使用可达的宿主 IPv4 地址，并显式配置 App 或设备 Wi-Fi 代理。非 loopback listener 必须指定 `tokenEnv`，环境中的凭据至少 24 个字符；代理认证用户名 `vela`，密码为该环境变量值，认证头不会进入网络归档。引擎不会自动修改 iOS/Harmony 系统代理或安装/信任证书；HTTPS 需要被测 App 信任 Vela CA，固定证书不绕过。
+该配置启动 Network listener，并为 Android/Harmony 创建受管 reverse tunnel。App 必须明确配置为使用该地址，`proxy_attached` 只证明监听/映射成立，不证明请求经过代理。iOS 模拟器可直接连接宿主 loopback；iOS 真机使用可达的宿主 IPv4 地址，并显式配置 App 或设备 Wi-Fi 代理。非 loopback listener 必须指定 `tokenEnv`，环境中的凭据为 32–512 个可打印 ASCII 字符；代理认证用户名 `vela`，密码为该环境变量值，认证头不会进入网络归档。引擎不会自动修改 iOS/Harmony 系统代理或安装/信任证书；HTTPS 需要被测 App 信任 Vela CA，固定证书不绕过。
+
+多台真机可以并发使用同一个 LAN listener 和相同 Mock 内容。每个 target 的
+平台 Project 配置同一 `host` / `port` / `tokenEnv`，并声明该设备当前唯一的
+`clientIp`：
+
+```ts
+networkRoute: {
+  mode: 'app-proxy',
+  host: '192.168.1.9',
+  port: 8899,
+  tokenEnv: 'VELA_LAN_PROXY_TOKEN',
+  clientIp: '192.168.1.13', // 该 target 对应的 Android；iOS 使用自己的地址
+}
+```
+
+规则、strict hosts、Schema 和 Profile 相同的 Scenario 共用一个 Network
+Runtime；各平台仍保留自己的 Scenario ID。Go 采集层以 `net/http` 提供的真实
+TCP peer 绑定 client scope，不信任 Forwarded Header。Flow、in-flight、淘汰计数
+和 TLS 握手失败在源头按 scope 分开，case 再建立自己的时间基线。重复 client IP、
+不同 Mock 内容抢占同一端口、运行中修改 scope、设备 IP 漂移、无法归属的 Flow 或握手失败都会拒绝或令
+网络证据不完整，不能把另一台设备的 click 算入当前报告。省略 `clientIp` 时仍是
+单运行独占 listener；两个独占运行不能绑定同一固定端口。
+
+代码套件还必须给出并发 worker 和每个平台自己的 Scenario：
+
+```ts
+export default defineConfig({
+  workers: 2,
+  targets: [
+    {name: 'android', scenarioId: 'scene_android', project: androidProject},
+    {name: 'ios', scenarioId: 'scene_ios', project: iosProject},
+  ],
+});
+```
+
+两个 Scenario 可以从同一份 Mock 数据生成；只要最终 rules / strictHosts、Schema
+和 Profile 相同，就共用 `8899` 并同时运行。`workers: 1` 仍会按 job 顺序执行，
+因为显式并发预算优先于已连接设备数量。
+
+Network 回归使用两个不同的真实 TCP peer 同时命中一个 listener，并在两边均为
+in-flight 时读到独立 scope；Product 回归另验证共享 Worker、引用释放和各 attempt
+归档。它证明宿主并发与隔离合同，不替代特定业务 App 的三真机代理接入验收。
 
 三端已用统一 Demo 验证 HTTP 代理、真实 Mock 命中、协议字段/次数和 UI 回读；这不等于任意业务 App 的 HTTPS/固定证书接入已验证。
 

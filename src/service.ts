@@ -2,7 +2,7 @@ import {RunInputSchema} from './run-input.js';
 import {exportReport} from './report-export.js';
 import {reportTrace} from './report-trace.js';
 import {DeviceOperationSchema,deviceOperation,describeSystemOperations} from '@vela/device/integration';
-import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, ProjectSchema, ProjectInputSchema, toProjectInput, freezeRunProject, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type RunAttempt, type TestReport} from '@vela/wright';
+import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, InspectorProgramStepSchema,locateObservation, ProjectSchema, ProjectInputSchema, toProjectInput, freezeRunProject, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type RunAttempt, type TestReport} from '@vela/wright';
 import {collectFromConfig,executeSuite,RunSelectionSchema,modelObservation,type CodeExecutor,RunCoordinator, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vela/wright';
 import {runtimeIdentity} from './runtime-identity.js';
 import {recoverDevice,recoverNetwork,recoveryStatus} from './recovery.js';
@@ -16,7 +16,8 @@ import {parseMockJson} from './mock-intake.js';
 import {trafficReport} from './traffic.js';
 import {helperStatus, installHelper} from './helper-install.js';
 import {prepareCertificate} from './certificates.js';
-import {NetworkWorker} from './network.js';
+import {NetworkWorker,type NetworkWorkerOptions} from './network.js';
+import {NetworkRuntimePool} from './network-runtime-pool.js';
 import {protocolQuery} from './protocol-query.js';
 import {parseExactJSON} from '@vela/wright';
 import {z} from 'zod';
@@ -25,7 +26,7 @@ import {hostname} from 'node:os';
 import {readFile,writeFile,realpath} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {DevicePool,processExited,AndroidDriver,type DeviceReservation,deviceCapabilities,describeActions,describeApplicationOperations,diffObservation,ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
+import {DevicePool,processExited,AndroidDriver,type DeviceReservation,deviceCapabilities,describeActions,describeApplicationOperations,diffObservation,ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession,targetRect, type Driver,type DeviceFrameSource,type DeviceFrame} from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
 import {ProfileRegistry,loadInstalledProfilePlugins,type ProductProfilePlugin} from './profiles.js';
 import {GoTrafficProvider,networkCapabilities} from './traffic-provider.js';
@@ -57,6 +58,30 @@ interface DebugSession {
   outcomeUnknown:boolean;
   owner:DeviceSession;
   inspector?:{title:string;lines:string[]};
+  screen?:DebugScreen;
+}
+
+interface DebugScreen {
+  source?:DeviceFrameSource;
+  streamId:string;
+  paused:boolean;
+  stopped:boolean;
+  registered:boolean;
+  tail:Promise<void>;
+  events:{id:number;kind:'tap'|'drag';at:string;point?:{x:number;y:number};from?:{x:number;y:number};to?:{x:number;y:number}}[];
+  eventSequence:number;
+  leaseTimer?:ReturnType<typeof setTimeout>;
+}
+
+function frameDimensions(frame:DeviceFrame){
+  const bytes=frame.bytes;
+  if(frame.mimeType==='image/png'&&bytes.length>=24&&bytes.toString('hex',0,8)==='89504e470d0a1a0a')return{width:bytes.readUInt32BE(16),height:bytes.readUInt32BE(20)};
+  if(frame.mimeType==='image/jpeg'&&bytes.length>=4&&bytes[0]===0xff&&bytes[1]===0xd8){
+    let offset=2;
+    while(offset+4<=bytes.length){while(offset<bytes.length&&bytes[offset]!==0xff)offset++;while(offset<bytes.length&&bytes[offset]===0xff)offset++;if(offset>=bytes.length)break;const marker=bytes[offset++]!;if(marker===0xd8||marker===0xd9||marker===0x01)continue;if(offset+2>bytes.length)break;const length=bytes.readUInt16BE(offset);if(length<2||offset+length>bytes.length)break;if([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker)&&length>=7)return{height:bytes.readUInt16BE(offset+3),width:bytes.readUInt16BE(offset+5)};offset+=length;
+    }
+  }
+  throw new Error('Live screen frame has invalid image dimensions');
 }
 
 export class Service {
@@ -75,6 +100,7 @@ export class Service {
   private closed = false;
   private readonly cleanupSessions=new Map<string,DeviceSession>();
   private readonly pendingNetworkCleanup=new Map<string,NetworkWorker>();
+  private readonly networkRuntimePool:NetworkRuntimePool;
   private readonly pendingAcquisitions=new Map<string,{deviceId:string;completion:Promise<void>}>();
   private readonly activeOperations=new Map<string,{kind:'run'|'suite'|'exploration'|'device'|'planning';controller:AbortController;startedAt:string;label:string}>();
   private readonly pending=new Set<Promise<unknown>>();
@@ -84,6 +110,7 @@ export class Service {
     this.deviceAllocator=this.devicePool.asAllocator();
     this.modelFactory = options.modelFactory ?? modelProvider;
     this.configuredPlugins=options.profilePlugins;
+    this.networkRuntimePool=new NetworkRuntimePool(this.store,(runId,workerOptions)=>this.createNetworkWorker(runId,workerOptions));
   }
 
   async init() {
@@ -171,8 +198,9 @@ export class Service {
     return {sourceId, name: source.name, hash: source.hash, topicCount: source.topics.length, imageCount: Object.keys(source.images).length};
   }
 
-  private createNetworkWorker() {
-    return new NetworkWorker(this.store,undefined,{
+  private createNetworkWorker(runId?:string,options:NetworkWorkerOptions={}) {
+    return new NetworkWorker(this.store,runId,{
+      ...options,
       onCleanupFailure:worker=>{this.pendingNetworkCleanup.set(worker.id,worker);},
       onClosed:worker=>{this.pendingNetworkCleanup.delete(worker.id);},
     });
@@ -226,7 +254,7 @@ export class Service {
       executeCode,reservation,environmentSignature:this.buildId,
       onCleanupFailure:(id,session)=>this.cleanupSessions.set(id,session),
       onCleanupPending:(id,device,completion)=>this.trackCleanup(id,device.id,completion),
-      trafficFactory: (...args) => args[2].platform==='android'||args[4].networkRoute?new GoTrafficProvider(...args):undefined,
+      trafficFactory: (...args) => args[2].platform==='android'||args[4].networkRoute?new GoTrafficProvider(...args,this.networkRuntimePool):undefined,
       secretResolver: (name, selectedProject) => selectedProject.secretEnv[name] ? process.env[selectedProject.secretEnv[name]!] : undefined,
       model: this.modelFactory(project, profile),
     }).run(spec, project, plan, scenario, baseline);
@@ -402,6 +430,59 @@ export class Service {
     return{sessionId:session.id,delta};
   }
 
+  private debugScreenState(session:DebugSession,screen:DebugScreen,lastEventId=0){
+    return{sessionId:session.id,deviceId:session.device.id,platform:session.device.platform,appId:session.appId,streamId:screen.streamId,paused:screen.paused,stopped:screen.stopped,source:screen.source?.source,mode:screen.source?.mode,droppedFrames:screen.source?.droppedFrames?.()??0,events:screen.events.filter(event=>event.id>lastEventId)};
+  }
+
+  private async screenOperation<T>(screen:DebugScreen,operation:()=>Promise<T>):Promise<T>{
+    const pending=screen.tail.then(operation,operation);screen.tail=pending.then(()=>undefined,()=>undefined);return pending;
+  }
+
+  private debugScreen(session:DebugSession){
+    return session.screen??={streamId:id('screen'),paused:false,stopped:false,registered:false,tail:Promise.resolve(),events:[],eventSequence:0};
+  }
+
+  private armScreenLease(session:DebugSession,screen:DebugScreen){
+    clearTimeout(screen.leaseTimer);screen.leaseTimer=setTimeout(()=>{void this.screenOperation(screen,async()=>{const source=screen.source;if(!source)return;await source.close();if(screen.source===source){screen.source=undefined;screen.streamId=id('screen');}await this.store.event(session.id,'debug_screen_lease_expired',{});}).catch(()=>{});},5000);screen.leaseTimer.unref();
+  }
+
+  private async openDebugScreen(session:DebugSession,screen:DebugScreen){
+    if(screen.paused||screen.stopped)return;
+    if(!session.driver.openFrameSource)throw new ActionRejectedError('Selected device has no live screen source');
+    if(!screen.registered){
+      await session.owner.addCleanup('live-screen:'+session.id,async()=>{clearTimeout(screen.leaseTimer);const source=screen.source;await source?.close();if(screen.source===source)screen.source=undefined;},session.id);
+      screen.registered=true;
+    }
+    if(!screen.source){screen.source=await session.owner.run(()=>session.driver.openFrameSource!());screen.streamId=id('screen');await this.store.event(session.id,'debug_screen_started',{streamId:screen.streamId,source:screen.source.source,mode:screen.source.mode});}
+  }
+
+  private async debugScreenOperation(input:unknown){
+    const value=z.object({sessionId:z.string().min(1),action:z.enum(['start','frame','pause','resume','stop']),afterSequence:z.number().int().nonnegative().optional(),lastEventId:z.number().int().nonnegative().default(0),timeoutMs:z.number().int().min(100).max(10000).default(2500)}).strict().parse(input),session=this.debugSession(value.sessionId),screen=this.debugScreen(session);
+    return this.screenOperation(screen,async()=>{
+      if(value.action==='pause'||value.action==='stop'){
+        clearTimeout(screen.leaseTimer);screen.paused=value.action==='pause';screen.stopped=value.action==='stop';const source=screen.source;await source?.close();if(screen.source===source)screen.source=undefined;screen.streamId=id('screen');screen.events=[];
+        await this.store.event(session.id,value.action==='pause'?'debug_screen_paused':'debug_screen_stopped',{});return this.debugScreenState(session,screen,value.lastEventId);
+      }
+      if(value.action==='resume'){screen.paused=false;screen.stopped=false;await this.openDebugScreen(session,screen);this.armScreenLease(session,screen);await this.store.event(session.id,'debug_screen_resumed',{streamId:screen.streamId});return this.debugScreenState(session,screen,value.lastEventId);}
+      if(value.action==='start'){screen.paused=false;screen.stopped=false;await this.openDebugScreen(session,screen);this.armScreenLease(session,screen);return this.debugScreenState(session,screen,value.lastEventId);}
+      if(screen.paused||screen.stopped)return this.debugScreenState(session,screen,value.lastEventId);
+      await this.openDebugScreen(session,screen);const source=screen.source!;
+      const request={afterSequence:value.afterSequence,timeoutMs:value.timeoutMs};
+      let frame:DeviceFrame,dimensions:{width:number;height:number};try{frame=source.mode==='snapshot'?await session.owner.run(()=>source.next(request)):await source.next(request);dimensions=frameDimensions(frame);}catch(error){try{await source.close();if(screen.source===source){screen.source=undefined;screen.streamId=id('screen');}}catch(cleanup){throw new AggregateError([error,cleanup],'Live screen failed and cleanup remains pending');}throw error;}
+      this.armScreenLease(session,screen);
+      return{...this.debugScreenState(session,screen,value.lastEventId),frame:{id:`${screen.streamId}_${frame.sequence}`,deviceId:session.device.id,sequence:frame.sequence,receivedAt:frame.receivedAt,mimeType:frame.mimeType,width:dimensions.width,height:dimensions.height,viewport:{width:session.observation.width,height:session.observation.height},pixelToPoint:[session.observation.width/dimensions.width,session.observation.height/dimensions.height],screenshot:frame.bytes.toString('base64')}};
+    });
+  }
+
+  private noteScreenAction(session:DebugSession,action:z.infer<typeof ActionSchema>,observation:Observation){
+    const screen=session.screen;if(!screen||screen.paused||screen.stopped)return;
+    let event:DebugScreen['events'][number]|undefined,at=new Date().toISOString();
+    if('elementId'in action&&['tap','double_tap','long_press'].includes(action.type)){const element=observation.elements.find(item=>item.id===action.elementId);if(element)event={id:++screen.eventSequence,kind:'tap',at,point:{x:(element.bounds[0]+element.bounds[2])/2,y:(element.bounds[1]+element.bounds[3])/2}};}
+    else if(action.type==='tap_point')event={id:++screen.eventSequence,kind:'tap',at,point:{x:action.x*observation.width,y:action.y*observation.height}};
+    else if(action.type==='swipe')event={id:++screen.eventSequence,kind:'drag',at,from:{x:action.fromX*observation.width,y:action.fromY*observation.height},to:{x:action.toX*observation.width,y:action.toY*observation.height}};
+    if(event)screen.events.push(event);if(screen.events.length>32)screen.events.splice(0,screen.events.length-32);
+  }
+
   private async debugAct(input: unknown) {
     const value = z.object({sessionId: z.string().min(1), action: ActionSchema}).strict().parse(input);
     const session = this.debugSession(value.sessionId);
@@ -411,6 +492,7 @@ export class Service {
     if('observationId' in value.action&&value.action.observationId!==session.observation.id)throw new ActionRejectedError('Observation was replaced; observe before acting');
     const recordedAction=value.action.type==='fill'&&value.action.sensitive?{...value.action,text:'[REDACTED]'}:value.action;
     await this.store.event(session.id, 'debug_action_intent', {action: recordedAction});
+    const before=session.observation;
     try {
       await session.driver.act(value.action, session.observation);
     } catch (error) {
@@ -419,6 +501,7 @@ export class Service {
       await this.store.event(session.id, 'debug_action_failed', {type: value.action.type,dispatched:error instanceof ActionRejectedError?false:'unknown', outcome: 'not_replayed', error: error instanceof Error ? error.message : String(error)});
       throw error instanceof ActionRejectedError?error:new UnknownActionOutcomeError(error instanceof Error?error.message:String(error),{cause:error});
     }
+    this.noteScreenAction(session,value.action,before);
     if(value.action.type==='switch_context')session.appId=value.action.appId;
     session.needsObservation=true;await this.store.event(session.id,'debug_action_completed',{type:value.action.type});
     try{const observation=await session.driver.observe({screenshot:true,tree:true});if(observation.appId!==session.appId)throw new ActionRejectedError(`Foreground App is ${observation.appId||'(unknown)'}, expected ${session.appId}`);session.observation=observation;session.needsObservation=false;await this.store.event(session.id,'debug_post_action_observation',{id:observation.id,appId:observation.appId,at:observation.at});return{sessionId:session.id,observation:this.publicObservation(observation),requiresObservation:false};}
@@ -460,10 +543,30 @@ export class Service {
     const compiled=compileInspectorCommand(value.command,session.observation);
     if(compiled.kind==='action')await this.debugAct({sessionId:session.id,action:compiled.action});
     else if(compiled.kind==='observe')await this.debugObserve({sessionId:session.id,screenshot:true,tree:true});
+    else{
+      const element=compiled.element;if(!element)throw new ActionRejectedError('Inspector expectation has no observed target');
+      const actual=value.command.type==='expect_visible'?Boolean(targetRect({...element,enabled:true},session.observation)):value.command.type==='expect_enabled'?element.enabled:value.command.type==='expect_checked'?element.checked:value.command.type==='expect_text'?element.text:undefined;
+      const expected=value.command.type==='expect_visible'?value.command.visible:value.command.type==='expect_enabled'?value.command.enabled:value.command.type==='expect_checked'?value.command.checked:value.command.type==='expect_text'?value.command.text:undefined;
+      const passed=value.command.type==='expect_text'&&value.command.negated?actual!==expected:actual===expected;
+      if(!passed)throw new ActionRejectedError(`Inspector expectation does not match the current observation (expected ${JSON.stringify(expected)}, actual ${JSON.stringify(actual)})`);
+    }
     session.inspector.lines.push(compiled.code);
     try{await this.persistRecording(session);}catch(error){session.needsObservation=true;throw error;}
     await this.store.event(session.id,'inspector_step_recorded',{kind:compiled.kind,code:compiled.code,observationId:session.observation.id});
     return this.inspectorState(session);
+  }
+
+  private async inspectorBatch(input:unknown){
+    const value=z.object({sessionId:z.string().min(1),steps:z.array(InspectorProgramStepSchema).min(1).max(20),timeoutMs:z.number().int().min(1000).max(120000).default(90000)}).strict().parse(input),session=this.debugSession(value.sessionId),deadline=Date.now()+value.timeoutMs,results:unknown[]=[];
+    if(!session.inspector)throw new Error('Session is not an Inspector session');
+    for(const [index,step] of value.steps.entries()){
+      if(Date.now()>=deadline)return{...this.inspectorState(session),batch:{complete:false,completedSteps:results.length,stoppedAt:index,stopReason:'time_budget',results}};
+      let command:unknown=step;
+      if('selector'in step){const matches=locateObservation(session.observation,step.selector);if(matches.length!==1)return{...this.inspectorState(session),batch:{complete:false,completedSteps:results.length,stoppedAt:index,stopReason:matches.length?'ambiguous_target':'target_missing',results}};const {selector:_,...rest}=step;command={...rest,elementId:matches[0]!.id};}
+      try{const state=await this.inspectorAct({sessionId:session.id,command});results.push({step:index,observationId:state.observation.id,recordedSteps:state.recordedSteps});}
+      catch(error){return{...this.inspectorState(session),batch:{complete:false,completedSteps:results.length,stoppedAt:index,stopReason:(error as {code?:string}).code??(session.outcomeUnknown?'action_unknown':'step_failed'),error:error instanceof Error?error.message:String(error),results}};}
+    }
+    return{...this.inspectorState(session),batch:{complete:true,completedSteps:results.length,results}};
   }
 
   private async persistRecording(session:DebugSession,closed=false) {
@@ -656,6 +759,7 @@ export class Service {
       case 'debug.start': return this.debugStart(input);
       case 'debug.observe': return this.queuedSession(input,()=>this.debugObserve(input));
       case 'debug.act': return this.queuedSession(input,()=>this.debugAct(input));
+      case 'debug.screen': return this.debugScreenOperation(input);
       case 'debug.close': return this.closeDebug(z.object({sessionId: z.string()}).parse(input).sessionId);
       case 'recording.list': return this.store.list('inspector-recordings');
       case 'recording.get': return this.store.get('inspector-recordings',z.object({id:z.string().min(1)}).strict().parse(input).id);
@@ -664,6 +768,7 @@ export class Service {
       case 'inspector.start': return this.inspectorStart(input);
       case 'inspector.observe': return this.queuedSession(input,()=>this.inspectorObserve(input));
       case 'inspector.act': return this.queuedSession(input,()=>this.inspectorAct(input));
+      case 'inspector.batch': return this.queuedSession(input,()=>this.inspectorBatch(input));
       case 'inspector.close': return this.inspectorClose(input);
       default: {const operation=this.profiles.operation(method);if(operation)return operation(input);throw new Error(`Unknown operation ${method}`);}
     }
@@ -679,6 +784,7 @@ export class Service {
       const errors: unknown[] = [];
       for (const sessionId of [...this.debugSessions.keys()]) try { await this.closeDebug(sessionId); } catch (error) { errors.push(error); }
       for(const [id,session] of this.cleanupSessions)try{await session.close();this.cleanupSessions.delete(id);}catch(error){errors.push(error);}
+      try{await this.networkRuntimePool.close();}catch(error){errors.push(error);}
       for(const [id,worker] of this.pendingNetworkCleanup)try{await worker.stop();this.pendingNetworkCleanup.delete(id);}catch(error){errors.push(error);}
       try{await this.devicePool.closeReservations();}catch(error){errors.push(error);}
       if (errors.length) throw new AggregateError(errors, 'Service cleanup failed');

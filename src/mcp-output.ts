@@ -15,7 +15,7 @@ export function mcpResult(value:unknown):CallToolResult{
       if(screenshot){imageIndex=images.length;images.push({type:'image',data:screenshot,mimeType:'image/png'});}
       return{...metadata,...observation,...(imageIndex===undefined?{}:{image:{contentIndex:imageIndex+1,mimeType:'image/png'}})};
     }
-    if(typeof object.screenshot==='string'&&typeof object.id==='string'&&typeof object.width==='number'&&typeof object.height==='number'){const {screenshot,...rest}=object;const imageIndex=images.length;images.push({type:'image',data:screenshot,mimeType:'image/png'});return{...visit(rest) as object,image:{contentIndex:imageIndex+1,mimeType:'image/png'}};}
+    if(typeof object.screenshot==='string'&&typeof object.id==='string'&&typeof object.width==='number'&&typeof object.height==='number'){const {screenshot,...rest}=object,mimeType=object.mimeType==='image/jpeg'?'image/jpeg':'image/png';const imageIndex=images.length;images.push({type:'image',data:screenshot,mimeType});return{...visit(rest) as object,image:{contentIndex:imageIndex+1,mimeType}};}
     return Object.fromEntries(Object.entries(object).map(([key,item])=>[key,visit(item)]));
   };
   const projected=visit(value),structured=projected&&typeof projected==='object'&&!Array.isArray(projected)?projected as Record<string,unknown>:{result:projected};

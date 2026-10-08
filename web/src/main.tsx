@@ -64,6 +64,9 @@ function App() {
   const [inspectorTitle, setInspectorTitle] = useState('录制的移动测试');
   const [inspectorElementId, setInspectorElementId] = useState('');
   const [inspectorText, setInspectorText] = useState('');
+  const [liveScreen,setLiveScreen]=useState(true);
+  const [screenFrame,setScreenFrame]=useState<any>();
+  const [screenError,setScreenError]=useState('');
 
   const refresh = async () => {
     const [state, currentDevices] = await Promise.all([call<Workspace>('workspace.state'), call<Device[]>('devices')]);
@@ -84,6 +87,15 @@ function App() {
     }
   },[workspace,inspector?.sessionId]);
   useEffect(()=>{if(!busy&&!workspace?.activeOperations.length&&!workspace?.pendingCleanup.some(item=>!item.canRetry))return;let stopped=false;let timer:ReturnType<typeof setTimeout>;const update=async()=>{try{await refresh();}catch(error){if(!stopped)setError(error instanceof Error?error.message:String(error));}if(!stopped)timer=setTimeout(update,1000);};timer=setTimeout(update,300);return()=>{stopped=true;clearTimeout(timer);};},[busy,Boolean(workspace?.activeOperations.length),Boolean(workspace?.pendingCleanup.some(item=>!item.canRetry))]);
+  useEffect(()=>{
+    if(!inspector?.sessionId||!liveScreen||tab!=='inspect'){setScreenFrame(undefined);return;}
+    let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,sequence=0,lastEventId=0;
+    const poll=async()=>{try{
+      const value=await call<any>('debug.screen',{sessionId:inspector.sessionId,action:sequence?'frame':'start',afterSequence:sequence||undefined,lastEventId,timeoutMs:2500});
+      if(stopped)return;if(value.frame){sequence=value.frame.sequence;setScreenFrame((previous:any)=>({...value,events:[...(previous?.events??[]),...(value.events??[])].filter((event:any)=>Date.now()-Date.parse(event.at)<1800)}));}if(value.events?.length)lastEventId=value.events.at(-1).id;setScreenError('');timer=setTimeout(poll,value.frame?200:300);
+    }catch(error){if(!stopped){sequence=0;setScreenError(error instanceof Error?error.message:String(error));timer=setTimeout(poll,1000);}}};
+    void poll();return()=>{stopped=true;if(timer)clearTimeout(timer);void call('debug.screen',{sessionId:inspector.sessionId,action:'stop'}).catch(()=>{});};
+  },[inspector?.sessionId,liveScreen,tab]);
   const run = async (label: string, task: () => Promise<unknown>,outputKind?:'plan'|'explore'|'run') => {
     setBusy(label); setError('');setNotice('');
     try { const value = await task(); if(outputKind)setOutput({kind:outputKind,value});else setNotice(label+'完成'+(value&&typeof value==='object'&&'directory'in value?'：'+String(value.directory):'')); await refresh(); return value; }
@@ -122,7 +134,7 @@ function App() {
   const freeze = () => run('冻结探索', () => call('exploration.freeze', {explorationId, title: freezeTitle, checks: JSON.parse(freezeChecks), sourceIds: []}),'explore');
   const startInspector = () => run('启动检查器', async () => {
     const value = await call<any>('inspector.start', {deviceId: projectDeviceId, appId: project.appId, restartApp: false, title: inspectorTitle});
-    setRecording(undefined);setInspector(value); setInspectorElementId(value.candidates[0]?.elementId ?? ''); return value;
+    setRecording(undefined);setInspector(value);setLiveScreen(true);setScreenFrame(undefined); setInspectorElementId(value.candidates[0]?.elementId ?? ''); return value;
   });
   const inspectAct = (command: any) => run('执行并录制', async () => {
     const value = await call<any>('inspector.act', {sessionId: inspector.sessionId, command});
@@ -134,8 +146,9 @@ function App() {
     const value = await call<any>('inspector.observe', {sessionId: inspector.sessionId, screenshot: true, tree: true}); setInspector(value); return value;
   });
   const closeInspector = () => run('关闭检查器', async () => {
-    const value = await call<any>('inspector.close', {sessionId: inspector.sessionId}); setRecording(value.recording);setInspector(undefined); setInspectorElementId(''); return value;
+    const value = await call<any>('inspector.close', {sessionId: inspector.sessionId}); setRecording(value.recording);setInspector(undefined);setScreenFrame(undefined); setInspectorElementId(''); return value;
   });
+  const setScreenPaused=async(paused:boolean)=>{if(!inspector)return;try{await call('debug.screen',{sessionId:inspector.sessionId,action:paused?'pause':'resume'});setLiveScreen(!paused);if(paused)setScreenFrame(undefined);}catch(error){setScreenError(error instanceof Error?error.message:String(error));}};
   const currentRecording=inspector??recording;
   const downloadRecording=()=>{if(!currentRecording)return;const blob=new Blob([currentRecording.generatedCode],{type:'text/plain'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`${currentRecording.recordingId??currentRecording.id}.vela.ts`;link.click();setTimeout(()=>URL.revokeObjectURL(url),0);};
   const runRecording=()=>run('运行录制用例',()=>call('recording.run',{id:recording.id,deviceId:projectDeviceId,project:ProjectInputSchema.parse(project)}),'run');
@@ -234,7 +247,9 @@ function App() {
           </>}
           {inspector && <>
             {inspector.requiresObservation && <div className="notice">动作已经完成，但后续观察失败。刷新观察后才能继续操作。</div>}
-            {inspector.observation.screenshot && <img className="inspector-shot" src={`data:image/png;base64,${inspector.observation.screenshot}`} alt="当前设备截图"/>}
+            <div className="screen-toolbar"><strong>设备实时屏幕</strong><span>{screenFrame?.source??'按当前平台能力连接'}{screenFrame?.droppedFrames?` · 跳帧 ${screenFrame.droppedFrames}`:''}</span><button className="secondary" onClick={()=>setScreenPaused(liveScreen)}>{liveScreen?'暂停':'恢复'}</button></div>
+            {screenError&&<div className="notice">实时画面暂不可用：{screenError}。语义检查器仍可继续。</div>}
+            {(screenFrame?.frame||inspector.observation.screenshot)&&<div className="live-screen"><img className="inspector-shot" src={`data:${screenFrame?.frame?.mimeType??'image/png'};base64,${screenFrame?.frame?.screenshot??inspector.observation.screenshot}`} alt="当前设备屏幕"/>{screenFrame?.frame&&<svg className="screen-gestures" viewBox={`0 0 ${screenFrame.frame.viewport.width} ${screenFrame.frame.viewport.height}`} preserveAspectRatio="none" aria-hidden="true">{screenFrame.events?.filter((event:any)=>Date.now()-Date.parse(event.at)<1800).map((event:any)=>event.kind==='tap'?<circle key={event.id} className="screen-tap" cx={event.point.x} cy={event.point.y} r="12"/>:<g key={event.id} className="screen-drag"><line x1={event.from.x} y1={event.from.y} x2={event.to.x} y2={event.to.y}/><circle cx={event.to.x} cy={event.to.y} r="9"/></g>)}</svg>}</div>}
             <label>语义元素<select value={inspectorElementId} onChange={event => setInspectorElementId(event.target.value)}>{inspector.candidates.map((candidate: any) => <option key={candidate.elementId} value={candidate.elementId}>{candidate.role ?? candidate.className} · {candidate.text || candidate.description || candidate.resourceId || candidate.elementId}</option>)}</select></label>
             {selectedCandidate && <div className="candidate-meta"><b>{selectedCandidate.locatorCode}</b><span>{selectedCandidate.elementId} · [{selectedCandidate.bounds.join(', ')}]</span></div>}
             <label>输入或明确预期文本<input value={inspectorText} onChange={event => setInspectorText(event.target.value)}/></label>

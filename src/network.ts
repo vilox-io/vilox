@@ -145,8 +145,9 @@ export class NetworkWorker {
   private async configure(profileId:string,schemaPath:string|undefined,scene:{id:string;rules:Scenario['rules'];strictHosts:Scenario['strictHosts']}){await this.start();if(schemaPath)await this.call('/schema',{path:schemaPath});return this.call('/activate',{...scene,profileId});}
   activate(scenario:Scenario,profileId:string,schemaPath?:string){validateScenario(scenario);return this.configure(profileId,schemaPath,{id:scenario.id,rules:scenario.rules,strictHosts:scenario.strictHosts});}
   capture(profileId:string,schemaPath?:string){return this.configure(profileId,schemaPath,{id:this.runId??'capture',rules:[],strictHosts:[]});}
-  flows(){return this.call<NetworkObservation&{scenarioId:string}>('/flows');}
-  snapshot(){return this.call<NetworkObservation&{scenarioId:string;observedRequestsComplete:boolean}>('/flows/full');}
+  flows(clientIp?:string){return this.call<NetworkObservation&{scenarioId:string}>('/flows'+(clientIp?'?client='+encodeURIComponent(clientIp):''));}
+  snapshot(clientIp?:string){return this.call<NetworkObservation&{scenarioId:string;observedRequestsComplete:boolean}>('/flows/full'+(clientIp?'?client='+encodeURIComponent(clientIp):''));}
+  scope(clientIp:string,scenarioId:string){return this.call<{client:string;scenarioId:string}>('/scope',{client:clientIp,scenarioId});}
 
   /** No disk PID is signalled. Shutdown uses the original private bearer and worker identity. */
   static async restoreAbandoned(store:Store,id:string,ownerPid:number,deviceId?:string){

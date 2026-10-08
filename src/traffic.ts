@@ -29,6 +29,7 @@ export async function readInterceptionFailures(store:Store,runId:string):Promise
 }
 export function summarizeTraffic(flows:NetworkFlow[],events:RunEvent[]){
   const actions=events.filter(e=>['action_intent','host_session_started','case_started'].includes(e.type));
+  const scoped=events.find(event=>event.type==='proxy_attached'&&typeof (event.data as {clientIp?:unknown})?.clientIp==='string')?.data as {clientIp?:string}|undefined;
   const groups=new Map<string,any>();
   const requests=flows.map(f=>{
     let url:URL;try{url=new URL(f.url);}catch{return{id:f.id,error:'Invalid captured URL'};}
@@ -44,7 +45,7 @@ export function summarizeTraffic(flows:NetworkFlow[],events:RunEvent[]){
     group.flowIds.push(f.id);
     return{id:f.id,endpoint:key,startedAt:f.startedAt,durationMs,status:f.status,grpcStatus:f.grpcStatus,ruleId:f.ruleId,upstreamSha256:f.upstreamSha256,appliedPatchCount:f.appliedPatches?.length??0,patchSkipped:f.patchSkipped,complete:f.complete,truncated:f.truncated,decodeError:f.decodeError,requestError:f.requestError,error:f.error,actionEventId:action?.id,attribution:'temporal-correlation-only'};
   });
-  return{total:flows.length,endpoints:[...groups.values()],requests,scope:'All HTTP(S) requests observed by this run proxy. Device-wide traffic; action correlation does not prove App ownership. Direct sockets, QUIC and pinned TLS can bypass or fail interception.'};
+  return{total:flows.length,endpoints:[...groups.values()],requests,scope:scoped?.clientIp?`HTTP(S) requests observed from this run's registered TCP peer ${scoped.clientIp}. Other registered devices are excluded at capture scope; action correlation still does not prove App ownership. Direct sockets, QUIC, IP changes and pinned TLS can bypass or fail interception.`:'All HTTP(S) requests observed by this run proxy. Device-wide traffic; action correlation does not prove App ownership. Direct sockets, QUIC and pinned TLS can bypass or fail interception.'};
 }
 
 export async function trafficReport(store:Store,runId:string,profile:TestProfile){const flows=await readTraffic(store,runId),report=summarizeTraffic(flows,await store.events(runId));return{...report,...profile.summarizeNetwork(flows),scope:report.scope+' TLS diagnostics record failure observations: scenarioId is active at failure-record time, not proof of the CONNECT origin scene or App ownership.',interceptionFailures:await readInterceptionFailures(store,runId)};}

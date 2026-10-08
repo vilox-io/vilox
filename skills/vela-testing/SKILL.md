@@ -37,7 +37,17 @@ not prerequisites for the default Core installation. Cloud devices are out of sc
 Use `vela_inspect` to inspect a live App or generate a starting test. An
 `elementId` belongs only to its current observation; retain the generated
 Locator and add an explicit expected result before treating recorded actions as
-a regression test.
+a regression test. `operation: batch` accepts stable Locator steps and resolves
+each against the newest observation. A missing/ambiguous target, failed current
+expectation, unknown action or budget boundary stops the batch; continue only
+from its reported `stoppedAt`, never repeat the completed prefix.
+
+For an existing Debug or Inspector session, `vela_screen` opens or polls the
+cross-platform memory-only screen. Use `pause` before password, PIN, biometric
+or other user takeover and wait for the user's completion before `resume`.
+Preview pixels and gesture cursors are operator context, not test evidence or a
+verdict. Stop polling when the view is no longer needed; the runtime also expires
+an idle stream lease.
 
 Use the ordinary `vela` command and installed Vela MCP against the same configured home.
 A runtime mismatch requires closing the stale owner and reconnecting; do not
@@ -59,6 +69,12 @@ an explicit Project app-proxy route and a target App configured to use it.
 Check the selected route's capability and actual captured traffic; a Demo route
 does not prove that a business App supports proxying or TLS interception.
 Missing route, trust or traffic evidence remains unsupported or inconclusive.
+When several LAN devices use the same listener and Mock content concurrently,
+give every platform Project the same host/port/token environment and its own
+exact `networkRoute.clientIp`. Vela shares only equal rules, Schema and Profile,
+then filters Flow, in-flight counts, evictions and TLS failures by the actual TCP
+peer. Never reuse one client IP for two active runs or treat another device's
+request as evidence. Without `clientIp`, a fixed listener remains single-run.
 For HarmonyOS set `HDC_HOME` to the selected DevEco SDK's
 `openharmony/toolchains` directory. Vela resolves `$HDC_HOME/hdc` by default;
 otherwise it uses `hdc` from `PATH`. The standard macOS DevEco fallback is
@@ -101,6 +117,14 @@ evidence; deterministic checks retain their own execution semantics.
 Use `vela_device_capabilities` before native App/system operations; availability is operation-specific. Authored code uses `device.execute` on its existing device lease. Native mutating calls consume the action budget and invalidate replay context. An iOS keyboard dismissal requires an explicitly selected observed `dismissKey`; do not guess a form-submitting key.
 
 Code tests run in owned Node child processes, with separate test and worker fixture lifetimes. `agentCache` can select strict/semantic/fallback/off without editing test source. Semantic replay must preserve exact target/ancestry and observed result anchors; ambiguous or incomplete observations cannot authorize it. An acknowledged action whose result fails validation stops the run, rather than being dispatched again by a model. Planned Agent tasks recheck checkpoints even during replay. Screenshots returned by MCP are native image content.
+
+`Locator.fill` handles bounded long Unicode input through grapheme-safe native
+chunks and confirms every prefix; each chunk consumes an action. Do not resend a
+prefix after a later chunk fails. For long lists use
+`rows.collect({container, end, maxPages})`; only `coverageVerified: true` with a
+complete unique end marker proves that the declared accessibility window reached
+its end. Repeated pages and page-budget stops are incomplete, even if rows were
+successfully collected.
 
 Use `agent.query(instruction, zodSchema)` only for read-only structured extraction from the current observation. It uses the insight model role, receives no actor history or action tools, and is parsed again by the original Zod schema in the code worker. A query result is data, not a passing verdict; add an explicit deterministic or visual assertion.
 

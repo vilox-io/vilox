@@ -187,6 +187,7 @@ export class HarmonyDriver implements Driver {
    if(!rect)throw new ActionRejectedError('Target has no independent touch region');
    const x=Math.round((rect[0]+rect[2])/2),y=Math.round((rect[1]+rect[3])/2);
    if(action.type==='fill')return this.fill(chosen,fresh,action.text,action.sensitive===true);
+   if(action.type==='append'){if(chosen.password||chosen.textAvailable===false)throw new ActionRejectedError('Append requires a readable non-password field');const combined=chosen.text+action.text;if(combined.length>10000)throw new ActionRejectedError('Combined input exceeds 10000 characters');return this.fill(chosen,fresh,combined);}
    if(action.type==='long_press')return this.control.longClick(fresh.appId,x,y,action.durationMs,fresh.width,fresh.height);
    if(action.type==='double_tap')return this.control.doubleClick(fresh.appId,x,y,fresh.width,fresh.height);
    return this.control.click(fresh.appId,x,y,fresh.width,fresh.height);

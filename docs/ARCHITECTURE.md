@@ -163,7 +163,15 @@ Agent 回放的 App 身份必须含 `contentIdentity`。Android 核对完整安�
 
 Product 层的 `GoTrafficProvider` 拥有 Network 子进程、Android 自动系统代理租约或三端显式 `Project.networkRoute`，并在激活 Scene 时传入 Project 的 `profileId`。Wright 的 `trafficFactory` 根据设备与路由返回 provider 或明确不可用；FixtureCompiler 不按平台拒绝 Scene。代码 `network` fixture 复用同一 case scope 和 VerdictEngine，不建立第二套协议 runner。
 
-`DeviceTunnel` 只拥有 Android/Harmony 新建的反向端口，与协议无关；创建前落盘、创建后读回，关闭/冷恢复核对原记录与当前映射，不替换既有映射。iOS 模拟器直接使用宿主 loopback，真机使用可达 IPv4 地址及显式 App/Wi-Fi 代理。LAN listener 要求至少 24 字符的环境凭据；Basic 代理认证在 capture 前校验并移除认证头。Network 管理 API 仍只监听 loopback。Product 组合网络能力到 doctor/设备目录，Device 能力目录不宣称代理或 Mock。
+`NetworkRuntimePool` 允许相同 rules / strictHosts / Schema / Profile 的多平台
+Scenario 在一个 LAN listener 上并发运行。每个运行先登记唯一 `clientIp`，再给
+Network Worker 注册该客户端自己的 Scenario ID。Network Core 从 TCP peer 生成
+Flow 的 client scope，并分别维护 in-flight、eviction 和 TLS failure；Product
+拿到的是已经过滤的 `NetworkObservation`。不同客户端的流量不会先混合后靠 URL、
+时间或 Header 猜归属。共享引用全部释放后才关闭 Worker；scope 注销或 Worker
+关闭未确认时，设备会话清理保持失败状态。
+
+`DeviceTunnel` 只拥有 Android/Harmony 新建的反向端口，与协议无关；创建前落盘、创建后读回，关闭/冷恢复核对原记录与当前映射，不替换既有映射。iOS 模拟器直接使用宿主 loopback，真机使用可达 IPv4 地址及显式 App/Wi-Fi 代理。LAN listener 的产品合同要求 32–512 个可打印 ASCII 字符作为环境凭据；Basic 代理认证在 capture 前校验并移除认证头。Network 管理 API 仍只监听 loopback。Product 组合网络能力到 doctor/设备目录，Device 能力目录不宣称代理或 Mock。
 
 ## `@vela/profile-bilibili`：独立业务包
 
@@ -249,6 +257,16 @@ Vela 的产品入口保持 `@vela/wright`；不照搬上游包布局，不把多
 代码测试与冻结计划是两种输入：代码测试在 独立 Node 子进程里按源码顺序执行，`await tap()` 等真实动作完成，断言立即取证，beforeEach/afterEach 在每次运行中执行。冻结计划直接解释动作和检查；两者共用 CaseExecutor、设备租约、证据和报告。`vela list` 只收集元数据，不执行测试函数。Worker 不是不可信代码沙箱。
 
 会话操作以完整 observe/action/close 为单位串行。前一动作结果未知时，刷新观察不能解除操作阻止；需结束该会话。Driver 清理失败不会释放设备锁。调试、计划运行和探索共用 DeviceSession 资源所有者，成功关闭的资源不重复清理；失败资源保留给 `vela cleanup CLEANUP_ID` / `vela_cleanup` 重试。`workspace.state.pendingCleanup` 列出本进程持有的失败清理。会话资源清单和清理完成状态会持久化；进程退出不再自动解除机器级设备锁。`workspace.state.pendingRecovery` 列出遗留设备所有者与代理记录，用同一个 `vela cleanup LOCK_ID` 发起核对恢复。
+
+Inspector/Debug 的 live screen 是 DeviceSession 的受管资源。iOS、Android 和已签名
+Harmony Helper 使用连续 FrameSource；只有快照型 Harmony 来源需要进入设备动作
+队列。画面只在内存和当前 MCP/UI 响应中存在，不进入测试证据；暂停关闭原生源并
+清除像素。动作光标只表示原生动作已确认派发，不表示断言通过。`vela_screen`
+复用现有会话，不能另开绕过设备租约的控制通道。
+
+Inspector batch 在每一步前用当前 observation 重新解析稳定 Locator。目标缺失、
+歧义、当前断言不符、时间预算结束和未知动作结果都是停止屏障；已完成前缀保留且
+不重放。它生成的源码继续走 Wright/CaseExecutor，没有第二执行引擎。
 
 运行、suite 和探索共享操作登记：`vela status` / `workspace.state.activeOperations` 返回 ID 与 kind，`vela cancel OPERATION_ID` / `vela_cancel` 请求停止。suite 取消会传播到活动 run，并停止排队目标和重试。每个原生 Driver 调用都进入 DeviceSession 队列；case 超时或取消只撤销调用方等待，队列中的调用仍计为在途工作，后续 case 不会与其重叠。阻塞的用户代码 Worker 有强制终止期限，强制终止不保证用户 afterEach 完成，但设备清理由宿主负责。会话关闭等待在途请求后才关闭 Store；若超过 cleanup 预算，租约保留并暴露 pendingCleanup。
 

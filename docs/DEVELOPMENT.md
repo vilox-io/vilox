@@ -139,7 +139,7 @@ git diff --check
 ## 公开发布门槛
 
 ARTEMIS、WebDriverAgent 和 scrcpy 的固定来源、许可证、哈希与 Vela 改动说明
-纳入仓库和 staging 校验。Android collector revision 35 已使用公开 Android API
+纳入仓库和 staging 校验。Android collector revision 36 已使用公开 Android API
 完整替换原服务与文本归一化实现，当前实现见 android-helper/PROVENANCE.md。
 分发包不包含 Git 历史、开发 keystore 或真机私有签名产物。历史源码仍保留在原
 Git 仓库中；当前实现替换不代表对历史仓库作出权利认证。公开二进制仍需发行签名，
@@ -345,7 +345,7 @@ grounding/watch 使用显式 scripted fixture，不证明真实模型准确率�
 
 ### 独立交付与真实模型验收（2026-10-06）
 
-本轮以 `a7333ba6` 为基线，使用上述三台真机与统一 Demo，替换 Helper 服务实现并补齐原生媒体、iOS 剪贴板和独立 PB 导入。当前源码和分发包不寻找内部工具安装目录，不加载旧测试项目或其 protoc/Python 模块。Helper 35 的生命周期、观察、目标复核和输入来自 Vela 的公开 Android API 实现；保留授权明确的 ARTEMIS 采集器。来源记录见 `android-helper/PROVENANCE.md` 和 Device NOTICE；旧 Git 历史未重写。
+本轮以 `a7333ba6` 为基线，使用上述三台真机与统一 Demo，替换 Helper 服务实现并补齐原生媒体、iOS 剪贴板和独立 PB 导入。当前源码和分发包不寻找内部工具安装目录，不加载旧测试项目或其 protoc/Python 模块。Helper 36 的生命周期、观察、目标复核和输入来自 Vela 的公开 Android API 实现；保留授权明确的 ARTEMIS 采集器。来源记录见 `android-helper/PROVENANCE.md` 和 Device NOTICE；旧 Git 历史未重写。
 
 | 验收范围 | 结果及证据 |
 | --- | --- |

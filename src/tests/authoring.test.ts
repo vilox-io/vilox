@@ -32,6 +32,18 @@ await test('Wright locator algebra scopes, filters, combines and selects determi
  const locator={kind:'descendant' as const,ancestor:{kind:'filter' as const,locator:{role:'list'},hasText:'Budget'},locator:{kind:'and' as const,locators:[{role:'button'},{text:'Delete'}]}};assert.deepEqual(locate(elements,locator).map(element=>element.id),['delete-a']);
 });
 
+await test('Wright list collection scrolls one explicit container, deduplicates rows and proves coverage only with a complete end marker',async()=>{
+ let page=0,result:any,actions=0;
+ const observation=()=>{const labels=page===0?['One','Two']:page===1?['Two','Three']:['Three','Four'];const elements:Element[]=[{id:'list',text:'',description:'',resourceId:'list',className:'List',role:'list',clickable:false,scrollable:true,visible:true,enabled:true,bounds:[0,0,200,300]},...labels.map((text,index)=>({id:`row-${page}-${index}`,parentId:'list',text,description:'',resourceId:'row',className:'Cell',role:'listitem',clickable:true,visible:true,enabled:true,bounds:[0,index*100,200,(index+1)*100]} as Element)),...(page===2?[{id:'end',parentId:'list',text:'End',description:'',resourceId:'end',className:'Text',role:'text',clickable:false,visible:true,enabled:true,bounds:[0,220,100,260]} as Element]:[])];return{id:`obs-${page}`,deviceId:'device',appId:'dev.example',at:new Date().toISOString(),width:200,height:300,tree:'{}',treeComplete:true,treeScope:'app',elements};};
+ const definitions=await collectDefinitions(process.cwd(),async()=>{velaTest('collect list',async({screen})=>{result=await screen.getByRole('listitem').collect({container:screen.getByTestId('list'),end:screen.getByTestId('end'),maxPages:5});});});
+ await executeDefinition(definitions[0]!,{signal:new AbortController().signal,deadline:Date.now()+10000,observe:async()=>observation(),check:async()=>{},action:async(_title,action)=>{assert.equal(action.type,'scroll');actions++;page++;}});
+ assert.deepEqual(result.items.map((item:any)=>item.text),['One','Two','Three','Four']);assert.equal(result.stopReason,'end_marker');assert.equal(result.coverageVerified,true);assert.equal(actions,2);
+
+ page=0;actions=0;let repeated:any;const stuck=await collectDefinitions(process.cwd(),async()=>{velaTest('stuck list',async({screen})=>{repeated=await screen.getByRole('listitem').collect({container:screen.getByTestId('list'),maxPages:4});});});
+ await executeDefinition(stuck[0]!,{signal:new AbortController().signal,deadline:Date.now()+10000,observe:async()=>({...observation(),id:`stuck-${actions}`}),check:async()=>{},action:async()=>{actions++;}});
+ assert.equal(repeated.stopReason,'no_progress');assert.equal(repeated.coverageVerified,false);assert.equal(actions,1);
+});
+
 await test('Wright reporters emit versioned JSON, JUnit, HTML and Markdown',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-reporters-'));try{const report=SuiteReportSchema.parse({sourceHash:'a'.repeat(64),schemaVersion:'vela-suite-report-1',runner:{name:'vela',version:'1.0.0'},startedAt:new Date().toISOString(),finishedAt:new Date().toISOString(),status:'inconclusive',exitCode:2,tests:[],summary:{total:0,passed:0,failed:0,inconclusive:0}});const written=await writeReports(report,['json','junit','html','markdown'],root);assert.equal(written.length,4);assert.match(await readFile(path.join(root,'junit.xml'),'utf8'),/<testsuite/);}finally{await rm(root,{recursive:true,force:true});}
 });
@@ -151,6 +163,7 @@ await test('MCP sends screenshot content as an image and makes projection loss e
  const {mcpResult}=await import('../mcp-output.js');const pixel=Buffer.from('png-fixture').toString('base64');
  const observed:any={id:'obs',deviceId:'d',appId:'app',at:new Date().toISOString(),width:100,height:100,tree:'large duplicated raw tree',treeComplete:true,screenshot:pixel,elements:[]};
  const result=mcpResult({observation:observed});assert.equal(result.content.length,2);assert.equal(result.content[1]!.type,'image');assert.equal((result.content[1] as any).data,pixel);assert.equal((result.content[0] as any).text.includes(pixel),false);assert.equal((result.structuredContent as any).observation.tree,undefined);assert.equal((result.structuredContent as any).observation.image.contentIndex,1);
+ const jpeg=Buffer.from('jpeg-frame').toString('base64'),screen=mcpResult({frame:{id:'screen_1',deviceId:'device',width:20,height:40,mimeType:'image/jpeg',screenshot:jpeg}});assert.equal((screen.content[1] as any).mimeType,'image/jpeg');assert.equal((screen.content[0] as any).text.includes(jpeg),false);
 });
 
 await test('lazy fixtures start only when selected, include dependencies, and refuse undeclared use',async()=>{

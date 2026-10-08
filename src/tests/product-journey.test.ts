@@ -7,7 +7,7 @@ import {once} from 'node:events';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {toProjectInput,ProjectInputSchema,type Project,type TestPlan,type TestReport,type RunSpec,type Device,type Observation,type Action} from '@vela/wright';
-import type {Driver,DeviceAllocator} from '@vela/device/integration';
+import {encodePng,type Driver,type DeviceAllocator} from '@vela/device/integration';
 import {Service} from '../service.js';
 import {Store} from '../store.js';
 import {startServer} from '../server.js';
@@ -18,13 +18,14 @@ const projectInput={id:'journey',name:'Journey',platform:'android' as const,appI
 const explicitRequest=(projectId:string,appId='dev.vela.demo')=>({projectId,title:'Foreground journey',goal:'Remain in the selected App',cases:[{id:'foreground',title:'Foreground',goal:'The selected App is visible',steps:[{id:'observe',title:'Observe',action:{type:'observe',screenshot:false,tree:true}}],checks:[{id:'app',kind:'foreground',description:'Selected App',target:appId,expected:appId}]}]});
 
 class JourneyDriver implements Driver{
-  sequence=0;actions=0;closed=0;done=false;failClose=false;
+  sequence=0;actions=0;closed=0;done=false;failClose=false;screenSources=0;screenCloses=0;
   constructor(readonly device:Device){}
   async appIdentity(appId:string){return{appId,contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}};}
   async launch(_appId:string,restart=true){if(restart)this.done=false;}
   async observe():Promise<Observation>{return{id:`observation_${++this.sequence}`,deviceId:this.device.id,appId:'dev.vela.demo',at:new Date().toISOString(),width:200,height:300,tree:'{}',treeComplete:true,elements:[{id:'button',resourceId:'submit',text:this.done?'Done':'Submit',description:'Submit',className:'Button',role:'button',clickable:true,enabled:true,visible:true,bounds:[10,10,100,60]}]};}
   async act(action:Action){this.actions++;if(action.type==='tap')this.done=true;}
   async close(){this.closed++;if(this.failClose)throw Error('Fixture bridge unavailable');}
+  async openFrameSource(){const source=++this.screenSources;let sequence=0,closed=false;return{deviceId:this.device.id,source:'journey-live-'+source,mode:'continuous' as const,latest:()=>undefined,next:async()=>{if(closed)throw Error('closed');return{sequence:++sequence,receivedAt:new Date().toISOString(),mimeType:'image/png' as const,bytes:encodePng(2,3,Buffer.alloc(24,source))};},close:async()=>{if(!closed){closed=true;this.screenCloses++;}}};}
   createRecording(){return{start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})};}
 }
 async function fixture(){
@@ -93,6 +94,33 @@ await test('Inspector recording survives closure and service restart, runs throu
     const trace=JSON.parse(await readFile(path.join(exported.directory,'trace.json'),'utf8'));assert.equal(trace.spec.projectSnapshot.appId,projectInput.appId);
     await reopened.close();store.close();reopened=undefined;
   }finally{if(reopened){await reopened.close();reopened.store.close();}await f.close();}
+});
+
+await test('Inspector live screen reuses the owned cross-platform frame source, emits action cursors and clears pixels on pause',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId,title:'Live screen'});
+  const opened:any=await f.service.call('debug.screen',{sessionId:started.sessionId,action:'start'});assert.equal(opened.mode,'continuous');assert.equal(opened.source,'journey-live-1');
+  const first:any=await f.service.call('debug.screen',{sessionId:started.sessionId,action:'frame',timeoutMs:1000});assert.equal(first.frame.sequence,1);assert.deepEqual(first.frame.viewport,{width:200,height:300});assert.ok(first.frame.screenshot);
+  await f.service.call('inspector.act',{sessionId:started.sessionId,command:{type:'tap',elementId:'button'}});
+  const second:any=await f.service.call('debug.screen',{sessionId:started.sessionId,action:'frame',afterSequence:1,lastEventId:0,timeoutMs:1000});assert.equal(second.events[0].kind,'tap');assert.deepEqual(second.events[0].point,{x:55,y:35});
+  const paused:any=await f.service.call('debug.screen',{sessionId:started.sessionId,action:'pause'});assert.equal(paused.paused,true);assert.equal(driver.screenCloses,1);
+  const unavailable:any=await f.service.call('debug.screen',{sessionId:started.sessionId,action:'frame'});assert.equal(unavailable.frame,undefined);
+  const resumed:any=await f.service.call('debug.screen',{sessionId:started.sessionId,action:'resume'});assert.equal(resumed.source,'journey-live-2');
+  await f.service.call('inspector.close',{sessionId:started.sessionId});assert.equal(driver.screenCloses,2);
+ }finally{await f.close();}
+});
+
+await test('Inspector batch resolves stable Locators after every step and stops before an unresolved target',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId,title:'Guarded batch'});
+  const completed:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{type:'tap',selector:{resourceId:'submit'}},{type:'expect_text',selector:{resourceId:'submit'},text:'Done'}]});
+  assert.equal(completed.batch.complete,true);assert.equal(completed.recordedSteps,2);assert.equal(driver.actions,1);
+  const stopped:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{type:'tap',selector:{resourceId:'missing'}},{type:'back'}]});
+  assert.equal(stopped.batch.complete,false);assert.equal(stopped.batch.stopReason,'target_missing');assert.equal(stopped.batch.completedSteps,0);assert.equal(driver.actions,1);
+  await f.service.call('inspector.close',{sessionId:started.sessionId});
+ }finally{await f.close();}
 });
 
 await test('failed Inspector close retains its recording and exposes a real cleanup retry',async()=>{
