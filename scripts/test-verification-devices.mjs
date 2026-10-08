@@ -132,7 +132,7 @@ test('Android permission native readback and state restoration',{platform:'andro
  phase('intentional-pixel-difference',{expectedPixelFailures:3,expectedGuardRejections:6,expectedUnsupportedRejections:unsupportedClipboard.length,baselineActualDiffExportVerified:true});await clean();evidence.status='passed';
 }catch(error){evidence.status='failed';evidence.error=error instanceof Error?error.message:String(error);if(error instanceof AggregateError)evidence.causes=error.errors.map(item=>String(item));throw error;}
 finally{
- try{await service.close();}
+ try{await service.close();store.close();}
  finally{
   const restored=await Promise.allSettled(settings.map(async({key,original})=>{await setting(original==='null'?'delete':'put','system',key,...(original==='null'?[]:[original]));assert.equal(await setting('get','system',key),original);}));
   evidence.settingsRestored=restored.every(result=>result.status==='fulfilled');

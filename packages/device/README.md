@@ -29,7 +29,7 @@ WebView 原生端口可用于 Android、iOS、Harmony。Android 需所选 App �
 
 Harmony 需 API 20+ 的 `WebviewController.setWebDebuggingAccess(true, PORT)`，并让宿主 `VELA_HARMONY_WEBVIEW_PORT` 指向同一端口。归属核验要求读取 native App PID/start/UID 与 `/proc/net/tcp{,6}` 中唯一监听 inode；无法核验时拒绝。forward 创建前登记持久归属，关闭只移除仍与记录相符的 route；不部署或替换 agent.so。三端都拒绝过期文档/frame、禁用或遮挡目标；Locator、auto-wait 与断言仍属于 Wright。
 
-当前 WebKit 依赖的可选 Sharp/libvips 与 unorm 许可证声明触发 Workbench 的许可证门禁，公开分发仍需处理此门禁；使用过往发行包的许可证结果不能证明这个依赖集合已通过。
+WebKit 依赖的许可证按锁定版本检查：双许可按 SPDX 的选择语义评估，Sharp/libvips 的 LGPL 例外逐个记录在 `third_party/license-exceptions.json`。例外通过只代表依赖元数据获准；实际分发仍须包含相应许可、声明及其他适用材料。
 
 `scroll` 是绑定容器 `elementId` 的设备动作。三端先用新观察确认容器，再计算位于可交互区域且不经过嵌套滚动子区域的拖动；Locator 的搜索和停止策略仍属于 Wright。
 

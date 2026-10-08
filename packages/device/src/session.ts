@@ -69,6 +69,7 @@ export class DeviceSession {
         deviceId:source.deviceId,source:source.source,mode:source.mode,
         latest:()=>source.latest(),
         next:(request)=>this.run(()=>source.next(request)),
+        ...(source.droppedFrames?{droppedFrames:()=>source.droppedFrames!()}:{}),
         ...(source.captureFresh?{captureFresh:(request?:Parameters<NonNullable<DeviceFrameSource['captureFresh']>>[0])=>this.run(()=>source.captureFresh!(request))}:{}),
         close:()=>this.run(()=>source.close()),
       } satisfies DeviceFrameSource;

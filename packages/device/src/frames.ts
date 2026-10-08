@@ -21,6 +21,8 @@ export interface DeviceFrameSource {
   next(request?:FrameRequest):Promise<DeviceFrame>;
   /** Optional native barrier: capture starts after this request, rather than only arriving later. */
   captureFresh?(request?:Pick<FrameRequest,'timeoutMs'|'signal'>):Promise<DeviceFrame>;
+  /** Frames overwritten before delivery to any consumer, if the source counts them. */
+  droppedFrames?():number;
   close():Promise<void>;
 }
 
@@ -36,7 +38,7 @@ export class FrameSourcePool {
   let source:DeviceFrameSource;try{source=await pending;}catch(error){if(this.opening===pending)this.opening=undefined;throw error;}
   if(epoch!==this.epoch){await this.closing;throw new Error('Frame source closed during startup');}
   this.source=source;const lease={closed:false};this.leases.add(lease);
-  return{deviceId:source.deviceId,source:source.source,mode:source.mode,latest:()=>lease.closed?undefined:source.latest(),next:request=>lease.closed?Promise.reject(new Error('Frame source lease closed')):source.next(request),...(source.captureFresh?{captureFresh:(request?:Pick<FrameRequest,'timeoutMs'|'signal'>)=>lease.closed?Promise.reject(new Error('Frame source lease closed')):source.captureFresh!(request)}:{}),close:async()=>{if(lease.closed)return;lease.closed=true;this.leases.delete(lease);if(!this.leases.size)await this.close();}};
+  return{deviceId:source.deviceId,source:source.source,mode:source.mode,latest:()=>lease.closed?undefined:source.latest(),next:request=>lease.closed?Promise.reject(new Error('Frame source lease closed')):source.next(request),...(source.droppedFrames?{droppedFrames:()=>source.droppedFrames!()}:{}),...(source.captureFresh?{captureFresh:(request?:Pick<FrameRequest,'timeoutMs'|'signal'>)=>lease.closed?Promise.reject(new Error('Frame source lease closed')):source.captureFresh!(request)}:{}),close:async()=>{if(lease.closed)return;lease.closed=true;this.leases.delete(lease);if(!this.leases.size)await this.close();}};
  }
  close(){if(this.closing)return this.closing;const closing=this.finishClose();this.closing=closing;void closing.then(()=>{this.closing=undefined;},()=>{this.closing=undefined;this.closeFailed=true;});return closing;}
  private async finishClose(){this.epoch++;for(const lease of this.leases)lease.closed=true;this.leases.clear();const source=this.source??await this.opening?.catch(()=>undefined);await source?.close();this.source=undefined;this.opening=undefined;this.closeFailed=false;}
@@ -146,6 +148,7 @@ export class MjpegFrameSource implements DeviceFrameSource {
   private current?:DeviceFrame;
   private sequence=0;
   private dropped=0;
+  private delivered=false;
   private closed=false;
   private lastError?:unknown;
   private readonly changed=new Set<()=>void>();
@@ -159,7 +162,7 @@ export class MjpegFrameSource implements DeviceFrameSource {
     this.onClose=dependencies.onClose;
   }
 
-  latest(){return this.closed?undefined:this.current;}
+  latest(){if(this.closed)return undefined;if(this.current)this.delivered=true;return this.current;}
 
   /** Frames overwritten before any consumer observed them. `publish` keeps one
    * slot, so a slow reader silently skips past a sequence rather than growing
@@ -175,7 +178,7 @@ export class MjpegFrameSource implements DeviceFrameSource {
     const timeoutMs=request.timeoutMs??3000;
     if(!Number.isSafeInteger(timeoutMs)||timeoutMs<1||timeoutMs>30000)return Promise.reject(new Error('Frame timeout must be from 1 to 30000 ms'));
     this.start();
-    if(this.current&&this.current.sequence>after)return Promise.resolve(this.current);
+    if(this.current&&this.current.sequence>after){this.delivered=true;return Promise.resolve(this.current);}
     // Bound concurrent readers for parity with the Harmony screen source. An
     // unbounded waiter set turns a leaked consumer into an unbounded listener
     // list on a long-lived device stream.
@@ -184,7 +187,7 @@ export class MjpegFrameSource implements DeviceFrameSource {
       let settled=false;
       const finish=(error?:unknown,frame?:DeviceFrame)=>{
         if(settled)return;settled=true;clearTimeout(timer);this.changed.delete(check);request.signal?.removeEventListener('abort',aborted);
-        if(error)reject(error);else resolve(frame!);
+        if(error)reject(error);else{this.delivered=true;resolve(frame!);}
       };
       const check=()=>{if(this.closed)finish(new Error('MJPEG frame source is closed'));else if(this.lastError)finish(this.lastError);else if(this.current&&this.current.sequence>after)finish(undefined,this.current);};
       const aborted=()=>finish(request.signal?.reason??new Error('Frame request aborted'));
@@ -205,7 +208,8 @@ export class MjpegFrameSource implements DeviceFrameSource {
     // Count a frame as dropped only when it replaces one nobody has read yet.
     // An acknowledged frame (current already consumed via latest/next) is not
     // loss, so this tracks overwrite-before-observation, not raw frame rate.
-    if(this.current)this.dropped++;
+    if(this.current&&!this.delivered)this.dropped++;
+    this.delivered=false;
     this.current={sequence:++this.sequence,receivedAt:new Date(this.now()).toISOString(),mimeType:'image/jpeg',bytes};
     for(const notify of [...this.changed])notify();
   }

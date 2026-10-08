@@ -1,20 +1,28 @@
 import {mkdir,readFile,readdir,rename,unlink,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import {createServer} from 'node:net';
 import {z} from 'zod';
 import {DeviceLock} from './lease.js';
 import {bytesHash,id} from './identity.js';
 import {ActionRejectedError} from './errors.js';
 
-export class AndroidForwardOwnershipError extends ActionRejectedError {}
+export class AndroidForwardOwnershipError extends ActionRejectedError {override readonly code='RECOVERY_REQUIRED';}
 
 type Adb=(args:string[],timeout?:number)=>Promise<Buffer>;
 const RecordSchema=z.object({
  version:z.literal(1),id:z.string().regex(/^forward_[a-f0-9]{16}$/),serial:z.string().min(1),
  pid:z.number().int().positive(),remote:z.string().regex(/^localabstract:[A-Za-z0-9_.-]+$/),
- state:z.enum(['allocating','owned']),local:z.string().regex(/^tcp:[1-9][0-9]{0,4}$/).optional(),
-}).strict().refine(value=>value.state!=='owned'||value.local!==undefined);
+ state:z.enum(['allocating','owned']),local:z.string().regex(/^tcp:[1-9][0-9]{0,4}$/),
+}).strict();
 type ForwardRecord=z.infer<typeof RecordSchema>;
+
+async function reservePort(){
+ const server=createServer();
+ await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+ const address=server.address();if(!address||typeof address==='string')throw Error('Android forward port reservation failed');
+ return{local:'tcp:'+address.port,close:()=>new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()))};
+}
 
 /** Durable ownership for AndroidDriver's helper/CDP forwards, separate from device effects. */
 export class AndroidForwardOwner {
@@ -43,23 +51,36 @@ export class AndroidForwardOwner {
   try{return await fn();}finally{await lock.release();}
  }
  private async remove(record:ForwardRecord){
-  if(!record.local)throw new AndroidForwardOwnershipError('Android forward allocation result is unknown; inspect durable ownership and adb forward --list before explicit recovery');
   const saved=RecordSchema.parse(JSON.parse(await readFile(this.file(record),'utf8')));
-  if(saved.id!==record.id||saved.pid!==record.pid||saved.serial!==record.serial||saved.remote!==record.remote||saved.local!==undefined&&saved.local!==record.local)throw new AndroidForwardOwnershipError('Android forward durable ownership changed; cleanup blocked');
-  const rows=(await this.adb(['forward','--list'])).toString().split('\n').map(line=>line.trim().split(/\s+/));
+  if(saved.id!==record.id||saved.pid!==record.pid||saved.serial!==record.serial||saved.remote!==record.remote||saved.local!==record.local)throw new AndroidForwardOwnershipError('Android forward durable ownership changed; cleanup blocked');
+  const rows=await this.inventory();
   if(rows.some(row=>row[0]===this.serial&&row[1]===record.local&&row[2]===record.remote)){
+   if(record.state==='allocating')throw new AndroidForwardOwnershipError('Android forward allocation is unconfirmed; ownership retained at '+this.file(record));
    await this.adb(['forward','--remove',record.local]);
-   const after=(await this.adb(['forward','--list'])).toString().split('\n').map(line=>line.trim().split(/\s+/));
+   const after=await this.inventory();
    if(after.some(row=>row[0]===this.serial&&row[1]===record.local&&row[2]===record.remote))throw Error('Android forward removal is unconfirmed; ownership retained');
   }
   // An absent or replaced tuple is no longer ours. Never remove a replacement.
   await unlink(this.file(record));this.owned.delete(record.id);
  }
+ private async inventory(){
+  const text=(await this.adb(['forward','--list'])).toString().trim();
+  if(!text)return[];
+  const locals=new Set<string>();
+  return text.split(/\r?\n/).map(line=>{
+   const row=line.trim().split(/\s+/);
+   if(row.length!==3||!row[1]!.includes(':')||!row[2]!.includes(':')||row[1]!.startsWith('tcp:')&&(!/^tcp:[1-9][0-9]{0,4}$/.test(row[1]!)||Number(row[1]!.slice(4))>65535))throw new AndroidForwardOwnershipError('Android forward inventory is incomplete; ownership retained');
+   const key=row[0]+' '+row[1];if(locals.has(key))throw new AndroidForwardOwnershipError('Android forward inventory is ambiguous; ownership retained');locals.add(key);
+   return row;
+  });
+ }
  private async recover(){
   for(const record of await this.records()){
    let dead=false;try{process.kill(record.pid,0);}catch(error:any){dead=error.code==='ESRCH';}
-   if(!dead){if(record.pid===process.pid&&record.state==='allocating')throw new AndroidForwardOwnershipError('This Android forward owner has an unconfirmed allocation; explicit recovery is required');continue;}
-   if(record.state==='allocating')throw new AndroidForwardOwnershipError('Exited Android forward owner has an unconfirmed allocation; inspect '+this.file(record)+' and adb forward --list before explicit recovery');
+   if(!dead&&record.pid!==process.pid)continue;
+   if(!dead&&record.state==='owned')continue;
+   // Fixed, durable port identity permits an absence check even if the ADB
+   // response was lost. A matching unacknowledged route is never guessed away.
    await this.remove(record);
   }
  }
@@ -67,31 +88,20 @@ export class AndroidForwardOwner {
   if(!/^localabstract:[A-Za-z0-9_.-]+$/.test(remote))throw Error('Unsupported Android forward endpoint');
   return this.exclusive(async()=>{
    await this.recover();
-   const record:ForwardRecord={version:1,id:id('forward'),serial:this.serial,pid:process.pid,remote,state:'allocating'};
-   await this.save(record);
-   this.owned.set(record.id,record);
-   // Persist intent before ADB. A crash before recording its chosen port must
-   // block recovery, rather than guess which mapping a different client owns.
-   let output:Buffer,port:string;
+   const reservation=await reservePort();let reserved=true;
+   const record:ForwardRecord={version:1,id:id('forward'),serial:this.serial,pid:process.pid,remote,local:reservation.local,state:'allocating'};
    try{
-    output=await this.adb(['forward','tcp:0',remote],timeout);port=output.toString().trim();
-    if(!/^[1-9][0-9]{0,4}$/.test(port)||Number(port)>65535)throw Error('Invalid Android forward port; durable allocation remains unconfirmed');
+    await this.save(record);this.owned.set(record.id,record);
+    await reservation.close();reserved=false;
+    // ADB cannot replace another client's route if it wins the port race.
+    await this.adb(['forward','--no-rebind',record.local,remote],timeout);
+    record.state='owned';await this.save(record);
+    if(!(await this.inventory()).some(row=>row[0]===this.serial&&row[1]===record.local&&row[2]===remote))throw Error('Android forward creation was not confirmed by native inventory');
    }catch(error){
-    // This record is ours: recover() ran under the same exclusive lock, so a live
-    // process can have no legitimate in-flight allocation here. A transient adb
-    // failure left no durable port, so drop the unconfirmed record instead of
-    // letting it wedge every future allocate() at recover()'s allocating guard.
-    // The dead-owner case is untouched — it is a different pid, blocked at :62.
-    this.owned.delete(record.id);
-    await unlink(this.file(record)).catch(()=>{});
+    if(this.owned.has(record.id))try{await this.remove(record);}catch(cleanup){throw new AndroidForwardOwnershipError('Android forward startup failed and cleanup is unconfirmed; ownership retained',{cause:new AggregateError([error,cleanup])});}
     throw error;
-   }
-   record.local='tcp:'+port;record.state='owned';
-   try{await this.save(record);}catch(error){
-    try{await this.remove(record);}catch(cleanup){throw new AggregateError([error,cleanup],'Android forward persistence failed and cleanup is unconfirmed');}
-    throw error;
-   }
-   return output;
+   }finally{if(reserved)await reservation.close();}
+   return Buffer.from(record.local.slice(4));
   });
  }
  async release(local:string){

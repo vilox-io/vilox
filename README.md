@@ -24,31 +24,22 @@ Vela product (Desktop / CLI / MCP / Store)
 
 `Goal → bounded ExplorationTrace → reviewed checks → frozen TestPlan → deterministic run`
 
-## 为什么选 Vela
+## 产品定位
 
-AI 驱动的 UI 测试普遍能生成动作，但很少能在 CI 里被信任——因为完成声明不是通过，模型推断不是证据。Vela 的目标不是“又一个 agent”，而是“AI 测试到 CI 可复现、verdict 可审计、evidence 可签名”的三端引擎。
+Vela 将设备控制、测试作者 API、智能探索和执行证据串成同一条移动测试流程。Android、iOS 和 HarmonyOS 使用统一用例合同；各平台的实际能力、权限与原生资源条件仍须分别确认。
 
-|                                            | Vela | Playwright | Mobile-MCP | Midscene | Appium |
-| ------------------------------------------ | :--: | :--------: | :--------: | :------: | :----: |
-| 三端原生（含 HarmonyOS）                   |  ✅  |     ❌     |     ❌     |    ❌    |  部分  |
-| 4 态 verdict（含 inconclusive）            |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
-| Agent trace 可复放缓存（fingerprint 校验） |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
-| unknown outcome 禁重放                     |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
-| EvidenceBundle 四态 completeness           |  ✅  |    部分    |     ❌     |    ❌    |   ❌   |
-| 协议级 MITM（protobuf Any/oneof patching） |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
-| Desktop / CLI / MCP 共用单一 Service       |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
-| 跨 Service 崩溃的 DeviceSession 恢复       |  ✅  |     ❌     |     ❌     |    ❌    |   ❌   |
+自然语言探索可以生成待审查的用例，再冻结为回归计划。模型负责规划和建议，执行引擎根据实际观察与断言给出结果；证据不足时返回 `inconclusive`，未知的原生动作结果保留归属并禁止盲目重放。Desktop、CLI 和 MCP 共用 Service，报告可以串联 UI、协议、动作、断言与清理记录。
 
-对比的不是功能数量，是**可信任承诺**。verdict=inconclusive 时 trace 能指出哪一帧 observation 的 fingerprint 变了导致 replay miss；completeness 四态分别追踪 device/screenshots/network/video 的采集完整度；unknown outcome 的用例永远不会被当作 pass 再跑一次。这些机制合起来是开源 AI 测试工具链目前没有的类目。
+这些是 Vela 的产品机制。竞争力需要在相同任务、设备、模型预算和成功判定下实测；不能由 API 名称、单测数量或 Demo 成绩推导全面领先。Midscene 已支持 Android、iOS 和 HarmonyOS，其他上游的具体能力与差异见 [产品设计](docs/PRODUCT.md)。
 
-## 三十秒上手
+## 测试作者入口
 
 ```ts
 // vela.config.ts
 import {defineConfig} from '@vela/wright';
 export default defineConfig({
   testDir:'./tests',
-  targets:[{name:'android',project:{appId:'com.example.app',platform:'android'}}],
+  targets:[{name:'android',project:{id:'example',name:'Example App',appId:'com.example.app',platform:'android'}}],
 });
 
 // tests/login.vela.ts
@@ -64,7 +55,7 @@ test('登录流程',{tags:['smoke']},async({screen})=>{
 npx --no-install vela test
 ```
 
-跑完产出 `TestReport` + `EvidenceBundle`：`verdict` 四态、每步 observation 带 fingerprint、断言附带截图/UI 树证据、cleanup 状态可审计。失败时 `vela report ID --trace` 在 Workbench 里打开时间线，可直接点出 fingerprint 变化点。Agent/规划/探索可选：`vela plan --file request.json` 让模型根据项目源码生成 TestPlan，`vela explore` 做有界探索再 `vela freeze` 冻结成确定性用例，模型跑在显式配置的 planner / actor / reviewer / insight 四角色里，证据与裁决始终由执行引擎根据实际 observation 判定。
+跑完产出 `TestReport` + `EvidenceBundle`：`verdict` 四态、每步 observation 带 fingerprint、断言附带截图/UI 树证据、cleanup 状态可审计。`vela report ID --trace` 返回时间线 JSON；Workbench 报告页展示对应的截图、动作、断言和回放原因。Agent/规划/探索可选：`vela plan --file request.json` 让模型根据项目源码生成 TestPlan，`vela explore` 做有界探索再 `vela freeze` 冻结成确定性用例，模型跑在显式配置的 planner / actor / reviewer / insight 四角色里，证据与裁决始终由执行引擎根据实际 observation 判定。
 
 ## 快速开始
 

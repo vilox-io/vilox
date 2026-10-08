@@ -85,4 +85,4 @@ test('Negative visual expectation',async({agent})=>{
  console.log(JSON.stringify({output,status:evidence.status,evaluation:evidence.evaluation},null,2));
  if(evidence.status!=='passed')process.exitCode=1;
 }catch(error){evidence.status='failed';evidence.failure=error instanceof Error?error.message:String(error);await save();throw error;}
-finally{await service.close();}
+finally{await service.close();store.close();}
