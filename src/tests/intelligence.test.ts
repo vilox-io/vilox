@@ -3,6 +3,7 @@ import test from 'node:test';
 import {createServer} from 'node:http';
 import {crc32,deflateSync} from 'node:zlib';
 import {ConfiguredModelProvider} from '../model.js';
+import {createModelTransport,ModelTransportError} from '../model-transport.js';
 import {mkdtemp,writeFile, rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -102,7 +103,7 @@ await test('Service exposes scripted exploration and freeze without external mod
     assert.equal(plan.cases[0]?.steps[0]?.action.type, 'tap');
     assert.equal(report.verdict,'passed');
     assert.equal((await service.call('exploration.list') as any[]).length, 1);
-  } finally { await service.close(); await rm(root, {recursive: true, force: true}); }
+  } finally { await service.close();store.close(); await rm(root, {recursive: true, force: true}); }
 });
 
 await test('Wright agent steps replay a clean semantic trace with zero model calls', async () => {
@@ -253,6 +254,33 @@ await test('Anthropic and Gemini adapters preserve images, require complete resp
   failure=true;const before=requests.length;await assert.rejects(model.decide(input),/HTTP 429/);assert.equal(requests.length,before+1);assert.equal(model.telemetry(),undefined);failure=false;
   assert.throws(()=>new ConfiguredModelProvider({...config,reasoningEffort:'max'},new WrightCorePolicy()),/not translated/);
  }}finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+});
+
+await test('model diagnostics retain status and retry metadata without persisting provider echoes or repeating requests',async()=>{
+ const secret='synthetic-secret-key',prompt='private-fixture-prompt';let calls=0,status=429,body=JSON.stringify({error:{type:'rate_limit_error',code:'rate_limit_exceeded',message:secret+' '+prompt}}),retry='7';
+ const server=createServer(async(request,response)=>{for await(const _ of request){}calls++;response.writeHead(status,{'Content-Type':'application/json','Retry-After':retry});response.end(body);});
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('address');
+ const request={instructions:prompt,content:[{type:'input_text' as const,text:prompt}],maxOutputTokens:32},root=await mkdtemp(path.join(os.tmpdir(),'vela-model-errors-')),store=new Store(root);await store.init();
+ try{
+  for(const provider of ['openai','openai-chat','anthropic','gemini']){
+   const transport=createModelTransport({provider,model:'fixture',baseUrl:`http://127.0.0.1:${address.port}/v1`,apiKeyEnv:'FIXTURE_KEY',maxOutputTokens:32},()=>secret),before=calls;
+   // Inspect the actual exception rather than a formatted rejection summary.
+   let failure:unknown;try{await transport(request);}catch(error){failure=error;}
+   assert.ok(failure instanceof ModelTransportError);assert.equal(failure.diagnostic.status,429);assert.equal(failure.diagnostic.retryAfter,'7');assert.ok(failure.diagnostic.providerCode);
+   assert.equal(calls,before+1,'Each failed call makes exactly one request');
+   await store.event('errors','model_failure',{message:failure.message,code:failure.code,diagnostic:failure.diagnostic});
+  }
+  const transport=createModelTransport({provider:'anthropic',model:'fixture',baseUrl:`http://127.0.0.1:${address.port}/v1`,apiKeyEnv:'FIXTURE_KEY',maxOutputTokens:32},()=>secret);
+  for(const unsafe of [JSON.stringify({error:{type:secret,code:prompt,message:secret}}),secret+'<html>',JSON.stringify({error:{type:'api_error',message:secret},padding:'x'.repeat(17000)})]){
+   body=unsafe;retry=secret;let failure:unknown;try{await transport(request);}catch(error){failure=error;}
+   assert.ok(failure instanceof ModelTransportError);assert.equal(failure.diagnostic.providerCode,undefined);assert.equal(failure.diagnostic.retryAfter,undefined);
+   await store.event('errors','model_failure',{message:failure.message,diagnostic:failure.diagnostic});
+  }
+  status=200;body=secret;let failure:unknown;try{await transport(request);}catch(error){failure=error;}
+  assert.ok(failure instanceof ModelTransportError);assert.equal(failure.diagnostic.kind,'protocol');await store.event('errors','model_failure',{message:failure.message,diagnostic:failure.diagnostic});
+  const persisted=JSON.stringify(await store.events('errors'));assert.equal(persisted.includes(secret),false);assert.equal(persisted.includes(prompt),false);
+  const controller=new AbortController(),reason=Error('Caller cancelled');controller.abort(reason);await assert.rejects(transport(request,controller.signal),error=>error===reason);
+ }finally{store.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await rm(root,{recursive:true,force:true});}
 });
 
 await test('model roles route independently and the reviewer receives no execution history',async()=>{

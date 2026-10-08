@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {stripTypeScriptTypes} from 'node:module';
 import {mkdtemp,readFile,writeFile,access,rm} from 'node:fs/promises';
 import os from 'node:os';import path from 'node:path';
 import {collectFromConfig,reportJunit,reportHtml,reportMarkdown,collectDefinitions,executeDefinition,beforeEach,afterEach,compileInspectorCommand,defineFlow,expect,finalSuiteAttempts,inspectObservation,locate,renderInspectorTest,test as velaTest,writeReports,SuiteReportSchema,SuiteAttemptSchema} from '@vela/wright';
@@ -33,6 +34,18 @@ await test('Wright locator algebra scopes, filters, combines and selects determi
 
 await test('Wright reporters emit versioned JSON, JUnit, HTML and Markdown',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-reporters-'));try{const report=SuiteReportSchema.parse({sourceHash:'a'.repeat(64),schemaVersion:'vela-suite-report-1',runner:{name:'vela',version:'1.0.0'},startedAt:new Date().toISOString(),finishedAt:new Date().toISOString(),status:'inconclusive',exitCode:2,tests:[],summary:{total:0,passed:0,failed:0,inconclusive:0}});const written=await writeReports(report,['json','junit','html','markdown'],root);assert.equal(written.length,4);assert.match(await readFile(path.join(root,'junit.xml'),'utf8'),/<testsuite/);}finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('report replay diagnostics distinguish a normal cache miss from drift and never invent model execution',async()=>{
+ const source=stripTypeScriptTypes(await readFile(new URL('../../web/src/replay-diagnostic.ts',import.meta.url),'utf8'));
+ const {replayDiagnostic}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+ const normal=replayDiagnostic({type:'agent_replay_miss',data:{reason:'no_record'}});
+ assert.equal(normal.kind,'miss');assert.equal(normal.label,'无回放记录');assert.doesNotMatch(normal.summary,/指纹|重新调用|重新决策/);
+ for(const reason of ['start_observation_changed','pre-action observation changed','post-action observation changed'])assert.equal(replayDiagnostic({type:reason==='start_observation_changed'?'agent_replay_miss':'agent_replay_stale',data:{reason}}).kind,'changed');
+ assert.equal(replayDiagnostic({type:'agent_replay_miss',data:{reason:'environment_changed'}}).label,'环境变化');
+ const unavailable=replayDiagnostic({type:'agent_replay_miss',data:{reason:'trace_record_missing'}});assert.match(unavailable.summary,/严格回放不会自动/);
+ assert.equal(replayDiagnostic({type:'agent_replay_stale',data:{error:'Target rejected'}}).kind,'stale');
+ assert.equal(replayDiagnostic({type:'observation',data:{reason:'no_record'}}),undefined);
 });
 
 await test('Suite summary selects the final attempt independently for every target',()=>{

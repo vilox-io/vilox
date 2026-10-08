@@ -28,4 +28,4 @@ try{
  }
  const report={format:'vela-device-benchmark-1',createdAt:new Date().toISOString(),buildId:await runtimeIdentity(),host:{platform:process.platform,arch:process.arch,node:process.version,cpu:os.cpus()[0]?.model},appId:values['app-id'],rounds,results};
  if(values.output)await writeFile(path.resolve(values.output),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
-}finally{await service.close();await rm(root,{recursive:true,force:true});}
+}finally{await service.close();store.close();await rm(root,{recursive:true,force:true});}

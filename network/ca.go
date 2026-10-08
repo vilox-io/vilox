@@ -43,29 +43,16 @@ func LoadCA(dir string) (tls.Certificate, error) {
 		if !leaf.IsCA {
 			return tls.Certificate{}, fmt.Errorf("CA certificate is not marked as a certificate authority; refusing to use")
 		}
-		// Rotate before expiry so freshly signed leaves stay valid for the full
-		// session; a 30-day margin covers the common 24h run window plus slack.
-		if time.Until(leaf.NotAfter) < 30*24*time.Hour {
-			backup := certPath + "." + leaf.NotAfter.Format("20060102") + ".bak"
-			if err := os.Rename(certPath, backup); err != nil {
-				return tls.Certificate{}, err
-			}
-			keyBackup := keyPath + "." + leaf.NotAfter.Format("20060102") + ".bak"
-			if err := os.Rename(keyPath, keyBackup); err != nil {
-				// The cert is already renamed away. If we leave it there, the next
-				// load finds no cert but a live key and refuses forever ("key exists
-				// without certificate"). Roll the cert back so the pair stays intact
-				// and this run simply keeps using the not-yet-expired cert.
-				if restore := os.Rename(backup, certPath); restore != nil {
-					return tls.Certificate{}, fmt.Errorf("CA key rotation failed (%w) and certificate restore failed (%v); inspect %s", err, restore, dir)
-				}
-				return tls.Certificate{}, err
-			}
-			// Fall through to the fresh-generation path below.
-		} else {
-			cert.Leaf = leaf
-			return cert, nil
+		if leaf.KeyUsage&x509.KeyUsageCertSign == 0 {
+			return tls.Certificate{}, fmt.Errorf("CA certificate does not permit certificate signing")
 		}
+		if now := time.Now(); now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+			return tls.Certificate{}, fmt.Errorf("CA certificate is outside its validity period; replace it explicitly and update device trust before interception")
+		}
+		// An installed root is a trust identity. Expiry proximity never authorizes
+		// changing that identity behind devices or already-running proxy workers.
+		cert.Leaf = leaf
+		return cert, nil
 	} else if !os.IsNotExist(err) {
 		return tls.Certificate{}, err
 	}

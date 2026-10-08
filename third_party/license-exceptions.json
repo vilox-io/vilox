@@ -1,11 +1,70 @@
 {
   "formatVersion": 1,
-  "note": "Explicit, reviewed exceptions to the permissive-license allowlist in scripts/check-licenses.mjs. Each entry widens the acceptable set for packages whose name starts with `match`, and ONLY for the exact `license` identifiers listed in `allow`. If a matched package's declared license identifier changes so an `allow` entry is no longer what satisfies it, or if an exception matches no installed package, the gate fails: an exception is a recorded decision about a known license, not a blanket mute. AGPL/SSPL/Commons-Clause/BUSL/FSL can never appear in `allow`.",
+  "note": "Exceptions apply only to these exact package versions and SPDX terms. A changed version, unknown license, invalid WITH exception or unused exception fails the gate. Approval of metadata is not proof of fulfilled redistribution obligations.",
   "exceptions": [
     {
-      "match": "@img/sharp",
-      "allow": ["LGPL-3.0-or-later"],
-      "reason": "sharp bundles libvips as a dynamically-linked, independently-replaceable native addon (.node / .wasm). LGPL-3.0 §4 is satisfied by dynamic linking against an unmodified library, so even on distribution Vela incurs only the (already met) relink/replace obligation, and pure internal use triggers nothing. sharp provides the screenshot pixel-diff path and has no permissive drop-in. The Apache-2.0/MIT operands in the win32 and wasm variants are already permissive; this exception only clears the LGPL operand."
+      "packages": [
+        {
+          "name": "@img/sharp-libvips-darwin-arm64",
+          "version": "1.3.4"
+        },
+        {
+          "name": "@img/sharp-libvips-darwin-x64",
+          "version": "1.3.4"
+        },
+        {
+          "name": "@img/sharp-libvips-linux-arm",
+          "version": "1.3.4"
+        },
+        {
+          "name": "@img/sharp-libvips-linux-arm64",
+          "version": "1.3.4"
+        },
+        {
+          "name": "@img/sharp-libvips-linux-ppc64",
+          "version": "1.3.4"
+        },
+        {
+          "name": "@img/sharp-libvips-linux-riscv64",
+          "version": "1.3.4"
+        },
+        {
+          "name": "@img/sharp-libvips-linux-s390x",
+          "version": "1.3.4"
+        },
+        {
+          "name": "@img/sharp-libvips-linux-x64",
+          "version": "1.3.4"
+        },
+        {
+          "name": "@img/sharp-libvips-linuxmusl-arm64",
+          "version": "1.3.4"
+        },
+        {
+          "name": "@img/sharp-libvips-linuxmusl-x64",
+          "version": "1.3.4"
+        },
+        {
+          "name": "@img/sharp-wasm32",
+          "version": "0.35.5"
+        },
+        {
+          "name": "@img/sharp-win32-arm64",
+          "version": "0.35.5"
+        },
+        {
+          "name": "@img/sharp-win32-ia32",
+          "version": "0.35.5"
+        },
+        {
+          "name": "@img/sharp-win32-x64",
+          "version": "0.35.5"
+        }
+      ],
+      "allow": [
+        "LGPL-3.0-or-later"
+      ],
+      "reason": "These Sharp/libvips dependencies are declared by the Appium transport. Redistribution must preserve their notices and applicable license texts, source availability and replacement/relinking rights. This manifest approves only the named dependency versions; it does not establish that a particular delivery artifact satisfies those obligations."
     }
   ]
 }

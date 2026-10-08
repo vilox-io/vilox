@@ -64,4 +64,4 @@ ${targets.some(target=>target.platform==='ios'&&target.kind==='physical')?`test(
  const resources=await store.list('native-captures');assert.ok(resources.length>=2);assert.ok(resources.every(resource=>resource.state==='closed'));
  assert.equal(await runtimeIdentity(),evidence.runtime);evidence.status='passed';evidence.resources=resources;
 }catch(error){evidence.status='failed';evidence.failure=error instanceof Error?error.message:String(error);throw error;}
-finally{await service.close();await writeFile(path.join(output,'acceptance.json'),JSON.stringify(evidence,null,2)+'\n');console.log(JSON.stringify({output,status:evidence.status}));}
+finally{await service.close();store.close();await writeFile(path.join(output,'acceptance.json'),JSON.stringify(evidence,null,2)+'\n');console.log(JSON.stringify({output,status:evidence.status}));}

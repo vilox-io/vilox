@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {mkdtemp,writeFile,rm,mkdir,symlink} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,readdir,rm,mkdir,symlink} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import os from 'node:os';import path from 'node:path';
 import {applicationOperation,describeApplicationOperations,parseApplicationCommand,type Driver} from '@vela/device/integration';
@@ -245,6 +245,10 @@ await test('frame sources require a newer sequence and close their owned capture
  assert.equal(first.sequence,1);assert.equal(first.mimeType,'image/jpeg');assert.deepEqual(first.bytes,jpeg(1));assert.equal(first.receivedAt,new Date(1000).toISOString());
  let staleResolved=false;const freshPending=source.next({afterSequence:first.sequence,timeoutMs:1000}).then((frame:any)=>{staleResolved=true;return frame;});await new Promise(resolve=>setImmediate(resolve));assert.equal(staleResolved,false);
  controller.enqueue(part(jpeg(2)));const fresh=await freshPending;assert.equal(fresh.sequence,2);assert.deepEqual(fresh.bytes,jpeg(2));assert.equal(fetches,1);
+ assert.equal(source.droppedFrames(),0,'Delivered frames are not dropped');
+ controller.enqueue(part(jpeg(3)));await new Promise(resolve=>setImmediate(resolve));assert.equal(source.latest()!.sequence,3);
+ controller.enqueue(part(jpeg(4)));await new Promise(resolve=>setImmediate(resolve));assert.equal((await source.next({afterSequence:3})).sequence,4);assert.equal(source.droppedFrames(),0);
+ controller.enqueue(Buffer.concat([part(jpeg(5)),part(jpeg(6)),part(jpeg(7))]));await new Promise(resolve=>setImmediate(resolve));assert.equal(source.latest()!.sequence,7);assert.equal(source.droppedFrames(),2,'Only the two unread overwritten frames are dropped');
  await source.close();await source.close();assert.equal(source.latest(),undefined);await assert.rejects(source.next(),/closed/);
  let captures=0;const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(16)]),snapshots=new SnapshotFrameSource('harmony-fixture','harmony-uitest-snapshot',async()=>{captures++;return{bytes:png,mimeType:'image/png'}},{now:()=>clock++});
  const [snapshotA,snapshotB]=await Promise.all([snapshots.next(),snapshots.next()]);assert.equal(snapshotA.sequence,1);assert.equal(snapshotB.sequence,1);assert.equal(captures,1);
@@ -329,10 +333,17 @@ await test('ARTEMIS semantics reach Locator, occlusion, model observations and r
 
 await test('shared frame leases preserve recording readers and retain failed source cleanup',async()=>{
  const {FrameSourcePool}=await import('../../packages/device/dist/frames.js');let starts=0,closes=0,fail=true;
- const pool=new FrameSourcePool(),factory=()=>{starts++;return{deviceId:'fixture',source:'fixture',mode:'continuous' as const,latest:()=>undefined,next:async()=>({sequence:1,receivedAt:new Date().toISOString(),mimeType:'image/png' as const,bytes:Buffer.alloc(0)}),close:async()=>{closes++;if(fail)throw Error('stream cleanup pending');}};};
- const [recording,timeline]=await Promise.all([pool.open(factory),pool.open(factory)]);assert.equal(starts,1);await timeline.close();assert.equal(closes,0);await recording.next();
+ const pool=new FrameSourcePool(),factory=()=>{starts++;return{deviceId:'fixture',source:'fixture',mode:'continuous' as const,latest:()=>undefined,next:async()=>({sequence:1,receivedAt:new Date().toISOString(),mimeType:'image/png' as const,bytes:Buffer.alloc(0)}),droppedFrames:()=>2,close:async()=>{closes++;if(fail)throw Error('stream cleanup pending');}};};
+ const [recording,timeline]=await Promise.all([pool.open(factory),pool.open(factory)]);assert.equal(starts,1);assert.equal(recording.droppedFrames!(),2);assert.equal(timeline.droppedFrames!(),2);await timeline.close();assert.equal(closes,0);await recording.next();
  await assert.rejects(recording.close(),/pending/);await assert.rejects(pool.open(factory),/cleanup/);fail=false;await pool.close();assert.equal(closes,2);
  await assert.rejects(recording.next(),/closed/);
+});
+
+await test('Android cleanup attempts every independent native resource even when each closer fails',async()=>{
+ const {AndroidDriver}=await import('@vela/device/integration'),driver=new AndroidDriver(device),calls:string[]=[];
+ for(const key of ['frameSources','webviews','treeReader','forwardOwner'])(driver as any)[key]={close:async()=>{calls.push(key);throw Error(key+' pending');}};
+ await assert.rejects(driver.close(),(error:any)=>error instanceof AggregateError&&error.errors.length===4);
+ assert.deepEqual(calls,['frameSources','webviews','treeReader','forwardOwner']);
 });
 
 await test('recording shutdown retains frame-write failures and missing ADB never creates unknown ownership',async()=>{
@@ -392,32 +403,36 @@ await test('ArkWeb binds native socket UID and process start, journals forwards 
  }finally{routePort=9222;await views.close();if(server.listening)await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
 
-await test('a transient adb failure does not permanently block later Android forward allocation in the same process',async()=>{
+await test('Android forwards preserve lost allocation outcomes, reconcile absence and never remove replacements',async()=>{
  const {AndroidForwardOwner,AndroidForwardOwnershipError}=await import('@vela/device/integration');
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-forward-'));
  try{
-  let mode:'fail'|'badport'|'ok'='fail';const forwards=new Map<string,string>();let next=41000;
+  let mode:'fail'|'lost'|'ok'='fail',allocations=0,removals=0;const forwards=new Map<string,string>();
+  const records=async()=>{const dirs=await readdir(root);return(await Promise.all(dirs.map(async dir=>(await readdir(path.join(root,dir))).filter(name=>name.endsWith('.json')).map(name=>path.join(root,dir,name))))).flat();};
   const adb=async(args:string[])=>{
-   if(args[0]==='forward'&&args[1]==='tcp:0'){
+   if(args[0]==='forward'&&args[1]==='--no-rebind'){
+    allocations++;const journals=await records();assert.equal(journals.length,forwards.size+1);const intent=JSON.parse(await readFile(journals.at(-1)!,'utf8'));
+    assert.ok(journals.some(file=>file.endsWith(intent.id+'.json')));assert.ok((await Promise.all(journals.map(async file=>JSON.parse(await readFile(file,'utf8'))))).some(row=>row.state==='allocating'&&row.local===args[2]&&row.remote===args[3]),'Exact port intent must precede ADB');
     if(mode==='fail')throw new Error('adb: device offline');
-    if(mode==='badport')return Buffer.from('not-a-port');
-    const port='tcp:'+(next++);forwards.set(port,args[2]!);return Buffer.from(String(port.slice(4)));
+    assert.equal(forwards.has(args[2]!),false);forwards.set(args[2]!,args[3]!);if(mode==='lost')throw Error('ADB response lost after effect');return Buffer.alloc(0);
    }
-   if(args[0]==='forward'&&args[1]==='--list')return Buffer.from([...forwards].map(([l,r])=>'serial '+l+' '+r).join('\n'));
-   if(args[0]==='forward'&&args[1]==='--remove'){forwards.delete(args[2]!);return Buffer.from('');}
+   if(args[0]==='forward'&&args[1]==='--list')return Buffer.from([...forwards].map(([l,r])=>'serial '+l+' '+r).concat('other localabstract:external tcp:1234').join('\n'));
+   if(args[0]==='forward'&&args[1]==='--remove'){removals++;forwards.delete(args[2]!);return Buffer.from('');}
    throw new Error('unexpected adb '+args.join(' '));
   };
   const owner=new AndroidForwardOwner('serial',adb,root);
-  // Transient failure, then a malformed port — neither must leave a durable
-  // 'allocating' record that wedges recover() for the rest of the process.
   await assert.rejects(owner.allocate('localabstract:vela.helper'),/device offline/);
-  mode='badport';await assert.rejects(owner.allocate('localabstract:vela.helper'),/durable allocation remains unconfirmed/);
-  // adb recovers: the same live owner must now succeed, not throw the ownership guard.
+  assert.equal((await records()).length,0,'Native absence settles the failed intent');
+  mode='lost';await assert.rejects(owner.allocate('localabstract:vela.helper'),(error:any)=>error instanceof AndroidForwardOwnershipError&&error.code==='RECOVERY_REQUIRED');
+  assert.equal(forwards.size,1);assert.equal((await records()).length,1);
+  await assert.rejects(owner.close(),/allocation is unconfirmed/);const before=allocations;
+  await assert.rejects(owner.allocate('localabstract:vela.other'),/allocation is unconfirmed/);assert.equal(allocations,before);assert.equal(removals,0);
+  forwards.clear();await owner.close();assert.equal((await records()).length,0);
   mode='ok';const out=await owner.allocate('localabstract:vela.helper');
   assert.match(out.toString(),/^\d+$/);
-  // And it must not be mistaken for an unconfirmed allocation on the next call.
   const out2=await owner.allocate('localabstract:vela.other');
   assert.match(out2.toString(),/^\d+$/);
-  await owner.close();
+  forwards.set('tcp:'+out.toString(),'localabstract:replacement');await owner.close();
+  assert.equal(removals,1);assert.equal(forwards.get('tcp:'+out.toString()),'localabstract:replacement');assert.equal((await records()).length,0);
  }finally{await rm(root,{recursive:true,force:true});}
 });

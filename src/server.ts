@@ -53,10 +53,13 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
   const tls=options.tls?{key:await readFile(options.tls.key),cert:await readFile(options.tls.cert)}:undefined;
   if(tls)createSecureContext(tls);
   const store = new Store(root);
-  await store.init();
+  let lease:Awaited<ReturnType<typeof acquireServiceLease>>;
+  try { lease = await acquireServiceLease(store); }
+  catch (error) { store.close(); throw error; }
   const service = new Service(store);
   const token = options.token??randomBytes(32).toString('hex');
   let buildId = '';
+  let published=false;
   const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../web-dist');
   let address = '';
   let stopping = false;
@@ -151,7 +154,6 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
   server.requestTimeout = 3_700_000;
   server.headersTimeout = 10_000;
 
-  let releaseLease:(()=>Promise<void>)|undefined;
   let closing: Promise<void> | undefined;
   let stopped=false;
   const close = () => {
@@ -165,17 +167,20 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
         }):Promise.resolve();
       void serverClosed.catch(()=>{});
       const cleanupErrors: unknown[] = [];
-      try { await store.delete('runtime', 'service'); } catch (error) { cleanupErrors.push(error); }
       try { await service.close(); } catch (error) { cleanupErrors.push(error); }
       try { await serverClosed; } catch (error) { cleanupErrors.push(error); }
-      // The endpoint record and the owner lease must come down together: the
-      // endpoint was deleted above regardless of outcome, so releasing the lease
-      // must NOT be gated on service.close() succeeding, or a failed service
-      // cleanup would leave an owner lock with no endpoint — the exact orphan the
-      // lease helper warns about, which wedges connectWorkspace between attach and
-      // recovery while this pid is still alive. releaseLease validates its own
-      // token ownership, so running it after a partial cleanup is safe.
-      if(releaseLease)try { await releaseLease(); } catch (error) { cleanupErrors.push(error); }
+      // Store and workspace exclusion belong to this host, not Service. Retain
+      // both on partial cleanup so retry can settle the same owned resources.
+      if(!cleanupErrors.length)try {
+        await lease.assertOwned();
+        if(published){
+          const endpoint=await store.get<{pid:number;token:string}>('runtime','service');
+          if(endpoint.pid!==process.pid||endpoint.token!==token)throw new Error('Workspace endpoint belongs to a different service; preserved');
+          await store.delete('runtime','service');published=false;
+        }
+        await lease.release();
+        store.close();
+      } catch (error) { cleanupErrors.push(error); }
       if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Vela server cleanup failed');
       stopped=true;
     })();
@@ -194,14 +199,9 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
     });
     address = publicUrl?.host??`${bind.includes(':')?'['+bind+']':bind}:${(server.address() as import('node:net').AddressInfo).port}`;
     const url=publicUrl?.origin??`${protocol}//${address}`;
-    // Lease acquisition and endpoint publication must land together: an owner
-    // lock without `runtime/service` leaves connectWorkspace unable to attach,
-    // and an endpoint without a lock lets a second service steal the socket.
-    // The lease helper unlinks the lock if `publish` throws, so we commit the
-    // endpoint record under the same critical section that reserved ownership.
-    releaseLease = await acquireServiceLease(store, async () => {
-      await store.put('runtime', 'service', {url, token, pid: process.pid, buildId, startedAt: new Date().toISOString()});
-    });
+    await lease.assertOwned();
+    await store.put('runtime', 'service', {url, token, pid: process.pid, buildId, startedAt: new Date().toISOString()});
+    published=true;
     return {service, server, token, url, launchUrl: `${url}/#token=${token}`, close};
   } catch (error) {
     try { await close(); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Vela server startup and cleanup failed'); }

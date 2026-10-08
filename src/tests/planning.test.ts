@@ -42,5 +42,5 @@ await test('desktop request-file import freezes explicit cases without a model',
     const plan: any = await service.call('plan.file', {path: file});
     assert.equal(plan.project.appId, project.appId);
     assert.equal(plan.cases.length, 1);
-  } finally { await service.close(); await rm(root, {recursive: true, force: true}); }
+  } finally { await service.close();store.close(); await rm(root, {recursive: true, force: true}); }
 });

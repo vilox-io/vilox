@@ -24,7 +24,7 @@ import path from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {DevicePool,type DeviceReservation,deviceCapabilities,describeActions,describeApplicationOperations,diffObservation,ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
+import {DevicePool,AndroidDriver,type DeviceReservation,deviceCapabilities,describeActions,describeApplicationOperations,diffObservation,ActionRejectedError,LocalDeviceAllocator,ObservationUnavailableError,DeviceSession, type Driver} from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
 import {ProfileRegistry,loadInstalledProfilePlugins,type ProductProfilePlugin} from './profiles.js';
 import {GoTrafficProvider,networkCapabilities} from './traffic-provider.js';
@@ -225,6 +225,32 @@ export class Service {
     }catch(error){await this.store.event(operationId,'device_operation_failed',{message:error instanceof Error?error.message:String(error)});throw error;}
     finally{
       try{if(owner)await owner.close();}catch(error){this.cleanupSessions.set(operationId,owner!);throw error;}
+      finally{this.activeOperations.delete(operationId);}
+    }
+  }
+
+  private async helperOperation(input:unknown,install:boolean){
+    await this.assertCurrentRuntime();
+    const {deviceId}=z.object({deviceId:z.string()}).strict().parse(input),device=(await this.deviceAllocator.list()).find(candidate=>candidate.id===deviceId);
+    if(!device||device.platform!=='android'||device.status!=='device')throw new ActionRejectedError('Helper operation requires an online Android device');
+    const operationId=id('helper_operation'),controller=new AbortController();this.activeOperations.set(operationId,{kind:'device',controller});
+    let owner:DeviceSession|undefined,failure:unknown;
+    try{
+      owner=await DeviceSession.acquire(this.deviceAllocator,this.store,device,{signal:controller.signal});
+      if(!(owner.driver instanceof AndroidDriver))throw new ActionRejectedError('Helper operation requires the local Android driver');
+      const driver=owner.driver;controller.signal.throwIfAborted();
+      await this.store.event(operationId,'helper_operation_started',{deviceId,operation:install?'install':'status'});
+      const result=await owner.run(()=>install?installHelper(device,driver):helperStatus(device,driver));
+      controller.signal.throwIfAborted();await this.store.event(operationId,'helper_operation_completed',{ready:result.ready});
+      return result;
+    }catch(error){failure=error;await this.store.event(operationId,'helper_operation_failed',{message:error instanceof Error?error.message:String(error)});throw error;}
+    finally{
+      try{if(owner)await owner.close();}
+      catch(cleanup){
+        this.cleanupSessions.set(operationId,owner!);
+        await this.store.event(operationId,'helper_cleanup_failed',{deviceId,sessionId:owner!.id});
+        throw Object.assign(new AggregateError(failure?[failure,cleanup]:[cleanup],`Helper cleanup incomplete; retry ${operationId}`),{code:'RECOVERY_REQUIRED',diagnostic:{operationId,deviceId}});
+      }
       finally{this.activeOperations.delete(operationId);}
     }
   }
@@ -486,18 +512,8 @@ export class Service {
       case 'artifact.describe': return this.describeArtifacts(input);
       case 'devices': return this.deviceAllocator.list();
       case 'doctor': return doctor();
-      case 'helper.status': {
-        const value = z.object({deviceId: z.string()}).strict().parse(input);
-        const device = (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId);
-        if (!device) throw new Error('Unknown device');
-        return helperStatus(device);
-      }
-      case 'helper.install': {
-        const value = z.object({deviceId: z.string()}).strict().parse(input);
-        const device = (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId);
-        if (!device) throw new Error('Unknown device');
-        return installHelper(device, this.store);
-      }
+      case 'helper.status': return this.helperOperation(input,false);
+      case 'helper.install': return this.helperOperation(input,true);
       case 'network.certificate': {
         const value = z.object({deviceId: z.string().optional()}).strict().parse(input);
         const device = value.deviceId ? (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId) : undefined;
@@ -534,7 +550,8 @@ export class Service {
       for(const [id,session] of this.cleanupSessions)try{await session.close();this.cleanupSessions.delete(id);}catch(error){errors.push(error);}
       try{await this.devicePool.closeReservations();}catch(error){errors.push(error);}
       if (errors.length) throw new AggregateError(errors, 'Service cleanup failed');
-      this.store.close();
+      // The caller created the Store and closes it after its own final metadata
+      // and ownership teardown. Service closes only the resources it acquired.
       this.closed = true;
     })();
     this.closing = closing;

@@ -4,27 +4,34 @@ import type {ModelConfig,VisionAdapter} from '@vela/wright';
 export interface ModelMessage {instructions:string;content:({type:'input_text';text:string}|{type:'input_image';image_url:string;detail:'high'})[];maxOutputTokens:number;format?:Record<string,unknown>;visionRequest?:VisionAdapter['request']}
 export interface ModelCompletion {text:string;usage?:{inputTokens:number;outputTokens:number;cacheReadTokens?:number;cacheWriteTokens?:number}}
 
-// Pull a short, non-sensitive error message out of a provider error body.
-// Anthropic/Gemini/OpenAI all document stable envelopes; parse those by shape
-// and otherwise discard the body so echoed user payloads never surface.
-function parseErrorEnvelope(bytes:Uint8Array):{code?:string;message?:string}{
- try{
-  const parsed=JSON.parse(Buffer.from(bytes).toString('utf8'));
-  const err=parsed?.error;
-  if(err&&typeof err==='object'){
-   const code=typeof err.type==='string'?err.type:typeof err.code==='string'?err.code:undefined;
-   const message=typeof err.message==='string'&&err.message.length<=256?err.message:undefined;
-   return{code,message};
-  }
- }catch{/* opaque body; swallow */}
- return{};
+// Only documented diagnostic identifiers cross the provider boundary. Error
+// messages, SDK messages and opaque network causes can echo prompts or keys.
+const providerCodes=new Set(['invalid_request_error','authentication_error','permission_error','not_found_error','request_too_large','rate_limit_error','api_error','overloaded_error','invalid_api_key','insufficient_quota','rate_limit_exceeded','model_not_found','context_length_exceeded','invalid_value','INVALID_ARGUMENT','UNAUTHENTICATED','PERMISSION_DENIED','RESOURCE_EXHAUSTED','NOT_FOUND','UNAVAILABLE','INTERNAL','DEADLINE_EXCEEDED']);
+const networkCodes=new Set(['ECONNREFUSED','ECONNRESET','ENOTFOUND','EAI_AGAIN','ETIMEDOUT','EPIPE','ENETUNREACH','EHOSTUNREACH','CERT_HAS_EXPIRED','DEPTH_ZERO_SELF_SIGNED_CERT','UNABLE_TO_VERIFY_LEAF_SIGNATURE','ERR_TLS_CERT_ALTNAME_INVALID']);
+const providerCode=(value:unknown)=>typeof value==='string'&&providerCodes.has(value)?value:undefined;
+function parseErrorEnvelope(bytes:Uint8Array):{code?:string}{
+ try{const err=JSON.parse(Buffer.from(bytes).toString('utf8'))?.error;return{code:providerCode(err?.type)??providerCode(err?.code)??providerCode(err?.status)};}catch{return{};}
 }
-function transportCause(status:number,retryAfter:string|null,envelope:{code?:string;message?:string}):string{
- const parts=[`HTTP ${status}`];
- if(envelope.code)parts.push(envelope.code);
- if(envelope.message)parts.push(envelope.message);
- if(retryAfter)parts.push(`retry-after=${retryAfter}`);
- return parts.join(' | ');
+function retryAfter(value:string|null){
+ if(!value||value.length>64)return undefined;
+ if(/^\d{1,9}$/.test(value))return value;
+ if(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)&&Number.isFinite(Date.parse(value)))return value;
+ return undefined;
+}
+export class ModelTransportError extends Error{
+ readonly code='MODEL_TRANSPORT_FAILED';
+ constructor(readonly diagnostic:{kind:'http'|'network'|'protocol';status?:number;providerCode?:string;retryAfter?:string;networkCode?:string}){
+  super(diagnostic.kind==='http'?`Model request failed (HTTP ${diagnostic.status}${diagnostic.providerCode?' | '+diagnostic.providerCode:''}${diagnostic.retryAfter?' | retry-after='+diagnostic.retryAfter:''})`:diagnostic.kind==='protocol'?'Model returned an invalid or oversized JSON response':`Model network transport failed${diagnostic.networkCode?' ('+diagnostic.networkCode+')':''}`);
+ }
+}
+function networkFailure(error:unknown){
+ let cause=error as {code?:unknown;name?:unknown;cause?:unknown}|undefined,code:string|undefined;
+ for(let depth=0;cause&&depth<4;depth++){
+  if(typeof cause.code==='string'&&networkCodes.has(cause.code)){code=cause.code;break;}
+  if(cause.name==='TimeoutError'){code='TIMEOUT';break;}
+  cause=cause.cause&&typeof cause.cause==='object'?cause.cause as typeof cause:undefined;
+ }
+ return new ModelTransportError({kind:'network',...(code?{networkCode:code}:{})});
 }
 async function jsonRequest(url:string,headers:Record<string,string>,body:unknown,signal?:AbortSignal){
  let response:Response;
@@ -32,30 +39,30 @@ async function jsonRequest(url:string,headers:Record<string,string>,body:unknown
   response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(120000)]):AbortSignal.timeout(120000)});
  }catch(error){
   if(signal?.aborted)throw signal.reason;
-  const cause=error instanceof Error?error.message:String(error);
-  // Preserve network-level cause: DNS, TLS, aborted stream read differently from a provider rejection.
-  throw new Error(`Model network transport failed: ${cause}`);
+  throw networkFailure(error);
  }
  if(!response.ok){
-  const retryAfter=response.headers.get('retry-after');
+  const retry=retryAfter(response.headers.get('retry-after'));
   // Capture a small bounded body for the envelope; opaque bodies stay discarded.
   let payload:Uint8Array|undefined;
+  const reader=response.body?.getReader();
   try{
-   const reader=response.body?.getReader();
    if(reader){
-    const chunks:Uint8Array[]=[];let size=0;
-    for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>16*1024){await reader.cancel();break;}chunks.push(part.value);}
-    reader.releaseLock();
-    if(chunks.length)payload=Buffer.concat(chunks);
+    const chunks:Uint8Array[]=[];let size=0,oversized=false;
+    for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>16*1024){oversized=true;await reader.cancel();break;}chunks.push(part.value);}
+    if(!oversized&&chunks.length)payload=Buffer.concat(chunks);
    }
-  }catch{await response.body?.cancel().catch(()=>{});}
-  throw new Error(`Model request failed (${transportCause(response.status,retryAfter,payload?parseErrorEnvelope(payload):{})})`);
+  }catch{await reader?.cancel().catch(()=>{});}
+  finally{reader?.releaseLock();}
+  if(signal?.aborted)throw signal.reason;
+  throw new ModelTransportError({kind:'http',status:response.status,...(retry?{retryAfter:retry}:{}),...(payload?{providerCode:parseErrorEnvelope(payload).code}:{})});
  }
- const reader=response.body?.getReader();if(!reader)throw new Error('Model returned no response body');
+ const reader=response.body?.getReader();if(!reader)throw new ModelTransportError({kind:'protocol',status:response.status});
  const chunks:Uint8Array[]=[];let size=0;
- try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>4*1024*1024){await reader.cancel();throw new Error('Model response exceeds 4 MiB');}chunks.push(part.value);}}
+ try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>4*1024*1024)throw new ModelTransportError({kind:'protocol',status:response.status});chunks.push(part.value);}}
+ catch(error){await reader.cancel().catch(()=>{});if(signal?.aborted)throw signal.reason;if(error instanceof ModelTransportError)throw error;throw networkFailure(error);}
  finally{reader.releaseLock();}
- return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+ try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new ModelTransportError({kind:'protocol',status:response.status});}
 }
 const endpoint=(base:string|undefined,fallback:string,suffix:string)=>(base??fallback).replace(/\/$/,'')+suffix;
 const image=(url:string)=>{const match=/^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(url);if(!match)throw new Error('Model image must be an inline PNG or JPEG');return{mimeType:`image/${match[1]}`,data:match[2]!};};
@@ -63,15 +70,11 @@ async function sdkRequest<T>(operation:()=>Promise<T>,signal?:AbortSignal){
  try{return await operation();}
  catch(error){
   if(signal?.aborted)throw signal.reason;
-  if(error instanceof OpenAI.APIError){
-   const status=error.status;
-   // The SDK already parses the OpenAI error envelope; keep its code+message.
-   const envelope={code:(error as{code?:unknown}).code?String((error as{code?:unknown}).code):undefined,message:typeof error.message==='string'&&error.message.length<=256?error.message:undefined};
-   const retryAfter=(error.headers as Record<string,string>|undefined)?.['retry-after']??null;
-   if(status)throw new Error(`Model request failed (${transportCause(status,retryAfter,envelope)})`);
+  if(error instanceof OpenAI.APIError&&error.status){
+   const retry=retryAfter(error.headers?.get('retry-after')??null);
+   throw new ModelTransportError({kind:'http',status:error.status,providerCode:providerCode(error.code),...(retry?{retryAfter:retry}:{})});
   }
-  const cause=error instanceof Error?error.message:String(error);
-  throw new Error(`Model transport failed: ${cause}`);
+  throw networkFailure(error);
  }
 }
 export function createModelTransport(config:ModelConfig,credential:()=>string|undefined){
@@ -96,7 +99,7 @@ export function createModelTransport(config:ModelConfig,credential:()=>string|un
    // evidence blocks as data and keep this instruction outside their JSON text.
    const input=format.type==='json_object'?[{role:'developer' as const,content:'Return exactly one JSON object following the supplied schema.'},{role:'user' as const,content:request.content}]:[{role:'user' as const,content:request.content}];
    const result=await sdkRequest(()=>client.responses.create({model:config.model,store:false,max_output_tokens:request.maxOutputTokens,...(config.reasoningEffort?{reasoning:{effort:config.reasoningEffort as never}}:{}),...(generation?.temperature!==undefined?{temperature:generation.temperature}:{}),instructions:request.instructions,input,text:{format:format as never}},{signal}),signal);
-   if(result.status!=='completed'||!result.output_text)throw new Error(`Model response is incomplete: ${result.status}`);
+   if(result.status!=='completed'||!result.output_text)throw new Error('OpenAI response is incomplete or contains no text');
    return{text:result.output_text,usage:result.usage?{inputTokens:result.usage.input_tokens,outputTokens:result.usage.output_tokens,cacheReadTokens:result.usage.input_tokens_details?.cached_tokens??0}:undefined};
   }
   if(config.provider==='anthropic'){

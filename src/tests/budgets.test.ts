@@ -90,7 +90,7 @@ await test('two deterministic shards are disjoint, complete and retain dependenc
   const first=await runConfig(service,config,{shard:{index:1,total:2}}),second=await runConfig(service,config,{shard:{index:2,total:2}}),all=[...first.report.tests.map(item=>item.id),...second.report.tests.map(item=>item.id)];
   assert.equal(new Set(all).size,40);assert.ok(all.length>=40,'dependency closure may intentionally repeat a prerequisite across shards');
   for(const report of [first.report,second.report])for(const item of report.tests){const index=Number(/^case_(\d+)$/.exec(item.id)?.[1]);if(index%10===1)assert.ok(report.tests.some(candidate=>candidate.id===`case_${index-1}`));}
- }finally{await service.close();await rm(f.root,{recursive:true,force:true});}
+ }finally{await service.close();await f.close();}
 });
 
 await test('a code-case timeout retries with a fresh deadline and reruns its blocked dependency consumer',async()=>{
@@ -99,5 +99,5 @@ await test('a code-case timeout retries with a fresh deadline and reruns its blo
   await writeFile(path.join(f.root,'retry.vela.mjs'),`import {test as base,expect} from ${JSON.stringify(module)};import {readFile,writeFile} from 'node:fs/promises';const test=base.extend({attempt:{deps:[],setup:async({},use)=>{let n=0;try{n=Number(await readFile(${JSON.stringify(counter)},'utf8'));}catch{}await writeFile(${JSON.stringify(counter)},String(++n));await use(n);}}});test('root',{id:'root'},async({attempt,screen})=>{await new Promise(resolve=>setTimeout(resolve,attempt===1?2000:400));await expect(screen.getByText('Ready')).toBeVisible();});test('child',{id:'child',dependsOn:['root']},async({screen})=>{await expect(screen.getByText('Ready')).toBeVisible();});`);
   const config=path.join(f.root,'vela.config.mjs');await writeFile(config,`export default {testDir:'.',caseTimeoutMs:1000,retries:1,reporters:[],targets:[{name:'fixture',project:{id:'retry',name:'Retry',platform:'android',appId:'dev.budget'}}]};`);
   const result=await runConfig(service,config);assert.equal(result.report.status,'passed');assert.deepEqual(result.report.tests.find(t=>t.id==='root')!.attempts.map(a=>a.verdict),['failed','passed']);assert.equal(result.report.tests.find(t=>t.id==='child')!.attempts.at(-1)!.verdict,'passed');assert.ok(Number(await readFile(counter,'utf8'))>=2);
- }finally{await service.close();await rm(f.root,{recursive:true,force:true});}
+ }finally{await service.close();await f.close();}
 });

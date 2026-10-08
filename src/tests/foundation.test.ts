@@ -28,7 +28,7 @@ async function fixture(modelFactory?:()=>WrightModel){
   const root=await mkdtemp(path.join(os.tmpdir(),'vela-foundation-')),driver=new MockDriver();let releases=0;
   const allocator:DeviceAllocator={list:async()=>[device],open:()=>driver,acquire:async()=>async()=>{releases++;}};
   const store=new Store(root),service=new Service(store,{deviceAllocator:allocator,profilePlugins:[],modelFactory});await service.init();
-  return{root,driver,store,service,releases:()=>releases,close:async()=>{driver.failClose=false;await service.close();await rm(root,{recursive:true,force:true});}};
+  return{root,driver,store,service,releases:()=>releases,close:async()=>{driver.failClose=false;await service.close();store.close();await rm(root,{recursive:true,force:true});}};
 }
 
 await test('test workers preserve rejection codes and diagnostics while unknown actions still prohibit later mutations',async()=>{
@@ -469,7 +469,7 @@ await test('fully parallel independent cases reserve different matching devices 
   const config=await codeConfig(root,`for(const name of ['first','second'])test(name,async({screen})=>{await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});`);
   await writeFile(config,(await readFile(config,'utf8')).replace('workers:1','workers:2,fullyParallel:true'));
   const result=await runConfig(service,config);assert.equal(result.report.status,'passed',JSON.stringify(result.report.tests));assert.equal(peak,2);assert.equal(new Set(result.report.tests.map(t=>t.attempts[0]!.deviceId)).size,2);assert.equal(held.size,0);
- }finally{await service.close();await rm(root,{recursive:true,force:true});}
+ }finally{await service.close();store.close();await rm(root,{recursive:true,force:true});}
 });
 
 await test('secret redaction preserves protocol identity and verdicts while protecting content',async()=>{

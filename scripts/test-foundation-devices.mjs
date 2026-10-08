@@ -87,4 +87,4 @@ test('False visual expectation is rejected',{tags:['negative']},async({agent,scr
  }
  await clean();evidence.status='passed';
 }catch(error){evidence.status='failed';evidence.error=error instanceof Error?error.message:String(error);throw error;}
-finally{try{await service.close();}finally{await save();}console.log(JSON.stringify({status:evidence.status,evidence:path.join(output,'acceptance.json')}));}
+finally{try{await service.close();store.close();}finally{await save();}console.log(JSON.stringify({status:evidence.status,evidence:path.join(output,'acceptance.json')}));}

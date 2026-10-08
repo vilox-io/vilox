@@ -689,25 +689,18 @@ export class CaseExecutor {
           if(!this.collector.secrets.pixelsAllowed)throw new ActionRejectedError('Screenshot comparison needs readable target-App pixels');
           const baseline=await this.collector.readImage(reference.reference);if(bytesHash(baseline)!==reference.sha256)throw new ActionRejectedError('Screenshot baseline content changed');
           const samples:Array<{observationId:string;changedPixels?:number;matched?:boolean;reason?:string;withinBudget:boolean;passed:boolean;elapsedMs:number}>=[];
-          let comparison:ReturnType<typeof compareScreenshots>|undefined,comparedObservation:Observation|undefined,unavailable=0;
+          let comparison:ReturnType<typeof compareScreenshots>|undefined,comparedObservation:Observation|undefined;
           while(true){
             if(Date.now()>=deadline)throw new ActionRejectedError('Screenshot case deadline reached');
             current=await this.observe({screenshot:true,tree:true},end);
             if(current.appId!==this.spec.appId)throw new ActionRejectedError('Screenshot comparison lost the foreground target App');
             if(!current.screenshot&&current.treeError)throw new ActionRejectedError('Screenshot observation failed: '+current.treeError);
-            if(current.screenshot){comparison=compareScreenshots(baseline,Buffer.from(current.screenshot,'base64'),reference.options);comparedObservation=current;unavailable=0;}
-            else unavailable++;
+            if(current.screenshot){comparison=compareScreenshots(baseline,Buffer.from(current.screenshot,'base64'),reference.options);comparedObservation=current;}
             // Zero requests one fresh capture without polling. Positive budgets include
             // acquisition and comparison; a slow native read cannot pass after expiry.
             const withinBudget=Date.now()<deadline&&(reference.options.timeoutMs===0||Date.now()<=end);
             samples.push({observationId:current.id,...(current.screenshot?{changedPixels:comparison!.changedPixels,matched:comparison!.passed}:{reason:'pixels_unavailable'}),withinBudget,passed:Boolean(current.screenshot&&comparison!.passed&&withinBudget),elapsedMs:performance.now()-started});
             if(current.screenshot&&comparison!.passed||reference.options.timeoutMs===0||Date.now()>=end)break;
-            // A device that never yields pixels would otherwise be re-observed
-            // every ~100 ms until the budget expires, emitting one identical
-            // pixels_unavailable sample per iteration. Bound the dry streak so
-            // the recorded sample count stays meaningful and the verdict below
-            // can name pixel availability, not just budget exhaustion.
-            if(unavailable>=8)break;
             await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});
             if(Date.now()>=end)break;
           }

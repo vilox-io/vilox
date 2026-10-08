@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
@@ -155,6 +155,32 @@ await test('native process ownership is durable before spawn and close is confir
     await assert.rejects(OwnedNativeProcess.start('/vela/nonexistent/native-tool',[],{stdio:'ignore'},scope,'missing'));
     assert.equal((await f.store.get<any>('native-processes',scope.sessionId+'_missing')).state,'closed');
   }finally{await f.close();}
+});
+
+await test('native startup awaits durable intent and session registration before executing child code',async()=>{
+ const f=await workspace(),put=f.store.put.bind(f.store),marker=path.join(f.root,'spawned');let proceed=()=>{},allowRegistration=()=>{},registered=()=>{},entered=()=>{},spawned=false;
+ const intent=new Promise<void>(resolve=>{entered=resolve;}),gate=new Promise<void>(resolve=>{proceed=resolve;}),registration=new Promise<void>(resolve=>{registered=resolve;}),registrationGate=new Promise<void>(resolve=>{allowRegistration=resolve;});let starting:ReturnType<typeof OwnedNativeProcess.start>|undefined;
+ try{
+  f.store.put=async(kind,key,value,immutable)=>{if(kind==='native-processes'&&(value as any).state==='starting'&&!(value as any).pid){entered();await gate;}await put(kind,key,value,immutable);};
+  const ownership={store:f.store,sessionId:'session_intent',deviceId:device.id,retainProcess:async()=>{registered();await registrationGate;}};
+  starting=OwnedNativeProcess.start(process.execPath,['-e',"require('fs').writeFileSync(process.argv[1],'spawned');setInterval(()=>{},1000)",marker],{stdio:'ignore'},ownership,'gated',()=>{spawned=true;});
+  await intent;assert.equal(spawned,false);await assert.rejects(readFile(marker),{code:'ENOENT'});proceed();await registration;assert.equal(spawned,false);await assert.rejects(readFile(marker),{code:'ENOENT'});allowRegistration();const child=await starting;assert.equal(spawned,true);await child.stop();
+  const rejected=path.join(f.root,'rejected');
+  await assert.rejects(OwnedNativeProcess.start(process.execPath,['-e',"require('fs').writeFileSync(process.argv[1],'spawned')",rejected],{stdio:'ignore'},{...ownership,retainProcess:async()=>{throw Error('Session registration failed');}},'rejected'),/registration failed/);
+  await assert.rejects(readFile(rejected),{code:'ENOENT'});assert.equal((await f.store.get<any>('native-processes','session_intent_rejected')).state,'closed');
+  await assert.rejects(OwnedNativeProcess.start(process.execPath,['-e',"require('fs').writeFileSync(process.argv[1],'spawned')",rejected],{stdio:'ignore'},{...ownership,retainProcess:async(_id,cleanup)=>{await cleanup();}},'cancelled'),/cancelled before spawn/);
+  await assert.rejects(readFile(rejected),{code:'ENOENT'});assert.equal((await f.store.get<any>('native-processes','session_intent_cancelled')).state,'closed');
+  let cleanup=async()=>{};
+  f.store.put=async(kind,key,value,immutable)=>{await put(kind,key,value,immutable);if(kind==='native-processes'&&(value as any).state==='starting'&&(value as any).pid)await cleanup();};
+  await assert.rejects(OwnedNativeProcess.start(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'},{...ownership,retainProcess:async(_id,stop)=>{cleanup=stop;}},'cancel_after_spawn'),/cancelled during registration/);
+  assert.equal((await f.store.get<any>('native-processes','session_intent_cancel_after_spawn')).state,'closed');
+  f.store.put=async(kind,key,value,immutable)=>{await put(kind,key,value,immutable);if(kind==='native-processes'&&(value as any).state==='running')await cleanup();};
+  await assert.rejects(OwnedNativeProcess.start(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'},{...ownership,retainProcess:async(_id,stop)=>{cleanup=stop;}},'cancel_promotion'),/cancelled during registration/);
+  assert.equal((await f.store.get<any>('native-processes','session_intent_cancel_promotion')).state,'closed');
+  f.store.put=async()=>{throw Error('Intent persistence failed');};
+  await assert.rejects(OwnedNativeProcess.start(process.execPath,['-e',"require('fs').writeFileSync(process.argv[1],'spawned')",rejected],{stdio:'ignore'},ownership,'unsaved'),/persistence failed/);
+  await assert.rejects(readFile(rejected),{code:'ENOENT'});
+ }finally{proceed();allowRegistration();f.store.put=put;await(await starting?.catch(()=>undefined))?.stop();await f.close();}
 });
 
 await test('a missing in-memory WDA transport cannot certify a pending native driver as closed',async()=>{

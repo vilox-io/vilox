@@ -7,6 +7,7 @@ import path from 'node:path';
 import {startServer} from '../server.js';
 import {connectWorkspace} from '../workspace-connection.js';
 import {Store} from '../store.js';
+import {Service} from '../service.js';
 import {connectRemoteWorkspace} from '../remote-workspace.js';
 import {randomBytes,createHash} from 'node:crypto';
 
@@ -50,6 +51,10 @@ await test('CLI and MCP connections attach to one owning workspace service', asy
   let replacement: Awaited<ReturnType<typeof connectWorkspace>> | undefined;
   try {
     owner = await startServer(root);
+    const endpoint=await owner.service.store.get('runtime','service'),lease=await readFile(path.join(root,'runtime/owner.json'),'utf8');
+    await assert.rejects(startServer(root),/已有 Vela 服务/);
+    assert.deepEqual(await owner.service.store.get('runtime','service'),endpoint);
+    assert.equal(await readFile(path.join(root,'runtime/owner.json'),'utf8'),lease);
     const attached = await connectWorkspace(root);
     assert.equal(attached.mode, 'attached');
     const info: any = await attached.call('service.info');
@@ -78,6 +83,36 @@ await test('CLI and MCP connections attach to one owning workspace service', asy
     await owner?.close().catch(() => {});
     await rm(root, {recursive: true, force: true});
   }
+});
+
+await test('failed service teardown retains ownership and metadata until its resources close',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-owner-cleanup-'));let owner:Awaited<ReturnType<typeof startServer>>|undefined;
+ try{
+  owner=await startServer(root);const close=owner.service.close.bind(owner.service),endpoint=await owner.service.store.get('runtime','service');let fail=true;
+  owner.service.close=async()=>{if(fail)throw Error('Owned native resource is still live');await close();};
+  await assert.rejects(owner.close(),/cleanup failed/);
+  assert.deepEqual(await owner.service.store.get('runtime','service'),endpoint);
+  await assert.rejects(startServer(root),/已有 Vela 服务/);
+  fail=false;await owner.close();owner=undefined;
+  const replacement=await startServer(root);await replacement.close();
+ }finally{if(owner){owner.service.close=Service.prototype.close.bind(owner.service);await owner.close();}await rm(root,{recursive:true,force:true});}
+});
+
+await test('startup failures release only their own lease and preserve unpublished endpoint records',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-owner-startup-')),store=new Store(root),originalInit=Service.prototype.init,originalPut=Store.prototype.put;
+ const sentinel={pid:2147483647,token:'old-service-token',url:'http://127.0.0.1:1'};
+ try{
+  await store.init();await store.put('runtime','service',sentinel);
+  for(const stage of ['init','publish']){
+   if(stage==='init')Service.prototype.init=async()=>{throw Error('Injected init failure');};
+   else Store.prototype.put=async function(kind,key,value,immutable){if(kind==='runtime'&&key==='service')throw Error('Injected publish failure');return originalPut.call(this,kind,key,value,immutable);};
+   await assert.rejects(startServer(root),new RegExp('Injected '+stage+' failure'));
+   assert.deepEqual(await store.get('runtime','service'),sentinel);
+   await assert.rejects(readFile(path.join(root,'runtime/owner.json')),{code:'ENOENT'});
+   Service.prototype.init=originalInit;Store.prototype.put=originalPut;
+  }
+  const owner=await startServer(root);await owner.close();
+ }finally{Service.prototype.init=originalInit;Store.prototype.put=originalPut;store.close();await rm(root,{recursive:true,force:true});}
 });
 
 await test('DeviceHost authenticates, pins runtime, shares one Service and never replays a lost request',async()=>{

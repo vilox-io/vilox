@@ -1,6 +1,6 @@
 import {readFile} from 'node:fs/promises';import path from 'node:path';
 import {helperApk} from './native-assets.js';
-import {bytesHash,Store} from './store.js';import {AndroidDriver,DeviceLock,AndroidTreeReader} from '@vela/device/integration';import type {Device} from '@vela/wright';
+import {bytesHash} from './store.js';import {AndroidTreeReader,type AndroidDriver} from '@vela/device/integration';import type {Device} from '@vela/wright';
 import {SUPPORTED_COLLECTOR_REVISION} from '@vela/device/integration';
 export async function helperArtifact(){
  const apk=helperApk();
@@ -28,30 +28,19 @@ async function inspectHelper(device:Device,driver:AndroidDriver,artifact:Awaited
  const ready=current&&enabled&&health!==undefined&&!health.busy&&health.collectorRevision===artifact.collectorRevision;
  return{...artifact,installed:true,current,installedHash:hash,accessibilityEnabled:enabled,ready,health,healthError,systemFrozen,systemFreezeError,instructions:systemFrozen?'手机系统已冻结 Vela Device Helper；请在应用电池设置允许后台运行，恢复后重新检查。无需重装或重开无障碍。':!current?'手机助手版本与当前 App 不一致，需要更新。':ready?'已核验安装版本、服务连接和采集器状态，可以开始验证。':enabled?'版本正确，但采集器尚未就绪；请查看健康状态，不需要重复安装。':'请由设备持有人在系统无障碍设置中开启 Vela Device Helper；安装不等于已经授权。'};
 }
-export async function helperStatus(device:Device){
+/** The Service owns this driver through DeviceSession, including cleanup retries. */
+export async function helperStatus(device:Device,driver:AndroidDriver){
  if(device.platform!=='android')throw Error('此手机助手仅支持 Android');
- const driver=new AndroidDriver(device);
- try{return await inspectHelper(device,driver,await helperArtifact());}finally{await driver.close();}
+ return inspectHelper(device,driver,await helperArtifact());
 }
-export async function installHelper(device:Device,store:Store){
+export async function installHelper(device:Device,driver:AndroidDriver){
  if(device.platform!=='android')throw new Error('此手机助手仅支持 Android');
- const artifact=await helperArtifact(),driver=new AndroidDriver(device),lock=new DeviceLock();
- await lock.acquire(store,device.id);
- try{
-  const existing=await inspectHelper(device,driver,artifact);
-  if(existing.current)return{...existing,updated:false};
-  const output=(await driver.adb(['install','--no-incremental','-r',artifact.apk],120000)).toString();
-  if(!output.includes('Success'))throw new Error('手机助手未安装成功');
-  const result=await inspectHelper(device,driver,artifact);
-  if(!result.current)throw Error('手机仍不是本次助手版本，未声明安装完成');
-  if(!result.accessibilityEnabled)await driver.shell(['am','start','-n','dev.vela.helper/.MainActivity']);
-  return{...result,updated:true};
- }finally{
-  // The machine-wide lease must be released even when driver cleanup fails;
-  // chaining them let one close error leave the device locked to this process.
-  const cleanup:unknown[]=[];
-  try{await driver.close();}catch(error){cleanup.push(error);}
-  try{await lock.release();}catch(error){cleanup.push(error);}
-  if(cleanup.length)throw cleanup.length===1?cleanup[0]:new AggregateError(cleanup,'Device helper install cleanup failed');
- }
+ const artifact=await helperArtifact(),existing=await inspectHelper(device,driver,artifact);
+ if(existing.current)return{...existing,updated:false};
+ const output=(await driver.adb(['install','--no-incremental','-r',artifact.apk],120000)).toString();
+ if(!output.includes('Success'))throw new Error('手机助手未安装成功');
+ const result=await inspectHelper(device,driver,artifact);
+ if(!result.current)throw Error('手机仍不是本次助手版本，未声明安装完成');
+ if(!result.accessibilityEnabled)await driver.shell(['am','start','-n','dev.vela.helper/.MainActivity']);
+ return{...result,updated:true};
 }

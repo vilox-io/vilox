@@ -64,7 +64,7 @@ test('UI response and real captured protocol agree',{id:'network-contract'},asyn
  const result=await runConfig(service,config);await writeFile(path.join(output,'network.json'),JSON.stringify(result,null,2));console.log(result.text);assert.equal(result.report.status,'passed');
  const state=await service.call('workspace.state');assert.equal(state.pendingCleanup.length,0);assert.equal(state.pendingRecovery.devices.length,0);assert.equal(state.pendingRecovery.proxies.length,0);console.log(JSON.stringify({status:'passed',output}));
 }finally{
- try{await service.close();}
+ try{await service.close();service.store.close();}
  finally{
   const token=process.env[tokenEnv];delete process.env[tokenEnv];
   if(stagedIos){
