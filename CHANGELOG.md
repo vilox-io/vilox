@@ -4,6 +4,15 @@ All notable changes to Vela are documented here.
 
 ## Unreleased — foundation correction
 
+- Share one immutable LAN Mock runtime across concurrent Android, iOS and
+  HarmonyOS targets while scoping Scenario identity, flows, in-flight work,
+  evictions and TLS failures by each explicitly registered TCP client IP.
+- Add a cross-platform memory-only Inspector screen with bounded idle leases,
+  native frame-source ownership, pause/clear semantics and action cursors.
+- Add guarded Inspector batches, Wright list collection with explicit coverage
+  proof, and grapheme-safe native text continuation up to 10,000 code units.
+- Bump the Android Helper collector to revision 36 for bounded cumulative input.
+
 - Keep temporal sampling active for its full requested duration, serialize frame
   reads through DeviceSession, and fail on disconnected streams without reusing
   their pixels. Bound Android socket admission and retain one native execution

@@ -315,19 +315,21 @@ export class AndroidDriver implements Driver {
       }
       const result=(await this.shell(args)).toString();if(/Error:|Exception/.test(result))throw Error('URL navigation failed: '+result);return;
     }
-    if (action.type === 'tap'||action.type==='fill'||action.type==='long_press'||action.type==='double_tap') {
+    if (action.type === 'tap'||action.type==='fill'||action.type==='append'||action.type==='long_press'||action.type==='double_tap') {
       const target = observed.elements.find(e => e.id === action.elementId); if (!target) throw new ActionRejectedError('Unknown element');
       const fresh = await this.observe({screenshot:false});
       const chosen=resolveFresh(target,observed,fresh);
       if(action.type==='fill'&&chosen.password&&action.sensitive!==true)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');
       if(action.type==='fill'&&action.sensitive===true&&chosen.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');
       if(action.type==='fill'&&chosen.editable===false)throw new ActionRejectedError('Cannot fill a read-only element');
-      const rect=targetRect(chosen,fresh,action.type==='fill'?undefined:'touch');
+      if(action.type==='append'&&(chosen.editable===false||chosen.password||chosen.textAvailable===false))throw new ActionRejectedError('Append requires one readable non-password editable field');
+      const rect=targetRect(chosen,fresh,action.type==='fill'||action.type==='append'?undefined:'touch');
       if(!rect)throw new ActionRejectedError('Target has no independent touch region');
       const [x1,y1,x2,y2]=rect;
-      const payload={snapshotId:fresh.deviceSnapshotId,type:action.type,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),nativeId:chosen.nativeId,bounds:chosen.bounds,resourceId:chosen.resourceId,...('text'in action?{text:action.text}:{}),...(action.type==='fill'&&action.sensitive?{sensitive:true}:{}),...('durationMs'in action?{durationMs:action.durationMs}:{})};
+      const appendText=action.type==='append'?chosen.text+action.text:undefined;if(appendText!==undefined&&appendText.length>10000)throw new ActionRejectedError('Combined input exceeds 10000 characters');
+      const payload={snapshotId:fresh.deviceSnapshotId,type:action.type==='append'?'fill':action.type,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),nativeId:chosen.nativeId,bounds:chosen.bounds,resourceId:chosen.resourceId,...('text'in action?{text:appendText??action.text}:{}),...(action.type==='fill'&&action.sensitive?{sensitive:true}:{}),...('durationMs'in action?{durationMs:action.durationMs}:{})};
       if(await this.treeReader.action(payload))return;
-      if(action.type==='fill'||action.type==='double_tap')throw new ActionRejectedError('This action requires the current Vela helper');
+      if(action.type==='fill'||action.type==='append'||action.type==='double_tap')throw new ActionRejectedError('This action requires the current Vela helper');
       if(action.type==='long_press')await this.shell(['input','swipe',String(payload.x),String(payload.y),String(payload.x),String(payload.y),String(action.durationMs)]);
       else await this.shell(['input','tap',String(payload.x),String(payload.y)]);
     } else if(action.type==='press'||action.type==='pinch'||action.type==='drag'){

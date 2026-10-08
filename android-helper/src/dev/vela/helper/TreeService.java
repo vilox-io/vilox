@@ -18,7 +18,7 @@ import org.json.JSONObject;
 
 /** Vela's AccessibilityService composition root. Only public Android APIs are used. */
 public final class TreeService extends AccessibilityService {
-    private static final int COLLECTOR_REVISION = 35;
+    private static final int COLLECTOR_REVISION = 36;
     private static final AtomicReference<TreeService> current = new AtomicReference<>();
     private static final AtomicReference<Operation> admitted = new AtomicReference<>();
     private static final ExecutorService worker = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,

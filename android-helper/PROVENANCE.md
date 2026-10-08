@@ -1,7 +1,7 @@
 # Vela Android Helper provenance
 
 The service runtime is Vela's implementation of its documented Device contract,
-using public Android APIs. Collector revision 35 replaces the previous service
+using public Android APIs. Collector revision 36 replaces the previous service
 and value-normalization implementation in full:
 
 - `TreeService` owns AccessibilityService lifecycle, request envelopes and one
@@ -13,7 +13,9 @@ and value-normalization implementation in full:
   It reacquires and refreshes native nodes before input; it never caches live nodes.
 - `NativeInput` implements text, global Back and GestureDescription inputs with
   a single dispatch, explicit completion and retained unknown outcomes. Text
-  safety uses AccessibilityNodeInfo password and hint flags.
+  safety uses AccessibilityNodeInfo password and hint flags. Bounded long input
+  accepts cumulative values up to 10,000 UTF-16 code units so Wright can append
+  grapheme-safe native chunks without replaying an earlier chunk.
 - `DeviceEndpoint`, `ScreenCapture`, `ClipboardActivity`, `PermissionState`
   and `MainActivity` are Vela implementations using Android public APIs and
   `org.json`. No external command server, internal tool installation or old

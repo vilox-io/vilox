@@ -117,6 +117,10 @@ export function defineFlow<Params>(body:(fixtures:TestFixtures,params:Params)=>v
 
 export interface ActionDefinition<Input,Result> {name:string;description?:string;effect?:AgentToolDescriptor['effect'];parameters:z.ZodType<Input>;result:z.ZodType<Result>;call(input:Input,fixtures:Readonly<TestFixtures>):Promise<Result>}
 export type RegisteredAction<Input,Result>=(input:Input)=>Promise<Result>;
+
+export interface CollectedListItem {key:string;text:string;description:string;resourceId:string;role?:string;className:string;bounds:[number,number,number,number]}
+export interface ListCollectionResult {items:CollectedListItem[];pages:{page:number;observationId:string;rowsSeen:number;treeComplete:boolean;newItems:number}[];stopReason:'end_marker'|'page_budget'|'no_progress'|'context_changed'|'incomplete_tree';endMarkerSeen:boolean;coverageVerified:boolean;limitations:string[]}
+export interface ListCollectionOptions {container:Locator;end?:Locator;maxPages?:number;direction?:'up'|'down'|'left'|'right';timeoutMs?:number;key?:(item:Omit<CollectedListItem,'key'>)=>string}
 const registeredActions=new WeakMap<Function,AgentToolDescriptor>();
 /** A registered action can only receive the active Wright ports, never a native Driver. */
 export function defineAction<Input,Result>(definition:ActionDefinition<Input,Result>){
@@ -287,6 +291,36 @@ export class Locator{
   async boundingBox(){const {observation,element}=await this.read(),rect=element&&targetRect({...element,enabled:true},observation);return rect?{x:rect[0],y:rect[1],width:rect[2]-rect[0],height:rect[3]-rect[1]}:null;}
   async all(){const observation=await this.observation();return locateObservation(observation,this.expression).map(element=>{const selector=suggestLocator(element,observation.elements);if(!selector)throw new Error('A matched element has no stable Locator');return new Locator(this.runtime,selector);});}
   async allTextContents(){const observation=await this.observation(),elements=locateObservation(observation,this.expression);if(elements.some(element=>element.textAvailable===false))throw new Error('Matched text is unavailable or protected');return elements.map(element=>element.text);}
+  async collect(options:ListCollectionOptions):Promise<ListCollectionResult>{
+    this.sameRuntime(options.container);this.sameRuntime(options.end);const maxPages=options.maxPages??6,direction=options.direction??'up',timeoutMs=options.timeoutMs??5000;
+    if(!Number.isInteger(maxPages)||maxPages<1||maxPages>20)throw new Error('List collection maxPages must be from 1 to 20');
+    if(!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>30000)throw new Error('List collection timeoutMs must be from 100 to 30000');
+    if(!['up','down','left','right'].includes(direction))throw new Error('List collection direction is invalid');
+    const items=new Map<string,CollectedListItem>(),pages:ListCollectionResult['pages']=[],seenPages=new Set<string>(),limitations=new Set<string>();let context:string|undefined,stopReason:ListCollectionResult['stopReason']='page_budget',endMarkerSeen=false,complete=true;
+    for(let page=1;page<=maxPages;page++){
+      const observation=await this.runtime.observe({completeTree:true}),currentContext=JSON.stringify([observation.deviceId,observation.appId,observation.width,observation.height,observation.treeScope]);
+      if(context!==undefined&&context!==currentContext){stopReason='context_changed';complete=false;break;}context=currentContext;
+      const rows=locateObservation(observation,this.expression),before=items.size;
+      for(const element of rows){
+        if(element.password||element.textAvailable===false){limitations.add('Protected or unreadable row text was omitted.');complete=false;continue;}
+        const item=Object.freeze({text:element.text,description:element.description,resourceId:element.resourceId,role:element.role,className:element.className,bounds:[...element.bounds] as [number,number,number,number]});
+        const key=options.key?.(item)??JSON.stringify([item.role??'',item.className,item.resourceId,item.text,item.description]);
+        if(typeof key!=='string'||!key||key.length>512)throw new Error('List collection keys must be nonempty strings of at most 512 characters');
+        if(!items.has(key))items.set(key,{key,...item});
+      }
+      pages.push({page,observationId:observation.id,rowsSeen:rows.length,treeComplete:observation.treeComplete===true,newItems:items.size-before});
+      if(observation.treeComplete!==true){complete=false;limitations.add('At least one page had an incomplete native tree; absence and total coverage are unproved.');}
+      if(options.end){const markers=locateObservation(observation,options.end.expression).filter(element=>Boolean(targetRect({...element,enabled:true},observation)));if(markers.length>1)throw new Error('List end marker is ambiguous');if(markers.length===1){endMarkerSeen=true;stopReason='end_marker';break;}}
+      const signature=JSON.stringify(rows.map(element=>[element.role??'',element.className,element.resourceId,element.text,element.description,element.bounds.map(value=>Math.round(value))]));
+      if(seenPages.has(signature)){stopReason='no_progress';break;}seenPages.add(signature);
+      if(page===maxPages)break;
+      const containers=locateObservation(observation,options.container.expression);if(containers.length!==1)throw new Error('List collection requires one explicit scroll container');
+      if(observation.treeComplete!==true&&rows.length===0){stopReason='incomplete_tree';break;}
+      await this.runtime.action('Collect next list page',{type:'scroll',selector:options.container.expression,direction,distance:.64,durationMs:350,timeoutMs});
+    }
+    limitations.add('Rows deduplicate by the selected semantic key; identical business rows may collapse.');limitations.add('Only exposed native semantics are collected; reconcile expected totals and screenshot-only fields before asserting business completeness.');
+    return{items:[...items.values()],pages,stopReason,endMarkerSeen,coverageVerified:endMarkerSeen&&complete&&pages.every(page=>page.treeComplete),limitations:[...limitations]};
+  }
   async screenshot(){const observation=await this.observation(true),elements=locateObservation(observation,this.expression);if(elements.length!==1||!observation.screenshot)throw new Error('Element screenshot needs one target and available pixels');const rect=targetRect({...elements[0]!,enabled:true},observation);if(!rect)throw new Error('Screenshot target is not visible');return cropPng(Buffer.from(observation.screenshot,'base64'),{x:rect[0]/observation.width,y:rect[1]/observation.height,width:(rect[2]-rect[0])/observation.width,height:(rect[3]-rect[1])/observation.height}).png;}
   _check(description:string,property:NonNullable<Check['locatorProperty']>,expected:unknown,operator:Check['operator']='equals',timeoutMs=5000,soft=false){return this.runtime.check({kind:'ui_locator',description,elementSelector:this.expression,locatorProperty:property,expected,operator,timeoutMs,target:'',direction:'response',field:'',textSource:'either'},{soft});}
 }

@@ -120,6 +120,26 @@ await expect(screen.getByText('Ready')).toBeVisible();
 
 `caseTimeoutMs` 是每个用例的时间预算（默认 600000），`caseMaxActions` 是每个用例的动作预算（默认 40）；两者在重试时完整重置。`suiteTimeoutMs` 是可选整套保险丝，默认不设硬上限。`allocationTimeoutMs`、`setupTimeoutMs`、`cleanupTimeoutMs` 分别限制设备获取、Driver/Network/录像准备和宿主原生清理等待；`teardownTimeoutMs` 只限制用户 fixture 清理。`fullyParallel: true` 调度无依赖用例到不同空闲设备；同一设备始终只有一个所有者。超时后仍在执行的原生调用继续占有设备，确认结束和清理后才释放。
 
+`Locator.fill` 接受最多 10,000 个 UTF-16 code units。Wright 使用 Unicode grapheme
+边界切成不超过 4,000 的原生请求：首段替换，后续段在同一稳定字段上 append 并
+逐段读回。后续段失败不会重放已确认的前缀；秘密字段继续使用 `fillSecret`，不走
+该可读值续传合同。每个原生分段都计入动作预算；单个超过原生上限的 grapheme
+会在任何输入前拒绝。
+
+长列表使用明确的行 Locator 和滚动容器：
+
+```ts
+const result = await screen.getByRole('listitem').collect({
+  container: screen.getByTestId('results'),
+  end: screen.getByText('没有更多了'),
+  maxPages: 8,
+});
+await expect(result.coverageVerified).toBe(true);
+```
+
+采集结果保留每页 observation、首次出现的语义行、停止原因和限制。重复页面只说明
+没有已证实的进展；只有完整树中的唯一可见 end marker 才令 `coverageVerified=true`。
+
 target 可显式配置 `environment`（例如 Android 的 `{appearance:'dark', fontScale:1.1, animationScale:0.5}` 或 iOS 模拟器的 `{appearance:'dark', contentSize:'extra-large'}`）和 `diagnostics:{performance:true,crashes:true}`。环境先读取全部原值，清理先于写入登记，写后及恢复后均核验；用户中途改动设置时拒绝覆盖并保留租约。自动诊断只收集原生数据，不替代断言；读取失败记录 unavailable。
 
 ```ts

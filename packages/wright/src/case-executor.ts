@@ -2,7 +2,7 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {z} from 'zod';
 import {ExecutionBudget, BudgetExceededError, AssertionDeadline} from './budget.js';
 import {UnknownActionOutcomeError} from '@vela/device/integration';
-import {WebViewTargets, parseWebViewResult, ActionRejectedError, TargetChangedError, DeviceOperationSchema, deviceOperation, isReadOnlyDeviceOperation, sameTargetRegion, sameImageRegion, findTargetRegion, ObservationUnavailableError, type DeviceOwnership, type Driver, } from '@vela/device/integration';
+import {WebViewTargets, parseWebViewResult, ActionRejectedError, TargetChangedError, DeviceOperationSchema, deviceOperation, isReadOnlyDeviceOperation, sameTargetRegion, sameImageRegion, findTargetRegion, ObservationUnavailableError, splitTextInput, type DeviceOwnership, type Driver, } from '@vela/device/integration';
 import type {Action, Element, Observation} from '@vela/device/protocol';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {JsonValue, PlannedWebViewAction, CheckSchema, ExplorationDecisionSchema, TestStepSchema, aggregate, type CaseResult, type Check, type CheckResult, type Project, type RunSpec, type Scenario, type TestCase, type TestStep, type StepAction, } from './contracts.js';
@@ -382,10 +382,11 @@ export class CaseExecutor {
         const secret=action.type==='fill_secret'?this.secretResolver(action.secretName):undefined;
         if(action.type==='fill_secret'&&secret===undefined)throw new ActionRejectedError(`Missing secret ${action.secretName}`);
         if(action.type==='fill_secret'){this.collector.secrets.protect(secret!);this.collector.warn('Screenshots withheld after sensitive input');}
+        const fillParts=action.type==='fill'?splitTextInput(action.text,4000):undefined;if(fillParts?.some(text=>text.length>4000))throw new ActionRejectedError('One Unicode grapheme exceeds the native input request limit');
         const deviceAction: Action = action.type === 'tap'
           ? {type: 'tap', observationId: target.observation.id, elementId: target.element.id}
           : action.type === 'fill'||action.type==='fill_secret'
-            ? {type: 'fill', observationId: target.observation.id, elementId: target.element.id, text: action.type==='fill'?action.text:secret!,...(action.type==='fill_secret'?{sensitive:true as const}:{})}
+            ? {type: 'fill', observationId: target.observation.id, elementId: target.element.id, text: action.type==='fill'?fillParts![0]!:secret!,...(action.type==='fill_secret'?{sensitive:true as const}:{})}
             : action.type === 'long_press'
               ? {type: 'long_press', observationId: target.observation.id, elementId: target.element.id, durationMs: action.durationMs}
               : {type: 'double_tap', observationId: target.observation.id, elementId: target.element.id};
@@ -398,6 +399,20 @@ export class CaseExecutor {
           initial=undefined;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});continue;
         }
         if(action.type==='fill_secret')this.collector.warn('Secret fill was acknowledged by the platform without reading the secret value back');
+        if(action.type==='fill'&&fillParts!.length>1){
+          let latest=await this.observe({screenshot:false,tree:true},end);
+          for(const text of fillParts!.slice(1)){
+            let initialAppend:Observation|undefined=latest;
+            while(true){
+              const appendTarget=await this.resolveActionTarget(action.selector,step,end,initialAppend);
+              if(appendTarget.element.password||appendTarget.element.textAvailable===false)throw new ActionRejectedError('Long input continuation requires a readable non-password field');
+              try{await this.dispatch({type:'append',observationId:appendTarget.observation.id,elementId:appendTarget.element.id,text},appendTarget.observation,step,end);}
+              catch(error){if(!(error instanceof TargetChangedError)||error.dispatched!==false||this.signal.aborted||Date.now()>=end)throw error;await this.collector.action('target_revalidation_rejected',{caseId:this.caseId,stepId:step.id,code:error.code,dispatched:false,diagnostic:error.diagnostic});initialAppend=undefined;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});continue;}
+              latest=await this.observe({screenshot:false,tree:true},end);break;
+            }
+          }
+          return latest;
+        }
         // Semantic input is confirmed from native state. Pixel evidence is acquired
         // separately by visual actions/checks, which keep their own strict budget.
         return this.observe({screenshot: false, tree: true},end);

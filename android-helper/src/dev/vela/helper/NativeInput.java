@@ -62,7 +62,7 @@ final class NativeInput {
         try {
             if (!field.isEditable()) throw new IllegalStateException("TARGET_NOT_EDITABLE");
             boolean sensitive = input.optBoolean("sensitive"); if (field.isPassword() != sensitive) throw new IllegalStateException("SENSITIVE_TARGET_MISMATCH");
-            String value = input.getString("text"); if (value.length() > 4000) throw new IllegalStateException("TEXT_TOO_LONG");
+            String value = input.getString("text"); if (value.length() > 10000) throw new IllegalStateException("TEXT_TOO_LONG");
             Bundle args = new Bundle(); args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
             dispatching(); if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) throw new IllegalStateException("SET_TEXT_REJECTED");
             if (sensitive) return completed().put("valueReadback", "redacted");

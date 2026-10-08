@@ -129,7 +129,8 @@ vela mcp
 
 Desktop、CLI 与 MCP 调用同一个 `Service` 和同一套领域合同。MCP 暴露
 产品工具，涵盖环境、设备、项目设置、代码测试、持久化套件结果与录制、
-Profile、规划、探索、冻结、执行、回归、报告、取消和清理。
+Profile、规划、探索、冻结、执行、回归、报告、取消和清理。Inspector 支持
+当前 Locator 的有界 batch；`vela_screen` 为现有会话提供三端内存实时画面。
 
 共享设备宿主可启动 `vela host --token-env VELA_DEVICE_HOST_TOKEN --port 4310`，
 凭据由调用方通过该环境变量提供（32–512 个可打印 ASCII 字符）。另一客户端
