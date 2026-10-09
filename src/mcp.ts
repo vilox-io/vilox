@@ -115,9 +115,9 @@ export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
     sinceObservationId:z.string().optional(),
     action: ActionSchema.optional(),
   }, async input => {
-    if (input.operation === 'start') return connection.call('debug.start', {deviceId: input.deviceId, appId: input.appId, restartApp: input.restartApp});
+    if (input.operation === 'start') return connection.call('debug.start', {deviceId: input.deviceId, appId: input.appId, restartApp: input.restartApp,screenshot:input.screenshot,tree:input.tree});
     if (input.operation === 'observe') return connection.call('debug.observe', {sessionId: input.sessionId, screenshot: input.screenshot, tree: input.tree,completeTree:input.completeTree,sinceObservationId:input.sinceObservationId});
-    if (input.operation === 'act') return connection.call('debug.act', {sessionId: input.sessionId, action: input.action});
+    if (input.operation === 'act') return connection.call('debug.act', {sessionId: input.sessionId, action: input.action,screenshot:input.screenshot,tree:input.tree});
     return connection.call('debug.close', {sessionId: input.sessionId});
   }, {openWorld: true});
   tool('vela_screen','Open or poll the memory-only live screen for an existing Vela debug/Inspector session. Continuous platform streams do not add XML reads; snapshot-only sources remain serialized with device actions. Pause clears retained pixels.',{

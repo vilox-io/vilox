@@ -415,7 +415,7 @@ export class Service {
 
   private async debugStart(input: unknown) {
     await this.assertCurrentRuntime();
-    const value = z.object({deviceId: z.string().min(1), appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), restartApp: z.boolean().default(false)}).strict().parse(input);
+    const value = z.object({deviceId: z.string().min(1), appId: z.string().regex(/^[A-Za-z0-9_.-]+$/), restartApp: z.boolean().default(false),screenshot:z.boolean().default(true),tree:z.boolean().default(true)}).strict().parse(input);
     const device = (await this.deviceAllocator.list()).find(candidate => candidate.id === value.deviceId);
     if (!device || device.status !== 'device') throw new Error('Selected device is not ready');
     const sessionId=id('debug');
@@ -423,7 +423,7 @@ export class Service {
     const driver=owner.driver;
     try {
       const launch = await driver.launch(value.appId, value.restartApp);
-      const observation = await this.readDebugObservation(driver,{screenshot:true,tree:true},owner.id);
+      const observation = await this.readDebugObservation(driver,{screenshot:value.screenshot,tree:value.tree},owner.id);
       if (observation.appId !== value.appId) throw new Error(`Foreground App is ${observation.appId || '(unknown)'}`);
       const session: DebugSession = {id: sessionId, device, appId: value.appId, driver, owner, observation, startedAt: new Date().toISOString(),needsObservation:false,outcomeUnknown:false};
       await this.store.event(session.id, 'debug_started', {device, appId: value.appId, launch});
@@ -517,7 +517,7 @@ export class Service {
   }
 
   private async debugAct(input: unknown,execution?:InspectorExecution) {
-    const value = z.object({sessionId: z.string().min(1), action: ActionSchema}).strict().parse(input);
+    const value = z.object({sessionId: z.string().min(1), action: ActionSchema,screenshot:z.boolean().default(true),tree:z.boolean().default(true)}).strict().parse(input);
     const session = this.debugSession(value.sessionId);
     if(value.action.type==='fill'&&value.action.sensitive)throw new ActionRejectedError('Sensitive input requires a Wright fillSecret context');
     if(session.outcomeUnknown)throw new ActionRejectedError('Previous action outcome is unknown; close this session before continuing');
@@ -543,7 +543,7 @@ export class Service {
     if(value.action.type==='switch_context')session.appId=value.action.appId;
     session.needsObservation=true;await this.store.event(session.id,'debug_action_completed',{type:value.action.type});
     execution?.stage('post_action_observation');
-    try{const observation=await session.driver.observe({screenshot:true,tree:true});if(observation.appId!==session.appId)throw new ActionRejectedError(`Foreground App is ${observation.appId||'(unknown)'}, expected ${session.appId}`);session.observation=observation;session.needsObservation=false;await this.store.event(session.id,'debug_post_action_observation',{id:observation.id,appId:observation.appId,at:observation.at});return{sessionId:session.id,observation:this.publicObservation(observation),requiresObservation:false};}
+    try{const observation=await session.driver.observe({screenshot:value.screenshot,tree:value.tree});if(observation.appId!==session.appId)throw new ActionRejectedError(`Foreground App is ${observation.appId||'(unknown)'}, expected ${session.appId}`);session.observation=observation;session.needsObservation=false;await this.store.event(session.id,'debug_post_action_observation',{id:observation.id,appId:observation.appId,at:observation.at});return{sessionId:session.id,observation:this.publicObservation(observation),requiresObservation:false};}
     catch(error){await this.store.event(session.id,'debug_post_action_observation_failed',{type:value.action.type,error:error instanceof Error?error.message:String(error)});return{sessionId:session.id,observation:this.publicObservation(session.observation),requiresObservation:true,observationError:error instanceof Error?error.message:String(error)};}
   }
 

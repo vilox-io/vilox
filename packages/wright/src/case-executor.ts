@@ -84,7 +84,10 @@ export class CaseExecutor {
   private async observeAfterLaunch(deadline: number) {
     const launchDeadline = Math.min(deadline, Date.now() + 15_000);
     while (true) {
-      try { return await this.observe({screenshot: true, tree: true},launchDeadline); }
+      // A deterministic case needs the native tree at admission. Requiring an
+      // aligned screenshot here makes animated Apps untestable before the first
+      // semantic step; visual actions and checks request pixels explicitly.
+      try { return await this.observe({screenshot: false, tree: true},launchDeadline); }
       catch (error) {
         if (!(error instanceof ObservationUnavailableError) || Date.now() >= launchDeadline) throw error;
         await pause(100,undefined,{signal:this.signal});
@@ -304,11 +307,11 @@ export class CaseExecutor {
       await this.dispatch({type:'tap_point',observationId:observed.id,x,y,...(action.type==='tap_image'&&action.region?{region:action.region}:{})},observed,step,deadline);
       return this.observe({screenshot:true,tree:true},deadline);
     }
-    if(action.type==='wait'){this.assertBudget(deadline);this.actions++;await this.collector.action('wait_started',{caseId:this.caseId,caseStepId:step.id,milliseconds:action.milliseconds});await pause(action.milliseconds,undefined,{signal:this.signal});return this.observe({screenshot:true,tree:true});}
+    if(action.type==='wait'){this.assertBudget(deadline);this.actions++;await this.collector.action('wait_started',{caseId:this.caseId,caseStepId:step.id,milliseconds:action.milliseconds});await pause(action.milliseconds,undefined,{signal:this.signal});return this.observe({screenshot:false,tree:true});}
     if (action.type === 'observe') return this.observe({screenshot: action.screenshot, tree: action.tree});
     if(action.type==='agent')return this.performAgent(step as TestStep&{action:Extract<StepAction,{type:'agent'}>},current,deadline,tools);
 
-    if (action.type === 'webview') {await this.executeWebView(action.action,step.id,deadline);return action.action.type==='click'||action.action.type==='fill'||!current?this.observe({screenshot:true,tree:true}):current;}
+    if (action.type === 'webview') {await this.executeWebView(action.action,step.id,deadline);return action.action.type==='click'||action.action.type==='fill'||!current?this.observe({screenshot:false,tree:true}):current;}
 
     if(action.type==='scroll'){
       const end=actionDeadline(action.timeoutMs,deadline),target=await this.resolveActionTarget(action.selector,step,end,current,false);
@@ -436,7 +439,7 @@ export class CaseExecutor {
       }
     }
 
-    const observed = current ?? await this.observe({screenshot: true, tree: true});
+    const observed = current ?? await this.observe({screenshot: false, tree: true});
     const deviceAction: Action = action.type === 'open_url'
       ? {type: 'open_url', observationId: observed.id, url: action.url,...(action.androidActivity?{androidActivity:action.androidActivity}:{})}
       : action.type === 'swipe'
@@ -445,7 +448,7 @@ export class CaseExecutor {
             ? {type: 'background', observationId: observed.id, milliseconds: action.milliseconds}
             : {type: 'back', observationId: observed.id};
     await this.dispatch(deviceAction,observed,step,deadline);
-    return this.observe({screenshot: true, tree: true});
+    return this.observe({screenshot: false, tree: true});
   }
 
   private async reviewObservation(check:Check,observation:Observation|undefined,deadline:number):Promise<CheckResult>{

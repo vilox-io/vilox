@@ -16,10 +16,10 @@ class MockDriver implements Driver {
   screenshot?:string;
   sequence=0;active=0;peak=0;actions=0;backs=0;closed=0;done=false;
   failIdentity=false;failClose=false;failAction=false;
-  pause?:Promise<void>;onAct?:()=>void;onObserve?:()=>void;
+  pause?:Promise<void>;onAct?:()=>void;onObserve?:(options?:{screenshot?:boolean;tree?:boolean})=>void;
   async appIdentity(){if(this.failIdentity)throw new Error('App identity unavailable');return{appId:'dev.example',contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}};}
   async launch(_appId?:string,restart=true){if(restart)this.done=false;}
-  async observe():Promise<Observation>{this.onObserve?.();return{id:`obs_${++this.sequence}`,deviceId:device.id,at:new Date().toISOString(),appId:'dev.example',width:100,height:200,screenshot:this.screenshot,tree:'{}',treeComplete:true,elements:[{id:'next',resourceId:'next',text:this.done?'Done':'Before',description:'',className:'Button',role:'button',visible:true,enabled:true,clickable:true,bounds:[10,10,90,50]}]};}
+  async observe(options?:{screenshot?:boolean;tree?:boolean}):Promise<Observation>{this.onObserve?.(options);return{id:`obs_${++this.sequence}`,deviceId:device.id,at:new Date().toISOString(),appId:'dev.example',width:100,height:200,screenshot:this.screenshot,tree:'{}',treeComplete:true,elements:[{id:'next',resourceId:'next',text:this.done?'Done':'Before',description:'',className:'Button',role:'button',visible:true,enabled:true,clickable:true,bounds:[10,10,90,50]}]};}
   async act(action:Action){this.active++;this.peak=Math.max(this.peak,this.active);try{this.onAct?.();await this.pause;await new Promise(r=>setTimeout(r,10));this.actions++;if(this.failAction)throw new Error('Transport outcome unknown');if(action.type==='back')this.backs++;else this.done=true;}finally{this.active--;}}
   async openFrameSource(){let sequence=0,current:any,closed=false;const pixels=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII=','base64');return{deviceId:this.device.id,source:'fixture-snapshot',mode:'snapshot' as const,latest:()=>closed?undefined:current,next:async(request:any={})=>{if(closed)throw Error('closed');if(current&&current.sequence>(request.afterSequence??0))return current;current={sequence:++sequence,receivedAt:new Date(Date.now()+sequence).toISOString(),mimeType:'image/png' as const,bytes:pixels};return current;},close:async()=>{closed=true;current=undefined;}};}
   async close(){this.closed++;if(this.failClose)throw new Error('Native process still alive');}
@@ -273,6 +273,15 @@ await test('one Service session serializes mutations and refuses an observation 
     assert.equal(f.driver.peak,1);assert.equal(f.driver.actions,1);assert.equal(results.filter(r=>r.status==='rejected').length,1);
     f.driver.failClose=true;await assert.rejects(f.service.call('debug.close',{sessionId:s.sessionId}),/still alive/);assert.equal(f.releases(),0);
     f.driver.failClose=false;await f.service.call('debug.close',{sessionId:s.sessionId});assert.equal(f.releases(),1);
+  }finally{await f.close();}
+});
+await test('manual semantic sessions can request tree-only observations through launch and action readback',async()=>{
+  const f=await fixture();try{
+    f.driver.onObserve=options=>{if(options?.screenshot!==false)throw Error('Dynamic App has no aligned screenshot');};
+    const started=await f.service.call<any>('debug.start',{deviceId:device.id,appId:'dev.example',screenshot:false});
+    const action=await f.service.call<any>('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:started.observation.id},screenshot:false});
+    assert.equal(action.requiresObservation,false);assert.equal(f.driver.actions,1);
+    await f.service.call('debug.close',{sessionId:started.sessionId});assert.equal(f.releases(),1);
   }finally{await f.close();}
 });
 await test('unknown manual action cannot be retried by observing again',async()=>{

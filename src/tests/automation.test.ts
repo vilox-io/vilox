@@ -165,6 +165,20 @@ await test('semantic action readback does not require pixels while visual checks
  }
 });
 
+await test('semantic admission, navigation and waiting do not require pixels from an animated App',async()=>{
+ const {root,store}=await workspace();
+ class AnimatedDriver extends FakeDriver{
+  pixelRequests=0;
+  override async observe(options:{screenshot?:boolean}={}){if(options.screenshot!==false){this.pixelRequests++;throw new ObservationUnavailableError('Animated pixels are not aligned');}return super.observe();}
+ }
+ const driver=new AnimatedDriver(),base=plan({type:'open_url',url:'example://search'}, {id:'visible',kind:'ui_locator',description:'Native target is visible',elementSelector:{resourceId:'go'},locatorProperty:'visible',expected:true});
+ const testPlan=TestPlanSchema.parse({...base,cases:base.cases.map(testCase=>({...testCase,steps:[...testCase.steps,{id:'settle',title:'Wait for network',action:{type:'wait',milliseconds:1}}]}))});
+ try{
+  const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver)}).run(spec(testPlan),project,testPlan);
+  assert.equal(report.verdict,'passed');assert.deepEqual(driver.actions.map(action=>action.type),['open_url']);assert.equal(driver.pixelRequests,0);
+ }finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
 await test('drag resolves both targets in shared snapshots and refuses an ambiguous destination before dispatch',async()=>{
  for(const ambiguous of [false,true]){
   const {root,store}=await workspace();
