@@ -4,66 +4,41 @@
 初审源码基线：`main@1972f238356675d9347410319f75940ae5fd8a6b`
 范围：产品定位、架构与代码组织、三端原生能力、测试语义、智能执行、回放、网络、用户流程及交付。
 输入：用户提供的 Opus 5.5 评审、五个方向的独立源码审查、主线程交叉核对和隔离复现。
-状态：**1.0.1 本地实现与交付验证收尾，基线为 `main@b88b8e622c96b39bf6f21eb1985cce267b101ac2`，同时复核 `e4d4080568f0837b461d91f70b71a3ef1cccc224`。本版本不能沿用旧版本“已收尾”的结论。进度与原始失败保存在 [1.0.1 验收记录](../output/release-1.0.1/progress.json)。下方 0 节的 247 项回归、三真机与局域网业务结果属于先前版本，原身份见[旧版交付清单](../output/delivery-implementation/closeout.json)。**
+状态：**一小时限时收尾已结束，构建代码为 `main@dd6c383`；本机 1.0.1 App/CLI/SDK 与新建 MCP 已安装并验证。完整三端 UI 与 CMP Search 尚有未通过项，详见下方当前结果。初审与先前版本记录保留其各自源码/runtime 身份，不沿用旧版全通过结论。**
 
 **云设备不属于当前产品范围，不参与本轮竞争力评判，不列为缺口、待办或交付条件。**现有 DeviceHost 是连接使用者自有宿主的方式，不扩展为云设备采购、分配或厂商适配。
 
 ## 当前 1.0.1 本地交付状态
 
-**结论：1.0.1 已有本地实现和指定业务路径的验收证据；本次继续以 `main@2a1880e591e9053758a8c47811f6fce54948e0fd` 为父提交，删除网络请求记录的 256 条上限及淘汰/归档回填逻辑。此前 358/358 完整回归属于其原始记录的代码与 runtime，不能算作本次修改后的全量回归；本次 Core/Bilibili 两种 Go 全包测试通过，并实际验证有/无归档各 600 条请求全部保留。主线程审查本次最终 diff、网络消费者和失败判定合同。使用者指定收尾只用 GPT，并收敛设备用例；此前三真机 GPT 关键正反例 6/6 判断正确、误通过 0。Android 原始业务证据重新裁决通过，iPhone 本次业务三项通过，鸿蒙保留此前通过记录；这些不构成同一版本、同一轮的全量三端生产验收。**连续六小时工作窗口已完成；时间与数量不作为完成证明。原始失败、身份及范围保存在[进度记录](../output/release-1.0.1/progress.json)。
+本轮按使用者限定的一小时收尾，代码构建提交为 `main@dd6c383`。**Mac 应用、CLI、已安装 SDK 与新建 MCP 连接的 runtime 一致：`a7e9a1044c93126de7fc1b2603256d18292dcee4555474fbc7489b2a59791560`。**本地应用实际打开，原有 5 个项目保留；30 个 MCP 工具可发现，读取状态无活动操作、待清理资源或恢复项。此结论来自安装版，已不依赖仓库的 `dist/cli.js`。
 
-2026-10-08 晚间复核：电脑代理现为 `10.19.90.68:8899`，Android `10.19.205.40`、iPhone `10.19.208.190`、鸿蒙 `10.19.208.149` 均有被新版 Worker 接受并按 TCP peer 分开的真实流量；旧名单下本机代理请求为 `403`，更新后同请求为 `200`。网络源码重新构建为 Bilibili 版本，SHA-256 为 `2dc56b9b4642044a63a50ccf972b1e3483bf7d6ecfd4b7006f2bea851fa7a533`，Go 全包测试通过；CA、schema、5 条 Mock、端口保持，短时私有归档结束后长驻服务恢复无持续归档。当前版本的[鸿蒙业务轮](../output/release-1.0.1/cmp-current-lan-20261008/run-C5I9NZ/acceptance.json)完整通过；[Android 补验](../output/release-1.0.1/cmp-current-lan-20261008/run-bSnBS9/acceptance.json)的 Mock、广告可见、唯一 click 三项通过，但另有请求在结束时仍在途，报告网络完整性为 `partial`；[iPhone 补验](../output/release-1.0.1/cmp-current-lan-20261008/run-UZ1zO2/acceptance.json)原生观察超过 15 秒预算，结果为 inconclusive。先前[三端通过记录](../output/delivery-implementation/cmp-search/three-physical-lan-acceptance.json)属于另一 Worker／runtime，不能代替当前整轮。经使用者单独授权，iPhone 旧自测锁仅在原宿主、三个本地子进程和设备 WDA Runner 均已确认退出后释放，原失败记录与[释放回执](../output/release-1.0.1/peer-settings-aCdiVl/workspace/manual-recovery-lock_d31b16d6f45841ce/receipt.json)保留；随后新 Vela Demo 观察成功、资源清理为零。当前聊天的旧 MCP 传输在正常关闭后不能原地重连，CLI 可用，需重新连接聊天插件。
+| 已完成项目 | 当前证据与范围 |
+| --- | --- |
+| 输入时间合同 | 删除 `fill` 内部隐藏的 5 秒定位上限，定位、明确拒绝后的重新定位及原生输入共同遵守声明的截止时间；32 项输入/执行相关回归通过，包含一次原生观察超过 5 秒的实测回归。[检查记录](../output/release-1.0.1/final-delivery/fill-regression.log)。 |
+| Core / Bilibili SDK | 两种 1.0.1 分发分别在仓库外、空 npm 缓存、公开 registry 安装成功；Core 不加载业务插件。[Core](../output/release-1.0.1/final-delivery/core-final-consumer.json)、[Bilibili](../output/release-1.0.1/final-delivery/bilibili-final-consumer.json)。同机验证不等同新机器验收。 |
+| Mac 包与实际安装 | 包内 836 个原生资源、ASAR 入口、独立 CLI、网络程序、原生资源解析与代码 worker 检查通过；安装在 `/Users/aeatho/Applications/Vela.app` 并实际打开。[包检查](../output/release-1.0.1/final-delivery/mac-final-package.json)、[安装回执](../output/release-1.0.1/final-delivery/installed-final.json)。 |
+| CLI / MCP | `vela --version` 为 1.0.1，常用 CLI 包装位于 `/Users/aeatho/bin/vela`；正式插件安装配置指向永久安装 SDK，新建 MCP 客户端实测 30 个工具、5 个项目且资源清理全零。[MCP 回执](../output/release-1.0.1/final-delivery/fresh-mcp.json)。当前旧聊天的 MCP 传输若已关闭，需要重新加载插件连接，不冒称当前旧连接已热更新。 |
+| 8899 代理 | 正常升级为安装 SDK 的网络程序和宿主模块；旧 Worker 已正常关闭，旧 peer 快照保留。电脑 `10.19.90.68:8899`、三台精确 peer 名单、CA、schema、5 条 Mock 不变，无持续磁盘归档。请求记录无固定数量上限。[升级回执](../output/release-1.0.1/final-delivery/proxy-upgrade.json)。 |
+| HDC | 新交互 zsh 可直接运行 `hdc -v`，实际来自 DevEco SDK，版本 3.2.0d；无需传递仓库私有的 hdc-path。 |
+| 图标与清理 | macOS ICNS 与使用者选定的生成版 V 图像一致。删除 18 个重复 App、77 个过期分发压缩包、代理备份及失效索引缓存；Spotlight 当前只找到安装版。源码、研究、签名输入、CA/Mock、当前数据和原始失败保留。[清理清单](../output/release-1.0.1/final-delivery/cleanup.json)。 |
 
-2026-10-08 最后补验与纠错：确定性步骤改用原生树读取后，iPhone 真机约 3.26 秒取得完整树，视觉动作和断言仍单独要求截图。早前并发补验确因旧 256 条内存窗口丢失流量，原 inconclusive 记录保留。随后限时归档中的 [Android 原报告](../output/release-1.0.1/final-capture-20261008/cmp-android-7f822585/acceptance.json)把 `creative_id` 判为失败，但原因是外部验收脚本使用 `response.json()`，把大整数 `572016673400938496` 舍入为 `572016673400938500`，并非 App 上传错误。产品 `NetworkWorker.call` 已使用 `parseExactJSON`。按原报告同一组 183 个 Flow ID，从原始 Go 归档精确读取，并逐条核对 ID、peer、Scenario、起止时间和完整性，Mock 与唯一计费 click 均通过，原广告可见检查保留通过。[重新裁决回执](../output/release-1.0.1/closeout-20261008/android-evidence-reassessment/receipt.json)保留原失败报告和 183 份原始流量 hash；它明确是原执行的证据复核，没有增加新设备动作或后续流量。早前 [iPhone 归档轮](../output/release-1.0.1/final-capture-20261008/cmp-ios-13d31c43/acceptance.json)因基线在途拒绝执行的记录也保留。
+### 最终原生与业务验收
 
-2026-10-08 无上限实施验收：按现有授权先保存旧 Worker 的留存流量、丢失计数和二进制，再以 SIGTERM 正常关闭及重启这一个 8899 服务；旧 Worker 留有 `owned-child-close` 凭据。新版二进制 SHA-256 为 `5a66960882ee497e755da18101d5a10959909534f5a8074322e487744195f7d6`；[升级回执](../output/release-1.0.1/closeout-20261008/proxy-unbounded/upgrade-receipt.json)核对 CA、Schema、5 条 Mock、端口和五个精确客户端名单均未变，仍无持续磁盘归档。[iPhone 真机补验](../output/release-1.0.1/closeout-20261008/cmp-ios-1ce3a00e/acceptance.json)的 Mock、唯一广告可见、唯一计费 click 三项通过，导出报告校验通过，流量零淘汰；原报告结束时仍有一条请求在途，网络完整性保留 `partial`，不通过后来读回改写原报告。[常驻服务留存证明](../output/release-1.0.1/closeout-20261008/proxy-unbounded/retention-receipt.json)已实际保留 iPhone 的 339 条请求、零淘汰，明确属于执行后的源观察，不替代原报告。
+[安装版三真机记录](../output/release-1.0.1/final-delivery/physical-final.json)固定上述 runtime，workers=3、retries=0：默认 5 秒断言预算下，功能轮 26/36 通过、10 项 inconclusive，其中 iPhone 的取树超过声明预算，后续用例按原生在途工作规则阻止继续。占位值 Android/鸿蒙通过，iPhone 同样超时；这些原始结果保留。三端 delta refs 均实际可用；三端取消完成 teardown、清理全零；三端随后计数器复用 3/3；12 份报告导出完整性校验通过。
 
+补验已结束，未继续扩大用例或改写失败：
 
-Device / Wright / Product 分层保留：Device 提供原生控制、观察与内容身份事实，Wright 负责 Locator、测试、智能执行与回放，Product 组合 Service、Network、CLI、MCP 和 Desktop。Bilibili 是可选业务扩展；没有增加旧逻辑兼容层或云设备。原生协议版本不匹配明确拒绝。
+- [iPhone 15 秒断言补验](../output/release-1.0.1/final-delivery/ios-bounded.json)：输入、计数器、替换清空和普通列表 4 项通过；双列列表达到声明的用例截止时间，后续未派发。已证明隐藏 5 秒输入定位上限修复在真机生效，但没有证明默认 5 秒断言通过。
+- [iPhone 剩余独立补验](../output/release-1.0.1/final-delivery/ios-remaining.json)：弹窗、输入按键/Locator 读取和横向列表 3 项通过；拖动的剩余观察预算不足，结果 inconclusive，缩放/勾选/后台用例未继续。两轮自然结束、清理全零。嵌套列表和拖动等未完成项仍需验收，未将它们记为已关闭。
+- [三端 CMP Search 当前记录](../output/release-1.0.1/final-delivery/cmp-final.json)：Android Mock 命中、广告可见、唯一计费 click 三项通过，但结束时存在 4 个其他在途请求，报告完整性仍为 partial；iPhone Mock/可见通过，click 动作一次意图对应一次完成，计费断言实际 0、预期 1，结果 failed；鸿蒙深链打开后仍停在首页，30 秒广告等待未匹配，原生搜索入口的记录 Locator 也未匹配。所有报告导出验证通过，源请求淘汰数为 0；没有清空记录、重复点击或调整成功条件来制造通过。
 
-| 范围 | 最新可核查证据 | 本次证明范围与剩余条件 |
-| --- | --- | --- |
-| 本次网络收尾 | [Core/Bilibili Go 验证范围](../output/release-1.0.1/closeout-20261008/proxy-unbounded/checks.json)、[常驻服务升级](../output/release-1.0.1/closeout-20261008/proxy-unbounded/upgrade-receipt.json)、[超过 256 条的实际留存](../output/release-1.0.1/closeout-20261008/proxy-unbounded/retention-receipt.json)。 | 条数不设上限；有/无归档各 600 条代理请求全部留存，旧记录不自动淘汰。设备隔离、未知 peer、在途拒绝重置与归档错误判定继续通过；没有重跑全产品或全设备矩阵。 |
-| 既有完整回归基线 | [358/358 完整回归](../output/release-1.0.1/checks/frozen-full-tests.log)、[TypeScript 构建](../output/release-1.0.1/checks/frozen-identity-build.log)、[Web 构建](../output/release-1.0.1/checks/frozen-identity-web.log)。类型、生成报告 schema、598 个依赖/8 个来源 pin 和三端归一 Locator 合同核对通过。 | 回归数量不代表任意 App 覆盖率或竞品追平。之前 350/351 的 [负载相关测试失败](../output/release-1.0.1/checks/final-full-tests.log)保留；一秒预算消耗在 Worker 启动，改用测试体真实 deadline/cooperative abort 后复验通过，产品 timeout 没有被放宽。 |
-| 发布资产身份 | [实际验证与耗时](../output/release-1.0.1/checks/native-assets-verification-performance.json)、[身份回归](../output/release-1.0.1/checks/native-identity-reviewed.log)。835 个文件、32.35 MB 全部核实际 size/hash、成员与读取漂移，约 116–139 ms。 | runtimeID 绑定实际发布字节；新清单和新原生产品改变身份，仅修改字节而未更新清单会拒绝；等价搬家不改变内容身份。不用 mtime 缓存跳过校验。 |
-| WDA 实际启动 | [42/42 Device 回归](../output/release-1.0.1/checks/wda-product-identity-reviewed.log)、[配对原生函数 32/32](../output/release-1.0.1/checks/ios-paired-values-foundation.log)。 | 安装和 XCTest 从经过完整校验的会话私有 Products 副本启动；transport 保留此次实际产物身份，后来换目录不重标旧进程。安装缓存使用完整 Bundle 摘要；实际模拟器与签名真机结果单列。 |
-| 原生上下文与回放 | [31/31 回归](../output/release-1.0.1/checks/runtime-context-reviewed.log)、[超时屏障](../output/release-1.0.1/checks/runtime-context-budget-reviewed.log)。 | Device 判定事实是否完整，Wright 在 prepare/环境完成后一次读取并记录，绑定回放 hash。缺失、未知或读取失败禁止缓存；有在途读取或预算结束时不派发后续动作。 |
-| 已执行设备旅程 | [run-ldA8XA](../output/release-1.0.1/available-journey/run-ldA8XA/acceptance.json)：iOS 模拟器＋鸿蒙真机 UI **24/24**、占位文字作为真实输入、导出、delta refs、取消诊断附件及取消后复用通过，清理全零。 | 明确是这两个 target，未冒充 Android/iPhone 真机最新产物证明。原生身份修正后的混合轮 [run-YutlMH](../output/release-1.0.1/available-journey/run-YutlMH/acceptance.json) iOS 12/12、鸿蒙 USB 离线 12 项 inconclusive；失败保留。随后单独 [iOS 最终旅程](../output/release-1.0.1/available-journey/run-8LgNot/acceptance.json) 功能 12/12、占位文字、导出、delta、取消及复用全部通过，清理零。 |
-| iOS 万字输入 | [run-5XqEHy](../output/release-1.0.1/long-input/run-5XqEHy/acceptance.json)：模拟器完整 10000 UTF-16 单位＋清空通过，26 intents / 26 native completed / unknown 0，清理全零。 | 配对标准/custom/标准全文通道已实测；重复非编辑滚动条不再破坏编辑器全文证明，重复编辑器仍拒绝。最终私有启动副本轮 [run-EyNMIr](../output/release-1.0.1/long-input/run-EyNMIr/acceptance.json) 再次完整输入和清空通过，26/26 native，unknown 0，清理全零。 |
-| 三真机与同 Mock 并发 | [run-S0pwJs](../output/release-1.0.1/device-acceptance/run-S0pwJs/acceptance.json) UI **36/36**，但整轮后续 delta failed；[run-Ccqy5c](../output/release-1.0.1/shared-lan/run-Ccqy5c/acceptance.json)三真机 UI＋网络 **3/3**、一 Worker、实际请求重叠 **1935 ms**、每 peer 独立证据、清理零。 | 均为各自记录的 runtime，不能拼成最新全量三真机通过。并发使用独立临时监听器，用户已有 8899 服务、Mock 和设备系统代理保持。 |
-| 仓库外安装 | [Core 最终代码消费](../output/release-1.0.1/checks/core-frozen-consumer.json)、[Bilibili 最终代码消费](../output/release-1.0.1/checks/bilibili-frozen-consumer.json)通过；版本均为 1.0.1。 | 同机仓库外、空 npm cache、公共 registry，包含 source collection、服务启动、Core 无模型规划和原生 setup 资源；不等于新机器或公开发布。 |
-| 浏览器与模型 | [真实 browser/native screen](../output/playwright/vela-1.0.1-ios/acceptance.json) start/pause/resume/close 通过，关闭后 console errors/warnings 0；[GPT 鸿蒙真机](../output/release-1.0.1/intelligence-gpt-harmony/run-ToqB9b/intelligence.json) **5/5**、false passes 0；[最终 GPT iOS 模拟器](../output/release-1.0.1/intelligence-gpt-ios-simulator/run-HMY5jJ/intelligence.json) 同样 **5/5** 正确、误通过/弃权 0、13 次真实调用、usage 完整。 | Claude provider b 的 [实际失败](../output/release-1.0.1/checks/claude-harmony.log)与[独立 TLS 复核](../output/release-1.0.1/checks/claude-endpoint-recheck.log)均保留，不算模型能力失败或通过；未改凭据/绕过 TLS。 |
-| Desktop 交付 | [Core](../output/release-1.0.1/desktop/core-zmnp3f/delivery.json)、[Bilibili](../output/release-1.0.1/desktop/bilibili-6tCyMx/delivery.json) 均 candidate-verified：对应归档空缓存消费与包内启动/原生资源/Worker 5 项检查通过；[真实 Desktop GUI](../output/release-1.0.1/desktop/gui-oFyE9u/acceptance.json) 启动、保存项目、刷新重开、安全退出通过，console/page errors 0、自己的 owner 已释放；[Bilibili GUI](../output/release-1.0.1/desktop/gui-Tt4YSg/acceptance.json) 同条件通过。 | 同机本地候选，未生产签名/公证或公开发布。最初 GUI locator 的[测试脚本失败](../output/release-1.0.1/desktop/gui-4DIUhJ/acceptance.json)保留，修正下拉框定位后原条件补验通过。 |
-| Helper 与恢复 | [Helper 37 构建](../output/release-1.0.1/checks/helper37-build.log)、[Demo 10000 构建](../output/release-1.0.1/checks/android-demo10000-build.log)、[诊断状态](../output/release-1.0.1/checks/doctor-readiness-final.log)、[共享 owner 重试](../output/release-1.0.1/checks/network-owner-retry-reviewed.log)。 | 全输入长度受真实字段容量约束，派发前拒绝超限；doctor 不再把不兼容 revision 显示 ready。公开 cleanup.retry 更新整个 shared owner，活租约拒绝、失败保留、旧 owner 不影响 successor。 |
+**完整三端 UI 与 CMP Search 验收尚未全部通过。**这次按一小时边界交付已安装的本地候选和真实验收清单，不能改称“所有功能已无条件生产验收”或“全面替代竞品”。
 
-### 持续采集与释放检查
+### 使用与公开分发边界
 
-[iOS 30 次实际树/截图](../output/release-1.0.1/checks/frozen-ios-device-benchmark.json) p50 **1005 ms**、p95 **1453 ms**，cold start **9043 ms**，关闭后 active/pending/recovery 全零。[10 轮连续帧](../output/release-1.0.1/checks/frozen-ios-timeline-benchmark.json) 使用 `ios-wda-mjpeg`；每轮请求 10 秒，实际约 10036–10096 ms，12 帧/轮、已保留帧约 **1.09 fps**，关闭后 pendingWork 0。这些数字固定在本机与该模拟器，不是任意硬件或竞品性能成绩，也没有把约 1 fps 写成高帧率。
+当前交付文件及摘要见[本地交付清单](../build/delivery/1.0.1-final/delivery.json)与 [SHA256SUMS](../build/delivery/1.0.1-final/SHA256SUMS)。Mac ZIP 完整性检查通过。本机候选包实际能启动，但外层应用未具备正式代码签名；本机没有 Developer ID、公证 profile 和 Android 发行密钥。**这次交付是本机安装使用的 1.0.1，不是已完成签名、公证的公开发行包。**没有推送或公开发布。
 
-[15 轮真实获取/释放](../output/release-1.0.1/available-journey/reacquire-ClTrzQ/acceptance.json)每轮重开 Demo、稳定定位、一次 tap 对应一次完成，并确认 session/active/pending/recovery 全零。[3 轮预览 idle 恢复](../output/release-1.0.1/available-journey/preview-qXuSk3/acceptance.json)确认过期后新 streamId 能取得新帧、pause 清空像素与事件、关闭后清理零。Core zip 的[完成解压后启动核验](../output/release-1.0.1/desktop/core-zmnp3f/roundtrip-final.json)5/5 通过；最初在解压仍运行时启动产生的 EACCES 是测试编排错误，原[失败记录](../output/release-1.0.1/desktop/core-zmnp3f/roundtrip.json)保留，未改产品或解压出的文件权限来放行。
-
-### 最新完整 Desktop 用户旅程
-
-[最终 Core Desktop GUI](../output/release-1.0.1/desktop/full-gui-ecrQ6R/acceptance.json)通过：实际界面新建项目；在明确 iOS 模拟器上选择语义元素、填写、提交并添加独立文本断言；关闭当前 owner；重启 App 后重开项目与相同录制；从界面取消已保存用例并等待收束；再次从界面运行；选择通过报告、导出证据包并独立校验；正常退出后 owner 文件消失。console/page errors 0。它补齐了最新 UI 录制入口证据，不冒充 Android/iPhone/Harmony 最新三真机或业务验收。[首轮脚本失败](../output/release-1.0.1/desktop/full-gui-vjrsaM/acceptance.json)保留：脚本在异步断言尚未反映到生成代码时检查，后续以“生成代码出现明确 expect”作为可观察完成条件原流程重跑通过，未修改产品或成功条件。
-
-此前 iPhone 的[启动失败记录](../output/release-1.0.1/iphone-resume-uTJKhQ/acceptance.json)及原生日志确认过 Developer App Certificate 未信任；当轮清理状态全零。[Claude 走现有系统代理的旧复核](../output/release-1.0.1/checks/claude-system-proxy-resume.log)也曾在 TLS 握手失败，未绕过 TLS 或更换供应商。两项现已恢复，最新事实见下一节，旧失败保留。
-
-### 最新三真机与 GPT 收尾
-
-[最终三真机 UI](../output/release-1.0.1/physical-two-final-3ufl2u66/acceptance.json)使用同一冻结 runtime `fd8224fc…541897`、3 个明确 physical target、workers=3、retries=0：Android 12/12、鸿蒙 12/12、iPhone 6 项通过；iPhone 在末尾 clear 前稳定定位等待结束时被拒绝（`TARGET_NOT_READY/unstable`），未派发动作，同文件余 5 项未继续执行，原报告计为 6 项 inconclusive。对应原始观察约 8.9 秒；没有增加预算、重派动作或把结果改为通过。占位值 Android／鸿蒙通过，iPhone 清空前同样无法判定。delta refs Android／iPhone 实际可用；鸿蒙 tap 已 ACK，但紧接着的即时 `Tap count: 1` 断言未通过，仍保留待核查结果。整轮自然退出、清理全零，未继续额外列表、万字输入和取消矩阵。
-
-[最终 GPT 三真机关键正反例](../output/release-1.0.1/intelligence-gpt-critical-physical/run-HKPXYJ/intelligence.json)按使用者最新范围执行：每端视觉点击＋独立 `counter=1` 断言、每端错误期望 `counter=999` 的真实拒绝，共 **6/6 判断正确，false pass／false failure／abstention 全零**。9 次实际调用，58070 输入／1165 输出 token，usage 完整，约 60 秒；未提供价格，费用未知。未跑的其余 9 个模型用例未计入成绩，Claude 最终矩阵由使用者明确排除。报告、截图、原始负例失败、导出完整性和[会后资源复核](../output/release-1.0.1/intelligence-gpt-critical-physical/run-HKPXYJ/post-run-review.json)保留，三台资源正常释放。此前 Claude 接口已恢复，完整 JSON fence 由现有生产解析器支持；独立小型 probe 的裸 JSON 格式失败保留，不需修改生产代码。
-
-[Helper 37 真机安装复核](../output/release-1.0.1/checks/helper37-installed-verified.json)确认实际 APK 匹配构建摘要，无障碍仍启用；[iPhone 当前实际启动](../output/release-1.0.1/iphone-current-xrApWD/acceptance.json)通过并正常关闭。持有人重新开启 USB 调试后，指定 DevEco HDC 恢复鸿蒙 `23EGK24515000121 USB Connected`。旧安装、信任和连接失败不再作为当前阻塞，但原记录保留。
-
-### 剩余的明确门槛
-
-1. 最新完整物理 UI 中的 iPhone 稳定定位／预算和鸿蒙即时读回结果尚未关闭。GPT 独立 Locator 断言在三端通过，只证明所选关键链路，不能抹去完整轮的失败或替代未执行项。
-2. 持久 8899 代理已换成当前 Bilibili 网络程序，使用当前电脑和三台手机的精确地址，真实请求按 peer 归属；CA 与 5 条 Mock 保留。当前鸿蒙业务轮通过，Android 结束时仍有在途请求，iPhone 原生观察超时；这两端及同版本三端整轮仍需有完整证据的补验，不能用 TCP 建连、单独检查通过或旧版三端成绩代替。
-3. [插件源更新](../output/release-1.0.1/plugin/source-update.json)及正常 `codex plugin add vela@vela --json` 安装已完成。持有人授权的[旧 workspace 重启回执](../output/release-1.0.1/checks/authorized-mcp-restart.json)保留。晚间网络二进制更新后当前聊天的 Vela MCP 检出 runtime 漂移；确认无活动操作与待清理资源后，旧服务正常退出，当前聊天的传输已关闭，需要重新连接插件。CLI 使用当前源码可独立运行，不能将其证明冒充此聊天 MCP 已恢复。
-
-图标按使用者最终选择改为 **C 涂鸦版 V 字标志**，由 `gpt-image-2` 生成、主线程查看后替换 [Skill/Plugin 图标源](../skills/vela-testing/assets/vela-icon.png)，并走正常插件安装流程。[图标替换回执](../output/release-1.0.1/plugin/icon-update.json)保留 prompt、生成路径与摘要；原生 App 产物保持验收时身份。
-这里是**本地候选与可核查验收**，没有推送、公开发布、Developer ID 公证或全面替代竞品的成绩声明。版本提交结果保存在进度/提交回执；所有失败、未知和需要用户操作的门槛保留。
+下方初审、F01—F13、历史 GPT、性能与 GUI 用户旅程保留其原始身份，不作为本轮同 runtime 的全量新成绩。来源权利和正式发行条件见第 8 节；云设备仍排除。没有同条件、同场景的证据支持“全面领先或无条件替代全部开源项目”。
 
 ## 0. 先前版本的实施结果与交付验收
 
@@ -361,8 +336,8 @@ A/B 中无写入冲突的工作可并行；C 依赖预算和事件合同；D 依
 
 | 目标 | 当前状态 | 所需闭环 |
 | --- | --- | --- |
-| 使用者本地使用 | 最终代码 358/358、可用 iOS 模拟器旅程、CLI/MCP、仓库外消费和两种 Desktop 候选已有实际通过证据；三真机关键 GPT 验收已通过；完整物理 UI 与当前代理／CMP Search 复验仍有明确限制 | 当前结果及阻塞见开头收尾状态；当前 Core Desktop 的[完整 GUI 旅程](../output/release-1.0.1/desktop/full-gui-ecrQ6R/acceptance.json)已补验通过。先前三真机和业务成功记录不代替最终版本证明。 |
-| 本地交付验收 | 最终代码与上下游主线程复核、仓库外消费者、本地提交和三真机所选 GPT 正反例已完成；全范围交付验收尚未关闭 | 持有人最新要求仅 GPT 与有限关键烟测；Claude 矩阵和额外设备矩阵未执行、不计为通过。持久代理已升级，三端真实流量已确认；当前剩余为物理 UI 稳定定位／即时读回、Android 网络窗口完整性、iPhone 原生观察、同版本三端共享 Mock／CMP Search 整轮，以及当前聊天连接刷新。 |
+| 使用者本地使用 | 当前安装版 Mac/CLI/新建 MCP 连接与 Core/Bilibili 仓库外消费通过；输入相关 32 项回归通过；完整物理 UI 与当前 CMP Search 仍有明确未通过项。旧 358/358 和 GPT 成绩保留原身份 | 当前结果及阻塞见开头收尾状态；当前 Core Desktop 的[完整 GUI 旅程](../output/release-1.0.1/desktop/full-gui-ecrQ6R/acceptance.json)已补验通过。先前三真机和业务成功记录不代替最终版本证明。 |
+| 本地交付验收 | 最终代码与上下游主线程复核、仓库外消费者、本地提交和三真机所选 GPT 正反例已完成；全范围交付验收尚未关闭 | 当前关闭清单见开头：iPhone 嵌套列表/拖动截止时间与未执行项、iPhone 计费 click、鸿蒙 Search 导航、Android 其他请求在途导致的完整性，以及当前旧聊天 MCP 的连接刷新。安装版新 MCP 已实际通过，当前旧连接未冒称恢复。 |
 | 公开源码 | 当前 NOTICE 与 Helper 来源说明已统一；特定公开发行仍需核对 | 当前源码、私有 Git 历史、业务材料与第三方许可分别确认；说明一致不等于全部分发权利已获确认。 |
 | 正式二进制分发 | 未取得正式发行就绪证明 | 初审未具备 Developer ID、公证和 Android 发行签名配置的完整证明；本轮候选包通过不替代正式发行签名/公证验证，也不是本地 UI 测试的先决条件。 |
 
@@ -387,4 +362,4 @@ A/B 中无写入冲突的工作可并行；C 依赖预算和事件合同；D 依
 
 当前没有全面领先开源项目的同条件证据。完成上述工作后，首先承诺并交付 Vela 的本地三端智能测试体系，再用相同任务、App、设备、模型预算和成功判定比较效果。云设备始终排除本轮。
 
-本文开头记录当前 1.0.1 进行中状态，第 0 节保留先前版本的原始验收；初审和批准方案也继续保留。最终结论只按最终版本的实际证据更新，不能把历史成功或分次补验改写成所有平台、模型、App 或竞品的无条件全量证明。
+本文开头记录当前 1.0.1 限时交付及未通过项，第 0 节保留先前版本的原始验收；初审和批准方案也继续保留。最终结论只按最终版本的实际证据更新，不能把历史成功或分次补验改写成所有平台、模型、App 或竞品的无条件全量证明。
