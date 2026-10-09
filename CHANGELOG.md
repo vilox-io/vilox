@@ -4,6 +4,9 @@ All notable changes to Vela are documented here.
 
 ## 1.0.1 - 2026-10-08
 
+- Use the selected generated V artwork for macOS application icons.
+- Honor the declared whole-input deadline during native Locator admission instead of imposing a hidden five-second cap.
+- Retain proxy flows without a fixed count limit or automatic eviction.
 - Complete Inspector preview start/frame and pause lifetimes, and bind frame sequences to their source.
 - Refresh Inspector assertions and preserve explicit Locator intent with bounded batch settlement.
 - Require scoped start/end and contiguous native row evidence for list coverage.
