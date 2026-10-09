@@ -15,6 +15,7 @@ const spec=id=>RunSpecSchema.parse({id,projectId:project.id,planId:plan.id,caseI
 class Driver{
  constructor(initial='Go',build='one',verified=true){this.initial=initial;this.build=build;this.verified=verified;this.device=device;this.actions=0;this.done=false;}
  async appIdentity(appId){return{appId,build:this.build,source:'benchmark-fixture',...(this.verified?{contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}}:{})};}
+ async runtimeContext(){return{os:'android-fixture',display:'100x200',density:'fixture-density',theme:'fixture-light',font:'1.0',locale:'fixture-en',appLocale:'system'};}
  async launch(){this.done=false;return{mode:'restarted'};}
  async observe(){const text=this.done?'Done':this.initial;return{id:`obs_${crypto.randomUUID()}`,deviceId:device.id,at:new Date().toISOString(),appId:project.appId,width:100,height:200,tree:'{}',treeFormat:'json',treeComplete:true,elements:[{id:'go',resourceId:'go',text,description:'',className:'Button',role:'button',clickable:true,visible:true,enabled:true,bounds:[10,10,80,50]}]};}
  async act(){this.actions++;this.done=true;}

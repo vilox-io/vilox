@@ -22,13 +22,16 @@ await test('Workbench authenticates and pins one runtime for concurrent calls an
       requests.push({method:typeof init?.body==='string'?JSON.parse(init.body).method:undefined,runtime:new Headers(init?.headers).get('X-Vela-Runtime')});
       return nativeFetch(typeof input==='string'?new URL(input,owner!.url):input,init);
     };
-    const source=stripTypeScriptTypes(await readFile(new URL('../../web/src/api.ts',import.meta.url),'utf8'));
+    const source=stripTypeScriptTypes(await readFile(new URL('../../web/src/api.ts',import.meta.url),'utf8')).replace("'../../src/artifact-path'",JSON.stringify(new URL('../artifact-path.js',import.meta.url).href));
     const client=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64')+'#'+randomBytes(8).toString('hex'));
     assert.deepEqual(await Promise.all([client.call('project.list'),client.call('project.list')]),[[],[]]);
     const handshake=requests.filter(request=>request.method==='service.info');assert.equal(handshake.length,1);assert.equal(handshake[0]!.runtime,null);
     const pinned=requests.find(request=>request.method==='project.list')!.runtime;assert.match(pinned!,/^[a-f0-9]{64}$/);
     const bytes=Buffer.from('Workbench evidence'),artifact=await owner.service.store.blob('workbench','evidence.txt',bytes);
     assert.deepEqual(Buffer.from(await(await client.loadArtifact(artifact)).arrayBuffer()),bytes);
+    const beforeInvalid=requests.length;
+    await assert.rejects(client.loadArtifact('artifacts/../workspace.sqlite'),/Invalid artifact path/);
+    assert.equal(requests.length,beforeInvalid,'Private workspace paths are rejected before transport');
     assert.ok(requests.filter(request=>request.method!=='service.info').every(request=>request.runtime===pinned));
     const actual=owner.service.call.bind(owner.service);let mutations=0;
     owner.service.call=async<T>(method:string,input?:unknown):Promise<T>=>{

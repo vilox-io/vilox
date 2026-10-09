@@ -8,7 +8,7 @@ import {
   ProjectSchema,CheckSchema,CaseSchema,TestPlanSchema,RunSpecSchema,RunAttemptSchema,TestReportSchema,executeSuite,type SuiteHost,WrightCorePolicy,RunCoordinator,ExplorationCoordinator,
   evaluate,evaluateSuite,boundedModelContext,summarizeModelUsage,reviseGoalPlan,recordSemanticReplay,verifySemanticReplay,
   modelObservation,test as velaTest,collectDefinitions,executeDefinition,
-  type ArtifactStore,type RunEvent,type Observation,type Project,type StepAction,type WrightModel,
+  type ArtifactStore,type RunEvent,type Observation,type Project,type StepAction,type WrightModel,type CodeExecutor,
 } from '@vela/wright';
 import {ActionRejectedError,DeviceReservation,OwnedDeviceAcquisition,type Device,type Driver,type DeviceAllocator} from '@vela/device/integration';
 import {SuiteLifecycle} from '../../packages/wright/dist/authoring/dsl.js';
@@ -35,18 +35,67 @@ class DemoDriver implements Driver{
  async close(){this.closes++;}
  createRecording(){return{start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})};}
  async appIdentity(){return{appId:project.appId,contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'b'.repeat(64),files:1}};}
+ async runtimeContext(){return{os:'android-fixture',display:'100x200',density:'fixture-density',theme:'fixture-light',font:'1.0',locale:'fixture-en',appLocale:'system'};}
 }
 function allocator(driver:DemoDriver):DeviceAllocator{return{list:async()=>[device],open:()=>driver,acquire:async()=>async()=>{}};}
 function plan(steps:StepAction[]=[],checks:unknown[]=[{id:'front',kind:'foreground',description:'Foreground',expected:project.appId}]){return TestPlanSchema.parse({id:'plan',requestId:'request',projectId:project.id,project:{appId:project.appId,platform:project.platform},title:'Delivery',sourceHash:'a'.repeat(64),createdAt:new Date().toISOString(),cases:[{id:'case',title:'Case',goal:'Test',steps:steps.map((action,index)=>({id:'step_'+index,title:'Step',action})),checks}]});}
 function spec(p:ReturnType<typeof plan>,more:object={}){return RunSpecSchema.parse({id:'run_'+crypto.randomUUID(),projectId:project.id,planId:p.id,caseIds:['case'],deviceId:device.id,appId:project.appId,platform:project.platform,createdAt:new Date().toISOString(),...more});}
 
 await test('UI assertion includes the first slow sample and cannot accept a late success',async()=>{
- const store=new MemoryStore(),driver=new DemoDriver();driver.delay=120;
- const p=plan([{type:'observe',screenshot:false,tree:true}],[{id:'late',kind:'ui_locator',description:'Go appears',elementSelector:{resourceId:'go'},locatorProperty:'present',expected:true,timeoutMs:30}]);
- const report=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(driver)}).run(spec(p),project,p);
- assert.notEqual(report.verdict,'passed');assert.equal(report.caseResults[0]!.checks[0]!.verdict,'inconclusive');assert.match(report.caseResults[0]!.checks[0]!.reason,/deadline/);
- const event=(await store.events(report.attemptId)).find(e=>e.type==='assertion_samples')!;
- assert.equal((event.data as any).samples[0].withinBudget,false);assert.ok((event.data as any).samples[0].elapsedMs>=120);
+ let sampleStarted!:()=>void,settleSample!:()=>void,checkFinished!:()=>void,releases=0,nativeSettled=false;
+ const started=new Promise<void>(resolve=>{sampleStarted=resolve;}),native=new Promise<void>(resolve=>{settleSample=resolve;}),finished=new Promise<void>(resolve=>{checkFinished=resolve;});
+ class SampleStore extends MemoryStore{override async event(ownerId:string,type:string,data:unknown){const event=await super.event(ownerId,type,data);if(type==='case_completed')checkFinished();return event;}}
+ class SlowFirstSample extends DemoDriver{override async observe(options?:{completeTree?:boolean}){if(options?.completeTree){sampleStarted();await native;nativeSettled=true;}return super.observe();}}
+ const store=new SampleStore(),driver=new SlowFirstSample();
+ const p=plan([{type:'observe',screenshot:false,tree:true}],[{id:'late',kind:'ui_locator',description:'Go appears',elementSelector:{resourceId:'go'},locatorProperty:'present',expected:true,timeoutMs:100}]);
+ const devices:DeviceAllocator={...allocator(driver),acquire:async()=>async()=>{releases++;}},running=new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:devices}).run(spec(p),project,p);
+ try{
+  await Promise.race([started,running.then(report=>{throw new Error('No first assertion acquisition: '+JSON.stringify(report));})]);await finished;await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(nativeSettled,false);assert.equal(driver.closes,0);assert.equal(releases,0,'Stopped assertion waiting must not release its native acquisition');
+  const events=[...store.eventsByOwner.values()].flat(),attempt=events.find(event=>event.type==='assertion_samples')!,sample=(attempt.data as any).samples[0];
+  assert.equal(sample.withinBudget,false);assert.equal(sample.observationId,undefined);assert.equal(sample.code,'TIMEOUT');assert.match(sample.reason,/deadline/);
+  settleSample();const report=await running;assert.notEqual(report.verdict,'passed');assert.equal(report.caseResults[0]!.checks[0]!.verdict,'inconclusive');assert.match(report.caseResults[0]!.checks[0]!.reason,/deadline/);assert.ok(report.caseResults[0]!.checks[0]!.evidenceIds.includes(attempt.id));
+  assert.equal(nativeSettled,true);assert.equal(driver.closes,1);assert.equal(releases,1);
+ }finally{settleSample();await running;}
+});
+
+await test('planned and authored UI assertions bind positive and negative semantics to the frozen App',async()=>{
+ const checks=[
+  {id:'locator',kind:'ui_locator',description:'Locator text',elementSelector:{resourceId:'receipt'},locatorProperty:'text',expected:'Submitted',timeoutMs:1000},
+  {id:'text',kind:'ui_text',description:'Visible text',expected:'Submitted'},
+  {id:'element',kind:'ui_element',description:'Receipt element',elementSelector:{resourceId:'receipt'},expected:true},
+  {id:'geometry',kind:'ui_geometry',description:'Receipt belongs to panel',elementSelector:{resourceId:'receipt'},geometry:{relativeTo:{resourceId:'panel'},relation:'inside'},expected:true},
+  {id:'missing_locator',kind:'ui_locator',description:'Missing Locator',elementSelector:{resourceId:'absent'},locatorProperty:'present',expected:false,timeoutMs:1000},
+  {id:'hidden_locator',kind:'ui_locator',description:'Hidden Locator',elementSelector:{resourceId:'absent'},locatorProperty:'visible',expected:false,timeoutMs:1000},
+  {id:'missing_element',kind:'ui_element',description:'Missing element',elementSelector:{resourceId:'absent'},operator:'absent',expected:false},
+  {id:'missing_text',kind:'ui_text',description:'Missing text',operator:'absent',target:'Not rendered',expected:'Not rendered'},
+ ].map(check=>CheckSchema.parse(check));
+ for(const mode of ['planned','code'] as const)for(const foregroundAfterTap of [project.appId,'dev.foreign.app','']){
+  const store=new MemoryStore();let foreground=project.appId;
+  class ScopeDriver extends DemoDriver{
+   override async observe(){const observed=await super.observe();observed.appId=foreground;observed.elements=observed.elements.map(node=>({...node,packageName:foreground||undefined}));return observed;}
+   override async act(){await super.act();foreground=foregroundAfterTap;}
+  }
+  const driver=new ScopeDriver(),tap={type:'tap' as const,selector:{resourceId:'go'},timeoutMs:1000},base=plan([tap],checks),selected=mode==='planned'?base:TestPlanSchema.parse({...base,cases:base.cases.map(testCase=>({...testCase,mode:'code',source:{file:'scope.vela.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}))});
+  const executeCode:CodeExecutor=async(_case,runtime)=>{await runtime.action('Switch foreground',tap);for(const check of checks)await runtime.check(check,{soft:true});};
+  const report=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(driver),...(mode==='code'?{executeCode}:{})}).run(spec(selected),project,selected),result=report.caseResults[0]!;
+  assert.equal(result.checks.length,checks.length);assert.equal(driver.actions,1);
+  if(foregroundAfterTap===project.appId){assert.equal(report.verdict,'passed',`${mode}: ${JSON.stringify(result)}`);assert.ok(result.checks.every(check=>check.verdict==='passed'));}
+  else{
+   assert.equal(report.verdict,'inconclusive');
+   const events=await store.events(report.attemptId),observations=new Map(events.filter(event=>event.type==='observation').map(event=>[(event.data as Observation).id,event.data as Observation]));
+   for(const check of result.checks){assert.equal(check.verdict,'inconclusive');assert.deepEqual(check.actual,{expectedAppId:project.appId,observedAppId:foregroundAfterTap});assert.ok(check.evidenceIds.some(id=>observations.get(id)?.appId===foregroundAfterTap),'Scope rejection cites the actual foreign/missing-identity observation');}
+   for(const event of events.filter(event=>event.type==='assertion_samples'))assert.equal((event.data as any).samples.length,1,'Known UI scope mismatch does not trigger blind polling');
+  }
+ }
+});
+
+await test('explicit foreground and network assertions preserve their declared scope after App navigation',async()=>{
+ const store=new MemoryStore();let foreground=project.appId;
+ class ForeignDriver extends DemoDriver{override async observe(){return{...await super.observe(),appId:foreground};}override async act(){await super.act();foreground='dev.foreign.app';}}
+ const driver=new ForeignDriver(),p=plan([{type:'tap',selector:{resourceId:'go'},timeoutMs:1000}],[{id:'front',kind:'foreground',description:'Explicit foreign App',expected:'dev.foreign.app'},{id:'click',kind:'network_count',description:'Captured click',target:'https://api.example.invalid/click',expected:1}]);
+ const report=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(driver),trafficFactory:()=>({start:async()=>{},close:async()=>{},snapshot:async()=>({inflight:0,droppedFlows:0,flows:driver.actions?[{id:'flow-click',scenarioId:'',method:'POST',url:'https://api.example.invalid/click',startedAt:new Date().toISOString(),status:200,complete:true,requestComplete:true,requestJson:{clicked:true}}]:[]})})}).run(spec(p,{captureNetwork:true}),project,p);
+ assert.equal(report.verdict,'passed');assert.deepEqual(report.caseResults[0]!.checks.map(check=>check.verdict),['passed','passed']);assert.equal(driver.actions,1);
 });
 
 await test('element absence has one truth table and incomplete trees cannot prove absence',()=>{

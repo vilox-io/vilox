@@ -1,3 +1,5 @@
+import {isArtifactPath} from '../../src/artifact-path';
+
 const token = new URLSearchParams(location.hash.slice(1)).get('token') ?? '';
 let runtime: Promise<string> | undefined;
 
@@ -23,7 +25,7 @@ export async function call<T = unknown>(method: string, input: unknown = {}): Pr
   return request<T>(method, input, await pinnedRuntime());
 }
 
-export const artifactUrl = (path: string) => `/artifact/${encodeURIComponent(path)}`;
+export const artifactUrl = (path: string) => {if(!isArtifactPath(path))throw new Error('Invalid artifact path');return `/artifact/${encodeURIComponent(path)}`;};
 
 export async function loadArtifact(path:string):Promise<Blob>{
  const response=await fetch(artifactUrl(path),{headers:{Authorization:`Bearer ${token}`,'X-Vela-Runtime':await pinnedRuntime()}});

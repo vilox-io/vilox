@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -114,22 +115,37 @@ func (s *Service) recordInterceptionFailure(rawHost, reason, clientAddress strin
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	var failure *InterceptionFailure
+	peer := clientAddress
+	if !s.knownClients[peer] {
+		peer = ""
+	}
+	retained := 0
 	for i := range s.interceptionFailures {
 		f := &s.interceptionFailures[i]
+		bucket := f.ClientAddress
+		if !s.knownClients[bucket] {
+			bucket = ""
+		}
+		if bucket == peer {
+			retained++
+		}
 		if f.Host == host && f.Reason == reason && f.ClientAddress == clientAddress && f.ScenarioID == scenarioID {
 			failure = f
 			break
 		}
 	}
 	if failure == nil {
-		if len(s.interceptionFailures) >= 128 {
+		if retained >= 128 {
 			s.droppedInterceptionFailures++
-			if s.interceptionOverflow == nil {
-				// The overflow combines more than one rejected connection and cannot
-				// retain one peer identity without risking cross-device attribution.
-				s.interceptionOverflow = &InterceptionFailure{ID: randomID(), ScenarioID: s.scene.ID, Attribution: "failure_time_only", Kind: "tls_handshake", Reason: "diagnostic_limit", FirstAt: now}
+			if peer == "" {
+				scenarioID = s.scene.ID
 			}
-			failure = s.interceptionOverflow
+			if s.interceptionOverflows[peer] == nil {
+				// Keep one bounded diagnostic per registered peer. A noisy device
+				// cannot turn another device's complete evidence into unknown results.
+				s.interceptionOverflows[peer] = &InterceptionFailure{ID: randomID(), ScenarioID: scenarioID, Attribution: "failure_time_only", Kind: "tls_handshake", Reason: "diagnostic_limit", FirstAt: now, ClientAddress: peer}
+			}
+			failure = s.interceptionOverflows[peer]
 		} else {
 			s.interceptionFailures = append(s.interceptionFailures, InterceptionFailure{ID: randomID(), ScenarioID: scenarioID, Attribution: "failure_time_only", Host: host, Kind: "tls_handshake", Reason: reason, FirstAt: now, ClientAddress: clientAddress})
 			failure = &s.interceptionFailures[len(s.interceptionFailures)-1]
@@ -149,14 +165,19 @@ func (s *Service) recordInterceptionFailure(rawHost, reason, clientAddress strin
 		}
 	}
 	if err != nil {
-		s.archiveError = "interception failure archive could not be persisted"
+		s.recordArchiveError(clientAddress, "interception failure archive could not be persisted")
 	}
 }
 
 func (s *Service) interceptionSnapshot() []InterceptionFailure {
 	result := append([]InterceptionFailure{}, s.interceptionFailures...)
-	if s.interceptionOverflow != nil {
-		result = append(result, *s.interceptionOverflow)
+	peers := make([]string, 0, len(s.interceptionOverflows))
+	for peer := range s.interceptionOverflows {
+		peers = append(peers, peer)
+	}
+	sort.Strings(peers)
+	for _, peer := range peers {
+		result = append(result, *s.interceptionOverflows[peer])
 	}
 	return result
 }
@@ -170,16 +191,16 @@ func (s *Service) interceptionSnapshotForClient(client string) ([]InterceptionFa
 	for _, failure := range s.interceptionFailures {
 		if failure.ClientAddress == client {
 			result = append(result, failure)
-		} else if failure.ClientAddress == "" {
+		} else if !s.knownClients[failure.ClientAddress] {
 			unassigned += failure.Count
 		}
 	}
-	if s.interceptionOverflow != nil {
-		if s.interceptionOverflow.ClientAddress == client {
-			result = append(result, *s.interceptionOverflow)
-		} else if s.interceptionOverflow.ClientAddress == "" {
-			unassigned += s.interceptionOverflow.Count
-		}
+	if overflow := s.interceptionOverflows[client]; overflow != nil {
+		result = append(result, *overflow)
+		unassigned += overflow.Count
+	}
+	if overflow := s.interceptionOverflows[""]; overflow != nil {
+		unassigned += overflow.Count
 	}
 	return result, unassigned
 }

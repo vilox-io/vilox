@@ -1,6 +1,6 @@
 {
   "name": "@vela/profile-bilibili",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "First-party Bilibili advertising test profile for Vela",
   "files": ["dist", "README.md", "LICENSE"],
@@ -17,7 +17,7 @@
     "check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@vela/wright": "1.0.0",
+    "@vela/wright": "1.0.1",
     "zod": "4.6.5"
   },
   "license": "Apache-2.0"

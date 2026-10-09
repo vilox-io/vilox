@@ -1,10 +1,22 @@
-import {mkdir,writeFile,copyFile,readFile,stat} from 'node:fs/promises';
+import {mkdir,writeFile,copyFile,readFile,stat,lstat,realpath} from 'node:fs/promises';
 import {createReadStream,constants} from 'node:fs';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import type {Store} from './store.js';
 import type {WorkspaceConnection} from './workspace-connection.js';
 import {reportTrace} from './report-trace.js';
+import {z,parseExactJSON,TestReportSchema,RunAttemptSchema,RunSpecSchema,TestPlanSchema,EvidenceBundleSchema} from '@vela/wright';
+import {ArtifactPathSchema} from './artifact-path.js';
+import {EvidenceHashSchema,FrozenSchemaIdentitySchema,expectedEvidenceHashes} from './report-evidence.js';
+const ArtifactSource=ArtifactPathSchema;
+const EvidenceHash=EvidenceHashSchema;
+const FrozenSchemaIdentity=FrozenSchemaIdentitySchema;
+const ExportManifestSchema=z.object({
+ format:z.literal('vela-evidence'),reportId:z.string().min(1).regex(/^[A-Za-z0-9_.-]+$/),
+ artifacts:z.array(z.object({source:ArtifactSource,file:z.string().regex(/^files\/\d{4,}(?:\.[A-Za-z0-9_.-]*)?$/),size:z.number().int().nonnegative().refine(Number.isSafeInteger),sha256:EvidenceHash}).strict()),
+ documents:z.array(z.object({file:z.enum(['index.html','trace.json']),sha256:EvidenceHash}).strict()).length(2),
+}).strict();
+const ExportTraceSchema=z.object({report:TestReportSchema,attempt:RunAttemptSchema,evidence:EvidenceBundleSchema,spec:RunSpecSchema,plan:TestPlanSchema,artifacts:z.array(ArtifactSource),frozenSchema:FrozenSchemaIdentity.optional(),rows:z.array(z.object({type:z.string(),data:z.unknown()}).passthrough()),checks:z.array(z.unknown()),networkFlowIds:z.array(z.string())}).passthrough();
 const html=(value:unknown)=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
 async function hashFile(file:string){const hash=createHash('sha256');for await(const chunk of createReadStream(file))hash.update(chunk);return hash.digest('hex');}
 export async function exportReport(store:Store,id:string,directory:string){
@@ -13,26 +25,22 @@ export async function exportReport(store:Store,id:string,directory:string){
 export async function exportRemoteReport(connection:WorkspaceConnection,id:string,directory:string){
  if(!connection.artifact)throw new Error('DeviceHost artifact transport is unavailable');
  const trace=await connection.call<Awaited<ReturnType<typeof reportTrace>>>('report.trace',{id});
+ ArtifactPathSchema.array().parse(trace.artifacts);
  const descriptors=await connection.call<Array<{path:string;size:number;sha256:string}>>('artifact.describe',{paths:trace.artifacts}),byPath=new Map(descriptors.map(d=>[d.path,d]));
  return writeReportExport(trace,id,directory,async(source,output)=>{const descriptor=byPath.get(source);if(!descriptor)throw new Error('DeviceHost omitted an artifact identity');await writeFile(output,await connection.artifact!(source,descriptor),{flag:'wx',mode:0o600});});
 }
 async function writeReportExport(trace:Awaited<ReturnType<typeof reportTrace>>,id:string,directory:string,copy:(source:string,output:string)=>Promise<void>){
  const target=path.resolve(directory);
+ ArtifactPathSchema.array().parse(trace.artifacts);
  await mkdir(path.dirname(target),{recursive:true,mode:0o700});
  // Export always creates a new directory. Existing files are never overwritten.
  await mkdir(target,{recursive:false,mode:0o700});await mkdir(path.join(target,'files'),{mode:0o700});
  const artifacts:{source:string;file:string;size:number;sha256:string}[]=[],files=new Map<string,string>();
- const expectedHashes=new Map(Object.values(trace.evidence.screenshots??{}).map(image=>[image.path,image.sha256]));
- for(const row of trace.rows)if(row.type==='screenshot_comparison'){
-  const data=row.data as Record<string,unknown>;
-  for(const key of ['baseline','actual','diff'])if(typeof data[key]==='string'&&typeof data[key+'Hash']==='string'){
-   const previous=expectedHashes.get(data[key] as string);if(previous&&previous!==data[key+'Hash'])throw Error('Conflicting image evidence hashes');expectedHashes.set(data[key] as string,data[key+'Hash'] as string);
-  }
- }
+ const expectedHashes=expectedEvidenceHashes(trace);
  for(const [index,source] of trace.artifacts.entries()){
   const extension=path.extname(source),file=`files/${index.toString().padStart(4,'0')}${extension}`,output=path.join(target,file);
   await copy(source,output);const sha256=await hashFile(output),size=(await stat(output)).size;
-  const expected=expectedHashes.get(source);if(expected&&expected!==sha256)throw new Error('Screenshot bytes differ from the recorded evidence hash');
+  const expected=expectedHashes.get(source);if(expected&&expected!==sha256)throw new Error('Exported artifact bytes differ from the recorded evidence hash: '+source);
   artifacts.push({source,file,size,sha256});files.set(source,file);
  }
  const asset=(source:string|undefined,label:string)=>source&&files.has(source)?`<a href="${html(files.get(source))}" download>${html(label)}</a>`:'';
@@ -47,7 +55,24 @@ async function writeReportExport(trace:Awaited<ReturnType<typeof reportTrace>>,i
  return{directory:target,index:path.join(target,'index.html'),manifest:path.join(target,'manifest.json'),artifacts:artifacts.length};
 }
 export async function verifyReportExport(directory:string){
- const root=path.resolve(directory),manifest=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));if(manifest.format!=='vela-evidence'||!Array.isArray(manifest.artifacts)||!Array.isArray(manifest.documents))throw Error('Invalid Vela evidence manifest');
- for(const entry of [...manifest.artifacts,...manifest.documents]){if(typeof entry.file!=='string'||!(/^(?:files\/\d{4,}\.[A-Za-z0-9]+|index\.html|trace\.json)$/.test(entry.file)))throw Error('Invalid evidence file reference');const file=path.join(root,entry.file);if(await hashFile(file)!==entry.sha256)throw Error('Evidence hash mismatch: '+entry.file);if(entry.size!==undefined&&(await stat(file)).size!==entry.size)throw Error('Evidence size mismatch: '+entry.file);}
+ const root=await realpath(path.resolve(directory)),manifestFile=path.join(root,'manifest.json'),manifestInfo=await lstat(manifestFile);
+ if(!manifestInfo.isFile()||manifestInfo.isSymbolicLink())throw Error('Evidence manifest is not an owned regular file');
+ const manifest=ExportManifestSchema.parse(parseExactJSON(await readFile(manifestFile,'utf8')));
+ const entries=[...manifest.artifacts,...manifest.documents],names=new Set(entries.map(entry=>entry.file)),sources=new Set(manifest.artifacts.map(entry=>entry.source));
+ if(names.size!==entries.length||sources.size!==manifest.artifacts.length||!names.has('index.html')||!names.has('trace.json'))throw Error('Evidence manifest contains duplicate or missing document/artifact identities');
+ for(const entry of entries){
+  const file=path.join(root,entry.file),info=await lstat(file),resolved=await realpath(file);
+  if(!info.isFile()||info.isSymbolicLink()||!resolved.startsWith(root+path.sep))throw Error('Evidence file is not an owned regular file: '+entry.file);
+  if(await hashFile(file)!==entry.sha256)throw Error('Evidence hash mismatch: '+entry.file);
+  if('size'in entry&&info.size!==entry.size)throw Error('Evidence size mismatch: '+entry.file);
+ }
+ const trace=ExportTraceSchema.parse(parseExactJSON(await readFile(path.join(root,'trace.json'),'utf8'))),{report,attempt,evidence,spec,plan}=trace;
+ const titles=(await readFile(path.join(root,'index.html'),'utf8')).match(/<title>[\s\S]*?<\/title>/g);
+ if(titles?.length!==1||titles[0]!==`<title>Vela ${html(report.id)}</title>`)throw Error('Evidence HTML/report ownership differs');
+ if(manifest.reportId!==report.id||report.attemptId!==attempt.id||evidence.attemptId!==attempt.id||report.evidenceBundleId!==evidence.id||attempt.evidenceBundleId!==undefined&&attempt.evidenceBundleId!==evidence.id||attempt.specId!==spec.id||attempt.projectId!==spec.projectId||attempt.planId!==spec.planId||report.projectId!==spec.projectId||report.planId!==spec.planId||plan.id!==spec.planId||plan.projectId!==spec.projectId||plan.project.appId!==spec.appId||plan.project.platform!==spec.platform||attempt.device.id!==spec.deviceId||attempt.device.platform!==spec.platform||attempt.verdict!==report.verdict)throw Error('Evidence document/report ownership differs');
+ if(JSON.stringify(report.caseResults)!==JSON.stringify(attempt.results)||new Set(trace.artifacts).size!==trace.artifacts.length||sources.size!==trace.artifacts.length||trace.artifacts.some(source=>!sources.has(source))||evidence.artifacts.some(source=>!sources.has(source)))throw Error('Evidence trace/report artifact or result identities differ');
+ const bySource=new Map(manifest.artifacts.map(entry=>[entry.source,entry]));
+ for(const image of Object.values(evidence.screenshots))if(!bySource.has(image.path))throw Error('Screenshot evidence is missing from the export');
+ for(const [source,hash] of expectedEvidenceHashes(trace)){const artifact=bySource.get(source);if(!artifact)throw Error('Recorded evidence artifact is missing from the export: '+source);if(artifact.sha256!==hash)throw Error('Exported artifact bytes differ from the recorded evidence hash: '+source);}
  return{reportId:manifest.reportId,verified:true,artifacts:manifest.artifacts.length};
 }

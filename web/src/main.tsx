@@ -7,6 +7,7 @@ import {ProjectInputSchema,toProjectInput} from '@vela/wright/project';
 import {Operations,type OperationState} from './operations';
 import {SuiteResults} from './suite-results';
 import {RoleModels,ModelProviders} from './model-settings';
+import {ScreenPreview,withoutInspectorPixels} from './screen-preview';
 
 type Workspace = OperationState & {
   product: {name: string; apiVersion: number; profiles: {id: string; name: string}[]};
@@ -18,7 +19,7 @@ type Workspace = OperationState & {
   reports: any[];
   recordings:any[];
   suites:any[];
-  debugSessions:{id:string;mode:string;appId:string}[];
+  debugSessions:{id:string;mode:string;appId:string;outcomeUnknown?:boolean;pendingBatch?:{dispatchedSteps:number;settledSteps:number;recordedSteps:number}}[];
 };
 type Device = {id: string; name: string; model?:string;osVersion?:string;platform: string; kind: string; status: string};
 
@@ -67,6 +68,13 @@ function App() {
   const [liveScreen,setLiveScreen]=useState(true);
   const [screenFrame,setScreenFrame]=useState<any>();
   const [screenError,setScreenError]=useState('');
+  const [inspectorClosePendingId,setInspectorClosePendingId]=useState<string>();
+  const [inspectorCloseFailureId,setInspectorCloseFailureId]=useState<string>();
+  const inspectorClosePending=Boolean(inspector&&inspectorClosePendingId===inspector.sessionId);
+  const inspectorCloseFailed=Boolean(inspector&&inspectorCloseFailureId===inspector.sessionId);
+  const preview=useRef<ScreenPreview>(undefined);
+  preview.current??=new ScreenPreview({request:input=>call('debug.screen',input),pixels:setScreenFrame,error:setScreenError,halted:()=>setLiveScreen(false)});
+  const acceptInspector=(value:any)=>setInspector(withoutInspectorPixels(value));
 
   const refresh = async () => {
     const [state, currentDevices] = await Promise.all([call<Workspace>('workspace.state'), call<Device[]>('devices')]);
@@ -83,19 +91,15 @@ function App() {
     if(!inspector||!workspace)return;
     const saved=workspace.recordings.find(item=>item.id===inspector.sessionId&&item.closed);
     if(saved&&!workspace.debugSessions.some(session=>session.id===inspector.sessionId)){
+      preview.current!.retireSession(inspector.sessionId);
       setRecording(saved);setInspector(undefined);setInspectorElementId('');
     }
   },[workspace,inspector?.sessionId]);
-  useEffect(()=>{if(!busy&&!workspace?.activeOperations.length&&!workspace?.pendingCleanup.some(item=>!item.canRetry))return;let stopped=false;let timer:ReturnType<typeof setTimeout>;const update=async()=>{try{await refresh();}catch(error){if(!stopped)setError(error instanceof Error?error.message:String(error));}if(!stopped)timer=setTimeout(update,1000);};timer=setTimeout(update,300);return()=>{stopped=true;clearTimeout(timer);};},[busy,Boolean(workspace?.activeOperations.length),Boolean(workspace?.pendingCleanup.some(item=>!item.canRetry))]);
+  useEffect(()=>{if(!busy&&!workspace?.activeOperations.length&&!workspace?.pendingCleanup.some(item=>!item.canRetry)&&!workspace?.debugSessions.some(session=>session.pendingBatch))return;let stopped=false;let timer:ReturnType<typeof setTimeout>;const update=async()=>{try{await refresh();}catch(error){if(!stopped)setError(error instanceof Error?error.message:String(error));}if(!stopped)timer=setTimeout(update,1000);};timer=setTimeout(update,300);return()=>{stopped=true;clearTimeout(timer);};},[busy,Boolean(workspace?.activeOperations.length),Boolean(workspace?.pendingCleanup.some(item=>!item.canRetry)),Boolean(workspace?.debugSessions.some(session=>session.pendingBatch))]);
   useEffect(()=>{
-    if(!inspector?.sessionId||!liveScreen||tab!=='inspect'){setScreenFrame(undefined);return;}
-    let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,sequence=0,lastEventId=0;
-    const poll=async()=>{try{
-      const value=await call<any>('debug.screen',{sessionId:inspector.sessionId,action:sequence?'frame':'start',afterSequence:sequence||undefined,lastEventId,timeoutMs:2500});
-      if(stopped)return;if(value.frame){sequence=value.frame.sequence;setScreenFrame((previous:any)=>({...value,events:[...(previous?.events??[]),...(value.events??[])].filter((event:any)=>Date.now()-Date.parse(event.at)<1800)}));}if(value.events?.length)lastEventId=value.events.at(-1).id;setScreenError('');timer=setTimeout(poll,value.frame?200:300);
-    }catch(error){if(!stopped){sequence=0;setScreenError(error instanceof Error?error.message:String(error));timer=setTimeout(poll,1000);}}};
-    void poll();return()=>{stopped=true;if(timer)clearTimeout(timer);void call('debug.screen',{sessionId:inspector.sessionId,action:'stop'}).catch(()=>{});};
+    void preview.current!.configure(inspector?.sessionId,liveScreen&&tab==='inspect');
   },[inspector?.sessionId,liveScreen,tab]);
+  useEffect(()=>()=>{void preview.current!.configure(undefined,false);},[]);
   const run = async (label: string, task: () => Promise<unknown>,outputKind?:'plan'|'explore'|'run') => {
     setBusy(label); setError('');setNotice('');
     try { const value = await task(); if(outputKind)setOutput({kind:outputKind,value});else setNotice(label+'完成'+(value&&typeof value==='object'&&'directory'in value?'：'+String(value.directory):'')); await refresh(); return value; }
@@ -134,21 +138,26 @@ function App() {
   const freeze = () => run('冻结探索', () => call('exploration.freeze', {explorationId, title: freezeTitle, checks: JSON.parse(freezeChecks), sourceIds: []}),'explore');
   const startInspector = () => run('启动检查器', async () => {
     const value = await call<any>('inspector.start', {deviceId: projectDeviceId, appId: project.appId, restartApp: false, title: inspectorTitle});
-    setRecording(undefined);setInspector(value);setLiveScreen(true);setScreenFrame(undefined); setInspectorElementId(value.candidates[0]?.elementId ?? ''); return value;
+    setRecording(undefined);acceptInspector(value);setLiveScreen(true);setScreenFrame(undefined);setInspectorCloseFailureId(undefined);setInspectorElementId(value.candidates[0]?.elementId ?? ''); return value;
   });
   const inspectAct = (command: any) => run('执行并录制', async () => {
     const value = await call<any>('inspector.act', {sessionId: inspector.sessionId, command});
-    setInspector(value);
+    acceptInspector(value);
     setInspectorElementId(current => value.candidates.some((candidate: any) => candidate.elementId === current) ? current : (value.candidates[0]?.elementId ?? ''));
     return value;
   });
   const observeInspector = () => run('刷新观察', async () => {
-    const value = await call<any>('inspector.observe', {sessionId: inspector.sessionId, screenshot: true, tree: true}); setInspector(value); return value;
+    const value = await call<any>('inspector.observe', {sessionId: inspector.sessionId, screenshot: false, tree: true}); acceptInspector(value); return value;
   });
   const closeInspector = () => run('关闭检查器', async () => {
-    const value = await call<any>('inspector.close', {sessionId: inspector.sessionId}); setRecording(value.recording);setInspector(undefined);setScreenFrame(undefined); setInspectorElementId(''); return value;
+    const sessionId=inspector.sessionId;setInspectorClosePendingId(sessionId);setInspectorCloseFailureId(current=>current===sessionId?undefined:current);setLiveScreen(false);
+    try{
+      const value=await preview.current!.closeSession(sessionId,()=>call<any>('inspector.close',{sessionId}));
+      setRecording(value.recording);setInspector(undefined);setScreenFrame(undefined);setInspectorElementId('');return value;
+    }catch(error){setInspectorCloseFailureId(sessionId);throw error;}
+    finally{setInspectorClosePendingId(current=>current===sessionId?undefined:current);}
   });
-  const setScreenPaused=async(paused:boolean)=>{if(!inspector)return;try{await call('debug.screen',{sessionId:inspector.sessionId,action:paused?'pause':'resume'});setLiveScreen(!paused);if(paused)setScreenFrame(undefined);}catch(error){setScreenError(error instanceof Error?error.message:String(error));}};
+  const setScreenPaused=(paused:boolean)=>{if(!inspector)return;setLiveScreen(!paused);void preview.current!.configure(inspector.sessionId,!paused&&tab==='inspect');};
   const currentRecording=inspector??recording;
   const downloadRecording=()=>{if(!currentRecording)return;const blob=new Blob([currentRecording.generatedCode],{type:'text/plain'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`${currentRecording.recordingId??currentRecording.id}.vela.ts`;link.click();setTimeout(()=>URL.revokeObjectURL(url),0);};
   const runRecording=()=>run('运行录制用例',()=>call('recording.run',{id:recording.id,deviceId:projectDeviceId,project:ProjectInputSchema.parse(project)}),'run');
@@ -156,6 +165,9 @@ function App() {
   const exportSelectedReport=()=>run('导出报告',()=>call('report.export',{id:(output?.value as any)?.id,directory:exportDirectory}));
   const showReport=async(id:string)=>{await run('读取报告',async()=>{const report=await call('report.get',{id});setOutput({kind:'report',value:report});setTab('reports');return report;});};
   const selectedCandidate = inspector?.candidates.find((candidate: any) => candidate.elementId === inspectorElementId);
+  const inspectorOwner=workspace?.debugSessions.find(session=>session.id===inspector?.sessionId);
+  const pendingInspectorBatch=inspectorOwner?.pendingBatch;
+  const inspectorActionsBlocked=Boolean(busy||inspectorClosePending||inspectorCloseFailed||inspector?.requiresObservation||inspectorOwner?.outcomeUnknown||pendingInspectorBatch);
   const tabTitle = {overview:'测试总览',plan:'设计可执行方案',explore:'VelaWright 智能探索',inspect:'检查器与代码生成',run:'运行与证据',reports:'测试报告'}[tab];
 
   return <div className="shell">
@@ -239,7 +251,7 @@ function App() {
       {tab === 'inspect' && <div className="two-col inspector-layout">
         <section className="panel form"><div className="panel-title"><h2>实时检查器</h2><span>元素 ID 只绑定当前观察，生成代码使用稳定 Locator</span></div>
           {!inspector && <>
-            {workspace?.debugSessions.filter(session=>session.mode==='inspector').map(session=><button className="secondary" key={session.id} onClick={()=>run('恢复检查器',async()=>{const state=await call('inspector.observe',{sessionId:session.id});setInspector(state);return state;})}>继续 {session.appId} 的录制</button>)}
+            {workspace?.debugSessions.filter(session=>session.mode==='inspector').map(session=><button className="secondary" key={session.id} onClick={()=>run('恢复检查器',async()=>{const state=await call('inspector.observe',{sessionId:session.id});acceptInspector(state);return state;})}>继续 {session.appId} 的录制</button>)}
             <label>设备<select value={projectDeviceId} onChange={event => setDeviceId(event.target.value)}><option value="">请选择同平台设备</option>{projectDevices.map(device => <option key={device.id} value={device.id}>{device.name} · {device.platform}</option>)}</select></label>
             <label>App ID<input value={project.appId} onChange={event => setProject({...project, appId: event.target.value})}/></label>
             <label>测试标题<input value={inspectorTitle} onChange={event => setInspectorTitle(event.target.value)}/></label>
@@ -247,22 +259,26 @@ function App() {
           </>}
           {inspector && <>
             {inspector.requiresObservation && <div className="notice">动作已经完成，但后续观察失败。刷新观察后才能继续操作。</div>}
-            <div className="screen-toolbar"><strong>设备实时屏幕</strong><span>{screenFrame?.source??'按当前平台能力连接'}{screenFrame?.droppedFrames?` · 跳帧 ${screenFrame.droppedFrames}`:''}</span><button className="secondary" onClick={()=>setScreenPaused(liveScreen)}>{liveScreen?'暂停':'恢复'}</button></div>
+            {pendingInspectorBatch&&<div className="notice">批次仍持有设备，等待在途操作结束。已发出 {pendingInspectorBatch.dispatchedSteps}，已结束 {pendingInspectorBatch.settledSteps}，已录制 {pendingInspectorBatch.recordedSteps}。请等待后核对已完成步骤。</div>}
+            {inspectorOwner?.outcomeUnknown&&<div className="notice">上次动作结果未知，请核对设备并关闭此会话，避免重复执行。</div>}
+            {inspectorCloseFailed&&<div className="notice">关闭未完成，预览保持暂停。请重试关闭以完成资源清理。</div>}
+            <div className="screen-toolbar"><strong>设备实时屏幕</strong><span>{screenFrame?.source??'按当前平台能力连接'}{screenFrame?.droppedFrames?` · 跳帧 ${screenFrame.droppedFrames}`:''}</span><button className="secondary" disabled={inspectorClosePending||inspectorCloseFailed} onClick={()=>setScreenPaused(liveScreen)}>{liveScreen?'暂停':'恢复'}</button></div>
             {screenError&&<div className="notice">实时画面暂不可用：{screenError}。语义检查器仍可继续。</div>}
-            {(screenFrame?.frame||inspector.observation.screenshot)&&<div className="live-screen"><img className="inspector-shot" src={`data:${screenFrame?.frame?.mimeType??'image/png'};base64,${screenFrame?.frame?.screenshot??inspector.observation.screenshot}`} alt="当前设备屏幕"/>{screenFrame?.frame&&<svg className="screen-gestures" viewBox={`0 0 ${screenFrame.frame.viewport.width} ${screenFrame.frame.viewport.height}`} preserveAspectRatio="none" aria-hidden="true">{screenFrame.events?.filter((event:any)=>Date.now()-Date.parse(event.at)<1800).map((event:any)=>event.kind==='tap'?<circle key={event.id} className="screen-tap" cx={event.point.x} cy={event.point.y} r="12"/>:<g key={event.id} className="screen-drag"><line x1={event.from.x} y1={event.from.y} x2={event.to.x} y2={event.to.y}/><circle cx={event.to.x} cy={event.to.y} r="9"/></g>)}</svg>}</div>}
+            {!liveScreen&&<div className="empty">实时屏幕已暂停，画面已清除。</div>}
+            {liveScreen&&screenFrame?.frame&&<div className="live-screen"><img className="inspector-shot" src={`data:${screenFrame.frame.mimeType};base64,${screenFrame.frame.screenshot}`} alt="当前设备屏幕"/>{screenFrame?.frame&&<svg className="screen-gestures" viewBox={`0 0 ${screenFrame.frame.viewport.width} ${screenFrame.frame.viewport.height}`} preserveAspectRatio="none" aria-hidden="true">{screenFrame.events?.filter((event:any)=>Date.now()-Date.parse(event.at)<1800).map((event:any)=>event.kind==='tap'?<circle key={event.id} className="screen-tap" cx={event.point.x} cy={event.point.y} r="12"/>:<g key={event.id} className="screen-drag"><line x1={event.from.x} y1={event.from.y} x2={event.to.x} y2={event.to.y}/><circle cx={event.to.x} cy={event.to.y} r="9"/></g>)}</svg>}</div>}
             <label>语义元素<select value={inspectorElementId} onChange={event => setInspectorElementId(event.target.value)}>{inspector.candidates.map((candidate: any) => <option key={candidate.elementId} value={candidate.elementId}>{candidate.role ?? candidate.className} · {candidate.text || candidate.description || candidate.resourceId || candidate.elementId}</option>)}</select></label>
             {selectedCandidate && <div className="candidate-meta"><b>{selectedCandidate.locatorCode}</b><span>{selectedCandidate.elementId} · [{selectedCandidate.bounds.join(', ')}]</span></div>}
             <label>输入或明确预期文本<input value={inspectorText} onChange={event => setInspectorText(event.target.value)}/></label>
             <div className="inline-actions">
-              <button className="secondary" disabled={inspector.requiresObservation || !selectedCandidate} onClick={() => inspectAct({type:'tap', elementId:inspectorElementId})}>点击</button>
-              <button className="secondary" disabled={inspector.requiresObservation || !selectedCandidate} onClick={() => inspectAct({type:'fill', elementId:inspectorElementId, text:inspectorText})}>输入</button>
-              <button className="secondary" disabled={inspector.requiresObservation || !selectedCandidate} onClick={() => inspectAct({type:'expect_visible', elementId:inspectorElementId, visible:true})}>断言可见</button>
-              <button className="secondary" disabled={inspector.requiresObservation || !selectedCandidate || !inspectorText} onClick={() => inspectAct({type:'expect_text', elementId:inspectorElementId, text:inspectorText})}>断言文本</button>
-              <button className="secondary" disabled={inspector.requiresObservation} onClick={() => inspectAct({type:'back'})}>返回</button>
-              <button className="secondary" disabled={inspector.requiresObservation} onClick={() => inspectAct({type:'swipe', direction:'up'})}>上滑</button>
-              <button className="secondary" onClick={observeInspector}>刷新观察</button>
+              <button className="secondary" disabled={inspectorActionsBlocked || !selectedCandidate} onClick={() => inspectAct({type:'tap', elementId:inspectorElementId})}>点击</button>
+              <button className="secondary" disabled={inspectorActionsBlocked || !selectedCandidate} onClick={() => inspectAct({type:'fill', elementId:inspectorElementId, text:inspectorText})}>输入</button>
+              <button className="secondary" disabled={inspectorActionsBlocked || !selectedCandidate} onClick={() => inspectAct({type:'expect_visible', elementId:inspectorElementId, visible:true})}>断言可见</button>
+              <button className="secondary" disabled={inspectorActionsBlocked || !selectedCandidate || !inspectorText} onClick={() => inspectAct({type:'expect_text', elementId:inspectorElementId, text:inspectorText})}>断言文本</button>
+              <button className="secondary" disabled={inspectorActionsBlocked} onClick={() => inspectAct({type:'back'})}>返回</button>
+              <button className="secondary" disabled={inspectorActionsBlocked} onClick={() => inspectAct({type:'swipe', direction:'up'})}>上滑</button>
+              <button className="secondary" disabled={Boolean(busy)||inspectorClosePending||inspectorCloseFailed} onClick={observeInspector}>刷新观察</button>
             </div>
-            <div className="actions"><button onClick={closeInspector}>完成并关闭</button></div>
+            <div className="actions"><button disabled={Boolean(busy)||inspectorClosePending} onClick={closeInspector}>{inspectorCloseFailed?'重试关闭':'完成并关闭'}</button></div>
           </>}
         </section>
         <section className="panel form"><div className="panel-title"><h2>录制成果</h2><span>{currentRecording?.recordedSteps ?? 0} 个已确认步骤 · 自动保存</span></div>

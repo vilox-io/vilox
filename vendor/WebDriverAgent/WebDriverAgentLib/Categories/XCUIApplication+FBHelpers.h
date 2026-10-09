@@ -16,6 +16,14 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/** Resolve editable raw content from same-instance standard/custom/standard
+ * evidence. Standard snapshots establish true emptiness; custom snapshots
+ * provide complete nonempty content. NO means the pair cannot prove a value. */
+FOUNDATION_EXPORT BOOL FBVelaCanonicalRawValue(id<FBXCElementSnapshot> before,
+                                             id<FBXCElementSnapshot> custom,
+                                             id<FBXCElementSnapshot> after,
+                                             id _Nullable * _Nonnull value);
+
 @interface XCUIApplication (FBHelpers)
 
 /**

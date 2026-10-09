@@ -415,6 +415,42 @@ func TestClientScenarioScopeTagsRealProxyTraffic(t *testing.T) {
 	}
 }
 
+func TestScopeRegistrationResetsItsPriorUnregisteredTraffic(t *testing.T) {
+	s, client := testService(t)
+	if err := s.Activate(Scene{ProfileID: "core", ID: "shared-scene", Rules: []Rule{{ID: "item", Host: "fixture.invalid", Path: "/item", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"ok":true}`), Status: 200}}}); err != nil {
+		t.Fatal(err)
+	}
+	other := "192.168.1.7"
+	if err := s.SetClientScenario(other, "ios-scene"); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 257; i++ {
+		response, err := client.Get("http://fixture.invalid/item")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, response.Body)
+		_ = response.Body.Close()
+	}
+	before, _ := s.SnapshotForClient(other, true)
+	if before["observedRequestsComplete"].(bool) || before["unattributedFlows"] != 257 {
+		t.Fatalf("unregistered requests were hidden: %#v", before)
+	}
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(blocked, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.archiveDir = blocked
+	s.recordInterceptionFailure("fixture.invalid:443", "handshake_failed", "127.0.0.1")
+	if err := s.SetClientScenario("127.0.0.1", "new-run"); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := s.SnapshotForClient(other, true)
+	if !after["observedRequestsComplete"].(bool) || after["unattributedFlows"] != 0 || after["droppedInterceptionFailures"] != 0 || after["archiveError"] != "" {
+		t.Fatalf("first registration retained prior evictions or failures: %#v", after)
+	}
+}
+
 func TestOneListenerServesTwoClientScopesAtTheSameTime(t *testing.T) {
 	var lanIP string
 	interfaces, err := net.Interfaces()

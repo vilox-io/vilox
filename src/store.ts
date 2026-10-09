@@ -3,6 +3,7 @@ import {chmod,lstat,mkdir,realpath,readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {bytesHash, canonical, digest, id, parseExactJSON, stringifyExactJSON} from '@vela/wright';
 import type {RunEvent} from '@vela/wright';
+import {ArtifactPathSchema,isArtifactComponent} from './artifact-path.js';
 
 export {bytesHash, canonical, digest, id};
 const VELA_APPLICATION_ID=0x56454c41;
@@ -54,13 +55,26 @@ export class Store{
     this.db.prepare('DELETE FROM records WHERE kind=? AND key=?').run(kind,key);
   }
   async blob(ownerId:string,name:string,data:string|Uint8Array){
-    if(!/^[a-zA-Z0-9_.-]+$/.test(ownerId)||!/^[a-zA-Z0-9_.-]+$/.test(name))throw Error('Invalid artifact path');
-    const relative=`artifacts/${ownerId}/${name}`,target=this.file(relative),directory=path.dirname(target);await mkdir(directory,{recursive:true,mode:0o700});const [root,resolvedDirectory]=await Promise.all([realpath(this.root),realpath(directory)]);if(!resolvedDirectory.startsWith(root+path.sep))throw Error('Artifact directory is outside workspace');await writeFile(target,data,{mode:0o600,flag:'wx'});return relative;
+    if(!isArtifactComponent(ownerId)||!isArtifactComponent(name))throw Error('Invalid artifact path');
+    const relative=`artifacts/${ownerId}/${name}`;let directory=await realpath(this.root);
+    // Inspect each namespace directory before creating descendants. A symlink
+    // into other private state must not cause even a directory write there.
+    for(const part of ['artifacts',ownerId]){
+      directory=path.join(directory,part);
+      try{await mkdir(directory,{mode:0o700});}catch(error:any){if(error.code!=='EEXIST')throw error;}
+      const info=await lstat(directory);
+      if(!info.isDirectory()||info.isSymbolicLink()||await realpath(directory)!==directory)throw Error('Artifact directory is not an owned canonical namespace');
+    }
+    await writeFile(path.join(directory,name),data,{mode:0o600,flag:'wx'});return relative;
   }
   async ownedArtifact(relative:string){
-    if(!/^artifacts\/[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(relative))throw Error('Invalid artifact path');
-    const target=this.file(...relative.split('/')),[root,resolved]=await Promise.all([realpath(this.root),realpath(target)]),info=await lstat(target);
-    if(!info.isFile()||info.isSymbolicLink()||!resolved.startsWith(root+path.sep))throw Error('Artifact is not an owned regular file');
+    ArtifactPathSchema.parse(relative);const parts=relative.split('/');let directory=await realpath(this.root);
+    for(const part of parts.slice(0,-1)){
+      directory=path.join(directory,part);const info=await lstat(directory);
+      if(!info.isDirectory()||info.isSymbolicLink())throw Error('Artifact directory is not an owned canonical namespace');
+    }
+    const target=path.join(directory,parts.at(-1)!),[resolved,info]=await Promise.all([realpath(target),lstat(target)]);
+    if(!info.isFile()||info.isSymbolicLink()||resolved!==target)throw Error('Artifact is not an owned regular file');
     return{path:resolved,size:info.size};
   }
   async readArtifact(relative:string){return readFile((await this.ownedArtifact(relative)).path);}

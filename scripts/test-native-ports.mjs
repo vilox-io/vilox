@@ -14,7 +14,7 @@ const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{ty
 const targets=acceptanceTargets(values);
 const harmonyFrames=process.env.VELA_HARMONY_SCREEN_RUNNER?{source:'harmony-testkit-screen',mode:'continuous'}:{source:'harmony-uitest-snapshot',mode:'snapshot'};
 process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');
-process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
+
 const parent=path.resolve(values.output??path.join(root,'output/native-ports'));await mkdir(parent,{recursive:true});
 const output=await mkdtemp(path.join(parent,'run-')),tests=path.join(output,'tests');await mkdir(tests);
 const store=new Store(path.join(output,'workspace'));

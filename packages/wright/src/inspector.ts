@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import type {Action,Element,Observation} from '@vela/device/protocol';
-import {suggestLocator,LocatorSchema,type LocatorExpression} from './locator.js';
+import {suggestLocator,locateObservation,LocatorSchema,type LocatorExpression} from './locator.js';
 
 const ElementCommandBase={elementId:z.string().min(1)};
 export const InspectorCommandSchema=z.discriminatedUnion('type',[
@@ -91,7 +91,16 @@ export interface CompiledInspectorCommand {
   element?:Element;
 }
 
-function selected(command:Extract<InspectorCommand,{elementId:string}>,observation:Observation){
+function selected(command:Extract<InspectorCommand,{elementId:string}>,observation:Observation,selector?:LocatorExpression){
+  if(selector){
+    const locator=LocatorSchema.parse(selector);
+    if(observation.treeErrorCode)throw new Error('Inspector UI tree is unavailable');
+    const matches=locateObservation(observation,locator);
+    if(matches.length>1)throw new Error('Inspector selector is ambiguous');
+    const element=matches[0];
+    if(!element&&!(command.type==='expect_visible'&&!command.visible&&observation.treeComplete===true))throw new Error('Inspector selector requires an observed target; absence needs a complete tree and a hidden expectation');
+    return{element,locator,code:locatorCode(locator)};
+  }
   const element=observation.elements.find(candidate=>candidate.id===command.elementId);
   if(!element)throw new Error(`Element ${command.elementId} is not part of observation ${observation.id}`);
   const locator=suggestLocator(element,observation.elements);
@@ -99,15 +108,15 @@ function selected(command:Extract<InspectorCommand,{elementId:string}>,observati
   return{element,locator,code:locatorCode(locator)};
 }
 
-export function compileInspectorCommand(input:unknown,observation:Observation):CompiledInspectorCommand{
+export function compileInspectorCommand(input:unknown,observation:Observation,options:{selector?:LocatorExpression}={}):CompiledInspectorCommand{
   const command=InspectorCommandSchema.parse(input);
   if('elementId'in command){
-    const target=selected(command,observation),base={locator:target.locator,element:target.element};
+    const target=selected(command,observation,options.selector),base={locator:target.locator,element:target.element};
     switch(command.type){
-      case'tap':return{...base,kind:'action',code:`await ${target.code}.tap();`,action:{type:'tap',observationId:observation.id,elementId:command.elementId}};
-      case'double_tap':return{...base,kind:'action',code:`await ${target.code}.doubleTap();`,action:{type:'double_tap',observationId:observation.id,elementId:command.elementId}};
-      case'long_press':return{...base,kind:'action',code:`await ${target.code}.longPress({durationMs:${command.durationMs}});`,action:{type:'long_press',observationId:observation.id,elementId:command.elementId,durationMs:command.durationMs}};
-      case'fill':return{...base,kind:'action',code:`await ${target.code}.fill(${literal(command.text)});`,action:{type:'fill',observationId:observation.id,elementId:command.elementId,text:command.text}};
+      case'tap':return{...base,kind:'action',code:`await ${target.code}.tap();`,action:{type:'tap',observationId:observation.id,elementId:target.element!.id}};
+      case'double_tap':return{...base,kind:'action',code:`await ${target.code}.doubleTap();`,action:{type:'double_tap',observationId:observation.id,elementId:target.element!.id}};
+      case'long_press':return{...base,kind:'action',code:`await ${target.code}.longPress({durationMs:${command.durationMs}});`,action:{type:'long_press',observationId:observation.id,elementId:target.element!.id,durationMs:command.durationMs}};
+      case'fill':return{...base,kind:'action',code:`await ${target.code}.fill(${literal(command.text)});`,action:{type:'fill',observationId:observation.id,elementId:target.element!.id,text:command.text}};
       case'expect_visible':return{...base,kind:'expectation',code:`await expect(${target.code})${command.visible?'':'.not'}.toBeVisible();`};
       case'expect_enabled':return{...base,kind:'expectation',code:`await expect(${target.code})${command.enabled?'':'.not'}.toBeEnabled();`};
       case'expect_checked':return{...base,kind:'expectation',code:`await expect(${target.code})${command.checked?'':'.not'}.toBeChecked();`};

@@ -18,7 +18,7 @@ const preparation=values.environment?JSON.parse(await readFile(path.resolve(valu
 if(preparation||values['reset-demo'])assert.ok(targets.every(t=>t.kind==='simulator'),'Environment/reset acceptance is simulator-only');
 const model=values['model-config']?ModelConfigSchema.parse(JSON.parse(await readFile(path.resolve(values['model-config']),'utf8'))):undefined;
 if(model)assert.ok(process.env[model.apiKeyEnv],'Configured model credential environment variable is missing');
-process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
+process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');
 const parent=path.resolve(values.output??path.join(root,'output/foundation-devices'));await mkdir(parent,{recursive:true});
 const output=await mkdtemp(path.join(parent,'run-')),store=new Store(path.join(output,'workspace')),service=new Service(store,{profilePlugins:[]});await service.init();
 const evidence={output,targets,buildId:await runtimeIdentity(),phases:[],model:model?{provider:model.provider,model:model.model}:undefined};

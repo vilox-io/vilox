@@ -42,6 +42,7 @@ class FakeDriver implements Driver {
   async act(action: Action) { this.actions.push(action); }
   async close() { this.closed = true; }
   async appIdentity(appId: string) { return {appId, source: 'fixture',contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}}; }
+  async runtimeContext():Promise<Record<string,unknown>> {return{os:'android-fixture',display:'100x200',density:'fixture-density',theme:'fixture-light',font:'1.0',locale:'fixture-en',appLocale:'system'};}
   createRecording(){return{start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})};}
 }
 class FakeDevices implements DeviceAllocator {
@@ -116,6 +117,15 @@ await test('Wright agent steps replay a clean semantic trace with zero model cal
     const events=await store.events(second.attemptId);assert.equal(events.some(event=>event.type==='model_call_started'),false);assert.equal(events.some(event=>event.type==='agent_replay_completed'),true);
     class ChangedStartDriver extends FakeDriver{override async observe(){const value=observation();value.elements[0]!.text='Changed start';return value;}}
     const changedModel=new ScriptedModel(),changed=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(new ChangedStartDriver()),model:changedModel,environmentSignature:'fixture-engine'}).run(spec('run_agent_changed_start'),project,plan);assert.equal(changed.verdict,'passed');assert.equal(changedModel.calls,2);assert.ok((await store.events(changed.attemptId)).some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='start_observation_changed'));
+    class ChangedContextDriver extends FakeDriver{override async runtimeContext(){return{...await super.runtimeContext(),locale:'fixture-fr'};}}
+    const nativeModel=new ScriptedModel(),native=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(new ChangedContextDriver()),model:nativeModel,environmentSignature:'fixture-engine'}).run(spec('run_agent_changed_context'),project,plan);assert.equal(native.verdict,'passed');assert.equal(nativeModel.calls,2);assert.ok((await store.events(native.attemptId)).some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='environment_changed'));
+    class UnknownContextDriver extends FakeDriver{override async runtimeContext(){return{...await super.runtimeContext(),locale:null};}}
+    class FailedContextDriver extends FakeDriver{reads=0;override async runtimeContext():Promise<Record<string,unknown>>{this.reads++;throw Error('Native context read failed');}}
+    for(const [name,unknown] of [['unknown',new UnknownContextDriver()],['failed',new FailedContextDriver()]] as const){
+      const refused=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(unknown),model:replayModel,environmentSignature:'fixture-engine'}).run({...spec('run_agent_'+name+'_context'),agentCache:'strict'},project,plan);assert.equal(refused.verdict,'blocked');assert.equal(unknown.actions.length,0);const events=await store.events(refused.attemptId);assert.ok(events.some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='environment_identity_unavailable'));if(unknown instanceof FailedContextDriver){assert.equal(unknown.reads,1);assert.ok(events.some(event=>event.type==='runtime_context_unavailable'&&(event.data as any).reason==='native_read_failed'));}
+    }
+    const absent=new FakeDriver();Object.defineProperty(absent,'runtimeContext',{value:undefined});const missing=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(absent),model:replayModel,environmentSignature:'fixture-engine'}).run({...spec('run_agent_missing_context'),agentCache:'strict'},project,plan);assert.equal(missing.verdict,'blocked');assert.equal(absent.actions.length,0);
+    const before=(await store.keys('action-traces')).length,noCacheModel=new ScriptedModel(),withoutIdentity=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(new FailedContextDriver()),model:noCacheModel,environmentSignature:'fixture-engine'}).run(spec('run_agent_uncacheable'),project,plan);assert.equal(withoutIdentity.verdict,'passed');assert.equal(noCacheModel.calls,2);assert.equal((await store.keys('action-traces')).length,before);
   }finally{store.close();await rm(root,{recursive:true,force:true});}
 });
 

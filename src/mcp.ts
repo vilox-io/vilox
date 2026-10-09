@@ -10,12 +10,13 @@ import {applicationOperations} from '@vela/device/integration';
 import {mcpResult} from './mcp-output.js';
 import {connectWorkspace} from './workspace-connection.js';
 import type {RemoteWorkspaceOptions} from './remote-workspace.js';
+import {productVersion} from './version.js';
 
 const RunInput=RunInputSchema.shape;
 
 export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
   const connection = await connectWorkspace(root,remote);
-  const server = new McpServer({name: 'vela-runtime', version: '1.0.0'});
+  const server = new McpServer({name: 'vela-runtime', version: productVersion});
   let closing: Promise<void> | undefined;
   const close = () => closing ??= connection.close();
   server.server.onclose = () => { void close(); };
@@ -120,7 +121,7 @@ export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
     return connection.call('debug.close', {sessionId: input.sessionId});
   }, {openWorld: true});
   tool('vela_screen','Open or poll the memory-only live screen for an existing Vela debug/Inspector session. Continuous platform streams do not add XML reads; snapshot-only sources remain serialized with device actions. Pause clears retained pixels.',{
-    sessionId:z.string().min(1),action:z.enum(['start','frame','pause','resume','stop']),afterSequence:z.number().int().nonnegative().optional(),lastEventId:z.number().int().nonnegative().optional(),timeoutMs:z.number().int().min(100).max(10000).optional(),
+    sessionId:z.string().min(1),action:z.enum(['start','frame','pause','resume','stop']),streamId:z.string().min(1).optional(),afterSequence:z.number().int().nonnegative().optional(),lastEventId:z.number().int().nonnegative().optional(),timeoutMs:z.number().int().min(100).max(10000).optional(),
   },input=>connection.call('debug.screen',input),{readOnly:true});
 
   try {

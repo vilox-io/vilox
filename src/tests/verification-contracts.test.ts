@@ -172,12 +172,18 @@ await test('screenshot auto-wait retains differing samples without relaxing the 
   const executor=new CaseExecutor(driver,new EvidenceCollector(store,'wait'),new VerdictEngine(profile),spec,undefined,undefined,project,profile,undefined,async(_case,runtime)=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:1000},soft:false});});
   const result=await executor.execute(CaseSchema.parse({id:'case',title:'Wait for native pixels',goal:'Wait for native pixels',mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}));assert.equal(result.verdict,'passed');
   const data=(await store.events('wait')).find(event=>event.type==='screenshot_comparison')!.data as any;assert.equal(data.samples.length,2);assert.equal(data.samples[0].passed,false);assert.equal(data.samples[1].passed,true);
-  reads=0;
-  const slow={...driver,observe:async()=>{if(++reads>=2)await new Promise(resolve=>setTimeout(resolve,40));return observation({screenshot:baseline.toString('base64')});}} as Driver;
-  const late=new CaseExecutor(slow,new EvidenceCollector(store,'late'),new VerdictEngine(profile),spec,undefined,undefined,project,profile,undefined,async(_case,runtime)=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:10},soft:false});});
-  const lateResult=await late.execute(CaseSchema.parse({id:'late',title:'Late pixels',goal:'Reject late matching capture',mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}));
-  assert.equal(lateResult.verdict,'inconclusive');const lateData=(await store.events('late')).find(event=>event.type==='screenshot_comparison')!.data as any;
-  assert.equal(lateData.samples.length,1);assert.equal(lateData.samples[0].matched,true);assert.equal(lateData.samples[0].withinBudget,false);assert.equal(lateData.passed,false);
+  reads=0;let sampleStarted!:()=>void,settleSample!:()=>void,sampleSettled=false;
+  const started=new Promise<void>(resolve=>{sampleStarted=resolve;}),native=new Promise<void>(resolve=>{settleSample=resolve;});
+  const slow={...driver,observe:async()=>{if(++reads>=2){sampleStarted();await native;sampleSettled=true;}return observation({screenshot:baseline.toString('base64')});}} as Driver;
+  const late=new CaseExecutor(slow,new EvidenceCollector(store,'late'),new VerdictEngine(profile),spec,undefined,undefined,project,profile,undefined,async(_case,runtime)=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:100},soft:false});});
+  const lateExecution=late.execute(CaseSchema.parse({id:'late',title:'Late pixels',goal:'Reject late matching capture',mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}));
+  await Promise.race([started,lateExecution.then(result=>{throw new Error('No screenshot acquisition: '+JSON.stringify(result));})]);
+  try{
+   const lateResult=await lateExecution;
+   assert.equal(lateResult.verdict,'inconclusive');const lateData=(await store.events('late')).find(event=>event.type==='screenshot_comparison')!.data as any;
+   assert.equal(sampleSettled,false);assert.equal(lateData.samples.length,1);assert.equal(lateData.samples[0].observationId,undefined);assert.equal(lateData.samples[0].matched,undefined);assert.equal(lateData.samples[0].withinBudget,false);assert.equal(lateData.samples[0].code,'TIMEOUT');assert.equal(lateData.passed,false);assert.match(lateResult.checks[0]!.reason,/deadline/);
+  }finally{settleSample();await new Promise(resolve=>setImmediate(resolve));}
+  assert.equal(sampleSettled,true);
   reads=0;
   const single=new CaseExecutor(slow,new EvidenceCollector(store,'single'),new VerdictEngine(profile),spec,undefined,undefined,project,profile,undefined,async(_case,runtime)=>{await runtime.screenshot!({name:'baseline',baseline:baseline.toString('base64'),sha256:hash(baseline),options:{pixelThreshold:0,masks:[],timeoutMs:0},soft:false});});
   assert.equal((await single.execute(CaseSchema.parse({id:'single',title:'Single capture',goal:'One fresh capture without polling',mode:'code',source:{file:'test.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}))).verdict,'passed');assert.equal(reads,2);

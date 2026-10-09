@@ -12,6 +12,11 @@ export class GoTrafficProvider implements TrafficProvider {
   private readonly worker?: NetworkWorker;
   private shared?:SharedNetworkLease;
   private started=false;
+  private readonly token?:string;
+  private starting?:Promise<void>;
+  private closing?:Promise<void>;
+  private closeRequested=false;
+  private closed=false;
   private readonly archived=new Map<string,string>();
   private lease?: AndroidProxyLease;
   private tunnel?:{address:string;close():Promise<void>};
@@ -28,29 +33,37 @@ export class GoTrafficProvider implements TrafficProvider {
     if(!route&&device.platform!=='android')throw new Error('This platform needs an explicit App proxy route');
     if(route?.devicePort&&(route.host!=='127.0.0.1'||!driver.openTunnel))throw new Error('Device reverse routing requires an Android/Harmony loopback proxy');
     if(route?.clientIp&&(!scenario||!sharedPool))throw new Error('clientIp requires an immutable Scenario and the owning shared Network Runtime');
-    const token=route?.tokenEnv?process.env[route.tokenEnv]:undefined;if(route?.tokenEnv&&(!token||token.length<32||token.length>512||!/^[\x21-\x7e]+$/.test(token)))throw new Error('Proxy credential must contain 32-512 printable ASCII characters');
-    if(!(sharedPool&&route?.clientIp))this.worker = new NetworkWorker(store as Store, attemptId,{deviceId:device.id,...(route?{proxy:{host:route.host,port:route.port,token}}:{})});
+    const token=route?.tokenEnv?process.env[route.tokenEnv]:undefined;if(route?.tokenEnv&&(!token||token.length<32||token.length>512||!/^[\x21-\x7e]+$/.test(token)))throw new Error('Proxy credential must contain 32-512 printable ASCII characters');this.token=token;
+    if(!(sharedPool&&route?.clientIp))this.worker = new NetworkWorker(store as Store, attemptId,{deviceId:device.id,...(route?{proxy:{host:route.host,port:route.port,token,allowedClients:route.allowedClients}}:{})});
   }
-  async start() {
-    if(this.started)return;
+  start():Promise<void> {
+    if(this.closeRequested)return Promise.reject(new Error('Traffic provider is closing or closed'));
+    if(this.started)return Promise.resolve();
+    if(this.starting)return this.starting;
+    const pending=this.open();this.starting=pending;
+    void pending.then(()=>{if(this.starting===pending)this.starting=undefined;},()=>{if(this.starting===pending)this.starting=undefined;});
+    return pending;
+  }
+  private async open() {
     const protocolProfile=this.project.profileId??'core';
-    const route=this.project.networkRoute,token=route?.tokenEnv?process.env[route.tokenEnv]:undefined;
+    const route=this.project.networkRoute,token=this.token;
     if(this.sharedPool&&route?.clientIp){
-      if(!token)throw new Error('Shared LAN proxy credential is unavailable');
       this.shared=this.sharedPool.reserve({attemptId:this.attemptId,deviceId:this.device.id,project:this.project,scenario:this.scenario,token});
-      await this.store.put('traffic-cleanup',this.attemptId,{id:this.attemptId,deviceId:this.device.id,clientIp:route.clientIp,ownerPid:process.pid,workerId:this.shared.workerId,shared:true});
-      let info:{proxy:string};try{info=await this.shared.start();}catch(error){try{await this.shared.close();this.shared=undefined;}catch(cleanup){throw new AggregateError([error,cleanup],'Shared network startup failed and cleanup remains pending');}throw error;}
-      await this.store.event(this.attemptId,'proxy_attached',{deviceId:this.device.id,clientIp:route.clientIp,mode:route.mode,address:info.proxy,authenticated:true,sharedScenario:true,verified:'listener-client-scope-and-device-lease',scope:'Only flows from the registered TCP peer enter this run evidence'});
+      try{
+        await this.store.put('traffic-cleanup',this.attemptId,{id:this.attemptId,deviceId:this.device.id,clientIp:route.clientIp,ownerPid:process.pid,workerId:this.shared.workerId,shared:true});
+        const info=await this.shared.start();
+        await this.store.event(this.attemptId,'proxy_attached',{deviceId:this.device.id,clientIp:route.clientIp,mode:route.mode,address:info.proxy,authenticated:Boolean(token),allowedClients:route.allowedClients??[],authorization:token?route.allowedClients?'token-and-exact-peer':'token':'exact-peer',sharedScenario:true,verified:'listener-client-scope-and-device-lease',scope:'Only flows from the registered TCP peer enter this run evidence'});
+      }catch(error){try{await this.shared.close();this.shared=undefined;}catch(cleanup){throw new AggregateError([error,cleanup],'Shared network startup failed and cleanup remains pending');}throw error;}
       this.started=true;return;
     }
     await this.store.put('traffic-cleanup',this.attemptId,{id:this.attemptId,deviceId:this.device.id,ownerPid:process.pid,workerId:this.worker!.id});
-    if (this.scenario) await this.worker!.activate(this.scenario, protocolProfile, this.project.schemaPath);
-    else await this.worker!.capture(protocolProfile, this.project.schemaPath);
+    if (this.scenario) await this.worker!.activate(this.scenario, protocolProfile, this.project.schemaPath,this.project.schemaSnapshot?.hash);
+    else await this.worker!.capture(protocolProfile, this.project.schemaPath,this.project.schemaSnapshot?.hash);
     if (!this.worker!.info) throw new Error('Network worker did not publish a proxy address');
     if(this.project.networkRoute){
       const route=this.project.networkRoute;
       if(route.devicePort)this.tunnel=await this.driver.openTunnel!(route.port,route.devicePort);
-      await this.store.event(this.attemptId,'proxy_attached',{deviceId:this.device.id,mode:route.mode,address:this.tunnel?.address??this.worker!.info.proxy,authenticated:Boolean(route.tokenEnv),verified:'listener-and-owned-tunnel-only',scope:'The App must be explicitly configured to use this proxy; only captured requests are evidence'});
+      await this.store.event(this.attemptId,'proxy_attached',{deviceId:this.device.id,mode:route.mode,address:this.tunnel?.address??this.worker!.info.proxy,authenticated:Boolean(token),allowedClients:route.allowedClients??[],authorization:token?route.allowedClients?'token-and-exact-peer':'token':route.allowedClients?'exact-peer':'loopback',verified:'listener-and-owned-tunnel-only',scope:'The App must be explicitly configured to use this proxy; only captured requests are evidence'});
       this.started=true;return;
     }
     const lease = new AndroidProxyLease(this.store as Store, this.device, requireAndroidTransport(this.driver));
@@ -68,7 +81,15 @@ export class GoTrafficProvider implements TrafficProvider {
     catch{return{...value,archiveError:'scoped network evidence could not be persisted',observedRequestsComplete:false};}
   }
   async snapshot() { const value=await(this.shared?this.shared.snapshot():this.worker!.snapshot());return this.shared?this.archiveShared(value):value; }
-  async close() {
+  close():Promise<void> {
+    if(this.closed)return Promise.resolve();
+    this.closeRequested=true;
+    if(this.closing)return this.closing;
+    const pending=(async()=>{if(this.starting)try{await this.starting;}catch{}await this.cleanup();this.closed=true;})();this.closing=pending;
+    void pending.then(()=>{if(this.closing===pending)this.closing=undefined;},()=>{if(this.closing===pending)this.closing=undefined;});
+    return pending;
+  }
+  private async cleanup() {
     const errors: unknown[] = [];
     if(this.tunnel)try{await this.tunnel.close();this.tunnel=undefined;}catch(error){errors.push(error);}
     if (this.lease) {
@@ -81,4 +102,4 @@ export class GoTrafficProvider implements TrafficProvider {
 }
 
 /** Network routing belongs to the product composition, not to a UI Driver. */
-export function networkCapabilities(device:Device){return{available:device.status==='device',mock:device.status==='device',routes:device.platform==='android'?['system-proxy','app-proxy']:['app-proxy'],reverseTunnel:device.platform!=='ios',conditions:['App traffic must use the selected proxy','HTTPS requires certificate trust in the tested App; pinned TLS is not bypassed','LAN listeners require explicit credentials','A shared LAN listener requires one exact clientIp per device and filters evidence by the TCP peer','Observed traffic is not proof of App ownership']};}
+export function networkCapabilities(device:Device){return{available:device.status==='device',mock:device.status==='device',routes:device.platform==='android'?['system-proxy','app-proxy']:['app-proxy'],reverseTunnel:device.platform!=='ios',conditions:['App traffic must use the selected proxy','HTTPS requires certificate trust in the tested App; pinned TLS is not bypassed','LAN listeners require an explicit proxy credential or exact allowedClients; a configured token is always required','A shared LAN listener requires one exact clientIp per device and filters evidence by the TCP peer','Observed traffic is not proof of App ownership']};}

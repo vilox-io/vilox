@@ -4,13 +4,43 @@
 初审源码基线：`main@1972f238356675d9347410319f75940ae5fd8a6b`
 范围：产品定位、架构与代码组织、三端原生能力、测试语义、智能执行、回放、网络、用户流程及交付。
 输入：用户提供的 Opus 5.5 评审、五个方向的独立源码审查、主线程交叉核对和隔离复现。
-状态：**本轮方案的实现、确认缺陷修复、设备与用户旅程验收已收尾。247 项合同回归通过；三真机 UI、取消/复用和新局域网业务 Mock 已通过。真实模型的原完整轮次与针对性补验分别记录，未把它们改写成一次全绿运行。最终源码、产物及本地提交身份统一见[交付清单](../output/delivery-implementation/closeout.json)。**
+状态：**1.0.1 本地实现与交付验证收尾，基线为 `main@b88b8e622c96b39bf6f21eb1985cce267b101ac2`，同时复核 `e4d4080568f0837b461d91f70b71a3ef1cccc224`。本版本不能沿用旧版本“已收尾”的结论。进度与原始失败保存在 [1.0.1 验收记录](../output/release-1.0.1/progress.json)。下方 0 节的 247 项回归、三真机与局域网业务结果属于先前版本，原身份见[旧版交付清单](../output/delivery-implementation/closeout.json)。**
 
 **云设备不属于当前产品范围，不参与本轮竞争力评判，不列为缺口、待办或交付条件。**现有 DeviceHost 是连接使用者自有宿主的方式，不扩展为云设备采购、分配或厂商适配。
 
-## 0. 当前实施结果与交付验收
+## 当前 1.0.1 收尾状态（2026-10-08 17:10 PDT 快照）
 
-本节为当前状态入口。第 2—4 节保留 `1972f238` 初审时的事实、复现与结论，不能将其中的“未实现”或旧统计当成今天的源码状态；第 5—7、9 节保留已批准的设计与验收合同。**“实现关闭”表示触发路径已修复且有对应回归，不表示最终冻结版本的设备、模型和安装验收全部通过。**本轮修改基于 `main@1972f238`，对应本地提交 SHA、构建身份和最终产物哈希保存在交付清单中。
+**结论：已确认的执行、原生身份、观察、并发网络和交付合同缺陷已修复，主线程已读取最终 diff 及上下游并完成交叉复核；最终代码完整回归 358/358 通过。当前是本地 1.0.1 候选，最新三真机验收仍有明确人工门槛，不能写成全部正式交付。**两种桌面候选包及最终 iOS 用户旅程、万字输入已通过；本地版本提交与真实 GPT 最后一轮在收尾。连续工作窗口截至 **2026-10-08 17:46 PDT（2026-10-09 00:46:23 UTC）**；到达时间不是完成判据。[进度记录](../output/release-1.0.1/progress.json)保留原始失败与各版本身份。
+
+Device / Wright / Product 分层保留：Device 提供原生控制、观察与内容身份事实，Wright 负责 Locator、测试、智能执行与回放，Product 组合 Service、Network、CLI、MCP 和 Desktop。Bilibili 是可选业务扩展；没有增加旧逻辑兼容层或云设备。原生协议版本不匹配明确拒绝。
+
+| 范围 | 最新可核查证据 | 本次证明范围与剩余条件 |
+| --- | --- | --- |
+| 最终代码 | [358/358 完整回归](../output/release-1.0.1/checks/frozen-full-tests.log)、[TypeScript 构建](../output/release-1.0.1/checks/frozen-identity-build.log)、[Web 构建](../output/release-1.0.1/checks/frozen-identity-web.log)。类型、生成报告 schema、598 个依赖/8 个来源 pin 和三端归一 Locator 合同核对通过。 | 回归数量不代表任意 App 覆盖率或竞品追平。之前 350/351 的 [负载相关测试失败](../output/release-1.0.1/checks/final-full-tests.log)保留；一秒预算消耗在 Worker 启动，改用测试体真实 deadline/cooperative abort 后复验通过，产品 timeout 没有被放宽。 |
+| 发布资产身份 | [实际验证与耗时](../output/release-1.0.1/checks/native-assets-verification-performance.json)、[身份回归](../output/release-1.0.1/checks/native-identity-reviewed.log)。835 个文件、32.35 MB 全部核实际 size/hash、成员与读取漂移，约 116–139 ms。 | runtimeID 绑定实际发布字节；新清单和新原生产品改变身份，仅修改字节而未更新清单会拒绝；等价搬家不改变内容身份。不用 mtime 缓存跳过校验。 |
+| WDA 实际启动 | [42/42 Device 回归](../output/release-1.0.1/checks/wda-product-identity-reviewed.log)、[配对原生函数 32/32](../output/release-1.0.1/checks/ios-paired-values-foundation.log)。 | 安装和 XCTest 从经过完整校验的会话私有 Products 副本启动；transport 保留此次实际产物身份，后来换目录不重标旧进程。安装缓存使用完整 Bundle 摘要；实际模拟器与签名真机结果单列。 |
+| 原生上下文与回放 | [31/31 回归](../output/release-1.0.1/checks/runtime-context-reviewed.log)、[超时屏障](../output/release-1.0.1/checks/runtime-context-budget-reviewed.log)。 | Device 判定事实是否完整，Wright 在 prepare/环境完成后一次读取并记录，绑定回放 hash。缺失、未知或读取失败禁止缓存；有在途读取或预算结束时不派发后续动作。 |
+| 已执行设备旅程 | [run-ldA8XA](../output/release-1.0.1/available-journey/run-ldA8XA/acceptance.json)：iOS 模拟器＋鸿蒙真机 UI **24/24**、占位文字作为真实输入、导出、delta refs、取消诊断附件及取消后复用通过，清理全零。 | 明确是这两个 target，未冒充 Android/iPhone 真机最新产物证明。原生身份修正后的混合轮 [run-YutlMH](../output/release-1.0.1/available-journey/run-YutlMH/acceptance.json) iOS 12/12、鸿蒙 USB 离线 12 项 inconclusive；失败保留。随后单独 [iOS 最终旅程](../output/release-1.0.1/available-journey/run-8LgNot/acceptance.json) 功能 12/12、占位文字、导出、delta、取消及复用全部通过，清理零。 |
+| iOS 万字输入 | [run-5XqEHy](../output/release-1.0.1/long-input/run-5XqEHy/acceptance.json)：模拟器完整 10000 UTF-16 单位＋清空通过，26 intents / 26 native completed / unknown 0，清理全零。 | 配对标准/custom/标准全文通道已实测；重复非编辑滚动条不再破坏编辑器全文证明，重复编辑器仍拒绝。最终私有启动副本轮 [run-EyNMIr](../output/release-1.0.1/long-input/run-EyNMIr/acceptance.json) 再次完整输入和清空通过，26/26 native，unknown 0，清理全零。 |
+| 三真机与同 Mock 并发 | [run-S0pwJs](../output/release-1.0.1/device-acceptance/run-S0pwJs/acceptance.json) UI **36/36**，但整轮后续 delta failed；[run-Ccqy5c](../output/release-1.0.1/shared-lan/run-Ccqy5c/acceptance.json)三真机 UI＋网络 **3/3**、一 Worker、实际请求重叠 **1935 ms**、每 peer 独立证据、清理零。 | 均为各自记录的 runtime，不能拼成最新全量三真机通过。并发使用独立临时监听器，用户已有 8899 服务、Mock 和设备系统代理保持。 |
+| 仓库外安装 | [Core 最终代码消费](../output/release-1.0.1/checks/core-frozen-consumer.json)、[Bilibili 最终代码消费](../output/release-1.0.1/checks/bilibili-frozen-consumer.json)通过；版本均为 1.0.1。 | 同机仓库外、空 npm cache、公共 registry，包含 source collection、服务启动、Core 无模型规划和原生 setup 资源；不等于新机器或公开发布。 |
+| 浏览器与模型 | [真实 browser/native screen](../output/playwright/vela-1.0.1-ios/acceptance.json) start/pause/resume/close 通过，关闭后 console errors/warnings 0；[GPT 鸿蒙真机](../output/release-1.0.1/intelligence-gpt-harmony/run-ToqB9b/intelligence.json) **5/5**、false passes 0。 | Claude provider b 的 [实际失败](../output/release-1.0.1/checks/claude-harmony.log)与[独立 TLS 复核](../output/release-1.0.1/checks/claude-endpoint-recheck.log)均保留，不算模型能力失败或通过；未改凭据/绕过 TLS。 |
+| Desktop 交付 | [Core](../output/release-1.0.1/desktop/core-zmnp3f/delivery.json)、[Bilibili](../output/release-1.0.1/desktop/bilibili-6tCyMx/delivery.json) 均 candidate-verified：对应归档空缓存消费与包内启动/原生资源/Worker 5 项检查通过；[真实 Desktop GUI](../output/release-1.0.1/desktop/gui-oFyE9u/acceptance.json) 启动、保存项目、刷新重开、安全退出通过，console/page errors 0、自己的 owner 已释放。 | 同机本地候选，未生产签名/公证或公开发布。最初 GUI locator 的[测试脚本失败](../output/release-1.0.1/desktop/gui-4DIUhJ/acceptance.json)保留，修正下拉框定位后原条件补验通过。 |
+| Helper 与恢复 | [Helper 37 构建](../output/release-1.0.1/checks/helper37-build.log)、[Demo 10000 构建](../output/release-1.0.1/checks/android-demo10000-build.log)、[诊断状态](../output/release-1.0.1/checks/doctor-readiness-final.log)、[共享 owner 重试](../output/release-1.0.1/checks/network-owner-retry-reviewed.log)。 | 全输入长度受真实字段容量约束，派发前拒绝超限；doctor 不再把不兼容 revision 显示 ready。公开 cleanup.retry 更新整个 shared owner，活租约拒绝、失败保留、旧 owner 不影响 successor。 |
+
+### 剩余的明确门槛
+
+1. vivo 安装页要求系统身份认证。Demo 的[安装请求](../output/release-1.0.1/checks/android-demo-install.log)仍等待人工完成，Helper 37 尚未在该真机安装；不绕过安装器、PIN 或系统确认。
+2. iPhone 开发者 App 证书信任/验证阻止 WDA 启动。正确 Runner 是 `dev.vela.WebDriverAgentRunner.xctrunner`，profile 已核对有效至 **2026-10-11**；不能归因于七天权限已过期。最新签名产物仍需持有人确认信任后复验。
+3. Claude provider b 的 `llmapi.bilibili.co` 当前 TLS transport 未连通，恢复后才能取得本版本真实 Claude 结果。
+4. 鸿蒙在最终轮从 USB Online 变 Offline；复用此前明确授权重启同一 DevEco HDC 后仍 [无法枚举目标](../output/release-1.0.1/checks/final-hdc-inventory.log)，需持有人重连并解锁。不是 native 代码通过证明。
+5. [插件源更新](../output/release-1.0.1/plugin/source-update.json)已同步 1.0.1 与当前 skill；本线程已加载的 Codex cache 1.0.0 和已有 workspace owner未手动改写/强停，需按正常插件刷新、服务重连流程使用新版本。
+
+这里是**本地候选与可核查验收**，没有推送、公开发布、Developer ID 公证或全面替代竞品的成绩声明。版本提交结果保存在进度/提交回执；所有失败、未知和需要用户操作的门槛保留。
+
+## 0. 先前版本的实施结果与交付验收
+
+本节保留上一次交付的结果与边界，不能代表 1.0.1。第 2—4 节保留 `1972f238` 初审时的事实、复现与结论，不能将其中的“未实现”或旧统计当成今天的源码状态；第 5—7、9 节保留已批准的设计与验收合同。**“实现关闭”表示触发路径已修复且有对应回归，不表示最终冻结版本的设备、模型和安装验收全部通过。**先前修改基于 `main@1972f238`，当时的提交 SHA、构建身份和产物哈希保存在旧版交付清单中。
 
 ### 0.1 F01—F13 实施关闭矩阵
 
@@ -62,7 +92,7 @@ Vela 已形成清楚的产品方向：**面向本地连接的 Android、iOS、Ha
 
 当前分层值得保留。Desktop、CLI、MCP 共用 Service；代码测试、计划测试和 Agent 共用主要动作执行链；Device、Wright、Network 与业务 Profile 已有真实边界。没有证据支持为了交付再开一个项目、复制第二套执行器或整体推倒重写。
 
-**初审基线 `1972f238` 的稳定交付判定：不通过。**当时依据是主流程阻断、执行配置串用、断言误判和恢复缺陷，而非源码行数或项目年龄。这些确认问题现已按第 0 节实施关闭；当前本地交付结论和边界见第 0 节；不能继续用旧缺陷描述当前源码，也不把有限样本外推为任意业务的无人看护发布裁决。
+**初审基线 `1972f238` 的稳定交付判定：不通过。**当时依据是主流程阻断、执行配置串用、断言误判和恢复缺陷，而非源码行数或项目年龄。这些确认问题现已按第 0 节实施关闭；当前 1.0.1 结论和边界见本文开头的收尾状态；第 0 节仅保留先前版本结果，不能继续用旧缺陷描述当前源码，也不把有限样本外推为任意业务的无人看护发布裁决。
 
 Vela 具备自己的产品体系，但成熟度尚未达到全面替代参考项目的程度。市场意义上的“成功产品”还需要实际用户持续使用、稳定性与提效数据；本地 Git、Demo 成绩和模型评价不能证明用户数、采用率或成功程度。
 
@@ -304,8 +334,8 @@ A/B 中无写入冲突的工作可并行；C 依赖预算和事件合同；D 依
 
 | 目标 | 当前状态 | 所需闭环 |
 | --- | --- | --- |
-| 使用者本地使用 | 本轮已收尾，可使用已验收入口与流程 | 完成 F01—F13、真实用户旅程、三真机 UI/取消/业务及模型补验；具体版本、失败记录和条件见第 0 节。 |
-| 本地交付验收 | 本轮确认问题与必做实现已关闭 | 采用冻结结果与最后改动的针对性复验；不是所有检查在同一 runtime 的一次全量测评，不承诺模型每次成功或任意环境等价。 |
+| 使用者本地使用 | 1.0.1 的部分入口已有实际通过证据，最终原生安装与同版本复验仍在进行 | 当前结果及阻塞见开头收尾状态；先前 F01—F13 和三真机成功记录保留于第 0 节，不代替最新版本证明。 |
+| 本地交付验收 | 尚未完成 1.0.1 的最终关闭审计 | 当前组件安装、完整值与容量修复的复验、消费者重检和最终主线程复核必须闭环；不承诺模型每次成功或任意环境等价。 |
 | 公开源码 | 当前 NOTICE 与 Helper 来源说明已统一；特定公开发行仍需核对 | 当前源码、私有 Git 历史、业务材料与第三方许可分别确认；说明一致不等于全部分发权利已获确认。 |
 | 正式二进制分发 | 未取得正式发行就绪证明 | 初审未具备 Developer ID、公证和 Android 发行签名配置的完整证明；本轮候选包通过不替代正式发行签名/公证验证，也不是本地 UI 测试的先决条件。 |
 
@@ -328,4 +358,4 @@ A/B 中无写入冲突的工作可并行；C 依赖预算和事件合同；D 依
 
 当前没有全面领先开源项目的同条件证据。完成上述工作后，首先承诺并交付 Vela 的本地三端智能测试体系，再用相同任务、App、设备、模型预算和成功判定比较效果。云设备始终排除本轮。
 
-本文保留初审、批准方案与本轮完成记录。第 0 节明确实际验证范围、完整轮次与补验差别，以及本地使用和正式公开发行的边界；不能把本轮收尾改写成所有平台、模型、App 或竞品的无条件全量证明。
+本文开头记录当前 1.0.1 进行中状态，第 0 节保留先前版本的原始验收；初审和批准方案也继续保留。最终结论只按最终版本的实际证据更新，不能把历史成功或分次补验改写成所有平台、模型、App 或竞品的无条件全量证明。

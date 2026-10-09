@@ -79,7 +79,7 @@ try{
  await cp(products,path.join(staged,'Products'),{recursive:true,force:false,errorOnExist:true});
  await brandIosRunner(path.join(staged,'Products',physical?'Debug-iphoneos':'Debug-iphonesimulator','WebDriverAgentRunner-Runner.app'),path.join(root,'assets/brand/vela-run.png'),{physical});
  const productFiles=await productInventory(path.join(staged,'Products'));
- const manifest={backend:'vela-vendored-wda',frameStream:'authenticated-loopback-mjpeg',sourceFiles,productFiles,upstreamCommit,xctestrun:runs[0],kind,...(physical?{team:v.team,deviceId:v.device,bundleId:v['bundle-id']??'dev.vela.WebDriverAgentRunner'}:{})};
+ const manifest={backend:'vela-vendored-wda',frameStream:'authenticated-loopback-mjpeg',snapshotSource:'xctest-paired-raw-values-v2',sourceFiles,productFiles,upstreamCommit,xctestrun:runs[0],kind,...(physical?{team:v.team,deviceId:v.device,bundleId:v['bundle-id']??'dev.vela.WebDriverAgentRunner'}:{})};
  await writeFile(path.join(staged,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
  if(previousManifest){
   if(JSON.stringify(JSON.parse(await readFile(path.join(target,'manifest.json'),'utf8')))!==JSON.stringify(previousManifest)||!sameInventory(await productInventory(path.join(target,'Products')),previousManifest.productFiles))throw Error('WDA output changed during build; replacement stopped');

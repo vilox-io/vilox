@@ -45,8 +45,9 @@ from its reported `stoppedAt`, never repeat the completed prefix.
 For an existing Debug or Inspector session, `vela_screen` opens or polls the
 cross-platform memory-only screen. Use `pause` before password, PIN, biometric
 or other user takeover and wait for the user's completion before `resume`.
-Preview pixels and gesture cursors are operator context, not test evidence or a
-verdict. Stop polling when the view is no longer needed; the runtime also expires
+Return the current `streamId` with `afterSequence` when polling; sequences belong
+to that source and reset on restart. Preview pixels and gesture cursors are
+operator context, not test evidence or a verdict. Stop polling when the view is no longer needed; the runtime also expires
 an idle stream lease.
 
 Use the ordinary `vela` command and installed Vela MCP against the same configured home.
@@ -70,8 +71,11 @@ Check the selected route's capability and actual captured traffic; a Demo route
 does not prove that a business App supports proxying or TLS interception.
 Missing route, trust or traffic evidence remains unsupported or inconclusive.
 When several LAN devices use the same listener and Mock content concurrently,
-give every platform Project the same host/port/token environment and its own
-exact `networkRoute.clientIp`. Vela shares only equal rules, Schema and Profile,
+give every platform Project the same host/port and explicit authorization:
+`tokenEnv` for proxy credentials, or `allowedClients` listing exact device IPs
+when the Apps cannot send proxy authentication. A configured token is always
+required, including allowed peers. Each Project has its own exact
+`networkRoute.clientIp`, contained in its declared allowlist. Vela shares only equal rules, Schema and Profile,
 then filters Flow, in-flight counts, evictions and TLS failures by the actual TCP
 peer. Never reuse one client IP for two active runs or treat another device's
 request as evidence. Without `clientIp`, a fixed listener remains single-run.
@@ -121,9 +125,10 @@ Code tests run in owned Node child processes, with separate test and worker fixt
 `Locator.fill` handles bounded long Unicode input through grapheme-safe native
 chunks and confirms every prefix; each chunk consumes an action. Do not resend a
 prefix after a later chunk fails. For long lists use
-`rows.collect({container, end, maxPages})`; only `coverageVerified: true` with a
-complete unique end marker proves that the declared accessibility window reached
-its end. Repeated pages and page-budget stops are incomplete, even if rows were
+`rows.collect({container, start, end, maxPages})`; `coverageVerified: true` requires
+both scoped boundaries, complete readable native pages and ordered overlapping
+rows that moved after every scroll. It proves only that declared native row range;
+reconcile business totals and dataset stability separately. Repeated pages and page-budget stops are incomplete, even if rows were
 successfully collected.
 
 Use `agent.query(instruction, zodSchema)` only for read-only structured extraction from the current observation. It uses the insight model role, receives no actor history or action tools, and is parsed again by the original Zod schema in the code worker. A query result is data, not a passing verdict; add an explicit deterministic or visual assertion.

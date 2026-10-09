@@ -2,9 +2,9 @@ import type {BoundDeviceOperation} from '@vela/device/integration';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
-import {JsonValue,CaseSchema,type Check,type Project,type StepAction,type TestCase,type Observation} from '../contracts.js';
+import {DEFAULT_ACTION_TIMEOUT_MS,JsonValue,CaseSchema,type Check,type Project,type StepAction,type TestCase,type Observation,type Element} from '../contracts.js';
 import {AgentToolDescriptorsSchema,CodeExecutionError,withAbort,type TestRuntime,type AgentToolDescriptor,type RuntimeAgentTools} from '../execution.js';
-import {FixturePool,WorkerFixtures,type WorkerInfo,type FixtureDefinition,type FixtureDefinitions,type FixtureRegistry} from './fixtures.js';
+import {FixtureCleanupError,FixturePool,WorkerFixtures,type WorkerInfo,type FixtureDefinition,type FixtureDefinitions,type FixtureRegistry} from './fixtures.js';
 import {digest,id} from '../identity.js';
 import {locateObservation,locatorNeedsCompleteTree,suggestLocator,serializeText,type TextMatcher,type LocatorExpression} from '../locator.js';
 import {z} from 'zod';
@@ -25,14 +25,18 @@ export interface TestDefinition {requestedFixtures:readonly string[];testCase:Te
 export interface TestInfo {id:string;title:string;source:TestCase['source'];attach(name:string,attachment:{contentType:string;body:string|Uint8Array}):Promise<void>}
 interface ExecutionContext {runtime:TestRuntime;fixtures?:TestFixtures;lifecycle:{phase:'test'|'teardown'|'finished'};parentId?:string;readOnly?:boolean;track?<T>(task:Promise<T>):Promise<T>}
 const execution=new AsyncLocalStorage<ExecutionContext>();
-async function testStep<T>(title:string,body:()=>T|Promise<T>):Promise<T>{
-  const context=execution.getStore();if(!context?.runtime.event)throw new Error('test.step requires an active instrumented test');
+function testStep<T>(title:string,body:()=>T|Promise<T>):Promise<T>{
+  const context=execution.getStore();if(!context?.runtime.event||!context.track)throw new Error('test.step requires an active instrumented test');
   if(!title||title.length>500)throw new Error('Step title is invalid');
   if(context.lifecycle.phase!=='teardown')context.runtime.signal.throwIfAborted();
   const stepId=id('user_step'),event={id:stepId,parentId:context.parentId,title};
-  await context.runtime.event({...event,phase:'started'});
-  try{const result=await execution.run({...context,parentId:stepId},async()=>body());await context.runtime.event({...event,phase:'completed'});return result;}
-  catch(error){await context.runtime.event({...event,phase:'failed',error:error instanceof Error?error.message:String(error)});throw error;}
+  // Ownership starts before the first await. A floating step cannot outlive its
+  // test or lose a failure merely because the body ignored/caught its promise.
+  return context.track((async()=>{
+    await context.runtime.event!({...event,phase:'started'});
+    try{const result=await execution.run({...context,parentId:stepId},async()=>body());await context.runtime.event!({...event,phase:'completed'});return result;}
+    catch(error){await context.runtime.event!({...event,phase:'failed',error:error instanceof Error?error.message:String(error)});throw error;}
+  })());
 }
 export interface TestType<Fixtures> {
   (title:string,body:TestBody<Fixtures>):void;
@@ -119,8 +123,33 @@ export interface ActionDefinition<Input,Result> {name:string;description?:string
 export type RegisteredAction<Input,Result>=(input:Input)=>Promise<Result>;
 
 export interface CollectedListItem {key:string;text:string;description:string;resourceId:string;role?:string;className:string;bounds:[number,number,number,number]}
-export interface ListCollectionResult {items:CollectedListItem[];pages:{page:number;observationId:string;rowsSeen:number;treeComplete:boolean;newItems:number}[];stopReason:'end_marker'|'page_budget'|'no_progress'|'context_changed'|'incomplete_tree';endMarkerSeen:boolean;coverageVerified:boolean;limitations:string[]}
-export interface ListCollectionOptions {container:Locator;end?:Locator;maxPages?:number;direction?:'up'|'down'|'left'|'right';timeoutMs?:number;key?:(item:Omit<CollectedListItem,'key'>)=>string}
+export interface ListCollectionResult {
+ items:CollectedListItem[];
+ pages:{page:number;observationId:string;rowsSeen:number;treeComplete:boolean;newItems:number;overlapItems:number;progress:'initial'|'verified'|'unverified'|'none'}[];
+ stopReason:'end_marker'|'page_budget'|'no_progress'|'context_changed'|'incomplete_tree';
+ startMarkerSeen:boolean;endMarkerSeen:boolean;
+ /**
+  * Verifies visible, readable, uniquely keyed native rows between the caller's start
+  * marker on the initial page and end marker, within one unchanged scroll container.
+  * Every page must have a complete tree and ordered overlap with anchors moving in
+  * the requested direction. It does not prove business totals or dataset immutability.
+  */
+ coverageVerified:boolean;limitations:string[];
+}
+export interface ListCollectionOptions {
+ container:Locator;
+ /** Marks the beginning of the intended range; it must be visible on the initial page. */
+ start?:Locator;
+ /** Marks the end of the intended range, after its last visible row. */
+ end?:Locator;
+ maxPages?:number;direction?:'up'|'down'|'left'|'right';timeoutMs?:number;key?:(item:Omit<CollectedListItem,'key'>)=>string;
+}
+interface CollectionRow {key:string;item:Omit<CollectedListItem,'key'>;element:Element}
+function collectionLineage(element:Element,byId:Map<string,Element>):Element[]|undefined{
+ const nodes:Element[]=[],seen=new Set<string>();let node:Element|undefined=element;
+ while(node){if(seen.has(node.id))return;seen.add(node.id);nodes.push(node);if(!node.parentId)return nodes;node=byId.get(node.parentId);}
+}
+function collectionRowContent(row:CollectionRow){const {role,className,resourceId,text,description}=row.item;return JSON.stringify([role??'',className,resourceId,text,description]);}
 const registeredActions=new WeakMap<Function,AgentToolDescriptor>();
 /** A registered action can only receive the active Wright ports, never a native Driver. */
 export function defineAction<Input,Result>(definition:ActionDefinition<Input,Result>){
@@ -145,8 +174,11 @@ export function defineAction<Input,Result>(definition:ActionDefinition<Input,Res
 /** Suite resources belong to a top-level group in this worker attempt, never to a device epoch. */
 export class SuiteLifecycle {
  private closed=false;
+ private closing:Promise<unknown[]>|undefined;
+ private fenced:unknown[]|undefined;
  private readonly resources=new Map<Suite,{registry:FixtureRegistry;pool:FixturePool;values:Record<string,unknown>}>();
  private readonly entered=new Map<Suite,{fixtures:Record<string,unknown>}>();
+ private readonly setupHooks=new Map<Promise<unknown>,string>();
  async enter(definition:TestDefinition,workers:WorkerFixtures,variables:Readonly<Record<string,string>>,runtime:TestRuntime,signal:AbortSignal){
   signal.throwIfAborted();if(this.closed)throw new Error('Suite lifecycle has closed');
   const registry=new Map([...definition.fixtures].filter(([,d])=>d.scope==='suite')),owner=definition.scopes.find(scope=>[...scope.beforeAll,...scope.afterAll].some(hook=>[...hook.fixtures].some(([name,d])=>d.scope==='suite'&&registry.get(name)===d)))??definition.scopes[1]??definition.scopes[0]!;
@@ -164,42 +196,81 @@ export class SuiteLifecycle {
   signal.throwIfAborted();if(this.closed)throw new Error('Suite setup was interrupted');
   const fixtures=new Proxy(Object.freeze({...resource.values,...shared,vars:Object.freeze({...variables}),workerInfo:workers.info}),{get:(target,key)=>{if(typeof key==='string'&&!Object.hasOwn(target,key))throw new Error(`Suite hooks cannot access test-scoped fixture ${key}`);return Reflect.get(target,key);}});
   for(const suite of definition.scopes){
+   signal.throwIfAborted();if(this.closed)throw new Error('Suite setup was interrupted');
    const entered=this.entered.get(suite);if(entered){entered.fixtures=fixtures;continue;}
    this.entered.set(suite,{fixtures});
-   for(const hook of suite.beforeAll){const hookId=id('suite_hook');for(const [name,fixture] of hook.fixtures)if(definition.fixtures.get(name)!==fixture)throw new Error(`Suite hook fixture ${name} does not belong to this test's fixture set`);await runtime.event?.({id:hookId,title:`beforeAll ${suite.title??'file'}`,phase:'started'});try{await withAbort(Promise.resolve().then(()=>hook.body(fixtures)),signal);await runtime.event?.({id:hookId,title:`beforeAll ${suite.title??'file'}`,phase:'completed'});}catch(error){await runtime.event?.({id:hookId,title:`beforeAll ${suite.title??'file'}`,phase:'failed',error:String(error)});throw error;}}
+   for(const hook of suite.beforeAll){
+    signal.throwIfAborted();if(this.closed)throw new Error('Suite setup was interrupted');
+    const hookId=id('suite_hook'),title=`beforeAll ${suite.title??'file'}`;
+    for(const [name,fixture] of hook.fixtures)if(definition.fixtures.get(name)!==fixture)throw new Error(`Suite hook fixture ${name} does not belong to this test's fixture set`);
+    // Own admission, callback and final audit before the first asynchronous
+    // boundary. Cancelling enter() cannot settle the hook's authored continuation.
+    const task=Promise.resolve().then(async()=>{
+      signal.throwIfAborted();if(this.closed)throw new Error('Suite setup was interrupted');
+      await runtime.event?.({id:hookId,title,phase:'started'});
+      try{signal.throwIfAborted();if(this.closed)throw new Error('Suite setup was interrupted');await hook.body(fixtures);await runtime.event?.({id:hookId,title,phase:'completed'});}
+      catch(error){await runtime.event?.({id:hookId,title,phase:'failed',error:String(error)});throw error;}
+    });
+    this.setupHooks.set(task,title);void task.then(()=>this.setupHooks.delete(task),()=>this.setupHooks.delete(task));
+    await withAbort(task,signal);
+   }
   }
+  signal.throwIfAborted();if(this.closed)throw new Error('Suite setup was interrupted');
   return Object.fromEntries([...registry.keys()].filter(name=>Object.hasOwn(resource!.values,name)).map(name=>[name,resource!.values[name]]));
  }
- async close(signal:AbortSignal,runtime?:TestRuntime){
+ close(signal:AbortSignal,runtime?:TestRuntime):Promise<unknown[]>{
+  if(this.closing)return this.closing;
   this.closed=true;
+  // Install one close owner before its first callback or asynchronous boundary.
+  // Other callers share its result; a later budget cannot erase an unknown fence.
+  return this.closing=Promise.resolve().then(()=>this.closeOwned(signal,runtime));
+ }
+ private async closeOwned(signal:AbortSignal,runtime?:TestRuntime){
+  if(this.fenced)return this.fenced;
   const errors:unknown[]=[];
+  for(const [task,title] of this.setupHooks){
+   try{await withAbort(task,signal);}
+   catch(error){
+    // A settled setup failure already belongs to enter(). An unsettled hook
+    // can still use every suite/worker prerequisite, so no teardown is admitted.
+    if(this.setupHooks.has(task)){this.fenced=[new FixtureCleanupError(title,String(error),'unknown')];return this.fenced;}
+   }
+  }
   for(const [suite,state] of [...this.entered].reverse()){
-   for(const hook of suite.afterAll){const hookId=id('suite_hook');try{await runtime?.event?.({id:hookId,title:`afterAll ${suite.title??'file'}`,phase:'started'});await withAbort(Promise.resolve().then(()=>hook.body(state.fixtures)),signal);await runtime?.event?.({id:hookId,title:`afterAll ${suite.title??'file'}`,phase:'completed'});}catch(error){errors.push(error);await runtime?.event?.({id:hookId,title:`afterAll ${suite.title??'file'}`,phase:'failed',error:String(error)});}}
-   const resource=this.resources.get(suite);if(resource){errors.push(...await resource.pool.close(signal));this.resources.delete(suite);}
+   for(const hook of suite.afterAll){
+    const hookId=id('suite_hook');let task:Promise<unknown>|undefined,settled=false;
+    try{signal.throwIfAborted();await runtime?.event?.({id:hookId,title:`afterAll ${suite.title??'file'}`,phase:'started'});task=Promise.resolve().then(()=>hook.body(state.fixtures));void task.then(()=>{settled=true;},()=>{settled=true;});await withAbort(task,signal);await runtime?.event?.({id:hookId,title:`afterAll ${suite.title??'file'}`,phase:'completed'});}
+    catch(error){const failure=settled?error:new FixtureCleanupError(`afterAll ${suite.title??'file'}`,String(error),'unknown');errors.push(failure);await runtime?.event?.({id:hookId,title:`afterAll ${suite.title??'file'}`,phase:'failed',error:String(error)});if(!settled){this.fenced=errors;return errors;}}
+   }
+   const resource=this.resources.get(suite);if(resource){const closed=await resource.pool.close(signal);errors.push(...closed);if(unknownCleanup(closed)){this.fenced=errors;return errors;}this.resources.delete(suite);}
   }
   // Setup can fail before the first hook is entered. Its already acquired resources still close.
-  for(const resource of [...this.resources.values()].reverse())errors.push(...await resource.pool.close(signal));
+  for(const resource of [...this.resources.values()].reverse()){const closed=await resource.pool.close(signal);errors.push(...closed);if(unknownCleanup(closed)){this.fenced=errors;return errors;}}
   this.resources.clear();this.entered.clear();return errors;
  }
 }
+function unknownCleanup(errors:readonly unknown[]){return errors.some(error=>error instanceof FixtureCleanupError&&error.cleanup==='unknown'||error instanceof CodeExecutionError&&error.cleanup==='unknown');}
 
 export async function executeDefinition(definition:TestDefinition,runtime:TestRuntime,variables:Readonly<Record<string,string>>={},teardownTimeoutMs=5000,workerFixtures?:WorkerFixtures,suiteScopes?:SuiteLifecycle){
   const workers=workerFixtures??new WorkerFixtures(),suites=suiteScopes??new SuiteLifecycle();let failure:unknown;
   try{await execution.run({runtime,lifecycle:{phase:'test'}},()=>executeWithFixtures(definition,runtime,variables,teardownTimeoutMs,workers,suites));}catch(error){failure=error;}
-  if(!suiteScopes){const errors=await suites.close(AbortSignal.timeout(teardownTimeoutMs),runtime);if(errors.length)failure=new CodeExecutionError([failure,...errors].filter(Boolean).map(error=>error instanceof Error?error.message:String(error)).join('; '),'failed');}
-  if(!workerFixtures){const errors=await workers.close(AbortSignal.timeout(teardownTimeoutMs));if(errors.length)failure=new CodeExecutionError([failure,...errors].filter(Boolean).map(error=>error instanceof Error?error.message:String(error)).join('; '),'failed');}
+  if(!suiteScopes&&!unknownCleanup([failure])){const errors=await suites.close(AbortSignal.timeout(teardownTimeoutMs),runtime);if(errors.length)failure=new CodeExecutionError([failure,...errors].filter(Boolean).map(error=>error instanceof Error?error.message:String(error)).join('; '),unknownCleanup(errors)?'unknown':'failed');}
+  if(!workerFixtures&&!unknownCleanup([failure])){const errors=await workers.close(AbortSignal.timeout(teardownTimeoutMs));if(errors.length)failure=new CodeExecutionError([failure,...errors].filter(Boolean).map(error=>error instanceof Error?error.message:String(error)).join('; '),unknownCleanup(errors)?'unknown':'failed');}
   if(failure)throw failure;
 }
 async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime,variables:Readonly<Record<string,string>>,teardownTimeoutMs:number,workers:WorkerFixtures,suites:SuiteLifecycle){
   const deadline=new AbortController(),ended=new AbortController();
   const timer=setTimeout(()=>deadline.abort(new Error('Test deadline reached')),Math.max(0,runtime.deadline-Date.now()));
   const signal=AbortSignal.any([runtime.signal,deadline.signal,ended.signal]);
+  const lifecycle=execution.getStore()!.lifecycle;
+  let cleanupSignal:AbortSignal|undefined;
   const pending=new Set<Promise<unknown>>();
-  const assertionErrors:unknown[]=[];
-  execution.getStore()!.track=<T>(task:Promise<T>)=>{pending.add(task);void task.then(()=>pending.delete(task),error=>{pending.delete(task);assertionErrors.push(error);});return task;};
+  const authoredErrors:unknown[]=[];
+  const own=<T>(task:Promise<T>,failures?:unknown[])=>{pending.add(task);void task.then(()=>pending.delete(task),error=>{pending.delete(task);failures?.push(error);});return task;};
+  const drain=async(signal:AbortSignal)=>{while(pending.size)await withAbort(Promise.allSettled([...pending]),signal);};
+  execution.getStore()!.track=<T>(task:Promise<T>)=>own(task,authoredErrors);
   const admit=<T>(operation:()=>Promise<T>,audit=false)=>{
-    if(!audit)signal.throwIfAborted();const task=operation();pending.add(task);
-    void task.then(()=>pending.delete(task),()=>pending.delete(task));return task;
+    if(!audit)signal.throwIfAborted();return own(operation());
   };
   const live:TestRuntime={...runtime,signal,
     action:(title,action,tools)=>{if(execution.getStore()?.readOnly)throw new Error('expect.poll callbacks cannot perform device actions');return admit(()=>runtime.action(title,action,tools));},
@@ -215,10 +286,21 @@ async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime
     ...(runtime.deviceOperation?{deviceOperation:(request:BoundDeviceOperation)=>{if(execution.getStore()?.readOnly&&!isReadOnlyDeviceOperation(request))throw new Error('expect.poll callbacks cannot mutate device state');return admit(()=>runtime.deviceOperation!(request));}}:{}),
   };
   execution.getStore()!.runtime=live;
-  const testInfo:TestInfo={id:definition.testCase.id,title:definition.testCase.title,source:definition.testCase.source,attach:(name,attachment)=>{if(!runtime.attach)throw new Error('Attachments are unavailable in this execution host');return runtime.attach(name,attachment);}};
+  const attachmentAdmission=()=>{
+    if(lifecycle.phase==='finished'||ended.signal.aborted)throw new Error('Attachment owner has ended');
+    if(lifecycle.phase==='teardown'){if(!cleanupSignal||cleanupSignal.aborted)throw new Error('Attachment cleanup budget has ended');}
+    else signal.throwIfAborted();
+  };
+  const testInfo:TestInfo={id:definition.testCase.id,title:definition.testCase.title,source:definition.testCase.source,attach:(name,attachment)=>{
+    try{attachmentAdmission();if(!runtime.attach)throw new Error('Attachments are unavailable in this execution host');}
+    catch(error){return Promise.reject(error);}
+    // Bind this attempt's lifecycle, not a later AsyncLocalStorage epoch. Own
+    // both admission and persistence, retaining floated/caught async failures.
+    return own(Promise.resolve().then(()=>{attachmentAdmission();return runtime.attach!(name,attachment);}),authoredErrors);
+  }};
   const builtins:TestFixtures={workerInfo:workers.info,testInfo,screen:new Screen(live),device:new DeviceFixture(live),network:new NetworkFixture(live),agent:new AgentFixture(live),vars:Object.freeze({...variables}),signal};
   let pool:FixturePool|undefined;const errors:unknown[]=[],cleanupErrors:unknown[]=[];
-  const entered:Suite[]=[];let fixtures:Record<string,unknown>|undefined;
+  const entered:Suite[]=[];let fixtures:Record<string,unknown>|undefined,cleanupUnknown=false;
   try{
     signal.throwIfAborted();
     for(const suite of definition.scopes)for(const hook of [...suite.before,...suite.after])for(const [name,fixture] of hook.fixtures){
@@ -229,25 +311,29 @@ async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime
     pool=new FixturePool(definition.fixtures,{...builtins,...shared,...suiteValues});
     fixtures=await withAbort(pool.setup(definition.requestedFixtures),signal);
     execution.getStore()!.fixtures=fixtures as unknown as TestFixtures;
-    for(const suite of definition.scopes){entered.push(suite);for(const hook of suite.before)await withAbort(Promise.resolve().then(()=>{signal.throwIfAborted();return hook.body(fixtures);}),signal);}
-    await withAbort(Promise.resolve().then(()=>{signal.throwIfAborted();return definition.body(fixtures);}),signal);
+    for(const suite of definition.scopes){entered.push(suite);for(const hook of suite.before)await withAbort(own(Promise.resolve().then(()=>{signal.throwIfAborted();return hook.body(fixtures);})),signal);}
+    await withAbort(own(Promise.resolve().then(()=>{signal.throwIfAborted();return definition.body(fixtures);})),signal);
   }catch(error){errors.push(error);}
   finally{
     clearTimeout(timer);execution.getStore()!.lifecycle.phase='teardown';
     const cleanup=new AbortController(),cleanupTimer=setTimeout(()=>cleanup.abort(new Error('Test teardown deadline reached')),teardownTimeoutMs);
+    cleanupSignal=cleanup.signal;
     cleanup.signal.addEventListener('abort',()=>ended.abort(cleanup.signal.reason),{once:true});
     try{
       // A fixture must not release business resources while its native action is in flight.
-      await withAbort(Promise.allSettled([...pending]),cleanup.signal);
+      await drain(cleanup.signal);
       if(fixtures)for(const suite of entered.reverse())for(const hook of suite.after){
-        try{cleanup.signal.throwIfAborted();await withAbort(Promise.resolve().then(()=>hook.body(fixtures)),cleanup.signal);}catch(error){cleanupErrors.push(error);}
+        try{cleanup.signal.throwIfAborted();await withAbort(own(Promise.resolve().then(()=>hook.body(fixtures))),cleanup.signal);}catch(error){cleanupErrors.push(error);}
+        // Hooks may admit new tasks after the body's first drain. Their work and
+        // named steps settle before any fixture it can reference begins teardown.
+        await drain(cleanup.signal);
       }
-      if(pool)cleanupErrors.push(...await pool.close(cleanup.signal));
-      await withAbort(Promise.allSettled([...pending]),cleanup.signal);
-    }catch(error){cleanupErrors.push(error);}
+      if(pool){const closed=await pool.close(cleanup.signal);cleanupErrors.push(...closed);cleanupUnknown=unknownCleanup(closed);}
+      await drain(cleanup.signal);
+    }catch(error){cleanupErrors.push(error);cleanupUnknown=pending.size>0||cleanupUnknown;}
     finally{clearTimeout(cleanupTimer);execution.getStore()!.lifecycle.phase='finished';ended.abort(new Error('Test attempt ended'));}
   }
-  if(errors.length||cleanupErrors.length||assertionErrors.length)throw new CodeExecutionError([...errors,...assertionErrors,...cleanupErrors].map(error=>error instanceof Error?error.message:String(error)).join('; '),cleanupErrors.length?'failed':'complete');
+  if(errors.length||cleanupErrors.length||authoredErrors.length)throw new CodeExecutionError([...errors,...authoredErrors,...cleanupErrors].map(error=>error instanceof Error?error.message:String(error)).join('; '),cleanupUnknown?'unknown':cleanupErrors.length?'failed':'complete');
 }
 
 export class Locator{
@@ -264,18 +350,18 @@ export class Locator{
   or(other:Locator){this.sameRuntime(other);return new Locator(this.runtime,{kind:'or',locators:[this.expression,other.expression]});}
   nth(index:number){return new Locator(this.runtime,{kind:'nth',locator:this.expression,index});}
   first(){return this.nth(0);}last(){return this.nth(-1);}
-  tap(options:{timeoutMs?:number}={}){return this.runtime.action('Tap locator',{type:'tap',selector:this.expression,timeoutMs:options.timeoutMs??5000});}
-  doubleTap(options:{timeoutMs?:number}={}){return this.runtime.action('Double tap locator',{type:'double_tap',selector:this.expression,timeoutMs:options.timeoutMs??5000});}
-  longPress(options:{timeoutMs?:number;durationMs?:number}={}){return this.runtime.action('Long press locator',{type:'long_press',selector:this.expression,timeoutMs:options.timeoutMs??5000,durationMs:options.durationMs??1500});}
-  fill(text:string,options:{timeoutMs?:number}={}){return this.runtime.action('Fill locator',{type:'fill',selector:this.expression,timeoutMs:options.timeoutMs??5000,text});}
+  tap(options:{timeoutMs?:number}={}){return this.runtime.action('Tap locator',{type:'tap',selector:this.expression,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
+  doubleTap(options:{timeoutMs?:number}={}){return this.runtime.action('Double tap locator',{type:'double_tap',selector:this.expression,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
+  longPress(options:{timeoutMs?:number;durationMs?:number}={}){return this.runtime.action('Long press locator',{type:'long_press',selector:this.expression,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS,durationMs:options.durationMs??1500});}
+  fill(text:string,options:{timeoutMs?:number}={}){return this.runtime.action('Fill locator',{type:'fill',selector:this.expression,timeoutMs:options.timeoutMs??300000,text});}
   clear(options:{timeoutMs?:number}={}){return this.fill('',options);}
-  setChecked(checked:boolean,options:{timeoutMs?:number}={}){return this.runtime.action('Set checked state',{type:'set_checked',selector:this.expression,checked,timeoutMs:options.timeoutMs??5000});}
+  setChecked(checked:boolean,options:{timeoutMs?:number}={}){return this.runtime.action('Set checked state',{type:'set_checked',selector:this.expression,checked,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
   check(options:{timeoutMs?:number}={}){return this.setChecked(true,options);}
   uncheck(options:{timeoutMs?:number}={}){return this.setChecked(false,options);}
-  pinch(scale:number,options:{timeoutMs?:number;durationMs?:number}={}){return this.runtime.action('Pinch locator',{type:'pinch',selector:this.expression,scale,durationMs:options.durationMs??500,timeoutMs:options.timeoutMs??5000});}
-  dragTo(target:Locator,options:{timeoutMs?:number;durationMs?:number}={}){if(target.runtime!==this.runtime)throw new Error('Drag destination belongs to another test');return this.runtime.action('Drag locator',{type:'drag',selector:this.expression,target:target.expression,durationMs:options.durationMs??700,timeoutMs:options.timeoutMs??5000});}
-  fillSecret(secretName:string,options:{timeoutMs?:number}={}){return this.runtime.action('Fill secret',{type:'fill_secret',selector:this.expression,timeoutMs:options.timeoutMs??5000,secretName});}
-  waitFor(options:{timeoutMs?:number;state?:'attached'|'visible'|'hidden'|'detached'}={}){return this.runtime.action('Wait for locator',{type:'wait_for',selector:this.expression,state:options.state??'visible',timeoutMs:options.timeoutMs??5000});}
+  pinch(scale:number,options:{timeoutMs?:number;durationMs?:number}={}){return this.runtime.action('Pinch locator',{type:'pinch',selector:this.expression,scale,durationMs:options.durationMs??500,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
+  dragTo(target:Locator,options:{timeoutMs?:number;durationMs?:number}={}){if(target.runtime!==this.runtime)throw new Error('Drag destination belongs to another test');return this.runtime.action('Drag locator',{type:'drag',selector:this.expression,target:target.expression,durationMs:options.durationMs??700,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
+  fillSecret(secretName:string,options:{timeoutMs?:number}={}){return this.runtime.action('Fill secret',{type:'fill_secret',selector:this.expression,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS,secretName});}
+  waitFor(options:{timeoutMs?:number;state?:'attached'|'visible'|'hidden'|'detached'}={}){return this.runtime.action('Wait for locator',{type:'wait_for',selector:this.expression,state:options.state??'visible',timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
   scrollIntoViewIfNeeded(options:{timeoutMs?:number;maxSwipes?:number;direction?:'up'|'down'|'left'|'right';container?:Locator}={}){if(options.container&&options.container.runtime!==this.runtime)throw new Error('Scroll container belongs to another test runtime');return this.runtime.action('Scroll locator into view',{type:'scroll_to',selector:this.expression,container:options.container?.expression,timeoutMs:options.timeoutMs??10000,maxSwipes:options.maxSwipes??10,direction:options.direction??'up'});}
   private observation(screenshot=false,complete=false){return this.runtime.observe({screenshot,completeTree:complete||locatorNeedsCompleteTree(this.expression)});}
   async count(){const observation=await this.observation();return locateObservation(observation,this.expression).length;}
@@ -292,34 +378,94 @@ export class Locator{
   async all(){const observation=await this.observation();return locateObservation(observation,this.expression).map(element=>{const selector=suggestLocator(element,observation.elements);if(!selector)throw new Error('A matched element has no stable Locator');return new Locator(this.runtime,selector);});}
   async allTextContents(){const observation=await this.observation(),elements=locateObservation(observation,this.expression);if(elements.some(element=>element.textAvailable===false))throw new Error('Matched text is unavailable or protected');return elements.map(element=>element.text);}
   async collect(options:ListCollectionOptions):Promise<ListCollectionResult>{
-    this.sameRuntime(options.container);this.sameRuntime(options.end);const maxPages=options.maxPages??6,direction=options.direction??'up',timeoutMs=options.timeoutMs??5000;
+    this.sameRuntime(options.container);this.sameRuntime(options.start);this.sameRuntime(options.end);const maxPages=options.maxPages??6,direction=options.direction??'up',timeoutMs=options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS;
     if(!Number.isInteger(maxPages)||maxPages<1||maxPages>20)throw new Error('List collection maxPages must be from 1 to 20');
     if(!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>30000)throw new Error('List collection timeoutMs must be from 100 to 30000');
     if(!['up','down','left','right'].includes(direction))throw new Error('List collection direction is invalid');
-    const items=new Map<string,CollectedListItem>(),pages:ListCollectionResult['pages']=[],seenPages=new Set<string>(),limitations=new Set<string>();let context:string|undefined,stopReason:ListCollectionResult['stopReason']='page_budget',endMarkerSeen=false,complete=true;
+    const axis=direction==='up'||direction==='down'?1:0,cross=axis===1?0:1,order=direction==='up'||direction==='left'?1:-1;
+    const coordinate=(element:Element)=>(element.bounds[axis]!+element.bounds[axis+2]!)/2*order;
+    const items=new Map<string,CollectedListItem>(),pages:ListCollectionResult['pages']=[],seenPages=new Set<string>(),limitations=new Set<string>();
+    let context:string|undefined,previous:CollectionRow[]|undefined,stopReason:ListCollectionResult['stopReason']='page_budget',startMarkerSeen=false,endMarkerSeen=false,complete=true;
+    if(!options.start){complete=false;limitations.add('No start marker was supplied; the beginning of the intended range is unproved.');}
     for(let page=1;page<=maxPages;page++){
-      const observation=await this.runtime.observe({completeTree:true}),currentContext=JSON.stringify([observation.deviceId,observation.appId,observation.width,observation.height,observation.treeScope]);
-      if(context!==undefined&&context!==currentContext){stopReason='context_changed';complete=false;break;}context=currentContext;
-      const rows=locateObservation(observation,this.expression),before=items.size;
+      const observation=await this.runtime.observe({completeTree:true}),byId=new Map(observation.elements.map(element=>[element.id,element]));
+      if(observation.treeError||observation.treeErrorCode||byId.size!==observation.elements.length||observation.treeComplete!==true&&[this,options.container,options.start,options.end].some(locator=>locator&&locatorNeedsCompleteTree(locator.expression))){
+        pages.push({page,observationId:observation.id,rowsSeen:0,treeComplete:false,newItems:0,overlapItems:0,progress:previous?'unverified':'initial'});
+        complete=false;stopReason='incomplete_tree';limitations.add('The native tree was unavailable, inconsistent or insufficient for the requested Locators.');break;
+      }
+      // Resolve the actual scroll surface before reading either boundary. Native IDs
+      // belong to this observation; scope is established by ancestry, never geometry alone.
+      const containers=locateObservation(observation,options.container.expression);
+      if(containers.length!==1){
+        if(observation.treeComplete!==true){complete=false;stopReason='incomplete_tree';limitations.add('An incomplete native tree could not establish one scroll container.');break;}
+        if(!pages.length)throw new Error('List collection requires one explicit scroll container');
+        complete=false;stopReason='context_changed';limitations.add('The scroll container became missing or ambiguous; collection stopped before another gesture.');break;
+      }
+      const container=containers[0]!,lineage=collectionLineage(container,byId),containerRect=targetRect(container,observation);
+      if(!lineage){complete=false;stopReason='incomplete_tree';limitations.add('The scroll container has incomplete or cyclic native ancestry.');break;}
+      if(container.scrollable!==true||container.visible!==true||!containerRect){
+        if(!pages.length)throw new Error('List collection requires a visible platform-confirmed scroll container');
+        complete=false;stopReason='context_changed';limitations.add('The scroll container is no longer visible and scrollable.');break;
+      }
+      const currentContext=JSON.stringify([observation.deviceId,observation.appId,observation.width,observation.height,observation.rotation,observation.treeScope,observation.treeSource,observation.visibilityModel,
+        lineage.map(node=>[node.nativeId,node.role,node.className,node.resourceId,node.text,node.description,node.paneTitle,node.packageName,node.windowId,node.windowType,node.windowLayer,node.zIndex]),container.bounds]);
+      if(context!==undefined&&context!==currentContext){stopReason='context_changed';complete=false;limitations.add('The App, native scope, window, container identity, ancestry or geometry changed.');break;}context=currentContext;
+      let ancestryComplete=true;
+      const scoped=(expression:LocatorExpression)=>locateObservation(observation,expression).filter(element=>{
+        const parents=collectionLineage(element,byId);if(!parents){ancestryComplete=false;return false;}
+        const containerIndex=parents.findIndex(node=>node.id===container.id);if(containerIndex<1||parents.slice(1,containerIndex).some(node=>node.scrollable===true))return false;
+        const window=parents.find(node=>node.windowId!==undefined)?.windowId,containerWindow=lineage.find(node=>node.windowId!==undefined)?.windowId;
+        if(window!==undefined&&containerWindow!==undefined&&window!==containerWindow)return false;
+        return Boolean(targetRect({...element,enabled:true},observation));
+      });
+      const rows=scoped(this.expression),before=items.size,entries:CollectionRow[]=[],keys=new Set<string>();
       for(const element of rows){
         if(element.password||element.textAvailable===false){limitations.add('Protected or unreadable row text was omitted.');complete=false;continue;}
         const item=Object.freeze({text:element.text,description:element.description,resourceId:element.resourceId,role:element.role,className:element.className,bounds:[...element.bounds] as [number,number,number,number]});
         const key=options.key?.(item)??JSON.stringify([item.role??'',item.className,item.resourceId,item.text,item.description]);
         if(typeof key!=='string'||!key||key.length>512)throw new Error('List collection keys must be nonempty strings of at most 512 characters');
+        if(keys.has(key)){complete=false;limitations.add('Multiple rows share a semantic key on one page; their identity and multiplicity are unproved.');}keys.add(key);
+        if(element.visible!==true){complete=false;limitations.add('At least one row lacked an explicit native visibility state.');}
+        entries.push({key,item,element});
         if(!items.has(key))items.set(key,{key,...item});
       }
-      pages.push({page,observationId:observation.id,rowsSeen:rows.length,treeComplete:observation.treeComplete===true,newItems:items.size-before});
-      if(observation.treeComplete!==true){complete=false;limitations.add('At least one page had an incomplete native tree; absence and total coverage are unproved.');}
-      if(options.end){const markers=locateObservation(observation,options.end.expression).filter(element=>Boolean(targetRect({...element,enabled:true},observation)));if(markers.length>1)throw new Error('List end marker is ambiguous');if(markers.length===1){endMarkerSeen=true;stopReason='end_marker';break;}}
-      const signature=JSON.stringify(rows.map(element=>[element.role??'',element.className,element.resourceId,element.text,element.description,element.bounds.map(value=>Math.round(value))]));
-      if(seenPages.has(signature)){stopReason='no_progress';break;}seenPages.add(signature);
+      entries.sort((a,b)=>coordinate(a.element)-coordinate(b.element)||a.element.bounds[cross]!-b.element.bounds[cross]!);
+      const boundary=(locator:Locator|undefined,name:string)=>{
+        const markers=locator?scoped(locator.expression).filter(element=>element.visible===true):[];
+        if(markers.length>1)throw new Error(`List ${name} marker is ambiguous within the scroll container`);return markers[0];
+      };
+      const start=page===1?boundary(options.start,'start'):undefined,end=boundary(options.end,'end');
+      if(page===1&&options.start){
+        startMarkerSeen=Boolean(start);
+        if(!start||entries[0]&&coordinate(start)>coordinate(entries[0].element)+2){complete=false;limitations.add('A visible scoped start marker before the initial rows was not established.');}
+      }
+      if(end){endMarkerSeen=true;if(entries.length&&coordinate(end)<coordinate(entries.at(-1)!.element)-2){complete=false;limitations.add('The end marker appeared before the last scoped row; the range boundary is unproved.');}}
+      let overlapItems=0,progress:ListCollectionResult['pages'][number]['progress']=previous?'unverified':'initial',changedRow=false;
+      if(previous){
+        const old=new Map(previous.map(row=>[row.key,row])),common=entries.filter(row=>old.has(row.key));overlapItems=common.length;
+        changedRow=common.some(row=>collectionRowContent(row)!==collectionRowContent(old.get(row.key)!));
+        let overlap=0;
+        for(let size=1;size<=Math.min(previous.length,entries.length);size++)if(previous.slice(-size).every((row,index)=>row.key===entries[index]!.key))overlap=size;
+        const moving=common.every(row=>{
+          const a=old.get(row.key)!.element.bounds,b=row.element.bounds;
+          return(a[axis]!-b[axis]!)*order>2&&Math.abs(b[cross]!-a[cross]!)<=3&&Math.abs((b[2]-b[0])-(a[2]-a[0]))<=2&&Math.abs((b[3]-b[1])-(a[3]-a[1]))<=2;
+        });
+        if(overlap>0&&overlap===common.length&&moving&&!changedRow)progress='verified';
+        else{complete=false;limitations.add('At least one page transition lacked ordered overlapping rows moving in the requested direction; skipped or changing rows are possible.');}
+      }
+      const signature=JSON.stringify(entries.map(row=>[row.key,collectionRowContent(row),row.element.bounds.map(value=>Math.round(value))]));
+      if(seenPages.has(signature)){progress='none';complete=false;}
+      pages.push({page,observationId:observation.id,rowsSeen:rows.length,treeComplete:observation.treeComplete===true,newItems:items.size-before,overlapItems,progress});
+      if(observation.treeComplete!==true||!ancestryComplete){complete=false;stopReason='incomplete_tree';limitations.add('At least one page had an incomplete native tree or ancestry; range coverage is unproved.');break;}
+      if(changedRow){complete=false;stopReason='context_changed';limitations.add('A previously observed row changed under the same semantic key.');break;}
+      if(progress==='none'){stopReason='no_progress';limitations.add('A repeated page does not prove an empty list or its end.');break;}
+      if(end){stopReason='end_marker';break;}
+      seenPages.add(signature);previous=entries;
       if(page===maxPages)break;
-      const containers=locateObservation(observation,options.container.expression);if(containers.length!==1)throw new Error('List collection requires one explicit scroll container');
-      if(observation.treeComplete!==true&&rows.length===0){stopReason='incomplete_tree';break;}
       await this.runtime.action('Collect next list page',{type:'scroll',selector:options.container.expression,direction,distance:.64,durationMs:350,timeoutMs});
     }
-    limitations.add('Rows deduplicate by the selected semantic key; identical business rows may collapse.');limitations.add('Only exposed native semantics are collected; reconcile expected totals and screenshot-only fields before asserting business completeness.');
-    return{items:[...items.values()],pages,stopReason,endMarkerSeen,coverageVerified:endMarkerSeen&&complete&&pages.every(page=>page.treeComplete),limitations:[...limitations]};
+    limitations.add('Coverage applies only to the caller-marked native row range; business totals, screenshot-only fields and dataset immutability require separate checks.');
+    return{items:[...items.values()],pages,stopReason,startMarkerSeen,endMarkerSeen,coverageVerified:startMarkerSeen&&endMarkerSeen&&complete&&pages.every(page=>page.treeComplete),limitations:[...limitations]};
   }
   async screenshot(){const observation=await this.observation(true),elements=locateObservation(observation,this.expression);if(elements.length!==1||!observation.screenshot)throw new Error('Element screenshot needs one target and available pixels');const rect=targetRect({...elements[0]!,enabled:true},observation);if(!rect)throw new Error('Screenshot target is not visible');return cropPng(Buffer.from(observation.screenshot,'base64'),{x:rect[0]/observation.width,y:rect[1]/observation.height,width:(rect[2]-rect[0])/observation.width,height:(rect[3]-rect[1])/observation.height}).png;}
   _check(description:string,property:NonNullable<Check['locatorProperty']>,expected:unknown,operator:Check['operator']='equals',timeoutMs=5000,soft=false){return this.runtime.check({kind:'ui_locator',description,elementSelector:this.expression,locatorProperty:property,expected,operator,timeoutMs,target:'',direction:'response',field:'',textSource:'either'},{soft});}

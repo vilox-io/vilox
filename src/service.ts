@@ -1,8 +1,10 @@
+import {productVersion} from './version.js';
 import {RunInputSchema} from './run-input.js';
 import {exportReport} from './report-export.js';
 import {reportTrace} from './report-trace.js';
+import {ArtifactPathSchema} from './artifact-path.js';
 import {DeviceOperationSchema,deviceOperation,describeSystemOperations} from '@vela/device/integration';
-import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, InspectorProgramStepSchema,locateObservation, ProjectSchema, ProjectInputSchema, toProjectInput, freezeRunProject, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type RunAttempt, type TestReport} from '@vela/wright';
+import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, InspectorProgramStepSchema,locateObservation, ProjectSchema, ProjectInputSchema, toProjectInput, freezeRunProject, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type InspectorCommand, type LocatorExpression, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type RunAttempt, type TestReport} from '@vela/wright';
 import {collectFromConfig,executeSuite,RunSelectionSchema,modelObservation,type CodeExecutor,RunCoordinator, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vela/wright';
 import {runtimeIdentity} from './runtime-identity.js';
 import {recoverDevice,recoverNetwork,recoveryStatus} from './recovery.js';
@@ -18,6 +20,7 @@ import {helperStatus, installHelper} from './helper-install.js';
 import {prepareCertificate} from './certificates.js';
 import {NetworkWorker,type NetworkWorkerOptions} from './network.js';
 import {NetworkRuntimePool} from './network-runtime-pool.js';
+import {freezeNetworkSchema} from './network-schema.js';
 import {protocolQuery} from './protocol-query.js';
 import {parseExactJSON} from '@vela/wright';
 import {z} from 'zod';
@@ -58,8 +61,33 @@ interface DebugSession {
   outcomeUnknown:boolean;
   owner:DeviceSession;
   inspector?:{title:string;lines:string[]};
+  inspectorBatch?:InspectorBatchProgress;
   screen?:DebugScreen;
 }
+
+interface InspectorBatchProgress {
+  id:string;
+  deadline:number;
+  dispatched:number[];
+  rejected:number[];
+  unknown:number[];
+  settled:number[];
+  results:{step:number;observationId:string;recordedSteps:number}[];
+  inFlight?:{step:number;stage:'queued'|'observation'|'action'|'post_action_observation'|'recording'};
+  complete:boolean;
+  stopReason?:string;
+  stoppedAt?:number;
+  error?:string;
+}
+interface InspectorExecution {
+  assertBudget():void;
+  stage(stage:NonNullable<InspectorBatchProgress['inFlight']>['stage']):void;
+  dispatched():void;
+  settled():void;
+  failed(dispatched:false|'unknown'):void;
+}
+
+function inspectorRejected(reason:string,message:string){return Object.assign(new ActionRejectedError(message),{code:reason});}
 
 interface DebugScreen {
   source?:DeviceFrameSource;
@@ -166,14 +194,15 @@ export class Service {
   private async createPlan(input: unknown) {
     const value = PlanCreateSchema.parse(input);
     if(value.project&&value.request.projectId!==value.project.id)throw new Error('Plan request and project identities differ');
-    const project = freezeRunProject(value.project ? await this.saveProject(value.project) : await this.project(value.request.projectId));
-    if (value.request.projectId !== project.id) throw new Error('Plan request and project identities differ');
+    const selectedProject = value.project ? await this.saveProject(value.project) : await this.project(value.request.projectId);
+    if (value.request.projectId !== selectedProject.id) throw new Error('Plan request and project identities differ');
     const request = TestRequestSchema.parse({...value.request, id: id('request'), createdAt: new Date().toISOString()});
     const sources: SourceDocument[] = [];
     for (const sourceId of request.sourceIds) sources.push(await this.store.get<SourceDocument>('sources', sourceId));
-    const profile = this.profiles.profileFor(project.profileId),controller=new AbortController();
+    const profile = this.profiles.profileFor(selectedProject.profileId),controller=new AbortController();
     this.activeOperations.set(request.id,{kind:'planning',controller,startedAt:request.createdAt,label:request.title});
     try {
+      const project=freezeRunProject(await freezeNetworkSchema(this.store,selectedProject,(runId,options)=>this.createNetworkWorker(runId,options),controller.signal));
       const plan = await new TestPlanner(profile, this.modelFactory(project, profile)).plan(project, request, sources,controller.signal);
       controller.signal.throwIfAborted();
       await this.store.put('test-requests', request.id, request, true);
@@ -282,7 +311,7 @@ export class Service {
     const operationId=id('exploration'),controller=new AbortController();
     this.activeOperations.set(operationId,{kind:'exploration',controller,startedAt:new Date().toISOString(),label:'智能探索'});
     try{
-      const value = ExplorationInputSchema.parse(input), project = freezeRunProject(await this.project(value.projectId)), profile = this.profiles.profileFor(project.profileId);
+      const value = ExplorationInputSchema.parse(input), project = freezeRunProject(await freezeNetworkSchema(this.store,await this.project(value.projectId),(runId,options)=>this.createNetworkWorker(runId,options),controller.signal)), profile = this.profiles.profileFor(project.profileId);
       controller.signal.throwIfAborted();
       const model = this.modelFactory(project, profile);
       if (!model) throw new Error('Intelligent exploration requires an explicitly configured project model');
@@ -318,7 +347,7 @@ export class Service {
   }
 
   private async describeArtifacts(input:unknown){
-    const {paths}=z.object({paths:z.array(z.string().regex(/^artifacts\/[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/)).max(500)}).strict().parse(input);
+    const {paths}=z.object({paths:z.array(ArtifactPathSchema).max(500)}).strict().parse(input);
     return Promise.all(paths.map(async relative=>{const owned=await this.store.ownedArtifact(relative),hash=createHash('sha256');await new Promise<void>((resolve,reject)=>{const stream=createReadStream(owned.path);stream.on('data',chunk=>hash.update(chunk));stream.once('error',reject);stream.once('end',resolve);});return{path:relative,size:owned.size,sha256:hash.digest('hex')};}));
   }
 
@@ -370,13 +399,15 @@ export class Service {
     }
   }
 
-  private async readDebugObservation(driver:Driver,options:{screenshot?:boolean;tree?:boolean;completeTree?:boolean},eventOwner?:string){
+  private async readDebugObservation(driver:Driver,options:{screenshot?:boolean;tree?:boolean;completeTree?:boolean},eventOwner?:string,execution?:InspectorExecution){
     const deadline=Date.now()+15000;
     for(;;){
+      execution?.assertBudget();
       try{return await driver.observe(options);}
       catch(error){
         if(!(error instanceof ObservationUnavailableError)||Date.now()>=deadline)throw error;
         if(eventOwner)await this.store.event(eventOwner,'debug_observation_unavailable',{code:error.code,message:error.message});
+        execution?.assertBudget();
         await new Promise(resolve=>setTimeout(resolve,Math.min(100,Math.max(1,deadline-Date.now()))));
       }
     }
@@ -416,11 +447,12 @@ export class Service {
     return this.debugSession(sessionId).owner.run(operation);
   }
 
-  private async debugObserve(input: unknown) {
+  private async debugObserve(input: unknown,execution?:InspectorExecution) {
     const value = z.object({sessionId: z.string().min(1), sinceObservationId:z.string().optional(), screenshot: z.boolean().default(true), tree: z.boolean().default(true),completeTree:z.boolean().default(false)}).strict().parse(input);
     const session = this.debugSession(value.sessionId);
     const previous=session.observation;
-    const observation = await this.readDebugObservation(session.driver,{screenshot:value.screenshot,tree:value.tree,completeTree:value.completeTree},session.id);
+    execution?.stage('observation');
+    const observation = await this.readDebugObservation(session.driver,{screenshot:value.screenshot,tree:value.tree,completeTree:value.completeTree},session.id,execution);
     if(observation.appId!==session.appId)throw new ActionRejectedError(`Foreground App is ${observation.appId||'(unknown)'}, expected ${session.appId}`);
     session.observation = observation;session.needsObservation=false;
     await this.store.event(session.id, 'debug_observation', {id: observation.id, appId: observation.appId, at: observation.at});
@@ -457,7 +489,7 @@ export class Service {
   }
 
   private async debugScreenOperation(input:unknown){
-    const value=z.object({sessionId:z.string().min(1),action:z.enum(['start','frame','pause','resume','stop']),afterSequence:z.number().int().nonnegative().optional(),lastEventId:z.number().int().nonnegative().default(0),timeoutMs:z.number().int().min(100).max(10000).default(2500)}).strict().parse(input),session=this.debugSession(value.sessionId),screen=this.debugScreen(session);
+    const value=z.object({sessionId:z.string().min(1),action:z.enum(['start','frame','pause','resume','stop']),streamId:z.string().min(1).optional(),afterSequence:z.number().int().nonnegative().optional(),lastEventId:z.number().int().nonnegative().default(0),timeoutMs:z.number().int().min(100).max(10000).default(2500)}).strict().parse(input),session=this.debugSession(value.sessionId),screen=this.debugScreen(session);
     return this.screenOperation(screen,async()=>{
       if(value.action==='pause'||value.action==='stop'){
         clearTimeout(screen.leaseTimer);screen.paused=value.action==='pause';screen.stopped=value.action==='stop';const source=screen.source;await source?.close();if(screen.source===source)screen.source=undefined;screen.streamId=id('screen');screen.events=[];
@@ -467,7 +499,8 @@ export class Service {
       if(value.action==='start'){screen.paused=false;screen.stopped=false;await this.openDebugScreen(session,screen);this.armScreenLease(session,screen);return this.debugScreenState(session,screen,value.lastEventId);}
       if(screen.paused||screen.stopped)return this.debugScreenState(session,screen,value.lastEventId);
       await this.openDebugScreen(session,screen);const source=screen.source!;
-      const request={afterSequence:value.afterSequence,timeoutMs:value.timeoutMs};
+      // Sequence numbers belong to one frame source, including after lease expiry.
+      const request={afterSequence:value.streamId===screen.streamId?value.afterSequence:undefined,timeoutMs:value.timeoutMs};
       let frame:DeviceFrame,dimensions:{width:number;height:number};try{frame=source.mode==='snapshot'?await session.owner.run(()=>source.next(request)):await source.next(request);dimensions=frameDimensions(frame);}catch(error){try{await source.close();if(screen.source===source){screen.source=undefined;screen.streamId=id('screen');}}catch(cleanup){throw new AggregateError([error,cleanup],'Live screen failed and cleanup remains pending');}throw error;}
       this.armScreenLease(session,screen);
       return{...this.debugScreenState(session,screen,value.lastEventId),frame:{id:`${screen.streamId}_${frame.sequence}`,deviceId:session.device.id,sequence:frame.sequence,receivedAt:frame.receivedAt,mimeType:frame.mimeType,width:dimensions.width,height:dimensions.height,viewport:{width:session.observation.width,height:session.observation.height},pixelToPoint:[session.observation.width/dimensions.width,session.observation.height/dimensions.height],screenshot:frame.bytes.toString('base64')}};
@@ -483,7 +516,7 @@ export class Service {
     if(event)screen.events.push(event);if(screen.events.length>32)screen.events.splice(0,screen.events.length-32);
   }
 
-  private async debugAct(input: unknown) {
+  private async debugAct(input: unknown,execution?:InspectorExecution) {
     const value = z.object({sessionId: z.string().min(1), action: ActionSchema}).strict().parse(input);
     const session = this.debugSession(value.sessionId);
     if(value.action.type==='fill'&&value.action.sensitive)throw new ActionRejectedError('Sensitive input requires a Wright fillSecret context');
@@ -493,17 +526,23 @@ export class Service {
     const recordedAction=value.action.type==='fill'&&value.action.sensitive?{...value.action,text:'[REDACTED]'}:value.action;
     await this.store.event(session.id, 'debug_action_intent', {action: recordedAction});
     const before=session.observation;
+    execution?.assertBudget();
+    execution?.stage('action');
+    execution?.dispatched();
     try {
       await session.driver.act(value.action, session.observation);
     } catch (error) {
+      execution?.failed(error instanceof ActionRejectedError?false:'unknown');
       session.needsObservation=true;
       if(!(error instanceof ActionRejectedError))session.outcomeUnknown=true;
       await this.store.event(session.id, 'debug_action_failed', {type: value.action.type,dispatched:error instanceof ActionRejectedError?false:'unknown', outcome: 'not_replayed', error: error instanceof Error ? error.message : String(error)});
       throw error instanceof ActionRejectedError?error:new UnknownActionOutcomeError(error instanceof Error?error.message:String(error),{cause:error});
     }
+    execution?.settled();
     this.noteScreenAction(session,value.action,before);
     if(value.action.type==='switch_context')session.appId=value.action.appId;
     session.needsObservation=true;await this.store.event(session.id,'debug_action_completed',{type:value.action.type});
+    execution?.stage('post_action_observation');
     try{const observation=await session.driver.observe({screenshot:true,tree:true});if(observation.appId!==session.appId)throw new ActionRejectedError(`Foreground App is ${observation.appId||'(unknown)'}, expected ${session.appId}`);session.observation=observation;session.needsObservation=false;await this.store.event(session.id,'debug_post_action_observation',{id:observation.id,appId:observation.appId,at:observation.at});return{sessionId:session.id,observation:this.publicObservation(observation),requiresObservation:false};}
     catch(error){await this.store.event(session.id,'debug_post_action_observation_failed',{type:value.action.type,error:error instanceof Error?error.message:String(error)});return{sessionId:session.id,observation:this.publicObservation(session.observation),requiresObservation:true,observationError:error instanceof Error?error.message:String(error)};}
   }
@@ -515,6 +554,7 @@ export class Service {
       observation:this.publicObservation(session.observation),candidates:inspectObservation(session.observation),
       recordingId:session.id,title:session.inspector.title,generatedCode:renderInspectorTest(session.inspector.title,session.inspector.lines),
       recordedSteps:session.inspector.lines.length,requiresObservation:session.needsObservation,
+      outcomeUnknown:session.outcomeUnknown,pendingBatch:session.inspectorBatch?.inFlight?this.inspectorBatchState(session.inspectorBatch):undefined,
     };
   }
 
@@ -535,38 +575,91 @@ export class Service {
     return this.inspectorState(session);
   }
 
-  private async inspectorAct(input:unknown){
+  private async inspectorAct(input:unknown,selectorIntent?:LocatorExpression,execution?:InspectorExecution){
     const value=z.object({sessionId:z.string().min(1),command:InspectorCommandSchema}).strict().parse(input);
     const session=this.debugSession(value.sessionId);
     if(!session.inspector)throw new Error('Session is not an Inspector session');
-    if(session.needsObservation&&value.command.type!=='observe')throw new ActionRejectedError('A fresh observation is required before recording the next step');
-    const compiled=compileInspectorCommand(value.command,session.observation);
-    if(compiled.kind==='action')await this.debugAct({sessionId:session.id,action:compiled.action});
-    else if(compiled.kind==='observe')await this.debugObserve({sessionId:session.id,screenshot:true,tree:true});
-    else{
-      const element=compiled.element;if(!element)throw new ActionRejectedError('Inspector expectation has no observed target');
-      const actual=value.command.type==='expect_visible'?Boolean(targetRect({...element,enabled:true},session.observation)):value.command.type==='expect_enabled'?element.enabled:value.command.type==='expect_checked'?element.checked:value.command.type==='expect_text'?element.text:undefined;
-      const expected=value.command.type==='expect_visible'?value.command.visible:value.command.type==='expect_enabled'?value.command.enabled:value.command.type==='expect_checked'?value.command.checked:value.command.type==='expect_text'?value.command.text:undefined;
-      const passed=value.command.type==='expect_text'&&value.command.negated?actual!==expected:actual===expected;
-      if(!passed)throw new ActionRejectedError(`Inspector expectation does not match the current observation (expected ${JSON.stringify(expected)}, actual ${JSON.stringify(actual)})`);
+    const command=value.command,expectation=command.type.startsWith('expect_');
+    if(session.outcomeUnknown&&!expectation&&command.type!=='observe')throw inspectorRejected('action_unknown','Previous action outcome is unknown; close this session before continuing');
+    // An element ref identifies the user's chosen semantic intent, not a reusable
+    // snapshot. Keep that intent while refreshing and resolving the native tree.
+    const selector=selectorIntent??('elementId'in command?inspectObservation(session.observation).find(candidate=>candidate.elementId===command.elementId)?.locator:undefined);
+    if('elementId'in command&&!selector)throw inspectorRejected('target_missing','Selected element has no stable semantic locator in the Inspector observation');
+    execution?.assertBudget();
+    await this.debugObserve({sessionId:session.id,screenshot:true,tree:true,completeTree:true},execution);
+    execution?.assertBudget();
+    let freshCommand=command,element:Observation['elements'][number]|undefined;
+    if(selector){
+      if(session.observation.treeError||session.observation.treeErrorCode)throw inspectorRejected('tree_unavailable','UI tree is unavailable; the Inspector cannot prove target state');
+      const matches=locateObservation(session.observation,selector);
+      if(matches.length>1)throw inspectorRejected('ambiguous_target','Inspector target is ambiguous in the fresh observation');
+      element=matches[0];
+      if(!element&&session.observation.treeComplete!==true)throw inspectorRejected('incomplete_tree','Incomplete UI tree cannot prove target absence');
+      if(!element&&!(command.type==='expect_visible'&&!command.visible))throw inspectorRejected('target_missing','Inspector target is missing from the fresh observation');
+      if(element&&'elementId'in command)freshCommand={...command,elementId:element.id};
     }
+    const compiled=compileInspectorCommand(freshCommand,session.observation,{selector});
+    if(expectation){
+      const actual=command.type==='expect_visible'?element?(element.visible===undefined?undefined:Boolean(targetRect({...element,enabled:true},session.observation))):false:command.type==='expect_enabled'?element?.enabled:command.type==='expect_checked'?element?.checked:command.type==='expect_text'?element?.textAvailable===false?undefined:element?.text:undefined;
+      const expected=command.type==='expect_visible'?command.visible:command.type==='expect_enabled'?command.enabled:command.type==='expect_checked'?command.checked:command.type==='expect_text'?command.text:undefined;
+      if(actual===undefined)throw inspectorRejected('unknown_state','Native observation does not expose the requested target state');
+      const passed=command.type==='expect_text'&&command.negated?actual!==expected:actual===expected;
+      if(!passed)throw inspectorRejected('expectation_failed',`Inspector expectation does not match the fresh observation (expected ${JSON.stringify(expected)}, actual ${JSON.stringify(actual)})`);
+      execution?.settled();
+    }else{
+      if(compiled.kind==='action')await this.debugAct({sessionId:session.id,action:compiled.action},execution);
+      else execution?.settled();
+    }
+    execution?.stage('recording');
     session.inspector.lines.push(compiled.code);
     try{await this.persistRecording(session);}catch(error){session.needsObservation=true;throw error;}
     await this.store.event(session.id,'inspector_step_recorded',{kind:compiled.kind,code:compiled.code,observationId:session.observation.id});
     return this.inspectorState(session);
   }
 
+  private inspectorBatchState(progress:InspectorBatchProgress){
+    return{id:progress.id,complete:progress.complete,completedSteps:progress.results.length,dispatchedSteps:progress.dispatched.length,dispatchedStepIndices:[...progress.dispatched],rejectedStepIndices:[...progress.rejected],unknownStepIndices:[...progress.unknown],settledSteps:progress.settled.length,settledStepIndices:[...progress.settled],recordedSteps:progress.results.length,stoppedAt:progress.stoppedAt,stopReason:progress.stopReason,error:progress.error,inFlight:progress.inFlight?{...progress.inFlight}:undefined,results:progress.results.map(result=>({...result}))};
+  }
+
   private async inspectorBatch(input:unknown){
-    const value=z.object({sessionId:z.string().min(1),steps:z.array(InspectorProgramStepSchema).min(1).max(20),timeoutMs:z.number().int().min(1000).max(120000).default(90000)}).strict().parse(input),session=this.debugSession(value.sessionId),deadline=Date.now()+value.timeoutMs,results:unknown[]=[];
+    const value=z.object({sessionId:z.string().min(1),steps:z.array(InspectorProgramStepSchema).min(1).max(20),timeoutMs:z.number().int().min(1000).max(120000).default(90000)}).strict().parse(input),session=this.debugSession(value.sessionId);
     if(!session.inspector)throw new Error('Session is not an Inspector session');
-    for(const [index,step] of value.steps.entries()){
-      if(Date.now()>=deadline)return{...this.inspectorState(session),batch:{complete:false,completedSteps:results.length,stoppedAt:index,stopReason:'time_budget',results}};
-      let command:unknown=step;
-      if('selector'in step){const matches=locateObservation(session.observation,step.selector);if(matches.length!==1)return{...this.inspectorState(session),batch:{complete:false,completedSteps:results.length,stoppedAt:index,stopReason:matches.length?'ambiguous_target':'target_missing',results}};const {selector:_,...rest}=step;command={...rest,elementId:matches[0]!.id};}
-      try{const state=await this.inspectorAct({sessionId:session.id,command});results.push({step:index,observationId:state.observation.id,recordedSteps:state.recordedSteps});}
-      catch(error){return{...this.inspectorState(session),batch:{complete:false,completedSteps:results.length,stoppedAt:index,stopReason:(error as {code?:string}).code??(session.outcomeUnknown?'action_unknown':'step_failed'),error:error instanceof Error?error.message:String(error),results}};}
-    }
-    return{...this.inspectorState(session),batch:{complete:true,completedSteps:results.length,results}};
+    if(session.inspectorBatch)throw inspectorRejected('batch_in_flight','An Inspector batch is still settling; inspect its completed prefix before issuing more commands');
+    const progress:InspectorBatchProgress={id:id('batch'),deadline:performance.now()+value.timeoutMs,dispatched:[],rejected:[],unknown:[],settled:[],results:[],inFlight:{step:0,stage:'queued'},complete:false};session.inspectorBatch=progress;
+    const snapshot=()=>({...this.inspectorState(session),batch:this.inspectorBatchState(progress)});
+    const execution:InspectorExecution={
+      assertBudget:()=>{if(performance.now()>=progress.deadline)throw inspectorRejected('time_budget','Inspector batch exceeded its whole-operation time budget');},
+      stage:stage=>{if(progress.inFlight)progress.inFlight.stage=stage;},
+      dispatched:()=>{progress.dispatched.push(progress.inFlight!.step);},
+      settled:()=>{progress.settled.push(progress.inFlight!.step);},
+      failed:dispatched=>{const step=progress.inFlight!.step;if(dispatched===false){progress.dispatched=progress.dispatched.filter(index=>index!==step);progress.rejected.push(step);}else progress.unknown.push(step);},
+    };
+    const operation=session.owner.run(async()=>{
+      try{
+        for(const [index,step] of value.steps.entries()){
+          progress.inFlight={step:index,stage:'observation'};execution.assertBudget();
+          // Resolution happens inside inspectorAct after its fresh observation.
+          // The placeholder ref is never sent to a driver or written to code.
+          const command:InspectorCommand='selector'in step?(()=>{const {selector:_,...rest}=step;return{...rest,elementId:'inspector_selector'} as InspectorCommand;})():step as InspectorCommand;
+          const state=await this.inspectorAct({sessionId:session.id,command},'selector'in step?step.selector:undefined,execution);
+          progress.results.push({step:index,observationId:state.observation.id,recordedSteps:state.recordedSteps});
+          execution.assertBudget();
+        }
+        progress.complete=true;
+      }catch(error){progress.stopReason=(error as {code?:string}).code??(session.outcomeUnknown?'action_unknown':'step_failed');progress.stoppedAt=progress.inFlight?.step;progress.error=error instanceof Error?error.message:String(error);}
+      finally{progress.inFlight=undefined;await this.store.event(session.id,'inspector_batch_settled',this.inspectorBatchState(progress));}
+      return snapshot();
+    });
+    // A deadline ends the request's wait, not ownership of dispatched native
+    // work. Retain the entire operation for shutdown and reject action replay.
+    this.pending.add(operation);
+    const settled=()=>{this.pending.delete(operation);if(session.inspectorBatch===progress)session.inspectorBatch=undefined;};void operation.then(settled,settled);
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try{return await Promise.race([operation,new Promise<ReturnType<typeof snapshot>>(resolve=>{
+      const expire=()=>{const remaining=progress.deadline-performance.now();if(remaining>0){timer=setTimeout(expire,Math.ceil(remaining));return;}progress.complete=false;progress.stopReason='time_budget';progress.stoppedAt=progress.inFlight?.step;resolve(snapshot());};
+      timer=setTimeout(expire,Math.ceil(Math.max(0,progress.deadline-performance.now())));
+    })]);}
+    finally{clearTimeout(timer);}
   }
 
   private async persistRecording(session:DebugSession,closed=false) {
@@ -628,7 +721,7 @@ export class Service {
       this.suiteResults(),
     ]);
     return {
-      product: {name: 'Vela', apiVersion: 1, profiles: this.profiles.list()},
+      product: {name: 'Vela', version:productVersion,apiVersion: 1, profiles: this.profiles.list()},
       projects,
       requests,
       plans,
@@ -640,7 +733,7 @@ export class Service {
       activeOperations:[...this.activeOperations].map(([id,{kind,startedAt,label,controller}])=>({id,kind,startedAt,label,cancellationRequested:controller.signal.aborted})),
       pendingRecovery:await recoveryStatus(this.store),
       pendingCleanup:[...this.devicePool.inventory.filter(reservation=>reservation.cleanupPending).map(reservation=>({id:reservation.sessionId,deviceId:reservation.deviceId,canRetry:true,phase:'pool_cleanup'})),...[...this.pendingNetworkCleanup].map(([id])=>({id,deviceId:undefined,canRetry:true,phase:'network_cleanup'})),...[...this.cleanupSessions].map(([id,session])=>({id,deviceId:session.device.id,canRetry:true,phase:'needs_cleanup'})),...[...this.pendingAcquisitions].filter(([id])=>!this.cleanupSessions.has(id)).map(([id,value])=>({id,deviceId:value.deviceId,canRetry:false,phase:'waiting_for_acquisition'}))],
-      debugSessions: [...this.debugSessions.values()].map(session => ({id: session.id, device: session.device, appId: session.appId, startedAt: session.startedAt, observationId: session.observation.id,mode:session.inspector?'inspector':'debug'})),
+      debugSessions: [...this.debugSessions.values()].map(session => ({id: session.id, device: session.device, appId: session.appId, startedAt: session.startedAt, observationId: session.observation.id,mode:session.inspector?'inspector':'debug',outcomeUnknown:session.outcomeUnknown,pendingBatch:session.inspectorBatch?this.inspectorBatchState(session.inspectorBatch):undefined})),
     };
   }
 
@@ -655,6 +748,7 @@ export class Service {
       case 'cleanup.retry': {
         const {id}=z.object({id:z.string().min(1)}).strict().parse(input);
         if(this.devicePool.inventory.some(reservation=>reservation.sessionId===id&&reservation.cleanupPending)){await this.devicePool.retryCleanup(id);return{id,released:true};}
+        if(await this.networkRuntimePool.retryCleanup(id)){this.pendingNetworkCleanup.delete(id);return{id,released:true};}
         const network=this.pendingNetworkCleanup.get(id);if(network){await network.stop();this.pendingNetworkCleanup.delete(id);return{id,released:true};}
         const session=this.cleanupSessions.get(id);if(!session)return id.startsWith('network_')?recoverNetwork(this.store,id):recoverDevice(this.store,this.deviceAllocator,id);
         await session.close();this.cleanupSessions.delete(id);
@@ -678,7 +772,7 @@ export class Service {
       }
       case 'device.operations': {const value=z.object({deviceId:z.string().optional()}).strict().parse(input);const devices=await this.deviceAllocator.list();return devices.filter(device=>!value.deviceId||device.id===value.deviceId).map(device=>({device,capabilities:{...deviceCapabilities(device),network:networkCapabilities(device)},operations:[...describeApplicationOperations(device),...describeSystemOperations(device)],actions:describeActions(device)}));}
       case 'device.execute': return this.deviceOperation(input);
-      case 'service.info': return {product: {name: 'Vela', apiVersion: 1, profiles: this.profiles.list()}};
+      case 'service.info': return {product: {name: 'Vela', version:productVersion,apiVersion: 1, profiles: this.profiles.list()}};
       case 'workspace.state': return this.state();
       case 'project.save': return this.saveProject(input);
       case 'project.get': return this.project((input as {id?: unknown})?.id);
@@ -758,7 +852,7 @@ export class Service {
       }
       case 'debug.start': return this.debugStart(input);
       case 'debug.observe': return this.queuedSession(input,()=>this.debugObserve(input));
-      case 'debug.act': return this.queuedSession(input,()=>this.debugAct(input));
+      case 'debug.act': {const session=this.debugSession(z.object({sessionId:z.string()}).parse(input).sessionId);if(session.inspectorBatch)throw inspectorRejected('batch_in_flight','Inspector batch is still settling; additional actions cannot be replayed');return this.queuedSession(input,()=>this.debugAct(input));}
       case 'debug.screen': return this.debugScreenOperation(input);
       case 'debug.close': return this.closeDebug(z.object({sessionId: z.string()}).parse(input).sessionId);
       case 'recording.list': return this.store.list('inspector-recordings');
@@ -767,8 +861,8 @@ export class Service {
       case 'recording.export': {const value=z.object({id:z.string().min(1),file:z.string().min(1)}).strict().parse(input),recording=RecordingSchema.parse(await this.store.get('inspector-recordings',value.id));await writeFile(path.resolve(value.file),recording.generatedCode,{flag:'wx',mode:0o600});return{file:path.resolve(value.file),recordingId:recording.id};}
       case 'inspector.start': return this.inspectorStart(input);
       case 'inspector.observe': return this.queuedSession(input,()=>this.inspectorObserve(input));
-      case 'inspector.act': return this.queuedSession(input,()=>this.inspectorAct(input));
-      case 'inspector.batch': return this.queuedSession(input,()=>this.inspectorBatch(input));
+      case 'inspector.act': {const session=this.debugSession(z.object({sessionId:z.string()}).parse(input).sessionId);if(session.inspectorBatch)throw inspectorRejected('batch_in_flight','Inspector batch is still settling; additional commands cannot be replayed');return this.queuedSession(input,()=>this.inspectorAct(input));}
+      case 'inspector.batch': return this.inspectorBatch(input);
       case 'inspector.close': return this.inspectorClose(input);
       default: {const operation=this.profiles.operation(method);if(operation)return operation(input);throw new Error(`Unknown operation ${method}`);}
     }

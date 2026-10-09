@@ -57,12 +57,25 @@ final class NativeInput {
         } finally { root.recycle(); }
     }
     private static float coordinate(double value, int limit) { if (!Double.isFinite(value) || value < 0 || value >= limit) throw new IllegalStateException("INVALID_COORDINATE"); return (float)value; }
+    static void requireTextCapacity(int payloadLength, int finalLength, int maxTextLength) {
+        if (finalLength < payloadLength || finalLength < 0 || finalLength > 10000) throw new IllegalStateException("INVALID_FINAL_TEXT_LENGTH");
+        if (maxTextLength >= 0 && finalLength > maxTextLength) throw new IllegalStateException("TEXT_LIMIT_EXCEEDED");
+    }
     private JSONObject fill(JSONObject input, AccessibilityNodeInfo root) throws Exception {
         AccessibilityNodeInfo field = targets.resolve(service, root, input);
         try {
             if (!field.isEditable()) throw new IllegalStateException("TARGET_NOT_EDITABLE");
             boolean sensitive = input.optBoolean("sensitive"); if (field.isPassword() != sensitive) throw new IllegalStateException("SENSITIVE_TARGET_MISMATCH");
             String value = input.getString("text"); if (value.length() > 10000) throw new IllegalStateException("TEXT_TOO_LONG");
+            Object intended = input.get("finalTextLength");
+            if (!(intended instanceof Number) || ((Number)intended).doubleValue() != ((Number)intended).intValue()) throw new IllegalStateException("INVALID_FINAL_TEXT_LENGTH");
+            int limit = field.getMaxTextLength();
+            try { requireTextCapacity(value.length(), ((Number)intended).intValue(), limit); }
+            catch (IllegalStateException failure) {
+                JSONObject rejected = receipt("rejected").put("error", failure.getMessage());
+                if (limit >= 0) rejected.put("maxTextLength", limit);
+                return rejected;
+            }
             Bundle args = new Bundle(); args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
             dispatching(); if (!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) throw new IllegalStateException("SET_TEXT_REJECTED");
             if (sensitive) return completed().put("valueReadback", "redacted");

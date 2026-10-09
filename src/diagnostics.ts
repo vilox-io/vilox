@@ -1,7 +1,13 @@
 import {networkCapabilities} from './traffic-provider.js';
-import {AndroidTreeReader,AndroidDriver,devices,adbPath,hdcPath,runCommand} from '@vela/device/integration';
+import {AndroidTreeReader,AndroidDriver,SUPPORTED_COLLECTOR_REVISION,devices,adbPath,hdcPath,runCommand} from '@vela/device/integration';
 import {deviceCapabilities} from '@vela/device/integration';
 import {wdaAvailable,iosWdaProducts} from '@vela/device/integration';
+export function androidCollectorReadiness(health:{collectorRevision:number;busy:boolean;phase:string;operationAgeMs:number;screenshotBackend:unknown}){
+ const matched=health.collectorRevision===SUPPORTED_COLLECTOR_REVISION;
+ return{name:'collector',status:matched?health.busy?'busy':'ready':'incompatible',detail:matched
+  ?`采集器版本 ${health.collectorRevision}；${health.phase}；当前操作 ${health.operationAgeMs} ms；截图 ${String(health.screenshotBackend)}`
+  :`采集器版本 ${health.collectorRevision} 与当前 Vela 所需版本 ${SUPPORTED_COLLECTOR_REVISION} 不匹配；请显式更新为当前 Vela 提供的 Helper，完成系统安装与无障碍授权后再验收`};
+}
 export async function doctor(){
  const tools=await Promise.all(([
   ['ffmpeg',process.env.VELA_FFMPEG_PATH??'ffmpeg',['-version']],['adb',await adbPath(),['version']],['xcode','xcodebuild',['-version']],['hdc',await hdcPath(),['-v']],
@@ -14,7 +20,7 @@ export async function doctor(){
     try{const result=(await runCommand(await adbPath(),['-s',device.id,...args],5000)).toString().trim();checks.push({name,status:name==='helper'?result.includes('dev.vela.helper')?'ready':'unavailable':'observed',detail:name==='helper'?'Vela 无障碍助手 '+(result.includes('dev.vela.helper')?'已启用':'未启用'):result});}catch(e){checks.push({name,status:'failed',detail:String(e)});}
    }
    const driver=new AndroidDriver(device),reader=new AndroidTreeReader(driver,device.id);
-   try{const health=await reader.health();checks.push({name:'collector',status:health.busy?'busy':'ready',detail:`采集器版本 ${health.collectorRevision}；${health.phase}；当前操作 ${health.operationAgeMs} ms；截图 ${String(health.screenshotBackend)}`});}
+   try{const health=await reader.health();checks.push(androidCollectorReadiness(health));}
    catch(error){checks.push({name:'collector',status:'unavailable',detail:error instanceof Error?error.message:String(error)});}
    finally{await reader.close().catch(()=>{});await driver.close();}
    checks.push({name:'certificate' ,status:'not_checked',detail:'是否可信需通过本次代理 HTTPS 试验验证，不能由已安装证书推断'});

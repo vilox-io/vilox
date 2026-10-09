@@ -37,7 +37,7 @@ export async function macSystemProxyEnv(){
 
 type WorkerInfo={proxy:string;admin:string;ca:string;workerId:string};
 export interface NetworkWorkerOptions {
-  proxy?:{host:string;port:number;token?:string};
+  proxy?:{host:string;port:number;token?:string;allowedClients?:readonly string[]};
   spawn?:NativeSpawn;
   binary?:string;
   args?:string[];
@@ -88,7 +88,7 @@ export class NetworkWorker {
     void starting.then(()=>{if(this.starting===starting)this.starting=undefined;},()=>{if(this.starting===starting)this.starting=undefined;});return starting;
   }
   private async launch(generation:number){
-    const binary=this.options.binary??networkBinary(),args=this.options.args??['--data',this.store.file('network'),...(this.options.proxy?['--proxy',`${this.options.proxy.host}:${this.options.proxy.port}`]:[]),...(this.runId?['--archive',this.store.file('artifacts',this.runId,'network')]:[])];
+    const binary=this.options.binary??networkBinary(),args=this.options.args??['--data',this.store.file('network'),...(this.options.proxy?['--proxy',`${this.options.proxy.host}:${this.options.proxy.port}`,...(this.options.proxy.allowedClients??[]).flatMap(client=>['--proxy-client',client])]:[]),...(this.runId?['--archive',this.store.file('artifacts',this.runId,'network')]:[])];
     const upstreamEnv=await(this.options.upstreamEnv??macSystemProxyEnv)();
     if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled before spawn');
     await mkdir(this.store.file('network-workers'),{recursive:true,mode:0o700});
@@ -137,14 +137,20 @@ export class NetworkWorker {
     const operation=(async()=>{await this.stopNative();if(pending)try{await pending;}catch{}await this.stopNative();if(this.record&&!this.native&&!this.processCleanup&&(this.record.state!=='closed'||!this.cleanupNotified)){await this.saveClosed(this.record.closeProof??'startup-never-dispatched');await this.notifyClosed();}})().catch(async error=>{await this.options.onCleanupFailure?.(this,error);throw error;});this.stopping=operation;
     void operation.then(()=>{if(this.stopping===operation)this.stopping=undefined;},()=>{if(this.stopping===operation)this.stopping=undefined;});return operation;
   }
-  async call<T>(route:string,body?:unknown):Promise<T>{
+  async call<T>(route:string,body?:unknown,signal?:AbortSignal):Promise<T>{
     if(this.stopping||!this.info)throw new Error('Network worker not started or is shutting down');
-    const res=await fetch(`http://${this.info.admin}${route}`,{method:body===undefined?'GET':'POST',headers:{Authorization:`Bearer ${this.token}`,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(15000)});
+    const timeout=AbortSignal.timeout(15000);
+    const res=await fetch(`http://${this.info.admin}${route}`,{method:body===undefined?'GET':'POST',headers:{Authorization:`Bearer ${this.token}`,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:signal?AbortSignal.any([timeout,signal]):timeout});
     const value:any=parseExactJSON(await res.text());if(!res.ok)throw new Error(value.error||`Network error ${res.status}`);return value;
   }
-  private async configure(profileId:string,schemaPath:string|undefined,scene:{id:string;rules:Scenario['rules'];strictHosts:Scenario['strictHosts']}){await this.start();if(schemaPath)await this.call('/schema',{path:schemaPath});return this.call('/activate',{...scene,profileId});}
-  activate(scenario:Scenario,profileId:string,schemaPath?:string){validateScenario(scenario);return this.configure(profileId,schemaPath,{id:scenario.id,rules:scenario.rules,strictHosts:scenario.strictHosts});}
-  capture(profileId:string,schemaPath?:string){return this.configure(profileId,schemaPath,{id:this.runId??'capture',rules:[],strictHosts:[]});}
+  private async configure(profileId:string,schemaPath:string|undefined,scene:{id:string;rules:Scenario['rules'];strictHosts:Scenario['strictHosts']},expectedSchemaHash?:string){
+    if(expectedSchemaHash&&(!schemaPath||!/^[a-f0-9]{64}$/.test(expectedSchemaHash)))throw new Error('Pinned network schema requires its descriptor and SHA-256 graph hash');
+    await this.start();
+    if(schemaPath){const loaded=await this.call<{hash:string}>('/schema',{path:schemaPath});if(expectedSchemaHash&&loaded.hash!==expectedSchemaHash)throw new Error('Loaded network schema differs from the pinned compiled graph');}
+    return this.call('/activate',{...scene,profileId});
+  }
+  activate(scenario:Scenario,profileId:string,schemaPath?:string,expectedSchemaHash?:string){validateScenario(scenario);return this.configure(profileId,schemaPath,{id:scenario.id,rules:scenario.rules,strictHosts:scenario.strictHosts},expectedSchemaHash);}
+  capture(profileId:string,schemaPath?:string,expectedSchemaHash?:string){return this.configure(profileId,schemaPath,{id:this.runId??'capture',rules:[],strictHosts:[]},expectedSchemaHash);}
   flows(clientIp?:string){return this.call<NetworkObservation&{scenarioId:string}>('/flows'+(clientIp?'?client='+encodeURIComponent(clientIp):''));}
   snapshot(clientIp?:string){return this.call<NetworkObservation&{scenarioId:string;observedRequestsComplete:boolean}>('/flows/full'+(clientIp?'?client='+encodeURIComponent(clientIp):''));}
   scope(clientIp:string,scenarioId:string){return this.call<{client:string;scenarioId:string}>('/scope',{client:clientIp,scenarioId});}

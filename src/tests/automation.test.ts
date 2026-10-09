@@ -254,7 +254,7 @@ await test('incomplete network evidence cannot produce a passing verdict', async
 });
 
 await test('one Wright fill accepts 10000 Unicode characters and dispatches bounded confirmed native continuations',async()=>{
- const {root,store}=await workspace(),text='a'.repeat(3998)+'👩‍🚀'+'b'.repeat(4500);let value='';
+ const {root,store}=await workspace(),text='a'.repeat(3998)+'👩‍🚀'+'b'.repeat(5997);let value='';
  class LongInputDriver extends FakeDriver{
   override async observe(){const frame=await super.observe();frame.elements=[{id:'input',nativeId:'input',text:value,textAvailable:true,description:'',resourceId:'input',className:'EditText',role:'textbox',clickable:true,editable:true,focused:true,visible:true,enabled:true,bounds:[0,0,800,120]}];return frame;}
   override async act(action:Action){this.acts++;this.actions.push(action);if(action.type==='fill')value=action.text;else if(action.type==='append')value+=action.text;}
@@ -264,6 +264,34 @@ await test('one Wright fill accepts 10000 Unicode characters and dispatches boun
  finally{store.close();await rm(root,{recursive:true,force:true});}
 });
 
+await test('iOS Unicode fill uses native-sized chunks and the declared whole-input deadline',async()=>{
+ const {root,store}=await workspace(),selected:Device={...device,platform:'ios'},text='a'.repeat(3998)+'👩‍🚀'+'b'.repeat(5997);let value='';
+ class NativeSizedInput extends FakeDriver{
+  override readonly device=selected;
+  override async observe(){const frame=await super.observe();frame.elements=[{id:'input',nativeId:'input',text:value,textAvailable:true,description:'',resourceId:'input',className:'TextField',role:'textbox',clickable:true,editable:true,focused:true,visible:true,enabled:true,bounds:[0,0,800,120]}];return frame;}
+  override async act(action:Action){if(!('text'in action)||action.text.length>400)throw new Error('Native request exceeds the reliable typing window');this.actions.push(action);this.acts++;if(action.type==='fill')value=action.text;else if(action.type==='append')value+=action.text;}
+ }
+ const driver=new NativeSizedInput(),iosProject=ProjectSchema.parse({...project,platform:'ios',caseMaxActions:40}),base=plan({type:'fill',selector:{resourceId:'input'},text},{id:'text',kind:'ui_locator',description:'exact input',elementSelector:{resourceId:'input'},locatorProperty:'text',expected:text,operator:'equals'}),testPlan=TestPlanSchema.parse({...base,project:{appId:project.appId,platform:'ios'}}),run=RunSpecSchema.parse({...spec(testPlan),platform:'ios',caseMaxActions:40});
+ const allocator:DeviceAllocator={list:async()=>[selected],open:()=>driver,acquire:async()=>async()=>{}};
+ try{const report=await new RunCoordinator(store,profile,{deviceAllocator:allocator}).run(run,iosProject,testPlan);assert.equal(report.verdict,'passed',JSON.stringify(report));assert.equal(value,text);assert.equal(driver.actions[0]!.type,'fill');assert.ok(driver.actions.slice(1).every(action=>action.type==='append'));assert.ok(driver.actions.length<=26);assert.equal(driver.actions.map(action=>'text'in action?action.text:'').join(''),text);assert.equal((testPlan.cases[0]!.steps[0]!.action as {timeoutMs:number}).timeoutMs,300000);}
+ finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('long input stops after prefix drift, unknown native outcome or its explicit deadline without replaying accepted text',async()=>{
+ for(const mode of ['prefix_drift','transport_unknown','deadline'] as const){
+  const {root,store}=await workspace(),selected:Device={...device,platform:'ios'},text='x'.repeat(1600);let value='',releases=0;
+  class InterruptedInput extends FakeDriver{
+   override readonly device=selected;
+   override async observe(){const frame=await super.observe();frame.elements=[{id:'input',nativeId:'input',text:mode==='prefix_drift'&&this.actions.length===1?value+'external-change':value,textAvailable:true,description:'',resourceId:'input',className:'TextField',role:'textbox',clickable:true,editable:true,focused:true,visible:true,enabled:true,bounds:[0,0,800,120]}];return frame;}
+   override async act(action:Action){this.actions.push(action);this.acts++;if(mode==='transport_unknown'&&this.actions.length===2)throw new Error('Bridge disconnected during input');if(mode==='deadline'&&this.actions.length===2)await new Promise(resolve=>setTimeout(resolve,1500));if(action.type==='fill')value=action.text;else if(action.type==='append')value+=action.text;}
+  }
+  const driver=new InterruptedInput(),iosProject=ProjectSchema.parse({...project,platform:'ios'}),base=plan({type:'fill',selector:{resourceId:'input'},text,timeoutMs:1000},{id:'text',kind:'ui_locator',description:'whole input',elementSelector:{resourceId:'input'},locatorProperty:'text',expected:text,operator:'equals'}),testPlan=TestPlanSchema.parse({...base,project:{appId:project.appId,platform:'ios'}}),run=RunSpecSchema.parse({...spec(testPlan),platform:'ios'});
+  const allocator:DeviceAllocator={list:async()=>[selected],open:()=>driver,acquire:async()=>async()=>{releases++;}};
+  try{const report=await new RunCoordinator(store,profile,{deviceAllocator:allocator}).run(run,iosProject,testPlan);assert.notEqual(report.verdict,'passed');assert.equal(driver.actions[0]!.type,'fill');assert.equal(driver.actions.length,mode==='prefix_drift'?1:2,'No suffix or accepted prefix is replayed');assert.ok(driver.actions.slice(1).every(action=>action.type==='append'));assert.equal(releases,1);assert.equal((await store.get<any>('run-attempts',report.attemptId)).cleanup.status,'complete');if(mode==='transport_unknown'||mode==='deadline')assert.equal(report.caseResults[0]!.outcome,'action_unknown');}
+  finally{store.close();await rm(root,{recursive:true,force:true});}
+ }
+});
+
 await test('network assertions are scoped to each case instead of reusing a previous case flow',async()=>{
   const {root,store}=await workspace(),driver=new FakeDriver(),devices=new FakeDevices(driver),flow={id:'flow_one',scenarioId:'scenario',method:'GET',url:'https://api.example.test/items',startedAt:now(),endedAt:now(),status:200,complete:true};let snapshots=0;
   const traffic:TrafficProvider={start:async()=>{},close:async()=>{},snapshot:async()=>({flows:++snapshots>=2?[flow]:[],inflight:0,droppedFlows:0,observedRequestsComplete:true})};
@@ -271,6 +299,25 @@ await test('network assertions are scoped to each case instead of reusing a prev
   const testPlan=TestPlanSchema.parse({...first,cases:[first.cases[0]!,{...first.cases[0]!,id:'case_two',checks:[{...first.cases[0]!.checks[0]!,id:'second_network',description:'second case starts with no request',expected:0}]}]});
   try{const report=await new RunCoordinator(store,profile,{deviceAllocator:devices,trafficFactory:()=>traffic}).run(spec(testPlan,true),project,testPlan);assert.deepEqual(report.caseResults.map(result=>result.verdict),['passed','passed']);}
   finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
+await test('text checks reject ambiguous or empty comparison definitions before execution',()=>{
+ for(const kind of ['ui_text','foreground'] as const){
+  const base={id:'text',kind,description:'Declared text comparison'};
+  for(const check of [{},{operator:'equals',expected:''},{operator:'contains',target:' '},{operator:'absent',expected:'Missing'},{operator:'absent',target:'Missing',expected:'Other'}])assert.equal(CheckSchema.safeParse({...base,...check}).success,false);
+  for(const check of [{expected:'Visible'},{target:'Visible'},{operator:'contains',expected:'Visible'},{operator:'absent',target:'Missing'},{operator:'absent',target:'Missing',expected:'Missing'}])assert.equal(CheckSchema.safeParse({...base,...check}).success,true);
+ }
+});
+await test('positive Locator checks use fresh exposed semantics while absence requires complete native scope',async()=>{
+ for(const absent of [false,true]){
+  const {root,store}=await workspace();let completeReads=0,normalReads=0;
+  class ScopedReads extends FakeDriver{
+   override async observe(options?:{completeTree?:boolean}){const frame=await super.observe();if(options?.completeTree){completeReads++;if(!absent)throw new Error('Unnecessary full native capture');}else normalReads++;frame.treeComplete=options?.completeTree===true;return frame;}
+  }
+  const driver=new ScopedReads(),testPlan=plan({type:'observe',screenshot:false,tree:true},{id:'scope',kind:'ui_locator',description:absent?'prove target absence':'prove visible exposed control',elementSelector:{resourceId:absent?'missing':'go'},locatorProperty:absent?'present':'visible',expected:!absent,operator:'equals',timeoutMs:1000});
+  try{const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver)}).run(spec(testPlan),project,testPlan);assert.equal(report.verdict,'passed',JSON.stringify(report));assert.ok(normalReads>0);assert.equal(completeReads,absent?1:0);}
+  finally{store.close();await rm(root,{recursive:true,force:true});}
+ }
 });
 
 await test('report traces and exports discover their run-scoped network artifacts',async()=>{
@@ -320,4 +367,62 @@ await test('Harmony capture failure remains separate from final artifact cleanup
  });
  try{await assert.rejects(capture.capture('json'),/fixture capture failure/);await assert.rejects(capture.close(),/artifact cleanup failed/);await capture.close();await capture.close();assert.equal(cleanup,2);}
  finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('zero action timeout executes ready targets under the enclosing bounded case',async()=>{
+ const examples=[
+  {type:'tap',selector:{resourceId:'go'},inputs:1},
+  {type:'wait_for',selector:{resourceId:'go'},state:'attached',inputs:0},
+  {type:'set_checked',selector:{resourceId:'go'},checked:true,inputs:0},
+  {type:'scroll',selector:{resourceId:'list'},direction:'up',inputs:1},
+  {type:'scroll_to',selector:{resourceId:'go'},container:{resourceId:'list'},maxSwipes:1,inputs:0},
+  {type:'pinch',selector:{resourceId:'go'},scale:.8,inputs:1},
+  {type:'drag',selector:{resourceId:'go'},target:{resourceId:'destination'},inputs:1},
+ ];
+ for(const example of examples){
+  const {root,store}=await workspace();
+  class ReadyTargets extends FakeDriver{
+   override async observe(){const frame=await super.observe();frame.elements=[
+    {id:'list',nativeId:'list',text:'',description:'',resourceId:'list',className:'RecyclerView',role:'list',clickable:false,scrollable:true,visible:true,enabled:true,bounds:[0,0,1080,2400]},
+    {...frame.elements[0]!,nativeId:'go',parentId:'list',checkable:true,checked:true},
+    {id:'destination',nativeId:'destination',parentId:'list',text:'Destination',description:'',resourceId:'destination',className:'Button',clickable:true,visible:true,enabled:true,bounds:[600,100,900,300]},
+   ];return frame;}
+  }
+  const driver=new ReadyTargets(),{inputs,...action}=example,testPlan=plan({...action,timeoutMs:0},{id:'foreground',kind:'foreground',description:'same App',expected:project.appId}),bounded=RunSpecSchema.parse({...spec(testPlan),caseTimeoutMs:1000});
+  try{
+   const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver)}).run(bounded,project,testPlan);
+   assert.equal(report.verdict,'passed',`${example.type}: ${JSON.stringify(report.caseResults)}`);assert.equal(driver.acts,inputs,`${example.type} must preserve its native dispatch semantics`);
+  }finally{store.close();await rm(root,{recursive:true,force:true});}
+ }
+});
+
+await test('zero action timeout still reaches the case deadline while a positive timeout stops unresolved targets sooner',async()=>{
+ for(const timeoutMs of [0,40]){
+  const {root,store}=await workspace();
+  class MissingTarget extends FakeDriver{override async observe(){const frame=await super.observe();frame.elements=[];return frame;}}
+  const driver=new MissingTarget(),testPlan=plan({type:'wait_for',selector:{resourceId:'missing'},state:'attached',timeoutMs},{id:'foreground',kind:'foreground',description:'same App',expected:project.appId}),bounded=RunSpecSchema.parse({...spec(testPlan),caseTimeoutMs:1000}),started=performance.now();
+  try{
+   const report=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver),signal:AbortSignal.timeout(4000)}).run(bounded,project,testPlan),elapsed=performance.now()-started;
+   assert.notEqual(report.verdict,'passed');assert.equal(driver.acts,0);assert.ok(driver.observations>1,'A valid zero timeout must not reject before its first target sample');
+   if(timeoutMs===0)assert.ok(elapsed>=500&&elapsed<3500,`Zero must use the one-second enclosing case, elapsed ${elapsed}`);
+   else assert.ok(elapsed<900,`The explicit positive target wait must end before the case deadline, elapsed ${elapsed}`);
+  }finally{store.close();await rm(root,{recursive:true,force:true});}
+ }
+});
+
+await test('positive action timeout retains admitted native ownership and blocks later inputs until settlement',async()=>{
+ const {root,store}=await workspace();let admit!:()=>void,finish!:()=>void,caseFinished!:()=>void,cleanupStarted=false;
+ const admitted=new Promise<void>(resolve=>{admit=resolve;}),native=new Promise<void>(resolve=>{finish=resolve;}),caseBoundary=new Promise<void>(resolve=>{caseFinished=resolve;});
+ class HeldNativeInput extends FakeDriver{override async act(action:Action){this.acts++;this.actions.push(action);admit();await native;}}
+ const driver=new HeldNativeInput(),devices=new FakeDevices(driver),first=plan({type:'tap',selector:{resourceId:'go'},timeoutMs:1000},{id:'foreground',kind:'foreground',description:'same App',expected:project.appId}),testPlan=TestPlanSchema.parse({...first,cases:[...first.cases,{...first.cases[0]!,id:'case_after_timeout',title:'Later input'}]}),event=store.event.bind(store);
+ store.event=async(owner,type,data)=>{const result=await event(owner,type,data);if(type==='case_completed'&&(data as {caseId?:string})?.caseId==='case_one')caseFinished();if(type==='phase_started'&&(data as {phase?:string})?.phase==='cleanup')cleanupStarted=true;return result;};
+ const executing=new RunCoordinator(store,profile,{deviceAllocator:devices,signal:AbortSignal.timeout(5000)}).run(RunSpecSchema.parse({...spec(testPlan),caseTimeoutMs:5000}),project,testPlan);
+ try{
+  await Promise.race([admitted,executing.then(report=>{throw new Error('Expected native input admission: '+JSON.stringify(report.caseResults));})]);
+  await caseBoundary;await new Promise(resolve=>setImmediate(resolve));assert.equal(cleanupStarted,true,'The coordinator has entered cleanup while native input remains pending');
+  assert.equal(devices.released,0,'A timeout cannot release the lease of an admitted native input');assert.equal(driver.closes,0);assert.equal(driver.acts,1);
+  const attempts=await store.list<any>('run-attempts'),events=await store.events(attempts[0].id),failure=events.find(entry=>entry.type==='action_failed')!.data as {dispatched:string;error:string};
+  assert.equal(failure.dispatched,'unknown');const nativeBudget=/Native action exceeded its (\d+) ms budget/.exec(failure.error);assert.ok(nativeBudget,'The explicit input timer must stop waiting before the enclosing case timer');assert.ok(Number(nativeBudget[1])<=1000);
+  finish();const report=await executing;assert.equal(report.caseResults[0]!.outcome,'action_unknown');assert.equal(report.caseResults[1]!.status,'blocked');assert.equal(driver.acts,1);assert.equal(devices.released,1);assert.equal(driver.closes,1);
+ }finally{finish();await executing;store.close();await rm(root,{recursive:true,force:true});}
 });

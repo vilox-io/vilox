@@ -3,6 +3,7 @@ import {readFile,readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {networkBinary,helperApk} from './native-assets.js';
+import {nativeAssetsIdentity} from '@vela/device/integration';
 
 /** Capture once at service startup, so replacing files cannot relabel an old process. */
 // JS/MJS/CJS covers compiled sources; package.json pins versions and entry
@@ -12,10 +13,9 @@ import {networkBinary,helperApk} from './native-assets.js';
 // participate in the client/server runtime pin.
 const SOURCE=/\.(?:js|mjs|cjs)$/;
 const RUNTIME_FILE=/(?:\.(?:js|mjs|cjs|node|wasm|dylib|so|dll)$|^package\.json$|^vela-helper\.json$)/;
-export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.meta.url)),nativeFiles:Record<string,string>={
- network:networkBinary(dist),
- helper:helperApk(),
-},packageDirectories?:Record<string,string>){
+export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.meta.url)),nativeFiles?:Record<string,string>,packageDirectories?:Record<string,string>){
+ const shippedAssets=nativeFiles===undefined?await nativeAssetsIdentity():undefined;
+ const selectedNativeFiles=nativeFiles??{network:networkBinary(dist),helper:helperApk()};
  const directories:Record<string,string>=packageDirectories??{
   device:path.dirname(fileURLToPath(import.meta.resolve('@vela/device'))),
   wright:path.dirname(fileURLToPath(import.meta.resolve('@vela/wright'))),
@@ -34,6 +34,10 @@ export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.met
   }
  }
  await walk(dist,SOURCE);
+ hash.update('product/package.json\0');
+ try{hash.update(await readFile(path.resolve(dist,'..','package.json')));}
+ catch(error:any){if(error.code!=='ENOENT')throw error;hash.update('MISSING');}
+ hash.update('\0');
  for(const name of Object.keys(directories).sort()){
   const pkg=path.join(directories[name]!,'..','package.json');
   try{hash.update(`packages/${name}/package.json\0`);hash.update(await readFile(pkg));hash.update('\0');}
@@ -42,9 +46,10 @@ export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.met
  }
  const webRoot=path.resolve(dist,'..','web-dist');
  await walk(webRoot,/\.(?:js|mjs|cjs|html|css|json|wasm|svg|png)$/,'web-dist');
- for(const name of Object.keys(nativeFiles).sort()){
+ if(shippedAssets){hash.update('native/shipped-assets\0');hash.update(JSON.stringify(shippedAssets));hash.update('\0');}
+ for(const name of Object.keys(selectedNativeFiles).sort()){
   hash.update('native/'+name+'\0');
-  try{hash.update(await readFile(nativeFiles[name]!));}catch(error:any){if(error.code!=='ENOENT')throw error;hash.update('MISSING');}
+  try{hash.update(await readFile(selectedNativeFiles[name]!));}catch(error:any){if(error.code!=='ENOENT')throw error;hash.update('MISSING');}
   hash.update('\0');
  }
  return hash.digest('hex');

@@ -105,6 +105,7 @@ type Flow struct {
 type Service struct {
 	archiveDir                  string
 	archiveError                string
+	archiveErrorsByClient       map[string]string
 	mu                          sync.Mutex
 	Registry                    *Registry
 	scene                       Scene
@@ -119,7 +120,7 @@ type Service struct {
 	captureLimit                int
 	Proxy                       *goproxy.ProxyHttpServer
 	interceptionFailures        []InterceptionFailure
-	interceptionOverflow        *InterceptionFailure
+	interceptionOverflows       map[string]*InterceptionFailure
 	droppedInterceptionFailures int
 	profiles                    map[string]ProtocolProfile
 	profile                     ProtocolProfile
@@ -206,7 +207,7 @@ func (r *captureReader) Close() error {
 }
 func NewService(ca tls.Certificate, profiles ...ProtocolProfile) *Service {
 	core := CoreProtocolProfile{}
-	s := &Service{captureLimit: 1 << 20, profiles: map[string]ProtocolProfile{core.ID(): core}, profile: core, inflightByClient: map[string]int{}, droppedByClient: map[string]int{}, flowClients: map[string]string{}, connectClients: map[uint16]connectClient{}, clientScenarios: map[string]string{}, knownClients: map[string]bool{}}
+	s := &Service{captureLimit: 1 << 20, profiles: map[string]ProtocolProfile{core.ID(): core}, profile: core, inflightByClient: map[string]int{}, droppedByClient: map[string]int{}, flowClients: map[string]string{}, connectClients: map[uint16]connectClient{}, clientScenarios: map[string]string{}, knownClients: map[string]bool{}, archiveErrorsByClient: map[string]string{}, interceptionOverflows: map[string]*InterceptionFailure{}}
 	for _, profile := range profiles {
 		if profile != nil {
 			s.profiles[profile.ID()] = profile
@@ -402,8 +403,10 @@ func (s *Service) Activate(scene Scene) error {
 	s.flowClients = map[string]string{}
 	s.clientScenarios = map[string]string{}
 	s.knownClients = map[string]bool{}
+	s.archiveErrorsByClient = map[string]string{}
+	s.archiveError = ""
 	s.interceptionFailures = nil
-	s.interceptionOverflow = nil
+	s.interceptionOverflows = map[string]*InterceptionFailure{}
 	s.droppedInterceptionFailures = 0
 	return nil
 }
@@ -800,6 +803,9 @@ func (s *Service) SetClientScenario(rawClient, scenarioID string) error {
 		}
 		s.flowIDs = keptIDs
 		s.dropped -= removedEvicted
+		if !s.knownClients[client] {
+			s.unassignedDropped -= removedEvicted
+		}
 		delete(s.droppedByClient, client)
 		keptFailures := s.interceptionFailures[:0]
 		for _, failure := range s.interceptionFailures {
@@ -808,6 +814,11 @@ func (s *Service) SetClientScenario(rawClient, scenarioID string) error {
 			}
 		}
 		s.interceptionFailures = keptFailures
+		if overflow := s.interceptionOverflows[client]; overflow != nil {
+			s.droppedInterceptionFailures -= overflow.Count
+			delete(s.interceptionOverflows, client)
+		}
+		delete(s.archiveErrorsByClient, client)
 		s.clientScenarios[client] = scenarioID
 		s.knownClients[client] = true
 	}
@@ -833,7 +844,12 @@ func (s *Service) SnapshotForClient(rawClient string, full bool) (map[string]any
 	}
 	selectedMissing := s.droppedByClient[client]
 	missing := selectedMissing + unassigned
-	archiveError := s.archiveError
+	archiveError := s.archiveErrorsByClient[client]
+	for peer, failure := range s.archiveErrorsByClient {
+		if !s.knownClients[peer] {
+			archiveError = failure
+		}
+	}
 	if full && selectedMissing > 0 {
 		archived := make([]Flow, 0, selectedMissing)
 		unavailable := 0
@@ -863,7 +879,7 @@ func (s *Service) SnapshotForClient(rawClient string, full bool) (map[string]any
 		}
 	}
 	failures, unassignedFailures := s.interceptionSnapshotForClient(client)
-	droppedFailures := s.droppedInterceptionFailures + unassignedFailures
+	droppedFailures := unassignedFailures
 	return map[string]any{
 		"flows": flows, "inflight": s.inflightByClient[client], "droppedFlows": missing,
 		"scenarioId": func() string {
@@ -936,8 +952,16 @@ func (s *Service) persist(f *Flow) {
 		}
 	}
 	if err != nil {
-		s.archiveError = err.Error()
+		s.recordArchiveError(f.ClientAddress, "flow archive could not be persisted")
 	}
+}
+
+// Archive failures from a known peer affect its evidence only. Missing source
+// attribution remains conservative for every consumer of the shared listener.
+// Callers hold s.mu, like persist and the interception recorder.
+func (s *Service) recordArchiveError(client, message string) {
+	s.archiveError = message
+	s.archiveErrorsByClient[client] = message
 }
 
 func (s *Service) Decode(method string, b []byte, encoding string, request bool) (json.RawMessage, error) {

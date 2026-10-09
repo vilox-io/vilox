@@ -190,3 +190,82 @@ func TestMaskedProxySessionCollisionNeverGuessesADevice(t *testing.T) {
 		t.Fatalf("masked session collision attributed to %q", client)
 	}
 }
+
+func TestScopedInterceptionOverflowKeepsKnownPeersSeparate(t *testing.T) {
+	s, _ := testService(t)
+	android, ios := "192.168.1.13", "192.168.1.7"
+	for peer, scene := range map[string]string{android: "android-scene", ios: "ios-scene"} {
+		if err := s.SetClientScenario(peer, scene); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 129; i++ {
+		s.recordInterceptionFailure(fmt.Sprintf("h%d.invalid:443", i), "handshake_failed", android)
+	}
+	a, err := s.SnapshotForClient(android, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i, err := s.SnapshotForClient(ios, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failures := a["interceptionFailures"].([]InterceptionFailure)
+	if a["droppedInterceptionFailures"] != 1 || len(failures) != 129 || failures[128].ClientAddress != android || failures[128].ScenarioID != "android-scene" || i["droppedInterceptionFailures"] != 0 || !i["observedRequestsComplete"].(bool) {
+		t.Fatalf("known noisy peer contaminated another client: android=%#v ios=%#v", a, i)
+	}
+	s.recordInterceptionFailure("ios.invalid:443", "certificate_rejected", ios)
+	s.recordInterceptionFailure("unregistered.invalid:443", "handshake_failed", "192.168.1.20")
+	i, _ = s.SnapshotForClient(ios, true)
+	if i["droppedInterceptionFailures"] != 1 || len(i["interceptionFailures"].([]InterceptionFailure)) != 1 || i["interceptionFailures"].([]InterceptionFailure)[0].Reason != "certificate_rejected" {
+		t.Fatalf("one peer must not exhaust another peer's diagnostic budget: %#v", i)
+	}
+	if err := s.SetClientScenario(android, "next-android"); err != nil {
+		t.Fatal(err)
+	}
+	a, _ = s.SnapshotForClient(android, true)
+	i, _ = s.SnapshotForClient(ios, true)
+	if a["droppedInterceptionFailures"] != 1 || len(a["interceptionFailures"].([]InterceptionFailure)) != 0 || i["droppedInterceptionFailures"] != 1 || s.SnapshotFull()["droppedInterceptionFailures"] != 0 {
+		t.Fatalf("scope reset erased another peer or retained old overflow: android=%#v ios=%#v", a, i)
+	}
+}
+
+func TestScopedArchiveFailuresKeepKnownPeerAttribution(t *testing.T) {
+	s, _ := testService(t)
+	android, ios := "192.168.1.13", "192.168.1.7"
+	for peer, scene := range map[string]string{android: "android-scene", ios: "ios-scene"} {
+		if err := s.SetClientScenario(peer, scene); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(blocked, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.archiveDir = blocked
+	s.recordInterceptionFailure("android.invalid:443", "handshake_failed", android)
+	a, _ := s.SnapshotForClient(android, true)
+	i, _ := s.SnapshotForClient(ios, true)
+	if a["archiveError"] == "" || a["observedRequestsComplete"].(bool) || i["archiveError"] != "" || !i["observedRequestsComplete"].(bool) {
+		t.Fatalf("attributed archive failure leaked across clients: android=%#v ios=%#v", a, i)
+	}
+	if err := s.SetClientScenario(android, "next-android"); err != nil {
+		t.Fatal(err)
+	}
+	a, _ = s.SnapshotForClient(android, true)
+	if a["archiveError"] != "" || !a["observedRequestsComplete"].(bool) {
+		t.Fatalf("prior scope's archive failure tainted new scope: %#v", a)
+	}
+	s.mu.Lock()
+	s.persist(&Flow{ID: randomID(), ClientAddress: android})
+	s.mu.Unlock()
+	i, _ = s.SnapshotForClient(ios, true)
+	if i["archiveError"] != "" || !i["observedRequestsComplete"].(bool) {
+		t.Fatalf("another peer's flow archive failure tainted iOS: %#v", i)
+	}
+	s.recordInterceptionFailure("unknown.invalid:443", "handshake_failed", "192.168.1.20")
+	i, _ = s.SnapshotForClient(ios, true)
+	if i["archiveError"] == "" || i["observedRequestsComplete"].(bool) || i["droppedInterceptionFailures"] != 1 {
+		t.Fatalf("unknown-source failure was silently ignored: %#v", i)
+	}
+}

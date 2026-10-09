@@ -1,6 +1,6 @@
 {
   "name": "@vela/workbench",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "author": "Vela",
   "type": "module",
@@ -71,8 +71,8 @@
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
-    "@vela/device": "1.0.0",
-    "@vela/wright": "1.0.0",
+    "@vela/device": "1.0.1",
+    "@vela/wright": "1.0.1",
     "fast-xml-parser": "5.11.1",
     "fflate": "0.8.3",
     "json5": "2.2.3",
@@ -83,7 +83,7 @@
     "zod": "4.6.5"
   },
   "optionalDependencies": {
-    "@vela/profile-bilibili": "1.0.0"
+    "@vela/profile-bilibili": "1.0.1"
   },
   "velaProfiles": {
     "bilibili": {"module": "./dist/profile-bilibili-plugin.js", "export": "createBilibiliProductPlugin"}

@@ -16,11 +16,19 @@ function deferred<T>() {
   return {promise, resolve, reject};
 }
 
+/** A settled teardown failure permits remaining cleanup; live teardown fences its dependencies. */
+export class FixtureCleanupError extends Error {
+  constructor(readonly fixture:string,message:string,readonly cleanup:'failed'|'unknown',readonly fenced:readonly string[]=[]){
+    super(`Fixture ${fixture} did not finish cleanly: ${message}`);this.name='FixtureCleanupError';
+  }
+}
+
 /** One pool per attempt. Fixtures are test-scoped; auto:false requires an explicit test selection. */
 export class FixturePool {
   private readonly values: Record<string, unknown>;
-  private readonly started: {name: string; release: () => void; task: Promise<void>}[] = [];
+  private readonly started: {name: string; release: () => void; task: Promise<void>; settled:boolean}[] = [];
   private closing = false;
+  private fenced:FixtureCleanupError|undefined;
 
   constructor(private readonly registry: FixtureRegistry, builtins: object) {
     this.values = Object.assign(Object.create(null), builtins);
@@ -78,7 +86,9 @@ export class FixturePool {
       });
       // Observe setup failures immediately without creating unhandled rejections.
       void task.catch(ready.reject);
-      this.started.push({name, release: () => released.resolve(), task});
+      const fixture={name,release:()=>released.resolve(),task,settled:false};
+      void task.then(()=>{fixture.settled=true;},()=>{fixture.settled=true;});
+      this.started.push(fixture);
       this.values[name] = await ready.promise;
     }
     return new Proxy(Object.freeze({...this.values}),{get:(target,key)=>{if(typeof key==='string'&&this.registry.has(key)&&!Object.hasOwn(target,key))throw new Error(`Fixture ${key} is lazy; declare it in this test's fixtures option`);return Reflect.get(target,key);}});
@@ -86,11 +96,20 @@ export class FixturePool {
 
   async close(signal: AbortSignal): Promise<unknown[]> {
     this.closing = true;
+    if(this.fenced)return[this.fenced];
     const errors: unknown[] = [];
     for (const fixture of [...this.started].reverse()) {
+      if(signal.aborted){this.fenced=new FixtureCleanupError(fixture.name,'Cleanup budget ended before teardown admission','unknown',this.started.filter(item=>!item.settled).map(item=>item.name));errors.push(this.fenced);break;}
       fixture.release();
       try { await withAbort(fixture.task, signal); }
-      catch (error) { errors.push(new Error(`Fixture ${fixture.name} did not finish cleanly: ${error instanceof Error ? error.message : String(error)}`)); }
+      catch (error) {
+        const message=error instanceof Error?error.message:String(error);
+        if(fixture.settled){errors.push(new FixtureCleanupError(fixture.name,message,'failed'));continue;}
+        // A timer is not settlement. No prerequisite (including fixtures supplied
+        // by a broader scope) may release while this teardown can still use it.
+        const dependencies=new Set<string>(),visit=(name:string)=>{for(const dependency of this.registry.get(name)?.deps??[])if(!dependencies.has(dependency)){dependencies.add(dependency);visit(dependency);}};visit(fixture.name);
+        this.fenced=new FixtureCleanupError(fixture.name,message,'unknown',[...dependencies]);errors.push(this.fenced);break;
+      }
     }
     return errors;
   }
@@ -101,6 +120,7 @@ export interface WorkerInfo {workerId:string;target:string}
 /** Worker fixtures may depend only on worker fixtures and immutable worker data. */
 export class WorkerFixtures {
  private readonly pools=new Map<FixtureRegistry,FixturePool>();
+ private fenced:unknown[]|undefined;
  constructor(readonly info:WorkerInfo={workerId:'inline',target:'inline'}){}
  async setup(registry:FixtureRegistry,requested:readonly string[],variables:Readonly<Record<string,string>>){
   const workerRegistry=new Map([...registry].filter(([,definition])=>definition.scope==='worker'));
@@ -112,5 +132,14 @@ export class WorkerFixtures {
   let pool=[...this.pools].find(([existing])=>existing.size===workerRegistry.size&&[...existing].every(([name,definition])=>workerRegistry.get(name)===definition))?.[1];if(!pool){pool=new FixturePool(workerRegistry,{vars:Object.freeze({...variables}),workerInfo:Object.freeze({...this.info})});this.pools.set(workerRegistry,pool);}
   const values=await pool.setup([...required]);return Object.fromEntries(Object.entries(values).filter(([name])=>workerRegistry.has(name)));
  }
- async close(signal:AbortSignal){const errors:unknown[]=[];for(const pool of [...this.pools.values()].reverse())errors.push(...await pool.close(signal));this.pools.clear();return errors;}
+ async close(signal:AbortSignal){
+  if(this.fenced)return this.fenced;
+  const errors:unknown[]=[];
+  for(const [registry,pool] of [...this.pools].reverse()){
+   const closed=await pool.close(signal);errors.push(...closed);
+   if(closed.some(error=>error instanceof FixtureCleanupError&&error.cleanup==='unknown')){this.fenced=errors;break;}
+   this.pools.delete(registry);
+  }
+  return errors;
+ }
 }

@@ -151,6 +151,9 @@ export const CheckSchema = z.object({
   if (['ui_text', 'foreground'].includes(check.kind)) {
     if (check.expected !== undefined && typeof check.expected !== 'string') context.addIssue({code: 'custom', path: ['expected'], message: 'Text checks require a string expected value'});
     if (!['equals', 'contains', 'absent'].includes(check.operator)) context.addIssue({code: 'custom', path: ['operator'], message: 'Text checks require a text operator'});
+    const text=check.operator==='absent'?check.target:check.expected??check.target;
+    if(typeof text!=='string'||!text.trim())context.addIssue({code:'custom',path:[check.operator==='absent'?'target':'expected'],message:'Text checks require a nonempty comparison string; absent names it in target'});
+    if(check.operator==='absent'&&check.expected!==undefined&&check.expected!==check.target)context.addIssue({code:'custom',path:['expected'],message:'Absent text expected must be omitted or equal target'});
   }
   if(check.kind==='visual'&&(typeof check.expected!=='string'||!check.expected.trim()||check.operator!=='equals'))context.addIssue({code:'custom',path:['expected'],message:'Visual checks require an explicit expected statement and equals'});
   if(check.kind==='ui_element'&&(!['equals','absent'].includes(check.operator)||check.operator==='absent'&&(check.elementState!==undefined||check.expected===true)))context.addIssue({code:'custom',message:'Element checks accept equals or absent; absent requires no state and expected false or omitted'});
@@ -176,9 +179,10 @@ export const CheckSchema = z.object({
 });
 export type Check = z.infer<typeof CheckSchema>;
 
+export const DEFAULT_ACTION_TIMEOUT_MS=30000;
 const StepTarget = {
   selector: LocatorSchema,
-  timeoutMs: z.number().int().min(0).max(30000).default(5000),
+  timeoutMs: z.number().int().min(0).max(30000).default(DEFAULT_ACTION_TIMEOUT_MS),
 };
 const WebRootPath = z.array(z.discriminatedUnion('kind', [
   z.object({kind: z.literal('shadow'), selector: z.string().min(1).max(1000)}).strict(),
@@ -204,7 +208,7 @@ export const StepActionSchema = z.discriminatedUnion('type', [
   VisualActionSchema,ImageAnchorActionSchema,
   z.object({type: z.literal('observe'), screenshot: z.boolean().default(true), tree: z.boolean().default(true)}).strict().refine(value => value.screenshot || value.tree, 'Observe must capture screenshot or tree'),
   z.object({type: z.literal('tap'), ...StepTarget}).strict(),
-  z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(10000)}).strict(),
+  z.object({type: z.literal('fill'), ...StepTarget, timeoutMs:z.number().int().min(0).max(600000).default(300000),text: z.string().max(10000)}).strict(),
   z.object({type: z.literal('long_press'), ...StepTarget, durationMs: z.number().int().min(300).max(3000).default(1500)}).strict(),
   z.object({type: z.literal('double_tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('wait_for'), ...StepTarget, state:z.enum(['attached','visible','hidden','detached']).default('visible')}).strict(),

@@ -26,7 +26,8 @@ export {DeviceOperationSchema,SystemRequestSchema,systemOperations,describeSyste
 export type {Recording,RecordingResult} from './recording.js';
 export {FrameRecording} from './frame-recording.js';
 export {FrameSourcePool,SnapshotFrameSource,MjpegFrameSource,type DeviceFrame,type DeviceFrameSource,type FrameRequest} from './frames.js';
-export {nativeAssetsRoot,nativeAsset} from './native-assets.js';
+export {nativeAssetsRoot,nativeAsset,nativeAssetsIdentity,type NativeAssetsIdentity} from './native-assets.js';
+export {establishedRuntimeContext} from './runtime-context.js';
 export {AndroidCaptureSession} from './android-capture.js';
 export {HarmonyScreenSource} from './harmony-screen.js';
 export {HarmonyWebViews} from './harmony-webview.js';
@@ -44,4 +45,4 @@ export {OwnedDeviceAcquisition} from './acquisition.js';
 export {LocalDriverOwnership,LocalDriverRecord} from './driver-ownership.js';
 export {HarmonyArtifactCapture} from './harmony-official.js';
 export {hdcPath} from './harmony-transport.js';
-export {splitTextInput} from './text-input.js';
+export {splitTextInput,textInputChunkSize,iosTextInputTimeoutMs,IOS_TEXT_INPUT_FREQUENCY} from './text-input.js';

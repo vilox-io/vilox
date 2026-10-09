@@ -54,6 +54,79 @@ static NSString* const FBExclusionAttributeTraits = @"traits";
 static NSString* const FBExclusionAttributeMinValue = @"minValue";
 static NSString* const FBExclusionAttributeMaxValue = @"maxValue";
 
+static NSString *VelaBlankString(id value) {
+  return value == nil || value == NSNull.null ? @"" : [value isKindOfClass:NSString.class] ? value : nil;
+}
+
+static BOOL VelaSnapshotIdentityMatches(id<FBXCElementSnapshot> before,
+                                       id<FBXCElementSnapshot> custom,
+                                       id<FBXCElementSnapshot> after) {
+  if (nil == before || nil == custom || nil == after) return NO;
+  NSString *uid = [FBXCElementSnapshotWrapper wdUIDWithSnapshot:custom];
+  return uid.length > 0
+    && [uid isEqualToString:[FBXCElementSnapshotWrapper wdUIDWithSnapshot:before]]
+    && [uid isEqualToString:[FBXCElementSnapshotWrapper wdUIDWithSnapshot:after]]
+    && before.elementType == custom.elementType && after.elementType == custom.elementType
+    && [VelaBlankString(before.identifier) isEqualToString:VelaBlankString(custom.identifier)]
+    && [VelaBlankString(after.identifier) isEqualToString:VelaBlankString(custom.identifier)]
+    && [VelaBlankString(before.placeholderValue) isEqualToString:VelaBlankString(custom.placeholderValue)]
+    && [VelaBlankString(after.placeholderValue) isEqualToString:VelaBlankString(custom.placeholderValue)];
+}
+
+BOOL FBVelaCanonicalRawValue(id<FBXCElementSnapshot> before,
+                            id<FBXCElementSnapshot> custom,
+                            id<FBXCElementSnapshot> after,
+                            id _Nullable * _Nonnull value) {
+  if (!VelaSnapshotIdentityMatches(before, custom, after)
+      || custom.elementType == XCUIElementTypeSecureTextField) return NO;
+  NSString *first = VelaBlankString(before.value), *last = VelaBlankString(after.value);
+  NSString *full = VelaBlankString(custom.value);
+  if (nil == first || nil == last || nil == full || ![first isEqualToString:last]) return NO;
+  if (first.length == 0) {
+    // Equality to a placeholder alone is never emptiness. Both raw standard
+    // bookends must establish empty on this same native instance.
+    if (full.length > 0 && ![full isEqualToString:VelaBlankString(custom.placeholderValue)]) return NO;
+    *value = @""; return YES;
+  }
+  if (full.length < first.length || ![[full substringToIndex:first.length] isEqualToString:first]) return NO;
+  *value = full; return YES;
+}
+
+static BOOL VelaSnapshotIndex(id<FBXCElementSnapshot> root, NSMutableDictionary *index) {
+  // This channel proves complete editable values, not global tree UID uniqueness.
+  // XCTest may repeat non-editable subtrees (for example scroll indicators).
+  if (root.elementType == XCUIElementTypeTextField || root.elementType == XCUIElementTypeTextView
+      || root.elementType == XCUIElementTypeSearchField) {
+    NSString *uid = [FBXCElementSnapshotWrapper wdUIDWithSnapshot:root];
+    if (uid.length == 0 || nil != index[uid]) return NO;
+    index[uid] = root;
+  }
+  for (id<FBXCElementSnapshot> child in root.children) if (!VelaSnapshotIndex(child, index)) return NO;
+  return YES;
+}
+
+static NSSet *VelaEditableUids(NSDictionary *index) {
+  NSMutableSet *result = [NSMutableSet new];
+  for (NSString *uid in index) {
+    id<FBXCElementSnapshot> node = index[uid];
+    if (node.elementType == XCUIElementTypeTextField || node.elementType == XCUIElementTypeTextView
+        || node.elementType == XCUIElementTypeSearchField) [result addObject:uid];
+  }
+  return result;
+}
+
+static BOOL VelaCanonicalizeTreeValues(NSMutableDictionary *tree, NSDictionary *before,
+                                      NSDictionary *custom, NSDictionary *after) {
+  NSString *type = tree[@"type"], *uid = tree[@"nativeId"];
+  if ([type isEqualToString:@"TextField"] || [type isEqualToString:@"TextView"] || [type isEqualToString:@"SearchField"]) {
+    id value = nil;
+    if (![uid isKindOfClass:NSString.class] || !FBVelaCanonicalRawValue(before[uid], custom[uid], after[uid], &value)) return NO;
+    tree[@"rawValue"] = value ?: NSNull.null;
+  }
+  for (NSMutableDictionary *child in tree[@"children"]) if (!VelaCanonicalizeTreeValues(child, before, custom, after)) return NO;
+  return YES;
+}
+
 static NSString *FBJsonPrefixedAttributeKey(NSString *key)
 {
   return [NSString stringWithFormat:@"is%@%@",
@@ -202,7 +275,12 @@ static BOOL VelaSnapshotScopeComplete(id<FBXCElementSnapshot> snapshot, NSUInteg
 
 - (NSDictionary *)fb_tree:(nullable NSSet<NSString *> *)excludedAttributes
 {
-  id<FBXCElementSnapshot> snapshot = [self fb_standardSnapshot];
+  // Standard raw values distinguish empty from user content equal to a
+  // placeholder. Custom raw values provide complete long content. Neither
+  // channel substitutes for a failed read; stable same-instance pairs are required.
+  id<FBXCElementSnapshot> before = [self fb_standardSnapshot];
+  id<FBXCElementSnapshot> snapshot = [self fb_customSnapshot];
+  id<FBXCElementSnapshot> after = [self fb_standardSnapshot];
   NSMutableDictionary *tree = [[self.class dictionaryForElement:snapshot
                                                       recursive:YES
                                              excludedAttributes:excludedAttributes] mutableCopy];
@@ -211,7 +289,15 @@ static BOOL VelaSnapshotScopeComplete(id<FBXCElementSnapshot> snapshot, NSUInteg
   NSUInteger count = 0;
   BOOL complete = depthLimit > 0 && childLimit > 0
     && VelaSnapshotScopeComplete(snapshot, 0, (NSUInteger)depthLimit, (NSUInteger)childLimit, &count);
+  NSMutableDictionary *beforeIndex = [NSMutableDictionary new], *customIndex = [NSMutableDictionary new], *afterIndex = [NSMutableDictionary new];
+  BOOL valuesComplete = VelaSnapshotIdentityMatches(before, snapshot, after)
+    && VelaSnapshotIndex(before, beforeIndex) && VelaSnapshotIndex(snapshot, customIndex) && VelaSnapshotIndex(after, afterIndex)
+    && [VelaEditableUids(beforeIndex) isEqualToSet:VelaEditableUids(customIndex)]
+    && [VelaEditableUids(afterIndex) isEqualToSet:VelaEditableUids(customIndex)]
+    && VelaCanonicalizeTreeValues(tree, beforeIndex, customIndex, afterIndex);
   tree[@"velaSnapshot"] = @{@"scope": @"app-accessibility-snapshot", @"complete": @(complete),
+                            @"rawValueSource": @"xctest-paired-raw-values-v2", @"rawValuesComplete": @(valuesComplete),
+                            @"rawValueError": valuesComplete ? @"" : @"snapshot_pair_changed",
                             @"depthLimit": @(depthLimit), @"childLimit": @(childLimit), @"nodeCount": @(count)};
   return tree;
 }

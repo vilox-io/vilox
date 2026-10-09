@@ -1,7 +1,7 @@
 import {SourceBundle} from './bundle.js';
 import {collectLocal} from './runner.js';
 import {executeDefinition,SuiteLifecycle} from './dsl.js';
-import {WorkerFixtures} from './fixtures.js';
+import {FixtureCleanupError,WorkerFixtures} from './fixtures.js';
 import {CodeExecutionError,type TestRuntime} from '../execution.js';
 import type {WorkerRequest} from './worker-client.js';
 import path from 'node:path';
@@ -10,7 +10,7 @@ import type {RuntimeAgentTools} from '../execution.js';
 
 const request=await new Promise<WorkerRequest>(resolve=>process.once('message',(message:any)=>resolve(message.request)));
 const port={postMessage:(message:unknown)=>{if(process.connected)process.send!(message);},on:(_event:string,listener:(message:any)=>void)=>process.on('message',listener)},workers=new WorkerFixtures(request.workerInfo),suites=new SuiteLifecycle();
-let sequence=0,controller=new AbortController(),requestId=0,busy=false,closing=false;
+let sequence=0,controller=new AbortController(),requestId=0,busy=false,closing=false,cleanupUnknown=false;
 const pending=new Map<number,{resolve:(value:any)=>void;reject:(error:Error)=>void}>();
 const tools=new Map<number,RuntimeAgentTools>(),toolCall=new AsyncLocalStorage<number>();let activeRuntime:TestRuntime|undefined;
 const operation=(epoch:number,signal:AbortSignal,method:string,input?:unknown,title?:string,extra?:object)=>new Promise<any>((resolve,reject)=>{
@@ -20,7 +20,12 @@ const operation=(epoch:number,signal:AbortSignal,method:string,input?:unknown,ti
 });
 const failure=(error:unknown)=>({error:error instanceof Error?error.message:String(error),cleanup:error instanceof CodeExecutionError?error.cleanup:'unknown',code:(error as {code?:string})?.code});
 let sourceBundle:SourceBundle|undefined,collected:Awaited<ReturnType<typeof collectLocal>>;
-async function closeScopes(runtime?:TestRuntime){const signal=AbortSignal.timeout(request.teardownTimeoutMs??5000),errors=[...await suites.close(signal,runtime),...await workers.close(signal)];if(errors.length)throw new CodeExecutionError(errors.map(error=>error instanceof Error?error.message:String(error)).join('; '),'failed');}
+async function closeScopes(runtime?:TestRuntime){
+ if(cleanupUnknown)throw new CodeExecutionError('Unsettled test teardown fences suite and worker resources','unknown');
+ const signal=AbortSignal.timeout(request.teardownTimeoutMs??5000),errors=[...await suites.close(signal,runtime)];
+ if(!errors.some(error=>error instanceof FixtureCleanupError&&error.cleanup==='unknown'))errors.push(...await workers.close(signal));
+ if(errors.length){cleanupUnknown=errors.some(error=>error instanceof FixtureCleanupError&&error.cleanup==='unknown');throw new CodeExecutionError(errors.map(error=>error instanceof Error?error.message:String(error)).join('; '),cleanupUnknown?'unknown':'failed');}
+}
 async function execute(input:{requestId:number;testId:string;codeHash:string;deadline:number;variables?:Record<string,string>;last?:boolean}){
  if(busy||closing){port.postMessage({type:'failed',requestId:input.requestId,...failure(new Error('Worker is unavailable'))});return;}
  busy=true;requestId=input.requestId;controller=new AbortController();const signal=controller.signal;let runtime:TestRuntime|undefined;
@@ -42,7 +47,14 @@ async function execute(input:{requestId:number;testId:string;codeHash:string;dea
   await executeDefinition(definition,runtime,input.variables,collected.config.teardownTimeoutMs,workers,suites);
   if(input.last){closing=true;await closeScopes(runtime);sourceBundle?.close();}
   port.postMessage({type:'complete',requestId:input.requestId});
- }catch(error){closing=true;try{await closeScopes(runtime);}catch(cleanup){error=new CodeExecutionError(failure(error).error+'; '+failure(cleanup).error,'failed');}sourceBundle?.close();port.postMessage({type:'failed',requestId:input.requestId,...failure(error)});}
+ }catch(error){
+  closing=true;cleanupUnknown||=error instanceof CodeExecutionError&&error.cleanup==='unknown';
+  // A timeout cannot authorize broader user-resource teardown while the failed
+  // test can still use those prerequisites. The parent terminates this worker.
+  if(!cleanupUnknown)try{await closeScopes(runtime);}catch(cleanup){error=new CodeExecutionError(failure(error).error+'; '+failure(cleanup).error,cleanup instanceof CodeExecutionError?cleanup.cleanup:'unknown');}
+  cleanupUnknown||=error instanceof CodeExecutionError&&error.cleanup==='unknown';
+  sourceBundle?.close();port.postMessage({type:'failed',requestId:input.requestId,...failure(error)});
+ }
  finally{controller.abort(new Error('Test execution ended'));tools.clear();activeRuntime=undefined;busy=false;}
 }
 port.on('message',message=>{
@@ -66,4 +78,6 @@ try{
  else port.postMessage({type:'ready'});
 }catch(error){sourceBundle?.close();port.postMessage({type:'failed',...failure(error)});}
 
-process.on('disconnect',()=>{controller.abort(new Error('Device owner disconnected'));closing=true;const deadline=setTimeout(()=>process.exit(2),(request.teardownTimeoutMs??5000)+500);void closeScopes().then(()=>{clearTimeout(deadline);process.exit(0);},()=>{clearTimeout(deadline);process.exit(2);});});
+// Lost IPC cannot grant teardown authority while authored work still owns its
+// prerequisites. Exit with unknown cleanup; only an idle worker closes scopes.
+process.on('disconnect',()=>{controller.abort(new Error('Device owner disconnected'));closing=true;if(busy||cleanupUnknown){cleanupUnknown=true;process.exit(2);return;}const deadline=setTimeout(()=>process.exit(2),(request.teardownTimeoutMs??5000)+500);void closeScopes().then(()=>{clearTimeout(deadline);process.exit(0);},()=>{clearTimeout(deadline);process.exit(2);});});

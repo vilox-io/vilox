@@ -102,6 +102,38 @@ await test('three native drivers dispatch parent touches outside child controls 
   }finally{await driver.close();}
  }
 });
+await test('Android pre-input transitions reject before dispatch while post-input reads keep an unknown outcome',async()=>{
+ const {AndroidDriver,ObservationUnavailableError,TargetChangedError}=await import('@vela/device/integration');
+ const target:Element={id:'field',nativeId:'field',resourceId:'field',text:'',description:'',className:'EditText',editable:true,clickable:true,scrollable:true,enabled:true,visible:true,bounds:[10,10,90,90]};
+ const observed:Observation={id:'before',deviceId:device.id,at:new Date().toISOString(),appId:'dev.vela.demo',width:100,height:100,tree:'{}',elements:[target]};
+ const driver=new AndroidDriver(device),mutations:string[]=[];
+ (driver as any).treeReader.action=async()=>{mutations.push('helper input');return true;};
+ driver.shell=async()=>{mutations.push('shell input');throw Error('Unexpected dispatch');};
+ const transition=new ObservationUnavailableError('READ_MOVING; phase=validate-root');
+ const requests:Action[]=[
+  {type:'tap',observationId:observed.id,elementId:target.id},
+  {type:'fill',observationId:observed.id,elementId:target.id,text:'test'},
+  {type:'append',observationId:observed.id,elementId:target.id,text:'test'},
+  {type:'scroll',observationId:observed.id,elementId:target.id,direction:'up',distance:.5,durationMs:350},
+  {type:'press',observationId:observed.id,key:'Enter'},
+  {type:'type',observationId:observed.id,text:'test'},
+  {type:'back',observationId:observed.id},
+  {type:'background',observationId:observed.id,milliseconds:0},
+  {type:'open_url',observationId:observed.id,url:'https://vela.invalid/'},
+ ];
+ try{
+  driver.observe=async()=>{throw transition;};
+  for(const action of requests)await assert.rejects(driver.act(action,observed),(error:any)=>error instanceof TargetChangedError&&error.dispatched===false);
+  assert.equal(mutations.length,0);
+  const transport=new Error('Snapshot transport lost');driver.observe=async()=>{throw transport;};
+  await assert.rejects(driver.act(requests[0]!,observed),error=>error===transport,'An unconfirmed transport failure cannot become a retryable page transition');
+  let reads=0;driver.observe=async()=>{if(++reads===1)return observed;throw transition;};
+  driver.shell=async args=>{if(args[0]==='cmd')return Buffer.from('dev.vela.launcher/.Home');if(args.join(' ')==='input keyevent 3'){mutations.push('Home');return Buffer.from('');}throw Error('Unexpected command');};
+  driver.screenState=async()=>({locked:false} as any);
+  await assert.rejects(driver.act({type:'background',observationId:observed.id,milliseconds:0},observed),error=>error===transition);
+  assert.deepEqual(mutations,['Home'],'A read after native input must not authorize another dispatch');
+ }finally{await driver.close();}
+});
 await test('iOS compound SwiftUI switches keep the labelled locator and hit only their unique matching native control',async()=>{
  const {IosDriver,wdaElements}=await import('../../packages/device/dist/ios-wda.js'),{targetGeometry}=await import('@vela/device/integration');
  const selected:Device={...device,platform:'ios'},appId='dev.vela.demo',mutations:{route:string;body:{x:number;y:number};absolute:{x:number;y:number}}[]=[];let drift=0;
@@ -192,18 +224,192 @@ await test('physical iOS clipboard writes once and restores foreground after ver
 });
 await test('iOS append and focused type confirm each new text prefix without clearing or replaying it',async()=>{
  const {IosDriver}=await import('../../packages/device/dist/ios-wda.js'),selected:Device={...device,platform:'ios'},appId='dev.vela.demo';let text='first',writes=0;
- const field=():Element=>({id:'field',nativeId:'field-native',resourceId:'input',text,textAvailable:true,description:'Input',className:'TextField',role:'textbox',clickable:true,editable:true,focused:true,visible:true,enabled:true,bounds:[0,0,200,60]});
+ const field=():Element=>({id:'field',nativeId:'native-field',resourceId:'input',text,textAvailable:true,description:'Input',className:'TextField',role:'textbox',clickable:true,editable:true,focused:true,visible:true,enabled:true,bounds:[0,0,200,60]});
  const observed=():Observation=>({id:'input-observation-'+writes,deviceId:selected.id,at:new Date().toISOString(),appId,width:200,height:400,tree:'{}',treeComplete:true,elements:[field()]});
  const native={call:async(method:string,route:string,body?:any)=>{
   if(route==='/wda/locked')return{value:false};if(route==='/session')return{sessionId:'owned'};if(route.endsWith('/appium/settings'))return{value:null};if(route.endsWith('/wda/apps/state'))return{value:4};if(route.endsWith('/wda/activeAppInfo'))return{value:{bundleId:appId}};
   if(route.endsWith('/elements'))return{value:[{ELEMENT:'native-field'}]};if(route.endsWith('/element/native-field/rect'))return{value:{x:0,y:0,width:200,height:60}};
-  if(route.endsWith('/element/native-field/value')){assert.equal(method,'POST');text+=body.text;writes++;return{value:null};}
+  if(route.endsWith('/element/native-field/value')){assert.equal(method,'POST');assert.equal(body.frequency,60);text+=body.text;writes++;return{value:null};}
   if(method==='DELETE')return{value:null};throw Error('Unexpected WDA request: '+route);
  },close:async()=>{}};
  const driver=new IosDriver(selected,async()=>native);await driver.launch(appId);driver.observe=async()=>observed();
  try{let before=observed();await driver.act({type:'append',observationId:before.id,elementId:'field',text:'-second'},before);assert.equal(text,'first-second');before=observed();await driver.act({type:'type',observationId:before.id,text:'-third'},before);assert.equal(text,'first-second-third');assert.equal(writes,2);}
  finally{await driver.close();}
 });
+
+type IosInputFixtureMode='normal'|'missing_uid'|'duplicate_uid'|'lookup_changed'|'replaced_after_clear'|'ancestry_changed'|'duplicate_after_clear'|'lookup_changed_after_clear'|'wrong_readback'|'locked_after_clear'|'channel_missing_after_clear'|'locked_after_value'|'channel_missing_after_value';
+async function iosInputFixture(mode:IosInputFixtureMode='normal',identity:{resourceId?:string;description?:string;placeholder?:string;valueLabel?:boolean;secure?:boolean}={placeholder:'Name'}){
+ const {IosDriver}=await import('../../packages/device/dist/ios-wda.js'),selected:Device={...device,platform:'ios'},appId='dev.vela.demo';let text='existing',uid:string|undefined=mode==='missing_uid'?undefined:'native-field',parentUid='native-parent',writes=0,clears=0,confirmationReads=0;
+ const mutations:Array<{type:string;text?:string;frequency?:number;timeoutMs?:number}>=[];
+ const observed=():Observation=>{
+  const parent:Element={id:'parent',nativeId:parentUid,resourceId:'window',className:'Window',text:`Window value: ${text}`,description:`Window label: ${text}`,clickable:false,visible:true,enabled:true,bounds:[0,0,200,400]},field:Element={id:'field',parentId:parent.id,nativeId:uid,resourceId:identity.resourceId??'',text:identity.secure?'':text,textAvailable:!identity.secure,password:identity.secure===true,description:identity.valueLabel?text:identity.description??'',placeholder:identity.placeholder,className:identity.secure?'SecureTextField':'TextField',role:'textbox',clickable:true,editable:true,focused:true,visible:true,enabled:true,bounds:[0,0,200,60]};
+  return{id:`input-${writes}-${clears}`,deviceId:selected.id,at:new Date().toISOString(),appId:mode==='wrong_readback'&&writes&&++confirmationReads>1?'dev.foreign.app':appId,width:200,height:400,tree:'{}',treeComplete:true,elements:[parent,field,...(mode==='duplicate_uid'||mode==='duplicate_after_clear'&&clears?[{...field,id:'duplicate',bounds:[0,100,200,160] as Element['bounds']}]:[])]};
+ };
+ const native={call:async(method:string,route:string,body?:any,_signal?:AbortSignal,timeoutMs?:number)=>{
+  if(route==='/wda/locked')return{value:false};if(route==='/session')return{sessionId:'owned'};if(route.endsWith('/appium/settings'))return{value:null};if(route.endsWith('/wda/apps/state'))return{value:4};if(route.endsWith('/wda/activeAppInfo'))return{value:{bundleId:appId}};
+  if(route.endsWith('/elements'))return{value:[{ELEMENT:mode==='lookup_changed'||mode==='lookup_changed_after_clear'&&clears?'replacement':uid}]};
+  if(route.endsWith('/rect'))return{value:{x:0,y:0,width:200,height:60}};
+  if(route.endsWith('/clear')){mutations.push({type:'clear',timeoutMs});text='';clears++;if(mode==='replaced_after_clear')uid='replacement';if(mode==='ancestry_changed')parentUid='new-parent';return{value:null};}
+  if(route.endsWith('/value')){mutations.push({type:'value',text:body.text,frequency:body.frequency});text+=body.text+(mode==='wrong_readback'?' extra':'');writes++;return{value:null};}
+  if(method==='DELETE')return{value:null};throw Error('Unexpected WDA request: '+route);
+ },close:async()=>{}};
+ const driver=new IosDriver(selected,async()=>native);await driver.launch(appId);driver.observe=async()=>{if(clears&&(mode==='locked_after_clear'||mode==='channel_missing_after_clear')||writes&&(mode==='locked_after_value'||mode==='channel_missing_after_value')){const {ActionRejectedError}=await import('@vela/device/integration');throw new ActionRejectedError(mode.startsWith('locked')?'iPhone is locked':'Native iOS snapshot has no declared full raw-value channel');}return observed();};
+ return{driver,observed,mutations,value:()=>text};
+}
+
+await test('iOS input binds the native instance independently of editable value, label and observation references',async()=>{
+ for(const identity of [{placeholder:'Name'},{description:'Input label'},{resourceId:'input',description:'Input'},{placeholder:'Name',valueLabel:true}]){
+  const fixture=await iosInputFixture('normal',identity),{driver,observed,mutations}=fixture;
+  try{
+   const fill=async(text:string)=>{const before=observed();await driver.act({type:'fill',observationId:before.id,elementId:'field',text},before);};
+   await fill('Vela 中文👩‍🚀');let before=observed();await driver.act({type:'append',observationId:before.id,elementId:'field',text:'-追加'},before);
+   before=observed();await driver.act({type:'type',observationId:before.id,text:'!'},before);assert.equal(fixture.value(),'Vela 中文👩‍🚀-追加!');
+   await fill('replacement');assert.equal(fixture.value(),'replacement');assert.equal(mutations.filter(call=>call.type==='clear').length,2);assert.ok(mutations.filter(call=>call.type==='clear').every(call=>call.timeoutMs!>=25000));assert.ok(mutations.filter(call=>call.type==='value').every(call=>call.frequency===60));
+  }finally{await driver.close();}
+ }
+});
+
+await test('iOS missing, duplicate and changed lookup identities reject before any clear or value input',async()=>{
+ const {ActionRejectedError}=await import('@vela/device/integration');
+ for(const mode of ['missing_uid','duplicate_uid','lookup_changed'] as const){
+  const {driver,observed,mutations,value}=await iosInputFixture(mode);
+  try{const before=observed();await assert.rejects(driver.act({type:'fill',observationId:before.id,elementId:'field',text:'new'},before),error=>error instanceof ActionRejectedError);assert.deepEqual(mutations,[]);assert.equal(value(),'existing');}
+  finally{await driver.close();}
+ }
+});
+
+await test('iOS cannot rebind a replaced or ambiguous field after clearing it',async()=>{
+ const {ActionRejectedError}=await import('@vela/device/integration');
+ for(const mode of ['replaced_after_clear','ancestry_changed','duplicate_after_clear','lookup_changed_after_clear'] as const){
+  const {driver,observed,mutations,value}=await iosInputFixture(mode);
+  try{const before=observed();await assert.rejects(driver.act({type:'fill',observationId:before.id,elementId:'field',text:'new'},before),error=>!(error instanceof ActionRejectedError)&&/binding|bound/.test((error as Error).message));assert.deepEqual(mutations.map(call=>call.type),['clear']);assert.equal(value(),'');}
+  finally{await driver.close();}
+ }
+});
+
+await test('iOS exact input readback rejects extra content without resubmitting accepted text',async()=>{
+ const {driver,observed,mutations}=await iosInputFixture('wrong_readback');
+ try{const before=observed();await assert.rejects(driver.act({type:'append',observationId:before.id,elementId:'field',text:'-new'},before),/system interruption/);assert.deepEqual(mutations.map(call=>call.type),['value']);}
+ finally{await driver.close();}
+});
+
+await test('iOS sensitive fill validates the same native password instance after clear without reading its value',async()=>{
+ for(const mode of ['normal','replaced_after_clear','lookup_changed_after_clear'] as const){
+  const {driver,observed,mutations,value}=await iosInputFixture(mode,{resourceId:'password',secure:true});
+  try{
+   const before=observed(),entering=driver.act({type:'fill',observationId:before.id,elementId:'field',text:'fixture-secret',sensitive:true},before);
+   if(mode==='normal'){await entering;assert.equal(value(),'fixture-secret');assert.deepEqual(mutations.map(call=>call.type),['clear','value']);assert.equal(observed().elements.find(node=>node.id==='field')!.textAvailable,false);}
+   else{await assert.rejects(entering,/cleared.*no password value dispatched/);assert.deepEqual(mutations.map(call=>call.type),['clear']);}
+  }finally{await driver.close();}
+ }
+});
+
+await test('iOS post-ACK observation rejections remain unknown input outcomes and never become pre-dispatch retries',async()=>{
+ const {ActionRejectedError,UnknownActionOutcomeError}=await import('@vela/device/integration');
+ for(const mode of ['locked_after_clear','channel_missing_after_clear','locked_after_value','channel_missing_after_value'] as const)for(const input of ['fill','append','type'] as const){
+  if(mode.endsWith('clear')&&input!=='fill')continue;
+  const {driver,observed,mutations}=await iosInputFixture(mode);
+  try{const before=observed(),action:Action=input==='type'?{type:'type',observationId:before.id,text:'new'}:{type:input,observationId:before.id,elementId:'field',text:'new'};await assert.rejects(driver.act(action,before),error=>error instanceof UnknownActionOutcomeError&&!(error instanceof ActionRejectedError));assert.deepEqual(mutations.map(call=>call.type),mode.endsWith('clear')?['clear']:input==='fill'?['clear','value']:['value']);}
+  finally{await driver.close();}
+ }
+});
+
+function iosFullValueTree(text:string|null,changes:{uid?:string;source?:boolean;secret?:boolean;pairChanged?:boolean}={}){
+ return{type:'Application',nativeId:'app-native',rect:{x:0,y:0,width:200,height:400},children:[{type:changes.secret?'SecureTextField':'TextField',nativeId:changes.uid??'field-native',rawIdentifier:'input',label:'',value:text??'Name',rawValue:text,placeholderValue:'Name',hasKeyboardFocus:true,isVisible:true,isEnabled:true,rect:{x:0,y:0,width:200,height:60}}],velaSnapshot:{scope:'app-accessibility-snapshot',complete:true,nodeCount:2,depthLimit:50,childLimit:100,...(changes.source===false?{}:{rawValueSource:'xctest-paired-raw-values-v2',rawValuesComplete:!changes.pairChanged,...(changes.pairChanged?{rawValueError:'snapshot_pair_changed'}:{})})}};
+}
+
+await test('iOS declared paired snapshots expose exact 800/10000 input values and never accept a clipped 512 prefix',async()=>{
+ const {wdaElements}=await import('../../packages/device/dist/ios-wda.js'),{evaluate,CheckSchema}=await import('@vela/wright');
+ for(const length of [800,10000]){
+  const text='V'.repeat(length),prefix=text.slice(0,512),full=iosFullValueTree(text),field=wdaElements(full).find(node=>node.resourceId==='input')!,check=CheckSchema.parse({id:'exact-value',kind:'ui_locator',description:'Full native input',elementSelector:{resourceId:'input'},locatorProperty:'value',expected:prefix});
+  const observation:Observation={id:'full',deviceId:device.id,appId:'dev.vela.demo',at:new Date().toISOString(),width:200,height:400,tree:JSON.stringify(full),treeComplete:true,elements:wdaElements(full)};
+  assert.equal(field.text.length,length);assert.equal(field.textAvailable,true);assert.equal(evaluate(check,observation,undefined).verdict,'failed');assert.equal(evaluate({...check,expected:text},observation,undefined).verdict,'passed');
+  const clipped=iosFullValueTree(prefix,{source:false}),legacy={...observation,id:'legacy',tree:JSON.stringify(clipped),elements:wdaElements(clipped)};assert.equal(legacy.elements.find(node=>node.resourceId==='input')!.textAvailable,false);assert.equal(evaluate(check,legacy,undefined).verdict,'inconclusive');
+ }
+ for(const value of [null,'','Name','Enter test text']){const field=wdaElements(iosFullValueTree(value)).find(node=>node.resourceId==='input')!;assert.equal(field.text,value??'');assert.equal(field.placeholder,'Name');assert.equal(field.textAvailable,true);}
+ const secret=wdaElements(iosFullValueTree('must-not-be-read',{secret:true})).find(node=>node.resourceId==='input')!;assert.equal(secret.text,'');assert.equal(secret.textAvailable,false);
+});
+
+await test('iOS observations require the full-value channel and reject suffix/UID mixed screenshot bookends',async()=>{
+ const {IosDriver}=await import('../../packages/device/dist/ios-wda.js'),{ObservationUnavailableError,ActionRejectedError}=await import('@vela/device/integration');
+ for(const mode of ['stable','suffix_changed','uid_changed','missing_channel','pair_changed'] as const){
+  let trees=0,screenshots=0;const selected:Device={...device,platform:'ios'},appId='dev.vela.demo',value='V'.repeat(800),png=Buffer.alloc(24);png.writeUInt32BE(200,16);png.writeUInt32BE(400,20);
+  const native={call:async(_method:string,route:string)=>{
+   if(route==='/wda/locked')return{value:false};if(route==='/session')return{sessionId:'owned'};if(route.endsWith('/appium/settings'))return{value:null};if(route.endsWith('/wda/apps/state'))return{value:4};if(route.endsWith('/wda/activeAppInfo'))return{value:{bundleId:appId}};
+   if(route.includes('/source?')){trees++;return{value:iosFullValueTree(mode==='suffix_changed'&&trees>1?value+'new-suffix':value,{uid:mode==='uid_changed'&&trees>1?'replaced-field':'field-native',source:mode!=='missing_channel',pairChanged:mode==='pair_changed'})};}
+   if(route.endsWith('/screenshot')){screenshots++;return{value:png.toString('base64')};}if(route.includes('/session/'))return{value:null};throw Error('Unexpected request: '+route);
+  },close:async()=>{}};
+  const driver=new IosDriver(selected,async()=>native);await driver.launch(appId);
+  try{
+   if(mode==='stable'){const observation=await driver.observe();assert.equal(observation.elements.find(node=>node.resourceId==='input')!.text.length,800);assert.ok(observation.screenshot);assert.equal(trees,2);}
+   else if(mode==='missing_channel'){await assert.rejects(driver.observe(),error=>error instanceof ActionRejectedError&&/full raw-value/.test(error.message));assert.equal(screenshots,0);assert.equal(trees,1);}
+   else if(mode==='pair_changed'){await assert.rejects(driver.observe(),error=>error instanceof ObservationUnavailableError&&/snapshot pair changed/.test(error.message));assert.equal(screenshots,0);assert.equal(trees,1);}
+   else{await assert.rejects(driver.observe(),error=>error instanceof ObservationUnavailableError&&/complete values|identities/.test(error.message));assert.equal(trees,2);assert.equal(screenshots,1);}
+  }finally{await driver.close();}
+ }
+});
+
+await test('iOS products without the declared full-value snapshot channel fail before native setup',async()=>{
+ const {IosDriver,wdaAvailable}=await import('../../packages/device/dist/ios-wda.js'),root=await mkdtemp(path.join(os.tmpdir(),'vela-wda-full-values-')),previous=process.env.VELA_IOS_WDA_ROOT;
+ try{
+  const directory=path.join(root,'simulator');await mkdir(path.join(directory,'Products'),{recursive:true});await writeFile(path.join(directory,'Products','fixture.xctestrun'),'fixture');
+  const manifest={backend:'vela-vendored-wda',kind:'simulator',frameStream:'authenticated-loopback-mjpeg',xctestrun:'fixture.xctestrun'};await writeFile(path.join(directory,'manifest.json'),JSON.stringify(manifest));process.env.VELA_IOS_WDA_ROOT=root;
+  assert.equal(await wdaAvailable('simulator'),false);const driver=new IosDriver({...device,platform:'ios'});try{await assert.rejects(driver.prepare(),/full raw-value snapshot/);}finally{await driver.close();}
+  await writeFile(path.join(directory,'manifest.json'),JSON.stringify({...manifest,snapshotSource:'xctest-paired-raw-values-v2'}));assert.equal(await wdaAvailable('simulator'),true);
+ }finally{if(previous===undefined)delete process.env.VELA_IOS_WDA_ROOT;else process.env.VELA_IOS_WDA_ROOT=previous;await rm(root,{recursive:true,force:true});}
+});
+
+async function wdaProductFixture(root:string){
+ const {createHash}=await import('node:crypto'),hash=(bytes:Buffer|string)=>createHash('sha256').update(bytes).digest('hex'),products=path.join(root,'Products'),host='Debug-iphonesimulator/WebDriverAgentRunner-Runner.app',run='fixture.xctestrun';
+ const files:Record<string,string>={
+  [run]:JSON.stringify({TestConfigurations:[{TestTargets:[{TestHostPath:'__TESTROOT__/'+host,TestBundlePath:'__TESTHOST__/PlugIns/WebDriverAgentRunner.xctest',UITargetAppPath:'__TESTROOT__/'+host,DependentProductPaths:['__TESTROOT__/'+host]}]}]}),
+  [host+'/Info.plist']:JSON.stringify({CFBundleIdentifier:'dev.vela.WebDriverAgentRunner.xctrunner',CFBundleExecutable:'runner'}),
+  [host+'/runner']:'verified runner bytes',
+  [host+'/PlugIns/WebDriverAgentRunner.xctest/runner']:'verified test bundle bytes',
+ };
+ for(const [name,bytes]of Object.entries(files)){await mkdir(path.dirname(path.join(products,name)),{recursive:true});await writeFile(path.join(products,name),bytes);}
+ const manifest={backend:'vela-vendored-wda',kind:'simulator',frameStream:'authenticated-loopback-mjpeg',snapshotSource:'xctest-paired-raw-values-v2',upstreamCommit:'478b4ef00be2b9dcc12805418fa6e9911c9db51b',sourceFiles:{'vendor/WebDriverAgent/source.m':hash('verified source')},xctestrun:run,productFiles:Object.fromEntries(Object.entries(files).map(([name,bytes])=>['Products/'+name,{bytes:Buffer.byteLength(bytes),sha256:hash(bytes)}]))};
+ await writeFile(path.join(root,'manifest.json'),JSON.stringify(manifest));return{manifest,products,host,files,hash};
+}
+
+await test('iOS starts from a verified private product snapshot and its frozen identity survives source replacement and relocation',async()=>{
+ const {snapshotIosWdaProducts}=await import('../../packages/device/dist/ios-wda.js'),root=await mkdtemp(path.join(os.tmpdir(),'vela-wda-product-identity-'));
+ try{
+  const source=path.join(root,'selected'),relocated=path.join(root,'relocated'),work=path.join(root,'private'),otherWork=path.join(root,'other-private');await mkdir(source);await mkdir(relocated);await mkdir(work);await mkdir(otherWork);
+  const fixture=await wdaProductFixture(source),moved=await wdaProductFixture(relocated);moved.manifest.productFiles=Object.fromEntries(Object.entries(moved.manifest.productFiles).reverse().map(([name,file])=>[name,{sha256:file.sha256,bytes:file.bytes}]));await writeFile(path.join(relocated,'manifest.json'),JSON.stringify(moved.manifest));
+  const selected=await snapshotIosWdaProducts(source,work,'simulator'),equivalent=await snapshotIosWdaProducts(relocated,otherWork,'simulator'),identity=structuredClone(selected.nativeIdentity);
+  assert.deepEqual(selected.nativeIdentity,equivalent.nativeIdentity);assert.equal(selected.nativeIdentity.name,'vela-vendored-wda');assert.equal(selected.nativeIdentity.bundleId,'dev.vela.WebDriverAgentRunner.xctrunner');assert.equal(selected.nativeIdentity.contentIdentity.scope,'wda-products');assert.equal(selected.nativeIdentity.contentIdentity.files,4);assert.equal(selected.nativeIdentity.contentIdentity.bytes,Object.values(fixture.files).reduce((sum,bytes)=>sum+Buffer.byteLength(bytes),0));assert.ok(Object.isFrozen(selected.nativeIdentity));assert.ok(Object.isFrozen(selected.nativeIdentity.contentIdentity));
+  assert.equal(selected.config.TestConfigurations[0].TestTargets[0].TestHostPath,path.join(selected.productRoot,fixture.host));
+  await writeFile(path.join(fixture.products,fixture.host,'runner'),'replacement runner');await selected.verify();assert.deepEqual(selected.nativeIdentity,identity);assert.equal(await readFile(path.join(selected.productRoot,fixture.host,'runner'),'utf8'),'verified runner bytes');
+  const rejected=path.join(root,'rejected-private');await mkdir(rejected);await assert.rejects(snapshotIosWdaProducts(source,rejected,'simulator'),/bytes or complete membership differ/);
+  const bytes=await readFile(path.join(fixture.products,fixture.host,'runner'));fixture.manifest.productFiles['Products/'+fixture.host+'/runner']={bytes:bytes.length,sha256:fixture.hash(bytes)};await writeFile(path.join(source,'manifest.json'),JSON.stringify(fixture.manifest));
+  const replacementWork=path.join(root,'replacement-private');await mkdir(replacementWork);const replacement=await snapshotIosWdaProducts(source,replacementWork,'simulator');assert.notEqual(replacement.nativeIdentity.contentIdentity.digest,identity.contentIdentity.digest);assert.deepEqual(selected.nativeIdentity,identity);
+  await writeFile(path.join(selected.productRoot,fixture.host,'runner'),'private snapshot drift');await assert.rejects(selected.verify(),/bytes or complete membership differ/);assert.deepEqual(selected.nativeIdentity,identity);
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+
+await test('iOS product selection rejects incomplete membership, unsafe paths and symlinks before any native process starts',async()=>{
+ const {snapshotIosWdaProducts,startWda}=await import('../../packages/device/dist/ios-wda.js'),root=await mkdtemp(path.join(os.tmpdir(),'vela-wda-product-rejection-')),previous=process.env.VELA_IOS_WDA_ROOT;
+ try{
+  for(const mode of ['extra','missing','unsafe','symlink','external_run','untracked_reference','private_symlink','existing_products'] as const){
+   const source=path.join(root,mode),work=path.join(root,mode+'-private');await mkdir(source);await mkdir(work);const fixture=await wdaProductFixture(source);
+   if(mode==='extra')await writeFile(path.join(fixture.products,'untracked'),'untracked');
+   if(mode==='missing')await rm(path.join(fixture.products,fixture.host,'runner'));
+   if(mode==='unsafe'){fixture.manifest.productFiles['Products/../outside']={bytes:1,sha256:'a'.repeat(64)};await writeFile(path.join(source,'manifest.json'),JSON.stringify(fixture.manifest));}
+   if(mode==='symlink'){await writeFile(path.join(root,'external'),'external');await symlink(path.join(root,'external'),path.join(fixture.products,'link'));}
+   if(mode==='external_run'){const run=JSON.stringify({TestBundlePath:'__TESTROOT__/bundle.xctest',TestHostPath:'/outside/runner.app'});await writeFile(path.join(fixture.products,fixture.manifest.xctestrun),run);fixture.manifest.productFiles['Products/'+fixture.manifest.xctestrun]={bytes:Buffer.byteLength(run),sha256:fixture.hash(run)};await writeFile(path.join(source,'manifest.json'),JSON.stringify(fixture.manifest));}
+   if(mode==='untracked_reference'){const run=JSON.stringify({TestBundlePath:'__TESTROOT__/absent.xctest',TestHostPath:'__TESTROOT__/'+fixture.host});await writeFile(path.join(fixture.products,fixture.manifest.xctestrun),run);fixture.manifest.productFiles['Products/'+fixture.manifest.xctestrun]={bytes:Buffer.byteLength(run),sha256:fixture.hash(run)};await writeFile(path.join(source,'manifest.json'),JSON.stringify(fixture.manifest));}
+   if(mode==='private_symlink'){const target=path.join(root,'private-target');await mkdir(target);await rm(work,{recursive:true});await symlink(target,work);}
+   if(mode==='existing_products'){await mkdir(path.join(work,'Products'));await writeFile(path.join(work,'Products','preserve'),'existing private content');}
+   await assert.rejects(snapshotIosWdaProducts(source,work,'simulator'),/membership|invalid member|unsafe|outside the private snapshot|absent from its verified inventory|private workspace must be a regular directory|EEXIST/);
+   if(mode==='existing_products')assert.equal(await readFile(path.join(work,'Products','preserve'),'utf8'),'existing private content');
+  }
+  const iosRoot=path.join(root,'start'),source=path.join(iosRoot,'simulator');await mkdir(source,{recursive:true});const fixture=await wdaProductFixture(source);await writeFile(path.join(fixture.products,fixture.host,'runner'),'drift');process.env.VELA_IOS_WDA_ROOT=iosRoot;
+  const owned=path.join(root,'owned');await mkdir(owned);let nativeRecords=0;const ownership={sessionId:'session_rejected',deviceId:device.id,store:{file:(...parts:string[])=>path.join(owned,...parts),put:async()=>{nativeRecords++;}}};
+  await assert.rejects(startWda({...device,platform:'ios'},ownership as any),/bytes or complete membership differ/);assert.equal(nativeRecords,0);assert.deepEqual(await readdir(path.join(owned,'runtime','wda','session_rejected')),[],'Rejected pre-native startup must remove its own private snapshot');
+ }finally{if(previous===undefined)delete process.env.VELA_IOS_WDA_ROOT;else process.env.VELA_IOS_WDA_ROOT=previous;await rm(root,{recursive:true,force:true});}
+});
+
 await test('installed App identity includes dynamic libraries and resources, and rejects unbound content',async()=>{
  const {installedBundleContent,verifiedAppContent}=await import('@vela/device/integration');
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-bundle-content-')),bundle=path.join(root,'Example.app');await mkdir(path.join(bundle,'Frameworks'),{recursive:true});
@@ -336,7 +542,7 @@ await test('Android helper transport uses one bounded length-framed request and 
  let mode='changed';const requests:any[]=[],server=createServer(socket=>{let input=Buffer.alloc(0),expected:number|undefined;socket.on('data',chunk=>{
   input=Buffer.concat([input,Buffer.from(chunk)]);if(expected===undefined&&input.length>=4)expected=input.readUInt32BE(0);if(expected===undefined||input.length<expected+4)return;
   const request=JSON.parse(input.toString('utf8',4));requests.push(request);
-  const response:any={protocol:1,requestId:request.requestId,ok:true,connected:true,collectorRevision:36,screenshotBackend:'accessibility',instance:'fixture',busy:false,phase:'idle',operationAgeMs:0,lastFailurePhase:'',lastOperationDurationMs:1,collectorTimings:{}};
+  const response:any={protocol:1,requestId:request.requestId,ok:true,connected:true,collectorRevision:37,screenshotBackend:'accessibility',instance:'fixture',busy:false,phase:'idle',operationAgeMs:0,lastFailurePhase:'',lastOperationDurationMs:1,collectorTimings:{}};
   if(request.command==='snapshot')Object.assign(response,{actionsAvailable:true,appId:'dev.vela.demo',snapshotId:'current',capturedAtMs:100,screen:{width:100,height:100,rotation:0},activeWindowId:1,hierarchy:[{nodeId:'w1',windowId:1,package:'dev.vela.demo',bounds:[0,0,100,100]}],treeComplete:true,treeScope:'all-interactive-windows'});
   if(request.command==='action')Object.assign(response,{ok:mode==='completed',...(mode==='completed'?{}:{error:'TARGET_CHANGED'}),actionStatus:mode==='completed'?'completed':mode==='changed'||mode==='foreign'?'rejected':'unknown',dispatched:mode!=='changed'&&mode!=='foreign',...(mode==='foreign'?{collectorRevision:34}:{})});
   const body=Buffer.from(JSON.stringify(response)),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.write(header.subarray(0,2));socket.write(Buffer.concat([header.subarray(2),body.subarray(0,5)]));socket.end(body.subarray(5));
@@ -344,7 +550,7 @@ await test('Android helper transport uses one bounded length-framed request and 
  await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});const address=server.address();if(!address||typeof address==='string')throw Error('fixture server address');const calls:string[][]=[];
  const {AndroidTreeReader,TargetChangedError}=await import('@vela/device/integration'),reader=new AndroidTreeReader({adb:async(args:string[])=>{calls.push(args);return Buffer.from(args[0]==='forward'&&args[1]==='tcp:0'?String(address.port):'');},shell:async(args:string[])=>Buffer.from(args[0]==='pm'?'package:dev.vela.helper':'dev.vela.helper/.TreeService')},'fixture');
  try{
-  const health=await reader.health();assert.equal(health.collectorRevision,36);assert.equal(health.instance,'fixture');assert.equal(requests.length,1);assert.equal(requests[0].command,'health');
+  const health=await reader.health();assert.equal(health.collectorRevision,37);assert.equal(health.instance,'fixture');assert.equal(requests.length,1);assert.equal(requests[0].command,'health');
   for(const outcome of ['changed','unknown','foreign','completed']){
    mode=outcome;await reader.read();const before:number=requests.length,action=reader.action({type:'scroll',snapshotId:'current',nativeId:'w1'});
    if(outcome==='changed')await assert.rejects(action,(error:any)=>error instanceof TargetChangedError&&error.dispatched===false);
@@ -362,7 +568,7 @@ await test('native Android screenshots bind image geometry and foreground identi
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII=','base64');
  const context={appId:'dev.vela.demo',windowId:1,width:1,height:1,rotation:0},commands:string[]=[],shellCalls:string[][]=[];let mode='valid';
  const server=createServer(socket=>{let input=Buffer.alloc(0);socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(input.length<4||input.length<input.readUInt32BE(0)+4)return;const request=JSON.parse(input.toString('utf8',4));commands.push(request.command);
-  const response:any={protocol:1,requestId:request.requestId,collectorRevision:36,ok:true,busy:false,instance:'fixture',...(request.command==='health'?{connected:true,instance:'fixture',screenshotBackend:'accessibility'}:{unlocked:true,image:{mimeType:'image/png',base64:png.toString('base64'),width:1,height:1,capturedUptimeMs:100},context})};
+  const response:any={protocol:1,requestId:request.requestId,collectorRevision:37,ok:true,busy:false,instance:'fixture',...(request.command==='health'?{connected:true,instance:'fixture',screenshotBackend:'accessibility'}:{unlocked:true,image:{mimeType:'image/png',base64:png.toString('base64'),width:1,height:1,capturedUptimeMs:100},context})};
   if(request.command==='screenshot'){if(mode==='geometry')response.context={...context,width:2};if(mode==='identity')response.requestId='foreign';if(mode==='protected')Object.assign(response,{ok:false,error:'SCREENSHOT_NATIVE_ERROR_6',failurePhase:'screenshot'});if(mode==='transition')Object.assign(response,{ok:false,error:'SCREENSHOT_CONTEXT_CHANGED',failurePhase:'screenshot-validation'});if(['SCREENSHOT_CONTEXT_UNAVAILABLE','NO_ACTIVE_WINDOW','STALE_ACTIVE_ROOT','READ_TIMEOUT'].includes(mode))Object.assign(response,{ok:false,error:mode,failurePhase:'screenshot-context'});if(mode==='foreign-transition')Object.assign(response,{ok:false,error:'SCREENSHOT_CONTEXT_UNAVAILABLE',failurePhase:'screenshot-context',requestId:'foreign'});if(mode==='wrong-phase')Object.assign(response,{ok:false,error:'SCREENSHOT_CONTEXT_UNAVAILABLE',failurePhase:'screenshot'});if(mode==='truncated')response.image.base64=png.subarray(0,-1).toString('base64');}
   if(request.command==='snapshot'){
    Object.assign(response,{ok:false,error:mode==='tree-timeout'?'READ_TIMEOUT':'READ_MOVING',failurePhase:mode==='tree-scroll'?'scroll-settle':mode==='tree-wrong-phase'?'collect-tree':'validate-root'});

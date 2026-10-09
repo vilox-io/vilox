@@ -13,6 +13,7 @@ import {parseExactJSON} from '@vela/wright';
 import {operationError} from './errors.js';
 import {Service} from './service.js';
 import {Store} from './store.js';
+import {ArtifactPathSchema} from './artifact-path.js';
 
 const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -75,14 +76,16 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
     const suppliedBytes=Buffer.from(supplied),expectedBytes=Buffer.from(expected);
     return suppliedBytes.length === expectedBytes.length && timingSafeEqual(suppliedBytes, expectedBytes);
   };
+  const incomingBodies=new Set<http.IncomingMessage>();
   const body = async (request: http.IncomingMessage, limit: number) => {
     const chunks: Buffer[] = [];
     let bytes = 0;
-    for await (const chunk of request) {
-      bytes += chunk.length;
-      if (bytes > limit) throw new Error('Request too large');
-      chunks.push(chunk);
-    }
+    incomingBodies.add(request);
+    try{for await (const chunk of request) {
+        bytes += chunk.length;
+        if (bytes > limit) throw new Error('Request too large');
+        chunks.push(chunk);
+      }}finally{incomingBodies.delete(request);}
     return parseExactJSON(Buffer.concat(chunks).toString('utf8'));
   };
 
@@ -112,7 +115,7 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
         const pinned=request.headers['x-vela-runtime'];
         if(pinned!==undefined&&pinned!==buildId){json(response,409,{error:'DeviceHost runtime changed',code:'RUNTIME_CHANGED'});return;}
         const relative = decodeURIComponent(url.pathname.slice('/artifact/'.length));
-        if (!/^artifacts\/[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(relative)) throw new Error('Invalid artifact path');
+        ArtifactPathSchema.parse(relative);
         const owned = await store.ownedArtifact(relative);
         const info = await stat(owned.path);
         // Videos and bundle traces can be large; buffering an entire artifact
@@ -168,7 +171,14 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
       void serverClosed.catch(()=>{});
       const cleanupErrors: unknown[] = [];
       try { await service.close(); } catch (error) { cleanupErrors.push(error); }
+      // Native work and ownership drain before transport termination. Requests
+      // still uploading have never dispatched; other responses get a bounded
+      // flush interval before only this server's remaining sockets are closed.
+      for(const request of incomingBodies)request.destroy(new Error('Vela server shut down before request dispatch'));
+      server.closeIdleConnections();
+      const transportGrace=setTimeout(()=>server.closeAllConnections(),1000);transportGrace.unref();
       try { await serverClosed; } catch (error) { cleanupErrors.push(error); }
+      finally{clearTimeout(transportGrace);}
       // Store and workspace exclusion belong to this host, not Service. Retain
       // both on partial cleanup so retry can settle the same owned resources.
       if(!cleanupErrors.length)try {

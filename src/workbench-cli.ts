@@ -5,10 +5,12 @@ import os from 'node:os';
 import {applicationOperations,parseApplicationCommand} from '@vela/device/integration';
 import {collectFromConfig,parseExactJSON,runConfig,RunSelectionSchema,evaluateSuite} from '@vela/wright';
 import {connectWorkspace} from './workspace-connection.js';
+import {productVersion} from './version.js';
 
 const help = `Vela — intelligent mobile testing
 
 Commands:
+  vela --version
   vela host --token-env NAME [--home PATH] [--port N]
        [--bind ADDRESS --public-url HTTPS_URL --tls-key FILE --tls-cert FILE]
   Remote commands: --host URL --token-env NAME (config and App paths belong to the host)
@@ -53,6 +55,7 @@ elementId actions and explicit expectations. Debug actions are device Action obj
 the current observationId is inserted when the field is omitted.`;
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
+const cleanupFailure=(primary:{error:unknown}|undefined,cleanup:unknown,scope:string)=>primary?new AggregateError([primary.error,cleanup],`${scope} failed: ${primary.error instanceof Error?primary.error.message:String(primary.error)}; cleanup failed: ${cleanup instanceof Error?cleanup.message:String(cleanup)}`):cleanup;
 
 export async function main(argv: string[]) {
   const {values, positionals} = parseArgs({
@@ -91,9 +94,11 @@ export async function main(argv: string[]) {
       'complete-tree': {type: 'boolean'},
       'app-id': {type: 'string'},
       help: {type: 'boolean'},
+      version:{type:'boolean'},
     },
   });
   const command = positionals[0] ?? 'help';
+  if(values.version){console.log(productVersion);return;}
   if (command === 'help' || values.help) { console.log(help); return; }
   if(command==='setup'){
     const {setupIos,setupHarmony}=await import('./device-setup.js');
@@ -144,6 +149,7 @@ export async function main(argv: string[]) {
 
   const connection = await connectWorkspace(root,remote);
   const service = {call: connection.call};
+  let commandFailure:{error:unknown}|undefined;
   try {
     if(command==='list'){print(await connection.call('suite.collect',{config:values.config??'vela.config.ts',selection:testSelection()}));return;}
     if(command==='device'){if(positionals[1]==='capabilities')print(await service.call('device.operations',{deviceId:values.device}));else if(positionals[1]==='execute'){if(!values.file)throw Error('device execute requires --file');print(await service.call('device.execute',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));}else print(await service.call('device.execute',parseApplicationCommand(positionals[1]??'',positionals[2],values.device,values.restart)));return;}
@@ -217,7 +223,7 @@ export async function main(argv: string[]) {
       if(!values.device||!values['app-id'])throw new Error(`${command} requires --device and --app-id`);
       if(command==='codegen'&&!values.file)throw new Error('codegen requires --file COMMANDS.json');
       const started:any=await service.call('inspector.start',{deviceId:values.device,appId:values['app-id'],restartApp:values.restart===true,title:values.title??'Recorded mobile flow'});
-      let closed=false;
+      let closeRequested=false,inspectorFailure:{error:unknown}|undefined;
       try{
         if(command==='inspect'){
           const observation={...started.observation,screenshot:started.observation.screenshot?'captured':undefined,tree:started.observation.tree?'captured':undefined};
@@ -228,10 +234,11 @@ export async function main(argv: string[]) {
         if(!Array.isArray(commands))throw new Error('Codegen command file must contain an array');
         let state=started;
         for(const item of commands){state=await service.call('inspector.act',{sessionId:started.sessionId,command:item});if(state.requiresObservation)state=await service.call('inspector.observe',{sessionId:started.sessionId,screenshot:true,tree:true});}
-        state=await service.call('inspector.close',{sessionId:started.sessionId});closed=true;
+        closeRequested=true;state=await service.call('inspector.close',{sessionId:started.sessionId});
         if(values.output){const destination=path.resolve(values.output);await writeFile(destination,state.generatedCode,{flag:'wx',mode:0o600});print({path:destination,recordedSteps:state.recordedSteps});}
         else process.stdout.write(state.generatedCode);
-      }finally{if(!closed)await service.call('inspector.close',{sessionId:started.sessionId}).catch(()=>{});}
+      }catch(error){inspectorFailure={error};throw error;}
+      finally{if(!closeRequested)try{await service.call('inspector.close',{sessionId:started.sessionId});}catch(cleanup){throw cleanupFailure(inspectorFailure,cleanup,'Inspector');}}
       return;
     }
     if (command === 'debug') {
@@ -262,5 +269,6 @@ export async function main(argv: string[]) {
       return;
     }
     throw new Error(`Unknown command ${command}\n\n${help}`);
-  } finally { await connection.close(); }
+  }catch(error){commandFailure={error};throw error;}
+  finally {try{await connection.close();}catch(cleanup){throw cleanupFailure(commandFailure,cleanup,'Command');}}
 }

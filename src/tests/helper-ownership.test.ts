@@ -8,6 +8,16 @@ import {AndroidDriver,DeviceLock,SUPPORTED_COLLECTOR_REVISION,type DeviceAllocat
 import type {Device} from '@vela/device/protocol';
 import {Store} from '../store.js';
 import {Service} from '../service.js';
+import {androidCollectorReadiness} from '../diagnostics.js';
+
+await test('Desktop collector preparation reports incompatible revisions before ready or busy without auto-installing',async()=>{
+ const health={phase:'idle',operationAgeMs:0,screenshotBackend:'accessibility'};
+ assert.equal(androidCollectorReadiness({...health,collectorRevision:SUPPORTED_COLLECTOR_REVISION,busy:false}).status,'ready');
+ assert.equal(androidCollectorReadiness({...health,collectorRevision:SUPPORTED_COLLECTOR_REVISION,busy:true}).status,'busy');
+ for(const revision of [SUPPORTED_COLLECTOR_REVISION-1,SUPPORTED_COLLECTOR_REVISION+1])for(const busy of [false,true]){
+  const check=androidCollectorReadiness({...health,collectorRevision:revision,busy});assert.equal(check.status,'incompatible');assert.ok(check.detail.includes('版本 '+revision));assert.ok(check.detail.includes('所需版本 '+SUPPORTED_COLLECTOR_REVISION));assert.match(check.detail,/显式更新/);
+ }
+});
 
 await test('Helper status and installation retain failed cleanup in the shared device session and can retry it',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'vela-helper-ownership-')),store=new Store(root),previous=process.env.VELA_HELPER_APK,bytes=Buffer.from('fixture APK'),hash=createHash('sha256').update(bytes).digest('hex');

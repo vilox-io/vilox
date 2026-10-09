@@ -131,6 +131,7 @@ await expect(screen.getByText('Ready')).toBeVisible();
 ```ts
 const result = await screen.getByRole('listitem').collect({
   container: screen.getByTestId('results'),
+  start: screen.getByTestId('first-result'),
   end: screen.getByText('没有更多了'),
   maxPages: 8,
 });
@@ -138,7 +139,7 @@ await expect(result.coverageVerified).toBe(true);
 ```
 
 采集结果保留每页 observation、首次出现的语义行、停止原因和限制。重复页面只说明
-没有已证实的进展；只有完整树中的唯一可见 end marker 才令 `coverageVerified=true`。
+没有已证实的进展。`coverageVerified=true` 要求同一明确容器内的 start/end 标记、完整可读原生树，以及每次滚动后按顺序重叠并移动的行。缺少起点、跳页、重复 key、数据变化或跨窗口都保留部分结果并返回 false；业务总数和数据集稳定性仍需独立断言。
 
 target 可显式配置 `environment`（例如 Android 的 `{appearance:'dark', fontScale:1.1, animationScale:0.5}` 或 iOS 模拟器的 `{appearance:'dark', contentSize:'extra-large'}`）和 `diagnostics:{performance:true,crashes:true}`。环境先读取全部原值，清理先于写入登记，写后及恢复后均核验；用户中途改动设置时拒绝覆盖并保留租约。自动诊断只收集原生数据，不替代断言；读取失败记录 unavailable。
 
@@ -244,3 +245,5 @@ const shadow = await page.shadow('#shadow');
 同一个用例可组合三端 native Locator 和 DOM Locator/expect。支持 CSS、角色/无障碍名称、标签、文本/正则、placeholder/title/alt/test-id、作用域筛选和 first/last/nth，查询在每次读/写时重新解析。角色与名称复用 MIT dom-accessibility-api；不是自行猜测 ARIA 名称。支持状态读取、waitFor、文本列表、值、数量、可见、禁用、可编辑、选中与焦点断言。DOM 绑定所选 App 的唯一 URL、主文档 epoch 和 frame/root，支持同源 frame 与 open shadow root；点击和输入核对可见、稳定、遮挡、DOM 焦点及读回。DOM 焦点表示可见文档中的 activeElement，不代表硬件键盘路由。初次连接可等待目标暴露；导航后旧引用拒绝，使用 `screen.webview({url:newUrl})` 或同 URL 的 `page.refresh()` 明确重新绑定。只读检查可轮询，未知输入不重放，已准入修改先等待原生结算再记录结果。Android 必须由 App 暴露可调试 WebView；iOS 需要 inspectable WKWebView；Harmony 需要 API 20+ 显式 TCP 调试端口及 `VELA_HARMONY_WEBVIEW_PORT`。同一 HTML 的三端 Demo 和远程验收入口见 Workbench 的 `scripts/test-device-host.mjs`；基础作者示例在 `examples/wright/hybrid/hybrid.vela.mjs`。
 
 自定义 reporter 用 `{type:'custom',module:'./reporter.mjs',options:{...}}` 注册，导出 Reporter 或 factory，提供 `onEnd`，可提供 `onTestEnd`。它读取与内置报告相同的最终尝试及完整历史，结果不可变；每轮使用新进程加载已冻结的模块和 helper，30 秒预算结束后确认进程关闭，不复用旧 ESM 缓存。
+
+原生 `Locator.fill` 的默认整体输入预算为 300000 ms，最多接受 10000 个 UTF-16 code units；`timeoutMs` 可显式选择 0–600000 ms，0 使用当前 case 的剩余预算。初次查找输入控件保留最多 5000 ms 的定位预算。iOS 以每秒 60 个键、每段最多 400 code units 输入；Android/Harmony 每段最多 4000。每段消耗动作预算并核对精确前缀，失败或超时后不会重发已经完成的输入。

@@ -2,6 +2,7 @@ import {request as httpRequest} from 'node:http';
 import {request as httpsRequest} from 'node:https';
 import type {WorkspaceConnection} from './workspace-connection.js';
 import {createHash} from 'node:crypto';
+import {isArtifactPath} from './artifact-path.js';
 
 export interface RemoteWorkspaceOptions {url:string;tokenEnv:string}
 
@@ -38,7 +39,7 @@ export async function connectRemoteWorkspace(options:RemoteWorkspaceOptions):Pro
   runtime=info.buildId;
   const artifact=(relative:string,expected:{size:number;sha256:string})=>new Promise<Buffer>((resolve,reject)=>{
     if(closed){reject(new Error('DeviceHost connection is closed'));return;}
-    if(!/^artifacts\/[A-Za-z0-9_.-]+\/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+$/.test(relative)||!Number.isSafeInteger(expected.size)||expected.size<0||expected.size>512*1024*1024||! /^[a-f0-9]{64}$/.test(expected.sha256)){reject(new Error('Invalid DeviceHost artifact identity'));return;}
+    if(!isArtifactPath(relative)||!Number.isSafeInteger(expected.size)||expected.size<0||expected.size>512*1024*1024||! /^[a-f0-9]{64}$/.test(expected.sha256)){reject(new Error('Invalid DeviceHost artifact identity'));return;}
     const request=(url.protocol==='https:'?httpsRequest:httpRequest)(new URL('/artifact/'+relative,url),{headers:{Authorization:`Bearer ${token}`,'X-Vela-Runtime':runtime!},signal:AbortSignal.timeout(120000)},async response=>{
       try{
         if(response.statusCode!==200){response.resume();throw new Error(`DeviceHost artifact refused (${response.statusCode})`);}

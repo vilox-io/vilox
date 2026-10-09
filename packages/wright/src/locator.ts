@@ -177,22 +177,26 @@ export function reusableLocatorObservation(observation:Observation|undefined,opt
   const age=observation?Date.now()-Date.parse(observation.at):NaN;
   return Boolean(observation&&Number.isFinite(age)&&age>=0&&age<=1000&&observation.tree&&!observation.treeError&&!observation.treeErrorCode&&(!options.completeTree||observation.treeComplete===true)&&(!options.appId||observation.appId===options.appId));
 }
-type LocatorWaitOptions={timeoutMs:number;actionable?:boolean;interaction?:'touch';cancelled?:()=>boolean;appId?:string;initialObservation?:Observation};
+type LocatorWaitOptions={timeoutMs:number;deadline?:number;actionable?:boolean;interaction?:'touch';cancelled?:()=>boolean;appId?:string;initialObservation?:Observation};
 
 /** Resolve every target against the same two observations, under one wait budget. */
 export async function waitForLocators(read:()=>Promise<Observation>,locators:LocatorExpression[],options:LocatorWaitOptions){
   if(!locators.length)throw new ActionRejectedError('At least one Locator is required');
-  const completeTree=locators.some(locatorNeedsCompleteTree),deadline=performance.now()+options.timeoutMs;let last:(Element|undefined)[]=[];let initial=options.initialObservation;
+  const completeTree=locators.some(locatorNeedsCompleteTree),deadline=performance.now()+options.timeoutMs;let last:(Element|undefined)[]=[];let initial=options.initialObservation,lastFailure:TargetWaitError|undefined;
+  const expired=()=>performance.now()>=deadline||options.deadline!==undefined&&Date.now()>=options.deadline;
   while(true){
     if(options.cancelled?.())throw new ActionRejectedError('Execution cancelled');
+    if(lastFailure&&expired())throw lastFailure;
     const reusable=reusableLocatorObservation(initial,{appId:options.appId,completeTree});
-    const observation=reusable?initial!:await read();initial=undefined;
+    let observation:Observation;
+    try{observation=reusable?initial!:await read();}catch(error){if(lastFailure&&expired()&&(error as {code?:string}).code==='TIMEOUT')throw lastFailure;throw error;}initial=undefined;
     const detail=(locator:LocatorExpression,reason:TargetWaitDiagnostic['reason'],candidates:Element[]=[],extra:Partial<TargetWaitDiagnostic>={}):TargetWaitDiagnostic=>({reason,locator:structuredClone(locator),observationId:observation.id,candidateRefs:candidates.slice(0,16).map(element=>element.id),...(observation.treeComplete===undefined?{}:{treeComplete:observation.treeComplete}),...extra});
     if(options.appId&&observation.appId!==options.appId)throw new TargetWaitError(`Foreground App changed: expected ${options.appId}, observed ${observation.appId||'(unknown)'}. No action dispatched.`,detail(locators[0]!,'foreground_changed',[],{expectedAppId:options.appId,actualAppId:observation.appId,treeError:observation.treeError}));
     if(observation.treeError){
       if(observation.treeErrorCode==='HELPER_CONNECTION_CLOSED')throw new TargetWaitError('Tree connection closed; recover the owned device transport before retrying.',detail(locators[0]!,'tree_unavailable',[],{treeError:observation.treeError}));
       last=[];
-      if(performance.now()>=deadline)throw new TargetWaitError('Tree unavailable within wait budget: '+observation.treeError,detail(locators[0]!,'tree_unavailable',[],{treeError:observation.treeError}));
+      lastFailure=new TargetWaitError('Tree unavailable within wait budget: '+observation.treeError,detail(locators[0]!,'tree_unavailable',[],{treeError:observation.treeError}));
+      if(expired())throw lastFailure;
       await new Promise(resolve=>setTimeout(resolve,Math.min(100,Math.max(0,deadline-performance.now()))));continue;
     }
     const targets=locators.map((locator,index)=>{
@@ -204,7 +208,9 @@ export async function waitForLocators(read:()=>Promise<Observation>,locators:Loc
       const reason:TargetWaitDiagnostic['reason']=!element?(scopeMissing?'scope_missing':'not_found'):element.visible===false?'hidden':geometry?.reason??(ready?'deadline':'unstable');
       return{element,ready,reason,diagnostic:detail(locator,reason,candidates,{...(geometry?.blockerIds?{blockerRefs:geometry.blockerIds}:{})})};
     });
-    if(performance.now()>=deadline){const target=targets.find(target=>!target.ready)??targets[0]!;throw new TargetWaitError(`Timed out waiting for a unique stable target: ${target.reason}${target.diagnostic.blockerRefs?.length?'; blocked by '+target.diagnostic.blockerRefs.join(','):''}. No action dispatched.`,target.diagnostic);}
+    const target=targets.find(target=>!target.ready)??targets[0]!;
+    lastFailure=new TargetWaitError(`Timed out waiting for a unique stable target: ${target.reason}${target.diagnostic.blockerRefs?.length?'; blocked by '+target.diagnostic.blockerRefs.join(','):''}. No action dispatched.`,target.diagnostic);
+    if(expired())throw lastFailure;
     if(targets.every(target=>target.ready))return{elements:targets.map(target=>target.element!),observation};
     last=targets.map(target=>target.element);await new Promise(resolve=>setTimeout(resolve,Math.min(100,Math.max(0,deadline-performance.now()))));
   }

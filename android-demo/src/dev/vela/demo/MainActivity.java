@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.text.InputFilter;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
@@ -94,6 +95,7 @@ public final class MainActivity extends Activity {
         EditText input = add(content, new EditText(this), 22);
         input.setHint("Enter test text");
         input.setSingleLine(true);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(10000)});
         input.setTextSize(17);
         input.setPadding(dp(14), dp(12), dp(14), dp(12));
         input.setBackground(background(Color.WHITE, 12, Color.rgb(216, 222, 232)));

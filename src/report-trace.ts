@@ -1,6 +1,11 @@
 import type {EvidenceBundle,RunAttempt,RunSpec,RunEvent,TestReport} from '@vela/wright';
 import type {Store} from './store.js';
 import {readdir} from 'node:fs/promises';
+import path from 'node:path';
+import {verifyFrozenNetworkSchema} from './network-schema.js';
+import {recordedEvidenceHashes} from './report-evidence.js';
+import {createHash} from 'node:crypto';
+import {createReadStream} from 'node:fs';
 
 export function assembleTrace(report:TestReport,attempt:RunAttempt,evidence:EvidenceBundle,events:RunEvent[]){
  if(report.attemptId!==attempt.id||evidence.attemptId!==attempt.id||report.evidenceBundleId!==evidence.id)throw new Error('Report evidence ownership differs');
@@ -25,5 +30,30 @@ export async function reportTrace(store:Store,id:string){
  const trace=assembleTrace(report,attempt,evidence,events),networkNames=new Set(evidence.networkFlowIds.map(networkId=>`flow_${networkId}.json`));
  try{for(const name of await readdir(store.file('artifacts',attempt.id,'network')))if(/^intercept_[a-f0-9]{24}\.json$/.test(name))networkNames.add(name);}catch(error:any){if(error.code!=='ENOENT')throw error;}
  const networkArtifacts:string[]=[];for(const name of networkNames){const relative=`artifacts/${attempt.id}/network/${name}`;try{await store.ownedArtifact(relative);networkArtifacts.push(relative);}catch(error:any){if(error.code!=='ENOENT')throw error;}}
- return{...trace,artifacts:[...new Set([...trace.artifacts,...networkArtifacts])],plan,spec};
+ let frozenSchema:{source:string;sha256:string}|undefined;
+ if(spec.projectSnapshot?.schemaPath){
+   const snapshot=spec.projectSnapshot.schemaSnapshot;
+   if(!snapshot)throw new Error('Report has no frozen network schema identity');
+   await verifyFrozenNetworkSchema(store,spec.projectSnapshot.schemaPath,snapshot.hash);
+   const source=path.relative(store.root,spec.projectSnapshot.schemaPath).split(path.sep).join('/');
+   frozenSchema={source,sha256:snapshot.hash};networkArtifacts.push(source);
+ }
+ const assembled={...trace,artifacts:[...new Set([...trace.artifacts,...networkArtifacts])],plan,spec,frozenSchema};
+ // Declarative checks may borrow an existing owned baseline. Its recorded
+ // identity still requires bytes in the portable report, alongside actual/diff.
+ const references=recordedEvidenceHashes(assembled);
+ for(const [source,expected] of references){
+  if(source!==frozenSchema?.source){
+   const owned=await store.ownedArtifact(source),hash=createHash('sha256');for await(const bytes of createReadStream(owned.path))hash.update(bytes);
+   if(hash.digest('hex')!==expected)throw Error('Report artifact bytes differ from the recorded evidence hash: '+source);
+  }
+  if(!assembled.artifacts.includes(source))assembled.artifacts.push(source);
+ }
+ for(const row of assembled.rows)if(row.type==='screenshot_comparison'){
+  const data=row.data as Record<string,unknown>;
+  if(typeof data.baseline==='string'&&references.has(data.baseline))row.baseline=data.baseline;
+  if(typeof data.actual==='string'&&references.has(data.actual))row.screenshot=data.actual;
+  if(typeof data.diff==='string'&&references.has(data.diff))row.diff=data.diff;
+ }
+ return assembled;
 }

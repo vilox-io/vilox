@@ -15,7 +15,7 @@ import {adbPath,describeSystemOperations} from '@vela/device/integration';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'}}});
 const targets=acceptanceTargets(values);
-process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
+process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');
 const parent=path.resolve(values.output??path.join(root,'output/verification-devices'));await mkdir(parent,{recursive:true});
 const output=await mkdtemp(path.join(parent,'run-')),store=new Store(path.join(output,'workspace'));
 // Scripted insight verifies the native execution contract, not model accuracy.

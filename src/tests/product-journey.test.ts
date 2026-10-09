@@ -7,12 +7,13 @@ import {once} from 'node:events';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {toProjectInput,ProjectInputSchema,type Project,type TestPlan,type TestReport,type RunSpec,type Device,type Observation,type Action} from '@vela/wright';
-import {encodePng,type Driver,type DeviceAllocator} from '@vela/device/integration';
+import {ActionRejectedError,encodePng,type Driver,type DeviceAllocator} from '@vela/device/integration';
 import {Service} from '../service.js';
 import {Store} from '../store.js';
 import {startServer} from '../server.js';
 import {connectWorkspace} from '../workspace-connection.js';
 import {verifyReportExport} from '../report-export.js';
+import {stripTypeScriptTypes} from 'node:module';
 
 const projectInput={id:'journey',name:'Journey',platform:'android' as const,appId:'dev.vela.demo'};
 const explicitRequest=(projectId:string,appId='dev.vela.demo')=>({projectId,title:'Foreground journey',goal:'Remain in the selected App',cases:[{id:'foreground',title:'Foreground',goal:'The selected App is visible',steps:[{id:'observe',title:'Observe',action:{type:'observe',screenshot:false,tree:true}}],checks:[{id:'app',kind:'foreground',description:'Selected App',target:appId,expected:appId}]}]});
@@ -58,15 +59,17 @@ await test('saved projects survive real HTTP reload and map to the shared input 
 await test('parallel target plans and execution keep exact models, platforms and schema snapshots after a project overwrite',async()=>{
   const f=await fixture();
   try{
-    const projects=f.devices.map((device,index)=>({...projectInput,platform:device.platform,model:{provider:'openai',model:`model_${index}`,apiKeyEnv:'UNUSED_TEST_KEY'},schemaPath:`/schemas/target_${index}`}));
+    const schemaPaths=await Promise.all(f.devices.map(async(_device,index)=>{const file=path.join(f.root,`target_${index}.proto`);await writeFile(file,`syntax = "proto3"; package target_${index}; message Item { string value = 1; }`);return file;}));
+    const projects=f.devices.map((device,index)=>({...projectInput,platform:device.platform,model:{provider:'openai',model:`model_${index}`,apiKeyEnv:'UNUSED_TEST_KEY'},schemaPath:schemaPaths[index]}));
     const plans=await Promise.all(projects.map(project=>f.service.call<TestPlan>('plan.create',{project,request:explicitRequest(project.id)})));
+    for(const [index,file]of schemaPaths.entries())await writeFile(file,`syntax = "proto3"; package overwritten_${index}; message Changed { int64 account_id = 1; }`);
     await f.service.call('project.save',{...projectInput,model:{provider:'openai',model:'later_model'}});
     const reports=await Promise.all(plans.map((plan,index)=>f.service.call<TestReport>('run.execute',{planId:plan.id,deviceId:f.devices[index]!.id})));
-    assert.deepEqual(f.selected.slice(-2).sort((a,b)=>a.platform.localeCompare(b.platform)),projects.map(project=>({model:project.model.model,platform:project.platform,schemaPath:project.schemaPath})).sort((a,b)=>a.platform.localeCompare(b.platform)));
+    assert.deepEqual(f.selected.slice(-2).sort((a,b)=>a.platform.localeCompare(b.platform)),projects.map((project,index)=>({model:project.model.model,platform:project.platform,schemaPath:plans[index]!.projectSnapshot!.schemaPath})).sort((a,b)=>a.platform.localeCompare(b.platform)));
     for(const [index,report]of reports.entries()){
       assert.equal(report.verdict,'passed',JSON.stringify(report));
       const trace:any=await f.service.call('report.trace',{id:report.id});
-      const spec=trace.spec as RunSpec;assert.equal(spec.platform,f.devices[index]!.platform);assert.equal(spec.projectSnapshot?.model?.model,`model_${index}`);assert.equal(spec.projectSnapshot?.schemaPath,`/schemas/target_${index}`);
+      const spec=trace.spec as RunSpec;assert.equal(spec.platform,f.devices[index]!.platform);assert.equal(spec.projectSnapshot?.model?.model,`model_${index}`);assert.equal(spec.projectSnapshot?.schemaPath,plans[index]!.projectSnapshot!.schemaPath);assert.match(spec.projectSnapshot!.schemaSnapshot!.hash,/^[a-f0-9]{64}$/);assert.equal(spec.projectSnapshot!.schemaSnapshot!.reference,schemaPaths[index]);
       assert.equal(trace.plan.projectSnapshot.model.model,`model_${index}`);
     }
     assert.equal(f.releases(),2);
@@ -121,6 +124,200 @@ await test('Inspector batch resolves stable Locators after every step and stops 
   assert.equal(stopped.batch.complete,false);assert.equal(stopped.batch.stopReason,'target_missing');assert.equal(stopped.batch.completedSteps,0);assert.equal(driver.actions,1);
   await f.service.call('inspector.close',{sessionId:started.sessionId});
  }finally{await f.close();}
+});
+
+await test('Inspector refreshes external UI changes, retains requested selector intent and refuses unknown target states',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId});
+  driver.done=true;
+  const before=driver.sequence;
+  await assert.rejects(f.service.call('inspector.act',{sessionId:started.sessionId,command:{type:'expect_text',elementId:'button',text:'Submit'}}),(error:any)=>error.code==='expectation_failed');
+  assert.ok(driver.sequence>before,'An externally changing page must be observed before an assertion');
+  assert.equal((await f.service.state()).recordings[0]?.recordedSteps,0);
+  const nativeObserve=driver.observe.bind(driver);
+  let state:'known'|'missing'|'partial'|'unavailable'|'unknown'='known';
+  driver.observe=async()=>{const observation=await nativeObserve();if(state==='known')observation.elements[0]!.id='replacement';else if(state==='unknown'){observation.elements[0]!.visible=undefined;observation.elements[0]!.enabled=undefined;observation.elements[0]!.checked=undefined;observation.elements[0]!.textAvailable=false;}else{observation.elements=[];observation.treeComplete=state==='missing';if(state==='unavailable')observation.treeError='Native UI inaccessible';}return observation;};
+  const recorded:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{type:'expect_text',selector:{description:'Submit'},text:'Done'}]});
+  assert.equal(recorded.batch.complete,true);assert.match(recorded.generatedCode,/getByLabel\("Submit"\)/);assert.doesNotMatch(recorded.generatedCode,/getByTestId/);
+  state='missing';const absent:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{type:'expect_visible',selector:{resourceId:'submit'},visible:false}]});assert.equal(absent.batch.complete,true);
+  state='partial';const partial:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{type:'expect_visible',selector:{resourceId:'submit'},visible:false}]});assert.equal(partial.batch.stopReason,'incomplete_tree');
+  state='unavailable';const unavailable:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{type:'expect_visible',selector:{resourceId:'submit'},visible:false}]});assert.equal(unavailable.batch.stopReason,'tree_unavailable');
+  state='unknown';
+  for(const command of [{type:'expect_visible',visible:false},{type:'expect_enabled',enabled:false},{type:'expect_checked',checked:false},{type:'expect_text',text:'Different',negated:true}]){
+   const result:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{...command,selector:{resourceId:'submit'}}]});assert.equal(result.batch.stopReason,'unknown_state',JSON.stringify(result.batch));
+  }
+  assert.equal(driver.actions,0);await f.service.call('inspector.close',{sessionId:started.sessionId});
+ }finally{await f.close();}
+});
+
+await test('Inspector preserves an explicit structural Locator even when native elements have no synthesizable unique identity',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId}),observe=driver.observe.bind(driver);
+  driver.observe=async()=>{const observation=await observe(),element=observation.elements[0]!;observation.elements=[{...element,id:'first',bounds:[10,10,100,60]},{...element,id:'second',bounds:[10,80,100,130]}];return observation;};
+  driver.act=async(action:Action)=>{assert.equal('elementId'in action&&action.elementId,'second');driver.actions++;};
+  const selector={kind:'nth',locator:{resourceId:'submit'},index:1},result:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{type:'tap',selector}]});
+  assert.equal(result.batch.complete,true,JSON.stringify(result.batch));assert.equal(driver.actions,1);assert.match(result.generatedCode,/"kind":"nth"/);await f.service.call('inspector.close',{sessionId:started.sessionId});
+ }finally{await f.close();}
+});
+
+await test('Inspector batch returns its dispatched prefix at the deadline and retains native ownership until settlement',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;
+ let finish!:()=>void;
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId});
+  const pending=new Promise<void>(resolve=>{finish=resolve;});
+  driver.act=async()=>{driver.actions++;await pending;};
+  const result:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,timeoutMs:1000,steps:[{type:'wait',milliseconds:1250}]});
+  assert.equal(result.batch.complete,false);assert.equal(result.batch.stopReason,'time_budget');assert.equal(result.batch.completedSteps,0);assert.equal(result.batch.dispatchedSteps,1);assert.equal(result.batch.settledSteps,0);assert.equal(result.batch.recordedSteps,0);assert.deepEqual(result.batch.inFlight,{step:0,stage:'action'});
+  assert.equal(f.releases(),0);assert.equal((await f.service.state()).debugSessions[0]?.pendingBatch?.dispatchedSteps,1);
+  await assert.rejects(f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{type:'back'}]}),(error:any)=>error.code==='batch_in_flight');
+  await assert.rejects(f.service.call('inspector.act',{sessionId:started.sessionId,command:{type:'back'}}),(error:any)=>error.code==='batch_in_flight');
+  let closed=false;const closing=f.service.call<any>('inspector.close',{sessionId:started.sessionId}).then(value=>{closed=true;return value;});
+  await new Promise(resolve=>setTimeout(resolve,20));assert.equal(closed,false);assert.equal(f.releases(),0);
+  finish();const recording=await closing;assert.equal(driver.actions,1,'Timeout must never dispatch the step twice');assert.equal(recording.recording.recordedSteps,1);assert.equal(f.releases(),1);
+  const settled=(await f.store.events(started.sessionId)).find(event=>event.type==='inspector_batch_settled') as any;assert.equal(settled.data.complete,false);assert.equal(settled.data.stopReason,'time_budget');assert.equal(settled.data.settledSteps,1);assert.equal(settled.data.recordedSteps,1);
+ }finally{finish?.();await f.close();}
+});
+
+await test('Inspector whole-batch deadline includes device queue wait and cannot dispatch after expiry',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;
+ let releaseObservation!:()=>void;
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId});
+  const observe=driver.observe.bind(driver),pending=new Promise<void>(resolve=>{releaseObservation=resolve;});driver.observe=async()=>{await pending;return observe();};
+  const observing=f.service.call('inspector.observe',{sessionId:started.sessionId});
+  const result:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,timeoutMs:1000,steps:[{type:'back'}]});
+  assert.equal(result.batch.complete,false);assert.equal(result.batch.stopReason,'time_budget');assert.equal(result.batch.dispatchedSteps,0);assert.deepEqual(result.batch.inFlight,{step:0,stage:'queued'});
+  releaseObservation();await observing;await f.service.call('inspector.observe',{sessionId:started.sessionId});
+  assert.equal(driver.actions,0);await f.service.call('inspector.close',{sessionId:started.sessionId});
+ }finally{releaseObservation?.();await f.close();}
+});
+
+await test('Inspector reports rejected and unknown dispatch separately and never replays an unknown native action',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId});
+  driver.act=async()=>{throw new ActionRejectedError('Rejected before dispatch');};
+  const rejected:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{type:'back'}]});assert.equal(rejected.batch.complete,false);assert.equal(rejected.batch.dispatchedSteps,0);assert.deepEqual(rejected.batch.rejectedStepIndices,[0]);assert.deepEqual(rejected.batch.unknownStepIndices,[]);
+  driver.act=async()=>{driver.actions++;throw Error('Transport response lost');};
+  const unknown:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{type:'back'},{type:'back'}]});assert.equal(unknown.batch.complete,false);assert.equal(unknown.batch.dispatchedSteps,1);assert.deepEqual(unknown.batch.unknownStepIndices,[0]);assert.equal(unknown.outcomeUnknown,true);assert.equal(unknown.recordedSteps,0);
+  const stopped:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,steps:[{type:'back'}]});assert.equal(stopped.batch.stopReason,'action_unknown');assert.equal(driver.actions,1);await f.service.call('inspector.close',{sessionId:started.sessionId});
+ }finally{await f.close();}
+});
+
+await test('Inspector action timeout preserves acknowledged settlement while post-action observation is still pending',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;
+ let finish!:()=>void;
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId});
+  const observe=driver.observe.bind(driver),pending=new Promise<void>(resolve=>{finish=resolve;});driver.observe=async()=>{if(driver.actions)await pending;return observe();};
+  const result:any=await f.service.call('inspector.batch',{sessionId:started.sessionId,timeoutMs:1000,steps:[{type:'tap',selector:{resourceId:'submit'}}]});
+  assert.equal(result.batch.complete,false);assert.equal(result.batch.dispatchedSteps,1);assert.equal(result.batch.settledSteps,1);assert.equal(result.batch.recordedSteps,0);assert.equal(result.batch.inFlight.stage,'post_action_observation');
+  let closed=false;const closing=f.service.close().then(()=>{closed=true;});await new Promise(resolve=>setTimeout(resolve,20));assert.equal(closed,false,'Service must retain pending post-dispatch native work and the Store');
+  finish();await closing;assert.equal(driver.actions,1);assert.equal(f.releases(),1);assert.equal((await f.store.get<any>('inspector-recordings',started.sessionId)).recordedSteps,1);
+ }finally{finish?.();await f.close();}
+});
+
+async function previewModule(){const source=stripTypeScriptTypes(await readFile(new URL('../../web/src/screen-preview.ts',import.meta.url),'utf8'));return import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));}
+
+await test('Desktop preview starts once, then requests frames and follows source-specific sequence resets',async()=>{
+ const {ScreenPreview}=await previewModule(),requests:any[]=[],pixels:any[]=[],scheduled:(()=>void)[]=[];
+ let frames=0;
+ const preview=new ScreenPreview({request:async(input:any)=>{requests.push(input);return{sessionId:'inspector',streamId:input.action==='start'||frames===0?'source-1':'source-2',paused:false,stopped:false,...(input.action==='frame'?{frame:{sequence:++frames===1?40:1,mimeType:'image/png',screenshot:'pixels'}}:{})};},pixels:(value:any)=>pixels.push(value),error:()=>{},schedule:(callback:()=>void)=>{scheduled.push(callback);return scheduled.length;},cancel:()=>{}});
+ await preview.configure('inspector',true);assert.deepEqual(requests.map(request=>request.action),['start']);
+ scheduled.shift()!();await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(requests.map(request=>request.action),['start','frame']);assert.equal(pixels.at(-1).frame.sequence,40);
+ scheduled.shift()!();await new Promise(resolve=>setImmediate(resolve));assert.equal(requests.at(-1).afterSequence,40);assert.equal(pixels.at(-1).frame.sequence,1);
+ scheduled.shift()!();await new Promise(resolve=>setImmediate(resolve));assert.equal(requests.at(-1).streamId,'source-2');assert.equal(requests.at(-1).afterSequence,1);
+ await preview.configure(undefined,false);
+});
+
+await test('Desktop pause clears Inspector fallback pixels immediately and rejects stale frames across resume',async()=>{
+ const {ScreenPreview,withoutInspectorPixels}=await previewModule(),requests:any[]=[],pixels:any[]=[],scheduled:(()=>void)[]=[];
+ let finishFrame!:(value:any)=>void,frameRequest=0;
+ const preview=new ScreenPreview({request:async(input:any)=>{requests.push(input);if(input.action==='frame'&&++frameRequest===1)return new Promise(resolve=>{finishFrame=resolve;});return{sessionId:'inspector',streamId:'source-'+requests.length,paused:input.action==='pause',stopped:input.action==='stop',...(input.action==='frame'?{frame:{sequence:1,mimeType:'image/png',screenshot:'new'}}:{})};},pixels:(value:any)=>pixels.push(value),error:()=>{},schedule:(callback:()=>void)=>{scheduled.push(callback);return scheduled.length;},cancel:()=>{}});
+ await preview.configure('inspector',true);scheduled.shift()!();await new Promise(resolve=>setImmediate(resolve));
+ const paused=preview.configure('inspector',false);assert.equal(pixels.at(-1),undefined,'Clear pixels before waiting for an in-flight native frame');
+ const resumed=preview.configure('inspector',true);
+ finishFrame({sessionId:'inspector',streamId:'old',paused:false,stopped:false,frame:{sequence:99,mimeType:'image/png',screenshot:'stale'}});await paused;await resumed;
+ assert.equal(pixels.some(value=>value?.frame?.screenshot==='stale'),false);assert.deepEqual(requests.map(request=>request.action),['start','frame','pause','start']);
+ scheduled.shift()!();await new Promise(resolve=>setImmediate(resolve));assert.equal(pixels.at(-1).frame.screenshot,'new');
+ const semantics=withoutInspectorPixels({observation:{id:'snapshot',screenshot:'cached'},candidates:[]});assert.equal(semantics.observation.screenshot,undefined);assert.equal(semantics.observation.id,'snapshot');
+ const main=await readFile(new URL('../../web/src/main.tsx',import.meta.url),'utf8');assert.doesNotMatch(main,/inspector\.observation\.screenshot/,'Inspector snapshots must never be a preview fallback');
+ await preview.configure(undefined,false);
+});
+
+await test('Desktop unified close drains an in-flight frame and slow source stop before backend retirement, ignoring stale React effects',async()=>{
+ const {ScreenPreview}=await previewModule(),requests:string[]=[],pixels:any[]=[],errors:string[]=[],scheduled:(()=>void)[]=[];
+ let finishFrame!:(value:any)=>void,finishStop!:()=>void,finishBackend!:()=>void;
+ const frame=new Promise(resolve=>{finishFrame=resolve;}),stop=new Promise<void>(resolve=>{finishStop=resolve;}),backend=new Promise<void>(resolve=>{finishBackend=resolve;});
+ const preview=new ScreenPreview({request:async(input:any)=>{requests.push(input.action);if(input.action==='frame')return frame;if(input.action==='stop')await stop;return{sessionId:'inspector',streamId:'source',paused:false,stopped:input.action==='stop'};},pixels:(value:any)=>pixels.push(value),error:(message:string)=>{if(message)errors.push(message);},schedule:(callback:()=>void)=>{scheduled.push(callback);return scheduled.length;},cancel:()=>{}});
+ try{
+  await preview.configure('inspector',true);scheduled.shift()!();await new Promise(resolve=>setImmediate(resolve));
+  const closing=preview.closeSession('inspector',async()=>{requests.push('backend-close');await backend;return{closed:true};});
+  assert.equal(pixels.at(-1),undefined,'Closing clears pixels synchronously, before native work settles');
+  const same=preview.closeSession('inspector',async()=>{throw Error('Duplicate backend dispatch');});assert.equal(same,closing);
+  void preview.configure('inspector',true);void preview.configure('inspector',false);void preview.configure(undefined,false);
+  assert.deepEqual(requests,['start','frame']);
+  finishFrame({sessionId:'inspector',streamId:'source',paused:false,stopped:false,frame:{sequence:7,screenshot:'stale',mimeType:'image/png'}});await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(requests,['start','frame','stop']);assert.equal(pixels.some(value=>value?.frame?.screenshot==='stale'),false);
+  void preview.configure('inspector',true);finishStop();await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(requests,['start','frame','stop','backend-close']);
+  void preview.configure('inspector',false);finishBackend();assert.deepEqual(await closing,{closed:true});
+  await preview.configure('inspector',true);await preview.configure(undefined,false);assert.deepEqual(requests,['start','frame','stop','backend-close']);assert.deepEqual(errors,[]);
+  await assert.rejects(preview.closeSession('inspector',async()=>{}),/already closed/);
+  const main=await readFile(new URL('../../web/src/main.tsx',import.meta.url),'utf8');assert.match(main,/closeSession\(sessionId,\(\)=>call<any>\('inspector.close'/,'React closes the backend through the same production preview owner');
+ }finally{finishFrame?.({sessionId:'inspector',streamId:'source',paused:false,stopped:true});finishStop?.();finishBackend?.();}
+});
+
+await test('Desktop source stop failure keeps preview paused, exposes cleanup and permits only an explicit close retry',async()=>{
+ const {ScreenPreview}=await previewModule(),requests:string[]=[],errors:string[]=[],pixels:any[]=[],scheduled:(()=>void)[]=[];
+ let fail=true,backends=0;
+ const preview=new ScreenPreview({request:async(input:any)=>{requests.push(input.action);if(input.action==='stop'&&fail)throw Error('Frame cleanup failed');return{sessionId:'inspector',streamId:'source',paused:false,stopped:input.action==='stop'};},pixels:(value:any)=>pixels.push(value),error:(message:string)=>{if(message)errors.push(message);},schedule:(callback:()=>void)=>{scheduled.push(callback);return scheduled.length;},cancel:()=>{}});
+ await preview.configure('inspector',true);const closing=()=>preview.closeSession('inspector',async()=>{backends++;return{closed:true};});
+ await assert.rejects(closing(),/Frame cleanup failed/);assert.equal(backends,0);assert.equal(pixels.at(-1),undefined);assert.deepEqual(errors,['Frame cleanup failed']);
+ await preview.configure('inspector',true);await preview.configure('inspector',false);for(const callback of scheduled.splice(0))callback();await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(requests,['start','stop'],'Failed close never schedules preview recovery');
+ fail=false;assert.deepEqual(await closing(),{closed:true});assert.equal(backends,1);assert.deepEqual(requests,['start','stop','stop']);await preview.configure(undefined,false);assert.deepEqual(requests,['start','stop','stop']);
+});
+
+await test('Desktop backend close failure remains paused across React reconfiguration and explicit retry retires the owner',async()=>{
+ const {ScreenPreview}=await previewModule(),requests:string[]=[],errors:string[]=[],scheduled:(()=>void)[]=[];
+ let fail=true,backends=0;
+ const preview=new ScreenPreview({request:async(input:any)=>{requests.push(input.action);return{sessionId:'inspector',streamId:'source',paused:false,stopped:input.action==='stop'};},pixels:()=>{},error:(message:string)=>{if(message)errors.push(message);},schedule:(callback:()=>void)=>{scheduled.push(callback);return scheduled.length;},cancel:()=>{}});
+ await preview.configure('inspector',true);const closing=()=>preview.closeSession('inspector',async()=>{backends++;if(fail)throw Error('Driver cleanup failed; lease retained');return{closed:true};});
+ await assert.rejects(closing(),/Driver cleanup failed/);await preview.configure('inspector',true);await preview.configure(undefined,false);for(const callback of scheduled.splice(0))callback();await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(requests,['start','stop']);assert.equal(backends,1);assert.deepEqual(errors,['Driver cleanup failed; lease retained']);
+ fail=false;assert.deepEqual(await closing(),{closed:true});await preview.configure('inspector',true);await preview.configure(undefined,false);assert.equal(backends,2);assert.deepEqual(requests,['start','stop','stop']);
+});
+
+await test('Desktop retirement acknowledgement never stops an already removed owner or resurrects its stale effect',async()=>{
+ const {ScreenPreview}=await previewModule(),requests:any[]=[],scheduled:(()=>void)[]=[];
+ const preview=new ScreenPreview({request:async(input:any)=>{requests.push(input);return{sessionId:input.sessionId,streamId:input.sessionId,paused:false,stopped:false};},pixels:()=>{},error:()=>{},schedule:(callback:()=>void)=>{scheduled.push(callback);return scheduled.length;},cancel:()=>{}});
+ await preview.configure('old',true);preview.retireSession('old');await preview.configure(undefined,false);await preview.configure('old',true);for(const callback of scheduled.splice(0))callback();await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(requests.map(request=>[request.sessionId,request.action]),[['old','start']]);
+ await preview.configure('new',true);preview.retireSession('old');await preview.configure('old',true);assert.deepEqual(requests.map(request=>[request.sessionId,request.action]),[['old','start'],['new','start']]);await preview.configure(undefined,false);
+});
+
+await test('Desktop queued pause/stop yields cleanup ownership to retirement or the unified close operation',async()=>{
+ const {ScreenPreview}=await previewModule();
+ for(const transition of ['pause','stop']){
+  const requests:string[]=[],scheduled:(()=>void)[]=[];let finishFrame!:(value:any)=>void;
+  const pending=new Promise(resolve=>{finishFrame=resolve;}),preview=new ScreenPreview({request:async(input:any)=>{requests.push(input.action);if(input.action==='frame')return pending;return{sessionId:'old',streamId:'source',paused:false,stopped:false};},pixels:()=>{},error:()=>{},schedule:(callback:()=>void)=>{scheduled.push(callback);return scheduled.length;},cancel:()=>{}});
+  await preview.configure('old',true);scheduled.shift()!();await new Promise(resolve=>setImmediate(resolve));
+  const queued=preview.configure(transition==='pause'?'old':undefined,false);preview.retireSession('old');finishFrame({sessionId:'old',streamId:'source',paused:false,stopped:true});await queued;assert.deepEqual(requests,['start','frame'],transition+' must not address a retired backend owner');
+ }
+ const requests:string[]=[],scheduled:(()=>void)[]=[];let finishFrame!:(value:any)=>void;
+ const pending=new Promise(resolve=>{finishFrame=resolve;}),preview=new ScreenPreview({request:async(input:any)=>{requests.push(input.action);if(input.action==='frame')return pending;return{sessionId:'old',streamId:'source',paused:false,stopped:input.action==='stop'};},pixels:()=>{},error:()=>{},schedule:(callback:()=>void)=>{scheduled.push(callback);return scheduled.length;},cancel:()=>{}});
+ await preview.configure('old',true);scheduled.shift()!();await new Promise(resolve=>setImmediate(resolve));void preview.configure(undefined,false);
+ const closing=preview.closeSession('old',async()=>{requests.push('backend-close');return{closed:true};});finishFrame({sessionId:'old',streamId:'source',paused:false,stopped:true});await closing;assert.deepEqual(requests,['start','frame','stop','backend-close'],'Unified close is the only owner of the native stop');
+});
+
+await test('Desktop external retirement suppresses a queued close and an old close failure never halts a new owner',async()=>{
+ const {ScreenPreview}=await previewModule(),requests:any[]=[],errors:string[]=[],scheduled:(()=>void)[]=[];let finishFrame!:(value:any)=>void,halted=0;
+ const pending=new Promise(resolve=>{finishFrame=resolve;}),preview=new ScreenPreview({request:async(input:any)=>{requests.push([input.sessionId,input.action]);if(input.action==='frame')return pending;return{sessionId:input.sessionId,streamId:'source',paused:false,stopped:input.action==='stop'};},pixels:()=>{},error:(message:string)=>{if(message)errors.push(message);},halted:()=>{halted++;},schedule:(callback:()=>void)=>{scheduled.push(callback);return scheduled.length;},cancel:()=>{}});
+ await preview.configure('old',true);scheduled.shift()!();await new Promise(resolve=>setImmediate(resolve));
+ const closing=preview.closeSession('old',async()=>{throw Error('A removed backend must never be addressed');});void closing.catch(()=>{});preview.retireSession('old');finishFrame({sessionId:'old',streamId:'source',paused:false,stopped:true});await assert.rejects(closing,/already closed/);assert.deepEqual(requests,[['old','start'],['old','frame']]);assert.equal(halted,0);
+ let rejectOld!:(error:unknown)=>void;const oldBackend=new Promise((_,reject)=>{rejectOld=reject;});
+ const other=new ScreenPreview({request:async(input:any)=>{requests.push([input.sessionId,input.action]);return{sessionId:input.sessionId,streamId:'source',paused:false,stopped:input.action==='stop'};},pixels:()=>{},error:(message:string)=>{if(message)errors.push(message);},halted:()=>{halted++;},schedule:()=>1,cancel:()=>{}});
+ await other.configure('previous',true);const previousClose=other.closeSession('previous',()=>oldBackend);void previousClose.catch(()=>{});await new Promise(resolve=>setImmediate(resolve));const newOwner=other.configure('new',true);rejectOld(Error('Previous cleanup failed'));await assert.rejects(previousClose,/Previous cleanup failed/);await newOwner;assert.equal(halted,0);assert.deepEqual(errors,[]);assert.deepEqual(requests.at(-1),['new','start']);
+ const retry=other.closeSession('previous',async()=>{throw Error('Previous retry failed');});await assert.rejects(retry,/Previous retry failed/);assert.equal(halted,0);assert.deepEqual(errors,[]);await other.configure(undefined,false);
 });
 
 await test('failed Inspector close retains its recording and exposes a real cleanup retry',async()=>{
