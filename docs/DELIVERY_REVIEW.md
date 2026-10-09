@@ -10,7 +10,9 @@
 
 ## 当前 1.0.1 本地交付状态
 
-**结论：已确认的执行、原生身份、观察、并发网络和交付合同缺陷已修复，最终代码完整回归 358/358 通过，主线程已读取最终 diff 与上下游并完成交叉复核。本地实现为 `main@f54c77e9f7e8a28271702cb651f6b9b558852cf2`。使用者最新要求收尾只用 GPT，并收敛设备用例；本轮三真机 GPT 关键正反例 6/6 判断正确、误通过 0，保留未执行范围。仍是本地 1.0.1 候选：最新完整物理 UI 矩阵存在无法判定与即时读回失败，CMP Search／最终网络复验也未关闭，不能声明全量生产验收通过。**连续六小时工作窗口已完成；时间与数量不作为完成证明。原始失败、身份及范围保存在[进度记录](../output/release-1.0.1/progress.json)。
+**结论：已确认的执行、原生身份、观察、并发网络和交付合同缺陷已修复，最终代码完整回归 358/358 通过，主线程已读取最终 diff 与上下游并完成交叉复核。本地实现为 `main@f54c77e9f7e8a28271702cb651f6b9b558852cf2`，后续提交只改文档与图标。使用者指定收尾只用 GPT，并收敛设备用例；本轮三真机 GPT 关键正反例 6/6 判断正确、误通过 0，保留未执行范围。仍是本地 1.0.1 候选：最新完整物理 UI 矩阵存在无法判定与即时读回失败，同版本三端 CMP Search 整轮也未通过，不能声明全量生产验收通过。**连续六小时工作窗口已完成；时间与数量不作为完成证明。原始失败、身份及范围保存在[进度记录](../output/release-1.0.1/progress.json)。
+
+2026-10-08 晚间复核：电脑代理现为 `10.19.90.68:8899`，Android `10.19.205.40`、iPhone `10.19.208.190`、鸿蒙 `10.19.208.149` 均有被新版 Worker 接受并按 TCP peer 分开的真实流量；旧名单下本机代理请求为 `403`，更新后同请求为 `200`。网络源码重新构建为 Bilibili 版本，SHA-256 为 `2dc56b9b4642044a63a50ccf972b1e3483bf7d6ecfd4b7006f2bea851fa7a533`，Go 全包测试通过；CA、schema、5 条 Mock、端口保持，短时私有归档结束后长驻服务恢复无持续归档。当前版本的[鸿蒙业务轮](../output/release-1.0.1/cmp-current-lan-20261008/run-C5I9NZ/acceptance.json)完整通过；[Android 补验](../output/release-1.0.1/cmp-current-lan-20261008/run-bSnBS9/acceptance.json)的 Mock、广告可见、唯一 click 三项通过，但另有请求在结束时仍在途，报告网络完整性为 `partial`；[iPhone 补验](../output/release-1.0.1/cmp-current-lan-20261008/run-UZ1zO2/acceptance.json)原生观察超过 15 秒预算，结果为 inconclusive。先前[三端通过记录](../output/delivery-implementation/cmp-search/three-physical-lan-acceptance.json)属于另一 Worker／runtime，不能代替当前整轮。经使用者单独授权，iPhone 旧自测锁仅在原宿主、三个本地子进程和设备 WDA Runner 均已确认退出后释放，原失败记录与[释放回执](../output/release-1.0.1/peer-settings-aCdiVl/workspace/manual-recovery-lock_d31b16d6f45841ce/receipt.json)保留；随后新 Vela Demo 观察成功、资源清理为零。当前聊天的旧 MCP 传输在正常关闭后不能原地重连，CLI 可用，需重新连接聊天插件。
 
 Device / Wright / Product 分层保留：Device 提供原生控制、观察与内容身份事实，Wright 负责 Locator、测试、智能执行与回放，Product 组合 Service、Network、CLI、MCP 和 Desktop。Bilibili 是可选业务扩展；没有增加旧逻辑兼容层或云设备。原生协议版本不匹配明确拒绝。
 
@@ -51,8 +53,8 @@ Device / Wright / Product 分层保留：Device 提供原生控制、观察与�
 ### 剩余的明确门槛
 
 1. 最新完整物理 UI 中的 iPhone 稳定定位／预算和鸿蒙即时读回结果尚未关闭。GPT 独立 Locator 断言在三端通过，只证明所选关键链路，不能抹去完整轮的失败或替代未执行项。
-2. 现有持久 8899 服务仍保留旧 Worker。根核实当前电脑 `en0=192.168.1.11`，Android `.7`、鸿蒙 `.6`；iPhone 当前 LAN IP 未核实，不猜历史值。旧 allowedClients 和旧 binary 与最终产品不同，不能借用它宣称最终同版本网络验收已通过。[待审查升级方案](../output/release-1.0.1/cmp-final-preparation-bj4pvujr/pending-proxy-upgrade.json)明确保留 CA、8899、5 条 Mock、schema/scenario 摘要，只正常重启自有代理及更新三台当前 peer；目前未执行。最终共享 Mock、设备隔离与 CMP Search 复验仍未完成。
-3. [插件源更新](../output/release-1.0.1/plugin/source-update.json)及正常 `codex plugin add vela@vela --json` 安装已完成。持有人授权的[旧 workspace 重启回执](../output/release-1.0.1/checks/authorized-mcp-restart.json)确认只对旧 PID 25503 发送 SIGTERM、正常退出；随后已安装插件原始命令连接原 `~/.vela`，MCP／产品均 1.0.1，5 个项目和 clean0 状态保留，验证实例正常关闭，8899 原 PID／规则未变。当前聊天旧连接仍需 Codex 重新加载，不能将新进程握手冒充当前连接刷新。
+2. 持久 8899 代理已换成当前 Bilibili 网络程序，使用当前电脑和三台手机的精确地址，真实请求按 peer 归属；CA 与 5 条 Mock 保留。当前鸿蒙业务轮通过，Android 结束时仍有在途请求，iPhone 原生观察超时；这两端及同版本三端整轮仍需有完整证据的补验，不能用 TCP 建连、单独检查通过或旧版三端成绩代替。
+3. [插件源更新](../output/release-1.0.1/plugin/source-update.json)及正常 `codex plugin add vela@vela --json` 安装已完成。持有人授权的[旧 workspace 重启回执](../output/release-1.0.1/checks/authorized-mcp-restart.json)保留。晚间网络二进制更新后当前聊天的 Vela MCP 检出 runtime 漂移；确认无活动操作与待清理资源后，旧服务正常退出，当前聊天的传输已关闭，需要重新连接插件。CLI 使用当前源码可独立运行，不能将其证明冒充此聊天 MCP 已恢复。
 
 图标按使用者最终选择改为 **C 涂鸦版 V 字标志**，由 `gpt-image-2` 生成、主线程查看后替换 [Skill/Plugin 图标源](../skills/vela-testing/assets/vela-icon.png)，并走正常插件安装流程。[图标替换回执](../output/release-1.0.1/plugin/icon-update.json)保留 prompt、生成路径与摘要；原生 App 产物保持验收时身份。
 这里是**本地候选与可核查验收**，没有推送、公开发布、Developer ID 公证或全面替代竞品的成绩声明。版本提交结果保存在进度/提交回执；所有失败、未知和需要用户操作的门槛保留。
@@ -92,7 +94,7 @@ Device / Wright / Product 分层保留：Device 提供原生控制、观察与�
 | Codex 插件入口 | 插件名 **Vela**，MCP **Vela Runtime**，Skill **Vela Testing**（`$vela-testing`）；[最终 MCP 握手](../output/delivery-implementation/branding/mcp.json)确认 `vela-runtime/1.0.0` 与 29 个工具，Skill 元数据和 Image 2 图标随包提供。 | 名称对应产品、执行服务、工作流三个层级；仍共用同一 Service，不构成三套实现。 |
 | 三真机统一 Demo | [run-MGl5mY](../output/delivery-implementation/ui-physical-final/run-MGl5mY/acceptance.json)：UI **36/36**；CLI/MCP 报告、增量快照、弹窗遮挡拒绝、三端取消清理和取消后复用全部通过。 | 设备为本轮明确选择的三台物理设备；其他 ROM/机型不从该结果外推。 |
 | 桌面完整旅程 | [浏览器验收](../output/delivery-implementation/browser-final/acceptance.json)：项目保存/刷新重开、录制填表/提交/断言、关闭写入故障与清理重试、服务重启后重开录制、两次真实运行、报告导出及完整性校验通过。 | UI 使用真实浏览器与 iOS 模拟器；三真机执行另列，未把模拟器冒充真机。 |
-| 用户业务与新网络 | [三真机新 LAN Mock](../output/delivery-implementation/lan-192/mock-acceptance.json)：**9/9**，每端广告可见、Mock 命中及匹配计费 click 通过。[当前代理回执](../output/delivery-implementation/lan-192/proxy-retained.json)：**192.168.1.9:8899**、5 条 Mock、原 CA 均保留，无持续磁盘归档。 | Android/iOS 是 CMP Search；Harmony 是原生 Search。证明 App 发出匹配测试 click，本地 ACK 不代表真实扣费。 |
+| 先前用户业务与 LAN 网络 | [三真机 LAN Mock](../output/delivery-implementation/lan-192/mock-acceptance.json)：当时 **9/9**，每端广告可见、Mock 命中及匹配计费 click 通过。[当时代理回执](../output/delivery-implementation/lan-192/proxy-retained.json)记录 **192.168.1.9:8899**、5 条 Mock、原 CA 和无持续磁盘归档；当前代理与同版本复验状态见本页开头。 | Android/iOS 是 CMP Search；Harmony 是原生 Search。历史成功不代替当前版本整轮；本地 ACK 不代表真实扣费。 |
 | GPT 多模态 | 较早[完整轮 15/15](../output/delivery-implementation/intelligence-gpt-physical/run-AZq9yj/intelligence.json)保留；最后[完整轮 13/15](../output/delivery-implementation/intelligence-gpt-delivery/run-MD24wn/intelligence.json)有 HTTP 502/ADB 传输失败；对应[规划补验](../output/delivery-implementation/gpt-android-plan/run-M5M7rX/acceptance.json)及[负向断言补验](../output/delivery-implementation/gpt-android-negative/run-wyjhBI/acceptance.json)均正确、清理完整。模型传输补齐系统代理后，[真实 GPT 图像探针](../output/delivery-implementation/models/gpt-vision-probe-1791473309223.json)通过。 | 原失败未删除；没有合并成单次 15/15 成绩。系统代理地址和凭据不进入项目、模型事件或报告。 |
 | Claude 多模态 | [串行完整轮 14/15](../output/delivery-implementation/intelligence-claude-serial/run-fcnAv9/intelligence.json)，iOS/Harmony 各 5/5；Android 的未注册工具请求被拒。能力 schema 收窄后，[Android 原条件补验 1/1](../output/delivery-implementation/claude-android-tool-scope/run-JwYFVk/verification.json)正确，导出与清理通过；[真实 Claude 图像探针](../output/delivery-implementation/models/claude-vision-probe-1791473729043.json)通过。 | 之前并发轮次的超时及全部失败保留。补验脚本曾用错误收集选择计算 sourceHash，已按同一输入/选择重新核对，未改变预期或重放设备动作。 |
 | WDA 私有目录与恢复 | [真实 iPhone 启动/关闭](../output/delivery-implementation/wda-runtime-final/run-bA0TaJ/acceptance.json)通过；[恢复合同测试](../src/tests/recovery.test.ts)覆盖一致目录、外部路径及目录/文件符号链接拒绝、已有停止证明后的冷恢复。 | fixture 的 `remoteStopped=true` 是已确认条件，不包装成真实远端 shutdown 故障全链证明。未知原生结果继续保留；两次旧自测租约由用户明确授权释放，历史记录不改写为成功。 |
@@ -354,7 +356,7 @@ A/B 中无写入冲突的工作可并行；C 依赖预算和事件合同；D 依
 | 目标 | 当前状态 | 所需闭环 |
 | --- | --- | --- |
 | 使用者本地使用 | 最终代码 358/358、可用 iOS 模拟器旅程、CLI/MCP、仓库外消费和两种 Desktop 候选已有实际通过证据；三真机关键 GPT 验收已通过；完整物理 UI 与当前代理／CMP Search 复验仍有明确限制 | 当前结果及阻塞见开头收尾状态；当前 Core Desktop 的[完整 GUI 旅程](../output/release-1.0.1/desktop/full-gui-ecrQ6R/acceptance.json)已补验通过。先前三真机和业务成功记录不代替最终版本证明。 |
-| 本地交付验收 | 最终代码与上下游主线程复核、仓库外消费者、本地提交和三真机所选 GPT 正反例已完成；全范围交付验收尚未关闭 | 持有人最新要求仅 GPT 与有限关键烟测；Claude 矩阵和额外设备矩阵未执行、不计为通过。当前剩余为物理 UI 稳定定位／即时读回、持久旧代理升级和当前 LAN／共享 Mock／CMP Search 复验，以及当前聊天连接刷新；安装、证书信任、USB 和 TLS 已恢复。 |
+| 本地交付验收 | 最终代码与上下游主线程复核、仓库外消费者、本地提交和三真机所选 GPT 正反例已完成；全范围交付验收尚未关闭 | 持有人最新要求仅 GPT 与有限关键烟测；Claude 矩阵和额外设备矩阵未执行、不计为通过。持久代理已升级，三端真实流量已确认；当前剩余为物理 UI 稳定定位／即时读回、Android 网络窗口完整性、iPhone 原生观察、同版本三端共享 Mock／CMP Search 整轮，以及当前聊天连接刷新。 |
 | 公开源码 | 当前 NOTICE 与 Helper 来源说明已统一；特定公开发行仍需核对 | 当前源码、私有 Git 历史、业务材料与第三方许可分别确认；说明一致不等于全部分发权利已获确认。 |
 | 正式二进制分发 | 未取得正式发行就绪证明 | 初审未具备 Developer ID、公证和 Android 发行签名配置的完整证明；本轮候选包通过不替代正式发行签名/公证验证，也不是本地 UI 测试的先决条件。 |
 
