@@ -382,11 +382,8 @@ export class CaseExecutor {
     if (['tap', 'fill', 'fill_secret', 'long_press', 'double_tap'].includes(action.type)) {
       const targetAction = action as Extract<typeof action, {selector: unknown; timeoutMs: number}>;
       const end=actionDeadline(targetAction.timeoutMs,deadline);let initial=current;
-      // Finding the initial field keeps the usual five-second admission budget;
-      // entering/confirming the value consumes the explicit whole-fill budget.
-      const targetDeadline=action.type==='fill'?Math.min(end,Date.now()+5000):end;
       while(true){
-        const target = await this.resolveActionTarget(targetAction.selector,step,targetDeadline,initial,action.type!=='fill_secret');
+        const target = await this.resolveActionTarget(targetAction.selector,step,end,initial,action.type!=='fill_secret');
         if(action.type==='fill_secret'&&target.element.password!==true)throw new ActionRejectedError('Secrets may only be filled into a platform-confirmed password field');
         if(action.type==='fill_secret'&&(this.spec.captureVideo||this.spec.captureNetwork))throw new ActionRejectedError('Secret input cannot run while video, log or network recording is enabled');
         const secret=action.type==='fill_secret'?this.secretResolver(action.secretName):undefined;
@@ -407,7 +404,7 @@ export class CaseExecutor {
         catch(error){
           // Revalidation rejected before native input. Resolve the original Locator
           // again within its original budget; completed/unknown actions never retry.
-          if(!(error instanceof TargetChangedError)||error.dispatched!==false||this.signal.aborted||Date.now()>=targetDeadline)throw error;
+          if(!(error instanceof TargetChangedError)||error.dispatched!==false||this.signal.aborted||Date.now()>=end)throw error;
           await this.collector.action('target_revalidation_rejected',{caseId:this.caseId,stepId:step.id,code:error.code,dispatched:false,diagnostic:error.diagnostic});
           initial=undefined;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});continue;
         }

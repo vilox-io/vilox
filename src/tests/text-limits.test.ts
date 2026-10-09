@@ -49,6 +49,17 @@ test('Wright checks whole fill and secret before the first chunk, and preserves 
  finally{store.close();await rm(root,{recursive:true,force:true});}
 });
 
+test('fill admission honors its declared deadline when native stability observation exceeds five seconds',async()=>{
+ const root=await mkdtemp(path.join(os.tmpdir(),'vela-input-admission-')),store=new Store(root);await store.init();let value='',reads=0;const writes:Action[]=[];
+ const driver:Driver={device,validatesCurrentContext:true,launch:async()=>{},observe:async()=>{if(++reads===1)await new Promise(resolve=>setTimeout(resolve,5200));return observation(value);},act:async action=>{writes.push(action);if(action.type==='fill')value=action.text;},createRecording:()=>{throw new Error('Unexpected recording');}};
+ const spec=RunSpecSchema.parse({id:'admission-run',projectId:'limit-project',planId:'limit-plan',caseIds:['input'],deviceId:device.id,appId,platform:device.platform,createdAt:new Date().toISOString()}),executor=new CaseExecutor(driver,new EvidenceCollector(store,'attempt'),new VerdictEngine(new WrightCorePolicy()),spec);
+ try{
+  await executor.performAction('fill','Fill within declared deadline',{type:'fill',selector:{resourceId:'field'},text:'Vela',timeoutMs:10000},observation(),Date.now()+12000);
+  assert.equal(value,'Vela');assert.equal(writes.length,1);assert.equal(writes[0]!.type,'fill');
+  const events=await store.events('attempt');assert.equal(events.filter(event=>event.type==='action_completed').length,1);
+ }finally{store.close();await rm(root,{recursive:true,force:true});}
+});
+
 test('Android carries the whole value intent to fresh native admission and never mutates or replays after a shrinking limit',async()=>{
  const driver=new AndroidDriver(device),initial=observation('',10000),receipts:Record<string,unknown>[]=[],mutations:string[]=[];
  driver.observe=async()=>observation('',5000);driver.shell=async()=>{throw new Error('No fallback input is allowed');};
