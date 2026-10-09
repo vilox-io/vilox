@@ -71,7 +71,7 @@ npx --no-install vela test
 mkdir my-tests
 cd my-tests
 npm init -y
-npm install ../vela-device-1.0.0.tgz ../vela-wright-1.0.0.tgz ../vela-workbench-1.0.0.tgz
+npm install ../vela-device-1.0.1.tgz ../vela-wright-1.0.1.tgz ../vela-workbench-1.0.1.tgz
 npx --no-install vela doctor
 npx --no-install vela debug devices
 ```

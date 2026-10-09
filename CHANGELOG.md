@@ -2,7 +2,30 @@
 
 All notable changes to Vela are documented here.
 
-## Unreleased — foundation correction
+## 1.0.1 - 2026-10-08
+
+- Complete Inspector preview start/frame and pause lifetimes, and bind frame sequences to their source.
+- Refresh Inspector assertions and preserve explicit Locator intent with bounded batch settlement.
+- Require scoped start/end and contiguous native row evidence for list coverage.
+- Match shared listeners by immutable compiled Schema graphs and retain per-client diagnostics.
+- Bound iOS Unicode typing by native rate, exact prefix confirmation and whole-input deadlines.
+- Track detached authored steps and fence unresolved fixture dependencies before wider cleanup.
+- Bind runtime identity to product manifests and verify standalone report ownership and required documents.
+- Surface CLI cleanup failure and drain DeviceHost work before terminating stalled uploads.
+- Keep UI assertions bound to the selected App and retain acquisition-timeout diagnostics.
+- Reject artifact traversal and directory aliases across storage, downloads and exports.
+- Classify Android page transitions before input as definite revalidation rejection.
+- Expose exact LAN peer allowlists through the existing Network Worker for Apps without proxy-auth support.
+- Freeze cached bootstrap dependencies and keep live authored callbacks fenced through teardown.
+- Confirm complete iOS field values with native snapshot pairs without treating repeated non-editable subtrees as conflicting input identities.
+- Enforce Android native field capacity before input with Helper collector revision 37.
+- Report incompatible Android Helper revisions in doctor before execution.
+- Keep floated attachments and their failures inside the owning test and bounded teardown.
+- Retry cleanup through the full shared listener owner without invalidating its successor.
+- Verify every shipped native asset byte before runtime identity, and snapshot the selected WDA products for actual startup.
+- Include proven native runtime context in Agent replay identity; missing context never authorizes cached execution.
+
+## 1.0.0 — existing foundation
 
 - Share one immutable LAN Mock runtime across concurrent Android, iOS and
   HarmonyOS targets while scoping Scenario identity, flows, in-flight work,

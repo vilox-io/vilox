@@ -3,6 +3,8 @@ export class BudgetExceededError extends Error {
   readonly code='TIMEOUT';
   constructor(readonly phase:string,readonly timeoutMs:number){super(`${phase} exceeded its ${timeoutMs} ms budget`);this.name='BudgetExceededError';}
 }
+/** Zero disables the local action limit; the owning case remains bounded. */
+export function actionDeadline(timeoutMs:number,caseDeadline:number){return timeoutMs===0?caseDeadline:Math.min(caseDeadline,Date.now()+timeoutMs);}
 export class ExecutionBudget {
   readonly signal:AbortSignal;
   readonly deadline:number;

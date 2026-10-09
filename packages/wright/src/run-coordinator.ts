@@ -1,5 +1,5 @@
 import {ExecutionBudget} from './budget.js';
-import {diagnosticOperation, EnvironmentTransaction, ActionRejectedError, verifiedAppContent, LocalDeviceAllocator, DeviceSession, OwnedDeviceAcquisition, type DeviceAllocator, type DeviceReservation, type Driver, } from '@vela/device/integration';
+import {diagnosticOperation, EnvironmentTransaction, ActionRejectedError, verifiedAppContent, establishedRuntimeContext, LocalDeviceAllocator, DeviceSession, OwnedDeviceAcquisition, type DeviceAllocator, type DeviceReservation, type Driver, } from '@vela/device/integration';
 import type {Device} from '@vela/device/protocol';
 import {toProjectInput, freezeRunProject, RunAttemptSchema, RunSpecSchema, aggregate, type EvidenceBundle, type NetworkObservation, type Project, type RunSpec, type Scenario, type TestPlan, type TestReport, } from './contracts.js';
 import {digest, id} from './identity.js';
@@ -86,6 +86,7 @@ export class RunCoordinator {
     let owner:DeviceSession|undefined;
     let driver: Driver | undefined;
     let appIdentity:Record<string,unknown>|undefined;
+    let runtimeContext:Record<string,unknown>|undefined;
     let traffic: TrafficProvider | undefined;
     let recording: import('@vela/device/integration').Recording | undefined;
     let network: NetworkObservation | undefined;
@@ -110,6 +111,12 @@ export class RunCoordinator {
       await phase('setup',spec.setupTimeoutMs,async budget=>{
       if(driver!.prepare)await budget.step(()=>driver!.prepare!());
       if(spec.environment){const environment=new EnvironmentTransaction(selected,owner!.driver);await owner!.addCleanup('environment',async()=>{try{const restored=await environment.close();await collector.action('environment_restored',restored);}catch(error){await collector.action('environment_restore_failed',{error:String(error)});throw error;}},attempt.id);const prepared=await budget.step(()=>owner!.run(()=>environment.apply(spec.environment!,budget.signal)));await collector.action('environment_prepared',prepared);}
+      if(driver!.runtimeContext){
+        let context:Record<string,unknown>|undefined,collected=false;
+        try{context=await budget.step(()=>driver!.runtimeContext!(spec.appId));collected=true;}
+        catch(error){budget.check();if(owner!.pendingWork>0)throw error;await collector.action('runtime_context_unavailable',{reason:'native_read_failed',error:String(error),cacheEligible:false});collector.warn('Native runtime context could not be established; Agent cache is disabled');}
+        if(collected){const known=Boolean(context&&typeof context==='object'&&!Array.isArray(context)&&establishedRuntimeContext(context,selected));await collector.action('runtime_context',{context:context??null,cacheEligible:known});if(known)runtimeContext=structuredClone(context!);else collector.warn('Native runtime context is incomplete; Agent cache is disabled');}
+      }else{await collector.action('runtime_context_unavailable',{reason:'unsupported',cacheEligible:false});collector.warn('Platform driver does not expose native runtime context; Agent cache is disabled');}
       if (driver!.appIdentity) {
         const identity = await budget.step(()=>driver!.appIdentity!(spec.appId, {strong: true}));appIdentity=identity;
         await this.store.event(attempt.id, 'app_identity', identity);
@@ -131,7 +138,7 @@ export class RunCoordinator {
       }
       });
       const caseTraffic=traffic?new CaseTrafficScope({start:()=>traffic!.start(),snapshot:()=>owner!.run(()=>traffic!.snapshot()),close:()=>traffic!.close()}):undefined;
-      const executor = new CaseExecutor(driver, collector, this.verdictEngine, spec, caseTraffic,name=>this.secretResolver(name,project),project,this.profile,this.model,this.executeCode,signal,this.environmentSignature&&appIdentity&&verifiedAppContent(appIdentity)?digest({host:this.environmentSignature,app:appIdentity,device:{platform:selected.platform,kind:selected.kind,os:selected.osVersion,model:selected.model},source:plan.sourceHash,networkRoute:project.networkRoute??null,scenario:scenario?digest(scenario):null,model:{default:project.model??null,roles:project.modelRoles??null},policy:this.profile.planningInstructions(project)}):undefined,owner!.ownership);
+      const executor = new CaseExecutor(driver, collector, this.verdictEngine, spec, caseTraffic,name=>this.secretResolver(name,project),project,this.profile,this.model,this.executeCode,signal,this.environmentSignature&&appIdentity&&verifiedAppContent(appIdentity)&&runtimeContext?digest({host:this.environmentSignature,app:appIdentity,runtime:runtimeContext,device:{platform:selected.platform,kind:selected.kind,os:selected.osVersion,model:selected.model},source:plan.sourceHash,networkRoute:project.networkRoute??null,scenario:scenario?digest(scenario):null,model:{default:project.model??null,roles:project.modelRoles??null},policy:this.profile.planningInstructions(project)}):undefined,owner!.ownership);
       const deadline = Infinity; // The outer signal owns the optional suite deadline, including setup.
       const serialFailures=new Set<string>();
       for (const [index, testCase] of cases.entries()) {

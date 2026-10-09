@@ -171,7 +171,7 @@ Flow 的 client scope，并分别维护 in-flight、eviction 和 TLS failure；P
 时间或 Header 猜归属。共享引用全部释放后才关闭 Worker；scope 注销或 Worker
 关闭未确认时，设备会话清理保持失败状态。
 
-`DeviceTunnel` 只拥有 Android/Harmony 新建的反向端口，与协议无关；创建前落盘、创建后读回，关闭/冷恢复核对原记录与当前映射，不替换既有映射。iOS 模拟器直接使用宿主 loopback，真机使用可达 IPv4 地址及显式 App/Wi-Fi 代理。LAN listener 的产品合同要求 32–512 个可打印 ASCII 字符作为环境凭据；Basic 代理认证在 capture 前校验并移除认证头。Network 管理 API 仍只监听 loopback。Product 组合网络能力到 doctor/设备目录，Device 能力目录不宣称代理或 Mock。
+`DeviceTunnel` 只拥有 Android/Harmony 新建的反向端口，与协议无关；创建前落盘、创建后读回，关闭/冷恢复核对原记录与当前映射，不替换既有映射。iOS 模拟器直接使用宿主 loopback，真机使用可达 IPv4 地址及显式 App/Wi-Fi 代理。LAN listener 必须显式声明 `tokenEnv` 或 `allowedClients`。凭据为 32–512 个可打印 ASCII 字符，Basic 代理认证在 capture 前校验并移除认证头；不能发送代理认证的 App 可声明精确 IPv4 允许名单，Worker 使用已有 TCP peer 准入，拒绝客户端伪造 Header。若同时配置名单和 token，两者都必须满足。每个共享运行的 `clientIp` 必须属于声明名单，共享身份包含规范化名单与凭据身份。Network 管理 API 仍只监听 loopback，并继续使用独立管理认证。Product 组合网络能力到 doctor/设备目录，Device 能力目录不宣称代理或 Mock。
 
 ## `@vela/profile-bilibili`：独立业务包
 
@@ -370,3 +370,21 @@ Android 剪贴板必须显式选择临时 Helper 前台；Activity 销毁后才�
 Device 的 `environment.ts` 与 `diagnostics.ts` 提供可核验的原生事务和数据。RunCoordinator 在写环境前登记恢复，在 case 后按请求收集 App 诊断，报告时间线区分数据与 unavailable。设置恢复不完整会保留设备租约并降级运行结果；性能/崩溃数据不直接成为业务断言。
 
 远程 DeviceHost 由现有 `server.ts`/Service 拥有，不另建执行器或资源池。`remote-workspace.ts` 只负责认证、runtime 固定、单次请求和 artifact hash/size 校验；CLI 与 MCP 在远程宿主加载 config/App 路径，报告导出落在客户端。非 loopback 绑定必须有 TLS、显式 token 和 public URL；TLS 在取得 workspace 租约前验证。token 持有者是可信代码调用方，能在宿主执行测试；这不是不可信租户沙箱。关闭先停止准入，再取消/排空 Service，完成中的响应关闭 keepalive，最后释放服务租约。跨宿主 TLS 不能由 loopback 验收推断；云设备和云厂商 provisioning 不在当前范围内。
+
+## 1.0.1 执行与证据边界
+
+Inspector 与 Debug 共用 DeviceSession。批次从接入时开始计时，排队、定位、动作、后续观察和录制都计入同一预算；超时响应分别列出已派发、已结束与已录制步骤。在途操作继续占有设备直到结束，不能据此重放前缀。断言与目标解析使用新鲜原生观察，完整树之外不推断缺失或未知状态。
+
+实时预览的启动与取帧、暂停与恢复通过单一控制器串行处理；每个源有独立 streamId。暂停移除预览像素，过期响应不能恢复屏幕；Inspector 语义状态不持有预览截图。
+
+检查器关闭也由同一控制器拥有：立即清屏，排空在途帧，在会话仍存在时停止源，最后关闭后端会话。退休确认禁止旧效果继续发请求；旧会话的关闭错误不能暂停新会话。失败保持暂停，清理仅由明确的关闭重试继续。
+
+Schema 在规划和探索发布快照前冻结为包含全部导入的 Store-owned descriptor。Worker 激活前验证其 canonical graph hash，共享 listener 按图身份而非原始文件路径匹配；每个客户端的 descriptor 都要独立核验。报告导出包含冻结图及其完整性清单。
+
+命名步骤、afterEach 与 fixture teardown 共用被跟踪任务屏障。尚未结束的清理不能释放其依赖资源或启动更宽作用域的 teardown；不确定清理交给已拥有的 Worker 终止边界，并作为 unknown 保留在报告中。
+
+UI Locator、文本、元素和几何断言只消费与冻结 App 身份一致的观察，另一 App 的同名控件以及缺失前台身份都不能判通过。显式 foreground 和网络断言保留各自声明的范围。断言停止等待时仍写出 inconclusive 结果与采样失败事件；没有收到的原生采样不伪造 observationId 或像素匹配，设备仍被真实在途读持有。
+
+证据路径使用 Product 的单一 canonical artifacts 合同。所有组件拒绝空值、`.` 和 `..`；Store 的写入与读取分别检查目录和最终文件，拒绝指向其他私有状态或其他 owner 的符号链接。Service、HTTP、远程传输、桌面下载及报告导出消费同一合同；私有 workspace 元数据不是证据文件。
+
+原生身份由 Device 证明：发布资产按完整清单核对真实字节；WDA 从选定、核验后的私有 Products 副本启动，transport 持有这次实际使用的内容身份。Workbench 的 runtimeID 包含发布资产身份，使用者的私有签名产物留在设备会话身份中。Wright 在 setup 完成后记录原生运行上下文并绑定回放环境；未知字段、读取失败或未证明的 WDA 身份禁止缓存，不构造系统默认值。

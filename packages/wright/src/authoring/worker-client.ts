@@ -67,7 +67,8 @@ export class CodeWorker {
  get reusable(){return!this.dead&&!this.closing;}
  private crashed(error:Error){
   if(this.dead)return;this.dead=true;this.endTools(error);this.readyReject(error);this.closeReject?.(error);const active=this.active;this.active=undefined;active?.dispose();
-  void this.terminate().then(()=>this.flush(active?.runtime)).then(()=>active?.reject(error instanceof CodeExecutionError?error:new CodeExecutionError(error.message,'unknown')),cleanup=>active?.reject(new CodeExecutionError(error.message+'; process cleanup/log capture: '+String(cleanup),'unknown')));
+  const code=(error as {code?:string}).code;
+  void this.terminate().then(()=>this.flush(active?.runtime)).then(()=>active?.reject(error instanceof CodeExecutionError?error:new CodeExecutionError(error.message,'unknown',code)),cleanup=>active?.reject(new CodeExecutionError(error.message+'; process cleanup/log capture: '+String(cleanup),'unknown',code)));
  }
  private async flush(runtime?:TestRuntime){
   await new Promise(resolve=>setImmediate(resolve));

@@ -9,7 +9,7 @@ import {HarmonyDriver} from './harmony.js';
 import {hdcPath,harmonyShell} from './harmony-transport.js';
 import {androidScreenState} from './screen-state.js';
 import {androidLaunchWindowState} from './android-launch.js';
-import {ObservationUnavailableError} from './errors.js';
+import {ObservationUnavailableError,TargetChangedError} from './errors.js';
 import {targetRect} from './viewport.js';
 import {sameTargetRegion,sameImageRegion} from './pixels.js';
 import {AndroidWebViews,type WebViewAction} from './webview.js';
@@ -284,6 +284,15 @@ export class AndroidDriver implements Driver {
   await this.assertUnlocked();
   return this.frameSources.open(()=>AndroidVideoFrameSource.open(this.device.id,this,this.ownership));
  }
+  private async observeBeforeInput(options:{screenshot?:boolean;tree?:boolean}={screenshot:false}){
+    try{return await this.observe(options);}
+    catch(error){
+      // This completed observation precedes any input request. A moving page
+      // rejects revalidation; it does not make an unsubmitted gesture unknown.
+      if(error instanceof ObservationUnavailableError)throw new TargetChangedError(error.message);
+      throw error;
+    }
+  }
   async act(input: Action, observed: Observation) {
     const action = ActionSchema.parse(input);
     if (action.type === 'observe') return;
@@ -291,16 +300,16 @@ export class AndroidDriver implements Driver {
     if (action.observationId !== observed.id || observed.deviceId !== this.device.id) throw new ActionRejectedError('Stale or foreign observation');
     if (Date.now() - Date.parse(observed.at) > 30000) throw new ActionRejectedError('Observation expired; observe again');
     if(action.type==='background'){
-      const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed before background transition');
+      const fresh=await this.observeBeforeInput();if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed before background transition');
       const launcher=(await this.shell(['cmd','package','resolve-activity','--brief','-a','android.intent.action.MAIN','-c','android.intent.category.HOME'])).toString().trim().split('\n').at(-1)?.split('/')[0];
       if(!launcher||!/^[A-Za-z0-9_.]+$/.test(launcher))throw new ActionRejectedError('无法确认桌面身份，未发送后台操作');
       await this.shell(['input','keyevent','3']);await new Promise(r=>setTimeout(r,action.milliseconds));await this.assertUnlocked();
       const now=await this.observe({screenshot:false});if(![launcher,observed.appId].includes(now.appId))throw Error('后台期间前台被其他应用接管，未自动抢回焦点');
       await this.launch(observed.appId,false);return;
     }
-    if(action.type==='switch_context'){const fresh=await this.observe({screenshot:false});if(fresh.appId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');return;}
+    if(action.type==='switch_context'){const fresh=await this.observeBeforeInput();if(fresh.appId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');return;}
     if(action.type==='open_url'){
-      const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');
+      const fresh=await this.observeBeforeInput();if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');
       let args=['am','start','-W','-a','android.intent.action.VIEW','-d',action.url,'-p',observed.appId];
       if(action.androidActivity!==undefined){
         if(!/^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(observed.appId))throw new ActionRejectedError('Observed Android package identity is invalid');
@@ -309,7 +318,7 @@ export class AndroidDriver implements Driver {
         const output=(await this.shell(['cmd','package','resolve-activity','--brief','--user',user,'-a','android.intent.action.VIEW','-d',action.url,'-n',component])).toString();
         const matches=output.split(/\r?\n/).map(line=>line.trim()).filter(line=>/^[A-Za-z0-9_.$]+\/\.?[A-Za-z0-9_.$]+$/.test(line)),resolved=matches[0]?.split('/');
         if(/Error:|Exception/.test(output)||matches.length!==1||resolved?.[0]!==observed.appId||(resolved[1]!.startsWith('.')?resolved[0]+resolved[1]:resolved[1])!==qualified)throw new ActionRejectedError('The selected Android activity does not resolve to the observed App for the current user');
-        const currentUser=(await this.shell(['am','get-current-user'])).toString().trim(),current=await this.observe({screenshot:false});
+        const currentUser=(await this.shell(['am','get-current-user'])).toString().trim(),current=await this.observeBeforeInput();
         if(currentUser!==user||current.appId!==observed.appId)throw new ActionRejectedError('App or Android user changed during activity verification');
         args=['am','start','-W','--user',user,'-a','android.intent.action.VIEW','-d',action.url,'-n',component];
       }
@@ -317,7 +326,7 @@ export class AndroidDriver implements Driver {
     }
     if (action.type === 'tap'||action.type==='fill'||action.type==='append'||action.type==='long_press'||action.type==='double_tap') {
       const target = observed.elements.find(e => e.id === action.elementId); if (!target) throw new ActionRejectedError('Unknown element');
-      const fresh = await this.observe({screenshot:false});
+      const fresh = await this.observeBeforeInput();
       const chosen=resolveFresh(target,observed,fresh);
       if(action.type==='fill'&&chosen.password&&action.sensitive!==true)throw new ActionRejectedError('Password fields require an explicitly sensitive fill');
       if(action.type==='fill'&&action.sensitive===true&&chosen.password!==true)throw new ActionRejectedError('Sensitive fill requires a platform-confirmed password field');
@@ -327,13 +336,15 @@ export class AndroidDriver implements Driver {
       if(!rect)throw new ActionRejectedError('Target has no independent touch region');
       const [x1,y1,x2,y2]=rect;
       const appendText=action.type==='append'?chosen.text+action.text:undefined;if(appendText!==undefined&&appendText.length>10000)throw new ActionRejectedError('Combined input exceeds 10000 characters');
-      const payload={snapshotId:fresh.deviceSnapshotId,type:action.type==='append'?'fill':action.type,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),nativeId:chosen.nativeId,bounds:chosen.bounds,resourceId:chosen.resourceId,...('text'in action?{text:appendText??action.text}:{}),...(action.type==='fill'&&action.sensitive?{sensitive:true}:{}),...('durationMs'in action?{durationMs:action.durationMs}:{})};
+      const textInput=action.type==='fill'||action.type==='append',value=textInput?appendText??action.text:undefined,finalTextLength=textInput?action.finalTextLength??value!.length:undefined;
+      if(textInput&&finalTextLength!<value!.length)throw new ActionRejectedError('Final text length is shorter than the fresh native input payload');
+      const payload={snapshotId:fresh.deviceSnapshotId,type:action.type==='append'?'fill':action.type,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),nativeId:chosen.nativeId,bounds:chosen.bounds,resourceId:chosen.resourceId,...(value===undefined?{}:{text:value,finalTextLength}),...(action.type==='fill'&&action.sensitive?{sensitive:true}:{}),...('durationMs'in action?{durationMs:action.durationMs}:{})};
       if(await this.treeReader.action(payload))return;
       if(action.type==='fill'||action.type==='append'||action.type==='double_tap')throw new ActionRejectedError('This action requires the current Vela helper');
       if(action.type==='long_press')await this.shell(['input','swipe',String(payload.x),String(payload.y),String(payload.x),String(payload.y),String(action.durationMs)]);
       else await this.shell(['input','tap',String(payload.x),String(payload.y)]);
     } else if(action.type==='press'||action.type==='pinch'||action.type==='drag'){
-      const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('Gesture context changed');
+      const fresh=await this.observeBeforeInput();if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('Gesture context changed');
       if(action.type==='press'){await this.shell(['input','keyevent',androidKeys[action.key]]);return;}
       const from=gestureTarget(action.elementId,observed,fresh);
       if(action.type==='pinch'){const points=pinchPoints(from.rect,action.scale);if(!await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'pinch',nativeId:from.element.nativeId,x:points.center.x,y:points.center.y,radius:points.radius,scale:action.scale,durationMs:action.durationMs}))throw new ActionRejectedError('Pinch requires the current native helper');return;}
@@ -346,7 +357,7 @@ export class AndroidDriver implements Driver {
       if (!(action.region?sameImageRegion(Buffer.from(observed.screenshot,'base64'),png,action.region):sameTargetRegion(Buffer.from(observed.screenshot,'base64'),png,action.x,action.y))) throw new ActionRejectedError('Pixel target changed; select an element or observe again');
       await this.shell(['input', 'tap', String(Math.min(observed.width-1,Math.round(action.x*observed.width))), String(Math.min(observed.height-1,Math.round(action.y*observed.height)))]);
     } else if (action.type === 'swipe'||action.type==='scroll') {
-      const fresh=await this.observe({screenshot:false});
+      const fresh=await this.observeBeforeInput();
       if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('Screen changed');
       const gesture=action.type==='scroll'?resolveScroll(action,observed,fresh):action;
       const scrolling=action.type==='scroll';
@@ -360,13 +371,13 @@ export class AndroidDriver implements Driver {
       if(scrolling)throw new ActionRejectedError('Semantic scrolling requires the current native Helper');
       const xy = [gesture.fromX*observed.width,gesture.fromY*observed.height,gesture.toX*observed.width,gesture.toY*observed.height].map(n => String(Math.round(n)));
       await this.shell(['input', 'swipe', ...xy, String(action.durationMs)]);
-    } else if (action.type === 'back') {const fresh=await this.observe({screenshot:false});if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');if(!await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'back'}))await this.shell(['input','keyevent','4']);}
+    } else if (action.type === 'back') {const fresh=await this.observeBeforeInput();if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');if(!await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'back'}))await this.shell(['input','keyevent','4']);}
     else if (action.type === 'type') {
-      const fresh=await this.observe({screenshot:false});
+      const fresh=await this.observeBeforeInput();
       if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');
       const focused=fresh.elements.filter(e=>e.focused&&(e.editable===true||(e.editable===undefined&&roleFor('android',e.className)==='textbox'))&&e.enabled!==false&&e.visible!==false&&!e.password);
       if(focused.length!==1)throw new ActionRejectedError('Typing requires one identified focused editable field');
-      if(focused.length===1&&focused[0]!.nativeId){const target=focused[0]!;if(await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'fill',nativeId:target.nativeId,bounds:target.bounds,resourceId:target.resourceId,text:target.text+action.text}))return;}
+      if(focused.length===1&&focused[0]!.nativeId){const target=focused[0]!,text=target.text+action.text;if(await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'fill',nativeId:target.nativeId,bounds:target.bounds,resourceId:target.resourceId,text,finalTextLength:text.length}))return;}
       if (!/^[\x20-\x7e]*$/.test(action.text)) throw new ActionRejectedError('Unicode input requires an installed test IME; no text was sent');
       await this.shell(['input', 'text', action.text.replaceAll('%', '\\%').replaceAll(' ', '%s')]);
     }

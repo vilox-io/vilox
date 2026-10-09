@@ -7,7 +7,7 @@ import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { Element } from './contracts.js';
 
 interface Transport { adb(args: string[], timeout?: number): Promise<Buffer>; shell(args: string[], timeout?: number): Promise<Buffer>; }
-export const SUPPORTED_COLLECTOR_REVISION=36;
+export const SUPPORTED_COLLECTOR_REVISION=37;
 export type AndroidScreenshotBackend='accessibility'|'adb';
 export interface AndroidScreenshot { bytes:Buffer; capturedUptimeMs:number; context:{appId:string;windowId:number;width:number;height:number;rotation:number}; }
 export interface TreeSnapshot { unlocked?: boolean; visibilityModel?: 'per-node'|'ancestor-clipped'; collectorTimings?: Record<string,number>; treeComplete?: boolean; treeScope?: string; raw: string; format: 'json'|'xml'; source: string; elements?: Element[]; warnings: string[]; deviceState?: { appId: string; width: number; height: number; rotation: number; snapshotId: string; capturedAtMs: number }; }
@@ -22,6 +22,7 @@ function password(node: any) {
   return Boolean(node && typeof node === 'object' && (bool(node.password) || bool(node.isPassword) || bool(node['@_password']) || bool(attributes?.password) || bool(attributes?.isPassword) || bool(attributes?.['@_password']) || bool(attributes?.['@_isPassword'])));
 }
 const integer=(value:unknown):number|undefined=>Number.isInteger(value)?value as number:undefined;
+const textLimit=(value:unknown):number|undefined=>Number.isSafeInteger(value)&&(value as number)>=0?value as number:undefined;
 const windowTypes:Record<string,number>={application:1,input_method:2,system:3,accessibility_overlay:4,split_screen_divider:5};
 type WindowContext=Pick<Element,'windowId'|'windowLayer'|'windowType'>;
 export function normalizeTree(input: unknown,strict=false): Element[] {
@@ -43,7 +44,7 @@ export function normalizeTree(input: unknown,strict=false): Element[] {
         textAvailable:!protectedValue&&(typeof node.text==='string'||typeof node['@_text']==='string'),
         placeholder:text(node.placeholder??(editable===true||role==='textbox'?node.hint:undefined)),hint:text(node.hint),stateDescription:text(node.state_description),errorText:text(node.error),paneTitle:text(node.pane_title),heading,drawingOrder:integer(node['drawing-order']??node.drawingOrder),
         enabled: bool(node.enabled ?? node.isEnabled), visible: bool(node.visible ?? node.isVisibleToUser ?? node['visible-to-user']),
-        checkable: bool(node.checkable), selected: bool(node.selected), checked: bool(node.checked), focused: bool(node.focused ?? node.isFocused), editable, scrollable: bool(node.scrollable ?? node.isScrollable), clickable: bool(node.clickable ?? node.isClickable) === true,
+        checkable: bool(node.checkable), selected: bool(node.selected), checked: bool(node.checked), focused: bool(node.focused ?? node.isFocused), editable,maxTextLength:textLimit(node.maxTextLength), scrollable: bool(node.scrollable ?? node.isScrollable), clickable: bool(node.clickable ?? node.isClickable) === true,
       });
     }
     if(node.children!==undefined)visit(node.children, id, protectedValue,window);
@@ -132,7 +133,8 @@ export class AndroidTreeReader {
     if (value.actionStatus === 'rejected' && value.dispatched === false){
       if(value.error==='TARGET_CHANGED')throw new TargetChangedError('Vela Helper TARGET_CHANGED before dispatch');
       const nativeCode=typeof value.error==='string'&&/^[A-Z0-9_]{1,80}$/.test(value.error)?value.error:'UNSPECIFIED';
-      throw new ActionRejectedError('Vela Helper rejected gesture before dispatch: '+nativeCode);
+      const maxTextLength=textLimit(value.maxTextLength);
+      throw Object.assign(new ActionRejectedError('Vela Helper rejected input before dispatch: '+nativeCode+(maxTextLength===undefined?'':` (native field capacity ${maxTextLength} UTF-16 code units)`)),{diagnostic:{nativeCode,...(maxTextLength===undefined?{}:{maxTextLength})}});
     }
     if (value.ok !== true || value.actionStatus !== 'completed' || value.dispatched!==true) throw Error('Helper action outcome unknown');
     return true;

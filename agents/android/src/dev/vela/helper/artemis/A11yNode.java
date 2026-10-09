@@ -51,6 +51,7 @@ public final class A11yNode {
 
     // Advanced semantics for Agent perception & verification
     public boolean editable = false;
+    public int maxTextLength = -1;
     public boolean isHeading = false;
     public boolean screenReaderFocusable = false;
     public String stateDescription = "";
@@ -129,6 +130,9 @@ public final class A11yNode {
         if (editable) {
             XmlUtils.appendBooleanAttribute(sb, "editable", true);
         }
+        if (maxTextLength >= 0) {
+            XmlUtils.appendIntAttribute(sb, "maxTextLength", maxTextLength);
+        }
         if (isHeading) {
             XmlUtils.appendBooleanAttribute(sb, "heading", true);
         }
@@ -191,6 +195,7 @@ public final class A11yNode {
             obj.put("rawBounds", new JSONArray(rawBounds));
             obj.put("index", index);
             obj.put("editable", editable);
+            if (maxTextLength >= 0) obj.put("maxTextLength", maxTextLength);
             obj.put("class", className);
             obj.put("package", packageName);
             obj.put("resource-id", resourceId);

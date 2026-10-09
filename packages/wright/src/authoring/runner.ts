@@ -12,6 +12,7 @@ import {collectDefinitions,type TestDefinition} from './dsl.js';
 import type {SourceBundle} from './bundle.js';
 import {collectWorker,CodeWorker} from './worker-client.js';
 import {loadConfig,type VelaConfig} from './config.js';
+import {wrightVersion} from '../version.js';
 import {SuiteReportSchema,finalSuiteAttempts,reportText,writeReports,type SuiteAttempt,type SuiteReport} from './report.js';
 
 export interface VelaConnection {call<T=unknown>(method:string,input?:unknown):Promise<T>}
@@ -157,6 +158,6 @@ export async function executeSuite(host:SuiteHost,configFile:string,selection:Ru
   for(const job of jobs.slice(cursor))for(const c of job.cases)tests.get(c.id)!.attempts.push({target:job.target.name,platform:job.target.project.platform,deviceId:job.target.device.id??'unallocated',verdict:'blocked',status:'blocked',cleanup:'not_required',model:noModel(),checks:[],artifacts:[],error:signal?.aborted?'Suite cancelled before scheduling':'Suite maxFailures threshold reached before scheduling'});
   const testList=[...tests.values()],attempts=finalSuiteAttempts(testList),summary={total:attempts.length,passed:attempts.filter(a=>a.verdict==='passed').length,failed:attempts.filter(a=>a.verdict==='failed').length,inconclusive:attempts.filter(a=>!['passed','failed','skipped'].includes(a.verdict)).length,skipped:attempts.filter(a=>a.verdict==='skipped').length};
   const status=summary.failed?'failed':summary.inconclusive||!summary.total?'inconclusive':summary.skipped===summary.total?'skipped':'passed';
-  const report=SuiteReportSchema.parse({schemaVersion:'vela-suite-report-1',sourceHash:bundle.hash,runner:{name:'vela',version:'1.0.0'},startedAt,finishedAt:new Date().toISOString(),status,exitCode:status==='passed'||status==='skipped'?0:status==='failed'?1:2,tests:testList,summary});
+  const report=SuiteReportSchema.parse({schemaVersion:'vela-suite-report-1',sourceHash:bundle.hash,runner:{name:'vela',version:wrightVersion},startedAt,finishedAt:new Date().toISOString(),status,exitCode:status==='passed'||status==='skipped'?0:status==='failed'?1:2,tests:testList,summary});
   return{report,written:await writeReports(report,config.reporters,path.resolve(root,config.outputDir),{root,bundle}),text:reportText(report)};
 }

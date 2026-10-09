@@ -76,7 +76,11 @@ try{
   const collected=await cli('list','--config',config);assert.equal(collected.length,targets.length*3);
   client=new Client({name:'vela-device-host-acceptance',version:'1.0.0'});
   await client.connect(new StdioClientTransport({command:process.execPath,args:[path.join(root,'dist/cli.js'),'mcp','--host',owner.url,'--token-env',tokenEnv],cwd:root,env:process.env,stderr:'pipe'}));
-  assert.equal((await client.listTools()).tools.length,19);
+  const tools=new Map((await client.listTools()).tools.map(tool=>[tool.name,tool]));
+  for(const name of ['vela_devices','vela_device','vela_test','vela_inspect','vela_screen','vela_cancel','vela_cleanup','vela_report','vela_export_report'])assert.ok(tools.has(name),'Missing DeviceHost tool: '+name);
+  const screen=tools.get('vela_screen').inputSchema;
+  assert.ok(screen.required?.includes('sessionId'));assert.ok(screen.required?.includes('action'));
+  assert.equal(screen.properties?.streamId?.type,'string');assert.equal(screen.properties?.afterSequence?.type,'integer');
   const mcp=await client.callTool({name:'vela_test',arguments:{config,tags:['positive']}},undefined,{timeout:600000});assert.equal(mcp.isError,undefined);
   const result=mcp.structuredContent;await writeFile(path.join(work,'positive.json'),JSON.stringify(result,null,2));
   evidence.phases.push({name:'remote-cli-mcp-native-dom',report:result.report});await save();assert.equal(result.report.status,'passed');

@@ -18,7 +18,7 @@ assert.ok(values.model,'Provide --model with a ModelConfig JSON file; credential
 const model=ModelConfigSchema.parse(JSON.parse(await readFile(path.resolve(values.model),'utf8')));
 assert.ok(process.env[model.apiKeyEnv],'The configured model credential environment variable is missing');
 const targets=acceptanceTargets(values);
-process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
+process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');
 const parent=path.resolve(values.output??path.join(root,'output/intelligence-devices'));await mkdir(parent,{recursive:true});
 const output=await mkdtemp(path.join(parent,'run-')),store=new Store(path.join(output,'workspace')),service=new Service(store);
 const evidence={output,targets,model,workers,kind:'real-provider-device-evaluation',startedAt:new Date().toISOString(),runtime:await runtimeIdentity(),status:'running'};

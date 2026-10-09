@@ -553,6 +553,7 @@ public final class HierarchyDumper {
 
             // 1. Editable property
             snapshot.editable = node.isEditable();
+            snapshot.maxTextLength = node.getMaxTextLength();
 
             // 2. Error message (crucial for form validation detection)
             CharSequence err = node.getError();

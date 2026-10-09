@@ -37,6 +37,7 @@
 #import "XCUIElement+FBUID.h"
 #import "FBElementTypeTransformer.h"
 #import "XCUIElement.h"
+#import "XCUIApplication+FBHelpers.h"
 #import "XCUIElementQuery.h"
 #import "FBXCodeCompatibility.h"
 
@@ -198,14 +199,27 @@
 + (id<FBResponsePayload>)handleGetRawValue:(FBRouteRequest *)request
 {
   XCUIElement *element = [request.session.elementCache elementForUUID:(NSString *)request.parameters[@"uuid"] checkStaleness:YES];
-  id<FBXCElementSnapshot> snapshot = element.lastSnapshot ?: [element fb_standardSnapshot];
+  if (element.elementType == XCUIElementTypeSecureTextField) {
+    return FBResponseWithStatus([FBCommandStatus invalidArgumentErrorWithMessage:@"Password value is not exposed" traceback:nil]);
+  }
+  // The standard channel establishes actual emptiness, while custom values
+  // preserve long content. Require stable same-instance bookends for both.
+  id<FBXCElementSnapshot> before = [element fb_standardSnapshot];
+  id<FBXCElementSnapshot> snapshot = [element fb_customSnapshot];
+  id<FBXCElementSnapshot> after = [element fb_standardSnapshot];
   if (snapshot.elementType == XCUIElementTypeSecureTextField) {
     return FBResponseWithStatus([FBCommandStatus invalidArgumentErrorWithMessage:@"Password value is not exposed" traceback:nil]);
   }
-  return FBResponseWithObject(@{@"value": snapshot.value ?: [NSNull null],
+  id value = nil;
+  if (!FBVelaCanonicalRawValue(before, snapshot, after, &value)) {
+    return FBResponseWithStatus([FBCommandStatus invalidElementStateErrorWithMessage:@"VELA_SNAPSHOT_PAIR_CHANGED: complete raw value is unavailable" traceback:nil]);
+  }
+  return FBResponseWithObject(@{@"value": value ?: [NSNull null],
+                                @"nativeId": [FBXCElementSnapshotWrapper wdUIDWithSnapshot:snapshot] ?: [NSNull null],
+                                @"rawValueSource": @"xctest-paired-raw-values-v2", @"rawValuesComplete": @YES,
                                 @"identifier": snapshot.identifier ?: @"",
                                 @"label": snapshot.label ?: @"",
-                                @"type": element.wdType});
+                                @"type": [FBXCElementSnapshotWrapper ensureWrapped:snapshot].wdType});
 }
 
 + (id<FBResponsePayload>)handleSetValue:(FBRouteRequest *)request

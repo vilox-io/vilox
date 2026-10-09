@@ -3,6 +3,7 @@ import {readFileSync,existsSync,realpathSync,readdirSync} from 'node:fs';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import path from 'node:path';
 import {digest,bytesHash} from '../identity.js';
+import type {BootstrapRecording} from './bootstrap.js';
 
 class BundleError extends Error {constructor(message:string,readonly code='TEST_INPUT_CHANGED'){super(message);}}
 
@@ -26,6 +27,19 @@ export class SourceBundle {
     if(expected){
       if(expected.nodeVersion!==process.version)throw new BundleError('Test bundle Node runtime changed');
       for(const file of [...expected.files,...expected.inputs])this.verifyDisk(file);
+    }
+    const bootstrap=(globalThis as Record<symbol,unknown>)[Symbol.for('vela.authoring.bootstrap')] as BootstrapRecording|undefined;
+    if(!bootstrap)throw new BundleError('Code collection and execution require the early bootstrap recorder');
+    bootstrap.close();
+    for(const file of bootstrap.files.values()){
+      const wanted=this.expectedFiles.get(file.url)??this.expectedInputs.get(file.url);
+      if(this.expected&&(!wanted||wanted.sha256!==file.sha256||wanted.format!==undefined&&wanted.format!==file.format))throw new BundleError(`Test bundle bootstrap module changed or undeclared: ${fileURLToPath(file.url)}`);
+      this.files.set(file.url,{...file});
+    }
+    for(const file of bootstrap.inputs.values()){
+      const wanted=this.expectedInputs.get(file.url)??this.expectedFiles.get(file.url);
+      if(this.expected&&(!wanted||wanted.sha256!==file.sha256))throw new BundleError(`Test bundle bootstrap metadata changed or undeclared: ${fileURLToPath(file.url)}`);
+      this.inputs.set(file.url,{...file});
     }
     this.hooks=registerHooks({load:(url,context,nextLoad)=>{
       if(!url.startsWith('file:')){

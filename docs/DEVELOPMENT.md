@@ -4,6 +4,23 @@
 带日期的既有章节保留原始成功、失败和 runtime 记录，不能套用于当前修改。
 云设备、云厂商 provisioning/计费不在当前范围，不作为本轮验收缺口。
 
+## 1.0.1 当前关闭与复验顺序
+
+截至 2026-10-08 15:45 PDT，1.0.1 仍处于实现/原生产物同步/最终验收阶段；[交付审查的当前状态](DELIVERY_REVIEW.md)是主结论，历史章节不是完成清单。最近[完整回归 342/342](../output/release-1.0.1/checks/full-tests-final.log)通过，但随后的原生完整值修复仍需重建和重检。用户指定工作窗口持续到 **2026-10-08 17:46 PDT（2026-10-09 00:46:23 UTC）**，不会因静态检查通过提前宣告全部完成。
+
+已有记录必须保留自身身份：[三真机 Demo 轮](../output/release-1.0.1/device-acceptance/run-S0pwJs/acceptance.json) UI 阶段 36/36，整轮仍因后续 delta 阶段失败；[共享 LAN 轮](../output/release-1.0.1/shared-lan/run-Ccqy5c/acceptance.json)三端 UI/协议 3/3、同一 Worker、实际重叠 1935 ms、按 TCP peer 分离证据。这些结果不是最新 Helper/WDA 安装后的全量复验，也不是三端 CMP Search 业务证明。
+
+按以下顺序关闭，使用独立验收工作空间并保留失败输出：
+
+1. 冻结最终源码，核对 Helper 37 的[生成来源元数据](../bin/vela-helper.json)与 Demo 10000 的[构建日志](../output/release-1.0.1/checks/android-demo10000-build.log)。`python3 scripts/build-helper.py` 和 `python3 scripts/build-helper.py --demo` 是权威生成路径；不得手改 APK、来源 hash 或第三方原始 pin。主机 collector 常量与 Helper revision 必须一致，旧组件不会作为兼容路径执行。
+2. 配对完整值通道修复后，使用[WDA 构建器](../scripts/build-ios-wda.mjs)分别重建 physical/simulator，再执行 staging 校验。[此前两端构建记录](../output/release-1.0.1/checks/wda-physical-build.log)和[模拟器记录](../output/release-1.0.1/checks/wda-simulator-build.log)不能代替新通道产物；不要因取值失败改用截断前缀或空占位。
+3. 普通同签名安装只能在系统允许时完成。vivo 安装正被系统身份认证阻止；iPhone 正需开发者 App 证书信任。保持失败状态，等待用户处理，不绕过 PIN、安装器或证书信任。当前 profile 到 2026-10-11 有效，不能把信任错误解释为账号期限已到。
+4. 在实际安装产物上复验完整 10000 UTF-16 值、全部后缀、清空、已确认输入后的失败分类和无前缀重放。保留[原始长输入失败](../output/release-1.0.1/long-input/run-4VDt7R/acceptance.json)与[后续失败轮](../output/release-1.0.1/long-input/run-rBsMXw/acceptance.json)，不可修改旧 verdict 或把分次结果合成全绿。
+5. 最终源码重新通过类型、合同、Go、原生资源、入口和报告检查后，再生成并重新消费 Core/Bilibili 归档。[已有 Core](../output/release-1.0.1/checks/core-consumer.json)和[Bilibili](../output/release-1.0.1/checks/bilibili-consumer.json)空缓存结果来自此前产物，最终重检尚未完成；同机仓库外消费不等于新机器或公开发行。
+6. 主线程读取最终实际 diff、受影响上下游和全部检查证据，完成本地版本提交后记录 SHA 与产物身份。此轮不推送或生产发布，不以 Demo 成功、测试数或结构拆分声称全面替代开源项目。
+
+保留 Device / Wright / Product 层级与可选业务 Profile；CLI/MCP/Desktop 继续共用 Service。云设备排除本轮。共享网络验收只使用明确授权的独立监听器与精确 peer，已有用户 8899 代理和系统设置不能因清理测试而被替换。
+
 ## 环境
 
 - Node.js 22.18 或更高版本（用于直接加载 `vela.config.ts` 与 `*.vela.ts`）；
@@ -139,8 +156,7 @@ git diff --check
 ## 公开发布门槛
 
 ARTEMIS、WebDriverAgent 和 scrcpy 的固定来源、许可证、哈希与 Vela 改动说明
-纳入仓库和 staging 校验。Android collector revision 36 已使用公开 Android API
-完整替换原服务与文本归一化实现，当前实现见 android-helper/PROVENANCE.md。
+纳入仓库和 staging 校验。Android collector revision 36 完成公开 Android API 对原服务的替换；当前 revision 37 在此基础上要求完整输入长度意图与原生字段容量准入。当前实现见 [Helper 来源说明](../android-helper/PROVENANCE.md)及 [NativeInput](../android-helper/src/dev/vela/helper/NativeInput.java)。
 分发包不包含 Git 历史、开发 keystore 或真机私有签名产物。历史源码仍保留在原
 Git 仓库中；当前实现替换不代表对历史仓库作出权利认证。公开二进制仍需发行签名，
 本地开发签名与验收成功不能替代签名和公证。
@@ -516,3 +532,9 @@ VELA_HARMONY_WEBVIEW_PORT=9222 node scripts/test-device-host.mjs \
 供应商失败保留原件：`foundation-tools-real-model/run-7X72Hg` 的 401，以及 `run-G7VTui` 的 8 项 HTTP 502 无法判定。明确选择受影响场景后的补跑为 `foundation-tools-real-model-rerun/run-AunCY8`，9/9 判断正确；最后再对修复后的构建完成上表完整 15 项验收。没有删除失败，也没有把首次 7/15 改成成功。未提供模型价格，费用保持 null。
 
 收尾期间 Android 真机 `NAB0220331004941` 曾在线且已安装 Demo/Helper，但注册工具验收报 Helper response timeout，之后 ADB 只枚举到模拟器；失败及 cleanup complete 保留于 `foundation-tools-real-model-physical/run-uRHg7F`。iPhone Ha 能通过 CoreDevice 读取 Demo 安装信息，details 曾显示配对/局域网 tunnel，但 Vela 准入时仍为 offline，两次尝试未进入设备动作，见同目录 `run-tzcpUo` 与 `run-7lbRia`。不能仅凭配对或一次 App 清单读取宣称自动化通道可用，也不能把 Android 超时猜成助手版本问题。指定 DevEco HDC 只枚举到鸿蒙模拟器，本轮新增能力不沿用历史三真机成绩。未修改系统设置、重装真机助手、切换账号或制作发行包。该历史轮次未覆盖同条件竞品对照、专用模型效果、跨宿主 TLS 和新真机 DOM；后续证据见当前实施记录。云厂商接入已排除于当前产品范围。
+
+### 1.0.1 最终执行与原生身份合同
+
+`runtimeIdentity` 默认核验完整 native-assets inventory 与真实字节，发布资产改变会使旧服务拒绝新执行。WDA 先验证 manifest/productFiles，再从会话私有 Products 副本启动；签名配置不进入通用发布身份，实际选中产品由 transport 保存并进入 Driver runtimeContext。Wright 在 prepare 与环境设置之后记录这些事实；未知 locale、未证明的后端、失败读回不授予缓存。严格回放保持 blocked，普通非缓存测试可继续。
+
+`testInfo.attach` 绑定原 attempt，浮动/捕获失败仍归该测试所有，持久化结束前 fixture 不释放；teardown audit 只在清理预算有效时接受。shared listener 的公开 cleanup.retry 必须通过 owning pool 完成 Entry 状态关闭，再允许 successor；不能只停止 native worker 就报告 released。完整验收与人工门槛见 [DELIVERY_REVIEW](DELIVERY_REVIEW.md)。

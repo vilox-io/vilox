@@ -1,8 +1,8 @@
 import {setTimeout as pause} from 'node:timers/promises';
 import {z} from 'zod';
-import {ExecutionBudget, BudgetExceededError, AssertionDeadline} from './budget.js';
+import {ExecutionBudget, BudgetExceededError, AssertionDeadline,actionDeadline} from './budget.js';
 import {UnknownActionOutcomeError} from '@vela/device/integration';
-import {WebViewTargets, parseWebViewResult, ActionRejectedError, TargetChangedError, DeviceOperationSchema, deviceOperation, isReadOnlyDeviceOperation, sameTargetRegion, sameImageRegion, findTargetRegion, ObservationUnavailableError, splitTextInput, type DeviceOwnership, type Driver, } from '@vela/device/integration';
+import {WebViewTargets, parseWebViewResult, ActionRejectedError, TargetChangedError, DeviceOperationSchema, deviceOperation, isReadOnlyDeviceOperation, sameTargetRegion, sameImageRegion, findTargetRegion, ObservationUnavailableError, splitTextInput,textInputChunkSize, type DeviceOwnership, type Driver, } from '@vela/device/integration';
 import type {Action, Element, Observation} from '@vela/device/protocol';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {JsonValue, PlannedWebViewAction, CheckSchema, ExplorationDecisionSchema, TestStepSchema, aggregate, type CaseResult, type Check, type CheckResult, type Project, type RunSpec, type Scenario, type TestCase, type TestStep, type StepAction, } from './contracts.js';
@@ -66,8 +66,11 @@ export class CaseExecutor {
     for(;;){
       if(this.signal.aborted)throw new ActionRejectedError('Run cancelled');
       try{
-        const observation=await withAbort(this.driver.observe(this.collector.secrets.pixelsAllowed?options:{...options,screenshot:false}),this.signal);
-        this.signal.throwIfAborted();return this.collector.observation(observation);
+        const read=new ExecutionBudget('Native observation',Math.max(0,end-Date.now()),this.signal);
+        try{return await read.step(async()=>{
+          const observation=await this.driver.observe(this.collector.secrets.pixelsAllowed?options:{...options,screenshot:false});
+          read.check();return this.collector.observation(observation);
+        });}finally{read.close();}
       }catch(error){
         // Only completed reads explicitly identified as a UI transition may
         // wait for a later observation. Mutations and failed transports are never retried.
@@ -81,7 +84,7 @@ export class CaseExecutor {
   private async observeAfterLaunch(deadline: number) {
     const launchDeadline = Math.min(deadline, Date.now() + 15_000);
     while (true) {
-      try { return await this.observe({screenshot: true, tree: true}); }
+      try { return await this.observe({screenshot: true, tree: true},launchDeadline); }
       catch (error) {
         if (!(error instanceof ObservationUnavailableError) || Date.now() >= launchDeadline) throw error;
         await pause(100,undefined,{signal:this.signal});
@@ -230,8 +233,9 @@ export class CaseExecutor {
     const intent = await this.collector.action('action_intent', {caseStepId: step.id, action:recordedAction});
     let dispatched=false;
     try {
-      this.assertBudget(deadline);dispatched=true;
-      await withAbort(this.driver.act(action, observed),this.signal);
+      this.assertBudget(deadline);
+      const native=new ExecutionBudget('Native action',Number.isFinite(deadline)?Math.max(0,deadline-Date.now()):undefined,this.signal);
+      try{await native.step(()=>{dispatched=true;return this.driver.act(action,observed);});}finally{native.close();}
       this.actions++;
       this.nativeCompleted++;
       await this.collector.action('action_completed', {intentId: intent.id, caseStepId: step.id, actionType: action.type});
@@ -265,7 +269,7 @@ export class CaseExecutor {
         }
       }
       return observed;
-    },selectors,{timeoutMs:Math.max(0,deadline-Date.now()),actionable:true,interaction:interaction??(['tap','long_press','double_tap'].includes(step.action.type)?'touch':undefined),appId:this.spec.appId,initialObservation:initial,cancelled:()=>this.signal.aborted});
+    },selectors,{timeoutMs:Math.max(0,deadline-Date.now()),deadline,actionable:true,interaction:interaction??(['tap','long_press','double_tap'].includes(step.action.type)?'touch':undefined),appId:this.spec.appId,initialObservation:initial,cancelled:()=>this.signal.aborted});
   }
   private async resolveActionTarget(selector:LocatorExpression,step:TestStep,deadline:number,initial?:Observation,reveal=true,interaction?:'touch'){
     const result=await this.resolveActionTargets([selector],step,deadline,initial,reveal,interaction);return{element:result.elements[0]!,observation:result.observation};
@@ -307,13 +311,13 @@ export class CaseExecutor {
     if (action.type === 'webview') {await this.executeWebView(action.action,step.id,deadline);return action.action.type==='click'||action.action.type==='fill'||!current?this.observe({screenshot:true,tree:true}):current;}
 
     if(action.type==='scroll'){
-      const end=Math.min(deadline,Date.now()+action.timeoutMs),target=await this.resolveActionTarget(action.selector,step,end,current,false);
+      const end=actionDeadline(action.timeoutMs,deadline),target=await this.resolveActionTarget(action.selector,step,end,current,false);
       if(target.element.scrollable!==true)throw new ActionRejectedError('Scroll target is not a platform-confirmed scroll container');
       await this.dispatch({type:'scroll',observationId:target.observation.id,elementId:target.element.id,direction:action.direction,distance:action.distance,durationMs:action.durationMs},target.observation,step,end);
       return this.observe({screenshot:false,tree:true},end);
     }
     if(action.type==='scroll_to'){
-      const end=Date.now()+Math.min(action.timeoutMs,Math.max(0,deadline-Date.now())),completeTree=locatorNeedsCompleteTree(action.selector)||Boolean(action.container&&locatorNeedsCompleteTree(action.container));let observation=reusableLocatorObservation(current,{appId:this.spec.appId,completeTree})?current:undefined;
+      const end=actionDeadline(action.timeoutMs,deadline),completeTree=locatorNeedsCompleteTree(action.selector)||Boolean(action.container&&locatorNeedsCompleteTree(action.container));let observation=reusableLocatorObservation(current,{appId:this.spec.appId,completeTree})?current:undefined;
       let swipes=0;
       for(;;){
         observation=observation??await this.observe({screenshot:false,tree:true,completeTree},end);
@@ -336,7 +340,7 @@ export class CaseExecutor {
       }
     }
     if(action.type==='set_checked'){
-      const end=Math.min(deadline,Date.now()+action.timeoutMs);let target=await this.resolveActionTarget(action.selector,step,end);
+      const end=actionDeadline(action.timeoutMs,deadline);let target=await this.resolveActionTarget(action.selector,step,end);
       if((target.element.checkable!==true&&!['checkbox','switch','radio'].includes(target.element.role??''))||typeof target.element.checked!=='boolean')throw new ActionRejectedError('The native element does not expose checked state');
       if(target.element.checked===action.checked)return target.observation;
       target=await this.resolveActionTarget(action.selector,step,end,target.observation,true,'touch');
@@ -358,7 +362,7 @@ export class CaseExecutor {
       await this.dispatch({type:'press',observationId:observed.id,key:action.key},observed,step,deadline);return this.observe({screenshot:false,tree:true},deadline);
     }
     if(action.type==='pinch'||action.type==='drag'){
-      const end=Math.min(deadline,Date.now()+action.timeoutMs);
+      const end=actionDeadline(action.timeoutMs,deadline);
       if(action.type==='pinch'){
         const from=await this.resolveActionTarget(action.selector,step,end,current);await this.dispatch({type:'pinch',observationId:from.observation.id,elementId:from.element.id,scale:action.scale,durationMs:action.durationMs},from.observation,step,end);
       }else{
@@ -369,24 +373,30 @@ export class CaseExecutor {
       return this.observe({screenshot:false,tree:true},end);
     }
     if(action.type==='wait_for'){
-      const end=Math.min(deadline,Date.now()+action.timeoutMs);
+      const end=actionDeadline(action.timeoutMs,deadline);
       return waitForLocatorState(()=>this.observe({screenshot:false,tree:true,completeTree:action.state==='hidden'||action.state==='detached'||locatorNeedsCompleteTree(action.selector)},end),action.selector,{state:action.state,timeoutMs:Math.max(0,end-Date.now()),appId:this.spec.appId,cancelled:()=>this.signal.aborted});
     }
     if (['tap', 'fill', 'fill_secret', 'long_press', 'double_tap'].includes(action.type)) {
       const targetAction = action as Extract<typeof action, {selector: unknown; timeoutMs: number}>;
-      const end=Math.min(deadline,Date.now()+targetAction.timeoutMs);let initial=current;
+      const end=actionDeadline(targetAction.timeoutMs,deadline);let initial=current;
+      // Finding the initial field keeps the usual five-second admission budget;
+      // entering/confirming the value consumes the explicit whole-fill budget.
+      const targetDeadline=action.type==='fill'?Math.min(end,Date.now()+5000):end;
       while(true){
-        const target = await this.resolveActionTarget(targetAction.selector,step,end,initial,action.type!=='fill_secret');
+        const target = await this.resolveActionTarget(targetAction.selector,step,targetDeadline,initial,action.type!=='fill_secret');
         if(action.type==='fill_secret'&&target.element.password!==true)throw new ActionRejectedError('Secrets may only be filled into a platform-confirmed password field');
         if(action.type==='fill_secret'&&(this.spec.captureVideo||this.spec.captureNetwork))throw new ActionRejectedError('Secret input cannot run while video, log or network recording is enabled');
         const secret=action.type==='fill_secret'?this.secretResolver(action.secretName):undefined;
         if(action.type==='fill_secret'&&secret===undefined)throw new ActionRejectedError(`Missing secret ${action.secretName}`);
+        const finalTextLength=action.type==='fill'?action.text.length:action.type==='fill_secret'?secret!.length:undefined;
+        const capacity=target.element.maxTextLength;
+        if(finalTextLength!==undefined&&Number.isSafeInteger(capacity)&&capacity!>=0&&finalTextLength>capacity!)throw new ActionRejectedError(`Requested input exceeds the native field capacity of ${capacity} UTF-16 code units; no input was dispatched`);
         if(action.type==='fill_secret'){this.collector.secrets.protect(secret!);this.collector.warn('Screenshots withheld after sensitive input');}
-        const fillParts=action.type==='fill'?splitTextInput(action.text,4000):undefined;if(fillParts?.some(text=>text.length>4000))throw new ActionRejectedError('One Unicode grapheme exceeds the native input request limit');
+        const chunkSize=textInputChunkSize(this.driver.device.platform),fillParts=action.type==='fill'?splitTextInput(action.text,chunkSize):undefined;if(fillParts?.some(text=>text.length>chunkSize))throw new ActionRejectedError('One Unicode grapheme exceeds the native input request limit');
         const deviceAction: Action = action.type === 'tap'
           ? {type: 'tap', observationId: target.observation.id, elementId: target.element.id}
           : action.type === 'fill'||action.type==='fill_secret'
-            ? {type: 'fill', observationId: target.observation.id, elementId: target.element.id, text: action.type==='fill'?fillParts![0]!:secret!,...(action.type==='fill_secret'?{sensitive:true as const}:{})}
+            ? {type: 'fill', observationId: target.observation.id, elementId: target.element.id, text: action.type==='fill'?fillParts![0]!:secret!,...(this.driver.device.platform==='android'?{finalTextLength}:{}),...(action.type==='fill_secret'?{sensitive:true as const}:{})}
             : action.type === 'long_press'
               ? {type: 'long_press', observationId: target.observation.id, elementId: target.element.id, durationMs: action.durationMs}
               : {type: 'double_tap', observationId: target.observation.id, elementId: target.element.id};
@@ -394,21 +404,28 @@ export class CaseExecutor {
         catch(error){
           // Revalidation rejected before native input. Resolve the original Locator
           // again within its original budget; completed/unknown actions never retry.
-          if(!(error instanceof TargetChangedError)||error.dispatched!==false||this.signal.aborted||Date.now()>=end)throw error;
+          if(!(error instanceof TargetChangedError)||error.dispatched!==false||this.signal.aborted||Date.now()>=targetDeadline)throw error;
           await this.collector.action('target_revalidation_rejected',{caseId:this.caseId,stepId:step.id,code:error.code,dispatched:false,diagnostic:error.diagnostic});
           initial=undefined;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});continue;
         }
         if(action.type==='fill_secret')this.collector.warn('Secret fill was acknowledged by the platform without reading the secret value back');
         if(action.type==='fill'&&fillParts!.length>1){
-          let latest=await this.observe({screenshot:false,tree:true},end);
+          let latest=await this.observe({screenshot:false,tree:true},end),prefix=fillParts![0]!;
+          const confirmPrefix=(observation:Observation)=>{
+            const matches=locateObservation(observation,action.selector);
+            if(observation.appId!==this.spec.appId||matches.length!==1||matches[0]!.password||matches[0]!.textAvailable===false||matches[0]!.text!==prefix)throw new Error('Long input prefix was not confirmed; no completed input is replayed');
+          };
+          confirmPrefix(latest);
           for(const text of fillParts!.slice(1)){
             let initialAppend:Observation|undefined=latest;
             while(true){
               const appendTarget=await this.resolveActionTarget(action.selector,step,end,initialAppend);
               if(appendTarget.element.password||appendTarget.element.textAvailable===false)throw new ActionRejectedError('Long input continuation requires a readable non-password field');
-              try{await this.dispatch({type:'append',observationId:appendTarget.observation.id,elementId:appendTarget.element.id,text},appendTarget.observation,step,end);}
+              if(appendTarget.element.text!==prefix)throw new Error('Long input prefix changed before continuation; no input dispatched');
+              if(Number.isSafeInteger(appendTarget.element.maxTextLength)&&appendTarget.element.maxTextLength!>=0&&action.text.length>appendTarget.element.maxTextLength!)throw new ActionRejectedError('The native field capacity changed before input continuation; no prefix was replayed');
+              try{await this.dispatch({type:'append',observationId:appendTarget.observation.id,elementId:appendTarget.element.id,text,...(this.driver.device.platform==='android'?{finalTextLength:action.text.length}:{})},appendTarget.observation,step,end);}
               catch(error){if(!(error instanceof TargetChangedError)||error.dispatched!==false||this.signal.aborted||Date.now()>=end)throw error;await this.collector.action('target_revalidation_rejected',{caseId:this.caseId,stepId:step.id,code:error.code,dispatched:false,diagnostic:error.diagnostic});initialAppend=undefined;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});continue;}
-              latest=await this.observe({screenshot:false,tree:true},end);break;
+              prefix+=text;latest=await this.observe({screenshot:false,tree:true},end);confirmPrefix(latest);break;
             }
           }
           return latest;
@@ -457,13 +474,23 @@ export class CaseExecutor {
     }
   }
 
+  /** Screen semantics belong to the frozen App, even when another App exposes
+   * identical text or controls. Explicit foreground/network checks have their
+   * own declared scope and must not inherit this UI-only restriction. */
+  private uiScopeFailure(check:Check,observation:Observation|undefined):CheckResult|undefined{
+    if(!['ui_locator','ui_text','ui_element','ui_geometry'].includes(check.kind)||observation?.appId&&observation.appId===this.spec.appId)return;
+    return{checkId:check.id,description:check.description,expected:check.expected,verdict:'inconclusive',
+      actual:{expectedAppId:this.spec.appId,observedAppId:observation?.appId??null},evidenceIds:observation?[observation.id]:[],observedAt:observation?.at,
+      reason:observation?.appId?`UI assertion scope changed: expected ${this.spec.appId}, observed ${observation.appId}; foreign-App semantics cannot establish the result`:'UI assertion scope is unavailable: the observation has no foreground App identity'};
+  }
+
   private async evaluateChecks(checks: Check[], observation: Observation | undefined, existing: Map<string, CheckResult>, deadline:number) {
     const delay = Math.max(0, ...checks.map(check => check.window?.minDurationMs ?? 0));
     if (delay) await pause(delay,undefined,{signal:this.signal});
     const needsNetwork = checks.some(check => this.verdicts.needsNetwork(check));
     const network = needsNetwork&&this.traffic ? await withAbort(this.traffic.snapshot(),this.signal) : undefined;
     let visualObservation = observation;
-    const pixels=checks.some(check=>check.kind==='visual'&&check.timeoutMs===undefined),complete=checks.some(check=>check.kind!=='ui_locator'&&checkNeedsCompleteTree(check));
+    const pixels=checks.some(check=>check.kind==='visual'&&check.timeoutMs===undefined),complete=checks.some(check=>check.kind!=='ui_locator'&&!this.uiScopeFailure(check,visualObservation)&&checkNeedsCompleteTree(check));
     if(pixels||complete&&visualObservation?.treeComplete!==true)visualObservation=await this.observe({screenshot:pixels,tree:true,completeTree:complete});
     const results: CheckResult[] = [];let current=visualObservation;
     for (const check of checks) {
@@ -475,11 +502,16 @@ export class CaseExecutor {
           const reference=check.screenshot!,started=performance.now(),budget=new AssertionDeadline(reference.options.timeoutMs,deadline),end=budget.deadline;
           if(!this.collector.secrets.pixelsAllowed)throw new ActionRejectedError('Screenshot comparison needs readable target-App pixels');
           const baseline=await this.collector.readImage(reference.reference);if(bytesHash(baseline)!==reference.sha256)throw new ActionRejectedError('Screenshot baseline content changed');
-          const samples:Array<{observationId:string;changedPixels?:number;matched?:boolean;reason?:string;withinBudget:boolean;passed:boolean;elapsedMs:number}>=[];
-          let comparison:ReturnType<typeof compareScreenshots>|undefined,comparedObservation:Observation|undefined;
+          const samples:Array<{observationId?:string;changedPixels?:number;matched?:boolean;reason?:string;code?:string;withinBudget:boolean;passed:boolean;elapsedMs:number}>=[];
+          let comparison:ReturnType<typeof compareScreenshots>|undefined,comparedObservation:Observation|undefined,acquisitionTimeout:string|undefined;
           while(true){
             if(Date.now()>=deadline)throw new ActionRejectedError('Screenshot case deadline reached');
-            current=await this.observe({screenshot:true,tree:true},end);
+            try{current=await this.observe({screenshot:true,tree:true},end);}
+            catch(error){
+              if(!(error instanceof BudgetExceededError))throw error;
+              acquisitionTimeout='Screenshot acquisition reached its deadline before a sample was received: '+error.message;
+              samples.push({reason:acquisitionTimeout,code:error.code,withinBudget:false,passed:false,elapsedMs:performance.now()-started});break;
+            }
             if(current.appId!==this.spec.appId)throw new ActionRejectedError('Screenshot comparison lost the foreground target App');
             if(!current.screenshot&&current.treeError)throw new ActionRejectedError('Screenshot observation failed: '+current.treeError);
             if(current.screenshot){comparison=compareScreenshots(baseline,Buffer.from(current.screenshot,'base64'),reference.options);comparedObservation=current;}
@@ -491,31 +523,39 @@ export class CaseExecutor {
             await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});
             if(Date.now()>=end)break;
           }
-          const passed=samples.some(sample=>sample.passed),verdict=passed?'passed':samples.some(sample=>sample.matched===false&&sample.withinBudget)?'failed':'inconclusive';
+          const passed=samples.some(sample=>sample.passed),verdict=passed?'passed':acquisitionTimeout?'inconclusive':samples.some(sample=>sample.matched===false&&sample.withinBudget)?'failed':'inconclusive';
           const {diff,...stats}=comparison??{},diffPath=diff?await this.collector.imageArtifact('screenshot_diff',diff):undefined,actualImage=comparedObservation?this.collector.screenshots[comparedObservation.id]:undefined;
-          const actual={method:'pixel_comparison',...stats,passed,timeoutMs:reference.options.timeoutMs,elapsedMs:performance.now()-started,samples,baseline:reference.reference,baselineHash:reference.sha256,actual:actualImage?.path,actualHash:actualImage?.sha256,diff:diffPath,diffHash:diff?bytesHash(diff):undefined},event=await this.collector.action('screenshot_comparison',{caseId:this.caseId,checkId:check.id,observationId:comparedObservation?.id??current.id,...actual});
-          results.push({...base,actual,evidenceIds:[...samples.map(sample=>sample.observationId),event.id],verdict,reason:passed?'Screenshot pixels satisfy the frozen baseline and explicit tolerances':verdict==='inconclusive'?'No target-App screenshot was compared within the assertion budget':comparison?.passed?'Matching pixels arrived after the assertion budget':comparison?.dimensionsMatched?'Screenshot pixels differ beyond the allowed tolerances':'Screenshot dimensions differ from the baseline'});
+          const actual={method:'pixel_comparison',...stats,passed,timeoutMs:reference.options.timeoutMs,elapsedMs:performance.now()-started,samples,baseline:reference.reference,baselineHash:reference.sha256,actual:actualImage?.path,actualHash:actualImage?.sha256,diff:diffPath,diffHash:diff?bytesHash(diff):undefined},event=await this.collector.action('screenshot_comparison',{caseId:this.caseId,checkId:check.id,observationId:comparedObservation?.id,...actual});
+          results.push({...base,actual,evidenceIds:[...samples.flatMap(sample=>sample.observationId?[sample.observationId]:[]),event.id],verdict,reason:passed?'Screenshot pixels satisfy the frozen baseline and explicit tolerances':acquisitionTimeout??(verdict==='inconclusive'?'No target-App screenshot was compared within the assertion budget':comparison?.passed?'Matching pixels arrived after the assertion budget':comparison?.dimensionsMatched?'Screenshot pixels differ beyond the allowed tolerances':'Screenshot dimensions differ from the baseline')});
         }catch(error){results.push({...base,verdict:'inconclusive',reason:error instanceof Error?error.message:String(error)});}
       } else if(check.kind==='visual'&&check.timeoutMs!==undefined||check.kind==='ui_locator'){
         const timeoutMs=check.timeoutMs??0,budget=new AssertionDeadline(timeoutMs,deadline);
         let result:CheckResult={checkId:check.id,description:check.description,expected:check.expected,evidenceIds:[],verdict:'inconclusive',reason:'No observation within the assertion budget'};
-        const samples:Array<{observationId:string;elapsedMs:number;withinBudget:boolean;verdict:string}>=[];
+        const samples:Array<{observationId?:string;elapsedMs:number;withinBudget:boolean;verdict:string;reason?:string;code?:string}>=[];
         while(true){
-          current=await this.observe({screenshot:check.kind==='visual',tree:true,completeTree:checkNeedsCompleteTree(check)||result.verdict==='inconclusive'},budget.deadline);
+          try{current=await this.observe({screenshot:check.kind==='visual',tree:true,completeTree:checkNeedsCompleteTree(check)||samples.length>0&&result.verdict==='inconclusive'},budget.deadline);}
+          catch(error){
+            if(!(error instanceof BudgetExceededError))throw error;
+            const reason='Observation acquisition reached the assertion deadline before a sample was received: '+error.message;
+            result={checkId:check.id,description:check.description,expected:check.expected,evidenceIds:samples.flatMap(sample=>sample.observationId?[sample.observationId]:[]),verdict:'inconclusive',reason};
+            samples.push({elapsedMs:budget.elapsedMs,withinBudget:false,verdict:'inconclusive',reason,code:error.code});break;
+          }
           const timely=budget.accepts();
-          result=check.kind==='visual'&&timely?await this.reviewObservation(check,current,budget.deadline):this.verdicts.evaluate(check,current,network);
+          const scopeFailure=this.uiScopeFailure(check,current);
+          result=scopeFailure??(check.kind==='visual'&&timely?await this.reviewObservation(check,current,budget.deadline):this.verdicts.evaluate(check,current,network));
           const accepted=timely&&budget.accepts();
           samples.push({observationId:current.id,elapsedMs:budget.elapsedMs,withinBudget:accepted,verdict:result.verdict});
           if(!accepted)result={...result,verdict:'inconclusive',reason:'Observation or review completed after the assertion deadline; late evidence cannot pass'};
-          if(result.verdict==='passed'||timeoutMs===0||budget.expired)break;
+          if(scopeFailure||result.verdict==='passed'||timeoutMs===0||budget.expired)break;
           await pause(Math.min(check.kind==='visual'?check.pollIntervalMs??3000:100,budget.remainingMs),undefined,{signal:this.signal});
           if(budget.expired)break;
         }
-        await this.collector.action('assertion_samples',{caseId:this.caseId,checkId:check.id,timeoutMs,samples});
+        const event=await this.collector.action('assertion_samples',{caseId:this.caseId,checkId:check.id,timeoutMs,samples});
+        result={...result,evidenceIds:[...result.evidenceIds,event.id]};
         results.push(result);
       } else if(check.kind==='visual'){
         results.push(await this.reviewObservation(check,visualObservation,deadline));
-      } else results.push(this.verdicts.evaluate(check,current,network));
+      } else results.push(this.uiScopeFailure(check,current)??this.verdicts.evaluate(check,current,network));
     }
     for (let i=0;i<results.length;i++)results[i]=this.collector.secrets.check(results[i]!);
     for (const result of results) existing.set(result.checkId, result);

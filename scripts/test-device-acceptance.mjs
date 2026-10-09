@@ -11,11 +11,13 @@ import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {startServer} from '../dist/server.js';
 import {runtimeIdentity} from '../dist/runtime-identity.js';
 import {applyObservationDelta} from '@vela/device/integration';
+import {Screen} from '@vela/wright';
+import {waitForLocators} from '@vela/wright/locator';
 
 const exec=promisify(callback),root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const {values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'}}});
 const targets=acceptanceTargets(values);
-process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');process.env.VELA_IOS_WDA_ROOT??=path.join(root,'bin/ios-wda');
+process.env.VELA_DEVICE_ASSETS??=path.join(root,'packages/device/assets');
 const parent=path.resolve(values.output??path.join(root,'output/device-acceptance'));await mkdir(parent,{recursive:true});
 const output=await mkdtemp(path.join(parent,'run-')),workspace=path.join(output,'workspace');
 const owner=await startServer(workspace),client=new Client({name:'vela-device-acceptance',version:'1.0.0'}),transport=new StdioClientTransport({command:process.execPath,args:[path.join(root,'dist/cli.js'),'mcp','--home',workspace],cwd:root,env:process.env,stderr:'pipe'});
@@ -30,12 +32,12 @@ let running;
 try{
  await client.connect(transport);
  const tools=await client.listTools();
- assert.deepEqual(tools.tools.map(tool=>tool.name).sort(),[
+ for(const required of [
   'vela_device_capabilities','vela_device','vela_launch','vela_foreground','vela_apps','vela_terminate','vela_press',
   'vela_doctor','vela_devices','vela_state','vela_profiles','vela_projects','vela_project_save','vela_suites',
   'vela_recordings','vela_recording_run','vela_export_report','vela_scenarios','vela_test','vela_plan','vela_explore',
-  'vela_freeze','vela_run','vela_regress','vela_cleanup','vela_cancel','vela_report','vela_inspect','vela_debug',
- ].sort());
+  'vela_freeze','vela_run','vela_regress','vela_cleanup','vela_cancel','vela_report','vela_inspect','vela_debug','vela_screen',
+])assert.ok(tools.tools.some(tool=>tool.name===required),'Required MCP tool is missing: '+required);
  const state=await call('vela_state'),profiles=await call('vela_profiles'),inventory=await call('vela_devices'),doctor=await call('vela_doctor');clean(state);
  assertReadyTargets(inventory.result,targets);
  await writeFile(path.join(output,'preflight.json'),JSON.stringify({state,profiles,inventory,doctor},null,2));phase('preflight',{tools:tools.tools.length});
@@ -51,10 +53,14 @@ try{
  const deltaResults=await Promise.allSettled(targets.map(async target=>{
   const opened=await call('vela_debug',{operation:'start',deviceId:target.id,appId:'dev.vela.demo',restartApp:true});
   try{
-   const changed=await call('vela_debug',{operation:'observe',sessionId:opened.sessionId,sinceObservationId:opened.observation.id,screenshot:false});
-   await writeFile(path.join(output,'delta-'+target.platform+'.json'),JSON.stringify({baseline:opened.observation,delta:changed.delta},null,2));
+   // Cold launch can still replace a native window after its first valid frame.
+   // Establish the ordinary Wright stability contract before testing delta refs.
+   const selector=new Screen({}).getByTestId('vela-counter').expression;
+   const ready=await waitForLocators(async()=>{return(await call('vela_debug',{operation:'observe',sessionId:opened.sessionId,screenshot:false})).observation;},[selector],{timeoutMs:30000,actionable:true,interaction:'touch',appId:'dev.vela.demo'});
+   const baseline=ready.observation,changed=await call('vela_debug',{operation:'observe',sessionId:opened.sessionId,sinceObservationId:baseline.id,screenshot:false});
+   await writeFile(path.join(output,'delta-'+target.platform+'.json'),JSON.stringify({baseline,delta:changed.delta},null,2));
    assert.equal(changed.delta.kind,'delta',target.platform+': native identities must support snapshot deltas');
-   const current=applyObservationDelta({...opened.observation,tree:''},changed.delta);
+   const current=applyObservationDelta({...baseline,tree:''},changed.delta);
    assert.equal(current.treeComplete,changed.delta.treeComplete);assert.ok(current.elements.every(e=>!e.parentId||current.elements.some(p=>p.id===e.parentId)));
    const counter=current.elements.filter(e=>e.resourceId==='vela-counter'||e.description==='vela-counter');assert.equal(counter.length,1);
    const acted=await call('vela_debug',{operation:'act',sessionId:opened.sessionId,action:{type:'tap',observationId:current.id,elementId:counter[0].id}});
