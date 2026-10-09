@@ -8,9 +8,9 @@
 
 **云设备不属于当前产品范围，不参与本轮竞争力评判，不列为缺口、待办或交付条件。**现有 DeviceHost 是连接使用者自有宿主的方式，不扩展为云设备采购、分配或厂商适配。
 
-## 当前 1.0.1 收尾状态（2026-10-08 17:10 PDT 快照）
+## 当前 1.0.1 收尾状态（2026-10-08 17:23 PDT 快照）
 
-**结论：已确认的执行、原生身份、观察、并发网络和交付合同缺陷已修复，主线程已读取最终 diff 及上下游并完成交叉复核；最终代码完整回归 358/358 通过。当前是本地 1.0.1 候选，最新三真机验收仍有明确人工门槛，不能写成全部正式交付。**两种桌面候选包及最终 iOS 用户旅程、万字输入已通过；本地版本提交与真实 GPT 最后一轮在收尾。连续工作窗口截至 **2026-10-08 17:46 PDT（2026-10-09 00:46:23 UTC）**；到达时间不是完成判据。[进度记录](../output/release-1.0.1/progress.json)保留原始失败与各版本身份。
+**结论：已确认的执行、原生身份、观察、并发网络和交付合同缺陷已修复，主线程已读取最终 diff 及上下游并完成交叉复核；最终代码完整回归 358/358 通过。当前是本地 1.0.1 候选，最新三真机验收仍有明确人工门槛，不能写成全部正式交付。**两种桌面候选包及最终 iOS 用户旅程、万字输入已通过；本地实现提交为 `main@f54c77e9f7e8a28271702cb651f6b9b558852cf2`；最终真实 GPT iOS 模拟器 5/5 正确、误通过 0，后三路只读审查未发现新的确认缺陷。连续工作窗口截至 **2026-10-08 17:46 PDT（2026-10-09 00:46:23 UTC）**；到达时间不是完成判据。[进度记录](../output/release-1.0.1/progress.json)保留原始失败与各版本身份。
 
 Device / Wright / Product 分层保留：Device 提供原生控制、观察与内容身份事实，Wright 负责 Locator、测试、智能执行与回放，Product 组合 Service、Network、CLI、MCP 和 Desktop。Bilibili 是可选业务扩展；没有增加旧逻辑兼容层或云设备。原生协议版本不匹配明确拒绝。
 
@@ -24,9 +24,15 @@ Device / Wright / Product 分层保留：Device 提供原生控制、观察与�
 | iOS 万字输入 | [run-5XqEHy](../output/release-1.0.1/long-input/run-5XqEHy/acceptance.json)：模拟器完整 10000 UTF-16 单位＋清空通过，26 intents / 26 native completed / unknown 0，清理全零。 | 配对标准/custom/标准全文通道已实测；重复非编辑滚动条不再破坏编辑器全文证明，重复编辑器仍拒绝。最终私有启动副本轮 [run-EyNMIr](../output/release-1.0.1/long-input/run-EyNMIr/acceptance.json) 再次完整输入和清空通过，26/26 native，unknown 0，清理全零。 |
 | 三真机与同 Mock 并发 | [run-S0pwJs](../output/release-1.0.1/device-acceptance/run-S0pwJs/acceptance.json) UI **36/36**，但整轮后续 delta failed；[run-Ccqy5c](../output/release-1.0.1/shared-lan/run-Ccqy5c/acceptance.json)三真机 UI＋网络 **3/3**、一 Worker、实际请求重叠 **1935 ms**、每 peer 独立证据、清理零。 | 均为各自记录的 runtime，不能拼成最新全量三真机通过。并发使用独立临时监听器，用户已有 8899 服务、Mock 和设备系统代理保持。 |
 | 仓库外安装 | [Core 最终代码消费](../output/release-1.0.1/checks/core-frozen-consumer.json)、[Bilibili 最终代码消费](../output/release-1.0.1/checks/bilibili-frozen-consumer.json)通过；版本均为 1.0.1。 | 同机仓库外、空 npm cache、公共 registry，包含 source collection、服务启动、Core 无模型规划和原生 setup 资源；不等于新机器或公开发布。 |
-| 浏览器与模型 | [真实 browser/native screen](../output/playwright/vela-1.0.1-ios/acceptance.json) start/pause/resume/close 通过，关闭后 console errors/warnings 0；[GPT 鸿蒙真机](../output/release-1.0.1/intelligence-gpt-harmony/run-ToqB9b/intelligence.json) **5/5**、false passes 0。 | Claude provider b 的 [实际失败](../output/release-1.0.1/checks/claude-harmony.log)与[独立 TLS 复核](../output/release-1.0.1/checks/claude-endpoint-recheck.log)均保留，不算模型能力失败或通过；未改凭据/绕过 TLS。 |
-| Desktop 交付 | [Core](../output/release-1.0.1/desktop/core-zmnp3f/delivery.json)、[Bilibili](../output/release-1.0.1/desktop/bilibili-6tCyMx/delivery.json) 均 candidate-verified：对应归档空缓存消费与包内启动/原生资源/Worker 5 项检查通过；[真实 Desktop GUI](../output/release-1.0.1/desktop/gui-oFyE9u/acceptance.json) 启动、保存项目、刷新重开、安全退出通过，console/page errors 0、自己的 owner 已释放。 | 同机本地候选，未生产签名/公证或公开发布。最初 GUI locator 的[测试脚本失败](../output/release-1.0.1/desktop/gui-4DIUhJ/acceptance.json)保留，修正下拉框定位后原条件补验通过。 |
+| 浏览器与模型 | [真实 browser/native screen](../output/playwright/vela-1.0.1-ios/acceptance.json) start/pause/resume/close 通过，关闭后 console errors/warnings 0；[GPT 鸿蒙真机](../output/release-1.0.1/intelligence-gpt-harmony/run-ToqB9b/intelligence.json) **5/5**、false passes 0；[最终 GPT iOS 模拟器](../output/release-1.0.1/intelligence-gpt-ios-simulator/run-HMY5jJ/intelligence.json) 同样 **5/5** 正确、误通过/弃权 0、13 次真实调用、usage 完整。 | Claude provider b 的 [实际失败](../output/release-1.0.1/checks/claude-harmony.log)与[独立 TLS 复核](../output/release-1.0.1/checks/claude-endpoint-recheck.log)均保留，不算模型能力失败或通过；未改凭据/绕过 TLS。 |
+| Desktop 交付 | [Core](../output/release-1.0.1/desktop/core-zmnp3f/delivery.json)、[Bilibili](../output/release-1.0.1/desktop/bilibili-6tCyMx/delivery.json) 均 candidate-verified：对应归档空缓存消费与包内启动/原生资源/Worker 5 项检查通过；[真实 Desktop GUI](../output/release-1.0.1/desktop/gui-oFyE9u/acceptance.json) 启动、保存项目、刷新重开、安全退出通过，console/page errors 0、自己的 owner 已释放；[Bilibili GUI](../output/release-1.0.1/desktop/gui-Tt4YSg/acceptance.json) 同条件通过。 | 同机本地候选，未生产签名/公证或公开发布。最初 GUI locator 的[测试脚本失败](../output/release-1.0.1/desktop/gui-4DIUhJ/acceptance.json)保留，修正下拉框定位后原条件补验通过。 |
 | Helper 与恢复 | [Helper 37 构建](../output/release-1.0.1/checks/helper37-build.log)、[Demo 10000 构建](../output/release-1.0.1/checks/android-demo10000-build.log)、[诊断状态](../output/release-1.0.1/checks/doctor-readiness-final.log)、[共享 owner 重试](../output/release-1.0.1/checks/network-owner-retry-reviewed.log)。 | 全输入长度受真实字段容量约束，派发前拒绝超限；doctor 不再把不兼容 revision 显示 ready。公开 cleanup.retry 更新整个 shared owner，活租约拒绝、失败保留、旧 owner 不影响 successor。 |
+
+### 持续采集与释放检查
+
+[iOS 30 次实际树/截图](../output/release-1.0.1/checks/frozen-ios-device-benchmark.json) p50 **1005 ms**、p95 **1453 ms**，cold start **9043 ms**，关闭后 active/pending/recovery 全零。[10 轮连续帧](../output/release-1.0.1/checks/frozen-ios-timeline-benchmark.json) 使用 `ios-wda-mjpeg`；每轮请求 10 秒，实际约 10036–10096 ms，12 帧/轮、已保留帧约 **1.09 fps**，关闭后 pendingWork 0。这些数字固定在本机与该模拟器，不是任意硬件或竞品性能成绩，也没有把约 1 fps 写成高帧率。
+
+[15 轮真实获取/释放](../output/release-1.0.1/available-journey/reacquire-ClTrzQ/acceptance.json)每轮重开 Demo、稳定定位、一次 tap 对应一次完成，并确认 session/active/pending/recovery 全零。[3 轮预览 idle 恢复](../output/release-1.0.1/available-journey/preview-qXuSk3/acceptance.json)确认过期后新 streamId 能取得新帧、pause 清空像素与事件、关闭后清理零。Core zip 的[完成解压后启动核验](../output/release-1.0.1/desktop/core-zmnp3f/roundtrip-final.json)5/5 通过；最初在解压仍运行时启动产生的 EACCES 是测试编排错误，原[失败记录](../output/release-1.0.1/desktop/core-zmnp3f/roundtrip.json)保留，未改产品或解压出的文件权限来放行。
 
 ### 剩余的明确门槛
 
