@@ -110,13 +110,8 @@ type Service struct {
 	Registry                    *Registry
 	scene                       Scene
 	flows                       []*Flow
-	flowIDs                     []string
 	inflight                    int
 	inflightByClient            map[string]int
-	dropped                     int
-	droppedByClient             map[string]int
-	unassignedDropped           int
-	flowClients                 map[string]string
 	captureLimit                int
 	Proxy                       *goproxy.ProxyHttpServer
 	interceptionFailures        []InterceptionFailure
@@ -207,7 +202,7 @@ func (r *captureReader) Close() error {
 }
 func NewService(ca tls.Certificate, profiles ...ProtocolProfile) *Service {
 	core := CoreProtocolProfile{}
-	s := &Service{captureLimit: 1 << 20, profiles: map[string]ProtocolProfile{core.ID(): core}, profile: core, inflightByClient: map[string]int{}, droppedByClient: map[string]int{}, flowClients: map[string]string{}, connectClients: map[uint16]connectClient{}, clientScenarios: map[string]string{}, knownClients: map[string]bool{}, archiveErrorsByClient: map[string]string{}, interceptionOverflows: map[string]*InterceptionFailure{}}
+	s := &Service{captureLimit: 1 << 20, profiles: map[string]ProtocolProfile{core.ID(): core}, profile: core, inflightByClient: map[string]int{}, connectClients: map[uint16]connectClient{}, clientScenarios: map[string]string{}, knownClients: map[string]bool{}, archiveErrorsByClient: map[string]string{}, interceptionOverflows: map[string]*InterceptionFailure{}}
 	for _, profile := range profiles {
 		if profile != nil {
 			s.profiles[profile.ID()] = profile
@@ -395,12 +390,7 @@ func (s *Service) Activate(scene Scene) error {
 	s.scene = scene
 	s.profile = profile
 	s.flows = nil
-	s.flowIDs = nil
-	s.dropped = 0
 	s.inflightByClient = map[string]int{}
-	s.droppedByClient = map[string]int{}
-	s.unassignedDropped = 0
-	s.flowClients = map[string]string{}
 	s.clientScenarios = map[string]string{}
 	s.knownClients = map[string]bool{}
 	s.archiveErrorsByClient = map[string]string{}
@@ -443,19 +433,8 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 	if registry != nil {
 		f.SchemaHash = registry.Hash
 	}
-	if len(s.flows) >= 256 {
-		if evicted := s.flows[0]; evicted.ClientAddress != "" && s.knownClients[evicted.ClientAddress] {
-			s.droppedByClient[evicted.ClientAddress]++
-		} else {
-			s.unassignedDropped++
-		}
-		s.flows = s.flows[1:]
-		s.dropped++
-	}
 	f.RequestMetadata = registry.DecodeMetadata(req.Header, profile.MetadataTypes())
 	s.flows = append(s.flows, f)
-	s.flowIDs = append(s.flowIDs, f.ID)
-	s.flowClients[f.ID] = clientAddress
 	s.persist(f)
 	s.inflight++
 	if clientAddress != "" {
@@ -727,7 +706,7 @@ func (s *Service) Snapshot() map[string]any {
 	b, _ := json.Marshal(s.flows)
 	var flows []Flow
 	json.Unmarshal(b, &flows)
-	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": s.dropped, "scenarioId": s.scene.ID, "archiveError": s.archiveError, "interceptionFailures": s.interceptionSnapshot(), "droppedInterceptionFailures": s.droppedInterceptionFailures}
+	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": 0, "scenarioId": s.scene.ID, "archiveError": s.archiveError, "interceptionFailures": s.interceptionSnapshot(), "droppedInterceptionFailures": s.droppedInterceptionFailures}
 }
 
 func cloneFlows(input []*Flow, client string) []Flow {
@@ -784,29 +763,8 @@ func (s *Service) SetClientScenario(rawClient, scenarioID string) error {
 			}
 			keptFlows = append(keptFlows, flow)
 		}
+		clear(s.flows[len(keptFlows):])
 		s.flows = keptFlows
-		evicted := make(map[string]bool)
-		for _, id := range s.flowIDs[:min(s.dropped, len(s.flowIDs))] {
-			evicted[id] = true
-		}
-		keptIDs := s.flowIDs[:0]
-		removedEvicted := 0
-		for _, id := range s.flowIDs {
-			if s.flowClients[id] != client {
-				keptIDs = append(keptIDs, id)
-			} else {
-				if evicted[id] {
-					removedEvicted++
-				}
-				delete(s.flowClients, id)
-			}
-		}
-		s.flowIDs = keptIDs
-		s.dropped -= removedEvicted
-		if !s.knownClients[client] {
-			s.unassignedDropped -= removedEvicted
-		}
-		delete(s.droppedByClient, client)
 		keptFailures := s.interceptionFailures[:0]
 		for _, failure := range s.interceptionFailures {
 			if failure.ClientAddress != client {
@@ -836,87 +794,40 @@ func (s *Service) SnapshotForClient(rawClient string, full bool) (map[string]any
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	flows := cloneFlows(s.flows, client)
-	unassigned := s.unassignedDropped
+	unassigned := 0
 	for _, flow := range s.flows {
 		if flow.ClientAddress == "" || !s.knownClients[flow.ClientAddress] {
 			unassigned++
 		}
 	}
-	selectedMissing := s.droppedByClient[client]
-	missing := selectedMissing + unassigned
 	archiveError := s.archiveErrorsByClient[client]
 	for peer, failure := range s.archiveErrorsByClient {
 		if !s.knownClients[peer] {
 			archiveError = failure
 		}
 	}
-	if full && selectedMissing > 0 {
-		archived := make([]Flow, 0, selectedMissing)
-		unavailable := 0
-		present := make(map[string]struct{}, len(flows))
-		for i := range flows {
-			present[flows[i].ID] = struct{}{}
-		}
-		for _, id := range s.flowIDs {
-			if s.flowClients[id] != client {
-				continue
-			}
-			if _, ok := present[id]; ok {
-				continue
-			}
-			var flow Flow
-			b, readErr := os.ReadFile(filepath.Join(s.archiveDir, "flow_"+id+".json"))
-			if s.archiveDir == "" || readErr != nil || json.Unmarshal(b, &flow) != nil || flow.ID != id || flow.ClientAddress != client {
-				unavailable++
-				continue
-			}
-			archived = append(archived, flow)
-		}
-		flows = append(archived, flows...)
-		missing = unavailable + unassigned
-		if unavailable > 0 {
-			archiveError = "scoped evicted flow archive unavailable or invalid"
-		}
-	}
 	failures, unassignedFailures := s.interceptionSnapshotForClient(client)
 	droppedFailures := unassignedFailures
 	return map[string]any{
-		"flows": flows, "inflight": s.inflightByClient[client], "droppedFlows": missing,
+		"flows": flows, "inflight": s.inflightByClient[client], "droppedFlows": unassigned,
 		"scenarioId": func() string {
 			if scoped := s.clientScenarios[client]; scoped != "" {
 				return scoped
 			}
 			return s.scene.ID
 		}(), "archiveError": archiveError,
-		"observedRequestsComplete": full && missing == 0 && archiveError == "" && droppedFailures == 0,
+		"observedRequestsComplete": full && unassigned == 0 && archiveError == "" && droppedFailures == 0,
 		"interceptionFailures":     failures, "droppedInterceptionFailures": droppedFailures,
 		"clientAddress": client, "unattributedFlows": unassigned,
 	}, nil
 }
 
-// SnapshotFull uses one lock boundary for membership and body state. Archive
-// reads outside this boundary can otherwise include requests newer than /flows.
+// SnapshotFull freezes all retained requests and their bodies under one lock.
 func (s *Service) SnapshotFull() map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	flows := make([]Flow, 0, len(s.flowIDs))
-	missing := 0
-	archiveError := s.archiveError
-	for _, id := range s.flowIDs[:s.dropped] {
-		var f Flow
-		b, err := os.ReadFile(filepath.Join(s.archiveDir, "flow_"+id+".json"))
-		if s.archiveDir == "" || err != nil || json.Unmarshal(b, &f) != nil || f.ID != id {
-			missing++
-			archiveError = "evicted flow archive unavailable or invalid"
-			continue
-		}
-		flows = append(flows, f)
-	}
-	b, _ := json.Marshal(s.flows)
-	var live []Flow
-	json.Unmarshal(b, &live)
-	flows = append(flows, live...)
-	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": missing, "scenarioId": s.scene.ID, "archiveError": archiveError, "observedRequestsComplete": missing == 0 && archiveError == "", "interceptionFailures": s.interceptionSnapshot(), "droppedInterceptionFailures": s.droppedInterceptionFailures}
+	flows := cloneFlows(s.flows, "")
+	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": 0, "scenarioId": s.scene.ID, "archiveError": s.archiveError, "observedRequestsComplete": s.archiveError == "", "interceptionFailures": s.interceptionSnapshot(), "droppedInterceptionFailures": s.droppedInterceptionFailures}
 }
 
 func JSONEqual(a, b json.RawMessage) bool {
@@ -927,8 +838,8 @@ func JSONEqual(a, b json.RawMessage) bool {
 	return reflect.DeepEqual(x, y)
 }
 
-// SetArchive is called before the proxy listener starts. All flows are persisted,
-// including those evicted from the bounded live view. Bodies retain explicit limits.
+// SetArchive enables persistence before the proxy listener starts. Request count
+// is unbounded in memory with or without an archive; bodies retain explicit limits.
 func (s *Service) SetArchive(dir string) error {
 	if dir == "" {
 		return nil

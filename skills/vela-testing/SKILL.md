@@ -76,7 +76,7 @@ give every platform Project the same host/port and explicit authorization:
 when the Apps cannot send proxy authentication. A configured token is always
 required, including allowed peers. Each Project has its own exact
 `networkRoute.clientIp`, contained in its declared allowlist. Vela shares only equal rules, Schema and Profile,
-then filters Flow, in-flight counts, evictions and TLS failures by the actual TCP
+then filters Flow, in-flight counts, completeness and TLS failures by the actual TCP
 peer. Never reuse one client IP for two active runs or treat another device's
 request as evidence. Without `clientIp`, a fixed listener remains single-run.
 For HarmonyOS set `HDC_HOME` to the selected DevEco SDK's

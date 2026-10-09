@@ -257,51 +257,75 @@ func TestIdenticalSchemaLoadDoesNotMutateInflightRegistry(t *testing.T) {
 	}
 }
 
-func TestFullArchiveSurvivesLiveWindowEviction(t *testing.T) {
-	s, client := testService(t)
-	dir := t.TempDir()
-	if err := s.SetArchive(dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Activate(Scene{ProfileID: "core", ID: "capture", Rules: []Rule{{ID: "r", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"ok":true}`), Status: 200}}}); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 270; i++ {
-		res, err := client.Get(fmt.Sprintf("http://fixture.invalid/items?index=%d", i))
-		if err != nil {
-			t.Fatal(err)
-		}
-		io.Copy(io.Discard, res.Body)
-		res.Body.Close()
-	}
-	snap := s.Snapshot()
-	if snap["droppedFlows"].(int) != 14 {
-		t.Fatal(snap["droppedFlows"])
-	}
-	files, err := os.ReadDir(dir)
-	if err != nil || len(files) != 270 {
-		t.Fatalf("archive lost requests: %d %v", len(files), err)
-	}
-	for _, file := range files {
-		b, err := os.ReadFile(filepath.Join(dir, file.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var f Flow
-		if json.Unmarshal(b, &f) != nil || !f.Complete || f.ScenarioID != "capture" {
-			t.Fatalf("incomplete archive %s", file.Name())
-		}
-	}
-	full := s.SnapshotFull()
-	if full["droppedFlows"].(int) != 0 || !full["observedRequestsComplete"].(bool) || len(full["flows"].([]Flow)) != 270 {
-		t.Fatal("full snapshot must retain every request after eviction")
-	}
-	if err := os.Remove(filepath.Join(dir, "flow_"+s.flowIDs[0]+".json")); err != nil {
-		t.Fatal(err)
-	}
-	full = s.SnapshotFull()
-	if full["droppedFlows"].(int) != 1 || full["observedRequestsComplete"].(bool) {
-		t.Fatal("missing archived request must not pass completeness")
+func TestSnapshotsRetainAllProxyRequests(t *testing.T) {
+	for _, archive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("archive=%t", archive), func(t *testing.T) {
+			s, client := testService(t)
+			dir := t.TempDir()
+			if archive {
+				if err := s.SetArchive(dir); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.Activate(Scene{ProfileID: "core", ID: "capture", Rules: []Rule{{ID: "r", Host: "fixture.invalid", Path: "/items", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"ok":true}`), Status: 200}}}); err != nil {
+				t.Fatal(err)
+			}
+			for peer, scene := range map[string]string{"127.0.0.1": "capture", "192.168.1.7": "other-device"} {
+				if err := s.SetClientScenario(peer, scene); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const requests = 600
+			for i := 0; i < requests; i++ {
+				res, err := client.Get(fmt.Sprintf("http://fixture.invalid/items?index=%d", i))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, readErr := io.Copy(io.Discard, res.Body)
+				_ = res.Body.Close()
+				if readErr != nil || res.StatusCode != http.StatusOK {
+					t.Fatalf("request %d failed: status=%d error=%v", i, res.StatusCode, readErr)
+				}
+			}
+			full := s.SnapshotFull()
+			scoped, err := s.SnapshotForClient("127.0.0.1", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, snapshot := range []map[string]any{s.Snapshot(), full, scoped} {
+				flows := snapshot["flows"].([]Flow)
+				if len(flows) != requests || snapshot["droppedFlows"] != 0 || snapshot["inflight"] != 0 || snapshot["archiveError"] != "" {
+					t.Fatalf("snapshot lost requests: count=%d dropped=%v inflight=%v archiveError=%v", len(flows), snapshot["droppedFlows"], snapshot["inflight"], snapshot["archiveError"])
+				}
+				ids := make(map[string]bool, requests)
+				for i, flow := range flows {
+					if flow.URL != fmt.Sprintf("http://fixture.invalid/items?index=%d", i) || !flow.Complete || !flow.RequestComplete || flow.ClientAddress != "127.0.0.1" || flow.ScenarioID != "capture" || ids[flow.ID] {
+						t.Fatalf("request %d was lost, duplicated or reassigned", i)
+					}
+					ids[flow.ID] = true
+				}
+			}
+			other, err := s.SnapshotForClient("192.168.1.7", true)
+			if err != nil || len(other["flows"].([]Flow)) != 0 || !other["observedRequestsComplete"].(bool) || !scoped["observedRequestsComplete"].(bool) || !full["observedRequestsComplete"].(bool) {
+				t.Fatal("request volume changed completeness or device isolation")
+			}
+			if archive {
+				files, err := os.ReadDir(dir)
+				if err != nil || len(files) != requests {
+					t.Fatalf("archive lost requests: %d %v", len(files), err)
+				}
+				for _, file := range files {
+					b, err := os.ReadFile(filepath.Join(dir, file.Name()))
+					if err != nil {
+						t.Fatal(err)
+					}
+					var flow Flow
+					if json.Unmarshal(b, &flow) != nil || !flow.Complete || flow.ScenarioID != "capture" {
+						t.Fatalf("incomplete archive %s", file.Name())
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -342,10 +366,7 @@ func TestScopedSnapshotSeparatesConcurrentDevicePeers(t *testing.T) {
 		{ID: "ios", ScenarioID: "ios-scenario", ClientAddress: "192.168.1.7", Complete: true},
 		{ID: "unattributed", ScenarioID: "shared-scene", ClientAddress: "192.168.1.8", Complete: true},
 	}
-	s.flowIDs = []string{"android-old-1", "android-old-2", "android", "ios", "unattributed"}
-	s.flowClients = map[string]string{"android-old-1": "192.168.1.13", "android-old-2": "192.168.1.13", "android": "192.168.1.13", "ios": "192.168.1.7", "unattributed": "192.168.1.8"}
 	s.inflightByClient = map[string]int{"192.168.1.7": 1}
-	s.droppedByClient = map[string]int{"192.168.1.13": 2}
 	s.clientScenarios = map[string]string{"192.168.1.13": "android-scenario", "192.168.1.7": "ios-scenario"}
 	s.knownClients = map[string]bool{"192.168.1.13": true, "192.168.1.7": true}
 	s.interceptionFailures = []InterceptionFailure{
@@ -360,7 +381,7 @@ func TestScopedSnapshotSeparatesConcurrentDevicePeers(t *testing.T) {
 	}
 	androidFlows := android["flows"].([]Flow)
 	androidFailures := android["interceptionFailures"].([]InterceptionFailure)
-	if len(androidFlows) != 1 || androidFlows[0].ID != "android" || android["scenarioId"].(string) != "android-scenario" || android["inflight"].(int) != 0 || android["droppedFlows"].(int) != 3 || android["unattributedFlows"].(int) != 1 || len(androidFailures) != 1 || androidFailures[0].ID != "android-failure" {
+	if len(androidFlows) != 1 || androidFlows[0].ID != "android" || android["scenarioId"].(string) != "android-scenario" || android["inflight"].(int) != 0 || android["droppedFlows"].(int) != 1 || android["unattributedFlows"].(int) != 1 || android["observedRequestsComplete"].(bool) || len(androidFailures) != 1 || androidFailures[0].ID != "android-failure" {
 		t.Fatalf("android scope mixed peers: %#v", android)
 	}
 
@@ -447,7 +468,7 @@ func TestScopeRegistrationResetsItsPriorUnregisteredTraffic(t *testing.T) {
 	}
 	after, _ := s.SnapshotForClient(other, true)
 	if !after["observedRequestsComplete"].(bool) || after["unattributedFlows"] != 0 || after["droppedInterceptionFailures"] != 0 || after["archiveError"] != "" {
-		t.Fatalf("first registration retained prior evictions or failures: %#v", after)
+		t.Fatalf("first registration retained prior flows or failures: %#v", after)
 	}
 }
 

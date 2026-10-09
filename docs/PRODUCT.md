@@ -129,11 +129,16 @@ networkRoute: {
 
 规则、strict hosts、Schema 和 Profile 相同的 Scenario 共用一个 Network
 Runtime；各平台仍保留自己的 Scenario ID。Go 采集层以 `net/http` 提供的真实
-TCP peer 绑定 client scope，不信任 Forwarded Header。Flow、in-flight、淘汰计数
+TCP peer 绑定 client scope，不信任 Forwarded Header。Flow、in-flight、完整性状态
 和 TLS 握手失败在源头按 scope 分开，case 再建立自己的时间基线。重复 client IP、
 不同 Mock 内容抢占同一端口、运行中修改 scope、设备 IP 漂移、无法归属的 Flow 或握手失败都会拒绝或令
 网络证据不完整，不能把另一台设备的 click 算入当前报告。省略 `clientIp` 时仍是
 单运行独占 listener；两个独占运行不能绑定同一固定端口。
+
+网络请求记录不设条数上限，也不自动淘汰旧 Flow；是否开启磁盘归档不影响
+内存快照保留全部请求。只有显式切换 Scenario、重置对应 client scope 或结束
+Worker 才会清除其记录。请求与响应的单条 body 采集预算独立于记录条数，
+超出 body 预算仍明确标记截断；在途、归属未知和采集失败也继续如实报告。
 
 代码套件还必须给出并发 worker 和每个平台自己的 Scenario：
 
