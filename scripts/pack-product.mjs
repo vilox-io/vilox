@@ -99,6 +99,7 @@ export async function prepareDesktop(stage,archives,{environment=process.env}={}
  if(stage.profile==='core'&&await lstat(path.join(stage.product,'node_modules/@vela/profile-bilibili')).then(()=>true,()=>false))throw Error('Core Desktop unexpectedly installed the Bilibili profile');
 }
 export async function desktopBuilderArgs(stage,output,{root=productRoot,production=false}={}){
+ await exec('swift',['scripts/build-icon.swift'],{cwd:root,timeout:60000,maxBuffer:1024*1024});
  const electron=JSON.parse(await readFile(path.join(root,'node_modules/electron/package.json'),'utf8'));
  return [path.join(root,'node_modules/electron-builder/out/cli/cli.js'),'--projectDir',stage.product,'--config',path.join(root,production?'electron-builder.release.cjs':'electron-builder.yml'),'--mac','--dir','--publish','never','-c.electronVersion='+electron.version,'-c.electronDist='+path.join(root,'node_modules/electron/dist'),'-c.mac.icon='+path.join(root,'assets/Vela.icns'),'-c.directories.output='+path.resolve(output),...(production?['-c.extends='+path.join(root,'electron-builder.yml'),'-c.mac.entitlements='+path.join(root,'assets/entitlements.mac.plist'),'-c.mac.entitlementsInherit='+path.join(root,'assets/entitlements.mac.plist')]:[])];
 }
