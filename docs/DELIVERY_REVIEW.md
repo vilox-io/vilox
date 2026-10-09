@@ -54,7 +54,7 @@ Device / Wright / Product 分层保留：Device 提供原生控制、观察与�
 2. 现有持久 8899 服务仍保留旧 Worker。根核实当前电脑 `en0=192.168.1.11`，Android `.7`、鸿蒙 `.6`；iPhone 当前 LAN IP 未核实，不猜历史值。旧 allowedClients 和旧 binary 与最终产品不同，不能借用它宣称最终同版本网络验收已通过。[待审查升级方案](../output/release-1.0.1/cmp-final-preparation-bj4pvujr/pending-proxy-upgrade.json)明确保留 CA、8899、5 条 Mock、schema/scenario 摘要，只正常重启自有代理及更新三台当前 peer；目前未执行。最终共享 Mock、设备隔离与 CMP Search 复验仍未完成。
 3. [插件源更新](../output/release-1.0.1/plugin/source-update.json)及正常 `codex plugin add vela@vela --json` 安装已完成。持有人授权的[旧 workspace 重启回执](../output/release-1.0.1/checks/authorized-mcp-restart.json)确认只对旧 PID 25503 发送 SIGTERM、正常退出；随后已安装插件原始命令连接原 `~/.vela`，MCP／产品均 1.0.1，5 个项目和 clean0 状态保留，验证实例正常关闭，8899 原 PID／规则未变。当前聊天旧连接仍需 Codex 重新加载，不能将新进程握手冒充当前连接刷新。
 
-图标按使用者最新选择改为赛博漫画 **V 字标志**，由 `gpt-image-2` 生成、主线程查看后替换 [Skill/Plugin 图标源](../skills/vela-testing/assets/vela-icon.png)，并走正常插件安装流程。[图标替换回执](../output/release-1.0.1/plugin/icon-update.json)保留 prompt、生成路径与摘要；原生 App 产物保持验收时身份。
+图标按使用者最终选择改为 **C 涂鸦版 V 字标志**，由 `gpt-image-2` 生成、主线程查看后替换 [Skill/Plugin 图标源](../skills/vela-testing/assets/vela-icon.png)，并走正常插件安装流程。[图标替换回执](../output/release-1.0.1/plugin/icon-update.json)保留 prompt、生成路径与摘要；原生 App 产物保持验收时身份。
 这里是**本地候选与可核查验收**，没有推送、公开发布、Developer ID 公证或全面替代竞品的成绩声明。版本提交结果保存在进度/提交回执；所有失败、未知和需要用户操作的门槛保留。
 
 ## 0. 先前版本的实施结果与交付验收
