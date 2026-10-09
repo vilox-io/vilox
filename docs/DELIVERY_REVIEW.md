@@ -34,6 +34,12 @@ Device / Wright / Product 分层保留：Device 提供原生控制、观察与�
 
 [15 轮真实获取/释放](../output/release-1.0.1/available-journey/reacquire-ClTrzQ/acceptance.json)每轮重开 Demo、稳定定位、一次 tap 对应一次完成，并确认 session/active/pending/recovery 全零。[3 轮预览 idle 恢复](../output/release-1.0.1/available-journey/preview-qXuSk3/acceptance.json)确认过期后新 streamId 能取得新帧、pause 清空像素与事件、关闭后清理零。Core zip 的[完成解压后启动核验](../output/release-1.0.1/desktop/core-zmnp3f/roundtrip-final.json)5/5 通过；最初在解压仍运行时启动产生的 EACCES 是测试编排错误，原[失败记录](../output/release-1.0.1/desktop/core-zmnp3f/roundtrip.json)保留，未改产品或解压出的文件权限来放行。
 
+### 最新完整 Desktop 用户旅程
+
+[最终 Core Desktop GUI](../output/release-1.0.1/desktop/full-gui-ecrQ6R/acceptance.json)通过：实际界面新建项目；在明确 iOS 模拟器上选择语义元素、填写、提交并添加独立文本断言；关闭当前 owner；重启 App 后重开项目与相同录制；从界面取消已保存用例并等待收束；再次从界面运行；选择通过报告、导出证据包并独立校验；正常退出后 owner 文件消失。console/page errors 0。它补齐了最新 UI 录制入口证据，不冒充 Android/iPhone/Harmony 最新三真机或业务验收。[首轮脚本失败](../output/release-1.0.1/desktop/full-gui-vjrsaM/acceptance.json)保留：脚本在异步断言尚未反映到生成代码时检查，后续以“生成代码出现明确 expect”作为可观察完成条件原流程重跑通过，未修改产品或成功条件。
+
+当前 iPhone [启动复核](../output/release-1.0.1/iphone-resume-uTJKhQ/acceptance.json)及原生日志再次确认 Developer App Certificate 未信任；配对/Developer Mode/有线连接并不证明 Runner 可启动，清理状态全零。[Claude 走现有系统代理的复核](../output/release-1.0.1/checks/claude-system-proxy-resume.log)仍在 TLS 握手失败，未通过不安全 TLS 或更换供应商放行。
+
 ### 剩余的明确门槛
 
 1. vivo 安装页要求系统身份认证。Demo 的[安装请求](../output/release-1.0.1/checks/android-demo-install.log)仍等待人工完成，Helper 37 尚未在该真机安装；不绕过安装器、PIN 或系统确认。
@@ -340,14 +346,16 @@ A/B 中无写入冲突的工作可并行；C 依赖预算和事件合同；D 依
 
 | 目标 | 当前状态 | 所需闭环 |
 | --- | --- | --- |
-| 使用者本地使用 | 1.0.1 的部分入口已有实际通过证据，最终原生安装与同版本复验仍在进行 | 当前结果及阻塞见开头收尾状态；先前 F01—F13 和三真机成功记录保留于第 0 节，不代替最新版本证明。 |
-| 本地交付验收 | 尚未完成 1.0.1 的最终关闭审计 | 当前组件安装、完整值与容量修复的复验、消费者重检和最终主线程复核必须闭环；不承诺模型每次成功或任意环境等价。 |
+| 使用者本地使用 | 最终代码 358/358、可用 iOS 模拟器旅程、CLI/MCP、仓库外消费和两种 Desktop 候选已有实际通过证据；最新三真机安装与复验仍待明确门槛解除 | 当前结果及阻塞见开头收尾状态；当前 Core Desktop 的[完整 GUI 旅程](../output/release-1.0.1/desktop/full-gui-ecrQ6R/acceptance.json)已补验通过。先前三真机和业务成功记录不代替最终版本证明。 |
+| 本地交付验收 | 最终代码及上下游主线程复核、仓库外消费者与本地提交已完成；全范围交付验收尚未关闭 | 完整候选 GUI 已补验通过；最终同 runtime 的三真机 Demo/共享 Mock/CMP Search 广告点击计费业务、GPT/Claude 正反场景及正常插件刷新重连仍须闭环；人工安装、证书信任、USB 和供应商 TLS 门槛不能降为可选验收。 |
 | 公开源码 | 当前 NOTICE 与 Helper 来源说明已统一；特定公开发行仍需核对 | 当前源码、私有 Git 历史、业务材料与第三方许可分别确认；说明一致不等于全部分发权利已获确认。 |
 | 正式二进制分发 | 未取得正式发行就绪证明 | 初审未具备 Developer ID、公证和 Android 发行签名配置的完整证明；本轮候选包通过不替代正式发行签名/公证验证，也不是本地 UI 测试的先决条件。 |
 
 本轮最终许可门禁检查通过：598 个锁定依赖条目、14 个明确版本例外、2 个未安装且不适用于本机的 optional 条目跳过、8 个固定来源文件哈希通过。它证明项目许可策略的元数据检查通过，不证明全部来源权利或实际分发义务已经满足。
 
-当前来源说明见 [根 NOTICE](../NOTICE)、[Helper PROVENANCE](../android-helper/PROVENANCE.md)、[Device NOTICE](../packages/device/NOTICE)。根 NOTICE 已按 revision 36 的当前替换边界与 ARTEMIS/WDA 保留来源统一，另明确私有历史权利不在该当前快照声明之内。初审发现的表述冲突保留在第 2、4 节，不再当成当前未修事实。
+最终构建、消费者与复核结果见开头的当前证据表及[提交回执](../output/release-1.0.1/commit.json)。这些已完成项不再列为在途工作；最新三真机、真实业务和模型验收仍按第 9 节的完整完成条件执行。
+
+当前来源说明见 [根 NOTICE](../NOTICE)、[Helper PROVENANCE](../android-helper/PROVENANCE.md)、[Device NOTICE](../packages/device/NOTICE)。其中 revision 36 记录的是完整替换早期服务与值归一实现的历史节点；本次当前采集器为 **revision 37**，字段容量适配见[采集器来源说明](../agents/android/PROVENANCE.md)。ARTEMIS/WDA 保留来源和私有历史权利边界继续适用；初审表述冲突保留在第 2、4 节，不作为当前未修事实。
 
 当前 Appium remote debugger 包版本为 17.5.8，安装包 repository 指向 `appium/appium-ios` 的 `packages/remote-debugger`。npm 名称保留 `appium-remote-debugger` 不等于继续使用已迁出的独立仓库开发分支。
 
