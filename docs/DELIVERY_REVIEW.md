@@ -46,7 +46,7 @@ Device / Wright / Product 分层保留：Device 提供原生控制、观察与�
 2. iPhone 开发者 App 证书信任/验证阻止 WDA 启动。正确 Runner 是 `dev.vela.WebDriverAgentRunner.xctrunner`，profile 已核对有效至 **2026-10-11**；不能归因于七天权限已过期。最新签名产物仍需持有人确认信任后复验。
 3. Claude provider b 的 `llmapi.bilibili.co` 当前 TLS transport 未连通，恢复后才能取得本版本真实 Claude 结果。
 4. 鸿蒙在最终轮从 USB Online 变 Offline；复用此前明确授权重启同一 DevEco HDC 后仍 [无法枚举目标](../output/release-1.0.1/checks/final-hdc-inventory.log)，需持有人重连并解锁。不是 native 代码通过证明。
-5. [插件源更新](../output/release-1.0.1/plugin/source-update.json)已同步 1.0.1 与当前 skill；本线程已加载的 Codex cache 1.0.0 和已有 workspace owner未手动改写/强停，需按正常插件刷新、服务重连流程使用新版本。
+5. [插件源更新](../output/release-1.0.1/plugin/source-update.json)已同步 1.0.1 与当前 skill；已通过正常 `codex plugin add vela@vela --json` 安装并由 CLI 读回 [1.0.1 缓存](../output/release-1.0.1/plugin/installed-update.json)，Skill/icon/reference 与源逐字节一致，用户配置顶层内容未变化。当前会话已加载的 1.0.0 工具和旧 workspace owner不会因此热重载；[官方插件流程](https://developers.openai.com/codex/plugins)要求新会话使用新插件。旧 owner仍需正常退出/重连，未强停它或手改旧缓存。
 
 这里是**本地候选与可核查验收**，没有推送、公开发布、Developer ID 公证或全面替代竞品的成绩声明。版本提交结果保存在进度/提交回执；所有失败、未知和需要用户操作的门槛保留。
 
@@ -347,7 +347,7 @@ A/B 中无写入冲突的工作可并行；C 依赖预算和事件合同；D 依
 | 目标 | 当前状态 | 所需闭环 |
 | --- | --- | --- |
 | 使用者本地使用 | 最终代码 358/358、可用 iOS 模拟器旅程、CLI/MCP、仓库外消费和两种 Desktop 候选已有实际通过证据；最新三真机安装与复验仍待明确门槛解除 | 当前结果及阻塞见开头收尾状态；当前 Core Desktop 的[完整 GUI 旅程](../output/release-1.0.1/desktop/full-gui-ecrQ6R/acceptance.json)已补验通过。先前三真机和业务成功记录不代替最终版本证明。 |
-| 本地交付验收 | 最终代码及上下游主线程复核、仓库外消费者与本地提交已完成；全范围交付验收尚未关闭 | 完整候选 GUI 已补验通过；最终同 runtime 的三真机 Demo/共享 Mock/CMP Search 广告点击计费业务、GPT/Claude 正反场景及正常插件刷新重连仍须闭环；人工安装、证书信任、USB 和供应商 TLS 门槛不能降为可选验收。 |
+| 本地交付验收 | 最终代码及上下游主线程复核、仓库外消费者与本地提交已完成；全范围交付验收尚未关闭 | 完整候选 GUI 已补验通过；最终同 runtime 的三真机 Demo/共享 Mock/CMP Search 广告点击计费业务、GPT/Claude 正反场景及新会话插件加载/旧 owner正常重连仍须闭环；人工安装、证书信任、USB 和供应商 TLS 门槛不能降为可选验收。 |
 | 公开源码 | 当前 NOTICE 与 Helper 来源说明已统一；特定公开发行仍需核对 | 当前源码、私有 Git 历史、业务材料与第三方许可分别确认；说明一致不等于全部分发权利已获确认。 |
 | 正式二进制分发 | 未取得正式发行就绪证明 | 初审未具备 Developer ID、公证和 Android 发行签名配置的完整证明；本轮候选包通过不替代正式发行签名/公证验证，也不是本地 UI 测试的先决条件。 |
 
