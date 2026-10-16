@@ -24,7 +24,7 @@ export const DiagnosticRequestSchema=z.discriminatedUnion('operation',[
  z.object({operation:z.literal('crashes.detail'),deviceId:z.string().min(1),appId,since:timestamp,until:timestamp,id:z.string().regex(/^[a-f0-9]{64}$/)}).strict().refine(value=>Date.parse(value.until)>=Date.parse(value.since),'Crash time window is reversed'),
 ]);
 export type DiagnosticRequest=z.infer<typeof DiagnosticRequestSchema>;
-const shellFor=(device:Device,driver:Driver)=>(args:string[],timeout=10000)=>device.platform==='android'?requireAndroidTransport(driver).shell(args,timeout).then(String):harmonyShell(device.id,args,timeout);
+const shellFor=(device:Device,driver:Driver)=>(args:string[],timeout=10000)=>device.platform==='android'?requireAndroidTransport(driver).shell(args,timeout).then(String):harmonyShell(device.id,args,timeout,device.connection);
 
 export function parseLinuxPerfStat(raw:string){const fields=raw.slice(raw.lastIndexOf(')')+1).trim().split(/\s+/);if(!/^\d+$/.test(fields[11]??'')||!/^\d+$/.test(fields[12]??'')||!/^\d+$/.test(fields[19]??''))throw new ActionRejectedError('Native process counters are incomplete');return{ticks:Number(fields[11])+Number(fields[12]),start:fields[19]!};}
 export function parseProcMemory(raw:string){const rss=[...raw.matchAll(/^VmRSS:\s+(\d+)\s+kB\s*$/gm)],peak=[...raw.matchAll(/^VmHWM:\s+(\d+)\s+kB\s*$/gm)];if(rss.length!==1)throw new ActionRejectedError('Native resident memory is missing or ambiguous');return{rssKb:Number(rss[0]![1]),...(peak.length===1?{peakRssKb:Number(peak[0]![1])}:{})};}
@@ -80,7 +80,7 @@ async function applePerf(device:Device,driver:Driver,request:Extract<DiagnosticR
   if(request.metric==='cpu'){const cpu=async()=>{const raw=(await exec('ps',['-p',String(identity.pid),'-o','time='],{timeout:10000})).stdout.trim(),m=/^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/.exec(raw);if(!m)throw new ActionRejectedError('Simulator CPU clock is incomplete');return{raw,seconds:Number(m[1]??0)*86400+Number(m[2]??0)*3600+Number(m[3])*60+Number(m[4])};},before=await cpu(),begin=performance.now();await pause(request.durationMs,undefined,{signal});const after=await cpu(),durationMs=performance.now()-begin;if(after.seconds<before.seconds)throw new ActionRejectedError('Simulator CPU process clock changed');metrics={cpuPercent:100000*(after.seconds-before.seconds)/durationMs,durationMs};native=JSON.stringify({identity,start:before,end:after,durationMs});method='simulator-host-ps-cpu-window';}
  }else{
   if(request.metric!=='memory')throw new UnsupportedDeviceOperation('Physical iOS CPU requires a separate Time Profiler contract');
-  const directory=await mkdtemp(path.join(os.tmpdir(),'vela-perf-')),trace=path.join(directory,'sample.trace'),exported=path.join(directory,'sample.xml');
+  const directory=await mkdtemp(path.join(os.tmpdir(),'vilox-perf-')),trace=path.join(directory,'sample.trace'),exported=path.join(directory,'sample.xml');
   try{
    await captureLogProcess('xcrun',['xctrace','record','--device',device.id,'--template','Activity Monitor','--time-limit',`${Math.max(3,request.durationMs/1000)}s`,'--attach',String(identity.pid),'--output',trace],AppLogRequest.parse({captureId:'perf_'+crypto.randomUUID().replaceAll('-',''),timeoutMs:120000,maxBytes:1024*1024}),signal,ownership);
    await exec('xcrun',['xctrace','export','--input',trace,'--xpath','/trace-toc/run/data/table[@schema="activity-monitor-process-live"]','--output',exported],{timeout:30000,maxBuffer:1024*1024});
@@ -102,11 +102,44 @@ export function parseAndroidExitRecords(raw:string,appId:string,since:number,unt
 }
 export function parseIpsCrash(raw:string,expectedApp:string){
  const newline=raw.indexOf('\n');if(newline<0)throw new ActionRejectedError('IPS crash document is incomplete');
- const header=JSON.parse(raw.slice(0,newline)),body=JSON.parse(raw.slice(newline+1)),bundle=body.bundleInfo?.CFBundleIdentifier??header.bundleID;
+ const header=JSON.parse(raw.slice(0,newline));
+ if(header.bundleID&&header.bundleID!==expectedApp)return undefined;
+ const content=raw.slice(newline+1).trim();
+ if(!content.startsWith('{')){
+  const identifier=/^Identifier:\s*(\S+)\s*$/m.exec(content)?.[1],bundle=identifier??header.bundleID;
+  if(header.bundleID&&identifier&&header.bundleID!==identifier)throw new ActionRejectedError('IPS bundle identities conflict');
+  if(bundle&&bundle!==expectedApp)return undefined;
+  if(bundle!==expectedApp)throw new ActionRejectedError('Text IPS report has no verifiable App identity');
+  const process=/^Process:\s*(.*?)\s*\[(\d+)\]\s*$/m.exec(content),filename=/^Path:\s*(.+)$/m.exec(content)?.[1]?.trim(),reason=/^Exception Type:\s*(.+)$/m.exec(content)?.[1]?.trim();
+  const nativeDate=(field:string)=>{const value=new RegExp('^'+field+':\\s*(.+)$','m').exec(content)?.[1]?.trim();return value?Date.parse(value):NaN;},at=nativeDate('Date/Time'),started=nativeDate('Launch Time'),pid=Number(process?.[2]);
+  if(!filename||!reason||!Number.isSafeInteger(pid)||pid<=0||!Number.isFinite(at)||!Number.isFinite(started)||started>at)throw new ActionRejectedError('Text IPS App, process, launch time or exception identity is incomplete');
+  return{id:sha(raw),pid,process:filename,processStart:new Date(started).toISOString(),timestamp:new Date(at).toISOString(),reason,method:'ios-crash-reporter-text',native:{sha256:sha(raw),data:raw}};
+ }
+ const body=JSON.parse(content),bundle=body.bundleInfo?.CFBundleIdentifier??header.bundleID;
  if(header.bundleID&&body.bundleInfo?.CFBundleIdentifier&&header.bundleID!==body.bundleInfo.CFBundleIdentifier)throw new ActionRejectedError('IPS bundle identities conflict');
  if(bundle!==expectedApp)return undefined;
  const at=Date.parse(body.captureTime??header.timestamp),started=Date.parse(body.procLaunch);if(!Number.isFinite(at)||!Number.isFinite(started)||started>at||!Number.isSafeInteger(body.pid)||body.pid<=0||typeof body.procPath!=='string'||!body.exception?.type)throw new ActionRejectedError('IPS App, process, launch time or exception identity is incomplete');
  return{id:sha(raw),pid:body.pid,process:body.procPath,processStart:new Date(started).toISOString(),timestamp:new Date(at).toISOString(),reason:String(body.exception.type),method:'ios-ips-crash-report',native:{sha256:sha(raw),data:raw}};
+}
+
+/** Runtime fatal logs are evidence of a fatal exception, not proof of process exit. */
+export function parseAndroidCrashLog(raw:string,appId:string,since:number,until:number){
+ const blocks=new Map<number,{pid:number;at:number;lines:string[];messages:string[]}>(),records:any[]=[];
+ const finish=(block:{pid:number;at:number;lines:string[];messages:string[]})=>{
+  const process=block.messages.map(message=>/^Process:\s*(\S+),\s*PID:\s*(\d+)\s*$/.exec(message)).find(Boolean);
+  if(!process||Number(process[2])!==block.pid||(process[1]!==appId&&!process[1]!.startsWith(appId+':'))||block.at<since||block.at>until)return;
+  const native=block.lines.join('\n'),reason=block.messages.find(message=>message&&!message.startsWith('FATAL EXCEPTION:')&&!message.startsWith('Process:')&&!message.startsWith('at '))??block.messages[0]!;
+  records.push({id:sha(native),pid:block.pid,process:process[1],timestamp:new Date(block.at).toISOString(),kind:'fatal-exception',processExitConfirmed:false,reason,method:'android-logcat-crash-buffer',native:{sha256:sha(native),data:native}});
+ };
+ for(const line of raw.split(/\r?\n/)){
+  const entry=/^\s*(\d{10,}(?:\.\d+)?)\s+(\d+)\s+\d+\s+[A-Z]\s+AndroidRuntime:\s*(.*)$/.exec(line);if(!entry)continue;
+  const at=Number(entry[1])*1000,pid=Number(entry[2]),message=entry[3]!;
+  if(!Number.isFinite(at)||!Number.isSafeInteger(pid)||pid<=0)throw new ActionRejectedError('Native Android crash log identity is invalid');
+  if(message.startsWith('FATAL EXCEPTION:')){const previous=blocks.get(pid);if(previous)finish(previous);blocks.set(pid,{pid,at,lines:[],messages:[]});}
+  const block=blocks.get(pid);if(block){block.lines.push(line);block.messages.push(message);}
+ }
+ for(const block of blocks.values())finish(block);
+ return records;
 }
 export function parseHarmonyFaultlog(raw:string,expectedApp:string,zone:string){
  const process=/^Process name:\s*(\S+)\s*$/m.exec(raw)?.[1];if(process!==expectedApp&&!process?.startsWith(expectedApp+':'))return undefined;
@@ -119,10 +152,17 @@ async function crashInventory(device:Device,driver:Driver,request:Extract<Diagno
  let records:any[],source:string,clock:Record<string,unknown>={windowBasis:'native-utc',recordedTimestamps:'native-utc',hostOffsetVerified:false};const startedAt=new Date().toISOString();
  if(device.platform==='android'){
   const shell=shellFor(device,driver),clockStart=Date.now(),sample=(await shell(['date','+%s%3N%z'])).trim(),clockEnd=Date.now(),match=/^(\d{13,})([+-]\d{4})$/.exec(sample);if(!match||clockEnd-clockStart>2000)throw new ActionRejectedError('Android crash millisecond clock calibration is unavailable');
-  const offset=Number(match[1])-(clockStart+clockEnd)/2,zone=match[2]!.slice(0,3)+':'+match[2]!.slice(3),raw=await shell(['dumpsys','activity','exit-info',request.appId]);records=parseAndroidExitRecords(raw,request.appId,Date.parse(request.since)+offset,Date.parse(request.until)+offset,zone);source='android-application-exit-info';clock={windowBasis:'host-utc-calibrated-to-device',recordedTimestamps:'device-utc',hostOffsetVerified:true,offsetMs:offset,uncertaintyMs:(clockEnd-clockStart)/2+1,hostSampleStart:new Date(clockStart).toISOString(),hostSampleEnd:new Date(clockEnd).toISOString()};
+  const offset=Number(match[1])-(clockStart+clockEnd)/2,zone=match[2]!.slice(0,3)+':'+match[2]!.slice(3),since=Date.parse(request.since)+offset,until=Date.parse(request.until)+offset;
+  records=[];source='android-native-crash-evidence';const sources:{source:string;available:boolean;error?:string}[]=[];
+  for(const [name,read] of [
+   ['android-application-exit-info',async()=>parseAndroidExitRecords(await shell(['dumpsys','activity','exit-info',request.appId]),request.appId,since,until,zone)],
+   ['android-logcat-crash-buffer',async()=>parseAndroidCrashLog(await shell(['logcat','-b','crash','-d','-v','epoch','AndroidRuntime:E','*:S']),request.appId,since,until)],
+  ] as const){signal?.throwIfAborted();try{records.push(...await read());sources.push({source:name,available:true});}catch(error){sources.push({source:name,available:false,error:error instanceof Error?error.message:String(error)});}}
+  if(sources.every(item=>!item.available))throw new ActionRejectedError('Native Android crash sources unavailable: '+sources.map(item=>item.error).join('; '));
+  clock={windowBasis:'host-utc-calibrated-to-device',recordedTimestamps:'device-utc',hostOffsetVerified:true,sources,offsetMs:offset,uncertaintyMs:(clockEnd-clockStart)/2+1,hostSampleStart:new Date(clockStart).toISOString(),hostSampleEnd:new Date(clockEnd).toISOString()};
  }else if(device.platform==='ios'){
   const apps=(await installedApplications(device,driver)).filter(app=>app.appId===request.appId);if(apps.length!==1||!apps[0]!.path)throw new ActionRejectedError('Crash inventory requires an installed App path');
-  const directory=await mkdtemp(path.join(os.tmpdir(),'vela-crashes-'));records=[];source=device.kind==='physical'?'coredevice-system-crash-logs':'simulator-ips-crash-logs';
+  const directory=await mkdtemp(path.join(os.tmpdir(),'vilox-crashes-'));records=[];source=device.kind==='physical'?'coredevice-system-crash-logs':'simulator-ips-crash-logs';
   try{
    const local=path.join(os.homedir(),'Library/Logs/DiagnosticReports');
    const files=device.kind==='physical'?(await appleJson(['device','info','files','--device',device.id,'--domain-type','systemCrashLogs'])).files:(await readdir(local)).map(name=>({relativePath:name,resources:{isDirectory:false,isSymbolicLink:false,isReadable:true}}));

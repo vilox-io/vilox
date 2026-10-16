@@ -1,4 +1,4 @@
-import {mkdir,open,readFile,readdir,unlink,rename} from 'node:fs/promises';
+import {mkdir,open,readFile,readdir,unlink,rename,link} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {z} from 'zod';
@@ -8,7 +8,7 @@ export interface LeaseWorkspace {file(...parts:string[]):string}
 
 const OwnerSchema=z.object({token:z.string().regex(/^lock_[a-f0-9]{16}$/),pid:z.number().int().positive(),deviceId:z.string().min(1),workspace:z.string().min(1),sessionId:z.string().regex(/^session_[a-f0-9]{16}$/).optional()}).strict();
 export type DeviceLockOwner=z.infer<typeof OwnerSchema>;
-const lockRoot=()=>process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks');
+const lockRoot=()=>process.env.VILOX_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vilox','device-locks');
 export function processExited(pid:number){try{process.kill(pid,0);return false;}catch(error:any){return error.code==='ESRCH';}}
 
 // Shared by the device runtime and test host. All callers use the same machine-wide lease.
@@ -29,8 +29,14 @@ export class DeviceLock {
     this.filename=this.options.globalOnly||this.options.kind==='mutex'?path.join(lockRoot(),bytesHash(Buffer.from(deviceId))+'.json'):store.file('locks',bytesHash(Buffer.from(deviceId))+'.json');
     await mkdir(path.dirname(this.filename),{recursive:true,mode:0o700});
     try{
-      const file=await open(this.filename,'wx',0o600);this.localOwned=true;
-      try{await file.writeFile(JSON.stringify({token:this.token,pid:process.pid,deviceId,workspace:path.resolve(store.file()),sessionId}));await file.sync();}finally{await file.close();}
+      // Publish only a complete, synced identity. A worker exiting between
+      // create and write must not leave an unreadable machine-wide lease.
+      const temporary=this.filename+'.'+this.token+'.acquire';
+      const file=await open(temporary,'wx',0o600);
+      try{
+        await file.writeFile(JSON.stringify({token:this.token,pid:process.pid,deviceId,workspace:path.resolve(store.file()),sessionId}));await file.sync();
+        await link(temporary,this.filename);this.localOwned=true;
+      }finally{await file.close();await unlink(temporary);}
     }
     catch(error:any){
       if(error.code!=='EEXIST')throw error;
@@ -53,6 +59,10 @@ export class DeviceLock {
     }
   }
   /** Inventory only. A dead PID is a recovery candidate, never permission to release. */
+  static async readOwner(deviceId:string):Promise<DeviceLockOwner|undefined>{
+    try{const owner=OwnerSchema.parse(JSON.parse(await readFile(path.join(lockRoot(),bytesHash(Buffer.from(deviceId))+'.json'),'utf8')));if(owner.deviceId!==deviceId)throw Error('Device lease identity differs');return owner;}
+    catch(error:any){if(error.code==='ENOENT')return;throw error;}
+  }
   static async pending(store:LeaseWorkspace){
     let names:string[];try{names=await readdir(lockRoot());}catch(error:any){if(error.code==='ENOENT')return[];throw error;}
     const result:{id:string;deviceId?:string;ownerPid?:number;sessionId?:string;canRecover:boolean;reason:string}[]=[];

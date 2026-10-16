@@ -11,10 +11,10 @@ const JSON5 = require('json5');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sourceProject = path.join(root, 'harmony-demo');
 const {values} = parseArgs({options: {device: {type: 'string'}, install: {type: 'boolean'}, 'signing-project': {type: 'string'}, 'bundle-id': {type: 'string'}}});
-const hvigor = process.env.VELA_HVIGOR_PATH ?? '/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw';
+const hvigor = process.env.VILOX_HVIGOR_PATH ?? '/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw';
 const sdk = process.env.DEVECO_SDK_HOME ?? '/Applications/DevEco-Studio.app/Contents/sdk';
 let project = sourceProject;
-let bundleId = 'dev.vela.demo';
+let bundleId = 'dev.vilox.demo';
 if (values['signing-project']) {
   const signingProject = path.resolve(values['signing-project']);
   const target = path.join(root, 'outputs', 'harmony-demo-signed', 'source');

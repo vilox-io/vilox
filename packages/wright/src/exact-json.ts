@@ -1,5 +1,5 @@
 /** Internal transport tag. Restored to a JSON number by the network boundary. */
-export const exactNumberKey='__vela_exact_json_number__';
+export const exactNumberKey='__vilox_exact_json_number__';
 const numberToken=/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 export function exactNumberLiteral(value:unknown):string|undefined{
  if(!value||typeof value!=='object')return undefined;
@@ -12,7 +12,7 @@ export function exactNumberLiteral(value:unknown):string|undefined{
 export function parseExactJSON(text:string,allowMarkers=true):any{
  return JSON.parse(text,(_key:string,value:unknown,...extra:unknown[])=>{
   if(value&&typeof value==='object'&&Object.hasOwn(value,exactNumberKey)){
-   if(!allowMarkers)throw Error('JSON contains a reserved Vela number marker');
+   if(!allowMarkers)throw Error('JSON contains a reserved Vilox number marker');
    exactNumberLiteral(value);
   }
   if(typeof value==='number'&&(!Number.isFinite(value)||Math.abs(value)>Number.MAX_SAFE_INTEGER)){

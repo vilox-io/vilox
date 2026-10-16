@@ -1,4 +1,6 @@
-# Vela 开发与验证
+# Vilox 开发与验证
+
+> 品牌更名说明：以下带日期的既有验收来自更名前的产物，原始证据未改写；文中的当前名称不能作为更名后包、签名或运行身份已验证的证明。更名后的验证单独记录。
 
 当前实施、失败记录、补验与交付边界统一见 [DELIVERY_REVIEW.md](DELIVERY_REVIEW.md)。
 带日期的既有章节保留原始成功、失败和 runtime 记录，不能套用于当前修改。
@@ -13,7 +15,7 @@
 
 按以下顺序关闭，使用独立验收工作空间并保留失败输出：
 
-1. 冻结最终源码，核对 Helper 37 的[生成来源元数据](../bin/vela-helper.json)与 Demo 10000 的[构建日志](../output/release-1.0.1/checks/android-demo10000-build.log)。`python3 scripts/build-helper.py` 和 `python3 scripts/build-helper.py --demo` 是权威生成路径；不得手改 APK、来源 hash 或第三方原始 pin。主机 collector 常量与 Helper revision 必须一致，旧组件不会作为兼容路径执行。
+1. 冻结最终源码，核对 Helper 37 的[生成来源元数据](../bin/vilox-helper.json)与 Demo 10000 的[构建日志](../output/release-1.0.1/checks/android-demo10000-build.log)。`python3 scripts/build-helper.py` 和 `python3 scripts/build-helper.py --demo` 是权威生成路径；不得手改 APK、来源 hash 或第三方原始 pin。主机 collector 常量与 Helper revision 必须一致，旧组件不会作为兼容路径执行。
 2. 配对完整值通道修复后，使用[WDA 构建器](../scripts/build-ios-wda.mjs)分别重建 physical/simulator，再执行 staging 校验。[此前两端构建记录](../output/release-1.0.1/checks/wda-physical-build.log)和[模拟器记录](../output/release-1.0.1/checks/wda-simulator-build.log)不能代替新通道产物；不要因取值失败改用截断前缀或空占位。
 3. 普通同签名安装只能在系统允许时完成。vivo 安装正被系统身份认证阻止；iPhone 正需开发者 App 证书信任。保持失败状态，等待用户处理，不绕过 PIN、安装器或证书信任。当前 profile 到 2026-10-11 有效，不能把信任错误解释为账号期限已到。
 4. 在实际安装产物上复验完整 10000 UTF-16 值、全部后缀、清空、已确认输入后的失败分类和无前缀重放。保留[原始长输入失败](../output/release-1.0.1/long-input/run-4VDt7R/acceptance.json)与[后续失败轮](../output/release-1.0.1/long-input/run-rBsMXw/acceptance.json)，不可修改旧 verdict 或把分次结果合成全绿。
@@ -24,7 +26,7 @@
 
 ## 环境
 
-- Node.js 22.18 或更高版本（用于直接加载 `vela.config.ts` 与 `*.vela.ts`）；
+- Node.js 22.18 或更高版本（用于直接加载 `vilox.config.ts` 与 `*.vilox.ts`）；
 - Go（构建 `network/`）；
 - Android SDK、JDK、Python 3；
 - Xcode、XcodeGen 和可用开发团队（iOS 真机 WDA/Demo）；
@@ -39,7 +41,7 @@ export PATH="$HDC_HOME:$PATH"
 "$HDC_HOME/hdc" -v
 ```
 
-Vela 读取 `HDC_HOME/hdc`；未设置时查找 `PATH`，macOS 最后检查标准 DevEco 安装位置。
+Vilox 读取 `HDC_HOME/hdc`；未设置时查找 `PATH`，macOS 最后检查标准 DevEco 安装位置。
 不要混用用户目录下其他 Huawei/OpenHarmony SDK 的 HDC。
 
 ## 构建顺序
@@ -67,27 +69,27 @@ npm run benchmark:locator
 npm run benchmark:device -- --target android=DEVICE --target ios=DEVICE --target harmony=DEVICE --app-id APP_ID --rounds 10 --output report.json
 ```
 
-`npm test` 只保留当前关键合同测试；vendored WDA 和上游依赖测试不计入 Vela 第一方数量。新增测试应覆盖跨层合同、失败语义或真实回归，不复制实现细节。
+`npm test` 只保留当前关键合同测试；vendored WDA 和上游依赖测试不计入 Vilox 第一方数量。新增测试应覆盖跨层合同、失败语义或真实回归，不复制实现细节。
 
-设备 benchmark 必须固定 host、Vela build identity、App 安装身份、设备/OS、采集选项和 warm-up 规则。各平台分别报告 cold start、hot observation p50/p95 和 cleanup；它不是模型任务成功率，也不能与不同硬件或不同 App build 的数字直接比较。
+设备 benchmark 必须固定 host、Vilox build identity、App 安装身份、设备/OS、采集选项和 warm-up 规则。各平台分别报告 cold start、hot observation p50/p95 和 cleanup；它不是模型任务成功率，也不能与不同硬件或不同 App build 的数字直接比较。
 
 ## CLI 与 MCP 验收
 
 ```sh
-node dist/cli.js profiles --home /tmp/vela-acceptance
-node dist/cli.js doctor --home /tmp/vela-acceptance
+node dist/cli.js profiles --home /tmp/vilox-acceptance
+node dist/cli.js doctor --home /tmp/vilox-acceptance
 ```
 
 MCP 启动后读取当前 `tools/list`，并至少验证：
 
-- `vela_profiles` 只返回已安装的业务 Profile；Wright Core 不作为 Profile 返回；
-- `vela_test` 通过同一 runner、Service 和 Device 执行 `.vela.ts`；
-- `vela_inspect` 生成不含临时 `elementId` 的稳定 Locator 代码；
-- `vela_plan` 可冻结显式用例；
-- `vela_explore` 只接受配置了模型的项目；
-- `vela_freeze` 拒绝空、失败或未清理的探索；
-- `vela_run` 使用同一 Service 与 Wright 执行引擎；
-- `vela_state` 返回 run/suite/exploration 活动 ID，`vela_cancel` 停止后续派发并等待原生清理；
+- `vilox_profiles` 只返回已安装的业务 Profile；Wright Core 不作为 Profile 返回；
+- `vilox_test` 通过同一 runner、Service 和 Device 执行 `.vilox.ts`；
+- `vilox_inspect` 生成不含临时 `elementId` 的稳定 Locator 代码；
+- `vilox_plan` 可冻结显式用例；
+- `vilox_explore` 只接受配置了模型的项目；
+- `vilox_freeze` 拒绝空、失败或未清理的探索；
+- `vilox_run` 使用同一 Service 与 Wright 执行引擎；
+- `vilox_state` 返回 run/suite/exploration 活动 ID，`vilox_cancel` 停止后续派发并等待原生清理；
 - 代码 fixture 清理失败时报告 `codeCleanup: failed`，不得因设备已释放而重试。
 
 离线探索验收可注入脚本模型，验证动作 Guard 与 Freeze 合同，不需要外部模型凭据。本地 HTTP Responses 测试覆盖真实 SDK 序列化、图像输入和复核格式；它不证明模型识别正确。配置模型后的在线推理应作为单独证据报告。
@@ -96,21 +98,21 @@ MCP 启动后读取当前 `tools/list`，并至少验证：
 
 ## 三端 Demo
 
-Android、iOS、HarmonyOS Demo 都使用 `dev.vela.demo`，界面和能力一致：文本输入与实时回显、提交与结果回读、点击计数、12 行滚动列表。
+Android、iOS、HarmonyOS Demo 都使用 `dev.vilox.demo`，界面和能力一致：文本输入与实时回显、提交与结果回读、点击计数、12 行滚动列表。
 
 当前三端统一验收包含输入提交、文本替换与清空、按键/键盘/前台读取、Locator 裁图、计数器、末项滚动定位、80 行嵌套双列列表、横向往返、拖动、幂等勾选、后台恢复及原生确认弹窗；Android/iOS 另外验收双指缩放，Harmony 验收键盘收起；取消验收需让三个目标都到达观察断言屏障，再取消 suite，检查 fixture 与设备清理后重跑。三个 Demo 均提供显式代理输入、HTTP 请求与 UI 回读。录像应解码检查媒体帧和时间戳，不能只检查文件存在。
 
 稳定语义标识：
 
-- `vela-title`
-- `vela-subtitle`
-- `vela-input`
-- `vela-echo`
-- `vela-submit`
-- `vela-submitted`
-- `vela-counter`
-- `vela-list`
-- `vela-row-0` 至 `vela-row-11`
+- `vilox-title`
+- `vilox-subtitle`
+- `vilox-input`
+- `vilox-echo`
+- `vilox-submit`
+- `vilox-submitted`
+- `vilox-counter`
+- `vilox-list`
+- `vilox-row-0` 至 `vilox-row-11`
 
 构建：
 
@@ -152,12 +154,12 @@ npm run test:network
 git diff --check
 ```
 
-第一条应无结果。最终 diff 也不能新增旧 Vela 合同、迁移器或第二运行时。
+第一条应无结果。最终 diff 也不能新增旧 Vilox 合同、迁移器或第二运行时。
 
 ## 公开发布门槛
 
-ARTEMIS、WebDriverAgent 和 scrcpy 的固定来源、许可证、哈希与 Vela 改动说明
-纳入仓库和 staging 校验。Android collector revision 36 完成公开 Android API 对原服务的替换；当前 revision 37 在此基础上要求完整输入长度意图与原生字段容量准入。当前实现见 [Helper 来源说明](../android-helper/PROVENANCE.md)及 [NativeInput](../android-helper/src/dev/vela/helper/NativeInput.java)。
+ARTEMIS、WebDriverAgent 和 scrcpy 的固定来源、许可证、哈希与 Vilox 改动说明
+纳入仓库和 staging 校验。Android collector revision 36 完成公开 Android API 对原服务的替换；当前 revision 37 在此基础上要求完整输入长度意图与原生字段容量准入。当前实现见 [Helper 来源说明](../android-helper/PROVENANCE.md)及 [NativeInput](../android-helper/src/dev/vilox/helper/NativeInput.java)。
 分发包不包含 Git 历史、开发 keystore 或真机私有签名产物。历史源码仍保留在原
 Git 仓库中；当前实现替换不代表对历史仓库作出权利认证。公开二进制仍需发行签名，
 本地开发签名与验收成功不能替代签名和公证。
@@ -166,13 +168,13 @@ Git 仓库中；当前实现替换不代表对历史仓库作出权利认证。�
 ## 当前底座验收入口
 
 ```sh
-vela device capabilities --device DEVICE_ID
-vela device apps --device DEVICE_ID
-vela device execute --file operation.json
-vela report REPORT_ID --trace
-vela report REPORT_ID --output ./new-evidence-directory
-vela verify-report ./new-evidence-directory
-vela evaluate --file vela-results/report.json --expectations benchmark.json
+vilox device capabilities --device DEVICE_ID
+vilox device apps --device DEVICE_ID
+vilox device execute --file operation.json
+vilox report REPORT_ID --trace
+vilox report REPORT_ID --output ./new-evidence-directory
+vilox verify-report ./new-evidence-directory
+vilox evaluate --file vilox-results/report.json --expectations benchmark.json
 npm run generate:report-schema
 ```
 
@@ -180,17 +182,17 @@ npm run generate:report-schema
 
 UI-TARS/AutoGLM 动作协议和 Qwen/Doubao 视觉协议是已实现的可选扩展；声明坐标与请求合同不等于已验过真实专用模型。当前基础验收使用用户配置的 GPT/Claude，专用模型不是必需依赖。
 
-iOS 原生产物的构建清单需声明 `authenticated-loopback-mjpeg`，模拟器和真机产物分别重建；不能用旧原生包配合新的流认证合同。模拟器 shutdown 回执丢失时，`vela cleanup` 只有在宿主资源已确认关闭、保存的 XCTest 启动参数/令牌/端口吻合、且完整 launchctl 清单证明该 runner 未运行时才释放租约。读取失败或 runner 仍在时继续保留设备占用，真机不使用这项模拟器证明。
+iOS 原生产物的构建清单需声明 `authenticated-loopback-mjpeg`，模拟器和真机产物分别重建；不能用旧原生包配合新的流认证合同。模拟器 shutdown 回执丢失时，`vilox cleanup` 只有在宿主资源已确认关闭、保存的 XCTest 启动参数/令牌/端口吻合、且完整 launchctl 清单证明该 runner 未运行时才释放租约。读取失败或 runner 仍在时继续保留设备占用，真机不使用这项模拟器证明。
 
-对明确连接的 iOS 模拟器执行 `npm run test:ios-frames -- --device SIMULATOR_UDID --app-id dev.vela.demo --output evidence.json`，可重复核验缺失/错误令牌、分段请求头、连续新帧以及关闭后的进程记录。该验收只操作显式选中的模拟器，失败保留工作空间和结果，不清除未解决的资源归属。
+对明确连接的 iOS 模拟器执行 `npm run test:ios-frames -- --device SIMULATOR_UDID --app-id dev.vilox.demo --output evidence.json`，可重复核验缺失/错误令牌、分段请求头、连续新帧以及关闭后的进程记录。该验收只操作显式选中的模拟器，失败保留工作空间和结果，不清除未解决的资源归属。
 
-系统操作示例：`{"operation":"logs.read","deviceId":"emulator-5560","appId":"dev.vela.demo","options":{"seconds":5}}`。可用性必须查看 operation catalog；不要从平台名称推断所有能力可用。
+系统操作示例：`{"operation":"logs.read","deviceId":"emulator-5560","appId":"dev.vilox.demo","options":{"seconds":5}}`。可用性必须查看 operation catalog；不要从平台名称推断所有能力可用。
 
 2026-10-04 历史实施与三端证据保存在 `output/implementation-20261004/`；该目录是本地验收输出，不是公开发行内容。上游对比固定版本见 `output/competitive-review-20261004/`。当时未完成的 Helper 来源替换已在下文“独立交付与真实模型验收”完成，当前来源见 `android-helper/PROVENANCE.md`。
 
 ## 历史三端完整验收（2026-10-05）
 
-安装当前三端 `dev.vela.demo` 后，用一个命令执行整条产品链：
+安装当前三端 `dev.vilox.demo` 后，用一个命令执行整条产品链：
 
 ```sh
 npm run test:device -- \
@@ -229,7 +231,7 @@ App 身份不再以版本号冒充内容证明：Android 校验全部安装 APK/
 
 `test.skip(title, reason)` 和 `test.only(title, body)` 是收集期选择；CI 设置 `forbidOnly:true`。CLI list 显示选择标记，跳过项进入各 reporter 的 skipped 统计，不算 passed。
 
-Android split 安装通过公共操作提交：`{"operation":"apps.install","deviceId":"DEVICE_ID","path":"base.apk","splits":["split_config.arm64_v8a.apk"]}`。文件集合在派发前验证；不同平台安装产物不能混用。`apps.foreground` 返回当前原生 App 身份。系统和手势的可用性、输入 schema 与条件都通过 `vela device capabilities` 读取。
+Android split 安装通过公共操作提交：`{"operation":"apps.install","deviceId":"DEVICE_ID","path":"base.apk","splits":["split_config.arm64_v8a.apk"]}`。文件集合在派发前验证；不同平台安装产物不能混用。`apps.foreground` 返回当前原生 App 身份。系统和手势的可用性、输入 schema 与条件都通过 `vilox device capabilities` 读取。
 
 `npm run test:packages` 默认把 Device/Wright/Workbench 三个 Core 包打成临时 tarball，在仓库外安装并检验公开导入和 CLI；不发布。显式 `-- --profile bilibili` 才选择四包及匹配 Network 扩展。2026-10-05 的旧四包检查使用本机离线缓存，原记录只证明该次消费合同；当前空缓存 Core 证据见本文开头，不能把两轮安装条件混写。
 
@@ -324,7 +326,7 @@ node scripts/test-platforms.mjs --kind physical \
   --output output/physical-acceptance --long
 ```
 
-先准备三端 `dev.vela.demo`、对应当前宿主版本的 Android Helper 与已签名 WDA。iOS Demo 声明局域网用途；真机网络脚本经 CoreDevice 将短期随机代理凭据写入 Demo 私有缓存，App 启动时读取后删除。请求认证头不会通过 UI 输入，代理在捕获前验证并移除认证头；结束后核对缓存删除、证据中无凭据和资源清理。既有配置不被覆盖。该流程只属于开发 Demo，业务 App 的接入和证书信任仍须明确配置。
+先准备三端 `dev.vilox.demo`、对应当前宿主版本的 Android Helper 与已签名 WDA。iOS Demo 声明局域网用途；真机网络脚本经 CoreDevice 将短期随机代理凭据写入 Demo 私有缓存，App 启动时读取后删除。请求认证头不会通过 UI 输入，代理在捕获前验证并移除认证头；结束后核对缓存删除、证据中无凭据和资源清理。既有配置不被覆盖。该流程只属于开发 Demo，业务 App 的接入和证书信任仍须明确配置。
 
 verification 按设备操作目录执行剪贴板用例；iOS 真机/Harmony 的未支持能力单独记录，并验证明确拒绝，不能算作成功读写。截图基线仍冻结，Android 触摸显示设置、剪贴板和权限测试保留原值并在结束后回读恢复。
 
@@ -339,7 +341,7 @@ verification 按设备操作目录执行剪贴板用例；iOS 真机/Harmony 的
 
 ### 三真机验收结果（2026-10-06）
 
-本轮同时选择 vivo V2183A / Android 16、iPhone 12 / iOS 26.1、ALN-AL80 / HarmonyOS 6.1.1.120，使用统一 `dev.vela.demo`。证据根为 `output/physical-acceptance-20261006/`。
+本轮同时选择 vivo V2183A / Android 16、iPhone 12 / iOS 26.1、ALN-AL80 / HarmonyOS 6.1.1.120，使用统一 `dev.vilox.demo`。证据根为 `output/physical-acceptance-20261006/`。
 
 主 UI 完成 36/36 后，Android 在等待其他平台结束时自动锁屏，原总入口 `platforms-delivery/run-gYEuaE/platforms.json` 仍保留 failed。用户解锁后只续跑剩余环节；`continued-delivery/run-2ACoDw/platforms.json` 的四阶段通过，其 resumeOf 指向原失败入口，UI 文件标记 continuedPhasesOnly，不冒充一次完整入口通过。
 
@@ -362,7 +364,7 @@ grounding/watch 使用显式 scripted fixture，不证明真实模型准确率�
 
 ### 独立交付与真实模型验收（2026-10-06）
 
-本轮以 `a7333ba6` 为基线，使用上述三台真机与统一 Demo，替换 Helper 服务实现并补齐原生媒体、iOS 剪贴板和独立 PB 导入。当前源码和分发包不寻找内部工具安装目录，不加载旧测试项目或其 protoc/Python 模块。Helper 36 的生命周期、观察、目标复核和输入来自 Vela 的公开 Android API 实现；保留授权明确的 ARTEMIS 采集器。来源记录见 `android-helper/PROVENANCE.md` 和 Device NOTICE；旧 Git 历史未重写。
+本轮以 `a7333ba6` 为基线，使用上述三台真机与统一 Demo，替换 Helper 服务实现并补齐原生媒体、iOS 剪贴板和独立 PB 导入。当前源码和分发包不寻找内部工具安装目录，不加载旧测试项目或其 protoc/Python 模块。Helper 36 的生命周期、观察、目标复核和输入来自 Vilox 的公开 Android API 实现；保留授权明确的 ARTEMIS 采集器。来源记录见 `android-helper/PROVENANCE.md` 和 Device NOTICE；旧 Git 历史未重写。
 
 | 验收范围 | 结果及证据 |
 | --- | --- |
@@ -372,11 +374,11 @@ grounding/watch 使用显式 scripted fixture，不证明真实模型准确率�
 | 真实模型智能 | `output/closure-real-intelligence/run-Gr4Nk0/intelligence.json`：OpenAI Responses / gpt-6.1-sol / high；四任务 × 三真机，12/12 与预声明 truth 一致；9 正例通过、3 错误期望正确失败，误通过/误失败/无法判定均为 0；无测试重试，agent cache off |
 | 模型用量 | 同评测：161217 ms、37 次调用、408228 input tokens / 4185 output tokens；未配置价格，不计算费用。`ground-truth.json` 在运行前生成；规划提交、视觉点击、结构化查询、独立正反检查均使用真实供应商响应，代码断言验证最终 Demo 状态 |
 | 无缓存独立安装 | `output/closure-package-install-delivery.json`：四个 tgz 在仓库外、空 npm 缓存、显式公开 registry 安装；公开导入与 CLI 测试收集通过；拒绝签名凭据、真机 Runner 和 output 进入包。仍是当前 Mac 上的验证，不等于另一台全新机器 |
-| 实际桌面包 | `build/desktop/mac-arm64/Vela.app`；`output/closure-desktop-package-final.json` 的五项检查通过；实际 GUI 空工作区启动、报告空页、三端真实模型报告、类别筛选、反例断言及截图关联通过，均正常退出；`output/closure-desktop-gui.json`。macOS arm64 未签名开发包 |
-| PB 独立编译 | Go 回归验证 Vela 编译完整导入图，冻结后删除源文件仍可解析 transitive/Any，拒绝覆盖目标；`output/closure-network-delivery.log`。`protocol.local-bapis` 必须显式给出干净 bapis 的 sourceRoot；所提供调研目录缺少完整 bapis 子模块，因此未声称实际业务全量导入通过 |
+| 实际桌面包 | `build/desktop/mac-arm64/Vilox.app`；`output/closure-desktop-package-final.json` 的五项检查通过；实际 GUI 空工作区启动、报告空页、三端真实模型报告、类别筛选、反例断言及截图关联通过，均正常退出；`output/closure-desktop-gui.json`。macOS arm64 未签名开发包 |
+| PB 独立编译 | Go 回归验证 Vilox 编译完整导入图，冻结后删除源文件仍可解析 transitive/Any，拒绝覆盖目标；`output/closure-network-delivery.log`。`protocol.local-bapis` 必须显式给出干净 bapis 的 sourceRoot；所提供调研目录缺少完整 bapis 子模块，因此未声称实际业务全量导入通过 |
 | 合同与构建 | Node 关键合同 144/144、最后模型合同 13/13、TS/Web/网络构建及 Go 检查通过；`output/closure-contracts-delivery-2.log`、`closure-model-contracts-final.log`、`closure-build-final.log`、`closure-network-delivery.log`；441 锁定依赖及 8 固定来源文件检查通过，见 `closure-licenses-final.log` |
 
-真实模型评测的 runtime 为 `0a94fc10426f8985da8adc7a6d0d68ecdba87108dea43eac95b6691a6194333b`。之后仅让 Android 解码器使用已有 `VELA_FFMPEG_PATH` 显式配置；最终原生端口与桌面构建包含该更改，原生验收 runtime 为 `bade143dafa74c7c460e422b3bab0897d9fcd274a3dad62e1985d8dea40fad38`。模型评测不冒充修改后同一次运行，规划/actor/reviewer 代码在最终原生复验期间未改动。凭据仅从配置的 apiKeyEnv 提供，产品不会发现其他工具的账号配置。
+真实模型评测的 runtime 为 `0a94fc10426f8985da8adc7a6d0d68ecdba87108dea43eac95b6691a6194333b`。之后仅让 Android 解码器使用已有 `VILOX_FFMPEG_PATH` 显式配置；最终原生端口与桌面构建包含该更改，原生验收 runtime 为 `bade143dafa74c7c460e422b3bab0897d9fcd274a3dad62e1985d8dea40fad38`。模型评测不冒充修改后同一次运行，规划/actor/reviewer 代码在最终原生复验期间未改动。凭据仅从配置的 apiKeyEnv 提供，产品不会发现其他工具的账号配置。
 
 原始失败保留：真实模型 `run-9i8khQ` 的错误凭据/准备问题、`run-IRoSgL` 的 JSON mode 输入要求、`run-XrBLq1` 的单帧检查点试图证明过去动作。后两项已分别修复 transport 输入及规划合同，再得到上述 12 项正确判定。原生 `run-ZwkEhi` 的音频元数据解析导致宿主退出；修复 audio-only 元数据及提前观察流异常后正常通过。该崩溃产生的三个旧租约只在用户授权并保留失败及不完整 Driver 清理凭据后释放，见 `output/closure-native-ports-physical/run-ZwkEhi/operator-release.json`；不伪造旧会话 cleanup complete。最终 `run-keVIU2` 的 Android 锁屏两项仍保留 inconclusive，用户解锁后的 `run-qxCzCe` 才是完整 5/5。
 
@@ -402,7 +404,7 @@ grounding/watch 使用显式 scripted fixture，不证明真实模型准确率�
 | 原生能力 | 7/7；三端连续帧来源、Android 设备播放 PCM、iPhone 显式前台剪贴板读取/原 App 恢复、鸿蒙声明权限只读回读、iPhone 显式重启 stdout；`physical-native-capture-barrier-reviewed/run-Ser5NO/acceptance.json` |
 | UI 与真实协议 | 三真机 3/3；真实 HTTP Mock 命中、响应字段、请求数=1 和 UI 回读同时成立；iPhone 一次性缓存凭据已删除且未进入证据；`physical-network-capture-barrier-reviewed/run-AgDP9X/network.json`、`proxy-cleanup.json` |
 | 独立安装 | 四个 tgz 在仓库外、空 npm 缓存、公开 registry 安装；公开导入、CLI 收集/服务启动、启动后原生资源解析、包内 iPhone 构建源码与 Harmony prepare 通过；`packages-capture-barrier-reviewed.json`。最终归档与 SHA-256 为 `delivery-reviewed-packages.json` / `delivery-reviewed-packages/` |
-| 实际桌面交付 | `desktop-capture-barrier-reviewed/mac-arm64/Vela.app` 的五项包验收通过；实际 GUI 显示本轮三平台报告与反例截图，前一失败工作区的不确定结果及类别筛选也已核验，两次均正常退出；`desktop-capture-barrier-reviewed.json`、`desktop-real-gui-final.json`、`desktop-real-gui-reviewed.json`。桌面 runtime 与上述设备 runtime 完全一致 |
+| 实际桌面交付 | `desktop-capture-barrier-reviewed/mac-arm64/Vilox.app` 的五项包验收通过；实际 GUI 显示本轮三平台报告与反例截图，前一失败工作区的不确定结果及类别筛选也已核验，两次均正常退出；`desktop-capture-barrier-reviewed.json`、`desktop-real-gui-final.json`、`desktop-real-gui-reviewed.json`。桌面 runtime 与上述设备 runtime 完全一致 |
 | 构建与合同 | TS/全部包编译通过、关键合同 116/116；`build-capture-barrier-reviewed.log`、`contracts-capture-barrier-reviewed.log`。最终 14 个修改过的 MJS/CJS 语法及八个关键源码 hash 无漂移，见 `final-source-syntax.json`；441 依赖/8 固定来源检查保留于 `licenses-semantic-readiness.log` |
 
 真实模型复验发现过鸿蒙首张图像仍是启动画面、UI 树已进入表单的时序错误。
@@ -425,7 +427,7 @@ Beta 更新提示；后续提示消失，Demo 前台身份重新确认，见
 
 全部最终工作区 session 资源清空，原生进程/capture 关闭，三真机机器租约不存在，
 Android reverse 与 Harmony fport 清空，原外部 ADB forward
-`emulator-5560 tcp:19877 tcp:19820` 保留。临时 `dev.vela.helper` 已按此前授权卸载，
+`emulator-5560 tcp:19877 tcp:19820` 保留。临时 `dev.vilox.helper` 已按此前授权卸载，
 Demo 安装身份/数据保留，原 `/data/local/tmp/agent.so` SHA-256 仍为
 `950df1c67e0e611808c05a6f85589e93488278a5e4e20b6573665b247fe2da27`；回执为
 `helper-lifecycle/receipt.json`。全证据目录 42 个工作区的只读回读见
@@ -464,21 +466,21 @@ CLI 未提供的 pinch/旋转/剪贴板明确不可用。iPhone/Harmony 无强�
 构建步骤及每个产物哈希；开发包明确标记 `candidate-verified`。原生 Helper
 自身的版本独立于 npm 产品版本，清单读取实际 Android manifest，不硬编码为产品版本。
 
-正式签名配置为 `VELA_MAC_SIGN_IDENTITY`、`APPLE_KEYCHAIN_PROFILE`（可选
-`APPLE_KEYCHAIN`），以及 `VELA_ANDROID_RELEASE_KEYSTORE`、
-`VELA_ANDROID_RELEASE_ALIAS`、`VELA_ANDROID_STORE_PASSWORD`、
-`VELA_ANDROID_KEY_PASSWORD`。密码只以环境引用传给 apksigner，不写入参数、
+正式签名配置为 `VILOX_MAC_SIGN_IDENTITY`、`APPLE_KEYCHAIN_PROFILE`（可选
+`APPLE_KEYCHAIN`），以及 `VILOX_ANDROID_RELEASE_KEYSTORE`、
+`VILOX_ANDROID_RELEASE_ALIAS`、`VILOX_ANDROID_STORE_PASSWORD`、
+`VILOX_ANDROID_KEY_PASSWORD`。密码只以环境引用传给 apksigner，不写入参数、
 报告或发布包；脚本不创建发行密钥，也不导入未知证书。正式签名缺失不能
 退回开发签名，公证/Gatekeeper 失败不能标记交付完成。
 
-安装后的 `vela setup ios` 从 Device 包内的固定来源构建，在临时目录完成后
-才替换已有的 Vela 生成产物。目标的产品清单及字节必须仍匹配；不覆盖未知
-目录。默认真机输出为当前用户 `~/.vela/ios-wda/physical`，三个产品入口共用。
-默认 bundle base 固定为 `dev.vela.WebDriverAgentRunner`，避免同一产品因 Team
+安装后的 `vilox setup ios` 从 Device 包内的固定来源构建，在临时目录完成后
+才替换已有的 Vilox 生成产物。目标的产品清单及字节必须仍匹配；不覆盖未知
+目录。默认真机输出为当前用户 `~/.vilox/ios-wda/physical`，三个产品入口共用。
+默认 bundle base 固定为 `dev.vilox.WebDriverAgentRunner`，避免同一产品因 Team
 派生多个 Runner 和重复设备信任；只有调用方显式给出 `--bundle-id` 才改变身份。
 `--provision` 必须由调用方显式给出。模拟器重建可用
-`vela setup ios --simulator --output NEW_DIRECTORY`；后续执行需要显式设置
-该输出的 `VELA_IOS_WDA_ROOT`，不改动安装包本身。
+`vilox setup ios --simulator --output NEW_DIRECTORY`；后续执行需要显式设置
+该输出的 `VILOX_IOS_WDA_ROOT`，不改动安装包本身。
 
 ## 历史底座四项扩展验收（2026-10-07）
 
@@ -492,7 +494,7 @@ node scripts/test-foundation-devices.mjs \
   --model-config ./model.json --crash-demo
 ```
 
-`model.json` 使用公开 ModelConfig，并通过 `apiKeyEnv` 明确注入凭据；不传 `--model-config` 就不调用真实模型。`--crash-demo` 只对选定的 Android `dev.vela.demo` 触发预设崩溃。每轮 `output/foundation-devices/run-*/acceptance.json` 保存 runtime、设备、分阶段结果；同目录保存独立预声明的 ground truth、评测和完整运行报告。旧页面及禁用控件的拒绝、故意崩溃和错误视觉预期是反例；用预声明判定与未派发输入的证据验收，不能把所有反例要求成 passed。
+`model.json` 使用公开 ModelConfig，并通过 `apiKeyEnv` 明确注入凭据；不传 `--model-config` 就不调用真实模型。`--crash-demo` 只对选定的 Android `dev.vilox.demo` 触发预设崩溃。每轮 `output/foundation-devices/run-*/acceptance.json` 保存 runtime、设备、分阶段结果；同目录保存独立预声明的 ground truth、评测和完整运行报告。旧页面及禁用控件的拒绝、故意崩溃和错误视觉预期是反例；用预声明判定与未派发输入的证据验收，不能把所有反例要求成 passed。
 
 环境恢复使用显式 `--environment FILE`，文件格式为 `{"targets":[{"deviceId":"...","platform":"android","kind":"simulator","environment":{"fontScale":1.1}}]}`，逐台声明目标；清数据另需 `--reset-demo`。这两个验收仅接受模拟器，按 AGENTS.md 需先获得设置/清数据授权。脚本核对成功与故意失败后的精确恢复，不改真机亮屏策略。未授权前只运行受控传输和 Service 合同验证。
 
@@ -505,7 +507,7 @@ node scripts/test-foundation-devices.mjs \
 安装三端当前 Demo 后，启动同一 Service，真实连接 CLI/MCP 并行运行：
 
 ```sh
-VELA_HARMONY_WEBVIEW_PORT=9222 node scripts/test-device-host.mjs \
+VILOX_HARMONY_WEBVIEW_PORT=9222 node scripts/test-device-host.mjs \
   --target android=emulator-5560 \
   --target ios=C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4 \
   --target harmony=127.0.0.1:5555
@@ -532,7 +534,7 @@ VELA_HARMONY_WEBVIEW_PORT=9222 node scripts/test-device-host.mjs \
 
 供应商失败保留原件：`foundation-tools-real-model/run-7X72Hg` 的 401，以及 `run-G7VTui` 的 8 项 HTTP 502 无法判定。明确选择受影响场景后的补跑为 `foundation-tools-real-model-rerun/run-AunCY8`，9/9 判断正确；最后再对修复后的构建完成上表完整 15 项验收。没有删除失败，也没有把首次 7/15 改成成功。未提供模型价格，费用保持 null。
 
-收尾期间 Android 真机 `NAB0220331004941` 曾在线且已安装 Demo/Helper，但注册工具验收报 Helper response timeout，之后 ADB 只枚举到模拟器；失败及 cleanup complete 保留于 `foundation-tools-real-model-physical/run-uRHg7F`。iPhone Ha 能通过 CoreDevice 读取 Demo 安装信息，details 曾显示配对/局域网 tunnel，但 Vela 准入时仍为 offline，两次尝试未进入设备动作，见同目录 `run-tzcpUo` 与 `run-7lbRia`。不能仅凭配对或一次 App 清单读取宣称自动化通道可用，也不能把 Android 超时猜成助手版本问题。指定 DevEco HDC 只枚举到鸿蒙模拟器，本轮新增能力不沿用历史三真机成绩。未修改系统设置、重装真机助手、切换账号或制作发行包。该历史轮次未覆盖同条件竞品对照、专用模型效果、跨宿主 TLS 和新真机 DOM；后续证据见当前实施记录。云厂商接入已排除于当前产品范围。
+收尾期间 Android 真机 `NAB0220331004941` 曾在线且已安装 Demo/Helper，但注册工具验收报 Helper response timeout，之后 ADB 只枚举到模拟器；失败及 cleanup complete 保留于 `foundation-tools-real-model-physical/run-uRHg7F`。iPhone Ha 能通过 CoreDevice 读取 Demo 安装信息，details 曾显示配对/局域网 tunnel，但 Vilox 准入时仍为 offline，两次尝试未进入设备动作，见同目录 `run-tzcpUo` 与 `run-7lbRia`。不能仅凭配对或一次 App 清单读取宣称自动化通道可用，也不能把 Android 超时猜成助手版本问题。指定 DevEco HDC 只枚举到鸿蒙模拟器，本轮新增能力不沿用历史三真机成绩。未修改系统设置、重装真机助手、切换账号或制作发行包。该历史轮次未覆盖同条件竞品对照、专用模型效果、跨宿主 TLS 和新真机 DOM；后续证据见当前实施记录。云厂商接入已排除于当前产品范围。
 
 ### 1.0.1 最终执行与原生身份合同
 

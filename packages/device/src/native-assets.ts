@@ -6,7 +6,7 @@ import {lstat,open,readdir,realpath} from 'node:fs/promises';
 import {z} from 'zod';
 /** Shipped native resources resolve identically in npm consumers and Desktop. */
 export function nativeAssetsRoot(){
- if(process.env.VELA_DEVICE_ASSETS)return process.env.VELA_DEVICE_ASSETS;
+ if(process.env.VILOX_DEVICE_ASSETS)return process.env.VILOX_DEVICE_ASSETS;
  const packageRoot=fileURLToPath(new URL('../assets/',import.meta.url));
  const marker=path.sep+'app.asar'+path.sep,index=packageRoot.indexOf(marker);
  return index>=0?path.join(packageRoot.slice(0,index),'native-assets'):packageRoot;
@@ -14,9 +14,9 @@ export function nativeAssetsRoot(){
 export function nativeAsset(...parts:string[]){return path.join(nativeAssetsRoot(),...parts);}
 
 const assetPath=z.string().min(1).refine(value=>!path.posix.isAbsolute(value)&&!path.win32.isAbsolute(value)&&!/[\\:\u0000-\u001f\u007f]/.test(value)&&value.split('/').every(part=>part!==''&&part!=='.'&&part!=='..'&&!/[. ]$/.test(part)),'Native asset path must be canonical and relative');
-const inventorySchema=z.object({schema:z.literal(1),kind:z.literal('vela-native-assets'),files:z.array(z.object({path:assetPath,bytes:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),sha256:z.string().regex(/^[a-f0-9]{64}$/)}).strict()).min(1).max(50000)}).strict();
+const inventorySchema=z.object({schema:z.literal(1),kind:z.literal('vilox-native-assets'),files:z.array(z.object({path:assetPath,bytes:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),sha256:z.string().regex(/^[a-f0-9]{64}$/)}).strict()).min(1).max(50000)}).strict();
 interface AssetEntry {path:string;file:string;kind:'file'|'directory';stamp:string}
-export interface NativeAssetsIdentity {algorithm:'sha256';scope:'vela-native-assets';digest:string;files:number;bytes:number}
+export interface NativeAssetsIdentity {algorithm:'sha256';scope:'vilox-native-assets';digest:string;files:number;bytes:number}
 const stamp=(stat:BigIntStats)=>[stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs,stat.mode].join(':');
 
 /** Verify declared bytes and the complete regular-file set on every read. A manifest
@@ -76,6 +76,6 @@ export async function nativeAssetsIdentity(directory=nativeAssetsRoot()):Promise
   if(JSON.stringify(before)!==JSON.stringify(await inventory())||await realpath(directory)!==root)throw Error('Native asset inventory changed during byte verification');
   measured.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
   const bytes=measured.reduce((total,file)=>total+file.bytes,0);if(!Number.isSafeInteger(bytes))throw Error('Native asset total size is invalid');
-  return{algorithm:'sha256',scope:'vela-native-assets',digest:createHash('sha256').update(JSON.stringify({schema:manifest.schema,kind:manifest.kind,files:measured})).digest('hex'),files:measured.length,bytes};
+  return{algorithm:'sha256',scope:'vilox-native-assets',digest:createHash('sha256').update(JSON.stringify({schema:manifest.schema,kind:manifest.kind,files:measured})).digest('hex'),files:measured.length,bytes};
  }catch(cause){throw Object.assign(new Error('Native assets validation failed: '+(cause instanceof Error?cause.message:String(cause)),{cause}),{code:'NATIVE_ASSETS_INVALID'});}
 }

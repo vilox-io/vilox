@@ -1,6 +1,6 @@
-import {ActionRejectedError,sameTargetRegion} from '@vela/device/integration';
+import {ActionRejectedError,sameTargetRegion} from '@vilox/device/integration';
 import {z} from 'zod';
-import type {Observation} from '@vela/device/protocol';
+import type {Observation} from '@vilox/device/protocol';
 import {ExplorationActionSchema,ImageAnchorActionSchema,Identifier,Timestamp,type ExplorationAction,type Project} from './contracts.js';
 import {GoalPlanSchema} from './model.js';
 import {SemanticReplaySchema,recordSemanticReplay} from './agent-replay.js';
@@ -15,6 +15,25 @@ export const AgentTraceSchema=z.object({
 }).strict();
 export type AgentTrace=z.infer<typeof AgentTraceSchema>;
 export type AgentTraceStep=z.infer<typeof AgentTraceStepSchema>;
+export const AgentStopReasonSchema=z.enum(['done','prerequisite','model_blocked','checkpoint_unproved','decision_budget','model_budget','action_budget','rejected_limit','no_progress','action_unknown','cancelled','deadline','execution_failed']);
+export type AgentStopReason=z.infer<typeof AgentStopReasonSchema>;
+export class AgentStoppedError extends ActionRejectedError {
+ override readonly code='AGENT_STOPPED';
+ readonly diagnostic;
+ constructor(readonly reason:Exclude<AgentStopReason,'done'>,message:string){super(message);this.diagnostic={reason,retryInput:false};}
+}
+export const AgentTerminalSchema=z.object({
+ status:z.enum(['actor_completed','stopped']),reason:AgentStopReasonSchema,
+ nativeActions:z.number().int().nonnegative(),outcomeUnknown:z.boolean(),
+ businessAcceptance:z.literal('not_evaluated'),cleanup:z.literal('not_evaluated'),retryInput:z.literal(false),
+ nextAction:z.object({kind:z.enum(['read_only','coordinate','user']),operation:z.literal('report.trace'),automatic:z.literal(false)}).strict(),
+}).strict();
+/** Actor termination is not an independent evaluator or a native stop receipt. */
+export function agentTerminal(error:unknown,nativeActions:number,outcomeUnknown:boolean,signal:AbortSignal,expired:boolean,failed=error!==undefined){
+ const code=(error as {code?:unknown})?.code;
+ const reason:AgentStopReason=outcomeUnknown||code==='ACTION_OUTCOME_UNKNOWN'?'action_unknown':signal.aborted?(expired||(signal.reason as {code?:unknown})?.code==='TIMEOUT'?'deadline':'cancelled'):error instanceof AgentStoppedError?error.reason:expired||code==='TIMEOUT'?'deadline':failed?'execution_failed':'done';
+ return AgentTerminalSchema.parse({status:reason==='done'?'actor_completed':'stopped',reason,nativeActions,outcomeUnknown:reason==='action_unknown',businessAcceptance:'not_evaluated',cleanup:'not_evaluated',retryInput:false,nextAction:{kind:reason==='action_unknown'?'coordinate':reason==='prerequisite'||reason==='model_blocked'?'user':'read_only',operation:'report.trace',automatic:false}});
+}
 export const AgentTraceIndexSchema=z.object({id:Identifier,traceId:Identifier,environmentHash:z.string().regex(/^[a-f0-9]{64}$/),startFingerprint:z.string().regex(/^[a-f0-9]{64}$/),updatedAt:Timestamp}).strict();
 export type AgentTraceIndex=z.infer<typeof AgentTraceIndexSchema>;
 export function observationFingerprint(observation:Observation){
@@ -47,7 +66,7 @@ export class AgentProgressGuard {
  check(action:ExplorationAction,current:Observation){
   if(this.allowUnchangedRepeat||action.type==='wait_for'||this.previous?.signature!==this.signature(action))return;
   const unchanged=action.type==='tap_visual'?Boolean(this.previous.before.screenshot&&current.screenshot&&sameTargetRegion(Buffer.from(this.previous.before.screenshot,'base64'),Buffer.from(current.screenshot,'base64'),action.x,action.y)):observationFingerprint(this.previous.before)===observationFingerprint(current);
-  if(unchanged)throw new ActionRejectedError('Repeated mutation has no observed progress; request observation or wait for the intended state');
+  if(unchanged)throw new AgentStoppedError('no_progress','Repeated mutation has no observed progress; request observation or wait for the intended state');
  }
  record(action:ExplorationAction,before:Observation){if(action.type!=='wait_for')this.previous={signature:this.signature(action),before};}
 }

@@ -39,7 +39,7 @@ async function hashSources(directory){
  }
 }
 await hashSources(path.join(root,'vendor/WebDriverAgent'));
-for(const file of ['scripts/build-ios-wda.mjs','scripts/brand-ios-runner.mjs','assets/brand/vela-run.png'])sourceFiles[file]=sha256(await readFile(path.join(root,file)));
+for(const file of ['scripts/build-ios-wda.mjs','scripts/brand-ios-runner.mjs','assets/brand/vilox-run.png'])sourceFiles[file]=sha256(await readFile(path.join(root,file)));
 const upstreamCommit=(await readFile(path.join(root,'vendor/WebDriverAgent/UPSTREAM_COMMIT'),'utf8')).trim();
 const sourceManifest=await readFile(path.join(root,'source-manifest.json'),'utf8').then(JSON.parse,error=>{if(error.code!=='ENOENT')throw error;});
 if(sourceManifest&&(sourceManifest.upstreamCommit!==upstreamCommit||JSON.stringify(Object.entries(sourceManifest.sourceFiles??{}).sort())!==JSON.stringify(Object.entries(sourceFiles).sort())))throw Error('Packaged WDA build sources differ from their verified inventory');
@@ -51,35 +51,35 @@ if(existing){
  const info=existing;
  if(!info.isDirectory()||info.isSymbolicLink())throw Error('WDA output is not a regular directory');
  previousManifest=JSON.parse(await readFile(path.join(target,'manifest.json'),'utf8'));
- if(previousManifest.backend!=='vela-vendored-wda'||previousManifest.kind!==kind||(await readdir(target)).some(name=>!['Products','manifest.json'].includes(name)))throw Error('Refusing to replace output that is not owned by Vela');
+ if(previousManifest.backend!=='vilox-vendored-wda'||previousManifest.kind!==kind||(await readdir(target)).some(name=>!['Products','manifest.json'].includes(name)))throw Error('Refusing to replace output that is not owned by Vilox');
  if(!sameInventory(await productInventory(path.join(target,'Products')),previousManifest.productFiles))throw Error('WDA output differs from its generated inventory; replacement stopped');
 }
 
-const work=await mkdtemp(path.join(os.tmpdir(),'vela-wda-build-'));
+const work=await mkdtemp(path.join(os.tmpdir(),'vilox-wda-build-'));
 let staged,backup;
 try{
  const args=['build-for-testing','-project',path.join(root,'vendor/WebDriverAgent/WebDriverAgent.xcodeproj'),'-scheme','WebDriverAgentRunner','-destination',physical?'id='+v.device:'generic/platform=iOS Simulator','-derivedDataPath',work,'-quiet','IPHONEOS_DEPLOYMENT_TARGET=17.0'];
  if(physical){
-  const bundle=v['bundle-id']??'dev.vela.WebDriverAgentRunner';
+  const bundle=v['bundle-id']??'dev.vilox.WebDriverAgentRunner';
   if(!/^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)+$/.test(bundle))throw Error('Invalid WDA bundle ID base');
   const config=path.join(work,'Signing.xcconfig');
   await writeFile(config,'DEVELOPMENT_TEAM = '+v.team+'\nCODE_SIGN_STYLE = Automatic\nCODE_SIGNING_ALLOWED = YES\nPRODUCT_BUNDLE_IDENTIFIER = '+bundle+'\n');
   args.push('-xcconfig',config);
   if(v.provision)args.push('-allowProvisioningUpdates','-allowProvisioningDeviceRegistration');
- }else args.push('CODE_SIGNING_ALLOWED=NO');
+ }else args.push('CODE_SIGNING_ALLOWED=NO','PRODUCT_BUNDLE_IDENTIFIER=dev.vilox.WebDriverAgentRunner');
  await exec('xcodebuild',args,{maxBuffer:16*1024*1024,timeout:300000});
  const inputs={...sourceFiles};for(const name of Object.keys(sourceFiles))delete sourceFiles[name];
  await hashSources(path.join(root,'vendor/WebDriverAgent'));
- for(const file of ['scripts/build-ios-wda.mjs','scripts/brand-ios-runner.mjs','assets/brand/vela-run.png'])sourceFiles[file]=sha256(await readFile(path.join(root,file)));
+ for(const file of ['scripts/build-ios-wda.mjs','scripts/brand-ios-runner.mjs','assets/brand/vilox-run.png'])sourceFiles[file]=sha256(await readFile(path.join(root,file)));
  if(JSON.stringify(Object.entries(inputs).sort())!==JSON.stringify(Object.entries(sourceFiles).sort()))throw Error('WDA sources changed during build; products were not published');
  const products=path.join(work,'Build/Products'),runs=(await readdir(products)).filter(n=>n.endsWith('.xctestrun'));
  if(runs.length!==1)throw Error('Expected exactly one xctestrun');
  await mkdir(output,{recursive:true});
  staged=await mkdtemp(path.join(output,'.'+kind+'-stage-'));
  await cp(products,path.join(staged,'Products'),{recursive:true,force:false,errorOnExist:true});
- await brandIosRunner(path.join(staged,'Products',physical?'Debug-iphoneos':'Debug-iphonesimulator','WebDriverAgentRunner-Runner.app'),path.join(root,'assets/brand/vela-run.png'),{physical});
+ await brandIosRunner(path.join(staged,'Products',physical?'Debug-iphoneos':'Debug-iphonesimulator','WebDriverAgentRunner-Runner.app'),path.join(root,'assets/brand/vilox-run.png'),{physical});
  const productFiles=await productInventory(path.join(staged,'Products'));
- const manifest={backend:'vela-vendored-wda',frameStream:'authenticated-loopback-mjpeg',snapshotSource:'xctest-paired-raw-values-v2',sourceFiles,productFiles,upstreamCommit,xctestrun:runs[0],kind,...(physical?{team:v.team,deviceId:v.device,bundleId:v['bundle-id']??'dev.vela.WebDriverAgentRunner'}:{})};
+ const manifest={backend:'vilox-vendored-wda',frameStream:'authenticated-loopback-mjpeg',snapshotSource:'xctest-paired-raw-values-v2',sourceFiles,productFiles,upstreamCommit,xctestrun:runs[0],kind,...(physical?{team:v.team,deviceId:v.device,bundleId:v['bundle-id']??'dev.vilox.WebDriverAgentRunner'}:{})};
  await writeFile(path.join(staged,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
  if(previousManifest){
   if(JSON.stringify(JSON.parse(await readFile(path.join(target,'manifest.json'),'utf8')))!==JSON.stringify(previousManifest)||!sameInventory(await productInventory(path.join(target,'Products')),previousManifest.productFiles))throw Error('WDA output changed during build; replacement stopped');
@@ -94,6 +94,6 @@ try{
 }catch(error){
  if(staged)await rm(staged,{recursive:true});
  await writeFile(path.join(work,'build-error.log'),String(error.stderr??error.stack??error)+'\n');
- console.error('Vela iOS build did not complete. Diagnostics: '+path.join(work,'build-error.log'));
+ console.error('Vilox iOS build did not complete. Diagnostics: '+path.join(work,'build-error.log'));
  process.exitCode=1;
 }

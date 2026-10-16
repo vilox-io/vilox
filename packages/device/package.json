@@ -1,8 +1,8 @@
 {
-  "name": "@vela/device",
-  "version": "1.0.1",
+  "name": "@vilox/device",
+  "version": "1.4.0",
   "type": "module",
-  "description": "Vela Android, iOS and HarmonyOS discovery, leases and native drivers",
+  "description": "Vilox Android, iOS and HarmonyOS discovery, leases and native drivers",
   "files": [
     "dist",
     "assets",

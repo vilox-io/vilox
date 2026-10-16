@@ -19,12 +19,12 @@ export function releaseManifest(source,profile){
  profile=releaseProfile(profile);
  const manifest=structuredClone(source);
  delete manifest.workspaces;delete manifest.devDependencies;delete manifest.scripts;
- if(manifest.name==='@vela/workbench'){
-  manifest.velaDistribution=releaseProfile(profile);
+ if(manifest.name==='@vilox/workbench'){
+  manifest.viloxDistribution=releaseProfile(profile);
   if(profile==='core'){
-   delete manifest.optionalDependencies?.['@vela/profile-bilibili'];
+   delete manifest.optionalDependencies?.['@vilox/profile-bilibili'];
    if(!Object.keys(manifest.optionalDependencies??{}).length)delete manifest.optionalDependencies;
-   delete manifest.velaProfiles;
+   delete manifest.viloxProfiles;
   }
  }
  return manifest;
@@ -32,7 +32,7 @@ export function releaseManifest(source,profile){
 export function excludedProductFile(file,profile){
  return /(?:^|\/)dist\/tests(?:\/|$)/.test(file)||releaseProfile(profile)==='core'&&(
   /^dist\/profile-bilibili-plugin\.(?:js(?:\.map)?|d\.ts(?:\.map)?)$/.test(file)||
-  file==='docs/BILIBILI_AUTOMATION.md'||file==='skills/vela-testing/references/bilibili.md');
+  file==='docs/BILIBILI_AUTOMATION.md'||file==='skills/vilox-testing/references/bilibili.md');
 }
 export function assertSafePackageFiles(files){
  for(const file of files){
@@ -49,7 +49,7 @@ export async function artifactIdentity(file){
 // manifest, shared build outputs and the caller's output directory are never pruned.
 export async function stageProduct({root=productRoot,profile='core'}={}){
  profile=releaseProfile(profile);
- const directory=await mkdtemp(path.join(os.tmpdir(),'vela-product-'+profile+'-'));
+ const directory=await mkdtemp(path.join(os.tmpdir(),'vilox-product-'+profile+'-'));
  const packages=[];
  try{
   for(const relative of packageDirectories(profile)){
@@ -58,10 +58,10 @@ export async function stageProduct({root=productRoot,profile='core'}={}){
    const packed=JSON.parse((await exec('npm',['pack','--dry-run','--json','--ignore-scripts','--workspaces=false'],{cwd:source,timeout:120000,maxBuffer:8*1024*1024})).stdout)[0];
    const files=packed.files.map(file=>file.path).filter(file=>!excludedProductFile(file,profile));
    assertSafePackageFiles(files);
-   const required=relative==='.'?['dist/cli.js','dist/mcp.js','web-dist/index.html','electron/main.cjs','skills/vela-testing/SKILL.md','skills/vela-testing/assets/vela-icon.png','LICENSE','NOTICE']:['dist/index.js','LICENSE',...(relative==='packages/device'?['assets/inventory.json','NOTICE']:[])];
+   const required=relative==='.'?['dist/cli.js','dist/mcp.js','web-dist/index.html','electron/main.cjs','skills/vilox-testing/SKILL.md','skills/vilox-testing/assets/vilox-icon.png','LICENSE','NOTICE']:['dist/index.js','LICENSE',...(relative==='packages/device'?['assets/inventory.json','NOTICE']:[])];
    for(const file of required)if(!files.includes(file))throw Error(`Missing built product file: ${relative}/${file}; build and stage the product before packaging`);
    for(const file of files){
-    if(file==='package.json'||relative==='.'&&file==='bin/vela-network')continue;
+    if(file==='package.json'||relative==='.'&&file==='bin/vilox-network')continue;
     const from=path.join(source,file),to=path.join(target,file),info=await lstat(from);
     if(!info.isFile())throw Error('Expected regular staged file: '+from);
     await mkdir(path.dirname(to),{recursive:true});await copyFile(from,to);await chmod(to,info.mode);
@@ -71,10 +71,10 @@ export async function stageProduct({root=productRoot,profile='core'}={}){
   }
   const product=packages.at(-1).directory;
   await mkdir(path.join(product,'bin'),{recursive:true});
-  await exec('go',['build',...(profile==='bilibili'?['-tags','vela_bilibili']:[]),'-o',path.join(product,'bin/vela-network'),'./cmd/vela-network'],{cwd:path.join(root,'network'),timeout:180000,maxBuffer:4*1024*1024});
-  const graph=(await exec('go',['list',...(profile==='bilibili'?['-tags','vela_bilibili']:[]),'-deps','./cmd/vela-network'],{cwd:path.join(root,'network'),timeout:60000,maxBuffer:4*1024*1024})).stdout;
+  await exec('go',['build',...(profile==='bilibili'?['-tags','vilox_bilibili']:[]),'-o',path.join(product,'bin/vilox-network'),'./cmd/vilox-network'],{cwd:path.join(root,'network'),timeout:180000,maxBuffer:4*1024*1024});
+  const graph=(await exec('go',['list',...(profile==='bilibili'?['-tags','vilox_bilibili']:[]),'-deps','./cmd/vilox-network'],{cwd:path.join(root,'network'),timeout:60000,maxBuffer:4*1024*1024})).stdout;
   if(graph.includes('/providers/bilibili')!==(profile==='bilibili'))throw Error('Network dependency graph does not match the selected profile');
-  return {directory,product,packages,profile,network:await artifactIdentity(path.join(product,'bin/vela-network'))};
+  return {directory,product,packages,profile,network:await artifactIdentity(path.join(product,'bin/vilox-network'))};
  }catch(error){await rm(directory,{recursive:true,force:true});throw error;}
 }
 export async function packProduct(stage,output){
@@ -90,18 +90,17 @@ export async function packProduct(stage,output){
  return archives;
 }
 export async function prepareDesktop(stage,archives,{environment=process.env}={}){
- const dependencies=archives.filter(archive=>archive.name!=='@vela/workbench').map(archive=>archive.path);
- // Workbench is exactly the tree that npm pack just archived. Local Vela
+ const dependencies=archives.filter(archive=>archive.name!=='@vilox/workbench').map(archive=>archive.path);
+ // Workbench is exactly the tree that npm pack just archived. Local Vilox
  // packages are installed into it; no workspace link can pull the full product back in.
  await exec('npm',['install','--omit=dev','--ignore-scripts','--no-save','--package-lock=false','--workspaces=false',...dependencies],{cwd:stage.product,env:environment,timeout:300000,maxBuffer:8*1024*1024});
  const installed=JSON.parse(await readFile(path.join(stage.product,'package.json'),'utf8'));
- if(installed.velaDistribution!==stage.profile)throw Error('Desktop staging changed the selected product');
- if(stage.profile==='core'&&await lstat(path.join(stage.product,'node_modules/@vela/profile-bilibili')).then(()=>true,()=>false))throw Error('Core Desktop unexpectedly installed the Bilibili profile');
+ if(installed.viloxDistribution!==stage.profile)throw Error('Desktop staging changed the selected product');
+ if(stage.profile==='core'&&await lstat(path.join(stage.product,'node_modules/@vilox/profile-bilibili')).then(()=>true,()=>false))throw Error('Core Desktop unexpectedly installed the Bilibili profile');
 }
 export async function desktopBuilderArgs(stage,output,{root=productRoot,production=false}={}){
- await exec('swift',['scripts/build-icon.swift'],{cwd:root,timeout:60000,maxBuffer:1024*1024});
  const electron=JSON.parse(await readFile(path.join(root,'node_modules/electron/package.json'),'utf8'));
- return [path.join(root,'node_modules/electron-builder/out/cli/cli.js'),'--projectDir',stage.product,'--config',path.join(root,production?'electron-builder.release.cjs':'electron-builder.yml'),'--mac','--dir','--publish','never','-c.electronVersion='+electron.version,'-c.electronDist='+path.join(root,'node_modules/electron/dist'),'-c.mac.icon='+path.join(root,'assets/Vela.icns'),'-c.directories.output='+path.resolve(output),...(production?['-c.extends='+path.join(root,'electron-builder.yml'),'-c.mac.entitlements='+path.join(root,'assets/entitlements.mac.plist'),'-c.mac.entitlementsInherit='+path.join(root,'assets/entitlements.mac.plist')]:[])];
+ return [path.join(root,'node_modules/electron-builder/out/cli/cli.js'),'--projectDir',stage.product,'--config',path.join(root,production?'electron-builder.release.cjs':'electron-builder.yml'),'--mac','--dir','--publish','never','-c.electronVersion='+electron.version,'-c.electronDist='+path.join(root,'node_modules/electron/dist'),'-c.mac.icon='+path.join(root,'assets/Vilox.icns'),'-c.directories.output='+path.resolve(output),...(production?['-c.extends='+path.join(root,'electron-builder.yml'),'-c.mac.entitlements='+path.join(root,'assets/entitlements.mac.plist'),'-c.mac.entitlementsInherit='+path.join(root,'assets/entitlements.mac.plist')]:[])];
 }
 
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
@@ -112,12 +111,12 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
  let stage;
  try{
   if(values.desktop){
-   for(const script of ['build:ts','build:web','stage:device'])await exec('npm',['run',script],{cwd:productRoot,timeout:180000,maxBuffer:8*1024*1024});
+   for(const script of ['build:ts','build:web','build:icon','stage:device'])await exec('npm',['run',script],{cwd:productRoot,timeout:180000,maxBuffer:8*1024*1024});
   }
   stage=await stageProduct({profile});
   const archives=await packProduct(stage,output);
   if(values.desktop){await prepareDesktop(stage,archives);await exec(process.execPath,await desktopBuilderArgs(stage,path.join(output,'desktop')),{cwd:productRoot,timeout:300000,maxBuffer:8*1024*1024});}
-  await writeFile(path.join(output,'packages.json'),JSON.stringify({profile,archives,network:{path:'@vela/workbench/bin/vela-network',bytes:stage.network.bytes,sha256:stage.network.sha256}},null,2)+'\n');
-  console.log(JSON.stringify({profile,output,...(values.desktop?{desktop:path.join(output,'desktop/mac-arm64/Vela.app')}:{}),archives:archives.map(archive=>archive.path)},null,2));
+  await writeFile(path.join(output,'packages.json'),JSON.stringify({profile,archives,network:{path:'@vilox/workbench/bin/vilox-network',bytes:stage.network.bytes,sha256:stage.network.sha256}},null,2)+'\n');
+  console.log(JSON.stringify({profile,output,...(values.desktop?{desktop:path.join(output,'desktop/mac-arm64/Vilox.app')}:{}),archives:archives.map(archive=>archive.path)},null,2));
  }finally{if(stage)await rm(stage.directory,{recursive:true,force:true});}
 }

@@ -14,7 +14,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.resolve(root, 'build/desktop');
 const {values,positionals}=parseArgs({allowPositionals:true,options:{profile:{type:'string',default:'core'},'staged-product':{type:'string'}}});
 const selectedProfile=releaseProfile(values.profile),stagedProduct=values['staged-product']?path.resolve(values['staged-product']):undefined;
-const reportPath = process.env.VELA_DESKTOP_PACKAGE_REPORT ? path.resolve(process.env.VELA_DESKTOP_PACKAGE_REPORT) : path.join(output, 'desktop-package-acceptance.json');
+const reportPath = process.env.VILOX_DESKTOP_PACKAGE_REPORT ? path.resolve(process.env.VILOX_DESKTOP_PACKAGE_REPORT) : path.join(output, 'desktop-package-acceptance.json');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 async function apps(directory, depth = 0) {
   if (depth > 4) return [];
@@ -48,8 +48,8 @@ try {
   const resources = path.join(app, 'Contents/Resources');
   const archive = path.join(resources, 'app.asar');
   const native = path.join(resources, 'native-assets');
-  const network = path.join(resources, 'bin/vela-network');
-  const sourceInventory = JSON.parse(await readFile(stagedProduct?path.join(stagedProduct,'node_modules/@vela/device/assets/inventory.json'):path.join(root, 'packages/device/assets/inventory.json'), 'utf8'));
+  const network = path.join(resources, 'bin/vilox-network');
+  const sourceInventory = JSON.parse(await readFile(stagedProduct?path.join(stagedProduct,'node_modules/@vilox/device/assets/inventory.json'):path.join(root, 'packages/device/assets/inventory.json'), 'utf8'));
   const packaged = await files(native);
   assert.deepEqual(packaged.filter(item => item.path !== 'inventory.json'), sourceInventory.files);
   assert.deepEqual(JSON.parse(await readFile(path.join(native,'inventory.json'),'utf8')),sourceInventory);
@@ -60,48 +60,48 @@ try {
 
   const archiveEntries = asar.listPackage(archive).map(value => value.replace(/^\//, ''));
   assertSafePackageFiles(archiveEntries);
-  for (const required of ['dist/cli.js', 'dist/mcp.js', 'dist/service.js', 'electron/main.cjs', 'skills/vela-testing/SKILL.md', 'skills/vela-testing/assets/vela-icon.png', 'LICENSE', 'NOTICE', 'node_modules/@vela/device/package.json', 'node_modules/@vela/device/dist/index.js', 'node_modules/@vela/wright/package.json', 'node_modules/@vela/wright/dist/index.js', 'node_modules/@vela/wright/schema/suite-report.schema.json']) assert.ok(archiveEntries.includes(required), `missing ${required}`);
+  for (const required of ['dist/cli.js', 'dist/mcp.js', 'dist/service.js', 'electron/main.cjs', 'skills/vilox-testing/SKILL.md', 'skills/vilox-testing/assets/vilox-icon.png', 'LICENSE', 'NOTICE', 'node_modules/@vilox/device/package.json', 'node_modules/@vilox/device/dist/index.js', 'node_modules/@vilox/wright/package.json', 'node_modules/@vilox/wright/dist/index.js', 'node_modules/@vilox/wright/schema/suite-report.schema.json']) assert.ok(archiveEntries.includes(required), `missing ${required}`);
   const product=JSON.parse(asar.extractFile(archive,'package.json').toString('utf8'));
-  assert.equal(product.velaDistribution,selectedProfile);
+  assert.equal(product.viloxDistribution,selectedProfile);
   if(stagedProduct){
    const expected=JSON.parse(await readFile(path.join(stagedProduct,'package.json'),'utf8'));
-   assert.equal(product.version,expected.version);assert.deepEqual(product.velaProfiles,expected.velaProfiles);assert.deepEqual(product.optionalDependencies,expected.optionalDependencies);
+   assert.equal(product.version,expected.version);assert.deepEqual(product.viloxProfiles,expected.viloxProfiles);assert.deepEqual(product.optionalDependencies,expected.optionalDependencies);
   }
-  const manifest = JSON.parse(asar.extractFile(archive, 'node_modules/@vela/device/package.json').toString('utf8'));
-  assert.equal(manifest.version, product.dependencies['@vela/device']);
+  const manifest = JSON.parse(asar.extractFile(archive, 'node_modules/@vilox/device/package.json').toString('utf8'));
+  assert.equal(manifest.version, product.dependencies['@vilox/device']);
   assert.deepEqual(Object.keys(manifest.exports).sort(), ['.', './integration', './protocol']);
-  const wright = JSON.parse(asar.extractFile(archive, 'node_modules/@vela/wright/package.json').toString('utf8'));
-  assert.equal(wright.version, product.dependencies['@vela/wright']);
+  const wright = JSON.parse(asar.extractFile(archive, 'node_modules/@vilox/wright/package.json').toString('utf8'));
+  assert.equal(wright.version, product.dependencies['@vilox/wright']);
   assert.deepEqual(Object.keys(wright.exports).sort(), ['.', './contracts', './inspector', './intelligence', './locator', './project', './schema/suite-report']);
   if(selectedProfile==='bilibili'){
-   assert.ok(product.velaProfiles?.bilibili);assert.ok(archiveEntries.includes('dist/profile-bilibili-plugin.js'));assert.ok(archiveEntries.includes('node_modules/@vela/profile-bilibili/dist/index.js'));
-   const profile = JSON.parse(asar.extractFile(archive, 'node_modules/@vela/profile-bilibili/package.json').toString('utf8'));
-   assert.equal(profile.version, product.optionalDependencies['@vela/profile-bilibili']);assert.deepEqual(Object.keys(profile.exports).sort(), ['.']);
+   assert.ok(product.viloxProfiles?.bilibili);assert.ok(archiveEntries.includes('dist/profile-bilibili-plugin.js'));assert.ok(archiveEntries.includes('node_modules/@vilox/profile-bilibili/dist/index.js'));
+   const profile = JSON.parse(asar.extractFile(archive, 'node_modules/@vilox/profile-bilibili/package.json').toString('utf8'));
+   assert.equal(profile.version, product.optionalDependencies['@vilox/profile-bilibili']);assert.deepEqual(Object.keys(profile.exports).sort(), ['.']);
   }else{
-   assert.equal(product.velaProfiles,undefined);assert.equal(product.optionalDependencies?.['@vela/profile-bilibili'],undefined);
-   assert.equal(archiveEntries.some(file=>file.startsWith('node_modules/@vela/profile-bilibili')||file.startsWith('dist/profile-bilibili-plugin.')||file==='docs/BILIBILI_AUTOMATION.md'||file==='skills/vela-testing/references/bilibili.md'),false,'Core Desktop includes business-only resources');
+   assert.equal(product.viloxProfiles,undefined);assert.equal(product.optionalDependencies?.['@vilox/profile-bilibili'],undefined);
+   assert.equal(archiveEntries.some(file=>file.startsWith('node_modules/@vilox/profile-bilibili')||file.startsWith('dist/profile-bilibili-plugin.')||file==='docs/BILIBILI_AUTOMATION.md'||file==='skills/vilox-testing/references/bilibili.md'),false,'Core Desktop includes business-only resources');
   }
   report.checks.push({name: 'asar-current-surface', status: 'passed', entries: archiveEntries.length});
 
   const executable = path.join(app, 'Contents/MacOS', path.basename(app, '.app'));
   const {stdout} = await execFile(executable, [path.join(archive, 'dist/cli.js'), 'help'], {env: {...process.env, ELECTRON_RUN_AS_NODE: '1'}, timeout: 30000});
-  assert.match(stdout, /vela plan/);
-  assert.match(stdout, /vela mcp/);
+  assert.match(stdout, /vilox plan/);
+  assert.match(stdout, /vilox mcp/);
   const health = await execFile(network, ['--help'], {timeout: 10000});
   assert.match(health.stdout+health.stderr,/-proxy/);
   report.checks.push({name: 'packaged-cli-and-network', status: 'passed'});
   const environment={...process.env,ELECTRON_RUN_AS_NODE:'1'};
-  for(const key of ['VELA_DEVICE_ASSETS','VELA_IOS_WDA_ROOT','VELA_HELPER_APK','VELA_NETWORK_BINARY','VELA_DISABLE_PROFILES','NODE_PATH'])delete environment[key];
+  for(const key of ['VILOX_DEVICE_ASSETS','VILOX_IOS_WDA_ROOT','VILOX_HELPER_APK','VILOX_NETWORK_BINARY','VILOX_DISABLE_PROFILES','NODE_PATH'])delete environment[key];
   const module=pathToFileURL(path.join(archive,'dist/native-assets.js')).href,helperModule=pathToFileURL(path.join(archive,'dist/helper-install.js')).href;
-  const resolutionRoot=await mkdtemp(path.join(os.tmpdir(),'vela-packaged-startup-'));
+  const resolutionRoot=await mkdtemp(path.join(os.tmpdir(),'vilox-packaged-startup-'));
   try{
-    const cliModule=pathToFileURL(path.join(archive,'dist/workbench-cli.js')).href,deviceModule=pathToFileURL(path.join(archive,'node_modules/@vela/device/dist/integration.js')).href;
+    const cliModule=pathToFileURL(path.join(archive,'dist/workbench-cli.js')).href,deviceModule=pathToFileURL(path.join(archive,'node_modules/@vilox/device/dist/integration.js')).href;
     const code='import {networkBinary} from '+JSON.stringify(module)+';import {helperArtifact} from '+JSON.stringify(helperModule)+';import {main} from '+JSON.stringify(cliModule)+';import {wdaAvailable} from '+JSON.stringify(deviceModule)+';await main(["status","--home",'+JSON.stringify(resolutionRoot)+']);console.log(JSON.stringify({network:networkBinary(),helper:await helperArtifact(),simulator:await wdaAvailable("simulator")}));';
     const result=await execFile(executable,['--input-type=module','-e',code],{env:environment,timeout:30000});
     const resolved=JSON.parse(result.stdout.trim().split('\n').at(-1));
     assert.equal(resolved.network,network);
-    assert.equal(resolved.helper.apk,path.join(native,'vela-helper.apk'));
-    assert.equal(resolved.helper.sha256,sourceInventory.files.find(file=>file.path==='vela-helper.apk').sha256);
+    assert.equal(resolved.helper.apk,path.join(native,'vilox-helper.apk'));
+    assert.equal(resolved.helper.sha256,sourceInventory.files.find(file=>file.path==='vilox-helper.apk').sha256);
     assert.equal(resolved.simulator,true);
     const profiles=JSON.parse((await execFile(executable,[path.join(archive,'dist/cli.js'),'profiles','--home',resolutionRoot],{env:environment,timeout:30000})).stdout);
     assert.deepEqual(profiles.map(profile=>profile.id),selectedProfile==='bilibili'?['bilibili']:[]);
@@ -111,16 +111,19 @@ try {
     assert.match(report.runtimeId,/^[a-f0-9]{64}$/);
     const prepared=await execFile(executable,[path.join(archive,'dist/cli.js'),'setup','harmony','--prepare','--output',path.join(resolutionRoot,'harmony-prepare')],{env:environment,timeout:30000});
     const setup=JSON.parse(prepared.stdout.trim().split('\n').at(-1));
-    assert.equal(setup.prepared,true);assert.equal(setup.bundleId,'dev.vela.helper');
+    assert.equal(setup.prepared,true);assert.equal(setup.bundleId,'dev.vilox.helper');
     await access(path.join(setup.project,'entry/src/ohosTest/ets/test/Capture.test.ets'));
+    assert.equal(await access(path.join(resolutionRoot,'runtime/owner.json')).then(()=>true,()=>false),true,'Packaged CLI must detach from its shared Service');
+    const stopped=JSON.parse((await execFile(executable,[path.join(archive,'dist/cli.js'),'service','stop','--home',resolutionRoot],{env:environment,timeout:40000})).stdout);
+    assert.equal(stopped.state,'stopped');assert.equal(stopped.leaseReleased,true);
     assert.equal(await access(path.join(resolutionRoot,'runtime/owner.json')).then(()=>true,()=>false),false);
     report.checks.push({name:'packaged-native-resolution-after-cli-startup',status:'passed'});
-  }finally{await rm(resolutionRoot,{recursive:true,force:true});}
-  const testRoot=await mkdtemp(path.join(os.tmpdir(),'vela-packaged-worker-'));
+  }finally{if(await access(path.join(resolutionRoot,'runtime/owner.json')).then(()=>true,()=>false))await execFile(executable,[path.join(archive,'dist/cli.js'),'service','stop','--home',resolutionRoot],{env:environment,timeout:40000});await rm(resolutionRoot,{recursive:true,force:true});}
+  const testRoot=await mkdtemp(path.join(os.tmpdir(),'vilox-packaged-worker-'));
   try{
-    const config=path.join(testRoot,'vela.config.mjs'),module=pathToFileURL(path.join(archive,'node_modules/@vela/wright/dist/index.js')).href;
+    const config=path.join(testRoot,'vilox.config.mjs'),module=pathToFileURL(path.join(archive,'node_modules/@vilox/wright/dist/index.js')).href;
     await writeFile(config,`export default {testDir:'.',targets:[{name:'fixture',project:{id:'fixture',name:'Fixture',platform:'android',appId:'dev.example'}}]};`);
-    await writeFile(path.join(testRoot,'packaged.vela.mjs'),`import {test} from ${JSON.stringify(module)};test('packaged worker collection',async()=>{throw new Error('Collection must not execute the test');});`);
+    await writeFile(path.join(testRoot,'packaged.vilox.mjs'),`import {test} from ${JSON.stringify(module)};test('packaged worker collection',async()=>{throw new Error('Collection must not execute the test');});`);
     const workspace=path.join(testRoot,'workspace');
     const result=await execFile(executable,[path.join(archive,'dist/cli.js'),'list','--config',config,'--home',workspace],{cwd:testRoot,env:environment,timeout:30000});
     const tests=JSON.parse(result.stdout);assert.equal(tests.length,1);assert.equal(tests[0].title,'packaged worker collection');

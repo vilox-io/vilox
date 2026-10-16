@@ -4,6 +4,7 @@ export interface RecordingResult {
  source:string;
  mode:'native'|'continuous'|'snapshot';
  reason?:string;
+ quality?:import('./frames.js').FrameDeliveryQuality;
 }
 /** Construction has no side effects; ownership is registered before start. */
 export interface Recording {

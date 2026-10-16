@@ -1,3 +1,4 @@
+import {verifyIosConnection} from './platform-connections.js';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdtemp,writeFile,readFile,rm,stat,realpath,readdir,lstat} from 'node:fs/promises';
@@ -35,7 +36,7 @@ export function parseHarmonyApplications(output:string):InstalledApplication[]{
 async function mutation<T>(work:()=>Promise<T>):Promise<T>{try{return await work();}catch(error){if(error instanceof ActionRejectedError)throw error;throw new UnknownActionOutcomeError(error instanceof Error?error.message:String(error),{cause:error});}}
 
 export async function appleJson(args:string[]){
- const directory=await mkdtemp(path.join(os.tmpdir(),'vela-coredevice-')),output=path.join(directory,'result.json');
+ const directory=await mkdtemp(path.join(os.tmpdir(),'vilox-coredevice-')),output=path.join(directory,'result.json');
  try{await exec('xcrun',['devicectl',...args,'--json-output',output],{timeout:120000,maxBuffer:1024*1024});const result=JSON.parse(await readFile(output,'utf8'));if(result.info?.outcome!=='success')throw new Error('CoreDevice did not confirm operation success');return result.result;}
  finally{await rm(directory,{recursive:true,force:true});}
 }
@@ -62,13 +63,13 @@ export async function resetSelectedAppData(device:Device,driver:Driver,appId:str
 }
 export async function installedApplications(device:Device,driver:Driver):Promise<InstalledApplication[]>{
  if(device.platform==='android'){const lines=(await requireAndroidTransport(driver).shell(['pm','list','packages'])).toString().split(/\r?\n/).map(line=>line.trim()).filter(Boolean);if(!lines.length||lines.some(line=>!line.startsWith('package:')))throw new ActionRejectedError('Android App inventory is empty or unavailable');return lines.map(line=>({appId:AppId.parse(line.slice(8).trim())}));}
- if(device.platform==='harmony')return parseHarmonyApplications(await harmonyShell(device.id,['bm','dump','-a']));
+ if(device.platform==='harmony')return parseHarmonyApplications(await harmonyShell(device.id,['bm','dump','-a'],undefined,device.connection));
  if(device.kind==='physical'){
   const result=await appleJson(['device','info','apps','--device',device.id]);if(!Array.isArray(result.apps))throw new Error('CoreDevice app inventory is unavailable');
   return result.apps.map((app:any)=>({appId:AppId.parse(app.bundleIdentifier??app.applicationIdentifier),name:app.name,version:app.version,path:app.url}));
  }
  const listed=await exec('xcrun',['simctl','listapps',device.id],{timeout:15000,maxBuffer:8*1024*1024});
- const directory=await mkdtemp(path.join(os.tmpdir(),'vela-sim-apps-')),file=path.join(directory,'apps.plist');
+ const directory=await mkdtemp(path.join(os.tmpdir(),'vilox-sim-apps-')),file=path.join(directory,'apps.plist');
  try{await writeFile(file,listed.stdout,{mode:0o600});const converted=await exec('plutil',['-convert','json','-o','-',file],{timeout:10000,maxBuffer:8*1024*1024});return Object.entries(JSON.parse(converted.stdout)).map(([id,value])=>{const app=value as any;return{appId:AppId.parse(id),name:app.CFBundleDisplayName??app.CFBundleName,version:app.CFBundleShortVersionString,path:app.Path??app.Bundle};});}
  finally{await rm(directory,{recursive:true,force:true});}
 }
@@ -77,6 +78,7 @@ export async function installedApplications(device:Device,driver:Driver):Promise
 export async function applicationOperation(device:Device,driver:Driver,raw:ApplicationRequest){
  const request=ApplicationRequestSchema.parse(raw);
  if(request.deviceId!==device.id)throw new Error('Application operation device identity differs');
+ if(device.platform==='ios'&&device.kind==='physical'&&device.connection)await verifyIosConnection(device.connection);
  if(request.operation==='apps.list')return{applications:(await installedApplications(device,driver)).sort((a,b)=>a.appId.localeCompare(b.appId))};
  if(request.operation==='apps.foreground'){if(!driver.foreground)throw new UnsupportedDeviceOperation('Foreground identity is unavailable');return driver.foreground();}
  if(request.operation==='apps.info'){if(!driver.appIdentity)throw new UnsupportedDeviceOperation('Installed App identity is unavailable');return driver.appIdentity(request.appId,{strong:request.strong});}
@@ -94,8 +96,8 @@ export async function applicationOperation(device:Device,driver:Driver,raw:Appli
   if(request.operation==='apps.terminate')await native.shell(['am','force-stop',request.appId]);
   else{const output=(await native.adb(request.operation==='apps.install'?[request.splits.length?'install-multiple':'install','--no-incremental','-r',...[request.path,...request.splits].map(file=>path.resolve(file))]:['uninstall',request.appId],120000)).toString();if(!/^Success\s*$/m.test(output))throw new Error('Android package manager did not confirm success');}
  }else if(device.platform==='harmony'){
-  if(request.operation==='apps.terminate'){const receipt=await harmonyShell(device.id,['aa','force-stop',request.appId]);if(!/force stop process successfully/i.test(receipt))throw Error('Harmony did not acknowledge termination');}
-  else{const output=await hdc(device.id,request.operation==='apps.install'?['install','-r',path.resolve(request.path)]:['uninstall',request.appId],120000);if(!/(?:install|uninstall) bundle successfully/i.test(output))throw new Error('Harmony package manager did not confirm success');}
+  if(request.operation==='apps.terminate'){const receipt=await harmonyShell(device.id,['aa','force-stop',request.appId],undefined,device.connection);if(!/force stop process successfully/i.test(receipt))throw Error('Harmony did not acknowledge termination');}
+  else{const output=await hdc(device.id,request.operation==='apps.install'?['install','-r',path.resolve(request.path)]:['uninstall',request.appId],120000,device.connection);if(!/(?:install|uninstall) bundle successfully/i.test(output))throw new Error('Harmony package manager did not confirm success');}
  }else if(device.kind==='simulator'){
   await exec('xcrun',['simctl',request.operation==='apps.install'?'install':request.operation==='apps.uninstall'?'uninstall':'terminate',device.id,request.operation==='apps.install'?path.resolve(request.path):request.appId],{timeout:120000,maxBuffer:1024*1024});
  }else{

@@ -1,10 +1,15 @@
 import type {Device,RunEvent,NetworkObservation,EvidenceBundle,Project,Scenario} from './contracts.js';
-import type {DeviceAllocator,DeviceReservation,DeviceSession,Driver} from '@vela/device/integration';
+import type {DeviceAllocator,DeviceReservation,DeviceSession,Driver} from '@vilox/device/integration';
 import type {CodeExecutor} from './execution.js';
 import type {FixtureCompiler} from './planning.js';
 import type {VerdictEngine} from './verdict.js';
 import type {ReportBuilder} from './reporting.js';
 import type {ExplorationModel,ObservationReviewer,ObservationQuerier,TimelineQuerier,GroundingModel} from './model.js';
+import type {BatchEnvironmentScope} from './batch-environment.js';
+import type {BatchPreparationScope} from './batch-preparation.js';
+import type {ScreenTextProvider} from '@vilox/device/integration';
+import type {DeviceOwnership} from '@vilox/device/integration';
+import type {MockAdmissionResult} from './network-admission.js';
 
 export interface ArtifactStore {
   file(...parts: string[]): string;
@@ -16,14 +21,24 @@ export interface ArtifactStore {
   readArtifact?(relative:string):Promise<Uint8Array>;
 }
 export interface TrafficProvider {
+  receipt?():Record<string,unknown>|undefined;
   start(): Promise<void>;
   beginCase?():Promise<void>;
   snapshot(): Promise<NetworkObservation>;
   close(): Promise<void>;
 }
+export type ScreenTextProviderFactory=(ownership:DeviceOwnership)=>ScreenTextProvider;
 export interface RunCoordinatorOptions {
+  screenTextProviderFactory?:ScreenTextProviderFactory;
   reservation?:DeviceReservation;
+  /** The batch owns and eventually closes this session; attempts release only
+   * resources registered under their own attempt ID. */
+  session?:DeviceSession;
+  batchId?:string;
+  batchEnvironment?:BatchEnvironmentScope;
+  batchPreparation?:BatchPreparationScope;
   environmentSignature?:string;
+  mockAdmission?:MockAdmissionResult;
   signal?:AbortSignal;
   executeCode?:CodeExecutor;
   onCleanupPending?:(id:string,device:Device,completion:Promise<void>)=>void;

@@ -37,6 +37,11 @@ async function execute(input:{requestId:number;testId:string;codeHash:string;dea
   runtime.loadBaseline=async file=>{const {bytes,sha256}=sourceBundle!.readDeclaredInput(path.resolve(path.dirname(request.config),file));return{baseline:bytes.toString('base64'),sha256};};
   runtime.screenshot=input=>call('screenshot',input);
   runtime.locate=input=>call('locate',input);
+  runtime.screenText=input=>call('screenText',input);
+  runtime.screenTextConditions=input=>call('screenTextConditions',input);
+  runtime.snapshot=input=>call('snapshot',input);
+  runtime.locateScreenText=input=>call('locateScreenText',input);
+  runtime.screenTextInput=input=>call('screenTextInput',input);
   runtime.action=async(title,data,registered)=>{
    if(!registered)return call('action',data,title);
    const registrationId=++sequence;tools.set(registrationId,registered);

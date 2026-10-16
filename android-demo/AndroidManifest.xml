@@ -1,8 +1,8 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.vela.demo" android:versionCode="1" android:versionName="0.1.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.vilox.demo" android:versionCode="1" android:versionName="0.1.0">
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
-  <application android:usesCleartextTraffic="true" android:label="Vela Demo" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
-    <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter><intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="vela-demo" android:host="hybrid"/><data android:scheme="vela-demo" android:host="crash"/></intent-filter></activity>
+  <application android:usesCleartextTraffic="true" android:label="Vilox Demo" android:icon="@drawable/vilox_icon" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+    <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter><intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="vilox-demo" android:host="hybrid"/><data android:scheme="vilox-demo" android:host="crash"/></intent-filter></activity>
   </application>
 </manifest>

@@ -8,7 +8,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {OwnedNativeProcess,type DeviceOwnership} from './native-process.js';
 import {nativeAsset} from './native-assets.js';
-import {MjpegMultipartDecoder,type DeviceFrameSource,type DeviceFrame,type FrameRequest} from './frames.js';
+import {FrameWaitTimeoutError,MjpegMultipartDecoder,type DeviceFrameSource,type DeviceFrame,type FrameRequest} from './frames.js';
 
 interface CaptureTransport {adb(args:string[],timeout?:number):Promise<Buffer>;shell(args:string[],timeout?:number):Promise<Buffer>}
 type Client=Awaited<ReturnType<typeof AdbScrcpyClient.start>>;
@@ -19,7 +19,7 @@ const startTime=(stat:string)=>{const end=stat.lastIndexOf(')');const value=stat
 const CaptureRecord=z.object({id:z.string().uuid(),deviceId:z.string(),sessionId:z.string(),ownerPid:z.number().int().positive(),state:z.enum(['allocating','running','unresolved','closed']),version:z.literal(version),serverHash:z.literal(serverHash),remote:z.string(),scid:z.string().regex(/^[a-f0-9]{1,8}$/),pid:z.number().int().positive().optional(),startTime:z.string().regex(/^\d+$/).optional()}).strict();
 async function processIdentity(transport:CaptureTransport,pid:number,scid:string,remote:string){
  const directory='/proc/'+pid;
- const state=async()=>(await transport.shell(['sh','-c','if test -d "$1"; then printf live; else printf absent; fi','vela',directory])).toString();
+ const state=async()=>(await transport.shell(['sh','-c','if test -d "$1"; then printf live; else printf absent; fi','vilox',directory])).toString();
  const live=await state();if(live==='absent')return undefined;if(live!=='live')throw Error('Native capture process state is unavailable');
  try{
   const command=(await transport.shell(['cat',directory+'/cmdline'])).toString().split('\0');
@@ -41,7 +41,7 @@ async function captureProcesses(transport:CaptureTransport,scid:string,remote:st
  return found;
 }
 async function removeServer(transport:CaptureTransport,remote:string){
- const exists=(await transport.shell(['sh','-c','if test -e "$1"; then printf present; else printf absent; fi','vela',remote])).toString();
+ const exists=(await transport.shell(['sh','-c','if test -e "$1"; then printf present; else printf absent; fi','vilox',remote])).toString();
  if(exists==='present'){if((await transport.shell(['sha256sum',remote])).toString().split(/\s+/)[0]!==serverHash)throw Error('Native capture file was replaced or incompletely staged');await transport.shell(['rm','-f',remote]);}
  else if(exists!=='absent')throw Error('Native capture file cleanup is unconfirmed');
 }
@@ -51,7 +51,7 @@ export class AndroidCaptureSession {
  readonly id=randomUUID();
  private readonly instance=ScrcpyInstanceId.random();
  private readonly scid:string;
- private readonly remote='/data/local/tmp/vela-capture-'+this.id+'.jar';
+ private readonly remote='/data/local/tmp/vilox-capture-'+this.id+'.jar';
  private adb?:Adb;
  client?:Client;
  private staged=false;
@@ -68,7 +68,7 @@ export class AndroidCaptureSession {
   try{
    await ownership?.retainResource?.('android-capture:'+capture.id,()=>capture.close(),capture.id);
    const server=nativeAsset('scrcpy-server.jar');if(sha256(await readFile(server))!==serverHash)throw Error('Pinned Android capture server hash differs');
-   const absent=(await transport.shell(['sh','-c','if test -e "$1"; then printf occupied; else printf absent; fi','vela',capture.remote])).toString();
+   const absent=(await transport.shell(['sh','-c','if test -e "$1"; then printf occupied; else printf absent; fi','vilox',capture.remote])).toString();
    if(absent!=='absent')throw Error('Native capture path is already occupied');
    capture.staged=true;await transport.adb(['push',server,capture.remote],30000);
    if((await transport.shell(['sha256sum',capture.remote])).toString().split(/\s+/)[0]!==serverHash)throw Error('Native capture server installation hash differs');
@@ -76,7 +76,8 @@ export class AndroidCaptureSession {
    if(socket&&!/^tcp:(?:127\.0\.0\.1|localhost):\d+$/.test(socket))throw Error('Android continuous capture requires the same local TCP ADB server');
    const port=socket?Number(socket.slice(socket.lastIndexOf(':')+1)):5037;
    const backend=new AdbServerClient(new AdbServerNodeTcpConnector({host:'127.0.0.1',port}));
-   capture.adb=new Adb(await backend.createTransport({serial:deviceId}));
+   const selected=(transport as CaptureTransport&{device?:{transportId?:string;connection?:{target:string}}}).device;const routed=selected?.connection?.target??selected?.transportId??deviceId;
+   capture.adb=new Adb(await backend.createTransport({serial:routed}));
    const spawner=new AdbNoneProtocolSpawner(async(command,signal)=>capture.nativeProcess=await capture.adb!.subprocess.noneProtocol.spawn(command,signal));
    const options=new AdbScrcpyOptions3_3_3({scid:capture.instance,video:mode==='video',audio:mode==='audio',sendDeviceMeta:mode==='video',audioCodec:'raw',audioSource:'output',videoCodec:'h264',maxSize:0,maxFps:30,videoBitRate:8_000_000,control:false,clipboardAutosync:false,powerOn:false,powerOffOnClose:false,showTouches:false,stayAwake:false,cleanup:false,downsizeOnError:false,tunnelForward:true},{spawner});
    capture.client=await AdbScrcpyClient.start(capture.adb,capture.remote,options);
@@ -100,7 +101,7 @@ export class AndroidCaptureSession {
  }
  static async restoreAbandoned(deviceId:string,reference:string,ownership:Pick<DeviceOwnership,'store'|'sessionId'|'deviceId'>,ownerPid:number,transport:CaptureTransport){
   const record=CaptureRecord.parse(await ownership.store.get('native-captures',reference));
-  if(record.id!==reference||record.sessionId!==ownership.sessionId||record.deviceId!==deviceId||ownership.deviceId!==deviceId||record.ownerPid!==ownerPid||record.remote!=='/data/local/tmp/vela-capture-'+reference+'.jar')throw Error('Native capture recovery ownership differs');
+  if(record.id!==reference||record.sessionId!==ownership.sessionId||record.deviceId!==deviceId||ownership.deviceId!==deviceId||record.ownerPid!==ownerPid||record.remote!=='/data/local/tmp/vilox-capture-'+reference+'.jar')throw Error('Native capture recovery ownership differs');
   if(record.state==='closed')return true;
   // Cold recovery only releases a proven-ended native capture. No persisted
   // PID, process name, or shell launcher is ever used as a kill target.
@@ -145,7 +146,7 @@ export class AndroidVideoFrameSource implements DeviceFrameSource {
   const capture=await AndroidCaptureSession.open(deviceId,transport,ownership,'video'),source=new AndroidVideoFrameSource(deviceId,capture);
   try{
    const native=await capture.client!.videoStream;if(!native)throw Error('Native Android video stream is unavailable');
-   source.decoder=await OwnedNativeProcess.start(process.env.VELA_FFMPEG_PATH??'ffmpeg',['-nostdin','-hide_banner','-loglevel','error','-probesize','32768','-analyzeduration','0','-flags','low_delay','-f','h264','-i','pipe:0','-an','-c:v','mjpeg','-q:v','2','-f','mpjpeg','pipe:1'],{stdio:['pipe','pipe','pipe']},ownership,'scrcpy_decoder_'+capture.id);
+   source.decoder=await OwnedNativeProcess.start(process.env.VILOX_FFMPEG_PATH??'ffmpeg',['-nostdin','-hide_banner','-loglevel','error','-probesize','32768','-analyzeduration','0','-flags','low_delay','-f','h264','-i','pipe:0','-an','-c:v','mjpeg','-q:v','2','-f','mpjpeg','pipe:1'],{stdio:['pipe','pipe','pipe']},ownership,'scrcpy_decoder_'+capture.id);
    const parser=new MjpegMultipartDecoder();
    source.decoder.child.stdout!.on('data',(chunk:Buffer)=>{try{for(const bytes of parser.push(chunk))source.publish(bytes);}catch(error){source.fail(error);}});
    source.decoder.child.stderr!.resume();source.decoder.child.on('error',error=>source.fail(error));
@@ -171,7 +172,7 @@ export class AndroidVideoFrameSource implements DeviceFrameSource {
   return new Promise((resolve,reject)=>{
    let timer:ReturnType<typeof setTimeout>;const aborted=()=>waiter.finish(request.signal?.reason instanceof Error?request.signal.reason:Error('Frame request aborted'));
    const waiter={after,finish:(error?:Error,frame?:DeviceFrame)=>{if(!this.waiters.delete(waiter))return;clearTimeout(timer);request.signal?.removeEventListener('abort',aborted);if(error)reject(error);else resolve(frame!);}};
-   this.waiters.add(waiter);timer=setTimeout(()=>waiter.finish(Error('Native Android frame deadline reached')),timeout);request.signal?.addEventListener('abort',aborted,{once:true});if(request.signal?.aborted)aborted();
+   this.waiters.add(waiter);timer=setTimeout(()=>waiter.finish(new FrameWaitTimeoutError(this.deviceId,this.source,after,timeout)),timeout);request.signal?.addEventListener('abort',aborted,{once:true});if(request.signal?.aborted)aborted();
   });
  }
  close(){if(this.closePromise)return this.closePromise;const pending=this.finishClose();this.closePromise=pending;void pending.catch(()=>{if(this.closePromise===pending)this.closePromise=undefined;});return pending;}

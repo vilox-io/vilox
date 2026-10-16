@@ -10,12 +10,12 @@ const execFile = promisify(callback);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const deviceId = process.argv[2];
 if (!deviceId || deviceId.startsWith('-') || process.argv.length !== 3) throw new Error('Usage: node scripts/install-android-helper.mjs SERIAL');
-const metadata = JSON.parse(await readFile(path.join(root, 'bin/vela-helper.json'), 'utf8'));
+const metadata = JSON.parse(await readFile(path.join(root, 'bin/vilox-helper.json'), 'utf8'));
 const hash = async file => createHash('sha256').update(await readFile(file)).digest('hex');
-const apk = path.join(root, 'bin/vela-helper.apk');
+const apk = path.join(root, 'bin/vilox-helper.apk');
 if (await hash(apk) !== metadata.sha256) throw new Error('Helper APK checksum mismatch');
 for (const [source, expected] of Object.entries(metadata.sourceFiles)) if (await hash(path.join(root, source)) !== expected) throw new Error(`Stale helper APK: ${source}`);
-const adb = process.env.VELA_ADB_PATH ?? path.join(os.homedir(), 'Android/sdk/platform-tools/adb');
+const adb = process.env.VILOX_ADB_PATH ?? path.join(os.homedir(), 'Android/sdk/platform-tools/adb');
 const workspace = path.join(root, 'outputs', 'helper-install');
 await mkdir(workspace, {recursive: true});
 const {DeviceLock} = await import('../packages/device/dist/index.js');
@@ -32,7 +32,7 @@ try {
   if (!packagePath) throw new Error('Installed helper base.apk was not found');
   const installedHash = (await run(['shell', 'sha256sum', packagePath])).stdout.trim().split(/\s+/)[0];
   if (installedHash !== metadata.sha256) throw new Error('Installed helper bytes differ from the built artifact');
-  const enabled = (await run(['shell', 'settings', 'get', 'secure', 'enabled_accessibility_services'])).stdout.includes('dev.vela.helper');
-  if (!enabled) await run(['shell', 'am', 'start', '-n', 'dev.vela.helper/.MainActivity']);
-  console.log(JSON.stringify({deviceId, package: metadata.package, sha256: installedHash, accessibilityEnabled: enabled, next: enabled ? 'ready' : 'enable Vela Device Helper in Accessibility settings'}, null, 2));
+  const enabled = (await run(['shell', 'settings', 'get', 'secure', 'enabled_accessibility_services'])).stdout.includes('dev.vilox.helper');
+  if (!enabled) await run(['shell', 'am', 'start', '-n', 'dev.vilox.helper/.MainActivity']);
+  console.log(JSON.stringify({deviceId, package: metadata.package, sha256: installedHash, accessibilityEnabled: enabled, next: enabled ? 'ready' : 'enable Vilox Device Helper in Accessibility settings'}, null, 2));
 } finally { await lock.release(); }

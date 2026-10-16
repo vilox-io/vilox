@@ -6,7 +6,7 @@ import path from 'node:path';
 
 export interface BootstrapFile {url:string;sha256:string;format?:string}
 export interface BootstrapRecording {files:Map<string,BootstrapFile>;inputs:Map<string,BootstrapFile>;close():void}
-const key=Symbol.for('vela.authoring.bootstrap');
+const key=Symbol.for('vilox.authoring.bootstrap');
 const hash=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 const canonical=(url:string)=>{const value=new URL(url);value.search='';value.hash='';return value.href;};
 const recording:BootstrapRecording={files:new Map(),inputs:new Map(),close:()=>hooks.deregister()};

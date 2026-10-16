@@ -1,4 +1,4 @@
-import {WebViewInspection,WebViewSelector as SelectorSchema,type WebViewSelector,type WebViewAction} from '@vela/device/integration';
+import {WebViewInspection,WebViewSelector as SelectorSchema,type WebViewSelector,type WebViewAction} from '@vilox/device/integration';
 import {setTimeout as pause} from 'node:timers/promises';
 import type {TestRuntime} from '../execution.js';
 import type {PlannedWebViewAction} from '../contracts.js';

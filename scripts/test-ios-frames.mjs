@@ -13,18 +13,18 @@ import {runtimeIdentity} from '../dist/runtime-identity.js';
 const {values}=parseArgs({options:{device:{type:'string'},'app-id':{type:'string'},output:{type:'string'},rounds:{type:'string'}}});
 if(!values.device||!values['app-id']||!values.output)throw new Error('Usage: npm run test:ios-frames -- --device SIMULATOR_UDID --app-id DEMO_APP --output evidence.json [--rounds 3]');
 const rounds=Number(values.rounds??3);if(!Number.isSafeInteger(rounds)||rounds<1||rounds>10)throw new Error('--rounds must be from 1 to 10');
-process.env.VELA_IOS_WDA_ROOT??=path.resolve('bin/ios-wda');
+process.env.VILOX_IOS_WDA_ROOT??=path.resolve('bin/ios-wda');
 const buildId=await runtimeIdentity(),base=new LocalDeviceAllocator(),device=(await base.list()).find(d=>d.id===values.device);
 assert.equal(device?.kind,'simulator');assert.equal(device?.status,'device');
 const results=[];
 for(let round=1;round<=rounds;round++){
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-verified-stream-')),store=new Store(root);await store.init();
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-verified-stream-')),store=new Store(root);await store.init();
  let transport,socket,phase='prepare',failure;
  const owner=await DeviceSession.acquire({list:()=>base.list(),acquire:(...args)=>base.acquire(...args),open:(selected,ownership)=>new IosDriver(selected,async()=>{transport=await startWda(selected,ownership);return transport;},ownership)},store,device);
  const result={round,root};
  try{
   await owner.trackedDriver.prepare();
-  for(const [name,headers] of [['missing',{}],['wrong',{'X-Vela-Token':'wrong-session-token'}]]){
+  for(const [name,headers] of [['missing',{}],['wrong',{'X-Vilox-Token':'wrong-session-token'}]]){
    phase=name;const response=await fetch(transport.frameUrl,{headers,signal:AbortSignal.timeout(3000)}),bytes=(await response.arrayBuffer()).byteLength;
    assert.equal(response.status,401);assert.equal(bytes,0);result[name]={status:response.status,bytes};
   }
@@ -33,7 +33,7 @@ for(let round=1;round<=rounds;round++){
   const picture=new Promise((resolve,reject)=>{resolveImage=resolve;rejectImage=reject;});void picture.catch(()=>{});
   socket.on('data',chunk=>{received=Buffer.concat([received,chunk]);if(received.includes(Buffer.from([255,216])))resolveImage();});
   socket.on('error',rejectImage);socket.on('end',()=>rejectImage(new Error('Stream ended before JPEG')));
-  await new Promise(resolve=>socket.once('connect',resolve));socket.write('GET / HTTP/1.1\r\nHost: localhost\r\nX-Vela-');
+  await new Promise(resolve=>socket.once('connect',resolve));socket.write('GET / HTTP/1.1\r\nHost: localhost\r\nX-Vilox-');
   await pause(100);assert.equal(received.length,0);socket.write('Token: '+transport.token+'\r\n\r\n');
   const timer=setTimeout(()=>rejectImage(new Error('Authenticated stream did not send a frame')),3000);
   try{await picture;}finally{clearTimeout(timer);socket.destroy();}result.fragmentedHeader={beforeAuthenticationBytes:0,authenticatedFrame:true};

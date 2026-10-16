@@ -1,3 +1,4 @@
+import {DeviceConnectionSchema,type DeviceConnection} from './connection-contract.js';
 import {createServer} from 'node:net';
 import {randomBytes} from 'node:crypto';
 import {z} from 'zod';
@@ -8,7 +9,7 @@ import {linuxAppLogIdentity} from './app-logs.js';
 import {processExited} from './lease.js';
 import {WebViewAction,parseWebViewResult,evaluateCdpWebView,webViewExpression} from './webview.js';
 
-const RecordSchema=z.object({id:z.string().regex(/^[a-f0-9]{32}$/),sessionId:z.string().optional(),deviceId:z.string(),ownerPid:z.number().int().positive(),appId:z.string(),hostPort:z.number().int().min(1024).max(65535),devicePort:z.number().int().min(1025).max(65535),state:z.enum(['starting','running','closed'])}).strict();
+const RecordSchema=z.object({id:z.string().regex(/^[a-f0-9]{32}$/),sessionId:z.string().optional(),deviceId:z.string(),ownerPid:z.number().int().positive(),appId:z.string(),hostPort:z.number().int().min(1024).max(65535),devicePort:z.number().int().min(1025).max(65535),connection:DeviceConnectionSchema.optional(),state:z.enum(['starting','running','closed'])}).strict();
 type ForwardRecord=z.infer<typeof RecordSchema>;
 interface Bridge {shell(args:string[],timeout?:number):Promise<string>;hdc(args:string[],timeout:number):Promise<string>}
 function routes(text:string){
@@ -16,9 +17,9 @@ function routes(text:string){
   return text.trim().split(/\r?\n/).flatMap(line=>{const match=/^(\S+)\s+tcp:(\d+)\s+tcp:(\d+)\s+\[(Forward|Reverse)\]\s*$/.exec(line);if(!match)throw new Error('Harmony forwarding inventory is incomplete');return match[4]==='Forward'?[{deviceId:match[1],hostPort:Number(match[2]),devicePort:Number(match[3])}]:[];});
 }
 async function freePort(){const server=createServer();try{await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});const address=server.address();if(!address||typeof address==='string')throw new Error('WebView host port unavailable');return address.port;}finally{if(server.listening)await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}}
-async function closeForward(record:ForwardRecord,command:(args:string[])=>Promise<string>=args=>hdc(record.deviceId,args)){
+async function closeForward(record:ForwardRecord,command:(args:string[])=>Promise<string>=args=>hdc(record.deviceId,args,10000,record.connection)){
   const route=routes(await command(['fport','ls'])).find(row=>row.hostPort===record.hostPort);
-  if(route&&(route.deviceId!==record.deviceId||route.devicePort!==record.devicePort))throw new Error('WebView forwarding owner changed; lease retained');
+  if(route&&(route.deviceId!==(record.connection?.target??record.deviceId)||route.devicePort!==record.devicePort))throw new Error('WebView forwarding owner changed; lease retained');
   if(route)await command(['fport','rm',`tcp:${record.hostPort}`,`tcp:${record.devicePort}`]);
   if(routes(await command(['fport','ls'])).some(row=>row.hostPort===record.hostPort))throw new Error('WebView forwarding cleanup is unconfirmed');
 }
@@ -27,7 +28,7 @@ async function closeForward(record:ForwardRecord,command:(args:string[])=>Promis
 export class HarmonyWebViews {
   private record?:ForwardRecord;
   private targets=new Map<string,{id:string;title:string;url:string;path:string}>();
-  constructor(private readonly deviceId:string,private readonly ownership?:DeviceOwnership,private readonly configuredPort=process.env.VELA_HARMONY_WEBVIEW_PORT,private readonly bridge:Bridge={shell:(args,timeout)=>harmonyShell(deviceId,args,timeout),hdc:(args,timeout)=>hdc(deviceId,args,timeout)}){}
+  constructor(private readonly deviceId:string,private readonly ownership?:DeviceOwnership,private readonly configuredPort=process.env.VILOX_HARMONY_WEBVIEW_PORT,private readonly bridge:Bridge={shell:(args,timeout)=>harmonyShell(deviceId,args,timeout),hdc:(args,timeout)=>hdc(deviceId,args,timeout)},private readonly connection?:DeviceConnection){}
   private save(){return this.record&&this.ownership?this.ownership.store.put('webview-forwards',this.record.id,this.record):Promise.resolve();}
   private async appOwnsPort(appId:string,port:number,shell:Bridge['shell']){
     const process=await linuxAppLogIdentity(shell,appId,false),table=await shell(['cat','/proc/net/tcp','/proc/net/tcp6'],3000),listeners=[];
@@ -48,16 +49,16 @@ export class HarmonyWebViews {
     const shell:Bridge['shell']=(args,timeout=3000)=>this.bridge.shell(args,left(timeout)),command=(args:string[])=>this.bridge.hdc(args,left());
     let evaluating=false;
     try{
-    if(!Number.isInteger(port)||port<1025||port>65535)throw new ActionRejectedError('Set VELA_HARMONY_WEBVIEW_PORT to the TCP port explicitly enabled by the selected App');
+    if(!Number.isInteger(port)||port<1025||port>65535)throw new ActionRejectedError('Set VILOX_HARMONY_WEBVIEW_PORT to the TCP port explicitly enabled by the selected App');
     const native=await this.appOwnsPort(appId,port,shell);
     if(this.record&&this.record.appId!==appId)throw new ActionRejectedError('WebView forwarding belongs to another App');
     if(!this.record){
       if(!this.ownership?.retainResource)throw new ActionRejectedError('ArkWeb forwarding requires a durable device session');
       const hostPort=await freePort();if(routes(await command(['fport','ls'])).some(row=>row.hostPort===hostPort))throw new ActionRejectedError('WebView forwarding host port already has an owner');
-      this.record={id:randomBytes(16).toString('hex'),sessionId:this.ownership?.sessionId,deviceId:this.deviceId,ownerPid:process.pid,appId,hostPort,devicePort:port,state:'starting'};
+      this.record={id:randomBytes(16).toString('hex'),sessionId:this.ownership?.sessionId,deviceId:this.deviceId,ownerPid:process.pid,appId,hostPort,devicePort:port,connection:this.connection,state:'starting'};
       await this.save();await this.ownership?.retainResource?.('harmony-webview:'+this.record.id,()=>this.close(),this.record.id);
       await command(['fport',`tcp:${hostPort}`,`tcp:${port}`]);
-      if(!routes(await command(['fport','ls'])).some(row=>row.deviceId===this.deviceId&&row.hostPort===hostPort&&row.devicePort===port))throw new Error('WebView forwarding identity was not confirmed');
+      if(!routes(await command(['fport','ls'])).some(row=>row.deviceId===(this.connection?.target??this.deviceId)&&row.hostPort===hostPort&&row.devicePort===port))throw new Error('WebView forwarding identity was not confirmed');
       this.record.state='running';await this.save();
     }
     const response=await fetch(`http://127.0.0.1:${this.record.hostPort}/json/list`,{signal:AbortSignal.timeout(left()),redirect:'error'});

@@ -28,7 +28,7 @@ export class SourceBundle {
       if(expected.nodeVersion!==process.version)throw new BundleError('Test bundle Node runtime changed');
       for(const file of [...expected.files,...expected.inputs])this.verifyDisk(file);
     }
-    const bootstrap=(globalThis as Record<symbol,unknown>)[Symbol.for('vela.authoring.bootstrap')] as BootstrapRecording|undefined;
+    const bootstrap=(globalThis as Record<symbol,unknown>)[Symbol.for('vilox.authoring.bootstrap')] as BootstrapRecording|undefined;
     if(!bootstrap)throw new BundleError('Code collection and execution require the early bootstrap recorder');
     bootstrap.close();
     for(const file of bootstrap.files.values()){
@@ -41,7 +41,19 @@ export class SourceBundle {
       if(this.expected&&(!wanted||wanted.sha256!==file.sha256))throw new BundleError(`Test bundle bootstrap metadata changed or undeclared: ${fileURLToPath(file.url)}`);
       this.inputs.set(file.url,{...file});
     }
-    this.hooks=registerHooks({load:(url,context,nextLoad)=>{
+    this.hooks=registerHooks({resolve:(specifier,context,nextResolve)=>{
+      const resolved=nextResolve(specifier,context),api=new URL('../index.js',import.meta.url).href;
+      if(specifier!=='@vilox/wright'||canonical(resolved.url)===api)return resolved;
+      // The Service owns the DSL context. A project's separate installation of
+      // the same public SDK must not create a second test/fixture registry.
+      let directory=path.dirname(fileURLToPath(resolved.url)),manifest:string|undefined;
+      for(;;){const file=path.join(directory,'package.json');if(existsSync(file)&&JSON.parse(readFileSync(file,'utf8')).name==='@vilox/wright'){manifest=file;break;}const parent=path.dirname(directory);if(parent===directory)break;directory=parent;}
+      if(!manifest)throw new BundleError('Cannot identify the project ViloxWright SDK');
+      this.input(manifest);this.input(fileURLToPath(resolved.url));
+      const selected=JSON.parse(readFileSync(manifest,'utf8')),host=JSON.parse(readFileSync(new URL('../../package.json',import.meta.url),'utf8'));
+      if(selected.version!==host.version)throw new BundleError(`Project ViloxWright ${selected.version} differs from Service ${host.version}; install matching SDK versions`);
+      return nextResolve(api,context);
+    },load:(url,context,nextLoad)=>{
       if(!url.startsWith('file:')){
         if(url.startsWith('node:'))return nextLoad(url,context);
         throw new BundleError('Test bundles require file-backed modules; inline or network modules cannot be frozen');
@@ -72,7 +84,7 @@ export class SourceBundle {
   }
   declareInputs(root:string,names:readonly string[]){
     const runtimeFiles=(directory:string)=>{for(const entry of readdirSync(directory,{withFileTypes:true})){const file=path.join(directory,entry.name);if(entry.isDirectory())runtimeFiles(file);else if(/\.(?:js|mjs|cjs|json)$/.test(entry.name))this.input(file);}};
-    for(const directory of [fileURLToPath(new URL('../',import.meta.url)),path.dirname(fileURLToPath(import.meta.resolve('@vela/device')))]){runtimeFiles(directory);this.packageMetadata(path.join(directory,'index.js'));}
+    for(const directory of [fileURLToPath(new URL('../',import.meta.url)),path.dirname(fileURLToPath(import.meta.resolve('@vilox/device')))]){runtimeFiles(directory);this.packageMetadata(path.join(directory,'index.js'));}
     for(const name of names){const file=path.resolve(root,name);this.input(file);this.packageMetadata(file);}
     for(const name of ['package.json','package-lock.json','pnpm-lock.yaml','yarn.lock']){const file=path.join(root,name);if(existsSync(file))this.input(file);}
   }

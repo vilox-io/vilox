@@ -14,13 +14,13 @@ if(values.simulator&&values.provision)throw new Error('Simulator builds do not u
 await execFile('xcodegen', ['generate'], {cwd: project, timeout: 30000});
 const derived = path.join(root, 'outputs', values.simulator?'ios-demo-simulator':'ios-demo');
 await rm(derived, {recursive: true, force: true});
-const bundleId = values['bundle-id'] ?? 'dev.vela.demo';
+const bundleId = values['bundle-id'] ?? 'dev.vilox.demo';
 if (!/^[A-Za-z0-9.-]+$/.test(bundleId)) throw new Error('Invalid iOS Demo bundle ID');
-const args = ['-project', path.join(project, 'VelaDemo.xcodeproj'), '-scheme', 'VelaDemo', '-configuration', 'Debug', '-destination', `id=${values.device}`, '-derivedDataPath', derived, ...(values.simulator?['-sdk','iphonesimulator','CODE_SIGNING_ALLOWED=NO']:[`DEVELOPMENT_TEAM=${values.team}`, 'CODE_SIGN_STYLE=Automatic']), `PRODUCT_BUNDLE_IDENTIFIER=${bundleId}`];
+const args = ['-project', path.join(project, 'ViloxDemo.xcodeproj'), '-scheme', 'ViloxDemo', '-configuration', 'Debug', '-destination', `id=${values.device}`, '-derivedDataPath', derived, ...(values.simulator?['-sdk','iphonesimulator','CODE_SIGNING_ALLOWED=NO']:[`DEVELOPMENT_TEAM=${values.team}`, 'CODE_SIGN_STYLE=Automatic']), `PRODUCT_BUNDLE_IDENTIFIER=${bundleId}`];
 if (values.provision) args.push('-allowProvisioningUpdates', '-allowProvisioningDeviceRegistration');
 args.push('build');
 await execFile('xcodebuild', args, {timeout: 600000, maxBuffer: 16 * 1024 * 1024});
-const app = path.join(derived, 'Build', 'Products', values.simulator?'Debug-iphonesimulator':'Debug-iphoneos', 'VelaDemo.app');
+const app = path.join(derived, 'Build', 'Products', values.simulator?'Debug-iphonesimulator':'Debug-iphoneos', 'ViloxDemo.app');
 await access(app);
 if (values.install) await execFile('xcrun', values.simulator?['simctl','install',values.device,app]:['devicectl', 'device', 'install', 'app', '--device', values.device, app], {timeout: 120000, maxBuffer: 4 * 1024 * 1024});
 console.log(JSON.stringify({app, bundleId, device: values.device, installed: values.install === true}, null, 2));

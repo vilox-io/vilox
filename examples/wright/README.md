@@ -1,16 +1,22 @@
-# VelaWright three-platform example
+# ViloxWright three-platform example
 
-Build and install the same `dev.vela.demo` contract on one ready Android, iOS,
+Build and install the same `dev.vilox.demo` contract on one ready Android, iOS,
 and HarmonyOS device, then run:
 
 ```sh
-vela list --config examples/wright/vela.config.ts
-vela test --config examples/wright/vela.config.ts
+vilox list --config examples/wright/vilox.config.ts
+vilox test --config examples/wright/vilox.config.ts
 ```
 
-The target projects have no `profileId`; they run directly through VelaWright.
+The target projects have no `profileId`; they run directly through ViloxWright.
 The example does not require a model. Reports are written under
-`examples/wright/vela-results` and keep each platform result separate.
+`examples/wright/vilox-results` and keep each platform result separate.
+
+Vilox defaults to activating the existing App, starting it only when necessary.
+These Demo targets explicitly set `restartApp: true` because their counter,
+list and drag assertions require fresh Demo state for each independent case.
+Restarting does not clear stored App data. Business tests can omit this option
+to preserve the current page, or establish their own state in fixtures.
 
 The six shared cases cover input, submission, replacement/clearing, a counter,
 scrolling, independent nested lists with repeated labels, and native dialogs.

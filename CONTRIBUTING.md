@@ -1,7 +1,7 @@
-# Contributing to Vela
+# Contributing to Vilox
 
-Vela has one product runtime and clear package boundaries. User tests import
-`@vela/wright`; Wright owns test semantics and calls `@vela/device`; Device owns
+Vilox has one product runtime and clear package boundaries. User tests import
+`@vilox/wright`; Wright owns test semantics and calls `@vilox/device`; Device owns
 only devices, native observations, atomic actions, and leases. Network owns
 general capture and mocking. Product-specific behavior belongs in optional
 Profile packages.

@@ -16,7 +16,7 @@ npm run benchmark:device -- \
   --target android=emulator-5560 \
   --target ios=C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4 \
   --target harmony=127.0.0.1:5555 \
-  --app-id dev.vela.demo --rounds 10 --output vela-device-benchmark.json
+  --app-id dev.vilox.demo --rounds 10 --output vilox-device-benchmark.json
 ```
 
 Set `HDC_HOME` to the DevEco `openharmony/toolchains` directory and add it to
@@ -36,15 +36,15 @@ npm run benchmark:timeline -- \
   --target android=emulator-5560 \
   --target ios=C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4 \
   --target harmony=127.0.0.1:5555 \
-  --app-id dev.vela.demo --rounds 5 --duration 2500 --interval 500 --frames 6 \
-  --output vela-timeline-benchmark.json
+  --app-id dev.vilox.demo --rounds 5 --duration 2500 --interval 500 --frames 6 \
+  --output vilox-timeline-benchmark.json
 ```
 
 Snapshot sources may finish their final admitted native capture after the
 requested duration. The report preserves the actual timestamps instead of
 claiming the configured cadence was achieved.
 Harmony selects the installed signed TestKit Helper only when
-`VELA_HARMONY_SCREEN_RUNNER` names its verified manifest; otherwise it declares
+`VILOX_HARMONY_SCREEN_RUNNER` names its verified manifest; otherwise it declares
 the official UiTest snapshot source. Compare the reported source and mode as
 well as observed cadence. A continuous PNG producer does not guarantee a video
 frame rate. Setup and device evidence are recorded in Device README and
@@ -62,7 +62,7 @@ fallback. It uses a scripted local actor, so it measures replay and invalidation
 contracts rather than model quality.
 
 ```sh
-npm run benchmark:replay -- --output vela-replay-benchmark.json
+npm run benchmark:replay -- --output vilox-replay-benchmark.json
 ```
 
 The benchmark also supplies an App identity with version metadata but no

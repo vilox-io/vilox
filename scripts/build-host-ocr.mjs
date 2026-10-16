@@ -1,0 +1,22 @@
+import {execFile as callback} from 'node:child_process';
+import {promisify,parseArgs} from 'node:util';
+import {readFile,mkdir,writeFile,chmod} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const {values}=parseArgs({options:{output:{type:'string'},arch:{type:'string',default:process.arch}}});
+if(process.platform!=='darwin'||!['arm64','x64'].includes(values.arch))throw Error('Host OCR build requires Darwin arm64 or x64');
+const output=path.resolve(values.output??path.join(root,'bin/host-ocr'));
+const arch=values.arch,target=arch==='x64'?'x86_64':'arm64',directory=path.join(output,'darwin-'+arch);await mkdir(directory,{recursive:true});
+const file=path.join(directory,'vilox-screen-text'),exec=promisify(callback);
+await exec('xcrun',['swiftc','-O','-target',target+'-apple-macosx13.0',path.join(root,'host-ocr/main.swift'),'-o',file],{timeout:180000,maxBuffer:2*1024*1024});
+await chmod(file,0o755);
+// arm64's linker already emits an ad-hoc signature; x64 needs an explicit local one.
+if(arch==='x64')await exec('codesign',['--sign','-','--timestamp=none',file],{timeout:30000,maxBuffer:1024*1024});
+await exec('codesign',['--verify','--strict',file],{timeout:30000,maxBuffer:1024*1024});
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex'),bytes=await readFile(file);
+const sourceFiles=Object.fromEntries(await Promise.all(['host-ocr/main.swift','scripts/build-host-ocr.mjs'].map(async name=>[name,sha(await readFile(path.join(root,name)))])));
+const architecture=(await exec('lipo',['-archs',file])).stdout.trim();if(architecture!==target)throw Error('Host OCR architecture differs');
+await writeFile(path.join(directory,'manifest.json'),JSON.stringify({schema:1,kind:'vilox-host-screen-text',protocolVersion:1,provider:'apple-vision',platform:'darwin',arch,minimumMacOS:'13.0',file:'vilox-screen-text',sha256:sha(bytes),bytes:bytes.length,architecture,sourceFiles},null,2)+'\n');
+console.log(JSON.stringify({directory,arch,sha256:sha(bytes),bytes:bytes.length,architecture}));

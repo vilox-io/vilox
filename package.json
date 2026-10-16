@@ -1,12 +1,12 @@
 {
-  "name": "@vela/workbench",
-  "version": "1.0.1",
+  "name": "@vilox/workbench",
+  "version": "1.4.0",
   "private": true,
-  "author": "Vela",
+  "author": "Vilox",
   "type": "module",
-  "description": "Vela — intelligent mobile testing for Android, iOS and HarmonyOS",
+  "description": "Vilox — intelligent mobile testing for Android, iOS and HarmonyOS",
   "bin": {
-    "vela": "dist/cli.js"
+    "vilox": "dist/cli.js"
   },
   "engines": {
     "node": ">=22.18.0"
@@ -15,12 +15,13 @@
     "build": "npm run build:ts && npm run build:web && npm run build:network",
     "prebuild:ts": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build:ts": "npm run build:packages && tsc",
-    "build:network": "cd network && go build -tags vela_bilibili -o ../bin/vela-network ./cmd/vela-network",
-    "build:network:core": "cd network && go build -o ../bin/vela-network ./cmd/vela-network",
+    "build:network": "cd network && go build -tags vilox_bilibili -o ../bin/vilox-network ./cmd/vilox-network",
+    "build:network:core": "cd network && go build -o ../bin/vilox-network ./cmd/vilox-network",
     "test": "npm run build:ts && node --import ./scripts/test-env.mjs --test dist/tests/*.test.js",
     "test:network": "cd network && go test ./...",
     "start": "npm run electron:install && electron .",
-    "check": "npm run build:packages && tsc --noEmit && tsc -p tsconfig.web.json",
+    "check": "npm run check:version && npm run build:packages && tsc --noEmit && tsc -p tsconfig.web.json",
+    "check:version": "node scripts/check-version-consistency.mjs",
     "package:mac": "node scripts/pack-product.mjs --desktop",
     "release:check": "node scripts/release.mjs --mode production --check",
     "release:candidate": "node scripts/release.mjs --mode candidate",
@@ -45,10 +46,11 @@
     "desktop": "npm run electron:install && electron .",
     "electron:install": "install-electron",
     "build:helper": "python3 scripts/build-helper.py",
+    "test:android-observation": "node scripts/test-android-observation.mjs",
     "build:icon": "swift scripts/build-icon.swift",
-    "build:device": "npm run build -w @vela/device",
-    "build:wright": "npm run build:device && npm run build -w @vela/wright",
-    "build:profile-bilibili": "npm run build:wright && npm run build -w @vela/profile-bilibili",
+    "build:device": "npm run build -w @vilox/device",
+    "build:wright": "npm run build:device && npm run build -w @vilox/wright",
+    "build:profile-bilibili": "npm run build:wright && npm run build -w @vilox/profile-bilibili",
     "build:packages": "npm run build:profile-bilibili",
     "stage:device": "node scripts/stage-device-assets.mjs",
     "build:demo:android": "python3 scripts/build-helper.py --demo",
@@ -60,19 +62,21 @@
   "files": [
     "dist",
     "web-dist",
-    "bin/vela-network",
+    "bin/vilox-network",
     "electron",
     "third_party",
     "README.md",
     "NOTICE",
     "examples",
     "docs",
-    "skills"
+    "skills",
+    ".codex-plugin",
+    ".mcp.json"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
-    "@vela/device": "1.0.1",
-    "@vela/wright": "1.0.1",
+    "@vilox/device": "1.4.0",
+    "@vilox/wright": "1.4.0",
     "fast-xml-parser": "5.11.1",
     "fflate": "0.8.3",
     "json5": "2.2.3",
@@ -83,10 +87,13 @@
     "zod": "4.6.5"
   },
   "optionalDependencies": {
-    "@vela/profile-bilibili": "1.0.1"
+    "@vilox/profile-bilibili": "1.4.0"
   },
-  "velaProfiles": {
-    "bilibili": {"module": "./dist/profile-bilibili-plugin.js", "export": "createBilibiliProductPlugin"}
+  "viloxProfiles": {
+    "bilibili": {
+      "module": "./dist/profile-bilibili-plugin.js",
+      "export": "createBilibiliProductPlugin"
+    }
   },
   "devDependencies": {
     "@types/node": "26.6.2",

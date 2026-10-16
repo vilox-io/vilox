@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import type {Element,Observation} from '@vela/device/protocol';
+import type {Element,Observation} from '@vilox/device/protocol';
 import {LocatorSchema,locateObservation,suggestLocator,applicationElements,type LocatorExpression} from './locator.js';
 import type {ExplorationAction} from './contracts.js';
 

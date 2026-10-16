@@ -58,7 +58,7 @@
     [[FBRoute GET:@"/element/:uuid/enabled"] respondWithTarget:self action:@selector(handleGetEnabled:)],
     [[FBRoute GET:@"/element/:uuid/rect"] respondWithTarget:self action:@selector(handleGetRect:)],
     [[FBRoute GET:@"/element/:uuid/attribute/:name"] respondWithTarget:self action:@selector(handleGetAttribute:)],
-    [[FBRoute GET:@"/vela/element/:uuid/value"] respondWithTarget:self action:@selector(handleGetRawValue:)],
+    [[FBRoute GET:@"/vilox/element/:uuid/value"] respondWithTarget:self action:@selector(handleGetRawValue:)],
     [[FBRoute GET:@"/element/:uuid/text"] respondWithTarget:self action:@selector(handleGetText:)],
     [[FBRoute GET:@"/element/:uuid/displayed"] respondWithTarget:self action:@selector(handleGetDisplayed:)],
     [[FBRoute GET:@"/element/:uuid/selected"] respondWithTarget:self action:@selector(handleGetSelected:)],
@@ -195,7 +195,7 @@
   return FBResponseWithObject(@(element.wdSelected));
 }
 
-// Vela extension: confirmations must not confuse placeholder text with typed content.
+// Vilox extension: confirmations must not confuse placeholder text with typed content.
 + (id<FBResponsePayload>)handleGetRawValue:(FBRouteRequest *)request
 {
   XCUIElement *element = [request.session.elementCache elementForUUID:(NSString *)request.parameters[@"uuid"] checkStaleness:YES];
@@ -211,8 +211,8 @@
     return FBResponseWithStatus([FBCommandStatus invalidArgumentErrorWithMessage:@"Password value is not exposed" traceback:nil]);
   }
   id value = nil;
-  if (!FBVelaCanonicalRawValue(before, snapshot, after, &value)) {
-    return FBResponseWithStatus([FBCommandStatus invalidElementStateErrorWithMessage:@"VELA_SNAPSHOT_PAIR_CHANGED: complete raw value is unavailable" traceback:nil]);
+  if (!FBViloxCanonicalRawValue(before, snapshot, after, &value)) {
+    return FBResponseWithStatus([FBCommandStatus invalidElementStateErrorWithMessage:@"VILOX_SNAPSHOT_PAIR_CHANGED: complete raw value is unavailable" traceback:nil]);
   }
   return FBResponseWithObject(@{@"value": value ?: [NSNull null],
                                 @"nativeId": [FBXCElementSnapshotWrapper wdUIDWithSnapshot:snapshot] ?: [NSNull null],

@@ -1,6 +1,24 @@
 # Changelog
 
-All notable changes to Vela are documented here.
+All notable changes to Vilox are documented here.
+
+## 1.3.0 - 2026-10-14
+
+- Make doctor target-aware: host inventory by default, explicit public settings for the selected device, and no implicit Driver, forward, prepare or Runner startup.
+- Return structured, nonautomatic next actions for operation errors while preserving unknown input and cleanup barriers.
+- Wait for positive OCR conditions with immediate first capture, bounded polling and one original deadline including recognition, cleanup and persistence.
+- Match multiple queries against one exact capture and reuse recognition for consecutive immediate assertions with the same configuration.
+- Carry condition evidence, stage timings and strict result validation through Wright, authored workers, Service, CLI, MCP and Mac Inspector.
+- Keep unmatched text distinct from absence, image readiness, native coverage and business acceptance.
+
+## 1.2.0 - 2026-10-14
+
+- Add Apple Vision OCR with native, OCR and explicitly selected visual execution paths, fresh targets and single-use input evidence.
+- Expose screen text through the SDK, CLI, MCP and Inspector.
+- Admit immutable Mock contracts before device reservation and suite execution.
+- Keep continuous preview alive during passive frame waits; preserve context images and report genuine producer or cleanup failures.
+- Preserve uncertain native operations and cleanup receipts across shared Service clients.
+- Verify packaged SDK consumers, Desktop resources and controlled Android emulator workflows.
 
 ## 1.0.1 - 2026-10-08
 
@@ -46,7 +64,7 @@ All notable changes to Vela are documented here.
 - Correct the Android provenance statement: replacing the socket transport does
   not clear retained helper source or its private Git history for redistribution.
 
-- Replace the Android helper's historical newline-framed transport with Vela's
+- Replace the Android helper's historical newline-framed transport with Vilox's
   UID-restricted, length-framed DeviceEndpoint and collector revision 27. Keep
   private pre-replacement Git history outside any public source snapshot.
 
@@ -82,7 +100,7 @@ All notable changes to Vela are documented here.
   file-local hooks and bounded cleanup. Keep code cleanup distinct from device
   cleanup; clean retries recreate fixtures and rerun blocked dependents.
 - Cancel runs, suites and explorations through one operation registry; stop queued
-  work and retries while draining native operations. Expose `vela status`.
+  work and retries while draining native operations. Expose `vilox status`.
 - Share bounded semantic/image observations between actor and reviewer. Add
   `agent.check` with separate review context, evidence binding and inconclusive
   results when evidence is missing, suppressed, mismatched or invalid.
@@ -95,19 +113,24 @@ All notable changes to Vela are documented here.
 
 ## 1.0.0 - 2026-10-04
 
-- Established VelaWright as the single public intelligent testing API with
+- Established ViloxWright as the single public intelligent testing API with
   `test`, fixtures, hooks, Locator composition, auto-wait, expectations, Agent
   steps, retries, sharding, and JSON/JUnit/HTML/Markdown reports.
-- Kept Vela Device as the Android, iOS, and HarmonyOS discovery, lease, Driver,
+- Kept Vilox Device as the Android, iOS, and HarmonyOS discovery, lease, Driver,
   observation, atomic action, logs, recording, and cleanup layer.
 - Added live Inspector and code generation through the shared Desktop, CLI, MCP,
   Service, Device, and evidence path.
 - Added semantic Agent trace replay with strict/fallback/off policies, stale
   observation detection, bounded decisions, model telemetry, and zero-model
   replay for matching observations.
-- Made business Profiles optional. VelaWright runs general tests directly;
-  Bilibili advertising fixtures and verdicts remain in `@vela/profile-bilibili`.
+- Made business Profiles optional. ViloxWright runs general tests directly;
+  Bilibili advertising fixtures and verdicts remain in `@vilox/profile-bilibili`.
 - Added versioned report schema, examples, CI, license checks, SBOM generation,
   release documentation, and focused contract/conformance tests.
 - Kept one current contract with no old-schema compatibility layer, v2/v7
   runtime, migration path, or duplicate executor.
+## 1.4.0
+
+- Added structured condition-wait failure summaries while preserving the original source error and cleanup semantics.
+- Consolidated reliable unattended execution contracts for observation sessions, OCR conditions, typed Agent terminal guidance, device-pool concurrency, network/Mock receipts and recovery.
+- Added the 1.4.0 acceptance matrix and implementation contract in `docs/1.4.0-RELIABLE-UNATTENDED-EXECUTION.md` and `docs/1.4.0-ACCEPTANCE-MATRIX.json`.

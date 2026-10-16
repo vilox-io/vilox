@@ -18,27 +18,55 @@ export interface DeviceFrameSource {
   readonly source:string;
   readonly mode:'continuous'|'snapshot';
   latest():DeviceFrame|undefined;
+  /** Passive continuous waits can reject with FrameWaitTimeoutError; no frame
+   * was produced and the existing source remains available for a later read. */
   next(request?:FrameRequest):Promise<DeviceFrame>;
   /** Optional native barrier: capture starts after this request, rather than only arriving later. */
   captureFresh?(request?:Pick<FrameRequest,'timeoutMs'|'signal'>):Promise<DeviceFrame>;
   /** Frames overwritten before delivery to any consumer, if the source counts them. */
   droppedFrames?():number;
+  /** Per-consumer sequence gaps. This is delivery quality, not native capture completeness. */
+  quality?():FrameDeliveryQuality;
   close():Promise<void>;
+}
+
+export interface FrameDeliveryQuality {
+  deliveredFrames:number;
+  skippedFrames:number;
+  lastSequence?:number;
+  sourceDroppedFrames?:number;
+}
+
+/** A passive continuous read settled without a new frame. This is not capture,
+ * transport, cancellation or cleanup proof, and never supplies cached pixels. */
+export class FrameWaitTimeoutError extends Error {
+  readonly code='FRAME_WAIT_TIMEOUT';
+  readonly diagnostic:{deviceId:string;source:string;afterSequence:number;timeoutMs:number};
+  constructor(deviceId:string,source:string,afterSequence:number,timeoutMs:number){
+    super(`No new frame arrived from ${source} within ${timeoutMs} ms`);
+    this.name='FrameWaitTimeoutError';this.diagnostic={deviceId,source,afterSequence,timeoutMs};
+  }
 }
 
 /** Consumers share one native source; closing a timeline must not stop an active recording. */
 export class FrameSourcePool {
  private source?:DeviceFrameSource;private opening?:Promise<DeviceFrameSource>;private epoch=0;
  private closing?:Promise<void>;private closeFailed=false;
- private readonly leases=new Set<{closed:boolean}>();
+ private readonly leases=new Set<{closed:boolean;cleanupPending:boolean}>();
  async open(factory:()=>Promise<DeviceFrameSource>|DeviceFrameSource):Promise<DeviceFrameSource>{
   if(this.closing||this.closeFailed)throw new Error('Frame source cleanup is not complete');
   const epoch=this.epoch;
   const pending=this.opening??=Promise.resolve().then(factory);
   let source:DeviceFrameSource;try{source=await pending;}catch(error){if(this.opening===pending)this.opening=undefined;throw error;}
   if(epoch!==this.epoch){await this.closing;throw new Error('Frame source closed during startup');}
-  this.source=source;const lease={closed:false};this.leases.add(lease);
-  return{deviceId:source.deviceId,source:source.source,mode:source.mode,latest:()=>lease.closed?undefined:source.latest(),next:request=>lease.closed?Promise.reject(new Error('Frame source lease closed')):source.next(request),...(source.droppedFrames?{droppedFrames:()=>source.droppedFrames!()}:{}),...(source.captureFresh?{captureFresh:(request?:Pick<FrameRequest,'timeoutMs'|'signal'>)=>lease.closed?Promise.reject(new Error('Frame source lease closed')):source.captureFresh!(request)}:{}),close:async()=>{if(lease.closed)return;lease.closed=true;this.leases.delete(lease);if(!this.leases.size)await this.close();}};
+  this.source=source;const lease={closed:false,cleanupPending:false};this.leases.add(lease);
+  let lastSequence:number|undefined,deliveredFrames=0,skippedFrames=0;
+  const delivered=(frame:DeviceFrame)=>{
+   if(!Number.isSafeInteger(frame.sequence)||frame.sequence<1||!Number.isFinite(Date.parse(frame.receivedAt))||lastSequence!==undefined&&frame.sequence<lastSequence)throw new Error('Frame source returned invalid or regressing delivery identity');
+   if(lastSequence===undefined||frame.sequence>lastSequence){if(lastSequence!==undefined)skippedFrames+=frame.sequence-lastSequence-1;lastSequence=frame.sequence;deliveredFrames++;}return frame;
+  };
+  const next=async(request?:FrameRequest)=>{if(lease.closed)throw new Error('Frame source lease closed');const frame=await source.next(request);if(lease.closed)throw new Error('Frame source lease closed');return delivered(frame);};
+  return{deviceId:source.deviceId,source:source.source,mode:source.mode,latest:()=>{if(lease.closed)return;const frame=source.latest();return frame?delivered(frame):undefined;},next,quality:()=>({deliveredFrames,skippedFrames,lastSequence,...(source.droppedFrames?{sourceDroppedFrames:source.droppedFrames()}: {})}),...(source.droppedFrames?{droppedFrames:()=>source.droppedFrames!()}:{}),...(source.captureFresh?{captureFresh:async(request?:Pick<FrameRequest,'timeoutMs'|'signal'>)=>{if(lease.closed)throw new Error('Frame source lease closed');const frame=await source.captureFresh!(request);if(lease.closed)throw new Error('Frame source lease closed');return delivered(frame);}}:{}),close:async()=>{if(lease.closed){if(!lease.cleanupPending)return;if(this.source!==source){lease.cleanupPending=false;return;}}lease.closed=true;this.leases.delete(lease);if(!this.leases.size){lease.cleanupPending=true;await this.close();lease.cleanupPending=false;}}};
  }
  close(){if(this.closing)return this.closing;const closing=this.finishClose();this.closing=closing;void closing.then(()=>{this.closing=undefined;},()=>{this.closing=undefined;this.closeFailed=true;});return closing;}
  private async finishClose(){this.epoch++;for(const lease of this.leases)lease.closed=true;this.leases.clear();const source=this.source??await this.opening?.catch(()=>undefined);await source?.close();this.source=undefined;this.opening=undefined;this.closeFailed=false;}
@@ -191,7 +219,7 @@ export class MjpegFrameSource implements DeviceFrameSource {
       };
       const check=()=>{if(this.closed)finish(new Error('MJPEG frame source is closed'));else if(this.lastError)finish(this.lastError);else if(this.current&&this.current.sequence>after)finish(undefined,this.current);};
       const aborted=()=>finish(request.signal?.reason??new Error('Frame request aborted'));
-      const timer=setTimeout(()=>finish(new Error(`No fresh MJPEG frame arrived within ${timeoutMs} ms`)),timeoutMs);
+      const timer=setTimeout(()=>finish(new FrameWaitTimeoutError(this.deviceId,this.source,after,timeoutMs)),timeoutMs);
       this.changed.add(check);request.signal?.addEventListener('abort',aborted,{once:true});
       if(request.signal?.aborted)aborted();else check();
     });
@@ -216,7 +244,7 @@ export class MjpegFrameSource implements DeviceFrameSource {
 
   private async run(signal:AbortSignal){
     try{
-        const response=await this.request(this.url,{signal,cache:'no-store',redirect:'error',headers:{'X-Vela-Token':this.token}});
+        const response=await this.request(this.url,{signal,cache:'no-store',redirect:'error',headers:{'X-Vilox-Token':this.token}});
         if(!response.ok||!response.body||!/^multipart\/x-mixed-replace\b/i.test(response.headers.get('content-type')??'')){
           await response.body?.cancel();throw new Error('MJPEG listener returned an invalid stream response');
         }

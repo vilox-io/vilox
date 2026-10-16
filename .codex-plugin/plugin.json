@@ -1,0 +1,28 @@
+{
+  "name": "vilox",
+  "version": "1.4.0",
+  "description": "面向 Android、iOS 与 HarmonyOS 的智能测试与证据化回归。",
+  "author": {
+    "name": "Vilox"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Vilox",
+    "shortDescription": "Android、iOS 与 HarmonyOS 智能测试",
+    "longDescription": "在本地连接的 Android、iOS 与 HarmonyOS 设备上规划、探索并运行可复核测试，将自然语言探索沉淀为稳定回归，并统一保留 UI、网络、动作、断言与清理证据。",
+    "developerName": "Vilox",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "defaultPrompt": "使用 Vilox 在已连接的设备上测试我的 App，并给出可核查的动作、断言和清理证据。",
+    "brandColor": "#71DFF3",
+    "composerIcon": "./skills/vilox-testing/assets/vilox-icon.png",
+    "logo": "./skills/vilox-testing/assets/vilox-icon.png",
+    "logoDark": "./skills/vilox-testing/assets/vilox-icon.png",
+    "screenshots": []
+  },
+  "mcpServers": "./.mcp.json"
+}

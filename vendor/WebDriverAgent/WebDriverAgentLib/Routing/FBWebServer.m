@@ -66,8 +66,8 @@ static NSString *const FBServerURLEndMarker = @"<-ServerURLHere";
   if (![self startHTTPServer]) {
     return;
   }
-  // Vela: streaming is opt-in; never expose an unauthenticated second listener.
-  if ([NSProcessInfo.processInfo.environment[@"VELA_ENABLE_MJPEG"] isEqualToString:@"YES"]) { [self initScreenshotsBroadcaster]; }
+  // Vilox: streaming is opt-in; never expose an unauthenticated second listener.
+  if ([NSProcessInfo.processInfo.environment[@"VILOX_ENABLE_MJPEG"] isEqualToString:@"YES"]) { [self initScreenshotsBroadcaster]; }
 
   self.keepAlive = YES;
   NSRunLoop *runLoop = [NSRunLoop mainRunLoop];
@@ -134,7 +134,7 @@ static NSString *const FBServerURLEndMarker = @"<-ServerURLHere";
   self.mjpegServer = [[FBMjpegServer alloc] init];
   self.screenshotsBroadcaster = [[FBTCPSocket alloc]
                                  initWithPort:(uint16_t)FBConfiguration.sharedInstance.mjpegServerPort];
-  // Vela exposes MJPEG only through its owned local transport. Never listen on LAN interfaces.
+  // Vilox exposes MJPEG only through its owned local transport. Never listen on LAN interfaces.
   self.screenshotsBroadcaster.interface = @"127.0.0.1";
   self.mjpegServer.socket = self.screenshotsBroadcaster;
   self.screenshotsBroadcaster.delegate = self.mjpegServer;

@@ -1,6 +1,7 @@
 import {z} from 'zod';
-import {Platform} from '@vela/device/protocol';
+import {Platform} from '@vilox/device/protocol';
 import {VisionAdapterSchema} from './vision.js';
+import {ScreenTextConfigSchema} from '@vilox/device/protocol';
 
 export const Identifier = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/);
 export const Timestamp = z.string().datetime();
@@ -9,6 +10,13 @@ export const ProxyClientIpSchema=z.ipv4().refine(address=>{
   return address!=='0.0.0.0'&&address!=='255.255.255.255'&&(first<224||first>239);
 },'Proxy clients require exact unicast IPv4 addresses');
 export const ProxyAllowedClientsSchema=z.array(ProxyClientIpSchema).min(1).max(64).refine(clients=>new Set(clients).size===clients.length,'Proxy allowedClients must not contain duplicates');
+
+export const ProxyServiceReferenceSchema=z.object({kind:z.literal('existing'),workerId:Identifier,storePath:z.string().min(1).optional()}).strict();
+export const NetworkRouteSchema=z.object({mode:z.literal('app-proxy'),host:z.union([z.ipv4(),z.literal('auto')]).default('127.0.0.1'),interface:z.string().min(1).max(120).regex(/^[\w.:-]+$/).optional(),port:z.number().int().min(1024).max(65535),devicePort:z.number().int().min(1024).max(65535).optional(),tokenEnv:z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional(),clientIp:ProxyClientIpSchema.optional(),allowedClients:ProxyAllowedClientsSchema.optional(),service:ProxyServiceReferenceSchema.optional()}).strict()
+  .refine(route=>route.service?Boolean(route.clientIp):route.host==='127.0.0.1'||Boolean(route.tokenEnv)||Boolean(route.allowedClients?.length),'An existing service requires its exact peer; an owned LAN listener requires explicit access policy')
+  .refine(route=>route.interface===undefined||route.host==='auto'||route.host==='0.0.0.0','An interface selection requires an automatic or wildcard listener')
+  .refine(route=>route.clientIp===undefined||route.host!=='127.0.0.1'||Boolean(route.service),'clientIp requires LAN or existing-service routing')
+  .refine(route=>route.clientIp===undefined||route.allowedClients===undefined||route.allowedClients.includes(route.clientIp),'The scoped clientIp must belong to allowedClients');
 
 export const ModelConfigSchema = z.object({
   provider: Identifier,
@@ -40,13 +48,11 @@ export const ProjectSchema = z.object({
   deviceId: z.string().min(1).optional(),
   model: ModelConfigSchema.optional(),
   modelBudget:ModelBudgetSchema.optional(),
+  perception:z.object({nativeTimeoutMs:z.number().int().min(100).max(30000),ocr:z.object({config:ScreenTextConfigSchema,minConfidence:z.number().min(0).max(1)}).strict()}).strict().optional(),
   modelRoles:z.object({planner:ModelConfigSchema.optional(),actor:ModelConfigSchema.optional(),reviewer:ModelConfigSchema.optional(),insight:ModelConfigSchema.optional()}).strict().optional(),
   secretEnv: z.record(Identifier, z.string().regex(/^[A-Z][A-Z0-9_]*$/)).default({}),
   schemaPath: z.string().min(1).optional(),
-  networkRoute:z.object({mode:z.literal('app-proxy'),host:z.ipv4().default('127.0.0.1'),port:z.number().int().min(1024).max(65535),devicePort:z.number().int().min(1024).max(65535).optional(),tokenEnv:z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional(),clientIp:ProxyClientIpSchema.optional(),allowedClients:ProxyAllowedClientsSchema.optional()}).strict()
-    .refine(route=>route.host==='127.0.0.1'||Boolean(route.tokenEnv)||Boolean(route.allowedClients?.length),'A LAN proxy requires an explicit proxy credential or exact allowedClients')
-    .refine(route=>route.clientIp===undefined||route.host!=='127.0.0.1','clientIp scopes a shared LAN listener and is invalid for loopback routing')
-    .refine(route=>route.clientIp===undefined||route.allowedClients===undefined||route.allowedClients.includes(route.clientIp),'The scoped clientIp must belong to allowedClients').optional(),
+  networkRoute:NetworkRouteSchema.optional(),
   schemaSnapshot: z.object({
     reference: z.string().min(1),
     hash: z.string().min(1),

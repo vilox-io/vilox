@@ -1,3 +1,4 @@
+import {deviceTransport} from './device-connection.js';
 import {chmod,mkdir,stat} from 'node:fs/promises';
 import path from 'node:path';
 import {id} from './identity.js';
@@ -28,12 +29,12 @@ export class AndroidRecording implements Recording {
  private async run(){
   let index=0,lastEnd=0;
   while(!this.stopping){
-   const remote=`/sdcard/vela-${this.key}-${index}.mp4`,script=`screenrecord --time-limit 180 --bit-rate 2000000 ${quote(remote)} & vela_record_pid=$!; echo VELA_PID=$vela_record_pid; wait $vela_record_pid; vela_record_exit=$?; echo VELA_EXIT=$vela_record_exit; exit $vela_record_exit`;
+   const remote=`/sdcard/vilox-${this.key}-${index}.mp4`,script=`screenrecord --time-limit 180 --bit-rate 2000000 ${quote(remote)} & vilox_record_pid=$!; echo VILOX_PID=$vilox_record_pid; wait $vilox_record_pid; vilox_record_exit=$?; echo VILOX_EXIT=$vilox_record_exit; exit $vilox_record_exit`;
    const executable=await this.adb();
    this.uncertainStart=true;
-   const owner=await OwnedNativeProcess.start(executable,['-s',this.device.id,'shell',script],{stdio:['ignore','pipe','pipe']},this.ownership,`recording_${this.key}_${index}`);
+   const owner=await OwnedNativeProcess.start(executable,['-s',deviceTransport(this.device),'shell',script],{stdio:['ignore','pipe','pipe']},this.ownership,`recording_${this.key}_${index}`);
    const segment:Segment={owner,remote,index,stderr:'',startedAt:Date.now()};this.current=segment;this.uncertainStart=false;
-   let output='';owner.child.stdout!.on('data',chunk=>{output=(output+chunk.toString()).slice(-2048);segment.pid=/VELA_PID=(\d+)/.exec(output)?.[1];const exited=/VELA_EXIT=(\d+)/.exec(output);if(exited)segment.exit=Number(exited[1]);});
+   let output='';owner.child.stdout!.on('data',chunk=>{output=(output+chunk.toString()).slice(-2048);segment.pid=/VILOX_PID=(\d+)/.exec(output)?.[1];const exited=/VILOX_EXIT=(\d+)/.exec(output);if(exited)segment.exit=Number(exited[1]);});
    owner.child.stderr!.on('data',chunk=>{segment.stderr=(segment.stderr+chunk.toString()).slice(-2048);});
    const deadline=Date.now()+3000;while(!segment.pid){if(Date.now()>=deadline||owner.child.exitCode!==null)throw new Error('Android recording did not return its owned PID');await new Promise(resolve=>setTimeout(resolve,20));}
    // Bind the recorder PID to its /proc stat starttime. Android recycles PIDs
@@ -67,9 +68,9 @@ export class AndroidRecording implements Recording {
   // under a different starttime, or a cmdline that is not screenrecord against
   // the exact remote file we spawned, means the recorder is already gone and
   // signalling would hit an unrelated process.
-  const evidence=(await this.transport.shell(['sh','-c',`if [ -e /proc/${segment.pid}/stat ]; then cat /proc/${segment.pid}/stat; printf VELA_SEP; cat /proc/${segment.pid}/cmdline; else printf VELA_EXITED; fi`])).toString();
-  if(evidence==='VELA_EXITED'){if(!await segment.owner.wait(5000))throw new Error('Recorder transport has not completed');return;}
-  const [stat,cmdline]=evidence.split('VELA_SEP');if(!stat||cmdline===undefined)throw new Error('Recorder /proc evidence is incomplete; preserved');
+  const evidence=(await this.transport.shell(['sh','-c',`if [ -e /proc/${segment.pid}/stat ]; then cat /proc/${segment.pid}/stat; printf VILOX_SEP; cat /proc/${segment.pid}/cmdline; else printf VILOX_EXITED; fi`])).toString();
+  if(evidence==='VILOX_EXITED'){if(!await segment.owner.wait(5000))throw new Error('Recorder transport has not completed');return;}
+  const [stat,cmdline]=evidence.split('VILOX_SEP');if(!stat||cmdline===undefined)throw new Error('Recorder /proc evidence is incomplete; preserved');
   if(statStarttime(stat)!==segment.starttime)throw new Error('Recorder PID was reused by another process; preserved');
   const command=cmdline.split('\0');if(!command[0]?.endsWith('screenrecord')||!command.includes(segment.remote))throw new Error('Recorder PID belongs to another command; preserved');
   await this.transport.shell(['kill','-INT',segment.pid]);

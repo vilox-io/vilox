@@ -1,24 +1,24 @@
-Vela
-Copyright 2026 Vela contributors
+Vilox
+Copyright 2026 Vilox contributors
 
-Vela includes adapted source from Google ARTEMIS, licensed under the Apache
+Vilox includes adapted source from Google ARTEMIS, licensed under the Apache
 License 2.0. The pinned source, license, hashes, and adaptation notes are kept
 under third_party/artemis, third_party/source-lock.json, and
 agents/android/PROVENANCE.md.
 
-Vela includes a pinned and patched Appium WebDriverAgent distribution,
-licensed under the BSD 3-Clause License. Its upstream license and Vela patch
+Vilox includes a pinned and patched Appium WebDriverAgent distribution,
+licensed under the BSD 3-Clause License. Its upstream license and Vilox patch
 notes are kept under vendor/WebDriverAgent.
 
 Installed packages carry the native licenses and adaptation/provenance notes
-under @vela/device/assets/notices. Desktop bundles carry the same files under
+under @vilox/device/assets/notices. Desktop bundles carry the same files under
 Resources/native-assets/notices, including WDA-LICENSE, WDA-PATCHES.md,
 ARTEMIS-LICENSE, ARTEMIS-PROVENANCE.md and ANDROID-HELPER-PROVENANCE.md.
 
 Third-party notices remain the property of their respective copyright holders.
 
 The Android Helper service, transport, observation lifecycle, target validation,
-text handling and native input are Vela implementations using public Android
+text handling and native input are Vilox implementations using public Android
 APIs. Collector revision 36 replaced the earlier service and value-normalization
 implementation in full. The incorporated ARTEMIS collector remains subject to
 its Apache-2.0 license and attribution; see android-helper/PROVENANCE.md and
@@ -27,3 +27,6 @@ agents/android/PROVENANCE.md for the current source boundary.
 This notice describes the current source snapshot. It does not assert rights
 to internal source retained in private Git history or replace the license,
 provenance and release-signing checks required for a particular distribution.
+
+The durable proxy evidence index incorporates go.etcd.io/bbolt v1.4.3 under
+the MIT license. Copyright and license text are in third_party/bbolt/LICENSE.

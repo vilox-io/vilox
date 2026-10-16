@@ -12,7 +12,7 @@ export class AndroidForwardOwnershipError extends ActionRejectedError {override 
 
 type Adb=(args:string[],timeout?:number)=>Promise<Buffer>;
 const RecordSchema=z.object({
- version:z.literal(1),id:z.string().regex(/^forward_[a-f0-9]{16}$/),serial:z.string().min(1),
+ version:z.literal(1),id:z.string().regex(/^forward_[a-f0-9]{16}$/),serial:z.string().min(1),transportSerial:z.string().min(1).optional(),
  pid:z.number().int().positive(),sessionId:z.string().optional(),remote:z.string().regex(/^localabstract:[A-Za-z0-9_.-]+$/),
  state:z.enum(['allocating','owned']),local:z.string().regex(/^tcp:[1-9][0-9]{0,4}$/),
 }).strict();
@@ -31,9 +31,10 @@ export class AndroidForwardOwner {
  private owned=new Map<string,ForwardRecord>();
  private readonly closedPorts=new Set<string>();
  private directory:string;
- constructor(private serial:string,private adb:Adb,root=path.join(process.env.VELA_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vela','device-locks'),'android-forwards'),private ownership?:DeviceOwnership){
+ constructor(private serial:string,private adb:Adb,root=path.join(process.env.VILOX_DEVICE_LOCK_ROOT??path.join(os.homedir(),'.vilox','device-locks'),'android-forwards'),private ownership?:DeviceOwnership,private transportSerial=serial){
   this.directory=path.join(root,bytesHash(Buffer.from(serial)));
  }
+ setTransportSerial(serial:string){this.transportSerial=serial;}
  private file(record:ForwardRecord){return path.join(this.directory,record.id+'.json');}
  private async save(record:ForwardRecord){
   await mkdir(this.directory,{recursive:true,mode:0o700});
@@ -55,16 +56,16 @@ export class AndroidForwardOwner {
   try{return await fn();}finally{await lock.release();}
  }
  private async remove(record:ForwardRecord){
-  if(this.ownership){try{const scoped=ScopedRecordSchema.parse(await this.ownership.store.get('android-forward-resources',record.id));if(scoped.sessionId!==record.sessionId||scoped.serial!==record.serial||scoped.pid!==record.pid||scoped.local!==record.local||scoped.remote!==record.remote)throw new AndroidForwardOwnershipError('Android forward session ownership changed');if(scoped.state==='closed'){this.owned.delete(record.id);this.closedPorts.add(record.local);return;}}catch(error:any){if(error.code!=='ENOENT')throw error;}}
+  if(this.ownership){try{const scoped=ScopedRecordSchema.parse(await this.ownership.store.get('android-forward-resources',record.id));if(scoped.sessionId!==record.sessionId||scoped.serial!==record.serial||scoped.transportSerial!==record.transportSerial||scoped.pid!==record.pid||scoped.local!==record.local||scoped.remote!==record.remote)throw new AndroidForwardOwnershipError('Android forward session ownership changed');if(scoped.state==='closed'){this.owned.delete(record.id);this.closedPorts.add(record.local);return;}}catch(error:any){if(error.code!=='ENOENT')throw error;}}
   let saved:ForwardRecord|undefined;
   try{saved=RecordSchema.parse(JSON.parse(await readFile(this.file(record),'utf8')));}catch(error:any){if(error.code!=='ENOENT')throw error;}
   if(saved&&(saved.id!==record.id||saved.pid!==record.pid||saved.sessionId!==record.sessionId||saved.serial!==record.serial||saved.remote!==record.remote||saved.local!==record.local))throw new AndroidForwardOwnershipError('Android forward durable ownership changed; cleanup blocked');
   const rows=await this.inventory();
-  if(rows.some(row=>row[0]===this.serial&&row[1]===record.local&&row[2]===record.remote)){
+  if(rows.some(row=>row[0]===(record.transportSerial??record.serial)&&row[1]===record.local&&row[2]===record.remote)){
    if(!saved||saved.state==='allocating')throw new AndroidForwardOwnershipError('Android forward allocation is unconfirmed; ownership retained at '+this.file(record));
    await this.adb(['forward','--remove',record.local]);
    const after=await this.inventory();
-   if(after.some(row=>row[0]===this.serial&&row[1]===record.local&&row[2]===record.remote))throw Error('Android forward removal is unconfirmed; ownership retained');
+   if(after.some(row=>row[0]===(record.transportSerial??record.serial)&&row[1]===record.local&&row[2]===record.remote))throw Error('Android forward removal is unconfirmed; ownership retained');
   }
   // An absent or replaced tuple is no longer ours. Never remove a replacement.
   if(saved)await unlink(this.file(record));
@@ -101,12 +102,13 @@ export class AndroidForwardOwner {
    await this.remove(record);
   }
  }
- async allocate(remote:string,timeout?:number):Promise<Buffer>{
+ async allocate(remote:string,timeout?:number,excludedLocal?:string):Promise<Buffer>{
   if(!/^localabstract:[A-Za-z0-9_.-]+$/.test(remote))throw Error('Unsupported Android forward endpoint');
   return this.exclusive(async()=>{
    await this.recover();
    const reservation=await reservePort();let reserved=true;
-   const record:ForwardRecord={version:1,id:id('forward'),serial:this.serial,pid:process.pid,sessionId:this.ownership?.sessionId,remote,local:reservation.local,state:'allocating'};
+   if(reservation.local===excludedLocal){await reservation.close();throw new AndroidForwardOwnershipError('Replacement forward must use a different port; no native allocation dispatched');}
+   const record:ForwardRecord={version:1,id:id('forward'),serial:this.serial,...(this.transportSerial!==this.serial?{transportSerial:this.transportSerial}:{}),pid:process.pid,sessionId:this.ownership?.sessionId,remote,local:reservation.local,state:'allocating'};
    try{
     this.owned.set(record.id,record);await this.save(record);
     if(this.ownership){if(!this.ownership.retainResource)throw Error('Android forward requires an owning session');await this.ownership.retainResource('android-forward:'+record.id,()=>this.exclusive(()=>this.remove(record)),record.id);}
@@ -114,7 +116,7 @@ export class AndroidForwardOwner {
     // ADB cannot replace another client's route if it wins the port race.
     await this.adb(['forward','--no-rebind',record.local,remote],timeout);
     record.state='owned';await this.save(record);
-    if(!(await this.inventory()).some(row=>row[0]===this.serial&&row[1]===record.local&&row[2]===remote))throw Error('Android forward creation was not confirmed by native inventory');
+    if(!(await this.inventory()).some(row=>row[0]===this.transportSerial&&row[1]===record.local&&row[2]===remote))throw Error('Android forward creation was not confirmed by native inventory');
    }catch(error){
     if(this.owned.has(record.id))try{await this.remove(record);}catch(cleanup){throw new AndroidForwardOwnershipError('Android forward startup failed and cleanup is unconfirmed; ownership retained',{cause:new AggregateError([error,cleanup])});}
     throw error;

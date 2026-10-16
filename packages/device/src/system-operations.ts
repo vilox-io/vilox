@@ -96,7 +96,7 @@ export async function deviceOperation(device:Device,driver:Driver,raw:unknown,si
  });
  if(system.operation==='buttons.press'){
   if(device.platform==='ios'){if(device.kind==='simulator'&&system.button!=='home')throw new UnsupportedDeviceOperation('iOS simulator volume buttons are unavailable');if(!driver.system)throw new UnsupportedDeviceOperation('iOS native control is unavailable');return mutate(()=>driver.system!(system));}
-  return mutate(async()=>{if(device.platform==='android')await requireAndroidTransport(driver).shell(['input','keyevent',{home:'3',volume_up:'24',volume_down:'25'}[system.button]]);else{const response=await harmonyShell(device.id,['uitest','uiInput','keyEvent',{home:'Home',volume_up:'16',volume_down:'17'}[system.button]]);if(/\[Fail\]|Error:|Missing parameter/i.test(response))throw new Error('Harmony button input failed');}return{button:system.button,receipt:'native-input-acknowledged'};});
+  return mutate(async()=>{if(device.platform==='android')await requireAndroidTransport(driver).shell(['input','keyevent',{home:'3',volume_up:'24',volume_down:'25'}[system.button]]);else{const response=await harmonyShell(device.id,['uitest','uiInput','keyEvent',{home:'Home',volume_up:'16',volume_down:'17'}[system.button]],undefined,device.connection);if(/\[Fail\]|Error:|Missing parameter/i.test(response))throw new Error('Harmony button input failed');}return{button:system.button,receipt:'native-input-acknowledged'};});
  }
  if(system.operation.startsWith('clipboard.')&&(device.platform==='android'||device.platform==='ios'&&device.kind==='physical')){if(!('foreground'in system)||system.foreground!==true)throw new ActionRejectedError('Native clipboard access requires explicit foreground:true');if(!driver.system)throw new UnsupportedDeviceOperation('Native clipboard system port is unavailable');return mutate(()=>driver.system!(system));}
  if(system.operation==='clipboard.read')return{text:await pasteboard(device)};
@@ -106,7 +106,7 @@ export async function deviceOperation(device:Device,driver:Driver,raw:unknown,si
   if(device.platform==='ios'&&!['calendar','contacts-limited','contacts','location','location-always','photos-add','photos','media-library','microphone','motion','reminders','siri'].includes(system.permission))throw new UnsupportedDeviceOperation('Permission is not supported by simctl privacy');
   let user:string|undefined;
   if(device.platform==='android'){
-    if(!driver.system)throw new UnsupportedDeviceOperation('Native permission readback requires Vela Helper');
+    if(!driver.system)throw new UnsupportedDeviceOperation('Native permission readback requires Vilox Helper');
     user=(await requireAndroidTransport(driver).shell(['am','get-current-user'])).toString().trim();
     const before=await driver.system({operation:'permissions.read',deviceId:device.id,appId:system.appId,permission:system.permission}) as {uid:number;runtime:boolean};
     if(!/^\d+$/.test(user)||Math.floor(before.uid/100000)!==Number(user)||before.runtime!==true)throw new ActionRejectedError('Permission must be a declared runtime permission for the current Android user');
@@ -116,9 +116,9 @@ export async function deviceOperation(device:Device,driver:Driver,raw:unknown,si
    return{appId:system.appId,permission:system.permission,state:system.state,receipt:'native-permission-manager-acknowledged'};});
  }
  if(device.platform==='harmony'){
-  const state=async()=>harmonyKeyboardState(await harmonyShell(device.id,['hidumper','-s','WindowManagerService','-a','-a']));
+  const state=async()=>harmonyKeyboardState(await harmonyShell(device.id,['hidumper','-s','WindowManagerService','-a','-a'],undefined,device.connection));
   if(system.operation==='keyboard.read')return state();
-  if(system.operation==='keyboard.hide'){if(system.dismissKey)throw new UnsupportedDeviceOperation('dismissKey is an iOS option');if(!(await state()).visible)return{visible:false,changed:false};return mutate(async()=>{const response=await harmonyShell(device.id,['uitest','uiInput','keyEvent','Back']);if(/\[Fail\]|Error:/i.test(response))throw new Error('Keyboard dismissal failed');const end=Date.now()+2000;while((await state()).visible){if(Date.now()>=end)throw new Error('Keyboard remained visible');await new Promise(resolve=>setTimeout(resolve,50));}return{visible:false,changed:true};});}
+  if(system.operation==='keyboard.hide'){if(system.dismissKey)throw new UnsupportedDeviceOperation('dismissKey is an iOS option');if(!(await state()).visible)return{visible:false,changed:false};return mutate(async()=>{const response=await harmonyShell(device.id,['uitest','uiInput','keyEvent','Back'],undefined,device.connection);if(/\[Fail\]|Error:/i.test(response))throw new Error('Keyboard dismissal failed');const end=Date.now()+2000;while((await state()).visible){if(Date.now()>=end)throw new Error('Keyboard remained visible');await new Promise(resolve=>setTimeout(resolve,50));}return{visible:false,changed:true};});}
  }
  if(device.platform==='ios'){if(!driver.system)throw new UnsupportedDeviceOperation('Native iOS controls are unavailable');return system.operation.endsWith('.read')?driver.system(system):mutate(()=>driver.system!(system));}
  const native=requireAndroidTransport(driver);

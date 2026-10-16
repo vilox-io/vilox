@@ -12,8 +12,8 @@ affected version, platform, device kind, minimal reproduction, expected impact,
 and whether credentials, device data, network interception, or generated
 artifacts are involved. Do not open a public issue for an unpatched vulnerability.
 
-Vela stores screenshots, UI trees, logs, traffic, and model traces locally.
-Reports must remove credentials, tokens, private traffic, and user data. Vela
+Vilox stores screenshots, UI trees, logs, traffic, and model traces locally.
+Reports must remove credentials, tokens, private traffic, and user data. Vilox
 will not ask for production credentials or a full user workspace.
 
 ## Security boundaries

@@ -13,7 +13,7 @@ export async function iosSimulatorRunnerStopped(deviceId:string,runFile:string,t
   const targets:any[]=[];const visit=(node:any)=>{if(!node||typeof node!=='object')return;if(node.TestBundlePath)targets.push(node);for(const value of Object.values(node))if(value&&typeof value==='object')visit(value);};visit(configuration);
   if(targets.length!==1)throw new Error('Simulator runner launch target is ambiguous');
   const target=targets[0],environment=target.EnvironmentVariables;
-  if(environment?.VELA_WDA_TOKEN!==token||environment.USE_PORT!==port||environment.USE_IP!=='127.0.0.1')throw new Error('Simulator runner launch identity differs');
+  if(environment?.VILOX_WDA_TOKEN!==token||environment.USE_PORT!==port||environment.USE_IP!=='127.0.0.1')throw new Error('Simulator runner launch identity differs');
   const app=target.TestHostPath;
   if(typeof app!=='string'||!path.isAbsolute(app)||!app.endsWith('/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app'))throw new Error('Simulator runner bundle path is unconfirmed');
   const plist=JSON.parse(await read('/usr/bin/plutil',['-convert','json','-o','-',path.join(app,'Info.plist')]));

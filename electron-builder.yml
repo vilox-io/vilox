@@ -1,5 +1,5 @@
-appId: dev.vela.desktop
-productName: Vela
+appId: dev.vilox.desktop
+productName: Vilox
 directories:
   output: build/desktop
 files:
@@ -15,26 +15,27 @@ files:
   - NOTICE
   - package.json
   - '!dist/tests/**'
-  - '!node_modules/@vela/*/dist/tests/**'
-  - '!node_modules/@vela/device/assets/**'
-  - '!node_modules/@vela/device/src/**'
-  - '!node_modules/@vela/device/tsconfig*.json'
+  - '!node_modules/@vilox/*/dist/tests/**'
+  - '!node_modules/@vilox/device/assets/**'
+  - '!node_modules/@vilox/device/src/**'
+  - '!node_modules/@vilox/device/tsconfig*.json'
 extraResources:
-  - from: bin/vela-network
-    to: bin/vela-network
-  - from: node_modules/@vela/device/assets
+  - from: bin/vilox-network
+    to: bin/vilox-network
+  - from: node_modules/@vilox/device/assets
     to: native-assets
     filter:
       - inventory.json
-      - vela-helper.apk
-      - vela-helper.json
+      - host-ocr/**
+      - vilox-helper.apk
+      - vilox-helper.json
       - scrcpy-server.jar
       - ios-wda/simulator/**
       - ios-wda/source/**
       - harmony-runner/source/**
       - notices/**
 mac:
-  icon: assets/Vela.icns
+  icon: assets/Vilox.icns
   target:
     - target: dir
       arch: [arm64]

@@ -3,7 +3,7 @@ dist/
 web-dist/
 build/
 bin/
-.vela/
+.vilox/
 artifacts/
 *.log
 __pycache__/
