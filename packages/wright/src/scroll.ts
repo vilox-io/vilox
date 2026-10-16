@@ -1,5 +1,5 @@
-import {ActionRejectedError,inside,isKeyboard,scrollRect,targetGeometry,targetRect} from '@vela/device/integration';
-import type {Action,Element,Observation} from '@vela/device/protocol';
+import {ActionRejectedError,inside,isKeyboard,scrollRect,targetGeometry,targetRect} from '@vilox/device/integration';
+import type {Action,Element,Observation} from '@vilox/device/protocol';
 import {applicationElements,locateObservation,type LocatorExpression} from './locator.js';
 
 function scopeOf(locator:LocatorExpression):LocatorExpression|undefined{

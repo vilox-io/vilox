@@ -7,6 +7,7 @@
  */
 
 #import "XCUIApplication+FBHelpers.h"
+#import <math.h>
 
 #import "FBActiveAppDetectionPoint.h"
 #import "FBElementTypeTransformer.h"
@@ -54,11 +55,11 @@ static NSString* const FBExclusionAttributeTraits = @"traits";
 static NSString* const FBExclusionAttributeMinValue = @"minValue";
 static NSString* const FBExclusionAttributeMaxValue = @"maxValue";
 
-static NSString *VelaBlankString(id value) {
+static NSString *ViloxBlankString(id value) {
   return value == nil || value == NSNull.null ? @"" : [value isKindOfClass:NSString.class] ? value : nil;
 }
 
-static BOOL VelaSnapshotIdentityMatches(id<FBXCElementSnapshot> before,
+static BOOL ViloxSnapshotIdentityMatches(id<FBXCElementSnapshot> before,
                                        id<FBXCElementSnapshot> custom,
                                        id<FBXCElementSnapshot> after) {
   if (nil == before || nil == custom || nil == after) return NO;
@@ -67,32 +68,32 @@ static BOOL VelaSnapshotIdentityMatches(id<FBXCElementSnapshot> before,
     && [uid isEqualToString:[FBXCElementSnapshotWrapper wdUIDWithSnapshot:before]]
     && [uid isEqualToString:[FBXCElementSnapshotWrapper wdUIDWithSnapshot:after]]
     && before.elementType == custom.elementType && after.elementType == custom.elementType
-    && [VelaBlankString(before.identifier) isEqualToString:VelaBlankString(custom.identifier)]
-    && [VelaBlankString(after.identifier) isEqualToString:VelaBlankString(custom.identifier)]
-    && [VelaBlankString(before.placeholderValue) isEqualToString:VelaBlankString(custom.placeholderValue)]
-    && [VelaBlankString(after.placeholderValue) isEqualToString:VelaBlankString(custom.placeholderValue)];
+    && [ViloxBlankString(before.identifier) isEqualToString:ViloxBlankString(custom.identifier)]
+    && [ViloxBlankString(after.identifier) isEqualToString:ViloxBlankString(custom.identifier)]
+    && [ViloxBlankString(before.placeholderValue) isEqualToString:ViloxBlankString(custom.placeholderValue)]
+    && [ViloxBlankString(after.placeholderValue) isEqualToString:ViloxBlankString(custom.placeholderValue)];
 }
 
-BOOL FBVelaCanonicalRawValue(id<FBXCElementSnapshot> before,
+BOOL FBViloxCanonicalRawValue(id<FBXCElementSnapshot> before,
                             id<FBXCElementSnapshot> custom,
                             id<FBXCElementSnapshot> after,
                             id _Nullable * _Nonnull value) {
-  if (!VelaSnapshotIdentityMatches(before, custom, after)
+  if (!ViloxSnapshotIdentityMatches(before, custom, after)
       || custom.elementType == XCUIElementTypeSecureTextField) return NO;
-  NSString *first = VelaBlankString(before.value), *last = VelaBlankString(after.value);
-  NSString *full = VelaBlankString(custom.value);
+  NSString *first = ViloxBlankString(before.value), *last = ViloxBlankString(after.value);
+  NSString *full = ViloxBlankString(custom.value);
   if (nil == first || nil == last || nil == full || ![first isEqualToString:last]) return NO;
   if (first.length == 0) {
     // Equality to a placeholder alone is never emptiness. Both raw standard
     // bookends must establish empty on this same native instance.
-    if (full.length > 0 && ![full isEqualToString:VelaBlankString(custom.placeholderValue)]) return NO;
+    if (full.length > 0 && ![full isEqualToString:ViloxBlankString(custom.placeholderValue)]) return NO;
     *value = @""; return YES;
   }
   if (full.length < first.length || ![[full substringToIndex:first.length] isEqualToString:first]) return NO;
   *value = full; return YES;
 }
 
-static BOOL VelaSnapshotIndex(id<FBXCElementSnapshot> root, NSMutableDictionary *index) {
+static BOOL ViloxSnapshotIndex(id<FBXCElementSnapshot> root, NSMutableDictionary *index) {
   // This channel proves complete editable values, not global tree UID uniqueness.
   // XCTest may repeat non-editable subtrees (for example scroll indicators).
   if (root.elementType == XCUIElementTypeTextField || root.elementType == XCUIElementTypeTextView
@@ -101,11 +102,11 @@ static BOOL VelaSnapshotIndex(id<FBXCElementSnapshot> root, NSMutableDictionary 
     if (uid.length == 0 || nil != index[uid]) return NO;
     index[uid] = root;
   }
-  for (id<FBXCElementSnapshot> child in root.children) if (!VelaSnapshotIndex(child, index)) return NO;
+  for (id<FBXCElementSnapshot> child in root.children) if (!ViloxSnapshotIndex(child, index)) return NO;
   return YES;
 }
 
-static NSSet *VelaEditableUids(NSDictionary *index) {
+static NSSet *ViloxEditableUids(NSDictionary *index) {
   NSMutableSet *result = [NSMutableSet new];
   for (NSString *uid in index) {
     id<FBXCElementSnapshot> node = index[uid];
@@ -115,15 +116,32 @@ static NSSet *VelaEditableUids(NSDictionary *index) {
   return result;
 }
 
-static BOOL VelaCanonicalizeTreeValues(NSMutableDictionary *tree, NSDictionary *before,
+static BOOL ViloxCanonicalizeTreeValues(NSMutableDictionary *tree, NSDictionary *before,
                                       NSDictionary *custom, NSDictionary *after) {
   NSString *type = tree[@"type"], *uid = tree[@"nativeId"];
   if ([type isEqualToString:@"TextField"] || [type isEqualToString:@"TextView"] || [type isEqualToString:@"SearchField"]) {
     id value = nil;
-    if (![uid isKindOfClass:NSString.class] || !FBVelaCanonicalRawValue(before[uid], custom[uid], after[uid], &value)) return NO;
+    if (![uid isKindOfClass:NSString.class] || !FBViloxCanonicalRawValue(before[uid], custom[uid], after[uid], &value)) return NO;
     tree[@"rawValue"] = value ?: NSNull.null;
   }
-  for (NSMutableDictionary *child in tree[@"children"]) if (!VelaCanonicalizeTreeValues(child, before, custom, after)) return NO;
+  for (NSMutableDictionary *child in tree[@"children"]) if (!ViloxCanonicalizeTreeValues(child, before, custom, after)) return NO;
+  return YES;
+}
+
+// A non-editable tree and its visibility come from one native AX snapshot.
+// Never copy attributes between snapshots of a scrolling page.
+static BOOL ViloxSnapshotVisibilityComplete(id<FBXCElementSnapshot> snapshot, NSString **reason) {
+  if (nil == snapshot) { *reason = @"bulk_snapshot_missing"; return NO; }
+  if ([FBXCElementSnapshotWrapper wdUIDWithSnapshot:snapshot].length == 0) { *reason = @"bulk_identity_changed"; return NO; }
+  CGRect frame = snapshot.frame;
+  if (!isfinite(frame.origin.x) || !isfinite(frame.origin.y)
+      || !isfinite(frame.size.width) || !isfinite(frame.size.height)
+      || frame.size.width < 0 || frame.size.height < 0) { *reason = @"bulk_frame_invalid"; return NO; }
+  NSNumber *visible = snapshot.additionalAttributes[FB_XCAXAIsVisibleAttribute];
+  if (![visible isKindOfClass:NSNumber.class]) { *reason = @"bulk_visibility_missing"; return NO; }
+  for (id<FBXCElementSnapshot> child in snapshot.children) {
+    if (!ViloxSnapshotVisibilityComplete(child, reason)) return NO;
+  }
   return YES;
 }
 
@@ -194,14 +212,14 @@ NSDictionary<NSString *, NSString *> *customExclusionAttributesMap(void) {
   return result;
 }
 
-// Vela: completeness refers to the current native accessibility snapshot only.
+// Vilox: completeness refers to the current native accessibility snapshot only.
 // Reaching a native depth/children cap is unknown, even when the frontier is a leaf.
-static BOOL VelaSnapshotScopeComplete(id<FBXCElementSnapshot> snapshot, NSUInteger depth,
+static BOOL ViloxSnapshotScopeComplete(id<FBXCElementSnapshot> snapshot, NSUInteger depth,
                                       NSUInteger depthLimit, NSUInteger childLimit, NSUInteger *count)
 {
   if (++(*count) > 12000 || depth >= depthLimit || snapshot.children.count >= childLimit) return NO;
   for (id<FBXCElementSnapshot> child in snapshot.children) {
-    if (!VelaSnapshotScopeComplete(child, depth + 1, depthLimit, childLimit, count)) return NO;
+    if (!ViloxSnapshotScopeComplete(child, depth + 1, depthLimit, childLimit, count)) return NO;
   }
   return YES;
 }
@@ -278,9 +296,47 @@ static BOOL VelaSnapshotScopeComplete(id<FBXCElementSnapshot> snapshot, NSUInteg
   // Standard raw values distinguish empty from user content equal to a
   // placeholder. Custom raw values provide complete long content. Neither
   // channel substitutes for a failed read; stable same-instance pairs are required.
-  id<FBXCElementSnapshot> before = [self fb_standardSnapshot];
-  id<FBXCElementSnapshot> snapshot = [self fb_customSnapshot];
-  id<FBXCElementSnapshot> after = [self fb_standardSnapshot];
+  // Resolve this App's native root, then acquire all page content and
+  // visibility together. The preliminary root is not returned as page data.
+  id<FBXCElementSnapshot> root = [self fb_standardSnapshot];
+  NSMutableDictionary *beforeIndex = [NSMutableDictionary new], *customIndex = [NSMutableDictionary new], *afterIndex = [NSMutableDictionary new];
+  BOOL rootIndexed = ViloxSnapshotIndex(root, customIndex);
+  BOOL needsValueBookend = !rootIndexed || customIndex.count > 0;
+  id<FBXCElementSnapshot> snapshot = root;
+  NSUInteger snapshotCount = 1, visibilitySnapshotCount = 0;
+  if (!needsValueBookend) {
+    NSError *visibilityError = nil;
+    NSArray *attributes = [FBStandardAttributeNames() arrayByAddingObject:FB_XCAXAIsVisibleAttributeName];
+    snapshot = [FBXCAXClientProxy.sharedClient snapshotForElement:root.accessibilityElement
+                                                       attributes:attributes inDepth:YES error:&visibilityError];
+    snapshotCount++; visibilitySnapshotCount++;
+    NSString *visibilityReason = @"bulk_read_failed";
+    if (nil == visibilityError && !ViloxSnapshotIdentityMatches(root, snapshot, snapshot)) visibilityReason = @"bulk_identity_changed";
+    if (nil != visibilityError || !ViloxSnapshotIdentityMatches(root, snapshot, snapshot)
+        || !ViloxSnapshotVisibilityComplete(snapshot, &visibilityReason)) {
+      return @{@"viloxSnapshot": @{@"scope": @"app-accessibility-snapshot", @"complete": @NO,
+                                  @"rawValueSource": @"xctest-paired-raw-values-v2", @"rawValuesComplete": @NO,
+                                  @"visibilityComplete": @NO, @"visibilityError": visibilityReason}};
+    }
+    [customIndex removeAllObjects];
+    needsValueBookend = !ViloxSnapshotIndex(snapshot, customIndex) || customIndex.count > 0;
+  }
+  BOOL indexed = YES;
+  // Raw-value bookends are needed only for editable fields in the returned
+  // tree. Non-editable trees use the complete bulk AX snapshot directly.
+  // The initial standard read is a valid first bookend only when it already
+  // indexed editable fields. A field appearing in the bulk read instead
+  // requires a new chronological standard/custom/standard set.
+  id<FBXCElementSnapshot> before = snapshot, after = snapshot;
+  if (needsValueBookend) {
+    if (visibilitySnapshotCount > 0 || !rootIndexed) { before = [self fb_standardSnapshot]; snapshotCount++; }
+    else before = root;
+    snapshot = [self fb_customSnapshot];
+    after = [self fb_standardSnapshot];
+    snapshotCount += 2;
+    [customIndex removeAllObjects];
+    indexed = ViloxSnapshotIndex(before, beforeIndex) && ViloxSnapshotIndex(snapshot, customIndex);
+  }
   NSMutableDictionary *tree = [[self.class dictionaryForElement:snapshot
                                                       recursive:YES
                                              excludedAttributes:excludedAttributes] mutableCopy];
@@ -288,15 +344,16 @@ static BOOL VelaSnapshotScopeComplete(id<FBXCElementSnapshot> snapshot, NSUInteg
   int childLimit = FBConfiguration.sharedInstance.snapshotMaxChildren;
   NSUInteger count = 0;
   BOOL complete = depthLimit > 0 && childLimit > 0
-    && VelaSnapshotScopeComplete(snapshot, 0, (NSUInteger)depthLimit, (NSUInteger)childLimit, &count);
-  NSMutableDictionary *beforeIndex = [NSMutableDictionary new], *customIndex = [NSMutableDictionary new], *afterIndex = [NSMutableDictionary new];
-  BOOL valuesComplete = VelaSnapshotIdentityMatches(before, snapshot, after)
-    && VelaSnapshotIndex(before, beforeIndex) && VelaSnapshotIndex(snapshot, customIndex) && VelaSnapshotIndex(after, afterIndex)
-    && [VelaEditableUids(beforeIndex) isEqualToSet:VelaEditableUids(customIndex)]
-    && [VelaEditableUids(afterIndex) isEqualToSet:VelaEditableUids(customIndex)]
-    && VelaCanonicalizeTreeValues(tree, beforeIndex, customIndex, afterIndex);
-  tree[@"velaSnapshot"] = @{@"scope": @"app-accessibility-snapshot", @"complete": @(complete),
+    && ViloxSnapshotScopeComplete(snapshot, 0, (NSUInteger)depthLimit, (NSUInteger)childLimit, &count);
+  BOOL valuesComplete = indexed && ViloxSnapshotIdentityMatches(before, snapshot, after)
+    && ViloxSnapshotIndex(after, afterIndex)
+    && [ViloxEditableUids(beforeIndex) isEqualToSet:ViloxEditableUids(customIndex)]
+    && [ViloxEditableUids(afterIndex) isEqualToSet:ViloxEditableUids(customIndex)]
+    && ViloxCanonicalizeTreeValues(tree, beforeIndex, customIndex, afterIndex);
+  tree[@"viloxSnapshot"] = @{@"scope": @"app-accessibility-snapshot", @"complete": @(complete),
                             @"rawValueSource": @"xctest-paired-raw-values-v2", @"rawValuesComplete": @(valuesComplete),
+                            @"rawValueSnapshotCount": @(snapshotCount),
+                            @"visibilityComplete": @YES, @"visibilitySnapshotCount": @(visibilitySnapshotCount),
                             @"rawValueError": valuesComplete ? @"" : @"snapshot_pair_changed",
                             @"depthLimit": @(depthLimit), @"childLimit": @(childLimit), @"nodeCount": @(count)};
   return tree;
@@ -316,14 +373,14 @@ static BOOL VelaSnapshotScopeComplete(id<FBXCElementSnapshot> snapshot, NSUInteg
   info[@"type"] = [FBElementTypeTransformer shortStringWithElementType:snapshot.elementType];
   info[@"rawIdentifier"] = FBValueOrNull([snapshot.identifier isEqual:@""] ? nil : snapshot.identifier);
   FBXCElementSnapshotWrapper *wrappedSnapshot = [FBXCElementSnapshotWrapper ensureWrapped:snapshot];
-  // Vela: expose the native accessibility identity for snapshot differencing.
+  // Vilox: expose the native accessibility identity for snapshot differencing.
   info[@"nativeId"] = FBValueOrNull([FBXCElementSnapshotWrapper wdUIDWithSnapshot:snapshot]);
-  // Vela: keyboard focus differs from the tvOS-style WebDriver focus attribute.
+  // Vilox: keyboard focus differs from the tvOS-style WebDriver focus attribute.
   info[@"hasKeyboardFocus"] = @(snapshot.hasKeyboardFocus);
   info[@"isSelected"] = @([wrappedSnapshot isWDSelected]);
   info[@"name"] = FBValueOrNull(wrappedSnapshot.wdName);
   info[@"value"] = FBValueOrNull(wrappedSnapshot.wdValue);
-  // Vela: keep raw input content separate from WebDriver's placeholder fallback.
+  // Vilox: keep raw input content separate from WebDriver's placeholder fallback.
   info[@"rawValue"] = FBValueOrNull(snapshot.value);
   info[@"label"] = FBValueOrNull(wrappedSnapshot.wdLabel);
   info[@"rect"] = wrappedSnapshot.wdRect;

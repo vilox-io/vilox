@@ -1,4 +1,4 @@
-import {modelObservation,type Observation} from '@vela/wright';
+import {modelObservation,type Observation} from '@vilox/wright';
 import type {CallToolResult,ImageContent} from '@modelcontextprotocol/sdk/types.js';
 
 /** MCP carries pixels as images, never as large base64 strings hidden in JSON text. */

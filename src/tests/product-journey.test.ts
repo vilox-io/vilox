@@ -6,8 +6,8 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {toProjectInput,ProjectInputSchema,type Project,type TestPlan,type TestReport,type RunSpec,type Device,type Observation,type Action} from '@vela/wright';
-import {ActionRejectedError,encodePng,type Driver,type DeviceAllocator} from '@vela/device/integration';
+import {toProjectInput,ProjectInputSchema,type Project,type TestPlan,type TestReport,type RunSpec,type Device,type Observation,type Action} from '@vilox/wright';
+import {ActionRejectedError,FrameWaitTimeoutError,encodePng,type Driver,type DeviceAllocator} from '@vilox/device/integration';
 import {Service} from '../service.js';
 import {Store} from '../store.js';
 import {startServer} from '../server.js';
@@ -15,22 +15,22 @@ import {connectWorkspace} from '../workspace-connection.js';
 import {verifyReportExport} from '../report-export.js';
 import {stripTypeScriptTypes} from 'node:module';
 
-const projectInput={id:'journey',name:'Journey',platform:'android' as const,appId:'dev.vela.demo'};
-const explicitRequest=(projectId:string,appId='dev.vela.demo')=>({projectId,title:'Foreground journey',goal:'Remain in the selected App',cases:[{id:'foreground',title:'Foreground',goal:'The selected App is visible',steps:[{id:'observe',title:'Observe',action:{type:'observe',screenshot:false,tree:true}}],checks:[{id:'app',kind:'foreground',description:'Selected App',target:appId,expected:appId}]}]});
+const projectInput={id:'journey',name:'Journey',platform:'android' as const,appId:'dev.vilox.demo'};
+const explicitRequest=(projectId:string,appId='dev.vilox.demo')=>({projectId,title:'Foreground journey',goal:'Remain in the selected App',cases:[{id:'foreground',title:'Foreground',goal:'The selected App is visible',steps:[{id:'observe',title:'Observe',action:{type:'observe',screenshot:false,tree:true}}],checks:[{id:'app',kind:'foreground',description:'Selected App',target:appId,expected:appId}]}]});
 
 class JourneyDriver implements Driver{
   sequence=0;actions=0;closed=0;done=false;failClose=false;screenSources=0;screenCloses=0;
   constructor(readonly device:Device){}
   async appIdentity(appId:string){return{appId,contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}};}
   async launch(_appId:string,restart=true){if(restart)this.done=false;}
-  async observe():Promise<Observation>{return{id:`observation_${++this.sequence}`,deviceId:this.device.id,appId:'dev.vela.demo',at:new Date().toISOString(),width:200,height:300,tree:'{}',treeComplete:true,elements:[{id:'button',resourceId:'submit',text:this.done?'Done':'Submit',description:'Submit',className:'Button',role:'button',clickable:true,enabled:true,visible:true,bounds:[10,10,100,60]}]};}
+  async observe():Promise<Observation>{return{id:`observation_${++this.sequence}`,deviceId:this.device.id,appId:'dev.vilox.demo',at:new Date().toISOString(),width:200,height:300,tree:'{}',treeComplete:true,elements:[{id:'button',resourceId:'submit',text:this.done?'Done':'Submit',description:'Submit',className:'Button',role:'button',clickable:true,enabled:true,visible:true,bounds:[10,10,100,60]}]};}
   async act(action:Action){this.actions++;if(action.type==='tap')this.done=true;}
   async close(){this.closed++;if(this.failClose)throw Error('Fixture bridge unavailable');}
   async openFrameSource(){const source=++this.screenSources;let sequence=0,closed=false;return{deviceId:this.device.id,source:'journey-live-'+source,mode:'continuous' as const,latest:()=>undefined,next:async()=>{if(closed)throw Error('closed');return{sequence:++sequence,receivedAt:new Date().toISOString(),mimeType:'image/png' as const,bytes:encodePng(2,3,Buffer.alloc(24,source))};},close:async()=>{if(!closed){closed=true;this.screenCloses++;}}};}
   createRecording(){return{start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})};}
 }
 async function fixture(){
-  const root=await mkdtemp(path.join(os.tmpdir(),'vela-product-journey-'));
+  const root=await mkdtemp(path.join(os.tmpdir(),'vilox-product-journey-'));
   const devices:Device[]=[{id:'journey-android',name:'Android fixture',platform:'android',kind:'physical',status:'device'},{id:'journey-ios',name:'iOS fixture',platform:'ios',kind:'simulator',status:'device'}];
   const drivers=new Map(devices.map(device=>[device.id,new JourneyDriver(device)]));let releases=0;
   const selected:{model?:string;platform:string;schemaPath?:string}[]=[];
@@ -41,7 +41,7 @@ async function fixture(){
 }
 
 await test('saved projects survive real HTTP reload and map to the shared input contract for save and planning',async()=>{
-  const root=await mkdtemp(path.join(os.tmpdir(),'vela-project-http-'));let owner:Awaited<ReturnType<typeof startServer>>|undefined;
+  const root=await mkdtemp(path.join(os.tmpdir(),'vilox-project-http-'));let owner:Awaited<ReturnType<typeof startServer>>|undefined;
   try{
     owner=await startServer(root);let client=await connectWorkspace(root);
     await client.call('project.save',projectInput);await client.close();client=await connectWorkspace(root);
@@ -88,7 +88,7 @@ await test('Inspector recording survives closure and service restart, runs throu
     await f.service.close();f.store.close();
     const store=new Store(f.root);reopened=new Service(store,{profilePlugins:[],deviceAllocator:{list:async()=>f.devices,open:device=>f.drivers.get(device.id)!,acquire:async()=>async()=>{}}});await reopened.init();
     const recording:any=await reopened.call('recording.get',{id:started.sessionId});assert.equal(recording.generatedCode,closed.recording.generatedCode);
-    const portable=path.join(f.root,'saved.vela.ts');await reopened.call('recording.export',{id:recording.id,file:portable});assert.equal(await readFile(portable,'utf8'),recording.generatedCode);await assert.rejects(reopened.call('recording.export',{id:recording.id,file:portable}),{code:'EEXIST'});
+    const portable=path.join(f.root,'saved.vilox.ts');await reopened.call('recording.export',{id:recording.id,file:portable});assert.equal(await readFile(portable,'utf8'),recording.generatedCode);await assert.rejects(reopened.call('recording.export',{id:recording.id,file:portable}),{code:'EEXIST'});
     const output:any=await reopened.call('recording.run',{id:recording.id,deviceId:f.devices[0]!.id,project:projectInput});
     assert.equal(output.report.status,'passed',JSON.stringify(output));assert.equal(f.drivers.get(f.devices[0]!.id)!.actions,2,'One recorded tap and one regression tap');
     const saved:any=await reopened.call('suite.get',{id:output.id});assert.equal(saved.owner.pid,process.pid);assert.equal(saved.ownership,'finished');assert.equal(saved.related.runs.length,1);assert.deepEqual(saved.report,JSON.parse(JSON.stringify(output.report)));assert.equal((await reopened.state()).suites.length,1);
@@ -332,7 +332,7 @@ await test('failed Inspector close retains its recording and exposes a real clea
 });
 
 await test('Service keeps its store alive until an acquisition that outlives exploration cleanup has settled',async()=>{
-  const root=await mkdtemp(path.join(os.tmpdir(),'vela-product-late-acquire-')),store=new Store(root);
+  const root=await mkdtemp(path.join(os.tmpdir(),'vilox-product-late-acquire-')),store=new Store(root);
   const device:Device={id:'product-late-acquire',name:'Late fixture',platform:'android',kind:'physical',status:'device'};
   let finishAcquire!:()=>void,released=0,opened=0,closed=false;
   const deferred=new Promise<void>(resolve=>{finishAcquire=resolve;});
@@ -348,23 +348,23 @@ await test('Service keeps its store alive until an acquisition that outlives exp
 
 
 await test('profile discovery follows the owning package manifest, excludes Core profiles and rejects module escape or undeclared missing dependencies',async()=>{
-  const root=await mkdtemp(path.join(os.tmpdir(),'vela-profile-declarations-')),bundle=path.join(root,'product'),dist=path.join(bundle,'dist'),disabled=process.env.VELA_DISABLE_PROFILES;delete process.env.VELA_DISABLE_PROFILES;
+  const root=await mkdtemp(path.join(os.tmpdir(),'vilox-profile-declarations-')),bundle=path.join(root,'product'),dist=path.join(bundle,'dist'),disabled=process.env.VILOX_DISABLE_PROFILES;delete process.env.VILOX_DISABLE_PROFILES;
   try{
     await mkdir(dist,{recursive:true});
-    const source=(await readFile(new URL('../profiles.js',import.meta.url),'utf8')).replace("'@vela/wright'",JSON.stringify(import.meta.resolve('@vela/wright'))).replace("'zod'",JSON.stringify(import.meta.resolve('zod')));
+    const source=(await readFile(new URL('../profiles.js',import.meta.url),'utf8')).replace("'@vilox/wright'",JSON.stringify(import.meta.resolve('@vilox/wright'))).replace("'zod'",JSON.stringify(import.meta.resolve('zod')));
     await writeFile(path.join(dist,'profiles.mjs'),source);
     const loader=await import(pathToFileURL(path.join(dist,'profiles.mjs')).href);
     const store=new Store(path.join(root,'workspace')),factory=()=>{throw Error('No worker expected during discovery');};
     const manifest=(value:unknown)=>writeFile(path.join(bundle,'package.json'),JSON.stringify({type:'module',...value as object}));
     await manifest({});assert.deepEqual(await loader.loadInstalledProfilePlugins(store,factory),[]);
     await writeFile(path.join(dist,'fixture.js'),"export function create(){return{profile:{id:'fixture',name:'Fixture'}};}");
-    await manifest({velaProfiles:{fixture:{module:'./dist/fixture.js',export:'create'}}});assert.equal((await loader.loadInstalledProfilePlugins(store,factory))[0].profile.id,'fixture');
-    await writeFile(path.join(dist,'optional.js'),"import '@vela/missing-direct-profile'; export function create(){}");
-    await manifest({optionalDependencies:{'@vela/missing-direct-profile':'1.0.0'},velaProfiles:{fixture:{module:'./dist/optional.js',export:'create'}}});assert.deepEqual(await loader.loadInstalledProfilePlugins(store,factory),[]);
-    await manifest({velaProfiles:{fixture:{module:'./dist/optional.js',export:'create'}}});await assert.rejects(loader.loadInstalledProfilePlugins(store,factory),/missing-direct-profile/);
+    await manifest({viloxProfiles:{fixture:{module:'./dist/fixture.js',export:'create'}}});assert.equal((await loader.loadInstalledProfilePlugins(store,factory))[0].profile.id,'fixture');
+    await writeFile(path.join(dist,'optional.js'),"import '@vilox/missing-direct-profile'; export function create(){}");
+    await manifest({optionalDependencies:{'@vilox/missing-direct-profile':'1.0.0'},viloxProfiles:{fixture:{module:'./dist/optional.js',export:'create'}}});assert.deepEqual(await loader.loadInstalledProfilePlugins(store,factory),[]);
+    await manifest({viloxProfiles:{fixture:{module:'./dist/optional.js',export:'create'}}});await assert.rejects(loader.loadInstalledProfilePlugins(store,factory),/missing-direct-profile/);
     await writeFile(path.join(root,'outside.js'),"export function create(){throw Error('Escaped module executed');}");await symlink(path.join(root,'outside.js'),path.join(dist,'escape.js'));
-    await manifest({velaProfiles:{fixture:{module:'./dist/escape.js',export:'create'}}});await assert.rejects(loader.loadInstalledProfilePlugins(store,factory),/outside the product package/);
-  }finally{if(disabled===undefined)delete process.env.VELA_DISABLE_PROFILES;else process.env.VELA_DISABLE_PROFILES=disabled;await rm(root,{recursive:true,force:true});}
+    await manifest({viloxProfiles:{fixture:{module:'./dist/escape.js',export:'create'}}});await assert.rejects(loader.loadInstalledProfilePlugins(store,factory),/outside the product package/);
+  }finally{if(disabled===undefined)delete process.env.VILOX_DISABLE_PROFILES;else process.env.VILOX_DISABLE_PROFILES=disabled;await rm(root,{recursive:true,force:true});}
 });
 
 
@@ -375,7 +375,7 @@ await test('suite restart marks only a proven exited local owner interrupted and
     const plan=await f.service.call<TestPlan>('plan.create',{project:projectInput,request:explicitRequest(projectInput.id)});
     const report=await f.service.call<TestReport>('run.execute',{planId:plan.id,deviceId:f.devices[0]!.id}),attempt:any=await f.service.call('run.get',{id:report.attemptId});
     const startedAt=new Date().toISOString(),owner={serviceId:'service_interrupted_fixture',pid:child.pid,host:os.hostname(),workspace:await realpath(f.root),startedAt,runtime:'a'.repeat(64)};
-    const interrupted={id:'suite_interrupted',config:'/fixture/vela.config.ts',startedAt,status:'running',owner};
+    const interrupted={id:'suite_interrupted',config:'/fixture/vilox.config.ts',startedAt,status:'running',owner};
     const live={...interrupted,id:'suite_live',owner:{...owner,pid:process.pid}},remote={...interrupted,id:'suite_remote',owner:{...owner,host:os.hostname()+'-other'}},finished={...interrupted,id:'suite_finished',status:'passed',report:{retained:'original'}},unknown={id:'suite_unverified',config:'/fixture/unknown',startedAt,status:'running'};
     for(const record of [interrupted,live,remote,finished,unknown])await f.store.put('suite-results',record.id,record);
     await f.store.put('suite-runs',attempt.specId,{suiteId:interrupted.id,specId:attempt.specId,planId:plan.id,deviceId:f.devices[0]!.id,sessionId:'session_owned_fixture',startedAt},true);
@@ -391,4 +391,70 @@ await test('suite restart marks only a proven exited local owner interrupted and
     await assert.rejects(restarted.call('operation.cancel',{id:interrupted.id}),/not active/);
     await restarted.close();store.close();restarted=undefined;
   }finally{if(restarted){await restarted.close();restarted.store.close();}await f.close();}
+});
+
+
+await test('live preview waiting preserves its source and generation without returning cached pixels',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;let sequence=0,wait=false;
+ driver.openFrameSource=async()=>{const number=++driver.screenSources;return{deviceId:driver.device.id,source:'waiting-'+number,mode:'continuous',latest:()=>undefined,next:async(request?:any)=>{if(wait)throw new FrameWaitTimeoutError(driver.device.id,'waiting-'+number,sequence,request.timeoutMs);return{sequence:++sequence,receivedAt:new Date().toISOString(),mimeType:'image/png',bytes:encodePng(2,3,Buffer.alloc(24,number))};},close:async()=>{driver.screenCloses++;}};};
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId});
+  const first:any=await f.service.call('debug.screen',{sessionId:started.sessionId,action:'frame'});wait=true;
+  for(let i=0;i<2;i++){
+   const result:any=await f.service.call('debug.screen',{sessionId:started.sessionId,action:'frame',streamId:first.streamId,afterSequence:1,timeoutMs:100});
+   assert.equal(result.streamId,first.streamId);assert.equal(result.frame,undefined);assert.deepEqual(result.waiting,{code:'FRAME_WAIT_TIMEOUT',afterSequence:1,timeoutMs:100});
+  }
+  assert.equal(driver.screenSources,1);assert.equal(driver.screenCloses,0);wait=false;
+  const resumed:any=await f.service.call('debug.screen',{sessionId:started.sessionId,action:'frame',streamId:first.streamId,afterSequence:1});
+  assert.equal(resumed.frame.sequence,2);assert.equal(resumed.streamId,first.streamId);assert.equal(resumed.waiting,undefined);
+  await f.service.call('inspector.close',{sessionId:started.sessionId});assert.equal(driver.screenCloses,1);
+ }finally{await f.close();}
+});
+
+await test('an active frame read owns its source past the idle lease; waiting renews only the idle expiry',async t=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;let resolve!:(value:any)=>void;
+ driver.openFrameSource=async()=>{driver.screenSources++;return{deviceId:driver.device.id,source:'lease-read',mode:'continuous',latest:()=>undefined,next:()=>new Promise(yes=>{resolve=yes;}),close:async()=>{driver.screenCloses++;}};};
+ t.mock.timers.enable({apis:['setTimeout']});
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId});
+  await f.service.call('debug.screen',{sessionId:started.sessionId,action:'start'});
+  const reading=f.service.call('debug.screen',{sessionId:started.sessionId,action:'frame',timeoutMs:10000});await new Promise(yes=>setImmediate(yes));
+  t.mock.timers.tick(6000);await new Promise(yes=>setImmediate(yes));assert.equal(driver.screenCloses,0);
+  resolve({sequence:1,receivedAt:new Date().toISOString(),mimeType:'image/png',bytes:encodePng(2,3,Buffer.alloc(24))});await reading;
+  t.mock.timers.tick(4999);await new Promise(yes=>setImmediate(yes));assert.equal(driver.screenCloses,0);
+  t.mock.timers.tick(1);await new Promise(yes=>setImmediate(yes));assert.equal(driver.screenCloses,1);
+  await f.service.call('inspector.close',{sessionId:started.sessionId});
+ }finally{t.mock.timers.reset();await f.close();}
+});
+
+await test('real preview failure provides explicit recovery and failed cleanup blocks resume until proven',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;let failCleanup=true;
+ driver.openFrameSource=async()=>{driver.screenSources++;return{deviceId:driver.device.id,source:'failed',mode:'continuous',latest:()=>undefined,next:async()=>{throw Error('decoder ended');},close:async()=>{driver.screenCloses++;if(failCleanup)throw Error('stop ACK missing');}};};
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId});
+  await assert.rejects(f.service.call('debug.screen',{sessionId:started.sessionId,action:'frame'}),(e:any)=>e.code==='RECOVERY_REQUIRED'&&e.diagnostic.nextAction==='close_session'&&!e.diagnostic.cleanupConfirmed);
+  await assert.rejects(f.service.call('debug.screen',{sessionId:started.sessionId,action:'resume'}),(e:any)=>e.code==='RECOVERY_REQUIRED');assert.equal(driver.screenSources,1);
+  failCleanup=false;await f.service.call('debug.screen',{sessionId:started.sessionId,action:'stop'});
+  await f.service.call('debug.screen',{sessionId:started.sessionId,action:'resume'});
+  await assert.rejects(f.service.call('debug.screen',{sessionId:started.sessionId,action:'frame'}),(e:any)=>e.code==='FRAME_SOURCE_FAILED'&&e.diagnostic.nextAction==='resume_preview'&&e.diagnostic.cleanupConfirmed&&e.diagnostic.cause==='decoder ended');
+  await f.service.call('inspector.close',{sessionId:started.sessionId});
+ }finally{failCleanup=false;await f.close();}
+});
+
+await test('Desktop waiting retains context pixels and requests only the next frame; source changes clear old pixels',async()=>{
+ const {ScreenPreview}=await previewModule(),requests:any[]=[],pixels:any[]=[],waiting:boolean[]=[],scheduled:(()=>void)[]=[];
+ let reads=0;
+ const preview=new ScreenPreview({request:async(input:any)=>{requests.push(input);reads+=input.action==='frame'?1:0;return{sessionId:'inspector',streamId:reads>2?'new-source':'source',paused:false,stopped:input.action==='stop',...(input.action==='frame'?(reads===1?{frame:{sequence:1,mimeType:'image/png',screenshot:'last'}}:reads===2?{waiting:{code:'FRAME_WAIT_TIMEOUT',afterSequence:1,timeoutMs:2500}}:{waiting:{code:'FRAME_WAIT_TIMEOUT',afterSequence:0,timeoutMs:2500}}):{})};},pixels:(value:any)=>pixels.push(value),waiting:(value:boolean)=>waiting.push(value),error:()=>{},schedule:(callback:()=>void)=>{scheduled.push(callback);return scheduled.length;},cancel:()=>{}});
+ await preview.configure('inspector',true);scheduled.shift()!();await new Promise(yes=>setImmediate(yes));const updates=pixels.length;
+ scheduled.shift()!();await new Promise(yes=>setImmediate(yes));assert.equal(pixels.length,updates,'Waiting creates no image receipt');assert.equal(pixels.at(-1).frame.screenshot,'last');assert.equal(waiting.at(-1),true);
+ assert.deepEqual(requests.map(r=>r.action),['start','frame','frame']);assert.equal(requests.at(-1).afterSequence,1);
+ scheduled.shift()!();await new Promise(yes=>setImmediate(yes));assert.equal(pixels.at(-1),undefined,'A new source cannot retain old context pixels');
+ await preview.configure(undefined,false);
+});
+
+await test('Desktop genuine failure halts automatic restart and recovery is an explicit transition',async()=>{
+ const {ScreenPreview}=await previewModule(),requests:string[]=[],pixels:any[]=[],errors:string[]=[],scheduled:(()=>void)[]=[];let fail=true,halted=0;
+ const preview=new ScreenPreview({request:async(input:any)=>{requests.push(input.action);if(input.action==='frame'&&fail)throw Object.assign(Error('decoder ended'),{details:{nextAction:'resume_preview'}});return{sessionId:'inspector',streamId:'source',paused:false,stopped:input.action==='stop'};},pixels:(value:any)=>pixels.push(value),error:(value:string)=>errors.push(value),halted:()=>halted++,schedule:(callback:()=>void)=>{scheduled.push(callback);return scheduled.length;},cancel:()=>{}});
+ await preview.configure('inspector',true);scheduled.shift()!();await new Promise(yes=>setImmediate(yes));assert.equal(scheduled.length,0);assert.equal(halted,1);assert.equal(pixels.at(-1),undefined);assert.match(errors.at(-1)!,/恢复/);
+ await preview.configure('inspector',false);assert.deepEqual(requests,['start','frame']);fail=false;await preview.configure('inspector',true);assert.deepEqual(requests,['start','frame','start']);await preview.configure(undefined,false);
 });

@@ -1,6 +1,6 @@
 import {placementRecipes} from './placement-recipes.js';
 import {isDeepStrictEqual} from 'node:util';
-import {exactNumberLiteral, id, digest, getField, RuleSchema, type ArtifactStore, type NetworkFlow, type Project, type RunAttempt} from '@vela/wright';
+import {exactNumberLiteral, id, digest, getField, RuleSchema, type ArtifactStore, type NetworkFlow, type Project, type RunAttempt} from '@vilox/wright';
 
 export type TrafficReader = (runId: string) => Promise<NetworkFlow[]>;
 

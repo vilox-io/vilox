@@ -1,6 +1,6 @@
 import {z} from 'zod';import {readFile} from 'node:fs/promises';
 import {networkBinary} from './native-assets.js';
-import {runCommand} from '@vela/device/integration';import {Store,bytesHash} from './store.js';import type {Project} from '@vela/wright';
+import {runCommand} from '@vilox/device/integration';import {Store,bytesHash} from './store.js';import type {Project} from '@vilox/wright';
 export async function protocolQuery(store:Store,project:Project,input:any){
  const v=z.object({symbol:z.string().regex(/^[A-Za-z0-9_./]*$/).max(300).default(''),query:z.string().max(120).default(''),offset:z.number().int().min(0).default(0),limit:z.number().int().min(1).max(100).default(40)}).parse(input);
  if(!project.schemaPath)throw Error('当前环境尚未关联 PB 描述文件');

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {encodePng} from '@vela/device/integration';
-import {VisionAdapterSchema,type ModelObservation} from '@vela/wright';
+import {encodePng} from '@vilox/device/integration';
+import {VisionAdapterSchema,type ModelObservation} from '@vilox/wright';
 import {prepareVisionImage,decodeVisionTarget,visionResponseFormat,visionLocateInstructions} from '../vision-adapter.js';
 
 function frame():ModelObservation{
- return{id:'native-protocol',appId:'dev.vela.demo',at:'2026-10-07T00:00:00Z',width:128,height:50,elements:[],omittedElements:0,truncatedFields:0,treeComplete:true,screenshot:encodePng(256,100,Buffer.alloc(256*100*4,255)).toString('base64')};
+ return{id:'native-protocol',appId:'dev.vilox.demo',at:'2026-10-07T00:00:00Z',width:128,height:50,elements:[],omittedElements:0,truncatedFields:0,treeComplete:true,screenshot:encodePng(256,100,Buffer.alloc(256*100*4,255)).toString('base64')};
 }
 const native=(family:'qwen3'|'doubao-seed')=>VisionAdapterSchema.parse({family,coordinates:'normalized-1000',output:'native-json',image:{maxEdge:128,padToMultiple:32}});
 

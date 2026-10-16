@@ -1,4 +1,4 @@
-import {ActionRejectedError} from '@vela/device/integration';
+import {ActionRejectedError} from '@vilox/device/integration';
 import {EvidenceBundleSchema,type EvidenceBundle,type NetworkObservation,type Observation} from './contracts.js';
 import type {ArtifactStore} from './runtime-ports.js';
 import type {ModelObservation} from './observation.js';
@@ -6,6 +6,7 @@ import type {ModelTimelineFrame} from './model.js';
 import type {CapturedTimeline} from './timeline.js';
 import {SecretLedger} from './secrecy.js';
 import {bytesHash,id} from './identity.js';
+import {ScreenTextResultSchema} from './screen-text.js';
 
 export class EvidenceCollector {
   readonly observationIds: string[] = [];
@@ -14,6 +15,9 @@ export class EvidenceCollector {
   readonly artifacts: string[] = [];
   readonly warnings: string[] = [];
   private screenshotCount = 0;
+  private readonly pendingObservations=new Set<Promise<Observation>>();
+  private readonly observationFailures:unknown[]=[];
+  get pendingObservationWork(){return this.pendingObservations.size;}
   readonly secrets=new SecretLedger();
 
   constructor(private readonly store: ArtifactStore, readonly attemptId: string) {}
@@ -35,6 +39,14 @@ export class EvidenceCollector {
     await this.action('test_attachment',{caseId,name,contentType:input.contentType,path:file,bytes:body.length});
   }
 
+  async screenText(raw:unknown){
+    if(!this.secrets.pixelsAllowed)throw new ActionRejectedError('Screen text evidence is unavailable after secret input');
+    const result=ScreenTextResultSchema.parse(raw),safe=ScreenTextResultSchema.parse(this.secrets.redact(result));
+    const file=await this.store.blob(this.attemptId,id('screen_text')+'.json',JSON.stringify(safe));this.artifacts.push(file);
+    const event=await this.action('screen_text',{resultId:result.resultId,observationId:result.capture.observationId,imageHash:result.imageHash,configHash:result.configHash,status:result.status,path:file,lineCount:result.lines.length,timings:result.timings,scope:result.scope,issue:result.issue});
+    return{result:safe,eventId:event.id,path:file};
+  }
+
   async visualFocus(observationId:string,frame:ModelObservation){
     if(!frame.screenshot||!frame.imageHash||!frame.visualFrame)throw new ActionRejectedError('Focused visual evidence is incomplete');
     const file=await this.store.blob(this.attemptId,`${id('visual_focus')}.png`,Buffer.from(frame.screenshot,'base64'));this.artifacts.push(file);
@@ -50,11 +62,20 @@ export class EvidenceCollector {
       frames.push({sequence:frame.sequence,receivedAt:frame.receivedAt,mimeType:frame.mimeType,imageHash,screenshot:frame.bytes.toString('base64')});
       evidence.push({sequence:frame.sequence,receivedAt:frame.receivedAt,mimeType:frame.mimeType,imageHash,path});
     }
-    await this.action('temporal_observation',{caseId,source:capture.source,mode:capture.mode,startedAt:capture.startedAt,endedAt:capture.endedAt,frameCount:frames.length,uniqueImages:paths.size,frames:evidence});
+    await this.action('temporal_observation',{caseId,source:capture.source,mode:capture.mode,startedAt:capture.startedAt,endedAt:capture.endedAt,frameCount:frames.length,uniqueImages:paths.size,sampling:capture.sampling,delivery:capture.delivery,frames:evidence});
     return frames;
   }
 
-  async observation(observation: Observation) {
+  observation(observation:Observation){
+    const task=this.persistObservation(observation);this.pendingObservations.add(task);
+    void task.then(()=>this.pendingObservations.delete(task),error=>{this.pendingObservations.delete(task);this.observationFailures.push(error);});
+    return task;
+  }
+  async drainObservations(){
+    while(this.pendingObservations.size)await Promise.allSettled([...this.pendingObservations]);
+    if(this.observationFailures.length)throw new AggregateError(this.observationFailures,'Observation evidence persistence failed');
+  }
+  private async persistObservation(observation: Observation) {
     const artifactRefs: Record<string, string> = {};
     if (observation.screenshot && this.secrets.pixelsAllowed) {
       const path = await this.store.blob(this.attemptId, `${observation.id}.png`, Buffer.from(observation.screenshot, 'base64'));
@@ -76,6 +97,9 @@ export class EvidenceCollector {
       height: observation.height,
       treeComplete: observation.treeComplete,
       treeSource: observation.treeSource,
+      coverage:observation.coverage,
+      treeScope:observation.treeScope,
+      captureStartedAt:observation.captureStartedAt,captureEndedAt:observation.captureEndedAt,
       treeError: observation.treeError,
       timings: observation.timings,
       warnings: observation.warnings,

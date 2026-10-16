@@ -5,7 +5,10 @@ export interface ScreenPreviewState {
   stopped:boolean;
   source?:string;
   droppedFrames?:number;
+  quality?:{deliveredFrames:number;skippedFrames:number;lastSequence?:number;sourceDroppedFrames?:number};
+  activity?:{pendingWork:number;requiresObservation:boolean;outcomeUnknown:boolean;cleanupPending:boolean;batch?:{inFlight?:{stage:string}};semanticObservationAt:string};
   events?:{id:number;at:string;[key:string]:unknown}[];
+  waiting?:{code:'FRAME_WAIT_TIMEOUT';afterSequence:number;timeoutMs:number};
   frame?:{sequence:number;screenshot:string;mimeType:string;[key:string]:unknown};
 }
 
@@ -15,6 +18,8 @@ type PreviewOptions={
   pixels:(state:ScreenPreviewState|undefined)=>void;
   error:(message:string)=>void;
   halted?:()=>void;
+  waiting?:(waiting:boolean)=>void;
+  status?:(state:ScreenPreviewState|undefined)=>void;
   schedule?:(callback:()=>void,delay:number)=>ReturnType<typeof setTimeout>;
   cancel?:(timer:ReturnType<typeof setTimeout>)=>void;
 };
@@ -82,12 +87,16 @@ export class ScreenPreview {
     if(this.timer)(this.options.cancel??clearTimeout)(this.timer);
     this.timer=undefined;this.streamId=undefined;this.sequence=undefined;this.lastEventId=0;this.events=[];
     this.options.pixels(undefined);
+    this.options.status?.(undefined);
+    this.options.waiting?.(false);
   }
   private enqueue(operation:()=>Promise<void>,generation:number){
     const task=this.tail.then(operation).catch(error=>{
       if(!this.current(generation))return;
-      this.clear();this.options.error(error instanceof Error?error.message:String(error));
-      if(this.active&&this.sessionId)this.schedule(generation,1000,()=>this.start(this.sessionId!,generation));
+      this.active=false;this.clear();
+      const details=(error as {details?:{nextAction?:string}})?.details;
+      const guidance=details?.nextAction==='close_session'?'请关闭会话并确认清理后再连接。':'请处理错误后点击“恢复”。';
+      this.options.error(`${error instanceof Error?error.message:String(error)}。${guidance}`);this.options.halted?.();
     });
     this.tail=task;return task;
   }
@@ -110,12 +119,14 @@ export class ScreenPreview {
   }
   private accept(state:ScreenPreviewState,generation:number){
     if(!this.current(generation)||!this.active)return false;
+    if(state.sessionId!==this.sessionId||!state.streamId)throw new Error('Preview response belongs to a foreign session or missing stream');
+    if(state.frame&&(!Number.isSafeInteger(state.frame.sequence)||state.frame.sequence<1||this.streamId===state.streamId&&this.sequence!==undefined&&state.frame.sequence<=this.sequence))throw new Error('Preview response has a stale or invalid frame sequence');
     if(state.paused||state.stopped){this.active=false;this.clear();this.options.halted?.();return false;}
-    if(this.streamId!==state.streamId){this.streamId=state.streamId;this.sequence=undefined;this.events=[];this.lastEventId=0;}
+    if(this.streamId!==state.streamId){this.options.pixels(undefined);this.streamId=state.streamId;this.sequence=undefined;this.events=[];this.lastEventId=0;}
     if(state.events?.length){this.lastEventId=state.events.at(-1)!.id;this.events.push(...state.events);}
     this.events=this.events.filter(event=>Date.now()-Date.parse(event.at)<1800);
     if(state.frame){this.sequence=state.frame.sequence;this.options.pixels({...state,events:[...this.events]});}
-    this.options.error('');return true;
+    this.options.status?.(state);this.options.waiting?.(Boolean(state.waiting));this.options.error('');return true;
   }
 }
 

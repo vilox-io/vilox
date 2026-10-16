@@ -1,6 +1,7 @@
+import {testDefinitionHash} from './runtime-binding.js';
 import {AgentProgressGuard} from './agent.js';
-import {ActionRejectedError, type Driver} from '@vela/device/integration';
-import type {Device,Observation} from '@vela/device/protocol';
+import {ActionRejectedError, type Driver} from '@vilox/device/integration';
+import type {Device,Observation} from '@vilox/device/protocol';
 import {
   CaseSchema,toProjectInput,freezeRunProject,
   ExplorationDecisionSchema,
@@ -23,13 +24,16 @@ import {focusedModelObservation,modelObservation,resolveFocusedVisualAction,type
 import {digest, id} from './identity.js';
 import type {ExplorationModel} from './model.js';
 import type {TestProfile} from './profile.js';
-import type {DeviceAllocator} from '@vela/device/integration';
+import type {DeviceAllocator} from '@vilox/device/integration';
 import {CaseExecutor, EvidenceCollector, UnknownActionOutcomeError, VerdictEngine, type ArtifactStore} from './runtime.js';
-import {LocalDeviceAllocator,DeviceSession,OwnedDeviceAcquisition} from '@vela/device/integration';
+import {LocalDeviceAllocator,DeviceSession,OwnedDeviceAcquisition} from '@vilox/device/integration';
 import {boundedModelContext} from './model-context.js';
+import {z} from 'zod';
+import {ScreenTextReadRequestSchema,ScreenTextLocateRequestSchema,projectScreenText} from './screen-text.js';
+import type {ScreenTextProviderFactory} from './runtime-ports.js';
 import {ExecutionBudget} from './budget.js';
 
-export interface ExplorationCoordinatorOptions { deviceAllocator?: DeviceAllocator;signal?:AbortSignal;traceId?:string;onCleanupPending?:(id:string,device:Device,completion:Promise<void>)=>void;onCleanupFailure?:(id:string,session:DeviceSession)=>void }
+export interface ExplorationCoordinatorOptions { screenTextProviderFactory?:ScreenTextProviderFactory; deviceAllocator?: DeviceAllocator;signal?:AbortSignal;traceId?:string;onCleanupPending?:(id:string,device:Device,completion:Promise<void>)=>void;onCleanupFailure?:(id:string,session:DeviceSession)=>void }
 
 export class ExplorationCoordinator {
   private readonly devices: DeviceAllocator;
@@ -42,7 +46,8 @@ export class ExplorationCoordinator {
     const input = ExplorationInputSchema.parse(raw);
     this.profile.validateProject(project);
     if (input.projectId !== project.id) throw new Error('Exploration belongs to another project');
-    const overall=new ExecutionBudget('exploration',input.timeoutMs,this.options.signal),discovery=new ExecutionBudget('exploration device discovery',input.allocationTimeoutMs,overall.signal);
+    const phoneStop=new AbortController(),parent=this.options.signal?AbortSignal.any([this.options.signal,phoneStop.signal]):phoneStop.signal;
+    const overall=new ExecutionBudget('exploration',input.timeoutMs,parent),discovery=new ExecutionBudget('exploration device discovery',input.allocationTimeoutMs,overall.signal);
     let devices:Device[];
     try{devices=await withAbort(this.devices.list(),discovery.signal);}catch(error){overall.close();throw error;}finally{discovery.close();}
     const device = devices.find(candidate => candidate.id === input.deviceId);
@@ -60,17 +65,20 @@ export class ExplorationCoordinator {
       const allocation=new ExecutionBudget('exploration allocation',input.allocationTimeoutMs,overall.signal);
       try{acquisition=new OwnedDeviceAcquisition(this.devices,this.store,device,{signal:allocation.signal});owner=await withAbort(acquisition.result,allocation.signal);allocation.check();}finally{allocation.close();}
       driver=owner!.trackedDriver;
+      driver.controlSignal?.addEventListener('abort',()=>phoneStop.abort(driver!.controlSignal!.reason),{once:true});
       const setup=new ExecutionBudget('exploration setup',input.setupTimeoutMs,overall.signal);
-      try{if(driver.prepare)await setup.step(()=>driver!.prepare!());if(driver.appIdentity)await this.store.event(traceId,'app_identity',await setup.step(()=>driver!.appIdentity!(project.appId,{strong:true})));}finally{setup.close();}
+      try{if(driver.runTask)await setup.step(()=>driver!.runTask!({id:traceId,title:input.goal.slice(0,200),appId:project.appId,phase:'exploring'}));if(driver.prepare)await setup.step(()=>driver!.prepare!());if(driver.appIdentity)await this.store.event(traceId,'app_identity',await setup.step(()=>driver!.appIdentity!(project.appId,{strong:true})));}finally{setup.close();}
       const spec = RunSpecSchema.parse({
         id: id('explore_run'), projectId: project.id, planId: traceId, caseIds: ['intelligent_exploration'], deviceId: device.id,
         appId: project.appId, platform: project.platform, captureNetwork: false, captureVideo: false, restartApp: input.restartApp,
         caseTimeoutMs:input.timeoutMs,caseMaxActions:input.maxActions,createdAt:startedAt,
       });
-      const executor = new CaseExecutor(driver, collector, new VerdictEngine(this.profile), spec,undefined,undefined,project,this.profile,this.model,undefined,overall.signal);
-      current = await executor.start(deadline, input.restartApp);
+      const executor = new CaseExecutor(driver, collector, new VerdictEngine(this.profile), spec,undefined,undefined,project,this.profile,this.model,undefined,overall.signal,undefined,owner!.ownership,this.options.screenTextProviderFactory?.(owner!.ownership));
+      await executor.start(deadline, input.restartApp,undefined,{screenshot:false,tree:false});
+      current = await executor.observeForModel(deadline);
       observationIds.push(current.id);
-      const history: {action: unknown; outcome: 'completed'}[] = [],progress=new AgentProgressGuard();let presented:ModelObservation=modelObservation(current);
+      const textTools=this.options.screenTextProviderFactory?[{name:'screen_text.read',description:'Read fresh literal OCR with explicit config. Data has screen_text authority only, never native coverage or business verdict.',effect:'read' as const,parameters:z.toJSONSchema(ScreenTextReadRequestSchema),result:{type:'object'}},{name:'screen_text.locate',description:'Read and locate one literal OCR candidate with explicit config and confidence. Exploration location is read-only; controlled OCR input belongs to SDK or Case execution.',effect:'read' as const,parameters:z.toJSONSchema(ScreenTextLocateRequestSchema),result:{type:'object'}}]:[];
+      const history: {action: unknown; outcome: 'completed';result?:unknown}[] = [],progress=new AgentProgressGuard();let presented:ModelObservation=modelObservation(current);
       for (let decisionIndex = 0; decisionIndex < input.maxDecisions; decisionIndex++) {
         overall.check();
         const remaining = deadline - Date.now();
@@ -80,7 +88,7 @@ export class ExplorationCoordinator {
         const started=performance.now();await this.store.event(traceId,'model_call_started',{role:'actor',identity:this.model.identity});
         let decision:ReturnType<typeof ExplorationDecisionSchema.parse>;
         try{decision = ExplorationDecisionSchema.parse(await withAbort(this.model.decide({
-          project, goal: input.goal, constraints: input.constraints,
+          project, goal: input.goal, constraints: input.constraints,tools:textTools.length?textTools:undefined,
           ...modelContext, remainingDecisions: input.maxDecisions - decisionIndex, remainingActions: input.maxActions - executor.actionCount,
           profileInstructions: this.profile.planningInstructions(project),
         },modelSignal),modelSignal));}
@@ -93,7 +101,16 @@ export class ExplorationCoordinator {
         if (decision.status === 'done') { status = 'completed'; summary = decision.summary; break; }
         if (decision.status === 'blocked') { status = 'blocked'; reason = decision.reason; break; }
         if(decision.status==='replan')throw new ActionRejectedError('Exploration has no frozen plan; use a planned Agent task to revise a plan');
-        if(decision.status==='tool')throw new ActionRejectedError('This exploration has no registered tools; no tool was invoked');
+        if(decision.status==='tool'){
+          if(!textTools.some(tool=>tool.name===decision.name))throw new ActionRejectedError('This exploration exposes only screen text read/locate; no input tool was invoked');
+          const intent=await collector.action('exploration_tool_started',{index:decisionIndex,name:decision.name,input:decision.input});let result:unknown;
+          try{
+            if(decision.name==='screen_text.read'){const read=await executor.readScreenTextForModel(ScreenTextReadRequestSchema.parse(decision.input),deadline);current=read.observation;result=projectScreenText(read.result);}
+            else{const read=await executor.locateScreenTextForModel(ScreenTextLocateRequestSchema.parse(decision.input),deadline);current=read.observation;result=read.decision;}
+            overall.check();observationIds.push(current.id);presented=executor.screenTextModelObservation(current);history.push({action:{type:'tool',name:decision.name,input:decision.input},outcome:'completed',result});
+            await collector.action('exploration_tool_completed',{intentId:intent.id,name:decision.name,result});continue;
+          }catch(error){await collector.action('exploration_tool_failed',{intentId:intent.id,name:decision.name,error:String(error),dispatched:false});throw error;}
+        }
         const proposed=resolveFocusedVisualAction(decision.action,presented);progress.check(proposed,current);
         const beforeFrame=current;
         const stepId = `step_${decisionIndex + 1}`, before = current.id, stepStartedAt = new Date().toISOString();
@@ -151,5 +168,5 @@ export function freezeExploration(raw: FreezeExplorationInput, trace: Exploratio
     project: {appId: project.appId, platform: project.platform, profileId: project.profileId}, title: input.title, cases: [testCase],
     sourceHash: digest({explorationId: trace.id, steps: trace.steps, checks: input.checks, sourceIds: input.sourceIds}), createdAt,
   });
-  return {request, plan};
+  return {request, plan:TestPlanSchema.parse({...plan,definition:{hash:testDefinitionHash(plan,request.purpose,request.requirements),purpose:request.purpose,requirements:request.requirements}})};
 }

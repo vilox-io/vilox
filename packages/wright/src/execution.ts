@@ -1,8 +1,12 @@
-import type {DeviceOwnership,BoundDeviceOperation} from '@vela/device/integration';
+import type {DeviceOwnership,BoundDeviceOperation,ObservationOptions} from '@vilox/device/integration';
 import {JsonValue,type Check,type Observation,type StepAction,type TestCase,type PlannedWebViewAction} from './contracts.js';
 import {z} from 'zod';
 import type {ScreenshotAssertion} from './screenshot.js';
 import type {GroundedTarget} from './grounding.js';
+import type {ScreenTextResult} from '@vilox/device/integration';
+import type {ScreenTextReadRequest,ScreenTextLocateRequest,GroundedScreenTextTarget,ScreenTextInput} from './screen-text.js';
+import type {ScreenTextConditionsRequest,ScreenTextConditionsResult} from './screen-text-conditions.js';
+import type {ObservationSessionRequest,ObservationSessionResult} from './observation-session.js';
 
 export interface ObservationQueryRequest {instruction:string;schema:Record<string,unknown>}
 export const AuthoredAssertionSchema=z.object({description:z.string().min(1).max(1000),verdict:z.enum(['passed','failed','inconclusive']),actual:z.string().max(16000),expected:z.string().max(16000),reason:z.string().min(1).max(4000),soft:z.boolean()}).strict();
@@ -33,19 +37,24 @@ export interface TestRuntime {
   action(title:string,action:StepAction,tools?:RuntimeAgentTools):Promise<void>;
   check(check:Omit<Check,'id'|'phase'|'afterStepId'|'sourceIds'>,options?:{soft?:boolean}):Promise<void>;
   assertValue?(assertion:AuthoredAssertion):Promise<void>;
-  observe(options?:{screenshot?:boolean;scope?:'project'|'device';completeTree?:boolean}):Promise<Observation>;
+  observe(options?:ObservationOptions&{scope?:'project'|'device'}):Promise<Observation>;
+  snapshot?(request:ObservationSessionRequest):Promise<ObservationSessionResult>;
   query?(request:ObservationQueryRequest):Promise<unknown>;
   locate?(request:{instruction:string;deep?:boolean;maxModelCalls?:number}):Promise<GroundedTarget>;
+  screenText?(request:ScreenTextReadRequest):Promise<ScreenTextResult>;
+  screenTextConditions?(request:ScreenTextConditionsRequest):Promise<ScreenTextConditionsResult>;
+  locateScreenText?(request:ScreenTextLocateRequest):Promise<GroundedScreenTextTarget>;
+  screenTextInput?(request:ScreenTextInput):Promise<void>;
   watch?(request:TimelineQueryRequest):Promise<unknown>;
   loadBaseline?(file:string):Promise<{baseline:string;sha256:string}>;
   screenshot?(request:ScreenshotAssertion):Promise<void>;
-  webview?(request:PlannedWebViewAction):Promise<import('@vela/device/integration').WebViewResult>;
+  webview?(request:PlannedWebViewAction):Promise<import('@vilox/device/integration').WebViewResult>;
   registeredActionEvent?(event:RegisteredActionEvent):Promise<void>;
   deviceOperation?(request:BoundDeviceOperation):Promise<unknown>;
   attach?(name:string,attachment:{contentType:string;body:string|Uint8Array}):Promise<void>;
   event?(event:{id:string;parentId?:string;title:string;phase:'started'|'completed'|'failed';error?:string}):Promise<void>;
 }
-export type CodeExecutor=(testCase:TestCase,runtime:TestRuntime)=>Promise<void>;
+export type CodeExecutor=((testCase:TestCase,runtime:TestRuntime)=>Promise<void>)&{prepare?:(ownership:DeviceOwnership,signal:AbortSignal)=>Promise<void>};
 
 /** Worker failure includes cleanup evidence; callers must never infer it from device cleanup. */
 export class CodeExecutionError extends Error {

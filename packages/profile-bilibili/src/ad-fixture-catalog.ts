@@ -1,10 +1,10 @@
 import type {RecipePlacement} from './placement-recipes.js';
-import {getField} from '@vela/wright';
-import {parseExactJSON,stringifyExactJSON,exactNumberLiteral} from '@vela/wright';
+import {getField} from '@vilox/wright';
+import {parseExactJSON,stringifyExactJSON,exactNumberLiteral} from '@vilox/wright';
 import { createHash } from 'node:crypto';
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import type { Project } from '@vela/wright';
+import type { Project } from '@vilox/wright';
 
 type Kind='view_under_player'|'tianma_feed'|'story_feed'|'splash'|'topview'|RecipePlacement;
 const fileName=/^[a-zA-Z0-9_.-]+\.json$/;

@@ -1,8 +1,8 @@
-import {parseExactJSON} from '@vela/wright';
+import {parseExactJSON} from '@vilox/wright';
 import { readdir, readFile } from 'node:fs/promises';
-import type { NetworkFlow, RunEvent, RunRecord, TestProfile } from '@vela/wright';
+import type { NetworkFlow, RunEvent, RunRecord, TestProfile } from '@vilox/wright';
 import { Store } from './store.js';
-import {InterceptionFailureSchema,type InterceptionFailure} from '@vela/wright';
+import {InterceptionFailureSchema,type InterceptionFailure} from '@vilox/wright';
 
 function fieldPaths(value:unknown,prefix='',depth=0):string[]{
   if(depth>5||!value||typeof value!=='object')return [];

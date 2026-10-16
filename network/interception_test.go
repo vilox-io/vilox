@@ -94,6 +94,12 @@ func TestDelayedTLSRejectionIsObservedAtFailureTimeAcrossActivation(t *testing.T
 
 func TestRejectedTLSIsArchivedBeforeAnyHTTPFlow(t *testing.T) {
 	s, trusted := testService(t)
+	// The native worker always enables indexed evidence before serving traffic.
+	// Its completion barrier also certifies the archive write under test.
+	if err := s.SetEvidence(filepath.Join(t.TempDir(), "evidence.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.CloseEvidence() })
 	dir := t.TempDir()
 	if err := s.SetArchive(dir); err != nil {
 		t.Fatal(err)

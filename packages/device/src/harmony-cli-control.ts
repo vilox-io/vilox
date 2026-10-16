@@ -1,20 +1,41 @@
+import {type DeviceConnection} from './connection-contract.js';
 import type {DeviceOwnership} from './native-process.js';
 import {HarmonyArtifactCapture} from './harmony-official.js';
 import {harmonyShell} from './harmony-transport.js';
-import {ActionRejectedError} from './errors.js';
+import {ActionRejectedError,ObservationUnavailableError,UnsupportedDeviceOperation} from './errors.js';
+import {NativeActionScope} from './action-execution.js';
 import type {Element} from './contracts.js';
 import type {HarmonyControl} from './harmony-control.js';
 
 type Shell=typeof harmonyShell;
 type Capture=(serial:string,kind:'json'|'png',options?:{unfiltered?:boolean})=>Promise<Buffer>;
 
-/** Documented UiTest commands; no installed Vela package or test process. */
+/** Official WindowDumper table. Unknown formats and multiple displays are
+ * unavailable, never interpreted as a semantic tree or a guessed App name. */
+export function harmonyWindowContext(output:string){
+ const header=/^WindowName\s+DisplayId\s+Pid\s+WinId\s+Type\s+Mode\s+Flag\s+ZOrd\s+Orientation\s+\[\s*x\s+y\s+w\s+h\s*\](\s+\[\s*OffsetX\s+OffsetY\s*\]\s+\[\s*ScaleX\s+ScaleY\s+PivotX\s+PivotY\s*\])?\s*$/m.exec(output);
+ if(!header)throw new UnsupportedDeviceOperation('Harmony independent window metadata format is unsupported');
+ const focus=[...output.matchAll(/^Focus window:\s*(\d+)\s*$/gm)];
+ if(focus.length!==1)throw new ObservationUnavailableError('Harmony focused display is missing or ambiguous');
+ const number='(-?\\d+(?:\\.\\d+)?)',transform=header[1]?'\\s+\\[\\s*'+number+'\\s+'+number+'\\s*\\]\\s+\\[\\s*'+[number,number,number,number].join('\\s+')+'\\s*\\]':'';
+ const rows=[...output.matchAll(new RegExp('^(.+?)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(-?\\d+)\\s+(\\d+)\\s+\\[\\s*(-?\\d+)\\s+(-?\\d+)\\s+(\\d+)\\s+(\\d+)\\s*\\]'+transform+'\\s*$','gm'))].filter(row=>row[4]===focus[0]![1]);
+ if(rows.length!==1)throw new ObservationUnavailableError('Harmony focused window metadata is missing or ambiguous');
+ const row=rows[0]!,value={displayId:Number(row[2]),pid:Number(row[3]),windowId:Number(row[4]),orientation:Number(row[9]),width:Number(row[12]),height:Number(row[13])};
+ if(header[1]&&(Number(row[14])!==0||Number(row[15])!==0||Number(row[16])!==1||Number(row[17])!==1))throw new UnsupportedDeviceOperation('Harmony transformed window screen input is unsupported');
+ if(!Object.values(value).every(Number.isSafeInteger)||value.pid<=0||value.width<=0||value.height<=0)throw new ObservationUnavailableError('Harmony window geometry is unavailable');
+ // The shipped official screenCap/uiInput route targets display 0. A focused
+ // external display cannot authorize coordinates on that route.
+ if(value.displayId!==0)throw new UnsupportedDeviceOperation('Harmony independent screen input on a non-default display is unsupported');
+ return value;
+}
+
+/** Documented UiTest commands; no installed Vilox package or test process. */
 export class HarmonyCliControl implements HarmonyControl {
   readonly source='harmony-uitest-cli' as const;
   private focusedTextSupported?:boolean;
   private readonly artifacts:{capture(kind:'json'|'png',options?:{unfiltered?:boolean}):Promise<Buffer>;close():Promise<void>};
-  constructor(private serial:string,private shell:Shell=harmonyShell,capture?:Capture,ownership?:DeviceOwnership){
-    this.artifacts=capture?{capture:(kind,options)=>capture(serial,kind,options),close:async()=>{}}:new HarmonyArtifactCapture(serial,{shell},ownership);
+  constructor(private serial:string,private shell:Shell=harmonyShell,capture?:Capture,ownership?:DeviceOwnership,private actions=new NativeActionScope(),connection?:DeviceConnection){
+    this.artifacts=capture?{capture:(kind,options)=>capture(serial,kind,options),close:async()=>{}}:new HarmonyArtifactCapture(serial,{shell,connection},ownership);
   }
   async ready(){
     const version=(await this.shell(this.serial,['uitest','--version'],5000)).trim();
@@ -26,9 +47,17 @@ export class HarmonyCliControl implements HarmonyControl {
     this.focusedTextSupported=first<0||parts[first]!>minimum[first]!;
   }
   async tree(options:{unfiltered?:boolean}={}){return JSON.parse((await this.artifacts.capture('json',options)).toString('utf8'));}
+  async context(){
+    const window=harmonyWindowContext(await this.shell(this.serial,['hidumper','-s','WindowManagerService','-a','-a'],5000));
+    const appId=(await this.shell(this.serial,['cat',`/proc/${window.pid}/cmdline`],5000)).split('\0')[0]!.trim();
+    if(!/^[A-Za-z0-9_.-]+$/.test(appId))throw new ObservationUnavailableError('Harmony foreground process has no exact bundle identity');
+    const raw=await this.shell(this.serial,['bm','dump','-n',appId],5000),start=raw.indexOf('{');
+    if(start<0||JSON.parse(raw.slice(start)).name!==appId)throw new ObservationUnavailableError('Harmony foreground bundle identity is unconfirmed');
+    return {...window,appId};
+  }
   screenshot(){return this.artifacts.capture('png');}
   private async input(args:string[]){
-    const output=await this.shell(this.serial,['uitest','uiInput',...args],15000);
+    const output=await this.actions.step(()=>this.shell(this.serial,['uitest','uiInput',...args],15000),true);
     if(/^\s*(?:\[Fail\]|Error:|Failed\b|Missing parameter\b)/im.test(output))throw Error('Harmony UiTest input failed: '+output.slice(0,300));
   }
   private point(x:number,y:number,width:number,height:number){
@@ -52,6 +81,7 @@ export class HarmonyCliControl implements HarmonyControl {
   private async focusedField(target:Element,expectedText?:string){
     const deadline=Date.now()+2000;
     while(true){
+      this.actions.check();
       const raw:any=await this.tree(),found:Array<{attrs:any;bundle:string}>=[];
       const visit=(node:any,bundle:string,focusedWindow:boolean)=>{
         const attrs=node?.attributes??{},current=attrs.bundleName||bundle;

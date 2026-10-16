@@ -1,4 +1,4 @@
-import type {BoundDeviceOperation} from '@vela/device/integration';
+import type {BoundDeviceOperation} from '@vilox/device/integration';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
@@ -10,9 +10,12 @@ import {locateObservation,locatorNeedsCompleteTree,suggestLocator,serializeText,
 import {z} from 'zod';
 import {DomPage,DomLocator,DomExpectation} from './dom.js';
 import {ValueExpectation,type ValueExpectContext} from './value-expect.js';
-import {isReadOnlyDeviceOperation,targetRect,cropPng} from '@vela/device/integration';
+import {isReadOnlyDeviceOperation,targetRect,cropPng} from '@vilox/device/integration';
 import {ScreenshotOptionsSchema,type ScreenshotOptions} from '../screenshot.js';
 import {GroundedTargetSchema,type GroundedTarget} from '../grounding.js';
+import {ScreenTextLocateRequestSchema,ScreenTextResultSchema,GroundedScreenTextTargetSchema,type ScreenTextQuery,type ScreenTextLocateRequest,type GroundedScreenTextTarget} from '../screen-text.js';
+import {ScreenTextConditionsRequestSchema,ScreenTextConditionsResultSchema,type ScreenTextConditionsRequest} from '../screen-text-conditions.js';
+import {ObservationSessionRequestSchema,ObservationSessionResultSchema,type ObservationSessionRequest} from '../observation-session.js';
 
 export interface GroupOptions {timeoutMs?:number;retries?:number;mode?:'serial'|'parallel'}
 export interface TestOptions {timeoutMs?:number;retries?:number;fixtures?:string[];id?:string;tags?:string[];dependsOn?:string[];platform?:Project['platform'];profileData?:unknown;skip?:string;only?:boolean}
@@ -64,7 +67,7 @@ function sourceLocation(){
   }
   throw new Error('Cannot determine the test source location');
 }
-function current(){const scope=collection.getStore();if(!scope)throw new Error('Tests and hooks can only be declared while collecting a Vela test file');return scope;}
+function current(){const scope=collection.getStore();if(!scope)throw new Error('Tests and hooks can only be declared while collecting a Vilox test file');return scope;}
 export async function collectDefinitions(root:string,load:()=>Promise<void>):Promise<TestDefinition[]>{
   const scope:Collection={root,definitions:[],scopes:[{id:'root',options:{},before:[],after:[],beforeAll:[],afterAll:[]}]};
   await collection.run(scope,load);
@@ -277,8 +280,13 @@ async function executeWithFixtures(definition:TestDefinition,runtime:TestRuntime
     check:(check,options)=>admit(()=>runtime.check(check,options)),
     ...(runtime.assertValue?{assertValue:(input:Parameters<NonNullable<TestRuntime['assertValue']>>[0])=>admit(()=>runtime.assertValue!(input))}:{}),
     observe:options=>admit(()=>runtime.observe(options)),
+    ...(runtime.snapshot?{snapshot:(request:ObservationSessionRequest)=>admit(()=>runtime.snapshot!(request))}:{}),
     ...(runtime.query?{query:(request:Parameters<NonNullable<TestRuntime['query']>>[0])=>admit(()=>runtime.query!(request))}:{}),
     ...(runtime.locate?{locate:(request:Parameters<NonNullable<TestRuntime['locate']>>[0])=>admit(()=>runtime.locate!(request))}:{}),
+    ...(runtime.screenText?{screenText:(request:Parameters<NonNullable<TestRuntime['screenText']>>[0])=>admit(()=>runtime.screenText!(request))}:{}),
+    ...(runtime.screenTextConditions?{screenTextConditions:(request:ScreenTextConditionsRequest)=>admit(()=>runtime.screenTextConditions!(request))}:{}),
+    ...(runtime.locateScreenText?{locateScreenText:(request:Parameters<NonNullable<TestRuntime['locateScreenText']>>[0])=>admit(()=>runtime.locateScreenText!(request))}:{}),
+    ...(runtime.screenTextInput?{screenTextInput:(request:Parameters<NonNullable<TestRuntime['screenTextInput']>>[0])=>{if(execution.getStore()?.readOnly)throw new Error('expect.poll callbacks cannot perform screen text input');return admit(()=>runtime.screenTextInput!(request));}}:{}),
     ...(runtime.watch?{watch:(request:Parameters<NonNullable<TestRuntime['watch']>>[0])=>admit(()=>runtime.watch!(request))}:{}),
     ...(runtime.screenshot?{screenshot:(request:Parameters<NonNullable<TestRuntime['screenshot']>>[0])=>admit(()=>runtime.screenshot!(request))}:{}),
     ...(runtime.registeredActionEvent?{registeredActionEvent:(event:import('../execution.js').RegisteredActionEvent)=>admit(()=>runtime.registeredActionEvent!(event),event.phase!=='started')}:{}),
@@ -350,10 +358,10 @@ export class Locator{
   or(other:Locator){this.sameRuntime(other);return new Locator(this.runtime,{kind:'or',locators:[this.expression,other.expression]});}
   nth(index:number){return new Locator(this.runtime,{kind:'nth',locator:this.expression,index});}
   first(){return this.nth(0);}last(){return this.nth(-1);}
-  tap(options:{timeoutMs?:number}={}){return this.runtime.action('Tap locator',{type:'tap',selector:this.expression,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
+  tap(options:{timeoutMs?:number;visualFallback?:import('../contracts.js').VisualFallback;ocrFallback?:import('../screen-text.js').ScreenTextLocateRequest&{nativeTimeoutMs:number}}={}){return this.runtime.action('Tap locator',{type:'tap',selector:this.expression,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS,...(options.visualFallback?{visualFallback:options.visualFallback}:{}),...(options.ocrFallback?{ocrFallback:options.ocrFallback}:{})});}
   doubleTap(options:{timeoutMs?:number}={}){return this.runtime.action('Double tap locator',{type:'double_tap',selector:this.expression,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
   longPress(options:{timeoutMs?:number;durationMs?:number}={}){return this.runtime.action('Long press locator',{type:'long_press',selector:this.expression,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS,durationMs:options.durationMs??1500});}
-  fill(text:string,options:{timeoutMs?:number}={}){return this.runtime.action('Fill locator',{type:'fill',selector:this.expression,timeoutMs:options.timeoutMs??300000,text});}
+  fill(text:string,options:{timeoutMs?:number;visualFallback?:import('../contracts.js').VisualFallback;ocrFallback?:import('../screen-text.js').ScreenTextLocateRequest&{nativeTimeoutMs:number}}={}){return this.runtime.action('Fill locator',{type:'fill',selector:this.expression,timeoutMs:options.timeoutMs??300000,text,...(options.visualFallback?{visualFallback:options.visualFallback}:{}),...(options.ocrFallback?{ocrFallback:options.ocrFallback}:{})});}
   clear(options:{timeoutMs?:number}={}){return this.fill('',options);}
   setChecked(checked:boolean,options:{timeoutMs?:number}={}){return this.runtime.action('Set checked state',{type:'set_checked',selector:this.expression,checked,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
   check(options:{timeoutMs?:number}={}){return this.setChecked(true,options);}
@@ -361,7 +369,7 @@ export class Locator{
   pinch(scale:number,options:{timeoutMs?:number;durationMs?:number}={}){return this.runtime.action('Pinch locator',{type:'pinch',selector:this.expression,scale,durationMs:options.durationMs??500,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
   dragTo(target:Locator,options:{timeoutMs?:number;durationMs?:number}={}){if(target.runtime!==this.runtime)throw new Error('Drag destination belongs to another test');return this.runtime.action('Drag locator',{type:'drag',selector:this.expression,target:target.expression,durationMs:options.durationMs??700,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
   fillSecret(secretName:string,options:{timeoutMs?:number}={}){return this.runtime.action('Fill secret',{type:'fill_secret',selector:this.expression,timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS,secretName});}
-  waitFor(options:{timeoutMs?:number;state?:'attached'|'visible'|'hidden'|'detached'}={}){return this.runtime.action('Wait for locator',{type:'wait_for',selector:this.expression,state:options.state??'visible',timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS});}
+  waitFor(options:{timeoutMs?:number;state?:'attached'|'visible'|'hidden'|'detached';failOn?:{id:string;description:string;locator:Locator}[]}={}){for(const condition of options.failOn??[])if(condition.locator.runtime!==this.runtime)throw new Error('Wait failure locator belongs to another test');return this.runtime.action('Wait for locator',{type:'wait_for',selector:this.expression,state:options.state??'visible',timeoutMs:options.timeoutMs??DEFAULT_ACTION_TIMEOUT_MS,failOn:options.failOn?.map(({id,description,locator})=>({id,description,selector:locator.expression}))});}
   scrollIntoViewIfNeeded(options:{timeoutMs?:number;maxSwipes?:number;direction?:'up'|'down'|'left'|'right';container?:Locator}={}){if(options.container&&options.container.runtime!==this.runtime)throw new Error('Scroll container belongs to another test runtime');return this.runtime.action('Scroll locator into view',{type:'scroll_to',selector:this.expression,container:options.container?.expression,timeoutMs:options.timeoutMs??10000,maxSwipes:options.maxSwipes??10,direction:options.direction??'up'});}
   private observation(screenshot=false,complete=false){return this.runtime.observe({screenshot,completeTree:complete||locatorNeedsCompleteTree(this.expression)});}
   async count(){const observation=await this.observation();return locateObservation(observation,this.expression).length;}
@@ -476,6 +484,15 @@ function testIdExpression(testId:string):LocatorExpression{return{kind:'or',loca
 export class Screen{
   webview(options:{url:string}){return DomPage.connect(this.runtime,options.url);}
   constructor(private readonly runtime:TestRuntime){}
+  /** Frozen read-only evidence. Each call opens a new single-capture session. */
+  async snapshot(input:ObservationSessionRequest){
+    if(!this.runtime.snapshot)throw new Error('Observation sessions are unavailable in this execution host');
+    const request=ObservationSessionRequestSchema.parse(input),value=ObservationSessionResultSchema.parse(await this.runtime.snapshot(request));
+    if(digest(value.request)!==digest(request))throw new Error('Observation session response differs from its declared request');
+    return value;
+  }
+  text(query:ScreenTextQuery,options:{config:ScreenTextLocateRequest['config']}){return new ScreenTextTarget(this.runtime,ScreenTextLocateRequestSchema.parse({query,config:options.config}));}
+  texts(queries:ScreenTextQuery[],options:{config:ScreenTextLocateRequest['config']}){return new ScreenTextConditions(this.runtime,ScreenTextConditionsRequestSchema.parse({queries,config:options.config}));}
   locator(expression:LocatorExpression){return new Locator(this.runtime,expression);}
   getByRole(role:string,options:{name?:string|RegExp}={}){return this.locator(roleExpression(role,options.name));}
   getByText(text:string|RegExp,options:{exact?:boolean}={}){return this.locator(textExpression('text',text,options));}
@@ -519,15 +536,38 @@ export class VisualTarget{
  get observationId(){return this.target.observationId;}
  tap(){const {bounds,reference,imageHash}=this.target;return this.runtime.action('Tap grounded visual target',{type:'tap_image',reference,imageHash,region:bounds,x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2,searchRadiusPx:0});}
 }
+/** Separate visual text API; it never reports native count or absence. */
+export class ScreenTextTarget{
+ constructor(private readonly runtime:TestRuntime,private readonly request:ScreenTextLocateRequest){}
+ async read(){if(!this.runtime.screenText)throw new Error('Screen text provider is unavailable');return ScreenTextResultSchema.parse(await this.runtime.screenText({config:this.request.config}));}
+ async locate(){if(!this.runtime.locateScreenText)throw new Error('Screen text grounding is unavailable');return new GroundedTextTarget(this.runtime,GroundedScreenTextTargetSchema.parse(await this.runtime.locateScreenText(this.request)));}
+ async tap(){return(await this.locate()).tap();}
+ async fill(text:string){return(await this.locate()).fill(text);}
+ waitFor(options:{timeoutMs:number;pollIntervalMs:number}){return new ScreenTextConditions(this.runtime,{queries:[this.request.query],config:this.request.config}).waitFor(options);}
+ present(options:{timeoutMs?:number;pollIntervalMs?:number;soft?:boolean}={}){return this.runtime.check({kind:'screen_text_present',description:'Positive visible screen text',screenText:this.request,expected:true,operator:'equals',timeoutMs:options.timeoutMs,pollIntervalMs:options.pollIntervalMs,target:'',direction:'response',field:'',textSource:'either'},{soft:options.soft});}
+}
+export class ScreenTextConditions{
+ constructor(private readonly runtime:TestRuntime,private readonly request:ScreenTextConditionsRequest){}
+ private async conditions(wait?:ScreenTextConditionsRequest['wait']){if(!this.runtime.screenTextConditions)throw new Error('Screen text condition provider is unavailable');return ScreenTextConditionsResultSchema.parse(await this.runtime.screenTextConditions(ScreenTextConditionsRequestSchema.parse({...this.request,wait})));}
+ read(){return this.conditions();}
+ waitFor(options:{timeoutMs:number;pollIntervalMs:number}){return this.conditions(options);}
+}
+export class GroundedTextTarget{
+ constructor(private readonly runtime:TestRuntime,private readonly target:GroundedScreenTextTarget){}
+ get evidence(){return structuredClone(this.target);}
+ tap(){if(!this.runtime.screenTextInput)throw new Error('Screen text input is unavailable');return this.runtime.screenTextInput({type:'tap',target:this.target});}
+ fill(text:string){if(!this.runtime.screenTextInput)throw new Error('Screen text input is unavailable');return this.runtime.screenTextInput({type:'fill',target:this.target,text});}
+}
 class NetworkFixture {
  constructor(private runtime:TestRuntime){}
  expectResponse(endpoint:string,field:string,expected:unknown){return this.field(endpoint,field,expected,'response');}
  expectRequest(endpoint:string,field:string,expected:unknown){return this.field(endpoint,field,expected,'request');}
  private field(endpoint:string,field:string,expected:unknown,direction:'request'|'response'){return this.runtime.check({kind:'network_field',description:`Network ${direction} ${endpoint} ${field}`,target:endpoint,field,expected,direction,operator:'equals',textSource:'either'});}
- expectCount(endpoint:string,count:number,operator:'equals'|'gte'|'lte'='equals'){return this.runtime.check({kind:'network_count',description:`Network count ${endpoint}`,target:endpoint,field:'',expected:count,direction:'response',operator,textSource:'either'});}
- expectMock(ruleId:string,count=1){return this.runtime.check({kind:'mock_hit',description:`Mock hit ${ruleId}`,target:ruleId,ruleId,field:'',expected:count,direction:'response',operator:'gte',textSource:'either'});}
+ expectCount(endpoint:string,count:number,operator:'equals'|'gte'|'lte'='equals',options:{timeoutMs?:number;intervalMs?:number}={}){return this.runtime.check({kind:'network_count',description:`Network count ${endpoint}`,target:endpoint,field:'',expected:count,direction:'response',operator,textSource:'either',timeoutMs:options.timeoutMs,pollIntervalMs:options.intervalMs});}
+ expectMock(ruleId:string,count=1,options:{timeoutMs?:number;intervalMs?:number}={}){return this.runtime.check({kind:'mock_hit',description:`Mock hit ${ruleId}`,target:ruleId,ruleId,field:'',expected:count,direction:'response',operator:'gte',textSource:'either',timeoutMs:options.timeoutMs,pollIntervalMs:options.intervalMs});}
+ expectEvents(endpoint:string,field:string,count:number,options:{operator:'equals'|'gte'|'lte';filters?:Check['eventFilters'];fields?:Check['eventFields'];conditions?:Check['eventConditions'];jsonFields?:Check['eventJsonFields'];fieldMode?:Check['eventFieldMode'];timeoutMs?:number;intervalMs?:number}){return this.runtime.check({kind:'event_count',description:`Network events ${endpoint} ${field}`,target:endpoint,field,expected:count,direction:'request',operator:options.operator,textSource:'either',eventFilters:options.filters,eventFields:options.fields,eventConditions:options.conditions,eventJsonFields:options.jsonFields,eventFieldMode:options.fieldMode,timeoutMs:options.timeoutMs,pollIntervalMs:options.intervalMs});}
 }
-class DeviceFixture{constructor(private runtime:TestRuntime){}background(milliseconds:number){return this.runtime.action('Background and resume App',{type:'background',milliseconds});}execute(request:BoundDeviceOperation){if(!this.runtime.deviceOperation)throw new Error('Native device operations are unavailable in this test host');return this.runtime.deviceOperation(request);}press(key:import('@vela/device/protocol').Key){return this.runtime.action('Press key',{type:'press',key});}openUrl(url:string,options:{androidActivity?:string}={}){return this.runtime.action('Open URL',{type:'open_url',url,...options});}back(){return this.runtime.action('Back',{type:'back'});}wait(milliseconds:number){return this.runtime.action('Wait',{type:'wait',milliseconds});}swipe(direction:'up'|'down'){return this.runtime.action(`Swipe ${direction}`,{type:'swipe',fromX:.5,fromY:direction==='up'?.75:.25,toX:.5,toY:direction==='up'?.25:.75,durationMs:350});}observe(){return this.runtime.observe({scope:'device'});}}
+class DeviceFixture{constructor(private runtime:TestRuntime){}background(milliseconds:number){return this.runtime.action('Background and resume App',{type:'background',milliseconds});}execute(request:BoundDeviceOperation){if(!this.runtime.deviceOperation)throw new Error('Native device operations are unavailable in this test host');return this.runtime.deviceOperation(request);}press(key:import('@vilox/device/protocol').Key){return this.runtime.action('Press key',{type:'press',key});}openUrl(url:string,options:{androidActivity?:string}={}){return this.runtime.action('Open URL',{type:'open_url',url,...options});}back(){return this.runtime.action('Back',{type:'back'});}wait(milliseconds:number){return this.runtime.action('Wait',{type:'wait',milliseconds});}swipe(direction:'up'|'down'){return this.runtime.action(`Swipe ${direction}`,{type:'swipe',fromX:.5,fromY:direction==='up'?.75:.25,toX:.5,toY:direction==='up'?.25:.75,durationMs:350});}observe(){return this.runtime.observe({scope:'device'});}}
 interface ExpectOptions{timeoutMs?:number}
 class LocatorExpectation{
  constructor(private locator:Locator,private negated=false,private soft=false){}

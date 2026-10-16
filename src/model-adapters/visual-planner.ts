@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {ExplorationDecisionSchema,suggestLocator,type ExplorationDecision,type ModelConfig,type ModelObservation,type WrightModel,type Element} from '@vela/wright';
+import {ExplorationDecisionSchema,suggestLocator,type ExplorationDecision,type ModelConfig,type ModelObservation,type WrightModel,type Element} from '@vilox/wright';
 import {prepareVisionImage} from '../vision-adapter.js';
 import {actionKeys,actionText,coordinateList,parsePlannerCall,PlannerSyntaxError} from './call-parser.js';
 

@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import type {Action,Element,Observation} from '@vela/device/protocol';
+import type {Action,Element,Observation} from '@vilox/device/protocol';
 import {suggestLocator,locateObservation,LocatorSchema,type LocatorExpression} from './locator.js';
 
 const ElementCommandBase={elementId:z.string().min(1)};
@@ -136,7 +136,7 @@ export function renderInspectorTest(title:string,lines:readonly string[]){
   const body=lines.length?lines:['// Add recorded actions and at least one explicit expectation.'];
   const expectation=lines.some(line=>line.startsWith('await expect('));
   return[
-    "import {expect, test} from '@vela/wright';",
+    "import {expect, test} from '@vilox/wright';",
     '',
     `test(${literal(title)}, async ({screen, device}) => {`,
     ...body.map(line=>`  ${line}`),

@@ -12,12 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	network "vela.local/network"
+	network "vilox.local/network"
 )
 
 func TestFeedInjectionPreservesCursorAndRejectsOccupiedSlot(t *testing.T) {
 	original := []byte(`{"data":{"items":[{"idx":9007199254740993,"title":"organic"},{"idx":2,"title":"keep"}]},"gateway":"keep"}`)
-	patches := []network.PBPatch{{Op: "inject_feed_item", Path: "/data/items/0", Value: json.RawMessage(`{"idx":1,"ad_info":{"creative_id":{"__vela_exact_json_number__":"573250005689720801"}}}`)}}
+	patches := []network.PBPatch{{Op: "inject_feed_item", Path: "/data/items/0", Value: json.RawMessage(`{"idx":1,"ad_info":{"creative_id":{"__vilox_exact_json_number__":"573250005689720801"}}}`)}}
 	output, err := network.PatchJSONWithProfile(original, patches, New())
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +67,7 @@ func TestViewGuardRunsBeforeBilibiliPBInjection(t *testing.T) {
 
 func TestEventAcknowledgementMatchesOnlyOneProfileMarker(t *testing.T) {
 	profile := New()
-	rule := network.Rule{ID: "wise_ack", Host: "cm.bilibili.com", Path: "/cm/api/fees/wise", Method: "POST", Protocol: "json", Mode: "event_ack", Marker: "vela-ack-12345678", Body: json.RawMessage(`{"code":0}`), Status: 200}
+	rule := network.Rule{ID: "wise_ack", Host: "cm.bilibili.com", Path: "/cm/api/fees/wise", Method: "POST", Protocol: "json", Mode: "event_ack", Marker: "vilox-ack-12345678", Body: json.RawMessage(`{"code":0}`), Status: 200}
 	if handled, err := profile.ValidateRule(rule, nil); !handled || err != nil {
 		t.Fatalf("valid event acknowledgement rejected: handled=%v err=%v", handled, err)
 	}
@@ -75,9 +75,9 @@ func TestEventAcknowledgementMatchesOnlyOneProfileMarker(t *testing.T) {
 		body    string
 		matched bool
 	}{
-		{`{"uploads":[{"ad_cb":"vela-ack-12345678"}]}`, true},
+		{`{"uploads":[{"ad_cb":"vilox-ack-12345678"}]}`, true},
 		{`{"uploads":[{"ad_cb":"other"}]}`, false},
-		{`{"uploads":[{"ad_cb":"vela-ack-12345678"},{"ad_cb":"other"}]}`, false},
+		{`{"uploads":[{"ad_cb":"vilox-ack-12345678"},{"ad_cb":"other"}]}`, false},
 	} {
 		handled, matched, err := profile.MatchRule(rule, json.RawMessage(item.body))
 		if err != nil || !handled || matched != item.matched {
@@ -100,11 +100,11 @@ func TestEventAcknowledgementIsInjectedThroughCoreProxy(t *testing.T) {
 	defer proxy.Close()
 	proxyURL, _ := url.Parse(proxy.URL)
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)}}
-	rule := network.Rule{ID: "wise_ack", Host: "cm.bilibili.com", Path: "/cm/api/fees/wise", Method: "POST", Protocol: "json", Mode: "event_ack", Marker: "vela-ack-12345678", Body: json.RawMessage(`{"code":0}`), Status: 200}
+	rule := network.Rule{ID: "wise_ack", Host: "cm.bilibili.com", Path: "/cm/api/fees/wise", Method: "POST", Protocol: "json", Mode: "event_ack", Marker: "vilox-ack-12345678", Body: json.RawMessage(`{"code":0}`), Status: 200}
 	if err = service.Activate(network.Scene{ID: "event", ProfileID: "bilibili", Rules: []network.Rule{rule}}); err != nil {
 		t.Fatal(err)
 	}
-	response, err := client.Post("http://cm.bilibili.com/cm/api/fees/wise", "application/json", strings.NewReader(`{"uploads":[{"ad_cb":"vela-ack-12345678"}]}`))
+	response, err := client.Post("http://cm.bilibili.com/cm/api/fees/wise", "application/json", strings.NewReader(`{"uploads":[{"ad_cb":"vilox-ack-12345678"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}

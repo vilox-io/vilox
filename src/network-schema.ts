@@ -1,11 +1,13 @@
 import {createHash,randomBytes} from 'node:crypto';
 import {lstat,open} from 'node:fs/promises';
 import path from 'node:path';
-import type {Project} from '@vela/wright';
+import type {Project} from '@vilox/wright';
 import {NetworkWorker,type NetworkWorkerOptions} from './network.js';
 import type {Store} from './store.js';
 
 const MAX_DESCRIPTOR_BYTES=128*1024*1024;
+const verifiedDescriptors=new WeakMap<Store,Map<string,string>>();
+async function descriptorGuard(file:string){const info=await lstat(file,{bigint:true});if(!info.isFile()||info.isSymbolicLink()||info.size<1n||info.size>BigInt(MAX_DESCRIPTOR_BYTES))throw new Error('Compiled descriptor file identity is unavailable');return [info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs,info.mode].map(String).join(':');}
 type WorkerFactory=(runId?:string,options?:NetworkWorkerOptions)=>NetworkWorker;
 
 function abortable<T>(task:Promise<T>,signal?:AbortSignal):Promise<T>{
@@ -36,8 +38,12 @@ export async function verifyFrozenNetworkSchema(store:Store,descriptorPath:strin
   if(!/^[a-f0-9]{64}$/.test(expectedHash)||!path.isAbsolute(descriptorPath))throw new Error('Frozen network schema requires its owned descriptor and SHA-256 graph hash');
   const relative=path.relative(path.resolve(store.root),descriptorPath).split(path.sep).join('/');
   const artifact=await store.ownedArtifact(relative);
+  const before=await descriptorGuard(artifact.path),key=artifact.path+'\0'+expectedHash,known=verifiedDescriptors.get(store)??new Map<string,string>();
+  if(known.get(key)===before)return;
   const bytes=await readDescriptor(artifact.path);
   if(createHash('sha256').update(bytes).digest('hex')!==expectedHash)throw new Error('Frozen network descriptor differs from its pinned compiled graph');
+  if(await descriptorGuard(artifact.path)!==before)throw new Error('Frozen descriptor changed during verification');
+  known.set(key,before);verifiedDescriptors.set(store,known);
 }
 
 /** Freeze the complete compiled graph, including imports, before a plan or
@@ -47,6 +53,12 @@ export async function verifyFrozenNetworkSchema(store:Store,descriptorPath:strin
 export async function freezeNetworkSchema(store:Store,project:Project,workerFactory:WorkerFactory,signal?:AbortSignal):Promise<Project>{
   signal?.throwIfAborted();const snapshot=structuredClone(project);
   if(!snapshot.schemaPath)return snapshot;
+  // Only an already-owned, hash-pinned descriptor can bypass compilation.
+  // Mutable source paths (including imported .proto files) are never cached.
+  const relative=path.relative(path.resolve(store.root),snapshot.schemaPath).split(path.sep).join('/');
+  if(snapshot.schemaSnapshot&&/^artifacts\/network_schema_[a-f0-9]+\/schema\.pb$/.test(relative)){
+    await verifyFrozenNetworkSchema(store,snapshot.schemaPath,snapshot.schemaSnapshot.hash);signal?.throwIfAborted();return snapshot;
+  }
   const owner='network_schema_'+randomBytes(12).toString('hex');
   let worker:NetworkWorker|undefined,result:Project|undefined,failure:unknown,failed=false;
   try{

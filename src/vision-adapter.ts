@@ -1,5 +1,5 @@
-import {decodePng,encodePng} from '@vela/device/integration';
-import {GroundingDecisionSchema,VisionAdapterSchema,parseExactJSON,type ModelObservation,type VisionAdapter} from '@vela/wright';
+import {decodePng,encodePng} from '@vilox/device/integration';
+import {GroundingDecisionSchema,VisionAdapterSchema,parseExactJSON,type ModelObservation,type VisionAdapter} from '@vilox/wright';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 

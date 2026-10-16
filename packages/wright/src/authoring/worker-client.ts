@@ -1,10 +1,14 @@
 import type {ChildProcess} from 'node:child_process';
-import type {DeviceOwnership,OwnedNativeProcess} from '@vela/device/integration';
+import type {DeviceOwnership,OwnedNativeProcess} from '@vilox/device/integration';
 import {startCodeProcess} from './code-process.js';
 import {AgentToolDescriptorsSchema,CodeExecutionError,type TestRuntime} from '../execution.js';
 import type {TestBundle} from './bundle.js';
 import type {RunSelection} from './runner.js';
 import {ScreenshotAssertionSchema} from '../screenshot.js';
+import {ScreenTextReadRequestSchema,ScreenTextLocateRequestSchema,ScreenTextInputSchema,ScreenTextResultSchema,GroundedScreenTextTargetSchema} from '../screen-text.js';
+import {ScreenTextConditionsRequestSchema,ScreenTextConditionsResultSchema} from '../screen-text-conditions.js';
+import {ObservationSessionRequestSchema,ObservationSessionResultSchema} from '../observation-session.js';
+import {canonical} from '../identity.js';
 
 export interface WorkerRequest {
   mode:'collect'|'session';workerInfo?:{workerId:string;target:string};bundle?:TestBundle;config:string;selection:RunSelection;
@@ -100,8 +104,13 @@ export class CodeWorker {
    else if(message.method==='check')value=await runtime.check(message.input.check,message.input.options);
    else if(message.method==='assertValue'&&runtime.assertValue)value=await runtime.assertValue(message.input);
    else if(message.method==='observe')value=await runtime.observe(message.input);
+   else if(message.method==='snapshot'&&runtime.snapshot){const request=ObservationSessionRequestSchema.parse(message.input),result=ObservationSessionResultSchema.parse(await runtime.snapshot(request));if(canonical(result.request)!==canonical(request))throw new Error('Observation session response differs from its frozen request');value=result;}
    else if(message.method==='query'&&runtime.query)value=await runtime.query(message.input);
    else if(message.method==='locate'&&runtime.locate)value=await runtime.locate(message.input);
+   else if(message.method==='screenText'&&runtime.screenText)value=ScreenTextResultSchema.parse(await runtime.screenText(ScreenTextReadRequestSchema.parse(message.input)));
+   else if(message.method==='screenTextConditions'&&runtime.screenTextConditions)value=ScreenTextConditionsResultSchema.parse(await runtime.screenTextConditions(ScreenTextConditionsRequestSchema.parse(message.input)));
+   else if(message.method==='locateScreenText'&&runtime.locateScreenText)value=GroundedScreenTextTargetSchema.parse(await runtime.locateScreenText(ScreenTextLocateRequestSchema.parse(message.input)));
+   else if(message.method==='screenTextInput'&&runtime.screenTextInput)value=await runtime.screenTextInput(ScreenTextInputSchema.parse(message.input));
    else if(message.method==='watch'&&runtime.watch)value=await runtime.watch(message.input);
    else if(message.method==='screenshot'){
     const input=ScreenshotAssertionSchema.parse(message.input),baseline=Buffer.from(input.baseline,'base64');
@@ -121,6 +130,11 @@ export class CodeWorker {
    const detail=error as {code?:unknown;diagnostic?:unknown;dispatched?:unknown};
    if(this.active===active)this.post({type:'result',id:message.id,error:{message:error instanceof Error?error.message:String(error),...(typeof detail?.code==='string'?{code:detail.code}:{}),...(detail?.diagnostic?{diagnostic:detail.diagnostic}:{}),...(detail?.dispatched===false?{dispatched:false}:{})}});
   }
+ }
+ async prepare():Promise<void>{
+  if(this.dead||this.closing||this.active)throw new CodeExecutionError('Code worker cannot prepare in its current state','unknown');
+  let timer:ReturnType<typeof setTimeout>|undefined;
+  try{await Promise.race([this.ready,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new CodeExecutionError('Code worker startup exceeded its setup budget','unknown')),30000);})]);if(this.dead||this.closing)throw new CodeExecutionError('Code worker closed during preparation','unknown');}finally{clearTimeout(timer);}
  }
  execute(testId:string,codeHash:string,runtime:TestRuntime,last=false):Promise<void>{
   if(this.dead||this.closing||this.active)return Promise.reject(new CodeExecutionError('Code worker is unavailable','unknown'));

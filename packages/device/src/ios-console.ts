@@ -10,7 +10,7 @@ import type {DeviceOwnership} from './native-process.js';
 export async function captureIosConsole(deviceId:string,appId:string,input:AppLogOptions,signal?:AbortSignal,ownership?:DeviceOwnership){
  const options=AppLogRequest.parse(input);
  if(options.mode!=='follow')throw new ActionRejectedError('iOS console launch requires bounded follow options');
- const directory=await mkdtemp(path.join(os.tmpdir(),'vela-ios-console-')),receipt=path.join(directory,'launch.json'),budget=new AppLogBudget(options.timeoutMs,signal);
+ const directory=await mkdtemp(path.join(os.tmpdir(),'vilox-ios-console-')),receipt=path.join(directory,'launch.json'),budget=new AppLogBudget(options.timeoutMs,signal);
  let dispatchEntered=false;
  try{
   budget.check();dispatchEntered=true;

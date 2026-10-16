@@ -1,6 +1,6 @@
 import OpenAI from 'openai';
 import {EnvHttpProxyAgent,type Dispatcher} from 'undici';
-import type {ModelConfig,VisionAdapter} from '@vela/wright';
+import type {ModelConfig,VisionAdapter} from '@vilox/wright';
 import {ModelBudgetLedger,type ModelUsage} from './model-budget.js';
 import {macSystemProxyEnv} from './network.js';
 
@@ -169,7 +169,7 @@ export function createModelTransport(config:ModelConfig,credential:()=>string|un
   }
   const parts=request.content.map(part=>{if(part.type==='input_text')return{text:part.text};const encoded=image(part.image_url);return{inlineData:{mimeType:encoded.mimeType,data:encoded.data}};});
   const payload={systemInstruction:{parts:[{text:request.instructions}]},contents:[{role:'user',parts}],generationConfig:{maxOutputTokens:request.maxOutputTokens,...(generation?.temperature!==undefined?{temperature:generation.temperature}:{}),responseMimeType:format.type==='text'?'text/plain':'application/json',candidateCount:1}};
-  return invoke(payload,()=>jsonRequest(endpoint(config.baseUrl,'https://generativelanguage.googleapis.com/v1beta',`/models/${encodeURIComponent(config.model)}:generateContent`),{'x-goog-api-key':key},payload,signal),result=>{
+  return invoke(payload,()=>jsonRequest(endpoint(config.baseUrl,'https://generativiloxnguage.googleapis.com/v1beta',`/models/${encodeURIComponent(config.model)}:generateContent`),{'x-goog-api-key':key},payload,signal),result=>{
    if(!result.usageMetadata)return;const u=result.usageMetadata,checked=metered({inputTokens:u.promptTokenCount,outputTokens:u.candidatesTokenCount,cacheReadTokens:u.cachedContentTokenCount}),thoughts=metered({outputTokens:u.thoughtsTokenCount}).outputTokens;
    return{inputTokens:checked.inputTokens,outputTokens:checked.outputTokens===undefined?undefined:checked.outputTokens+(thoughts??0),cacheReadTokens:checked.cacheReadTokens};
   },result=>{

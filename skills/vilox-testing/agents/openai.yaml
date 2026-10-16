@@ -1,0 +1,9 @@
+interface:
+  display_name: "Vilox Testing"
+  short_description: "规划、执行并验证 Android、iOS 与 HarmonyOS App"
+  icon_small: "./assets/vilox-icon.png"
+  icon_large: "./assets/vilox-icon.png"
+  brand_color: "#71DFF3"
+  default_prompt: "使用 $vilox-testing 在我选择的设备上测试 App，并保留包身份、动作、断言和清理证据。"
+policy:
+  allow_implicit_invocation: true

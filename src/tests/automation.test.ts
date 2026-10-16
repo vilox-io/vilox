@@ -3,10 +3,10 @@ import test from 'node:test';
 import {access,mkdtemp,rm,writeFile,mkdir} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {ObservationUnavailableError,TargetChangedError, type Driver} from '@vela/device/integration';
-import type {Action, Device, Element, Observation} from '@vela/device/protocol';
-import {WrightCorePolicy, RunCoordinator, type DeviceAllocator, type TrafficProvider} from '@vela/wright';
-import {ProjectSchema, RunSpecSchema, TestPlanSchema, CheckSchema, type NetworkObservation} from '@vela/wright';
+import {ObservationUnavailableError,TargetChangedError, type Driver} from '@vilox/device/integration';
+import type {Action, Device, Element, Observation} from '@vilox/device/protocol';
+import {WrightCorePolicy, RunCoordinator, type DeviceAllocator, type TrafficProvider} from '@vilox/wright';
+import {ProjectSchema, RunSpecSchema, TestPlanSchema, CheckSchema, type NetworkObservation} from '@vilox/wright';
 import {Store} from '../store.js';
 import {reportTrace} from '../report-trace.js';
 
@@ -55,7 +55,7 @@ function plan(action: any, check: any) {
 function spec(testPlan: ReturnType<typeof plan>, network = false) {
   return RunSpecSchema.parse({id: 'run_one', projectId: project.id, planId: testPlan.id, caseIds: testPlan.cases.map(testCase => testCase.id), deviceId: device.id, appId: project.appId, platform: 'android', captureNetwork: network, restartApp: true, captureVideo: false, suiteTimeoutMs: 60000, caseMaxActions: 10, createdAt: now()});
 }
-async function workspace() { const root = await mkdtemp(path.join(os.tmpdir(), 'vela-run-')); const store = new Store(root); await store.init(); return {root, store}; }
+async function workspace() { const root = await mkdtemp(path.join(os.tmpdir(), 'vilox-run-')); const store = new Store(root); await store.init(); return {root, store}; }
 
 await test('Wright waits for an independent parent touch region and reports child blockers without dispatch',async()=>{
  const {root,store}=await workspace();
@@ -76,7 +76,7 @@ await test('Wright waits for an independent parent touch region and reports chil
 
 await test('scoped scroll searches only its owner and refuses ambiguous containers before dispatch',async()=>{
  const {scrollContainer}=await import('../../packages/wright/dist/scroll.js');
- const {scrollRect,resolveScroll}=await import('@vela/device/integration');
+ const {scrollRect,resolveScroll}=await import('@vilox/device/integration');
  const element=(id:string,bounds:Element['bounds'],extra:Partial<Element>={}):Element=>({id,nativeId:id,resourceId:id,text:'',description:'',className:'View',packageName:'com.example.demo',enabled:true,visible:true,clickable:false,bounds,...extra});
  const frame:Observation={...observation(1),width:1000,height:1000,elements:[element('outer',[0,0,1000,1000],{scrollable:true}),element('left',[20,200,480,700],{parentId:'outer',scrollable:true}),element('right',[520,200,980,700],{parentId:'outer',scrollable:true})]};
  const selector={kind:'descendant' as const,ancestor:{resourceId:'left'},locator:{text:'Repeated row 20'}};
@@ -344,20 +344,20 @@ await test('report traces and exports discover their run-scoped network artifact
 await test('Harmony waits for observed focus after one acknowledged click without redispatching input',async()=>{
  const {HarmonyCliControl}=await import(process.cwd()+'/packages/device/dist/harmony-cli-control.js');
  let observations=0;const calls:string[][]=[];
- const target:any={nativeId:'window:field',resourceId:'input',packageName:'dev.vela.demo',className:'TextInput',text:'',bounds:[0,0,100,50]};
- const control=new HarmonyCliControl('fixture',async(_serial:string,args:string[])=>{if(args[1]==='--version')return'5.1.1.1';calls.push(args);return'';},async()=>Buffer.from(JSON.stringify({attributes:{bundleName:'dev.vela.demo',focused:++observations>=2?'true':'false'},children:[{attributes:{hashcode:'window:field',id:'input',type:'TextInput',focused:observations>=3?'true':'false',enabled:'true',text:'',bounds:'[0,100][100,150]'}}]})));
- await control.inputText(target,10,10,'Vela');assert.equal(observations,3);assert.deepEqual(calls.map(args=>args[2]),['click','text']);
+ const target:any={nativeId:'window:field',resourceId:'input',packageName:'dev.vilox.demo',className:'TextInput',text:'',bounds:[0,0,100,50]};
+ const control=new HarmonyCliControl('fixture',async(_serial:string,args:string[])=>{if(args[1]==='--version')return'5.1.1.1';calls.push(args);return'';},async()=>Buffer.from(JSON.stringify({attributes:{bundleName:'dev.vilox.demo',focused:++observations>=2?'true':'false'},children:[{attributes:{hashcode:'window:field',id:'input',type:'TextInput',focused:observations>=3?'true':'false',enabled:'true',text:'',bounds:'[0,100][100,150]'}}]})));
+ await control.inputText(target,10,10,'Vilox');assert.equal(observations,3);assert.deepEqual(calls.map(args=>args[2]),['click','text']);
 });
 
 await test('Harmony reuses isolated capture artifacts until its driver session closes',async()=>{
  const {HarmonyArtifactCapture}=await import(process.cwd()+'/packages/device/dist/harmony-official.js');
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-harmony-capture-test-')),shellCalls:string[][]=[],receiveCalls:string[][]=[],removed:Array<{file:string;recursive:boolean}>=[];let directories=0;
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-harmony-capture-test-')),shellCalls:string[][]=[],receiveCalls:string[][]=[],removed:Array<{file:string;recursive:boolean}>=[];let directories=0;
  const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.alloc(16)]);
  let remoteImage:Buffer|undefined,nextImage=Buffer.concat([png,Buffer.alloc(64,1)]);
  const capture=new HarmonyArtifactCapture('fixture',{
   createId:()=> 'session-one',temporaryRoot:()=>root,
   makeTempDirectory:async(prefix:string)=>{directories++;return mkdtemp(prefix);},
-  shell:async(_serial:string,args:string[])=>{shellCalls.push(args);if(args[0]==='rm'&&args.includes('/data/local/tmp/vela-session-one.png'))remoteImage=undefined;if(args[1]==='screenCap'){const previous=remoteImage??Buffer.alloc(0);remoteImage=Buffer.concat([nextImage,previous.subarray(nextImage.length)]);}return'';},
+  shell:async(_serial:string,args:string[])=>{shellCalls.push(args);if(args[0]==='rm'&&args.includes('/data/local/tmp/vilox-session-one.png'))remoteImage=undefined;if(args[1]==='screenCap'){const previous=remoteImage??Buffer.alloc(0);remoteImage=Buffer.concat([nextImage,previous.subarray(nextImage.length)]);}return'';},
   receive:async(_serial:string,args:string[])=>{receiveCalls.push(args);await writeFile(args[3]!,args[2]!.endsWith('.png')?remoteImage!:Buffer.from('{"round":1}'));return'';},
   remove:async(file:string,options:{recursive?:boolean;force?:boolean})=>{removed.push({file,recursive:options.recursive===true});await rm(file,options);},
  });
@@ -365,7 +365,7 @@ await test('Harmony reuses isolated capture artifacts until its driver session c
   assert.equal((await capture.capture('json')).toString(),'{"round":1}');await capture.capture('json');assert.deepEqual(await capture.capture('png'),nextImage);
   nextImage=png;assert.deepEqual(await capture.capture('png'),png,'A smaller native image must not keep the previous file tail');
   assert.equal(directories,1);assert.equal(new Set(receiveCalls.filter(call=>call[2]!.endsWith('.json')).map(call=>call[2])).size,1);assert.equal(new Set(receiveCalls.map(call=>path.dirname(call[3]!))).size,1);
-  assert.deepEqual(shellCalls.slice(-2),[['rm','-f','/data/local/tmp/vela-session-one.png'],['uitest','screenCap','-p','/data/local/tmp/vela-session-one.png']]);
+  assert.deepEqual(shellCalls.slice(-2),[['rm','-f','/data/local/tmp/vilox-session-one.png'],['uitest','screenCap','-p','/data/local/tmp/vilox-session-one.png']]);
   await capture.close();await capture.close();assert.equal(shellCalls.filter(call=>call[0]==='rm').length,3);assert.equal(removed.filter(call=>call.recursive).length,1);await assert.rejects(access(path.dirname(receiveCalls[0]![3]!)));
   await assert.rejects(capture.capture('json'),/closed/);
  }finally{await rm(root,{recursive:true,force:true});}
@@ -373,7 +373,7 @@ await test('Harmony reuses isolated capture artifacts until its driver session c
 
 await test('Harmony capture failure remains separate from final artifact cleanup',async()=>{
  const {HarmonyArtifactCapture}=await import(process.cwd()+'/packages/device/dist/harmony-official.js');
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-harmony-capture-failure-'));let cleanup=0;
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-harmony-capture-failure-'));let cleanup=0;
  const capture=new HarmonyArtifactCapture('fixture',{
   createId:()=> 'session-failure',temporaryRoot:()=>root,
   shell:async(_serial:string,args:string[])=>{if(args[0]==='rm'){cleanup++;if(cleanup===1)throw Error('fixture cleanup failure');return'';}return'[Fail] fixture capture failure';},

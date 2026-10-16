@@ -1,15 +1,47 @@
-# Vela 架构、分层与代码组织
+# Vilox 架构、分层与代码组织
+
+跨路线研究、整体重构顺序及当前/未来能力边界见 [整体演进](EVOLUTION.md)。
+
+## 执行合同与底座归属
+
+`TestPlan.definition` 冻结业务配置、用例、用途与声明的业务需求。设备、代理路由和本机 descriptor 路径不参与定义 hash；完整编译 schema 的 hash 仍属于业务定义。`runtime.bind` 创建不可变 `RuntimeBinding`，绑定定义 hash、已安装 runtime、精确设备、环境与路由。执行前核对这些身份；执行回执保存实际设备会话、App 身份、原生上下文及网络激活窗口。CLI、MCP、Mac 使用同一 Service 合同。运行时文件替换必须重连，不能给已加载的旧进程重新标记版本。
+
+代理基础设施由 `ProxyService` 归属，消费者持有精确 TCP peer 的 `NetworkSession`。`networkRoute.service = {kind:'existing', workerId, storePath}` 显式引用已登记的代理；未提供该引用时才拥有新基础设施。协议版本 2 的 acquire / prepare / activate / snapshot / release 使用独立会话能力与精确 worker 身份。不同 peer 的私有 Mock 库彼此隔离；准备不改变生效规则，激活返回配置与证据窗口回执。释放先恢复原 peer 配置并持久化证明，再归还归属，借用者不会停止现有代理。释放 ACK 丢失可认证重试；释放持久化失败时仅允许继续释放。PID 消失不能证明配置恢复；基础设施整体丢失时不得推断恢复成功。
+
+NetworkWorker、NetworkSession、Android 代理租约与恢复入口共同使用 `ownerMachineId` 验证本机归属。该 hash 来自 macOS IOPlatformUUID、Linux machine-id 或 Windows 系统 UUID；缺失、无效、歧义或其他机器的标识均拒绝，hostname 与 LAN IP 只作为显示信息。机器标识不能替代进程、精确 worker、私有会话能力和归还证明。准备失败后没有已确认激活窗口时不能读取流量证据；收尾读取错误保留为附加限制，不覆盖最初准备失败。
+
+代理流量保存在按 epoch / peer / window 索引的 Bolt 证据库，已完成 HTTP 正文离开工作内存，无记录数驱逐上限。元数据查询不反序列化正文；正文读取显式请求。分页读使用短事务和磁盘清单固定记录及正文修订，不跨请求持有读事务。持久化、正文序列化和流量准入等待位于配置锁之外。写入失败、未知 peer、原生拦截失败和请求未完成均保留为证据限制。离线 `--import-evidence history.json --evidence new.db` 只能创建新库，保留旧历史及丢失标记，不能补回先前丢失的记录或证明业务通过。
+
+三端 `ObservationRequest` 声明树范围、完整性和图像用途，coverage 返回每个维度是否满足。App 计数及不存在断言要求完整 App 范围证明；子树不能替代该证明，缺失或歧义根节点返回不可用。iOS 的目标 App 快照不能证明全部系统窗口。上下文图片不能用于图树对齐判断。观察成功及失败均记录耗时。当前 subtree 合同从已采集的原生树派生范围，尚不代表原生采集成本按子树缩减。
+
+计划的 `observe` 动作及 `vilox_debug` 的 start / attach / observe / act 接受显式 `request`，其维度优先于旧 screenshot / tree 参数。`image:'context'` 保存同一前台与几何范围内的参考图，不要求动态文本与原生树逐项一致，coverage 标为 `context-only`。iOS 此模式使用一次完整树及轻量窗口／方向核对；Android 与 Harmony 仍核对截图前后的原生上下文。`image:'aligned'` 继续要求前后原生树一致，变化时拒绝，参考图不能降格替代这个证明。语义动作仍在原生派发点核对目标，像素动作仍按既有局部像素复核合同执行。秘密输入禁止像素时显式 request 同样被限制为 `image:'none'`。
+
+批次仅在同一设备归属下复用准备。每个输入重新读取原生准备身份、App 安装守卫与运行上下文；支持纳秒文件身份的 Android APK 在身份未变时复用已验证字节，变化时重新哈希。无法获得强安装字节证明的平台在回执中明确 `installationContentVerified:false`。外部安装或原生上下文改变立即阻止动作派发，unknown 动作不重播。
+
+用途包括 unspecified / capture / probe / business。business 要求显式需求绑定精确 case 与 check；报告同时保存已执行检查的 verdict 和声明业务覆盖。只运行部分用例、采集或 Mock 探针通过，不产生完整业务验收。声明需求全部证明、执行通过且清理完成后，声明业务覆盖才是 complete；未声明的产品要求仍不属于该证明。
+
+## 单次观察会话
+
+Wright 的 `observeSession` 是共用的一次采集事务。请求和回执分别通过 `ObservationSessionRequestSchema`、`ObservationSessionResultSchema` 校验；`ObservationSchema` 核对原生范围、完整性、设备/App、时间与图像来源，回执核对原始 PNG、几何和每份 OCR 配置/结果。严格 schema 用于该新入口，不改变旧观察入口的全局准入。
+
+CaseExecutor/TestRuntime → `screen.snapshot` → frozen Worker RPC，以及 Service `debug.snapshot` → MCP `vilox_snapshot` / CLI `debug snapshot` 使用同一核心。Service 继续排队到已有 Debug/Inspector 的 DeviceSession；不建立第二 owner，不更新会话的可操作当前观察，也不清除 unknown/needsObservation。SDK 更新本段代码所见的 current observation，但仍不签发 OCR target，输入在派发点继续复核。
+
+`acquisitions:1` 计一次 Driver.observe 事务；平台内部为证明前后台或图树一致性所需的前后原生读取仍保留，不表示只有一次底层 RPC。
+
+会话只在单次调用内去重 OCR 配置，不跨调用缓存页面、不猜 TTL、不重试采集或自动替换 provider。识别器只拿该次观察与配置的副本，非 completed 结果停止后续配置；错误与 cleanup 归属沿用已有合同。每次新调用、动作后和另一个设备均独立采集。当前只有已接通的 Apple Vision backend，其他 provider、实时帧消费者质量和通道冷恢复仍属后续阶段。
+
+结果存为不可变 JSON 附件，`observation_session` 事件只保留有界摘要。报告显示一次采集、实际识别/复用数与耗时，保留各 OCR 事件；耗时有包含关系，不相加成墙钟。组合收据最终持久化及事件写入仍受原始预算约束，但不包含在收据自身内层采集/OCR计时中。
 
 ## 总体分层
 
 ```mermaid
 flowchart TB
   Author["Test author"]
-  Product["Vela Product<br/>Desktop · CLI · MCP · Service · Store"]
-  Wright["@vela/wright<br/>test · locator · agent · run · report"]
-  Device["@vela/device<br/>discover · lease · Android · iOS · HarmonyOS"]
-  Network["Vela Network<br/>capture · mock · JSON · gRPC/PB · WebSocket"]
-  Profile["@vela/profile-bilibili<br/>placements · fixtures · protocol hooks · business oracles"]
+  Product["Vilox Product<br/>Desktop · CLI · MCP · Service · Store"]
+  Wright["@vilox/wright<br/>test · locator · agent · run · report"]
+  Device["@vilox/device<br/>discover · lease · Android · iOS · HarmonyOS"]
+  Network["Vilox Network<br/>capture · mock · JSON · gRPC/PB · WebSocket"]
+  Profile["@vilox/profile-bilibili<br/>placements · fixtures · protocol hooks · business oracles"]
 
   Author --> Wright
   Product --> Wright
@@ -30,11 +62,13 @@ flowchart TB
 - Network 核心不知道 Bilibili；Core 二进制不导入业务 provider，显式业务构建才注册对应 `ProtocolProfile`，激活时按 `profileId` 选择。
 - Bilibili Profile 依赖 Wright 的公开合同，不反向依赖 Product 源码。
 
-界面命名与代码分层分开：产品/插件显示为 **Vela**，MCP 服务显示为
-**Vela Runtime**，工作流 Skill 显示为 **Vela Testing**（`$vela-testing`）。
+界面命名与代码分层分开：产品/插件显示为 **Vilox**，MCP 服务显示为
+**vilox-rune**，工作流 Skill 显示为 **Vilox Testing**（`$vilox-testing`）。
 这些名称不引入第二套执行器；三者仍连接同一个 Service 与领域合同。
 
-## `@vela/wright`：唯一智能测试引擎
+## `@vilox/wright`：唯一智能测试引擎
+
+条件采样由 `condition-wait.ts` 统一调度。两个原生定位等待入口、OCR 正向条件、像素比较、视觉断言、原生断言和网络正向断言共用原始预算、取消与 start-to-start interval；各 adapter 保留完整树、独立 oracle、同帧身份及原始错误。内核不派发输入、不自动降级、不提供 native stop proof。报告事件的 `polling` summary 分别记录采样判断和调度等待，旧事件不要求存在该字段。
 
 Wright 是测试作者唯一需要导入的包。Core 直接提供通用测试能力，不要求
 `profileId`，也不对外暴露一个“Generic Profile”。业务 Profile 只扩展明确的
@@ -89,17 +123,17 @@ Device 的共享几何区分布局范围与独立触摸区域：点击、长按�
 - `scenarios.ts`：通用 Scenario 和 JSON/PB Patch 合同。
 - `model.ts`：规划、探索与结果复核端口；`observation.ts` 统一模型观察投影。
 - `locator.ts`：Locator 代数、auto-wait 和稳定 Locator 建议。
-- `inspector.ts`：Inspector 命令与 VelaWright 代码生成。
+- `inspector.ts`：Inspector 命令与 ViloxWright 代码生成。
 - `agent.ts` / `agent-replay.ts`：轨迹身份、缓存与显式 semantic replay 合同。
 - `model-context.ts`：有界模型上下文、已完成动作账本与近期观察。
 - `timeline.ts`：三端 FrameSource 的有界采样、时间和关闭合同。
 - `authoring/`：测试 DSL、配置、runner 和 reporters；`value-expect.ts` 在源码 Worker 内执行通用值比较，宿主记录结果并汇总 verdict。
 
-## `@vela/device`：三端设备层
+## `@vilox/device`：三端设备层
 
 Device 拥有发现、`LocalDeviceAllocator`、独占租约和 `Driver`。Driver 公开小而稳定的端口：App 身份、启动、观察、受保护动作、可选日志/视频/WebView 和关闭。每个平台只有一个实现：
 
-- Android：adb、Vela Helper、ARTEMIS 语义树。
+- Android：adb、Vilox Helper、ARTEMIS 语义树。
 - iOS：本地签名 WDA 与 XCTest。
 - HarmonyOS：指定 DevEco SDK 的 HDC 与官方 UiTest。
 
@@ -124,7 +158,7 @@ Android API。原生截图和手势回调结束前不释放操作；断连不删
 App/window 校验，也不提供 Locator 或 verdict。
 
 Bilibili Profile 不发现外部工具安装路径。业务协议是显式输入；可选源码导入由
-Vela 自己冻结 Git 源码并调用内置 protocompile，保存可脱离源码加载的 descriptor。
+Vilox 自己冻结 Git 源码并调用内置 protocompile，保存可脱离源码加载的 descriptor。
 Fixture 只读取项目显式指定的目录。Desktop 和 CLI 共用包内原生资源解析。
 
 `AndroidRecording` 管理原生 screenrecord 的自动分段和精确 PID/命令核对；`FrameRecording` 管理 iOS WDA 连续帧与 Harmony 所选 UiTest/TestKit 源的 FFmpeg 编码。帧日志保存源序号、主机时间、尺寸和图像 hash，末帧保持明确标注。后两者共用同一实现，mode 保留 continuous/snapshot 的差异。被请求的录像未达到 complete 会让原本 passed 的 attempt 降为 inconclusive。
@@ -150,7 +184,7 @@ Agent 回放的 App 身份必须含 `contentIdentity`。Android 核对完整安�
 
 代码位于 `packages/device/src/`。平台原生源码和构建脚本分别位于 `android-helper/`、`agents/android/`、`vendor/WebDriverAgent/`、`scripts/`。
 
-## Vela Network：通用网络引擎
+## Vilox Network：通用网络引擎
 
 `network/` 是 Go 模块，负责：
 
@@ -161,19 +195,13 @@ Agent 回放的 App 身份必须含 `contentIdentity`。Android 核对完整安�
 
 `network.ProtocolProfile` 是业务扩展端口，拥有 Header metadata、业务 rule mode、业务 Patch Guard 和请求匹配。Capture 与 Mock 共用 schema/profile 初始化，JSON/PB 替换响应都会关闭原始 Body。`network/providers/bilibili/` 实现 Bilibili 协议；Network Core 源文件中没有 Bilibili endpoint、Header 或广告字段。
 
-Product 层的 `GoTrafficProvider` 拥有 Network 子进程、Android 自动系统代理租约或三端显式 `Project.networkRoute`，并在激活 Scene 时传入 Project 的 `profileId`。Wright 的 `trafficFactory` 根据设备与路由返回 provider 或明确不可用；FixtureCompiler 不按平台拒绝 Scene。代码 `network` fixture 复用同一 case scope 和 VerdictEngine，不建立第二套协议 runner。
+Product 层的 `GoTrafficProvider` 持有 NetworkSession 与 Android 自动系统代理租约或三端显式 `Project.networkRoute`，并在激活私有 Scene 时传入 Project 的 `profileId`。基础设施可以由 Service 拥有，也可以通过登记的精确 worker 引用借用。Wright 的 `trafficFactory` 根据设备与路由返回 provider 或明确不可用；FixtureCompiler 不按平台拒绝 Scene。代码 `network` fixture 复用同一 case scope 和 VerdictEngine。
 
-`NetworkRuntimePool` 允许相同 rules / strictHosts / Schema / Profile 的多平台
-Scenario 在一个 LAN listener 上并发运行。每个运行先登记唯一 `clientIp`，再给
-Network Worker 注册该客户端自己的 Scenario ID。Network Core 从 TCP peer 生成
-Flow 的 client scope，并分别维护 in-flight、eviction 和 TLS failure；Product
-拿到的是已经过滤的 `NetworkObservation`。不同客户端的流量不会先混合后靠 URL、
-时间或 Header 猜归属。共享引用全部释放后才关闭 Worker；scope 注销或 Worker
-关闭未确认时，设备会话清理保持失败状态。
+`NetworkRuntimePool` 在相同监听器、schema、profile 与准入配置下共享基础设施；不同 peer 可以准备不同私有 Scenario 库。Network Core 从 TCP peer 生成 Flow 范围，分别维护在途与拦截失败，并以持久化 epoch / peer / window 读取精确证据。不同客户端的流量不会通过 URL、时间或 Header 猜归属。每个会话先恢复其原配置并返回持久化释放证明；仅归属自己的基础设施在所有消费者释放后关闭，借用的基础设施继续运行。任何释放或关闭未确认都保留归属和失败状态。
 
 `DeviceTunnel` 只拥有 Android/Harmony 新建的反向端口，与协议无关；创建前落盘、创建后读回，关闭/冷恢复核对原记录与当前映射，不替换既有映射。iOS 模拟器直接使用宿主 loopback，真机使用可达 IPv4 地址及显式 App/Wi-Fi 代理。LAN listener 必须显式声明 `tokenEnv` 或 `allowedClients`。凭据为 32–512 个可打印 ASCII 字符，Basic 代理认证在 capture 前校验并移除认证头；不能发送代理认证的 App 可声明精确 IPv4 允许名单，Worker 使用已有 TCP peer 准入，拒绝客户端伪造 Header。若同时配置名单和 token，两者都必须满足。每个共享运行的 `clientIp` 必须属于声明名单，共享身份包含规范化名单与凭据身份。Network 管理 API 仍只监听 loopback，并继续使用独立管理认证。Product 组合网络能力到 doctor/设备目录，Device 能力目录不宣称代理或 Mock。
 
-## `@vela/profile-bilibili`：独立业务包
+## `@vilox/profile-bilibili`：独立业务包
 
 该包拥有：
 
@@ -184,7 +212,7 @@ Flow 的 client scope，并分别维护 in-flight、eviction 和 TLS failure；P
 - Bilibili `TestProfile` 的规划提示、Case/Scenario 校验和业务 verdict。
 
 Wright Core 和 Network Core 都不会硬编码这些内容。Product 的 `profiles.ts`
-读取发行包 `velaProfiles` 中显式声明的可选 Profile 工厂；模块路径与 realpath
+读取发行包 `viloxProfiles` 中显式声明的可选 Profile 工厂；模块路径与 realpath
 必须留在该产品包中，工厂返回的 Profile ID 必须匹配声明。只有声明的直接
 可选依赖未安装才可忽略，插件内部依赖或初始化错误正常失败。
 `service.ts` 负责把扩展能力接到产品操作，不猜测外部工具安装路径。
@@ -207,8 +235,18 @@ Wright Core 和 Network Core 都不会硬编码这些内容。Product 的 `profi
 
 Desktop、CLI 和 MCP 先通过 workspace lease 找到同一个 Service owner。所有入口使用同一合同和 Store，不复制 Wright 逻辑。
 
+本机自动启动的 owner 是独立的 `vilox service serve` 进程。Desktop、CLI、MCP
+始终附着到这个 owner；关闭客户端或 MCP stdio 不结束共享服务和其他客户端会话。
+首个客户端只通过有限时的 IPC 接收启动收据，并由工作区 lease 排除并发 owner。
+`vilox service status` 只读状态，`service stop` 用当前 runtime 和 owner generation
+请求一次清理，随后按 request ID 读取持久化结果。丢失 ACK 不重发停止请求；只有
+`stopped/leaseReleased` 收据证明该 owner 完成清理与归还。原生清理失败保留
+控制监听、资源和 lease，禁止新增业务动作，允许检查和明确重试清理/停止。
+owner 启动、停止原因与结果持久化；debug 事件和关闭收据记录 nativeSessionId
+与 Service identity。MCP 的插件交付与注册方式保持一致。
+
 Project 编辑输入采用 `ProjectInputSchema`，持久化对象另含 `updatedAt`；Web
-使用 `@vela/wright/project` 导出。规划、运行和探索复制并冻结当次配置，模型、
+使用 `@vilox/wright/project` 导出。规划、运行和探索复制并冻结当次配置，模型、
 平台和网络资源从该快照构建；保存设置不会改变已存在计划或正在执行的目标。
 Inspector 录制结果独立于设备会话持久化，关闭后仍可重开、导出或经标准 suite
 运行。suite 聚合结果保留目标、重试与报告，Service 重启只在精确核对原宿主
@@ -222,10 +260,10 @@ Desktop 和 npm 包共用同一份 staging manifest，避免桌面打包重新�
 
 ## 开源能力吸收
 
-- Android 语义树基于固定 commit 的 Google ARTEMIS（Apache-2.0）做 Vela 适配；原始文件、License、哈希和改动说明保存在 `third_party/`、`third_party/source-lock.json` 与 `agents/android/PROVENANCE.md`。
-- iOS Driver 基于固定 commit 的 Appium WebDriverAgent，并保留上游 License、源码和 `vendor/WebDriverAgent/VELA_PATCHES.md` 中的安全改动说明。
+- Android 语义树基于固定 commit 的 Google ARTEMIS（Apache-2.0）做 Vilox 适配；原始文件、License、哈希和改动说明保存在 `third_party/`、`third_party/source-lock.json` 与 `agents/android/PROVENANCE.md`。
+- iOS Driver 基于固定 commit 的 Appium WebDriverAgent，并保留上游 License、源码和 `vendor/WebDriverAgent/VILOX_PATCHES.md` 中的安全改动说明。
 - Mobilewright（Apache-2.0）的 Locator、expect、auto-wait、allocator 与 session
-  原理落实在 Wright/Device 的公开边界中；代码由 Vela 自己实现。
+  原理落实在 Wright/Device 的公开边界中；代码由 Vilox 自己实现。
 - e2e（Apache-2.0）的 runner、reporter、replay 与 golden-tree 思路落实在
   `authoring/`、版本化报告、Agent trace 与 `conformance/` 中。
 - Arbigent（Apache-2.0）的 DAG、可复用流程、replay 和停滞保护思路落实为
@@ -234,11 +272,11 @@ Desktop 和 npm 包共用同一份 staging manifest，避免桌面打包重新�
   Driver 仍是已固定并加固的 WDA，不存在运行时旁路。
 - Mobilerun 及公开 MIT 的 `mobilerun-core-local` 0.6.1 已核对工具注册、反馈循环、
   回放及 Android/iOS Driver 原理；固定来源、哈希和边界见 PRODUCT.md。
-  Vela 在自己的执行合同内实现相关能力，不依赖 Mobilerun 运行时。
+  Vilox 在自己的执行合同内实现相关能力，不依赖 Mobilerun 运行时。
   FSL 项目只用于产品比较，不复制实现。
-- Midscene（MIT）按固定 commit 复核了 Core 与 Android、iOS、Harmony 三端实现。Vela 借鉴统一 Agent API、深度视觉定位、连续帧观察、缓存失效、交互报告和公开 benchmark 的合同；不复制其包结构、兼容 YAML 层或向模型暴露任意 ADB/WDA/HDC 命令。Vela 继续用 DeviceSession、动作回执、冻结断言和 UI+协议证据形成自己的产品边界。
+- Midscene（MIT）按固定 commit 复核了 Core 与 Android、iOS、Harmony 三端实现。Vilox 借鉴统一 Agent API、深度视觉定位、连续帧观察、缓存失效、交互报告和公开 benchmark 的合同；不复制其包结构、兼容 YAML 层或向模型暴露任意 ADB/WDA/HDC 命令。Vilox 继续用 DeviceSession、动作回执、冻结断言和 UI+协议证据形成自己的产品边界。
 
-Vela 自己拥有 Project/TestPlan/ExplorationTrace/RunAttempt/EvidenceBundle/TestReport 合同、三端一致的失败语义以及 Profile 边界。开源发布时可以发布通用 Product、Wright、Device 与 Network；Bilibili Profile 可作为独立包单独决定发布范围。
+Vilox 自己拥有 Project/TestPlan/ExplorationTrace/RunAttempt/EvidenceBundle/TestReport 合同、三端一致的失败语义以及 Profile 边界。开源发布时可以发布通用 Product、Wright、Device 与 Network；Bilibili Profile 可作为独立包单独决定发布范围。
 
 ## 运行、证据与失败语义
 
@@ -252,29 +290,31 @@ Store 只有 1.0 的当前 records/events schema，并用 SQLite `application_id
 
 ## 通用底座推进与验收边界
 
-Vela 的产品入口保持 `@vela/wright`；不照搬上游包布局，不把多个自动化框架叠成用户必须管理的运行时。Device 拥有原生设备能力，Network 提供协议捕获和 Mock，业务 Profile 只注入业务规则。
+Vilox 的产品入口保持 `@vilox/wright`；不照搬上游包布局，不把多个自动化框架叠成用户必须管理的运行时。Device 拥有原生设备能力，Network 提供协议捕获和 Mock，业务 Profile 只注入业务规则。
 
-代码测试与冻结计划是两种输入：代码测试在 独立 Node 子进程里按源码顺序执行，`await tap()` 等真实动作完成，断言立即取证，beforeEach/afterEach 在每次运行中执行。冻结计划直接解释动作和检查；两者共用 CaseExecutor、设备租约、证据和报告。`vela list` 只收集元数据，不执行测试函数。Worker 不是不可信代码沙箱。
+代码测试与冻结计划是两种输入：代码测试在 独立 Node 子进程里按源码顺序执行，`await tap()` 等真实动作完成，断言立即取证，beforeEach/afterEach 在每次运行中执行。冻结计划直接解释动作和检查；两者共用 CaseExecutor、设备租约、证据和报告。`vilox list` 只收集元数据，不执行测试函数。Worker 不是不可信代码沙箱。
 
-会话操作以完整 observe/action/close 为单位串行。前一动作结果未知时，刷新观察不能解除操作阻止；需结束该会话。Driver 清理失败不会释放设备锁。调试、计划运行和探索共用 DeviceSession 资源所有者，成功关闭的资源不重复清理；失败资源保留给 `vela cleanup CLEANUP_ID` / `vela_cleanup` 重试。`workspace.state.pendingCleanup` 列出本进程持有的失败清理。会话资源清单和清理完成状态会持久化；进程退出不再自动解除机器级设备锁。`workspace.state.pendingRecovery` 列出遗留设备所有者与代理记录，用同一个 `vela cleanup LOCK_ID` 发起核对恢复。
+会话操作以完整 observe/action/close 为单位串行。前一动作结果未知时，刷新观察不能解除操作阻止；需结束该会话。Driver 清理失败不会释放设备锁。调试、计划运行和探索共用 DeviceSession 资源所有者，成功关闭的资源不重复清理；失败资源保留给 `vilox cleanup CLEANUP_ID` / `vilox_cleanup` 重试。`workspace.state.pendingCleanup` 列出本进程持有的失败清理。会话资源清单和清理完成状态会持久化；进程退出不再自动解除机器级设备锁。`workspace.state.pendingRecovery` 列出遗留设备所有者与代理记录，用同一个 `vilox cleanup LOCK_ID` 发起核对恢复。
 
 Inspector/Debug 的 live screen 是 DeviceSession 的受管资源。iOS、Android 和已签名
 Harmony Helper 使用连续 FrameSource；只有快照型 Harmony 来源需要进入设备动作
 队列。画面只在内存和当前 MCP/UI 响应中存在，不进入测试证据；暂停关闭原生源并
-清除像素。动作光标只表示原生动作已确认派发，不表示断言通过。`vela_screen`
+清除像素。动作光标只表示原生动作已确认派发，不表示断言通过。`vilox_screen`
 复用现有会话，不能另开绕过设备租约的控制通道。
 
 Inspector batch 在每一步前用当前 observation 重新解析稳定 Locator。目标缺失、
 歧义、当前断言不符、时间预算结束和未知动作结果都是停止屏障；已完成前缀保留且
 不重放。它生成的源码继续走 Wright/CaseExecutor，没有第二执行引擎。
 
-运行、suite 和探索共享操作登记：`vela status` / `workspace.state.activeOperations` 返回 ID 与 kind，`vela cancel OPERATION_ID` / `vela_cancel` 请求停止。suite 取消会传播到活动 run，并停止排队目标和重试。每个原生 Driver 调用都进入 DeviceSession 队列；case 超时或取消只撤销调用方等待，队列中的调用仍计为在途工作，后续 case 不会与其重叠。阻塞的用户代码 Worker 有强制终止期限，强制终止不保证用户 afterEach 完成，但设备清理由宿主负责。会话关闭等待在途请求后才关闭 Store；若超过 cleanup 预算，租约保留并暴露 pendingCleanup。
+运行、suite 和探索共享操作登记：`vilox status` / `workspace.state.activeOperations` 返回 ID 与 kind，`vilox cancel OPERATION_ID` / `vilox_cancel` 请求停止。suite 取消会传播到活动 run，并停止排队目标和重试。每个原生 Driver 调用都进入 DeviceSession 队列；case 超时或取消只撤销调用方等待，队列中的调用仍计为在途工作，后续 case 不会与其重叠。阻塞的用户代码 Worker 有强制终止期限，强制终止不保证用户 afterEach 完成，但设备清理由宿主负责。会话关闭等待在途请求后才关闭 Store；若超过 cleanup 预算，租约保留并暴露 pendingCleanup。
 
 资源恢复按清理证据推进，不续跑中断用例。`DeviceLock` 同时核对设备、工作空间、进程退出和 session ID；活进程、PID 无法确认退出、归属不符均拒绝接管。代理在 ADB 分配反向端口前保存 allocating 意图；端口结果未落盘时保留未知状态，不枚举后猜一个端口删除。恢复设置前与删除映射前分别核对端口元组，发现他人替换时保留现状。
 
 `DeviceSession` 在资源使用前保存清理清单，成功关闭一项才移除该项；录像清理在启动前登记。Network Worker 已停止的证据与代理已恢复的证据分别记录。恢复按资源类型验证同一 session/device 的身份、子资源和完成记录，所有剩余资源都被确认关闭后才释放机器级锁；`released:false` 与 `unresolved` 明确表示设备仍不可复用。
 
-`OwnedNativeProcess` 在 spawn 前保存意图，记录 session、设备、宿主 PID 与实际 child PID；正常关闭等待 child 的 close 事件，并持久化完成证据。父资源先完成自己的收尾，底层子进程保留清理随后兜底执行；未确认 close 不释放租约。WDA、iproxy、Android 录像/日志进程、FFmpeg 编码器与 Network Worker 使用这一合同。
+`OwnedNativeProcess` 在 spawn 前保存意图，记录 session、设备、宿主 PID 与实际 child PID；正常关闭等待 child 的 close 事件，并持久化完成证据。依赖 Driver 的子进程显式登记 parent，父资源未完成时不会独立关闭其转发通道；未确认 close 不释放租约。WDA、iproxy、Android 录像/日志进程、FFmpeg 编码器与 Network Worker 使用这一合同。
+
+iOS 的前台、键盘、方向和 WDA 关联日志读取要求已有显式 prepare/attach 控制会话，不因只读请求启动或安装 Runner。独立 `device.execute apps.foreground` 不能创建该会话；可从当前 `debug.attach` 观察读取前台身份，或在已准备的测试会话内查询。WDA shutdown 失败时，Mac 上 xcodebuild 退出不证明手机 Runner 停止；保留原始失败、待清理 Driver、依赖通道和租约。远端 shutdown ACK 先持久化，重试清理不重复发送已确认的 shutdown；冷恢复遵循同一远端停止证明。
 Network 在 spawn 前持久化意图，以私有 token/身份回执核对认证恢复端口，
 父进程 stdin EOF 触发收尾；冷恢复不会直接向磁盘保存的 PID 发送终止信号。
 独立证书/Profile 操作的 Network Worker 同样归 Service 所有，失败清理留档。
@@ -388,3 +428,74 @@ UI Locator、文本、元素和几何断言只消费与冻结 App 身份一致�
 证据路径使用 Product 的单一 canonical artifacts 合同。所有组件拒绝空值、`.` 和 `..`；Store 的写入与读取分别检查目录和最终文件，拒绝指向其他私有状态或其他 owner 的符号链接。Service、HTTP、远程传输、桌面下载及报告导出消费同一合同；私有 workspace 元数据不是证据文件。
 
 原生身份由 Device 证明：发布资产按完整清单核对真实字节；WDA 从选定、核验后的私有 Products 副本启动，transport 持有这次实际使用的内容身份。Workbench 的 runtimeID 包含发布资产身份，使用者的私有签名产物留在设备会话身份中。Wright 在 setup 完成后记录原生运行上下文并绑定回放环境；未知字段、读取失败或未证明的 WDA 身份禁止缓存，不构造系统默认值。
+## Independent screen and native recovery contracts
+
+`ObservationRequest.image=screen` proves current foreground pixels with
+`coverage.image.alignment=device-screen`; it does not assert native-tree
+alignment. Reference `context` images retain their old non-input authority.
+Wright locating, visual assertions and point dispatch use the independent screen
+channel; scoped native assertions retain their original completeness requirements.
+Native-first tap/fill fallback is declared with a visual description and native
+sub-budget, switches only after a known locating failure before input, and uses
+the original action deadline. Ambiguous targets and unknown mutations do not
+fall through. Text input additionally requires a unique readable native field.
+
+All entry points use the same contracts, including current-window attachment,
+authored code, exploration, planned cases and native dispatch revalidation. An
+official attach returns its requested observation, avoiding a hidden full-tree
+preflight and duplicate capture. iOS point input does not fetch `/source` first;
+Harmony screen input uses independent official window/process metadata and PNG
+capture, rejecting unsupported metadata formats without traversing a tree.
+
+Legacy WDA journals with unproven closure remain discoverable after an old lease
+was released. They quarantine new Runner admission. Native stop intent is durable
+before dispatch, and an unknown ACK is never resent. Exact authenticated stop
+or an explicitly selected Apple full-reboot receipt plus matching boot readback
+can create separate, hash-bound recovery receipts without editing old journals.
+Full reboot additionally requires all declared host resources to be closed and
+an exact exited-owner inventory. First unlock is checked before physical WDA
+startup. Report timing keeps phase totals separate from overlapping collection,
+input, Mock and model details; missing measurements are not reported as zero.
+
+## Android original-owner channel recovery
+
+The default LocalDriverOwnership persists exact device/session/owner, Helper
+instance/revision, generation/port, pre-write intent, unknown requests and recovery
+receipts. NativeActionScope also tracks dispatches when execution options are
+omitted. A later rejection cannot erase an already-dispatched prefix.
+
+Service `connection.state` reads existing memory/durable facts without native
+acquisition, identifying liveOwner and persistence. `connection.reconcile`, CLI
+`connection` and MCP `vilox_connection` share the original DeviceSession queue.
+A failed cleanup permits serialized reconciliation without reopening input.
+The caller supplies original owner ID, expectedGeneration, expectedHelperInstance
+and unique requestId. One different no-rebind port and one health request are
+allowed; no prepare, App activation, restart or input replay occurs.
+
+Pending work additionally requires recoveryProtocol 1 settlement/fencing of the
+original requestId. Idle alone is insufficient: Helper admission and fencing are
+atomic, and callbacks retain pending work until complete. The new generation is
+accepted before the old tuple is retired. Proof, persistence and cleanup failures
+remain separate. Duplicate request IDs never dispatch again; rereading a proved
+receipt is historical evidence, not fresh health.
+
+Native quiescence does not change the original business result, lease, report or
+cleanup outcome. Debug requires a fresh observation and retains its unknown-input
+barrier. Cold recovery cannot manufacture identity from owner exit, absent ports
+or a new Helper; new write/reconciliation intents also fence dependent cleanup.
+ADB tuple inventory does not establish arbitrary external-client ABA safety.
+See [source and host validation](../output/connection-recovery-20261014/DELIVERY.md).
+No installation or physical disconnection acceptance is claimed.
+
+
+### Managed consumers and N-device execution
+
+FrameSourcePool exposes optional per-consumer `quality()` (unique delivered frames, sequence gaps, last sequence, optional source overwrite count). The first delivered sequence establishes the consumer baseline. Source overwrites and per-consumer gaps are different measurements. Next/fresh reads returning after lease revocation are rejected; the original cleanup retry contract remains. FrameRecording measures its own successful writes, reports gaps as partial, and persists quality. Temporal observations label declared interval sampling separately from continuous video coverage.
+
+Service debug.screen publishes quality and current owner activity on frame and passive-wait responses. The preview uses the same Debug session, rejects stale same-stream sequences/foreign sessions, and clears pixels/status on pause, stop or source failure. Watching has no mutation permission.
+
+CaseExecutor persists a typed `agent_terminal` event on Agent success or failure. Actor completion, independent business acceptance and native cleanup are separate facts. Terminal reasons drive guidance without error-text matching; unknown inputs stop and require original evidence review. Report traces expose terminal summaries.
+
+DevicePool reserves a per-device acquisition slot before any asynchronous persistence or acquire. Acquisitions on different device IDs proceed independently; one device remains FIFO. Shutdown drains all admitted acquisitions. Cancellation releases late unclaimed leases or transfers them to the owning DeviceSession; failed release remains retryable under its original identity. There is no two-device branch or fixed two-device limit. Service batch groups are a dynamic map over all selected devices; actual capacity is constrained by host/platform resources and explicitly bounded task budgets.
+
+ReportBuilder proves a declared requirement only with unique declared case/check bindings, a completed passing case, and nonempty evidence references owned by that attempt. Pending review, unknown outcomes, failed code cleanup, duplicate bindings and missing/foreign evidence cannot prove it. Overall business completion also requires a completed passing attempt and complete cleanup. Capture/probe remain not_business. A successful zero-count network assertion archives its evaluated window as an event, since absence has no positive flow ID.

@@ -57,6 +57,19 @@
           "sha256": "5e6597827749877cca06765747bf29ed9205ed5021c6aec1ad42373711bcda05"
         }
       ]
+    },
+    {
+      "project": "etcd-io/bbolt",
+      "url": "https://github.com/etcd-io/bbolt",
+      "version": "v1.4.3",
+      "license": "MIT",
+      "files": [
+        {
+          "source": "LICENSE",
+          "vendored": "third_party/bbolt/LICENSE",
+          "sha256": "c15d721c37e277a11584547de6d618541501f7aa10c4e32a945a4f9ff36cb0f6"
+        }
+      ]
     }
   ]
 }

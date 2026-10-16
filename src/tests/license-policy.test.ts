@@ -27,13 +27,13 @@ await test('SPDX choices, obligations and exceptions preserve identifiers and re
 });
 
 await test('the distribution license gate refuses installed optional gaps, stale version exceptions and vendored drift',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-license-policy-')),repo=fileURLToPath(new URL('../../',import.meta.url));
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-license-policy-')),repo=fileURLToPath(new URL('../../',import.meta.url));
  const write=async(file:string,value:unknown)=>{const target=path.join(root,file);await mkdir(path.dirname(target),{recursive:true});await writeFile(target,typeof value==='string'?value:JSON.stringify(value));};
  const gate=async()=>{try{const result=await run(process.execPath,[path.join(root,'scripts/check-licenses.mjs')]);return{ok:true,text:result.stdout};}catch(error:any){return{ok:false,text:error.stderr};}};
  try{
   await mkdir(path.join(root,'scripts'));for(const file of ['check-licenses.mjs','license-policy.mjs'])await cp(path.join(repo,'scripts',file),path.join(root,'scripts',file));
   await mkdir(path.join(root,'node_modules'));await symlink(path.join(repo,'node_modules/spdx-expression-parse'),path.join(root,'node_modules/spdx-expression-parse'),'dir');
-  await write('vendor/WebDriverAgent/UPSTREAM_COMMIT','a'.repeat(40));await write('vendor/WebDriverAgent/LICENSE','Apache-2.0');await write('vendor/WebDriverAgent/VELA_PATCHES.md','Fixture');
+  await write('vendor/WebDriverAgent/UPSTREAM_COMMIT','a'.repeat(40));await write('vendor/WebDriverAgent/LICENSE','Apache-2.0');await write('vendor/WebDriverAgent/VILOX_PATCHES.md','Fixture');
   await write('vendor/source.txt','pinned source');await write('third_party/source-lock.json',{sources:[{project:'Fixture',license:'MIT',files:[{vendored:'vendor/source.txt',sha256:createHash('sha256').update('pinned source').digest('hex')}]}]});
   await write('third_party/license-exceptions.json',{formatVersion:1,exceptions:[]});
   const location='node_modules/optional-fixture',entry={version:'1.0.0',optional:true,os:['!'+process.platform]};

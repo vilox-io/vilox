@@ -1,7 +1,7 @@
 {
   "app": {
-    "bundleName": "dev.vela.demo",
-    "vendor": "Vela",
+    "bundleName": "dev.vilox.demo",
+    "vendor": "Vilox",
     "versionCode": 1,
     "versionName": "1.0.0",
     "icon": "$media:icon",

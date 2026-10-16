@@ -7,8 +7,8 @@ import {createModelTransport,ModelTransportError} from '../model-transport.js';
 import {mkdtemp,writeFile, rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type {Action, Device, Observation} from '@vela/device/protocol';
-import type {Driver} from '@vela/device/integration';
+import type {Action, Device, Observation} from '@vilox/device/protocol';
+import type {Driver} from '@vilox/device/integration';
 import {
   modelObservation,GroundingDecisionSchema,CaseSchema,TestRequestSchema,
   ExplorationCoordinator,
@@ -21,12 +21,12 @@ import {
   type DeviceAllocator,
   type ExplorationDecision,
   type WrightModel,
-} from '@vela/wright';
+} from '@vilox/wright';
 import {Store} from '../store.js';
 import {Service} from '../service.js';
 
 const device: Device = {id: 'device_one', name: 'Phone', platform: 'android', kind: 'physical', status: 'device'};
-const project = ProjectSchema.parse({id: 'core_app', name: 'Core App', appId: 'dev.vela.demo', platform: 'android', updatedAt: new Date().toISOString()});
+const project = ProjectSchema.parse({id: 'core_app', name: 'Core App', appId: 'dev.vilox.demo', platform: 'android', updatedAt: new Date().toISOString()});
 let sequence = 0;
 function observation(): Observation {
   return {id: `obs_${++sequence}`, deviceId: device.id, at: new Date().toISOString(), appId: project.appId, width: 100, height: 200, tree: '{}', treeFormat: 'json', treeComplete: true,
@@ -63,8 +63,8 @@ class ScriptedModel implements WrightModel {
   }
 }
 
-await test('VelaWright exploration uses guarded semantic actions and freezes only reviewed checks', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'vela-wright-')), store = new Store(root); await store.init();
+await test('ViloxWright exploration uses guarded semantic actions and freezes only reviewed checks', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vilox-wright-')), store = new Store(root); await store.init();
   const driver = new FakeDriver(), devices = new FakeDevices(driver), model = new ScriptedModel(), profile = new WrightCorePolicy();
   try {
     const trace = await new ExplorationCoordinator(store, profile, model, {deviceAllocator: devices}).explore({projectId: project.id, deviceId: device.id, goal: 'Tap Go', constraints: [], maxDecisions: 3, maxActions: 2, timeoutMs: 10000, restartApp: true}, project);
@@ -83,14 +83,14 @@ await test('VelaWright exploration uses guarded semantic actions and freezes onl
   } finally { store.close(); await rm(root, {recursive: true, force: true}); }
 });
 
-await test('VelaWright refuses to freeze a completed exploration with no acknowledged action', () => {
+await test('ViloxWright refuses to freeze a completed exploration with no acknowledged action', () => {
   const profile = new WrightCorePolicy(), now = new Date().toISOString();
   const trace: any = {id: 'exploration_empty', projectId: project.id, project: {appId: project.appId, platform: project.platform, profileId: project.profileId}, device, goal: 'Observe only', constraints: [], status: 'completed', steps: [], observationIds: ['obs_empty'], summary: 'done', startedAt: now, endedAt: now, cleanup: {status: 'complete'}};
   assert.throws(() => freezeExploration({explorationId: trace.id, title: 'Empty', checks: [{id: 'foreground', kind: 'foreground', description: 'foreground', target: project.appId, expected: project.appId}]}, trace, project, profile), /acknowledged actions/);
 });
 
 await test('Service exposes scripted exploration and freeze without external model credentials', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'vela-service-explore-')), store = new Store(root);
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vilox-service-explore-')), store = new Store(root);
   const driver = new FakeDriver(), devices = new FakeDevices(driver), model = new ScriptedModel();
   const service = new Service(store, {deviceAllocator: devices, modelFactory: () => model});
   const {updatedAt: _updatedAt, ...projectInput} = project;
@@ -108,24 +108,24 @@ await test('Service exposes scripted exploration and freeze without external mod
 });
 
 await test('Wright agent steps replay a clean semantic trace with zero model calls', async () => {
-  const root=await mkdtemp(path.join(os.tmpdir(),'vela-agent-replay-')),store=new Store(root);await store.init();const profile=new WrightCorePolicy(),createdAt=new Date().toISOString();
+  const root=await mkdtemp(path.join(os.tmpdir(),'vilox-agent-replay-')),store=new Store(root);await store.init();const profile=new WrightCorePolicy(),createdAt=new Date().toISOString();
   const plan=TestPlanSchema.parse({id:'plan_agent',requestId:'request_agent',projectId:project.id,project:{appId:project.appId,platform:project.platform},title:'Agent replay',sourceHash:'a'.repeat(64),createdAt,cases:[{id:'agent_case',title:'Agent case',goal:'Tap Go',tags:[],dependsOn:[],preconditions:[],constraints:[],unresolved:[],sourceIds:[],steps:[{id:'agent_step',title:'Find Go',action:{type:'agent',goal:'Tap the Go button and finish',constraints:[],maxDecisions:3,cache:'fallback'}}],checks:[{id:'foreground',kind:'foreground',description:'App remains foreground',target:project.appId,expected:project.appId}]}]});
   const spec=(id:string)=>RunSpecSchema.parse({id,projectId:project.id,planId:plan.id,caseIds:['agent_case'],deviceId:device.id,appId:project.appId,platform:'android',captureNetwork:false,captureVideo:false,restartApp:true,suiteTimeoutMs:30000,caseMaxActions:10,createdAt:new Date().toISOString()});
   try{
-    const firstModel=new ScriptedModel(),firstDriver=new FakeDriver();const first=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(firstDriver),model:firstModel,environmentSignature:'fixture-engine'}).run(spec('run_agent_one'),project,plan);assert.equal(first.verdict,'passed');assert.equal(firstModel.calls,2);assert.equal((await store.keys('action-traces')).length,1);assert.equal((await store.keys('agent-trace-indexes')).length,1);assert.ok((await store.events(first.attemptId)).some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='no_record'));
-    const replayModel:WrightModel={async plan():Promise<never>{throw Error('unused');},async decide():Promise<never>{throw Error('model must not be called on replay');}};const replayDriver=new FakeDriver();const second=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(replayDriver),model:replayModel,environmentSignature:'fixture-engine'}).run({...spec('run_agent_two'),agentCache:'strict'},project,plan);assert.equal(second.verdict,'passed');assert.equal(replayDriver.actions.length,1);
+    const firstModel=new ScriptedModel(),firstDriver=new FakeDriver();const first=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(firstDriver),model:firstModel,environmentSignature:'a'.repeat(64)}).run(spec('run_agent_one'),project,plan);assert.equal(first.verdict,'passed');assert.equal(firstModel.calls,2);assert.equal((await store.keys('action-traces')).length,1);assert.equal((await store.keys('agent-trace-indexes')).length,1);assert.ok((await store.events(first.attemptId)).some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='no_record'));
+    const replayModel:WrightModel={async plan():Promise<never>{throw Error('unused');},async decide():Promise<never>{throw Error('model must not be called on replay');}};const replayDriver=new FakeDriver();const second=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(replayDriver),model:replayModel,environmentSignature:'a'.repeat(64)}).run({...spec('run_agent_two'),agentCache:'strict'},project,plan);assert.equal(second.verdict,'passed');assert.equal(replayDriver.actions.length,1);
     const events=await store.events(second.attemptId);assert.equal(events.some(event=>event.type==='model_call_started'),false);assert.equal(events.some(event=>event.type==='agent_replay_completed'),true);
     class ChangedStartDriver extends FakeDriver{override async observe(){const value=observation();value.elements[0]!.text='Changed start';return value;}}
-    const changedModel=new ScriptedModel(),changed=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(new ChangedStartDriver()),model:changedModel,environmentSignature:'fixture-engine'}).run(spec('run_agent_changed_start'),project,plan);assert.equal(changed.verdict,'passed');assert.equal(changedModel.calls,2);assert.ok((await store.events(changed.attemptId)).some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='start_observation_changed'));
+    const changedModel=new ScriptedModel(),changed=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(new ChangedStartDriver()),model:changedModel,environmentSignature:'a'.repeat(64)}).run(spec('run_agent_changed_start'),project,plan);assert.equal(changed.verdict,'passed');assert.equal(changedModel.calls,2);assert.ok((await store.events(changed.attemptId)).some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='start_observation_changed'));
     class ChangedContextDriver extends FakeDriver{override async runtimeContext(){return{...await super.runtimeContext(),locale:'fixture-fr'};}}
-    const nativeModel=new ScriptedModel(),native=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(new ChangedContextDriver()),model:nativeModel,environmentSignature:'fixture-engine'}).run(spec('run_agent_changed_context'),project,plan);assert.equal(native.verdict,'passed');assert.equal(nativeModel.calls,2);assert.ok((await store.events(native.attemptId)).some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='environment_changed'));
+    const nativeModel=new ScriptedModel(),native=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(new ChangedContextDriver()),model:nativeModel,environmentSignature:'a'.repeat(64)}).run(spec('run_agent_changed_context'),project,plan);assert.equal(native.verdict,'passed');assert.equal(nativeModel.calls,2);assert.ok((await store.events(native.attemptId)).some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='environment_changed'));
     class UnknownContextDriver extends FakeDriver{override async runtimeContext(){return{...await super.runtimeContext(),locale:null};}}
     class FailedContextDriver extends FakeDriver{reads=0;override async runtimeContext():Promise<Record<string,unknown>>{this.reads++;throw Error('Native context read failed');}}
     for(const [name,unknown] of [['unknown',new UnknownContextDriver()],['failed',new FailedContextDriver()]] as const){
-      const refused=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(unknown),model:replayModel,environmentSignature:'fixture-engine'}).run({...spec('run_agent_'+name+'_context'),agentCache:'strict'},project,plan);assert.equal(refused.verdict,'blocked');assert.equal(unknown.actions.length,0);const events=await store.events(refused.attemptId);assert.ok(events.some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='environment_identity_unavailable'));if(unknown instanceof FailedContextDriver){assert.equal(unknown.reads,1);assert.ok(events.some(event=>event.type==='runtime_context_unavailable'&&(event.data as any).reason==='native_read_failed'));}
+      const refused=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(unknown),model:replayModel,environmentSignature:'a'.repeat(64)}).run({...spec('run_agent_'+name+'_context'),agentCache:'strict'},project,plan);assert.equal(refused.verdict,'blocked');assert.equal(unknown.actions.length,0);const events=await store.events(refused.attemptId);assert.ok(events.some(event=>event.type==='agent_replay_miss'&&(event.data as any).reason==='environment_identity_unavailable'));if(unknown instanceof FailedContextDriver){assert.equal(unknown.reads,1);assert.ok(events.some(event=>event.type==='runtime_context_unavailable'&&(event.data as any).reason==='native_read_failed'));}
     }
-    const absent=new FakeDriver();Object.defineProperty(absent,'runtimeContext',{value:undefined});const missing=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(absent),model:replayModel,environmentSignature:'fixture-engine'}).run({...spec('run_agent_missing_context'),agentCache:'strict'},project,plan);assert.equal(missing.verdict,'blocked');assert.equal(absent.actions.length,0);
-    const before=(await store.keys('action-traces')).length,noCacheModel=new ScriptedModel(),withoutIdentity=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(new FailedContextDriver()),model:noCacheModel,environmentSignature:'fixture-engine'}).run(spec('run_agent_uncacheable'),project,plan);assert.equal(withoutIdentity.verdict,'passed');assert.equal(noCacheModel.calls,2);assert.equal((await store.keys('action-traces')).length,before);
+    const absent=new FakeDriver();Object.defineProperty(absent,'runtimeContext',{value:undefined});const missing=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(absent),model:replayModel,environmentSignature:'a'.repeat(64)}).run({...spec('run_agent_missing_context'),agentCache:'strict'},project,plan);assert.equal(missing.verdict,'blocked');assert.equal(absent.actions.length,0);
+    const before=(await store.keys('action-traces')).length,noCacheModel=new ScriptedModel(),withoutIdentity=await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(new FailedContextDriver()),model:noCacheModel,environmentSignature:'a'.repeat(64)}).run(spec('run_agent_uncacheable'),project,plan);assert.equal(withoutIdentity.verdict,'passed');assert.equal(noCacheModel.calls,2);assert.equal((await store.keys('action-traces')).length,before);
   }finally{store.close();await rm(root,{recursive:true,force:true});}
 });
 
@@ -142,7 +142,7 @@ await test('Responses adapter sends image content separately and gives the revie
   const server=createServer(async(request,response)=>{
     const chunks:Buffer[]=[];for await(const chunk of request)chunks.push(Buffer.from(chunk));
     const body=JSON.parse(Buffer.concat(chunks).toString());requests.push(body);
-    const value=malformed?{status:'action',rationale:'Invalid action',action:{type:'invented'}}:body.instructions.includes('You design executable')?{cases:[planned],unresolved:[]}:body.text.format.name==='vela_observation_review'?{observationId:'obs-api',verdict:'inconclusive',reason:'Not enough visible evidence',evidence:'Only a pixel is visible'}:{status:'done',summary:'Exploration ended'};
+    const value=malformed?{status:'action',rationale:'Invalid action',action:{type:'invented'}}:body.instructions.includes('You design executable')?{cases:[planned],unresolved:[]}:body.text.format.name==='vilox_observation_review'?{observationId:'obs-api',verdict:'inconclusive',reason:'Not enough visible evidence',evidence:'Only a pixel is visible'}:{status:'done',summary:'Exploration ended'};
     response.setHeader('content-type','application/json');response.end(JSON.stringify({id:'resp_mock',object:'response',status:'completed',output:[{id:'msg_mock',type:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:JSON.stringify(value),annotations:[]}]}],usage:{input_tokens:12,output_tokens:8,total_tokens:20}}));
   });
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -165,7 +165,7 @@ await test('visual exploration binds one frame, freezes an image anchor and refu
  const png=fixturePng();
  class VisualDriver extends FakeDriver{override async observe(){return{...observation(),screenshot:png.toString('base64')};}}
  let decisions=0;const model:WrightModel={plan:async()=>[],decide:async input=>++decisions===1?{status:'action',rationale:'Tap the observed canvas region',action:{type:'tap_visual',observationId:input.observation.id,imageHash:input.observation.imageHash!,x:.5,y:.5}}:{status:'done',summary:'Action acknowledged'}};
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-visual-')),store=new Store(root);await store.init();const profile=new WrightCorePolicy(),driver=new VisualDriver();
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-visual-')),store=new Store(root);await store.init();const profile=new WrightCorePolicy(),driver=new VisualDriver();
  try{
   const trace=await new ExplorationCoordinator(store,profile,model,{deviceAllocator:new FakeDevices(driver)}).explore({projectId:project.id,deviceId:device.id,goal:'Tap observed region'},project);assert.equal(trace.status,'completed');assert.equal(driver.actions[0]!.type,'tap_point');
   const frozen=freezeExploration({explorationId:trace.id,title:'Visual replay',checks:[{id:'foreground',kind:'foreground',description:'App stays foreground',expected:project.appId}]},trace,project,profile);
@@ -180,7 +180,7 @@ await test('visual exploration binds one frame, freezes an image anchor and refu
 await test('deep visual focus maps crop coordinates across screenshot DPR before freezing',async()=>{
  const png=fixturePng();class FocusDriver extends FakeDriver{override async observe():Promise<Observation>{const value=observation();return{...value,width:64,height:64,elements:[{...value.elements[0]!,bounds:[10,10,50,30]}],screenshot:png.toString('base64'),screenshotWidth:128,screenshotHeight:128};}}
  let turns=0,focusedSize:{width:number;screenshotWidth?:number}|undefined;const model:WrightModel={plan:async()=>[],decide:async input=>{turns++;if(input.history.length)return{status:'done',summary:'Focused action acknowledged'};if(!input.observation.visualFrame)return{status:'focus',observationId:input.observation.id,imageHash:input.observation.imageHash!,region:{x:.25,y:.25,width:.5,height:.5},reason:'Inspect the central target at higher resolution'};focusedSize={width:input.observation.width,screenshotWidth:input.observation.screenshotWidth};return{status:'action',rationale:'Tap the focused center',action:{type:'tap_visual',observationId:input.observation.id,imageHash:input.observation.imageHash!,x:.5,y:.5}};}};
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-focused-')),store=new Store(root);await store.init();const driver=new FocusDriver(),profile=new WrightCorePolicy();
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-focused-')),store=new Store(root);await store.init();const driver=new FocusDriver(),profile=new WrightCorePolicy();
  try{const trace=await new ExplorationCoordinator(store,profile,model,{deviceAllocator:new FakeDevices(driver)}).explore({projectId:project.id,deviceId:device.id,goal:'Use a focused visual target',maxDecisions:4},project);assert.equal(trace.status,'completed');assert.equal(turns,3);assert.deepEqual(focusedSize,{width:32,screenshotWidth:64});assert.equal(driver.actions[0]!.type,'tap_point');if(driver.actions[0]!.type!=='tap_point')throw Error('point');assert.equal(driver.actions[0]!.x,.5);assert.equal(driver.actions[0]!.y,.5);assert.equal(trace.steps[0]!.action.type,'tap_visual');
   const events=await store.events(trace.id);assert.ok(events.some(event=>event.type==='visual_focus'&&(event.data as any).depth===1));
   const frozen=freezeExploration({explorationId:trace.id,title:'Focused visual',checks:[{id:'foreground',kind:'foreground',description:'App stays foreground',expected:project.appId}]},trace,project,profile),action=frozen.plan.cases[0]!.steps[0]!.action;assert.equal(action.type,'tap_image');if(action.type==='tap_image'){assert.equal(action.x,.5);assert.equal(action.y,.5);assert.equal(action.imageHash,trace.screenshots[trace.steps[0]!.beforeObservationId]!.sha256);}
@@ -188,10 +188,10 @@ await test('deep visual focus maps crop coordinates across screenshot DPR before
 });
 
 await test('planned Agent checkpoints gate progress, replay rechecks evidence and App changes invalidate the trace',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-planned-agent-')),store=new Store(root);await store.init();const profile=new WrightCorePolicy(),createdAt=new Date().toISOString();
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-planned-agent-')),store=new Store(root);await store.init();const profile=new WrightCorePolicy(),createdAt=new Date().toISOString();
  const plan=TestPlanSchema.parse({id:'planned_agent',requestId:'request',projectId:project.id,project:{appId:project.appId,platform:project.platform},title:'Planned',sourceHash:'b'.repeat(64),createdAt,cases:[{id:'task',title:'Task',goal:'Go',steps:[{id:'agent',title:'Agent',action:{type:'agent',goal:'Complete the task',strategy:'planned',cache:'fallback',maxModelCalls:12,maxDecisions:6}}],checks:[{id:'foreground',kind:'foreground',description:'App',expected:project.appId}]}]});
  class ReviewedDriver extends FakeDriver{override async observe(){return{...observation(),screenshot:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII='};}}
- const run=async(id:string,model:WrightModel,driver=new ReviewedDriver(),selectedPlan=plan)=>({driver,report:await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver),model,environmentSignature:'test-host'}).run(RunSpecSchema.parse({id,projectId:project.id,planId:plan.id,caseIds:['task'],deviceId:device.id,appId:project.appId,platform:project.platform,suiteTimeoutMs:30000,caseMaxActions:10,createdAt}),project,selectedPlan)});
+ const run=async(id:string,model:WrightModel,driver=new ReviewedDriver(),selectedPlan=plan)=>({driver,report:await new RunCoordinator(store,profile,{deviceAllocator:new FakeDevices(driver),model,environmentSignature:'a'.repeat(64)}).run(RunSpecSchema.parse({id,projectId:project.id,planId:plan.id,caseIds:['task'],deviceId:device.id,appId:project.appId,platform:project.platform,suiteTimeoutMs:30000,caseMaxActions:10,createdAt}),project,selectedPlan)});
  let planned=0,acted=0,reviewed=0,pass=true,unresolved=false;const goals:string[]=[];
  const model:WrightModel={plan:async()=>[],planTask:async()=>{planned++;return{subgoals:[{id:'one',goal:'First goal',successCriteria:'First state'},{id:'two',goal:'Second goal',successCriteria:'Second state'}],unresolved:unresolved?['Missing account']:[]};},decide:async input=>{goals.push(input.goal);return ++acted%2===1?{status:'action',rationale:'Go',action:{type:'tap',selector:{resourceId:'go'},timeoutMs:1000}}:{status:'done',summary:'Observed'};},review:async input=>{reviewed++;return{observationId:input.observation.id,verdict:pass?'passed':'inconclusive',reason:'Fixture review',evidence:'Fixture only'};}};
  // Two identical mutations on an unchanged fixture are explicitly allowed for this
@@ -210,7 +210,7 @@ await test('planned Agent checkpoints gate progress, replay rechecks evidence an
 });
 
 await test('Agent refuses repeated mutation on an unchanged observation',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-agent-repeat-')),store=new Store(root);await store.init();const createdAt=new Date().toISOString(),driver=new FakeDriver();
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-agent-repeat-')),store=new Store(root);await store.init();const createdAt=new Date().toISOString(),driver=new FakeDriver();
  const model:WrightModel={plan:async()=>[],decide:async()=>({status:'action',rationale:'Repeat',action:{type:'tap',selector:{resourceId:'go'},timeoutMs:1000}})};
  const plan=TestPlanSchema.parse({id:'repeat_plan',requestId:'request',projectId:project.id,project:{appId:project.appId,platform:project.platform},title:'Repeat',sourceHash:'c'.repeat(64),createdAt,cases:[{id:'task',title:'Task',goal:'Go',steps:[{id:'agent',title:'Agent',action:{type:'agent',goal:'Go',cache:'off',maxDecisions:8}}],checks:[{id:'foreground',kind:'foreground',description:'App',expected:project.appId}]}]});
  try{const report=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:new FakeDevices(driver),model}).run(RunSpecSchema.parse({id:'repeat_run',projectId:project.id,planId:plan.id,caseIds:['task'],deviceId:device.id,appId:project.appId,platform:project.platform,suiteTimeoutMs:30000,caseMaxActions:10,createdAt}),project,plan);assert.notEqual(report.verdict,'passed');assert.equal(driver.actions.length,1);assert.ok((await store.events(report.attemptId)).some(event=>event.type==='agent_action_rejected'));}
@@ -242,7 +242,7 @@ await test('declared visual text survives every transport and Qwen Chat settings
   assert.match(sent.body.messages[1].content[1].image_url.url,/^data:image\/png;base64,/);assert.equal(qwen.telemetry()?.inputTokens,3);
   text=JSON.stringify({observationId:observed.id,verdict:'passed',reason:'Visible fixture only',evidence:'Fixture target'});
   const chat=new ConfiguredModelProvider(config('openai-chat',undefined),new WrightCorePolicy(),()=> 'fixture-key');await chat.review({project,expectation:'Fixture target',observation:observed});
-  assert.equal(requests.at(-1)!.body.response_format.json_schema.name,'vela_observation_review');assert.equal(requests.at(-1)!.body.response_format.json_schema.strict,true);
+  assert.equal(requests.at(-1)!.body.response_format.json_schema.name,'vilox_observation_review');assert.equal(requests.at(-1)!.body.response_format.json_schema.strict,true);
   incomplete=true;await assert.rejects(qwen.locate({project,instruction:'Target',stage:'precise',observation:observed}),/incomplete/);incomplete=false;
   failure=true;const before=requests.length;await assert.rejects(qwen.locate({project,instruction:'Target',stage:'precise',observation:observed}),/429/);assert.equal(requests.length,before+1);assert.equal(qwen.telemetry()?.usageStatus,'unavailable');
  }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
@@ -270,7 +270,7 @@ await test('model diagnostics retain status and retry metadata without persistin
  const secret='synthetic-secret-key',prompt='private-fixture-prompt';let calls=0,status=429,body=JSON.stringify({error:{type:'rate_limit_error',code:'rate_limit_exceeded',message:secret+' '+prompt}}),retry='7';
  const server=createServer(async(request,response)=>{for await(const _ of request){}calls++;response.writeHead(status,{'Content-Type':'application/json','Retry-After':retry});response.end(body);});
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('address');
- const request={instructions:prompt,content:[{type:'input_text' as const,text:prompt}],maxOutputTokens:32},root=await mkdtemp(path.join(os.tmpdir(),'vela-model-errors-')),store=new Store(root);await store.init();
+ const request={instructions:prompt,content:[{type:'input_text' as const,text:prompt}],maxOutputTokens:32},root=await mkdtemp(path.join(os.tmpdir(),'vilox-model-errors-')),store=new Store(root);await store.init();
  try{
   for(const provider of ['openai','openai-chat','anthropic','gemini']){
    const transport=createModelTransport({provider,model:'fixture',baseUrl:`http://127.0.0.1:${address.port}/v1`,apiKeyEnv:'FIXTURE_KEY',maxOutputTokens:32},()=>secret),before=calls;
@@ -295,27 +295,27 @@ await test('model diagnostics retain status and retry metadata without persistin
 
 await test('model roles route independently and the reviewer receives no execution history',async()=>{
  const {modelProvider}=await import('../model.js'),requests:any[]=[];let actorResponse:unknown={status:'done',summary:'Done'};const server=createServer(async(request,response)=>{let raw='';for await(const chunk of request)raw+=chunk;const body=JSON.parse(raw);requests.push(body);const payload=body.model==='planner'?{subgoals:[{id:'one',goal:'Go',successCriteria:'Done is visible'}],unresolved:[]}:body.model==='reviewer'?{observationId:'role_obs',verdict:'passed',reason:'Visible',evidence:'Done'}:body.model==='insight'?{value:{label:'Ready',count:1}}:actorResponse;response.setHeader('Content-Type','application/json');response.end(JSON.stringify({id:'response',object:'response',status:'completed',output:[{type:'message',id:'message',role:'assistant',status:'completed',content:[{type:'output_text',text:JSON.stringify(payload),annotations:[]}]}]}));});
- await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('address');const old=process.env.VELA_ROLE_TEST_KEY;process.env.VELA_ROLE_TEST_KEY='local-fixture';
- try{const config=(model:string)=>({provider:'openai',model,apiKeyEnv:'VELA_ROLE_TEST_KEY',baseUrl:`http://127.0.0.1:${address.port}/v1`});const configured=ProjectSchema.parse({...project,modelRoles:{planner:config('planner'),actor:config('actor'),reviewer:config('reviewer'),insight:config('insight')}}),model=modelProvider(configured,new WrightCorePolicy())!;
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('address');const old=process.env.VILOX_ROLE_TEST_KEY;process.env.VILOX_ROLE_TEST_KEY='local-fixture';
+ try{const config=(model:string)=>({provider:'openai',model,apiKeyEnv:'VILOX_ROLE_TEST_KEY',baseUrl:`http://127.0.0.1:${address.port}/v1`});const configured=ProjectSchema.parse({...project,modelRoles:{planner:config('planner'),actor:config('actor'),reviewer:config('reviewer'),insight:config('insight')}}),model=modelProvider(configured,new WrightCorePolicy())!;
   const observed={...modelObservation(observation()),id:'role_obs'},input={project:configured,goal:'Go',constraints:[],history:[{action:{type:'back'},outcome:'completed' as const}],observation:observed,profileInstructions:[]};
   await model.planTask!(input);await model.decide({...input,remainingDecisions:2,remainingActions:1});await model.review!({project,expectation:'Done',observation:observed});const insight=await model.query!({project,instruction:'Read the label and count',schema:{type:'object',properties:{label:{type:'string'},count:{type:'number'}},required:['label','count'],additionalProperties:false},observation:observed});const timeline=await model.queryTimeline!({project,instruction:'Read the label and count over time',schema:{type:'object',properties:{label:{type:'string'},count:{type:'number'}},required:['label','count'],additionalProperties:false},observation:observed,timeline:{source:'fixture',mode:'continuous',startedAt:new Date(0).toISOString(),endedAt:new Date(1).toISOString(),startObservationId:'start',endObservationId:'end',frames:[{sequence:1,receivedAt:new Date(0).toISOString(),mimeType:'image/png',imageHash:'one',screenshot:Buffer.from('one').toString('base64')},{sequence:2,receivedAt:new Date(1).toISOString(),mimeType:'image/png',imageHash:'two',screenshot:Buffer.from('two').toString('base64')}]}});
   assert.deepEqual(insight,{label:'Ready',count:1});assert.deepEqual(timeline,{label:'Ready',count:1});assert.deepEqual(requests.map(body=>body.model),['planner','actor','reviewer','insight','insight']);assert.equal('history' in JSON.parse(requests[2].input.find((entry:any)=>entry.role==='user').content[0].text),false);assert.equal('history' in JSON.parse(requests[3].input.find((entry:any)=>entry.role==='user').content[0].text),false);assert.match(requests[3].instructions,/only top-level key is value/);assert.equal(model.identities!.reviewer!.model,'reviewer');assert.equal(model.identities!.insight!.model,'insight');
   const responseSchema=(body:any)=>JSON.parse(body.instructions.match(/\{.*\}$/s)![0]);
-  assert.equal(responseSchema(requests[3]).properties.value.$id,'https://vela.invalid/schema/observation-query-value');
+  assert.equal(responseSchema(requests[3]).properties.value.$id,'https://vilox.invalid/schema/observation-query-value');
   assert.equal(responseSchema(requests[1]).oneOf.some((branch:any)=>branch.properties?.status?.const==='tool'),false);
   const tools=[{name:'submit_form',description:'Submit the visible form',effect:'device' as const,parameters:{type:'object'},result:{type:'object'}}];
   actorResponse={status:'tool',name:'submit_form',input:{},rationale:'Use the registered action'};
   assert.equal((await model.decide({...input,tools,remainingDecisions:2,remainingActions:1})).status,'tool');
   assert.deepEqual(responseSchema(requests.at(-1)).oneOf.find((branch:any)=>branch.properties?.status?.const==='tool').properties.name.enum,['submit_form']);
   await assert.rejects(model.decide({...input,remainingDecisions:2,remainingActions:1}),/decision contract/);
-  const recursiveSchema={$id:'https://vela.invalid/schema/custom-node',type:'object',properties:{label:{type:'string'},children:{type:'array',items:{$ref:'#'}}},required:['label','children'],additionalProperties:false};
+  const recursiveSchema={$id:'https://vilox.invalid/schema/custom-node',type:'object',properties:{label:{type:'string'},children:{type:'array',items:{$ref:'#'}}},required:['label','children'],additionalProperties:false};
   await model.query!({project,instruction:'Read visible nested labels',schema:recursiveSchema,observation:observed});
   assert.deepEqual(responseSchema(requests.at(-1)).properties.value,recursiveSchema,'Local recursive references retain their original schema resource root');
- }finally{if(old===undefined)delete process.env.VELA_ROLE_TEST_KEY;else process.env.VELA_ROLE_TEST_KEY=old;server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
+ }finally{if(old===undefined)delete process.env.VILOX_ROLE_TEST_KEY;else process.env.VILOX_ROLE_TEST_KEY=old;server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
 });
 
 await test('interactive exploration shares the no-progress mutation guard with authored Agent steps',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-explore-repeat-')),store=new Store(root);await store.init();const driver=new FakeDriver(),model:WrightModel={plan:async()=>[],decide:async()=>({status:'action',rationale:'Repeat',action:{type:'tap',selector:{resourceId:'go'},timeoutMs:1000}})};
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-explore-repeat-')),store=new Store(root);await store.init();const driver=new FakeDriver(),model:WrightModel={plan:async()=>[],decide:async()=>({status:'action',rationale:'Repeat',action:{type:'tap',selector:{resourceId:'go'},timeoutMs:1000}})};
  try{const trace=await new ExplorationCoordinator(store,new WrightCorePolicy(),model,{deviceAllocator:new FakeDevices(driver)}).explore({projectId:project.id,deviceId:device.id,goal:'Make progress',maxDecisions:5},project);assert.equal(trace.status,'blocked');assert.match(trace.reason!,/no observed progress/);assert.equal(driver.actions.length,1);assert.equal(trace.cleanup.status,'complete');}
  finally{store.close();await rm(root,{recursive:true,force:true});}
 });

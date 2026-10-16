@@ -7,15 +7,15 @@ import { BUILD_ID, BUNDLE_ID } from './BuildIdentity';
 
 /** First-party, read-only screen source. No input, permissions or system settings. */
 export default function captureTest(): void {
- describe('VelaScreen', () => {
+ describe('ViloxScreen', () => {
   it('serve', 0, async () => {
    const delegator = abilityDelegatorRegistry.getAbilityDelegator();
    const args = abilityDelegatorRegistry.getArguments().parameters;
-   const reference = args['-s velaRef'];
+   const reference = args['-s viloxRef'];
    const token = args['-s token'];
    const limit = Number(args['-s maxFrames'] || '10000');
    if (!/^[a-f0-9]{32}$/.test(reference) || !/^[a-f0-9]{64}$/.test(token) || !Number.isInteger(limit) || limit < 1 || limit > 10000) {
-    throw new Error('Invalid Vela capture request');
+    throw new Error('Invalid Vilox capture request');
    }
    const driver = Driver.create();
    if (!driver) { throw new Error('Official TestKit Driver did not initialize'); }
@@ -24,7 +24,7 @@ export default function captureTest(): void {
    }
    const server = socket.constructTCPSocketServerInstance();
    const clients: socket.TCPSocketConnection[] = [];
-   const file = delegator.getAppContext().cacheDir + '/vela-screen-' + reference + '.png';
+   const file = delegator.getAppContext().cacheDir + '/vilox-screen-' + reference + '.png';
    let finish: () => void = () => {};
    const done = new Promise<void>((resolve: () => void) => { finish = resolve; });
    let active = false;
@@ -64,7 +64,7 @@ export default function captureTest(): void {
      verified = true; active = true; received = ''; clearTimeout(authTimer); clearTimeout(readyTimer);
      capture = (async () => {
       try {
-       await client.send({data:'VELA_SCREEN_1\n'});
+       await client.send({data:'VILOX_SCREEN_1\n'});
        while (!stopping && frames < limit) {
         // Bind the request before native acquisition. An in-flight older frame
         // cannot satisfy a request that arrived during its capture.
@@ -94,7 +94,7 @@ export default function captureTest(): void {
        if (!stopping) {
         const nativeError = error as BusinessError;
         failure = 'Native capture failed';
-        await delegator.print('VELA_SCREEN_FAILED ' + JSON.stringify({reference:reference,stage:stage,code:Number(nativeError.code) || 0,message:String(nativeError.message).slice(0,512)}));
+        await delegator.print('VILOX_SCREEN_FAILED ' + JSON.stringify({reference:reference,stage:stage,code:Number(nativeError.code) || 0,message:String(nativeError.message).slice(0,512)}));
        }
       }
       finally { stopping = true; finish(); }
@@ -104,14 +104,14 @@ export default function captureTest(): void {
    try {
     await server.listen({address:'127.0.0.1',port:0});
     const address = await server.getLocalAddress();
-    await delegator.print('VELA_SCREEN_READY ' + JSON.stringify({reference:reference,port:address.port,buildId:BUILD_ID,bundleId:BUNDLE_ID,protocol:1}));
+    await delegator.print('VILOX_SCREEN_READY ' + JSON.stringify({reference:reference,port:address.port,buildId:BUILD_ID,bundleId:BUNDLE_ID,protocol:1}));
     await done; stopping = true; await capture;
    } finally {
     clearTimeout(timer); clearTimeout(readyTimer); stopping = true;
     await Promise.all(clients.map(async (client: socket.TCPSocketConnection) => { try { await client.close(); } catch (_) {} }));
     await server.close();
     if (fs.accessSync(file)) { fs.unlinkSync(file); }
-    await delegator.print('VELA_SCREEN_CLOSED ' + JSON.stringify({reference:reference,frames:frames,filesRemoved:!fs.accessSync(file)}));
+    await delegator.print('VILOX_SCREEN_CLOSED ' + JSON.stringify({reference:reference,frames:frames,filesRemoved:!fs.accessSync(file)}));
    }
    if (failure) { throw new Error(failure); }
   });

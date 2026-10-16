@@ -1,5 +1,5 @@
 interface Window {
-  velaDesktop?: {
+  viloxDesktop?: {
     chooseDirectory(): Promise<string | null>;
     chooseFile(kind: 'request' | 'source' | 'config'): Promise<string | null>;
   };

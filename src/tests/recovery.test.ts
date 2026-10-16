@@ -6,8 +6,8 @@ import {mkdtemp,rm,readFile,stat,mkdir,symlink,writeFile} from 'node:fs/promises
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
-import {DeviceLock,OwnedNativeProcess,type DeviceAllocator} from '@vela/device/integration';
-import type {Device} from '@vela/device/protocol';
+import {DeviceLock,OwnedNativeProcess,type DeviceAllocator} from '@vilox/device/integration';
+import type {Device} from '@vilox/device/protocol';
 import {Store} from '../store.js';
 import {Service} from '../service.js';
 import {AndroidProxyLease,type ProxyTransport} from '../proxy-lease.js';
@@ -15,8 +15,8 @@ import {recoverDevice,recoveryStatus} from '../recovery.js';
 
 const device:Device={id:'recovery-device',name:'Recovery',platform:'android',kind:'physical',status:'device'};
 await test('abandoned Android capture recovery preserves live launchers and removes only the pinned owned server',async()=>{
- const {AndroidCaptureSession}=await import('@vela/device/integration');
- const reference='12345678-1234-4234-8234-123456789abc',scid='abc123',remote='/data/local/tmp/vela-capture-'+reference+'.jar';
+ const {AndroidCaptureSession}=await import('@vilox/device/integration');
+ const reference='12345678-1234-4234-8234-123456789abc',scid='abc123',remote='/data/local/tmp/vilox-capture-'+reference+'.jar';
  const record={id:reference,deviceId:device.id,sessionId:'session_fixture',ownerPid:123,state:'unresolved',version:'3.3.3',serverHash:'7e70323ba7f259649dd4acce97ac4fefbae8102b2c6d91e2e7be613fd5354be0',remote,scid};
  let mode='both',hash=record.serverHash;const commands:string[][]=[];let saved:any=record;
  const store:any={get:async()=>saved,put:async(_kind:string,_key:string,value:any)=>{saved=structuredClone(value);}};
@@ -50,26 +50,28 @@ class Route implements ProxyTransport {
   }
 }
 async function workspace(){
-  const root=await mkdtemp(path.join(os.tmpdir(),'vela-recovery-')),previous=process.env.VELA_DEVICE_LOCK_ROOT;
-  process.env.VELA_DEVICE_LOCK_ROOT=path.join(root,'machine-locks');const store=new Store(root);await store.init();
-  return{root,store,close:async()=>{store.close();if(previous===undefined)delete process.env.VELA_DEVICE_LOCK_ROOT;else process.env.VELA_DEVICE_LOCK_ROOT=previous;await rm(root,{recursive:true,force:true});}};
+  const root=await mkdtemp(path.join(os.tmpdir(),'vilox-recovery-')),previous=process.env.VILOX_DEVICE_LOCK_ROOT;
+  process.env.VILOX_DEVICE_LOCK_ROOT=path.join(root,'machine-locks');const store=new Store(root);await store.init();
+  return{root,store,close:async()=>{store.close();if(previous===undefined)delete process.env.VILOX_DEVICE_LOCK_ROOT;else process.env.VILOX_DEVICE_LOCK_ROOT=previous;await rm(root,{recursive:true,force:true});}};
 }
 async function killedOwner(root:string,mode:'clean-network'|'clean-network-shared'|'active'|'clean'|'reservation'){
   const source=`
 import {Store} from ${JSON.stringify(pathToFileURL(path.resolve('dist/store.js')).href)};
 import {DeviceLock,DeviceSession,DevicePool} from ${JSON.stringify(pathToFileURL(path.resolve('packages/device/dist/integration.js')).href)};
 import {hostname} from 'node:os';
+import {localMachineIdentity} from ${JSON.stringify(pathToFileURL(path.resolve('dist/local-machine.js')).href)};
+const machineId=await localMachineIdentity();
 const store=new Store(${JSON.stringify(root)});await store.init();const device=${JSON.stringify(device)};
 const allocator={acquisitionScope:'lease-only',list:async()=>[device],open:()=>({device,close:async()=>{}}),acquire:async(store,id,sessionId)=>{const lock=new DeviceLock();await lock.acquire(store,id,sessionId);return ${JSON.stringify(mode)}==='clean'?async()=>{}:()=>lock.release();}};
 const session=${JSON.stringify(mode)}==='reservation'?undefined:await DeviceSession.acquire(allocator,store,device);
 if(${JSON.stringify(mode)}==='reservation')await new DevicePool(allocator).reserve(store,{id:device.id});
 if(['active','clean-network','clean-network-shared'].includes(${JSON.stringify(mode)})){
  await session.addCleanup('network',async()=>{throw new Error('Proxy transport unavailable');},'attempt_recovery');
- if(${JSON.stringify(mode)}!=='clean-network-shared')await store.put('proxy-leases','proxy_recovery',{id:'proxy_recovery',deviceId:device.id,runId:'attempt_recovery',previous:'null',installed:'127.0.0.1:35000',remote:'tcp:35000',target:'tcp:44000',state:'attached',ownerPid:process.pid,ownerHost:hostname()});
+ if(${JSON.stringify(mode)}!=='clean-network-shared')await store.put('proxy-leases','proxy_recovery',{id:'proxy_recovery',deviceId:device.id,runId:'attempt_recovery',previous:'null',installed:'127.0.0.1:35000',remote:'tcp:35000',target:'tcp:44000',state:'attached',ownerPid:process.pid,ownerHost:hostname(),ownerMachineId:machineId});
  const workerId='network_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
  const shared=${JSON.stringify(mode)}==='clean-network-shared';
  await store.put('traffic-cleanup','attempt_recovery',{id:'attempt_recovery',deviceId:device.id,ownerPid:process.pid,workerId,...(shared?{shared:true,clientIp:'192.168.1.7'}:{})});
- await store.put('network-workers',workerId,{id:workerId,ownerPid:process.pid,ownerHost:hostname(),...(shared?{}:{deviceId:device.id}),state:${JSON.stringify(['clean-network','clean-network-shared'].includes(mode)?'closed':'starting')},token:'b'.repeat(64),process:workerId+'_network'});
+ await store.put('network-workers',workerId,{id:workerId,ownerPid:process.pid,ownerHost:hostname(),ownerMachineId:machineId,...(shared?{}:{deviceId:device.id}),state:${JSON.stringify(['clean-network','clean-network-shared'].includes(mode)?'closed':'starting')},token:'b'.repeat(64),process:workerId+'_network'});
  await store.put('native-processes',workerId+'_network',{id:workerId+'_network',ownerPid:process.pid,sessionId:workerId,...(shared?{}:{deviceId:device.id}),state:'starting'});
 }
 if(${JSON.stringify(mode)}!=='active')try{await session?.close();}catch{}
@@ -161,7 +163,7 @@ await test('native process ownership is durable before spawn and close is confir
     await once(owned.child.stdout!,'data');
     try{assert.equal((await f.store.get<any>('native-processes',scope.sessionId+'_test_child')).pid,owned.child.pid);await owned.stop('SIGTERM',20);assert.equal(owned.child.signalCode,'SIGKILL');assert.equal((await f.store.get<any>('native-processes',scope.sessionId+'_test_child')).state,'closed');}
     finally{await owned.stop();}
-    await assert.rejects(OwnedNativeProcess.start('/vela/nonexistent/native-tool',[],{stdio:'ignore'},scope,'missing'));
+    await assert.rejects(OwnedNativeProcess.start('/vilox/nonexistent/native-tool',[],{stdio:'ignore'},scope,'missing'));
     assert.equal((await f.store.get<any>('native-processes',scope.sessionId+'_missing')).state,'closed');
   }finally{await f.close();}
 });
@@ -213,7 +215,7 @@ const store=new Store(${JSON.stringify(f.root)});await store.init();const device
 const allocator={acquisitionScope:'lease-only',list:async()=>[device],open:()=>({device,close:async()=>{}}),acquire:async(s,id,sessionId)=>{const lock=new DeviceLock();await lock.acquire(s,id,sessionId);return()=>lock.release();}};
 const session=await DeviceSession.acquire(allocator,store,device),work=await createIosWdaWorkspace({store,sessionId:session.id,deviceId:device.id}),reference=session.id+'_wda_runner';
 await store.put('native-processes',reference,{id:reference,ownerPid:process.pid,sessionId:session.id,deviceId:device.id,state:'closed'});
-await store.put('native-drivers',session.id,{id:session.id,ownerPid:process.pid,deviceId:device.id,kind:'wda',state:'starting',work,remoteStopped:true,url:'http://127.0.0.1:1',token:'a'.repeat(72),processes:[reference]});
+await store.put('native-drivers',session.id,{id:session.id,ownerPid:process.pid,deviceId:device.id,kind:'wda',state:'starting',work,remoteStopped:true,remoteStopProof:'authenticated-shutdown',url:'http://127.0.0.1:1',token:'a'.repeat(72),processes:[reference]});
 store.close();process.exit(0);
 `;
   const child=spawn(process.execPath,['--input-type=module','-e',source],{env:{...process.env},stdio:['ignore','ignore','pipe']});let errors='';child.stderr!.on('data',part=>{errors+=part;});const [code]=await once(child,'exit');assert.equal(code,0,errors);
@@ -234,8 +236,8 @@ store.close();process.exit(0);
 });
 
 await test('simulator runner recovery requires matching launch identity and a complete native inventory',async()=>{
- const {iosSimulatorRunnerStopped}=await import('@vela/device/integration');
- const deviceId='C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',bundleId='dev.vela.runner.xctrunner',configuration={target:{TestBundlePath:'/product/runner.xctest',TestHostPath:'/product/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app',EnvironmentVariables:{VELA_WDA_TOKEN:'fixture-token',USE_PORT:'9101',USE_IP:'127.0.0.1'}}};let nativeReads=0,inventory='PID\tStatus\tLabel\n1\t0\tcom.apple.init\n';
+ const {iosSimulatorRunnerStopped}=await import('@vilox/device/integration');
+ const deviceId='C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4',bundleId='dev.vilox.runner.xctrunner',configuration={target:{TestBundlePath:'/product/runner.xctest',TestHostPath:'/product/Debug-iphonesimulator/WebDriverAgentRunner-Runner.app',EnvironmentVariables:{VILOX_WDA_TOKEN:'fixture-token',USE_PORT:'9101',USE_IP:'127.0.0.1'}}};let nativeReads=0,inventory='PID\tStatus\tLabel\n1\t0\tcom.apple.init\n';
  const read=async(file:string,args:string[])=>{if(file==='xcrun'){nativeReads++;assert.deepEqual(args,['simctl','spawn',deviceId,'launchctl','list']);return inventory;}return JSON.stringify(args.at(-1)==='/work/run.xctestrun'?configuration:{CFBundleIdentifier:bundleId});};
  assert.equal((await iosSimulatorRunnerStopped(deviceId,'/work/run.xctestrun','fixture-token','9101',read)).stopped,true);
  inventory+='82\t0\tUIKitApplication:'+bundleId+'[owned]\n';assert.equal((await iosSimulatorRunnerStopped(deviceId,'/work/run.xctestrun','fixture-token','9101',read)).stopped,false);
@@ -267,12 +269,12 @@ if(mode==='forward'){
  session.driver.rawAdb=async args=>{const file=store.file('forward.json');if(args[0]!=='forward')throw Error('unexpected native command');if(args[1]==='--list'){try{const row=JSON.parse(await readFile(file,'utf8'));return Buffer.from(row?device.id+' '+row.local+' '+row.remote+'\\n':'');}catch(error){if(error.code==='ENOENT')return Buffer.alloc(0);throw error;}}if(args[1]==='--no-rebind'){await writeFile(file,JSON.stringify({local:args[2],remote:args[3]}));return Buffer.alloc(0);}throw Error('Unexpected recovery during host run');};
  await session.trackedDriver.adb(['forward','tcp:0','localabstract:fixture']);
 }else if(mode==='artifacts'){
- const raw={attributes:{bounds:'[0,0][100,100]'},children:[{attributes:{bounds:'[0,0][100,100]',bundleName:'dev.vela.demo',focused:'true',hashcode:'window'}}]};
+ const raw={attributes:{bounds:'[0,0][100,100]'},children:[{attributes:{bounds:'[0,0][100,100]',bundleName:'dev.vilox.demo',focused:'true',hashcode:'window'}}]};
  const capture=new HarmonyArtifactCapture(device.id,{shell:async()=>'',receive:async(_serial,args)=>{await writeFile(args[3],JSON.stringify(raw));return'';}},session.driver.ownership);
  session.driver.control={source:'harmony-uitest-cli',ready:async()=>{},tree:async()=>JSON.parse((await capture.capture('json')).toString()),close:()=>capture.close()};
  await session.trackedDriver.foreground();
 }else if(mode!=='idle'&&mode!=='custom'){
- session.driver.foreground=mode==='active'?async()=>new Promise(()=>{}):mode==='uncertain'?async()=>{throw Error('native reply lost');}:async()=>({appId:'dev.vela.demo'});
+ session.driver.foreground=mode==='active'?async()=>new Promise(()=>{}):mode==='uncertain'?async()=>{throw Error('native reply lost');}:async()=>({appId:'dev.vilox.demo'});
  const operation=session.trackedDriver.foreground();if(mode==='active'){void operation.catch(()=>{});while(!(await store.get('native-drivers',session.id)).active.length)await new Promise(resolve=>setTimeout(resolve,2));}else try{await operation;}catch{}
 }
 console.log('ready');setInterval(()=>{},1000);`;
@@ -308,12 +310,12 @@ await test('default Android cold recovery closes only its session-bound forward 
 
 
 await test('Harmony cold artifact cleanup verifies its precise paths, retries bridge failure, then releases the proven idle driver',async()=>{
- const {HarmonyArtifactCapture}=await import('@vela/device/integration'),f=await workspace();try{
+ const {HarmonyArtifactCapture}=await import('@vilox/device/integration'),f=await workspace();try{
   const selected=await departedLocalDriver(f.root,'harmony','artifacts'),owner=(await recoveryStatus(f.store)).devices[0]!,journal=await f.store.get<any>('native-drivers',owner.sessionId!),child=journal.children[0];assert.ok(child.name.startsWith('harmony-artifacts:'));
   const record=await f.store.get<any>('harmony-artifacts',child.reference),scope={store:f.store,sessionId:owner.sessionId!,deviceId:selected.id},calls:string[][]=[];let fail=true;
-  const shell=async(_serial:string,args:string[])=>{calls.push(args);if(fail)throw Error('Bridge unavailable');return args[0]==='rm'?'':'VELA_ARTIFACTS_ABSENT';};
+  const shell=async(_serial:string,args:string[])=>{calls.push(args);if(fail)throw Error('Bridge unavailable');return args[0]==='rm'?'':'VILOX_ARTIFACTS_ABSENT';};
   await assert.rejects(HarmonyArtifactCapture.restoreAbandoned(selected.id,child.reference,scope,owner.ownerPid!,shell),/Bridge unavailable/);assert.equal((await f.store.get<any>('harmony-artifacts',child.reference)).state,'open');fail=false;
-  assert.equal(await HarmonyArtifactCapture.restoreAbandoned(selected.id,child.reference,scope,owner.ownerPid!,shell),true);assert.deepEqual(calls[1],['rm','-f','/data/local/tmp/vela-'+record.id+'.json','/data/local/tmp/vela-'+record.id+'.png']);await assert.rejects(readFile(path.join(record.localDirectory,'capture.json')),{code:'ENOENT'});
+  assert.equal(await HarmonyArtifactCapture.restoreAbandoned(selected.id,child.reference,scope,owner.ownerPid!,shell),true);assert.deepEqual(calls[1],['rm','-f','/data/local/tmp/vilox-'+record.id+'.json','/data/local/tmp/vilox-'+record.id+'.png']);await assert.rejects(readFile(path.join(record.localDirectory,'capture.json')),{code:'ENOENT'});
   const result=await recoverDevice(f.store,{...allocator,list:async()=>[selected]},owner.id);assert.equal(result.released,true);assert.equal((await f.store.get<any>('native-drivers',owner.sessionId!)).state,'closed');
  }finally{await f.close();}
 });

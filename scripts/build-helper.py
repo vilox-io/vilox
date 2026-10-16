@@ -2,7 +2,7 @@
 """Build a minimal Android APK using installed SDK tools; no Gradle downloads."""
 import os, pathlib, subprocess, zipfile, hashlib, json, argparse, re
 parser=argparse.ArgumentParser()
-parser.add_argument("--demo", action="store_true", help="Build the standalone Vela Demo without device permissions")
+parser.add_argument("--demo", action="store_true", help="Build the standalone Vilox Demo without device permissions")
 parser.add_argument("--release", action="store_true", help="Use an existing publisher key; never create a release key")
 parser.add_argument("--keystore", type=pathlib.Path)
 parser.add_argument("--key-alias")
@@ -10,8 +10,8 @@ options=parser.parse_args();is_demo=options.demo
 if options.release:
  if not options.keystore or not options.keystore.is_file() or not options.key_alias:
   parser.error('Release signing requires --keystore FILE --key-alias ALIAS')
- if not os.environ.get('VELA_ANDROID_STORE_PASSWORD') or not os.environ.get('VELA_ANDROID_KEY_PASSWORD'):
-  parser.error('Release signing requires VELA_ANDROID_STORE_PASSWORD and VELA_ANDROID_KEY_PASSWORD in the environment')
+ if not os.environ.get('VILOX_ANDROID_STORE_PASSWORD') or not os.environ.get('VILOX_ANDROID_KEY_PASSWORD'):
+  parser.error('Release signing requires VILOX_ANDROID_STORE_PASSWORD and VILOX_ANDROID_KEY_PASSWORD in the environment')
 elif options.keystore or options.key_alias:
  parser.error('--keystore and --key-alias require --release')
 root=pathlib.Path(__file__).resolve().parents[1]
@@ -32,13 +32,13 @@ with zipfile.ZipFile(out/'base.apk','a') as z:
  entry=zipfile.ZipInfo('classes.dex',date_time=(1980,1,1,0,0,0))
  z.writestr(entry,(out/'classes.dex').read_bytes())
 run([bt/'zipalign','-f','4',out/'base.apk',out/'aligned.apk'])
-key=options.keystore.resolve() if options.release else out/'vela-development.keystore'
+key=options.keystore.resolve() if options.release else out/'vilox-development.keystore'
 if not options.release and not key.exists():
- run([java/'bin/keytool','-genkeypair','-keystore',key,'-storepass','android','-keypass','android','-alias','vela-development','-keyalg','RSA','-keysize','2048','-validity','3650','-dname','CN=Vela Development'])
+ run([java/'bin/keytool','-genkeypair','-keystore',key,'-storepass','android','-keypass','android','-alias','vilox-development','-keyalg','RSA','-keysize','2048','-validity','3650','-dname','CN=Vilox Development'])
  key.chmod(0o600)
 # Public development signing password, never a user's credential.
-bin_dir=root/'bin';bin_dir.mkdir(exist_ok=True);stem='vela-demo' if is_demo else 'vela-helper';apk=bin_dir/(stem+'.apk')
-run([bt/'apksigner','sign','--ks',key,'--ks-key-alias',options.key_alias if options.release else 'vela-development','--ks-pass','env:VELA_ANDROID_STORE_PASSWORD' if options.release else 'pass:android','--key-pass','env:VELA_ANDROID_KEY_PASSWORD' if options.release else 'pass:android','--out',apk,out/'aligned.apk'])
+bin_dir=root/'bin';bin_dir.mkdir(exist_ok=True);stem='vilox-demo' if is_demo else 'vilox-helper';apk=bin_dir/(stem+'.apk')
+run([bt/'apksigner','sign','--ks',key,'--ks-key-alias',options.key_alias if options.release else 'vilox-development','--ks-pass','env:VILOX_ANDROID_STORE_PASSWORD' if options.release else 'pass:android','--key-pass','env:VILOX_ANDROID_KEY_PASSWORD' if options.release else 'pass:android','--out',apk,out/'aligned.apk'])
 run([bt/'apksigner','verify',apk])
 certificate_output=subprocess.check_output([str(bt/'apksigner'),'verify','--print-certs',str(apk)],text=True)
 certificate_hash=re.search(r'Signer #1 certificate SHA-256 digest: ([a-fA-F0-9]{64})',certificate_output)
@@ -46,13 +46,13 @@ if not certificate_hash:raise RuntimeError('Cannot verify Android signing certif
 helper_sources=sorted(source.rglob('*'))+([] if is_demo else sorted((root/'agents/android').rglob('*')))
 collector_revision=None
 if not is_demo:
- revisions=re.findall(r'\bCOLLECTOR_REVISION\s*=\s*(\d+)\s*;', (source/'src/dev/vela/helper/TreeService.java').read_text())
+ revisions=re.findall(r'\bCOLLECTOR_REVISION\s*=\s*(\d+)\s*;', (source/'src/dev/vilox/helper/TreeService.java').read_text())
  if len(revisions)!=1:raise RuntimeError('Expected exactly one TreeService collector revision constant')
  collector_revision=int(revisions[0])
 manifest=(source/'AndroidManifest.xml').read_text()
 native_version=re.search(r'android:versionName="([^"]+)"',manifest).group(1)
 version_code=int(re.search(r'android:versionCode="(\d+)"',manifest).group(1))
-record={'package':'dev.vela.demo' if is_demo else 'dev.vela.helper','version':native_version,'versionCode':version_code,'protocol':1,'collectorRevision':collector_revision,'sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),'bytes':apk.stat().st_size,'signing':'release' if options.release else 'development, not release-distribution signing','signerSha256':certificate_hash.group(1).lower(),'sourceFiles':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in helper_sources if p.is_file() and 'build' not in p.relative_to(root).parts}}
+record={'package':'dev.vilox.demo' if is_demo else 'dev.vilox.helper','version':native_version,'versionCode':version_code,'protocol':1,'collectorRevision':collector_revision,'sha256':hashlib.sha256(apk.read_bytes()).hexdigest(),'bytes':apk.stat().st_size,'signing':'release' if options.release else 'development, not release-distribution signing','signerSha256':certificate_hash.group(1).lower(),'sourceFiles':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in helper_sources if p.is_file() and 'build' not in p.relative_to(root).parts}}
 if is_demo:
  record.pop('protocol');record.pop('collectorRevision')
 (bin_dir/(stem+'.json')).write_text(json.dumps(record,indent=2)+'\n')

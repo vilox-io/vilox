@@ -5,7 +5,7 @@ import {chmod,copyFile,mkdir,mkdtemp,readFile,readdir,realpath,rm,writeFile} fro
 import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
-import {id,type ArtifactStore,type Project} from '@vela/wright';
+import {id,type ArtifactStore,type Project} from '@vilox/wright';
 
 const exec=promisify(execFile);
 const entries=[
@@ -36,7 +36,7 @@ export async function importLocalBapis(store:ArtifactStore,project:Project,creat
  if(await realpath(await command('git',['-C',sourceRoot,'rev-parse','--show-toplevel']))!==sourceRoot)throw new Error('Select the root of the bapis source repository');
  if(await command('git',['-C',sourceRoot,'status','--porcelain']))throw new Error('bapis source must be clean before freezing');
  const commit=await command('git',['-C',sourceRoot,'rev-parse','HEAD']);
- const temporary=await mkdtemp(path.join(os.tmpdir(),'vela-bapis-'));
+ const temporary=await mkdtemp(path.join(os.tmpdir(),'vilox-bapis-'));
  let worker:SchemaWorker|undefined,snapshot:Record<string,unknown>|undefined,failure:unknown;
  try{
   // Compile an immutable Git export, including transitive imports, rather than
@@ -48,10 +48,10 @@ export async function importLocalBapis(store:ArtifactStore,project:Project,creat
   await validateSources(source);
   const generated=path.join(temporary,'view-ad.pb');
   const manifest=path.join(temporary,'sources.json');
-  await writeFile(manifest,JSON.stringify({format:'vela-proto-source',roots:[source,path.join(source,'third_party')],files:entries}),{mode:0o600});
+  await writeFile(manifest,JSON.stringify({format:'vilox-proto-source',roots:[source,path.join(source,'third_party')],files:entries}),{mode:0o600});
   worker=createWorker();await worker.start();
   const compiled=await worker.call<{exported:boolean;hash:string}>('/schema/export',{path:manifest,destination:generated});
-  if(!compiled.exported||!compiled.hash)throw new Error('Vela could not compile the selected bapis source');
+  if(!compiled.exported||!compiled.hash)throw new Error('Vilox could not compile the selected bapis source');
   const bytes=await readFile(generated);
   if(!bytes.length||bytes.length>128<<20)throw new Error('Descriptor is empty or exceeds the size limit');
   const fileSha256=createHash('sha256').update(bytes).digest('hex');
@@ -62,8 +62,8 @@ export async function importLocalBapis(store:ArtifactStore,project:Project,creat
   }
   await chmod(selected,0o600);
   const validated=await worker.call<{loaded:boolean;hash:string}>('/schema',{path:selected});
-  if(!validated.loaded||validated.hash!==compiled.hash||validated.hash!==fileSha256)throw new Error('Vela could not load the descriptor');
-  snapshot={source:'local-bapis',sourceRoot,bapisCommit:commit,compiler:'vela-network/protocompile',files:entries,path:selected,hash:validated.hash,fileSha256,selectedAt:new Date().toISOString()};
+  if(!validated.loaded||validated.hash!==compiled.hash||validated.hash!==fileSha256)throw new Error('Vilox could not load the descriptor');
+  snapshot={source:'local-bapis',sourceRoot,bapisCommit:commit,compiler:'vilox-network/protocompile',files:entries,path:selected,hash:validated.hash,fileSha256,selectedAt:new Date().toISOString()};
   await store.put('schemas',id('snapshot'),snapshot,true);
   project.schemaPath=selected;
   project.schemaSnapshot={reference:'git:'+commit,hash:validated.hash,moduleCommits:{bapis:commit},failedModules:{}};

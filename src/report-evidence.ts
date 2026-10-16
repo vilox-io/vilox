@@ -1,4 +1,4 @@
-import {z} from '@vela/wright';
+import {z} from '@vilox/wright';
 import {ArtifactPathSchema} from './artifact-path.js';
 
 export const EvidenceHashSchema=z.string().regex(/^[a-f0-9]{64}$/);

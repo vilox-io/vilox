@@ -53,7 +53,7 @@ func LoadSchema(name string) (*Registry, error) {
 			if err = json.Unmarshal(b, &spec); err != nil {
 				return nil, err
 			}
-			if spec.Format != "vela-proto-source" || len(spec.Roots) == 0 || len(spec.Files) == 0 {
+			if spec.Format != "vilox-proto-source" || len(spec.Roots) == 0 || len(spec.Files) == 0 {
 				return nil, fmt.Errorf("invalid proto source manifest")
 			}
 			roots = spec.Roots
@@ -91,11 +91,31 @@ func LoadSchema(name string) (*Registry, error) {
 			return nil, err
 		}
 	}
-	files, err := protodesc.NewFiles(&set)
+	return registryFromSet(&set)
+}
+
+// LoadCompiledDescriptor never compiles source. The offline caller owns and
+// verifies these frozen bytes; live LoadSchema uses the same registry constructor.
+func LoadCompiledDescriptor(data []byte) (*Registry, error) {
+	if len(data) == 0 || len(data) > 128<<20 {
+		return nil, fmt.Errorf("compiled descriptor is empty or exceeds limit")
+	}
+	var set descriptorpb.FileDescriptorSet
+	if err := proto.Unmarshal(data, &set); err != nil {
+		return nil, err
+	}
+	if len(set.File) == 0 {
+		return nil, fmt.Errorf("compiled descriptor graph is empty")
+	}
+	return registryFromSet(&set)
+}
+
+func registryFromSet(set *descriptorpb.FileDescriptorSet) (*Registry, error) {
+	files, err := protodesc.NewFiles(set)
 	if err != nil {
 		return nil, err
 	}
-	encoded, err := (proto.MarshalOptions{Deterministic: true}).Marshal(&set)
+	encoded, err := (proto.MarshalOptions{Deterministic: true}).Marshal(set)
 	if err != nil {
 		return nil, err
 	}

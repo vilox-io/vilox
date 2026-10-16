@@ -227,7 +227,7 @@ func TestFailedUpstreamRoundTripReleasesInflight(t *testing.T) {
 	}
 }
 
-func TestIdenticalSchemaLoadDoesNotMutateInflightRegistry(t *testing.T) {
+func TestSchemaChangesKeepExistingRequestRegistrySnapshots(t *testing.T) {
 	s, _ := testService(t)
 	file := filepath.Join(t.TempDir(), "same.proto")
 	source := `syntax="proto3";package same;message Msg{string value=1;}service Service{rpc Get(Msg)returns(Msg);}`
@@ -249,11 +249,14 @@ func TestIdenticalSchemaLoadDoesNotMutateInflightRegistry(t *testing.T) {
 	if err := os.WriteFile(file, []byte(source+`message Added{string other=1;}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.LoadSchema(file); err == nil {
-		t.Fatal("different schema replaced an in-flight registry")
+	if err := s.LoadSchema(file); err != nil {
+		t.Fatal(err)
 	}
-	if s.Registry != registry {
-		t.Fatal("failed schema load mutated registry")
+	if s.Registry == registry {
+		t.Fatal("new requests kept the old schema")
+	}
+	if registry.Hash == s.Registry.Hash {
+		t.Fatal("old descriptor snapshot was mutated")
 	}
 }
 
@@ -363,7 +366,7 @@ func TestScopedSnapshotSeparatesConcurrentDevicePeers(t *testing.T) {
 	s.scene.ID = "shared-scene"
 	s.flows = []*Flow{
 		{ID: "android", ScenarioID: "android-scenario", ClientAddress: "192.168.1.13", Complete: true},
-		{ID: "ios", ScenarioID: "ios-scenario", ClientAddress: "192.168.1.7", Complete: true},
+		{ID: "ios", ScenarioID: "ios-scenario", ClientAddress: "192.168.1.7", Complete: true, active: true},
 		{ID: "unattributed", ScenarioID: "shared-scene", ClientAddress: "192.168.1.8", Complete: true},
 	}
 	s.inflightByClient = map[string]int{"192.168.1.7": 1}
@@ -397,8 +400,16 @@ func TestScopedSnapshotSeparatesConcurrentDevicePeers(t *testing.T) {
 	if _, err := s.SnapshotForClient("not-an-ip", true); err == nil {
 		t.Fatal("invalid client scope was accepted")
 	}
-	if err := s.SetClientScenario("192.168.1.7", "replacement"); err == nil {
-		t.Fatal("active client scope was replaced")
+	if err := s.SetClientScenario("192.168.1.7", "replacement"); err != nil {
+		t.Fatal(err)
+	}
+	next, _ := s.SnapshotForClient("192.168.1.7", true)
+	if len(next["flows"].([]Flow)) != 0 || next["inflight"].(int) != 0 {
+		t.Fatal("old request leaked into replacement scope")
+	}
+	history, _ := s.SnapshotHistory("192.168.1.7")
+	if len(history["flows"].([]Flow)) != 1 {
+		t.Fatal("old scope history was lost")
 	}
 }
 
@@ -570,7 +581,7 @@ func TestOneListenerServesTwoClientScopesAtTheSameTime(t *testing.T) {
 
 func TestExactNumericMockOnHTTPAndProtobufWire(t *testing.T) {
 	s, client := testService(t)
-	scene := Scene{ProfileID: "core", ID: "exact", Rules: []Rule{{ID: "json", Host: "fixture.invalid", Path: "/exact", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"creative_id":{"__vela_exact_json_number__":"9223372036854775807"},"ratio":0.75}`)}}}
+	scene := Scene{ProfileID: "core", ID: "exact", Rules: []Rule{{ID: "json", Host: "fixture.invalid", Path: "/exact", Method: "GET", Protocol: "json", Body: json.RawMessage(`{"creative_id":{"__vilox_exact_json_number__":"9223372036854775807"},"ratio":0.75}`)}}}
 	if err := s.Activate(scene); err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +598,7 @@ func TestExactNumericMockOnHTTPAndProtobufWire(t *testing.T) {
 		t.Fatalf("changed wire JSON: %s", body)
 	}
 	s.Registry = patchRegistry(t)
-	scene = Scene{ProfileID: "core", ID: "pb-exact", Rules: []Rule{{ID: "pb", Host: "fixture.invalid", Path: "/patch.View/Get", Method: "POST", Protocol: "grpc", Body: json.RawMessage(`{"aid":{"__vela_exact_json_number__":"9223372036854775807"}}`)}}}
+	scene = Scene{ProfileID: "core", ID: "pb-exact", Rules: []Rule{{ID: "pb", Host: "fixture.invalid", Path: "/patch.View/Get", Method: "POST", Protocol: "grpc", Body: json.RawMessage(`{"aid":{"__vilox_exact_json_number__":"9223372036854775807"}}`)}}}
 	if err := s.Activate(scene); err != nil {
 		t.Fatal(err)
 	}
@@ -611,7 +622,7 @@ func TestExactNumericMockOnHTTPAndProtobufWire(t *testing.T) {
 	if !bytes.Contains(encoded, []byte(`9223372036854775807`)) {
 		t.Fatalf("changed PB int64: %s", encoded)
 	}
-	scene.Rules[0].Body = json.RawMessage(`{"aid":{"__vela_exact_json_number__":"1","extra":true}}`)
+	scene.Rules[0].Body = json.RawMessage(`{"aid":{"__vilox_exact_json_number__":"1","extra":true}}`)
 	if err := s.Activate(scene); err == nil {
 		t.Fatal("accepted malformed marker")
 	}

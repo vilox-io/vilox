@@ -1,14 +1,82 @@
-# Vela 产品审查、实施关闭矩阵与交付验收
+# Vilox 产品审查、实施关闭矩阵与交付验收
+
+> 品牌更名说明：以下带日期的既有验收来自更名前的产物，原始证据未改写；文中的当前名称不能作为更名后包、签名或运行身份已验证的证明。更名后的验证单独记录。
 
 初审日期：2026-10-07（America/Los_Angeles）；实施状态更新：2026-10-08
 初审源码基线：`main@1972f238356675d9347410319f75940ae5fd8a6b`
 范围：产品定位、架构与代码组织、三端原生能力、测试语义、智能执行、回放、网络、用户流程及交付。
 输入：用户提供的 Opus 5.5 评审、五个方向的独立源码审查、主线程交叉核对和隔离复现。
-状态：**一小时限时收尾已结束，构建代码为 `main@dd6c383`；本机 1.0.1 App/CLI/SDK 与新建 MCP 已安装并验证。完整三端 UI 与 CMP Search 尚有未通过项，详见下方当前结果。初审与先前版本记录保留其各自源码/runtime 身份，不沿用旧版全通过结论。**
+状态：**2026-10-09 修复基于 `main@4329348`，改动尚未提交。输入、嵌套列表及拖动此前真机 3/3 通过；加入默认复用 App 策略后的冻结 runtime，三端模拟器重点功能 9/9、状态保留 6/6 通过。iPhone/鸿蒙 CMP Search 各有此前通过记录，最终 iPhone runtime 的业务补验尚未通过。源码、模拟器、物理验收和本机安装分别记录；安装结果以本轮交付回执为准，不改写历史失败，也不推导全部 App 或竞品能力。**
 
 **云设备不属于当前产品范围，不参与本轮竞争力评判，不列为缺口、待办或交付条件。**现有 DeviceHost 是连接使用者自有宿主的方式，不扩展为云设备采购、分配或厂商适配。
 
-## 当前 1.0.1 本地交付状态
+## 修复后的当前状态（2026-10-09）
+
+### 代理地址自动适配补充
+
+本次新增 `host: 'auto'`、实时网卡/默认路由识别，以及统一的 CLI、MCP 和桌面
+连接地址查询。电脑监听与手机连接地址分别处理；动态本机访问权限只匹配电脑
+当前地址，手机仍以精确 TCP peer 隔离，认证要求保留。配置与边界见
+[网络路由合同](PRODUCT.md#网络路由合同)。这项改动后的源码不再使用前一轮
+模拟器/交付包 runtime 作为自身验收身份。
+
+最终源码及生产/消费链已由主线程复核：34 项定向回归通过，Go 网络测试通过，
+TypeScript 与 Web 构建通过。真实新建 MCP 连接实际识别 `en0` 的
+`10.19.90.68:8899`；独立 Go listener 同时处理两个真实 TCP peer 的 Mock 请求，
+每端快照只包含自身请求。未修改手机 Wi-Fi、证书或 Device scope。
+
+用户明确授权后，常驻 8899 已通过其原 `dev.vilox.proxy` LaunchAgent 正常
+退出、升级并重启。[切换回执](../output/network-auto-address/switch.json)记录旧
+Worker 的完整快照、各 peer 快照及关闭凭据，并核对新 Worker 的认证健康检查、
+进程身份、二进制 hash、相同 CA/5 条 Mock/Schema。首次直接停止原宿主时
+LaunchAgent 自动拉起旧程序，之后使用该服务的 bootout/bootstrap 完成切换。
+启动配置删除固定的电脑 IP，保留三台手机的精确名单，并使用动态本机权限。
+[来源和验证哈希](../output/network-auto-address/prepared.json)保留；共享 SDK/App 的
+整体安装切换仍遵循用户此前排除的范围。手机系统里填写的数字代理地址不会
+因电脑自动识别功能而被静默改写。
+
+本轮修复上一轮明确的四项失败，保留原用例、120 秒用例上限、60 秒/12 次列表滚动预算、10 秒拖动预算及 15 秒断言预算，retries=0。原生组件仍使用 `dev.vilox.WebDriverAgentRunner.xctrunner` 与原开发签名。未修改现有代理、CA、5 条 Mock 或设备系统设置。
+
+### 当前模拟器复验与启动策略
+
+按使用者要求，本次只操作 Android `emulator-5560`、iOS `C341D1E4-D9A3-4336-BBF0-891F2AE0D3F4` 与鸿蒙 `127.0.0.1:5555` 三台模拟器。鸿蒙使用 DevEco 官方 Emulator 指定本机已有镜像启动，HDC 始终来自指定 DevEco SDK；Android 仅覆盖更新自有 Helper 37 与 Demo，保留数据。
+
+[模拟器验收](../output/ios-repair/simulator-final/acceptance.json)绑定源码 runtime `47d442b030b5f339deb848bbc361871bf818cccd84915132949a89f870dcb4ff`：原输入、嵌套列表和拖动按相同预算 **9/9 通过**；默认启动策略跨用例保留计数器、后台返回后保留状态 **6/6 通过**。workers=3、retries=0，每轮活动、待清理、设备及代理恢复项均为 0，导出清单验证通过。此次 Demo 结果不等同于哔哩哔哩广告与计费 click 验收。
+
+[三端 Mock 网络验收](../output/ios-repair/simulator-network-final/run-53QM7o/network.json) **3/3 通过**：三台模拟器并发使用各自拥有的 listener，Demo 显示同一替换结果，实际捕获请求、Mock 命中、响应字段与请求数量一致；关闭后设备和代理恢复项均为 0。现有 8899、CA 和 5 条 Mock 保留。该记录验证独立 listener 的三端 UI/协议闭环，不外推为同一 8899 listener 的 peer 并发成绩。
+
+当前提供的 iOS 业务包 `bili-universal-29325245.ipa` 的 `CFBundleSupportedPlatforms` 为 `iPhoneOS`，不能安装到 iOS 模拟器；本次不把 Demo 的 Mock 成绩当作 CMP Search 广告 click 成绩。最终业务补验仍需要对应模拟器构建或已授权真机空闲。
+
+计划、探索、回归、作者 target 与桌面入口统一默认 `restartApp: false`。需要冷启动时显式指定 `true` 或 CLI `--restart`；Demo 独立用例明确选择冷启动建立预期状态。`app_launched` 事件记录实际参数及原生回执，`activated` 不承诺进程 PID 始终不变。CLI/MCP 客户端、作者 runner 和三端合同的针对性检查通过；主线程已检查最终源码及默认值、Service、Driver、事件和报告的消费链。
+
+| 问题 | 当前证据 | 结果与边界 |
+| --- | --- | --- |
+| iPhone CMP Search click | 使用验证触摸区域的元素相对坐标派发 tap。[真机记录](../output/ios-repair/cmp/cmp-ios-688af690/acceptance.json)，runtime `bca87d8ad3a212e2c084c37065be2a69b0e713112c3677b6c012299321b6118b`。 | 此前 Mock、广告可见、唯一匹配计费 click 三项通过；一个非搜索/计费请求在途，整份网络证据为 partial。此为协议上报验收，不是实际扣费证明。[最终 runtime 补验](../output/ios-repair/cmp-atomic/cmp-ios-d3f6ef6d/acceptance.json)没有捕获流量或 Mock 命中，广告等待到期，结果 inconclusive；尚未确认是代理路由还是其他原因，不能用此前成功替代。 |
+| 鸿蒙 CMP Search 导航 | Device 查询入口 Ability/Module 后携带完整 URI 启动。业务层使用 App 注册的 `bilibili://search?keyword=...&save_history=0`。[真机记录](../output/ios-repair/cmp/cmp-harmony-aaf62053/acceptance.json)，runtime `c9543810b7ae2c1fb3aaa14e1db528e96b093472dced2a8c1c7972392fa2364a`。 | Mock、广告可见、计费 click 三项通过；网络证据 complete、在途和丢失均为 0，导出已验证。 |
+| iPhone 嵌套双列列表 | [最终原子快照验收](../output/ios-repair/demo-atomic/acceptance.json)，runtime `70020d01b7c2ad7e099a6bbaefed15127c2aa28be99509a640cf41efb2cd29b8`。 | **80.367 秒通过**。六项断言验证左右列表、作用域滚动和回滚后互不干扰，未增加预算。 |
+| iPhone 拖动及输入回归 | 同上冻结 runtime、同一轮物理验收。 | 拖动 **25.797 秒通过**；输入替换、完整值回读及清空 **80.819 秒通过**；整轮 **3/3**。活动、待清理、设备/代理恢复项均为 0，报告导出验证通过。 |
+
+### 快照机制与实际耗时
+
+旧的优化候选把一次 custom 树与另一次 AX 可见性逐节点拼接。滚动会在两次读取之间改变 frame，导致拒绝并重新读取；[120 秒失败轮](../output/ios-repair/demo-epsilon/acceptance.json)及其未派发拖动保留。之前[独立拖动通过](../output/ios-repair/drag-epsilon/acceptance.json)也保留原身份。
+
+最终实现从**同一次完整 AX 原生快照**获取非输入页面的内容、可见性及几何，先核对 App 根身份，并拒绝缺失的可见性、身份或非有限/负尺寸 frame。输入页面仍使用按时间顺序的 standard/custom/standard 全值校验，保留 native UID、输入成员、placeholder、完整值及树完整性约束。页面截图仍有两次独立树的前后核对；动作仍重新读取并验证当前目标。没有缓存旧页面、猜测可见性或跳过目标校验。
+
+本轮物理记录包含 42 次完整观察，其中输入页 14 次使用三次值读取、列表/非输入页 28 次使用两次读取含一次 bulk；不可用快照为 0。列表树读取约 0.95—1.0 秒，完整观察约 1.3 秒；上一失败轮树读取约 1.9 秒、完整观察约 2.2 秒。这是本机本 Demo 的观测数据，不推广为任意 App 的性能承诺。针对性合同检查 9 项通过，TypeScript、真机与模拟器 Runner 构建通过，835 个原生资源 staging 校验通过。
+
+### 在途网络记录的解释
+
+在途代表观察截点仍有请求没有结束，并非设备租约或清理进程泄漏。旧 iPhone CMP 记录的这个请求不是搜索或计费 endpoint；后续连接结束已记录，当前 [只读核对](../output/ios-repair/cmp/pending-request-check.json)为在途 0、流量丢失 0。其请求未完整结束的原始历史不会改写成成功。计费断言核对自身匹配请求的完整消息及身份，整份网络记录则继续如实保留 partial；无需为非目标请求放宽业务检查或无限等待整个 App 静默。
+
+主线程已核对最终 diff 及原生快照、输入全值、身份/几何、动作、Wright 截止时间与网络请求裁决的上下游合同。输入、列表及拖动已完成最终 runtime 的物理验收；CMP 的成功与未通过补验分别保留各自身份。修复后的安装包、App/SDK/新 MCP 一致性与原生组件身份以 `output/ios-repair/packaging/delivery.json` 的实际回执为准；Mac 正式签名、公证仍不在该本机候选验证范围。
+
+### 本轮分发与实际安装
+
+[交付回执](../output/ios-repair/packaging/delivery.json)记录本轮实际状态：Core/Bilibili 仓库外消费者、Mac 包、全新打包 SDK 的 MCP 均通过，30 个工具可发现，run/regress/explore 的启动默认值均为 false；Bilibili SDK 与 Mac 候选包 runtime 均为 `0d628966d172ccf58de16b534cbb24162b5abce4b00b102bf8cc482119a3761b`。最新候选位于 `build/delivery/1.0.1-simulator-final`，已替代加入启动策略前的候选。10 个关键 Service、入口、Driver、Wright 合同及执行文件与本轮模拟器验收源码逐字节一致；分发配置使其 runtime 与源码工作区不同，不能混用身份。Mac 的 ICNS 与选定生成版 V 的 SHA-256 一致。主线程[最终审查](../output/ios-repair/packaging/parent-review.json)已完成。
+
+已把通过真机验收的签名 iPhone 产品更新至默认 `/Users/aeatho/.vilox/ios-wda/physical`，587 项源哈希、207 项产品哈希及签名验证通过，仍是 `dev.vilox.WebDriverAgentRunner.xctrunner`。另一条 CMP Search 任务正使用已安装的共享 Service，并明确要求验收期间不升级它；因此本机 App/SDK/旧 MCP 本轮尚未切换，仍保留此前 `a7e9a104…` 的安装身份。候选包验证与默认 iPhone 产品更新不等同于整个安装已更新，不中断那条任务，也不修改现有代理。
+
+## 修复前的 1.0.1 本地交付记录
 
 本轮按使用者限定的一小时收尾，代码构建提交为 `main@dd6c383`。**Mac 应用、CLI、已安装 SDK 与新建 MCP 连接的 runtime 一致：`a7e9a1044c93126de7fc1b2603256d18292dcee4555474fbc7489b2a59791560`。**本地应用实际打开，原有 5 个项目保留；30 个 MCP 工具可发现，读取状态无活动操作、待清理资源或恢复项。此结论来自安装版，已不依赖仓库的 `dist/cli.js`。
 
@@ -16,8 +84,8 @@
 | --- | --- |
 | 输入时间合同 | 删除 `fill` 内部隐藏的 5 秒定位上限，定位、明确拒绝后的重新定位及原生输入共同遵守声明的截止时间；32 项输入/执行相关回归通过，包含一次原生观察超过 5 秒的实测回归。[检查记录](../output/release-1.0.1/final-delivery/fill-regression.log)。 |
 | Core / Bilibili SDK | 两种 1.0.1 分发分别在仓库外、空 npm 缓存、公开 registry 安装成功；Core 不加载业务插件。[Core](../output/release-1.0.1/final-delivery/core-final-consumer.json)、[Bilibili](../output/release-1.0.1/final-delivery/bilibili-final-consumer.json)。同机验证不等同新机器验收。 |
-| Mac 包与实际安装 | 包内 836 个原生资源、ASAR 入口、独立 CLI、网络程序、原生资源解析与代码 worker 检查通过；安装在 `/Users/aeatho/Applications/Vela.app` 并实际打开。[包检查](../output/release-1.0.1/final-delivery/mac-final-package.json)、[安装回执](../output/release-1.0.1/final-delivery/installed-final.json)。 |
-| CLI / MCP | `vela --version` 为 1.0.1，常用 CLI 包装位于 `/Users/aeatho/bin/vela`；正式插件安装配置指向永久安装 SDK，新建 MCP 客户端实测 30 个工具、5 个项目且资源清理全零。[MCP 回执](../output/release-1.0.1/final-delivery/fresh-mcp.json)。当前旧聊天的 MCP 传输若已关闭，需要重新加载插件连接，不冒称当前旧连接已热更新。 |
+| Mac 包与实际安装 | 包内 836 个原生资源、ASAR 入口、独立 CLI、网络程序、原生资源解析与代码 worker 检查通过；安装在 `/Users/aeatho/Applications/Vilox.app` 并实际打开。[包检查](../output/release-1.0.1/final-delivery/mac-final-package.json)、[安装回执](../output/release-1.0.1/final-delivery/installed-final.json)。 |
+| CLI / MCP | `vilox --version` 为 1.0.1，常用 CLI 包装位于 `/Users/aeatho/bin/vilox`；正式插件安装配置指向永久安装 SDK，新建 MCP 客户端实测 30 个工具、5 个项目且资源清理全零。[MCP 回执](../output/release-1.0.1/final-delivery/fresh-mcp.json)。当前旧聊天的 MCP 传输若已关闭，需要重新加载插件连接，不冒称当前旧连接已热更新。 |
 | 8899 代理 | 正常升级为安装 SDK 的网络程序和宿主模块；旧 Worker 已正常关闭，旧 peer 快照保留。电脑 `10.19.90.68:8899`、三台精确 peer 名单、CA、schema、5 条 Mock 不变，无持续磁盘归档。请求记录无固定数量上限。[升级回执](../output/release-1.0.1/final-delivery/proxy-upgrade.json)。 |
 | HDC | 新交互 zsh 可直接运行 `hdc -v`，实际来自 DevEco SDK，版本 3.2.0d；无需传递仓库私有的 hdc-path。 |
 | 图标与清理 | macOS ICNS 与使用者选定的生成版 V 图像一致。删除 18 个重复 App、77 个过期分发压缩包、代理备份及失效索引缓存；Spotlight 当前只找到安装版。源码、研究、签名输入、CA/Mock、当前数据和原始失败保留。[清理清单](../output/release-1.0.1/final-delivery/cleanup.json)。 |
@@ -54,7 +122,7 @@
 | F04 | [OwnedDeviceAcquisition](../packages/device/src/acquisition.ts)、[DevicePool](../packages/device/src/pool.ts)、[DeviceSession](../packages/device/src/session.ts)跟踪真实获取完成、迟到资源与清理失败；Service 等待清理后才关闭 Store。 | [wright-delivery](../src/tests/wright-delivery.test.ts)、[native-lifecycle-boundaries](../src/tests/native-lifecycle-boundaries.test.ts)、[product-journey](../src/tests/product-journey.test.ts)：迟到 acquire、异步持久化、释放失败及重试。 | 已关闭；三真机取消屏障、清理及复用通过。 |
 | F05 | [HarmonyArtifactCapture](../packages/device/src/harmony-official.ts)分离在途关闭/成功关闭，失败后可重试；临时目录创建与路径持久化分离，持久化失败后仍能清理已创建目录。 | [native-lifecycle-boundaries](../src/tests/native-lifecycle-boundaries.test.ts)：HDC 首次失败后重试、目录创建成功而路径 save 失败后真实删除且不重复创建；最后一项已完成独立源码复核。 | 已关闭；最终合同回归通过。 |
 | F06 | [TrafficProvider](../src/traffic-provider.ts)和 [NetworkWorker](../src/network.ts)为纯采集/Mock 共用 schema 与 profile 初始化。 | [native-lifecycle-boundaries](../src/tests/native-lifecycle-boundaries.test.ts)：纯采集先 `/schema` 再 `/activate`。 | 实现关闭。 |
-| F07 | [NetworkWorker](../src/network.ts)、[Go 生命周期](../network/cmd/vela-network/lifecycle.go)、[恢复入口](../src/recovery.ts)记录副作用前意图、父 stdin EOF、认证关闭及退出证明；不按磁盘 PID 盲杀。 | [network 合同回归](../src/tests/native-lifecycle-network.test.ts)、[真实 Go 宿主异常/EOF/独立恢复](../output/delivery-implementation/network-cold/go-eof-1Nmi1S/acceptance.json)。 | 实现关闭；真实 Go 恢复已通过其记录版本。 |
+| F07 | [NetworkWorker](../src/network.ts)、[Go 生命周期](../network/cmd/vilox-network/lifecycle.go)、[恢复入口](../src/recovery.ts)记录副作用前意图、父 stdin EOF、认证关闭及退出证明；不按磁盘 PID 盲杀。 | [network 合同回归](../src/tests/native-lifecycle-network.test.ts)、[真实 Go 宿主异常/EOF/独立恢复](../output/delivery-implementation/network-cold/go-eof-1Nmi1S/acceptance.json)。 | 实现关闭；真实 Go 恢复已通过其记录版本。 |
 | F08 | [fixture 作用域](../packages/wright/src/authoring/dsl.ts)、[fixture 管理](../packages/wright/src/authoring/fixtures.ts)使用依赖解析，而非第一次用例的固定依赖快照。 | [wright-delivery](../src/tests/wright-delivery.test.ts)：后续 lazy suite 依赖新增 worker fixture，各关闭一次。 | 实现关闭。 |
 | F09 | [检查合同](../packages/wright/src/contracts.ts)与[裁决器](../packages/wright/src/verdict.ts)共享 absent 真值语义，拒绝矛盾组合；不完整树不能证明不存在。 | [wright-delivery](../src/tests/wright-delivery.test.ts)：完整/不完整树、零匹配和矛盾输入。 | 实现关闭。 |
 | F10 | [Service](../src/service.ts)持久化录制成果；[桌面](../web/src/main.tsx)分离检查器会话与成果，支持重开、复制、下载和运行，清理重试后同步会话状态。 | [product-journey](../src/tests/product-journey.test.ts)：关闭/Service 重启后成果保留、运行和导出、失败关闭后的清理重试。 | 已关闭；实际浏览器注入关闭写入失败后恢复、重开运行及导出通过。 |
@@ -72,7 +140,7 @@
 | --- | --- | --- |
 | 代码与资源合同 | [247/247 回归](../output/delivery-implementation/checks-final/typescript-tests.log)，Core/Bilibili Go race、Go vet、类型、报告 schema 与许可证检查通过。 | 不以测试数量推导任意 App 覆盖率。 |
 | Harmony 工具发现 | [HDC_HOME 回执](../output/delivery-implementation/hdc-home.json)：shell 与 launchd 均配置 DevEco `toolchains`，直接 `hdc -v` 为 3.2.0d，且枚举到物理鸿蒙设备。 | 产品只保留 `HDC_HOME`、`PATH` 与 macOS 标准 DevEco 位置，不保留第二套专用路径变量或命令参数。 |
-| Codex 插件入口 | 插件名 **Vela**，MCP **Vela Runtime**，Skill **Vela Testing**（`$vela-testing`）；[最终 MCP 握手](../output/delivery-implementation/branding/mcp.json)确认 `vela-runtime/1.0.0` 与 29 个工具，Skill 元数据和 Image 2 图标随包提供。 | 名称对应产品、执行服务、工作流三个层级；仍共用同一 Service，不构成三套实现。 |
+| Codex 插件入口 | 插件名 **Vilox**，MCP **vilox-rune**，Skill **Vilox Testing**（`$vilox-testing`）；[最终 MCP 握手](../output/delivery-implementation/branding/mcp.json)确认 `vilox-rune/1.0.0` 与 29 个工具，Skill 元数据和 Image 2 图标随包提供。 | 名称对应产品、执行服务、工作流三个层级；仍共用同一 Service，不构成三套实现。 |
 | 三真机统一 Demo | [run-MGl5mY](../output/delivery-implementation/ui-physical-final/run-MGl5mY/acceptance.json)：UI **36/36**；CLI/MCP 报告、增量快照、弹窗遮挡拒绝、三端取消清理和取消后复用全部通过。 | 设备为本轮明确选择的三台物理设备；其他 ROM/机型不从该结果外推。 |
 | 桌面完整旅程 | [浏览器验收](../output/delivery-implementation/browser-final/acceptance.json)：项目保存/刷新重开、录制填表/提交/断言、关闭写入故障与清理重试、服务重启后重开录制、两次真实运行、报告导出及完整性校验通过。 | UI 使用真实浏览器与 iOS 模拟器；三真机执行另列，未把模拟器冒充真机。 |
 | 先前用户业务与 LAN 网络 | [三真机 LAN Mock](../output/delivery-implementation/lan-192/mock-acceptance.json)：当时 **9/9**，每端广告可见、Mock 命中及匹配计费 click 通过。[当时代理回执](../output/delivery-implementation/lan-192/proxy-retained.json)记录 **192.168.1.9:8899**、5 条 Mock、原 CA 和无持续磁盘归档；当前代理与同版本复验状态见本页开头。 | Android/iOS 是 CMP Search；Harmony 是原生 Search。历史成功不代替当前版本整轮；本地 ACK 不代表真实扣费。 |
@@ -90,13 +158,13 @@
 
 ## 1. 产品目标与初审决策
 
-Vela 已形成清楚的产品方向：**面向本地连接的 Android、iOS、HarmonyOS，以 VelaWright 编写和执行测试，将自然语言探索沉淀为可复核回归，并把 UI、协议、动作、断言与恢复证据串在一起。**
+Vilox 已形成清楚的产品方向：**面向本地连接的 Android、iOS、HarmonyOS，以 ViloxWright 编写和执行测试，将自然语言探索沉淀为可复核回归，并把 UI、协议、动作、断言与恢复证据串在一起。**
 
 当前分层值得保留。Desktop、CLI、MCP 共用 Service；代码测试、计划测试和 Agent 共用主要动作执行链；Device、Wright、Network 与业务 Profile 已有真实边界。没有证据支持为了交付再开一个项目、复制第二套执行器或整体推倒重写。
 
 **初审基线 `1972f238` 的稳定交付判定：不通过。**当时依据是主流程阻断、执行配置串用、断言误判和恢复缺陷，而非源码行数或项目年龄。这些确认问题现已按第 0 节实施关闭；当前 1.0.1 结论和边界见本文开头的收尾状态；第 0 节仅保留先前版本结果，不能继续用旧缺陷描述当前源码，也不把有限样本外推为任意业务的无人看护发布裁决。
 
-Vela 具备自己的产品体系，但成熟度尚未达到全面替代参考项目的程度。市场意义上的“成功产品”还需要实际用户持续使用、稳定性与提效数据；本地 Git、Demo 成绩和模型评价不能证明用户数、采用率或成功程度。
+Vilox 具备自己的产品体系，但成熟度尚未达到全面替代参考项目的程度。市场意义上的“成功产品”还需要实际用户持续使用、稳定性与提效数据；本地 Git、Demo 成绩和模型评价不能证明用户数、采用率或成功程度。
 
 本轮必做范围包括：
 
@@ -284,7 +352,7 @@ Profile 的运行可选性已存在，保留并作为独立安装验收项。发
 
 以下为已定位的代码机制。已有实现可复用时，在固定来源和许可允许的范围内复用并保留声明；不满足直接复制条件时，依据公开机制在现有合同中实现。不能只保留名称或 API 外形。
 
-| 参考实现与固定版本 | 已查源码 | Vela 吸收内容与落点 | 必须保持的边界 |
+| 参考实现与固定版本 | 已查源码 | Vilox 吸收内容与落点 | 必须保持的边界 |
 | --- | --- | --- | --- |
 | [Mobilewright](https://github.com/mobile-next/mobilewright/tree/b81210f9e544c4e4e686b02f1ec1d9b52e7370ed) | `packages/test/src/fixtures.ts`、`fixture-helpers.ts`；`packages/mobilewright-core/src/locator.ts`、`webview-locator.ts` | Wright fixture/worker 生命周期、实时 Locator、native/DOM 同一测试 step、超时和报告；对应 F03/F08 与完整旅程。 | 不依赖 Playwright 私有方法；不声称兼容整个 Playwright 插件生态；不复制会跳过依赖清理的顺序 finally。 |
 | [Midscene](https://github.com/web-infra-dev/midscene/tree/1c2d8f7d0ab1d45d8d60e3ec476d90c6777f8a2b) | `packages/core/src/ai-model/models/ui-tars/`、`auto-glm/` 的 planning/actions/parser/prompt/adapter；`agent/task-builder.ts`、`model-adapter/types.ts` | Product 专用 Planner/视觉协议适配；Wright grounding 和当前观察绑定；完整语法、坐标、阶段与使用量进入共同执行链。 | 不把 Finished 当 passed；不猜单位或动作；不新建视觉 Driver/runner。 |
@@ -294,7 +362,7 @@ Profile 的运行可选性已存在，保留并作为独立安装验收项。发
 | [ARTEMIS](https://github.com/google/artemis/tree/351ca8422f7b5b54e80a9c1ce03a222e02415b6b) | `artemis/agents/planner/planner.py`、`graph/checkpoints.py`、`agents/checker/checker.py`、`memory/transcript.py` | Wright 活动计划、计划修订、检查点账本、上下文与最终核验；Product 展示其证据链。 | 不复制校验异常时绕过校验的行为；模型不能降低预期；不解除预算。 |
 | [iPhone-use 0.3.6](https://github.com/zhongerxin/iPhone-use/tree/23b8c73feb4cfdf6e95b3c25081cacbe4a4a4e41) | `server/wda_client.py`、`wda_controller.py`、`wda_setup.py`、`wda_screen.py`、`wda_text.py`、`iphone_use.py`，以及 batch/list/input/screen/setup/recovery 测试；本地 389 项单测通过。 | 吸收为三端产品合同：Device FrameSource 上的 live screen；Wright grapheme-safe 长输入与列表覆盖；Inspector 当前 Locator batch 屏障；共享 LAN Mock 的 per-client 证据隔离。 | 不引入 Python/iOS 第二引擎，不复用归属不明的长期 WDA，不把预览当证据或动作回执当 verdict；本轮未对该上游执行 iPhone 真机验收。 |
 
-同时保留 mobile-mcp 的设备/App/MCP 使用体验及 Mobilerun 的 FastAgent、Manager/Executor、错误反馈作为产品对照。它们的机制需要按 Vela 测试裁决和副作用合同筛选，不整套搬入。两者当前核对 HEAD 分别为 `a13fba6fee9806088b3aae0ba8a9aa5e8916bbaa`、`1935ada390f4e82c93daa97bd2c58f4794fc1699`。
+同时保留 mobile-mcp 的设备/App/MCP 使用体验及 Mobilerun 的 FastAgent、Manager/Executor、错误反馈作为产品对照。它们的机制需要按 Vilox 测试裁决和副作用合同筛选，不整套搬入。两者当前核对 HEAD 分别为 `a13fba6fee9806088b3aae0ba8a9aa5e8916bbaa`、`1935ada390f4e82c93daa97bd2c58f4794fc1699`。
 
 上游 HEAD 核对时间为 2026-10-08。agent-device 当前 HEAD 为 `e7745952282d0c502d99e5d949e5b70206184952`；表中生命周期机制来自已审查固定快照。e2e 最新变更只核对了指定关键模块，并未逐项审完最近全部提交。版本、能力或论文描述不能代替真实同条件效果比较。
 
@@ -360,6 +428,6 @@ A/B 中无写入冲突的工作可并行；C 依赖预算和事件合同；D 依
 5. 当前安装产物通过仓库外消费验证；公开分发另满足其来源、许可、签名和公证条件。
 6. 完成基于最终交付状态的主线程复核。通过测试、代理自评或拆分文件都不能替代它。
 
-当前没有全面领先开源项目的同条件证据。完成上述工作后，首先承诺并交付 Vela 的本地三端智能测试体系，再用相同任务、App、设备、模型预算和成功判定比较效果。云设备始终排除本轮。
+当前没有全面领先开源项目的同条件证据。完成上述工作后，首先承诺并交付 Vilox 的本地三端智能测试体系，再用相同任务、App、设备、模型预算和成功判定比较效果。云设备始终排除本轮。
 
 本文开头记录当前 1.0.1 限时交付及未通过项，第 0 节保留先前版本的原始验收；初审和批准方案也继续保留。最终结论只按最终版本的实际证据更新，不能把历史成功或分次补验改写成所有平台、模型、App 或竞品的无条件全量证明。

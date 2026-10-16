@@ -1,6 +1,9 @@
+import {provesApplicationTree} from '@vilox/device/integration';
 import {z} from 'zod';
-import type {Element,Observation} from '@vela/device/protocol';
-import {ActionRejectedError,targetGeometry,type TargetGeometry} from '@vela/device/integration';
+import {AssertionDeadline,BudgetExceededError} from './budget.js';
+import {ConditionWait,type ConditionWaitSummary} from './condition-wait.js';
+import type {Element,Observation} from '@vilox/device/protocol';
+import {ActionRejectedError,resolveFresh,targetGeometry,type TargetGeometry} from '@vilox/device/integration';
 
 export const TextPatternSchema=z.object({pattern:z.string().max(1000),flags:z.string().regex(/^[imsuv]*$/)}).strict().superRefine((value,context)=>{try{new RegExp(value.pattern,value.flags);}catch{context.addIssue({code:'custom',message:'Invalid or stateful text pattern'});}});
 export type TextPattern=z.infer<typeof TextPatternSchema>;
@@ -82,9 +85,11 @@ function locatorContext(elements:Element[]):LocatorContext{
 }
 
 export class LocatorScopeMissingError extends ActionRejectedError {}
+export interface WaitFailureCondition {id:string;description:string;selector:LocatorExpression}
 export interface TargetWaitDiagnostic {
-  reason:NonNullable<TargetGeometry['reason']>|'not_found'|'scope_missing'|'ambiguous'|'unstable'|'tree_unavailable'|'foreground_changed'|'deadline';
-  locator:LocatorExpression;observationId:string;candidateRefs:string[];blockerRefs?:string[];treeError?:string;treeComplete?:boolean;expectedAppId?:string;actualAppId?:string;
+  polling?:ConditionWaitSummary;
+  reason:NonNullable<TargetGeometry['reason']>|'not_found'|'scope_missing'|'ambiguous'|'unstable'|'tree_unavailable'|'foreground_changed'|'deadline'|'failure_condition';
+  locator:LocatorExpression;observationId:string;candidateRefs:string[];blockerRefs?:string[];treeError?:string;treeComplete?:boolean;expectedAppId?:string;actualAppId?:string;failureCondition?:WaitFailureCondition;
 }
 export class TargetWaitError extends ActionRejectedError {
   readonly code='TARGET_NOT_READY';
@@ -145,48 +150,57 @@ export function locatorNeedsCompleteTree(locator:LocatorExpression):boolean{
 }
 export function locateObservation(observation:Observation,locator:LocatorExpression){
  if(observation.treeError)throw new ActionRejectedError('UI tree is unavailable');
- if(observation.treeComplete!==true&&locatorNeedsCompleteTree(locator))throw new ActionRejectedError('Negative Locator filters require a complete UI scope');
+ if(!provesApplicationTree(observation)&&locatorNeedsCompleteTree(locator))throw new ActionRejectedError('Negative Locator filters require a complete UI scope');
  return locate(applicationElements(observation),locator);
 }
 
 /** Read a state without requiring actionability or inferring absence from a partial tree. */
-export async function waitForLocatorState(read:()=>Promise<Observation>,locator:LocatorExpression,options:{state:'attached'|'visible'|'hidden'|'detached';timeoutMs:number;appId:string;cancelled?:()=>boolean}){
- const end=performance.now()+options.timeoutMs;let diagnostic:TargetWaitDiagnostic|undefined;
- while(true){
-  if(options.cancelled?.())throw new ActionRejectedError('Execution cancelled');
-  const observation=await read();
+export async function waitForLocatorState(read:()=>Promise<Observation>,locator:LocatorExpression,options:{state:'attached'|'visible'|'hidden'|'detached';timeoutMs:number;deadline?:number;appId:string;cancelled?:()=>boolean;failOn?:readonly WaitFailureCondition[];onWait?:(summary:ConditionWaitSummary)=>Promise<void>|void}){
+ const budget=new AssertionDeadline(options.timeoutMs,options.deadline??Date.now()+options.timeoutMs),polling=new ConditionWait(budget,{source:'native',intervalMs:100,cancelled:options.cancelled});let diagnostic:TargetWaitDiagnostic|undefined;
+ const expired=()=>budget.expired;
+ const timeout=()=>diagnostic?new TargetWaitError(`Timed out waiting for Locator state ${options.state}: ${diagnostic.reason}`,{...diagnostic,polling:polling.summary()}):new BudgetExceededError('Locator state observation',options.timeoutMs);
+ let sourceFailure:{error:unknown}|undefined;try{const sampled=await polling.run(async()=>{
+  let observation:Observation;
+  try{observation=await read();}catch(error){if(diagnostic&&expired()&&(error as {code?:string}).code==='TIMEOUT')throw timeout();throw error;}
   diagnostic={reason:'not_found',locator,observationId:observation.id,candidateRefs:[],treeComplete:observation.treeComplete};
   if(observation.appId!==options.appId)throw new TargetWaitError('Foreground App changed while waiting for Locator state',{...diagnostic,reason:'foreground_changed',expectedAppId:options.appId,actualAppId:observation.appId});
   if(!observation.treeError){
+   let scopeUnavailable=false;
+   for(const condition of options.failOn??[]){
+    if(!provesApplicationTree(observation)&&locatorNeedsCompleteTree(condition.selector)){scopeUnavailable=true;continue;}
+    let failures:Element[]=[];
+    try{failures=locateObservation(observation,condition.selector);}catch(error){if(!(error instanceof LocatorScopeMissingError))throw error;}
+    const visible=failures.filter(element=>element.visible===true&&targetGeometry({...element,enabled:true},observation).rect);
+    if(visible.length&&!expired())throw new TargetWaitError(`Declared wait failure ${condition.id}: ${condition.description}`,{...diagnostic,reason:'failure_condition',candidateRefs:visible.slice(0,16).map(element=>element.id),failureCondition:structuredClone(condition)});
+   }
    let candidates:Element[]=[];
-   try{candidates=locateObservation(observation,locator);}catch(error){if(!(error instanceof LocatorScopeMissingError))throw error;}
+   if(!provesApplicationTree(observation)&&locatorNeedsCompleteTree(locator))scopeUnavailable=true;
+   else try{candidates=locateObservation(observation,locator);}catch(error){if(!(error instanceof LocatorScopeMissingError))throw error;}
    diagnostic.candidateRefs=candidates.slice(0,16).map(element=>element.id);
    if(candidates.length>1&&options.state!=='detached')throw new TargetWaitError('Locator is ambiguous; narrow it before waiting',{...diagnostic,reason:'ambiguous'});
    const element=candidates[0],geometry=element?targetGeometry({...element,enabled:true},observation):undefined;
    const visible=element?.visible===true&&Boolean(geometry?.rect),hidden=element?.visible===false||element?.visible===true&&!geometry?.rect;
-   const ready=options.state==='attached'?Boolean(element):options.state==='visible'?visible:options.state==='detached'?candidates.length===0&&observation.treeComplete===true:hidden||!element&&observation.treeComplete===true;
-   if(ready&&performance.now()<end)return observation;
-   diagnostic.reason=element?(geometry?.reason??'deadline'):'not_found';
-  }else{diagnostic.reason='tree_unavailable';diagnostic.treeError=observation.treeError;}
-  if(performance.now()>=end)throw new TargetWaitError(`Timed out waiting for Locator state ${options.state}`,diagnostic);
-  await new Promise(resolve=>setTimeout(resolve,Math.min(100,Math.max(0,end-performance.now()))));
- }
+   const ready=options.state==='attached'?Boolean(element):options.state==='visible'?visible:options.state==='detached'?candidates.length===0&&provesApplicationTree(observation):hidden||!element&&provesApplicationTree(observation);
+   if(ready&&!scopeUnavailable&&!expired())return{state:'matched',value:observation} as const;
+   diagnostic.reason=scopeUnavailable?'tree_unavailable':element?(geometry?.reason??'deadline'):'not_found';
+  }else{diagnostic.reason='tree_unavailable';diagnostic.treeError=observation.treeError;if(observation.treeErrorCode==='HELPER_CONNECTION_CLOSED')throw new TargetWaitError('Tree connection closed while waiting for Locator state',diagnostic);}
+  return{state:'pending',value:observation} as const;
+ });if(sampled.reason==='matched')return sampled.value!;throw timeout();
+ }catch(error){sourceFailure={error};if(error instanceof TargetWaitError)error.diagnostic.polling=polling.summary();throw error;}finally{try{await options.onWait?.(polling.summary());}catch(error){if(sourceFailure)throw new AggregateError([sourceFailure.error,error],'Target wait failed and its diagnostics could not be persisted',{cause:sourceFailure.error});throw error;}}
 }
 
 export function reusableLocatorObservation(observation:Observation|undefined,options:{appId?:string;completeTree?:boolean}):observation is Observation{
   const age=observation?Date.now()-Date.parse(observation.at):NaN;
-  return Boolean(observation&&Number.isFinite(age)&&age>=0&&age<=1000&&observation.tree&&!observation.treeError&&!observation.treeErrorCode&&(!options.completeTree||observation.treeComplete===true)&&(!options.appId||observation.appId===options.appId));
+  return Boolean(observation&&Number.isFinite(age)&&age>=0&&age<=1000&&observation.tree&&!observation.treeError&&!observation.treeErrorCode&&(!options.completeTree||provesApplicationTree(observation))&&(!options.appId||observation.appId===options.appId));
 }
-type LocatorWaitOptions={timeoutMs:number;deadline?:number;actionable?:boolean;interaction?:'touch';cancelled?:()=>boolean;appId?:string;initialObservation?:Observation};
+type LocatorWaitOptions={timeoutMs:number;deadline?:number;actionable?:boolean;interaction?:'touch';cancelled?:()=>boolean;appId?:string;initialObservation?:Observation;nativeRevalidation?:true;onWait?:(summary:ConditionWaitSummary)=>Promise<void>|void};
 
 /** Resolve every target against the same two observations, under one wait budget. */
 export async function waitForLocators(read:()=>Promise<Observation>,locators:LocatorExpression[],options:LocatorWaitOptions){
   if(!locators.length)throw new ActionRejectedError('At least one Locator is required');
-  const completeTree=locators.some(locatorNeedsCompleteTree),deadline=performance.now()+options.timeoutMs;let last:(Element|undefined)[]=[];let initial=options.initialObservation,lastFailure:TargetWaitError|undefined;
-  const expired=()=>performance.now()>=deadline||options.deadline!==undefined&&Date.now()>=options.deadline;
-  while(true){
-    if(options.cancelled?.())throw new ActionRejectedError('Execution cancelled');
-    if(lastFailure&&expired())throw lastFailure;
+  const completeTree=locators.some(locatorNeedsCompleteTree),budget=new AssertionDeadline(options.timeoutMs,options.deadline??Date.now()+options.timeoutMs),polling=new ConditionWait(budget,{source:'native',intervalMs:100,cancelled:options.cancelled});let last:(Element|undefined)[]=[],lastObservation:Observation|undefined;let initial=options.initialObservation,lastFailure:TargetWaitError|undefined;
+  const expired=()=>budget.expired;
+  let sourceFailure:{error:unknown}|undefined;try{const sampled=await polling.run(async()=>{
     const reusable=reusableLocatorObservation(initial,{appId:options.appId,completeTree});
     let observation:Observation;
     try{observation=reusable?initial!:await read();}catch(error){if(lastFailure&&expired()&&(error as {code?:string}).code==='TIMEOUT')throw lastFailure;throw error;}initial=undefined;
@@ -194,26 +208,31 @@ export async function waitForLocators(read:()=>Promise<Observation>,locators:Loc
     if(options.appId&&observation.appId!==options.appId)throw new TargetWaitError(`Foreground App changed: expected ${options.appId}, observed ${observation.appId||'(unknown)'}. No action dispatched.`,detail(locators[0]!,'foreground_changed',[],{expectedAppId:options.appId,actualAppId:observation.appId,treeError:observation.treeError}));
     if(observation.treeError){
       if(observation.treeErrorCode==='HELPER_CONNECTION_CLOSED')throw new TargetWaitError('Tree connection closed; recover the owned device transport before retrying.',detail(locators[0]!,'tree_unavailable',[],{treeError:observation.treeError}));
-      last=[];
+      last=[];lastObservation=undefined;
       lastFailure=new TargetWaitError('Tree unavailable within wait budget: '+observation.treeError,detail(locators[0]!,'tree_unavailable',[],{treeError:observation.treeError}));
-      if(expired())throw lastFailure;
-      await new Promise(resolve=>setTimeout(resolve,Math.min(100,Math.max(0,deadline-performance.now()))));continue;
+      return{state:'pending',value:undefined} as const;
     }
     const targets=locators.map((locator,index)=>{
       let scopeMissing=false;let candidates:Element[];
       try{candidates=locateObservation(observation,locator);}catch(error){if(error instanceof LocatorScopeMissingError){candidates=[];scopeMissing=true;}else throw error;}
       if(candidates.length>1)throw new TargetWaitError('Locator is ambiguous; narrow it before acting.',detail(locator,'ambiguous',candidates));
       const element=candidates[0],geometry=element&&options.actionable?targetGeometry(element,observation,options.interaction):undefined,previous=last[index];
-      const ready=Boolean(element&&element.visible!==false&&(!options.actionable||(geometry?.rect&&previous&&element.bounds.every((value,axis)=>Math.abs(value-previous.bounds[axis]!)<2))));
+      let stable=Boolean(previous&&element&&element.bounds.every((value,axis)=>Math.abs(value-previous.bounds[axis]!)<2)&&['nativeId','resourceId','text','description','className','packageName'].every(key=>element[key as keyof Element]===previous[key as keyof Element]));
+      if(element&&previous&&lastObservation&&observation.treeSource==='vilox-wda'&&options.interaction==='touch')try{stable=resolveFresh(previous,lastObservation,observation,'touch').id===element.id;}catch(error){if(!(error instanceof ActionRejectedError))throw error;stable=false;}
+      // A native Driver will read again and verify native identity, geometry
+      // and occlusion immediately before dispatch. That second read replaces
+      // the core's duplicate stabilization read; unverified Drivers keep both.
+      const ready=Boolean(element&&element.visible!==false&&(!options.actionable||(geometry?.rect&&(stable||options.nativeRevalidation&&element.nativeId))));
       const reason:TargetWaitDiagnostic['reason']=!element?(scopeMissing?'scope_missing':'not_found'):element.visible===false?'hidden':geometry?.reason??(ready?'deadline':'unstable');
       return{element,ready,reason,diagnostic:detail(locator,reason,candidates,{...(geometry?.blockerIds?{blockerRefs:geometry.blockerIds}:{})})};
     });
     const target=targets.find(target=>!target.ready)??targets[0]!;
     lastFailure=new TargetWaitError(`Timed out waiting for a unique stable target: ${target.reason}${target.diagnostic.blockerRefs?.length?'; blocked by '+target.diagnostic.blockerRefs.join(','):''}. No action dispatched.`,target.diagnostic);
-    if(expired())throw lastFailure;
-    if(targets.every(target=>target.ready))return{elements:targets.map(target=>target.element!),observation};
-    last=targets.map(target=>target.element);await new Promise(resolve=>setTimeout(resolve,Math.min(100,Math.max(0,deadline-performance.now()))));
-  }
+    if(targets.every(target=>target.ready))return{state:'matched',value:{elements:targets.map(target=>target.element!),observation}} as const;
+    last=targets.map(target=>target.element);lastObservation=observation;return{state:'pending',value:undefined} as const;
+  });if(sampled.reason==='matched'&&sampled.value)return sampled.value;
+  if(lastFailure){lastFailure.diagnostic.polling=polling.summary();throw lastFailure;}throw new BudgetExceededError('Locator target observation',options.timeoutMs);
+  }catch(error){sourceFailure={error};if(error instanceof TargetWaitError)error.diagnostic.polling=polling.summary();throw error;}finally{try{await options.onWait?.(polling.summary());}catch(error){if(sourceFailure)throw new AggregateError([sourceFailure.error,error],'Target wait failed and its diagnostics could not be persisted',{cause:sourceFailure.error});throw error;}}
 }
 export async function waitForLocator(read:()=>Promise<Observation>,locator:LocatorExpression,options:LocatorWaitOptions){
   const result=await waitForLocators(read,[locator],options);return{element:result.elements[0]!,observation:result.observation};

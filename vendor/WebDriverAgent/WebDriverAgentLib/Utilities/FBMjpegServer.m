@@ -50,7 +50,7 @@ static NSUInteger FBNormalizedMjpegFramerate(NSUInteger framerate)
 @property (nonatomic, assign) NSUInteger droppedFramesCount;
 // Frames submitted but not sent yet, per client. Guarded by @synchronized (self.listeningClients).
 @property (nonatomic, readonly) NSMapTable<id, NSNumber *> *pendingFrameCounts;
-// Vela authenticates the complete HTTP header before admitting a stream reader.
+// Vilox authenticates the complete HTTP header before admitting a stream reader.
 @property (nonatomic, readonly) NSMapTable<id, NSMutableData *> *pendingRequests;
 
 @end
@@ -253,8 +253,8 @@ static NSUInteger FBNormalizedMjpegFramerate(NSUInteger framerate)
     if (headers[name] != nil) { valid = NO; break; }
     headers[name] = [[line substringFromIndex:separator.location + 1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
   }
-  NSString *expected = NSProcessInfo.processInfo.environment[@"VELA_WDA_TOKEN"];
-  if (!valid || expected.length == 0 || ![headers[@"x-vela-token"] isEqualToString:expected]
+  NSString *expected = NSProcessInfo.processInfo.environment[@"VILOX_WDA_TOKEN"];
+  if (!valid || expected.length == 0 || ![headers[@"x-vilox-token"] isEqualToString:expected]
       || headers[@"transfer-encoding"] != nil || (headers[@"content-length"] != nil && ![headers[@"content-length"] isEqualToString:@"0"])) {
     NSData *denied = [@"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" dataUsingEncoding:NSUTF8StringEncoding];
     [self.socket writeData:denied toClient:client completion:^(BOOL didSucceed) { nw_connection_cancel(client); }];

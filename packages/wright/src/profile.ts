@@ -1,4 +1,4 @@
-import type {Observation} from '@vela/device/protocol';
+import type {Observation} from '@vilox/device/protocol';
 import type {Check, CheckResult, NetworkFlow, NetworkObservation, Project, Scenario, TestCase} from './contracts.js';
 
 const coreModes = new Set(['', 'replace', 'overlay', 'pb_patch', 'json_patch']);
@@ -29,7 +29,7 @@ export interface TestProfile {
 
 export class WrightCorePolicy implements TestProfile {
   readonly id = 'wright-core';
-  readonly name = 'VelaWright core';
+  readonly name = 'ViloxWright core';
   planningInstructions() {
     return [
       'Design executable mobile tests from the supplied requirements.',

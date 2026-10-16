@@ -1,4 +1,4 @@
-import {PatchSchema, getField, patchValue, type Patch} from '@vela/wright';
+import {PatchSchema, getField, patchValue, type Patch} from '@vilox/wright';
 
 export function bilibiliPatchValue(input: unknown, patches: Patch[]): unknown {
   let output = structuredClone(input);

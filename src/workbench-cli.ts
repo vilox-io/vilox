@@ -2,57 +2,81 @@ import {parseArgs} from 'node:util';
 import {readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import {applicationOperations,parseApplicationCommand} from '@vela/device/integration';
-import {collectFromConfig,parseExactJSON,runConfig,RunSelectionSchema,evaluateSuite} from '@vela/wright';
+import {applicationOperations,parseApplicationCommand} from '@vilox/device/integration';
+import {collectFromConfig,parseExactJSON,runConfig,RunSelectionSchema,evaluateSuite,admitMock} from '@vilox/wright';
 import {connectWorkspace} from './workspace-connection.js';
 import {productVersion} from './version.js';
+import {workspaceReadRequest} from './workspace-summary.js';
+import {DebugScreenTextInputSchema,DebugSnapshotInputSchema} from './screen-text-input.js';
+import {DoctorInputSchema} from './diagnostics.js';
+import {ConnectionStateInputSchema,ConnectionReconcileInputSchema} from './connection-input.js';
 
-const help = `Vela — intelligent mobile testing
+const help = `Vilox — intelligent mobile testing
 
 Commands:
-  vela --version
-  vela host --token-env NAME [--home PATH] [--port N]
+  vilox connection state OWNER_ID
+  vilox connection reconcile --file CHANNEL_RECOVERY.json
+  vilox --version
+  vilox service start | status | stop [--home PATH]
+  vilox proxy status | start | stop | evidence [--home PATH]
+  vilox proxy configure --file PROXY.json
+  vilox proxy scene SCENARIO_ID
+  vilox wireless --file WIRELESS.json (platform: android/ios/harmony; discover, pair, connect, forget; transport: usb/network)
+  vilox helper status | install --device ID
+  vilox service serve [--home PATH] (foreground owner)
+  vilox host --token-env NAME [--home PATH] [--port N]
        [--bind ADDRESS --public-url HTTPS_URL --tls-key FILE --tls-cert FILE]
   Remote commands: --host URL --token-env NAME (config and App paths belong to the host)
-  vela test [--config vela.config.ts] [--grep TEXT] [--tag TAG] [--shard INDEX/TOTAL] [--var NAME=VALUE]
-  vela list [--config vela.config.ts]
-  vela device execute --file OPERATION.json
-  vela device capabilities [--device DEVICE_ID]
-${applicationOperations.map(operation=>`  vela device ${operation.cli}${operation.argument?' '+operation.argument.toUpperCase():''} --device DEVICE_ID`).join('\n')}
-  vela status [--home PATH]
-  vela project [PROJECT_ID] [--file PROJECT.json]
-  vela suites [SUITE_ID]
-  vela recording [RECORDING_ID] [--output NEW_TEST.vela.ts]
-  vela recording run RECORDING_ID --device DEVICE_ID --file PROJECT.json
-  vela doctor [--home PATH]
-  vela setup ios --device UDID --team TEAM_ID [--bundle-id ID] [--provision]
-  vela setup ios --simulator --output NEW_DIRECTORY
-  vela setup harmony --prepare --output NEW_DIRECTORY [--bundle-id ID]
-  vela setup harmony --signing-project EXISTING_PROJECT --output NEW_DIRECTORY [--bundle-id ID]
-  vela profiles [--home PATH]
-  vela plan --file REQUEST.json [--home PATH]
-  vela explore --file EXPLORATION.json [--home PATH]
-  vela freeze --file FREEZE.json [--home PATH]
-  vela run --plan PLAN_ID --device DEVICE_ID [--cases A,B] [--scenario ID] [--network] [--video]
+  vilox test [--config vilox.config.ts] [--grep TEXT] [--tag TAG] [--shard INDEX/TOTAL] [--var NAME=VALUE]
+  vilox list [--config vilox.config.ts]
+  vilox device execute --file OPERATION.json
+  vilox device capabilities [--device DEVICE_ID]
+${applicationOperations.map(operation=>`  vilox device ${operation.cli}${operation.argument?' '+operation.argument.toUpperCase():''} --device DEVICE_ID`).join('\n')}
+  vilox status [RECORD_ID --collection NAME] [--collection NAME --cursor CURSOR] [--limit N] [--home PATH]
+  vilox project [PROJECT_ID] [--file PROJECT.json]
+  vilox suites [SUITE_ID]
+  vilox recording [RECORDING_ID] [--output NEW_TEST.vilox.ts]
+  vilox recording run RECORDING_ID --device DEVICE_ID --file PROJECT.json
+  vilox doctor [--device ID] [--platform android|ios|harmony] [--timeout MS] [--home PATH]
+  vilox network address [--port N] [--interface NAME]
+  vilox setup ios --device UDID --team TEAM_ID [--bundle-id ID] [--provision]
+  vilox setup ios --simulator --output NEW_DIRECTORY
+  vilox setup harmony --prepare --output NEW_DIRECTORY [--bundle-id ID]
+  vilox setup harmony --signing-project EXISTING_PROJECT --output NEW_DIRECTORY [--bundle-id ID]
+  vilox profiles [--home PATH]
+  vilox plan --file REQUEST.json [--home PATH]
+  vilox prepare-batch --file PLAN_BATCH.json [--home PATH]
+  vilox explore --file EXPLORATION.json [--home PATH]
+  vilox freeze --file FREEZE.json [--home PATH]
+  vilox bind-runtime --file BINDING.json
+  vilox run --binding BINDING_ID --plan PLAN_ID --device DEVICE_ID [--cases A,B] [--scenario ID] [--network] [--video]
+  vilox admit-mock --file ADMISSION.json (planId, scenarioId, caseIds?, timeoutMs?)
+  vilox run-batch --file RUN_BATCH.json [--home PATH]
+  vilox batches [BATCH_ID]
   Run budgets: --case-timeout-ms N --case-max-actions N --suite-timeout-ms N
                --allocation-timeout-ms N --setup-timeout-ms N --cleanup-timeout-ms N
-  vela regress --plan PLAN_ID --device DEVICE_ID --baseline REPORT_ID [run options]
-  vela cleanup CLEANUP_ID
-  vela cancel OPERATION_ID
-  vela report REPORT_ID [--trace] [--output NEW_DIRECTORY]
-  vela verify-report DIRECTORY
-  vela evaluate --file SUITE_REPORT.json --expectations BENCHMARK.json [--home PATH]
-  vela inspect --device DEVICE_ID --app-id APP_ID [--restart]
-  vela codegen --device DEVICE_ID --app-id APP_ID --file COMMANDS.json [--output TEST.vela.ts] [--title TITLE] [--restart]
-  vela debug devices
-  vela debug observe --device DEVICE_ID --app-id APP_ID [--restart] [--complete-tree] [--tree-only]
-  vela debug run --device DEVICE_ID --app-id APP_ID --file ACTIONS.json [--restart] [--complete-tree] [--tree-only]
-  vela mcp [--home PATH]
+  vilox regress --plan PLAN_ID --device DEVICE_ID --baseline REPORT_ID [run options]
+  vilox cleanup CLEANUP_ID
+  vilox cleanup harmony-helper --file REVIEWED_REMOVAL.json (explicit first-party helper uninstall; departed owner only)
+  vilox cleanup harmony-helper-reconcile --file ORIGINAL_REMOVAL.json (read native terminal evidence; never repeats uninstall)
+  vilox cancel OPERATION_ID
+  vilox report REPORT_ID [--trace] [--output NEW_DIRECTORY]
+  vilox verify-report DIRECTORY
+  vilox evaluate --file SUITE_REPORT.json --expectations BENCHMARK.json [--home PATH]
+  vilox inspect --device DEVICE_ID --app-id APP_ID [--restart]
+  vilox codegen --device DEVICE_ID --app-id APP_ID --file COMMANDS.json [--output TEST.vilox.ts] [--title TITLE] [--restart]
+  vilox debug devices
+  vilox debug snapshot --file SNAPSHOT.json (existing session; one fresh observation)
+  vilox debug text --file SCREEN_TEXT.json (existing sessionId, explicit config, timeoutMs)
+  vilox debug observe --device DEVICE_ID --app-id APP_ID [--attach | --restart] [--complete-tree] [--tree-only]
+  vilox debug run --device DEVICE_ID --app-id APP_ID --file ACTIONS.json [--attach | --restart] [--complete-tree] [--tree-only]
+  vilox mcp [--home PATH]
 
 REQUEST.json contains {project?, request, sourcePaths?}. EXPLORATION.json contains {project?, exploration}.
 FREEZE.json contains {explorationId,title,checks,sourceIds?}. Codegen commands use semantic
 elementId actions and explicit expectations. Debug actions are device Action objects;
-the current observationId is inserted when the field is omitted.`;
+the current observationId is inserted when the field is omitted. Debug --attach connects
+to the exact current native window without launching or activating its App.`;
 
 const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
 const cleanupFailure=(primary:{error:unknown}|undefined,cleanup:unknown,scope:string)=>primary?new AggregateError([primary.error,cleanup],`${scope} failed: ${primary.error instanceof Error?primary.error.message:String(primary.error)}; cleanup failed: ${cleanup instanceof Error?cleanup.message:String(cleanup)}`):cleanup;
@@ -62,9 +86,12 @@ export async function main(argv: string[]) {
     args: argv,
     allowPositionals: true,
     options: {
+      platform:{type:'string'},timeout:{type:'string'},
       home: {type: 'string'},
       host:{type:'string'},'token-env':{type:'string'},bind:{type:'string'},port:{type:'string'},
       'public-url':{type:'string'},'tls-key':{type:'string'},'tls-cert':{type:'string'},
+      interface:{type:'string'},
+      collection:{type:'string'},cursor:{type:'string'},limit:{type:'string'},
       file: {type: 'string'},
       output:{type:'string'},
       title:{type:'string'},
@@ -73,7 +100,7 @@ export async function main(argv: string[]) {
       tag: {type:'string',multiple:true},
       shard: {type:'string'},
       var: {type:'string',multiple:true},
-      plan: {type: 'string'},
+      plan: {type: 'string'}, binding: {type: 'string'},
       device: {type: 'string'},
       team: {type: 'string'},
       'bundle-id': {type: 'string'},
@@ -87,10 +114,12 @@ export async function main(argv: string[]) {
       expectations:{type:'string'},
       cases: {type: 'string'},
       scenario: {type: 'string'},
+      'mock-admission':{type:'string'},
       baseline: {type: 'string'},
       network: {type: 'boolean'},
       video: {type: 'boolean'},
       restart: {type: 'boolean'},
+      attach: {type: 'boolean'},
       'complete-tree': {type: 'boolean'},
       'tree-only': {type: 'boolean'},
       'app-id': {type: 'string'},
@@ -101,6 +130,8 @@ export async function main(argv: string[]) {
   const command = positionals[0] ?? 'help';
   if(values.version){console.log(productVersion);return;}
   if (command === 'help' || values.help) { console.log(help); return; }
+  if(values.attach&&(command!=='debug'||!['observe','run'].includes(positionals[1]??'devices')))throw new Error('--attach requires debug observe or debug run');
+  if(values.attach&&values.restart)throw new Error('--attach and --restart cannot be combined');
   if(command==='setup'){
     const {setupIos,setupHarmony}=await import('./device-setup.js');
     if(positionals[1]==='ios'){
@@ -113,8 +144,21 @@ export async function main(argv: string[]) {
     else throw Error('setup requires ios or harmony');
     return;
   }
-  const root = path.resolve(values.home ?? process.env.VELA_HOME ?? path.join(os.homedir(), '.vela'));
-  const remote=values.host?{url:values.host,tokenEnv:values['token-env']??'VELA_DEVICE_HOST_TOKEN'}:undefined;
+  const root = path.resolve(values.home ?? process.env.VILOX_HOME ?? path.join(os.homedir(), '.vilox'));
+  const remote=values.host?{url:values.host,tokenEnv:values['token-env']??'VILOX_DEVICE_HOST_TOKEN'}:undefined;
+  if(command==='proxy'&&positionals[1]==='serve'){if(remote)throw Error('Proxy daemon is a local independent process');await(await import('./proxy-daemon.js')).serveProxy(root);return;}
+  if(command==='service'){
+    if(remote)throw Error('service lifecycle commands require a local workspace');
+    const {serveWorkspaceOwner,workspaceOwnerStatus,stopWorkspaceOwner,ensureWorkspaceOwner}=await import('./workspace-owner.js');
+    if(positionals[1]==='serve'){await serveWorkspaceOwner(root);return;}
+    if(positionals[1]==='status'){print(await workspaceOwnerStatus(root));return;}
+    if(positionals[1]==='stop'){print(await stopWorkspaceOwner(root));return;}
+    if(positionals[1]==='start'){
+      const {Store}=await import('./store.js');const store=new Store(root);await store.init();
+      try{const running=await ensureWorkspaceOwner(root,store);print({url:running.endpoint.url,buildId:running.info.buildId,owner:running.info.owner});}finally{store.close();}return;
+    }
+    throw Error('service requires start, status, stop or serve');
+  }
   if(command==='host'){
     if(values.host)throw new Error('host starts a DeviceHost; --host selects an existing one');
     const name=values['token-env'];if(!name||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))throw new Error('host requires --token-env NAME');
@@ -122,12 +166,11 @@ export async function main(argv: string[]) {
     if(!!values['tls-key']!==!!values['tls-cert'])throw new Error('Both --tls-key and --tls-cert are required');
     const port=values.port===undefined?0:Number(values.port);if(!Number.isInteger(port)||port<0||port>65535)throw new Error('Invalid DeviceHost port');
     const {startServer}=await import('./server.js');
-    const owner=await startServer(root,port,{bind:values.bind,publicUrl:values['public-url'],token,tls:values['tls-key']?{key:values['tls-key'],cert:values['tls-cert']!}:undefined});
-    console.log(JSON.stringify({product:'Vela DeviceHost',url:owner.url,tokenEnv:name}));
-    await new Promise<void>((resolve,reject)=>{
-      const shutdown=()=>{process.off('SIGINT',shutdown);process.off('SIGTERM',shutdown);void owner.close().then(resolve,reject);};
-      process.once('SIGINT',shutdown);process.once('SIGTERM',shutdown);
-    });return;
+    const owner=await startServer(root,port,{lifecycle:'host',bind:values.bind,publicUrl:values['public-url'],token,tls:values['tls-key']?{key:values['tls-key'],cert:values['tls-cert']!}:undefined});
+    console.log(JSON.stringify({product:'Vilox DeviceHost',url:owner.url,tokenEnv:name}));
+    const interrupt=()=>{void owner.close('SIGINT').catch(error=>console.error(String(error)));},terminate=()=>{void owner.close('SIGTERM').catch(error=>console.error(String(error)));};
+    process.on('SIGINT',interrupt);process.on('SIGTERM',terminate);
+    try{await owner.closed;}finally{process.off('SIGINT',interrupt);process.off('SIGTERM',terminate);}return;
   }
   if (command === 'mcp') {
     const {serveMcp} = await import('./mcp.js');
@@ -143,7 +186,7 @@ export async function main(argv: string[]) {
   if(command==='evaluate'){if(!values.file||!values.expectations)throw Error('evaluate requires --file and --expectations');print(evaluateSuite(parseExactJSON(await readFile(values.file,'utf8')),parseExactJSON(await readFile(values.expectations,'utf8'))));return;}
   if(command==='verify-report'){if(!positionals[1])throw Error('verify-report requires a directory');const {verifyReportExport}=await import('./report-export.js');print(await verifyReportExport(positionals[1]));return;}
   if(command==='list'&&!remote){
-    const collected=await collectFromConfig(path.resolve(values.config??'vela.config.ts'),testSelection());
+    const collected=await collectFromConfig(path.resolve(values.config??'vilox.config.ts'),testSelection());
     print(collected.definitions.map(({testCase,selection})=>({selection,id:testCase.id,title:testCase.title,tags:testCase.tags,platform:testCase.platform,dependsOn:testCase.dependsOn,source:testCase.source,sourceHash:testCase.codeHash})));
     return;
   }
@@ -152,7 +195,14 @@ export async function main(argv: string[]) {
   const service = {call: connection.call};
   let commandFailure:{error:unknown}|undefined;
   try {
-    if(command==='list'){print(await connection.call('suite.collect',{config:values.config??'vela.config.ts',selection:testSelection()}));return;}
+    if(command==='proxy'){const operation=positionals[1]??'status';if(!['status','start','stop','install','configure','evidence','setup','scene'].includes(operation))throw Error('Unsupported proxy command');print(await service.call('proxy.'+operation,values.file?parseExactJSON(await readFile(values.file,'utf8')):operation==='scene'?{scenarioId:positionals[2]}:{}));return;}
+    if(command==='wireless'){print(await service.call('device.connection',values.file?parseExactJSON(await readFile(values.file,'utf8')):{operation:'discover'}));return;}
+    if(command==='helper'){const operation=positionals[1]??'status';if(!['status','install'].includes(operation)||!values.device)throw Error('helper status/install requires --device');print(await service.call('helper.'+operation,{deviceId:values.device}));return;}
+    if(command==='list'){print(await connection.call('suite.collect',{config:values.config??'vilox.config.ts',selection:testSelection()}));return;}
+    if(command==='network'){
+      if(positionals[1]!=='address')throw Error('network requires address');
+      print(await service.call('network.addresses',{...(values.port===undefined?{}:{port:Number(values.port)}),interface:values.interface}));return;
+    }
     if(command==='device'){if(positionals[1]==='capabilities')print(await service.call('device.operations',{deviceId:values.device}));else if(positionals[1]==='execute'){if(!values.file)throw Error('device execute requires --file');print(await service.call('device.execute',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));}else print(await service.call('device.execute',parseApplicationCommand(positionals[1]??'',positionals[2],values.device,values.restart)));return;}
     if(command==='project'){print(await service.call(values.file?'project.save':positionals[1]?'project.get':'project.list',values.file?parseExactJSON(await readFile(path.resolve(values.file),'utf8')):positionals[1]?{id:positionals[1]}:{}));return;}
     if(command==='suites'){print(await service.call(positionals[1]?'suite.get':'suite.list',positionals[1]?{id:positionals[1]}:{}));return;}
@@ -161,12 +211,19 @@ export async function main(argv: string[]) {
       const recording:any=await service.call(positionals[1]?'recording.get':'recording.list',positionals[1]?{id:positionals[1]}:{});
       if(values.output){if(!positionals[1])throw Error('recording export requires RECORDING_ID');await writeFile(path.resolve(values.output),recording.generatedCode,{flag:'wx',mode:0o600});print({file:path.resolve(values.output),recordingId:recording.id});}else print(recording);return;
     }
-    if(command==='status'){print(await service.call('workspace.state'));return;}
-    if (command === 'doctor') { print(await service.call('doctor')); return; }
+    if(command==='status'){const request=workspaceReadRequest({id:positionals[1],collection:values.collection,cursor:values.cursor,limit:values.limit===undefined?undefined:Number(values.limit)});print(await service.call(request.method,request.input));return;}
+    if (command === 'doctor') { print(await service.call('doctor',DoctorInputSchema.parse({deviceId:values.device,platform:values.platform,timeoutMs:values.timeout===undefined?undefined:Number(values.timeout)}))); return; }
     if(command==='test'){
-      const output=remote?await connection.call<Awaited<ReturnType<typeof runConfig>>>('suite.execute',{config:values.config??'vela.config.ts',selection:testSelection()}):await runConfig(connection,path.resolve(values.config??'vela.config.ts'),testSelection());process.stdout.write(output.text);if(output.written.length)console.log('Reports:',output.written.join(', '));process.exitCode=output.report.exitCode;return;
+      const output=remote?await connection.call<Awaited<ReturnType<typeof runConfig>>>('suite.execute',{config:values.config??'vilox.config.ts',selection:testSelection()}):await runConfig(connection,path.resolve(values.config??'vilox.config.ts'),testSelection());process.stdout.write(output.text);if(output.written.length)console.log('Reports:',output.written.join(', '));process.exitCode=output.report.exitCode;return;
     }
     if (command === 'profiles') { print(await service.call('profile.list')); return; }
+    if(command==='prepare-batch'||command==='run-batch'){
+      if(!values.file)throw new Error(`${command} requires --file BATCH.json`);
+      const output:any=await service.call(command==='prepare-batch'?'plan.batch':'run.batch',parseExactJSON(await readFile(path.resolve(values.file),'utf8')));
+      print(output);if(command==='run-batch')process.exitCode=output.verdict==='passed'?0:output.verdict==='failed'?1:2;return;
+    }
+    if(command==='bind-runtime'){if(!values.file)throw Error('bind-runtime requires --file');print(await service.call('runtime.bind',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));return;}
+    if(command==='batches'){print(await service.call(positionals[1]?'batch.get':'batch.list',positionals[1]?{id:positionals[1]}:{}));return;}
     if (command === 'plan') {
       if (!values.file) throw new Error('plan requires --file REQUEST.json');
       const value = parseExactJSON(await readFile(path.resolve(values.file), 'utf8')) as {project?: unknown; request?: any; sourcePaths?: unknown};
@@ -193,25 +250,36 @@ export async function main(argv: string[]) {
       print(await service.call('exploration.freeze', parseExactJSON(await readFile(path.resolve(values.file), 'utf8'))));
       return;
     }
+    if(command==='admit-mock'){
+      if(!values.file)throw new Error('admit-mock requires --file ADMISSION.json');
+      const result=await admitMock(connection,parseExactJSON(await readFile(path.resolve(values.file),'utf8')) as Parameters<typeof admitMock>[1]);
+      print(result);if(result.status!=='admitted')process.exitCode=1;return;
+    }
     if (command === 'run' || command === 'regress') {
       if (!values.plan || !values.device) throw new Error(`${command} requires --plan and --device`);
       if (command === 'regress' && !values.baseline) throw new Error('regress requires --baseline REPORT_ID');
       const report: any = await service.call(command === 'run' ? 'run.execute' : 'regress.execute', {
-        planId: values.plan,
+        planId: values.plan,runtimeBindingId:values.binding,
         deviceId: values.device,agentCache:values['agent-cache'],
         ...Object.fromEntries([['case-timeout-ms','caseTimeoutMs'],['suite-timeout-ms','suiteTimeoutMs'],['allocation-timeout-ms','allocationTimeoutMs'],['setup-timeout-ms','setupTimeoutMs'],['cleanup-timeout-ms','cleanupTimeoutMs'],['case-max-actions','caseMaxActions']].flatMap(([flag,key])=>values[flag as keyof typeof values]===undefined?[]:[[key,Number(values[flag as keyof typeof values])]])),
         caseIds: values.cases?.split(',').map(value => value.trim()).filter(Boolean),
         scenarioId: values.scenario,
+        mockAdmissionId:values['mock-admission'],
         captureNetwork: values.network,
         captureVideo: values.video === true,
-        restartApp: values.restart !== false,
+        restartApp: values.restart === true,
         baselineReportId: values.baseline,
       });
       print(report);
       process.exitCode = report.verdict === 'passed' ? 0 : report.verdict === 'failed' ? 1 : 2;
       return;
     }
-    if(command==='cleanup'){if(!positionals[1])throw new Error('cleanup requires CLEANUP_ID');print(await service.call('cleanup.retry',{id:positionals[1]}));return;}
+    if(command==='connection'){
+      if(positionals[1]==='state'){print(await service.call('connection.state',ConnectionStateInputSchema.parse({id:positionals[2]})));return;}
+      if(positionals[1]!=='reconcile'||!values.file)throw Error('connection requires state OWNER_ID or reconcile --file CHANNEL_RECOVERY.json');
+      const input=ConnectionReconcileInputSchema.parse(parseExactJSON(await readFile(path.resolve(values.file),'utf8')));print(await service.call('connection.reconcile',input));return;
+    }
+    if(command==='cleanup'){if(positionals[1]==='harmony-helper-reconcile'){if(!values.file)throw Error('cleanup harmony-helper-reconcile requires the exact original removal request');print(await service.call('cleanup.harmony.helper.reconcile',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));return;}if(positionals[1]==='harmony-helper'){if(!values.file)throw Error('cleanup harmony-helper requires an explicit reviewed removal request');print(await service.call('cleanup.harmony.helper',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));return;}if(positionals[1]==='ios-reboot'){if(!values.file)throw Error('cleanup ios-reboot requires a reviewed --file with exact journal hashes and requestId');print(await service.call('cleanup.ios.reboot',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));return;}if(!positionals[1])throw new Error('cleanup requires CLEANUP_ID');print(await service.call('cleanup.retry',{id:positionals[1]}));return;}
     if(command==='cancel'){if(!positionals[1])throw new Error('cancel requires OPERATION_ID');print(await service.call('operation.cancel',{id:positionals[1]}));return;}
     if (command === 'report') {
       const reportId = positionals[1];
@@ -245,8 +313,18 @@ export async function main(argv: string[]) {
     if (command === 'debug') {
       const mode = positionals[1] ?? 'devices';
       if (mode === 'devices') { print(await service.call('devices')); return; }
+      if(mode==='snapshot'){
+        if(!values.file)throw new Error('debug snapshot requires --file SNAPSHOT.json');
+        const input=DebugSnapshotInputSchema.parse(parseExactJSON(await readFile(path.resolve(values.file),'utf8')));
+        const value:any=await service.call('debug.snapshot',input);print(value);if(value.snapshot.status!=='captured')process.exitCode=1;return;
+      }
+      if(mode==='text'){
+        if(!values.file)throw new Error('debug text requires --file SCREEN_TEXT.json');
+        const input=DebugScreenTextInputSchema.parse(parseExactJSON(await readFile(path.resolve(values.file),'utf8')));
+        const value:any=await service.call('debug.screen-text',input);print(value);if(value.result.status!=='completed'||value.conditions&&value.conditions.status!=='matched')process.exitCode=1;return;
+      }
       if (!values.device || !values['app-id']) throw new Error(`debug ${mode} requires --device and --app-id`);
-      const started: any = await service.call('debug.start', {deviceId: values.device, appId: values['app-id'], restartApp: values.restart === true,screenshot:values['tree-only']!==true});
+      const started: any = await service.call(values.attach?'debug.attach':'debug.start', {deviceId: values.device, appId: values['app-id'], ...(values.attach?{}:{restartApp:values.restart===true}),screenshot:values['tree-only']!==true});
       try {
         if (mode === 'observe') { print(values['complete-tree'] ? {...started, ...await service.call('debug.observe', {sessionId: started.sessionId, screenshot: values['tree-only']!==true, tree: true, completeTree: true}) as object} : started); return; }
         if (mode !== 'run' || !values.file) throw new Error('debug run requires --file ACTIONS.json');
@@ -260,8 +338,13 @@ export async function main(argv: string[]) {
           if (action.type !== 'wait' && action.type !== 'observe' && action.observationId === undefined) action.observationId = observation.id;
           const result: any = action.type === 'observe'
             ? await service.call('debug.observe', {sessionId: started.sessionId, screenshot: values['tree-only']!==true, tree: true, completeTree: values['complete-tree'] === true})
-            : await service.call('debug.act', {sessionId: started.sessionId, action,screenshot:values['tree-only']!==true});
+            : await service.call('debug.act', {sessionId: started.sessionId, action,screenshot:values['tree-only']!==true,...(values['complete-tree']?{request:{tree:{scope:'app',completeness:'complete'},image:values['tree-only']?'none':'aligned'}}:{})});
           observation = result.observation;
+          if(values.attach&&result.requiresObservation){
+            receipts.push({action,observationId:observation.id,appId:observation.appId,requiresObservation:true,observationError:result.observationError});
+            print({sessionId:started.sessionId,receipts,observation,requiresObservation:true,observationError:result.observationError});
+            process.exitCode=2;return;
+          }
           if(result.requiresObservation){const refreshed:any=await service.call('debug.observe',{sessionId:started.sessionId,screenshot:values['tree-only']!==true,tree:true,completeTree:values['complete-tree']===true});observation=refreshed.observation;}
           receipts.push({action, observationId: observation.id, appId: observation.appId});
         }

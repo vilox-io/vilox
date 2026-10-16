@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {decodePng,encodePng} from '@vela/device/integration';
+import {decodePng,encodePng} from '@vilox/device/integration';
 
 const region=z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),width:z.number().positive().max(1),height:z.number().positive().max(1)}).strict().refine(r=>r.x+r.width<=1&&r.y+r.height<=1,'Mask must stay inside the screenshot');
 export const ScreenshotOptionsSchema=z.object({

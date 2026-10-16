@@ -1,4 +1,10 @@
+import {collectObservation,requireActionableImage,type ObservationOptions} from './observation-contract.js';
 import {LocalDriverOwnership} from './driver-ownership.js';
+import {NativeActionScope} from './action-execution.js';
+import type {RunTask} from './run-control.js';
+import {wirelessDevices,wirelessOperation} from './wireless.js';
+import {savedDeviceConnections,deviceTransport} from './device-connection.js';
+import type {ActionExecutionOptions} from './driver.js';
 import {FrameSourcePool} from './frames.js';
 import {AndroidVideoFrameSource,androidAudioProbe} from './android-capture.js';
 import type {SystemRequest} from './system-operations.js';
@@ -9,7 +15,7 @@ import {HarmonyDriver} from './harmony.js';
 import {hdcPath,harmonyShell} from './harmony-transport.js';
 import {androidScreenState} from './screen-state.js';
 import {androidLaunchWindowState} from './android-launch.js';
-import {ObservationUnavailableError,TargetChangedError} from './errors.js';
+import {ObservationUnavailableError,TargetChangedError,NativeCommandRejectedError,settingsIntentWasRejected,type NativeCommandExit} from './errors.js';
 import {targetRect} from './viewport.js';
 import {sameTargetRegion,sameImageRegion} from './pixels.js';
 import {AndroidWebViews,type WebViewAction} from './webview.js';
@@ -36,7 +42,7 @@ import type {DeviceAllocator,DeviceLeaseStore} from './allocator.js';
 export {ActionSchema,DeviceSchema,Platform} from './contracts.js';
 export type {Action,Device,Element,Observation,CaptureSink} from './contracts.js';
 export {ActionRejectedError} from './driver.js';
-export type {Driver} from './driver.js';
+export type {Driver,ActionExecutionOptions} from './driver.js';
 export type {DeviceFrame,DeviceFrameSource,FrameRequest} from './frames.js';
 export {DeviceLock};
 export {DeviceCriteriaSchema,matchDevice} from './allocator.js';
@@ -51,41 +57,59 @@ export async function runCommand(file: string, args: string[], timeout = 15000):
   catch (e: any) {
     const stderr=String(e.stderr??'').trim();
     const outcome=`code=${String(e.code??'unknown')}, signal=${String(e.signal??'none')}, killed=${e.killed===true}`;
-    throw new Error(`${path.basename(file)}: ${outcome}${stderr?'; '+stderr.slice(0,1500):'; no stderr'}`);
+    const error=new Error(`${path.basename(file)}: ${outcome}${stderr?'; '+stderr.slice(0,1500):'; no stderr'}`);Object.defineProperty(error,'nativeExit',{value:{exitCode:e.code,signal:e.signal,killed:e.killed===true,stderr}});throw error;
   }
 }
 export async function adbPath() {
-  for (const p of [process.env.VELA_ADB_PATH, path.join(os.homedir(), 'Android/sdk/platform-tools/adb'), path.join(os.homedir(), 'Library/Android/sdk/platform-tools/adb')]) {
+  for (const p of [process.env.VILOX_ADB_PATH, path.join(os.homedir(), 'Android/sdk/platform-tools/adb'), path.join(os.homedir(), 'Library/Android/sdk/platform-tools/adb')]) {
     if (p) try { await access(p); return p; } catch {}
   }
   return 'adb';
 }
-export async function devices(): Promise<Device[]> {
+/** Inventory reads do not contact a device, start a driver, or prove native readiness. */
+export interface DeviceListOptions {platform?:Device['platform'];deviceId?:string;inventoryOnly?:boolean;deadline?:number}
+export async function devices(options:DeviceListOptions={}): Promise<Device[]> {
   const out: Device[] = [];
+  const selected=(device:Device)=>(options.platform===undefined||device.platform===options.platform)&&(options.deviceId===undefined||device.id===options.deviceId);
+  const timeout=(maximum=15000)=>{const remaining=options.deadline===undefined?maximum:Math.min(maximum,options.deadline-Date.now());if(remaining<=0)throw Error('Device inventory deadline reached');return remaining;};
+  if(options.platform===undefined||options.platform==='android'){
   try {
-    const adb=await adbPath(),lines = (await runCommand(adb, ['devices', '-l'])).toString().split('\n').slice(1),android:Device[]=[];
+    const adb=await adbPath(),lines = (await runCommand(adb, ['devices', '-l'],timeout())).toString().split('\n').slice(1),android:Device[]=[];
     for (const line of lines) {
       const m = /^(\S+)\s+(device|offline|unauthorized)\b(.*)$/.exec(line); if (!m) continue;
-      const model=/model:(\S+)/.exec(m[3]!)?.[1];android.push({ id: m[1]!, platform: 'android', status: m[2]!, name:model??m[1]!,model, kind: m[1]!.startsWith('emulator-') ? 'simulator' : 'physical' });
+      const model=/model:(\S+)/.exec(m[3]!)?.[1];android.push({ id: m[1]!, platform: 'android', status:m[2]==='device'&&(m[1]!.includes(':')||m[1]!.includes('_adb-tls-'))?'needs_enrollment':m[2]!, name:model??m[1]!,model, kind: m[1]!.startsWith('emulator-') ? 'simulator' : 'physical' });
     }
-    await Promise.all(android.filter(device=>device.status==='device').map(async device=>{device.osVersion=await runCommand(adb,['-s',device.id,'shell','getprop','ro.build.version.release'],3000).then(value=>value.toString().trim(),()=>undefined);device.model??=await runCommand(adb,['-s',device.id,'shell','getprop','ro.product.model'],3000).then(value=>value.toString().trim(),()=>undefined);device.name=device.model||device.name;}));out.push(...android);
+    for(const saved of await wirelessDevices()){const alias=android.find(d=>d.id===saved.transportId);if(alias){const usb=android.find(d=>d.id===saved.id&&d.status==='device');if(usb){if(alias.status==='needs_enrollment')usb.transportId=saved.transportId;android.splice(android.indexOf(alias),1);}else{alias.transportId=alias.id;alias.id=saved.id;if(alias.status==='needs_enrollment')alias.status='device';}}}
+    for(const connection of await savedDeviceConnections('android')){const device=android.find(value=>value.id===connection.deviceId);if(device){device.connection=connection;device.transportId=connection.target;if(!lines.some(line=>line.startsWith(connection.target+'\tdevice')||line.startsWith(connection.target+' ')&&/\bdevice\b/.test(line)))device.status='offline';}}
+    if(!options.inventoryOnly)await Promise.all(android.filter(device=>selected(device)&&device.status==='device').map(async device=>{device.osVersion=await runCommand(adb,['-s',deviceTransport(device),'shell','getprop','ro.build.version.release'],timeout(3000)).then(value=>value.toString().trim(),()=>undefined);device.model??=await runCommand(adb,['-s',deviceTransport(device),'shell','getprop','ro.product.model'],timeout(3000)).then(value=>value.toString().trim(),()=>undefined);device.name=device.model||device.name;}));out.push(...android.filter(selected));
   } catch {}
+  }
+  if(options.platform===undefined||options.platform==='ios'){
   try {
     const helperReady=await wdaAvailable('simulator');
-    const all = JSON.parse((await runCommand('xcrun', ['simctl', 'list', 'devices', 'booted', '--json'])).toString());
-    for (const [runtime,list] of Object.entries(all.devices ?? {}) as [string,any[]][]) for (const d of list) out.push({ id: d.udid, name: d.name,model:d.name,osVersion:runtime.replace(/^.*\.iOS-/,'').replaceAll('-','.'), platform: 'ios', kind: 'simulator', status: d.state === 'Booted' ? (helperReady ? 'device' : 'driver_unavailable') : d.state.toLowerCase() });
+    const all = JSON.parse((await runCommand('xcrun', ['simctl', 'list', 'devices', 'booted', '--json'],timeout())).toString());
+    for (const [runtime,list] of Object.entries(all.devices ?? {}) as [string,any[]][]) for (const d of list){const device:Device={ id: d.udid, name: d.name,model:d.name,osVersion:runtime.replace(/^.*\.iOS-/,'').replaceAll('-','.'), platform: 'ios', kind: 'simulator', status: d.state === 'Booted' ? (helperReady ? 'device' : 'driver_unavailable') : d.state.toLowerCase() };if(selected(device))out.push(device);}
   } catch {}
-  try{out.push(...await discoverPhysicalIos());}catch{}
+  try{out.push(...(await discoverPhysicalIos({inventoryOnly:options.inventoryOnly,deviceId:options.deviceId,deadline:options.deadline})).filter(selected));}catch{}
+  }
+  if(options.platform===undefined||options.platform==='harmony'){
   try {
-    for (const line of (await runCommand(await hdcPath(), ['list', 'targets', '-v'])).toString().trim().split('\n')) {
+    const connections=await savedDeviceConnections('harmony'),lines=(await runCommand(await hdcPath(), ['list', 'targets', '-v'],timeout())).toString().trim().split('\n'),seen=new Set<string>();
+    for (const line of lines) {
       const [serial,transport,state]=line.trim().split(/\s+/);
       if (!serial || !['TCP','USB'].includes(transport??'') || !['Connected','Offline'].includes(state??'')) continue;
+      const connection=connections.find(value=>value.target===serial||value.aliases.includes(serial)),stableId=connection?.deviceId??serial;
+      if(options.deviceId!==undefined&&stableId!==options.deviceId||seen.has(stableId))continue;seen.add(stableId);
       const kind=transport==='TCP'&&/^(127\.0\.0\.1|localhost):\d+$/.test(serial)?'simulator' as const:'physical' as const;
-      if(state!=='Connected'){out.push({id:serial,name:serial,platform:'harmony',status:'offline',kind});continue;}
-      const [name,osVersion,uitest]=await Promise.all([harmonyShell(serial,['param','get','const.product.model'],3000).then(value=>value.trim(),()=>''),harmonyShell(serial,['param','get','const.ohos.fullname'],3000).then(value=>value.trim(),()=>''),harmonyShell(serial,['uitest','--version'],3000).then(value=>value.trim(),()=>'')]);
-      out.push({id:serial,name:name||serial,model:name||undefined,osVersion:osVersion||undefined,platform:'harmony',status:uitest?'device':'driver_unavailable',kind});
+      const device:Device={id:stableId,name:stableId,platform:'harmony',status:'device',kind,...(connection?{connection,transportId:connection.target}:{})};
+      if(connection?!lines.some(value=>{const parts=value.trim().split(/\s+/);return parts[0]===connection.target&&parts[1]===(connection.transport==='network'?'TCP':'USB')&&parts[2]==='Connected';}):state!=='Connected'){out.push({...device,status:'offline'});continue;}
+      if(!connection&&transport==='TCP'&&kind==='physical'){out.push({...device,status:'needs_enrollment'});continue;}
+      if(options.inventoryOnly){out.push(device);continue;}
+      const [name,osVersion,uitest]=await Promise.all([harmonyShell(stableId,['param','get','const.product.model'],timeout(3000),connection).then(value=>value.trim(),()=>''),harmonyShell(stableId,['param','get','const.ohos.fullname'],timeout(3000),connection).then(value=>value.trim(),()=>''),harmonyShell(stableId,['uitest','--version'],timeout(3000),connection).then(value=>value.trim(),()=>'')]);
+      out.push({...device,name:name||stableId,model:name||undefined,osVersion:osVersion||undefined,status:uitest?'device':'driver_unavailable'});
     }
   } catch {}
+  }
   return out;
 }
 export function parseElements(xml: string): Element[] {
@@ -97,51 +121,63 @@ export function parseElements(xml: string): Element[] {
 export class AndroidDriver implements Driver {
   readonly platformTransport={platform:'android' as const,adb:(args:string[],timeout?:number)=>this.adb(args,timeout),shell:(args:string[],timeout?:number)=>this.shell(args,timeout)};
   private launchPendingApp?:string;
+  private readonly actions=new NativeActionScope();
   readonly validatesCurrentContext=true as const;
   private treeReader:AndroidTreeReader;private webviews:AndroidWebViews;private forwardOwner:AndroidForwardOwner;private helperChecksLock=false;private frameSources=new FrameSourcePool();
-  async prepare(){await this.assertUnlocked();await this.treeReader.read();}
+  get controlSignal(){return this.treeReader.controlAbort.signal;}
+  runTask(task:RunTask){return this.treeReader.runTask(task);}
+  runStatus(){return this.treeReader.runStatus();}
+  runHistory(){return this.treeReader.runHistory();}
+  async prepare(){if((this.device.transportId||this.device.connection?.transport==='network')&&(await this.rawAdb(['shell','getprop','ro.serialno'])).toString().trim()!==this.device.id)throw new ActionRejectedError('Wireless hardware identity changed');await this.assertUnlocked();await this.treeReader.screenshotBackend();const health=await this.treeReader.health();if(health.busy)throw new ActionRejectedError('Native collection is still unsettled');}
+  async preparationIdentity(){await this.assertUnlocked();const health=await this.treeReader.health();if(health.busy)throw new ActionRejectedError('Native collection is still unsettled');return{helperInstance:health.instance,collectorRevision:health.collectorRevision,currentUser:(await this.shell(['am','get-current-user'])).toString().trim()};}
+  private appProofs=new Map<string,Awaited<ReturnType<typeof androidInstalledApkIdentity>>>();
   async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action)}
   async system(request:SystemRequest,signal?:AbortSignal){
     if(request.operation==='audio.probe'){await this.assertUnlocked();return androidAudioProbe(this.device.id,this,this.ownership,request,signal);}
     if(request.operation==='permissions.read')return this.treeReader.permissions(request.appId,request.permission);
     if(request.operation!=='clipboard.read'&&request.operation!=='clipboard.write')throw new ActionRejectedError('Android system operation is unavailable in this driver');
     if(request.foreground!==true)throw new ActionRejectedError('Android clipboard requires explicit temporary Helper foreground permission');
-    const before=await this.foreground();if(before.appId==='dev.vela.helper')throw new ActionRejectedError('Clipboard operation requires a foreground App to restore');
+    const before=await this.foreground();if(before.appId==='dev.vilox.helper')throw new ActionRejectedError('Clipboard operation requires a foreground App to restore');
     let result:unknown,error:unknown;
     try{
-      await this.launch('dev.vela.helper');
-      if((await this.foreground()).appId!=='dev.vela.helper')throw new ActionRejectedError('Clipboard Helper foreground is unconfirmed');
+      await this.launch('dev.vilox.helper');
+      if((await this.foreground()).appId!=='dev.vilox.helper')throw new ActionRejectedError('Clipboard Helper foreground is unconfirmed');
       result=await this.treeReader.clipboard(request.operation,request.operation==='clipboard.write'?request.text:undefined);
     }catch(failure){error=failure;}
     try{await this.treeReader.quiesce();await this.launch(before.appId);if((await this.foreground()).appId!==before.appId)throw Error('Foreground App restoration is unconfirmed');}catch(cleanup){throw new AggregateError([error,cleanup].filter(Boolean),'Clipboard operation or foreground restoration failed');}
     if(error)throw error;return result;
   }
-  // Every owned resource closes independently: a failing tree reader must not
-  // skip the forward owner, or adb forwards would leak while cleanup reports
-  // only the first error.
-  async close(){const errors:unknown[]=[];for(const close of [()=>this.frameSources.close(),()=>this.webviews.close(),()=>this.treeReader.close(),()=>this.forwardOwner.close()])try{await close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Android driver cleanup failed');}
-  async reconnect(_appId:string){await this.close();this.treeReader=new AndroidTreeReader(this,this.device.id);this.webviews=new AndroidWebViews(this,this.device.id);}
-  constructor(readonly device: Device,private ownership?:DeviceOwnership) {this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout),undefined,ownership);this.treeReader=new AndroidTreeReader(this,device.id);this.webviews=new AndroidWebViews(this,device.id);}
+  // Close independent readers, then their shared transport dependency. A failed
+  // reader retains its forwards so the same owned session can retry cleanup.
+  async close(){const errors:unknown[]=[];for(const close of [()=>this.frameSources.close(),()=>this.webviews.close(),()=>this.treeReader.close()])try{await close();}catch(error){errors.push(error);}if(!errors.length)try{await this.forwardOwner.close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Android driver cleanup failed');}
+  connectionState(){return this.treeReader.connectionState();}
+  reconcileConnection(input:Parameters<AndroidTreeReader['reconcileConnection']>[0]){return this.treeReader.reconcileConnection(input);}
+  async reconnectWireless(address:string){const connected=await wirelessOperation(await adbPath(),{operation:'connect',address,deviceId:this.device.id});if('connection' in connected)this.device.connection=connected.connection;this.device.transportId=address;this.routeVerified=false;this.forwardOwner.setTransportSerial(address);}
+  allocateHelperChannel(excludedLocal:string){return this.forwardOwner.allocate('localabstract:vilox_a11y_v1',undefined,excludedLocal);}
+  async reconnect(_appId:string){await this.close();const previous=this.treeReader.connectionState();this.treeReader=new AndroidTreeReader(this,this.device.id,this.ownership,previous);this.webviews=new AndroidWebViews(this,deviceTransport(this.device));}
+  constructor(readonly device: Device,private ownership?:DeviceOwnership) {this.forwardOwner=new AndroidForwardOwner(device.id,(args,timeout)=>this.rawAdb(args,timeout),undefined,ownership,deviceTransport(device));this.treeReader=new AndroidTreeReader(this,device.id,ownership);this.webviews=new AndroidWebViews(this,deviceTransport(device));}
   openTunnel(hostPort:number,devicePort:number){return DeviceTunnel.open(this.device,hostPort,devicePort,this.ownership,async args=>(await this.adb(args)).toString());}
-  private async rawAdb(args:string[],timeout=15000){return runCommand(await adbPath(),['-s',this.device.id,...args],timeout);}
+  private routeVerified=false;
+  private async rawAdb(args:string[],timeout=15000){const file=await adbPath(),serial=deviceTransport(this.device),hostMetadata=args[0]==='forward'&&['--list','--remove'].includes(args[1]??'');if((this.device.transportId||this.device.connection?.transport==='network')&&!this.routeVerified&&!hostMetadata){const observed=(await runCommand(file,['-s',serial,'shell','getprop','ro.serialno'],Math.min(timeout,5000))).toString().trim();if(observed!==this.device.id)throw new ActionRejectedError('Wireless endpoint hardware changed; no device operation dispatched');this.routeVerified=true;}return runCommand(file,['-s',serial,...args],timeout);}
   async adb(args: string[], timeout = 15000) {
     if(args[0]==='forward'&&args[1]==='tcp:0'&&args.length===3)return this.forwardOwner.allocate(args[2]!,timeout);
     if(args[0]==='forward'&&args[1]==='--remove'&&args.length===3){await this.forwardOwner.release(args[2]!);return Buffer.alloc(0);}
     return this.rawAdb(args,timeout);
   }
-  async shell(args: string[], timeout = 15000) { return this.adb(['shell', args.map(quote).join(' ')], timeout); }
+  async shell(args: string[], timeout = 15000) { const mutating=args[0]==='input'||args[0]==='am'&&['start','force-stop'].includes(args[1]??'');const work=async()=>{try{return await this.adb(['shell',args.map(quote).join(' ')],timeout);}catch(error){if(settingsIntentWasRejected(args,(error as {nativeExit?:NativeCommandExit}).nativeExit))throw new NativeCommandRejectedError('Android rejected the unsupported settings Intent before starting an Activity',{cause:error});throw error;}};return this.actions.step(()=>mutating?this.treeReader.externalInput(work):work(),mutating); }
+  private nativeAction(payload:Parameters<AndroidTreeReader['action']>[0]){return this.actions.step(()=>this.treeReader.action(payload),true,completed=>completed===false);}
   async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
     const options=AppLogRequest.parse(input),budget=new AppLogBudget(options.timeoutMs,signal),shell=(args:string[],timeout?:number)=>budget.read(ms=>this.shell(args,ms),timeout);
     try{
     const before=await linuxAppLogIdentity(shell,appId,true),since=await linuxAppLogWindow(shell,before.start,options.mode==='follow'?0:options.seconds);
     const file=await budget.read(()=>adbPath());
-    const captured=await budget.read((timeoutMs,signal)=>captureLogProcess(file,['-s',this.device.id,'logcat',...(options.mode==='follow'?[]:['-d']),'-v','epoch','--pid='+before.pid,options.mode==='follow'?'-T':'-t',since.toFixed(6)],{...options,timeoutMs},signal));
+    const captured=await budget.read((timeoutMs,signal)=>captureLogProcess(file,['-s',deviceTransport(this.device),'logcat',...(options.mode==='follow'?[]:['-d']),'-v','epoch','--pid='+before.pid,options.mode==='follow'?'-T':'-t',since.toFixed(6)],{...options,timeoutMs},signal));
     const after=await linuxAppLogIdentity(shell,appId,true);if(JSON.stringify(after)!==JSON.stringify(before))throw new ActionRejectedError('日志读取期间 App 进程已更换，结果未归属到当前进程');
     return decodeAppLogs(captured,appId,before.pid,'android-logcat',since,options);
     }finally{budget.close();}
   }
   async appIdentity(appId:string,options?:{strong?:boolean}){
-    if(options?.strong)return androidInstalledApkIdentity((args,timeout)=>this.shell(args,timeout),appId);
+    if(options?.strong){const proof=await androidInstalledApkIdentity((args,timeout)=>this.shell(args,timeout),appId,this.appProofs.get(appId));this.appProofs.set(appId,proof);return proof;}
     if(!/^[A-Za-z0-9_.]+$/.test(appId))throw new Error('Invalid app ID');
     const dump=(await this.shell(['dumpsys','package',appId])).toString();
     const versionCode=/versionCode=(\d+)/.exec(dump)?.[1],versionName=/versionName=([^\n]+)/.exec(dump)?.[1];
@@ -195,6 +231,15 @@ export class AndroidDriver implements Driver {
   async screenState(){return androidScreenState((await this.shell(['dumpsys','window','policy'],5000)).toString());}
   async foreground(){const observation=await this.observe({screenshot:false,tree:false});if(!observation.appId)throw new ObservationUnavailableError('Foreground App is unavailable');return{appId:observation.appId};}
   private async assertUnlocked(){if((await this.screenState()).locked)throw new ActionRejectedError('设备已锁屏，请先解锁后继续验证');}
+  async attach(appId:string,options:ObservationOptions={screenshot:false}){
+    if(!/^[a-zA-Z0-9_.]+$/.test(appId))throw new ActionRejectedError('Invalid app ID');
+    const current=await this.observe(options);
+    if(current.coverage?.request.tree&&(current.treeError||!current.tree))throw Object.assign(new ObservationUnavailableError(`Current Android window has no native UI evidence${current.treeError?': '+current.treeError:''}`),{
+      diagnostic:{operation:'attach',deviceId:this.device.id,expectedAppId:appId,observedAppId:current.appId,observationId:current.id,treeError:current.treeError,treeErrorCode:current.treeErrorCode,timings:current.timings},
+    });
+    if(current.appId!==appId)throw new ActionRejectedError(`Foreground App is ${current.appId||'(unknown)'}, expected ${appId}`);
+    return current;
+  }
   async launch(appId: string, coldStart=false) {
     if (!/^[a-zA-Z0-9_.]+$/.test(appId)) throw new Error('Invalid app ID');
     await this.assertUnlocked();
@@ -213,7 +258,8 @@ export class AndroidDriver implements Driver {
     this.launchPendingApp=appId;
     return{mode:coldStart?'restarted' as const:'activated' as const};
   }
-  async observe(options:{screenshot?:boolean;tree?:boolean;completeTree?:boolean}={}): Promise<Observation> {
+  async observe(options:ObservationOptions={}){return collectObservation(options,request=>this.captureObservation(request));}
+ private async captureObservation(options:ObservationOptions={}): Promise<Observation> {
     const started=performance.now(),timings:Record<string,number>={};
     const timed=async<T>(key:string,call:()=>Promise<T>)=>{const t=performance.now();try{return await call();}finally{timings[key]=Math.round(performance.now()-t);}};
     const nativeScreenshot=options.screenshot!==false&&await this.treeReader.screenshotBackend()==='accessibility';
@@ -248,7 +294,7 @@ export class AndroidDriver implements Driver {
     if(png&&snapshot.value){
       const before=snapshot.value;
       const after=await timed('consistencyTreeMs',readTree).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
-      const signature=(tree:NonNullable<typeof snapshot.value>)=>JSON.stringify({state:tree.deviceState?{appId:tree.deviceState.appId,width:tree.deviceState.width,height:tree.deviceState.height,rotation:tree.deviceState.rotation}:undefined,elements:tree.elements??parseElements(tree.raw)});
+      const signature=(tree:NonNullable<typeof snapshot.value>)=>JSON.stringify({state:tree.deviceState?{appId:tree.deviceState.appId,width:tree.deviceState.width,height:tree.deviceState.height,rotation:tree.deviceState.rotation}:undefined,elements:options.request?.image==='aligned'?(tree.elements??parseElements(tree.raw)):undefined});
       if(!after.value){snapshot=after;png=undefined;}
       else{
         snapshot=after;
@@ -293,7 +339,8 @@ export class AndroidDriver implements Driver {
       throw error;
     }
   }
-  async act(input: Action, observed: Observation) {
+  async act(input:Action,observed:Observation,execution?:ActionExecutionOptions){return this.actions.run(execution,()=>this.performAction(input,observed));}
+  private async performAction(input: Action, observed: Observation) {
     const action = ActionSchema.parse(input);
     if (action.type === 'observe') return;
     if (action.type === 'wait') { await new Promise(r => setTimeout(r, action.milliseconds)); return; }
@@ -339,19 +386,20 @@ export class AndroidDriver implements Driver {
       const textInput=action.type==='fill'||action.type==='append',value=textInput?appendText??action.text:undefined,finalTextLength=textInput?action.finalTextLength??value!.length:undefined;
       if(textInput&&finalTextLength!<value!.length)throw new ActionRejectedError('Final text length is shorter than the fresh native input payload');
       const payload={snapshotId:fresh.deviceSnapshotId,type:action.type==='append'?'fill':action.type,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),nativeId:chosen.nativeId,bounds:chosen.bounds,resourceId:chosen.resourceId,...(value===undefined?{}:{text:value,finalTextLength}),...(action.type==='fill'&&action.sensitive?{sensitive:true}:{}),...('durationMs'in action?{durationMs:action.durationMs}:{})};
-      if(await this.treeReader.action(payload))return;
-      if(action.type==='fill'||action.type==='append'||action.type==='double_tap')throw new ActionRejectedError('This action requires the current Vela helper');
+      if(await this.nativeAction(payload))return;
+      if(action.type==='fill'||action.type==='append'||action.type==='double_tap')throw new ActionRejectedError('This action requires the current Vilox helper');
       if(action.type==='long_press')await this.shell(['input','swipe',String(payload.x),String(payload.y),String(payload.x),String(payload.y),String(action.durationMs)]);
       else await this.shell(['input','tap',String(payload.x),String(payload.y)]);
     } else if(action.type==='press'||action.type==='pinch'||action.type==='drag'){
       const fresh=await this.observeBeforeInput();if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new ActionRejectedError('Gesture context changed');
       if(action.type==='press'){await this.shell(['input','keyevent',androidKeys[action.key]]);return;}
       const from=gestureTarget(action.elementId,observed,fresh);
-      if(action.type==='pinch'){const points=pinchPoints(from.rect,action.scale);if(!await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'pinch',nativeId:from.element.nativeId,x:points.center.x,y:points.center.y,radius:points.radius,scale:action.scale,durationMs:action.durationMs}))throw new ActionRejectedError('Pinch requires the current native helper');return;}
+      if(action.type==='pinch'){const points=pinchPoints(from.rect,action.scale);if(!await this.nativeAction({snapshotId:fresh.deviceSnapshotId,type:'pinch',nativeId:from.element.nativeId,x:points.center.x,y:points.center.y,radius:points.radius,scale:action.scale,durationMs:action.durationMs}))throw new ActionRejectedError('Pinch requires the current native helper');return;}
       const to=gestureTarget(action.targetId,observed,fresh);await this.shell(['input','touchscreen','draganddrop',...([from.x,from.y,to.x,to.y].map(value=>String(Math.round(value)))),String(action.durationMs)]);
     } else if (action.type === 'tap_point') {
+      requireActionableImage(observed);
       if(!observed.screenshot)throw new ActionRejectedError('Pixel target needs a fresh screenshot; request visual observation');
-      const fresh=await this.observe({screenshot:true,tree:false}).catch(()=>{throw new ActionRejectedError('Pixel target changed or unavailable; observe again')});
+      const fresh=await this.observe({request:{image:'screen'}}).catch(()=>{throw new ActionRejectedError('Pixel target changed or unavailable; observe again')});
       if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height||(observed.rotation!==undefined&&fresh.rotation!==observed.rotation))throw new ActionRejectedError('Screen changed');
       const png=Buffer.from(fresh.screenshot!,'base64');
       if (!(action.region?sameImageRegion(Buffer.from(observed.screenshot,'base64'),png,action.region):sameTargetRegion(Buffer.from(observed.screenshot,'base64'),png,action.x,action.y))) throw new ActionRejectedError('Pixel target changed; select an element or observe again');
@@ -367,17 +415,17 @@ export class AndroidDriver implements Driver {
         if(!original)throw new ActionRejectedError('Unknown scroll container');
         container=resolveFresh(original,observed,fresh);
       }
-      if(await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:scrolling?'scroll':'swipe',...(scrolling?{nativeId:container?.nativeId}:{}),x:Math.min(observed.width-1,gesture.fromX*observed.width),y:Math.min(observed.height-1,gesture.fromY*observed.height),x2:Math.min(observed.width-1,gesture.toX*observed.width),y2:Math.min(observed.height-1,gesture.toY*observed.height),durationMs:gesture.durationMs}))return;
+      if(await this.nativeAction({snapshotId:fresh.deviceSnapshotId,type:scrolling?'scroll':'swipe',...(scrolling?{nativeId:container?.nativeId}:{}),x:Math.min(observed.width-1,gesture.fromX*observed.width),y:Math.min(observed.height-1,gesture.fromY*observed.height),x2:Math.min(observed.width-1,gesture.toX*observed.width),y2:Math.min(observed.height-1,gesture.toY*observed.height),durationMs:gesture.durationMs}))return;
       if(scrolling)throw new ActionRejectedError('Semantic scrolling requires the current native Helper');
       const xy = [gesture.fromX*observed.width,gesture.fromY*observed.height,gesture.toX*observed.width,gesture.toY*observed.height].map(n => String(Math.round(n)));
       await this.shell(['input', 'swipe', ...xy, String(action.durationMs)]);
-    } else if (action.type === 'back') {const fresh=await this.observeBeforeInput();if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');if(!await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'back'}))await this.shell(['input','keyevent','4']);}
+    } else if (action.type === 'back') {const fresh=await this.observeBeforeInput();if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');if(!await this.nativeAction({snapshotId:fresh.deviceSnapshotId,type:'back'}))await this.shell(['input','keyevent','4']);}
     else if (action.type === 'type') {
       const fresh=await this.observeBeforeInput();
       if(fresh.appId!==observed.appId)throw new ActionRejectedError('App changed');
       const focused=fresh.elements.filter(e=>e.focused&&(e.editable===true||(e.editable===undefined&&roleFor('android',e.className)==='textbox'))&&e.enabled!==false&&e.visible!==false&&!e.password);
       if(focused.length!==1)throw new ActionRejectedError('Typing requires one identified focused editable field');
-      if(focused.length===1&&focused[0]!.nativeId){const target=focused[0]!,text=target.text+action.text;if(await this.treeReader.action({snapshotId:fresh.deviceSnapshotId,type:'fill',nativeId:target.nativeId,bounds:target.bounds,resourceId:target.resourceId,text,finalTextLength:text.length}))return;}
+      if(focused.length===1&&focused[0]!.nativeId){const target=focused[0]!,text=target.text+action.text;if(await this.nativeAction({snapshotId:fresh.deviceSnapshotId,type:'fill',nativeId:target.nativeId,bounds:target.bounds,resourceId:target.resourceId,text,finalTextLength:text.length}))return;}
       if (!/^[\x20-\x7e]*$/.test(action.text)) throw new ActionRejectedError('Unicode input requires an installed test IME; no text was sent');
       await this.shell(['input', 'text', action.text.replaceAll('%', '\\%').replaceAll(' ', '%s')]);
     }

@@ -1,11 +1,12 @@
-import {WebViewSelector,EnvironmentSettingsSchema} from '@vela/device/integration';
-import {DeviceSchema, Platform,KeySchema,ScrollDirectionSchema,ImageRegionSchema,AndroidActivitySchema} from '@vela/device/protocol';
+import {ScreenTextFallbackSchema,ScreenTextLocateRequestSchema} from './screen-text.js';
+import {WebViewSelector,EnvironmentSettingsSchema,ObservationRequestSchema} from '@vilox/device/integration';
+import {DeviceSchema, Platform,KeySchema,ScrollDirectionSchema,ImageRegionSchema,AndroidActivitySchema} from '@vilox/device/protocol';
 import {z} from 'zod';
 import {LocatorSchema,TextPatternSchema} from './locator.js';
 import {ScreenshotCheckSchema} from './screenshot.js';
 
-export {ActionSchema, DeviceSchema, Platform} from '@vela/device/protocol';
-export type {Action, Device, Element, Observation} from '@vela/device/protocol';
+export {ActionSchema, DeviceSchema, Platform} from '@vilox/device/protocol';
+export type {Action, Device, Element, Observation} from '@vilox/device/protocol';
 
 export * from './project.js';
 import {Identifier,Timestamp,RunProjectSnapshotSchema} from './project.js';
@@ -44,6 +45,7 @@ export const PatchSchema = z.object({
 export type Patch = z.infer<typeof PatchSchema>;
 
 export const RuleSchema = z.object({
+  enabled:z.boolean().optional(),
   id: Identifier,
   host: z.string().min(1),
   path: z.string().startsWith('/'),
@@ -51,9 +53,9 @@ export const RuleSchema = z.object({
   protocol: z.enum(['json', 'grpc']).default('json'),
   mode: Identifier.optional(),
   body: JsonValue,
-  requestFields: z.record(z.string(), JsonValue).default({}),
+  requestFields: z.record(z.string().regex(/^\/(?:[^~]|~[01])*$/, 'Request field keys require a non-root JSON Pointer with valid ~0/~1 escapes'), JsonValue).default({}),
   queryFields: z.record(z.string(), z.string()).default({}),
-  marker: z.string().regex(/^vela-[A-Za-z0-9-]{8,80}$/).optional(),
+  marker: z.string().regex(/^vilox-[A-Za-z0-9-]{8,80}$/).optional(),
   schemaHash: z.string().optional(),
   patches: z.array(PatchSchema).default([]),
   status: z.number().int().min(100).max(599).default(200),
@@ -100,8 +102,9 @@ const EventConditionSchema = z.object({
 
 export const CheckSchema = z.object({
   id: Identifier,
-  kind: z.enum(['ui_text', 'ui_element', 'ui_locator', 'ui_geometry', 'screenshot', 'foreground', 'visual', 'network_count', 'network_field', 'event_count', 'mock_hit', 'profile']),
+  kind: z.enum(['ui_text', 'ui_element', 'ui_locator', 'ui_geometry', 'screenshot', 'screen_text_present', 'foreground', 'visual', 'network_count', 'network_field', 'event_count', 'mock_hit', 'profile']),
   screenshot:ScreenshotCheckSchema.optional(),
+  screenText:ScreenTextLocateRequestSchema.optional(),
   profileCheck: Identifier.optional(),
   profileData: JsonValue.optional(),
   description: z.string().min(1),
@@ -146,6 +149,8 @@ export const CheckSchema = z.object({
   ruleRef: z.literal('scenario').optional(),
   sourceIds: z.array(z.string()).default([]),
 }).strict().superRefine((check, context) => {
+  if((check.kind==='screen_text_present')!==Boolean(check.screenText))context.addIssue({code:'custom',path:['screenText'],message:'Only positive screen text checks require explicit OCR config and query'});
+  if(check.kind==='screen_text_present'&&(check.operator!=='equals'||check.expected!==true||check.window))context.addIssue({code:'custom',message:'Screen text checks prove only positive presence with equals true; no absence, count or inferred coverage'});
   if((check.kind==='screenshot')!==Boolean(check.screenshot))context.addIssue({code:'custom',path:['screenshot'],message:'Only screenshot checks require a frozen image reference'});
   if(check.kind==='screenshot'&&check.operator!=='equals')context.addIssue({code:'custom',path:['operator'],message:'Screenshot checks require equals'});
   if (['ui_text', 'foreground'].includes(check.kind)) {
@@ -161,8 +166,11 @@ export const CheckSchema = z.object({
   if (check.kind === 'ui_element' && check.expected !== undefined && typeof check.expected !== 'boolean') context.addIssue({code: 'custom', path: ['expected'], message: 'Element checks require a boolean expected value'});
   if (check.kind === 'ui_locator' && (!check.elementSelector || !check.locatorProperty)) context.addIssue({code: 'custom', message: 'Locator checks require a locator and property'});
   if (check.kind !== 'ui_locator' && check.locatorProperty) context.addIssue({code: 'custom', path: ['locatorProperty'], message: 'Only locator checks accept locatorProperty'});
-  if (!['ui_locator','visual'].includes(check.kind) && check.timeoutMs !== undefined) context.addIssue({code: 'custom', path: ['timeoutMs'], message: 'Only locator and visual checks accept an assertion timeout'});
-  if(check.pollIntervalMs!==undefined&&(check.kind!=='visual'||check.timeoutMs===undefined))context.addIssue({code:'custom',path:['pollIntervalMs'],message:'Polling applies only to a timed visual check'});
+  const networkWait=['mock_hit','network_count','event_count'].includes(check.kind);
+  if (!['ui_locator','visual','screen_text_present'].includes(check.kind) && !networkWait && check.timeoutMs !== undefined) context.addIssue({code: 'custom', path: ['timeoutMs'], message: 'Only locator, visual and network count checks accept an assertion timeout'});
+  if(networkWait&&check.timeoutMs!==undefined&&(check.operator!=='gte'||!Number.isInteger(check.expected)||Number(check.expected)<1))context.addIssue({code:'custom',path:['timeoutMs'],message:'Timed network checks require an explicit positive integer lower bound with gte; exact, upper and zero counts require a declared observation window'});
+  if(check.kind==='event_count'&&check.timeoutMs!==undefined&&(check.direction!=='request'||!check.field||!check.target.trim()))context.addIssue({code:'custom',path:['timeoutMs'],message:'Timed event checks require an explicit request endpoint and event array field'});
+  if(check.pollIntervalMs!==undefined&&(!(check.kind==='visual'||check.kind==='screen_text_present'||networkWait)||check.timeoutMs===undefined||check.kind==='screen_text_present'&&check.timeoutMs===0))context.addIssue({code:'custom',path:['pollIntervalMs'],message:'Polling applies only to timed visual, screen text or network count checks; screen text requires a positive timeout'});
   if (check.kind === 'ui_locator' && ['present','visible','enabled','selected','checked','focused','editable'].includes(check.locatorProperty ?? '') && typeof check.expected !== 'boolean') context.addIssue({code:'custom',path:['expected'],message:'Locator presence and state checks require a boolean expected value'});
   if (check.kind === 'ui_locator' && ['present','visible','enabled','selected','checked','focused','editable'].includes(check.locatorProperty ?? '') && check.operator !== 'equals') context.addIssue({code:'custom',path:['operator'],message:'Locator presence and state checks require equals'});
   if (check.kind === 'ui_locator' && ['text','value'].includes(check.locatorProperty ?? '') && typeof check.expected !== 'string'&&!TextPatternSchema.safeParse(check.expected).success) context.addIssue({code:'custom',path:['expected'],message:'Locator text and value checks require text or a stateless text pattern'});
@@ -180,10 +188,15 @@ export const CheckSchema = z.object({
 export type Check = z.infer<typeof CheckSchema>;
 
 export const DEFAULT_ACTION_TIMEOUT_MS=30000;
+/** Native-first locating is opted into with an explicit visual description and
+ * native sub-budget. Neither phase can extend the enclosing action deadline. */
+export const VisualFallbackSchema=z.object({instruction:z.string().trim().min(1).max(4000),nativeTimeoutMs:z.number().int().min(1).max(30000)}).strict();
+export type VisualFallback=z.infer<typeof VisualFallbackSchema>;
 const StepTarget = {
   selector: LocatorSchema,
   timeoutMs: z.number().int().min(0).max(30000).default(DEFAULT_ACTION_TIMEOUT_MS),
 };
+const WaitForActionSchema=z.object({type:z.literal('wait_for'),...StepTarget,state:z.enum(['attached','visible','hidden','detached']).default('visible'),failOn:z.array(z.object({id:Identifier,description:z.string().trim().min(1).max(1000),selector:LocatorSchema}).strict()).max(20).optional()}).strict().superRefine((action,context)=>{if(new Set(action.failOn?.map(condition=>condition.id)).size!==(action.failOn?.length??0))context.addIssue({code:'custom',path:['failOn'],message:'Wait failure condition IDs must be unique'});});
 const WebRootPath = z.array(z.discriminatedUnion('kind', [
   z.object({kind: z.literal('shadow'), selector: z.string().min(1).max(1000)}).strict(),
   z.object({kind: z.literal('frame'), selector: z.string().min(1).max(1000), expectedUrl: z.string().url()}).strict(),
@@ -206,12 +219,12 @@ const PressActionSchema=z.object({type:z.literal('press'),key:KeySchema}).strict
 const CheckedActionSchema=z.object({type:z.literal('set_checked'),...StepTarget,checked:z.boolean()}).strict();
 export const StepActionSchema = z.discriminatedUnion('type', [
   VisualActionSchema,ImageAnchorActionSchema,
-  z.object({type: z.literal('observe'), screenshot: z.boolean().default(true), tree: z.boolean().default(true)}).strict().refine(value => value.screenshot || value.tree, 'Observe must capture screenshot or tree'),
-  z.object({type: z.literal('tap'), ...StepTarget}).strict(),
-  z.object({type: z.literal('fill'), ...StepTarget, timeoutMs:z.number().int().min(0).max(600000).default(300000),text: z.string().max(10000)}).strict(),
+  z.object({type: z.literal('observe'), screenshot: z.boolean().default(true), tree: z.boolean().default(true),request:ObservationRequestSchema.optional()}).strict().refine(value => value.request ? Boolean(value.request.tree)||value.request.image!=='none' : value.screenshot || value.tree, 'Observe must capture screenshot or tree'),
+  z.object({type: z.literal('tap'), ...StepTarget,visualFallback:VisualFallbackSchema.optional(),ocrFallback:ScreenTextFallbackSchema.optional()}).strict(),
+  z.object({type: z.literal('fill'), ...StepTarget,visualFallback:VisualFallbackSchema.optional(),ocrFallback:ScreenTextFallbackSchema.optional(), timeoutMs:z.number().int().min(0).max(600000).default(300000),text: z.string().max(10000)}).strict(),
   z.object({type: z.literal('long_press'), ...StepTarget, durationMs: z.number().int().min(300).max(3000).default(1500)}).strict(),
   z.object({type: z.literal('double_tap'), ...StepTarget}).strict(),
-  z.object({type: z.literal('wait_for'), ...StepTarget, state:z.enum(['attached','visible','hidden','detached']).default('visible')}).strict(),
+  WaitForActionSchema,
   ScrollToActionSchema,ScrollActionSchema,
   PinchActionSchema,DragActionSchema,PressActionSchema,CheckedActionSchema,
   z.object({type: z.literal('agent'), goal: z.string().trim().min(1).max(4000), constraints: z.array(z.string().min(1)).max(40).default([]), maxDecisions: z.number().int().min(1).max(40).default(12), strategy:z.enum(['direct','planned']).default('direct'), allowUnchangedRepeat:z.boolean().default(false), maxModelCalls:z.number().int().min(1).max(80).default(24), cache: z.enum(['strict', 'fallback', 'semantic', 'off']).default('fallback')}).strict(),
@@ -234,7 +247,7 @@ export const ExplorationActionSchema = z.discriminatedUnion('type', [
   PinchActionSchema,DragActionSchema,PressActionSchema,CheckedActionSchema,
   z.object({type: z.literal('tap'), ...StepTarget}).strict(),
   z.object({type: z.literal('fill'), ...StepTarget, text: z.string().max(4000)}).strict(),
-  z.object({type: z.literal('wait_for'), ...StepTarget, state:z.enum(['attached','visible','hidden','detached']).default('visible')}).strict(),
+  WaitForActionSchema,
   z.object({type: z.literal('swipe'), fromX: z.number().min(0).max(1), fromY: z.number().min(0).max(1), toX: z.number().min(0).max(1), toY: z.number().min(0).max(1), durationMs: z.number().int().min(100).max(3000)}).strict(),
   z.object({type: z.literal('background'),milliseconds:z.number().int().min(0).max(30000)}).strict(),
   z.object({type: z.literal('back')}).strict(),
@@ -302,7 +315,13 @@ export const CaseSchema = z.object({
 });
 export type TestCase = z.infer<typeof CaseSchema>;
 
+export const AcceptancePurposeSchema=z.enum(['unspecified','capture','probe','business']);
+export const BusinessRequirementSchema=z.object({id:Identifier,description:z.string().min(1),caseId:Identifier,checkIds:z.array(Identifier).min(1)}).strict();
+export const TestDefinitionSchema=z.object({hash:z.string().regex(/^[a-f0-9]{64}$/),purpose:AcceptancePurposeSchema,requirements:z.array(BusinessRequirementSchema)}).strict();
+
 export const TestRequestInputSchema = z.object({
+  purpose:AcceptancePurposeSchema.default('unspecified'),
+  requirements:z.array(BusinessRequirementSchema).default([]),
   projectId: Identifier,
   title: z.string().trim().min(1).max(200),
   goal: z.string().trim().min(1),
@@ -319,6 +338,7 @@ export const TestRequestSchema = TestRequestInputSchema.safeExtend({
 export type TestRequest = z.infer<typeof TestRequestSchema>;
 
 export const TestPlanSchema = z.object({
+  definition:TestDefinitionSchema.optional(),
   projectSnapshot:RunProjectSnapshotSchema.optional(),
   id: Identifier,
   requestId: Identifier,
@@ -329,6 +349,12 @@ export const TestPlanSchema = z.object({
   sourceHash: z.string(),
   createdAt: Timestamp,
 }).strict().superRefine((plan, context) => {
+  if(plan.definition){
+    const requirements=plan.definition.requirements;
+    if((plan.definition.purpose==='business')!==Boolean(requirements.length))context.addIssue({code:'custom',path:['definition','requirements'],message:'Business acceptance requires explicit coverage; capture/probe plans cannot declare business acceptance'});
+    if(new Set(requirements.map(r=>r.id)).size!==requirements.length)context.addIssue({code:'custom',path:['definition','requirements'],message:'Duplicate business requirement'});
+    for(const requirement of requirements){const testCase=plan.cases.find(c=>c.id===requirement.caseId);if(!testCase||new Set(requirement.checkIds).size!==requirement.checkIds.length||requirement.checkIds.some(id=>!testCase.checks.some(check=>check.id===id)))context.addIssue({code:'custom',path:['definition','requirements'],message:'Business coverage must bind exact checks of a declared case'});}
+  }
   const ids = new Set<string>();
   for (const [index, testCase] of plan.cases.entries()) {
     if (ids.has(testCase.id)) context.addIssue({code: 'custom', path: ['cases', index, 'id'], message: 'Duplicate case ID'});
@@ -341,7 +367,14 @@ export const TestPlanSchema = z.object({
 });
 export type TestPlan = z.infer<typeof TestPlanSchema>;
 
+export const MockAdmissionReferenceSchema=z.object({id:Identifier,hash:z.string().regex(/^[a-f0-9]{64}$/)}).strict();
+export type MockAdmissionReference=z.infer<typeof MockAdmissionReferenceSchema>;
+
 export const RunSpecSchema = z.object({
+  mockAdmission:MockAdmissionReferenceSchema.optional(),
+  runtimeBindingId:Identifier.optional(),
+  runtimeBindingHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  definitionHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   id: Identifier,
   projectId: Identifier,
   planId: Identifier,
@@ -351,7 +384,7 @@ export const RunSpecSchema = z.object({
   platform: Platform,
   scenarioId: Identifier.optional(),
   captureNetwork: z.boolean().default(false),
-  restartApp: z.boolean().default(true),
+  restartApp: z.boolean().default(false),
   captureVideo: z.boolean().default(false),
   environment:EnvironmentSettingsSchema.optional(),
   diagnostics:z.object({performance:z.boolean().default(false),crashes:z.boolean().default(true)}).strict().optional(),
@@ -378,7 +411,7 @@ export const ExplorationInputSchema = z.object({
   allocationTimeoutMs:z.number().int().min(100).max(600000).default(30000),
   setupTimeoutMs:z.number().int().min(100).max(600000).default(120000),
   cleanupTimeoutMs:z.number().int().min(100).max(600000).default(30000),
-  restartApp: z.boolean().default(true),
+  restartApp: z.boolean().default(false),
 }).strict();
 export type ExplorationInput = z.input<typeof ExplorationInputSchema>;
 export const ExplorationStepSchema = z.object({
@@ -421,6 +454,8 @@ export const FreezeExplorationInputSchema = z.object({
 export type FreezeExplorationInput = z.input<typeof FreezeExplorationInputSchema>;
 
 export const InterceptionFailureSchema = z.object({
+  captureGeneration:z.number().int().nonnegative().optional(),
+  scopeGeneration:z.number().int().nonnegative().optional(),
   id: z.string().regex(/^[a-f0-9]{24}$/),
   scenarioId: z.string(),
   attribution: z.literal('failure_time_only').optional(),
@@ -435,6 +470,9 @@ export const InterceptionFailureSchema = z.object({
 export type InterceptionFailure = z.infer<typeof InterceptionFailureSchema>;
 
 export interface NetworkObservation {
+  ruleEndpoints?:Record<string,{host:string;path:string;method:string;enabled:boolean}>;
+  captureGeneration?:number;
+  scopeGeneration?:number;
   flows: NetworkFlow[];
   scenarioId?:string;
   inflight: number;
@@ -447,6 +485,9 @@ export interface NetworkObservation {
   unattributedFlows?:number;
 }
 export interface NetworkFlow {
+  configurationRevision?:number;
+  captureGeneration?:number;
+  scopeGeneration?:number;
   id: string;
   scenarioId: string;
   ruleId?: string;
@@ -526,6 +567,7 @@ export const EvidenceBundleSchema = z.object({
 export type EvidenceBundle = z.infer<typeof EvidenceBundleSchema>;
 
 export const RunAttemptSchema = z.object({
+  mockAdmission:MockAdmissionReferenceSchema.optional(),
   id: Identifier,
   specId: Identifier,
   projectId: Identifier,
@@ -543,6 +585,8 @@ export const RunAttemptSchema = z.object({
 export type RunAttempt = z.infer<typeof RunAttemptSchema>;
 
 export const TestReportSchema = z.object({
+  executionReceiptId:Identifier.optional(),
+  acceptance:z.object({purpose:AcceptancePurposeSchema,status:z.enum(['not_declared','not_business','complete','partial','failed','blocked']),requirements:z.array(z.object({id:Identifier,caseId:Identifier,checkIds:z.array(Identifier),status:z.enum(['proved','failed','blocked','inconclusive','uncovered']),evidenceIds:z.array(z.string())}).strict())}).strict().optional(),
   id: Identifier,
   attemptId: Identifier,
   projectId: Identifier,

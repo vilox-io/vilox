@@ -1,5 +1,5 @@
 import {fileURLToPath} from 'node:url';
-import {OwnedNativeProcess,type DeviceOwnership} from '@vela/device/integration';
+import {OwnedNativeProcess,type DeviceOwnership} from '@vilox/device/integration';
 import type {WorkerRequest} from './worker-client.js';
 import type {ReporterWorkerRequest} from './report.js';
 
@@ -22,7 +22,7 @@ function imports(args:string[]){
  const ordinary:string[]=[],preloads:string[]=[];
  for(let index=0;index<args.length;index++){
   const value=args[index]!,name=value.split('=',1)[0]!;
-  if(name==='--require'||name==='-r'||/^-r[^-]/.test(value)||name==='--loader'||name==='--experimental-loader')throw preloadRejected('Code workers cannot freeze --require or legacy loader preloads; use a file-backed --import after the Vela recorder');
+  if(name==='--require'||name==='-r'||/^-r[^-]/.test(value)||name==='--loader'||name==='--experimental-loader')throw preloadRejected('Code workers cannot freeze --require or legacy loader preloads; use a file-backed --import after the Vilox recorder');
   if(name==='--import'){
    const specifier=value.includes('=')?value.slice(value.indexOf('=')+1):args[++index];
    if(!specifier||specifier.startsWith('--'))throw preloadRejected('--import requires an explicit preload module');preloads.push('--import',specifier);

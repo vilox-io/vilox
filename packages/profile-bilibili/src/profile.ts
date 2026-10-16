@@ -11,7 +11,7 @@ import {
   type TestCase,
   type TestProfile,
   validateProfileScenario,
-} from '@vela/wright';
+} from '@vilox/wright';
 import {linkFeedAdExposure, linkViewAdExposure} from './ad-exposure.js';
 import {bindChecks} from './check-bindings.js';
 import {placementById} from './placements.js';

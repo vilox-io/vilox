@@ -1,8 +1,8 @@
 import {setTimeout as pause} from 'node:timers/promises';
-import {ActionRejectedError,type DeviceFrame,type Driver} from '@vela/device/integration';
+import {ActionRejectedError,type DeviceFrame,type Driver} from '@vilox/device/integration';
 
 export interface TimelineCaptureOptions {durationMs:number;intervalMs:number;maxFrames:number;deadline:number}
-export interface CapturedTimeline {source:string;mode:'continuous'|'snapshot';startedAt:string;endedAt:string;frames:DeviceFrame[]}
+export interface CapturedTimeline {source:string;mode:'continuous'|'snapshot';startedAt:string;endedAt:string;frames:DeviceFrame[];delivery?:import('@vilox/device/integration').FrameDeliveryQuality;sampling:'declared-interval'}
 
 /** Samples an owned platform frame source without weakening its close semantics. */
 export async function captureTimeline(driver:Driver,options:TimelineCaptureOptions,signal:AbortSignal):Promise<CapturedTimeline>{
@@ -31,7 +31,7 @@ export async function captureTimeline(driver:Driver,options:TimelineCaptureOptio
       if(performance.now()>=end)break;
     }
     if(frames.length<2)throw new ActionRejectedError('Temporal observation produced fewer than two fresh frames');
-    result={source:source.source,mode:source.mode,startedAt:new Date(started).toISOString(),endedAt:new Date().toISOString(),frames};
+    result={source:source.source,mode:source.mode,startedAt:new Date(started).toISOString(),endedAt:new Date().toISOString(),frames,delivery:source.quality?.(),sampling:'declared-interval'};
   }catch(error){failure=signal.aborted?signal.reason??error:error;}
   finally{if(source)try{await source.close();}catch(error){failure=failure?new AggregateError([failure,error],'Temporal observation and cleanup failed'):error;}}
   if(failure)throw failure;return result!;

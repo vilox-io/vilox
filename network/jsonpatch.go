@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const exactJSONNumberKey = "__vela_exact_json_number__"
+const exactJSONNumberKey = "__vilox_exact_json_number__"
 
 func restoreExactJSONNumbers(value any) (any, error) {
 	switch node := value.(type) {
@@ -264,15 +264,79 @@ func exactJSONBytes(raw []byte) ([]byte, error) {
 	if !json.Valid(raw) {
 		return nil, fmt.Errorf("invalid JSON")
 	}
-	value, err := decodeJSONValue(raw)
-	if err != nil {
+	// Only replace internal number markers. Decoding into maps and marshaling
+	// them again changes property order, escaping and number spelling in a Mock.
+	// Some streaming consumers (including Lottie) depend on the original order.
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	type replacement struct {
+		start, end int
+		literal    string
+	}
+	var replacements []replacement
+	var visit func() (any, error)
+	visit = func() (any, error) {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		delimiter, container := token.(json.Delim)
+		if !container {
+			return token, nil
+		}
+		start := int(decoder.InputOffset()) - 1
+		if delimiter == '[' {
+			for decoder.More() {
+				if _, err := visit(); err != nil {
+					return nil, err
+				}
+			}
+			_, err := decoder.Token()
+			return nil, err
+		}
+		keys, marker := 0, false
+		var literal any
+		for decoder.More() {
+			key, err := decoder.Token()
+			if err != nil {
+				return nil, err
+			}
+			value, err := visit()
+			if err != nil {
+				return nil, err
+			}
+			keys++
+			if key == exactJSONNumberKey {
+				marker, literal = true, value
+			}
+		}
+		if _, err := decoder.Token(); err != nil {
+			return nil, err
+		}
+		if marker {
+			if keys != 1 {
+				return nil, fmt.Errorf("invalid exact JSON number")
+			}
+			value, err := restoreExactJSONNumbers(map[string]any{exactJSONNumberKey: literal})
+			if err != nil {
+				return nil, err
+			}
+			replacements = append(replacements, replacement{start, int(decoder.InputOffset()), string(value.(json.Number))})
+		}
+		return nil, nil
+	}
+	if _, err := visit(); err != nil {
 		return nil, err
 	}
-	value, err = restoreExactJSONNumbers(value)
-	if err != nil {
-		return nil, err
+	var out bytes.Buffer
+	position := 0
+	for _, edit := range replacements {
+		out.Write(raw[position:edit.start])
+		out.WriteString(edit.literal)
+		position = edit.end
 	}
-	return json.Marshal(value)
+	out.Write(raw[position:])
+	return out.Bytes(), nil
 }
 
 // PatchJSON applies a validated immutable patch for independent proxy workers.

@@ -1,0 +1,21 @@
+{
+  "schema": "vilox-1.4-acceptance-matrix-v1",
+  "version": "1.4.0",
+  "purpose": "reliable-unattended-execution",
+  "rows": [
+    {"id":"condition-first-sample","area":"condition-wait","scope":"host","status":"implemented","evidence":"src/tests/condition-wait.test.ts"},
+    {"id":"condition-start-to-start","area":"condition-wait","scope":"host","status":"implemented","evidence":"src/tests/condition-wait.test.ts"},
+    {"id":"condition-source-failure-summary","area":"condition-wait","scope":"host","status":"implemented","evidence":"src/tests/condition-wait.test.ts"},
+    {"id":"observation-session","area":"observation","scope":"host","status":"implemented","evidence":"src/tests/observation-session.test.ts"},
+    {"id":"ocr-frame-and-rotation","area":"ocr","scope":"host","status":"implemented","evidence":"src/tests/screen-text-execution.test.ts"},
+    {"id":"agent-terminal-guidance","area":"agent","scope":"host","status":"implemented","evidence":"src/tests/evolution-final-stages.test.ts"},
+    {"id":"multi-device-pool","area":"concurrency","scope":"host","status":"implemented","evidence":"src/tests/batch-execution.test.ts"},
+    {"id":"mock-admission-receipt","area":"network","scope":"host","status":"implemented","evidence":"src/tests/mock-admission-execution.test.ts"},
+    {"id":"android-wireless","area":"device","scope":"physical","status":"passed-in-1.3-baseline","evidence":"output/cross-platform-wireless-20261016/android-wireless-final/results/report.json"},
+    {"id":"ios-simulator","area":"device","scope":"simulator","status":"passed-in-1.3-baseline","evidence":"output/cross-platform-wireless-20261016/ios-simulator-acceptance/results/report.json"},
+    {"id":"harmony-usb-native","area":"device","scope":"physical","status":"passed-in-1.3-baseline","evidence":"output/cross-platform-wireless-20261016/harmony-native-suffix/results/report.json"},
+    {"id":"harmony-wireless-ocr","area":"device","scope":"physical","status":"pending-device-online","evidence":"output/cross-platform-wireless-20261016/DELIVERY.md"},
+    {"id":"ios-physical-wireless","area":"device","scope":"physical","status":"unverified-quarantine","evidence":"output/cross-platform-wireless-20261016/DELIVERY.md"}
+  ],
+  "verdictPolicy": "Host contracts and fixtures do not imply physical or business acceptance. Unknown input, missing cleanup proof, capture-only and Mock-only outcomes remain non-passing."
+}

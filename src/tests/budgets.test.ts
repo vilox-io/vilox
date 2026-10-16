@@ -3,8 +3,8 @@ import test from 'node:test';
 import {mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';
 import path from 'node:path';import os from 'node:os';import {pathToFileURL} from 'node:url';
 import {setTimeout as pause} from 'node:timers/promises';
-import {ExplorationCoordinator,RunCoordinator,RunSpecSchema,ProjectSchema,TestPlanSchema,WrightCorePolicy,runConfig,type Observation,type TestPlan,type StepAction,type WrightModel} from '@vela/wright';
-import {DeviceBusyError,type Device,type Driver,type DeviceAllocator,type DeviceSession} from '@vela/device/integration';
+import {ExplorationCoordinator,RunCoordinator,RunSpecSchema,ProjectSchema,TestPlanSchema,WrightCorePolicy,runConfig,type Observation,type TestPlan,type StepAction,type WrightModel} from '@vilox/wright';
+import {DeviceBusyError,type Device,type Driver,type DeviceAllocator,type DeviceSession} from '@vilox/device/integration';
 import {Store} from '../store.js';import {Service} from '../service.js';
 import {RunInputSchema} from '../run-input.js';
 const device:Device={id:'budget-device',name:'Budget fixture',platform:'android',kind:'simulator',status:'device'};
@@ -21,7 +21,7 @@ class BudgetDriver implements Driver{
  async close(){this.closes++;await this.closeGate;if(this.closeDelay)await pause(this.closeDelay);}
  createRecording(){return{start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})};}
 }
-async function fixture(){const root=await mkdtemp(path.join(os.tmpdir(),'vela-budgets-')),store=new Store(root);await store.init();const driver=new BudgetDriver();let held=false,releases=0;const allocator:DeviceAllocator={list:async()=>[device],open:()=>driver,acquire:async()=>{if(held)throw new DeviceBusyError('held');held=true;return async()=>{held=false;releases++;};}};return{root,store,driver,allocator,held:()=>held,releases:()=>releases,close:async()=>{store.close();await rm(root,{recursive:true,force:true});}};}
+async function fixture(){const root=await mkdtemp(path.join(os.tmpdir(),'vilox-budgets-')),store=new Store(root);await store.init();const driver=new BudgetDriver();let held=false,releases=0;const allocator:DeviceAllocator={list:async()=>[device],open:()=>driver,acquire:async()=>{if(held)throw new DeviceBusyError('held');held=true;return async()=>{held=false;releases++;};}};return{root,store,driver,allocator,held:()=>held,releases:()=>releases,close:async()=>{store.close();await rm(root,{recursive:true,force:true});}};}
 function plan(actions:StepAction[]):TestPlan{return TestPlanSchema.parse({id:'plan',requestId:'request',projectId:project.id,project:{appId:project.appId,platform:'android'},title:'Budget cases',sourceHash:'b'.repeat(64),createdAt:new Date().toISOString(),cases:actions.map((action,i)=>({id:'case_'+i,title:'Case '+i,goal:'Ready',steps:[{id:'step',title:'Step',action}],checks:[{id:'ready',kind:'foreground',description:'App foreground',expected:project.appId}]}))});}
 function spec(p:TestPlan,options:Record<string,unknown>={}){return RunSpecSchema.parse({id:'run_'+crypto.randomUUID(),projectId:project.id,planId:p.id,caseIds:p.cases.map(c=>c.id),deviceId:device.id,platform:'android',appId:project.appId,caseTimeoutMs:1000,caseMaxActions:1,createdAt:new Date().toISOString(),...options});}
 
@@ -29,7 +29,7 @@ await test('budget ownership uses only the current case/suite/phase field names'
  assert.equal(ProjectSchema.safeParse({...project,maxActions:1}).success,false);assert.equal(ProjectSchema.safeParse({...project,timeoutSeconds:1}).success,false);
  const p=plan([{type:'wait',milliseconds:1}]),current=spec(p);assert.equal(RunSpecSchema.safeParse({...current,timeoutMs:1000}).success,false);assert.equal(RunSpecSchema.safeParse({...current,maxActions:1}).success,false);
  assert.equal(RunInputSchema.safeParse({planId:p.id,deviceId:device.id,timeoutMs:1000}).success,false);assert.equal(RunInputSchema.safeParse({planId:p.id,deviceId:device.id,maxActions:1}).success,false);
- const {VelaConfigSchema}=await import('../../packages/wright/dist/authoring/config.js');assert.equal(VelaConfigSchema.safeParse({timeoutMs:1000,targets:[{name:'one',project:{id:'one',name:'One',platform:'android',appId:'dev.budget'}}]}).success,false);
+ const {ViloxConfigSchema}=await import('../../packages/wright/dist/authoring/config.js');assert.equal(ViloxConfigSchema.safeParse({timeoutMs:1000,targets:[{name:'one',project:{id:'one',name:'One',platform:'android',appId:'dev.budget'}}]}).success,false);
 });
 
 await test('a timed-out case does not consume the next case budget, and setup/cleanup have their own clocks',async()=>{
@@ -47,6 +47,18 @@ await test('a setup timeout stops later initialization and retains ownership unt
  try{const p=plan([{type:'wait',milliseconds:1}]);const report=await new RunCoordinator(f.store,new WrightCorePolicy(),{deviceAllocator:f.allocator,onCleanupFailure:(_id,owner)=>{retained=owner;}}).run(spec(p,{setupTimeoutMs:100,cleanupTimeoutMs:100}),project,p);
   assert.notEqual(report.verdict,'passed');assert.equal(f.driver.launches,0);assert.equal(f.driver.identities,0);assert.equal(f.held(),true);assert.ok(retained);assert.equal(f.driver.closes,0);
   gate.resolve();await retained.close({timeoutMs:2000});assert.equal(f.releases(),1);assert.equal(f.driver.closes,1);assert.equal(f.driver.identities,0);
+ }finally{gate.resolve();await retained?.close({timeoutMs:2000});await f.close();}
+});
+
+await test('Wright passes its native deadline and cancellation while retaining a timed-out composite action',async()=>{
+ const f=await fixture(),gate=deferred(),started=deferred();let retained:DeviceSession|undefined,execution:import('@vilox/device/integration').ActionExecutionOptions|undefined,laterWrites=0;
+ (f.driver as Driver).act=async(_action,_observation,options)=>{execution=options;f.driver.actions++;started.resolve();await gate.promise;options?.signal?.throwIfAborted();laterWrites++;};
+ try{
+  const p=plan([{type:'back'},{type:'back'}]),run=new RunCoordinator(f.store,new WrightCorePolicy(),{deviceAllocator:f.allocator,onCleanupFailure:(_id,owner)=>{retained=owner;}}).run(spec(p,{caseTimeoutMs:1000,cleanupTimeoutMs:100}),project,p);
+  await Promise.race([started.promise,run.then(()=>{throw Error('Run ended before native action admission');})]);const report=await run;
+  assert.ok(execution);assert.ok(execution.signal?.aborted);assert.ok(execution.deadline<=Date.now());assert.equal(report.caseResults[0]!.outcome,'action_unknown');
+  assert.equal(f.driver.actions,1);assert.equal(f.held(),true);assert.equal(f.driver.closes,0);assert.ok(retained);
+  gate.resolve();await retained.close({timeoutMs:2000});assert.equal(laterWrites,0);assert.equal(f.releases(),1);assert.equal(f.driver.closes,1);
  }finally{gate.resolve();await retained?.close({timeoutMs:2000});await f.close();}
 });
 
@@ -85,8 +97,8 @@ await test('an explicit suite deadline stops remaining cases while successful ca
 await test('two deterministic shards are disjoint, complete and retain dependency closure',async()=>{
  const f=await fixture(),service=new Service(f.store,{deviceAllocator:f.allocator,profilePlugins:[]});await service.init();
  try{const module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href;
-  await writeFile(path.join(f.root,'shards.vela.mjs'),`import {test,expect} from ${JSON.stringify(module)};for(let index=0;index<40;index++)test('case '+index,{id:'case_'+index,...(index%10===1?{dependsOn:['case_'+(index-1)]}:{})},async({screen})=>{await expect(screen.getByText('Ready')).toBeVisible();});`);
-  const config=path.join(f.root,'shards.config.mjs');await writeFile(config,`export default {testDir:'.',testMatch:['shards.vela.mjs'],reporters:[],targets:[{name:'fixture',project:{id:'shards',name:'Shards',platform:'android',appId:'dev.budget'}}]};`);
+  await writeFile(path.join(f.root,'shards.vilox.mjs'),`import {test,expect} from ${JSON.stringify(module)};for(let index=0;index<40;index++)test('case '+index,{id:'case_'+index,...(index%10===1?{dependsOn:['case_'+(index-1)]}:{})},async({screen})=>{await expect(screen.getByText('Ready')).toBeVisible();});`);
+  const config=path.join(f.root,'shards.config.mjs');await writeFile(config,`export default {testDir:'.',testMatch:['shards.vilox.mjs'],reporters:[],targets:[{name:'fixture',project:{id:'shards',name:'Shards',platform:'android',appId:'dev.budget'}}]};`);
   const first=await runConfig(service,config,{shard:{index:1,total:2}}),second=await runConfig(service,config,{shard:{index:2,total:2}}),all=[...first.report.tests.map(item=>item.id),...second.report.tests.map(item=>item.id)];
   assert.equal(new Set(all).size,40);assert.ok(all.length>=40,'dependency closure may intentionally repeat a prerequisite across shards');
   for(const report of [first.report,second.report])for(const item of report.tests){const index=Number(/^case_(\d+)$/.exec(item.id)?.[1]);if(index%10===1)assert.ok(report.tests.some(candidate=>candidate.id===`case_${index-1}`));}
@@ -96,10 +108,10 @@ await test('two deterministic shards are disjoint, complete and retain dependenc
 await test('a code-case timeout retries with a fresh deadline and reruns its blocked dependency consumer',async()=>{
  const f=await fixture(),service=new Service(f.store,{deviceAllocator:f.allocator,profilePlugins:[]});await service.init();
  try{const counter=path.join(f.root,'counter'),module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href;
-  await writeFile(path.join(f.root,'retry.vela.mjs'),`import {test as base,expect} from ${JSON.stringify(module)};import {readFile,writeFile} from 'node:fs/promises';const test=base.extend({attempt:{deps:[],setup:async({},use)=>{let n=0;try{n=Number(await readFile(${JSON.stringify(counter)},'utf8'));}catch{}await writeFile(${JSON.stringify(counter)},String(++n));await use(n);}}});test('root',{id:'root'},async({attempt,screen,signal})=>{if(attempt===1)await new Promise((resolve,reject)=>{if(signal.aborted)reject(signal.reason);else signal.addEventListener('abort',()=>reject(signal.reason),{once:true});});await expect(screen.getByText('Ready')).toBeVisible();});test('child',{id:'child',dependsOn:['root']},async({screen})=>{await expect(screen.getByText('Ready')).toBeVisible();});`);
+  await writeFile(path.join(f.root,'retry.vilox.mjs'),`import {test as base,expect} from ${JSON.stringify(module)};import {readFile,writeFile} from 'node:fs/promises';const test=base.extend({attempt:{deps:[],setup:async({},use)=>{let n=0;try{n=Number(await readFile(${JSON.stringify(counter)},'utf8'));}catch{}await writeFile(${JSON.stringify(counter)},String(++n));await use(n);}}});test('root',{id:'root'},async({attempt,screen,signal})=>{if(attempt===1)await new Promise((resolve,reject)=>{if(signal.aborted)reject(signal.reason);else signal.addEventListener('abort',()=>reject(signal.reason),{once:true});});await expect(screen.getByText('Ready')).toBeVisible();});test('child',{id:'child',dependsOn:['root']},async({screen})=>{await expect(screen.getByText('Ready')).toBeVisible();});`);
   // Exercise a real case deadline after Worker admission, independent of the
  // host's import/fixture startup speed. The first body cooperates with abort.
- const config=path.join(f.root,'vela.config.mjs');await writeFile(config,`export default {testDir:'.',caseTimeoutMs:5000,retries:1,reporters:[],targets:[{name:'fixture',project:{id:'retry',name:'Retry',platform:'android',appId:'dev.budget'}}]};`);
+ const config=path.join(f.root,'vilox.config.mjs');await writeFile(config,`export default {testDir:'.',caseTimeoutMs:5000,retries:1,reporters:[],targets:[{name:'fixture',project:{id:'retry',name:'Retry',platform:'android',appId:'dev.budget'}}]};`);
   const result=await runConfig(service,config);assert.equal(result.report.status,'passed',JSON.stringify(result.report.tests));assert.deepEqual(result.report.tests.find(t=>t.id==='root')!.attempts.map(a=>a.verdict),['failed','passed']);assert.equal(result.report.tests.find(t=>t.id==='child')!.attempts.at(-1)!.verdict,'passed');assert.ok(Number(await readFile(counter,'utf8'))>=2);
  }finally{await service.close();await f.close();}
 });

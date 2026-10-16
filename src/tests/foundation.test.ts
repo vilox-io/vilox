@@ -4,8 +4,8 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
-import {ObservationUnavailableError,resolveFresh,type Driver,type AndroidTransport,type DeviceAllocator} from '@vela/device/integration';
-import {CheckSchema,EvidenceCollector,evaluate,runConfig,type WrightModel,type Action,type Device,type Observation} from '@vela/wright';
+import {ActionRejectedError,ObservationUnavailableError,collectObservation,encodePng,resolveFresh,type Driver,type AndroidTransport,type DeviceAllocator} from '@vilox/device/integration';
+import {CheckSchema,EvidenceCollector,evaluate,runConfig,type WrightModel,type Action,type Device,type Observation} from '@vilox/wright';
 import {Service} from '../service.js';
 import {Store} from '../store.js';
 
@@ -15,22 +15,129 @@ class MockDriver implements Driver {
   platformTransport?:AndroidTransport;
   screenshot?:string;
   sequence=0;active=0;peak=0;actions=0;backs=0;closed=0;done=false;
+  launches=0;attachments=0;currentAppId='dev.example';
   failIdentity=false;failClose=false;failAction=false;
-  pause?:Promise<void>;onAct?:()=>void;onObserve?:(options?:{screenshot?:boolean;tree?:boolean})=>void;
+  pause?:Promise<void>;onAct?:()=>void;onObserve?:(options?:Parameters<Driver['observe']>[0])=>void;
   async appIdentity(){if(this.failIdentity)throw new Error('App identity unavailable');return{appId:'dev.example',contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}};}
-  async launch(_appId?:string,restart=true){if(restart)this.done=false;}
-  async observe(options?:{screenshot?:boolean;tree?:boolean}):Promise<Observation>{this.onObserve?.(options);return{id:`obs_${++this.sequence}`,deviceId:device.id,at:new Date().toISOString(),appId:'dev.example',width:100,height:200,screenshot:this.screenshot,tree:'{}',treeComplete:true,elements:[{id:'next',resourceId:'next',text:this.done?'Done':'Before',description:'',className:'Button',role:'button',visible:true,enabled:true,clickable:true,bounds:[10,10,90,50]}]};}
+  async launch(_appId?:string,restart=true){this.launches++;if(restart)this.done=false;}
+  async attach(appId:string){this.attachments++;if(appId!==this.currentAppId)throw new ActionRejectedError('Current window identity differs');}
+  async observe(options?:Parameters<Driver['observe']>[0]):Promise<Observation>{this.onObserve?.(options);return{id:`obs_${++this.sequence}`,deviceId:device.id,at:new Date().toISOString(),appId:this.currentAppId,width:100,height:200,screenshot:this.screenshot,tree:'{}',treeComplete:true,elements:[{id:'next',resourceId:'next',text:this.done?'Done':'Before',description:'',className:'Button',role:'button',visible:true,enabled:true,clickable:true,bounds:[10,10,90,50]}]};}
   async act(action:Action){this.active++;this.peak=Math.max(this.peak,this.active);try{this.onAct?.();await this.pause;await new Promise(r=>setTimeout(r,10));this.actions++;if(this.failAction)throw new Error('Transport outcome unknown');if(action.type==='back')this.backs++;else this.done=true;}finally{this.active--;}}
   async openFrameSource(){let sequence=0,current:any,closed=false;const pixels=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZxkAAAAASUVORK5CYII=','base64');return{deviceId:this.device.id,source:'fixture-snapshot',mode:'snapshot' as const,latest:()=>closed?undefined:current,next:async(request:any={})=>{if(closed)throw Error('closed');if(current&&current.sequence>(request.afterSequence??0))return current;current={sequence:++sequence,receivedAt:new Date(Date.now()+sequence).toISOString(),mimeType:'image/png' as const,bytes:pixels};return current;},close:async()=>{closed=true;current=undefined;}};}
   async close(){this.closed++;if(this.failClose)throw new Error('Native process still alive');}
   createRecording(){return{start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})};}
 }
 async function fixture(modelFactory?:()=>WrightModel){
-  const root=await mkdtemp(path.join(os.tmpdir(),'vela-foundation-')),driver=new MockDriver();let releases=0;
+  const root=await mkdtemp(path.join(os.tmpdir(),'vilox-foundation-')),driver=new MockDriver();let releases=0;
   const allocator:DeviceAllocator={list:async()=>[device],open:()=>driver,acquire:async()=>async()=>{releases++;}};
   const store=new Store(root),service=new Service(store,{deviceAllocator:allocator,profilePlugins:[],modelFactory});await service.init();
   return{root,driver,store,service,releases:()=>releases,close:async()=>{driver.failClose=false;await service.close();store.close();await rm(root,{recursive:true,force:true});}};
 }
+
+function structuredDebugReads(driver:MockDriver,state:()=> 'complete'|'partial'|'unavailable'){
+ const read=driver.observe.bind(driver);
+ driver.observe=options=>collectObservation(options??{},async()=>{
+  const observation=await read(options),status=state();
+  return{...observation,width:1,height:1,screenshot:encodePng(1,1,Buffer.alloc(4,255)).toString('base64'),treeScope:'all-unfiltered-windows',
+   ...(status==='partial'?{treeComplete:false}:status==='unavailable'?{tree:'',elements:[],treeComplete:false,treeError:'Vilox Helper: NO_ACTIVE_WINDOW; phase=fresh-root',treeErrorCode:'NO_ACTIVE_WINDOW'}:{})};
+ });
+}
+
+await test('structured unavailable or partial post-action coverage retains completion and blocks dependent input',async()=>{
+ for(const failure of ['partial','unavailable'] as const){
+  const f=await fixture();let state:'complete'|'partial'|'unavailable'='complete';structuredDebugReads(f.driver,()=>state);
+  const request={tree:{scope:'app' as const,completeness:'complete' as const},image:'none' as const};
+  try{
+   const started=await f.service.call<any>('debug.attach',{deviceId:device.id,appId:'dev.example',request});
+   f.driver.onAct=()=>{state=failure;};
+   const receipt=await f.service.call<any>('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:started.observation.id},request});
+   assert.equal(receipt.requiresObservation,true);assert.equal(receipt.observation.coverage.satisfied,false);assert.equal(receipt.observation.coverage.tree.state,failure);assert.equal(f.driver.actions,1);
+   if(failure==='unavailable')assert.match(receipt.observationError,/NO_ACTIVE_WINDOW/);else assert.ok(receipt.observation.elements.length,'Partial positive evidence remains readable');
+   await assert.rejects(f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:receipt.observation.id},request}),/fresh observation/);
+   const still=await f.service.call<any>('debug.observe',{sessionId:started.sessionId,request,sinceObservationId:receipt.observation.id});assert.equal(still.requiresObservation,true);assert.ok(still.delta);
+   await assert.rejects(f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:receipt.observation.id},request}),/fresh observation/);assert.equal(f.driver.actions,1);
+   const events=await f.store.events(started.sessionId);assert.equal(events.filter(e=>e.type==='debug_action_completed').length,1);assert.equal(events.filter(e=>e.type==='debug_post_action_observation_failed').length,1);assert.equal(events.filter(e=>e.type==='debug_action_failed').length,0);
+   state='complete';f.driver.onAct=undefined;
+   const fresh=await f.service.call<any>('debug.observe',{sessionId:started.sessionId,request});assert.equal(fresh.requiresObservation,undefined);
+   await f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:fresh.observation.id},request});assert.equal(f.driver.actions,2,'Only the new explicitly requested input follows the fresh read');
+   await f.service.call('debug.close',{sessionId:started.sessionId});assert.equal(f.releases(),1);
+  }finally{await f.close();}
+ }
+});
+
+await test('start and attach preserve unmet requested coverage instead of admitting input',async()=>{
+ for(const method of ['debug.start','debug.attach']){
+  const f=await fixture();structuredDebugReads(f.driver,()=> 'unavailable');const request={tree:{scope:'app' as const,completeness:'complete' as const},image:'none' as const};
+  try{
+   const started=await f.service.call<any>(method,{deviceId:device.id,appId:'dev.example',request});assert.equal(started.requiresObservation,true);assert.match(started.observationError,/NO_ACTIVE_WINDOW/);
+   await assert.rejects(f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:started.observation.id},request}),/fresh observation/);assert.equal(f.driver.actions,0);
+   await f.service.call('debug.close',{sessionId:started.sessionId});assert.equal(f.releases(),1);
+  }finally{await f.close();}
+ }
+});
+
+await test('satisfied screen-only evidence remains independent from native tree availability',async()=>{
+ const f=await fixture();structuredDebugReads(f.driver,()=> 'unavailable');
+ try{
+  const started=await f.service.call<any>('debug.attach',{deviceId:device.id,appId:'dev.example',request:{tree:{scope:'app',completeness:'complete'},image:'none'}});assert.equal(started.requiresObservation,true);
+  const screen=await f.service.call<any>('debug.observe',{sessionId:started.sessionId,request:{image:'screen'}});assert.equal(screen.observation.coverage.satisfied,true);assert.equal(screen.observation.coverage.tree.state,'not_requested');assert.equal(screen.requiresObservation,undefined);
+  const receipt=await f.service.call<any>('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:screen.observation.id},request:{image:'screen'}});assert.equal(receipt.requiresObservation,false);assert.equal(f.driver.actions,1);
+  await f.service.call('debug.close',{sessionId:started.sessionId});
+ }finally{await f.close();}
+});
+
+await test('readable requested coverage cannot recover an unknown manual input',async()=>{
+ const f=await fixture();structuredDebugReads(f.driver,()=> 'complete');const request={tree:{scope:'app' as const,completeness:'complete' as const},image:'none' as const};
+ try{
+  const started=await f.service.call<any>('debug.attach',{deviceId:device.id,appId:'dev.example',request});f.driver.failAction=true;
+  await assert.rejects(f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:started.observation.id},request}),/Transport outcome unknown/);
+  f.driver.failAction=false;const fresh=await f.service.call<any>('debug.observe',{sessionId:started.sessionId,request});assert.equal(fresh.observation.coverage.satisfied,true);
+  await assert.rejects(f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:fresh.observation.id},request}),/outcome is unknown/);assert.equal(f.driver.actions,1);
+  await f.service.call('debug.close',{sessionId:started.sessionId});
+ }finally{await f.close();}
+});
+
+await test('Inspector batch stops after one completed input whose requested post-observation is unavailable',async()=>{
+ const f=await fixture();let state:'complete'|'partial'|'unavailable'='complete';structuredDebugReads(f.driver,()=>state);
+ try{
+  const started=await f.service.call<any>('inspector.start',{deviceId:device.id,appId:'dev.example'});f.driver.onAct=()=>{state='unavailable';};
+  const result=await f.service.call<any>('inspector.batch',{sessionId:started.sessionId,steps:[{type:'back'},{type:'back'}]});
+  assert.equal(result.requiresObservation,true);assert.equal(result.outcomeUnknown,false);assert.equal(result.batch.complete,false);assert.equal(result.batch.stopReason,'observation_unavailable');assert.equal(result.batch.stoppedAt,0);
+  assert.match(result.observationError,/aligned image has no current native tree/);assert.equal(result.batch.error,result.observationError,'Thrown post-read diagnosis survives the recorded ACK prefix');
+  assert.equal(result.batch.completedSteps,1);assert.equal(result.batch.dispatchedSteps,1);assert.equal(result.batch.settledSteps,1);assert.equal(result.recordedSteps,1);assert.equal(f.driver.actions,1);
+  const events=await f.store.events(started.sessionId);assert.equal(events.filter(e=>e.type==='debug_action_completed').length,1);assert.equal(events.filter(e=>e.type==='debug_action_intent').length,1);
+  await f.service.call('inspector.close',{sessionId:started.sessionId});assert.equal(f.releases(),1);
+ }finally{await f.close();}
+});
+
+await test('a failed explicit read blocks old evidence and a fresh satisfied read clears its diagnostic',async()=>{
+ const f=await fixture();
+ try{
+  const started=await f.service.call<any>('debug.attach',{deviceId:device.id,appId:'dev.example',screenshot:false});f.driver.currentAppId='other.app';
+  await assert.rejects(f.service.call('debug.observe',{sessionId:started.sessionId,screenshot:false}),/Foreground App is other.app/);
+  await assert.rejects(f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:started.observation.id},screenshot:false}),/fresh observation/);assert.equal(f.driver.actions,0);
+  f.driver.currentAppId='dev.example';const fresh=await f.service.call<any>('debug.observe',{sessionId:started.sessionId,screenshot:false});assert.equal(fresh.observationError,undefined);
+  await f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:fresh.observation.id},screenshot:false});assert.equal(f.driver.actions,1);
+  await f.service.call('debug.close',{sessionId:started.sessionId});
+ }finally{await f.close();}
+});
+
+await test('post-action evidence persistence failure keeps input blocked despite a complete acquired tree',async()=>{
+ const f=await fixture();structuredDebugReads(f.driver,()=> 'complete');const request={tree:{scope:'app' as const,completeness:'complete' as const},image:'none' as const};
+ const event=f.store.event.bind(f.store);let failOnce=true,failExplicitOnce=true;
+ f.store.event=async(...args:Parameters<Store['event']>)=>{if(args[1]==='debug_post_action_observation'&&failOnce){failOnce=false;throw Error('Post-read evidence persistence failed');}if(args[1]==='debug_observation'&&failExplicitOnce){failExplicitOnce=false;throw Error('Explicit-read evidence persistence failed');}return event(...args);};
+ try{
+  const started=await f.service.call<any>('debug.attach',{deviceId:device.id,appId:'dev.example',request});
+  const receipt=await f.service.call<any>('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:started.observation.id},request});
+  assert.equal(receipt.observation.coverage.satisfied,true);assert.equal(receipt.requiresObservation,true);assert.equal(receipt.observationError,'Post-read evidence persistence failed');assert.equal(f.driver.actions,1);
+  await assert.rejects(f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:receipt.observation.id},request}),/fresh observation/);assert.equal(f.driver.actions,1);
+  await assert.rejects(f.service.call('debug.observe',{sessionId:started.sessionId,request}),/Explicit-read evidence persistence failed/);
+  await assert.rejects(f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:'obs_'+f.driver.sequence},request}),/fresh observation/);assert.equal(f.driver.actions,1,'Even the acquired current ID cannot bypass a failed evidence write');
+  const fresh=await f.service.call<any>('debug.observe',{sessionId:started.sessionId,request});assert.equal(fresh.requiresObservation,undefined);assert.equal(fresh.observationError,undefined);
+  await f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:fresh.observation.id},request});assert.equal(f.driver.actions,2);
+  await f.service.call('debug.close',{sessionId:started.sessionId});
+ }finally{await f.close();}
+});
 
 await test('test workers preserve rejection codes and diagnostics while unknown actions still prohibit later mutations',async()=>{
  const f=await fixture();
@@ -47,9 +154,24 @@ await test('test workers preserve rejection codes and diagnostics while unknown 
 });
 async function codeConfig(root:string,source:string){
   const module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href;
-  await writeFile(path.join(root,'case.vela.mjs'),`import {test,describe,defineAction,z as actionSchema,expect,beforeEach,afterEach} from ${JSON.stringify(module)};\n${source}`);
-  const config=path.join(root,'vela.config.mjs');await writeFile(config,`export default {testDir:'.',workers:1,retries:0,reporters:[],targets:[{name:'fixture',project:{id:'fixture',name:'Fixture',platform:'android',appId:'dev.example'}}]};`);return config;
+  await writeFile(path.join(root,'case.vilox.mjs'),`import {test,describe,defineAction,z as actionSchema,expect,beforeEach,afterEach} from ${JSON.stringify(module)};\n${source}`);
+  const config=path.join(root,'vilox.config.mjs');await writeFile(config,`export default {testDir:'.',workers:1,retries:0,reporters:[],targets:[{name:'fixture',project:{id:'fixture',name:'Fixture',platform:'android',appId:'dev.example'}}]};`);return config;
 }
+
+await test('authored targets reuse the App by default and forward explicit cold-start choices into launch receipts',async()=>{
+ const f=await fixture(),launches:boolean[]=[];
+ f.driver.launch=async(_appId,restart=false)=>{launches.push(restart);};
+ try{
+  for(const restart of [undefined,true,false]){
+   const config=await codeConfig(f.root,`test('launch policy',async({screen})=>{await expect(screen.getByText('Before')).toBeVisible();});`);
+   if(restart!==undefined)await writeFile(config,(await readFile(config,'utf8')).replace("name:'fixture',project",`name:'fixture',restartApp:${restart},project`));
+   const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');
+   const attempt=result.report.tests[0]!.attempts[0]!,events=await f.store.events(attempt.attemptId!),launch=events.find(event=>event.type==='app_launched')!;
+   assert.equal((launch.data as any).restartApp,restart===true);
+  }
+  assert.deepEqual(launches,[false,true,false]);
+ }finally{await f.close();}
+});
 
 await test('Agent tools cross the isolated worker, use owned native ports and return typed results to the next decision',async()=>{
  const f=await fixture(()=>({plan:async()=>[],decide:async input=>{
@@ -126,7 +248,7 @@ describe('stateful',{mode:'serial',retries:1,timeoutMs:2000},()=>{
  t('third',async({screen})=>{await expect(screen.getByTestId('next')).toHaveText('Done');});
 });`);
   await writeFile(reporter,`import {writeFile} from 'node:fs/promises';export default ()=>({onEnd:async(report)=>{await writeFile(${JSON.stringify(custom)},JSON.stringify(report));}});`);
-  await writeFile(config,(await readFile(config,'utf8')).replace('reporters:[]',`reporters:['junit',{type:'custom',module:'reporter.mjs'}]`));
+  await writeFile(config,(await readFile(config,'utf8')).replace('reporters:[]',`reporters:['junit',{type:'custom',module:'reporter.mjs'}]`).replace("name:'fixture',project","name:'fixture',restartApp:true,project"));
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed',JSON.stringify(result.report.tests.map(t=>({title:t.title,attempts:t.attempts.map(a=>({verdict:a.verdict,error:a.error,cleanup:a.codeCleanup}))}))));assert.equal(restarts,2);assert.equal(f.driver.actions,2);
   assert.deepEqual(result.report.tests.map(t=>t.attempts.map(a=>a.verdict)),[['passed','passed'],['failed','passed'],['blocked','passed']]);
   assert.deepEqual((await readFile(log,'utf8')).trim().split('\n'),['acquire','beforeAll','afterAll','release','acquire','beforeAll','afterAll','release']);
@@ -167,7 +289,7 @@ describe('atomic state',{mode:'serial'},()=>{
 });
 t('prepare',{id:'prepare'},async({resource,screen})=>{await expect(screen.getByTestId('next')).toHaveText('Before');resource.push('prepare');});`);
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(f.driver.actions,1);assert.equal(f.releases(),1);assert.equal((await readFile(log,'utf8')).trim(),'["prepare","first","second"]');
-  const {collectFromConfig,orderTestCases}=await import('@vela/wright'),collected=await collectFromConfig(config),ordered=orderTestCases(collected.cases);assert.deepEqual(ordered.map(c=>c.id),['prepare','first','second']);assert.throws(()=>orderTestCases(ordered.filter(c=>c.id!=='first'),ordered),/complete unit/);assert.throws(()=>orderTestCases(ordered.map(c=>c.id==='first'?{...c,dependsOn:['second']}:c)),/declaration order/);assert.throws(()=>orderTestCases(ordered.map(c=>c.id==='prepare'?{...c,dependsOn:['first']}:c)),/atomic units/);
+  const {collectFromConfig,orderTestCases}=await import('@vilox/wright'),collected=await collectFromConfig(config),ordered=orderTestCases(collected.cases);assert.deepEqual(ordered.map(c=>c.id),['prepare','first','second']);assert.throws(()=>orderTestCases(ordered.filter(c=>c.id!=='first'),ordered),/complete unit/);assert.throws(()=>orderTestCases(ordered.map(c=>c.id==='first'?{...c,dependsOn:['second']}:c)),/declaration order/);assert.throws(()=>orderTestCases(ordered.map(c=>c.id==='prepare'?{...c,dependsOn:['first']}:c)),/atomic units/);
  }finally{await f.close();}
 });
 
@@ -219,13 +341,13 @@ await test('native and DOM author assertions share one result; document changes 
  const f=await fixture();const requests:any[]=[];let epoch='document-1',text='';
  try{
   const bounds={x:0,y:0,width:80,height:30,top:0,right:80,bottom:30,left:0};
-  (f.driver as any).webview=async(_app:string,a:any)=>{requests.push(a);if(a.type==='list')return{targets:[{id:'app-owned',title:'Hybrid',url:'https://vela.invalid/hybrid'}]};if(a.expectedDocumentId&&a.expectedDocumentId!==epoch)throw new (await import('@vela/device/integration')).ActionRejectedError('WebView document changed; no mutation dispatched');if(a.type==='fill'){text=a.text;return{dispatched:true,value:text};}if(a.type==='click'){epoch='document-2';return{dispatched:true};}return{documentId:epoch,contextId:epoch,scope:'main-document',rootPath:[],url:a.expectedUrl,contextUrl:a.expectedUrl,title:'Hybrid',elementQuery:a.selector??'input,button,a,[role],textarea,select,h1,h2,h3,p,iframe',totalElements:1,complete:true,elements:[{tag:'INPUT',id:'input',role:null,text:'Hybrid value',textComplete:true,value:text,valueAvailable:true,receivesEvents:true,enabled:true,editable:true,focused:true,visible:true,bounds}]};};
-  const config=await codeConfig(f.root,`test('hybrid',async({screen})=>{await expect(screen.getByText('Before')).toBeVisible();const page=await screen.webview({url:'https://vela.invalid/hybrid'});let invalidWait=false;try{await page.locator('#input').waitFor({state:'invalid'});}catch(error){if(error.message!=='Invalid DOM wait state')throw error;invalidWait=true;}await expect(invalidWait).toBe(true);await page.locator('#input').fill('Vela');await expect(page.locator('#input')).toHaveValue('Vela');await expect(page.locator('#input')).toHaveText('Hybrid value');});`);
+  (f.driver as any).webview=async(_app:string,a:any)=>{requests.push(a);if(a.type==='list')return{targets:[{id:'app-owned',title:'Hybrid',url:'https://vilox.invalid/hybrid'}]};if(a.expectedDocumentId&&a.expectedDocumentId!==epoch)throw new (await import('@vilox/device/integration')).ActionRejectedError('WebView document changed; no mutation dispatched');if(a.type==='fill'){text=a.text;return{dispatched:true,value:text};}if(a.type==='click'){epoch='document-2';return{dispatched:true};}return{documentId:epoch,contextId:epoch,scope:'main-document',rootPath:[],url:a.expectedUrl,contextUrl:a.expectedUrl,title:'Hybrid',elementQuery:a.selector??'input,button,a,[role],textarea,select,h1,h2,h3,p,iframe',totalElements:1,complete:true,elements:[{tag:'INPUT',id:'input',role:null,text:'Hybrid value',textComplete:true,value:text,valueAvailable:true,receivesEvents:true,enabled:true,editable:true,focused:true,visible:true,bounds}]};};
+  const config=await codeConfig(f.root,`test('hybrid',async({screen})=>{await expect(screen.getByText('Before')).toBeVisible();const page=await screen.webview({url:'https://vilox.invalid/hybrid'});let invalidWait=false;try{await page.locator('#input').waitFor({state:'invalid'});}catch(error){if(error.message!=='Invalid DOM wait state')throw error;invalidWait=true;}await expect(invalidWait).toBe(true);await page.locator('#input').fill('Vilox');await expect(page.locator('#input')).toHaveValue('Vilox');await expect(page.locator('#input')).toHaveText('Hybrid value');});`);
   const passed=await runConfig(f.service,config);assert.equal(passed.report.status,'passed');assert.equal(passed.report.tests[0]!.attempts[0]!.checks.length,4);assert.ok(requests.find(a=>a.type==='fill'&&a.expectedDocumentId==='document-1'));
-  const stale=await codeConfig(f.root,`test('navigation',async({screen})=>{const page=await screen.webview({url:'https://vela.invalid/hybrid'});await page.locator('#navigate').click();await page.locator('#input').fill('must not dispatch');});`);
-  const blocked=await runConfig(f.service,stale);assert.notEqual(blocked.report.status,'passed');assert.equal(requests.filter(a=>a.type==='fill'&&a.text==='must not dispatch').length,1);assert.equal(text,'Vela');assert.match(blocked.report.tests[0]!.attempts[0]!.error!,/document changed/);
+  const stale=await codeConfig(f.root,`test('navigation',async({screen})=>{const page=await screen.webview({url:'https://vilox.invalid/hybrid'});await page.locator('#navigate').click();await page.locator('#input').fill('must not dispatch');});`);
+  const blocked=await runConfig(f.service,stale);assert.notEqual(blocked.report.status,'passed');assert.equal(requests.filter(a=>a.type==='fill'&&a.text==='must not dispatch').length,1);assert.equal(text,'Vilox');assert.match(blocked.report.tests[0]!.attempts[0]!.error!,/document changed/);
   let discovery=0;const webview=(f.driver as any).webview;(f.driver as any).webview=async(app:string,a:any)=>{if(a.type==='list'&&++discovery===2)await new Promise(resolve=>setTimeout(resolve,200));return webview(app,a);};
-  const late=await codeConfig(f.root,`test('expired DOM lookup',async({screen})=>{const page=await screen.webview({url:'https://vela.invalid/hybrid'});await page.locator('#input').fill('late input',{timeoutMs:50});});`);
+  const late=await codeConfig(f.root,`test('expired DOM lookup',async({screen})=>{const page=await screen.webview({url:'https://vilox.invalid/hybrid'});await page.locator('#input').fill('late input',{timeoutMs:50});});`);
   const timedOut=await runConfig(f.service,late);assert.notEqual(timedOut.report.status,'passed');assert.equal(requests.filter(a=>a.type==='fill'&&a.text==='late input').length,0,'A catalog response past the action deadline cannot dispatch input');const lateEvents=await f.store.events(timedOut.report.tests[0]!.attempts[0]!.attemptId!);assert.ok(lateEvents.some(e=>e.type==='webview_failed'&&(e.data as any).dispatched===false));assert.equal(lateEvents.some(e=>e.type==='action_unknown'),false);assert.equal(f.releases(),3);
   delete(f.driver as any).webview;const unavailable=await runConfig(f.service,stale);assert.notEqual(unavailable.report.status,'passed');assert.match(unavailable.report.tests[0]!.attempts[0]!.error!,/DOM backend/);
  }finally{await f.close();}
@@ -275,6 +397,41 @@ await test('one Service session serializes mutations and refuses an observation 
     f.driver.failClose=false;await f.service.call('debug.close',{sessionId:s.sessionId});assert.equal(f.releases(),1);
   }finally{await f.close();}
 });
+await test('current-window attachment uses owned guarded sessions without launching and retains a dialog-closing receipt',async()=>{
+ const f=await fixture();
+ try{
+  f.driver.currentAppId='com.vivo.frameworkui';f.driver.done=true;
+  const attached=await f.service.call<any>('debug.attach',{deviceId:device.id,appId:f.driver.currentAppId,screenshot:false});
+  assert.equal(attached.connection,'attach');assert.equal(f.driver.attachments,1);assert.equal(f.driver.launches,0);assert.equal(attached.observation.elements[0].text,'Done');
+  const started=(await f.store.events(attached.sessionId)).find(event=>event.type==='debug_started')!;
+  assert.equal((started.data as any).connection,'attach');assert.equal((started.data as any).launch,undefined);
+  const state=await f.service.call<any>('workspace.state');assert.equal(state.debugSessions[0].connection,'attach');
+  f.driver.onAct=()=>{f.driver.currentAppId='dev.example';};
+  const receipt=await f.service.call<any>('debug.act',{sessionId:attached.sessionId,action:{type:'tap',elementId:'next',observationId:attached.observation.id},screenshot:false});
+  assert.equal(receipt.requiresObservation,true);assert.equal(f.driver.actions,1);
+  await assert.rejects(f.service.call('debug.act',{sessionId:attached.sessionId,action:{type:'tap',elementId:'next',observationId:attached.observation.id}}),/fresh observation/);
+  await f.service.call('debug.close',{sessionId:attached.sessionId});assert.equal(f.releases(),1);
+  const app=await f.service.call<any>('debug.attach',{deviceId:device.id,appId:'dev.example',screenshot:false});assert.equal(app.observation.appId,'dev.example');assert.equal(f.driver.launches,0);
+  await f.service.call('debug.close',{sessionId:app.sessionId});assert.equal(f.releases(),2);
+ }finally{await f.close();}
+});
+await test('attachment rejects a different or changing native window and unsupported drivers while releasing ownership',async()=>{
+ for(const mode of ['different','changing','unsupported'] as const){
+  const f=await fixture();
+  try{
+   if(mode==='different')f.driver.currentAppId='other.app';
+   if(mode==='changing')f.driver.onObserve=()=>{f.driver.currentAppId='other.app';};
+   if(mode==='unsupported')(f.driver as Driver).attach=undefined;
+   await assert.rejects(f.service.call('debug.attach',{deviceId:device.id,appId:'dev.example',screenshot:false}),mode==='unsupported'?/attachment is unavailable/:/identity differs|Foreground App/);
+   assert.equal(f.driver.launches,0);assert.equal(f.driver.actions,0);assert.equal(f.releases(),1);assert.equal(f.driver.closed,1);
+   assert.equal((await f.service.call<any>('workspace.state')).debugSessions.length,0);
+  }finally{await f.close();}
+ }
+});
+await test('attachment refuses restart options before acquiring a device',async()=>{
+ const f=await fixture();
+ try{for(const restartApp of [false,true])await assert.rejects(f.service.call('debug.attach',{deviceId:device.id,appId:'dev.example',restartApp}),/does not accept restartApp/);assert.equal(f.driver.attachments,0);assert.equal(f.driver.launches,0);assert.equal(f.driver.closed,0);assert.equal(f.releases(),0);}finally{await f.close();}
+});
 await test('manual semantic sessions can request tree-only observations through launch and action readback',async()=>{
   const f=await fixture();try{
     f.driver.onObserve=options=>{if(options?.screenshot!==false)throw Error('Dynamic App has no aligned screenshot');};
@@ -283,6 +440,17 @@ await test('manual semantic sessions can request tree-only observations through 
     assert.equal(action.requiresObservation,false);assert.equal(f.driver.actions,1);
     await f.service.call('debug.close',{sessionId:started.sessionId});assert.equal(f.releases(),1);
   }finally{await f.close();}
+});
+await test('explicit observation requests reach launch, attachment, reads and post-action evidence',async()=>{
+ const f=await fixture(),request={tree:{scope:'app' as const,completeness:'complete' as const},image:'context' as const};
+ try{
+  f.driver.onObserve=options=>assert.deepEqual(options?.request,request);
+  const started=await f.service.call<any>('debug.start',{deviceId:device.id,appId:'dev.example',request});
+  const fresh=await f.service.call<any>('debug.observe',{sessionId:started.sessionId,request});
+  const action=await f.service.call<any>('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:fresh.observation.id},request});assert.equal(action.requiresObservation,false);assert.equal(f.driver.actions,1);
+  await f.service.call('debug.close',{sessionId:started.sessionId});
+  const attached=await f.service.call<any>('debug.attach',{deviceId:device.id,appId:'dev.example',request});await f.service.call('debug.close',{sessionId:attached.sessionId});assert.equal(f.releases(),2);
+ }finally{await f.close();}
 });
 await test('unknown manual action cannot be retried by observing again',async()=>{
   const f=await fixture();try{
@@ -368,7 +536,7 @@ await test('worker collection isolates file hooks and fixture state across attem
 const extended=test.extend({label:{deps:['screen'],setup:async({screen},use)=>{await use(await screen.getByTestId('next').textContent());}}});
 extended('first',async({screen,label})=>{if(label!=='Before')throw new Error('stale fixture');await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});`);
     const module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href;
-    await writeFile(path.join(f.root,'other.vela.mjs'),`import {test,expect} from ${JSON.stringify(module)};test('second',async({screen})=>{await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});`);
+    await writeFile(path.join(f.root,'other.vilox.mjs'),`import {test,expect} from ${JSON.stringify(module)};test('second',async({screen})=>{await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});`);
     const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(result.report.summary.total,2);assert.equal(f.driver.backs,1);
     assert.ok(result.report.tests.every(t=>t.attempts[0]!.codeCleanup==='complete'));
   }finally{await f.close();}
@@ -446,7 +614,7 @@ await test('an inconclusive later case does not erase a completed earlier case w
 });
 
 await test('observation deltas reconstruct current IDs, parent links and order without inventing removals',async()=>{
- const {diffObservation,applyObservationDelta}=await import('@vela/device/integration');
+ const {diffObservation,applyObservationDelta}=await import('@vilox/device/integration');
  const driver=new MockDriver(),initial=await driver.observe();
  const root={...initial.elements[0]!,id:'old-root',nativeId:'root',text:'',parentId:undefined};
  const child={...initial.elements[0]!,id:'old-child',nativeId:'child',parentId:root.id,text:'Before'};
@@ -459,15 +627,15 @@ await test('observation deltas reconstruct current IDs, parent links and order w
 });
 
 await test('test steps, attachments and worker console output share redacted attempt evidence',async()=>{
- const f=await fixture(),previous=process.env.VELA_TEST_SECRET;process.env.VELA_TEST_SECRET='registered-test-secret';
+ const f=await fixture(),previous=process.env.VILOX_TEST_SECRET;process.env.VILOX_TEST_SECRET='registered-test-secret';
  try{
-  const config=await codeConfig(f.root,`test('diagnostics',async({screen,testInfo})=>{await test.step('outer',async()=>{await test.step('inner',async()=>{await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});});await testInfo.attach('context',{contentType:'text/plain',body:'secret='+process.env.VELA_TEST_SECRET});console.log('console='+process.env.VELA_TEST_SECRET);});`);
-  await writeFile(config,(await readFile(config,'utf8')).replace("appId:'dev.example'","appId:'dev.example',secretEnv:{password:'VELA_TEST_SECRET'}"));
+  const config=await codeConfig(f.root,`test('diagnostics',async({screen,testInfo})=>{await test.step('outer',async()=>{await test.step('inner',async()=>{await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});});await testInfo.attach('context',{contentType:'text/plain',body:'secret='+process.env.VILOX_TEST_SECRET});console.log('console='+process.env.VILOX_TEST_SECRET);});`);
+  await writeFile(config,(await readFile(config,'utf8')).replace("appId:'dev.example'","appId:'dev.example',secretEnv:{password:'VILOX_TEST_SECRET'}"));
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');
   const attempt=result.report.tests[0]!.attempts[0]!,events=await f.store.events(attempt.attemptId!),steps=events.filter(e=>e.type==='test_step').map(e=>e.data as any),attachments=events.filter(e=>e.type==='test_attachment').map(e=>e.data as any);
   assert.equal(steps.length,4);assert.equal(steps[1].parentId,steps[0].id);assert.equal(steps[3].phase,'completed');assert.deepEqual(attachments.map(a=>a.name).sort(),['context','stdout']);
   for(const attachment of attachments){const text=await readFile(f.store.file(attachment.path),'utf8');assert.equal(text.includes('registered-test-secret'),false);assert.match(text,/REDACTED/);}
- }finally{if(previous===undefined)delete process.env.VELA_TEST_SECRET;else process.env.VELA_TEST_SECRET=previous;await f.close();}
+ }finally{if(previous===undefined)delete process.env.VILOX_TEST_SECRET;else process.env.VILOX_TEST_SECRET=previous;await f.close();}
 });
 
 await test('code-suite action budgets apply to each test rather than being consumed by the preceding case',async()=>{
@@ -479,7 +647,7 @@ await test('code-suite action budgets apply to each test rather than being consu
 });
 
 await test('fully parallel independent cases reserve different matching devices from one target',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-parallel-')),store=new Store(root),held=new Set<string>();let peak=0;
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-parallel-')),store=new Store(root),held=new Set<string>();let peak=0;
  const devices=[{...device,id:'parallel-one'},{...device,id:'parallel-two'}];
  const service=new Service(store,{profilePlugins:[],deviceAllocator:{list:async()=>devices,open:selected=>{const observed=new MockDriver();return{device:selected,appIdentity:async()=>({appId:'dev.example'}),launch:async()=>{await new Promise(resolve=>setTimeout(resolve,100));},observe:async()=>({...await observed.observe(),deviceId:selected.id}),act:async()=>{},close:async()=>{},createRecording:()=>({start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native' as const,completeness:'partial' as const})})};},acquire:async(_store,id)=>{held.add(id);peak=Math.max(peak,held.size);return async()=>{held.delete(id);};}}});await service.init();
  try{
@@ -516,11 +684,11 @@ await test('report timeline links actions and assertions only to owned observati
 await test('worker fixtures are reused inside one target attempt and finish before the final result',async()=>{
  const f=await fixture();try{
   const lifecycle=path.join(f.root,'worker-lifecycle.txt'),module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href;
-  await writeFile(path.join(f.root,'worker.vela.mjs'),`import {test as base,expect} from ${JSON.stringify(module)};import {appendFile} from 'node:fs/promises';
+  await writeFile(path.join(f.root,'worker.vilox.mjs'),`import {test as base,expect} from ${JSON.stringify(module)};import {appendFile} from 'node:fs/promises';
   const test=base.extend({shared:{scope:'worker',deps:['workerInfo'],setup:async({workerInfo},use)=>{await appendFile(${JSON.stringify(lifecycle)},'open:'+workerInfo.workerId+'\\n');try{await use({id:workerInfo.workerId,count:0});}finally{await appendFile(${JSON.stringify(lifecycle)},'closed\\n');}}}});
   test('first shared',async({shared,screen})=>{if(++shared.count!==1)throw Error('first count');await expect(screen.getByText('Before')).toBeVisible();});
   test('second shared',async({shared,screen})=>{if(++shared.count!==2)throw Error('not shared');await expect(screen.getByText('Before')).toBeVisible();});`);
-  const config=path.join(f.root,'workers.config.mjs');await writeFile(config,`export default {testDir:'.',testMatch:['worker.vela.mjs'],reporters:[],targets:[{name:'worker-target',project:{id:'workers',name:'Workers',platform:'android',appId:'dev.example'}}]};`);
+  const config=path.join(f.root,'workers.config.mjs');await writeFile(config,`export default {testDir:'.',testMatch:['worker.vilox.mjs'],reporters:[],targets:[{name:'worker-target',project:{id:'workers',name:'Workers',platform:'android',appId:'dev.example'}}]};`);
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(result.report.summary.passed,2);assert.match(await readFile(lifecycle,'utf8'),/^open:[^\n]+\nclosed\n$/);
  }finally{await f.close();}
 });
@@ -573,7 +741,7 @@ await test('authored observation queries use the insight port and are revalidate
  let valid=true;const requests:any[]=[];const model:WrightModel={plan:async()=>[],decide:async()=>({status:'done',summary:'unused'}),query:async input=>{requests.push(input);return valid?{label:'Before',count:1}:{label:'Other',count:'invalid'};}};
  const f=await fixture(()=>model);try{const module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href;
   const config=await codeConfig(f.root,`test('placeholder',async()=>{});`);
-  await writeFile(path.join(f.root,'case.vela.mjs'),`import {test,expect,z} from ${JSON.stringify(module)};test('structured insight',async({agent,screen})=>{const value=await agent.query('Read the visible status label and count',z.object({label:z.literal('Before'),count:z.number().int().positive()}));if(value.count!==1)throw Error('wrong count');await expect(screen.getByText(value.label)).toBeVisible();});`);
+  await writeFile(path.join(f.root,'case.vilox.mjs'),`import {test,expect,z} from ${JSON.stringify(module)};test('structured insight',async({agent,screen})=>{const value=await agent.query('Read the visible status label and count',z.object({label:z.literal('Before'),count:z.number().int().positive()}));if(value.count!==1)throw Error('wrong count');await expect(screen.getByText(value.label)).toBeVisible();});`);
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(requests.length,1);assert.equal(requests[0].instruction,'Read the visible status label and count');assert.equal('history' in requests[0],false);
   const events=await f.store.events(result.report.tests[0]!.attempts[0]!.attemptId!);assert.ok(events.some(event=>event.type==='model_call_completed'&&(event.data as any).role==='insight'));
   valid=false;const rejected=await runConfig(f.service,config);assert.notEqual(rejected.report.status,'passed');assert.match(rejected.report.tests[0]!.attempts[0]!.error!,/Invalid input/);
@@ -583,7 +751,7 @@ await test('authored observation queries use the insight port and are revalidate
 await test('authored temporal insight stores bounded frame evidence and revalidates the result',async()=>{
  let valid=true;const requests:any[]=[];const model:WrightModel={plan:async()=>[],decide:async()=>({status:'done',summary:'unused'}),queryTimeline:async input=>{requests.push(input);return valid?{changed:false,frames:input.timeline.frames.length}:{changed:'invalid',frames:0};}};
  const f=await fixture(()=>model);try{const module=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href,config=await codeConfig(f.root,`test('placeholder',async()=>{});`);
-  await writeFile(path.join(f.root,'case.vela.mjs'),`import {test,expect,z} from ${JSON.stringify(module)};test('temporal insight',async({agent,screen})=>{const value=await agent.watch('Determine whether the visible screen changes during this window',z.object({changed:z.boolean(),frames:z.number().int().min(2)}),{durationMs:500,intervalMs:100,maxFrames:3});if(value.changed)throw Error('unexpected change');await expect(screen.getByText('Before')).toBeVisible();});`);
+  await writeFile(path.join(f.root,'case.vilox.mjs'),`import {test,expect,z} from ${JSON.stringify(module)};test('temporal insight',async({agent,screen})=>{const value=await agent.watch('Determine whether the visible screen changes during this window',z.object({changed:z.boolean(),frames:z.number().int().min(2)}),{durationMs:500,intervalMs:100,maxFrames:3});if(value.changed)throw Error('unexpected change');await expect(screen.getByText('Before')).toBeVisible();});`);
   const result=await runConfig(f.service,config);assert.equal(result.report.status,'passed');assert.equal(requests.length,1);assert.equal(requests[0].timeline.frames.length,3);assert.equal(requests[0].timeline.source,'fixture-snapshot');assert.equal(requests[0].timeline.mode,'snapshot');assert.equal(requests[0].observation.screenshot,undefined);assert.equal(new Set(requests[0].timeline.frames.map((frame:any)=>frame.imageHash)).size,1);
   const attempt=result.report.tests[0]!.attempts[0]!,events=await f.store.events(attempt.attemptId!);const temporal=events.find(event=>event.type==='temporal_observation')!;assert.equal((temporal.data as any).frameCount,3);assert.equal((temporal.data as any).uniqueImages,1);assert.equal(JSON.stringify(temporal.data).includes('iVBOR'),false);
   valid=false;const rejected=await runConfig(f.service,config);assert.notEqual(rejected.report.status,'passed');assert.match(rejected.report.tests[0]!.attempts[0]!.error!,/Invalid input/);
@@ -599,7 +767,7 @@ await test('agent waitFor reviews fresh observations until independent evidence 
 });
 
 await test('120 dependency-ordered cases each receive a fresh action budget without a default suite deadline',async()=>{
- const {VelaConfigSchema}=await import('../../packages/wright/dist/authoring/config.js');const configShape=VelaConfigSchema.parse({targets:[{name:'one',project:{id:'one',name:'One',platform:'android',appId:'dev.example'}}]});assert.equal(configShape.caseTimeoutMs,600000);assert.equal(configShape.suiteTimeoutMs,undefined);
+ const {ViloxConfigSchema}=await import('../../packages/wright/dist/authoring/config.js');const configShape=ViloxConfigSchema.parse({targets:[{name:'one',project:{id:'one',name:'One',platform:'android',appId:'dev.example'}}]});assert.equal(configShape.caseTimeoutMs,600000);assert.equal(configShape.suiteTimeoutMs,undefined);
  const f=await fixture();try{
   const config=await codeConfig(f.root,`for(let index=0;index<120;index++)test('case '+index,{id:'case_'+index,dependsOn:index?['case_'+(index-1)]:[]},async({device,screen})=>{await device.back();await expect(screen.getByText('Before')).toBeVisible({timeoutMs:0});});`);
   const source=await readFile(config,'utf8');await writeFile(config,source.replace("appId:'dev.example'","appId:'dev.example',caseMaxActions:1"));const result=await runConfig(f.service,config);assert.equal(result.report.summary.passed,120);assert.equal(f.driver.backs,120);assert.equal(f.releases(),1);
@@ -611,11 +779,11 @@ await test('DOM deadlines settle the admitted native input and preserve a confir
  try{
   const bounds={x:0,y:0,width:80,height:30,top:0,right:80,bottom:30,left:0};
   (f.driver as any).webview=async(_app:string,a:any)=>{
-   if(a.type==='list')return{targets:[{id:'owned',title:'Hybrid',url:'https://vela.invalid/hybrid'}]};
-   if(a.type==='fill'){filled++;await new Promise(resolve=>setTimeout(resolve,80));throw new (await import('@vela/device/integration')).ActionRejectedError('Target not actionable; no mutation dispatched');}
+   if(a.type==='list')return{targets:[{id:'owned',title:'Hybrid',url:'https://vilox.invalid/hybrid'}]};
+   if(a.type==='fill'){filled++;await new Promise(resolve=>setTimeout(resolve,80));throw new (await import('@vilox/device/integration')).ActionRejectedError('Target not actionable; no mutation dispatched');}
    return{documentId:'doc',contextId:'doc',scope:'main-document',rootPath:[],url:a.expectedUrl,contextUrl:a.expectedUrl,title:'Hybrid',elementQuery:a.selector??'input,button,a,[role],textarea,select,h1,h2,h3,p,iframe',totalElements:1,complete:true,elements:[{tag:'INPUT',id:'input',role:null,text:'',textComplete:true,value:'',valueAvailable:true,receivesEvents:true,enabled:false,editable:false,focused:false,visible:true,bounds}]};
   };
-  const config=await codeConfig(f.root,`test('settled DOM input',async({screen})=>{const page=await screen.webview({url:'https://vela.invalid/hybrid'});await page.locator('#input').fill('forbidden',{timeoutMs:30});});`);
+  const config=await codeConfig(f.root,`test('settled DOM input',async({screen})=>{const page=await screen.webview({url:'https://vilox.invalid/hybrid'});await page.locator('#input').fill('forbidden',{timeoutMs:30});});`);
   const result=await runConfig(f.service,config),attempt=result.report.tests[0]!.attempts[0]!;assert.notEqual(attempt.verdict,'passed');assert.equal(attempt.cleanup,'complete');assert.equal(filled,1);
   const events=await f.store.events(attempt.attemptId!);assert.ok(events.some(e=>e.type==='webview_failed'&&(e.data as any).dispatched===false));assert.equal(events.some(e=>e.type==='action_unknown'),false);
  }finally{await f.close();}

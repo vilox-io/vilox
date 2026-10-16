@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -17,16 +16,18 @@ import (
 // InterceptionFailure records connections that failed before an HTTP request
 // existed. Host and classification are retained; raw errors and URLs are not.
 type InterceptionFailure struct {
-	ID            string `json:"id"`
-	ScenarioID    string `json:"scenarioId"`
-	Attribution   string `json:"attribution"`
-	Host          string `json:"host"`
-	Kind          string `json:"kind"`
-	Reason        string `json:"reason"`
-	FirstAt       string `json:"firstAt"`
-	LastAt        string `json:"lastAt"`
-	Count         int    `json:"count"`
-	ClientAddress string `json:"clientAddress,omitempty"`
+	CaptureGeneration uint64 `json:"captureGeneration"`
+	ScopeGeneration   uint64 `json:"scopeGeneration"`
+	ID                string `json:"id"`
+	ScenarioID        string `json:"scenarioId"`
+	Attribution       string `json:"attribution"`
+	Host              string `json:"host"`
+	Kind              string `json:"kind"`
+	Reason            string `json:"reason"`
+	FirstAt           string `json:"firstAt"`
+	LastAt            string `json:"lastAt"`
+	Count             int    `json:"count"`
+	ClientAddress     string `json:"clientAddress,omitempty"`
 }
 
 type interceptionLogger struct {
@@ -107,9 +108,20 @@ func (s *Service) connectClient(value any) string {
 
 func (s *Service) recordInterceptionFailure(rawHost, reason, clientAddress string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var captured *InterceptionFailure
+	defer func() {
+		var commit func()
+		if captured != nil {
+			copy := *captured
+			commit = s.stageFailure(copy)
+		}
+		s.mu.Unlock()
+		if commit != nil {
+			commit()
+		}
+	}()
 	host := interceptionHost(rawHost)
-	scenarioID := s.scene.ID
+	scenarioID := s.sceneForClient(clientAddress).ID
 	if scoped := s.clientScenarios[clientAddress]; scoped != "" {
 		scenarioID = scoped
 	}
@@ -122,6 +134,9 @@ func (s *Service) recordInterceptionFailure(rawHost, reason, clientAddress strin
 	retained := 0
 	for i := range s.interceptionFailures {
 		f := &s.interceptionFailures[i]
+		if !s.currentFailure(*f) {
+			continue
+		}
 		bucket := f.ClientAddress
 		if !s.knownClients[bucket] {
 			bucket = ""
@@ -140,44 +155,39 @@ func (s *Service) recordInterceptionFailure(rawHost, reason, clientAddress strin
 			if peer == "" {
 				scenarioID = s.scene.ID
 			}
-			if s.interceptionOverflows[peer] == nil {
+			key := s.failureBucket(peer)
+			if s.interceptionOverflows[key] == nil {
 				// Keep one bounded diagnostic per registered peer. A noisy device
 				// cannot turn another device's complete evidence into unknown results.
-				s.interceptionOverflows[peer] = &InterceptionFailure{ID: randomID(), ScenarioID: scenarioID, Attribution: "failure_time_only", Kind: "tls_handshake", Reason: "diagnostic_limit", FirstAt: now, ClientAddress: peer}
+				s.interceptionOverflows[key] = &InterceptionFailure{CaptureGeneration: s.generation, ScopeGeneration: s.clientGenerations[peer], ID: randomID(), ScenarioID: scenarioID, Attribution: "failure_time_only", Kind: "tls_handshake", Reason: "diagnostic_limit", FirstAt: now, ClientAddress: peer}
 			}
-			failure = s.interceptionOverflows[peer]
+			failure = s.interceptionOverflows[key]
 		} else {
-			s.interceptionFailures = append(s.interceptionFailures, InterceptionFailure{ID: randomID(), ScenarioID: scenarioID, Attribution: "failure_time_only", Host: host, Kind: "tls_handshake", Reason: reason, FirstAt: now, ClientAddress: clientAddress})
+			s.interceptionFailures = append(s.interceptionFailures, InterceptionFailure{CaptureGeneration: s.generation, ScopeGeneration: s.clientGenerations[clientAddress], ID: randomID(), ScenarioID: scenarioID, Attribution: "failure_time_only", Host: host, Kind: "tls_handshake", Reason: reason, FirstAt: now, ClientAddress: clientAddress})
 			failure = &s.interceptionFailures[len(s.interceptionFailures)-1]
 		}
 	}
 	failure.Count++
 	failure.LastAt = now
-	if s.archiveDir == "" {
-		return
-	}
-	b, err := json.Marshal(failure)
-	if err == nil {
-		name := filepath.Join(s.archiveDir, "intercept_"+failure.ID+".json")
-		err = os.WriteFile(name+".tmp", b, 0600)
-		if err == nil {
-			err = os.Rename(name+".tmp", name)
-		}
-	}
-	if err != nil {
-		s.recordArchiveError(clientAddress, "interception failure archive could not be persisted")
-	}
+	captured = failure
 }
 
 func (s *Service) interceptionSnapshot() []InterceptionFailure {
-	result := append([]InterceptionFailure{}, s.interceptionFailures...)
+	result := make([]InterceptionFailure, 0)
+	for _, failure := range s.interceptionFailures {
+		if s.currentFailure(failure) {
+			result = append(result, failure)
+		}
+	}
 	peers := make([]string, 0, len(s.interceptionOverflows))
 	for peer := range s.interceptionOverflows {
 		peers = append(peers, peer)
 	}
 	sort.Strings(peers)
 	for _, peer := range peers {
-		result = append(result, *s.interceptionOverflows[peer])
+		if s.currentFailure(*s.interceptionOverflows[peer]) {
+			result = append(result, *s.interceptionOverflows[peer])
+		}
 	}
 	return result
 }
@@ -189,18 +199,58 @@ func (s *Service) interceptionSnapshotForClient(client string) ([]InterceptionFa
 	result := make([]InterceptionFailure, 0)
 	unassigned := 0
 	for _, failure := range s.interceptionFailures {
+		if !s.currentFailure(failure) {
+			continue
+		}
 		if failure.ClientAddress == client {
 			result = append(result, failure)
 		} else if !s.knownClients[failure.ClientAddress] {
 			unassigned += failure.Count
 		}
 	}
-	if overflow := s.interceptionOverflows[client]; overflow != nil {
+	if overflow := s.interceptionOverflows[s.failureBucket(client)]; overflow != nil {
 		result = append(result, *overflow)
 		unassigned += overflow.Count
 	}
-	if overflow := s.interceptionOverflows[""]; overflow != nil {
+	if overflow := s.interceptionOverflows[s.failureBucket("")]; overflow != nil {
 		unassigned += overflow.Count
 	}
 	return result, unassigned
+}
+
+func (s *Service) currentFailure(f InterceptionFailure) bool {
+	return f.CaptureGeneration == s.generation && f.ScopeGeneration == s.clientGenerations[f.ClientAddress]
+}
+func (s *Service) failureBucket(client string) string {
+	return fmt.Sprintf("%d/%d/%s", s.generation, s.clientGenerations[client], client)
+}
+func (s *Service) currentDroppedFailures() int {
+	count := 0
+	for _, failure := range s.interceptionOverflows {
+		if s.currentFailure(*failure) {
+			count += failure.Count
+		}
+	}
+	return count
+}
+
+func (s *Service) stageFailure(f InterceptionFailure) func() {
+	if s.evidence != nil {
+		return s.evidence.reserveFailure(f, s.archiveDir)
+	}
+	archive := s.archiveDir
+	return func() {
+		if archive == "" {
+			return
+		}
+		raw, err := json.Marshal(f)
+		if err == nil {
+			err = atomicEvidenceFile(filepath.Join(archive, "intercept_"+f.ID+".json"), raw)
+		}
+		if err != nil {
+			s.mu.Lock()
+			s.recordArchiveError(f.ClientAddress, "interception failure archive could not be persisted")
+			s.mu.Unlock()
+		}
+	}
 }

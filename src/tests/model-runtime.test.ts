@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createServer} from 'node:http';
-import {encodePng} from '@vela/device/integration';
-import {CaseSchema,ProjectSchema,TestRequestSchema,WrightCorePolicy,modelObservation,boundedModelContext,type ModelConfig} from '@vela/wright';
+import {encodePng} from '@vilox/device/integration';
+import {CaseSchema,ProjectSchema,TestRequestSchema,WrightCorePolicy,modelObservation,boundedModelContext,type ModelConfig} from '@vilox/wright';
 import {ConfiguredModelProvider,modelProvider,ModelOutputError} from '../model.js';
 import {createModelTransport,modelFailureUsage,resolveModelProxySettings} from '../model-transport.js';
 import {ModelBudgetLedger,ModelBudgetError,requestSize} from '../model-budget.js';
@@ -10,12 +10,12 @@ import {preparePlannerRequest,decodePlannerDecision} from '../model-adapters/vis
 import {parsePlannerCall,PlannerSyntaxError} from '../model-adapters/call-parser.js';
 
 const png=encodePng(100,200,Buffer.alloc(100*200*4,255));
-const observation=modelObservation({id:'obs_model',deviceId:'fixture',appId:'dev.vela.demo',at:new Date().toISOString(),width:100,height:200,tree:'{}',treeComplete:true,screenshot:png.toString('base64'),elements:[
+const observation=modelObservation({id:'obs_model',deviceId:'fixture',appId:'dev.vilox.demo',at:new Date().toISOString(),width:100,height:200,tree:'{}',treeComplete:true,screenshot:png.toString('base64'),elements:[
  {id:'scroll',resourceId:'list',className:'ScrollView',text:'',description:'',bounds:[0,50,100,200],scrollable:true,clickable:false,visible:true,enabled:true},
  {id:'submit',parentId:'scroll',resourceId:'submit',className:'Button',text:'Submit',description:'',bounds:[20,120,80,160],clickable:true,visible:true,enabled:true},
  {id:'input',resourceId:'name',className:'TextInput',text:'',description:'Name',bounds:[10,10,90,40],clickable:true,editable:true,focused:true,visible:true,enabled:true},
 ]});
-const project=ProjectSchema.parse({id:'model',name:'Model',appId:'dev.vela.demo',platform:'android',updatedAt:new Date().toISOString()});
+const project=ProjectSchema.parse({id:'model',name:'Model',appId:'dev.vilox.demo',platform:'android',updatedAt:new Date().toISOString()});
 const input={project,goal:'Submit the form',constraints:[],observation,history:[{action:{type:'back'},outcome:'completed' as const,result:{actorOnlyMarker:'do-not-share-with-reviewer'}}],remainingDecisions:3,remainingActions:4,profileInstructions:[]};
 const request={instructions:'Return JSON',content:[{type:'input_text' as const,text:'A local fixture'}],maxOutputTokens:512};
 
@@ -36,7 +36,7 @@ await test('one GPT or Claude configuration carries images across roles without 
   res.setHeader('Content-Type','application/json');res.end(JSON.stringify(req.url?.endsWith('/messages')?{stop_reason:'end_turn',content:[{type:'text',text}],usage:{input_tokens:10,cache_read_input_tokens:2,cache_creation_input_tokens:3,output_tokens:5}}:req.url?.endsWith('/chat/completions')?{choices:[{finish_reason:'stop',message:{content:text}}],usage:{prompt_tokens:15,completion_tokens:5}}:{id:'response',object:'response',status:'completed',output:[{type:'message',id:'m',role:'assistant',status:'completed',content:[{type:'output_text',text,annotations:[]}]}],usage:{input_tokens:15,output_tokens:5,input_tokens_details:{cached_tokens:2}}}));
  });
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw Error('address');
- const variable='VELA_MODEL_RUNTIME_TEST_KEY',previous=process.env[variable];process.env[variable]='synthetic-key';
+ const variable='VILOX_MODEL_RUNTIME_TEST_KEY',previous=process.env[variable];process.env[variable]='synthetic-key';
  try{
   for(const provider of ['openai','openai-chat','anthropic']){
    const configured=ProjectSchema.parse({...project,model:{provider,model:'configured-model',baseUrl:`http://127.0.0.1:${address.port}/v1`,apiKeyEnv:variable,maxOutputTokens:1024}}),model=modelProvider(configured,new WrightCorePolicy())!;

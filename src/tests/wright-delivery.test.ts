@@ -7,20 +7,20 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {
   ProjectSchema,CheckSchema,CaseSchema,TestPlanSchema,RunSpecSchema,RunAttemptSchema,TestReportSchema,executeSuite,type SuiteHost,WrightCorePolicy,RunCoordinator,ExplorationCoordinator,
   evaluate,evaluateSuite,boundedModelContext,summarizeModelUsage,reviseGoalPlan,recordSemanticReplay,verifySemanticReplay,
-  modelObservation,test as velaTest,collectDefinitions,executeDefinition,
+  modelObservation,test as viloxTest,collectDefinitions,executeDefinition,
   type ArtifactStore,type RunEvent,type Observation,type Project,type StepAction,type WrightModel,type CodeExecutor,
-} from '@vela/wright';
-import {ActionRejectedError,DeviceReservation,OwnedDeviceAcquisition,type Device,type Driver,type DeviceAllocator} from '@vela/device/integration';
+} from '@vilox/wright';
+import {ActionRejectedError,DeviceReservation,OwnedDeviceAcquisition,type Device,type Driver,type DeviceAllocator} from '@vilox/device/integration';
 import {SuiteLifecycle} from '../../packages/wright/dist/authoring/dsl.js';
 import {WorkerFixtures} from '../../packages/wright/dist/authoring/fixtures.js';
 
 function receipt(observation:Observation,text:string){observation.elements.push({id:'receipt',parentId:'panel',text,description:'',resourceId:'receipt',className:'Text',clickable:false,visible:true,enabled:true,bounds:[10,80,90,110]});return observation;}
 const device:Device={id:'delivery-device',name:'Delivery fixture',platform:'android',kind:'simulator',status:'device'};
-const project=ProjectSchema.parse({id:'delivery',name:'Delivery',appId:'dev.vela.demo',platform:'android',updatedAt:new Date().toISOString()});
+const project=ProjectSchema.parse({id:'delivery',name:'Delivery',appId:'dev.vilox.demo',platform:'android',updatedAt:new Date().toISOString()});
 function frame(id='frame',clock='10:00'):Observation{return{id,deviceId:device.id,appId:project.appId,at:new Date().toISOString(),width:100,height:200,tree:'{}',treeComplete:true,elements:[{id:'panel',text:'',description:'',resourceId:'panel',className:'View',clickable:false,visible:true,enabled:true,bounds:[0,0,100,200]},{id:'go',parentId:'panel',text:'Go',description:'',resourceId:'go',className:'Button',clickable:true,visible:true,enabled:true,bounds:[10,30,90,70]},{id:'clock',text:clock,description:'',resourceId:'clock',className:'Text',clickable:false,visible:true,enabled:true,bounds:[0,0,70,20]}]};}
 class MemoryStore implements ArtifactStore{
  records=new Map<string,unknown>();eventsByOwner=new Map<string,RunEvent[]>();seq=0;
- file(...parts:string[]){return '/tmp/vela-delivery/'+parts.join('/');}
+ file(...parts:string[]){return '/tmp/vilox-delivery/'+parts.join('/');}
  async put(kind:string,key:string,value:unknown){this.records.set(kind+'/'+key,structuredClone(value));}
  async get<T>(kind:string,key:string){if(!this.records.has(kind+'/'+key))throw Object.assign(Error('missing'),{code:'ENOENT'});return structuredClone(this.records.get(kind+'/'+key)) as T;}
  async event(ownerId:string,type:string,data:unknown){const event={id:'event_'+ ++this.seq,ownerId,type,data,at:new Date().toISOString()};const events=this.eventsByOwner.get(ownerId)??[];events.push(event);this.eventsByOwner.set(ownerId,events);return event;}
@@ -76,7 +76,7 @@ await test('planned and authored UI assertions bind positive and negative semant
    override async observe(){const observed=await super.observe();observed.appId=foreground;observed.elements=observed.elements.map(node=>({...node,packageName:foreground||undefined}));return observed;}
    override async act(){await super.act();foreground=foregroundAfterTap;}
   }
-  const driver=new ScopeDriver(),tap={type:'tap' as const,selector:{resourceId:'go'},timeoutMs:1000},base=plan([tap],checks),selected=mode==='planned'?base:TestPlanSchema.parse({...base,cases:base.cases.map(testCase=>({...testCase,mode:'code',source:{file:'scope.vela.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}))});
+  const driver=new ScopeDriver(),tap={type:'tap' as const,selector:{resourceId:'go'},timeoutMs:1000},base=plan([tap],checks),selected=mode==='planned'?base:TestPlanSchema.parse({...base,cases:base.cases.map(testCase=>({...testCase,mode:'code',source:{file:'scope.vilox.mjs',line:1,column:1},codeHash:'a'.repeat(64),steps:[],checks:[]}))});
   const executeCode:CodeExecutor=async(_case,runtime)=>{await runtime.action('Switch foreground',tap);for(const check of checks)await runtime.check(check,{soft:true});};
   const report=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(driver),...(mode==='code'?{executeCode}:{})}).run(spec(selected),project,selected),result=report.caseResults[0]!;
   assert.equal(result.checks.length,checks.length);assert.equal(driver.actions,1);
@@ -106,7 +106,7 @@ await test('element absence has one truth table and incomplete trees cannot prov
 });
 
 await test('later lazy suite fixture resolves a newly selected worker dependency and closes each once',async()=>{
- const events:string[]=[],extended=velaTest.extend<{worker:string;suite:string}>({worker:{scope:'worker',auto:false,deps:[],setup:async(_,use)=>{events.push('worker-start');await use('value');events.push('worker-end');}},suite:{scope:'suite',auto:false,deps:['worker'],setup:async({worker},use)=>{events.push('suite-start:'+worker);await use(worker);events.push('suite-end');}}});
+ const events:string[]=[],extended=viloxTest.extend<{worker:string;suite:string}>({worker:{scope:'worker',auto:false,deps:[],setup:async(_,use)=>{events.push('worker-start');await use('value');events.push('worker-end');}},suite:{scope:'suite',auto:false,deps:['worker'],setup:async({worker},use)=>{events.push('suite-start:'+worker);await use(worker);events.push('suite-end');}}});
  const definitions=await collectDefinitions(process.cwd(),async()=>{extended('first',async()=>{events.push('first');});extended('later',{fixtures:['suite']},async({suite})=>{assert.equal(suite,'value');events.push('later');});});
  const workers=new WorkerFixtures(),suites=new SuiteLifecycle();
  const runtime={signal:new AbortController().signal,deadline:Date.now()+5000,action:async()=>{},observe:async()=>frame(),check:async()=>{},attach:async()=>{}};
@@ -135,18 +135,18 @@ await test('semantic anchors tolerate unrelated clock/list/layout changes but re
 await test('semantic replay uses the recorded family while strict replay retains exact identity',async()=>{
  const store=new MemoryStore(),p=plan([{type:'agent',goal:'Tap Go',constraints:[],maxDecisions:3,strategy:'direct',allowUnchangedRepeat:false,maxModelCalls:5,cache:'semantic'}]);
  let calls=0;const model:WrightModel={plan:async()=>[],decide:async()=>++calls%2?{status:'action',action:{type:'tap',selector:{resourceId:'go'},timeoutMs:500},rationale:'Go'}:{status:'done',summary:'Done'}};
- const first=new DemoDriver();assert.equal((await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(first),model,environmentSignature:'engine'}).run(spec(p),project,p)).verdict,'passed');assert.equal(calls,2);
- const second=new DemoDriver();second.clock='11:00';const report=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(second),model,environmentSignature:'engine'}).run(spec(p),project,p);assert.equal(report.verdict,'passed');assert.equal(calls,2);assert.equal(second.actions,1);
- const failed=new DemoDriver();failed.clock='11:30';failed.effect=false;const missing=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(failed),model,environmentSignature:'engine'}).run(spec(p),project,p);assert.notEqual(missing.verdict,'passed');assert.equal(failed.actions,1);assert.equal(calls,2);assert.equal((await store.events(missing.attemptId)).some(event=>event.type==='agent_replay_completed'),false);assert.equal(missing.caseResults[0]!.outcome,'action_unknown');
- const strict=new DemoDriver();strict.clock='12:00';const blocked=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(strict),model,environmentSignature:'engine'}).run(spec(p,{agentCache:'strict'}),project,p);assert.notEqual(blocked.verdict,'passed');assert.equal(strict.actions,0);assert.equal(calls,2);
+ const first=new DemoDriver();assert.equal((await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(first),model,environmentSignature:'a'.repeat(64)}).run(spec(p),project,p)).verdict,'passed');assert.equal(calls,2);
+ const second=new DemoDriver();second.clock='11:00';const report=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(second),model,environmentSignature:'a'.repeat(64)}).run(spec(p),project,p);assert.equal(report.verdict,'passed');assert.equal(calls,2);assert.equal(second.actions,1);
+ const failed=new DemoDriver();failed.clock='11:30';failed.effect=false;const missing=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(failed),model,environmentSignature:'a'.repeat(64)}).run(spec(p),project,p);assert.notEqual(missing.verdict,'passed');assert.equal(failed.actions,1);assert.equal(calls,2);assert.equal((await store.events(missing.attemptId)).some(event=>event.type==='agent_replay_completed'),false);assert.equal(missing.caseResults[0]!.outcome,'action_unknown');
+ const strict=new DemoDriver();strict.clock='12:00';const blocked=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(strict),model,environmentSignature:'a'.repeat(64)}).run(spec(p,{agentCache:'strict'}),project,p);assert.notEqual(blocked.verdict,'passed');assert.equal(strict.actions,0);assert.equal(calls,2);
 });
 
 await test('fallback replay never retries an acknowledged input whose expected effect is missing',async()=>{
  const store=new MemoryStore(),p=plan([{type:'agent',goal:'Tap Go',constraints:[],maxDecisions:3,strategy:'direct',allowUnchangedRepeat:false,maxModelCalls:5,cache:'fallback'}]);
  let calls=0;const model:WrightModel={plan:async()=>[],decide:async()=>++calls%2?{status:'action',action:{type:'tap',selector:{resourceId:'go'},timeoutMs:500},rationale:'Go'}:{status:'done',summary:'Done'}};
- const first=new DemoDriver();assert.equal((await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(first),model,environmentSignature:'engine'}).run(spec(p),project,p)).verdict,'passed');assert.equal(calls,2);
+ const first=new DemoDriver();assert.equal((await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(first),model,environmentSignature:'a'.repeat(64)}).run(spec(p),project,p)).verdict,'passed');assert.equal(calls,2);
  const second=new DemoDriver();second.effect=false;
- const report=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(second),model,environmentSignature:'engine'}).run(spec(p),project,p);
+ const report=await new RunCoordinator(store,new WrightCorePolicy(),{deviceAllocator:allocator(second),model,environmentSignature:'a'.repeat(64)}).run(spec(p),project,p);
  assert.equal(second.actions,1);assert.equal(calls,2);assert.equal(report.verdict,'inconclusive');assert.equal(report.caseResults[0]!.outcome,'action_unknown');
  const events=await store.events(report.attemptId);assert.ok(events.some(event=>event.type==='agent_replay_stale'));assert.equal(events.some(event=>event.type==='agent_replay_resume'),false);
 });
@@ -200,17 +200,17 @@ await test('acknowledged Agent input with unavailable result observation never r
 
 await test('evaluation cannot price an unmetered model call as free',()=>{
  const time=new Date().toISOString(),sourceHash='a'.repeat(64),model=summarizeModelUsage(1,[{usageStatus:'unavailable',inputTokens:7,usageComplete:false,durationMs:3}]);
- const report={schemaVersion:'vela-suite-report-1',sourceHash,runner:{name:'vela',version:'1.0.0'},startedAt:time,finishedAt:time,status:'passed',exitCode:0,tests:[{id:'case',title:'Case',titlePath:['Case'],tags:[],attempts:[{target:'android',platform:'android',deviceId:'device',verdict:'passed',status:'completed',cleanup:'complete',model,checks:[],artifacts:[]}]}],summary:{total:1,passed:1,failed:0,inconclusive:0,skipped:0}};
+ const report={schemaVersion:'vilox-suite-report-1',sourceHash,runner:{name:'vilox',version:'1.0.0'},startedAt:time,finishedAt:time,status:'passed',exitCode:0,tests:[{id:'case',title:'Case',titlePath:['Case'],tags:[],attempts:[{target:'android',platform:'android',deviceId:'device',verdict:'passed',status:'completed',cleanup:'complete',model,checks:[],artifacts:[]}]}],summary:{total:1,passed:1,failed:0,inconclusive:0,skipped:0}};
  const result=evaluateSuite(report,{name:'Delivery',sourceHash,cases:[{id:'case',target:'android',expected:'passed'}],pricing:{inputUsdPerMillion:10,outputUsdPerMillion:20}});
  assert.equal(result.performance.inputTokens,null);assert.equal(result.performance.outputTokens,null);assert.equal(result.performance.estimatedCostUsd,null);assert.equal(result.performance.usageComplete,false);assert.equal(model.measuredInputTokens,7);
 });
 
 await test('suite postprocessing failures retain actual execution identity and available usage',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-suite-artifact-failure-'));
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-suite-artifact-failure-'));
  try{
-  const config=path.join(root,'vela.config.mjs'),api=import.meta.resolve('@vela/wright');
-  await writeFile(config,`export default {testDir:'.',reporters:[],targets:[{name:'local',project:{id:'delivery',name:'Delivery',platform:'android',appId:'dev.vela.demo'}}]};`);
-  await writeFile(path.join(root,'case.vela.mjs'),`import {test} from ${JSON.stringify(api)}; test('Artifact reporting',{id:'case_artifact'},async()=>{});`);
+  const config=path.join(root,'vilox.config.mjs'),api=import.meta.resolve('@vilox/wright');
+  await writeFile(config,`export default {testDir:'.',reporters:[],targets:[{name:'local',project:{id:'delivery',name:'Delivery',platform:'android',appId:'dev.vilox.demo'}}]};`);
+  await writeFile(path.join(root,'case.vilox.mjs'),`import {test} from ${JSON.stringify(api)}; test('Artifact reporting',{id:'case_artifact'},async()=>{});`);
   const now=new Date().toISOString();
   const report=TestReportSchema.parse({id:'report_actual',attemptId:'attempt_actual',projectId:project.id,planId:'plan_actual',verdict:'passed',caseResults:[{caseId:'case_artifact',scenarioId:null,status:'completed',verdict:'passed',checks:[],codeCleanup:'complete'}],evidenceBundleId:'evidence_actual',summary:{total:1,passed:1,failed:0,blocked:0,inconclusive:0},regressions:[],createdAt:now});
   const attempt=RunAttemptSchema.parse({id:report.attemptId,specId:'spec_actual',projectId:project.id,planId:report.planId,device,status:'completed',verdict:'passed',results:report.caseResults,startedAt:now,endedAt:now,cleanup:{status:'complete',updatedAt:now}});

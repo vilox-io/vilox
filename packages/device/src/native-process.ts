@@ -1,9 +1,10 @@
 import {spawn,type ChildProcess,type SpawnOptions} from 'node:child_process';
 import type {DeviceLeaseStore} from './allocator.js';
+import type {AndroidChannelState} from './android-channel.js';
 
 export type NativeSpawn=(file:string,args:string[],options:SpawnOptions)=>ChildProcess;
-export interface NativeProcessOwnership {sessionId:string;deviceId?:string;store:DeviceLeaseStore;retainProcess?:(reference:string,cleanup:()=>Promise<void>)=>Promise<void>}
-export interface DeviceOwnership extends NativeProcessOwnership {deviceId:string;retainResource?:(name:string,cleanup:()=>Promise<void>,reference:string,parent?:'driver')=>Promise<void>;schedule?<T>(operation:()=>Promise<T>):Promise<T>}
+export interface NativeProcessOwnership {sessionId:string;deviceId?:string;store:DeviceLeaseStore;retainProcess?:(reference:string,cleanup:()=>Promise<void>,parent?:'driver')=>Promise<void>}
+export interface DeviceOwnership extends NativeProcessOwnership {deviceId:string;retainResource?:(name:string,cleanup:()=>Promise<void>,reference:string,parent?:'driver')=>Promise<void>;schedule?<T>(operation:()=>Promise<T>):Promise<T>;recordAndroidChannel?:(state:AndroidChannelState)=>Promise<void>}
 
 interface NativeProcessRecord {id:string;sessionId?:string;deviceId?:string;ownerPid:number;role:string;command:string;args:string[];processGroup?:true;state:'starting'|'running'|'closed';createdAt:string;pid?:number;exitCode?:number|null;signal?:NodeJS.Signals|null;closedAt?:string}
 

@@ -1,4 +1,4 @@
-// Package bilibili contains Bilibili protocol conventions for Vela Network.
+// Package bilibili contains Bilibili protocol conventions for Vilox Network.
 package bilibili
 
 import (
@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	network "vela.local/network"
+	network "vilox.local/network"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -39,7 +39,7 @@ func (Profile) MetadataTypes() map[string]string {
 	return result
 }
 
-var markerPattern = regexp.MustCompile(`^vela-[a-zA-Z0-9-]{8,80}$`)
+var markerPattern = regexp.MustCompile(`^vilox-[a-zA-Z0-9-]{8,80}$`)
 
 func (Profile) ValidateRule(rule network.Rule, _ *network.Registry) (bool, error) {
 	for _, patch := range rule.Patches {

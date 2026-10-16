@@ -1,5 +1,7 @@
 import {bytesHash} from './identity.js';
-import {cropPng} from '@vela/device/integration';
+import {projectScreenText,type ScreenTextProjection} from './screen-text.js';
+import type {ScreenTextResult} from '@vilox/device/integration';
+import {cropPng,hasActionableImage,provesApplicationTree} from '@vilox/device/integration';
 import type {Element,ExplorationAction,ExplorationDecision,Observation} from './contracts.js';
 
 export interface ModelObservation {
@@ -7,6 +9,7 @@ export interface ModelObservation {
   elements:Element[];treeComplete:boolean;treeError?:string;
   omittedElements:number;truncatedFields:number;
   screenshot?:string;imageHash?:string;screenshotWidth?:number;screenshotHeight?:number;
+  screenText?:ScreenTextProjection;
   visualFrame?:{sourceImageHash:string;rect:{x:number;y:number;width:number;height:number};depth:number};
 }
 
@@ -27,7 +30,7 @@ export function resolveFocusedVisualAction(action:ExplorationAction,presented:Mo
 }
 
 /** One bounded projection for acting and judging. Truncation is evidence loss. */
-export function modelObservation(observation:Observation,pixelsAllowed=true):ModelObservation {
+export function modelObservation(observation:Observation,pixelsAllowed=true,screenText?:ScreenTextResult):ModelObservation {
   const elements:Element[]=[];let characters=0,truncatedFields=0;
   for(const element of observation.elements.slice(0,1000)){
     const projected={...element};
@@ -41,8 +44,9 @@ export function modelObservation(observation:Observation,pixelsAllowed=true):Mod
   }
   const omittedElements=observation.elements.length-elements.length;
   return{id:observation.id,appId:observation.appId,width:observation.width,height:observation.height,at:observation.at,
-    elements,treeComplete:observation.treeComplete===true&&!observation.treeError&&!omittedElements&&!truncatedFields,
+    ...(pixelsAllowed&&hasActionableImage(observation)&&screenText&&screenText.capture.observationId===observation.id&&screenText.capture.deviceId===observation.deviceId&&screenText.capture.appId===observation.appId&&screenText.imageHash===bytesHash(Buffer.from(observation.screenshot,'base64'))?{screenText:projectScreenText(screenText)}:{}),
+    elements,treeComplete:provesApplicationTree(observation)&&!observation.treeError&&!omittedElements&&!truncatedFields,
     treeError:observation.treeError,omittedElements,truncatedFields,
-    ...(pixelsAllowed&&observation.screenshot?{screenshot:observation.screenshot,imageHash:bytesHash(Buffer.from(observation.screenshot,'base64')),screenshotWidth:observation.screenshotWidth,screenshotHeight:observation.screenshotHeight}:{}),
+    ...(pixelsAllowed&&hasActionableImage(observation)?{screenshot:observation.screenshot,imageHash:bytesHash(Buffer.from(observation.screenshot,'base64')),screenshotWidth:observation.screenshotWidth,screenshotHeight:observation.screenshotHeight}:{}),
   };
 }

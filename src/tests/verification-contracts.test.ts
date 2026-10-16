@@ -5,13 +5,13 @@ import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
-import {encodePng,describeSystemOperations,deviceOperation,isReadOnlyDeviceOperation,sameImageRegion,sameTargetRegion,ObservationUnavailableError,TargetChangedError,UnknownActionOutcomeError,type Driver} from '@vela/device/integration';
-import {LocatorSchema,locate,serializeText,waitForLocatorState,CaseExecutor,EvidenceCollector,VerdictEngine,CaseSchema,CheckSchema,ProjectSchema,RunSpecSchema,WrightCorePolicy,compareScreenshots,collectFromConfig,type TestRuntime} from '@vela/wright';
+import {encodePng,describeSystemOperations,deviceOperation,isReadOnlyDeviceOperation,sameImageRegion,sameTargetRegion,ObservationUnavailableError,TargetChangedError,UnknownActionOutcomeError,type Driver} from '@vilox/device/integration';
+import {LocatorSchema,locate,serializeText,waitForLocatorState,CaseExecutor,EvidenceCollector,VerdictEngine,CaseSchema,CheckSchema,ProjectSchema,RunSpecSchema,WrightCorePolicy,compareScreenshots,collectFromConfig,type TestRuntime} from '@vilox/wright';
 import {Store} from '../store.js';
 import {createServer} from 'node:net';
-import type {Device,Observation,Action} from '@vela/device/protocol';
+import type {Device,Observation,Action} from '@vilox/device/protocol';
 
-const device:Device={id:'contract-device',name:'Fixture',platform:'android',kind:'simulator',status:'device'},appId='dev.vela.demo';
+const device:Device={id:'contract-device',name:'Fixture',platform:'android',kind:'simulator',status:'device'},appId='dev.vilox.demo';
 const hash=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 const pixels=Buffer.alloc(128*128*4,255),baseline=encodePng(128,128,pixels);
 const node={id:'button',text:'Submit 42',description:'Send form',resourceId:'submit',className:'Button',role:'button',clickable:true,enabled:true,visible:true,textAvailable:true,bounds:[10,10,80,50] as [number,number,number,number]};
@@ -46,19 +46,19 @@ await test('native full scopes preserve zero-area nodes and refuse limits, malfo
  const full=harmonyTree(merged,[app]);assert.equal(full.treeComplete,true);assert.ok(full.elements.some(element=>element.resourceId==='hidden'&&element.bounds[2]===0));
  assert.throws(()=>harmonyTree(merged,[{...app,attributes:{...app.attributes,hashcode:'other'}}]),/identity changed/);
  assert.equal(harmonyTree(merged,[{...app,children:[{attributes:{bounds:'bad'}}]}]).treeComplete,false);
- const native={type:'Application',rect:{x:0,y:0,width:128,height:128},children:[{type:'StaticText',label:'Hidden',rect:{x:0,y:0,width:0,height:0}}],velaSnapshot:{scope:'app-accessibility-snapshot',complete:true,nodeCount:2,depthLimit:50,childLimit:100}};
+ const native={type:'Application',rect:{x:0,y:0,width:128,height:128},children:[{type:'StaticText',label:'Hidden',rect:{x:0,y:0,width:0,height:0}}],viloxSnapshot:{scope:'app-accessibility-snapshot',complete:true,nodeCount:2,depthLimit:50,childLimit:100}};
  assert.equal(wdaSnapshotComplete(native),true);assert.equal(wdaElements(native).length,2);
- assert.equal(wdaSnapshotComplete({...native,velaSnapshot:{...native.velaSnapshot,depthLimit:1}}),false);
- assert.equal(wdaSnapshotComplete({...native,velaSnapshot:undefined}),false);
+ assert.equal(wdaSnapshotComplete({...native,viloxSnapshot:{...native.viloxSnapshot,depthLimit:1}}),false);
+ assert.equal(wdaSnapshotComplete({...native,viloxSnapshot:undefined}),false);
  assert.equal(wdaSnapshotComplete({...native,children:[{type:'StaticText'}]}),false);
 });
 
 await test('a helper reconnect cannot release an earlier pending native operation or its forward',async()=>{
- const {AndroidTreeReader,SUPPORTED_COLLECTOR_REVISION}=await import('@vela/device/integration');
+ const {AndroidTreeReader,SUPPORTED_COLLECTOR_REVISION}=await import('@vilox/device/integration');
  let instance='original',busy=false;const removed:string[][]=[];
- const server=createServer(socket=>{let input=Buffer.alloc(0);socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(input.length<4||input.length<input.readUInt32BE(0)+4)return;const request=JSON.parse(input.toString('utf8',4));if(request.command==='clipboard')busy=true;const body=Buffer.from(JSON.stringify({protocol:1,requestId:request.requestId,collectorRevision:SUPPORTED_COLLECTOR_REVISION,instance,busy,ok:request.command!=='clipboard',connected:true,screenshotBackend:'accessibility',error:'CLIPBOARD_OUTCOME_UNKNOWN'})),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.end(Buffer.concat([header,body]));});});
+ const server=createServer(socket=>{let input=Buffer.alloc(0);socket.on('data',chunk=>{input=Buffer.concat([input,Buffer.from(chunk)]);if(input.length<4||input.length<input.readUInt32BE(0)+4)return;const request=JSON.parse(input.toString('utf8',4));if(request.command==='clipboard')busy=true;const body=Buffer.from(JSON.stringify({protocol:1,requestId:request.requestId,recoveryProtocol:1,...(request.settleRequestId?{settlement:{requestId:request.settleRequestId,status:busy?'pending':'settled'}}:{}),collectorRevision:SUPPORTED_COLLECTOR_REVISION,instance,busy,ok:request.command!=='clipboard',connected:true,screenshotBackend:'accessibility',error:'CLIPBOARD_OUTCOME_UNKNOWN'})),header=Buffer.alloc(4);header.writeUInt32BE(body.length);socket.end(Buffer.concat([header,body]));});});
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();assert.ok(address&&typeof address!=='string');
- const reader=new AndroidTreeReader({adb:async args=>{if(args[1]==='--remove')removed.push(args);return Buffer.from(String(address.port));},shell:async args=>Buffer.from(args[0]==='pm'?'package:dev.vela.helper':'dev.vela.helper/.TreeService')},'fixture');
+ const reader=new AndroidTreeReader({adb:async args=>{if(args[1]==='--remove')removed.push(args);return Buffer.from(String(address.port));},shell:async args=>Buffer.from(args[0]==='pm'?'package:dev.vilox.helper':'dev.vilox.helper/.TreeService')},'fixture');
  try{await assert.rejects(reader.clipboard('clipboard.read'),/outcome/);instance='reconnected';await assert.rejects(reader.close(),/instance changed/);assert.equal(removed.length,0);instance='original';busy=false;await reader.close();assert.equal(removed.length,1);}
  finally{await new Promise<void>((resolve,reject)=>server.close(error=>error?reject(error):resolve()));}
 });
@@ -89,12 +89,12 @@ await test('permission writes require declared runtime scope and native readback
 
 await test('baseline inputs and regular expressions cross the real code worker without filesystem drift',async()=>{
  const {CodeWorker}=await import(process.cwd()+'/packages/wright/dist/authoring/worker-client.js');
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-screenshot-worker-'));
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-screenshot-worker-'));
  try{
-  const api=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href,config=path.join(root,'vela.config.mjs');
+  const api=pathToFileURL(path.resolve('packages/wright/dist/index.js')).href,config=path.join(root,'vilox.config.mjs');
   await writeFile(path.join(root,'baseline.png'),baseline);
   await writeFile(config,'export default '+JSON.stringify({testDir:'.',inputs:['baseline.png'],reporters:[],targets:[{name:'local',project:{id:'local',name:'Local',platform:'android',appId}}]}));
-  await writeFile(path.join(root,'sample.vela.mjs'),`import {test,expect} from ${JSON.stringify(api)};test('Baseline',async({screen})=>{await expect(screen.getByText(/^submit\\s+\\d+$/i)).toBeVisible();await expect(screen.getByTestId('empty-input')).toHaveValue('');await expect(screen.getByTestId('empty-label')).toHaveText('');await expect(screen).toHaveScreenshot('baseline.png');});`);
+  await writeFile(path.join(root,'sample.vilox.mjs'),`import {test,expect} from ${JSON.stringify(api)};test('Baseline',async({screen})=>{await expect(screen.getByText(/^submit\\s+\\d+$/i)).toBeVisible();await expect(screen.getByTestId('empty-input')).toHaveValue('');await expect(screen.getByTestId('empty-label')).toHaveText('');await expect(screen).toHaveScreenshot('baseline.png');});`);
   const collected=await collectFromConfig(config),selected=collected.cases[0]!,checks:unknown[]=[],requests:unknown[]=[];
   const runtime:TestRuntime={signal:new AbortController().signal,deadline:Date.now()+15000,action:async()=>{},check:async(check)=>{checks.push(check);},observe:async()=>observation(),screenshot:async request=>{requests.push(request);assert.equal(request.sha256,hash(baseline));assert.equal(request.baseline,baseline.toString('base64'));}};
   let worker=new CodeWorker({bundle:collected.bundle,config,selection:{}});
@@ -106,7 +106,7 @@ await test('baseline inputs and regular expressions cross the real code worker w
 });
 
 await test('grounding performs one insight call, refuses ambiguity and changed pixels, and never supplies a verdict',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-grounding-'));
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-grounding-'));
  try{
   const store=new Store(root);await store.init();const profile=new WrightCorePolicy(),project=ProjectSchema.parse({id:'fixture',name:'Fixture',platform:'android',appId,updatedAt:new Date().toISOString()}),actions:Action[]=[],queries:unknown[]=[];
   let image=baseline,status:'found'|'ambiguous'='found';
@@ -142,7 +142,7 @@ await test('grounding performs one insight call, refuses ambiguity and changed p
 });
 
 await test('visual adapters map declared axes, pixel scales, resizing and padding without accepting extra actions',async()=>{
- const {prepareVisionImage,decodeVisionTarget}=await import('../vision-adapter.js'),{VisionAdapterSchema}=await import('@vela/wright');
+ const {prepareVisionImage,decodeVisionTarget}=await import('../vision-adapter.js'),{VisionAdapterSchema}=await import('@vilox/wright');
  const png=encodePng(4,2,Buffer.alloc(4*2*4,255)),frame:any={id:'image',appId,width:4,height:2,at:new Date().toISOString(),elements:[],omittedElements:0,truncatedFields:0,treeComplete:true,screenshot:png.toString('base64')};
  const qwen=prepareVisionImage(frame,VisionAdapterSchema.parse({family:'qwen-vl',coordinates:'normalized-1000',order:'yx',output:'coordinates-json',image:{maxEdge:64,padToMultiple:4}}));
  const full=decodeVisionTarget(JSON.stringify({status:'found',coordinates:[0,0,500,1000],reason:'content'}),qwen);assert.equal(full.status,'found');if(full.status==='found')assert.deepEqual(full.bounds,{x:0,y:0,width:1,height:1});
@@ -153,7 +153,7 @@ await test('visual adapters map declared axes, pixel scales, resizing and paddin
 });
 
 await test('deep grounding searches before precision, maps cropped geometry back, and freezes the original image identity',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-deep-grounding-'));
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-deep-grounding-'));
  try{
   const store=new Store(root);await store.init();const profile=new WrightCorePolicy(),project=ProjectSchema.parse({id:'deep',name:'Deep',platform:'android',appId,updatedAt:new Date().toISOString()}),calls:any[]=[];
   const driver={device,launch:async()=>{},observe:async()=>observation({screenshot:baseline.toString('base64')}),act:async()=>{throw Error('Locate must not dispatch');}} as unknown as Driver;
@@ -165,7 +165,7 @@ await test('deep grounding searches before precision, maps cropped geometry back
 });
 
 await test('screenshot auto-wait retains differing samples without relaxing the frozen baseline',async()=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-screenshot-wait-'));
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-screenshot-wait-'));
  try{
   const store=new Store(root);await store.init();const profile=new WrightCorePolicy(),project=ProjectSchema.parse({id:'fixture',name:'Fixture',platform:'android',appId,updatedAt:new Date().toISOString()}),spec=RunSpecSchema.parse({id:'wait',projectId:project.id,planId:'plan',deviceId:device.id,caseIds:['case'],appId,platform:'android',createdAt:new Date().toISOString(),captureNetwork:false,captureVideo:false});
   let reads=0;const driver={device,launch:async()=>{},observe:async()=>observation({screenshot:(++reads>=3?baseline:encodePng(128,128,Buffer.alloc(pixels.length,0))).toString('base64')}),act:async()=>{}} as unknown as Driver;
@@ -200,7 +200,7 @@ await test('screenshot auto-wait retains differing samples without relaxing the 
 });
 
 await test('Locator auto-wait re-resolves only a known pre-dispatch rejection and never replays unknown native input',async(context)=>{
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-target-revalidation-'));
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-target-revalidation-'));
  try{
   const store=new Store(root);await store.init();const profile=new WrightCorePolicy(),project=ProjectSchema.parse({id:'fixture',name:'Fixture',platform:'android',appId,updatedAt:new Date().toISOString()}),spec=RunSpecSchema.parse({id:'revalidation',projectId:project.id,planId:'plan',deviceId:device.id,caseIds:['case'],appId,platform:'android',createdAt:new Date().toISOString(),captureNetwork:false,captureVideo:false});
   let requests=0,accepted=0,mode:'changed'|'unknown'|'blocked'='changed';

@@ -21,7 +21,7 @@ func TestSearchRequestIdentityUsesTypedPagination(t *testing.T) {
 		t.Fatal(err)
 	}
 	method := "/bilibili.polymer.app.search.v1.Search/SearchAll"
-	fields := map[string]json.RawMessage{"/keyword": json.RawMessage(`"Vela"`), "/pagination/pageSize": json.RawMessage(`20`), "/pagination/next": json.RawMessage(`""`)}
+	fields := map[string]json.RawMessage{"/keyword": json.RawMessage(`"Vilox"`), "/pagination/pageSize": json.RawMessage(`20`), "/pagination/next": json.RawMessage(`""`)}
 	if err := registry.validateRequestPaths(method, fields); err != nil {
 		t.Fatal(err)
 	}
@@ -29,11 +29,11 @@ func TestSearchRequestIdentityUsesTypedPagination(t *testing.T) {
 		name, body string
 		want       bool
 	}{
-		{"first page", `{"keyword":"Vela","pagination":{"pageSize":20}}`, true},
-		{"next page", `{"keyword":"Vela","pagination":{"pageSize":20,"next":"page-two-token"}}`, false},
-		{"different size", `{"keyword":"Vela","pagination":{"pageSize":37}}`, false},
+		{"first page", `{"keyword":"Vilox","pagination":{"pageSize":20}}`, true},
+		{"next page", `{"keyword":"Vilox","pagination":{"pageSize":20,"next":"page-two-token"}}`, false},
+		{"different size", `{"keyword":"Vilox","pagination":{"pageSize":37}}`, false},
 		{"different keyword", `{"keyword":"Other","pagination":{"pageSize":20}}`, false},
-		{"missing pagination", `{"keyword":"Vela"}`, false},
+		{"missing pagination", `{"keyword":"Vilox"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wire, err := registry.Encode(method, json.RawMessage(tc.body), true)

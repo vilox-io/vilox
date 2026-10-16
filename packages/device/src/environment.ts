@@ -49,6 +49,14 @@ export class EnvironmentTransaction {
   }
   return{deviceId:this.device.id,platform:this.device.platform,verified:true,settings:this.changed.map(entry=>({...entry}))};
  }
+ async verify(signal?:AbortSignal){
+  if(!this.used)throw new ActionRejectedError('Environment transaction has not been applied');
+  for(const entry of this.changed){
+   signal?.throwIfAborted();const actual=await this.read(entry.setting);signal?.throwIfAborted();
+   if(actual.length!==entry.applied.length||actual.some((value,index)=>value!==entry.applied[index]&&(!['fontScale','animationScale'].includes(entry.setting)||Number(value)!==Number(entry.applied[index]))))throw new ActionRejectedError(`Environment ${entry.setting} changed outside this transaction`);
+  }
+  return{deviceId:this.device.id,platform:this.device.platform,verified:true,settings:this.changed.map(entry=>({...entry}))};
+ }
  async close(){
   const restored:Setting[]=[],errors:unknown[]=[];
   for(const entry of [...this.changed].reverse())try{

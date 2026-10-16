@@ -173,12 +173,13 @@ func (s *Service) captureWebSocket(res *http.Response, tx *transaction) bool {
 	// The HTTP handshake has completed. Future rule switches do not alter this
 	// existing connection, whose frames retain the original scenario identity.
 	s.releaseInflight(tx)
-	s.persist(f)
+	commit := s.stageFlow(f)
 	s.mu.Unlock()
+	commit()
 	appendFrame := func(direction string) func(WebSocketFrame) {
 		return func(frame WebSocketFrame) {
 			s.mu.Lock()
-			defer s.mu.Unlock()
+			defer func() { commit := s.stageFlow(f); s.mu.Unlock(); commit() }()
 			frame.Direction = direction
 			frame.At = time.Now().UTC().Format(time.RFC3339Nano)
 			frame.Sequence = len(f.WebSocketFrames) + f.DroppedFrames + 1
@@ -190,12 +191,23 @@ func (s *Service) captureWebSocket(res *http.Response, tx *transaction) bool {
 			if frame.Truncated || f.DroppedFrames > 0 {
 				f.Truncated = true
 			}
-			s.persist(f)
 		}
 	}
 	res.Body = &observedDuplex{source: source, read: frameObserver{callback: appendFrame("received")}, write: frameObserver{callback: appendFrame("sent")}, onEnd: func(err error) {
 		s.mu.Lock()
-		defer s.mu.Unlock()
+		defer func() {
+			commit := s.stageFlow(f)
+			if s.evidence != nil {
+				for i, item := range s.flows {
+					if item == f {
+						s.flows = append(s.flows[:i], s.flows[i+1:]...)
+						break
+					}
+				}
+			}
+			s.mu.Unlock()
+			commit()
+		}()
 		f.StreamState = "closed"
 		f.EndedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		f.Complete = !f.Truncated
@@ -203,7 +215,6 @@ func (s *Service) captureWebSocket(res *http.Response, tx *transaction) bool {
 			f.Error = err.Error()
 			f.Complete = false
 		}
-		s.persist(f)
 	}}
 	return true
 }

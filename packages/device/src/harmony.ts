@@ -1,14 +1,17 @@
+import {collectObservation,requireActionableImage,type ObservationOptions} from './observation-contract.js';
 import {FrameSourcePool} from './frames.js';
 import {HarmonyWebViews} from './harmony-webview.js';
 import type {WebViewAction} from './webview.js';
 import {FrameRecording} from './frame-recording.js';
 import {AppLogRequest,AppLogBudget,captureLogProcess,decodeAppLogs,linuxAppLogIdentity,harmonyAppLogWindow,type AppLogOptions} from './app-logs.js';
-import {hdcPath,harmonyShell} from './harmony-transport.js';
+import {hdcPath,harmonyShell,hdc} from './harmony-transport.js';
 import {HarmonyCliControl} from './harmony-cli-control.js';
 import type {HarmonyControl} from './harmony-control.js';
 import type {Driver} from './driver.js';
 import {ActionSchema,type Device,type Element,type Observation,type Action,type CaptureSink} from './contracts.js';
-import {ActionRejectedError,ObservationUnavailableError,TargetChangedError} from './errors.js';
+import {ActionRejectedError,ObservationUnavailableError,TargetChangedError,UnsupportedDeviceOperation} from './errors.js';
+import {NativeActionScope} from './action-execution.js';
+import type {ActionExecutionOptions} from './driver.js';
 import {resolveScroll} from './scroll.js';
 import {gestureTarget,harmonyKeys} from './gestures.js';
 import {DeviceTunnel} from './tunnel.js';
@@ -62,24 +65,33 @@ export class HarmonyDriver implements Driver {
  readonly validatesCurrentContext=true as const;
  readonly recordingSupported=true;
  private control:HarmonyControl;private frameSources=new FrameSourcePool();private screenshotFrames?:Promise<DeviceFrameSource>;
+ private readonly actions=new NativeActionScope();
  private webviews:HarmonyWebViews;
  constructor(readonly device:Device,private controlFactory:(device:Device)=>HarmonyControl=defaultHarmonyControl,private ownership?:DeviceOwnership){
-  this.control=controlFactory===defaultHarmonyControl?new HarmonyCliControl(device.id,undefined,undefined,ownership):controlFactory(device);
-  this.webviews=new HarmonyWebViews(device.id,ownership);
+  this.control=controlFactory===defaultHarmonyControl?new HarmonyCliControl(device.id,(id,args,timeout)=>harmonyShell(id,args,timeout,device.connection),undefined,ownership,this.actions,device.connection):controlFactory(device);
+  this.webviews=new HarmonyWebViews(device.id,ownership,undefined,{shell:(args,timeout)=>harmonyShell(device.id,args,timeout,device.connection),hdc:(args,timeout)=>hdc(device.id,args,timeout,device.connection)},device.connection);
  }
  async webview(appId:string,action:WebViewAction){if((action.type==='click'||action.type==='fill')&&(await this.foreground()).appId!==appId)throw new ActionRejectedError('Selected App is no longer foreground; no input dispatched');return this.webviews.execute(appId,action);}
  async prepare(){await this.control.ready();}
  openTunnel(hostPort:number,devicePort:number){return DeviceTunnel.open(this.device,hostPort,devicePort,this.ownership);}
- async foreground(){await this.control.ready();return{appId:harmonyTree(await this.control.tree()).appId};}
+ async foreground(){await this.control.ready();return{appId:this.control.context?(await this.control.context()).appId:harmonyTree(await this.control.tree()).appId};}
+ attach(appId:string):Promise<void>;
+ attach(appId:string,options:ObservationOptions):Promise<Observation>;
+ async attach(appId:string,options?:ObservationOptions):Promise<Observation|void>{
+  if(!/^[A-Za-z0-9_.-]+$/.test(appId))throw new ActionRejectedError('Invalid bundle ID');
+  const current=options?await this.observe(options):await this.foreground();
+  if(current.appId!==appId)throw new ActionRejectedError(`Foreground App is ${current.appId||'(unknown)'}, expected ${appId}`);
+  if(options)return current as Observation;
+ }
  async close(){const errors:unknown[]=[];try{await this.frameSources.close();this.screenshotFrames=undefined;}catch(error){errors.push(error);}try{await this.webviews.close();}catch(error){errors.push(error);}try{await this.control.close();}catch(error){errors.push(error);}if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Harmony driver cleanup failed');}
- async reconnect(appId:string){await this.close();this.control=this.controlFactory===defaultHarmonyControl?new HarmonyCliControl(this.device.id,undefined,undefined,this.ownership):this.controlFactory(this.device);this.webviews=new HarmonyWebViews(this.device.id,this.ownership);await this.launch(appId);}
- private shell(args:string[],timeout?:number){return harmonyShell(this.device.id,args,timeout);}
+ async reconnect(appId:string){await this.close();this.control=this.controlFactory===defaultHarmonyControl?new HarmonyCliControl(this.device.id,(id,args,timeout)=>harmonyShell(id,args,timeout,this.device.connection),undefined,this.ownership,this.actions,this.device.connection):this.controlFactory(this.device);this.webviews=new HarmonyWebViews(this.device.id,this.ownership,undefined,{shell:(args,timeout)=>harmonyShell(this.device.id,args,timeout,this.device.connection),hdc:(args,timeout)=>hdc(this.device.id,args,timeout,this.device.connection)},this.device.connection);await this.launch(appId);}
+ private shell(args:string[],timeout?:number){return this.actions.step(()=>harmonyShell(this.device.id,args,timeout,this.device.connection),args[0]==='uitest'&&args[1]==='uiInput'||args[0]==='aa'&&['start','force-stop'].includes(args[1]??''));}
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
   const options=AppLogRequest.parse(input),budget=new AppLogBudget(options.timeoutMs,signal),shell=(args:string[],timeout?:number)=>budget.read(ms=>this.shell(args,ms),timeout);
   try{
   const before=await linuxAppLogIdentity(shell,appId,false),since=await harmonyAppLogWindow(shell,before.pid,options.mode==='follow'?0:options.seconds);
   const file=await budget.read(()=>hdcPath());
-  const captured=await budget.read((timeoutMs,signal)=>captureLogProcess(file,['-t',this.device.id,'shell',`hilog ${options.mode==='follow'?'':'-x '}-P ${before.pid} -v epoch -v nsec`],{...options,timeoutMs},signal));
+  const captured=await budget.read((timeoutMs,signal)=>captureLogProcess(file,['-t',this.device.connection?.target??this.device.id,'shell',`hilog ${options.mode==='follow'?'':'-x '}-P ${before.pid} -v epoch -v nsec`],{...options,timeoutMs},signal));
   const after=await linuxAppLogIdentity(shell,appId,false);if(JSON.stringify(after)!==JSON.stringify(before))throw new ActionRejectedError('日志读取期间 App 进程已更换');
   return decodeAppLogs(captured,appId,before.pid,'harmony-hilog',since,options);
   }finally{budget.close();}
@@ -113,7 +125,9 @@ export class HarmonyDriver implements Driver {
   if(treeSignature(before)!==treeSignature(current))throw new ObservationUnavailableError('UiTest App changed during full scope capture');
   return harmonyTree(after,full);
  }
- async observe(options:{screenshot?:boolean;tree?:boolean;completeTree?:boolean}={}):Promise<Observation>{
+ async observe(options:ObservationOptions={}){return collectObservation(options,request=>this.captureObservation(request));}
+ private async captureObservation(options:ObservationOptions={}):Promise<Observation>{
+  if(options.tree===false&&(options.request?.image==='screen'||options.screenshot===false))return this.captureScreen(options.screenshot!==false);
   const started=performance.now(),timings:Record<string,number>={},semantic=options.tree!==false;
   const complete=semantic&&options.completeTree===true;
   let tree=await this.readTree(complete);timings.treeMs=performance.now()-started;
@@ -129,7 +143,7 @@ export class HarmonyDriver implements Driver {
    }else png=await this.control.screenshot();
    timings.screenshotMs=performance.now()-t;
    const consistencyStarted=performance.now(),next=await this.readTree(complete);timings.consistencyTreeMs=performance.now()-consistencyStarted;
-   const changed=semantic?treeSignature(tree)!==treeSignature(next):tree.appId!==next.appId||tree.width!==next.width||tree.height!==next.height;
+   const changed=semantic&&options.request?.image==='aligned'?treeSignature(tree)!==treeSignature(next):tree.appId!==next.appId||tree.width!==next.width||tree.height!==next.height;
    if(changed||png.readUInt32BE(16)!==next.width||png.readUInt32BE(20)!==next.height){
     png=undefined;warnings.push('UI changed during screenshot; image discarded');
    }
@@ -138,6 +152,27 @@ export class HarmonyDriver implements Driver {
   timings.totalMs=performance.now()-started;
   return{...tree,elements:semantic?tree.elements:[],treeComplete:semantic&&tree.treeComplete===true,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:semantic?JSON.stringify({elements:tree.elements}):'',treeFormat:'json',treeSource:this.control.source,treeScope:semantic?complete?'all-unfiltered-windows':'visible-merged-windows':'screenshot-only',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
  }
+ private async captureScreen(image=true):Promise<Observation>{
+  if(!this.control.context)throw new UnsupportedDeviceOperation('Harmony independent screen context is unsupported by this control');
+  const began=performance.now(),startedAt=new Date().toISOString(),before=await this.control.context(),contextMs=performance.now()-began;
+  const screenBegan=performance.now();let png:Buffer|undefined;
+  if(image){
+   if(harmonyScreenConfigured()){
+    // Respect the explicitly selected signed backend. Opening it uses native
+    // App/window metadata, never a UI tree or a fallback after another capture.
+    const source=await(this.screenshotFrames??=this.signedFrameSource().catch(error=>{this.screenshotFrames=undefined;throw error;}));
+    if(!source.captureFresh)throw new ObservationUnavailableError('Selected Harmony source cannot prove a fresh independent capture');
+    const frame=await source.captureFresh({timeoutMs:15000});if(frame.mimeType!=='image/png')throw new ObservationUnavailableError('Selected Harmony source did not return PNG');png=frame.bytes;
+   }else png=await this.control.screenshot();
+  }
+  const screenshotMs=performance.now()-screenBegan;
+  const after=await this.control.context();
+  if(JSON.stringify(before)!==JSON.stringify(after))throw new ObservationUnavailableError('Harmony foreground window changed during independent screen capture');
+  if(png&&(png.length<24||png.toString('hex',0,8)!=='89504e470d0a1a0a'))throw new ObservationUnavailableError('Harmony screen capture did not return PNG');
+  const width=png?.readUInt32BE(16)??after.width,height=png?.readUInt32BE(20)??after.height;
+  if(width<=0||height<=0)throw new ObservationUnavailableError('Harmony screen geometry is invalid');
+  return{id:id('obs'),deviceId:this.device.id,appId:after.appId,at:new Date().toISOString(),width,height,screenshot:png?.toString('base64'),...(png?{screenshotWidth:width,screenshotHeight:height}:{}),tree:'',elements:[],treeComplete:false,treeScope:'screen-only',...(Number.isInteger(after.orientation)&&after.orientation>=0&&after.orientation<=3?{rotation:after.orientation,rotationSource:'harmony-window-orientation' as const}:{}),captureStartedAt:startedAt,captureEndedAt:new Date().toISOString(),timings:{contextMs,screenshotMs,totalMs:performance.now()-began}};
+ }
  async openFrameSource(){
   if(harmonyScreenConfigured())return this.signedFrameSource();
   return this.frameSources.open(()=>new SnapshotFrameSource(this.device.id,'harmony-uitest-snapshot',async()=>{const observation=await this.observe({screenshot:true,tree:false});if(!observation.screenshot)throw new ObservationUnavailableError('Screenshot changed during capture');return{bytes:Buffer.from(observation.screenshot,'base64'),mimeType:'image/png'};}));
@@ -145,7 +180,7 @@ export class HarmonyDriver implements Driver {
  private signedFrameSource(entry?:{appId:string;module:string;ability:string}){
   return this.frameSources.open(async()=>{
    const target=entry??await this.appIdentity((await this.foreground()).appId);
-   return HarmonyScreenSource.open(this.device.id,this.ownership,target);
+   return HarmonyScreenSource.open(this.device.id,this.ownership,target,10000,this.device.connection);
   });
  }
  private async fill(target:Element,fresh:Observation,text:string,sensitive=false){
@@ -159,20 +194,22 @@ export class HarmonyDriver implements Driver {
   const rect=targetRect(target,fresh,'touch');
   if(!rect)throw new ActionRejectedError('Input target is no longer actionable');
   if(!sensitive&&target.text===text)return;
-  await this.control.inputText(target,Math.round((rect[0]+rect[2])/2),Math.round((rect[1]+rect[3])/2),text);
+  await this.actions.step(()=>this.control.inputText(target,Math.round((rect[0]+rect[2])/2),Math.round((rect[1]+rect[3])/2),text),this.controlFactory!==defaultHarmonyControl);
   if(sensitive)return;
   const after=await this.observe({screenshot:false});
   const result=after.elements.filter(e=>e.className===target.className&&e.resourceId===target.resourceId);
   if(after.appId!==fresh.appId||result.length!==1||result[0]!.textAvailable===false||result[0]!.text!==text)throw Error('Harmony input readback mismatch; no replay');
  }
- async act(input:Action,observed:Observation){
+ async act(input:Action,observed:Observation,execution?:ActionExecutionOptions){return this.actions.run(execution,()=>this.performAction(input,observed));}
+ private async performAction(input:Action,observed:Observation){
   let action=ActionSchema.parse(input);
   if(action.type==='open_url'&&action.androidActivity!==undefined)throw new ActionRejectedError('androidActivity is only supported on Android');
   if(action.type==='observe')return;
   if(action.type==='wait'){const milliseconds=action.milliseconds;await new Promise(r=>setTimeout(r,milliseconds));return;}
   if(action.observationId!==observed.id||observed.deviceId!==this.device.id||Date.now()-Date.parse(observed.at)>30000)throw new ActionRejectedError('Stale or foreign observation');
+  if(action.type==='tap_point')requireActionableImage(observed);
   let fresh:Observation;
-  try{fresh=await this.observe({screenshot:action.type==='tap_point'});}
+  try{fresh=await this.observe(action.type==='tap_point'?{request:{image:'screen'}}:{screenshot:false,completeTree:observed.treeScope==='all-unfiltered-windows'});}
   catch(error){if(error instanceof ObservationUnavailableError)throw new TargetChangedError(error.message);throw error;}
   if(action.type==='switch_context'){if(fresh.appId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');return;}
   if(fresh.appId!==observed.appId||fresh.width!==observed.width||fresh.height!==observed.height)throw new TargetChangedError(`App or display geometry changed: ${observed.appId} ${observed.width}x${observed.height} -> ${fresh.appId} ${fresh.width}x${fresh.height}`);
@@ -188,24 +225,25 @@ export class HarmonyDriver implements Driver {
    const x=Math.round((rect[0]+rect[2])/2),y=Math.round((rect[1]+rect[3])/2);
    if(action.type==='fill')return this.fill(chosen,fresh,action.text,action.sensitive===true);
    if(action.type==='append'){if(chosen.password||chosen.textAvailable===false)throw new ActionRejectedError('Append requires a readable non-password field');const combined=chosen.text+action.text;if(combined.length>10000)throw new ActionRejectedError('Combined input exceeds 10000 characters');return this.fill(chosen,fresh,combined);}
-   if(action.type==='long_press')return this.control.longClick(fresh.appId,x,y,action.durationMs,fresh.width,fresh.height);
-   if(action.type==='double_tap')return this.control.doubleClick(fresh.appId,x,y,fresh.width,fresh.height);
-   return this.control.click(fresh.appId,x,y,fresh.width,fresh.height);
+   if(action.type==='long_press')return this.actions.step(()=>this.control.longClick(fresh.appId,x,y,action.durationMs,fresh.width,fresh.height),true);
+   if(action.type==='double_tap')return this.actions.step(()=>this.control.doubleClick(fresh.appId,x,y,fresh.width,fresh.height),true);
+   return this.actions.step(()=>this.control.click(fresh.appId,x,y,fresh.width,fresh.height),true);
   }
   if(action.type==='swipe'){
    const point=(x:number,y:number)=>[Math.min(fresh.width-1,Math.round(x*fresh.width)),Math.min(fresh.height-1,Math.round(y*fresh.height))] as const;
    const from=point(action.fromX,action.fromY),to=point(action.toX,action.toY);
-   await this.control.swipe(fresh.appId,...from,...to,action.durationMs,fresh.width,fresh.height);
-  }else if(action.type==='back')await this.control.back(fresh.appId);
+   await this.actions.step(()=>this.control.swipe(fresh.appId,...from,...to,action.durationMs,fresh.width,fresh.height),true);
+  }else if(action.type==='back')await this.actions.step(()=>this.control.back(fresh.appId),true);
   else if(action.type==='type'){
    const fields=fresh.elements.filter(e=>(e.editable===true||(e.editable===undefined&&['TextInput','TextArea','Search'].includes(e.className)))&&e.focused&&!e.password&&e.enabled!==false);
    if(fields.length!==1)throw new ActionRejectedError('Typing requires one focused field');
    await this.fill(fields[0]!,fresh,fields[0]!.text+action.text);
   }else if(action.type==='tap_point'){
    if(!observed.screenshot||!fresh.screenshot||!(action.region?sameImageRegion(Buffer.from(observed.screenshot,'base64'),Buffer.from(fresh.screenshot,'base64'),action.region):sameTargetRegion(Buffer.from(observed.screenshot,'base64'),Buffer.from(fresh.screenshot,'base64'),action.x,action.y)))throw new ActionRejectedError('Pixel target changed or missing');
-   await this.control.click(fresh.appId,Math.min(fresh.width-1,Math.round(action.x*fresh.width)),Math.min(fresh.height-1,Math.round(action.y*fresh.height)),fresh.width,fresh.height);
+   await this.actions.step(()=>this.control.click(fresh.appId,Math.min(fresh.width-1,Math.round(action.x*fresh.width)),Math.min(fresh.height-1,Math.round(action.y*fresh.height)),fresh.width,fresh.height),true);
   }else if(action.type==='open_url'){
-   const out=await this.shell(['aa','start','-b',fresh.appId,'-U',action.url]);
+   const app=await this.appIdentity(fresh.appId);
+   const out=await this.shell(['aa','start','-b',fresh.appId,'-a',app.ability,'-m',app.module,'-U',action.url]);
    if(!/start ability successfully/.test(out))throw Error('URL launch failed: '+out);
   }else throw new ActionRejectedError('Unsupported Harmony action');
  }

@@ -1,23 +1,29 @@
 {
-  "name": "@vela/profile-bilibili",
-  "version": "1.0.1",
+  "name": "@vilox/profile-bilibili",
+  "version": "1.4.0",
   "type": "module",
-  "description": "First-party Bilibili advertising test profile for Vela",
-  "files": ["dist", "README.md", "LICENSE"],
+  "description": "First-party Bilibili advertising test profile for Vilox",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     }
   },
-  "engines": {"node": ">=22.18.0"},
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "prebuild": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@vela/wright": "1.0.1",
+    "@vilox/wright": "1.4.0",
     "zod": "4.6.5"
   },
   "license": "Apache-2.0"

@@ -34,12 +34,12 @@ struct Index {
         LazyForEach(this.repeatedRows, (index: number) => {
           ListItem() {
           Text('Repeated row ' + index.toString())
-            .id('vela-' + side + '-row-' + index.toString())
+            .id('vilox-' + side + '-row-' + index.toString())
             .fontSize(14).width('100%').padding({ top: 18, bottom: 18, left: 8, right: 8 })
             .backgroundColor('#FFFFFF').borderRadius(8)
           }
         }, (index: number) => index.toString())
-    }.id('vela-pane-' + side).width('48%').height(280)
+    }.id('vilox-pane-' + side).width('48%').height(280)
       .cachedCount(2)
       .nestedScroll({ scrollForward: NestedScrollMode.SELF_ONLY, scrollBackward: NestedScrollMode.SELF_ONLY })
   }
@@ -50,7 +50,7 @@ struct Index {
     this.networkResult = 'Network: pending'
     const request = http.createHttp()
     try {
-      const response = await request.request('http://vela.invalid/contract', { method: http.RequestMethod.GET, usingProxy: { host: parts[0], port: Number(parts[1]), exclusionList: [] }, connectTimeout: 10000, readTimeout: 10000 })
+      const response = await request.request('http://vilox.invalid/contract', { method: http.RequestMethod.GET, usingProxy: { host: parts[0], port: Number(parts[1]), exclusionList: [] }, connectTimeout: 10000, readTimeout: 10000 })
       const body: ContractResponse = JSON.parse(response.result.toString()) as ContractResponse
       this.networkResult = 'Network: ' + body.message
     } catch (error) { this.networkResult = 'Network error: ' + String(error) }
@@ -60,58 +60,58 @@ struct Index {
   build() {
     if (this.hybridVisible) {
       Column() {
-        Button('Back').id('vela-close-webview').onClick(() => { this.hybridVisible = false })
-        Web({ src: $rawfile('hybrid.html'), controller: this.webController }).id('vela-webview').width('100%').layoutWeight(1)
+        Button('Back').id('vilox-close-webview').onClick(() => { this.hybridVisible = false })
+        Web({ src: $rawfile('hybrid.html'), controller: this.webController }).id('vilox-webview').width('100%').layoutWeight(1)
       }.width('100%').height('100%')
     } else if (this.listsVisible) {
       Scroll() {
         Column({ space: 20 }) {
-          Button('Back').id('vela-close-lists').onClick(() => { this.listsVisible = false })
+          Button('Back').id('vilox-close-lists').onClick(() => { this.listsVisible = false })
           Text('Independent lists').fontSize(24).width('100%')
           Row({ space: 8 }) { this.listPane('left'); this.listPane('right') }.width('100%')
           Scroll() {
             Row() {
               ForEach([0, 1, 2, 3], (index: number) => {
-                Text('Horizontal page ' + index.toString()).id('vela-page-' + index.toString()).width(240).height(80).textAlign(TextAlign.Center)
+                Text('Horizontal page ' + index.toString()).id('vilox-page-' + index.toString()).width(240).height(80).textAlign(TextAlign.Center)
               }, (index: number) => index.toString())
             }
-          }.scrollable(ScrollDirection.Horizontal).id('vela-horizontal').width('100%').height(80)
-          Text('Pinch count: ' + this.pinches.toString()).id('vela-pinch-result')
-          Text('Gesture pad').id('vela-gesture-pad').width('100%').height(180).textAlign(TextAlign.Center).backgroundColor('#DBEAFE')
+          }.scrollable(ScrollDirection.Horizontal).id('vilox-horizontal').width('100%').height(80)
+          Text('Pinch count: ' + this.pinches.toString()).id('vilox-pinch-result')
+          Text('Gesture pad').id('vilox-gesture-pad').width('100%').height(180).textAlign(TextAlign.Center).backgroundColor('#DBEAFE')
             .gesture(PinchGesture().onActionEnd(() => { this.pinches += 1 }))
-          Text('Drop count: ' + this.drops.toString()).id('vela-drag-result')
+          Text('Drop count: ' + this.drops.toString()).id('vilox-drag-result')
           Row() {
-            Text('Drag source').id('vela-drag-source').width('50%').height(70).textAlign(TextAlign.Center)
+            Text('Drag source').id('vilox-drag-source').width('50%').height(70).textAlign(TextAlign.Center)
               .gesture(PanGesture({ direction: PanDirection.Horizontal }).onActionEnd((event: GestureEvent) => { if (event.offsetX > 80) { this.drops += 1 } }))
-            Text('Drop target').id('vela-drag-target').width('50%').height(70).textAlign(TextAlign.Center)
+            Text('Drop target').id('vilox-drag-target').width('50%').height(70).textAlign(TextAlign.Center)
           }.width('100%')
           Text('Each list scrolls independently.').padding({ bottom: 400 })
         }.width('100%').padding(20)
-      }.id('vela-nested-page').width('100%').height('100%')
+      }.id('vilox-nested-page').width('100%').height('100%')
     } else {
     Scroll() {
       Column({ space: 16 }) {
-        Text('Vela Demo')
-          .id('vela-title')
+        Text('Vilox Demo')
+          .id('vilox-title')
           .fontSize(28)
           .fontWeight(FontWeight.Bold)
           .fontColor('#182034')
           .width('100%')
         Text('Cross-platform provider contract')
-          .id('vela-subtitle')
+          .id('vilox-subtitle')
           .fontSize(15)
           .fontColor('#667085')
           .width('100%')
-        Button('Hybrid form').id('vela-open-webview').onClick(() => {
+        Button('Hybrid form').id('vilox-open-webview').onClick(() => {
           webview.WebviewController.setWebDebuggingAccess(true, 9222)
           this.hybridVisible = true
         })
-        Button('Nested lists').id('vela-open-lists').onClick(() => {
+        Button('Nested lists').id('vilox-open-lists').onClick(() => {
           this.getUIContext().getFocusController().clearFocus()
           this.listsVisible = true
         })
         TextInput({ text: this.value, placeholder: 'Enter test text' })
-          .id('vela-input')
+          .id('vilox-input')
           .fontSize(17)
           .height(52)
           .backgroundColor('#FFFFFF')
@@ -120,12 +120,12 @@ struct Index {
             this.value = value
           })
         Text('Value: ' + this.value)
-          .id('vela-echo')
+          .id('vilox-echo')
           .fontSize(16)
           .fontColor('#40506A')
           .width('100%')
         Button('Submit')
-          .id('vela-submit')
+          .id('vilox-submit')
           .fontSize(16)
           .fontColor('#FFFFFF')
           .backgroundColor('#FB7299')
@@ -137,12 +137,12 @@ struct Index {
             this.getUIContext().getFocusController().clearFocus()
           })
         Text('Submitted: ' + this.submitted)
-          .id('vela-submitted')
+          .id('vilox-submitted')
           .fontSize(16)
           .fontColor('#40506A')
           .width('100%')
         Button('Tap count: ' + this.taps.toString())
-          .id('vela-counter')
+          .id('vilox-counter')
           .fontSize(16)
           .fontColor('#2459A6')
           .backgroundColor('#FFFFFF')
@@ -153,8 +153,8 @@ struct Index {
           .onClick(() => {
             this.taps += 1
           })
-        Text('Dialog confirmations: ' + this.confirmations.toString()).id('vela-dialog-result')
-        Button('Open dialog').id('vela-open-dialog').onClick(() => {
+        Text('Dialog confirmations: ' + this.confirmations.toString()).id('vilox-dialog-result')
+        Button('Open dialog').id('vilox-open-dialog').onClick(() => {
           this.getUIContext().getFocusController().clearFocus()
           this.getUIContext().showAlertDialog({
             title: 'Confirm action', message: 'The page stays unchanged until confirmation.',
@@ -170,7 +170,7 @@ struct Index {
           .margin({ top: 8 })
         ForEach(this.rows, (index: number) => {
           Text('Fixture row ' + index.toString())
-            .id('vela-row-' + index.toString())
+            .id('vilox-row-' + index.toString())
             .fontSize(16)
             .fontColor('#1E2A3E')
             .padding(16)
@@ -179,15 +179,15 @@ struct Index {
             .borderRadius(12)
             .width('100%')
         }, (index: number) => index.toString())
-        TextInput({ text: this.proxy, placeholder: 'Proxy host:port' }).id('vela-proxy').onChange((value: string) => { this.proxy = value }).onSubmit(() => { this.getUIContext().getFocusController().clearFocus() })
-        Text(this.networkResult).id('vela-network-result')
-        Button('Send request').id('vela-network-send').onClick(() => { this.sendRequest() })
-        Row() { Checkbox({ name: 'Enabled' }).id('vela-toggle').select(this.checked).onChange((checked: boolean) => { this.checked = checked }); Text('Enabled') }
+        TextInput({ text: this.proxy, placeholder: 'Proxy host:port' }).id('vilox-proxy').onChange((value: string) => { this.proxy = value }).onSubmit(() => { this.getUIContext().getFocusController().clearFocus() })
+        Text(this.networkResult).id('vilox-network-result')
+        Button('Send request').id('vilox-network-send').onClick(() => { this.sendRequest() })
+        Row() { Checkbox({ name: 'Enabled' }).id('vilox-toggle').select(this.checked).onChange((checked: boolean) => { this.checked = checked }); Text('Enabled') }
       }
       .width('100%')
       .padding({ left: 20, right: 20, top: 24, bottom: 32 })
     }
-    .id('vela-list')
+    .id('vilox-list')
     .scrollable(ScrollDirection.Vertical)
     .scrollBar(BarState.Auto)
     .backgroundColor('#F4F6FA')

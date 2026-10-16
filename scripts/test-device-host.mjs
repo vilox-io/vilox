@@ -16,9 +16,9 @@ const {values}=parseArgs({options:{target:{type:'string',multiple:true},output:{
 const targets=(values.target??[]).map(value=>{const split=value.indexOf('=');assert.ok(split>0);return{platform:value.slice(0,split),id:value.slice(split+1)};});
 assert.ok(targets.length&&targets.every(t=>['android','ios','harmony'].includes(t.platform)&&t.id),'Select current simulators explicitly');
 assert.equal(new Set(targets.map(t=>t.platform)).size,targets.length);
-if(targets.some(t=>t.platform==='harmony'))assert.equal(process.env.VELA_HARMONY_WEBVIEW_PORT,'9222','Explicitly select the TCP debug port enabled by this Demo');
+if(targets.some(t=>t.platform==='harmony'))assert.equal(process.env.VILOX_HARMONY_WEBVIEW_PORT,'9222','Explicitly select the TCP debug port enabled by this Demo');
 const directory=path.resolve(values.output??'output/device-host-acceptance');await mkdir(directory,{recursive:true});
-const work=await mkdtemp(path.join(directory,'run-')),token=randomBytes(32).toString('hex'),tokenEnv='VELA_ACCEPTANCE_DEVICE_HOST_TOKEN',previous=process.env[tokenEnv];process.env[tokenEnv]=token;
+const work=await mkdtemp(path.join(directory,'run-')),token=randomBytes(32).toString('hex'),tokenEnv='VILOX_ACCEPTANCE_DEVICE_HOST_TOKEN',previous=process.env[tokenEnv];process.env[tokenEnv]=token;
 let owner,connection,client;
 const evidence={work,targets,phases:[]};
 const save=()=>writeFile(path.join(work,'acceptance.json'),JSON.stringify(evidence,null,2));
@@ -27,10 +27,10 @@ try{
   const urls=new Map();for(const target of targets){
     if(target.platform==='android')urls.set(target.platform,'file:///android_asset/hybrid.html');
     else if(target.platform==='harmony')urls.set(target.platform,'resource://rawfile/hybrid.html');
-    else{const {stdout}=await exec('xcrun',['simctl','get_app_container',target.id,'dev.vela.demo','app']);urls.set(target.platform,pathToFileURL(path.join(stdout.trim(),'hybrid.html')).href);}
+    else{const {stdout}=await exec('xcrun',['simctl','get_app_container',target.id,'dev.vilox.demo','app']);urls.set(target.platform,pathToFileURL(path.join(stdout.trim(),'hybrid.html')).href);}
   }
   const source=targets.map(target=>{
-    const open=target.platform==='android'?"await device.openUrl('vela-demo://hybrid');":"await screen.getByTestId('vela-open-webview').tap();";
+    const open=target.platform==='android'?"await device.openUrl('vilox-demo://hybrid');":"await screen.getByTestId('vilox-open-webview').tap();";
     const bind=`const page=await screen.webview({url:${JSON.stringify(urls.get(target.platform))}});`;
     return `test('Remote native + DOM ${target.platform}',{platform:${JSON.stringify(target.platform)},tags:['positive']},async({screen,device})=>{
       ${open}${bind}
@@ -48,12 +48,12 @@ try{
       await expect(page.getByTestId('web-disabled')).not.toBeEnabled();
       await expect(page.getByTestId('web-aria-disabled')).not.toBeEnabled();
       await expect(page.locator('label').filter({hasText:'Name'}).locator('input')).toHaveCount(1);
-      await page.getByLabel('Name').fill('Vela DeviceHost');
-      await expect(page.getByTestId('web-name')).toHaveValue('Vela DeviceHost');
+      await page.getByLabel('Name').fill('Vilox DeviceHost');
+      await expect(page.getByTestId('web-name')).toHaveValue('Vilox DeviceHost');
       await expect(page.getByTestId('web-name')).toBeFocused();
       ${target.platform==='android'?"await device.execute({operation:'keyboard.hide'});":""}
       await page.getByRole('button',{name:'Submit'}).click();
-      await expect(page.getByTestId('web-result')).toHaveText('Submitted: Vela DeviceHost');
+      await expect(page.getByTestId('web-result')).toHaveText('Submitted: Vilox DeviceHost');
       const frame=await page.frame('#frame','about:srcdoc');await frame.getByTestId('frame-button').click();await expect(frame.getByTestId('frame-button')).toHaveText('Frame done');
       const shadow=await page.shadow('#shadow');await shadow.getByTestId('shadow-button').click();await expect(shadow.getByTestId('shadow-button')).toHaveText('Shadow done');
     });
@@ -62,26 +62,26 @@ try{
       await page.getByTestId('web-disabled').fill('Must not dispatch',{timeoutMs:0});
     });
     test('Changed DOM document refuses input ${target.platform}',{platform:${JSON.stringify(target.platform)},tags:['stale']},async({screen,device})=>{
-      ${open}${bind}await device.execute({operation:'apps.launch',appId:'dev.vela.demo',restart:true});${open}
+      ${open}${bind}await device.execute({operation:'apps.launch',appId:'dev.vilox.demo',restart:true});${open}
       const replacement=await screen.webview({url:${JSON.stringify(urls.get(target.platform))}});
       await expect(replacement.getByTestId('web-name')).toHaveValue('');
       await page.getByTestId('web-name').fill('Must not dispatch',{timeoutMs:8000});
     });`;
   }).join('\n');
-  await writeFile(path.join(work,'hybrid.vela.mjs'),`import {test,expect} from ${JSON.stringify(import.meta.resolve('@vela/wright'))};\n${source}`);
-  const config=path.join(work,'vela.config.mjs');await writeFile(config,'export default '+JSON.stringify({testDir:'.',workers:targets.length,retries:0,caseTimeoutMs:60000,setupTimeoutMs:60000,reporters:['json'],targets:targets.map(t=>({name:t.platform,device:{id:t.id,kind:'simulator'},project:{id:'host-'+t.platform,name:'DeviceHost '+t.platform,platform:t.platform,appId:'dev.vela.demo'}}))}));
+  await writeFile(path.join(work,'hybrid.vilox.mjs'),`import {test,expect} from ${JSON.stringify(import.meta.resolve('@vilox/wright'))};\n${source}`);
+  const config=path.join(work,'vilox.config.mjs');await writeFile(config,'export default '+JSON.stringify({testDir:'.',workers:targets.length,retries:0,caseTimeoutMs:60000,setupTimeoutMs:60000,reporters:['json'],targets:targets.map(t=>({name:t.platform,device:{id:t.id,kind:'simulator'},project:{id:'host-'+t.platform,name:'DeviceHost '+t.platform,platform:t.platform,appId:'dev.vilox.demo'}}))}));
   owner=await startServer(path.join(work,'workspace'),0,{token});connection=await connectRemoteWorkspace({url:owner.url,tokenEnv});evidence.runtime=await runtimeIdentity();
   const cli=async(...args)=>JSON.parse((await exec(process.execPath,[path.join(root,'dist/cli.js'),...args,'--host',owner.url,'--token-env',tokenEnv],{cwd:root,env:process.env,timeout:120000,maxBuffer:16*1024*1024})).stdout);
   const inventory=await connection.call('devices');for(const target of targets)assert.ok(inventory.some(d=>d.id===target.id&&d.platform===target.platform&&d.kind==='simulator'&&d.status==='device'));
   const collected=await cli('list','--config',config);assert.equal(collected.length,targets.length*3);
-  client=new Client({name:'vela-device-host-acceptance',version:'1.0.0'});
+  client=new Client({name:'vilox-device-host-acceptance',version:'1.0.0'});
   await client.connect(new StdioClientTransport({command:process.execPath,args:[path.join(root,'dist/cli.js'),'mcp','--host',owner.url,'--token-env',tokenEnv],cwd:root,env:process.env,stderr:'pipe'}));
   const tools=new Map((await client.listTools()).tools.map(tool=>[tool.name,tool]));
-  for(const name of ['vela_devices','vela_device','vela_test','vela_inspect','vela_screen','vela_cancel','vela_cleanup','vela_report','vela_export_report'])assert.ok(tools.has(name),'Missing DeviceHost tool: '+name);
-  const screen=tools.get('vela_screen').inputSchema;
+  for(const name of ['vilox_devices','vilox_device','vilox_test','vilox_inspect','vilox_screen','vilox_cancel','vilox_cleanup','vilox_report','vilox_export_report'])assert.ok(tools.has(name),'Missing DeviceHost tool: '+name);
+  const screen=tools.get('vilox_screen').inputSchema;
   assert.ok(screen.required?.includes('sessionId'));assert.ok(screen.required?.includes('action'));
   assert.equal(screen.properties?.streamId?.type,'string');assert.equal(screen.properties?.afterSequence?.type,'integer');
-  const mcp=await client.callTool({name:'vela_test',arguments:{config,tags:['positive']}},undefined,{timeout:600000});assert.equal(mcp.isError,undefined);
+  const mcp=await client.callTool({name:'vilox_test',arguments:{config,tags:['positive']}},undefined,{timeout:600000});assert.equal(mcp.isError,undefined);
   const result=mcp.structuredContent;await writeFile(path.join(work,'positive.json'),JSON.stringify(result,null,2));
   evidence.phases.push({name:'remote-cli-mcp-native-dom',report:result.report});await save();assert.equal(result.report.status,'passed');
   const exports=[];for(const attempt of result.report.tests.flatMap(t=>t.attempts)){

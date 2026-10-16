@@ -1,17 +1,19 @@
-import {parseExactJSON} from '@vela/wright';
+import {parseExactJSON} from '@vilox/wright';
 import type {ChildProcess} from 'node:child_process';
 import { execFile } from 'node:child_process';
 import { randomBytes,createHash } from 'node:crypto';
 import {isIP} from 'node:net';
 import {readFile,mkdir} from 'node:fs/promises';
 import {hostname} from 'node:os';
+import {localMachineIdentity} from './local-machine.js';
 import {z} from 'zod';
-import {OwnedNativeProcess,processExited,type NativeSpawn} from '@vela/device/integration';
+import {OwnedNativeProcess,processExited,type NativeSpawn} from '@vilox/device/integration';
 import { promisify } from 'node:util';
 import {networkBinary} from './native-assets.js';
+import {automaticProxyAddress} from './network-address.js';
 import { Store } from './store.js';
-import { validateScenario } from '@vela/wright';
-import type { NetworkObservation, Scenario } from '@vela/wright';
+import { validateScenario } from '@vilox/wright';
+import type { NetworkObservation, Scenario } from '@vilox/wright';
 
 const exec = promisify(execFile);
 export function parseMacSystemProxy(raw:string, env:NodeJS.ProcessEnv=process.env):NodeJS.ProcessEnv {
@@ -36,13 +38,15 @@ export async function macSystemProxyEnv(){
 }
 
 type WorkerInfo={proxy:string;admin:string;ca:string;workerId:string};
+export interface ActivationReceipt {scenarioId:string;captureGeneration:number;scopeGeneration:number;configurationRevision:number}
 export interface NetworkWorkerOptions {
-  proxy?:{host:string;port:number;token?:string;allowedClients?:readonly string[]};
+  proxy?:{host:string;port:number;interface?:string;token?:string;allowedClients?:readonly string[];localClients?:boolean};
   spawn?:NativeSpawn;
   binary?:string;
   args?:string[];
   upstreamEnv?:()=>Promise<NodeJS.ProcessEnv>;
   startupTimeoutMs?:number;
+  captureArchive?:boolean;
   terminateTimeoutMs?:number;
   killTimeoutMs?:number;
   maxReadyBytes?:number;
@@ -50,7 +54,7 @@ export interface NetworkWorkerOptions {
   onCleanupFailure?:(worker:NetworkWorker,error:unknown)=>void|Promise<void>;
   onClosed?:(worker:NetworkWorker)=>void|Promise<void>;
 }
-const WorkerRecord=z.object({id:z.string().regex(/^[a-zA-Z0-9_.-]+$/),ownerPid:z.number().int().positive(),ownerHost:z.string(),deviceId:z.string().optional(),state:z.enum(['starting','running','closed']),token:z.string().regex(/^[a-f0-9]{64}$/),process:z.string(),info:z.object({proxy:z.string(),admin:z.string(),ca:z.string(),workerId:z.string()}).optional(),closeProof:z.string().optional()}).strict();
+const WorkerRecord=z.object({id:z.string().regex(/^[a-zA-Z0-9_.-]+$/),ownerPid:z.number().int().positive(),ownerHost:z.string(),ownerMachineId:z.string().regex(/^[a-f0-9]{64}$/),deviceId:z.string().optional(),state:z.enum(['starting','running','closed']),token:z.string().regex(/^[a-f0-9]{64}$/),process:z.string(),info:z.object({proxy:z.string(),admin:z.string(),ca:z.string(),workerId:z.string()}).optional(),closeProof:z.string().optional()}).strict();
 type WorkerRecord=z.infer<typeof WorkerRecord>;
 const tokenHash=(token:string)=>createHash('sha256').update(token).digest('hex');
 const workerInfo=(value:unknown,workerId:string):WorkerInfo=>{
@@ -79,6 +83,8 @@ export class NetworkWorker {
   private record?:WorkerRecord;
   info?:WorkerInfo;
   constructor(readonly store:Store,readonly runId?:string,private options:NetworkWorkerOptions={}){this.id='network_'+randomBytes(16).toString('hex');}
+  /** Internal infrastructure capability; callers must never publish this value. */
+  privateCapability(){return this.token;}
   start():Promise<WorkerInfo>{
     if(this.record?.state==='closed')return Promise.reject(new Error('Network workers are single-use; create a new owner for another operation'));
     if(this.stopping)return Promise.reject(new Error('Network worker shutdown is still in progress'));
@@ -88,21 +94,23 @@ export class NetworkWorker {
     void starting.then(()=>{if(this.starting===starting)this.starting=undefined;},()=>{if(this.starting===starting)this.starting=undefined;});return starting;
   }
   private async launch(generation:number){
-    const binary=this.options.binary??networkBinary(),args=this.options.args??['--data',this.store.file('network'),...(this.options.proxy?['--proxy',`${this.options.proxy.host}:${this.options.proxy.port}`,...(this.options.proxy.allowedClients??[]).flatMap(client=>['--proxy-client',client])]:[]),...(this.runId?['--archive',this.store.file('artifacts',this.runId,'network')]:[])];
+    const proxy=this.options.proxy,host=proxy?.host==='auto'?'0.0.0.0':proxy?.host;
+    if(proxy?.host==='auto')await automaticProxyAddress(proxy.port,proxy.interface);
+    const binary=this.options.binary??networkBinary(),args=this.options.args??['--data',this.store.file('network'),...(proxy?['--proxy',`${host}:${proxy.port}`,...(proxy.allowedClients??[]).flatMap(client=>['--proxy-client',client]),...(proxy.localClients||proxy.host==='auto'&&Boolean(proxy.allowedClients?.length)?['--proxy-local-clients']:[])]:[]),...(this.runId&&this.options.captureArchive!==false?['--archive',this.store.file('artifacts',this.runId,'network')]:[])];
     const upstreamEnv=await(this.options.upstreamEnv??macSystemProxyEnv)();
     if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled before spawn');
     await mkdir(this.store.file('network-workers'),{recursive:true,mode:0o700});
-    const record:WorkerRecord={id:this.id,ownerPid:process.pid,ownerHost:hostname(),deviceId:this.options.deviceId,state:'starting',token:this.token,process:this.id+'_network'};
+    const record:WorkerRecord={id:this.id,ownerPid:process.pid,ownerHost:hostname(),ownerMachineId:await localMachineIdentity(),deviceId:this.options.deviceId,state:'starting',token:this.token,process:this.id+'_network'};
     this.record=record;await this.store.put('network-workers',this.id,record);
     if(generation!==this.generation||this.stopping){await this.saveClosed('cancelled-before-spawn');throw new Error('Network worker startup cancelled before spawn');}
     let ready:Promise<WorkerInfo>|undefined;
     try{
-      const native=await OwnedNativeProcess.start(binary,args,{env:{...process.env,...upstreamEnv,VELA_NETWORK_TOKEN:this.token,VELA_PROXY_TOKEN:this.options.proxy?.token??'',VELA_NETWORK_WORKER_ID:this.id,VELA_NETWORK_OWNER_PID:String(process.pid),VELA_NETWORK_LIFECYCLE:this.store.file('network-workers',this.id+'.json'),VELA_NETWORK_PARENT_PIPE:'1'},stdio:['pipe','pipe','pipe']},{store:this.store,sessionId:this.id,deviceId:this.options.deviceId,retainProcess:async(_reference,cleanup)=>{this.processCleanup=cleanup;if(generation!==this.generation||this.stopping)await cleanup();}},'network',child=>{child.stdin?.on('error',()=>{});child.stderr?.resume();ready=this.readiness(child);void ready.catch(()=>{});},args,this.options.spawn);
+      const native=await OwnedNativeProcess.start(binary,args,{env:{...process.env,...upstreamEnv,VILOX_NETWORK_TOKEN:this.token,VILOX_PROXY_TOKEN:this.options.proxy?.token??'',VILOX_NETWORK_WORKER_ID:this.id,VILOX_NETWORK_OWNER_PID:String(process.pid),VILOX_NETWORK_LIFECYCLE:this.store.file('network-workers',this.id+'.json'),VILOX_NETWORK_PARENT_PIPE:'1'},stdio:['pipe','pipe','pipe']},{store:this.store,sessionId:this.id,deviceId:this.options.deviceId,retainProcess:async(_reference,cleanup)=>{this.processCleanup=cleanup;if(generation!==this.generation||this.stopping)await cleanup();}},'network',child=>{child.stdin?.on('error',()=>{});child.stderr?.resume();ready=this.readiness(child);void ready.catch(()=>{});},args,this.options.spawn);
       this.native=native;
       if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled before readiness');
       const info=await ready!;
       if(!this.options.proxy&&!/^(?:127\.0\.0\.1|\[::1\]):/.test(info.proxy))throw new Error('An external proxy address was not requested');
-      if(this.options.proxy&&info.proxy!==`${this.options.proxy.host}:${this.options.proxy.port}`)throw new Error('Network worker bound a different proxy route');
+      if(proxy&&info.proxy!==`${host}:${proxy.port}`)throw new Error('Network worker bound a different proxy route');
       if(generation!==this.generation||this.stopping)throw new Error('Network worker startup cancelled during readiness');
       record.info=info;record.state='running';await this.store.put('network-workers',this.id,record);this.info=info;return info;
     }catch(error){
@@ -151,15 +159,31 @@ export class NetworkWorker {
   }
   activate(scenario:Scenario,profileId:string,schemaPath?:string,expectedSchemaHash?:string){validateScenario(scenario);return this.configure(profileId,schemaPath,{id:scenario.id,rules:scenario.rules,strictHosts:scenario.strictHosts},expectedSchemaHash);}
   capture(profileId:string,schemaPath?:string,expectedSchemaHash?:string){return this.configure(profileId,schemaPath,{id:this.runId??'capture',rules:[],strictHosts:[]},expectedSchemaHash);}
+  async activateForClient(clientIp:string,scenario:Scenario,profileId:string){validateScenario(scenario);await this.start();return this.call<ActivationReceipt>('/activate?client='+encodeURIComponent(clientIp),{id:scenario.id,profileId,rules:scenario.rules,strictHosts:scenario.strictHosts});}
+  async prepareScenarios(scenarios:readonly Scenario[],profileId:string,signal?:AbortSignal){
+    await this.start();
+    for(const scenario of scenarios){signal?.throwIfAborted();validateScenario(scenario);const ack=await this.call<{scenarioId:string}>('/prepare',{id:scenario.id,profileId,rules:scenario.rules,strictHosts:scenario.strictHosts},signal);if(ack.scenarioId!==scenario.id)throw new Error('Prepared Mock identity differs from its acknowledgement');}
+  }
+  activatePreparedForClient(clientIp:string,scenarioId:string){return this.call<ActivationReceipt>('/activate/prepared',{client:clientIp,scenarioId});}
+  setRulesEnabled(rules:{ruleId:string;enabled:boolean}[],clientIp?:string){return this.call('/rules',{rules,...(clientIp?{client:clientIp}:{})});}
+  history(clientIp?:string){return this.call<Pick<NetworkObservation,'flows'|'inflight'|'interceptionFailures'|'archiveError'|'captureGeneration'>&{scope:'retained-history';historyArchiveError?:string}>('/flows/history'+(clientIp?'?client='+encodeURIComponent(clientIp):''));}
   flows(clientIp?:string){return this.call<NetworkObservation&{scenarioId:string}>('/flows'+(clientIp?'?client='+encodeURIComponent(clientIp):''));}
   snapshot(clientIp?:string){return this.call<NetworkObservation&{scenarioId:string;observedRequestsComplete:boolean}>('/flows/full'+(clientIp?'?client='+encodeURIComponent(clientIp):''));}
   scope(clientIp:string,scenarioId:string){return this.call<{client:string;scenarioId:string}>('/scope',{client:clientIp,scenarioId});}
+  /** Wildcard binding survives DHCP changes; the phone destination is read anew. */
+  async connectionProxy(clientIp?:string){
+    if(!this.info||this.stopping)throw new Error('Network worker is not running');
+    const route=this.options.proxy,generation=this.generation;
+    const address=route&&(route.host==='auto'||route.host==='0.0.0.0')?await automaticProxyAddress(route.port,route.interface,clientIp):this.info.proxy;
+    if(!this.info||this.stopping||generation!==this.generation)throw new Error('Network worker closed during address discovery');
+    return address;
+  }
 
   /** No disk PID is signalled. Shutdown uses the original private bearer and worker identity. */
   static async restoreAbandoned(store:Store,id:string,ownerPid:number,deviceId?:string){
     let raw:unknown;try{raw=await store.get('network-workers',id);}catch(error:any){if(error.code==='ENOENT')return true;throw error;}
     const record=WorkerRecord.parse(raw);
-    if(record.id!==id||record.ownerPid!==ownerPid||record.ownerHost!==hostname()||record.deviceId!==deviceId||!processExited(ownerPid)||record.process!==id+'_network')throw new Error('Network recovery ownership differs or owner is still live');
+    if(record.id!==id||record.ownerPid!==ownerPid||record.ownerMachineId!==await localMachineIdentity()||record.deviceId!==deviceId||!processExited(ownerPid)||record.process!==id+'_network')throw new Error('Network recovery ownership differs or owner is still live');
     if(record.state==='closed')return true;
     let rawNative:unknown;try{rawNative=await store.get('native-processes',record.process);}catch(error:any){if(error.code==='ENOENT'){await store.put('network-workers',id,{...record,state:'closed',closeProof:'no-native-spawn-intent'});return true;}throw error;}
     const native=z.object({id:z.literal(record.process),sessionId:z.literal(id),deviceId:z.string().optional(),ownerPid:z.literal(ownerPid),state:z.enum(['starting','running','closed']),pid:z.number().int().positive().optional()}).passthrough().parse(rawNative);

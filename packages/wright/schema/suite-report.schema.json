@@ -8,14 +8,14 @@
     },
     "schemaVersion": {
       "type": "string",
-      "const": "vela-suite-report-1"
+      "const": "vilox-suite-report-1"
     },
     "runner": {
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
-          "const": "vela"
+          "const": "vilox"
         },
         "version": {
           "type": "string"
@@ -451,6 +451,6 @@
       ]
     }
   },
-  "$id": "https://vela.invalid/schema/suite-report",
-  "title": "Vela suite report"
+  "$id": "https://vilox.invalid/schema/suite-report",
+  "title": "Vilox suite-report"
 }

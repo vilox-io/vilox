@@ -1,5 +1,5 @@
-import {BilibiliProfile,baselineFromFlow,importLocalBapis,listAdFixtures,readAdFixture,readBaseline,createPlacementScenario,createSplashScenario} from '@vela/profile-bilibili';
-import {ScenarioSchema,validateScenario,type Project,type Scenario} from '@vela/wright';
+import {BilibiliProfile,baselineFromFlow,importLocalBapis,listAdFixtures,readAdFixture,readBaseline,createPlacementScenario,createSplashScenario} from '@vilox/profile-bilibili';
+import {ScenarioSchema,validateScenario,type Project,type Scenario} from '@vilox/wright';
 import {z} from 'zod';
 import type {ProductProfilePlugin} from './profiles.js';
 import type {Store} from './store.js';

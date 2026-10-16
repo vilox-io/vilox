@@ -126,9 +126,9 @@ func TestExportDescriptorRemainsUsableWithoutSource(t *testing.T) {
 		t.Fatal("descriptor identity changed after export")
 	}
 	for _, request := range []bool{true, false} {
-		input := json.RawMessage(`{"payload":{"@type":"type.googleapis.com/example.Detail","name":"Vela"}}`)
+		input := json.RawMessage(`{"payload":{"@type":"type.googleapis.com/example.Detail","name":"Vilox"}}`)
 		if request {
-			input = json.RawMessage(`{"input":{"name":"Vela"}}`)
+			input = json.RawMessage(`{"input":{"name":"Vilox"}}`)
 		}
 		encoded, err := frozen.Encode("/example.Probe/Get", input, request)
 		if err != nil {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {setTimeout as pause} from 'node:timers/promises';
-import {DeviceSession,type Driver,type DeviceLeaseStore} from '@vela/device/integration';
+import {DeviceSession,type Driver,type DeviceLeaseStore} from '@vilox/device/integration';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -54,7 +54,7 @@ await test('an aborted queued frame request never starts another capture or retu
 await test('stream disconnect invalidates retained pixels and fails the reader without reconnecting',async()=>{
  let stream!:ReadableStreamDefaultController<Uint8Array>,requests=0;
  const body=new ReadableStream<Uint8Array>({start(controller){stream=controller;}});
- const source=new MjpegFrameSource('ios-fixture','http://127.0.0.1:9100','test-only-token',{fetch:async(_url,init)=>{assert.equal(new Headers(init?.headers).get('X-Vela-Token'),'test-only-token');requests++;return new Response(body,{headers:{'content-type':'multipart/x-mixed-replace'}});}});
+ const source=new MjpegFrameSource('ios-fixture','http://127.0.0.1:9100','test-only-token',{fetch:async(_url,init)=>{assert.equal(new Headers(init?.headers).get('X-Vilox-Token'),'test-only-token');requests++;return new Response(body,{headers:{'content-type':'multipart/x-mixed-replace'}});}});
  try{
   const first=source.next();stream.enqueue(Buffer.from('--Frame\r\nContent-Length: 5\r\n\r\n','ascii'));stream.enqueue(Buffer.from([255,216,1,255,217]));await first;
   const next=source.next({afterSequence:1,timeoutMs:200});const rejected=assert.rejects(next,/stream.*(ended|disconnect|failed)/i);stream.close();await rejected;
@@ -71,10 +71,10 @@ await test('cancelling a temporal window closes its stream without returning par
 
 await test('WDA rejects products without the authenticated stream contract before starting native processes',async()=>{
  const {startWda,wdaAvailable}=await import('../../packages/device/dist/ios-wda.js');
- const root=await mkdtemp(path.join(os.tmpdir(),'vela-wda-contract-')),previous=process.env.VELA_IOS_WDA_ROOT;
+ const root=await mkdtemp(path.join(os.tmpdir(),'vilox-wda-contract-')),previous=process.env.VILOX_IOS_WDA_ROOT;
  try{
-  await mkdir(path.join(root,'simulator'));await writeFile(path.join(root,'simulator','manifest.json'),JSON.stringify({backend:'vela-vendored-wda',kind:'simulator',xctestrun:'old.xctestrun'}));
-  process.env.VELA_IOS_WDA_ROOT=root;
+  await mkdir(path.join(root,'simulator'));await writeFile(path.join(root,'simulator','manifest.json'),JSON.stringify({backend:'vilox-vendored-wda',kind:'simulator',xctestrun:'old.xctestrun'}));
+  process.env.VILOX_IOS_WDA_ROOT=root;
   assert.equal(await wdaAvailable('simulator'),false);await assert.rejects(startWda({...device,platform:'ios'}),/Rebuild.*authenticated/);
- }finally{if(previous===undefined)delete process.env.VELA_IOS_WDA_ROOT;else process.env.VELA_IOS_WDA_ROOT=previous;await rm(root,{recursive:true,force:true});}
+ }finally{if(previous===undefined)delete process.env.VILOX_IOS_WDA_ROOT;else process.env.VILOX_IOS_WDA_ROOT=previous;await rm(root,{recursive:true,force:true});}
 });

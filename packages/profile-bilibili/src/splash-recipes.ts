@@ -1,8 +1,8 @@
 import {randomUUID} from 'node:crypto';
-import {RuleSchema,type MockRule,type Patch} from '@vela/wright';
-import {createScenarioWithPatcher,patchValue} from '@vela/wright';
-import {digest} from '@vela/wright';
-import {parseExactJSON} from '@vela/wright';
+import {RuleSchema,type MockRule,type Patch} from '@vilox/wright';
+import {createScenarioWithPatcher,patchValue} from '@vilox/wright';
+import {digest} from '@vilox/wright';
+import {parseExactJSON} from '@vilox/wright';
 import {bilibiliPatchValue} from './patches.js';
 export const splashRecipeContract={placements:['splash','topview'],platform:'android',endpoints:['/x/v2/splash/list','/x/v2/splash/show'],scope:'paired preload image/video order and show strategy; cache, asset completion and frequency state need device evidence',queryKeys:['width','height'],timeUnit:'epoch-seconds',orderTypes:{splash:[0,1],topview:[4]},supportedCardTypes:[14,39]} as const;
 const object=(v:unknown):v is Record<string,any>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -17,7 +17,7 @@ export function createSplashScenario(input:{projectId:string;platform:string;pla
  const order=patchValue(input.fixtureItem,input.variantPatches??[]);
  if(!object(order)||(input.placementId==='topview'?order.type!==4:![0,1].includes(order.type))||![14,39].includes(order.card_type))throw Error('Recipe supports explicit normal/TopView preload image or video orders only');
  if(order.card_type===14&&(!order.thumb||!order.hash)||order.card_type===39&&(!order.video_url||!order.video_hash))throw Error('Fixture must identify its actual asset URL and hash; no invented media defaults');
- const marker=input.marker??`vela-${randomUUID()}`;if(!/^vela-[a-zA-Z0-9-]{8,80}$/.test(marker))throw Error('Invalid test marker');
+ const marker=input.marker??`vilox-${randomUUID()}`;if(!/^vilox-[a-zA-Z0-9-]{8,80}$/.test(marker))throw Error('Invalid test marker');
  order.id=parseExactJSON(input.testOrderId,false);order.begin_time=input.window.start;order.end_time=input.window.end;order.ad_cb=marker;order.request_id=marker;
  const strategy={id:order.id,stime:input.window.start,etime:input.window.end,ad_cb:marker};
  const baselines=[RuleSchema.parse(input.listBaseline),RuleSchema.parse(input.showBaseline)],queries=[input.listQuery,input.showQuery];

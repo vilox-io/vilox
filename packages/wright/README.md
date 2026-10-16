@@ -1,24 +1,24 @@
-# `@vela/wright`
+# `@vilox/wright`
 
-VelaWright 是 Vela 唯一的智能测试引擎。它负责：
+ViloxWright 是 Vilox 唯一的智能测试引擎。它负责：
 
 - 向测试作者提供 `test`、fixtures、hooks、Locator、auto-wait 与 `expect`；
 - 通过 Inspector/codegen 将临时 `elementId` 转成稳定 Locator 代码；
 - 从明确用例或 `PlanningModel` 生成 `TestPlan`；
 - 用 `ExplorationModel` 在预算内探索设备；
 - 将人工确认的检查和干净轨迹冻结为确定性计划；
-- 通过 `@vela/device` 执行语义动作；
+- 通过 `@vilox/device` 执行语义动作；
 - 汇总设备与网络证据，生成 verdict 和回归报告。
 
 动作模型可以选择允许的下一步，`done` 不能作为测试通过依据。显式 `agent.check` 可调用独立上下文的视觉复核；业务协议断言仍由确定性规则判定。探索和确定性运行复用同一个 `CaseExecutor`，动作结果未知时不会重放。
 
-普通测试项目只导入 `@vela/wright`，不需要单独导入 Device 或选择 Profile。
+普通测试项目只导入 `@vilox/wright`，不需要单独导入 Device 或选择 Profile。
 公开集成端口包括 `ArtifactStore`、`DeviceAllocator`、`TrafficProvider`、
 `PlanningModel`、`ExplorationModel`、`ObservationReviewer`、`ObservationQuerier`、`TimelineQuerier` 和 `TestProfile`。Wright 不依赖 SQLite、
 Electron、具体模型供应商或业务 App。
 
 ```ts
-const list = screen.getByTestId('vela-pane-left');
+const list = screen.getByTestId('vilox-pane-left');
 const row = list.getByText('Repeated row 20');
 await row.scrollIntoViewIfNeeded({timeoutMs: 60000, maxSwipes: 12});
 await expect(row).toBeVisible();
@@ -29,20 +29,20 @@ await expect(row).toBeVisible();
 `count()`、`all()` 和 `allTextContents()` 读取当前观察中的匹配集合，不代表整个懒加载列表的总数。精确数量断言和不存在断言仍要求足够的采集完整性。`check()`、`uncheck()` 和 `setChecked(boolean)` 要求原生可勾选状态；已达目标时不点击，否则只派发一次 tap 后核对状态，失败不再次切换。`device.background(ms)` 将当前 App 放到后台后恢复，并核对前台 App。
 
 ```sh
-npm run build -w @vela/wright
-npm run check -w @vela/wright
+npm run build -w @vilox/wright
+npm run check -w @vilox/wright
 ```
 
 代码测试在运行期执行，不在列举/收集时预运行。hooks 在每次尝试内执行，动作和断言通过宿主的同一 CaseExecutor 完成。测试代码运行在有界 Node 子进程中；这不是不可信代码沙箱。
 
-`vela status` / `workspace.state.activeOperations` 返回 `{id, kind}`，kind 为 run、suite 或 exploration。`vela cancel OPERATION_ID` 取消对应任务；取消 suite 同时停止排队目标和重试。系统等在途原生调用结束后才清理设备。
+`vilox status` / `workspace.state.activeOperations` 返回 `{id, kind}`，kind 为 run、suite 或 exploration。`vilox cancel OPERATION_ID` 取消对应任务；取消 suite 同时停止排队目标和重试。系统等在途原生调用结束后才清理设备。
 
-`vela status` 的 `pendingCleanup` 是当前进程可重试的清理，`pendingRecovery.devices` 是进程退出后保留的设备归属；使用其中的 `id` 执行 `vela cleanup ID`。恢复会核对遗留代理和持久资源清单，只有返回 `released:true` 才能复用设备。`released:false` 会给出 `unresolved`；不会自动续跑旧用例或清除未知状态。原生 Driver、录像或子进程未确认关闭时仍阻止新测试。
+`vilox status` 的 `pendingCleanup` 是当前进程可重试的清理，`pendingRecovery.devices` 是进程退出后保留的设备归属；使用其中的 `id` 执行 `vilox cleanup ID`。恢复会核对遗留代理和持久资源清单，只有返回 `released:true` 才能复用设备。`released:false` 会给出 `unresolved`；不会自动续跑旧用例或清除未知状态。原生 Driver、录像或子进程未确认关闭时仍阻止新测试。
 
 ### 测试资源生命周期
 
 ```ts
-import {test as base, expect} from '@vela/wright';
+import {test as base, expect} from '@vilox/wright';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -51,7 +51,7 @@ const test = base.extend<{scratchDir: string}>({
   scratchDir: {
     deps: [],
     async setup({}, use) {
-      const directory = await mkdtemp(path.join(tmpdir(), 'vela-test-'));
+      const directory = await mkdtemp(path.join(tmpdir(), 'vilox-test-'));
       try { await use(directory); }
       finally { await rm(directory, {recursive: true, force: true}); }
     },
@@ -82,6 +82,26 @@ describe('有状态流程', {mode: 'serial', retries: 1, timeoutMs: 120000}, () 
 
 报告分别记录设备 `cleanup` 与用户代码 `codeCleanup`。代码清理失败或未知时停止后续用例，且不重试；可确认清理完整的断言失败才可重试，重试会重新建立 fixture，并重新执行受失败依赖阻塞的用例。
 
+### 显式观察会话
+
+`screen.snapshot()` 在一次声明中采集原生树和图像，并让多个 OCR 配置读取同一原始帧。同一调用内重复配置只识别一次；下一次调用始终重新采集。既有分散的 Locator/OCR 调用不会自动合并。
+
+```ts
+const snapshot = await screen.snapshot({
+  request: {tree: {scope: 'app', completeness: 'complete'}, image: 'screen'},
+  screenText: [{
+    provider: 'apple-vision', languages: ['en-US'], recognitionLevel: 'accurate',
+    revision: 3, languageCorrection: false, minimumTextHeight: 0,
+  }],
+});
+const nodes = snapshot.observation.elements;
+const lines = snapshot.screenText[0]?.result.lines;
+```
+
+`request` 沿用 ObservationRequest：树范围可为 active-window/app/all-windows/subtree，子树须给 rootId；图像可为 none/context/screen/aligned。至少声明树或图像。OCR 最多四份配置，须显式请求 screen/aligned；context-only 参考图不能用于 OCR。当前 OCR 仍要求 macOS Apple Vision 与实测 Android 旋转，iOS/Harmony 可采不含 OCR 的快照；没有新增感知 provider。
+
+返回值保留原生 coverage、图像 hash、每份识别的 capture/config 身份和证据事件，以及 acquisitions/recognitions/reusedConfigs、分项耗时。`captured` 表示本次采集请求满足，`partial` 保留覆盖不足或识别失败，二者均不是业务 verdict。screen 图像独立于树，不声称原子对齐；aligned 才沿用图树一致性要求。快照是只读历史证据，不签发输入目标，也不解除 unknown 或 cleanup 屏障；动作与断言继续使用原有新鲜观察。预算包含收据校验和最终存证，取消等待已接纳 provider 结算后再结束。内层 timings 不包含宿主最终组合附件及事件写入，不能代替完整操作墙钟。
+
 ### 智能观察与检查
 
 ```ts
@@ -96,7 +116,7 @@ base('打开详情并检查布局', async ({agent, screen}) => {
 
 树节点数量、文本长度和总量截断均显式标记；截图作为图像输入发送。无复核能力、截图缺失或因秘密输入禁止截图、观察身份不符、模型超时/输出错误时均为 inconclusive。Product 层接通 OpenAI Responses、OpenAI 兼容 Chat、Anthropic Messages 和 Gemini generateContent；本地协议测试不证明真实模型准确率。
 
-`agent.query(instruction, schema)` 从一次新鲜观察提取结构化数据，不执行动作也不产生 verdict。`schema` 是 Zod schema；Wright 只把其 JSON Schema 投影发给 insight 模型，返回值回到代码子进程后仍由原始 Zod schema 解析。查询只收到当前截图、语义元素、App/平台和指令，没有 actor 历史、网络状态或更早画面。`z` 可直接从 `@vela/wright` 导入。测试仍需用明确断言决定结果。
+`agent.query(instruction, schema)` 从一次新鲜观察提取结构化数据，不执行动作也不产生 verdict。`schema` 是 Zod schema；Wright 只把其 JSON Schema 投影发给 insight 模型，返回值回到代码子进程后仍由原始 Zod schema 解析。查询只收到当前截图、语义元素、App/平台和指令，没有 actor 历史、网络状态或更早画面。`z` 可直接从 `@vilox/wright` 导入。测试仍需用明确断言决定结果。
 
 `agent.watch(instruction, schema, {durationMs, intervalMs, maxFrames})` 对一个有界时间窗口做结构化观察。Android 和 HarmonyOS 使用可信截图采样，iOS 使用本地 WDA MJPEG 新鲜帧流；事件会记录实际来源、源内单调序号、主机收帧时间、图像 hash 和采样间隔。重复像素只向模型发送一次图片，但保留每个采样点；最终语义树在窗口结束后另行采集。开始/结束 App 身份相同只用于括住窗口，不能证明所有中间帧都属于目标 App。该 API 同样没有动作权限且不产生 verdict，返回值会在代码 Worker 内再次用原始 Zod schema 校验。
 
@@ -114,7 +134,46 @@ await expect(screen.getByText('Ready')).toBeVisible();
 
 `agent.waitFor(expectation, {timeoutMs, intervalMs})` 在预算内反复获取新 observation，并让 reviewer 独立复核同一预声明期望。它只在一次复核返回 passed 时结束；到期保留最后一次 failed 或 inconclusive 结果和对应 observation，不使用 actor 历史，也不重复设备动作。
 
+计划模式的 `after_step` 检查是后续步骤的前提：同一步的整组检查全部评估并记录，任一结果不是 `passed` 就停止该用例的后续步骤。报告按定义顺序保留已评估结果，并将未到达检查标为 `blocked`，附上阻断的检查身份。代码模式仍由显式硬断言或 `soft` 选项决定是否继续。
+
+有时最后一次网络或界面采集会耗尽断言预算。此时最终结果仍是 `inconclusive`；先前有效样本的诊断、实际值及证据保留，采集超时另记在 `assertion_samples` 的原因和错误码中。迟到证据不能通过，也不会延长原预算。
+
 ### 输入、预算与诊断
+
+屏幕文字使用独立 OCR 证据，配置与文字匹配条件必须明确：
+
+```ts
+const config = {
+  provider: 'apple-vision' as const, languages: ['en-US'],
+  recognitionLevel: 'accurate' as const, revision: 3,
+  languageCorrection: false, minimumTextHeight: 0,
+};
+const text = screen.text(
+  {text: 'Continue', match: 'exact', minConfidence: 0.9}, {config},
+);
+const result = await text.read();
+await text.present({timeoutMs: 3000, pollIntervalMs: 200});
+await text.tap();
+```
+
+`present({timeoutMs, pollIntervalMs})` 是正向断言：首次采屏立即识别，未命中才按间隔读取新帧，命中立即返回。无 timeout 或 timeout 为 0 时只读取一次，不固定睡眠。原预算涵盖采集、OCR、原生进程清理、证据写盘与最终审核；迟到匹配不能通过。计划模式连续的即时同配置 `screen_text_present` 检查共享一个 capture/result，动作或配置变化后不复用。
+
+多文字条件同用一份新鲜屏幕证据，不在多次页面采集中拼凑结果：
+
+```ts
+import {expect} from '@vilox/wright';
+const evidence = await screen.texts([
+  {text: 'Continue', match: 'exact', minConfidence: 0.9},
+  {text: 'Welcome', match: 'contains', minConfidence: 0.9},
+], {config}).waitFor({timeoutMs: 3000, pollIntervalMs: 200});
+await expect(evidence.status).toBe('matched');
+```
+
+`.read()` 为一次采集，`.waitFor()` 为有界只读等待，二者返回证据而不会自行添加业务断言，须检查 `status` 或使用 `.present()`。结果保留每次 capture 身份、同帧匹配的 line IDs、原预算和阶段耗时；超过 64 次时摘要保留最后 64 次，其余证据仍由执行宿主保存。Provider 失败或清理未证实立即停止，不自动重试输入。查询只支持正向可见文字；零候选不是 absence/count/image-ready 证明。
+
+`locate()` 返回本次执行颁发的单次目标；输入前核对新画面的完整目标区域。歧义、截断、旧画面或已消费目标拒绝输入；`fill()` 还需要包含整个文字框的唯一原生可读输入框。OCR 不补全原生树，不证明页面为空，秘密输入后禁用。当前要求 macOS Apple Vision 主机与实测 Android capture；iOS/Harmony OCR 尚未开放。
+
+原生 tap/fill 可显式声明 `ocrFallback: {config, query, nativeTimeoutMs}`。优先解析原生 Locator，未找到才读取 OCR；Agent OCR 工具须设置 cache off。带 Scenario 的 suite 在预约设备前自动完成离线 Mock 准入，准入收据与实际运行期激活、命中和断言分开保存。
 
 配置 `inputs: ['fixtures/data.json', 'helpers/lazy.mjs']` 声明运行期加载的文件；未声明的 lazy 模块会被拒绝，inputs 当前是文件路径列表，不解释 glob。收集后改 helper、配置或声明输入会使执行失败，而不是运行新代码。
 
@@ -145,8 +204,8 @@ target 可显式配置 `environment`（例如 Android 的 `{appearance:'dark', f
 
 ```ts
 test('带证据的流程', async ({screen, testInfo}) => {
-  await test.step('提交', async () => { await screen.getByTestId('vela-input').fill('Vela'); await screen.getByTestId('vela-submit').tap(); });
-  await expect(screen.getByTestId('vela-submitted')).toHaveText('Submitted: Vela');
+  await test.step('提交', async () => { await screen.getByTestId('vilox-input').fill('Vilox'); await screen.getByTestId('vilox-submit').tap(); });
+  await expect(screen.getByTestId('vilox-submitted')).toHaveText('Submitted: Vilox');
   await testInfo.attach('诊断', {contentType: 'text/plain', body: 'explicit test note'});
 });
 ```
@@ -159,9 +218,9 @@ test('带证据的流程', async ({screen, testInfo}) => {
 
 小目标可以先由 actor 返回 `focus`，携带当前 observation/hash 和归一化裁剪区域。Wright 最多允许两层裁剪，保存裁剪图证据，并把下一轮相对坐标映射回原始截图；轨迹和冻结资产只记录原始截图 hash 与最终坐标。模型不能自行声明一个裁剪来自别的 frame。
 
-`vela test --agent-cache strict` 可以在不改源码的情况下强制严格回放；`fallback` 允许已知安全的过期轨迹重新规划，`off` 不读写缓存。任何未知动作结果都会停止，不允许借缓存策略重试。planned 回放仍消耗检查点复核的模型调用，不能称为零模型回放。
+`vilox test --agent-cache strict` 可以在不改源码的情况下强制严格回放；`fallback` 允许已知安全的过期轨迹重新规划，`off` 不读写缓存。任何未知动作结果都会停止，不允许借缓存策略重试。planned 回放仍消耗检查点复核的模型调用，不能称为零模型回放。
 
-缓存族索引只用于解释 exact trace 为什么未命中，不直接提供元素引用。事件会区分 `no_record`、`environment_changed`、`start_observation_changed`、记录损坏和逐动作前后指纹失效；strict 模式把原因写入阻塞错误，fallback 才重新规划。Locator 仍在新 observation 上求值并由 Driver 再验证，Vela 不用一个持久元素缓存绕过新鲜树和目标核对。
+缓存族索引只用于解释 exact trace 为什么未命中，不直接提供元素引用。事件会区分 `no_record`、`environment_changed`、`start_observation_changed`、记录损坏和逐动作前后指纹失效；strict 模式把原因写入阻塞错误，fallback 才重新规划。Locator 仍在新 observation 上求值并由 Driver 再验证，Vilox 不用一个持久元素缓存绕过新鲜树和目标核对。
 
 ### 报告与评测
 
@@ -169,7 +228,7 @@ test('带证据的流程', async ({screen, testInfo}) => {
 
 `evaluateSuite(report, manifest)` 使用 `{name, sourceHash, cases: [{id, target, expected: 'passed' | 'failed'}]}` 作为独立 ground truth。源码 hash 和用例覆盖必须完全匹配。结果包含 false pass / false failure / abstention、每用例延迟和所有尝试的模型用量；价格未提供时成本为 null。
 
-`device.execute({operation: 'apps.info', appId: 'dev.vela.demo'})` 等原生操作使用当前测试已持有的设备会话，输入不需要 deviceId；不会另开租约。修改类操作计入动作预算、使当前观察与 replay 环境失效；未知结果停止后续动作。可选操作仍受 Device 操作目录的原生能力限制。
+`device.execute({operation: 'apps.info', appId: 'dev.vilox.demo'})` 等原生操作使用当前测试已持有的设备会话，输入不需要 deviceId；不会另开租约。修改类操作计入动作预算、使当前观察与 replay 环境失效；未知结果停止后续动作。可选操作仍受 Device 操作目录的原生能力限制。
 
 ### UI 与协议共同断言
 
@@ -180,13 +239,15 @@ test('提交后 UI 与协议一致', async ({screen, network}) => {
   await screen.getByTestId('submit').tap();
   await expect(screen.getByText('Saved')).toBeVisible();
   await network.expectResponse('api.example.com/save', '/status', 'saved');
-  await network.expectRequest('api.example.com/save', '/name', 'Vela');
+  await network.expectRequest('api.example.com/save', '/name', 'Vilox');
   await network.expectCount('api.example.com/save', 1);
   await network.expectMock('save-result');
 });
 ```
 
 字段路径为 JSON Pointer；`expectCount` 可指定 equals/gte/lte，`expectMock` 要求至少指定次数。启用 `captureNetwork`，按需选择冻结 Scenario；每个 case 从 App 启动前的新基线读取流量，不能使用上一 case 的命中。Product 的三端代理接入条件见产品文档的网络路由合同；所需请求或 Mock 缺失不会被当作成功，数量为零只说明该采集窗口里没有记录，不能证明 App 的全部流量经过代理。
+
+Mock 规则的 `requestFields` 键必须是以 `/` 开头的非根 JSON Pointer，`~` 只能使用 `~0` 或 `~1` 转义。保存、导入及物化共用此校验；错误键会被拒绝，不会自动加斜杠或改写历史 Scenario。百分号按原字符保留。指针语法有效不代表 protobuf descriptor 准入通过；请求字段类型、canonical 字段名及完整响应仍由原生 Mock 准备阶段验证。
 
 ### 精确定位与视觉回归
 
@@ -219,13 +280,13 @@ const submitForm = defineAction({
   name: 'submit_demo_form', description: '填写 Demo 并提交表单', effect: 'device',
   parameters: z.object({name: z.string()}), result: z.object({submitted: z.string()}),
   call: async ({name}, {screen}) => {
-    await screen.getByTestId('vela-input').fill(name);
-    await screen.getByTestId('vela-submit').tap();
-    return {submitted: await screen.getByTestId('vela-submitted').textContent()};
+    await screen.getByTestId('vilox-input').fill(name);
+    await screen.getByTestId('vilox-submit').tap();
+    return {submitted: await screen.getByTestId('vilox-submitted').textContent()};
   },
 });
-await agent.act('调用 submit_demo_form，填写 Vela 并提交', {tools: [submitForm], cache: 'off'});
-await expect(screen.getByTestId('vela-submitted')).toHaveText('Submitted: Vela');
+await agent.act('调用 submit_demo_form，填写 Vilox 并提交', {tools: [submitForm], cache: 'off'});
+await expect(screen.getByTestId('vilox-submitted')).toHaveText('Submitted: Vilox');
 ```
 
 `openai` 使用 Responses；`openai-chat` 使用 Chat Completions，供提供该协议的 Qwen/UI-TARS 等服务使用；其他入口为 `anthropic` / `gemini`。视觉文本格式会在传输层保留 text，不强制 JSON。Qwen 的 `vision.request` 可显式声明 `jsonMode:false`、`temperature`、`qwen.thinking:{enabled,budgetTokens}`，或 Qwen 2.5 的 `qwen.highResolution:true`；不同代际参数不能混用。这些是定位适配，并不宣称实现了 Midscene 的全部专用模型 planner。
@@ -234,16 +295,21 @@ await expect(screen.getByTestId('vela-submitted')).toHaveText('Submitted: Vela')
 
 ```ts
 const page = await screen.webview({url: 'file:///android_asset/hybrid.html'});
-await page.getByLabel('Name').fill('Vela');
-await expect(page.getByTestId('web-name')).toHaveValue('Vela');
+await page.getByLabel('Name').fill('Vilox');
+await expect(page.getByTestId('web-name')).toHaveValue('Vilox');
 await page.getByRole('button', {name: 'Submit'}).click();
-await expect(page.getByTestId('web-result')).toHaveText('Submitted: Vela');
+await expect(page.getByTestId('web-result')).toHaveText('Submitted: Vilox');
 const frame = await page.frame('#frame', 'about:srcdoc');
 const shadow = await page.shadow('#shadow');
 ```
 
-同一个用例可组合三端 native Locator 和 DOM Locator/expect。支持 CSS、角色/无障碍名称、标签、文本/正则、placeholder/title/alt/test-id、作用域筛选和 first/last/nth，查询在每次读/写时重新解析。角色与名称复用 MIT dom-accessibility-api；不是自行猜测 ARIA 名称。支持状态读取、waitFor、文本列表、值、数量、可见、禁用、可编辑、选中与焦点断言。DOM 绑定所选 App 的唯一 URL、主文档 epoch 和 frame/root，支持同源 frame 与 open shadow root；点击和输入核对可见、稳定、遮挡、DOM 焦点及读回。DOM 焦点表示可见文档中的 activeElement，不代表硬件键盘路由。初次连接可等待目标暴露；导航后旧引用拒绝，使用 `screen.webview({url:newUrl})` 或同 URL 的 `page.refresh()` 明确重新绑定。只读检查可轮询，未知输入不重放，已准入修改先等待原生结算再记录结果。Android 必须由 App 暴露可调试 WebView；iOS 需要 inspectable WKWebView；Harmony 需要 API 20+ 显式 TCP 调试端口及 `VELA_HARMONY_WEBVIEW_PORT`。同一 HTML 的三端 Demo 和远程验收入口见 Workbench 的 `scripts/test-device-host.mjs`；基础作者示例在 `examples/wright/hybrid/hybrid.vela.mjs`。
+同一个用例可组合三端 native Locator 和 DOM Locator/expect。支持 CSS、角色/无障碍名称、标签、文本/正则、placeholder/title/alt/test-id、作用域筛选和 first/last/nth，查询在每次读/写时重新解析。角色与名称复用 MIT dom-accessibility-api；不是自行猜测 ARIA 名称。支持状态读取、waitFor、文本列表、值、数量、可见、禁用、可编辑、选中与焦点断言。DOM 绑定所选 App 的唯一 URL、主文档 epoch 和 frame/root，支持同源 frame 与 open shadow root；点击和输入核对可见、稳定、遮挡、DOM 焦点及读回。DOM 焦点表示可见文档中的 activeElement，不代表硬件键盘路由。初次连接可等待目标暴露；导航后旧引用拒绝，使用 `screen.webview({url:newUrl})` 或同 URL 的 `page.refresh()` 明确重新绑定。只读检查可轮询，未知输入不重放，已准入修改先等待原生结算再记录结果。Android 必须由 App 暴露可调试 WebView；iOS 需要 inspectable WKWebView；Harmony 需要 API 20+ 显式 TCP 调试端口及 `VILOX_HARMONY_WEBVIEW_PORT`。同一 HTML 的三端 Demo 和远程验收入口见 Workbench 的 `scripts/test-device-host.mjs`；基础作者示例在 `examples/wright/hybrid/hybrid.vilox.mjs`。
 
 自定义 reporter 用 `{type:'custom',module:'./reporter.mjs',options:{...}}` 注册，导出 Reporter 或 factory，提供 `onEnd`，可提供 `onTestEnd`。它读取与内置报告相同的最终尝试及完整历史，结果不可变；每轮使用新进程加载已冻结的模块和 helper，30 秒预算结束后确认进程关闭，不复用旧 ESM 缓存。
 
 原生 `Locator.fill` 的默认整体输入预算为 300000 ms，最多接受 10000 个 UTF-16 code units；`timeoutMs` 可显式选择 0–600000 ms，0 使用当前 case 的剩余预算。初次查找输入控件保留最多 5000 ms 的定位预算。iOS 以每秒 60 个键、每段最多 400 code units 输入；Android/Harmony 每段最多 4000。每段消耗动作预算并核对精确前缀，失败或超时后不会重发已经完成的输入。
+
+
+Agent steps persist a typed `agent_terminal` receipt covering completion, prerequisites, blocked models/checkpoints, decision/model/action budgets, no progress, unknown input, cancellation and deadline. A `done` receipt only completes the actor; the original independent checks and cleanup decide acceptance. Report trace guidance reads the receipt; no automatic input replay is authorized.
+
+Business requirements require unique declared case/check bindings and nonempty evidence owned by the attempt, plus a completed passing case. Duplicate/missing/foreign evidence, pending review, unknown input and failed cleanup cannot produce complete business acceptance. Successful zero-count network checks persist the evaluated network window. Temporal evidence includes declared-interval sampling and delivery quality, separately from video completeness. Device scheduling is N-device, not a two-device mode.

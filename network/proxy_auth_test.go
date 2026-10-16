@@ -17,7 +17,7 @@ func TestProxyAuthenticationRejectsBeforeCaptureAndStripsCredential(t *testing.T
 		}
 		w.WriteHeader(204)
 	}), token)
-	for _, authorization := range []string{"", "Basic malformed", "Basic " + base64.StdEncoding.EncodeToString([]byte("vela:wrong"))} {
+	for _, authorization := range []string{"", "Basic malformed", "Basic " + base64.StdEncoding.EncodeToString([]byte("vilox:wrong"))} {
 		request := httptest.NewRequest("CONNECT", "http://example.test:443", nil)
 		request.Header.Set("Proxy-Authorization", authorization)
 		response := httptest.NewRecorder()
@@ -27,7 +27,7 @@ func TestProxyAuthenticationRejectsBeforeCaptureAndStripsCredential(t *testing.T
 		}
 	}
 	request := httptest.NewRequest("GET", "http://example.test/contract", nil)
-	request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("vela:"+token)))
+	request.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("vilox:"+token)))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
 	if response.Code != 204 || calls != 1 {

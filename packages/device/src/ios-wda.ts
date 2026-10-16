@@ -1,4 +1,11 @@
+import {collectObservation,requireActionableImage,type ObservationOptions} from './observation-contract.js';
+import {pendingWdaRecovery} from './ios-recovery-inventory.js';
+import {physicalIosReadiness} from './ios-coredevice.js';
+import {savedDeviceConnections,iosTransportFlag,deviceTransport} from './device-connection.js';
+import {verifyIosConnection} from './platform-connections.js';
 import {ActionSchema} from './contracts.js';
+import {NativeActionScope} from './action-execution.js';
+import type {ActionExecutionOptions} from './driver.js';
 import {IosWebViews} from './ios-webview.js';
 import type {WebViewAction} from './webview.js';
 import {FrameSourcePool} from './frames.js';
@@ -18,20 +25,20 @@ import {resolveScroll} from './scroll.js';
 import {targetRect} from './viewport.js';
 import {gestureTarget,pinchPoints,iosKeys} from './gestures.js';
 import {IOS_TEXT_INPUT_FREQUENCY,iosTextInputTimeoutMs} from './text-input.js';
-import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError,ObservationUnavailableError,TargetChangedError,UnknownActionOutcomeError} from './errors.js';import {resolveFresh} from './target.js';import {sameTargetRegion,sameImageRegion} from './pixels.js';import {id} from './identity.js';import {iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';import {MjpegFrameSource,type DeviceFrameSource} from './frames.js';
+import type {Device,Element,Observation,Action,CaptureSink} from './contracts.js';import type {Driver} from './driver.js';import {ActionRejectedError,ObservationUnavailableError,TargetChangedError,UnknownActionOutcomeError} from './errors.js';import {resolveFresh,sharedTouchRegion} from './target.js';import {sameTargetRegion,sameImageRegion} from './pixels.js';import {id} from './identity.js';import {iosSimulatorAppIdentity,iosSimulatorRuntimeContext} from './ios-simulator.js';import {MjpegFrameSource,type DeviceFrameSource} from './frames.js';
 const exec=promisify(execFile),sleep=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 // These attributes require extra native queries and are not consumed by the adapter.
 const observationSource='/source?format=json&excluded_attributes=accessible,nativeAccessibilityElement,traits,minValue,maxValue,frame,nativeFrame,customActions';
 const fullValueSnapshotSource='xctest-paired-raw-values-v2';
 /** Simulator products ship with Device; iPhone products are signed locally for the operator. */
-export function iosWdaProducts(kind:Device['kind']){return path.join(process.env.VELA_IOS_WDA_ROOT??(kind==='physical'?path.join(os.homedir(),'.vela','ios-wda'):nativeAsset('ios-wda')),kind);}
+export function iosWdaProducts(kind:Device['kind']){return path.join(process.env.VILOX_IOS_WDA_ROOT??(kind==='physical'?path.join(os.homedir(),'.vilox','ios-wda'):nativeAsset('ios-wda')),kind);}
 function products(device:Pick<Device,'kind'>){return iosWdaProducts(device.kind);}
 function validateWdaManifest(manifest:any,kind:Device['kind']){
- if(manifest.backend!=='vela-vendored-wda'||manifest.kind!==kind||manifest.frameStream!=='authenticated-loopback-mjpeg'||manifest.snapshotSource!==fullValueSnapshotSource||typeof manifest.xctestrun!=='string'||!/^[A-Za-z0-9_.-]+\.xctestrun$/.test(manifest.xctestrun))throw new Error('Rebuild the selected Vela WDA product with authenticated loopback MJPEG and full raw-value snapshot support');
+ if(manifest.backend!=='vilox-vendored-wda'||manifest.kind!==kind||manifest.frameStream!=='authenticated-loopback-mjpeg'||manifest.snapshotSource!==fullValueSnapshotSource||typeof manifest.xctestrun!=='string'||!/^[A-Za-z0-9_.-]+\.xctestrun$/.test(manifest.xctestrun))throw new Error('Rebuild the selected Vilox WDA product with authenticated loopback MJPEG and full raw-value snapshot support');
 }
 type WdaProductFiles=Record<string,{bytes:number;sha256:string}>;
 export interface WdaNativeIdentity {
- readonly name:'vela-vendored-wda';readonly kind:Device['kind'];readonly bundleId:string;readonly upstreamCommit:string;readonly sourceDigest:string;
+ readonly name:'vilox-vendored-wda';readonly kind:Device['kind'];readonly bundleId:string;readonly upstreamCommit:string;readonly sourceDigest:string;
  readonly contentIdentity:{readonly algorithm:'sha256';readonly scope:'wda-products';readonly digest:string;readonly files:number;readonly bytes:number};
 }
 const orderedJson=(value:Record<string,unknown>)=>JSON.stringify(Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0));
@@ -93,7 +100,7 @@ export async function snapshotIosWdaProducts(root:string,work:string,kind:Device
  const runnerBundleId=(await exec('plutil',['-extract','CFBundleIdentifier','raw','-o','-',path.join(hosts[0]!,'Info.plist')])).stdout.trim();if(!/^[A-Za-z0-9_.-]+$/.test(runnerBundleId))throw Error('Invalid verified WDA runner identity');
  const verifyWork=async()=>{const current=await lstat(work,{bigint:true});if(await realpath(work)!==privateRoot||current.ino!==privateInfo.ino||current.dev!==privateInfo.dev||current.isSymbolicLink())throw Error('WDA private workspace changed during product selection');};await verifyWork();
  if(orderedJson(copied.stamps)!==orderedJson((await verifyWdaInventory(productRoot,expected)).stamps))throw Error('Private WDA snapshot changed while reading its launch configuration');
- const nativeIdentity:WdaNativeIdentity=Object.freeze({name:'vela-vendored-wda',kind,bundleId:runnerBundleId,upstreamCommit:manifest.upstreamCommit,sourceDigest:sha256(orderedJson(sources)),contentIdentity:Object.freeze({algorithm:'sha256',scope:'wda-products',digest:sha256(orderedJson(copied.files)),files:Object.keys(copied.files).length,bytes:Object.values(copied.files).reduce((sum,file)=>sum+file.bytes,0)})});
+ const nativeIdentity:WdaNativeIdentity=Object.freeze({name:'vilox-vendored-wda',kind,bundleId:runnerBundleId,upstreamCommit:manifest.upstreamCommit,sourceDigest:sha256(orderedJson(sources)),contentIdentity:Object.freeze({algorithm:'sha256',scope:'wda-products',digest:sha256(orderedJson(copied.files)),files:Object.keys(copied.files).length,bytes:Object.values(copied.files).reduce((sum,file)=>sum+file.bytes,0)})});
  return{productRoot,config,runnerBundleId,nativeIdentity,verify:async()=>{await verifyWork();const result=await verifyWdaInventory(productRoot,expected);await verifyWork();return result;}};
 }
 export async function wdaAvailable(kind:Device['kind']){try{const root=products({kind}),m=JSON.parse(await readFile(path.join(root,'manifest.json'),'utf8'));validateWdaManifest(m,kind);await access(path.join(root,'Products',m.xctestrun));return true;}catch{return false;}}
@@ -113,7 +120,7 @@ export async function resolvePhysicalIos(data:any,available:boolean,details:(id:
  return devices;
 }
 async function physicalIosDetails(id:string){
- const directory=await mkdtemp(path.join(os.tmpdir(),'vela-ios-discovery-')),file=path.join(directory,'details.json');
+ const directory=await mkdtemp(path.join(os.tmpdir(),'vilox-ios-discovery-')),file=path.join(directory,'details.json');
  try{
   // Details emits human-readable progress on stdout even with JSON output enabled.
   await exec('xcrun',['devicectl','device','info','details','--device',id,'--json-output',file],{timeout:10000,maxBuffer:4*1024*1024});
@@ -122,7 +129,7 @@ async function physicalIosDetails(id:string){
 }
 async function physicalIosAppIdentity(id:string,appId:string){
  if(!/^[A-Za-z0-9_.-]+$/.test(appId))throw Error('Invalid bundle ID');
- const directory=await mkdtemp(path.join(os.tmpdir(),'vela-ios-apps-')),file=path.join(directory,'apps.json');
+ const directory=await mkdtemp(path.join(os.tmpdir(),'vilox-ios-apps-')),file=path.join(directory,'apps.json');
  try{
   await exec('xcrun',['devicectl','device','info','apps','--device',id,'--json-output',file],{timeout:20000,maxBuffer:4*1024*1024});
   const data=JSON.parse(await readFile(file,'utf8')),apps=data?.result?.apps;
@@ -132,7 +139,15 @@ async function physicalIosAppIdentity(id:string,appId:string){
   return{appId,bundleIdentifier:app.bundleIdentifier??app.applicationIdentifier,version:app.version??app.shortVersionString,buildVersion:app.buildVersion??app.bundleVersion,url:app.url,source:'coredevice-installed-app'};
  }finally{await rm(directory,{recursive:true,force:true});}
 }
-export async function discoverPhysicalIos(){const data=JSON.parse((await exec('xcrun',['devicectl','list','devices','--json-output','-'],{timeout:15000,maxBuffer:4*1024*1024})).stdout);let available=await wdaAvailable('physical');try{await exec('iproxy',['--version'],{timeout:2000});}catch{available=false;}return resolvePhysicalIos(data,available,physicalIosDetails);}
+export async function discoverPhysicalIos(options:{inventoryOnly?:boolean;deviceId?:string;deadline?:number}={}){
+ const timeout=(maximum:number)=>{const remaining=options.deadline===undefined?maximum:Math.min(maximum,options.deadline-Date.now());if(remaining<=0)throw Error('iOS inventory deadline reached');return remaining;};
+ const data=JSON.parse((await exec('xcrun',['devicectl','list','devices','--json-output','-'],{timeout:timeout(15000),maxBuffer:4*1024*1024})).stdout);
+ if(options.deviceId!==undefined&&data?.result?.devices)data.result.devices=data.result.devices.filter((entry:any)=>entry.hardwareProperties?.udid===options.deviceId);
+ let available=await wdaAvailable('physical');try{await exec('iproxy',['--version'],{timeout:timeout(2000)});}catch{available=false;}
+ const devices=options.inventoryOnly?physicalIosDevices(data,available):await resolvePhysicalIos(data,available,physicalIosDetails),saved=await savedDeviceConnections('ios');
+ for(const device of devices){const connection=saved.find(value=>value.deviceId===device.id),entry=data.result.devices.find((value:any)=>value.hardwareProperties?.udid===device.id),nativeTransport=entry?.connectionProperties?.transportType;if(connection){device.connection=connection;if(nativeTransport!==undefined&&(connection.transport==='network'?!['network','localNetwork'].includes(nativeTransport):nativeTransport!=='wired'))device.status='offline';}else if(['network','localNetwork'].includes(nativeTransport))device.status='needs_enrollment';}
+ return devices;
+}
 const optionalBool=(x:any):boolean|undefined=>x===true||x===1||x==='1'||x==='true'?true:x===false||x===0||x==='0'||x==='false'?false:undefined;
 const iosType=(value:unknown)=>String(value??'').replace(/^XCUIElementType/,'');
 const isIosPassword=(node:any)=>iosType(node?.type)==='SecureTextField'||optionalBool(node?.password??node?.isPassword)===true;
@@ -147,7 +162,7 @@ function redactWdaTree(tree:any):any{
  return visit(tree);
 }
 export function wdaElements(tree:any):Element[]{
- const out:Element[]=[],fullValues=tree?.velaSnapshot?.rawValueSource===fullValueSnapshotSource&&tree?.velaSnapshot?.rawValuesComplete===true;
+ const out:Element[]=[],fullValues=tree?.viloxSnapshot?.rawValueSource===fullValueSnapshotSource&&tree?.viloxSnapshot?.rawValuesComplete===true;
  function visit(n:any,parentId?:string,inPassword=false){
   if(Array.isArray(n)){n.forEach(child=>visit(child,parentId,inPassword));return;}
   if(!n||typeof n!=='object')return;
@@ -163,7 +178,7 @@ export function wdaElements(tree:any):Element[]{
  visit(tree);return out;
 }
 export function wdaSnapshotComplete(tree:any){
- const proof=tree?.velaSnapshot;
+ const proof=tree?.viloxSnapshot;
  if(proof?.scope!=='app-accessibility-snapshot'||proof.complete!==true||![proof.depthLimit,proof.childLimit,proof.nodeCount].every(value=>Number.isSafeInteger(value)&&value>0)||proof.nodeCount>12000)return false;
  let count=0;const pending=[{node:tree,depth:0}];
  while(pending.length){
@@ -174,10 +189,19 @@ export function wdaSnapshotComplete(tree:any){
  return count===proof.nodeCount;
 }
 function requireFullValueSnapshot(tree:any){
- if(tree?.velaSnapshot?.rawValueSource===fullValueSnapshotSource&&tree.velaSnapshot.rawValueError==='snapshot_pair_changed')throw new ObservationUnavailableError('Native standard/custom raw-value snapshot pair changed; no value evidence available');
- if(tree?.velaSnapshot?.scope!=='app-accessibility-snapshot'||tree.velaSnapshot.rawValueSource!==fullValueSnapshotSource||tree.velaSnapshot.rawValuesComplete!==true)throw new ActionRejectedError('Native iOS snapshot has no declared full raw-value channel; rebuild the selected WDA product');
+ if(tree?.viloxSnapshot?.visibilityComplete===false){const reason=tree.viloxSnapshot.visibilityError;throw new ObservationUnavailableError('Native bulk visibility snapshot is unavailable; no mixed UI evidence returned'+(typeof reason==='string'&&/^bulk_(read_failed|snapshot_missing|identity_changed|frame_invalid|visibility_missing)$/.test(reason)?' ('+reason+')':''));}
+ if(tree?.viloxSnapshot?.rawValueSource===fullValueSnapshotSource&&tree.viloxSnapshot.rawValueError==='snapshot_pair_changed')throw new ObservationUnavailableError('Native standard/custom raw-value snapshot pair changed; no value evidence available');
+ if(tree?.viloxSnapshot?.scope!=='app-accessibility-snapshot'||tree.viloxSnapshot.rawValueSource!==fullValueSnapshotSource||tree.viloxSnapshot.rawValuesComplete!==true)throw new ActionRejectedError('Native iOS snapshot has no declared full raw-value channel; rebuild the selected WDA product');
 }
 export interface WdaTransport {readonly runnerBundleId?:string;readonly nativeIdentity?:WdaNativeIdentity;openFrameSource?(deviceId:string,onClose:()=>void):DeviceFrameSource;call(method:string,route:string,body?:unknown,signal?:AbortSignal,timeoutMs?:number):Promise<any>;close():Promise<void>}
+/** Shared live/cold proof contract; host exit and a bare closed flag prove neither. */
+export function iosWdaRemoteStopped(record:any,kind:Device['kind']){
+ const proof=record?.remoteStopProof;
+ return record?.remoteStopped===true&&(proof==='authenticated-shutdown'||kind==='physical'&&proof?.source==='coredevice-full-reboot'&&proof.deviceId===record.deviceId&&typeof proof.requestId==='string'&&proof.commandOutcome==='success'&&proof.readbackDeviceId===record.deviceId&&proof.hostCleanupConfirmed===true||kind==='simulator'&&proof?.stopped===true&&proof.source==='simulator-launchctl'&&typeof proof.bundleId==='string'&&/^[A-Za-z0-9_.-]+\.xctrunner$/.test(proof.bundleId));
+}
+export function iosWdaClosureConfirmed(record:any,kind:Device['kind']){
+ return record?.state==='closed'&&(iosWdaRemoteStopped(record,kind)||record.closeProof==='not-dispatched'&&record.installationAttempted===false&&record.runnerDispatched===false);
+}
 type IosInputIdentity=Pick<Element,'nativeId'|'className'|'resourceId'|'placeholder'|'packageName'|'windowId'>;
 interface IosInputBinding {appId:string;width:number;height:number;rotation?:number;identity:IosInputIdentity&{nativeId:string};ancestors:IosInputIdentity[];password:boolean}
 // Labels may derive from the editable value; neither text nor label is an input identity.
@@ -187,9 +211,10 @@ function inputAncestry(element:Element,observation:Observation):IosInputIdentity
  while(parent){if(seen.has(parent))return;seen.add(parent);const node=byId.get(parent);if(!node)return;ancestors.push(inputIdentity(node));parent=node.parentId;}
  return ancestors;
 }
-class WdaStartupError extends Error{constructor(cause:unknown,cleanup:unknown,readonly transport:WdaTransport){super('WDA startup and cleanup failed',{cause:new AggregateError([cause,cleanup])});}}
+class WdaStartupError extends Error{constructor(cause:unknown,cleanup:unknown,readonly transport:WdaTransport){super('WDA startup and cleanup failed: '+(cause instanceof Error?cause.message:String(cause)),{cause:new AggregateError([cause,cleanup])});}}
 class ManagedWda implements WdaTransport{
  private retainDiagnostics=false;
+ private remoteStopped=false;private closed=false;private closing?:Promise<void>;
  constructor(private url:string,private frameUrl:string,private token:string,private runner:OwnedNativeProcess,private forwards:OwnedNativeProcess[],readonly diagnostics:string,private work:string,private ownership?:DeviceOwnership,readonly runnerBundleId?:string,readonly nativeIdentity?:WdaNativeIdentity){}
  preserveDiagnostics(){this.retainDiagnostics=true;}
  openFrameSource(deviceId:string,onClose:()=>void){return new MjpegFrameSource(deviceId,this.frameUrl,this.token,{onClose});}
@@ -199,18 +224,28 @@ class ManagedWda implements WdaTransport{
   const nativeTyping=method==='POST'&&/\/element\/[^/]+\/value$/.test(route)&&typeof input?.text==='string'&&input.frequency===IOS_TEXT_INPUT_FREQUENCY;
   let response:Response,raw:string;const timeout=timeoutMs??(nativeTyping?iosTextInputTimeoutMs((input!.text as string).length):method==='POST'&&route==='/session'?90000:route.endsWith('/wda/deactivateApp')?45000:25000);
   if(!Number.isSafeInteger(timeout)||timeout<1||timeout>700000)throw new ActionRejectedError('Invalid native request deadline');
-  try{response=await fetch(this.url+route,{method,headers:{'Content-Type':'application/json','X-Vela-Token':this.token},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});raw=await response.text();}
+  try{response=await fetch(this.url+route,{method,headers:{'Content-Type':'application/json','X-Vilox-Token':this.token},...(body!==undefined?{body:JSON.stringify(body)}:{}),signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout)});raw=await response.text();}
   catch(cause){this.retainDiagnostics=true;throw new Error('iOS transport outcome unknown; no automatic replay; diagnostics: '+this.diagnostics,{cause});}
   let data:any;try{data=JSON.parse(raw);}catch{this.retainDiagnostics=true;throw Error(`iOS HTTP ${response.status}: invalid response; diagnostics: ${this.diagnostics}`);}
   if(!response.ok||data.value?.error)throw Error('iOS '+(data.value?.error??response.status)+': '+(data.value?.message??'request failed'));return data;
  }
- async close(){
+ close(){
+  if(this.closed)return Promise.resolve();if(this.closing)return this.closing;
+  const closing=this.closeOwned();this.closing=closing;void closing.then(()=>{this.closing=undefined;},()=>{this.closing=undefined;});return closing;
+ }
+ private async closeOwned(){
+  // The host XCTest process exiting is not proof that the device Runner stopped.
+  // Keep its forwarding channels until the owned remote shutdown is acknowledged.
+  if(!this.remoteStopped)try{const response=await fetch(this.url+'/wda/shutdown',{headers:{'X-Vilox-Token':this.token},signal:AbortSignal.timeout(2000)});if(!response.ok||(await response.text()).trim()!=='Shutting down')throw Error('WDA rejected owned shutdown');this.remoteStopped=true;}
+  catch(error){this.retainDiagnostics=true;throw new Error('WDA remote shutdown is unconfirmed; Driver, forwarding channels and device ownership retained; diagnostics: '+this.diagnostics,{cause:error});}
+  let record:any;
+  if(this.ownership){record=await this.ownership.store.get('native-drivers',this.ownership.sessionId);if(record.id!==this.ownership.sessionId||record.ownerPid!==process.pid||record.deviceId!==this.ownership.deviceId||record.url!==this.url||record.token!==this.token)throw Error('WDA cleanup ownership differs');await this.ownership.store.put('native-drivers',this.ownership.sessionId,{...record,remoteStopped:true,remoteStopProof:'authenticated-shutdown'});}
   const errors:unknown[]=[];
-  try{const response=await fetch(this.url+'/wda/shutdown',{headers:{'X-Vela-Token':this.token},signal:AbortSignal.timeout(2000)});if(!response.ok||(await response.text()).trim()!=='Shutting down')throw Error('WDA rejected owned shutdown');}catch(error){if(this.runner.child.exitCode===null&&this.runner.child.signalCode===null)errors.push(error);}
   for(const owned of [this.runner,...this.forwards])try{await owned.stop();}catch(error){errors.push(error);}
   if(!errors.length&&!this.retainDiagnostics)try{await rm(this.work,{recursive:true,force:true});}catch(error){errors.push(error);}
   if(errors.length)throw new AggregateError(errors,'iOS runner cleanup failed');
-  if(this.ownership)await this.ownership.store.put('native-drivers',this.ownership.sessionId,{id:this.ownership.sessionId,ownerPid:process.pid,deviceId:this.ownership.deviceId,kind:'wda',state:'closed'});
+  if(this.ownership)await this.ownership.store.put('native-drivers',this.ownership.sessionId,{...record,state:'closed',remoteStopped:true,remoteStopProof:'authenticated-shutdown'});
+  this.closed=true;
  }
 
 }
@@ -224,19 +259,19 @@ async function freePorts(count:number){
 async function installationInfo(device:Device,app:string){
  const info=JSON.parse((await exec('plutil',['-convert','json','-o','-',path.join(app,'Info.plist')])).stdout);
  const hash=(await installedBundleContent(app)).digest;
- const directory=await mkdtemp(path.join(os.tmpdir(),'vela-ios-installed-')),output=path.join(directory,'apps.json');
+ const directory=await mkdtemp(path.join(os.tmpdir(),'vilox-ios-installed-')),output=path.join(directory,'apps.json');
  try{
   await exec('xcrun',['devicectl','device','info','apps','--device',device.id,'--json-output',output],{timeout:20000,maxBuffer:4*1024*1024});
   const apps=JSON.parse(await readFile(output,'utf8'));
   return{bundleId:info.CFBundleIdentifier,hash,url:apps.result?.apps?.find((a:any)=>a.bundleIdentifier===info.CFBundleIdentifier)?.url};
  }finally{await rm(directory,{recursive:true,force:true});}
 }
-function installationFile(device:Device){return path.join(process.env.VELA_IOS_INSTALL_STATE??path.join(os.homedir(),'.vela/ios-runner-installations'),createHash('sha256').update(device.id).digest('hex')+'.json');}
+function installationFile(device:Device){return path.join(process.env.VILOX_IOS_INSTALL_STATE??path.join(os.homedir(),'.vilox/ios-runner-installations'),createHash('sha256').update(device.id).digest('hex')+'.json');}
 /** Records a runner installed and verified by an explicit preparation workflow. */
 export async function recordIosInstallation(device:Device,app:string){const info=await installationInfo(device,app);if(!info.url)throw Error('Runner is not installed');const file=installationFile(device);await mkdir(path.dirname(file),{recursive:true,mode:0o700});await writeFile(file,JSON.stringify(info),{mode:0o600});return{bundleId:info.bundleId,recorded:true};}
-async function preparePhysicalRunner(device:Device,app:string,onInstall?:()=>void){const actual=await installationInfo(device,app);const saved=await readFile(installationFile(device),'utf8').then(x=>JSON.parse(x)).catch(()=>undefined);
+async function preparePhysicalRunner(device:Device,app:string,onInstall?:()=>void|Promise<void>){const actual=await installationInfo(device,app);const saved=await readFile(installationFile(device),'utf8').then(x=>JSON.parse(x)).catch(()=>undefined);
  if(saved&&actual.url&&saved.url===actual.url&&saved.hash===actual.hash&&saved.bundleId===actual.bundleId)return actual.bundleId;
- onInstall?.();
+ await onInstall?.();
  await exec('xcrun',['devicectl','device','install','app','--device',device.id,app],{timeout:90000,maxBuffer:2*1024*1024});await recordIosInstallation(device,app);return actual.bundleId;
 }
 export function iosWdaWorkRoot(ownership:Pick<DeviceOwnership,'store'|'sessionId'>){
@@ -257,20 +292,25 @@ export async function createIosWdaWorkspace(ownership?:DeviceOwnership){
   let current=await realpath(ownership.store.file());
   for(const part of ['runtime','wda',ownership.sessionId]){current=path.join(current,part);try{await mkdir(current,{mode:0o700});}catch(error:any){if(error.code!=='EEXIST')throw error;}const info=await lstat(current);if(!info.isDirectory()||info.isSymbolicLink())throw Error('WDA private runtime cannot contain symbolic links');}
  }else await mkdir(root,{recursive:true,mode:0o700});
- const work=await mkdtemp(path.join(root,ownership?'run-':'vela-wda-'));await chmod(work,0o700);return work;
+ const work=await mkdtemp(path.join(root,ownership?'run-':'vilox-wda-'));await chmod(work,0o700);return work;
 }
 export async function startWda(device:Device,ownership?:DeviceOwnership):Promise<WdaTransport>{
  const work=await createIosWdaWorkspace(ownership);
- let installationAttempted=false,runnerDispatched=false;
+ let installationAttempted=false,runnerDispatched=false,startupRecorded=false;
  try{
  const selected=await snapshotIosWdaProducts(path.resolve(products(device)),work,device.kind);
+ if(ownership){const pending=(await pendingWdaRecovery(ownership.store,device.id)).filter(record=>record.id!==ownership.sessionId);if(pending.length)throw new ActionRejectedError('Native WDA recovery is required before starting another Runner: '+pending.map(record=>record.id).join(', '));}
+ if(device.kind==='physical'){deviceTransport(device);if(device.connection)await verifyIosConnection(device.connection);await physicalIosReadiness(device.id,undefined,device.connection?.transport??'usb');}
  const [port,mjpegPort]=await freePorts(2);if(!port||!mjpegPort)throw Error('Unable to reserve iOS transport ports');const token=randomUUID()+randomUUID(),{config,runnerBundleId,nativeIdentity}=selected;
- let targets=0;const setEnv=(v:any)=>{if(!v||typeof v!=='object')return;if(v.TestBundlePath){v.EnvironmentVariables={...v.EnvironmentVariables,USE_PORT:String(port),USE_IP:'127.0.0.1',VELA_WDA_TOKEN:token,VELA_ENABLE_MJPEG:'YES',MJPEG_SERVER_PORT:String(mjpegPort)};targets++;}Object.values(v).forEach(x=>{if(x&&typeof x==='object')setEnv(x)});};setEnv(config);if(!targets)throw Error('No XCTest target found in WDA build');
+ const url=`http://127.0.0.1:${port}`,frameUrl=`http://127.0.0.1:${mjpegPort}`;
+ const recordStartup=async()=>{if(ownership){await ownership.store.put('native-drivers',ownership.sessionId,{id:ownership.sessionId,ownerPid:process.pid,deviceId:device.id,connection:device.connection,kind:'wda',state:'starting',url,token,work,nativeIdentity,installationAttempted,runnerDispatched,processes:[`${ownership.sessionId}_wda_runner`,...(device.kind==='physical'?[`${ownership.sessionId}_wda_forward`,`${ownership.sessionId}_wda_mjpeg_forward`]:[])]});startupRecorded=true;}};
+ const processOwnership=ownership?{...ownership,retainProcess:async(reference:string,cleanup:()=>Promise<void>)=>ownership.retainProcess?.(reference,cleanup,'driver')}:undefined;
+ let targets=0;const setEnv=(v:any)=>{if(!v||typeof v!=='object')return;if(v.TestBundlePath){v.EnvironmentVariables={...v.EnvironmentVariables,USE_PORT:String(port),USE_IP:'127.0.0.1',VILOX_WDA_TOKEN:token,VILOX_ENABLE_MJPEG:'YES',MJPEG_SERVER_PORT:String(mjpegPort)};targets++;}Object.values(v).forEach(x=>{if(x&&typeof x==='object')setEnv(x)});};setEnv(config);if(!targets)throw Error('No XCTest target found in WDA build');
  if(device.kind==='physical'){
    const prepare=async(v:any):Promise<void>=>{if(!v||typeof v!=='object')return;if(v.TestBundlePath){
      const app=v.TestHostPath,bundlePath=v.TestBundlePath;
      if(typeof app!=='string'||typeof bundlePath!=='string')throw Error('Missing physical test products');
-     const bundleId=await preparePhysicalRunner(device,app,()=>{installationAttempted=true;});
+     const bundleId=await preparePhysicalRunner(device,app,async()=>{await recordStartup();installationAttempted=true;await recordStartup();});
      v.UseDestinationArtifacts=true;v.TestHostBundleIdentifier=bundleId;v.UITargetAppBundleIdentifier=bundleId;
      v.TestBundleDestinationRelativePath=bundlePath.startsWith('__TESTHOST__')?bundlePath:'__TESTHOST__/PlugIns/'+path.basename(bundlePath);
      delete v.TestBundlePath;delete v.TestHostPath;delete v.UITargetAppPath;delete v.DependentProductPaths;
@@ -279,19 +319,18 @@ export async function startWda(device:Device,ownership?:DeviceOwnership):Promise
  }
  const local=path.join(work,'run.xctestrun');await writeFile(local,JSON.stringify(config),{mode:0o600});await exec('plutil',['-convert','xml1',local]);
  await selected.verify();
- const url=`http://127.0.0.1:${port}`,frameUrl=`http://127.0.0.1:${mjpegPort}`;
- if(ownership)await ownership.store.put('native-drivers',ownership.sessionId,{id:ownership.sessionId,ownerPid:process.pid,deviceId:device.id,kind:'wda',state:'starting',url,token,work,nativeIdentity,processes:[`${ownership.sessionId}_wda_runner`,...(device.kind==='physical'?[`${ownership.sessionId}_wda_forward`,`${ownership.sessionId}_wda_mjpeg_forward`]:[])]});
+ await recordStartup();
  const diagnostics=path.join(work,'xcodebuild.log'),fd=openSync(diagnostics,'a',0o600);
  let runner:OwnedNativeProcess;
- try{runnerDispatched=true;runner=await OwnedNativeProcess.start('xcodebuild',['test-without-building','-xctestrun',local,'-destination',`platform=${device.kind==='physical'?'iOS':'iOS Simulator'},id=${device.id}`,'-only-testing:WebDriverAgentRunner/UITestingUITests/testRunner','-parallel-testing-enabled','NO','-test-timeouts-enabled','NO','-resultBundlePath',path.join(work,'test.xcresult')],{stdio:['ignore',fd,fd]},ownership,'wda_runner');}finally{closeSync(fd);}
+ try{await recordStartup();runnerDispatched=true;await recordStartup();runner=await OwnedNativeProcess.start('xcodebuild',['test-without-building','-xctestrun',local,'-destination',`platform=${device.kind==='physical'?'iOS':'iOS Simulator'},id=${device.id}`,'-only-testing:WebDriverAgentRunner/UITestingUITests/testRunner','-parallel-testing-enabled','NO','-test-timeouts-enabled','NO','-resultBundlePath',path.join(work,'test.xcresult')],{stdio:['ignore',fd,fd]},processOwnership,'wda_runner');}finally{closeSync(fd);}
  let error:Error|undefined;runner.child.on('error',e=>{error=e;});const forwards:OwnedNativeProcess[]=[];
- try{if(device.kind==='physical')for(const [name,forwardPort] of [['wda_forward',port],['wda_mjpeg_forward',mjpegPort]] as const){const forward=await OwnedNativeProcess.start('iproxy',['-u',device.id,'-l','-s','127.0.0.1',`${forwardPort}:${forwardPort}`],{stdio:'ignore'},ownership,name);forward.child.on('error',e=>{error=e;});forwards.push(forward);}}
+ try{if(device.kind==='physical')for(const [name,forwardPort] of [['wda_forward',port],['wda_mjpeg_forward',mjpegPort]] as const){const forward=await OwnedNativeProcess.start('iproxy',['-u',device.id,iosTransportFlag(device.connection),'-s','127.0.0.1',`${forwardPort}:${forwardPort}`],{stdio:'ignore'},processOwnership,name);forward.child.on('error',e=>{error=e;});forwards.push(forward);}}
  catch(cause){const partial=new ManagedWda(url,frameUrl,token,runner,forwards,diagnostics,work,ownership,runnerBundleId,nativeIdentity);partial.preserveDiagnostics();try{await partial.close();}catch(cleanup){throw new WdaStartupError(cause,cleanup,partial);}throw cause;}
  const transport=new ManagedWda(url,frameUrl,token,runner,forwards,diagnostics,work,ownership,runnerBundleId,nativeIdentity);
 
- try{const deadline=Date.now()+90000;while(Date.now()<deadline){if(error||runner.child.exitCode!==null||runner.child.signalCode!==null||forwards.some(forward=>forward.child.exitCode!==null||forward.child.signalCode!==null))break;try{const r=await fetch(`http://127.0.0.1:${port}/status`,{headers:{'X-Vela-Token':token},signal:AbortSignal.timeout(1500)});const json:any=await r.json();if(r.ok&&json.value?.ready===true)return transport;}catch{}await sleep(300);}throw Error('iOS runner not ready: '+(error?.message??(await readFile(diagnostics,'utf8')).slice(-2000)));}catch(e){transport.preserveDiagnostics();try{await transport.close();}catch(cleanup){throw new WdaStartupError(e,cleanup,transport);}throw e;}
+ try{const deadline=Date.now()+90000;while(Date.now()<deadline){if(error||runner.child.exitCode!==null||runner.child.signalCode!==null||forwards.some(forward=>forward.child.exitCode!==null||forward.child.signalCode!==null))break;try{const r=await fetch(`http://127.0.0.1:${port}/status`,{headers:{'X-Vilox-Token':token},signal:AbortSignal.timeout(1500)});const json:any=await r.json();if(r.ok&&json.value?.ready===true)return transport;}catch{}await sleep(300);}throw Error('iOS runner not ready: '+(error?.message??(await readFile(diagnostics,'utf8')).slice(-2000)));}catch(e){transport.preserveDiagnostics();try{await transport.close();}catch(cleanup){throw new WdaStartupError(e,cleanup,transport);}throw e;}
  }catch(error){
-  if(!installationAttempted&&!runnerDispatched){try{await rm(work,{recursive:true,force:true});}catch(cleanup){throw new AggregateError([error,cleanup],'WDA preparation and private snapshot cleanup failed');}throw error;}
+  if(!installationAttempted&&!runnerDispatched){try{await rm(work,{recursive:true,force:true});if(ownership&&startupRecorded){const record:any=await ownership.store.get('native-drivers',ownership.sessionId);if(record.id!==ownership.sessionId||record.ownerPid!==process.pid||record.deviceId!==device.id||record.work!==work)throw Error('WDA preparation cleanup ownership differs');await ownership.store.put('native-drivers',ownership.sessionId,{...record,state:'closed',closeProof:'not-dispatched',installationAttempted:false,runnerDispatched:false});}}catch(cleanup){throw new AggregateError([error,cleanup],'WDA preparation and private snapshot cleanup failed');}throw error;}
   if(error instanceof WdaStartupError)throw error;
   const file=path.join(work,'startup-error.log');
   try{await writeFile(file,JSON.stringify({installationAttempted,runnerDispatched,reason:'Native startup was admitted; its outcome requires review'})+'\n'+String(error instanceof Error?error.stack:error)+'\n',{mode:0o600});}
@@ -316,7 +355,8 @@ const quoted=(s:string)=>'"'+s.replaceAll('\\','\\\\').replaceAll('"','\\"').rep
 export class IosDriver implements Driver{
  readonly recordingSupported=true;
  readonly validatesCurrentContext=true as const;
- private transport?:WdaTransport;private session='';private appId='';private frameSources=new FrameSourcePool();
+ private transport?:WdaTransport;private startupFailure?:unknown;private session='';private appId='';private frameSources=new FrameSourcePool();
+ private readonly actions=new NativeActionScope();
  private readonly webviews:IosWebViews;
  readonly appIdentity?:Driver['appIdentity'];readonly runtimeContext?:Driver['runtimeContext'];
  constructor(readonly device:Device,private factory:(device:Device)=>Promise<WdaTransport>=(device)=>startWda(device,ownership),private ownership?:DeviceOwnership){
@@ -325,10 +365,10 @@ export class IosDriver implements Driver{
   else{this.appIdentity=appId=>physicalIosAppIdentity(device.id,appId);this.runtimeContext=async()=>{const data=await physicalIosDetails(device.id),value=data?.result;return{os:value?.deviceProperties?.osVersionNumber,build:value?.deviceProperties?.osBuildUpdate,model:value?.hardwareProperties?.marketingName,developerMode:value?.deviceProperties?.developerModeStatus,source:'coredevice',nativeBackend:this.transport?.nativeIdentity??null};};}
  }
  async webview(appId:string,action:WebViewAction){return this.webviews.execute(appId,action);}
- private async call(method:string,route:string,body?:unknown,signal?:AbortSignal,timeoutMs?:number){if(!this.transport)throw Error('iOS session not opened');return(await this.transport!.call(method,route,body,signal,timeoutMs)).value;}
+ private async call(method:string,route:string,body?:unknown,signal?:AbortSignal,timeoutMs?:number){if(!this.transport)throw Error('iOS session not opened');return(await this.actions.step(()=>this.transport!.call(method,route,body,signal,timeoutMs),method!=='GET'&&!route.endsWith('/elements'))).value;}
  private route(suffix:string){if(!this.session)throw Error('iOS session missing');return'/session/'+encodeURIComponent(this.session)+suffix;}
  async logs(appId:string,input:AppLogOptions,signal?:AbortSignal){
-  await this.controlSession();
+  await this.preparedControlSession();
   const options=AppLogRequest.parse(input);if(this.device.kind!=='simulator')throw new ActionRejectedError('当前 iOS 日志通道仅支持明确选择的模拟器');
   const budget=new AppLogBudget(options.timeoutMs,signal);
   try{
@@ -345,10 +385,13 @@ export class IosDriver implements Driver{
   return decodeAppLogs(captured,appId,before.pid,options.mode==='follow'?'ios-log-stream':'ios-log-show',since,options);
   }finally{budget.close();}
  }
- private async connect(){if(!this.transport)try{this.transport=await this.factory(this.device);}catch(error){if(error instanceof WdaStartupError)this.transport=error.transport;throw error;}}
+ private async connect(){if(this.startupFailure)throw this.startupFailure;if(!this.transport)try{this.transport=await this.factory(this.device);}catch(error){this.startupFailure=error;if(error instanceof WdaStartupError)this.transport=error.transport;throw error;}}
  async prepare(){await this.connect();await this.transport!.call('GET','/status');}
- private async controlSession(){
-  await this.connect();
+ async preparationIdentity(){if(!this.transport?.nativeIdentity)throw new ActionRejectedError('WDA installation identity is unavailable');await this.transport.call('GET','/status');return{nativeBackend:this.transport.nativeIdentity};}
+ private async controlSession(){await this.connect();await this.preparedControlSession();}
+ private async preparedControlSession(){
+  if(this.startupFailure)throw this.startupFailure;
+  if(!this.transport)throw new ActionRejectedError('iOS read requires an explicitly prepared control session; use prepare or attach before reading; no Runner was started');
   if(!this.session){const created=await this.transport!.call('POST','/session',{capabilities:{alwaysMatch:{shouldTerminateApp:false}}});this.session=created.sessionId??created.value?.sessionId;if(!this.session)throw Error('iOS control session was not established');}
  }
  async terminate(appId:string){
@@ -356,7 +399,20 @@ export class IosDriver implements Driver{
   await this.call('POST',this.route('/wda/apps/terminate'),{bundleId:appId});
   if(await this.call('POST',this.route('/wda/apps/state'),{bundleId:appId})!==1)throw Error('iOS App termination was not confirmed');
  }
- async foreground(){await this.controlSession();const value=await this.call('GET',this.route('/wda/activeAppInfo'));if(typeof value?.bundleId!=='string'||!value.bundleId)throw new ActionRejectedError('Foreground App is unavailable');return{appId:value.bundleId};}
+ async foreground(){await this.preparedControlSession();const value=await this.call('GET',this.route('/wda/activeAppInfo'));if(typeof value?.bundleId!=='string'||!value.bundleId)throw new ActionRejectedError('Foreground App is unavailable');return{appId:value.bundleId};}
+ attach(appId:string):Promise<void>;
+ attach(appId:string,options:ObservationOptions):Promise<Observation>;
+ async attach(appId:string,options?:ObservationOptions):Promise<Observation|void>{
+  if(!/^[A-Za-z0-9_.-]+$/.test(appId))throw new ActionRejectedError('Invalid bundle ID');
+  await this.connect();if((await this.transport!.call('GET','/wda/locked')).value===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');
+  // A bundle-less WDA session connects to the current App; it cannot launch a target.
+  await this.controlSession();
+  await this.call('POST',this.route('/appium/settings'),{settings:{respectSystemAlerts:true,animationCoolOffTimeout:0,waitForIdleTimeout:0}});
+  const current=options?await this.observe(options):await this.foreground();
+  if(current.appId!==appId)throw new ActionRejectedError(`Foreground App is ${current.appId||'(unknown)'}, expected ${appId}`);
+  this.appId=appId;
+  if(options)return current as Observation;
+ }
  private async clipboard(request:Extract<SystemRequest,{operation:'clipboard.read'|'clipboard.write'}>){
   if(request.foreground!==true)throw new ActionRejectedError('Physical iOS clipboard requires explicit foreground:true');
   const runner=this.transport?.runnerBundleId;if(!runner)throw new ActionRejectedError('Owned WDA runner identity is unavailable');
@@ -387,7 +443,8 @@ export class IosDriver implements Driver{
    if(this.device.kind!=='physical'||request.deviceId!==this.device.id||request.restartApp!==true)throw new ActionRejectedError('CoreDevice console requires the selected physical iPhone and explicit App restart');
    return captureIosConsole(this.device.id,request.appId,request.options,signal,this.ownership);
   }
-  await this.controlSession();
+  if((request.operation==='clipboard.read'||request.operation==='clipboard.write')&&this.device.kind==='physical'&&request.foreground!==true)throw new ActionRejectedError('Physical iOS clipboard requires foreground:true before preparing native control');
+  if(request.operation==='keyboard.read'||request.operation==='orientation.read')await this.preparedControlSession();else await this.controlSession();
   if(request.operation==='clipboard.read'||request.operation==='clipboard.write')return this.clipboard(request);
   if(request.operation==='buttons.press'){await this.call('POST',this.route('/wda/pressButton'),{name:{home:'home',volume_up:'volumeup',volume_down:'volumedown'}[request.button]});return{button:request.button,receipt:'native-input-acknowledged'};}
   if(request.operation==='orientation.read')return{orientation:await this.call('GET',this.route('/orientation'))};
@@ -407,9 +464,11 @@ export class IosDriver implements Driver{
  }
  async launch(appId:string,coldStart=false){
   await this.connect();if((await this.transport!.call('GET','/wda/locked')).value===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');
-  const r=await this.transport!.call('POST','/session',{capabilities:{alwaysMatch:{bundleId:appId,forceAppLaunch:coldStart,shouldTerminateApp:false,shouldWaitForQuiescence:false,waitForIdleTimeout:2}}});
+  const r=await this.transport!.call('POST','/session',{capabilities:{alwaysMatch:{bundleId:appId,forceAppLaunch:coldStart,shouldTerminateApp:false,shouldWaitForQuiescence:false,waitForIdleTimeout:0}}});
   this.session=r.sessionId??r.value?.sessionId;if(!this.session)throw Error('iOS session not established');this.appId=appId;
-  await this.call('POST',this.route('/appium/settings'),{settings:{respectSystemAlerts:true}});
+  // Wright waits for stable targets and independently verifies resulting state.
+  // Do not add a second fixed idle/animation wait to each native dispatch.
+  await this.call('POST',this.route('/appium/settings'),{settings:{respectSystemAlerts:true,animationCoolOffTimeout:0}});
   // WDA session creation confirms that the process runs, not that the launch
   // transition has finished. Read native state; never replay the launch.
   const deadline=performance.now()+10000;
@@ -417,30 +476,42 @@ export class IosDriver implements Driver{
    if(await this.call('GET','/wda/locked')===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');
    const state=await this.call('POST',this.route('/wda/apps/state'),{bundleId:appId}),active=await this.call('GET',this.route('/wda/activeAppInfo'));
    if(!Number.isInteger(state)||state<0||state>4)throw Error('iOS native App state is invalid');
-   if(state===4&&active?.bundleId===appId)return;
+   if(state===4&&active?.bundleId===appId)return{mode:coldStart?'restarted' as const:'activated' as const};
    if(state<2)throw new ActionRejectedError('iOS App exited before foreground readiness: '+appId);
    if(performance.now()>=deadline)throw new ActionRejectedError('iOS launch foreground readiness timed out: '+String(active?.bundleId));
    await sleep(100);
   }
  }
- async observe(options:{screenshot?:boolean;tree?:boolean;completeTree?:boolean}={}):Promise<Observation>{
-  const started=performance.now(),timings:Record<string,number>={},timed=async<T>(name:string,work:()=>Promise<T>)=>{const before=performance.now();try{return await work();}finally{timings[name]=performance.now()-before;}};
+ async observe(options:ObservationOptions={}){return collectObservation(options,request=>this.captureObservation(request));}
+ private async captureObservation(options:ObservationOptions={}):Promise<Observation>{
+  const wallStartedAt=new Date().toISOString(),started=performance.now(),timings:Record<string,number>={},timed=async<T>(name:string,work:()=>Promise<T>)=>{const before=performance.now();try{return await work();}finally{timings[name]=performance.now()-before;}};
   if(await timed('lockStateMs',()=>this.call('GET','/wda/locked'))===true)throw new ActionRejectedError('iPhone 已锁屏，请由持有人解锁后继续');
   const active=await timed('activeAppMs',()=>this.call('GET',this.route('/wda/activeAppInfo')));
+  const contextImage=options.screenshot!==false&&['context','screen'].includes(options.request?.image??''),orientation=contextImage?await timed('orientationMs',()=>this.call('GET',this.route('/orientation'))):undefined;
   const before=options.tree===false?undefined:await timed('treeMs',()=>this.call('GET',this.route(observationSource)));if(before)requireFullValueSnapshot(before);
-  const size=before?.rect?.width>0&&before?.rect?.height>0?before.rect:await timed('windowMs',()=>this.call('GET',this.route('/window/size')));
+  let size=before?.rect?.width>0&&before?.rect?.height>0?before.rect:await timed('windowMs',()=>this.call('GET',this.route('/window/size')));
   let screenshot:string|undefined=options.screenshot===false?undefined:await timed('screenshotMs',()=>this.call('GET',this.route('/screenshot'))),tree=before;const warnings:string[]=[];
-  if(screenshot&&before){tree=await timed('consistencyTreeMs',()=>this.call('GET',this.route(observationSource)));requireFullValueSnapshot(tree);if(JSON.stringify(tree)!==JSON.stringify(before))throw new ObservationUnavailableError('Native UI, identities or complete values changed during screenshot capture; no mixed pixels returned');}
+  if(screenshot&&before&&options.request?.image==='aligned'){tree=await timed('consistencyTreeMs',()=>this.call('GET',this.route(observationSource)));requireFullValueSnapshot(tree);if(JSON.stringify(tree)!==JSON.stringify(before)){screenshot=undefined;if(tree?.rect?.width>0&&tree?.rect?.height>0)size=tree.rect;warnings.push('Native UI changed during screenshot capture; image discarded, latest native tree retained');}}
+  if(contextImage){
+   // A context image does not assert semantic alignment. Verify its App,
+   // orientation and logical geometry without taking a second full tree.
+   const finalSize=await timed('consistencyWindowMs',()=>this.call('GET',this.route('/window/size'))),finalOrientation=await timed('consistencyOrientationMs',()=>this.call('GET',this.route('/orientation')));
+   if(typeof orientation!=='string'||!orientation||orientation!==finalOrientation||!Number.isFinite(size.width)||!Number.isFinite(size.height)||size.width<=0||size.height<=0||finalSize.width!==size.width||finalSize.height!==size.height)throw new ObservationUnavailableError('iOS screenshot orientation or window geometry changed during capture');
+   const pixels=Buffer.from(screenshot??'','base64');
+   if(pixels.length<24||pixels.toString('hex',0,8)!=='89504e470d0a1a0a')throw Error('Invalid iOS screenshot');
+   const width=pixels.readUInt32BE(16),height=pixels.readUInt32BE(20);
+   if(!width||!height||Math.abs(width*size.height-height*size.width)>Math.max(size.width,size.height))throw new ObservationUnavailableError('iOS screenshot pixels do not match the current logical window geometry');
+  }
   const finalApp=await timed('finalAppMs',()=>this.call('GET',this.route('/wda/activeAppInfo')));if(finalApp.bundleId!==active.bundleId)throw new ObservationUnavailableError('Foreground changed during observation');const png=screenshot?Buffer.from(screenshot,'base64'):undefined;
   const safeTree=redactWdaTree(tree??{});
-  timings.totalMs=performance.now()-started;return{visibilityModel:'per-node',id:id('obs'),deviceId:this.device.id,appId:active.bundleId,at:new Date().toISOString(),width:size.width,height:size.height,tree:JSON.stringify(safeTree),treeFormat:'json',treeSource:'vela-wda',treeComplete:Boolean(tree&&wdaSnapshotComplete(safeTree)),treeScope:'target-app-xctest-snapshot',elements:tree?wdaElements(safeTree):[],screenshot,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
+  timings.totalMs=performance.now()-started;return{visibilityModel:'per-node',id:id('obs'),deviceId:this.device.id,appId:active.bundleId,at:new Date().toISOString(),captureStartedAt:wallStartedAt,captureEndedAt:new Date().toISOString(),...(contextImage&&['PORTRAIT','LANDSCAPE','PORTRAIT_UPSIDEDOWN','LANDSCAPE_RIGHT'].includes(orientation)?{rotation:['PORTRAIT','LANDSCAPE','PORTRAIT_UPSIDEDOWN','LANDSCAPE_RIGHT'].indexOf(orientation),rotationSource:'ios-xctest-orientation' as const}:{}),width:size.width,height:size.height,tree:tree?JSON.stringify(safeTree):'',treeFormat:'json',treeSource:'vilox-wda',treeComplete:Boolean(tree&&wdaSnapshotComplete(safeTree)),treeScope:tree?'target-app-xctest-snapshot':'screenshot-only',elements:tree?wdaElements(safeTree):[],screenshot,screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
  }
  async openFrameSource(){
   await this.connect();if(!this.transport!.openFrameSource)throw new ActionRejectedError('The iOS transport has no owned frame stream');
   return this.frameSources.open(()=>this.transport!.openFrameSource!(this.device.id,()=>{}));
  }
- private async find(target:Element){const type='XCUIElementType'+target.className;const terms=[`type == ${quoted(type)}`];if(!target.password)terms.push(`label == ${quoted(target.description)}`);if(target.resourceId)terms.push(`name == ${quoted(target.resourceId)}`);const candidates=await this.call('POST',this.route('/elements'),{using:'predicate string',value:terms.join(' AND ')});const matched:{uuid:string;bounds:Element['bounds']}[]=[];
-  for(const candidate of candidates){const uuid=candidate['element-6066-11e4-a52e-4f735466cecf']??candidate.ELEMENT;if(!uuid)continue;const r=await this.call('GET',this.route(`/element/${uuid}/rect`)),bounds:Element['bounds']=[r.x,r.y,r.x+r.width,r.y+r.height];if(bounds.every((n,i)=>Math.abs(n-target.bounds[i]!)<4))matched.push({uuid,bounds});}
+ private async find(target:Element,touch=false,requiredNativeId=target.nativeId){const type='XCUIElementType'+target.className;const terms=[`type == ${quoted(type)}`];if(!target.password&&requiredNativeId===undefined)terms.push(`label == ${quoted(target.description)}`);if(target.resourceId)terms.push(`name == ${quoted(target.resourceId)}`);const candidates=await this.call('POST',this.route('/elements'),{using:'predicate string',value:terms.join(' AND ')});const matched:{uuid:string;bounds:Element['bounds']}[]=[];
+  for(const candidate of candidates){const uuid=candidate['element-6066-11e4-a52e-4f735466cecf']??candidate.ELEMENT;if(!uuid||requiredNativeId!==undefined&&uuid!==requiredNativeId)continue;const r=await this.call('GET',this.route(`/element/${uuid}/rect`)),bounds:Element['bounds']=[r.x,r.y,r.x+r.width,r.y+r.height];if(bounds.every((n,i)=>Math.abs(n-target.bounds[i]!)<4)||touch&&target.nativeId===uuid&&bounds.every(Number.isFinite)&&bounds[2]>bounds[0]&&bounds[3]>bounds[1])matched.push({uuid,bounds});}
   if(matched.length!==1)throw new ActionRejectedError('iOS target changed or ambiguous');return matched[0]!;
  }
  private bindInput(target:Element,observation:Observation):IosInputBinding{
@@ -457,7 +528,8 @@ export class IosDriver implements Driver{
   return target;
  }
  private async findInput(binding:IosInputBinding,target:Element){
-  const found=await this.find(target);
+  // Labels can be null or derive from editable content; input is already bound to a native instance.
+  const found=await this.find(target,false,binding.identity.nativeId);
   // WDA snapshot nativeId and element-response UUID both come from wdUIDWithSnapshot.
   if(found.uuid!==binding.identity.nativeId)throw new ActionRejectedError('Input native instance changed before typing');return found;
  }
@@ -487,6 +559,12 @@ export class IosDriver implements Driver{
    await this.call('POST',this.route(`/element/${uuid}/value`),{text:action.text,frequency:IOS_TEXT_INPUT_FREQUENCY});
    await this.afterInput(()=>this.confirm(binding,expected));return;
   }
+  // A fresh full native value proves emptiness. Preserve the same-instance
+  // lookup and final exact readback, without clearing and rebinding it again.
+  if(!target.password&&target.text===''){
+   if(action.text){await this.call('POST',this.route(`/element/${uuid}/value`),{text:action.text,frequency:IOS_TEXT_INPUT_FREQUENCY});await this.afterInput(()=>this.confirm(binding,action.text));}
+   return;
+  }
   // The native clear shortcut is normally immediate. Its fallback synthesizes
   // two delete keys per existing code unit and needs the same typing allowance.
   const clearTimeout=target.password?25000:iosTextInputTimeoutMs(target.text.length*2);
@@ -512,10 +590,12 @@ export class IosDriver implements Driver{
   });
  }
 
- async act(action:Action,obs:Observation){action=ActionSchema.parse(action);if(action.type==='open_url'&&action.androidActivity!==undefined)throw new ActionRejectedError('androidActivity is only supported on Android');if(action.type==='observe')return;if(action.type==='wait'){await sleep(action.milliseconds);return;}if(action.type==='switch_context'){const current=await this.call('GET',this.route('/wda/activeAppInfo'));if(current.bundleId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');this.appId=action.appId;return;}
+ async act(action:Action,obs:Observation,execution?:ActionExecutionOptions){return this.actions.run(execution,()=>this.performAction(action,obs));}
+ private async performAction(action:Action,obs:Observation){action=ActionSchema.parse(action);if(action.type==='open_url'&&action.androidActivity!==undefined)throw new ActionRejectedError('androidActivity is only supported on Android');if(action.type==='observe')return;if(action.type==='wait'){await sleep(action.milliseconds);return;}if(action.type==='switch_context'){const current=await this.call('GET',this.route('/wda/activeAppInfo'));if(current.bundleId!==action.appId)throw new ActionRejectedError('Requested App is not foreground');this.appId=action.appId;return;}
   if(action.type==='back')throw new ActionRejectedError('iOS requires an explicit page navigation control');
   if(action.observationId!==obs.id||obs.deviceId!==this.device.id||Date.now()-Date.parse(obs.at)>30000)throw new ActionRejectedError('Stale iOS observation');
-  let fresh:Observation;try{fresh=await this.observe({screenshot:false});}catch(error){if(error instanceof ObservationUnavailableError)throw new TargetChangedError(error.message);throw error;}
+  if(action.type==='tap_point')requireActionableImage(obs);
+  let fresh:Observation;try{fresh=await this.observe(action.type==='tap_point'?{request:{image:'screen'}}:{screenshot:false});}catch(error){if(error instanceof ObservationUnavailableError)throw new TargetChangedError(error.message);throw error;}
   if(fresh.appId!==obs.appId||fresh.width!==obs.width||fresh.height!==obs.height)throw new TargetChangedError(`App or display geometry changed: ${obs.appId} ${obs.width}x${obs.height} -> ${fresh.appId} ${fresh.width}x${fresh.height}`);
   if(action.type==='background'){await this.call('POST',this.route('/wda/deactivateApp'),{duration:action.milliseconds/1000});if((await this.foreground()).appId!==obs.appId)throw new Error('iOS did not restore the expected App');return;}
   const scrolling=action.type==='scroll';if(action.type==='scroll')action=resolveScroll(action,obs,fresh);
@@ -524,29 +604,29 @@ export class IosDriver implements Driver{
    const from=gestureTarget(action.elementId,obs,fresh);
    const duration=action.durationMs;
    const pointer=(id:string,x:number,y:number,x2:number,y2:number,hold=0)=>({type:'pointer',id,parameters:{pointerType:'touch'},actions:[{type:'pointerMove',duration:0,origin:'viewport',x:Math.round(x),y:Math.round(y)},{type:'pointerDown',button:0},...(hold?[{type:'pause',duration:hold}]:[]),{type:'pointerMove',duration,origin:'viewport',x:Math.round(x2),y:Math.round(y2)},{type:'pointerUp',button:0}]});
-   if(action.type==='pinch'){const p=pinchPoints(from.rect,action.scale);await this.call('POST',this.route('/actions'),{actions:[pointer('vela-left',p.center.x-p.start,p.center.y,p.center.x-p.end,p.center.y),pointer('vela-right',p.center.x+p.start,p.center.y,p.center.x+p.end,p.center.y)]});}
-   else{const to=gestureTarget(action.targetId,obs,fresh);await this.call('POST',this.route('/actions'),{actions:[pointer('vela-drag',from.x,from.y,to.x,to.y,1500)]});}return;
+   if(action.type==='pinch'){const p=pinchPoints(from.rect,action.scale);await this.call('POST',this.route('/actions'),{actions:[pointer('vilox-left',p.center.x-p.start,p.center.y,p.center.x-p.end,p.center.y),pointer('vilox-right',p.center.x+p.start,p.center.y,p.center.x+p.end,p.center.y)]});}
+   else{const to=gestureTarget(action.targetId,obs,fresh);await this.call('POST',this.route('/actions'),{actions:[pointer('vilox-drag',from.x,from.y,to.x,to.y,1500)]});}return;
   }
   if(['tap','fill','append','long_press','double_tap'].includes(action.type)){
-   if(!('elementId'in action))throw new ActionRejectedError('Missing element');const original=obs.elements.find(e=>e.id===action.elementId);if(!original)throw new ActionRejectedError('Unknown element');const target=resolveFresh(original,obs,fresh);let touchTarget=target;
-   if(action.type!=='fill'&&action.type!=='append'){const previousTouch=iosTouchTarget(original,obs),currentTouch=iosTouchTarget(target,fresh);touchTarget=previousTouch.id===original.id?target:resolveFresh(previousTouch,obs,fresh);if(touchTarget.id!==currentTouch.id)throw new TargetChangedError('Composite iOS Switch native control changed before dispatch');}
+   if(!('elementId'in action))throw new ActionRejectedError('Missing element');const original=obs.elements.find(e=>e.id===action.elementId);if(!original)throw new ActionRejectedError('Unknown element');const touch=action.type!=='fill'&&action.type!=='append',target=resolveFresh(original,obs,fresh,touch?'touch':undefined);let touchTarget=target;
+   if(action.type!=='fill'&&action.type!=='append'){const previousTouch=iosTouchTarget(original,obs),currentTouch=iosTouchTarget(target,fresh);touchTarget=previousTouch.id===original.id?target:resolveFresh(previousTouch,obs,fresh,'touch');if(touchTarget.id!==currentTouch.id)throw new TargetChangedError('Composite iOS Switch native control changed before dispatch');}
    const binding=action.type==='fill'||action.type==='append'?this.bindInput(target,fresh):undefined;
-   const {uuid,bounds}=binding?await this.findInput(binding,target):await this.find(target);const base=`/element/${uuid}`;
+   const {uuid,bounds}=binding?await this.findInput(binding,target):await this.find(target,true);
    if(action.type==='fill'||action.type==='append')await this.enterText(action,target,binding!,uuid);
    else{
-    const rect=targetRect(touchTarget,fresh,'touch');if(!rect)throw new ActionRejectedError('Target has no independent touch region');
+    const previousTouch=iosTouchTarget(original,obs),rect=sharedTouchRegion(previousTouch,touchTarget,obs,fresh);if(!rect)throw new ActionRejectedError('Target has no shared independent touch region');
     const x=Math.round((rect[0]+rect[2])/2),y=Math.round((rect[1]+rect[3])/2);
     if(x<bounds[0]||x>=bounds[2]||y<bounds[1]||y>=bounds[3])throw new TargetChangedError('Native target moved outside its independent touch region');
     // WDA offsets are relative to the element's current native rect, not the viewport.
-    const offset=touchTarget.id!==target.id||rect.some((value,index)=>value!==target.bounds[index])?{x:x-bounds[0],y:y-bounds[1]}:undefined;
-    if(action.type==='tap')await this.call('POST',this.route(offset?`/wda/element/${uuid}/tap`:base+'/click'),offset??{});
+    const offset={x:x-bounds[0],y:y-bounds[1]};
+    if(action.type==='tap')await this.call('POST',this.route(`/wda/element/${uuid}/tap`),offset);
     else await this.call('POST',this.route(`/wda/element/${uuid}/${action.type==='double_tap'?'doubleTap':'touchAndHold'}`),{...offset,...(action.type==='long_press'?{duration:action.durationMs/1000}:{})});
    }
   }else if(action.type==='swipe'){
    // WDA's dragfromtoforduration holds first, then drags at XCTest's speed.
    // A W3C pointer move makes durationMs the actual motion duration instead.
    const point=(x:number,y:number)=>({x:Math.min(fresh.width-1,Math.round(x*fresh.width)),y:Math.min(fresh.height-1,Math.round(y*fresh.height))});
-   await this.call('POST',this.route('/actions'),{actions:[{type:'pointer',id:'vela-touch',parameters:{pointerType:'touch'},actions:[
+   await this.call('POST',this.route('/actions'),{actions:[{type:'pointer',id:'vilox-touch',parameters:{pointerType:'touch'},actions:[
     {type:'pointerMove',duration:0,origin:'viewport',...point(action.fromX,action.fromY)},
     {type:'pointerDown',button:0},
     {type:'pointerMove',duration:action.durationMs,origin:'viewport',...point(action.toX,action.toY)},
@@ -556,14 +636,14 @@ export class IosDriver implements Driver{
   }
   else if(action.type==='type'){const fields=fresh.elements.filter(element=>canFillIos(element)&&element.focused===true&&!element.password&&element.textAvailable!==false&&element.enabled!==false);if(fields.length!==1)throw new ActionRejectedError('Typing requires one readable focused iOS field');const target=fields[0]!,expected=target.text+action.text;if(expected.length>10000)throw new ActionRejectedError('Combined input exceeds 10000 characters');const binding=this.bindInput(target,fresh),uuid=(await this.findInput(binding,target)).uuid;await this.call('POST',this.route(`/element/${uuid}/value`),{text:action.text,frequency:IOS_TEXT_INPUT_FREQUENCY});await this.afterInput(()=>this.confirm(binding,expected));}
   else if(action.type==='open_url'){await this.call('POST',this.route('/url'),{url:action.url,bundleId:obs.appId});}
-  else if(action.type==='tap_point'){if(!obs.screenshot)throw new ActionRejectedError('Pixel action requires screenshot');const visual=await this.observe({screenshot:true,tree:false});if(!visual.screenshot||visual.appId!==obs.appId||visual.width!==obs.width||visual.height!==obs.height||!(action.region?sameImageRegion(Buffer.from(obs.screenshot,'base64'),Buffer.from(visual.screenshot,'base64'),action.region):sameTargetRegion(Buffer.from(obs.screenshot,'base64'),Buffer.from(visual.screenshot,'base64'),action.x,action.y)))throw new ActionRejectedError('Pixel target changed');await this.call('POST',this.route('/wda/tap'),{x:action.x*visual.width,y:action.y*visual.height});}
+  else if(action.type==='tap_point'){if(!obs.screenshot||!fresh.screenshot||!(action.region?sameImageRegion(Buffer.from(obs.screenshot,'base64'),Buffer.from(fresh.screenshot,'base64'),action.region):sameTargetRegion(Buffer.from(obs.screenshot,'base64'),Buffer.from(fresh.screenshot,'base64'),action.x,action.y)))throw new ActionRejectedError('Pixel target changed');await this.call('POST',this.route('/wda/tap'),{x:Math.min(fresh.width-1,action.x*fresh.width),y:Math.min(fresh.height-1,action.y*fresh.height)});}
   else throw new ActionRejectedError('Unsupported iOS action');
  }
  async reconnect(appId:string){if(!this.transport||!this.session)throw Error('iOS runner unavailable; open a new session');await this.transport!.call('GET','/status');this.appId=appId;}
  async close(){
   const errors:unknown[]=[];try{await this.frameSources.close();}catch(error){errors.push(error);}
   try{await this.webviews.close();}catch(error){errors.push(error);}
-  if(!this.transport){if(this.ownership){let recorded:{state:string}|undefined;try{recorded=await this.ownership.store.get('native-drivers',this.ownership.sessionId);}catch(error:any){if(error.code!=='ENOENT')errors.push(error);}if(recorded&&recorded.state!=='closed')errors.push(new Error('WDA startup resource cleanup is unconfirmed; ownership retained'));}}
+  if(!this.transport){if(this.ownership){let recorded:unknown;try{recorded=await this.ownership.store.get('native-drivers',this.ownership.sessionId);}catch(error:any){if(error.code!=='ENOENT')errors.push(error);}if(recorded&&!iosWdaClosureConfirmed(recorded,this.device.kind))errors.push(new Error('WDA startup resource cleanup is unconfirmed; ownership retained'));}}
   else try{await this.transport.close();this.transport=undefined;this.session='';}catch(error){errors.push(error);}
   if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'iOS driver cleanup failed');
  }

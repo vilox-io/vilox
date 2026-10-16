@@ -12,14 +12,14 @@ import {main} from '../workbench-cli.js';
 import {startServer} from '../server.js';
 import {Store} from '../store.js';
 import {Service} from '../service.js';
-import type {TestPlan,TestReport} from '@vela/wright';
-import {encodePng,nativeAssetsIdentity,type Driver,type Device} from '@vela/device/integration';
+import type {TestPlan,TestReport} from '@vilox/wright';
+import {encodePng,nativeAssetsIdentity,type Driver,type Device} from '@vilox/device/integration';
 import type {WorkspaceConnection} from '../workspace-connection.js';
 import {ArtifactPathSchema,isArtifactPath} from '../artifact-path.js';
 import {connectRemoteWorkspace} from '../remote-workspace.js';
 
 const hash=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
-const temporary=()=>mkdtemp(path.join(os.tmpdir(),'vela-product-integrity-'));
+const temporary=()=>mkdtemp(path.join(os.tmpdir(),'vilox-product-integrity-'));
 
 await test('artifact namespace rejects private DB traversal and filesystem aliases before reads or blob writes',async()=>{
  const root=await temporary(),store=new Store(root);await store.init();
@@ -40,11 +40,11 @@ await test('artifact namespace rejects private DB traversal and filesystem alias
 });
 
 await test('artifact describe and encoded-slash HTTP download share the canonical contract with remote consumers',async()=>{
- const root=await temporary(),name='VELA_ARTIFACT_NAMESPACE_TOKEN',previous=process.env[name];let owner:Awaited<ReturnType<typeof startServer>>|undefined,remote:WorkspaceConnection|undefined;
+ const root=await temporary(),name='VILOX_ARTIFACT_NAMESPACE_TOKEN',previous=process.env[name];let owner:Awaited<ReturnType<typeof startServer>>|undefined,remote:WorkspaceConnection|undefined;
  try{
   owner=await startServer(root);await owner.service.store.put('sandbox','canary',{value:'isolated-artifact-test-only'});
   const info=await(await fetch(owner.url+'/api/call',{method:'POST',headers:{Authorization:'Bearer '+owner.token,'Content-Type':'application/json'},body:JSON.stringify({method:'service.info'})})).json() as {buildId:string};
-  const source=await owner.service.store.blob('owner','public.txt','public evidence'),headers={Authorization:'Bearer '+owner.token,'X-Vela-Runtime':info.buildId};
+  const source=await owner.service.store.blob('owner','public.txt','public evidence'),headers={Authorization:'Bearer '+owner.token,'X-Vilox-Runtime':info.buildId};
   const invalid=['artifacts/../workspace.sqlite','artifacts/owner/../../workspace.sqlite-wal','artifacts/owner/./public.txt','artifacts//owner/public.txt'];
   for(const relative of invalid){
    await assert.rejects(owner.service.call('artifact.describe',{paths:[relative]}),/Invalid artifact path/);
@@ -62,10 +62,10 @@ await test('runtime identity covers the owning Workbench version and plugin conf
  const root=await temporary();
  try{
   const dist=path.join(root,'dist');await mkdir(dist);await writeFile(path.join(dist,'index.js'),'export const product = true;');
-  const manifest={name:'@vela/workbench',version:'1.0.0',velaProfiles:{}};
+  const manifest={name:'@vilox/workbench',version:'1.0.0',viloxProfiles:{}};
   await writeFile(path.join(root,'package.json'),JSON.stringify(manifest));const initial=await runtimeIdentity(dist,{},{});
   await writeFile(path.join(root,'package.json'),JSON.stringify({...manifest,version:'1.0.1'}));const version=await runtimeIdentity(dist,{},{});assert.notEqual(version,initial);
-  await writeFile(path.join(root,'package.json'),JSON.stringify({...manifest,version:'1.0.1',velaProfiles:{test:{module:'./dist/test.js'}}}));assert.notEqual(await runtimeIdentity(dist,{},{}),version);
+  await writeFile(path.join(root,'package.json'),JSON.stringify({...manifest,version:'1.0.1',viloxProfiles:{test:{module:'./dist/test.js'}}}));assert.notEqual(await runtimeIdentity(dist,{},{}),version);
  }finally{await rm(root,{recursive:true,force:true});}
 });
 
@@ -74,21 +74,21 @@ async function nativeFixture(root:string,content:Record<string,string|Buffer>){
  for(const [relative,value] of Object.entries(content)){
   const file=path.join(root,...relative.split('/')),bytes=Buffer.from(value);await mkdir(path.dirname(file),{recursive:true});await writeFile(file,bytes);files.push({path:relative,bytes:bytes.length,sha256:hash(bytes)});
  }
- const manifest={schema:1,kind:'vela-native-assets',files};await writeFile(path.join(root,'inventory.json'),JSON.stringify(manifest));return manifest;
+ const manifest={schema:1,kind:'vilox-native-assets',files};await writeFile(path.join(root,'inventory.json'),JSON.stringify(manifest));return manifest;
 }
 
 await test('runtime identity binds verified native bytes, changes after restaging, and stays identical when equivalent assets move',async()=>{
- const root=await temporary(),assets=path.join(root,'assets'),moved=path.join(root,'equivalent-assets'),dist=path.join(root,'dist'),previous=process.env.VELA_DEVICE_ASSETS;
+ const root=await temporary(),assets=path.join(root,'assets'),moved=path.join(root,'equivalent-assets'),dist=path.join(root,'dist'),previous=process.env.VILOX_DEVICE_ASSETS;
  try{
-  await mkdir(dist);await writeFile(path.join(dist,'index.js'),'export const unchanged=true;');await writeFile(path.join(root,'package.json'),JSON.stringify({name:'@vela/workbench',version:'1.0.1'}));
-  const contents={'ios-wda/simulator/Products/Runner':'original-native','vela-helper.apk':'helper','scrcpy-server.jar':'capture'};
-  await nativeFixture(assets,contents);process.env.VELA_DEVICE_ASSETS=assets;const initial=await runtimeIdentity(dist,undefined,{}),identity=await nativeAssetsIdentity();
-  await cp(assets,moved,{recursive:true});process.env.VELA_DEVICE_ASSETS=moved;assert.equal(await runtimeIdentity(dist,undefined,{}),initial);assert.deepEqual(await nativeAssetsIdentity(),identity);
-  process.env.VELA_DEVICE_ASSETS=assets;await writeFile(path.join(assets,'ios-wda/simulator/Products/Runner'),'modified-native');
+  await mkdir(dist);await writeFile(path.join(dist,'index.js'),'export const unchanged=true;');await writeFile(path.join(root,'package.json'),JSON.stringify({name:'@vilox/workbench',version:'1.0.1'}));
+  const contents={'ios-wda/simulator/Products/Runner':'original-native','vilox-helper.apk':'helper','scrcpy-server.jar':'capture'};
+  await nativeFixture(assets,contents);process.env.VILOX_DEVICE_ASSETS=assets;const initial=await runtimeIdentity(dist,undefined,{}),identity=await nativeAssetsIdentity();
+  await cp(assets,moved,{recursive:true});process.env.VILOX_DEVICE_ASSETS=moved;assert.equal(await runtimeIdentity(dist,undefined,{}),initial);assert.deepEqual(await nativeAssetsIdentity(),identity);
+  process.env.VILOX_DEVICE_ASSETS=assets;await writeFile(path.join(assets,'ios-wda/simulator/Products/Runner'),'modified-native');
   await assert.rejects(runtimeIdentity(dist,undefined,{}),(error:any)=>error.code==='NATIVE_ASSETS_INVALID'&&/bytes\/hash differs/.test(error.message));
   await nativeFixture(assets,{...contents,'ios-wda/simulator/Products/Runner':'modified-native'});assert.notEqual(await runtimeIdentity(dist,undefined,{}),initial);
-  process.env.VELA_DEVICE_ASSETS=path.join(root,'missing-assets');assert.match(await runtimeIdentity(dist,{},{}),/^[a-f0-9]{64}$/,'Explicit isolated native-file inputs must not read installed assets');
- }finally{if(previous===undefined)delete process.env.VELA_DEVICE_ASSETS;else process.env.VELA_DEVICE_ASSETS=previous;await rm(root,{recursive:true,force:true});}
+  process.env.VILOX_DEVICE_ASSETS=path.join(root,'missing-assets');assert.match(await runtimeIdentity(dist,{},{}),/^[a-f0-9]{64}$/,'Explicit isolated native-file inputs must not read installed assets');
+ }finally{if(previous===undefined)delete process.env.VILOX_DEVICE_ASSETS;else process.env.VILOX_DEVICE_ASSETS=previous;await rm(root,{recursive:true,force:true});}
 });
 
 await test('native assets reject missing or stale inventories, unsafe paths, duplicate members and extra files',async()=>{
@@ -124,16 +124,16 @@ await test('native byte verification refuses file drift while its declared conte
 });
 
 await test('native identity keeps actual network and explicit helper overrides in the host identity',async()=>{
- const root=await temporary(),assets=path.join(root,'assets'),dist=path.join(root,'dist'),keys=['VELA_DEVICE_ASSETS','VELA_NETWORK_BINARY','VELA_HELPER_APK'] as const,previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+ const root=await temporary(),assets=path.join(root,'assets'),dist=path.join(root,'dist'),keys=['VILOX_DEVICE_ASSETS','VILOX_NETWORK_BINARY','VILOX_HELPER_APK'] as const,previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
  try{
   await mkdir(dist);await nativeFixture(assets,{'Runner':'native'});await writeFile(path.join(root,'network'),'first-network');await writeFile(path.join(root,'helper.apk'),'first-helper');
-  process.env.VELA_DEVICE_ASSETS=assets;process.env.VELA_NETWORK_BINARY=path.join(root,'network');process.env.VELA_HELPER_APK=path.join(root,'helper.apk');
+  process.env.VILOX_DEVICE_ASSETS=assets;process.env.VILOX_NETWORK_BINARY=path.join(root,'network');process.env.VILOX_HELPER_APK=path.join(root,'helper.apk');
   const initial=await runtimeIdentity(dist,undefined,{});await writeFile(path.join(root,'network'),'second-network');const network=await runtimeIdentity(dist,undefined,{});assert.notEqual(network,initial);await writeFile(path.join(root,'helper.apk'),'second-helper');assert.notEqual(await runtimeIdentity(dist,undefined,{}),network);
  }finally{for(const key of keys)if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];await rm(root,{recursive:true,force:true});}
 });
 
 async function reportFixture(root:string,schemaPath?:string,pixel?:{baseline:Buffer;actual:Buffer}){
- const device:Device={id:'integrity-fixture',name:'Integrity fixture',platform:'android',kind:'simulator',status:'device'},appId='dev.vela.demo';
+ const device:Device={id:'integrity-fixture',name:'Integrity fixture',platform:'android',kind:'simulator',status:'device'},appId='dev.vilox.demo';
  let sequence=0;
  const driver:Driver={device,launch:async()=>{},appIdentity:async()=>({appId,contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}}),act:async()=>{},observe:async()=>({id:`observation_${++sequence}`,deviceId:device.id,appId,at:new Date().toISOString(),width:pixel?2:200,height:pixel?2:300,...(pixel?{screenshot:pixel.actual.toString('base64')}:{ }),tree:'',treeComplete:false,elements:[]}),createRecording:()=>({start:async()=>{},quiesce:()=>{},stop:async()=>({artifacts:[],source:'fixture',mode:'native',completeness:'partial'})}),close:async()=>{}};
  const store=new Store(path.join(root,'workspace')),service=new Service(store,{profilePlugins:[],deviceAllocator:{list:async()=>[device],open:()=>driver,acquire:async()=>async()=>{}}});
@@ -155,10 +155,10 @@ await test('evidence verifier requires unique genuine documents and binds the re
   const original=JSON.parse(await readFile(path.join(directory,'manifest.json'),'utf8'));
   const originalHtml=await readFile(path.join(directory,'index.html'),'utf8');
   const save=(manifest:unknown)=>writeFile(path.join(directory,'manifest.json'),JSON.stringify(manifest));
-  await save({format:'vela-evidence',reportId:'invented',artifacts:[],documents:[]});await assert.rejects(verifyReportExport(directory));
+  await save({format:'vilox-evidence',reportId:'invented',artifacts:[],documents:[]});await assert.rejects(verifyReportExport(directory));
   await save({...original,documents:[original.documents[0],original.documents[0]]});await assert.rejects(verifyReportExport(directory),/duplicate|missing/);
   await save({...original,reportId:'another_report'});await assert.rejects(verifyReportExport(directory),/ownership differs/);
-  const differentHtml=originalHtml.replace(`<title>Vela ${fixture.report.id}</title>`,'<title>Vela different_report</title>');await writeFile(path.join(directory,'index.html'),differentHtml);await save({...original,documents:original.documents.map((entry:any)=>entry.file==='index.html'?{...entry,sha256:hash(differentHtml)}:entry)});await assert.rejects(verifyReportExport(directory),/HTML\/report ownership differs/);await writeFile(path.join(directory,'index.html'),originalHtml);
+  const differentHtml=originalHtml.replace(`<title>Vilox ${fixture.report.id}</title>`,'<title>Vilox different_report</title>');await writeFile(path.join(directory,'index.html'),differentHtml);await save({...original,documents:original.documents.map((entry:any)=>entry.file==='index.html'?{...entry,sha256:hash(differentHtml)}:entry)});await assert.rejects(verifyReportExport(directory),/HTML\/report ownership differs/);await writeFile(path.join(directory,'index.html'),originalHtml);
   const trace=JSON.parse(await readFile(path.join(directory,'trace.json'),'utf8'));trace.spec.planId='different_plan';const changed=JSON.stringify(trace);await writeFile(path.join(directory,'trace.json'),changed);
   await save({...original,documents:original.documents.map((entry:any)=>entry.file==='trace.json'?{...entry,sha256:hash(changed)}:entry)});await assert.rejects(verifyReportExport(directory),/ownership differs/);
   await writeFile(path.join(directory,'trace.json'),JSON.stringify(fixture.trace,null,2));await save(original);await unlink(path.join(directory,'index.html'));await assert.rejects(verifyReportExport(directory));
@@ -206,7 +206,7 @@ await test('declarative pixel exports include borrowed baseline and diff, and ca
 await test('local and remote schema exports pin the compiled graph across copies and offline verification',async()=>{
  const root=await temporary();let fixture:Awaited<ReturnType<typeof reportFixture>>|undefined;
  try{
-  const schema=path.join(root,'response.proto');await writeFile(schema,'syntax = "proto3"; package vela.integrity; message Response { string value = 1; }');
+  const schema=path.join(root,'response.proto');await writeFile(schema,'syntax = "proto3"; package vilox.integrity; message Response { string value = 1; }');
   fixture=await reportFixture(root,schema);
   const trace=fixture.trace,graph=trace.frozenSchema;assert.ok(graph);assert.equal(graph.sha256,trace.spec.projectSnapshot.schemaSnapshot.hash);assert.ok(trace.artifacts.includes(graph.source));
   const graphBytes=await fixture.store.readArtifact(graph.source),different=Buffer.from('replaced compiled schema graph');
@@ -232,17 +232,17 @@ await test('local and remote schema exports pin the compiled graph across copies
 });
 
 await test('CLI Inspector surfaces cleanup failures and retains both primary and cleanup errors without retrying close',async()=>{
- const root=await temporary(),name='VELA_PRODUCT_INTEGRITY_TOKEN',previous=process.env[name],nativeLog=console.log;
+ const root=await temporary(),name='VILOX_PRODUCT_INTEGRITY_TOKEN',previous=process.env[name],nativeLog=console.log;
  let commandFailed=false,closeCount=0;
  const server=http.createServer(async(request,response)=>{
   const chunks:Buffer[]=[];for await(const chunk of request)chunks.push(Buffer.from(chunk));const input=JSON.parse(Buffer.concat(chunks).toString('utf8'));
   const closing=input.method==='inspector.close';if(closing)closeCount++;
   response.writeHead(closing||input.method==='inspector.act'&&commandFailed?400:200,{'Content-Type':'application/json'});
-  response.end(JSON.stringify(input.method==='service.info'?{product:{name:'Vela',apiVersion:1},buildId:'a'.repeat(64)}:input.method==='inspector.start'?{sessionId:'debug_integrity',observation:{id:'observation'},candidates:[]}:closing?{error:'Cleanup failed; lease retained',code:'RECOVERY_REQUIRED'}:commandFailed?{error:'Primary command failed',code:'ACTION_REJECTED'}:{}));
+  response.end(JSON.stringify(input.method==='service.info'?{product:{name:'Vilox',apiVersion:1},buildId:'a'.repeat(64)}:input.method==='inspector.start'?{sessionId:'debug_integrity',observation:{id:'observation'},candidates:[]}:closing?{error:'Cleanup failed; lease retained',code:'RECOVERY_REQUIRED'}:commandFailed?{error:'Primary command failed',code:'ACTION_REJECTED'}:{}));
  });
  try{
   process.env[name]='x'.repeat(32);console.log=()=>{};await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const options=['--host',`http://127.0.0.1:${(server.address() as any).port}`,'--token-env',name,'--device','fixture','--app-id','dev.vela.demo'];
+  const options=['--host',`http://127.0.0.1:${(server.address() as any).port}`,'--token-env',name,'--device','fixture','--app-id','dev.vilox.demo'];
   await assert.rejects(main(['inspect',...options]),/Cleanup failed; lease retained/);assert.equal(closeCount,1);
   commandFailed=true;const commands=path.join(root,'commands.json');await writeFile(commands,JSON.stringify([{type:'back'}]));
   await assert.rejects(main(['codegen','--file',commands,...options]),(error:any)=>error instanceof AggregateError&&error.errors.length===2&&/Primary command failed/.test(error.message)&&/Cleanup failed/.test(error.message));assert.equal(closeCount,2);

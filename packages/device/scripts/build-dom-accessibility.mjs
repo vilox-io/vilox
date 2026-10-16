@@ -9,7 +9,7 @@ const packageDirectory=path.dirname(path.dirname(require.resolve('dom-accessibil
 const license=await readFile(path.join(packageDirectory,'LICENSE.md'),'utf8');
 const bundle=await rolldown({input:path.join(directory,'dom-accessibility-entry.mjs'),platform:'browser'});
 try{
- const {output}=await bundle.generate({format:'iife',name:'velaAccessibility',minify:false});
+ const {output}=await bundle.generate({format:'iife',name:'viloxAccessibility',minify:false});
  if(output.length!==1||output[0].type!=='chunk')throw new Error('Accessibility engine must be one self-contained browser chunk');
  const destination=path.join(directory,'../src/generated/dom-accessibility-source.ts');
  await mkdir(path.dirname(destination),{recursive:true});

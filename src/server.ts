@@ -6,13 +6,14 @@ import {readFile,stat} from 'node:fs/promises';
 import {createReadStream} from 'node:fs';
 import {pipeline} from 'node:stream/promises';
 import {randomBytes, timingSafeEqual} from 'node:crypto';
+import {z} from 'zod';
 import {fileURLToPath} from 'node:url';
 import {runtimeIdentity} from './runtime-identity.js';
 import {acquireServiceLease} from './service-lease.js';
-import {parseExactJSON} from '@vela/wright';
+import {parseExactJSON} from '@vilox/wright';
 import {operationError} from './errors.js';
 import {Service} from './service.js';
-import {Store} from './store.js';
+import {Store,id} from './store.js';
 import {ArtifactPathSchema} from './artifact-path.js';
 
 const mime: Record<string, string> = {
@@ -34,14 +35,25 @@ export interface OwnedServer {
   token: string;
   url: string;
   launchUrl: string;
-  close(): Promise<void>;
+  closed:Promise<void>;
+  close(reason?:string): Promise<void>;
 }
 
+export interface WorkspaceOwnerIdentity {
+  id:string;pid:number;workspace:string;startedAt:string;
+  mode:'managed'|'host'|'embedded';creatorPid?:number;runtime?:string;serviceId?:string;
+}
+export interface ServiceStopRecord {
+  id:string;owner:WorkspaceOwnerIdentity;reason:string;requestedAt:string;
+  state:'accepted'|'stopping'|'stopped'|'cleanup_failed';completedAt?:string;error?:string;leaseReleased?:boolean;
+}
 export interface ServerOptions {
   bind?:string;
   publicUrl?:string;
   token?:string;
   tls?:{key:string;cert:string};
+  lifecycle?:WorkspaceOwnerIdentity['mode'];
+  creatorPid?:number;
 }
 
 export async function startServer(root: string, port = 0, options:ServerOptions={}): Promise<OwnedServer> {
@@ -58,12 +70,24 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
   try { lease = await acquireServiceLease(store); }
   catch (error) { store.close(); throw error; }
   const service = new Service(store);
+  const owner:WorkspaceOwnerIdentity={id:lease.id,pid:process.pid,workspace:path.resolve(root),startedAt:new Date().toISOString(),mode:options.lifecycle??'embedded',...(options.creatorPid?{creatorPid:options.creatorPid}:{})};
   const token = options.token??randomBytes(32).toString('hex');
   let buildId = '';
   let published=false;
   const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../web-dist');
   let address = '';
   let stopping = false;
+  let didClose!:()=>void;
+  const closed=new Promise<void>(resolve=>{didClose=resolve;});
+  let requestedStop:ServiceStopRecord|undefined;
+  const controlMethods=new Set(['service.info','service.stop','workspace.overview','workspace.state','cleanup.retry']);
+  const aborted=(error:Error,origin:string)=>{
+    const cause={reason:'uncaught_exception',origin,error:error.message};
+    // Monitor records the fatal cause without intercepting Node's exit or
+    // treating an interrupted owner as native cleanup proof.
+    void store.put('service-owners',owner.id,{owner,state:'interrupted',cause}).catch(()=>{});
+    void store.event(owner.id,'service_owner_aborted',{owner,...cause,cleanupConfirmed:false}).catch(()=>{});
+  };
 
   const headers = (value: http.OutgoingHttpHeaders) => ({...value, ...(stopping ? {Connection: 'close'} : {})});
   const json = (response: http.ServerResponse, status: number, value: unknown) => {
@@ -91,7 +115,6 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
 
   const handler:http.RequestListener = async (request, response) => {
     try {
-      if (stopping) { json(response, 503, {error: 'Service shutdown in progress'}); return; }
       if (request.headers.host !== address) { json(response, 403, {error: 'Invalid host'}); return; }
       const origin = request.headers.origin;
       if (origin && origin !== `${protocol}//${address}`) { json(response, 403, {error: 'Invalid origin'}); return; }
@@ -103,16 +126,39 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
       if (request.method === 'POST' && url.pathname === '/api/call') {
         const value = await body(request, 48 * 1024 * 1024) as {method?: unknown; input?: unknown};
         if (typeof value.method !== 'string') throw new Error('Invalid operation');
-        const pinned=request.headers['x-vela-runtime'];
-        if((pinned!==undefined&&pinned!==buildId)||(options.token&&value.method!=='service.info'&&pinned===undefined)){
+        const pinned=request.headers['x-vilox-runtime'];
+        if((pinned!==undefined&&pinned!==buildId)||(options.token&&value.method!=='service.info'&&pinned===undefined)||(value.method==='service.stop'&&pinned!==buildId)){
           json(response,409,{error:'DeviceHost runtime changed or was not pinned',code:'RUNTIME_CHANGED'});return;
         }
-        const result = await service.call(value.method, value.input);
-        json(response, 200, value.method === 'service.info' ? {...(result as Record<string, unknown>), buildId} : result);
+        if(stopping&&!controlMethods.has(value.method)){json(response,503,{error:'Service shutdown in progress; inspect its stop receipt and retained cleanup'});return;}
+        if(value.method==='service.stop'){
+          const input=z.object({ownerId:z.string().min(1),requestId:z.string().regex(/^service_stop_[a-f0-9]{16}$/)}).strict().parse(value.input);
+          if(input.ownerId!==owner.id){json(response,409,{error:'Workspace owner changed; no stop was dispatched',code:'OWNER_CHANGED'});return;}
+          if(requestedStop){json(response,409,{error:'A service stop is already in progress',requestId:requestedStop.id});return;}
+          const stop:ServiceStopRecord={id:input.requestId,owner:{...owner},reason:'service.stop',requestedAt:new Date().toISOString(),state:'accepted'};
+          requestedStop=stop;
+          try{
+            let previous:ServiceStopRecord|undefined;
+            try{previous=await store.get('service-stop-requests',stop.id);}catch(error:any){if(error.code!=='ENOENT')throw error;}
+            if(previous){
+              requestedStop=undefined;
+              if(previous.owner.id!==owner.id){json(response,409,{error:'Stop request belongs to another owner; no stop was dispatched'});return;}
+              json(response,202,{accepted:true,ownerId:owner.id,requestId:previous.id,state:previous.state});return;
+            }
+            await store.put('service-stop-requests',stop.id,stop);await store.event(owner.id,'service_stop_requested',{requestId:stop.id,owner,reason:stop.reason});
+          }
+          catch(error){requestedStop=undefined;throw error;}
+          json(response,202,{accepted:true,ownerId:owner.id,requestId:stop.id});
+          setImmediate(()=>{void close(stop.reason).catch(()=>{});});
+          return;
+        }
+        const result = value.method==='service.info'?service.info:stopping&&value.method==='workspace.overview'?await service.overview(value.input):stopping&&value.method==='workspace.state'?await service.state():await service.call(value.method, value.input);
+        json(response, 200, value.method === 'service.info' ? {...(result as Record<string, unknown>), buildId,owner} : result);
         return;
       }
+      if(stopping){json(response,503,{error:'Service shutdown in progress'});return;}
       if (request.method === 'GET' && url.pathname.startsWith('/artifact/')) {
-        const pinned=request.headers['x-vela-runtime'];
+        const pinned=request.headers['x-vilox-runtime'];
         if(pinned!==undefined&&pinned!==buildId){json(response,409,{error:'DeviceHost runtime changed',code:'RUNTIME_CHANGED'});return;}
         const relative = decodeURIComponent(url.pathname.slice('/artifact/'.length));
         ArtifactPathSchema.parse(relative);
@@ -159,22 +205,33 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
 
   let closing: Promise<void> | undefined;
   let stopped=false;
-  const close = () => {
+  const close = (reason='explicit-close') => {
     if(stopped)return Promise.resolve();
     if (closing) return closing;
+    const stop:ServiceStopRecord=requestedStop??{id:id('service_stop'),owner:{...owner},reason,requestedAt:new Date().toISOString(),state:'accepted'};
+    requestedStop=stop;
     const operation = (async () => {
       stopping = true;
+      const cleanupErrors: unknown[] = [];
+      try{await store.put('service-stop-requests',stop.id,{...stop,state:'stopping'});await store.put('service-owners',owner.id,{owner,state:'stopping',stopId:stop.id});await store.event(owner.id,'service_owner_stopping',{owner,requestId:stop.id,reason:stop.reason});}catch(error){cleanupErrors.push(error);}
+      try { await service.close(); } catch (error) { cleanupErrors.push(error); }
+      // Keep the control listener and exclusion when native cleanup fails. A
+      // separate, explicit cleanup/stop request can inspect and settle this owner.
+      if(cleanupErrors.length){
+        const error=new AggregateError(cleanupErrors,'Vilox server cleanup failed');
+        await store.put('service-stop-requests',stop.id,{...stop,state:'cleanup_failed',error:[error.message,...cleanupErrors.map(String)].join('; '),completedAt:new Date().toISOString(),leaseReleased:false});
+        await store.put('service-owners',owner.id,{owner,state:'cleanup_failed',stopId:stop.id,error:error.message});
+        await store.event(owner.id,'service_owner_stop_failed',{owner,requestId:stop.id,reason:stop.reason,errors:cleanupErrors.map(String)});
+        throw error;
+      }
       const serverClosed=server.listening?new Promise<void>((resolve, reject) => {
-          server.close(error => error ? reject(error) : resolve());
-          server.closeIdleConnections();
+          server.close(error => error ? reject(error) : resolve());server.closeIdleConnections();
         }):Promise.resolve();
       void serverClosed.catch(()=>{});
-      const cleanupErrors: unknown[] = [];
-      try { await service.close(); } catch (error) { cleanupErrors.push(error); }
       // Native work and ownership drain before transport termination. Requests
       // still uploading have never dispatched; other responses get a bounded
       // flush interval before only this server's remaining sockets are closed.
-      for(const request of incomingBodies)request.destroy(new Error('Vela server shut down before request dispatch'));
+      for(const request of incomingBodies)request.destroy(new Error('Vilox server shut down before request dispatch'));
       server.closeIdleConnections();
       const transportGrace=setTimeout(()=>server.closeAllConnections(),1000);transportGrace.unref();
       try { await serverClosed; } catch (error) { cleanupErrors.push(error); }
@@ -189,19 +246,30 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
           await store.delete('runtime','service');published=false;
         }
         await lease.release();
+        await store.put('service-stop-requests',stop.id,{...stop,state:'stopped',completedAt:new Date().toISOString(),leaseReleased:true});
+        await store.put('service-owners',owner.id,{owner,state:'stopped',stopId:stop.id,completedAt:new Date().toISOString()});
+        await store.event(owner.id,'service_owner_stopped',{owner,requestId:stop.id,reason:stop.reason,proof:'service_cleanup_and_lease_release_completed'});
+        process.off('uncaughtExceptionMonitor',aborted);
         store.close();
       } catch (error) { cleanupErrors.push(error); }
-      if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Vela server cleanup failed');
+      if (cleanupErrors.length) throw new AggregateError(cleanupErrors, 'Vilox server cleanup failed');
       stopped=true;
+      didClose();
     })();
     closing = operation;
-    void operation.then(() => { if (closing === operation) closing = undefined; }, () => { if (closing === operation) closing = undefined; });
+    void operation.then(() => { if (closing === operation) {closing = undefined;requestedStop=undefined;} }, () => { if (closing === operation) {closing = undefined;requestedStop=undefined;} });
     return operation;
   };
 
   try {
     buildId = await runtimeIdentity();
+    owner.runtime=buildId;
+    await store.init();
+    await store.put('service-owners',owner.id,{owner,state:'starting'});
+    await store.event(owner.id,'service_owner_starting',{owner});
     await service.init();
+    owner.serviceId=service.ownerIdentity.serviceId;
+    owner.workspace=service.ownerIdentity.workspace;
     await new Promise<void>((resolve, reject) => {
       const failure = (error: Error) => reject(error);
       server.once('error', failure);
@@ -210,11 +278,15 @@ export async function startServer(root: string, port = 0, options:ServerOptions=
     address = publicUrl?.host??`${bind.includes(':')?'['+bind+']':bind}:${(server.address() as import('node:net').AddressInfo).port}`;
     const url=publicUrl?.origin??`${protocol}//${address}`;
     await lease.assertOwned();
-    await store.put('runtime', 'service', {url, token, pid: process.pid, buildId, startedAt: new Date().toISOString()});
+    await store.put('runtime', 'service', {url, token, pid: process.pid, buildId, startedAt: owner.startedAt,owner});
     published=true;
-    return {service, server, token, url, launchUrl: `${url}/#token=${token}`, close};
+    await store.put('service-owners',owner.id,{owner,state:'running',url});
+    await store.event(owner.id,'service_owner_started',{owner,url});
+    if(owner.mode!=='embedded')process.on('uncaughtExceptionMonitor',aborted);
+    return {service, server, token, url, launchUrl: `${url}/#token=${token}`,closed, close};
   } catch (error) {
-    try { await close(); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Vela server startup and cleanup failed'); }
+    try{await store.event(owner.id,'service_owner_start_failed',{owner,error:String(error)});}catch{}
+    try { await close('startup-failed'); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Vilox server startup and cleanup failed'); }
     throw error;
   }
 }

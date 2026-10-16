@@ -21,13 +21,13 @@ import {RemoteDebugger,RemoteDebuggerRealDevice} from 'appium-remote-debugger';
 const declaredPin=()=>{
   const manifest=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8')) as {dependencies?:Record<string,string>};
   const declared=manifest.dependencies?.['appium-remote-debugger'];
-  if(typeof declared!=='string'||!/^\d+\.\d+\.\d+$/.test(declared))throw new Error('appium-remote-debugger must stay pinned to an exact version in @vela/device');
+  if(typeof declared!=='string'||!/^\d+\.\d+\.\d+$/.test(declared))throw new Error('appium-remote-debugger must stay pinned to an exact version in @vilox/device');
   return declared;
 };
 try{
   const pin=declaredPin();
   const manifest=createRequire(import.meta.url)('appium-remote-debugger/package.json') as {version?:unknown};
-  if(typeof manifest.version==='string'&&manifest.version!==pin)throw new Error(`appium-remote-debugger ${manifest.version} is loaded; Vela iOS WebView is pinned to ${pin}. Re-pin and audit the private surface before upgrading.`);
+  if(typeof manifest.version==='string'&&manifest.version!==pin)throw new Error(`appium-remote-debugger ${manifest.version} is loaded; Vilox iOS WebView is pinned to ${pin}. Re-pin and audit the private surface before upgrading.`);
 }catch(error){
   if(error instanceof Error&&/is pinned to|must stay pinned/.test(error.message))throw error;
   // A missing manifest is reported at use time by the normal import failure.
@@ -36,6 +36,7 @@ import type {Device} from './contracts.js';
 import type {Driver} from './driver.js';
 import {iosAppProcess} from './diagnostics.js';
 import {ActionRejectedError} from './errors.js';
+import {verifyIosConnection} from './platform-connections.js';
 import {WebViewAction,parseWebViewResult,webViewExpression} from './webview.js';
 
 const exec=promisify(execFile);
@@ -46,7 +47,7 @@ export class IosWebViews {
   private readonly connections=new Map<string,RemoteDebugger>();
   private readonly connecting=new Map<string,Promise<RemoteDebugger>>();
   private closing=false;
-  private readonly documentKey='__vela_document_'+randomUUID().replaceAll('-','');
+  private readonly documentKey='__vilox_document_'+randomUUID().replaceAll('-','');
   constructor(private readonly device:Device,private readonly driver:Driver){}
   private connect(appId:string){
     if(this.closing)throw new ActionRejectedError('WebKit Inspector is closing; no input dispatched');
@@ -56,6 +57,9 @@ export class IosWebViews {
     return operation;
   }
   private async openConnection(appId:string){
+    // The pinned upstream selects the matching UDID. Require that its only
+    // available route is our selected transport, including before mutations.
+    if(this.device.connection)await verifyIosConnection(this.device.connection,{exclusive:true});
     let connection=this.connections.get(appId);if(connection?.isConnected)return connection;
     if(connection)await connection.disconnect();
     const options={bundleId:appId,platformVersion:this.device.osVersion,isSafari:false,includeSafari:false,pageLoadStrategy:'none',pageReadyTimeout:3000,targetCreationTimeoutMs:3000};
@@ -66,7 +70,7 @@ export class IosWebViews {
       connection=new RemoteDebugger({...options,socketPath});
     }else connection=new RemoteDebuggerRealDevice({...options,udid:this.device.id});
     // Retain the connection even on setup failure so driver cleanup can close it.
-    this.connections.set(appId,connection);await connection.connect(3000);return connection;
+    this.connections.set(appId,connection);await connection.connect(3000);if(this.device.connection)await verifyIosConnection(this.device.connection,{exclusive:true});return connection;
   }
   async execute(appId:string,input:WebViewAction){
     const action=WebViewAction.parse(input),deadline=performance.now()+(action.type==='list'?8000:action.timeoutMs??8000);
@@ -89,7 +93,8 @@ export class IosWebViews {
       await bounded(()=>connection.selectPage(target.appKey,target.pageKey,true));
       const rpc=connection.requireRpcClient(true),targetId=rpc.getTarget(target.appKey,target.pageKey);
       if(!targetId)throw new ActionRejectedError('WebView native target is unavailable; no mutation dispatched');
-      const send=(command:string,params:Record<string,unknown>,mutation=false)=>{
+      const send=async(command:string,params:Record<string,unknown>,mutation=false)=>{
+        if(mutation&&this.device.connection)await bounded(()=>verifyIosConnection(this.device.connection!,{exclusive:true}));
         if(performance.now()>=deadline)throw dispatched?new Error('WebView deadline expired; mutation outcome unknown'):new ActionRejectedError('WebView deadline expired; no mutation dispatched');
         // sendToDevice sends once; the library's higher-level send/execute can retry target errors.
         return bounded(()=>{if(mutation)dispatched=true;return rpc.sendToDevice(command,{...params,appIdKey:target.appKey,pageIdKey:target.pageKey,targetId});});

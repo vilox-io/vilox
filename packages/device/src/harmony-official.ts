@@ -1,3 +1,4 @@
+import {DeviceConnectionSchema,type DeviceConnection} from './connection-contract.js';
 import {randomUUID} from 'node:crypto';
 import {mkdtemp,readFile,rm,lstat} from 'node:fs/promises';
 import os from 'node:os';
@@ -7,7 +8,7 @@ import {processExited} from './lease.js';
 import type {DeviceOwnership} from './native-process.js';
 import {harmonyShell,hdc} from './harmony-transport.js';
 
-const ArtifactRecord=z.object({id:z.string().regex(/^[A-Za-z0-9_-]+$/),sessionId:z.string(),deviceId:z.string(),ownerPid:z.number().int().positive(),state:z.enum(['open','closed']),localDirectory:z.string().optional()}).strict();
+const ArtifactRecord=z.object({id:z.string().regex(/^[A-Za-z0-9_-]+$/),sessionId:z.string(),deviceId:z.string(),ownerPid:z.number().int().positive(),state:z.enum(['open','closed']),localDirectory:z.string().optional(),connection:DeviceConnectionSchema.optional()}).strict();
 type ArtifactRecord=z.infer<typeof ArtifactRecord>;
 type Kind='json'|'png';
 type Shell=(serial:string,args:string[],timeout?:number)=>Promise<string>;
@@ -18,6 +19,7 @@ type Remove=(file:string,options:{recursive?:boolean;force?:boolean})=>Promise<v
 
 export interface HarmonyArtifactCaptureDependencies {
   shell?:Shell;
+  connection?:DeviceConnection;
   receive?:Receive;
   makeTempDirectory?:MakeTempDirectory;
   read?:Read;
@@ -46,15 +48,15 @@ export class HarmonyArtifactCapture {
   private readonly record:ArtifactRecord;
 
   constructor(private readonly serial:string,dependencies:HarmonyArtifactCaptureDependencies={},private readonly ownership?:DeviceOwnership){
-    this.shell=dependencies.shell??harmonyShell;
-    this.receive=dependencies.receive??hdc;
+    this.shell=dependencies.shell??((id,args,timeout)=>harmonyShell(id,args,timeout,dependencies.connection));
+    this.receive=dependencies.receive??((id,args,timeout)=>hdc(id,args,timeout,dependencies.connection));
     this.makeTempDirectory=dependencies.makeTempDirectory??mkdtemp;
     this.read=dependencies.read??readFile;
     this.remove=dependencies.remove??rm;
     this.temporaryRoot=dependencies.temporaryRoot??os.tmpdir;
     const id=(dependencies.createId??randomUUID)();
-    this.record={id,sessionId:ownership?.sessionId??'unowned',deviceId:serial,ownerPid:process.pid,state:'open'};
-    const prefix='/data/local/tmp/vela-'+id;
+    this.record={id,sessionId:ownership?.sessionId??'unowned',deviceId:serial,ownerPid:process.pid,state:'open',connection:dependencies.connection};
+    const prefix='/data/local/tmp/vilox-'+id;
     this.remote={json:prefix+'.json',png:prefix+'.png'};
   }
 
@@ -73,7 +75,7 @@ export class HarmonyArtifactCapture {
   }
   private async directory(){
     if(!this.localDirectory){
-      const creating=this.makeTempDirectory(path.join(this.temporaryRoot(),'vela-harmony-session-'+this.record.id+'-')).then(directory=>{this.record.localDirectory=directory;return directory;});
+      const creating=this.makeTempDirectory(path.join(this.temporaryRoot(),'vilox-harmony-session-'+this.record.id+'-')).then(directory=>{this.record.localDirectory=directory;return directory;});
       this.localDirectory=creating;
       void creating.catch(()=>{if(this.localDirectory===creating)this.localDirectory=undefined;});
     }
@@ -82,20 +84,20 @@ export class HarmonyArtifactCapture {
     return directory;
   }
   private static async removeRemote(serial:string,id:string,shell:Shell){
-    const json='/data/local/tmp/vela-'+id+'.json',png='/data/local/tmp/vela-'+id+'.png';
+    const json='/data/local/tmp/vilox-'+id+'.json',png='/data/local/tmp/vilox-'+id+'.png';
     await shell(serial,['rm','-f',json,png]);
-    const proof=await shell(serial,['sh','-c',`test ! -e '${json}' && test ! -e '${png}' && echo VELA_ARTIFACTS_ABSENT`]);
-    if(proof.trim()!=='VELA_ARTIFACTS_ABSENT')throw Error('Harmony artifact absence is unconfirmed');
+    const proof=await shell(serial,['sh','-c',`test ! -e '${json}' && test ! -e '${png}' && echo VILOX_ARTIFACTS_ABSENT`]);
+    if(proof.trim()!=='VILOX_ARTIFACTS_ABSENT')throw Error('Harmony artifact absence is unconfirmed');
   }
   static async restoreAbandoned(serial:string,reference:string,ownership:DeviceOwnership,ownerPid:number,shell:Shell=harmonyShell){
     if(!processExited(ownerPid))throw Error('Harmony artifact owner is still live');
     const record=ArtifactRecord.parse(await ownership.store.get('harmony-artifacts',reference));
     if(record.id!==reference||record.sessionId!==ownership.sessionId||record.deviceId!==serial||serial!==ownership.deviceId||record.ownerPid!==ownerPid)throw Error('Harmony artifact ownership differs');
     if(record.state==='closed')return true;
-    await this.removeRemote(serial,reference,shell);
+    await this.removeRemote(serial,reference,(id,args,timeout)=>shell===harmonyShell?harmonyShell(id,args,timeout,record.connection):shell(id,args,timeout));
     if(record.localDirectory){
       const directory=path.resolve(record.localDirectory);
-      if(path.dirname(directory)!==path.resolve(os.tmpdir())||!path.basename(directory).startsWith('vela-harmony-session-'+reference+'-'))throw Error('Harmony local artifact path is outside its owned temporary directory');
+      if(path.dirname(directory)!==path.resolve(os.tmpdir())||!path.basename(directory).startsWith('vilox-harmony-session-'+reference+'-'))throw Error('Harmony local artifact path is outside its owned temporary directory');
       try{const info=await lstat(directory);if(!info.isDirectory()||info.isSymbolicLink())throw Error('Harmony local artifact directory identity changed');await rm(directory,{recursive:true,force:true});}catch(error:any){if(error.code!=='ENOENT')throw error;}
     }
     await ownership.store.put('harmony-artifacts',reference,{...record,state:'closed'});return true;

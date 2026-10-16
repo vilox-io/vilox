@@ -7,4 +7,4 @@ export * from './case-executor.js';
 export * from './run-coordinator.js';
 export * from './reporting.js';
 export * from './traffic.js';
-export {UnknownActionOutcomeError} from '@vela/device/integration';
+export {UnknownActionOutcomeError} from '@vilox/device/integration';

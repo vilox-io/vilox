@@ -35,3 +35,16 @@ func (CoreProtocolProfile) PrepareJSONPatches(_ json.RawMessage, patches []PBPat
 func (CoreProtocolProfile) PreparePBPatches(_ *Registry, _ string, _ protoreflect.Message, patches []PBPatch) ([]PBPatch, error) {
 	return append([]PBPatch(nil), patches...), nil
 }
+
+// RegisterProfiles preserves the live core registration and later override order.
+// It has no transport, certificate, persistence or listener side effects.
+func RegisterProfiles(profiles ...ProtocolProfile) map[string]ProtocolProfile {
+	core := CoreProtocolProfile{}
+	registered := map[string]ProtocolProfile{core.ID(): core}
+	for _, profile := range profiles {
+		if profile != nil {
+			registered[profile.ID()] = profile
+		}
+	}
+	return registered
+}

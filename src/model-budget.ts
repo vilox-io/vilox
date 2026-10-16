@@ -1,4 +1,4 @@
-import type {ModelConfig,Project} from '@vela/wright';
+import type {ModelConfig,Project} from '@vilox/wright';
 
 export interface ModelUsage {
  inputTokens?:number;outputTokens?:number;cacheReadTokens?:number;cacheWriteTokens?:number;

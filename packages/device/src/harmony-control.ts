@@ -4,6 +4,8 @@ import type {Element} from './contracts.js';
 export interface HarmonyControl {
   readonly source:'harmony-uitest-cli';
   ready():Promise<void>;
+  /** Window/process metadata only; this channel must not traverse a UI tree. */
+  context?():Promise<{appId:string;windowId:number;displayId:number;pid:number;width:number;height:number;orientation:number}>;
   tree(options?:{unfiltered?:boolean}):Promise<unknown>;
   screenshot():Promise<Buffer>;
   click(appId:string,x:number,y:number,width:number,height:number):Promise<void>;

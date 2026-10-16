@@ -1,10 +1,10 @@
-Vela Device
-Copyright 2026 Vela contributors
+Vilox Device
+Copyright 2026 Vilox contributors
 
 The package contains Google ARTEMIS adaptations under Apache-2.0 and an Appium
 WebDriverAgent distribution under BSD-3-Clause, and the official scrcpy 3.3.3
 server under Apache-2.0. Their licenses and provenance are included under
-assets/notices; scrcpy source and release hashes are pinned by Vela.
+assets/notices; scrcpy source and release hashes are pinned by Vilox.
 
 iOS WebKit Inspector transport uses the Apache-2.0 appium-remote-debugger
 17.5.8 package maintained in appium/appium-ios, packages/remote-debugger.
@@ -15,9 +15,9 @@ DOM role and accessible-name queries bundle dom-accessibility-api 0.7.1
 under MIT, copyright 2020 Sebastian Silbermann. Its full MIT license is
 included in the generated browser source distributed under dist.
 
-The bundled Android helper uses Vela's length-framed local transport and the
+The bundled Android helper uses Vilox's length-framed local transport and the
 pinned ARTEMIS collector adaptation. See assets/notices/ANDROID-HELPER-PROVENANCE.md
-and ARTEMIS-PROVENANCE.md. Vela's service, observation, target validation and
+and ARTEMIS-PROVENANCE.md. Vilox's service, observation, target validation and
 input implementation use public Android APIs and no private-tool runtime.
 Binary release signing remains a distributor task.
 

@@ -31,7 +31,7 @@ export class FrameRecording implements Recording {
  private evidence?:{result:RecordingResult;name:string;contents:string;blob?:string};
  private failure?:unknown;
  private frame?:DeviceFrame;
- private startedAt=0;private frames=0;private stderr='';
+ private startedAt=0;private frames=0;private skippedFrames=0;private stderr='';
  private encoderFinalized=false;
  private sourceClosed=false;
  private started=false;
@@ -46,7 +46,7 @@ export class FrameRecording implements Recording {
    this.journal=await open(this.sink.file(this.prefix+'.frames.jsonl'),'wx',0o600);
    const codec=first.mimeType==='image/png'?'png':'mjpeg';
    const size=dimensions(first),width=Math.ceil(size.width/2)*2,height=Math.ceil(size.height/2)*2;
-   this.encoder=await OwnedNativeProcess.start(process.env.VELA_FFMPEG_PATH??'ffmpeg',['-hide_banner','-loglevel','error','-n','-use_wallclock_as_timestamps','1','-f','image2pipe','-vcodec',codec,'-i','pipe:0','-an','-vf',`scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setpts=PTS-STARTPTS`,'-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-fps_mode','vfr','-movflags','+faststart',this.sink.file(this.prefix+'.mp4')],{stdio:['pipe','ignore','pipe']},this.ownership,'video_encoder_'+path.basename(this.prefix));
+   this.encoder=await OwnedNativeProcess.start(process.env.VILOX_FFMPEG_PATH??'ffmpeg',['-hide_banner','-loglevel','error','-n','-use_wallclock_as_timestamps','1','-f','image2pipe','-vcodec',codec,'-i','pipe:0','-an','-vf',`scale=${width}:${height}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setpts=PTS-STARTPTS`,'-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-fps_mode','vfr','-movflags','+faststart',this.sink.file(this.prefix+'.mp4')],{stdio:['pipe','ignore','pipe']},this.ownership,'video_encoder_'+path.basename(this.prefix));
    this.encoder.child.stdin!.on('error',error=>{this.failure??=error;});
    this.encoder.child.stderr!.on('data',chunk=>{this.stderr=(this.stderr+chunk.toString()).slice(-2048);});
    this.startedAt=Date.now();await this.write(first);
@@ -55,11 +55,13 @@ export class FrameRecording implements Recording {
   }catch(error){this.failure=error;throw error;}
  }
  private async write(frame:DeviceFrame,hold=false){
+  if(!Number.isSafeInteger(frame.sequence)||frame.sequence<1||!Number.isFinite(Date.parse(frame.receivedAt)))throw new Error('Recording source returned an invalid frame identity');
   if(!hold&&this.frame&&frame.sequence<=this.frame.sequence)throw new Error('Recording source returned an old frame');
   if(this.frame&&this.frame.mimeType!==frame.mimeType)throw new Error('Recording frame format changed');const size=dimensions(frame);
   const writtenAt=new Date().toISOString();
   await new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Video encoder backpressure exceeded 10 seconds')),10000);this.encoder!.child.stdin!.write(frame.bytes,error=>{clearTimeout(timer);error?reject(error):resolve();});});
   await this.journal!.write(JSON.stringify({sequence:frame.sequence,receivedAt:frame.receivedAt,writtenAt,...size,sha256:createHash('sha256').update(frame.bytes).digest('hex'),...(hold?{terminalHold:true}:{})})+'\n');
+  if(!hold&&this.frame)this.skippedFrames+=frame.sequence-this.frame.sequence-1;
   this.frame=frame;if(!hold)this.frames++;
  }
  private async collect(){
@@ -89,8 +91,9 @@ export class FrameRecording implements Recording {
   if(!this.sourceClosed){await this.source?.close();this.sourceClosed=true;}await this.journal?.close();this.journal=undefined;
   if(!this.evidence){
    const artifacts:string[]=[];for(const extension of ['.mp4','.frames.jsonl'])try{if((await stat(this.sink.file(this.prefix+extension))).size>32)artifacts.push(this.prefix+extension);}catch{}
-   const complete=!this.failure&&this.frames>1&&artifacts.includes(this.prefix+'.mp4');
-   const result:RecordingResult={artifacts,completeness:complete?'complete':'partial',source:this.source?.source??'unavailable',mode:this.source?.mode??'snapshot',...(!complete?{reason:this.failure instanceof Error?this.failure.message:'Recording did not receive enough frames'}:{})};
+   const quality={...this.source?.quality?.(),deliveredFrames:this.frames,skippedFrames:this.skippedFrames,lastSequence:this.frame?.sequence};
+   const complete=!this.failure&&!quality.skippedFrames&&this.frames>1&&artifacts.includes(this.prefix+'.mp4');
+   const result:RecordingResult={artifacts,completeness:complete?'complete':'partial',source:this.source?.source??'unavailable',mode:this.source?.mode??'snapshot',quality,...(!complete?{reason:this.failure instanceof Error?this.failure.message:quality.skippedFrames?'Recording consumer skipped '+quality.skippedFrames+' source frames':'Recording did not receive enough frames'}:{})};
    this.evidence={result,name:path.basename(this.prefix)+'.json',contents:JSON.stringify({...result,frames:this.frames,startedAt:this.startedAt?new Date(this.startedAt).toISOString():null,stoppedAt:new Date().toISOString(),clock:'host-receipt',audio:false,terminalFrame:'last captured frame held until stop'})};
   }
   // An immutable artifact may already exist when the following event write fails.

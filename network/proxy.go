@@ -42,6 +42,7 @@ type Rule struct {
 	Trailers      map[string]string          `json:"trailers"`
 	DelayMS       int                        `json:"delayMs"`
 	Required      bool                       `json:"required"`
+	Enabled       *bool                      `json:"enabled,omitempty"`
 	encoded       []byte
 }
 
@@ -65,44 +66,58 @@ type Scene struct {
 	StrictHosts []string `json:"strictHosts"`
 }
 type Flow struct {
-	WebSocketFrames  []WebSocketFrame `json:"webSocketFrames,omitempty"`
-	StreamState      string           `json:"streamState,omitempty"`
-	DroppedFrames    int              `json:"droppedFrames,omitempty"`
-	RequestMetadata  map[string]any   `json:"requestMetadata,omitempty"`
-	ResponseMetadata map[string]any   `json:"responseMetadata,omitempty"`
-	RequestHeaders   http.Header      `json:"requestHeaders,omitempty"`
-	ResponseHeaders  http.Header      `json:"responseHeaders,omitempty"`
-	ContentType      string           `json:"contentType,omitempty"`
-	Protocol         string           `json:"protocol,omitempty"`
-	DecodeError      string           `json:"decodeError,omitempty"`
-	ClientAddress    string           `json:"clientAddress,omitempty"`
-	ID               string           `json:"id"`
-	ScenarioID       string           `json:"scenarioId"`
-	SchemaHash       string           `json:"schemaHash,omitempty"`
-	RuleID           string           `json:"ruleId,omitempty"`
-	Method           string           `json:"method"`
-	URL              string           `json:"url"`
-	StartedAt        string           `json:"startedAt"`
-	EndedAt          string           `json:"endedAt,omitempty"`
-	Status           int              `json:"status"`
-	GRPCStatus       string           `json:"grpcStatus,omitempty"`
-	Trailers         http.Header      `json:"trailers,omitempty"`
-	UpstreamBytes    []byte           `json:"upstreamBytes,omitempty"`
-	AppliedPatches   []PBPatch        `json:"appliedPatches,omitempty"`
-	PatchSkipped     string           `json:"patchSkipped,omitempty"`
-	UpstreamJSON     json.RawMessage  `json:"upstreamJson,omitempty"`
-	UpstreamSHA256   string           `json:"upstreamSha256,omitempty"`
-	RequestJSON      json.RawMessage  `json:"requestJson,omitempty"`
-	RequestComplete  bool             `json:"requestComplete"`
-	RequestError     string           `json:"requestError,omitempty"`
-	ResponseJSON     json.RawMessage  `json:"responseJson,omitempty"`
-	RequestBytes     []byte           `json:"requestBytes,omitempty"`
-	ResponseBytes    []byte           `json:"responseBytes,omitempty"`
-	Error            string           `json:"error,omitempty"`
-	Truncated        bool             `json:"truncated"`
-	Complete         bool             `json:"complete"`
+	CaptureGeneration     uint64 `json:"captureGeneration"`
+	ConfigurationRevision uint64 `json:"configurationRevision"`
+	ScopeGeneration       uint64 `json:"scopeGeneration"`
+	active                bool
+	WebSocketFrames       []WebSocketFrame `json:"webSocketFrames,omitempty"`
+	StreamState           string           `json:"streamState,omitempty"`
+	DroppedFrames         int              `json:"droppedFrames,omitempty"`
+	RequestMetadata       map[string]any   `json:"requestMetadata,omitempty"`
+	ResponseMetadata      map[string]any   `json:"responseMetadata,omitempty"`
+	RequestHeaders        http.Header      `json:"requestHeaders,omitempty"`
+	ResponseHeaders       http.Header      `json:"responseHeaders,omitempty"`
+	ContentType           string           `json:"contentType,omitempty"`
+	Protocol              string           `json:"protocol,omitempty"`
+	DecodeError           string           `json:"decodeError,omitempty"`
+	ClientAddress         string           `json:"clientAddress,omitempty"`
+	ID                    string           `json:"id"`
+	ScenarioID            string           `json:"scenarioId"`
+	SchemaHash            string           `json:"schemaHash,omitempty"`
+	RuleID                string           `json:"ruleId,omitempty"`
+	Method                string           `json:"method"`
+	URL                   string           `json:"url"`
+	StartedAt             string           `json:"startedAt"`
+	EndedAt               string           `json:"endedAt,omitempty"`
+	Status                int              `json:"status"`
+	GRPCStatus            string           `json:"grpcStatus,omitempty"`
+	Trailers              http.Header      `json:"trailers,omitempty"`
+	UpstreamBytes         []byte           `json:"upstreamBytes,omitempty"`
+	AppliedPatches        []PBPatch        `json:"appliedPatches,omitempty"`
+	PatchSkipped          string           `json:"patchSkipped,omitempty"`
+	UpstreamJSON          json.RawMessage  `json:"upstreamJson,omitempty"`
+	UpstreamSHA256        string           `json:"upstreamSha256,omitempty"`
+	RequestJSON           json.RawMessage  `json:"requestJson,omitempty"`
+	RequestComplete       bool             `json:"requestComplete"`
+	RequestError          string           `json:"requestError,omitempty"`
+	ResponseJSON          json.RawMessage  `json:"responseJson,omitempty"`
+	RequestBytes          []byte           `json:"requestBytes,omitempty"`
+	ResponseBytes         []byte           `json:"responseBytes,omitempty"`
+	Error                 string           `json:"error,omitempty"`
+	Truncated             bool             `json:"truncated"`
+	Complete              bool             `json:"complete"`
 }
 type Service struct {
+	evidence                    *EvidenceStore
+	peerSessions                map[string]*PeerSession
+	sessionsMu                  sync.Mutex
+	preparedScenes              map[string]preparedScene
+	generation                  uint64
+	configurationRevision       uint64
+	clientGenerations           map[string]uint64
+	historyArchiveError         string
+	clientScenes                map[string]Scene
+	clientProfiles              map[string]ProtocolProfile
 	archiveDir                  string
 	archiveError                string
 	archiveErrorsByClient       map[string]string
@@ -145,14 +160,22 @@ type connectClient struct {
 // no matter which termination path fires. The counter has a single increment (in
 // request) but several possible endings — a captured response body reaching EOF,
 // a nil response, a WebSocket upgrade, or an upstream RoundTrip failure that
-// bypasses OnResponse entirely — and the Activate/LoadSchema guard breaks if a
-// slot is released twice (negative counter admits a change mid-request) or never
-// (positive counter wedges the workspace). Callers must hold s.mu.
+// bypasses OnResponse entirely. These counters describe all retained requests;
+// configuration changes do not reset them or wait on them. Callers hold s.mu.
 func (s *Service) releaseInflight(tx *transaction) {
 	if tx.released {
 		return
 	}
 	tx.released = true
+	tx.flow.active = false
+	if s.evidence != nil && tx.flow.StreamState != "open" {
+		for i, f := range s.flows {
+			if f == tx.flow {
+				s.flows = append(s.flows[:i], s.flows[i+1:]...)
+				break
+			}
+		}
+	}
 	s.inflight--
 	if tx.clientAddress != "" {
 		s.inflightByClient[tx.clientAddress]--
@@ -202,12 +225,7 @@ func (r *captureReader) Close() error {
 }
 func NewService(ca tls.Certificate, profiles ...ProtocolProfile) *Service {
 	core := CoreProtocolProfile{}
-	s := &Service{captureLimit: 1 << 20, profiles: map[string]ProtocolProfile{core.ID(): core}, profile: core, inflightByClient: map[string]int{}, connectClients: map[uint16]connectClient{}, clientScenarios: map[string]string{}, knownClients: map[string]bool{}, archiveErrorsByClient: map[string]string{}, interceptionOverflows: map[string]*InterceptionFailure{}}
-	for _, profile := range profiles {
-		if profile != nil {
-			s.profiles[profile.ID()] = profile
-		}
-	}
+	s := &Service{captureLimit: 1 << 20, profiles: RegisterProfiles(profiles...), profile: core, inflightByClient: map[string]int{}, connectClients: map[uint16]connectClient{}, clientScenarios: map[string]string{}, knownClients: map[string]bool{}, archiveErrorsByClient: map[string]string{}, interceptionOverflows: map[string]*InterceptionFailure{}, clientGenerations: map[string]uint64{}, clientScenes: map[string]Scene{}, clientProfiles: map[string]ProtocolProfile{}}
 	p := goproxy.NewProxyHttpServer()
 	p.Logger = interceptionLogger{service: s, delegate: p.Logger}
 	p.AllowHTTP2 = true
@@ -231,16 +249,23 @@ func (s *Service) LoadSchema(file string) error {
 	if s.Registry != nil && registry.Hash == s.Registry.Hash {
 		return nil // No registry mutation: requests may keep using the same snapshot.
 	}
-	if s.inflight > 0 {
-		return fmt.Errorf("active requests prevent schema changes")
+	if len(s.peerSessions) > 0 {
+		return fmt.Errorf("active network sessions own the schema binding")
 	}
 	if s.Registry != nil && registry.Hash != s.Registry.Hash {
-		for _, rule := range s.scene.Rules {
-			if rule.Protocol == "grpc" {
-				return fmt.Errorf("deactivate gRPC rules before changing their schema")
+		scenes := []Scene{s.scene}
+		for _, scene := range s.clientScenes {
+			scenes = append(scenes, scene)
+		}
+		for _, scene := range scenes {
+			for _, rule := range scene.Rules {
+				if rule.Protocol == "grpc" && (rule.Enabled == nil || *rule.Enabled) {
+					return fmt.Errorf("deactivate gRPC rules before changing their schema")
+				}
 			}
 		}
 	}
+
 	s.Registry = registry
 	return nil
 }
@@ -255,158 +280,41 @@ func (s *Service) SchemaHash() string {
 func (s *Service) Activate(scene Scene) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.inflight > 0 {
-		return fmt.Errorf("%d requests still active", s.inflight)
+	if len(s.peerSessions) > 0 {
+		return fmt.Errorf("active network sessions prevent global activation")
 	}
-	profile, ok := s.profiles[scene.ProfileID]
-	if !ok || scene.ProfileID == "" {
-		return fmt.Errorf("unknown or missing protocol profile %q", scene.ProfileID)
+	prepared, profile, err := s.prepareSceneLocked(scene)
+	if err != nil {
+		return err
 	}
-	// Validate a private copy; failed activation must not mutate the active scene.
-	scene.Rules = append([]Rule(nil), scene.Rules...)
-	seen := map[string]bool{}
-	for i := range scene.Rules {
-		r := &scene.Rules[i]
-		r.Patches = append([]PBPatch(nil), r.Patches...)
-		if r.ID == "" || seen[r.ID] {
-			return fmt.Errorf("missing or duplicate rule id")
-		}
-		seen[r.ID] = true
-		if len(r.Body) > 0 {
-			body, err := exactJSONBytes(r.Body)
-			if err != nil {
-				return fmt.Errorf("%s body: %w", r.ID, err)
-			}
-			r.Body = body
-		}
-		for j := range r.Patches {
-			if len(r.Patches[j].Value) == 0 {
-				continue
-			}
-			value, err := exactJSONBytes(r.Patches[j].Value)
-			if err != nil {
-				return fmt.Errorf("%s patch: %w", r.ID, err)
-			}
-			r.Patches[j].Value = value
-		}
-		profileMode, err := profile.ValidateRule(*r, s.Registry)
-		if err != nil {
-			return fmt.Errorf("%s profile rule: %w", r.ID, err)
-		}
-		if !standardMode(r.Mode) && !profileMode {
-			return fmt.Errorf("unsupported mock mode")
-		}
-		if !profileMode && r.Marker != "" {
-			return fmt.Errorf("test marker is only valid for event acknowledgement")
-		}
-		if r.Mode == "overlay" && (r.Protocol != "json" || len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200)) {
-			return fmt.Errorf("overlay supports JSON body only, preserving upstream response properties")
-		}
-		if r.Mode == "pb_patch" {
-			if r.Protocol != "grpc" || len(r.RequestFields) == 0 || r.SchemaHash == "" || s.Registry == nil || r.SchemaHash != s.Registry.Hash {
-				return fmt.Errorf("PB patch requires matching schema and unary request identity")
-			}
-			if len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) {
-				return fmt.Errorf("PB patch preserves upstream response properties")
-			}
-			if err := validatePatches(r.Patches, profile); err != nil {
-				return err
-			}
-		} else if r.Mode == "json_patch" {
-			if r.Protocol != "json" || len(r.RequestFields) > 0 || r.SchemaHash != "" || len(r.Headers) > 0 || len(r.Trailers) > 0 || r.DelayMS != 0 || r.GRPCStatus != 0 || (r.Status != 0 && r.Status != 200) {
-				return fmt.Errorf("JSON patch requires JSON and preserves upstream response properties")
-			}
-			if err := validatePatches(r.Patches, profile); err != nil {
-				return err
-			}
-		} else if len(r.Patches) > 0 || r.Marker != "" {
-			if !profileMode {
-				return fmt.Errorf("PB patch metadata requires pb_patch mode")
-			}
-		}
-		if r.SchemaHash != "" && (r.Protocol != "grpc" || s.Registry == nil || r.SchemaHash != s.Registry.Hash) {
-			return fmt.Errorf("rule schema hash does not match the active protobuf descriptor")
-		}
-		if r.Host == "" || !strings.HasPrefix(r.Path, "/") || r.Method == "" {
-			return fmt.Errorf("rule requires exact host, path and method")
-		}
-		for key, value := range r.QueryFields {
-			if key == "" || len(key) > 128 || len(value) > 512 || strings.ContainsAny(key+value, "\r\n") {
-				return fmt.Errorf("invalid query-field matcher")
-			}
-		}
-		if r.Status == 0 {
-			r.Status = 200
-		}
-		if r.Status < 100 || r.Status > 599 || r.DelayMS < 0 || r.DelayMS > 120000 || r.GRPCStatus < 0 || r.GRPCStatus > 16 {
-			return fmt.Errorf("invalid response parameters")
-		}
-		if r.Protocol == "grpc" {
-			if s.Registry == nil {
-				return fmt.Errorf("gRPC rule needs schema")
-			}
-			streaming, err := s.Registry.Streaming(r.Path)
-			if err != nil {
-				return err
-			}
-			if streaming {
-				return fmt.Errorf("streaming RPC mocks require an explicit message sequence; single-response mock refused")
-			}
-			var b []byte
-			var e error
-			if r.Mode != "pb_patch" {
-				b, e = s.Registry.Encode(r.Path, r.Body, false)
-			}
-			if e != nil {
-				return fmt.Errorf("%s: %w", r.ID, e)
-			}
-			r.encoded = b
-		} else if r.Protocol == "json" {
-			if !json.Valid(r.Body) {
-				return fmt.Errorf("invalid JSON rule")
-			}
-			r.encoded = append([]byte(nil), r.Body...)
-		} else {
-			return fmt.Errorf("unsupported protocol")
-		}
-		if len(r.RequestFields) > 0 {
-			if r.Protocol != "grpc" {
-				return fmt.Errorf("request-field matching currently requires unary gRPC")
-			}
-			if err := validateRequestFields(r.RequestFields); err != nil {
-				return err
-			}
-			if err := s.Registry.validateRequestPaths(r.Path, r.RequestFields); err != nil {
-				return err
-			}
-		}
-		for j := 0; j < i; j++ {
-			prev := scene.Rules[j]
-			if prev.Host == r.Host && prev.Path == r.Path && prev.Method == r.Method && !disjointRequestFields(prev.RequestFields, r.RequestFields) && !disjointQueryFields(prev.QueryFields, r.QueryFields) {
-				return fmt.Errorf("ambiguous matching rules: %s, %s", prev.ID, r.ID)
-			}
-		}
+	s.generation++
+	if s.evidence != nil {
+		s.interceptionFailures = nil
+		s.interceptionOverflows = map[string]*InterceptionFailure{}
 	}
-	s.scene = scene
-	s.profile = profile
-	s.flows = nil
-	s.inflightByClient = map[string]int{}
-	s.clientScenarios = map[string]string{}
-	s.knownClients = map[string]bool{}
-	s.archiveErrorsByClient = map[string]string{}
+	s.configurationRevision++
+	s.scene, s.profile = prepared, profile
+	if s.archiveError != "" {
+		s.historyArchiveError = s.archiveError
+	}
 	s.archiveError = ""
-	s.interceptionFailures = nil
-	s.interceptionOverflows = map[string]*InterceptionFailure{}
-	s.droppedInterceptionFailures = 0
+	s.archiveErrorsByClient = map[string]string{}
 	return nil
 }
+
+// All validation and encoding finish before the active configuration changes.
+// Each request keeps its own scene, profile and descriptor snapshot.
+func (s *Service) prepareSceneLocked(scene Scene) (Scene, ProtocolProfile, error) {
+	return PrepareScene(scene, s.Registry, s.profiles)
+}
+
 func randomID() string {
 	b := make([]byte, 12)
 	// A silently-ignored short read would yield an all-zero ID that collides and
 	// overwrites an earlier flow's archive. crypto/rand failing means the OS
 	// entropy source is broken, so fail loudly rather than emit a degenerate ID.
 	if _, err := rand.Read(b); err != nil {
-		panic("vela: crypto/rand unavailable: " + err.Error())
+		panic("vilox: crypto/rand unavailable: " + err.Error())
 	}
 	return hex.EncodeToString(b)
 }
@@ -426,21 +334,25 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 	registry := s.Registry
 	profile := s.profile
 	clientAddress := normalizedClientAddress(req.RemoteAddr)
+	if configured, ok := s.clientScenes[clientAddress]; ok {
+		scene, profile = configured, s.clientProfiles[clientAddress]
+	}
 	if scoped := s.clientScenarios[clientAddress]; scoped != "" {
 		scene.ID = scoped
 	}
-	f := &Flow{ID: randomID(), ScenarioID: scene.ID, Method: req.Method, URL: req.URL.String(), StartedAt: time.Now().UTC().Format(time.RFC3339Nano), RequestComplete: req.Body == nil || req.Body == http.NoBody, RequestHeaders: req.Header.Clone(), Protocol: req.Proto, ClientAddress: clientAddress}
+	f := &Flow{ConfigurationRevision: s.configurationRevision, CaptureGeneration: s.generation, ScopeGeneration: s.clientGenerations[clientAddress], active: true, ID: randomID(), ScenarioID: scene.ID, Method: req.Method, URL: req.URL.String(), StartedAt: time.Now().UTC().Format(time.RFC3339Nano), RequestComplete: req.Body == nil || req.Body == http.NoBody, RequestHeaders: req.Header.Clone(), Protocol: req.Proto, ClientAddress: clientAddress}
 	if registry != nil {
 		f.SchemaHash = registry.Hash
 	}
 	f.RequestMetadata = registry.DecodeMetadata(req.Header, profile.MetadataTypes())
 	s.flows = append(s.flows, f)
-	s.persist(f)
+	commit := s.stageFlow(f)
 	s.inflight++
 	if clientAddress != "" {
 		s.inflightByClient[clientAddress]++
 	}
 	s.mu.Unlock()
+	commit()
 	tx := &transaction{flow: f, registry: registry, profile: profile, clientAddress: clientAddress, grpc: strings.Contains(req.Header.Get("Content-Type"), "application/grpc"), method: req.URL.Path, requestEncoding: req.Header.Get("grpc-encoding")}
 	if !tx.grpc {
 		tx.requestEncoding = req.Header.Get("Content-Encoding")
@@ -458,16 +370,17 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 			s.mu.Lock()
 			f.Error = err.Error()
 			f.EndedAt = time.Now().UTC().Format(time.RFC3339Nano)
-			s.persist(f)
 			s.releaseInflight(tx)
+			commit := s.stageFlow(f)
 			s.mu.Unlock()
+			commit()
 		}
 		return res, err
 	})
 	if req.Body != nil {
 		tx.request = &captureReader{source: req.Body, limit: s.captureLimit, onEnd: func(b []byte, tr bool, e error) {
 			s.mu.Lock()
-			defer s.mu.Unlock()
+			defer func() { commit := s.stageFlow(f); s.mu.Unlock(); commit() }()
 			f.RequestBytes = b
 			f.Truncated = f.Truncated || tr
 			if e != io.EOF {
@@ -480,13 +393,15 @@ func (s *Service) request(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Reque
 			if err != nil {
 				f.RequestError = err.Error()
 			}
-			s.persist(f)
 		}}
 		req.Body = tx.request
 	}
 	var requestWire []byte
 	requestRead := false
 	for _, r := range scene.Rules {
+		if r.Enabled != nil && !*r.Enabled {
+			continue
+		}
 		if req.URL.Hostname() != r.Host || req.URL.Path != r.Path || req.Method != r.Method {
 			continue
 		}
@@ -635,9 +550,10 @@ func (s *Service) response(res *http.Response, ctx *goproxy.ProxyCtx) *http.Resp
 		s.mu.Lock()
 		f.Error = fmt.Sprint(ctx.Error)
 		f.EndedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		s.persist(f)
 		s.releaseInflight(tx)
+		commit := s.stageFlow(f)
 		s.mu.Unlock()
+		commit()
 		return res
 	}
 	if s.captureWebSocket(res, tx) {
@@ -669,7 +585,7 @@ func (s *Service) response(res *http.Response, ctx *goproxy.ProxyCtx) *http.Resp
 		}
 		decoded, decodeErr := decode(tx.registry, isgrpc, tx.method, b, encoding, false)
 		s.mu.Lock()
-		defer s.mu.Unlock()
+		defer func() { commit := s.stageFlow(f); s.mu.Unlock(); commit() }()
 		f.ResponseBytes = b
 		f.ResponseJSON = decoded
 		f.Truncated = f.Truncated || tr
@@ -695,31 +611,111 @@ func (s *Service) response(res *http.Response, ctx *goproxy.ProxyCtx) *http.Resp
 			f.Complete = false
 			f.Error = "missing gRPC completion status"
 		}
-		s.persist(f)
 		s.releaseInflight(tx)
 	}}
 	return res
 }
-func (s *Service) Snapshot() map[string]any {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	b, _ := json.Marshal(s.flows)
-	var flows []Flow
-	json.Unmarshal(b, &flows)
-	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": 0, "scenarioId": s.scene.ID, "archiveError": s.archiveError, "interceptionFailures": s.interceptionSnapshot(), "droppedInterceptionFailures": s.droppedInterceptionFailures}
-}
+func (s *Service) Snapshot() map[string]any { return s.snapshotCurrent("", false) }
 
 func cloneFlows(input []*Flow, client string) []Flow {
-	selected := make([]*Flow, 0, len(input))
-	for _, flow := range input {
-		if client == "" || flow.ClientAddress == client {
-			selected = append(selected, flow)
+	flows := make([]Flow, 0, len(input))
+	for _, f := range input {
+		if client == "" || f.ClientAddress == client {
+			copy := *f
+			copy.WebSocketFrames = append([]WebSocketFrame(nil), f.WebSocketFrames...)
+			flows = append(flows, copy)
 		}
 	}
-	b, _ := json.Marshal(selected)
-	var flows []Flow
-	_ = json.Unmarshal(b, &flows)
 	return flows
+}
+
+// Configuration and evidence have separate locks. The commit watermark is a
+// durability barrier; JSON body work never blocks Mock activation.
+func (s *Service) snapshotCurrent(client string, full bool) map[string]any {
+	s.mu.Lock()
+	generation := s.generation
+	scopes := map[string]uint64{}
+	for peer, scope := range s.clientGenerations {
+		scopes[peer] = scope
+	}
+	known := map[string]bool{}
+	for peer, value := range s.knownClients {
+		known[peer] = value
+	}
+	current, _ := s.currentFlows()
+	flows := cloneFlows(current, client)
+	scene := s.sceneForClient(client)
+	scenario := scene.ID
+	if scoped := s.clientScenarios[client]; scoped != "" {
+		scenario = scoped
+	}
+	archiveError := s.archiveError
+	failures := s.interceptionSnapshot()
+	droppedFailures := s.currentDroppedFailures()
+	endpoints := s.globalRuleEndpoints()
+	if client != "" {
+		archiveError = s.archiveErrorsByClient[client]
+		for peer, failure := range s.archiveErrorsByClient {
+			if !known[peer] {
+				archiveError = failure
+			}
+		}
+		failures, droppedFailures = s.interceptionSnapshotForClient(client)
+		endpoints = ruleEndpoints(scene)
+	}
+	evidence := s.evidence
+	var watermark uint64
+	if evidence != nil {
+		watermark = evidence.watermark()
+	}
+	s.mu.Unlock()
+	unassigned := 0
+	if evidence != nil {
+		evidence.barrier(watermark)
+		var err error
+		flows, err = evidence.read(generation, scopes, client, false, full)
+		if err != nil {
+			archiveError = "indexed flow evidence could not be read"
+		}
+		if client != "" {
+			if failure := evidence.failure(generation, scopes[client], client); failure != "" {
+				archiveError = failure
+			}
+		}
+
+		if failure := evidence.windowFailure(generation, scopes, known, client); failure != "" {
+			archiveError = failure
+		}
+	}
+	if client != "" {
+		if evidence != nil {
+			var err error
+			unassigned, err = evidence.unknownCount(generation, scopes, known)
+			if err != nil {
+				archiveError = "unknown-peer evidence could not be read"
+			}
+		} else {
+			for _, flow := range current {
+				if !known[flow.ClientAddress] {
+					unassigned++
+				}
+			}
+		}
+	}
+
+	inflight := 0
+	for _, flow := range flows {
+		if flow.active {
+			inflight++
+		}
+	}
+	result := map[string]any{"flows": flows, "inflight": inflight, "droppedFlows": unassigned, "scenarioId": scenario, "archiveError": archiveError, "observedRequestsComplete": full && archiveError == "" && unassigned == 0 && droppedFailures == 0, "interceptionFailures": failures, "droppedInterceptionFailures": droppedFailures, "ruleEndpoints": endpoints, "captureGeneration": generation}
+	if client != "" {
+		result["clientAddress"] = client
+		result["scopeGeneration"] = scopes[client]
+		result["unattributedFlows"] = unassigned
+	}
+	return result
 }
 
 func normalizeScopeClient(client string) (string, error) {
@@ -747,39 +743,19 @@ func (s *Service) SetClientScenario(rawClient, scenarioID string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.inflightByClient[client] > 0 {
-		return fmt.Errorf("active client requests prevent scenario scope changes")
+	if s.peerSessions[client] != nil {
+		return fmt.Errorf("peer configuration is session-owned")
 	}
+	if s.clientScenarios[client] == scenarioID {
+		return nil
+	}
+	s.resetClientWindow(client)
 	if scenarioID == "" {
 		delete(s.clientScenarios, client)
 	} else {
-		if s.clientScenarios[client] == scenarioID {
-			return nil
-		}
-		keptFlows := s.flows[:0]
-		for _, flow := range s.flows {
-			if flow.ClientAddress == client {
-				continue
-			}
-			keptFlows = append(keptFlows, flow)
-		}
-		clear(s.flows[len(keptFlows):])
-		s.flows = keptFlows
-		keptFailures := s.interceptionFailures[:0]
-		for _, failure := range s.interceptionFailures {
-			if failure.ClientAddress != client {
-				keptFailures = append(keptFailures, failure)
-			}
-		}
-		s.interceptionFailures = keptFailures
-		if overflow := s.interceptionOverflows[client]; overflow != nil {
-			s.droppedInterceptionFailures -= overflow.Count
-			delete(s.interceptionOverflows, client)
-		}
-		delete(s.archiveErrorsByClient, client)
 		s.clientScenarios[client] = scenarioID
-		s.knownClients[client] = true
 	}
+
 	return nil
 }
 
@@ -791,43 +767,53 @@ func (s *Service) SnapshotForClient(rawClient string, full bool) (map[string]any
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	flows := cloneFlows(s.flows, client)
-	unassigned := 0
-	for _, flow := range s.flows {
-		if flow.ClientAddress == "" || !s.knownClients[flow.ClientAddress] {
-			unassigned++
-		}
-	}
-	archiveError := s.archiveErrorsByClient[client]
-	for peer, failure := range s.archiveErrorsByClient {
-		if !s.knownClients[peer] {
-			archiveError = failure
-		}
-	}
-	failures, unassignedFailures := s.interceptionSnapshotForClient(client)
-	droppedFailures := unassignedFailures
-	return map[string]any{
-		"flows": flows, "inflight": s.inflightByClient[client], "droppedFlows": unassigned,
-		"scenarioId": func() string {
-			if scoped := s.clientScenarios[client]; scoped != "" {
-				return scoped
-			}
-			return s.scene.ID
-		}(), "archiveError": archiveError,
-		"observedRequestsComplete": full && unassigned == 0 && archiveError == "" && droppedFailures == 0,
-		"interceptionFailures":     failures, "droppedInterceptionFailures": droppedFailures,
-		"clientAddress": client, "unattributedFlows": unassigned,
-	}, nil
+	return s.snapshotCurrent(client, full), nil
 }
+func (s *Service) SnapshotFull() map[string]any { return s.snapshotCurrent("", true) }
 
-// SnapshotFull freezes all retained requests and their bodies under one lock.
-func (s *Service) SnapshotFull() map[string]any {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	flows := cloneFlows(s.flows, "")
-	return map[string]any{"flows": flows, "inflight": s.inflight, "droppedFlows": 0, "scenarioId": s.scene.ID, "archiveError": s.archiveError, "observedRequestsComplete": s.archiveError == "", "interceptionFailures": s.interceptionSnapshot(), "droppedInterceptionFailures": s.droppedInterceptionFailures}
+// Install before accepting traffic. Every process receives a new durable epoch;
+// a restart never relabels historical flows into a new evidence window.
+func (s *Service) SetEvidence(file string) error {
+	evidence, epoch, err := OpenEvidenceStore(file)
+	if err != nil {
+		return err
+	}
+	s.evidence = evidence
+	s.generation = epoch
+	return nil
+}
+func (s *Service) CloseEvidence() error {
+	if s.evidence != nil {
+		return s.evidence.close()
+	}
+	return nil
+}
+func (s *Service) stageFlow(f *Flow) func() {
+	copy := *f
+	copy.WebSocketFrames = append([]WebSocketFrame(nil), f.WebSocketFrames...)
+	if s.evidence != nil {
+		return s.evidence.reserve(copy, s.archiveDir)
+	}
+	archive := s.archiveDir
+	return func() {
+		if archive == "" {
+			return
+		}
+		raw, err := json.Marshal(copy)
+		if err == nil {
+			err = atomicEvidenceFile(filepath.Join(archive, "flow_"+copy.ID+".json"), raw)
+		}
+		if err != nil {
+			s.mu.Lock()
+			if s.currentFlow(&copy) {
+				s.recordArchiveError(copy.ClientAddress, "flow archive could not be persisted")
+			} else {
+				s.historyArchiveError = "historical flow archive could not be persisted"
+			}
+			s.mu.Unlock()
+		}
+	}
+
 }
 
 func JSONEqual(a, b json.RawMessage) bool {
@@ -863,7 +849,11 @@ func (s *Service) persist(f *Flow) {
 		}
 	}
 	if err != nil {
-		s.recordArchiveError(f.ClientAddress, "flow archive could not be persisted")
+		if s.currentFlow(f) {
+			s.recordArchiveError(f.ClientAddress, "flow archive could not be persisted")
+		} else {
+			s.historyArchiveError = "historical flow archive could not be persisted"
+		}
 	}
 }
 

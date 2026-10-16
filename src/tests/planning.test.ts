@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {WrightCorePolicy, TestPlanner} from '@vela/wright';
-import {ProjectSchema, TestRequestSchema} from '@vela/wright';
+import {WrightCorePolicy, TestPlanner} from '@vilox/wright';
+import {ProjectSchema, TestRequestSchema} from '@vilox/wright';
 import {Store} from '../store.js';
 import {Service} from '../service.js';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
@@ -32,7 +32,7 @@ await test('TestPlanner refuses prose-only requests without an explicit ModelPro
 });
 
 await test('desktop request-file import freezes explicit cases without a model', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'vela-plan-file-')), file = path.join(root, 'request.json');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vilox-plan-file-')), file = path.join(root, 'request.json');
   const store = new Store(path.join(root, 'workspace')), service = new Service(store);
   const {updatedAt: _updatedAt, ...projectInput} = project;
   const {id: _id, createdAt: _createdAt, ...requestInput} = request;

@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {ImageRegionSchema} from '@vela/device/protocol';
+import {ImageRegionSchema} from '@vilox/device/protocol';
 
 export const VisualRegionSchema=ImageRegionSchema;
 export const GroundingDecisionSchema=z.discriminatedUnion('status',[

@@ -1,9 +1,14 @@
 {
-  "name": "@vela/wright",
-  "version": "1.0.1",
+  "name": "@vilox/wright",
+  "version": "1.4.0",
   "type": "module",
-  "description": "VelaWright intelligent mobile test planning, exploration, execution and evidence",
-  "files": ["dist", "schema", "README.md", "LICENSE"],
+  "description": "ViloxWright intelligent mobile test planning, exploration, execution and evidence",
+  "files": [
+    "dist",
+    "schema",
+    "README.md",
+    "LICENSE"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -31,14 +36,16 @@
     },
     "./schema/suite-report": "./schema/suite-report.schema.json"
   },
-  "engines": {"node": ">=22.18.0"},
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "prebuild": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@vela/device": "1.0.1",
+    "@vilox/device": "1.4.0",
     "zod": "4.6.5"
   },
   "license": "Apache-2.0"

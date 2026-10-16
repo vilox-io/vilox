@@ -12,12 +12,14 @@ export function boundedModelContext(project:Project,observation:ModelObservation
   const ledger:ContextLedgerEntry[]=history.map((entry,index)=>({index,reference:digest(entry),action:entry.action,outcome:entry.outcome,...(entry.result===undefined?{}:{resultReference:digest(entry.result)})}));
   const recent=history.slice(-8).map(entry=>({...entry,...(entry.error===undefined?{}:{error:entry.error.slice(0,1000)}),...(entry.result===undefined?{}:{result:JSON.stringify(entry.result).length<=2000?entry.result:{evidenceReference:digest(entry.result),omitted:true}})}));
   const projected=structuredClone(observation);
-  const overhead=JSON.stringify({ledger,history:recent,observation:{...projected,elements:[],screenshot:undefined}}).length;
+  const overhead=JSON.stringify({ledger,history:recent,observation:{...projected,elements:[],screenshot:undefined,...(projected.screenText?{screenText:{...projected.screenText,lines:[]}}:{})}}).length;
   let used=overhead;const retained=[];
   for(const element of projected.elements){const size=JSON.stringify(element).length;if(used+size>maxCharacters)break;retained.push(element);used+=size;}
   const omitted=projected.elements.length-retained.length;projected.elements=retained;projected.omittedElements+=omitted;if(omitted)projected.treeComplete=false;
+  let omittedText=0;
+  if(projected.screenText){const lines=[];for(const line of projected.screenText.lines){const size=JSON.stringify(line).length;if(used+size>maxCharacters)break;lines.push(line);used+=size;}omittedText=projected.screenText.lines.length-lines.length;projected.screenText.lines=lines;projected.screenText.omittedLines+=omittedText;projected.screenText.truncated=projected.screenText.truncated||omittedText>0;}
   if(overhead>maxCharacters)throw new Error('Model context budget cannot retain the completed-action ledger; no request dispatched');
-  return{observation:projected,history:recent,context:{ledger,historyCount:history.length,compacted:history.length>recent.length||omitted>0,measurement:'character-bound-projection' as const,characters:used}};
+  return{observation:projected,history:recent,context:{ledger,historyCount:history.length,compacted:history.length>recent.length||omitted>0||omittedText>0,measurement:'character-bound-projection' as const,characters:used}};
 }
 export function summarizeModelUsage(calls:number,events:readonly Record<string,unknown>[]){
   const finite=(value:unknown):value is number=>typeof value==='number'&&Number.isFinite(value)&&value>=0;

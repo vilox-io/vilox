@@ -1,3 +1,4 @@
+import {testDefinitionHash} from './runtime-binding.js';
 import {CaseSchema,TestPlanSchema,toProjectInput,freezeRunProject,type Project,type TestPlan,type TestRequest,type TestCase,type Scenario,type SourceDocument} from './contracts.js';
 import type {PlanningModel} from './model.js';
 import type {TestProfile} from './profile.js';
@@ -63,7 +64,7 @@ export class TestPlanner {
         // silently execute a case with unresolved prerequisites.
       }
     }
-    return TestPlanSchema.parse({
+    const plan=TestPlanSchema.parse({
       id: id('plan'),
       requestId: request.id,
       projectSnapshot:toProjectInput(project),
@@ -74,5 +75,6 @@ export class TestPlanner {
       sourceHash: digest({title: request.title, goal: request.goal, constraints: request.constraints, sources: sources.map(source => ({name: source.name, hash: source.hash})), cases}),
       createdAt: new Date().toISOString(),
     });
+    return TestPlanSchema.parse({...plan,definition:{hash:testDefinitionHash(plan,request.purpose,request.requirements),purpose:request.purpose,requirements:request.requirements}});
   }
 }
