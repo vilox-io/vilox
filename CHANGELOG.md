@@ -129,6 +129,11 @@ All notable changes to Vilox are documented here.
   release documentation, and focused contract/conformance tests.
 - Kept one current contract with no old-schema compatibility layer, v2/v7
   runtime, migration path, or duplicate executor.
+## 1.4.1
+
+- Add structured observation health metrics and explicit Agent next actions for incomplete or ambiguous UI evidence.
+- Absorb source-backed OSS audit findings for session claims, per-device queues, layout health, device activities and accessibility-first perception.
+
 ## 1.4.0
 
 - Added structured condition-wait failure summaries while preserving the original source error and cleanup semantics.
