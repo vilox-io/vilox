@@ -1,0 +1,33 @@
+{
+  "schema": "vilox-oss-source-inventory-v1",
+  "version": "1.4.1",
+  "generatedAt": "2026-10-16",
+  "method": "GitHub README plus source/docs entry points; implementation decisions require source-backed contracts and local validation",
+  "audited": [
+    {"repo":"ShawnPana/phone-harness","url":"https://github.com/ShawnPana/phone-harness","area":"agent-skill, cloud-phone, mirroring, OCR","disposition":"absorbed-partially","note":"skill/doctor/session pinning and backend disclosure"},
+    {"repo":"leeguooooo/iphone-use","url":"https://github.com/leeguooooo/iphone-use","area":"iOS daemon, XCTest runner, flows, wireless","disposition":"absorbed-partially","note":"settled-after-action, not_sent/unknown/retry_safe, flow replay"},
+    {"repo":"zhongerxin/iPhone-use","url":"https://github.com/zhongerxin/iPhone-use","area":"Codex WDA plugin, setup, screenshot fallback","disposition":"absorbed-partially","note":"doctor/ready, shared lock, compact tree and explicit fallback"},
+    {"repo":"OpenMinis/iCTRL","url":"https://github.com/OpenMinis/iCTRL","area":"phone-hosted iOS runner, pairing, OCR","disposition":"audited","note":"device identity, revocable keys, self-describing skill/schema"},
+    {"repo":"nano-muse/nanoMuse","url":"https://github.com/nano-muse/nanoMuse","area":"cross-device agent hub, approvals, delegation","disposition":"design-input","note":"device roles, remote task approval and presence"},
+    {"repo":"modstart-lib/linkandroid","url":"https://github.com/modstart-lib/linkandroid","area":"Android discovery, mirroring, scripts, HTTP","disposition":"design-input","note":"connection UX and multi-device grouping"},
+    {"repo":"google/artemis","url":"https://github.com/google/artemis","area":"Android Flash/Pro, helper fallback, safety net","disposition":"absorbed-partially","note":"observation health and explicit fallback timeline"},
+    {"repo":"callstack/agent-device","url":"https://github.com/callstack/agent-device","area":"cross-platform agent runtime, claims, evidence","disposition":"absorbed-partially","note":"session refs, claims and replay boundaries"},
+    {"repo":"ghost-in-the-droid/android-agent","url":"https://github.com/ghost-in-the-droid/android-agent","area":"skills, BFS explorer, phone farm","disposition":"design-input","note":"per-device queues and reusable skills"},
+    {"repo":"xzaleksey/open-mobile-mcp","url":"https://github.com/xzaleksey/open-mobile-mcp","area":"OCR, layout health, logs, waits","disposition":"absorbed-partially","note":"observation health projection"},
+    {"repo":"srmorete/mobile-device-mcp","url":"https://github.com/srmorete/mobile-device-mcp","area":"device-side servers, ports, tokens","disposition":"design-input","note":"per-device transport isolation"},
+    {"repo":"viandwi24/enkaku","url":"https://github.com/viandwi24/enkaku","area":"device farm state, activities, policies","disposition":"design-input","note":"activity state beyond busy/idle"},
+    {"repo":"kaeawc/auto-mobile","url":"https://github.com/kaeawc/auto-mobile","area":"Accessibility/XCTest services and UX exploration","disposition":"audited","note":"native observation first"},
+    {"repo":"mobile-next/mobile-mcp","url":"https://github.com/mobile-next/mobile-mcp","area":"cross-platform accessibility-first MCP","disposition":"audited","note":"deterministic ladder and visual fallback"},
+    {"repo":"ZachDreamZ/universal-phone-harness","url":"https://github.com/ZachDreamZ/universal-phone-harness","area":"generation-bound actions, mock, crawl, replay","disposition":"absorbed-partially","note":"explicit observation identity and no silent mock fallback"},
+    {"repo":"shenyuexin/mobile-e2e-mcp","url":"https://github.com/shenyuexin/mobile-e2e-mcp","area":"governed Explorer, policy, evidence","disposition":"design-input","note":"bounded exploration and failure review"},
+    {"repo":"baiamansama/android-agent-mcp","url":"https://github.com/baiamansama/android-agent-mcp","area":"on-device Android accessibility and verification","disposition":"design-input","note":"wait/verify and no-idle capture"},
+    {"repo":"MetaMask/device-mcp","url":"https://github.com/MetaMask/device-mcp","area":"multi-device MCP, helper snapshot fallback","disposition":"design-input","note":"explicit device selection and continuous-redraw capture"},
+    {"repo":"droidrun/mobile-harness","url":"https://github.com/droidrun/mobile-harness","area":"local/cloud phone skill","disposition":"design-input","note":"provider boundary only"},
+    {"repo":"mharizanov/iphone-agent","url":"https://github.com/mharizanov/iphone-agent","area":"iOS WDA/go-ios agent","disposition":"design-input","note":"settled screen and OCR tool surface"},
+    {"repo":"ZevnixAi-Applications/OpenMob","url":"https://github.com/ZevnixAi-Applications/OpenMob","area":"Android/iOS MCP, mirror, logs","disposition":"search-lead","note":"readme-level lead; source review pending"},
+    {"repo":"UgeeCodes/iOS-agent-bridge","url":"https://github.com/UgeeCodes/iOS-agent-bridge","area":"iOS 17 CoreDevice tunnel recovery","disposition":"search-lead","note":"readme-level lead; source review pending"},
+    {"repo":"agoda-com/android-farm","url":"https://github.com/agoda-com/android-farm","area":"OpenSTF/Kubernetes farm","disposition":"search-lead","note":"farm infrastructure reference"},
+    {"repo":"jo-duchan/tapflow","url":"https://github.com/jo-duchan/tapflow","area":"browser-to-Mac simulator sharing","disposition":"search-lead","note":"team sharing reference"},
+    {"repo":"duarteenc/adb-device-farm","url":"https://github.com/duarteenc/adb-device-farm","area":"persistent Android registry and scheduler","disposition":"search-lead","note":"farm lifecycle reference"}
+  ]
+}

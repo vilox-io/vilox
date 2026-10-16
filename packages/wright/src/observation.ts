@@ -1,5 +1,6 @@
 import {bytesHash} from './identity.js';
 import {projectScreenText,type ScreenTextProjection} from './screen-text.js';
+import {assessObservationHealth,type ObservationHealth} from './observation-health.js';
 import type {ScreenTextResult} from '@vilox/device/integration';
 import {cropPng,hasActionableImage,provesApplicationTree} from '@vilox/device/integration';
 import type {Element,ExplorationAction,ExplorationDecision,Observation} from './contracts.js';
@@ -10,6 +11,7 @@ export interface ModelObservation {
   omittedElements:number;truncatedFields:number;
   screenshot?:string;imageHash?:string;screenshotWidth?:number;screenshotHeight?:number;
   screenText?:ScreenTextProjection;
+  health?:ObservationHealth;
   visualFrame?:{sourceImageHash:string;rect:{x:number;y:number;width:number;height:number};depth:number};
 }
 
@@ -43,7 +45,9 @@ export function modelObservation(observation:Observation,pixelsAllowed=true,scre
     characters+=size;elements.push(projected);
   }
   const omittedElements=observation.elements.length-elements.length;
+  const health=assessObservationHealth({...observation,elements,treeComplete:observation.treeComplete===true&&!omittedElements&&!truncatedFields});
   return{id:observation.id,appId:observation.appId,width:observation.width,height:observation.height,at:observation.at,
+    health,
     ...(pixelsAllowed&&hasActionableImage(observation)&&screenText&&screenText.capture.observationId===observation.id&&screenText.capture.deviceId===observation.deviceId&&screenText.capture.appId===observation.appId&&screenText.imageHash===bytesHash(Buffer.from(observation.screenshot,'base64'))?{screenText:projectScreenText(screenText)}:{}),
     elements,treeComplete:provesApplicationTree(observation)&&!observation.treeError&&!omittedElements&&!truncatedFields,
     treeError:observation.treeError,omittedElements,truncatedFields,
