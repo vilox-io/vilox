@@ -1,6 +1,6 @@
 {
   "name": "@vilox/profile-bilibili",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "type": "module",
   "description": "First-party Bilibili advertising test profile for Vilox",
   "files": [
@@ -23,7 +23,7 @@
     "check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@vilox/wright": "1.4.1",
+    "@vilox/wright": "1.5.0",
     "zod": "4.6.5"
   },
   "license": "Apache-2.0"

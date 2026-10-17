@@ -424,6 +424,50 @@ export const ExplorationStepSchema = z.object({
   endedAt: Timestamp,
 }).strict();
 export type ExplorationStep = z.infer<typeof ExplorationStepSchema>;
+export const ExplorationGraphNodeSchema = z.object({
+  id: Identifier,
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  observationId: Identifier,
+  appId: z.string().regex(/^[A-Za-z0-9_.-]+$/),
+  treeComplete: z.boolean(),
+  screenshotAvailable: z.boolean(),
+  visitCount: z.number().int().positive(),
+}).strict();
+export type ExplorationGraphNode = z.infer<typeof ExplorationGraphNodeSchema>;
+export const ExplorationGraphEdgeSchema = z.object({
+  id: Identifier,
+  fromNodeId: Identifier,
+  toNodeId: Identifier,
+  stepId: Identifier,
+  action: ExplorationActionSchema,
+  rationale: z.string().min(1),
+  durationMs: z.number().int().nonnegative(),
+  outcome: z.literal('completed'),
+}).strict();
+export type ExplorationGraphEdge = z.infer<typeof ExplorationGraphEdgeSchema>;
+export const ExplorationGraphFailureSchema = z.object({
+  kind: z.enum(['blocked', 'unknown', 'deadline', 'error']),
+  reason: z.string().min(1).max(4000),
+  observationId: Identifier.optional(),
+  decisionIndex: z.number().int().nonnegative().optional(),
+}).strict();
+export type ExplorationGraphFailure = z.infer<typeof ExplorationGraphFailureSchema>;
+export const ExplorationGraphSchema = z.object({
+  nodes: z.array(ExplorationGraphNodeSchema).max(500),
+  edges: z.array(ExplorationGraphEdgeSchema).max(500),
+  failures: z.array(ExplorationGraphFailureSchema).max(128),
+  coverage: z.object({
+    uniqueStates: z.number().int().nonnegative(),
+    transitions: z.number().int().nonnegative(),
+    observations: z.number().int().nonnegative(),
+    revisitedStates: z.number().int().nonnegative(),
+    selfLoops: z.number().int().nonnegative(),
+    maxDepth: z.number().int().nonnegative(),
+    blocked: z.number().int().nonnegative(),
+    unknown: z.number().int().nonnegative(),
+  }).strict(),
+}).strict();
+export type ExplorationGraph = z.infer<typeof ExplorationGraphSchema>;
 export const ExplorationTraceSchema = z.object({
   projectSnapshot:RunProjectSnapshotSchema.optional(),
   id: Identifier,
@@ -436,6 +480,7 @@ export const ExplorationTraceSchema = z.object({
   steps: z.array(ExplorationStepSchema),
   observationIds: z.array(Identifier),
   screenshots:z.record(z.string(),z.object({path:z.string(),sha256:z.string()}).strict()).default({}),
+  graph: ExplorationGraphSchema.optional(),
   summary: z.string().optional(),
   reason: z.string().optional(),
   startedAt: Timestamp,

@@ -73,6 +73,11 @@ await test('ViloxWright exploration uses guarded semantic actions and freezes on
     assert.equal(driver.actions.length, 1);
     assert.equal(driver.actions[0]?.type, 'tap');
     assert.equal(trace.cleanup.status, 'complete');
+    assert.equal(trace.graph?.coverage.uniqueStates, 1, 'Fixture tap keeps the same state fingerprint');
+    assert.equal(trace.graph?.coverage.transitions, 1);
+    assert.equal(trace.graph?.coverage.maxDepth, 0, 'A self-loop is not a deeper state');
+    assert.equal(trace.graph?.edges[0]?.outcome, 'completed');
+    assert.equal(trace.graph?.failures.length, 0);
     assert.equal(devices.released, true);
     assert.equal(driver.closed, true);
     assert.equal(Object.hasOwn(trace, 'verdict'), false);
@@ -87,6 +92,19 @@ await test('ViloxWright refuses to freeze a completed exploration with no acknow
   const profile = new WrightCorePolicy(), now = new Date().toISOString();
   const trace: any = {id: 'exploration_empty', projectId: project.id, project: {appId: project.appId, platform: project.platform, profileId: project.profileId}, device, goal: 'Observe only', constraints: [], status: 'completed', steps: [], observationIds: ['obs_empty'], summary: 'done', startedAt: now, endedAt: now, cleanup: {status: 'complete'}};
   assert.throws(() => freezeExploration({explorationId: trace.id, title: 'Empty', checks: [{id: 'foreground', kind: 'foreground', description: 'foreground', target: project.appId, expected: project.appId}]}, trace, project, profile), /acknowledged actions/);
+});
+
+await test('exploration graph keeps blocked decisions separate from completed action edges', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'vilox-wright-graph-blocked-')), store = new Store(root); await store.init();
+  const model: WrightModel = {async plan(): Promise<never> {throw Error('unused');}, async decide(): Promise<ExplorationDecision> {return {status: 'blocked', reason: 'No safe target is visible'};}};
+  try {
+    const trace = await new ExplorationCoordinator(store, new WrightCorePolicy(), model, {deviceAllocator: new FakeDevices(new FakeDriver())}).explore({projectId: project.id, deviceId: device.id, goal: 'Find a safe target', maxDecisions: 1}, project);
+    assert.equal(trace.status, 'blocked');
+    assert.equal(trace.graph?.coverage.uniqueStates, 1);
+    assert.equal(trace.graph?.coverage.transitions, 0);
+    assert.equal(trace.graph?.coverage.blocked, 1);
+    assert.equal(trace.graph?.failures[0]?.kind, 'blocked');
+  } finally { store.close(); await rm(root, {recursive: true, force: true}); }
 });
 
 await test('Service exposes scripted exploration and freeze without external model credentials', async () => {

@@ -129,6 +129,11 @@ All notable changes to Vilox are documented here.
   release documentation, and focused contract/conformance tests.
 - Kept one current contract with no old-schema compatibility layer, v2/v7
   runtime, migration path, or duplicate executor.
+## 1.5.0
+
+- Added Explorer state graph, coverage counters, action transitions and explicit blocked/unknown failure records.
+- Added reviewable exploration graph evidence without promoting exploration completion to business acceptance.
+
 ## 1.4.1
 
 - Add structured observation health metrics and explicit Agent next actions for incomplete or ambiguous UI evidence.
