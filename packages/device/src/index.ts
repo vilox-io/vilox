@@ -262,7 +262,9 @@ export class AndroidDriver implements Driver {
  private async captureObservation(options:ObservationOptions={}): Promise<Observation> {
     const started=performance.now(),timings:Record<string,number>={};
     const timed=async<T>(key:string,call:()=>Promise<T>)=>{const t=performance.now();try{return await call();}finally{timings[key]=Math.round(performance.now()-t);}};
-    const nativeScreenshot=options.screenshot!==false&&await this.treeReader.screenshotBackend()==='accessibility';
+    let nativeScreenshot=false;
+    try{nativeScreenshot=options.screenshot!==false&&await this.treeReader.screenshotBackend()==='accessibility';}
+    catch(error){if(options.request?.tree?.fallback!=='uiautomator')throw error;timings.helperFallbackAdmissionMs=Math.round(performance.now()-started);}
     const checkedLock=!nativeScreenshot&&(!this.helperChecksLock||options.tree===false);
     if(checkedLock)await timed('lockStateMs',()=>this.assertUnlocked());
     const treeFailure=(error:Error)=>{
@@ -276,7 +278,7 @@ export class AndroidDriver implements Driver {
       if(state!=='ready')throw new ObservationUnavailableError(state==='pending'?'Android 启动窗口仍在变化；尚未开放语义操作':'Android 启动窗口就绪证据不完整；尚未开放语义操作');
       this.launchPendingApp=undefined;
     }
-    const readTree=()=>this.treeReader.read({includeInvisible:options.completeTree===true});
+    const readTree=async()=>{try{return await this.treeReader.read({includeInvisible:options.completeTree===true});}catch(error){if(options.request?.tree?.fallback!=='uiautomator'||error instanceof AndroidForwardOwnershipError)throw error;return this.treeReader.readUiautomator();}};
     let snapshot=options.tree===false?{value:undefined,error:'本观察仅采集截图，UI 树尚未采集',errorCode:'SCREENSHOT_ONLY'}:await timed('treeMs',readTree).then(value=>({value,error:undefined as string|undefined,errorCode:undefined as string|undefined})).catch(treeFailure);
     this.helperChecksLock=snapshot.value?.unlocked===true;
     if(!this.helperChecksLock&&!checkedLock&&!nativeScreenshot)await timed('lockStateMs',()=>this.assertUnlocked());

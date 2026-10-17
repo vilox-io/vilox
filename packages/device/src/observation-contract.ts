@@ -5,7 +5,7 @@ import {ObservationUnavailableError,ActionRejectedError} from './errors.js';
 import {decodePng} from './pixels.js';
 
 export const ObservationRequestSchema=z.object({
-  tree:z.object({scope:z.enum(['active-window','app','all-windows','subtree']),completeness:z.enum(['available','complete']),rootId:z.string().min(1).optional()}).strict().refine(value=>(value.scope==='subtree')===Boolean(value.rootId),'Only subtree requests require an exact native root').optional(),
+  tree:z.object({scope:z.enum(['active-window','app','all-windows','subtree']),completeness:z.enum(['available','complete']),rootId:z.string().min(1).optional(),fallback:z.enum(['none','uiautomator']).optional()}).strict().refine(value=>(value.scope==='subtree')===Boolean(value.rootId),'Only subtree requests require an exact native root').optional(),
   image:z.enum(['none','context','screen','aligned']),
 }).strict().refine(value=>value.image!=='aligned'||Boolean(value.tree),'Aligned images require a native tree scope');
 export type ObservationRequest=z.infer<typeof ObservationRequestSchema>;
