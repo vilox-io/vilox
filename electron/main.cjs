@@ -42,6 +42,7 @@ app.whenReady().then(async () => {
     minHeight: 720,
     title: 'Vilox · 智能移动测试',
     backgroundColor: '#f4f6fa',
+    ...(process.platform === 'darwin' ? {titleBarStyle: 'hiddenInset', trafficLightPosition: {x: 16, y: 14}, roundedCorners: true} : {}),
     webPreferences: {preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true},
   });
   window.webContents.setWindowOpenHandler(({url}) => { if (url.startsWith('https://')) void shell.openExternal(url); return {action: 'deny'}; });
