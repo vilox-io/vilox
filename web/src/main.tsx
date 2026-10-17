@@ -73,7 +73,7 @@ function App() {
   const loadedProject=useRef(false);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [devices, setDevices] = useState<Device[]>([]);
-  const [tab, setTab] = useState<'overview' | 'plan' | 'explore' | 'inspect' | 'run' | 'reports' | 'settings'>('overview');
+  const [tab, setTab] = useState<'overview' | 'plan' | 'explore' | 'inspect' | 'run' | 'traffic' | 'reports' | 'settings'>('overview');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [errorActions,setErrorActions]=useState<Array<{id:string;description:string;automatic:false}>>([]);
@@ -256,10 +256,11 @@ function App() {
     explore:{eyebrow:'EXPLORE',title:'智能探索',description:'探索是路径发现，人工复核后才会成为回归。'},
     inspect:{eyebrow:'INSPECT',title:'检查器',description:'观察当前 App，执行受保护动作并生成稳定代码。'},
     run:{eyebrow:'RUN',title:'运行中心',description:'选择冻结方案、设备和证据范围，开始一次有边界的运行。'},
+    traffic:{eyebrow:'TRAFFIC',title:'抓包工作台',description:'独立管理代理、Flow、Draft Rule 和 Mock 激活。'},
     reports:{eyebrow:'REVIEW',title:'证据报告',description:'按 verdict、业务目的和清理证明回看结果。'},
     settings:{eyebrow:'SETTINGS',title:'系统设置',description:'管理工作区、服务连接和桌面交互偏好。'},
   }[tab];
-  const commandItems:[string,string,IconName][]=[['工作台','overview','workspace'],['测试方案','plan','plan'],['运行中心','run','run'],['智能探索','explore','explore'],['检查器','inspect','inspect'],['证据报告','reports','reports'],['系统设置','settings','settings']];
+  const commandItems:[string,string,IconName][]=[['工作台','overview','workspace'],['测试方案','plan','plan'],['运行中心','run','run'],['智能探索','explore','explore'],['检查器','inspect','inspect'],['抓包工作台','traffic','reports'],['证据报告','reports','reports'],['系统设置','settings','settings']];
   const visibleCommands=commandItems.filter(([label])=>label.toLowerCase().includes(commandQuery.trim().toLowerCase())||!commandQuery.trim());
 
   return <div className="studio-shell">
@@ -270,7 +271,7 @@ function App() {
         <span className="studio-nav-label">工作台</span>
         {([['overview','工作台','workspace'],['plan','方案','plan'],['run','运行','run']] as const).map(([key,label,icon])=><button type="button" key={key} className={tab===key?'active':''} onClick={()=>setTab(key)}><b aria-hidden="true"><Icon name={icon}/></b><span>{label}</span>{key==='run'&&workspace?.activeOperations.length?<em>{workspace.activeOperations.length}</em>:null}</button>)}
         <span className="studio-nav-label">工具</span>
-        {([['explore','探索','explore'],['inspect','检查器','inspect'],['reports','报告','reports'],['settings','设置','settings']] as const).map(([key,label,icon])=><button type="button" key={key} className={tab===key?'active':''} onClick={()=>setTab(key)}><b aria-hidden="true"><Icon name={icon}/></b><span>{label}</span></button>)}
+        {([['explore','探索','explore'],['inspect','检查器','inspect'],['traffic','抓包','reports'],['reports','报告','reports'],['settings','设置','settings']] as const).map(([key,label,icon])=><button type="button" key={key} className={tab===key?'active':''} onClick={()=>setTab(key)}><b aria-hidden="true"><Icon name={icon}/></b><span>{label}</span></button>)}
       </nav>
       <div className="studio-sidebar-footer"><div className="studio-service"><i aria-hidden="true"/><div><strong>Service 在线</strong><small>API {workspace?.product.apiVersion ?? '—'} · {project.profileId ?? 'Wright Core'}</small></div></div><button type="button" className="studio-settings" onClick={()=>setTab('settings')}><Icon name="settings" size={13}/><span>系统设置</span><kbd>⌘</kbd></button></div>
     </aside>
@@ -291,10 +292,11 @@ function App() {
         <section className="device-grid workbench-devices">{devices.map(device => <article className={`device-card ${device.status}`} key={device.id}><div className="device-card-head"><span className={`platform-mark ${device.platform}`} aria-hidden="true">{platformGlyph[device.platform]??'·'}</span><Status value={device.status}/></div><strong>{device.name}</strong><small className="device-id">{device.id}</small><div className="device-meta"><span>{platformLabel[device.platform]??device.platform}</span><span>{device.kind}{device.osVersion?` · ${device.osVersion}`:''}</span></div><div className="device-card-footer"><button type="button" className="card-link" onClick={()=>{setDeviceId(device.id);setTab('run')}}>{device.status==='device'?'选择运行':'查看状态'} <span>→</span></button></div></article>)}</section>
         <section id="device-readiness" className="panel readiness-panel"><div className="panel-title"><div><span className="section-kicker">READINESS</span><h2>使用准备</h2></div><span>精确设备诊断，不自动创建通道</span></div><p>把“能看到手机”与“可以安全执行”分开。检查结果只针对你选择的设备和当前平台。</p><label>诊断设备<select value={projectDeviceId} onChange={event => setDeviceId(event.target.value)}><option value="">只看当前平台库存</option>{projectDevices.map(device=><option key={device.id} value={device.id}>{device.name} · {device.id}</option>)}</select></label><button type="button" className="secondary" disabled={Boolean(busy)||Boolean(workspace?.activeOperations.length)} onClick={()=>run('检查使用准备',async()=>{const epoch=++readinessEpoch.current;setReadiness(undefined);const value=await call('doctor',{deviceId:projectDeviceId||undefined,platform:project.platform});if(epoch===readinessEpoch.current)setReadiness(value);return value;})}>检查环境</button>{readiness&&<div className="readiness-result"><strong>{readiness.devices?.some((entry:any)=>entry.readiness==='blocked')?'需要处理':'准备事实已读回'}</strong><span>诊断耗时 {(readiness.timings.totalMs/1000).toFixed(2)} 秒</span></div>}{readiness?.devices?.filter((entry:any)=>entry.device.platform===project.platform).map((entry:any)=><details key={entry.device.id}><summary>{entry.device.name} · {entry.readiness==='blocked'?'存在阻塞':'原生运行待验证'}</summary>{entry.checks.map((check:any)=><p key={check.name}>{check.name} · {check.status}：{check.detail}</p>)}<ul>{entry.nextActions?.map((action:any)=><li key={action.id}>{action.description}</li>)}</ul></details>)}</section>
         <DeviceCenter deviceId={projectDeviceId} platform={project.platform}/>
-        <ProxyAddress scenarios={workspace?.scenarios??[]}/>
         <section className="panel activity-panel"><div className="panel-title"><div><span className="section-kicker">ACTIVITY</span><h2>最近活动</h2></div><button type="button" className="text-action" onClick={()=>setTab('reports')}>查看全部 <span>→</span></button></div><div className="activity-list">{workspace?.attempts.slice(0,8).map((attempt:any)=><div className="activity-row" key={attempt.id}><span className={`activity-dot ${attempt.verdict}`} aria-hidden="true"/><div><strong>{attempt.id}</strong><small>{platformLabel[attempt.device.platform]??attempt.device.platform} · {attempt.device.name??attempt.device.id} · {new Date(attempt.startedAt).toLocaleString()}</small></div><Status value={attempt.verdict}/><span className="activity-cleanup">{attempt.cleanup==='complete'?'已清理':'需处理'}</span></div>)}</div></section>
         <section className="panel activity-panel local-matrix-panel"><div className="panel-title"><div><span className="section-kicker">LOCAL MATRIX</span><h2>本地设备矩阵</h2></div><span>同一 Service · 独立设备证据</span></div>{workspace?.batches?.length?<div className="matrix-list">{workspace.batches.slice(0,6).map((batch:any)=><article className="matrix-card" key={batch.id}><div><strong>{batch.id}</strong><small>{batch.phase??batch.status} · {batch.reports?.length??0} 个报告 · {batch.unexecuted?.length??0} 个未执行</small></div><Status value={batch.status==='running'?'inconclusive':batch.verdict??batch.status}/><span>{batch.cleanup?.status==='complete'?'已清理':batch.cleanup?.status??'清理待核对'}</span></article>)}</div>:<p className="empty-inline">运行批量方案后，这里会显示每台本地设备的执行和清理状态。</p>}</section>
       </>}
+
+      {tab === 'traffic' && <div className="surface-page traffic-page"><section className="page-banner"><div><span className="section-kicker">CAPTURE CONTROL PLANE</span><h2>抓包工作台</h2><p>代理、证书、Flow、Draft Rule 和 Mock 激活在这里统一管理。</p></div><span className="banner-mark">05</span></section><ProxyAddress scenarios={workspace?.scenarios??[]}/></div>}
 
       {tab === 'plan' && <div className="surface-page plan-page"><section className="page-banner"><div><span className="section-kicker">PLAN BUILDER</span><h2>把诉求冻结成可执行方案</h2><p>项目身份、来源、模型和检查在这里一次确定；冻结以后，运行不会偷偷改变它。</p></div><span className="banner-mark">01</span></section><div className="two-col">
         <section className="panel form"><div className="panel-title"><h2>项目</h2><span>保存用于新方案；已有方案保留冻结配置</span></div>

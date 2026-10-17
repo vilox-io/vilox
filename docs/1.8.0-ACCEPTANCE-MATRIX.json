@@ -17,5 +17,5 @@
   ],
   "limits":["No trust bypass, unauthenticated LAN admin, second owner or physical acceptance in design stage.","Business verdicts remain independent from traffic and Mock evidence."],
   "implementation":"candidate-verified",
-  "candidateEvidence":{"delivery":"build/delivery/1.8.0-core-candidate-ZtfsZ8/delivery.json","regression":{"tests":857,"passed":852,"skipped":5,"failed":0},"packageConsumer":"passed","desktopChecks":"5/5","businessAcceptance":"not-established"}
+  "candidateEvidence":{"delivery":"build/delivery/1.8.0-core-candidate-RkESQS/delivery.json","regression":{"tests":857,"passed":852,"skipped":5,"failed":0},"packageConsumer":"passed","desktopChecks":"5/5","businessAcceptance":"not-established"}
 }
