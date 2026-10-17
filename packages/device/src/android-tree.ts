@@ -55,6 +55,11 @@ export function normalizeTree(input: unknown,strict=false): Element[] {
   };
   visit(input); return elements;
 }
+function parseUiAutomatorXml(raw:string):Element[]{
+  const root=new XMLParser({ignoreAttributes:false,attributeNamePrefix:'',processEntities:true}).parse(raw);
+  const adapt=(value:any):any=>Array.isArray(value)?value.map(adapt):value&&typeof value==='object'?{...value,children:Object.values(value).filter(item=>item&&typeof item==='object').flatMap(item=>{const child=adapt(item);return Array.isArray(child)?child:[child];})}:value;
+  return normalizeTree(adapt(root),false);
+}
 function redact(value: any, protectedValue = false): any {
   if (Array.isArray(value)) return value.map(item => redact(item, protectedValue));
   if (!value || typeof value !== 'object') return value;
@@ -317,6 +322,18 @@ export class AndroidTreeReader {
       this.actionsAvailable = value.actionsAvailable === true;
       return { unlocked: value.unlocked === true, visibilityModel: value.visibilityModel, collectorTimings: value.collectorTimings, treeComplete: value.treeComplete === true, treeScope: value.treeScope ?? 'unknown', raw: redactAndroidTree(JSON.stringify(value), 'json'), format: 'json', source: value.collector === 'artemis' ? 'artemis-helper' : 'vilox-helper', elements: normalizeTree(value.hierarchy,true), deviceState: { appId: value.appId, width: value.screen.width, height: value.screen.height, rotation: value.screen.rotation, snapshotId: value.snapshotId, capturedAtMs: value.capturedAtMs }, warnings: completenessWarnings(value) };
     } catch (error) { if (error instanceof AndroidForwardOwnershipError) throw error; throw error; }
+  }
+  /** Explicit read-only fallback for continuously redrawing Android screens.
+   * It never enables actions and never claims a complete native scope. */
+  async readUiautomator(): Promise<TreeSnapshot> {
+    const started=performance.now(),path=`/data/local/tmp/vilox-ui-${randomUUID()}.xml`;
+    try{
+      await this.transport.shell(['uiautomator','dump','--compressed',path],10000);
+      const raw=(await this.transport.shell(['cat',path],10000)).toString();
+      if(!raw.includes('<hierarchy'))throw Error('UIAutomator returned no hierarchy');
+      const elements=parseUiAutomatorXml(raw);
+      return{treeComplete:false,treeScope:'uiautomator-fallback',raw:redactAndroidTree(raw,'xml'),format:'xml',source:'uiautomator-fallback',elements,warnings:['Explicit UIAutomator fallback used; idle-free completeness is not proven'],collectorTimings:{fallbackMs:Math.round(performance.now()-started)}};
+    }finally{try{await this.transport.shell(['rm','-f',path],5000);}catch{/* retain the read result; cleanup is device-local and best effort */}}
   }
   async close() {
     this.controlClosing=true;clearTimeout(this.heartbeat);await this.heartbeatWork;

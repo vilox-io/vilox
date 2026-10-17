@@ -49,6 +49,12 @@ test('Android preparation validates the collector without depending on the previ
  });
 });
 
+test('explicit UIAutomator fallback returns partial evidence and never claims helper completeness',async()=>{
+ const commands:string[]=[];const xml='<hierarchy rotation="0"><node class="android.widget.FrameLayout" package="dev.vilox.demo" bounds="[0,0][100,100]" visible-to-user="true"><node class="android.widget.TextView" package="dev.vilox.demo" text="Fallback" bounds="[0,0][100,20]" visible-to-user="true"/></node></hierarchy>';
+ const reader=new AndroidTreeReader({adb:async()=>Buffer.from(''),shell:async args=>{commands.push(args.join(' '));if(args[0]==='cat')return Buffer.from(xml);return Buffer.from('UI hierarchy dumped to: '+args.at(-1));}},'device');
+ try{const tree=await reader.readUiautomator();assert.equal(tree.source,'uiautomator-fallback');assert.equal(tree.treeComplete,false);assert.equal(tree.treeScope,'uiautomator-fallback');assert.equal(tree.elements?.[1]?.text,'Fallback');assert.ok(tree.warnings[0]?.includes('Explicit UIAutomator fallback'));assert.ok(commands.some(command=>command.startsWith('uiautomator dump')));assert.ok(commands.some(command=>command.startsWith('rm -f /data/local/tmp/vilox-ui-')));}finally{await reader.close();}
+});
+
 test('a partial native tree stays inconclusive after normalization and exposes its missing-node reason',async()=>{
  await withReader(snapshot({treeScope:'all-unfiltered-windows'}),async(reader,commands,requests)=>{
   const observation=await collectFromReader(reader),result=engine.evaluate(check,observation,undefined),nativeRequest=requests.find(request=>request.command==='snapshot');
