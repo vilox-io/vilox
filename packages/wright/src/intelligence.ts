@@ -32,6 +32,7 @@ import {z} from 'zod';
 import {ScreenTextReadRequestSchema,ScreenTextLocateRequestSchema,projectScreenText} from './screen-text.js';
 import type {ScreenTextProviderFactory} from './runtime-ports.js';
 import {ExecutionBudget} from './budget.js';
+import {createExplorationGraph,finalizeExplorationGraph,recordExplorationEdge,recordExplorationFailure,recordExplorationObservation} from './exploration-graph.js';
 
 export interface ExplorationCoordinatorOptions { screenTextProviderFactory?:ScreenTextProviderFactory; deviceAllocator?: DeviceAllocator;signal?:AbortSignal;traceId?:string;onCleanupPending?:(id:string,device:Device,completion:Promise<void>)=>void;onCleanupFailure?:(id:string,session:DeviceSession)=>void }
 
@@ -54,9 +55,9 @@ export class ExplorationCoordinator {
     if (!device || device.status !== 'device') {overall.close();throw new Error(`Selected device is not ready: ${input.deviceId}`);}
     if (device.platform !== project.platform) {overall.close();throw new Error('Selected device platform differs from the project');}
     const traceId = this.options.traceId??id('exploration'), startedAt = new Date().toISOString(), deadline = overall.deadline;
-    const collector = new EvidenceCollector(this.store, traceId), steps: ExplorationTrace['steps'] = [];
+    const collector = new EvidenceCollector(this.store, traceId), steps: ExplorationTrace['steps'] = [], graph=createExplorationGraph();
     const observationIds: string[] = [];
-    let driver: Driver | undefined, owner:DeviceSession|undefined, current: Observation | undefined,acquisition:OwnedDeviceAcquisition|undefined;
+    let driver: Driver | undefined, owner:DeviceSession|undefined, current: Observation | undefined,acquisition:OwnedDeviceAcquisition|undefined,currentNodeId:string|undefined;
     let status: ExplorationTrace['status'] = 'blocked', summary: string | undefined, reason: string | undefined;
     const cleanupErrors: unknown[] = [];
     try {
@@ -76,13 +77,13 @@ export class ExplorationCoordinator {
       const executor = new CaseExecutor(driver, collector, new VerdictEngine(this.profile), spec,undefined,undefined,project,this.profile,this.model,undefined,overall.signal,undefined,owner!.ownership,this.options.screenTextProviderFactory?.(owner!.ownership));
       await executor.start(deadline, input.restartApp,undefined,{screenshot:false,tree:false});
       current = await executor.observeForModel(deadline);
-      observationIds.push(current.id);
+      observationIds.push(current.id);currentNodeId=recordExplorationObservation(graph,current);
       const textTools=this.options.screenTextProviderFactory?[{name:'screen_text.read',description:'Read fresh literal OCR with explicit config. Data has screen_text authority only, never native coverage or business verdict.',effect:'read' as const,parameters:z.toJSONSchema(ScreenTextReadRequestSchema),result:{type:'object'}},{name:'screen_text.locate',description:'Read and locate one literal OCR candidate with explicit config and confidence. Exploration location is read-only; controlled OCR input belongs to SDK or Case execution.',effect:'read' as const,parameters:z.toJSONSchema(ScreenTextLocateRequestSchema),result:{type:'object'}}]:[];
       const history: {action: unknown; outcome: 'completed';result?:unknown}[] = [],progress=new AgentProgressGuard();let presented:ModelObservation=modelObservation(current);
       for (let decisionIndex = 0; decisionIndex < input.maxDecisions; decisionIndex++) {
         overall.check();
         const remaining = deadline - Date.now();
-        if (remaining <= 0) { reason = 'Exploration deadline reached'; break; }
+        if (remaining <= 0) { reason = 'Exploration deadline reached';recordExplorationFailure(graph,{kind:'deadline',reason,observationId:current?.id,decisionIndex});break; }
         const modelSignal=AbortSignal.any([overall.signal,AbortSignal.timeout(Math.max(1,remaining))]);
         const modelContext=boundedModelContext(project,presented,history);
         const started=performance.now();await this.store.event(traceId,'model_call_started',{role:'actor',identity:this.model.identity});
@@ -97,9 +98,9 @@ export class ExplorationCoordinator {
         await this.store.event(traceId,'model_call_completed',{role:'actor',identity:this.model.identity,durationMs:performance.now()-started,...this.model.telemetry?.()});
         await this.store.event(traceId, 'exploration_decision', {index: decisionIndex, decision});
         if(decision.status==='focus'){presented=await focusedModelObservation(current,presented,decision);await collector.visualFocus(current.id,presented);continue;}
-        if(decision.status==='observe'){current=await executor.performAction(`observe_${decisionIndex}`,decision.reason,{type:'observe',screenshot:decision.screenshot,tree:true},current,deadline);presented=modelObservation(current);observationIds.push(current.id);continue;}
+        if(decision.status==='observe'){current=await executor.performAction(`observe_${decisionIndex}`,decision.reason,{type:'observe',screenshot:decision.screenshot,tree:true},current,deadline);presented=modelObservation(current);observationIds.push(current.id);currentNodeId=recordExplorationObservation(graph,current);continue;}
         if (decision.status === 'done') { status = 'completed'; summary = decision.summary; break; }
-        if (decision.status === 'blocked') { status = 'blocked'; reason = decision.reason; break; }
+        if (decision.status === 'blocked') { status = 'blocked'; reason = decision.reason;recordExplorationFailure(graph,{kind:'blocked',reason,observationId:current.id,decisionIndex});break; }
         if(decision.status==='replan')throw new ActionRejectedError('Exploration has no frozen plan; use a planned Agent task to revise a plan');
         if(decision.status==='tool'){
           if(!textTools.some(tool=>tool.name===decision.name))throw new ActionRejectedError('This exploration exposes only screen text read/locate; no input tool was invoked');
@@ -107,25 +108,28 @@ export class ExplorationCoordinator {
           try{
             if(decision.name==='screen_text.read'){const read=await executor.readScreenTextForModel(ScreenTextReadRequestSchema.parse(decision.input),deadline);current=read.observation;result=projectScreenText(read.result);}
             else{const read=await executor.locateScreenTextForModel(ScreenTextLocateRequestSchema.parse(decision.input),deadline);current=read.observation;result=read.decision;}
-            overall.check();observationIds.push(current.id);presented=executor.screenTextModelObservation(current);history.push({action:{type:'tool',name:decision.name,input:decision.input},outcome:'completed',result});
+            overall.check();observationIds.push(current.id);currentNodeId=recordExplorationObservation(graph,current);presented=executor.screenTextModelObservation(current);history.push({action:{type:'tool',name:decision.name,input:decision.input},outcome:'completed',result});
             await collector.action('exploration_tool_completed',{intentId:intent.id,name:decision.name,result});continue;
           }catch(error){await collector.action('exploration_tool_failed',{intentId:intent.id,name:decision.name,error:String(error),dispatched:false});throw error;}
         }
         const proposed=resolveFocusedVisualAction(decision.action,presented);progress.check(proposed,current);
-        const beforeFrame=current;
+        const beforeFrame=current,beforeNodeId=currentNodeId??recordExplorationObservation(graph,current);
         const stepId = `step_${decisionIndex + 1}`, before = current.id, stepStartedAt = new Date().toISOString();
         current = await executor.performAction(stepId, decision.rationale, proposed as StepAction, current, deadline);
         progress.record(proposed,beforeFrame);presented=modelObservation(current);
         observationIds.push(current.id);
-        steps.push({id: stepId, action: proposed, rationale: decision.rationale, beforeObservationId: before, afterObservationId: current.id, startedAt: stepStartedAt, endedAt: new Date().toISOString()});
+        const endedAt=new Date().toISOString(),afterNodeId=recordExplorationObservation(graph,current);
+        steps.push({id: stepId, action: proposed, rationale: decision.rationale, beforeObservationId: before, afterObservationId: current.id, startedAt: stepStartedAt, endedAt});
+        recordExplorationEdge(graph,{fromNodeId:beforeNodeId,toNodeId:afterNodeId,stepId,action:proposed,rationale:decision.rationale,durationMs:Date.parse(endedAt)-Date.parse(stepStartedAt)});currentNodeId=afterNodeId;
         history.push({action: proposed, outcome: 'completed'});
       }
-      if (status !== 'completed' && !reason) reason = 'Exploration decision budget exhausted';
+      if (status !== 'completed' && !reason) { reason = 'Exploration decision budget exhausted';recordExplorationFailure(graph,{kind:'blocked',reason,observationId:current?.id,decisionIndex:input.maxDecisions}); }
     } catch (error) {
       if (error instanceof UnknownActionOutcomeError) status = 'unknown';
       else if (overall.signal.aborted || error instanceof ActionRejectedError) status = 'blocked';
       else status = 'unknown';
       reason = error instanceof Error ? error.message : String(error);
+      recordExplorationFailure(graph,{kind:status==='unknown'?'unknown':'error',reason,observationId:current?.id});
       await this.store.event(traceId, 'exploration_failed', {status, reason});
     } finally {
       if(acquisition)try{const pending=!acquisition.settled,closing=acquisition.close({timeoutMs:input.cleanupTimeoutMs,onCleanupFailure:async(session,error)=>{this.options.onCleanupFailure?.(traceId,session);await this.store.event(traceId,'exploration_cleanup_failed',{sessionId:session.id,error:String(error)});}});if(pending)this.options.onCleanupPending?.(traceId,device,acquisition.cleanupCompletion!);await closing;}catch(error){cleanupErrors.push(error);}
@@ -134,10 +138,11 @@ export class ExplorationCoordinator {
     if (cleanupErrors.length) {
       status = 'unknown';
       reason = [reason, ...cleanupErrors.map(error => error instanceof Error ? error.message : String(error))].filter(Boolean).join('; ');
+      recordExplorationFailure(graph,{kind:'unknown',reason,observationId:current?.id});
     }
     const trace = ExplorationTraceSchema.parse({
       id: traceId, projectId: project.id, projectSnapshot:toProjectInput(project), project: {appId: project.appId, platform: project.platform, profileId: project.profileId}, device,
-      goal: input.goal, constraints: input.constraints, status, steps,screenshots:collector.screenshots, observationIds: [...new Set([...observationIds, ...collector.observationIds])],
+      goal: input.goal, constraints: input.constraints, status, steps,screenshots:collector.screenshots, observationIds: [...new Set([...observationIds, ...collector.observationIds])], graph:finalizeExplorationGraph(graph,observationIds.length),
       summary, reason, startedAt, endedAt: new Date().toISOString(), cleanup: cleanupErrors.length ? {status: 'failed', reason} : {status: 'complete'},
     });
     await this.store.put('explorations', trace.id, trace, true);
