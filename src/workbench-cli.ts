@@ -1,5 +1,5 @@
 import {parseArgs} from 'node:util';
-import {readFile,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {applicationOperations,parseApplicationCommand} from '@vilox/device/integration';
@@ -47,6 +47,7 @@ ${applicationOperations.map(operation=>`  vilox device ${operation.cli}${operati
   vilox plan --file REQUEST.json [--home PATH]
   vilox prepare-batch --file PLAN_BATCH.json [--home PATH]
   vilox explore --file EXPLORATION.json [--home PATH]
+  vilox exploration-report EXPLORATION_ID [--output DIRECTORY] [--home PATH]
   vilox freeze --file FREEZE.json [--home PATH]
   vilox bind-runtime --file BINDING.json
   vilox run --binding BINDING_ID --plan PLAN_ID --device DEVICE_ID [--cases A,B] [--scenario ID] [--network] [--video]
@@ -244,6 +245,11 @@ export async function main(argv: string[]) {
       if (value.project) await service.call('project.save', value.project);
       print(await service.call('exploration.execute', value.exploration));
       return;
+    }
+    if(command==='exploration-report'){
+      const id=positionals[1];if(!id)throw Error('exploration-report requires EXPLORATION_ID');const report:any=await service.call('exploration.report',{id});
+      if(values.output){const directory=path.resolve(values.output);await mkdir(directory,{recursive:true});await writeFile(path.join(directory,'summary.json'),JSON.stringify(report.summary,null,2)+'\n',{flag:'wx'});await writeFile(path.join(directory,'graph.json'),JSON.stringify(report.graph,null,2)+'\n',{flag:'wx'});await writeFile(path.join(directory,'tree.txt'),report.tree,{flag:'wx'});await writeFile(path.join(directory,'failure-review.json'),JSON.stringify(report.failureReview,null,2)+'\n',{flag:'wx'});print({directory,files:['summary.json','graph.json','tree.txt','failure-review.json']});
+      }else print(report);return;
     }
     if (command === 'freeze') {
       if (!values.file) throw new Error('freeze requires --file FREEZE.json');

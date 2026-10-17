@@ -102,6 +102,7 @@ export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
     checks: z.array(CheckSchema).min(1).max(200),
     sourceIds: z.array(z.string()).optional(),
   }, input => connection.call('exploration.freeze', input), {openWorld: true});
+  tool('vilox_exploration_report','Read a reviewable Explorer summary, graph tree and failure review. Exploration evidence is not a business verdict.',{id:z.string().min(1)},input=>connection.call('exploration.report',input),{readOnly:true});
   tool('vilox_runtime_bind','Freeze an explicit runtime route and device for an existing immutable TestDefinition. This does not operate the device or start the proxy.',RuntimeBindingInputSchema.shape,input=>connection.call('runtime.bind',input));
   tool('vilox_runtime_binding','Read the immutable environment binding for a TestDefinition.',{id:z.string()},input=>connection.call('runtime.binding',input));
   tool('vilox_execution_receipt','Read the installation, device ownership and network binding recorded for an attempt.',{id:z.string()},input=>connection.call('runtime.receipt',input));

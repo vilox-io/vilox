@@ -9,7 +9,7 @@ import {exportReport} from './report-export.js';
 import {reportTrace} from './report-trace.js';
 import {ArtifactPathSchema} from './artifact-path.js';
 import {DeviceOperationSchema,deviceOperation,describeSystemOperations,UnsupportedDeviceOperation} from '@vilox/device/integration';
-import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, InspectorProgramStepSchema,locateObservation, ProjectSchema, ProjectInputSchema, toProjectInput, freezeRunProject, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, inspectObservation, renderInspectorTest, type InspectorCommand, type LocatorExpression, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type RunAttempt, type TestReport} from '@vilox/wright';
+import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, InspectorProgramStepSchema,locateObservation, ProjectSchema, ProjectInputSchema, toProjectInput, freezeRunProject, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, explorationReport, inspectObservation, renderInspectorTest, type InspectorCommand, type LocatorExpression, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type RunAttempt, type TestReport} from '@vilox/wright';
 import {collectFromConfig,executeSuite,RunSelectionSchema,modelObservation,FixtureCompiler,aggregate,ExecutionBudget,type CodeExecutor,RunCoordinator,BatchEnvironmentScope,BatchPreparationScope, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vilox/wright';
 import {runtimeIdentity,RuntimeInstallGuard} from './runtime-identity.js';
 import {recoverDevice,recoverNativeWda,recoverIosByReboot,recoverNetwork,recoveryStatus} from './recovery.js';
@@ -1214,6 +1214,7 @@ export class Service {
       case 'plan.list': return this.store.list<TestPlan>('test-plans');
       case 'exploration.execute': return this.explore(input);
       case 'exploration.freeze': return this.freeze(input);
+      case 'exploration.report': {const value=z.object({id:z.string().min(1)}).strict().parse(input);const trace=ExplorationTraceSchema.parse(await this.store.get<ExplorationTrace>('explorations',value.id));return explorationReport(trace);}
       case 'exploration.get': return this.store.get('explorations', z.object({id: z.string()}).parse(input).id);
       case 'exploration.list': return this.store.list<ExplorationTrace>('explorations');
       case 'profile.list': return this.profiles.list();
