@@ -17,6 +17,7 @@ export type {TestRuntime,CodeExecutor} from './execution.js';
 export {modelObservation,type ModelObservation} from './observation.js';
 export {assessObservationHealth,ObservationHealthSchema,type ObservationHealth} from './observation-health.js';
 export {createExplorationGraph,finalizeExplorationGraph,recordExplorationEdge,recordExplorationFailure,recordExplorationObservation} from './exploration-graph.js';
+export {explorationReport,type ExplorationReport} from './exploration-report.js';
 export {z} from 'zod';
 
 export * from './vision.js';

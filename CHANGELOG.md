@@ -129,6 +129,10 @@ All notable changes to Vilox are documented here.
   release documentation, and focused contract/conformance tests.
 - Kept one current contract with no old-schema compatibility layer, v2/v7
   runtime, migration path, or duplicate executor.
+## 1.5.2
+
+- Added CLI/MCP Explorer report export with summary, graph, tree and failure-review artifacts.
+
 ## 1.5.1
 
 - Added an explicit Android UIAutomator observation fallback for read-only partial evidence when the helper cannot capture a tree.

@@ -1,6 +1,6 @@
 {
   "name": "@vilox/workbench",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "private": true,
   "author": "Vilox",
   "type": "module",
@@ -75,8 +75,8 @@
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.30.0",
-    "@vilox/device": "1.5.1",
-    "@vilox/wright": "1.5.1",
+    "@vilox/device": "1.5.2",
+    "@vilox/wright": "1.5.2",
     "fast-xml-parser": "5.11.1",
     "fflate": "0.8.3",
     "json5": "2.2.3",
@@ -87,7 +87,7 @@
     "zod": "4.6.5"
   },
   "optionalDependencies": {
-    "@vilox/profile-bilibili": "1.5.1"
+    "@vilox/profile-bilibili": "1.5.2"
   },
   "viloxProfiles": {
     "bilibili": {
