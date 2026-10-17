@@ -2,6 +2,11 @@
 
 All notable changes to Vilox are documented here.
 
+## 1.8.0 - 2026-10-17
+
+- Add the Capture Control Plane flow: run-owned Flow detail, Draft Rule editing, schema dry-run, loss-aware Hassan/bmitm import and explicit activation receipts.
+- Add Service-owned Proxy Workspace, capture readiness facts and Studio Rule Studio/report flow links.
+
 ## 1.7.0 - 2026-10-17
 
 - Add user-facing strict replay profiles on the existing Wright execution chain.
