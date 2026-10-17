@@ -2,6 +2,29 @@
 
 All notable changes to Vilox are documented here.
 
+## 1.7.0 - 2026-10-17
+
+- Add user-facing strict replay profiles on the existing Wright execution chain.
+- Add immutable acceptance capsules and report-level readiness blockers without upgrading business verdicts.
+- Show local batch/device matrix state in the Studio overview and expose acceptance capsule evidence through CLI/MCP.
+
+## 1.6.0 - 2026-10-17
+
+- Plan the next release around observation health, known-path semantic replay, session failure guidance, Mock/checkpoint linkage and the Mac Studio command/report surfaces.
+- Keep Remote Host as a theme, cloud device farms, automatic transport fallback and new specialized GUI model providers outside the 1.6.0 main line.
+
+## 1.5.4 - 2026-10-17
+
+- Redesign the Mac workbench around project context, target readiness, Run/Explore primary actions and evidence activity.
+- Replace the flat tool rail and long mixed-purpose overview with a structured workspace shell while preserving Service, CLI, MCP and evidence contracts.
+- Complete the deeper Mac work surfaces: a stateful Run composer, dense Inspector split view, and verdict/evidence Reports list-detail review.
+
+
+## 1.5.3 - 2026-10-17
+
+- Add an explicit operator-confirmed iOS reboot reconciliation path that never dispatches another reboot, binds the exact earlier unknown request and journal hashes, verifies current first unlock, host resources and device processes, preserves historical WDA journals, and records a distinct proof source.
+- Expose the reconciliation through Service, CLI and MCP while keeping ordinary Runner admission fenced by the shared closure proof contract.
+
 ## 1.3.0 - 2026-10-14
 
 - Make doctor target-aware: host inventory by default, explicit public settings for the selected device, and no implicit Driver, forward, prepare or Runner startup.

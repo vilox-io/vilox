@@ -1,6 +1,6 @@
 {
   "name": "@vilox/device",
-  "version": "1.5.2",
+  "version": "1.7.0",
   "type": "module",
   "description": "Vilox Android, iOS and HarmonyOS discovery, leases and native drivers",
   "files": [

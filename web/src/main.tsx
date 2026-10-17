@@ -21,6 +21,7 @@ type Workspace = OperationState & {
   reports: any[];
   recordings:any[];
   suites:any[];
+  batches:any[];
   debugSessions:{id:string;mode:string;appId:string;outcomeUnknown?:boolean;pendingBatch?:{dispatchedSteps:number;settledSteps:number;recordedSteps:number}}[];
 };
 type Device = {id: string; name: string; model?:string;osVersion?:string;platform: string; kind: string; status: string};
@@ -292,6 +293,7 @@ function App() {
         <DeviceCenter deviceId={projectDeviceId} platform={project.platform}/>
         <ProxyAddress scenarios={workspace?.scenarios??[]}/>
         <section className="panel activity-panel"><div className="panel-title"><div><span className="section-kicker">ACTIVITY</span><h2>最近活动</h2></div><button type="button" className="text-action" onClick={()=>setTab('reports')}>查看全部 <span>→</span></button></div><div className="activity-list">{workspace?.attempts.slice(0,8).map((attempt:any)=><div className="activity-row" key={attempt.id}><span className={`activity-dot ${attempt.verdict}`} aria-hidden="true"/><div><strong>{attempt.id}</strong><small>{platformLabel[attempt.device.platform]??attempt.device.platform} · {attempt.device.name??attempt.device.id} · {new Date(attempt.startedAt).toLocaleString()}</small></div><Status value={attempt.verdict}/><span className="activity-cleanup">{attempt.cleanup==='complete'?'已清理':'需处理'}</span></div>)}</div></section>
+        <section className="panel activity-panel local-matrix-panel"><div className="panel-title"><div><span className="section-kicker">LOCAL MATRIX</span><h2>本地设备矩阵</h2></div><span>同一 Service · 独立设备证据</span></div>{workspace?.batches?.length?<div className="matrix-list">{workspace.batches.slice(0,6).map((batch:any)=><article className="matrix-card" key={batch.id}><div><strong>{batch.id}</strong><small>{batch.phase??batch.status} · {batch.reports?.length??0} 个报告 · {batch.unexecuted?.length??0} 个未执行</small></div><Status value={batch.status==='running'?'inconclusive':batch.verdict??batch.status}/><span>{batch.cleanup?.status==='complete'?'已清理':batch.cleanup?.status??'清理待核对'}</span></article>)}</div>:<p className="empty-inline">运行批量方案后，这里会显示每台本地设备的执行和清理状态。</p>}</section>
       </>}
 
       {tab === 'plan' && <div className="surface-page plan-page"><section className="page-banner"><div><span className="section-kicker">PLAN BUILDER</span><h2>把诉求冻结成可执行方案</h2><p>项目身份、来源、模型和检查在这里一次确定；冻结以后，运行不会偷偷改变它。</p></div><span className="banner-mark">01</span></section><div className="two-col">

@@ -50,6 +50,8 @@ ${applicationOperations.map(operation=>`  vilox device ${operation.cli}${operati
   vilox exploration-report EXPLORATION_ID [--output DIRECTORY] [--home PATH]
   vilox freeze --file FREEZE.json [--home PATH]
   vilox bind-runtime --file BINDING.json
+  vilox replay list | get PROFILE_ID | run PROFILE_ID --plan PLAN_ID --device DEVICE_ID [--case CASE_ID]
+  vilox acceptance capsule REPORT_ID
   vilox run --binding BINDING_ID --plan PLAN_ID --device DEVICE_ID [--cases A,B] [--scenario ID] [--network] [--video]
   vilox admit-mock --file ADMISSION.json (planId, scenarioId, caseIds?, timeoutMs?)
   vilox run-batch --file RUN_BATCH.json [--home PATH]
@@ -58,6 +60,7 @@ ${applicationOperations.map(operation=>`  vilox device ${operation.cli}${operati
                --allocation-timeout-ms N --setup-timeout-ms N --cleanup-timeout-ms N
   vilox regress --plan PLAN_ID --device DEVICE_ID --baseline REPORT_ID [run options]
   vilox cleanup CLEANUP_ID
+  vilox cleanup ios-manual-reboot --file REQUEST.json (operator-confirmed recovery; never reboots the phone)
   vilox cleanup harmony-helper --file REVIEWED_REMOVAL.json (explicit first-party helper uninstall; departed owner only)
   vilox cleanup harmony-helper-reconcile --file ORIGINAL_REMOVAL.json (read native terminal evidence; never repeats uninstall)
   vilox cancel OPERATION_ID
@@ -102,6 +105,7 @@ export async function main(argv: string[]) {
       shard: {type:'string'},
       var: {type:'string',multiple:true},
       plan: {type: 'string'}, binding: {type: 'string'},
+      'trace-id': {type: 'string'},
       device: {type: 'string'},
       team: {type: 'string'},
       'bundle-id': {type: 'string'},
@@ -204,6 +208,15 @@ export async function main(argv: string[]) {
       if(positionals[1]!=='address')throw Error('network requires address');
       print(await service.call('network.addresses',{...(values.port===undefined?{}:{port:Number(values.port)}),interface:values.interface}));return;
     }
+    if(command==='replay'){
+      const operation=positionals[1]??'list';
+      if(operation==='list'){print(await service.call('replay.profile.list',{}));return;}
+      const traceId=values['trace-id']??positionals[2];if(!traceId)throw Error('replay get/run requires PROFILE_ID or --trace-id');
+      if(operation==='get'){print(await service.call('replay.profile.get',{id:traceId}));return;}
+      if(operation==='run'){if(!values.plan||!values.device)throw Error('replay run requires --plan PLAN_ID and --device DEVICE_ID');const caseId=positionals[3]??values.cases?.split(',')[0];if(!caseId)throw Error('replay run requires CASE_ID or --cases CASE_ID');const result:any=await service.call('replay.profile.run',{traceId,planId:values.plan,deviceId:values.device,caseIds:[caseId],captureNetwork:values.network,captureVideo:values.video,restartApp:values.restart});print(result);return;}
+      throw Error('replay requires list, get or run');
+    }
+    if(command==='acceptance'){if(positionals[1]!=='capsule'||!positionals[2])throw Error('acceptance capsule requires REPORT_ID');print(await service.call('acceptance.capsule',{reportId:positionals[2]}));return;}
     if(command==='device'){if(positionals[1]==='capabilities')print(await service.call('device.operations',{deviceId:values.device}));else if(positionals[1]==='execute'){if(!values.file)throw Error('device execute requires --file');print(await service.call('device.execute',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));}else print(await service.call('device.execute',parseApplicationCommand(positionals[1]??'',positionals[2],values.device,values.restart)));return;}
     if(command==='project'){print(await service.call(values.file?'project.save':positionals[1]?'project.get':'project.list',values.file?parseExactJSON(await readFile(path.resolve(values.file),'utf8')):positionals[1]?{id:positionals[1]}:{}));return;}
     if(command==='suites'){print(await service.call(positionals[1]?'suite.get':'suite.list',positionals[1]?{id:positionals[1]}:{}));return;}
@@ -285,7 +298,7 @@ export async function main(argv: string[]) {
       if(positionals[1]!=='reconcile'||!values.file)throw Error('connection requires state OWNER_ID or reconcile --file CHANNEL_RECOVERY.json');
       const input=ConnectionReconcileInputSchema.parse(parseExactJSON(await readFile(path.resolve(values.file),'utf8')));print(await service.call('connection.reconcile',input));return;
     }
-    if(command==='cleanup'){if(positionals[1]==='harmony-helper-reconcile'){if(!values.file)throw Error('cleanup harmony-helper-reconcile requires the exact original removal request');print(await service.call('cleanup.harmony.helper.reconcile',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));return;}if(positionals[1]==='harmony-helper'){if(!values.file)throw Error('cleanup harmony-helper requires an explicit reviewed removal request');print(await service.call('cleanup.harmony.helper',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));return;}if(positionals[1]==='ios-reboot'){if(!values.file)throw Error('cleanup ios-reboot requires a reviewed --file with exact journal hashes and requestId');print(await service.call('cleanup.ios.reboot',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));return;}if(!positionals[1])throw new Error('cleanup requires CLEANUP_ID');print(await service.call('cleanup.retry',{id:positionals[1]}));return;}
+    if(command==='cleanup'){if(positionals[1]==='harmony-helper-reconcile'){if(!values.file)throw Error('cleanup harmony-helper-reconcile requires the exact original removal request');print(await service.call('cleanup.harmony.helper.reconcile',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));return;}if(positionals[1]==='harmony-helper'){if(!values.file)throw Error('cleanup harmony-helper requires an explicit reviewed removal request');print(await service.call('cleanup.harmony.helper',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));return;}if(positionals[1]==='ios-reboot'){if(!values.file)throw Error('cleanup ios-reboot requires a reviewed --file with exact journal hashes and requestId');print(await service.call('cleanup.ios.reboot',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));return;}if(positionals[1]==='ios-manual-reboot'){if(!values.file)throw Error('cleanup ios-manual-reboot requires the exact operator-confirmed recovery request');print(await service.call('cleanup.ios.manual-reboot',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));return;}if(!positionals[1])throw new Error('cleanup requires CLEANUP_ID');print(await service.call('cleanup.retry',{id:positionals[1]}));return;}
     if(command==='cancel'){if(!positionals[1])throw new Error('cancel requires OPERATION_ID');print(await service.call('operation.cancel',{id:positionals[1]}));return;}
     if (command === 'report') {
       const reportId = positionals[1];

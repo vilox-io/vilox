@@ -4,7 +4,7 @@ import {AndroidDriver,AndroidForwardOwner,AndroidCaptureSession,HarmonyArtifactC
 import path from 'node:path';
 import {localMachineIdentity} from './local-machine.js';
 import {pendingWdaRecovery,wdaRecordHash} from '@vilox/device/integration';
-import {coreDeviceCommand,coreDeviceIdentity,type CoreDeviceCommand,UnknownActionOutcomeError} from '@vilox/device/integration';
+import {coreDeviceCommand,coreDeviceIdentity,physicalIosReadiness,type CoreDeviceCommand,UnknownActionOutcomeError} from '@vilox/device/integration';
 import {DeviceSchema} from '@vilox/device/protocol';
 import {z} from 'zod';
 import {AndroidProxyLease,proxyRecoveryStatus,type ProxyTransport} from './proxy-lease.js';
@@ -28,6 +28,42 @@ async function nativeProcessClosed(store:Store,reference:string,sessionId:string
   if(record.processGroup)try{process.kill(-record.pid,0);return false;}catch(error:any){if(error.code!=='ESRCH')throw error;}
   await store.put('native-processes',reference,{...record,state:'closed',closeProof:record.processGroup?'recorded PID and process group no longer exist':'recorded PID no longer exists',closedAt:new Date().toISOString()});
   return true;
+}
+
+async function iosJournalProcessReferences(store:Store,record:any){
+  if(Array.isArray(record.processes)&&record.processes.every((value:any)=>typeof value==='string'&&value.length>0))return [...record.processes];
+  const processes=await store.list<any>('native-processes');
+  return processes.filter(value=>value?.sessionId===record.id&&value?.deviceId===record.deviceId&&value?.ownerPid===record.ownerPid).map(value=>value.id).sort();
+}
+
+async function closeIosHostResources(store:Store,records:any[],deviceId:string){
+  for(const record of records){
+    const references=await iosJournalProcessReferences(store,record);
+    for(const reference of references){
+      let resource:any;try{resource=await store.get<any>('native-processes',reference);}catch(error:any){if(error.code==='ENOENT')throw Error(`Native WDA host resource journal is missing: ${reference}`);throw error;}
+      if(resource.sessionId!==record.id||resource.deviceId!==deviceId||resource.ownerPid!==record.ownerPid||!await nativeProcessClosed(store,reference,record.id,deviceId,record.ownerPid))throw Error(`Native WDA host resource cleanup remains unconfirmed: ${reference}`);
+      const closed=await store.get<any>('native-processes',reference);if(closed.state!=='closed')throw Error(`Native WDA host resource is not closed: ${reference}`);
+    }
+  }
+}
+
+function assertNoCurrentWdaProcess(receipt:any){
+  if(receipt?.info?.outcome!=='success')throw Error('Apple process inventory did not complete; manual reboot reconciliation is not admitted');
+  const processes=receipt?.result?.runningProcesses;
+  if(!Array.isArray(processes))throw Error('Apple process inventory has no complete runningProcesses array; manual reboot reconciliation is not admitted');
+  const matching=processes.filter((value:any)=>/webdriveragent|xctrunner|dev\.vilox\.webdriveragentrunner|vilox[_-](?:helper|runner)|vilox\.helper/i.test(JSON.stringify(value)));
+  if(matching.length)throw Error('A current WDA or Vilox process is still present; manual reboot reconciliation is not admitted');
+  return processes.length;
+}
+
+async function persistIosClosureReceipts(store:Store,records:any[],journals:Record<string,string>,deviceId:string,proof:any,confirmedAt:string){
+  for(const record of records){
+    if(record.deviceId!==deviceId||wdaRecordHash(await store.get('native-drivers',record.id))!==journals[record.id])throw Error('Native WDA journal changed; recovery proof is not applied');
+    const closedRecord={...record,state:'closed',remoteStopped:true,remoteStopProof:proof};
+    let existing:any;try{existing=await store.get('native-recovery-receipts',record.id);}catch(error:any){if(error.code!=='ENOENT')throw error;}
+    if(existing){if(existing.recordHash!==journals[record.id]||existing.deviceId!==deviceId||existing.closedRecord?.remoteStopProof?.requestId!==proof.requestId)throw Error('Native WDA recovery receipt identity differs');}
+    else await store.put('native-recovery-receipts',record.id,{id:record.id,deviceId,ownerPid:record.ownerPid,recordHash:journals[record.id],hostCleanupConfirmed:true,closedRecord,confirmedAt},true);
+  }
 }
 async function recoverWda(store:Store,sessionId:string,deviceId:string,ownerPid:number,kind:'simulator'|'physical',persist?:(record:any)=>Promise<void>){
   // `work` is the per-run xctestrun scratch directory the WDA bootstrap wrote
@@ -116,6 +152,18 @@ export async function recoverNativeWda(store:Store,allocator:DeviceAllocator,id:
 }
 
 export const IosRebootRecoverySchema=z.object({deviceId:z.string().regex(/^[A-Fa-f0-9-]+$/),requestId:z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/),journals:z.record(z.string().regex(/^session_[a-f0-9]{16}$/),z.string().regex(/^[a-f0-9]{64}$/))}).strict();
+/** An operator-confirmed reboot is a separate, explicit reconciliation path.
+ * It never dispatches a reboot. It requires the exact pending journal set,
+ * the prior unknown reboot request, fresh Apple first-unlock/readback facts,
+ * and a current process inventory with no WDA/Vilox process. The proof is
+ * deliberately recorded with a different source from Apple's receipt. */
+export const IosManualRebootRecoverySchema=z.object({
+ deviceId:z.string().regex(/^[A-Fa-f0-9-]+$/),
+ requestId:z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/),
+ supersedesRequestId:z.string().regex(/^[A-Za-z0-9_.-]{1,80}$/),
+ journals:z.record(z.string().regex(/^session_[a-f0-9]{16}$/),z.string().regex(/^[a-f0-9]{64}$/)),
+ operatorConfirmedManualReboot:z.literal(true),
+}).strict();
 /** Explicit full reboot is a distinct recovery choice, not an implicit startup
  * retry. It reconciles only the exact predeclared journals after host drain and
  * Apple's completion receipt plus fresh exact-device boot readback. */
@@ -173,6 +221,50 @@ export async function recoverIosByReboot(store:Store,allocator:DeviceAllocator,i
   let requiresUnlock:boolean|'unknown'='unknown';try{const lock=await command(['device','info','lockState','--device',selected.id],15000);if(lock.result?.deviceIdentifier===after.coreDeviceId&&typeof lock.result.passcodeRequired==='boolean'&&typeof lock.result.unlockedSinceBoot==='boolean')requiresUnlock=lock.result.passcodeRequired||!lock.result.unlockedSinceBoot;}catch{}
   const result={requestId:request.requestId,state:'confirmed',deviceId:selected.id,reconciledNativeSessions:records.map(record=>record.id),requiresUnlock,ready:requiresUnlock===false};
   await store.put('native-reboot-recoveries',request.requestId,{id:request.requestId,signature,deviceId:selected.id,journals:request.journals,state:'confirmed',result,receiptId:request.requestId,confirmedAt:new Date().toISOString()});
+  return result;
+ }finally{await guard.release();}
+}
+
+/** Reconcile a manually completed reboot without issuing another reboot. This
+ * is intentionally explicit and weaker than an Apple completion receipt. It
+ * preserves every historical WDA journal and adds per-session receipts only
+ * after exact current-device, host-resource and process-inventory checks. */
+export async function recoverIosAfterManualReboot(store:Store,allocator:DeviceAllocator,input:unknown,command:CoreDeviceCommand=coreDeviceCommand){
+ const request=IosManualRebootRecoverySchema.parse(input),signature=wdaRecordHash(request);let existing:any;
+ try{existing=await store.get('native-manual-reboot-recoveries',request.requestId);}catch(error:any){if(error.code!=='ENOENT')throw error;}
+ if(existing){
+  if(existing.signature!==signature)throw Error('Manual iOS recovery request identity differs');
+  if(existing.state==='confirmed'&&existing.result)return existing.result;
+  if(existing.state!=='pending'||!existing.proof)throw Error('Manual iOS recovery has an invalid durable state');
+ }
+ const selected=(await allocator.list()).find(device=>device.id===request.deviceId&&device.platform==='ios'&&device.kind==='physical'&&device.status==='device');
+ if(!selected)throw Error('The exact physical iPhone is unavailable; manual recovery retained');
+ const guard=new DeviceLock();await guard.acquire(store,selected.id);
+ try{
+  let prior:any;try{prior=await store.get('native-reboot-recoveries',request.supersedesRequestId);}catch(error:any){if(error.code!=='ENOENT')throw error;}
+  if(!prior||prior.deviceId!==selected.id||prior.state!=='unknown')throw Error('Manual iOS recovery must supersede the exact earlier unknown reboot request');
+  const unfinished=(await store.list<any>('native-reboot-recoveries')).filter(record=>record.deviceId===selected.id&&record.state!=='confirmed');
+  if(unfinished.some(record=>record.id!==request.supersedesRequestId))throw Error('Another native reboot remains unconfirmed; manual recovery identity is ambiguous');
+  const pending=await pendingWdaRecovery(store,selected.id);
+  const currentJournals=Object.fromEntries(pending.map(record=>[record.id,record.recordHash]));
+  if(!pending.length||pending.some(record=>record.kind!=='physical'||!record.canRecover)||wdaRecordHash(currentJournals)!==wdaRecordHash(request.journals))throw Error('Manual iOS recovery requires the exact current exited-owner journal inventory');
+  const records=await Promise.all(pending.map(record=>store.get<any>('native-drivers',record.id)));
+  await closeIosHostResources(store,records,selected.id);
+  const identity=await physicalIosReadiness(selected.id,command,'usb');
+  const processCount=assertNoCurrentWdaProcess(await command(['device','info','processes','--device',selected.id],15000));
+  const proof=existing?.proof?{...existing.proof,lastVerifiedAt:new Date().toISOString(),processInventoryCount:processCount}:{
+   source:'operator-manual-reboot',requestId:request.requestId,supersedesRequestId:request.supersedesRequestId,
+   deviceId:selected.id,readbackDeviceId:identity.deviceId,coreDeviceId:identity.coreDeviceId,commandOutcome:'operator-attested',
+   hostCleanupConfirmed:true,deviceBootState:identity.bootState,developerMode:identity.developerMode,pairingState:'paired',
+   transportType:identity.transport,passcodeRequired:false,unlockedSinceBoot:true,noRunnerProcessObserved:true,
+   processInventoryCount:processCount,operatorConfirmed:true,operatorPid:process.pid,operatorConfirmedAt:new Date().toISOString(),
+  };
+  if(existing?.proof&&(proof.coreDeviceId!==identity.coreDeviceId||proof.deviceId!==identity.deviceId||proof.noRunnerProcessObserved!==true))throw Error('Manual iOS recovery evidence no longer matches the exact device');
+  const confirmedAt=existing?.confirmedAt??new Date().toISOString();
+  await store.put('native-manual-reboot-recoveries',request.requestId,{id:request.requestId,signature,deviceId:selected.id,supersedesRequestId:request.supersedesRequestId,journals:request.journals,state:'pending',proof,confirmedAt});
+  await persistIosClosureReceipts(store,records,request.journals,selected.id,proof,confirmedAt);
+  const result={requestId:request.requestId,state:'confirmed',deviceId:selected.id,reconciledNativeSessions:records.map(record=>record.id),proofSource:'operator-manual-reboot',requiresUnlock:false,ready:false};
+  await store.put('native-manual-reboot-recoveries',request.requestId,{id:request.requestId,signature,deviceId:selected.id,supersedesRequestId:request.supersedesRequestId,journals:request.journals,state:'confirmed',proof,confirmedAt,result});
   return result;
  }finally{await guard.release();}
 }

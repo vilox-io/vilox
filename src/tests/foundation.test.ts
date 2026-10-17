@@ -54,7 +54,7 @@ await test('structured unavailable or partial post-action coverage retains compl
    assert.equal(receipt.requiresObservation,true);assert.equal(receipt.observation.coverage.satisfied,false);assert.equal(receipt.observation.coverage.tree.state,failure);assert.equal(f.driver.actions,1);
    if(failure==='unavailable')assert.match(receipt.observationError,/NO_ACTIVE_WINDOW/);else assert.ok(receipt.observation.elements.length,'Partial positive evidence remains readable');
    await assert.rejects(f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:receipt.observation.id},request}),/fresh observation/);
-   const still=await f.service.call<any>('debug.observe',{sessionId:started.sessionId,request,sinceObservationId:receipt.observation.id});assert.equal(still.requiresObservation,true);assert.ok(still.delta);
+   const still=await f.service.call<any>('debug.observe',{sessionId:started.sessionId,request,sinceObservationId:receipt.observation.id});assert.equal(still.requiresObservation,true);assert.ok(still.delta);assert.equal(still.health.status,failure==='unavailable'?'unavailable':'degraded');assert.ok(still.health.nextActions.length>0);
    await assert.rejects(f.service.call('debug.act',{sessionId:started.sessionId,action:{type:'back',observationId:receipt.observation.id},request}),/fresh observation/);assert.equal(f.driver.actions,1);
    const events=await f.store.events(started.sessionId);assert.equal(events.filter(e=>e.type==='debug_action_completed').length,1);assert.equal(events.filter(e=>e.type==='debug_post_action_observation_failed').length,1);assert.equal(events.filter(e=>e.type==='debug_action_failed').length,0);
    state='complete';f.driver.onAct=undefined;

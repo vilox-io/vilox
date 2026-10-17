@@ -8,7 +8,7 @@ import path from 'node:path';
 import os from 'node:os';
 import {pendingWdaRecovery,wdaRecordHash,physicalIosReadiness,coreDeviceIdentity,iosWdaClosureConfirmed,type CoreDeviceCommand,type DeviceAllocator} from '@vilox/device/integration';
 import {Store} from '../store.js';
-import {recoverNativeWda,recoverIosByReboot} from '../recovery.js';
+import {recoverNativeWda,recoverIosByReboot,recoverIosAfterManualReboot} from '../recovery.js';
 import {executionTimings} from '../report-trace.js';
 
 const device={id:'00008101-000000000000000E',platform:'ios' as const,kind:'physical' as const,name:'Fixture',status:'device' as const};
@@ -52,6 +52,29 @@ test('reboot rejects stale bindings before dispatch and does not replay an unkno
  try{await assert.rejects(recoverIosByReboot(f.store,f.allocator,{deviceId:device.id,requestId:'wrong',journals:{[f.id]:'f'.repeat(64)}},command),/exact current/);assert.equal(reboots,0);
   const request={deviceId:device.id,requestId:'unknown',journals:{[f.id]:wdaRecordHash(f.record)}};await assert.rejects(recoverIosByReboot(f.store,f.allocator,request,command),/unknown/);assert.equal((await recoverIosByReboot(f.store,f.allocator,request,command)).state,'unknown');assert.equal(reboots,1);assert.equal((await pendingWdaRecovery(f.store)).length,1);
  }finally{await f.close();}
+});
+
+test('operator-confirmed manual reboot reconciliation is explicit, idempotent and never reboots',async()=>{
+ const f=await fixture(),hash=wdaRecordHash(f.record),request={deviceId:device.id,requestId:'manual-reboot-fixture',supersedesRequestId:'unknown-reboot',journals:{[f.id]:hash},operatorConfirmedManualReboot:true};
+ await f.store.put('native-reboot-recoveries','unknown-reboot',{id:'unknown-reboot',deviceId:device.id,state:'unknown',journals:request.journals,signature:'old-signature',error:'timeout'});
+ let reboots=0;const command:CoreDeviceCommand=async args=>{
+  if(args[1]==='reboot'){reboots++;throw Error('manual reconciliation must never dispatch reboot');}
+  if(args[2]==='lockState')return{info:{outcome:'success'},result:{deviceIdentifier:'core-device-fixture',passcodeRequired:false,unlockedSinceBoot:true}};
+  if(args[2]==='processes')return{info:{outcome:'success'},result:{runningProcesses:[]}};
+  return details;
+ };
+ try{
+  const result=await recoverIosAfterManualReboot(f.store,f.allocator,request,command);assert.equal(result.state,'confirmed');assert.equal(result.proofSource,'operator-manual-reboot');assert.equal(reboots,0);assert.equal(wdaRecordHash(await f.store.get('native-drivers',f.id)),hash);assert.deepEqual(await pendingWdaRecovery(f.store),[]);
+  const receipt=await f.store.get<any>('native-recovery-receipts',f.id);assert.equal(receipt.closedRecord.remoteStopProof.source,'operator-manual-reboot');
+  assert.deepEqual(await recoverIosAfterManualReboot(f.store,f.allocator,request,command),result);assert.equal(reboots,0);
+ }finally{await f.close();}
+});
+
+test('manual reboot reconciliation rejects a current WDA process and leaves quarantine',async()=>{
+ const f=await fixture(),request={deviceId:device.id,requestId:'manual-reboot-current-runner',supersedesRequestId:'unknown-runner',journals:{[f.id]:wdaRecordHash(f.record)},operatorConfirmedManualReboot:true};
+ await f.store.put('native-reboot-recoveries','unknown-runner',{id:'unknown-runner',deviceId:device.id,state:'unknown',journals:request.journals,signature:'old-signature'});
+ const command:CoreDeviceCommand=async args=>args[2]==='lockState'?{info:{outcome:'success'},result:{deviceIdentifier:'core-device-fixture',passcodeRequired:false,unlockedSinceBoot:true}}:args[2]==='processes'?{info:{outcome:'success'},result:{runningProcesses:[{processName:'WebDriverAgentRunner-Runner'}]}}:details;
+ try{await assert.rejects(recoverIosAfterManualReboot(f.store,f.allocator,request,command),/current WDA or Vilox process/);assert.equal((await pendingWdaRecovery(f.store)).length,1);}finally{await f.close();}
 });
 
 test('a certified reboot resumes only receipt persistence after failure, never the reboot',async()=>{

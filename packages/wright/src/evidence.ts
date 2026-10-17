@@ -7,6 +7,7 @@ import type {CapturedTimeline} from './timeline.js';
 import {SecretLedger} from './secrecy.js';
 import {bytesHash,id} from './identity.js';
 import {ScreenTextResultSchema} from './screen-text.js';
+import {assessObservationHealth} from './observation-health.js';
 
 export class EvidenceCollector {
   readonly observationIds: string[] = [];
@@ -101,6 +102,7 @@ export class EvidenceCollector {
       treeScope:observation.treeScope,
       captureStartedAt:observation.captureStartedAt,captureEndedAt:observation.captureEndedAt,
       treeError: observation.treeError,
+      health: assessObservationHealth(observation),
       timings: observation.timings,
       warnings: observation.warnings,
       artifacts: artifactRefs,

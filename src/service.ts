@@ -10,9 +10,9 @@ import {reportTrace} from './report-trace.js';
 import {ArtifactPathSchema} from './artifact-path.js';
 import {DeviceOperationSchema,deviceOperation,describeSystemOperations,UnsupportedDeviceOperation} from '@vilox/device/integration';
 import {UnknownActionOutcomeError,ActionSchema, ExplorationCoordinator, ExplorationInputSchema, ExplorationTraceSchema, FreezeExplorationInputSchema, InspectorCommandSchema, InspectorProgramStepSchema,locateObservation, ProjectSchema, ProjectInputSchema, toProjectInput, freezeRunProject, RunSpecSchema, ScenarioSchema, TestRequestInputSchema, TestRequestSchema, compileInspectorCommand, freezeExploration, explorationReport, inspectObservation, renderInspectorTest, type InspectorCommand, type LocatorExpression, type ExplorationTrace, type Observation, type Project, type Scenario, type SourceDocument, type TestPlan, type RunAttempt, type TestReport} from '@vilox/wright';
-import {collectFromConfig,executeSuite,RunSelectionSchema,modelObservation,FixtureCompiler,aggregate,ExecutionBudget,type CodeExecutor,RunCoordinator,BatchEnvironmentScope,BatchPreparationScope, TestPlanner, type DeviceAllocator, type TestProfile, type WrightModel} from '@vilox/wright';
+import {collectFromConfig,executeSuite,RunSelectionSchema,modelObservation,assessObservationHealth,FixtureCompiler,aggregate,ExecutionBudget,type CodeExecutor,RunCoordinator,BatchEnvironmentScope,BatchPreparationScope, TestPlanner, replayProfileFromTrace,AgentTraceSchema,type DeviceAllocator, type TestProfile, type WrightModel} from '@vilox/wright';
 import {runtimeIdentity,RuntimeInstallGuard} from './runtime-identity.js';
-import {recoverDevice,recoverNativeWda,recoverIosByReboot,recoverNetwork,recoveryStatus} from './recovery.js';
+import {recoverDevice,recoverNativeWda,recoverIosByReboot,recoverIosAfterManualReboot,recoverNetwork,recoveryStatus} from './recovery.js';
 import {recoverHarmonyHelper,reconcileHarmonyHelperRemoval} from './harmony-recovery.js';
 import {HarmonyHelperRecoveryInputSchema} from '@vilox/device/integration';
 import {modelProvider} from './model.js';
@@ -49,6 +49,7 @@ import {ConnectionStateInputSchema,ConnectionReconcileInputSchema} from './conne
 import {LocalDriverRecord,AndroidChannelReceiptSchema} from '@vilox/device/integration';
 import {platformConnectionOperation,PlatformConnectionInputSchema,adbPath,DeviceLock,persistDeviceLeaseIntent} from '@vilox/device/integration';
 import {proxyStatus,proxyStart,proxyStop,proxySelect,proxyEvidence,proxyConfigure,proxySetup,proxyChooseScene,ProxyConfigurationSchema} from './proxy-daemon.js';
+import {buildAcceptanceCapsule} from './acceptance-capsule.js';
 
 const PlanCreateSchema = z.object({project: ProjectInputSchema.optional(), request: TestRequestInputSchema}).strict();
 
@@ -216,6 +217,24 @@ export class Service {
   get ownerIdentity(){return this.operationOwner();}
   get info(){return{product:{name:'Vilox',version:productVersion,apiVersion:1,profiles:this.profiles.list()}};}
   async overview(input:unknown){return{...this.info,...await workspaceSummary(this.store,input),...await this.resourceState()};}
+  private async replayProfiles(){
+    const indexes=await this.store.list<any>('agent-trace-indexes'),profiles=[];
+    for(const index of indexes){
+      try{
+        const trace=AgentTraceSchema.parse(await this.store.get('action-traces',index.traceId));
+        const plan=(await this.store.list<TestPlan>('test-plans')).find(candidate=>candidate.projectId===trace.projectId&&candidate.cases.some(testCase=>testCase.id===trace.caseId));
+        profiles.push(replayProfileFromTrace(trace,plan?{projectId:plan.projectId,project:plan.project}:undefined));
+      }catch{ /* invalid historical traces remain visible only in raw evidence */ }
+    }
+    return profiles;
+  }
+  private async replayProfile(input:unknown){
+    const value=z.object({id:z.string().min(1)}).strict().parse(input);
+    const trace=AgentTraceSchema.parse(await this.store.get('action-traces',value.id));
+    const plan=(await this.store.list<TestPlan>('test-plans')).find(candidate=>candidate.projectId===trace.projectId&&candidate.cases.some(testCase=>testCase.id===trace.caseId));
+    if(!plan)throw new Error('No frozen plan owns this replay trace');
+    return replayProfileFromTrace(trace,{projectId:plan.projectId,project:plan.project});
+  }
   private suiteOwnership(record:{id:string;status:string;owner?:unknown}){
     if(this.activeOperations.has(record.id))return 'active';
     if(record.status!=='running')return record.status==='interrupted'?'interrupted':'finished';
@@ -576,6 +595,7 @@ export class Service {
       screenshot: observation.screenshot,
       tree: observation.tree,
       elementCount: observation.elements.length,
+      health: assessObservationHealth(observation),
     };
   }
 
@@ -701,14 +721,17 @@ export class Service {
     }catch(error){session.observationError=error instanceof Error?error.message:String(error);throw error;}
     const observationError=debugObservationError(observation);
     session.observation = observation;session.observationError=observationError;
-    try{await this.store.event(session.id, 'debug_observation', {id: observation.id, appId: observation.appId, at: observation.at});}
+    try{await this.store.event(session.id, 'debug_observation', {id: observation.id, appId: observation.appId, at: observation.at, health: assessObservationHealth(observation)});}
     catch(error){session.observationError=error instanceof Error?error.message:String(error);throw error;}
     session.needsObservation=Boolean(observationError);
     const satisfaction=observationError?{requiresObservation:true,observationError}:{};
     if(value.sinceObservationId===undefined)return{sessionId:session.id,observation:this.publicObservation(observation),...satisfaction};
     const completeProjection=(frame:Observation)=>{const view=modelObservation(frame,false);return!view.omittedElements&&!view.truncatedFields;};
     const delta=diffObservation(value.sinceObservationId===previous.id&&completeProjection(previous)&&completeProjection(observation)?previous:undefined,observation);
-    return{sessionId:session.id,delta,...satisfaction};
+    // A delta is still a public observation result. Keep the health projection
+    // beside it so clients never have to infer whether the current frame is
+    // complete, ambiguous or usable from element changes alone.
+    return{sessionId:session.id,delta,health:assessObservationHealth(observation),...satisfaction};
   }
 
   private assertDebugObservationAllowed(session:DebugSession){
@@ -1116,7 +1139,7 @@ export class Service {
   }
 
   async state() {
-    const [projects, requests, plans, scenarios, explorations, attempts, reports, recordings, suites] = await Promise.all([
+    const [projects, requests, plans, scenarios, explorations, attempts, reports, recordings, suites, batches] = await Promise.all([
       this.store.list<Project>('projects'),
       this.store.list('test-requests'),
       this.store.list<TestPlan>('test-plans'),
@@ -1126,6 +1149,7 @@ export class Service {
       this.store.list<TestReport>('test-reports'),
       this.store.list<Recording>('inspector-recordings'),
       this.suiteResults(),
+      this.batchResults(),
     ]);
     return {
       product: {name: 'Vilox', version:productVersion,apiVersion: 1, profiles: this.profiles.list()},
@@ -1135,7 +1159,7 @@ export class Service {
       scenarios: scenarios.map(scenario => ({id: scenario.id, name: scenario.name, projectId: scenario.projectId, caseIds: scenario.caseIds, ruleCount: scenario.rules.length, createdAt: scenario.createdAt})),
       explorations,
       attempts,
-      reports,recordings,suites,
+      reports,recordings,suites,batches,
       ...await this.resourceState(),
     };
   }
@@ -1163,6 +1187,7 @@ export class Service {
         return{id,released:true};
       }
       case 'cleanup.ios.reboot': return recoverIosByReboot(this.store,this.deviceAllocator,input);
+      case 'cleanup.ios.manual-reboot': return recoverIosAfterManualReboot(this.store,this.deviceAllocator,input);
       case 'cleanup.harmony.helper': {await this.assertCurrentRuntime();const request=HarmonyHelperRecoveryInputSchema.parse(input),operationId=id('device_operation'),controller=new AbortController();this.activeOperations.set(operationId,{kind:'device',controller,startedAt:new Date().toISOString(),label:'Explicit Harmony helper removal recovery'});try{return{operationId,...await recoverHarmonyHelper(this.store,this.deviceAllocator,request,controller.signal)};}finally{this.activeOperations.delete(operationId);}}
       case 'cleanup.harmony.helper.reconcile': {await this.assertCurrentRuntime();return reconcileHarmonyHelperRemoval(this.store,this.deviceAllocator,input);}
       case 'operation.cancel': {
@@ -1201,6 +1226,14 @@ export class Service {
       case 'runtime.bind': return this.bindRuntime(input);
       case 'runtime.receipt': return this.store.get('execution-receipts',z.object({id:z.string()}).strict().parse(input).id);
       case 'runtime.binding': return this.store.get('runtime-bindings',z.object({id:z.string()}).strict().parse(input).id);
+      case 'replay.profile.list': return this.replayProfiles();
+      case 'replay.profile.get': return this.replayProfile(input);
+      case 'replay.profile.run': {
+        const value=z.object({traceId:z.string().min(1),planId:z.string().min(1),deviceId:z.string().min(1),caseIds:z.array(z.string().min(1)).optional(),captureNetwork:z.boolean().optional(),captureVideo:z.boolean().optional(),restartApp:z.boolean().default(false)}).strict().parse(input);
+        const trace=AgentTraceSchema.parse(await this.store.get('action-traces',value.traceId));
+        if(!value.caseIds?.length||!value.caseIds.includes(trace.caseId))throw new Error('Replay execution must include the trace caseId');
+        return this.executeRun({planId:value.planId,deviceId:value.deviceId,caseIds:value.caseIds,agentCache:'strict',captureNetwork:value.captureNetwork,captureVideo:value.captureVideo,restartApp:value.restartApp},false);
+      }
       case 'plan.create': return this.createPlan(input);
       case 'plan.batch': return this.createPlanBatch(input);
       case 'plan.file': {
@@ -1256,6 +1289,7 @@ export class Service {
       }
       case 'report.export': {const value=z.object({id:z.string(),directory:z.string().min(1)}).strict().parse(input);return exportReport(this.store,value.id,value.directory);}
       case 'report.trace': return reportTrace(this.store,z.object({id:z.string()}).strict().parse(input).id);
+      case 'acceptance.capsule': {const value=z.object({reportId:z.string().min(1)}).strict().parse(input),trace=await reportTrace(this.store,value.reportId);return trace.acceptanceCapsule??buildAcceptanceCapsule(trace);}
       case 'report.get': return this.store.get('test-reports', z.object({id: z.string()}).parse(input).id);
       case 'report.list': return this.store.list<TestReport>('test-reports');
       case 'evidence.get': return this.store.get('evidence-bundles', z.object({id: z.string()}).parse(input).id);

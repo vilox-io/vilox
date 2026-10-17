@@ -253,6 +253,16 @@ reboot, verify fresh first unlock and current unlock before preparing WDA. That
 receipt proves old Runner termination, not new control readiness or business
 success.
 
+If an operator has already rebooted the exact physical iPhone outside Vilox,
+use the explicit `vilox_ios_manual_recover` MCP tool (CLI
+`vilox cleanup ios-manual-reboot --file REQUEST.json`) only with the exact
+current journal hash map, the exact earlier unknown reboot request and
+`operatorConfirmedManualReboot: true`. This path never dispatches another
+reboot. It rechecks current first unlock, host resource closure and the Apple
+device process inventory, preserves the historical journals and writes a
+distinct operator-attested receipt. A current boot, an absent PID or a clean
+process list without this explicit request is not a recovery proof.
+
 Android supports owned system-proxy capture and Mock. iOS and HarmonyOS require
 an explicit Project app-proxy route and a target App configured to use it.
 Check the selected route's capability and actual captured traffic; a Demo route

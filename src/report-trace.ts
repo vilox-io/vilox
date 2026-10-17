@@ -7,6 +7,7 @@ import {recordedEvidenceHashes} from './report-evidence.js';
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {AgentTerminalSchema,ConditionWaitSummarySchema,ObservationSessionSummarySchema,ExecutionReceiptSchema,RuntimeBindingSchema,verifyRuntimeBinding,verifyTestDefinition,type TestPlan} from '@vilox/wright';
+import {buildAcceptanceCapsule} from './acceptance-capsule.js';
 
 /** Details overlap enclosing phases; never present their sum as wall time. */
 export function executionTimings(events:RunEvent[]){
@@ -67,6 +68,7 @@ export async function reportTrace(store:Store,id:string){
    frozenSchema={source,sha256:snapshot.hash};networkArtifacts.push(source);
  }
  const assembled={...trace,artifacts:[...new Set([...trace.artifacts,...networkArtifacts])],plan,spec,frozenSchema,executionReceipt,binding};
+ const acceptanceCapsule=buildAcceptanceCapsule({report,attempt,evidence,executionReceipt,binding,rows:assembled.rows});
  // Declarative checks may borrow an existing owned baseline. Its recorded
  // identity still requires bytes in the portable report, alongside actual/diff.
  const references=recordedEvidenceHashes(assembled);
@@ -83,5 +85,5 @@ export async function reportTrace(store:Store,id:string){
   if(typeof data.actual==='string'&&references.has(data.actual))row.screenshot=data.actual;
   if(typeof data.diff==='string'&&references.has(data.diff))row.diff=data.diff;
  }
- return assembled;
+ return {...assembled,acceptanceCapsule};
 }
