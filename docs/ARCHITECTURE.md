@@ -454,7 +454,13 @@ or an explicitly selected Apple full-reboot receipt plus matching boot readback
 can create separate, hash-bound recovery receipts without editing old journals.
 Full reboot additionally requires all declared host resources to be closed and
 an exact exited-owner inventory. First unlock is checked before physical WDA
-startup. Report timing keeps phase totals separate from overlapping collection,
+startup. If an operator has already completed a physical reboot outside Vilox,
+the explicit `vilox_ios_manual_recover` path may reconcile the exact earlier
+unknown request only after the same host-resource checks, fresh first-unlock
+readback and current device process inventory prove no WDA/Vilox process. It
+never dispatches a reboot, preserves the old journals and records a distinct
+operator-attested proof source; it is not interchangeable with Apple's reboot
+receipt. Report timing keeps phase totals separate from overlapping collection,
 input, Mock and model details; missing measurements are not reported as zero.
 
 ## Android original-owner channel recovery

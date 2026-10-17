@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "version": "1.6.0",
+  "status": "candidate-verified",
+  "theme": "reliable-known-path-execution-observation-health",
+  "baseline": "1.5.4",
+  "rows": [
+    {"id":"observation-health-public","stage":"P0","surface":"Service debug observation","proof":["ObservationHealth","tree scope","node counts","duplicate identity count","next actions"],"negative":"degraded or unavailable observation cannot authorize input"},
+    {"id":"observation-output-size","stage":"P0","surface":"MCP/CLI/events","proof":["explicit truncation markers","omitted element count","artifact reference","image hash"],"negative":"event persistence does not inline screenshot base64"},
+    {"id":"known-path-hit","stage":"P0","surface":"semantic replay","proof":["App/runtime identity","start fingerprint","pre-anchor","post-anchor","model call count"],"negative":"replay hit never skips post-action observation"},
+    {"id":"known-path-drift","stage":"P0","surface":"semantic replay","proof":["stale step index","completed prefix","drift reason","no unknown replay"],"negative":"changed page stops before the next input or explicitly resumes through the planner"},
+    {"id":"session-next-action","stage":"P0","surface":"Mac/CLI/MCP timeline","proof":["typed stage/code","session owner","observation/action/check/cleanup stages","operator next action"],"negative":"raw exception text is not the only recovery guidance"},
+    {"id":"mock-checkpoint-linkage","stage":"P1","surface":"Reports and export","proof":["Mock admission","NetworkSession","matched flow IDs","request completion","cleanup"],"negative":"Mock ACK or capture alone cannot produce business passed"},
+    {"id":"studio-report-inspector","stage":"P1","surface":"Mac Studio","proof":["command palette","device health","replay drift","evidence timeline","artifact links"],"negative":"historical failed/inconclusive reports remain unchanged"}
+  ],
+  "limits":["Remote Host, cloud device farms and new specialized GUI models are not 1.6.0 goals.","Physical business acceptance requires fresh App/device evidence; fixtures do not close it."],
+  "candidateEvidence": {
+    "delivery": "build/delivery/1.6.0-core-candidate-t0s9pz/delivery.json",
+    "regression": {"tests": 852, "passed": 847, "skipped": 5, "failed": 0},
+    "packageConsumer": "passed",
+    "desktopChecks": "5/5",
+    "runtimeId": "e144da568b370dc71d0719e3936f72b992c7088944526e45c08118ab2211793d",
+    "packageRuntimeId": "f8db12516ce557e84eaf5bc35424c713865c7edca3dacc6020fe95bd7dc70c12",
+    "businessAcceptance": "not-established"
+  }
+}

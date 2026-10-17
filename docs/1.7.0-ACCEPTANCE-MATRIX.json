@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "version": "1.7.0",
+  "status": "candidate-implementation",
+  "theme": "acceptance-grade-local-execution",
+  "baseline": "1.6.0",
+  "rows": [
+    {"id":"replay-profile-contract","stage":"P0","surface":"Wright/Service","proof":["ReplayProfile schema","App/runtime/start fingerprint","semantic anchors","postconditions"],"negative":"changed identity or anchor stops before input and never replays unknown work"},
+    {"id":"replay-product-surface","stage":"P0","surface":"CLI/MCP/Studio","proof":["replay command","hit/miss timeline","completed prefix","model-call count"],"negative":"replay drift offers explicit recovery choices instead of a hidden retry"},
+    {"id":"acceptance-capsule","stage":"P0","surface":"Service/Device","proof":["device generation","App content identity","runtime/profile hashes","Mock/proxy/CA identity","observation health"],"negative":"stale or cross-device capsule cannot reserve or activate a business run"},
+    {"id":"business-evidence-summary","stage":"P0","surface":"Reports","proof":["purpose summary","requirement links","Mock flow IDs","cleanup receipt"],"negative":"capture/probe/not_business/Agent done cannot become business complete"},
+    {"id":"portable-bundle","stage":"P0","surface":"Report export","proof":["manifest","artifact hashes","copied-byte verification"],"negative":"tampered or foreign evidence is rejected"},
+    {"id":"local-matrix-2-8","stage":"P0","surface":"Studio/DevicePool","proof":["2/4/6/8 device isolation","per-device phases","FIFO","independent cleanup"],"negative":"one blocked device cannot erase another result or release its lease"},
+    {"id":"recovery-center","stage":"P1","surface":"Studio/CLI/MCP","proof":["cleanup/native/network queues","typed next actions","read-only state"],"negative":"recovery view never dispatches business input or invents closure"},
+    {"id":"perception-policy","stage":"P1","surface":"Run/Reports","proof":["native/OCR/pixel/model authority","frame identity","fallback boundary"],"negative":"fallback cannot widen evidence authority or authorize replay"},
+    {"id":"proxy-workspace","stage":"P1","surface":"Studio/CLI/MCP","proof":["proxy owner","CA stages","capture/scope generations","paged flow evidence","rule dry-run and activation receipt"],"negative":"IP is scoped transport fact; flow, Mock ACK or imported rule cannot become business proof"}
+  ],
+  "limits":["Remote Host, cloud farms, second Runner and specialized GUI models remain out of scope.","Physical business acceptance requires fresh App/device evidence after source and runtime binding."],
+  "implementation":"candidate-verified",
+  "candidateEvidence":{"delivery":"build/delivery/1.7.0-core-candidate-z2OVhE/delivery.json","regression":{"tests":854,"passed":849,"skipped":5,"failed":0},"packageConsumer":"passed","desktopChecks":"5/5","businessAcceptance":"not-established"}
+}
