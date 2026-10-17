@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "version": "1.8.0",
+  "status": "candidate-verified",
+  "theme": "capture-control-plane",
+  "baseline": "1.7.0",
+  "plan": "1.8.0-PLAN.md",
+  "acceptanceMatrix": "1.8.0-ACCEPTANCE-MATRIX.json",
+  "sourceVersionBump": "1.8.0",
+  "priorityOrder":["capture workspace identity","certificate five-stage onboarding","FlowLedger","DraftRule dry-run and activation receipt","Studio Rule/Traffic surfaces","report and import integration"],
+  "constraints":["one Service owner","one NetworkWorker/NetworkSession chain","no trust bypass","no second proxy owner","no physical device actions during design stage"],
+  "implementation":"candidate-verified",
+  "candidate":{"delivery":"build/delivery/1.8.0-core-candidate-ZtfsZ8/delivery.json","runtimeId":"445c9320780ad1ce8a25dabca335132a2d05a4cdedd7414e595e6715c28def22","packageRuntimeId":"56e40f2be496b7ed3e7b4d5358b10e83307e084fc7453268b50d307977095f7c","regression":{"tests":857,"passed":852,"skipped":5,"failed":0},"packageConsumer":"passed","desktopChecks":"5/5","businessAcceptance":"pending-fresh-device-evidence"}
+}

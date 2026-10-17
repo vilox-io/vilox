@@ -52,6 +52,11 @@ ${applicationOperations.map(operation=>`  vilox device ${operation.cli}${operati
   vilox bind-runtime --file BINDING.json
   vilox replay list | get PROFILE_ID | run PROFILE_ID --plan PLAN_ID --device DEVICE_ID [--case CASE_ID]
   vilox acceptance capsule REPORT_ID
+  vilox traffic page RUN_ID [--limit N] [--offset N]
+  vilox traffic flow RUN_ID FLOW_ID
+  vilox traffic draft RUN_ID FLOW_ID --project PROJECT_ID
+  vilox traffic dry-run DRAFT_ID
+  vilox traffic activate DRAFT_ID --title TITLE
   vilox run --binding BINDING_ID --plan PLAN_ID --device DEVICE_ID [--cases A,B] [--scenario ID] [--network] [--video]
   vilox admit-mock --file ADMISSION.json (planId, scenarioId, caseIds?, timeoutMs?)
   vilox run-batch --file RUN_BATCH.json [--home PATH]
@@ -104,8 +109,9 @@ export async function main(argv: string[]) {
       tag: {type:'string',multiple:true},
       shard: {type:'string'},
       var: {type:'string',multiple:true},
-      plan: {type: 'string'}, binding: {type: 'string'},
+      plan: {type: 'string'}, project: {type:'string'}, binding: {type: 'string'},
       'trace-id': {type: 'string'},
+      offset:{type:'string'},
       device: {type: 'string'},
       team: {type: 'string'},
       'bundle-id': {type: 'string'},
@@ -200,7 +206,7 @@ export async function main(argv: string[]) {
   const service = {call: connection.call};
   let commandFailure:{error:unknown}|undefined;
   try {
-    if(command==='proxy'){const operation=positionals[1]??'status';if(!['status','start','stop','install','configure','evidence','setup','scene'].includes(operation))throw Error('Unsupported proxy command');print(await service.call('proxy.'+operation,values.file?parseExactJSON(await readFile(values.file,'utf8')):operation==='scene'?{scenarioId:positionals[2]}:{}));return;}
+    if(command==='proxy'){const operation=positionals[1]??'status';if(!['status','workspace','start','stop','install','configure','evidence','setup','scene'].includes(operation))throw Error('Unsupported proxy command');print(await service.call('proxy.'+operation,values.file?parseExactJSON(await readFile(values.file,'utf8')):operation==='scene'?{scenarioId:positionals[2]}:{}));return;}
     if(command==='wireless'){print(await service.call('device.connection',values.file?parseExactJSON(await readFile(values.file,'utf8')):{operation:'discover'}));return;}
     if(command==='helper'){const operation=positionals[1]??'status';if(!['status','install'].includes(operation)||!values.device)throw Error('helper status/install requires --device');print(await service.call('helper.'+operation,{deviceId:values.device}));return;}
     if(command==='list'){print(await connection.call('suite.collect',{config:values.config??'vilox.config.ts',selection:testSelection()}));return;}
@@ -217,6 +223,15 @@ export async function main(argv: string[]) {
       throw Error('replay requires list, get or run');
     }
     if(command==='acceptance'){if(positionals[1]!=='capsule'||!positionals[2])throw Error('acceptance capsule requires REPORT_ID');print(await service.call('acceptance.capsule',{reportId:positionals[2]}));return;}
+    if(command==='traffic'){
+      const operation=positionals[1],runId=positionals[2];
+      if(operation==='page'){if(!runId)throw Error('traffic page requires RUN_ID');print(await service.call('traffic.page',{runId,offset:Number(values.offset??0),limit:Number(values.limit??50)}));return;}
+      if(operation==='flow'){if(!runId||!positionals[3])throw Error('traffic flow requires RUN_ID FLOW_ID');print(await service.call('traffic.flow',{runId,flowId:positionals[3]}));return;}
+      if(operation==='draft'){if(!runId||!positionals[3]||!values['project'])throw Error('traffic draft requires RUN_ID FLOW_ID --project PROJECT_ID');print(await service.call('traffic.draft',{runId,flowId:positionals[3],projectId:values['project']}));return;}
+      if(operation==='dry-run'){if(!runId)throw Error('traffic dry-run requires DRAFT_ID');print(await service.call('traffic.dry-run',{id:runId}));return;}
+      if(operation==='activate'){if(!runId||!values.title)throw Error('traffic activate requires DRAFT_ID --title TITLE');print(await service.call('traffic.activate',{id:runId,name:values.title}));return;}
+      throw Error('traffic requires page, flow, draft, dry-run or activate');
+    }
     if(command==='device'){if(positionals[1]==='capabilities')print(await service.call('device.operations',{deviceId:values.device}));else if(positionals[1]==='execute'){if(!values.file)throw Error('device execute requires --file');print(await service.call('device.execute',parseExactJSON(await readFile(path.resolve(values.file),'utf8'))));}else print(await service.call('device.execute',parseApplicationCommand(positionals[1]??'',positionals[2],values.device,values.restart)));return;}
     if(command==='project'){print(await service.call(values.file?'project.save':positionals[1]?'project.get':'project.list',values.file?parseExactJSON(await readFile(path.resolve(values.file),'utf8')):positionals[1]?{id:positionals[1]}:{}));return;}
     if(command==='suites'){print(await service.call(positionals[1]?'suite.get':'suite.list',positionals[1]?{id:positionals[1]}:{}));return;}

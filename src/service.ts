@@ -22,7 +22,7 @@ import {bytesHash, id, Store} from './store.js';
 import {validateScenario} from '@vilox/wright';
 import {createScenario} from '@vilox/wright';
 import {parseMockJson} from './mock-intake.js';
-import {trafficReport} from './traffic.js';
+import {trafficReport,readTraffic,trafficFlowDetail,draftRuleFromFlow,dryRunTrafficDraft,TrafficDraftSchema,importHassanDrafts} from './traffic.js';
 import {helperStatus, installHelper} from './helper-install.js';
 import {prepareCertificate} from './certificates.js';
 import {NetworkWorker,type NetworkWorkerOptions} from './network.js';
@@ -50,6 +50,7 @@ import {LocalDriverRecord,AndroidChannelReceiptSchema} from '@vilox/device/integ
 import {platformConnectionOperation,PlatformConnectionInputSchema,adbPath,DeviceLock,persistDeviceLeaseIntent} from '@vilox/device/integration';
 import {proxyStatus,proxyStart,proxyStop,proxySelect,proxyEvidence,proxyConfigure,proxySetup,proxyChooseScene,ProxyConfigurationSchema} from './proxy-daemon.js';
 import {buildAcceptanceCapsule} from './acceptance-capsule.js';
+import {buildCaptureWorkspace} from './capture-workspace.js';
 
 const PlanCreateSchema = z.object({project: ProjectInputSchema.optional(), request: TestRequestInputSchema}).strict();
 
@@ -1287,6 +1288,18 @@ export class Service {
         if(plan.projectId!==spec.projectId)throw new Error('Traffic run and plan project identities differ');
         return trafficReport(this.store, attemptId, this.profiles.profileFor(plan.project.profileId));
       }
+      case 'traffic.page': {
+        const value=z.object({runId:z.string().min(1),offset:z.number().int().nonnegative().default(0),limit:z.number().int().min(1).max(200).default(50),host:z.string().optional(),method:z.string().optional(),ruleId:z.string().optional()}).strict().parse(input);
+        const flows=await readTraffic(this.store,value.runId),filtered=flows.filter(flow=>{let host='';try{host=new URL(flow.url).host;}catch{}return(!value.host||host===value.host)&&(!value.method||flow.method===value.method)&&(!value.ruleId||flow.ruleId===value.ruleId);});
+        return{runId:value.runId,offset:value.offset,limit:value.limit,total:filtered.length,flows:filtered.slice(value.offset,value.offset+value.limit),hasMore:value.offset+value.limit<filtered.length};
+      }
+      case 'traffic.flow': {const value=z.object({runId:z.string().min(1),flowId:z.string().min(1)}).strict().parse(input);return trafficFlowDetail(await readTraffic(this.store,value.runId),value.flowId);}
+      case 'traffic.draft': {const value=z.object({runId:z.string().min(1),flowId:z.string().min(1),projectId:z.string().min(1),name:z.string().optional()}).strict().parse(input),draft=draftRuleFromFlow(trafficFlowDetail(await readTraffic(this.store,value.runId),value.flowId),value.projectId,value.runId,value.name);await this.store.put('traffic-drafts',draft.id,draft,true);return draft;}
+      case 'traffic.draft.get': return TrafficDraftSchema.parse(await this.store.get('traffic-drafts',z.object({id:z.string().min(1)}).strict().parse(input).id));
+      case 'traffic.draft.update': {const value=z.object({id:z.string().min(1),rule:z.unknown()}).strict().parse(input),draft=TrafficDraftSchema.parse(await this.store.get('traffic-drafts',value.id)),updated=TrafficDraftSchema.parse({...draft,rule:value.rule,schemaStatus:'unverified',updatedAt:new Date().toISOString()});await this.store.put('traffic-drafts',draft.id,updated,true);return updated;}
+      case 'traffic.dry-run': {const value=z.object({id:z.string().min(1)}).strict().parse(input),draft=TrafficDraftSchema.parse(await this.store.get('traffic-drafts',value.id));return dryRunTrafficDraft(draft);}
+      case 'traffic.activate': {const value=z.object({id:z.string().min(1),name:z.string().min(1).max(200),caseIds:z.array(z.string().min(1)).default([]),strictHosts:z.array(z.string()).default([])}).strict().parse(input),draft=TrafficDraftSchema.parse(await this.store.get('traffic-drafts',value.id)),dry=dryRunTrafficDraft(draft);if(dry.status!=='passed')throw new Error('Draft rule must pass schema dry-run before activation');const scenario=createScenario(draft.projectId,value.name,[draft.rule],[],value.caseIds,value.strictHosts);await this.store.put('scenarios',scenario.id,scenario,true);const activation={id:id('traffic_activation'),draftId:draft.id,scenarioId:scenario.id,sourceRunId:draft.sourceRunId,sourceFlowId:draft.sourceFlowId,ruleId:draft.rule.id,status:'activated',scope:'explicit-scenario',createdAt:new Date().toISOString()};await this.store.put('traffic-activations',activation.id,activation,true);await this.store.put('traffic-drafts',draft.id,{...draft,status:'activated',activationId:activation.id,updatedAt:activation.createdAt},true);return{scenario,activation};}
+      case 'traffic.import': {const value=z.object({projectId:z.string().min(1),items:z.array(z.unknown()).min(1).max(500)}).strict().parse(input);return{projectId:value.projectId,items:importHassanDrafts(value.items,value.projectId),activated:false};}
       case 'report.export': {const value=z.object({id:z.string(),directory:z.string().min(1)}).strict().parse(input);return exportReport(this.store,value.id,value.directory);}
       case 'report.trace': return reportTrace(this.store,z.object({id:z.string()}).strict().parse(input).id);
       case 'acceptance.capsule': {const value=z.object({reportId:z.string().min(1)}).strict().parse(input),trace=await reportTrace(this.store,value.reportId);return trace.acceptanceCapsule??buildAcceptanceCapsule(trace);}
@@ -1297,6 +1310,7 @@ export class Service {
       case 'devices': return this.deviceAllocator.list();
       case 'doctor': return doctor(DoctorInputSchema.parse(input??{}));
       case 'proxy.status':return proxyStatus(this.store.root);
+      case 'proxy.workspace':return buildCaptureWorkspace(await proxyStatus(this.store.root));
       case 'proxy.install':await this.assertCurrentRuntime();return(await import('./proxy-install.js')).installProxyRuntime(this.store.root);
       case 'proxy.setup':return proxySetup(this.store.root,input);
       case 'proxy.start':await this.assertCurrentRuntime();return proxyStart(this.store.root);

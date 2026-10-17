@@ -1,8 +1,31 @@
 import {parseExactJSON} from '@vilox/wright';
 import { readdir, readFile } from 'node:fs/promises';
+import {RuleSchema,importHassan} from '@vilox/wright';
 import type { NetworkFlow, RunEvent, RunRecord, TestProfile } from '@vilox/wright';
 import { Store } from './store.js';
 import {InterceptionFailureSchema,type InterceptionFailure} from '@vilox/wright';
+import {z} from 'zod';
+
+export const TrafficDraftSchema=z.object({
+ id:z.string().min(1),sourceRunId:z.string().min(1),sourceFlowId:z.string().min(1),projectId:z.string().min(1),
+ rule:RuleSchema,losses:z.array(z.string()),schemaStatus:z.enum(['unverified','dry_run_passed','dry_run_failed']),status:z.enum(['draft','activated','rejected']),
+ activationId:z.string().optional(),createdAt:z.string().datetime(),updatedAt:z.string().datetime(),
+}).strict();
+export type TrafficDraft=z.infer<typeof TrafficDraftSchema>;
+export function trafficFlowDetail(flows:NetworkFlow[],flowId:string){const flow=flows.find(item=>item.id===flowId);if(!flow)throw new Error('Traffic flow is not owned by this run');return flow;}
+export function draftRuleFromFlow(flow:NetworkFlow,projectId:string,runId:string,name?:string):TrafficDraft{
+ let url:URL;try{url=new URL(flow.url);}catch{throw Error('Captured flow URL is invalid');}
+ const protocol=flow.grpcStatus!==undefined||url.pathname.includes('/')&&url.pathname.split('/').length>3?'grpc':'json';
+ const rule=RuleSchema.parse({id:`draft_${flow.id}`,host:url.host,path:url.pathname||'/',method:flow.method,protocol,body:flow.responseJson??{},status:flow.status||200,grpcStatus:flow.grpcStatus??0,headers:{},trailers:{},delayMs:0,required:true,schemaHash:flow.schemaHash});
+ const now=new Date().toISOString();return TrafficDraftSchema.parse({id:`traffic_draft_${flow.id}`,sourceRunId:runId,sourceFlowId:flow.id,projectId,rule,losses:[...(flow.decodeError?['decode_error']:[]),...(flow.complete?[]:['incomplete_response']),...(flow.truncated?['truncated']:[])],schemaStatus:'unverified',status:'draft',createdAt:now,updatedAt:now});
+}
+export function dryRunTrafficDraft(draft:TrafficDraft){
+ const losses=[...draft.losses];try{RuleSchema.parse(draft.rule);}catch(error){losses.push(error instanceof Error?error.message:'rule_schema_invalid');}
+ return{status:losses.length?'failed':'passed',losses:[...new Set(losses)],ruleId:draft.rule.id,sourceFlowId:draft.sourceFlowId};
+}
+export function importHassanDrafts(items:unknown[],projectId:string){
+ return items.map((item,index)=>{try{const rule=importHassan([item])[0]!,parsed=RuleSchema.parse(rule);return{index,status:'draft' as const,rule:parsed,losses:[] as string[]};}catch(error){return{index,status:'rejected' as const,losses:[error instanceof Error?error.message:'unsupported_hassan_rule']};}});
+}
 
 function fieldPaths(value:unknown,prefix='',depth=0):string[]{
   if(depth>5||!value||typeof value!=='object')return [];
