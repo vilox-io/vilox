@@ -166,7 +166,7 @@ export class ProjectCatalog {
       case 'project.get':
         return this.project((input as {id?: unknown})?.id);
       case 'project.list':
-        return this.context.store.list<Project>('projects');
+        return ProjectSchema.array().parse(await this.context.store.list<unknown>('projects'));
       case 'source.import': {
         const value = z
           .object({path: z.string().min(1)})

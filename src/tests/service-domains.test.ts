@@ -3,7 +3,8 @@ import test from 'node:test';
 import {mkdtemp, rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {createScenario, digest, RuleSchema, type Scenario} from '@vilox/wright';
+import {createScenario, digest, ProjectSchema, RuleSchema, type Project, type Scenario} from '@vilox/wright';
+import {z} from 'zod';
 import {OperationRegistry} from '../service/operations.js';
 import {Service} from '../service.js';
 import {Store} from '../store.js';
@@ -64,6 +65,31 @@ const rule = RuleSchema.parse({
   method: 'GET',
   body: {name: 'before'}
 });
+test('project catalog accepts only the current format and never rewrites rejected records or their history', async () =>
+  fixture(async (service, store) => {
+    const current = await store.get<Project>('projects', 'project');
+    assert.deepEqual(await service.call('project.list'), [current]);
+    const legacy = {
+      id: 'old-demo', name: 'Old demo', appId: 'dev.vilox.demo', platform: 'android',
+      maxActions: 20, timeoutSeconds: 180, updatedAt: new Date().toISOString()
+    };
+    const historical = {id: 'retained-report', projectId: legacy.id, frozen: true};
+    await store.put('projects', legacy.id, legacy);
+    await store.put('test-reports', historical.id, historical, true);
+    await assert.rejects(service.call('project.list'), (error) =>
+      error instanceof z.ZodError && error.issues.some((issue) =>
+        issue.code === 'unrecognized_keys' && issue.keys.includes('maxActions') && issue.keys.includes('timeoutSeconds')
+      )
+    );
+    assert.deepEqual(await store.get('projects', legacy.id), legacy);
+    assert.deepEqual(await store.get('test-reports', historical.id), historical);
+    await store.delete('projects', legacy.id);
+    const listed = await service.call<Project[]>('project.list');
+    assert.deepEqual(listed, [current]);
+    ProjectSchema.array().parse(listed);
+    assert.deepEqual(await store.get('test-reports', historical.id), historical);
+  }));
+
 test('an edited Scenario saves a new verified identity while the original and its receipts remain immutable', async () =>
   fixture(async (service, store) => {
     const base = createScenario('project', 'Original', [rule]);

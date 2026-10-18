@@ -10,7 +10,7 @@ All notable changes to Vilox are documented here.
 - Redesign Android Run with overview, current task, setup and diagnostics pages driven by actual peer and native settlement state.
 - Persist Studio preferences in the workspace across desktop port changes, expose explicit recording replay launch policy, and keep rich device inventory compatible with compact report summaries.
 - Bind strict replay to the selected trace, retain durable Debug closure receipts after cleanup retry, and revalidate only proven undispatched gestures within their original deadline. Preserve real temporal frame cursors and meaningful media/Inspector regression coverage.
-- Keep Core runtime identity scoped to declared profiles and verify the same Desktop package after relocation outside the source repository. Isolate invalid historical project configurations with visible diagnostics while preserving valid inventory and strict execution budgets.
+- Keep Core runtime identity scoped to declared profiles and verify the same Desktop package after relocation outside the source repository. Accept only the current project format and preserve strict execution budgets.
 
 ## 1.8.0 - 2026-10-17
 
