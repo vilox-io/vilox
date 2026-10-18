@@ -13,4 +13,6 @@ try{
   run(javaTool('java'),['-cp',output,'dev.vilox.helper.RequestSettlementTest']);
   run(javaTool('javac'),['-encoding','UTF-8','-d',output,'android-helper/src/dev/vilox/helper/RunSession.java','android-helper/test/dev/vilox/helper/RunSessionTest.java']);
   run(javaTool('java'),['-cp',output,'dev.vilox.helper.RunSessionTest']);
+  run(javaTool('javac'),['-encoding','UTF-8','-d',output,'android-helper/src/dev/vilox/helper/RunPresentation.java','android-helper/test/dev/vilox/helper/RunPresentationTest.java']);
+  run(javaTool('java'),['-cp',output,'dev.vilox.helper.RunPresentationTest']);
 }finally{await rm(output,{recursive:true,force:true});}

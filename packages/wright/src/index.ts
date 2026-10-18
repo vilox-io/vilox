@@ -28,7 +28,7 @@ export * from './model-context.js';
 export * from './goal-plan.js';
 export * from './agent-replay.js';
 export {AgentStoppedError,AgentStopReasonSchema,AgentTerminalSchema,agentTerminal,type AgentStopReason} from './agent.js';
-export {AgentTraceSchema,AgentTraceIndexSchema,type AgentTrace,type AgentTraceIndex} from './agent.js';
+export {AgentTraceSchema,AgentTraceIndexSchema,agentTraceId,type AgentTrace,type AgentTraceIndex} from './agent.js';
 export {ReplayProfileSchema,replayProfileFromTrace,type ReplayProfile} from './replay-profile.js';
 export {BatchEnvironmentScope} from './batch-environment.js';
 

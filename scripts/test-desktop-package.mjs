@@ -119,6 +119,19 @@ try {
     assert.equal(await access(path.join(resolutionRoot,'runtime/owner.json')).then(()=>true,()=>false),false);
     report.checks.push({name:'packaged-native-resolution-after-cli-startup',status:'passed'});
   }finally{if(await access(path.join(resolutionRoot,'runtime/owner.json')).then(()=>true,()=>false))await execFile(executable,[path.join(archive,'dist/cli.js'),'service','stop','--home',resolutionRoot],{env:environment,timeout:40000});await rm(resolutionRoot,{recursive:true,force:true});}
+  const relocationRoot=await mkdtemp(path.join(os.tmpdir(),'vilox-desktop-relocation-')),relocated=path.join(relocationRoot,'Vilox.app'),relocatedExecutable=path.join(relocated,'Contents/MacOS/Vilox'),relocatedArchive=path.join(relocated,'Contents/Resources/app.asar'),relocatedHome=path.join(relocationRoot,'workspace');
+  try{
+    await execFile('/usr/bin/ditto',[app,relocated],{timeout:120000});
+    assert.equal(sha256(await readFile(relocatedArchive)),sha256(await readFile(archive)));
+    const runtimeModule=pathToFileURL(path.join(relocatedArchive,'dist/runtime-identity.js')).href;
+    const relocatedRuntime=(await execFile(relocatedExecutable,['--input-type=module','-e','import {runtimeIdentity} from '+JSON.stringify(runtimeModule)+';console.log(await runtimeIdentity());'],{env:environment,timeout:30000})).stdout.trim();
+    assert.equal(relocatedRuntime,report.runtimeId,'Moving the same App outside the repository must preserve its runtime identity');
+    await execFile(relocatedExecutable,[path.join(relocatedArchive,'dist/cli.js'),'status','--home',relocatedHome],{env:environment,timeout:30000});
+    const status=JSON.parse((await execFile(relocatedExecutable,[path.join(relocatedArchive,'dist/cli.js'),'service','status','--home',relocatedHome],{env:environment,timeout:30000})).stdout);
+    assert.equal(status.state,'available');assert.equal(status.buildId,report.runtimeId);
+    const stopped=JSON.parse((await execFile(relocatedExecutable,[path.join(relocatedArchive,'dist/cli.js'),'service','stop','--home',relocatedHome],{env:environment,timeout:40000})).stdout);assert.equal(stopped.state,'stopped');assert.equal(stopped.leaseReleased,true);
+    report.checks.push({name:'packaged-runtime-relocation',status:'passed',runtimeId:relocatedRuntime,managedOwnerMatches:true});
+  }finally{if(await access(path.join(relocatedHome,'runtime/owner.json')).then(()=>true,()=>false))await execFile(relocatedExecutable,[path.join(relocatedArchive,'dist/cli.js'),'service','stop','--home',relocatedHome],{env:environment,timeout:40000});await rm(relocationRoot,{recursive:true,force:true});}
   const testRoot=await mkdtemp(path.join(os.tmpdir(),'vilox-packaged-worker-'));
   try{
     const config=path.join(testRoot,'vilox.config.mjs'),module=pathToFileURL(path.join(archive,'node_modules/@vilox/wright/dist/index.js')).href;

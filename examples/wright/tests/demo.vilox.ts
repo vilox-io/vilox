@@ -57,7 +57,12 @@ test('弹窗确认后回读结果与底层页面状态',{tags:['dialog']},async(
 });
 
 test('输入按键和 Locator 读取',{tags:['input','api']},async({screen,device,testInfo})=>{
-  const input=screen.getByTestId('vilox-input');await input.fill('ViloxX');await input.tap();await device.press('Backspace');
+  const input=screen.getByTestId('vilox-input');await input.fill('ViloxX');
+  const keyboard=await device.execute({operation:'keyboard.read'}) as {visible:boolean};
+  // A second tap in an already focused editor can select a word on iOS.
+  // Preserve the caret established by fill when the native keyboard is visible.
+  if(!keyboard.visible||!await input.isFocused())await input.tap();
+  await device.press('Backspace');
   await expect(input).toHaveValue('Vilox');await expect(await input.inputValue()).toBe('Vilox');
   await expect(await input.isEnabled()).toBe(true);await expect(await input.isFocused()).toBe(true);
   await expect((await device.execute({operation:'keyboard.read'}) as {visible:boolean}).visible).toBe(true);

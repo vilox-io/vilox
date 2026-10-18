@@ -1,14 +1,205 @@
-import React,{useEffect,useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
+import type {NetworkFlow, Scenario} from '@vilox/wright';
 import {call} from './api';
-
-export function FlowRuleStudio({runId,projectId,flowIds}:{runId:string;projectId:string;flowIds:string[]}){
- const [selected,setSelected]=useState(flowIds[0]??''),[flow,setFlow]=useState<any>(),[draft,setDraft]=useState<any>(),[ruleText,setRuleText]=useState(''),[dry,setDry]=useState<any>(),[title,setTitle]=useState('从流量生成的场景'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[activation,setActivation]=useState<any>();
- useEffect(()=>{setSelected(flowIds[0]??'');setFlow(undefined);setDraft(undefined);setDry(undefined);setActivation(undefined);},[runId,flowIds.join('|')]);
- const load=async(id:string)=>{setBusy(true);setError('');try{setSelected(id);setFlow(await call('traffic.flow',{runId,flowId:id}));}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
- const makeDraft=async()=>{if(!selected)return;setBusy(true);setError('');try{const value=await call<any>('traffic.draft',{runId,flowId:selected,projectId});setDraft(value);setRuleText(JSON.stringify(value.rule,null,2));setDry(undefined);}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
- const update=async()=>{if(!draft)return;setBusy(true);setError('');try{const value=await call<any>('traffic.draft.update',{id:draft.id,rule:JSON.parse(ruleText)});setDraft(value);setDry(undefined);}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
- const dryRun=async()=>{if(!draft)return;setBusy(true);setError('');try{setDry(await call('traffic.dry-run',{id:draft.id}));}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
- const activate=async()=>{if(!draft)return;setBusy(true);setError('');try{setActivation(await call('traffic.activate',{id:draft.id,name:title}));}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
- if(!flowIds.length)return <section className="flow-rule-studio"><h4>Rule Studio</h4><p>本次报告没有可用网络 Flow。</p></section>;
- return <section className="flow-rule-studio"><div className="flow-rule-heading"><div><span className="section-kicker">RULE STUDIO</span><h4>从真实 Flow 生成规则</h4></div><small>Draft → dry-run → 激活</small></div><div className="flow-rule-layout"><div className="flow-rule-flows">{flowIds.map(id=><button key={id} className={id===selected?'selected':''} onClick={()=>load(id)}>{id}</button>)}</div><div className="flow-rule-editor">{flow&&<details open><summary>Flow 详情</summary><pre className="json">{JSON.stringify(flow,null,2)}</pre></details>}{!draft?<button disabled={busy||!selected} onClick={makeDraft}>生成 Draft Rule</button>:<><label>规则名称<input value={title} onChange={e=>setTitle(e.target.value)}/></label><textarea value={ruleText} onChange={e=>setRuleText(e.target.value)} spellCheck={false}/><div className="actions"><button className="secondary" disabled={busy} onClick={update}>保存 Draft</button><button className="secondary" disabled={busy} onClick={dryRun}>Schema dry-run</button><button disabled={busy||dry?.status!=='passed'} onClick={activate}>激活 Scenario</button></div>{dry&&<p className={dry.status==='passed'?'success':'error'}>dry-run：{dry.status}{dry.losses?.length?` · ${dry.losses.join('；')}`:''}</p>}{activation&&<p className="success">已激活：{activation.activation?.id??activation.scenario?.id}</p>}</>}{error&&<p className="error">{error}</p>}</div></div></section>;
+import {useWorkspace} from './studio/workspace';
+import {Details, Empty} from './studio/ui';
+import type {TrafficDraft} from './studio/contracts';
+interface DraftCheck {
+  status: string;
+  losses: string[];
+  draftId: string;
+  ruleHash: string;
+  validation: string;
+  nativeSchemaVerified: boolean;
+}
+interface DraftActivation {
+  scenario: Scenario;
+  activation: {id: string; draftId: string; proxyApplied: boolean};
+}
+export function FlowRuleStudio({
+  runId,
+  projectId,
+  flowIds
+}: {
+  runId: string;
+  projectId: string;
+  flowIds: string[];
+}) {
+  const {run, busy} = useWorkspace();
+  const [selected, setSelected] = useState(flowIds[0] ?? ''),
+    [flow, setFlow] = useState<NetworkFlow>(),
+    [draft, setDraft] = useState<TrafficDraft>(),
+    [text, setText] = useState(''),
+    [check, setCheck] = useState<DraftCheck>(),
+    [activation, setActivation] = useState<DraftActivation>(),
+    [title, setTitle] = useState('从流量创建的场景'),
+    [query, setQuery] = useState(''),
+    [readError, setReadError] = useState('');
+  const epoch = useRef(0);
+  useEffect(() => {
+    epoch.current++;
+    setSelected(flowIds[0] ?? '');
+    setFlow(undefined);
+    setDraft(undefined);
+    setText('');
+    setCheck(undefined);
+    setActivation(undefined);
+  }, [runId, flowIds.join('|')]);
+  useEffect(() => {
+    const generation = ++epoch.current;
+    setFlow(undefined);
+    setDraft(undefined);
+    setCheck(undefined);
+    setActivation(undefined);
+    if (selected) {
+      setReadError('');
+      void call<NetworkFlow>('traffic.flow', {runId, flowId: selected})
+        .then((value) => {
+          if (generation === epoch.current) setFlow(value);
+        })
+        .catch((cause) => {
+          if (generation === epoch.current)
+            setReadError(cause instanceof Error ? cause.message : String(cause));
+        });
+    }
+    return () => {
+      epoch.current++;
+    };
+  }, [runId, selected]);
+  const dirty = Boolean(draft && text !== JSON.stringify(draft.rule, null, 2));
+  const create = () =>
+    run('生成 Draft', async () => {
+      const value = await call<TrafficDraft>('traffic.draft', {runId, flowId: selected, projectId});
+      setDraft(value);
+      setText(JSON.stringify(value.rule, null, 2));
+      setCheck(undefined);
+      return value;
+    });
+  const save = async () => {
+    if (!draft) throw new Error('请先生成 Draft');
+    if (!dirty) return draft;
+    const value = await call<TrafficDraft>('traffic.draft.update', {id: draft.id, rule: JSON.parse(text)});
+    setDraft(value);
+    setText(JSON.stringify(value.rule, null, 2));
+    setCheck(undefined);
+    setActivation(undefined);
+    return value;
+  };
+  const validate = () =>
+    run('保存并校验规则', async () => {
+      const saved = await save();
+      const value = await call<DraftCheck>('traffic.dry-run', {id: saved.id});
+      setCheck(value);
+      return value;
+    });
+  const publish = () =>
+    run('保存为场景', async () => {
+      if (!draft || dirty || check?.status !== 'passed' || check.draftId !== draft.id)
+        throw new Error('请先校验当前 Draft 版本');
+      const value = await call<DraftActivation>('traffic.activate', {id: draft.id, name: title});
+      setActivation(value);
+      return value;
+    });
+  if (!flowIds.length) return null;
+  return (
+    <section className="flow-rule-studio">
+      <header className="panel-heading">
+        <div>
+          <h3>从 Flow 创建规则</h3>
+          <p>保存 Draft、检查规则格式，再生成可选场景。</p>
+        </div>
+      </header>
+      <div className="flow-rule-layout">
+        <aside>
+          <label>
+            查找 Flow
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Flow ID" />
+          </label>
+          <div className="record-list">
+            {flowIds
+              .filter((id) => !query || id.includes(query))
+              .slice(0, 100)
+              .map((id) => (
+                <button
+                  key={id}
+                  disabled={Boolean(busy)}
+                  className={id === selected ? 'selected' : ''}
+                  onClick={() => setSelected(id)}
+                >
+                  <code>{id}</code>
+                </button>
+              ))}
+          </div>
+          <small>共 {flowIds.length} 个 Flow，每次最多显示 100 个。</small>
+        </aside>
+        <div className="flow-rule-editor">
+          {readError && (
+            <div className="error" role="alert">
+              {readError}
+            </div>
+          )}
+          {flow ? <Details title="原始 Flow" value={flow} /> : <Empty title="正在读取 Flow" />}
+          {!draft ? (
+            <button className="primary" disabled={Boolean(busy) || !flow} onClick={() => void create()}>
+              生成 Draft Rule
+            </button>
+          ) : (
+            <>
+              <label>
+                场景名称
+                <input value={title} onChange={(event) => setTitle(event.target.value)} />
+              </label>
+              <textarea
+                className="code-editor"
+                aria-label="Draft Rule JSON"
+                value={text}
+                disabled={Boolean(busy)}
+                onChange={(event) => {
+                  setText(event.target.value);
+                  setCheck(undefined);
+                  setActivation(undefined);
+                }}
+                spellCheck={false}
+              />
+              <div className="inline-actions">
+                <button
+                  className="secondary"
+                  disabled={Boolean(busy) || !dirty}
+                  onClick={() => void run('保存 Draft 新版本', save)}
+                >
+                  保存新版本
+                </button>
+                <button className="secondary" disabled={Boolean(busy)} onClick={() => void validate()}>
+                  保存并校验格式
+                </button>
+                <button
+                  className="primary"
+                  disabled={
+                    Boolean(busy) ||
+                    dirty ||
+                    check?.status !== 'passed' ||
+                    check.draftId !== draft.id ||
+                    !title.trim()
+                  }
+                  onClick={() => void publish()}
+                >
+                  保存为场景
+                </button>
+              </div>
+              {check && (
+                <div className={check.status === 'passed' ? 'success' : 'warning'}>
+                  规则格式：{check.status === 'passed' ? '通过' : '未通过'}
+                  {check.losses.length ? ' · ' + check.losses.join('；') : ''}
+                  <p>该检查不包含原生协议 Schema 准入，运行前仍会单独校验。</p>
+                </div>
+              )}
+              {activation && (
+                <p className="success">已保存场景 {activation.scenario.id}。尚未应用到常驻代理。</p>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </section>
+  );
 }
