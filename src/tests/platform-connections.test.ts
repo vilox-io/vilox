@@ -12,7 +12,7 @@ import {harmonyShell} from '../../packages/device/dist/harmony-transport.js';
 import {harmonyWindowContext} from '../../packages/device/dist/harmony-cli-control.js';
 import {HarmonyDriver} from '../../packages/device/dist/harmony.js';
 import {HarmonyScreenSource} from '../../packages/device/dist/harmony-screen.js';
-import {encodePng} from '@vilox/device/integration';
+import {encodePng,ObservationSchema} from '@vilox/device/integration';
 import {Store} from '../store.js';
 import {recoverDevice} from '../recovery.js';
 import {createHash} from 'node:crypto';
@@ -35,6 +35,18 @@ test('Harmony action revalidation preserves the complete observation projection 
  const raw={attributes:{bounds:'[0,0][100,200]',type:'Screen'},children:[window]};let fullCaptures=0,clicks=0;
  const driver=new HarmonyDriver({id:'harmony-projection',platform:'harmony',kind:'physical',status:'device',name:'Fixture'},()=>({source:'harmony-uitest-cli',ready:async()=>{},tree:async options=>{if(options?.unfiltered){fullCaptures++;return[window];}return raw;},screenshot:async()=>{throw Error('No pixels required');},click:async()=>{clicks++;},doubleClick:async()=>{},longClick:async()=>{},swipe:async()=>{},back:async()=>{},inputText:async()=>{},close:async()=>{}}));
  try{for(const completeTree of [true,false]){const observation=await driver.observe({screenshot:false,completeTree}),target=observation.elements.find(e=>e.resourceId==='go')!,before=fullCaptures;await driver.act({type:'tap',elementId:target.id,observationId:observation.id},observation);assert.equal(fullCaptures-before,completeTree?1:0);}assert.equal(clicks,2);}finally{await driver.close();}
+});
+
+test('Harmony combined native-tree and screen capture serializes measured rotation and rejects a changed native window',async()=>{
+ const previous=process.env.VILOX_HARMONY_SCREEN_RUNNER;delete process.env.VILOX_HARMONY_SCREEN_RUNNER;
+ const window={attributes:{bounds:'[0,0][32,64]',type:'WindowScene',bundleName:'dev.vilox.fixture',hashcode:'window',focused:'true',displayId:0}},raw={attributes:{bounds:'[0,0][32,64]',type:'Screen'},children:[window]},png=encodePng(32,64,Buffer.alloc(32*64*4,255));
+ let reads=0,orientation=0,change=false,clock=0;const monotonic=mock.method(performance,'now',()=>clock);
+ const context=async()=>{clock+=10;return{appId:'dev.vilox.fixture',windowId:7,displayId:0,pid:123,width:32,height:64,orientation:change&&++reads>1?1:orientation};};
+ const driver=new HarmonyDriver({id:'harmony-screen-tree',platform:'harmony',kind:'physical',status:'device',name:'Fixture'},()=>({source:'harmony-uitest-cli',ready:async()=>{},context,tree:async options=>{clock+=5;return options?.unfiltered?[window]:raw;},screenshot:async()=>{clock+=2;return png;},click:async()=>{},doubleClick:async()=>{},longClick:async()=>{},swipe:async()=>{},back:async()=>{},inputText:async()=>{},close:async()=>{}}));
+ try{
+  for(orientation of [0,1,2,3]){const frame=await driver.observe({request:{tree:{scope:'app',completeness:'complete'},image:'screen'}});assert.equal(ObservationSchema.parse(JSON.parse(JSON.stringify(frame))).rotationSource,'harmony-window-orientation');assert.equal(frame.rotation,orientation);assert.equal(frame.treeComplete,true);assert.equal(frame.coverage?.satisfied,true);assert.equal(['contextMs','treeMs','screenshotMs','consistencyTreeMs','consistencyContextMs'].reduce((sum,key)=>sum+frame.timings![key]!,0),frame.timings!.totalMs,'Native context and tree time must not be counted twice');}
+  change=true;orientation=0;await assert.rejects(driver.observe({request:{tree:{scope:'app',completeness:'complete'},image:'screen'}}),/window changed/);
+ }finally{await driver.close();monotonic.mock.restore();if(previous===undefined)delete process.env.VILOX_HARMONY_SCREEN_RUNNER;else process.env.VILOX_HARMONY_SCREEN_RUNNER=previous;}
 });
 
 test('Harmony 6.1 physical window metadata retains exact focus, geometry and transform guards',()=>{

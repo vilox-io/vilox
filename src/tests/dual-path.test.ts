@@ -88,11 +88,16 @@ test('a timed-out native locating read settles before any independent screenshot
  assert.ok(value.events.some(event=>event.type==='native_locating_read_settled'));
 });
 
-test('native locating expiry during evidence persistence settles one immutable observation write',async()=>{
- const driver=new DualDriver('missing'),value=await run(driver,dualTap,{persistDelayMs:40});
- assert.equal(value.result.verdict,'passed');assert.equal(value.calls,1);assert.equal(driver.actions.length,1);
- const observations=value.events.filter(event=>event.type==='observation').map(event=>(event.data as any).id);
- assert.equal(new Set(observations).size,observations.length);assert.ok(value.events.some(event=>event.type==='native_locating_read_settled'));
+test('native locating expiry during evidence persistence settles one immutable observation write',async t=>{
+ // Keep fixture setup and route-journal I/O from consuming the locating window.
+ // Real abort timers still expire the 20 ms native read during the 40 ms write.
+ const wall=Date.now(),monotonic=performance.now(),wallClock=t.mock.method(Date,'now',()=>wall),elapsed=t.mock.method(performance,'now',()=>monotonic);
+ try{
+  const driver=new DualDriver('missing'),value=await run(driver,dualTap,{persistDelayMs:40});
+  assert.equal(value.result.verdict,'passed',JSON.stringify(value.result));assert.equal(value.calls,1);assert.equal(driver.actions.length,1);assert.ok(driver.nativeReads>0);
+  const observations=value.events.filter(event=>event.type==='observation').map(event=>(event.data as any).id);
+  assert.equal(new Set(observations).size,observations.length);assert.ok(value.events.some(event=>event.type==='native_locating_read_settled'));
+ }finally{wallClock.mock.restore();elapsed.mock.restore();}
 });
 
 test('native ambiguity is not converted into a visual selection',async()=>{

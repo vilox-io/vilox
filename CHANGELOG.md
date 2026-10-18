@@ -4,6 +4,9 @@ All notable changes to Vilox are documented here.
 
 ## 1.9.0
 
+- Separate Inspector sessions, preview, observation/OCR, commands, recordings and connection recovery. Separate plan, Mock admission, run preparation, single-run, batch, suite, exploration and replay orchestration, with narrow shared-owner dependencies and named run options.
+- Preserve native rotation provenance through strict observation-session serialization, remove unconsumed Harmony tree metadata from public observations, and verify the native window around combined Harmony tree/screen capture.
+
 - Split Service operations into catalog, execution, inspection, capture, device, history and report domains while preserving native ownership and cleanup contracts.
 - Rebuild the Mac Studio around typed workflow pages, shared workspace state, searchable paged history and one consistent visual system.
 - Save edited Scenarios and traffic drafts as immutable revisions and require validation of the exact draft before saving its Scenario.

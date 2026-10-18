@@ -4,8 +4,7 @@ import {z} from 'zod';
 import {hostname} from 'node:os';
 import {processExited} from '@vilox/device/integration';
 import type {ServiceContext} from './context.js';
-import type {BatchResult} from './contracts.js';
-import type {SuiteExecutionResult} from './execution.js';
+import type {BatchResult, SuiteExecutionResult} from './contracts.js';
 
 const SuiteOwnerSchema = z
   .object({

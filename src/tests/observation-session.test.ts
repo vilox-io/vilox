@@ -45,6 +45,16 @@ test('identical pixels never allow a later session to reuse a previous capture o
  assert.notEqual(first.id,second.id);assert.notEqual(first.observationId,second.observationId);assert.equal(first.imageHash,second.imageHash);assert.equal(f.reads(),2);assert.equal(f.calls(),4);
  second.observation.appId='changed';assert.equal(first.observation.appId,'test.app');
 });
+test('native rotation provenance survives strict observation-session serialization and rejects another platform source',async()=>{
+ for(const platform of ['ios','harmony'] as const){
+  const f=fixture({...device,platform}),read=f.ports.observe,source=platform==='ios'?'ios-xctest-orientation':'harmony-window-orientation';
+  f.ports.observe=async input=>({...await read(input),rotationSource:source});
+  const value=await observeSession({request:{image:'screen'},screenText:[config]},f.ports),wire=JSON.parse(JSON.stringify(value));
+  assert.equal(ObservationSessionResultSchema.parse(wire).observation.rotationSource,source);
+  for(const invalid of [{rotationSource:'unmeasured'},{rotationSource:source,rotation:undefined},{rotationSource:source,rotation:0.25}])assert.equal(ObservationSchema.safeParse({...value.observation,...invalid}).success,false);
+  wire.observation.rotationSource=platform==='ios'?'harmony-window-orientation':'ios-xctest-orientation';assert.equal(ObservationSessionResultSchema.safeParse(wire).success,false);
+ }
+});
 test('native-only sessions support other platforms without pretending OCR is available',async()=>{
  for(const platform of ['ios','harmony'] as const){const f=fixture({...device,platform}),value=await observeSession({request:{tree:{scope:'app',completeness:'complete'},image:'none'}},f.ports);assert.equal(value.platform,platform);assert.equal(value.screenText.length,0);assert.equal(f.calls(),0);assert.equal(value.imageHash,undefined);}
 });

@@ -1,4 +1,4 @@
-import {type TestReport} from '@vilox/wright';
+import {type TestReport, type executeSuite} from '@vilox/wright';
 import {z} from 'zod';
 import {ProjectInputSchema} from '@vilox/wright/project';
 export const RecordingRunInputSchema = z
@@ -48,3 +48,5 @@ export const RecordingSchema = z
   })
   .strict();
 export type Recording = z.infer<typeof RecordingSchema>;
+
+export type SuiteExecutionResult = Awaited<ReturnType<typeof executeSuite>> & {id: string};
