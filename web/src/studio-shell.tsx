@@ -10,7 +10,6 @@ export function StudioShell({children}: {children: ReactNode}) {
       navigate,
       project,
       projects,
-      invalidProjects,
       chooseProject,
       data,
       devices,
@@ -103,11 +102,6 @@ export function StudioShell({children}: {children: ReactNode}) {
                 {item.name} · {platformLabel[item.platform]}
               </option>
             ))}
-            {invalidProjects.map((item) => (
-              <option key={'invalid-project-' + item.index} value={item.id ?? ''} disabled>
-                {item.name ?? item.id ?? '无名称项目'} · 配置需要更新
-              </option>
-            ))}
           </select>
         </label>
         <nav aria-label="主导航" className="studio-nav">
@@ -191,36 +185,6 @@ export function StudioShell({children}: {children: ReactNode}) {
         </div>
         <main className="studio-page">
           <p className="page-description">{meta.description}</p>
-          {invalidProjects.length > 0 && (
-            <div className="warning" role="status">
-              <strong>{invalidProjects.length} 个历史项目需要更新配置</strong>
-              <p>
-                以下项目暂不可选择，有效项目和设备可继续使用。历史记录保持原样，请核对列出的字段后更新配置。
-              </p>
-              <details>
-                <summary>查看项目与字段</summary>
-                <ul>
-                  {invalidProjects.map((item) => (
-                    <li key={item.index}>
-                      <strong>{item.name ?? item.id ?? `第 ${item.index + 1} 条项目记录`}</strong>
-                      {item.id && (
-                        <>
-                          {' '}· <code>{item.id}</code>
-                        </>
-                      )}
-                      <ul>
-                        {item.problems.map((problem, index) => (
-                          <li key={index}>
-                            <code>{problem.field}</code>：{problem.message}
-                          </li>
-                        ))}
-                      </ul>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            </div>
-          )}
           {workspace.storageError && (
             <div className="warning" role="alert">
               {workspace.storageError}

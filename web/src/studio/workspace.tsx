@@ -4,7 +4,7 @@ import {call} from '../api';
 import {initialProject, isStudioTab, type StudioTab} from '../studio-model';
 import {usePreferences} from './preferences';
 import {createStudioRefresh} from '../../../src/studio-refresh';
-import {studioProjects, type StudioProjectIssue} from '../../../src/studio-projects';
+import {studioProjects} from '../../../src/studio-projects';
 import type {Device, ProjectInput, Workspace} from './contracts';
 
 export interface TaskFeedback {
@@ -32,7 +32,6 @@ function useWorkspaceState() {
   const [data, setData] = useState<Workspace>();
   const [devices, setDevices] = useState<Device[]>([]);
   const [projects, setProjects] = useState<ProjectInput[]>([]);
-  const [invalidProjects, setInvalidProjects] = useState<StudioProjectIssue[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [project, setProject] = useState<ProjectInput>(initialProject);
   const [projectSelection, setProjectSelection] = useState(0);
@@ -56,7 +55,7 @@ function useWorkspaceState() {
         call<Device[]>('devices'),
         call<unknown>('project.list')
       ]);
-      return {devices: inventoryDevices, ...studioProjects(inventoryProjects)};
+      return {devices: inventoryDevices, projects: studioProjects(inventoryProjects)};
     },
     overview: (overview) => {
       setData(overview);
@@ -65,7 +64,6 @@ function useWorkspaceState() {
     inventory: (inventory) => {
       setDevices(inventory.devices);
       setProjects(inventory.projects);
-      setInvalidProjects(inventory.invalidProjects);
       setProjectsLoaded(true);
     },
     failed: () => setConnection('error')
@@ -185,7 +183,6 @@ function useWorkspaceState() {
     data,
     devices,
     projects,
-    invalidProjects,
     project,
     projectSelection,
     setProject,
