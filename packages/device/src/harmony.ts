@@ -52,7 +52,7 @@ export function harmonyTree(raw:any,unfiltered?:unknown){
   if(displays.size!==1||displays.has(undefined))throw new ObservationUnavailableError('UiTest full scope spans unknown or multiple displays');
   unfiltered.forEach(n=>visit(n));
  }else visit(raw);
- return{elements,treeComplete:unfiltered!==undefined&&complete,reportedTreeComplete:complete,width:geometry[2],height:geometry[3],appId:apps[0]!};
+ return{elements,treeComplete:unfiltered!==undefined&&complete,width:geometry[2],height:geometry[3],appId:apps[0]!};
 }
 function treeSignature(tree:ReturnType<typeof harmonyTree>){return JSON.stringify({appId:tree.appId,width:tree.width,height:tree.height,elements:tree.elements.filter(element=>element.packageName===tree.appId)});}
 export function harmonyEntry(output:string,appId:string){
@@ -129,8 +129,10 @@ export class HarmonyDriver implements Driver {
  private async captureObservation(options:ObservationOptions={}):Promise<Observation>{
   if(options.tree===false&&(options.request?.image==='screen'||options.screenshot===false))return this.captureScreen(options.screenshot!==false);
   const started=performance.now(),timings:Record<string,number>={},semantic=options.tree!==false;
+  const contextStarted=performance.now(),screenContext=options.request?.image==='screen'&&this.control.context?await this.control.context():undefined;
+  if(screenContext)timings.contextMs=performance.now()-contextStarted;
   const complete=semantic&&options.completeTree===true;
-  let tree=await this.readTree(complete);timings.treeMs=performance.now()-started;
+  const treeStarted=performance.now();let tree=await this.readTree(complete);timings.treeMs=performance.now()-treeStarted;
   let png:Buffer|undefined;const warnings:string[]=[];
   if(options.screenshot!==false){
    const t=performance.now();
@@ -149,8 +151,14 @@ export class HarmonyDriver implements Driver {
    }
    tree=next;
   }
+  let rotation:Pick<Observation,'rotation'|'rotationSource'>={};
+  if(screenContext){
+   const contextStarted=performance.now(),after=await this.control.context!();timings.consistencyContextMs=performance.now()-contextStarted;
+   if(JSON.stringify(screenContext)!==JSON.stringify(after)||after.appId!==tree.appId)throw new ObservationUnavailableError('Harmony foreground window changed during native tree and screen capture');
+   if(Number.isInteger(after.orientation)&&after.orientation>=0&&after.orientation<=3)rotation={rotation:after.orientation,rotationSource:'harmony-window-orientation'};
+  }
   timings.totalMs=performance.now()-started;
-  return{...tree,elements:semantic?tree.elements:[],treeComplete:semantic&&tree.treeComplete===true,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:semantic?JSON.stringify({elements:tree.elements}):'',treeFormat:'json',treeSource:this.control.source,treeScope:semantic?complete?'all-unfiltered-windows':'visible-merged-windows':'screenshot-only',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
+  return{...tree,...rotation,elements:semantic?tree.elements:[],treeComplete:semantic&&tree.treeComplete===true,id:id('obs'),deviceId:this.device.id,at:new Date().toISOString(),captureStartedAt:new Date(Date.now()-timings.totalMs).toISOString(),captureEndedAt:new Date().toISOString(),tree:semantic?JSON.stringify({elements:tree.elements}):'',treeFormat:'json',treeSource:this.control.source,treeScope:semantic?complete?'all-unfiltered-windows':'visible-merged-windows':'screenshot-only',visibilityModel:'per-node',screenshot:png?.toString('base64'),screenshotWidth:png?.readUInt32BE(16),screenshotHeight:png?.readUInt32BE(20),warnings,timings};
  }
  private async captureScreen(image=true):Promise<Observation>{
   if(!this.control.context)throw new UnsupportedDeviceOperation('Harmony independent screen context is unsupported by this control');
