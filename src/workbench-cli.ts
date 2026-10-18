@@ -36,7 +36,7 @@ ${applicationOperations.map(operation=>`  vilox device ${operation.cli}${operati
   vilox project [PROJECT_ID] [--file PROJECT.json]
   vilox suites [SUITE_ID]
   vilox recording [RECORDING_ID] [--output NEW_TEST.vilox.ts]
-  vilox recording run RECORDING_ID --device DEVICE_ID --file PROJECT.json
+  vilox recording run RECORDING_ID --device DEVICE_ID --file PROJECT.json [--restart]
   vilox doctor [--device ID] [--platform android|ios|harmony] [--timeout MS] [--home PATH]
   vilox network address [--port N] [--interface NAME]
   vilox setup ios --device UDID --team TEAM_ID [--bundle-id ID] [--provision]
@@ -236,7 +236,7 @@ export async function main(argv: string[]) {
     if(command==='project'){print(await service.call(values.file?'project.save':positionals[1]?'project.get':'project.list',values.file?parseExactJSON(await readFile(path.resolve(values.file),'utf8')):positionals[1]?{id:positionals[1]}:{}));return;}
     if(command==='suites'){print(await service.call(positionals[1]?'suite.get':'suite.list',positionals[1]?{id:positionals[1]}:{}));return;}
     if(command==='recording'){
-      if(positionals[1]==='run'){if(!positionals[2]||!values.device||!values.file)throw Error('recording run requires RECORDING_ID, --device and --file PROJECT.json');const result:any=await service.call('recording.run',{id:positionals[2],deviceId:values.device,project:parseExactJSON(await readFile(path.resolve(values.file),'utf8'))});print(result);process.exitCode=result.report.exitCode;return;}
+      if(positionals[1]==='run'){if(!positionals[2]||!values.device||!values.file)throw Error('recording run requires RECORDING_ID, --device and --file PROJECT.json');const result:any=await service.call('recording.run',{id:positionals[2],deviceId:values.device,project:parseExactJSON(await readFile(path.resolve(values.file),'utf8')),restartApp:values.restart});print(result);process.exitCode=result.report.exitCode;return;}
       const recording:any=await service.call(positionals[1]?'recording.get':'recording.list',positionals[1]?{id:positionals[1]}:{});
       if(values.output){if(!positionals[1])throw Error('recording export requires RECORDING_ID');await writeFile(path.resolve(values.output),recording.generatedCode,{flag:'wx',mode:0o600});print({file:path.resolve(values.output),recordingId:recording.id});}else print(recording);return;
     }

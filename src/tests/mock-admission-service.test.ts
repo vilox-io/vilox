@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
-import {ProjectSchema,TestPlanner,TestRequestSchema,WrightCorePolicy,RuleSchema,createScenario,MockAdmissionResultSchema,digest,toProjectInput,type MockAdmissionResult,type RunSpec,type RunAttempt,type TestPlan} from '@vilox/wright';
+import {ProjectSchema,TestPlanner,TestRequestSchema,WrightCorePolicy,RuleSchema,createScenario,MockAdmissionResultSchema,digest,toProjectInput,type MockAdmissionResult,type RunSpec,type RunAttempt} from '@vilox/wright';
 import type {NativeSpawn,Driver} from '@vilox/device/integration';
 import {Store} from '../store.js';
 import {Service} from '../service.js';

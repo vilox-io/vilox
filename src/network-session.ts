@@ -1,4 +1,4 @@
-import {randomBytes,createHash} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {hostname} from 'node:os';
 import {localMachineIdentity} from './local-machine.js';
 import {processExited} from '@vilox/device/integration';

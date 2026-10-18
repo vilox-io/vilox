@@ -24,7 +24,8 @@ export async function captureTimeline(driver:Driver,options:TimelineCaptureOptio
       while(performance.now()<due)await pause(Math.ceil(due-performance.now()),undefined,{signal});
       signal.throwIfAborted();
       const remaining=options.deadline-Date.now();if(remaining<=0)throw new ActionRejectedError('Temporal observation deadline reached');
-      const afterSequence=Math.max(frame.sequence,source.latest()?.sequence??0);
+      // A frame received between sample slots is still new to this timeline.
+      const afterSequence=frame.sequence;
       frame=await source.next({afterSequence,timeoutMs:Math.min(5000,remaining),signal});
       if(frame.sequence<=frames.at(-1)!.sequence||!Number.isFinite(Date.parse(frame.receivedAt)))throw new ActionRejectedError('Frame source did not return a fresh sequenced frame');
       frames.push(frame);bytes+=frame.bytes.length;if(bytes>8*1024*1024)throw new ActionRejectedError('Temporal observation exceeds the 8 MiB model evidence budget');

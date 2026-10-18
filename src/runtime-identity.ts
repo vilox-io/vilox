@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {readFile,readdir,lstat} from 'node:fs/promises';
+import {readFile,readdir,lstat,stat} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
@@ -14,14 +14,37 @@ import {nativeAssetsIdentity,nativeAssetsRoot} from '@vilox/device/integration';
 // participate in the client/server runtime pin.
 const SOURCE=/\.(?:js|mjs|cjs)$/;
 const RUNTIME_FILE=/(?:\.(?:js|mjs|cjs|node|wasm|dylib|so|dll)$|^package\.json$|^vilox-helper\.json$)/;
+/** Ambient optional packages do not belong to a Core installation. Declared
+ * profiles may still use npm's normal hoisted dependency resolution. */
+async function profileInstallation(dist:string):Promise<{directories:Record<string,string>;lookups:string[]}>{
+ let manifest:{viloxProfiles?:Record<string,unknown>};
+ try{manifest=JSON.parse(await readFile(path.resolve(dist,'..','package.json'),'utf8'));}
+ catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return{directories:{},lookups:[]};throw error;}
+ if(!Object.hasOwn(manifest.viloxProfiles??{},'bilibili'))return{directories:{},lookups:[]};
+ // Also pin absent lookup candidates: a new or nearer package must invalidate
+ // the original owner even when Node retains its earlier resolution result.
+ const lookups:string[]=[];
+ for(let ancestor=path.dirname(fileURLToPath(import.meta.url));;){
+  const candidate=path.join(ancestor,'node_modules/@vilox/profile-bilibili');lookups.push(candidate);
+  try{if((await stat(candidate)).isDirectory())break;}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+  const parent=path.dirname(ancestor);if(parent===ancestor)break;ancestor=parent;
+ }
+ try{return{directories:{profileBilibili:path.dirname(fileURLToPath(import.meta.resolve('@vilox/profile-bilibili')))},lookups};}
+ catch(error){if((error as NodeJS.ErrnoException).code==='ERR_MODULE_NOT_FOUND'&&(error as Error).message.startsWith("Cannot find package '@vilox/profile-bilibili'"))return{directories:{},lookups};throw error;}
+}
+const PROFILE_LOOKUP='profile-lookup:';
+async function profileLookupStamp(file:string){
+ const stamp=async(follow:boolean)=>{try{const info=follow?await stat(file,{bigint:true}):await lstat(file,{bigint:true});return[info.dev,info.ino,info.size,info.mtimeNs,info.ctimeNs,info.mode].join(':');}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return'MISSING';throw error;}};
+ return await stamp(false)+'|'+await stamp(true);
+}
 export async function runtimeIdentity(dist=path.dirname(fileURLToPath(import.meta.url)),nativeFiles?:Record<string,string>,packageDirectories?:Record<string,string>){
  const shippedAssets=nativeFiles===undefined?await nativeAssetsIdentity():undefined;
  const selectedNativeFiles=nativeFiles??{network:networkBinary(dist),helper:helperApk()};
  const directories:Record<string,string>=packageDirectories??{
   device:path.dirname(fileURLToPath(import.meta.resolve('@vilox/device'))),
   wright:path.dirname(fileURLToPath(import.meta.resolve('@vilox/wright'))),
+  ...(await profileInstallation(dist)).directories,
  };
- if(!packageDirectories)try{directories.profileBilibili=path.dirname(fileURLToPath(import.meta.resolve('@vilox/profile-bilibili')));}catch{}
  const hash=createHash('sha256');
  async function walk(directory:string,pattern:RegExp,relative=''){
   let entries;
@@ -86,9 +109,21 @@ export class RuntimeInstallGuard {
    if(info.isDirectory())for(const entry of (await readdir(file)).sort()){if(entry==='tests')continue;await visit(path.join(file,entry));}
   };
   for(const directory of [dist,path.resolve(dist,'..','web-dist'),path.resolve(dist,'..','package.json'),path.dirname(fileURLToPath(import.meta.resolve('@vilox/device'))),path.dirname(fileURLToPath(import.meta.resolve('@vilox/wright'))),networkBinary(dist),helperApk(),nativeAssetsRoot()])await visit(directory);
-  for(const name of ['@vilox/device','@vilox/wright','@vilox/profile-bilibili'])try{const dir=path.dirname(fileURLToPath(import.meta.resolve(name)));await visit(dir);await visit(path.resolve(dir,'..','package.json'));}catch(error:any){if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;}
+  for(const name of ['@vilox/device','@vilox/wright'])try{const dir=path.dirname(fileURLToPath(import.meta.resolve(name)));await visit(dir);await visit(path.resolve(dir,'..','package.json'));}catch(error:any){if(error.code!=='ERR_MODULE_NOT_FOUND')throw error;}
+  const profile=await profileInstallation(dist);
+  for(const dir of Object.values(profile.directories)){await visit(dir);await visit(path.resolve(dir,'..','package.json'));}
+  const lookup=async(file:string)=>{
+   if(file.includes('.asar'+path.sep)){await visit(file);return;}
+   result.set(PROFILE_LOOKUP+file,await profileLookupStamp(file));
+  };
+  for(const candidate of profile.lookups){await lookup(candidate);await lookup(path.join(candidate,'package.json'));}
   return result;
  }
  static async capture(){const guard=new RuntimeInstallGuard(await this.inventory()),identity=await runtimeIdentity();await guard.assert();return{guard,identity};}
- async assert(){const current=await RuntimeInstallGuard.inventory();if(current.size!==this.inventory.size||[...current].some(([name,stamp])=>this.inventory.get(name)!==stamp))throw Object.assign(new Error('Vilox runtime installation changed; reconnect the owning Service before execution'),{code:'RUNTIME_CHANGED'});}
+ async assert(){
+  const changed=()=>Object.assign(new Error('Vilox runtime installation changed; reconnect the owning Service before execution'),{code:'RUNTIME_CHANGED'});
+  // Detect lookup changes before a cached resolver can report a stale entry error.
+  for(const [name,stamp] of this.inventory)if(name.startsWith(PROFILE_LOOKUP)&&await profileLookupStamp(name.slice(PROFILE_LOOKUP.length))!==stamp)throw changed();
+  const current=await RuntimeInstallGuard.inventory();if(current.size!==this.inventory.size||[...current].some(([name,stamp])=>this.inventory.get(name)!==stamp))throw changed();
+ }
 }

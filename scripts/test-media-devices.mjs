@@ -4,17 +4,23 @@ import {Service} from '../dist/service.js';import {Store} from '../dist/store.js
 const exec=promisify(callback),{values}=parseArgs({options:{target:{type:'string',multiple:true},kind:{type:'string'},output:{type:'string'},long:{type:'boolean'}}});
 const targets=acceptanceTargets(values);
 const parent=path.resolve(values.output??'output/media-devices');await mkdir(parent,{recursive:true});const output=await mkdtemp(path.join(parent,'run-')),tests=path.join(output,'tests');await mkdir(tests);const store=new Store(path.join(output,'workspace'));
-const model={identity:{provider:'fixture',model:'frame-contract',policyVersion:'1'},plan:async()=>{throw Error('not used');},decide:async()=>{throw Error('not used');},queryTimeline:async input=>({frames:input.timeline.frames.length})};
+const model={identity:{provider:'fixture',model:'frame-contract',policyVersion:'1'},plan:async()=>{throw Error('not used');},decide:async()=>{throw Error('not used');},queryTimeline:async input=>({frames:input.timeline.frames.length,uniqueImages:new Set(input.timeline.frames.map(frame=>frame.imageHash)).size})};
 const service=new Service(store,{modelFactory:()=>model});await service.init();let running;
 try{
  assertReadyTargets(await service.call('devices'),targets);
  await writeFile(path.join(tests,'recording.vilox.mjs'),`import {test,expect} from '@vilox/wright';import {z} from 'zod';
-for(const round of [1,2])test('Recording and timeline coexist '+round,async({screen,device,agent})=>{
+for(const round of [1,2])test('Recording and timeline coexist '+round,async({screen,device,agent,vars})=>{
  await screen.getByTestId('vilox-counter').tap();await expect(screen.getByTestId('vilox-counter')).toHaveText('Tap count: 1');
- const window=await agent.watch('Count the supplied frames',z.object({frames:z.number()}),{durationMs:2200,intervalMs:500,maxFrames:3});await expect(window.frames).toBeGreaterThanOrEqual(2);
+ const android=(await device.observe()).deviceId===vars.androidDevice;
+ // A live native caret supplies observable changes for scrcpy's variable-rate source.
+ // Static waiting remains insufficient evidence; no cached image is relabelled.
+ if(android)await screen.getByTestId('vilox-input').tap();
+ const window=await agent.watch('Count the supplied native frames',z.object({frames:z.number(),uniqueImages:z.number()}),{durationMs:2200,intervalMs:500,maxFrames:3});await expect(window.frames).toBeGreaterThanOrEqual(2);if(android)await expect(window.uniqueImages).toBeGreaterThanOrEqual(2);
  await screen.getByTestId('vilox-counter').tap();await expect(screen.getByTestId('vilox-counter')).toHaveText('Tap count: 2');await device.wait(1200);
 });\n${values.long?`test('Android recording continues after the native 180 second segment',{platform:'android'},async({device,screen})=>{for(let index=0;index<19;index++)await device.wait(10000);await screen.getByTestId('vilox-counter').tap();await expect(screen.getByTestId('vilox-counter')).toHaveText('Tap count: 1');});`:''}\n`);
- const config=path.join(output,'vilox.config.mjs');await writeFile(config,'export default '+JSON.stringify({testDir:tests,workers:3,targets:targets.map(t=>({name:t.platform,project:{id:'media-'+t.platform,name:'Media '+t.platform,platform:t.platform,appId:'dev.vilox.demo'},device:{id:t.id,kind:t.kind},captureVideo:true})),reporters:['json'],outputDir:path.join(output,'results')})+';\n');
+ // Each round asserts counts from a fresh Demo; inherited scroll/focus/counter
+ // state would test an unrelated previous scenario instead of recording.
+ const config=path.join(output,'vilox.config.mjs');await writeFile(config,'export default '+JSON.stringify({testDir:tests,workers:3,variables:{androidDevice:targets.find(target=>target.platform==='android').id},targets:targets.map(t=>({name:t.platform,project:{id:'media-'+t.platform,name:'Media '+t.platform,platform:t.platform,appId:'dev.vilox.demo'},device:{id:t.id,kind:t.kind},restartApp:true,captureVideo:true})),reporters:['json'],outputDir:path.join(output,'results')})+';\n');
  const suite=await runConfig(service,config);await writeFile(path.join(output,'suite.json'),JSON.stringify(suite,null,2));console.log(suite.text);assert.equal(suite.report.status,'passed');
  const attempts=[...new Map(suite.report.tests.flatMap(t=>t.attempts).map(a=>[a.attemptId,a])).values()],media=[];
  for(const attempt of attempts){const clips=attempt.artifacts.filter(a=>a.path.endsWith('.mp4'));assert.ok(clips.length);if(values.long&&attempt.platform==='android')assert.ok(clips.length>=2);for(const clip of clips){const file=store.file(clip.path),data=JSON.parse((await exec('ffprobe',['-v','error','-count_frames','-show_streams','-show_format','-of','json',file],{timeout:30000,maxBuffer:1024*1024})).stdout),stream=data.streams.find(s=>s.codec_type==='video');assert.ok(Number(stream.nb_read_frames)>2);assert.ok(Number(data.format.duration)>2);assert.ok(stream.width>0&&stream.height>0);media.push({platform:attempt.platform,path:clip.path,frames:stream.nb_read_frames,duration:data.format.duration,width:stream.width,height:stream.height});}}

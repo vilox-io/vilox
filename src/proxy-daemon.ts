@@ -3,7 +3,6 @@ import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {randomBytes,createHash,X509Certificate} from 'node:crypto';
 import {readFile,writeFile,mkdir,rename,open,access} from 'node:fs/promises';
-import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {z} from 'zod';
 import {Store} from './store.js';

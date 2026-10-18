@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {DevicePool,FrameSourcePool,UnknownActionOutcomeError,DeviceBusyError,type Device,type Driver,type DeviceFrameSource,type Observation} from '@vilox/device/integration';
 import {FrameRecording} from '../../packages/device/dist/frame-recording.js';
-import {CaseExecutor,CaseSchema,CheckSchema,EvidenceCollector,ProjectSchema,RunSpecSchema,TestPlanSchema,ReportBuilder,VerdictEngine,WrightCorePolicy,RunCoordinator,testDefinitionHash,createScenario,RuleSchema,type ExplorationModel} from '@vilox/wright';
+import {CaseExecutor,CheckSchema,EvidenceCollector,ProjectSchema,RunSpecSchema,TestPlanSchema,ReportBuilder,VerdictEngine,WrightCorePolicy,RunCoordinator,testDefinitionHash,createScenario,RuleSchema,type ExplorationModel} from '@vilox/wright';
 import {Store} from '../store.js';
 import {Service} from '../service.js';
 import {NetworkWorker,type NetworkWorkerOptions} from '../network.js';

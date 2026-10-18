@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,mkdir,writeFile} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {collectObservation,encodePng,ActionRejectedError,type Driver,type ObservationOptions,type ScreenTextProvider,type ScreenTextResult} from '@vilox/device/integration';
 import type {Device,Observation,Action,Element} from '@vilox/device/protocol';
-import {ProjectSchema,RunSpecSchema,CaseSchema,CheckSchema,WrightCorePolicy,Screen,ScreenTextResultSchema,screenTextCapture,screenTextConfigHash,validateScreenTextResult,groundScreenText,modelObservation,boundedModelContext,test as authoredTest,collectDefinitions,executeDefinition,type TestRuntime,type WrightModel,type ScreenTextQuery} from '@vilox/wright';
+import {ProjectSchema,RunSpecSchema,CaseSchema,CheckSchema,WrightCorePolicy,Screen,screenTextCapture,screenTextConfigHash,validateScreenTextResult,groundScreenText,modelObservation,boundedModelContext,type TestRuntime,type WrightModel,type ScreenTextQuery} from '@vilox/wright';
 import {CaseExecutor,EvidenceCollector,VerdictEngine} from '../../packages/wright/dist/runtime.js';
 import {collectWorker,CodeWorker} from '../../packages/wright/dist/authoring/worker-client.js';
 import {Store} from '../store.js';
@@ -236,12 +236,13 @@ test('SDK wait includes final audit persistence and cannot return matched after 
 
 test('slow OCR artifact/completion/grounding persistence cannot return or issue a target after deadline, including wall rollback',async()=>{
  for(const phase of ['artifact','completion','grounding'] as const)await withExecutor(async f=>{
-  const originalNow=Date.now,blob=f.store.blob.bind(f.store),event=f.store.event.bind(f.store);let delayed=false;
-  const stall=async()=>{delayed=true;Date.now=()=>originalNow()-30000;await new Promise(resolve=>setTimeout(resolve,70));};
+  const originalNow=Date.now,blob=f.store.blob.bind(f.store),event=f.store.event.bind(f.store),end=originalNow()+1000,monotonicEnd=performance.now()+1000;let delayed=false;
+  // Reach the phase under test before consuming the original budget. A slow
+  // fixture startup must not turn this into an unrelated pre-expired request.
+  const stall=async()=>{delayed=true;Date.now=()=>originalNow()-30000;while(performance.now()<=monotonicEnd)await new Promise(resolve=>setTimeout(resolve,Math.max(1,Math.ceil(monotonicEnd-performance.now())+10)));};
   f.store.blob=async(owner,name,body)=>{if(phase==='artifact'&&name.startsWith('screen_text_'))await stall();return blob(owner,name,body);};
   f.store.event=async(owner,type,data)=>{if(type===(phase==='grounding'?'screen_text_grounding':phase==='completion'?'screen_text_completed':'no-event'))await stall();return event(owner,type,data);};
   try{
-    const end=originalNow()+40;
     if(phase==='grounding')await assert.rejects(f.executor.locateScreenTextForModel({config,query},end),/monotonic deadline/);
     else await assert.rejects(f.executor.readScreenTextForModel({config},end),/monotonic deadline/);
     assert.equal(delayed,true);assert.equal(f.driver.actions.length,0);assert.equal((f.executor as any).screenTextTargets.size,0);assert.ok(f.provider.deadlines[0]!<=end+1);

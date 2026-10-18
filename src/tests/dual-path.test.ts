@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {collectObservation,observationOptions,hasActionableImage,hasAlignedImage,encodePng,ActionRejectedError,type ObservationOptions,type Driver} from '@vilox/device/integration';
+import {collectObservation,observationOptions,hasActionableImage,hasAlignedImage,encodePng,type ObservationOptions,type Driver} from '@vilox/device/integration';
 import type {Action,Observation,Device} from '@vilox/device/protocol';
 import {ProjectSchema,RunSpecSchema,CaseSchema,WrightCorePolicy,modelObservation,type WrightModel} from '@vilox/wright';
 import {CaseExecutor,EvidenceCollector,VerdictEngine} from '../../packages/wright/dist/runtime.js';

@@ -5,10 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {
-  ProjectSchema,CheckSchema,CaseSchema,TestPlanSchema,RunSpecSchema,RunAttemptSchema,TestReportSchema,executeSuite,type SuiteHost,WrightCorePolicy,RunCoordinator,ExplorationCoordinator,
+  ProjectSchema,CheckSchema,TestPlanSchema,RunSpecSchema,RunAttemptSchema,TestReportSchema,executeSuite,type SuiteHost,WrightCorePolicy,RunCoordinator,ExplorationCoordinator,
   evaluate,evaluateSuite,boundedModelContext,summarizeModelUsage,reviseGoalPlan,recordSemanticReplay,verifySemanticReplay,
   modelObservation,test as viloxTest,collectDefinitions,executeDefinition,
-  type ArtifactStore,type RunEvent,type Observation,type Project,type StepAction,type WrightModel,type CodeExecutor,
+  type ArtifactStore,type RunEvent,type Observation,type StepAction,type WrightModel,type CodeExecutor,
 } from '@vilox/wright';
 import {ActionRejectedError,DeviceReservation,OwnedDeviceAcquisition,type Device,type Driver,type DeviceAllocator} from '@vilox/device/integration';
 import {SuiteLifecycle} from '../../packages/wright/dist/authoring/dsl.js';

@@ -7,7 +7,7 @@ import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import path from 'node:path';
 import os from 'node:os';
-import {LocalScreenTextProvider,ScreenTextError,ScreenTextConfigSchema,encodePng,type ScreenTextRequest,type NativeSpawn,type NativeProcessOwnership,type LocalScreenTextOptions,type ScreenTextProcessOwnership} from '@vilox/device/integration';
+import {LocalScreenTextProvider,ScreenTextError,ScreenTextConfigSchema,encodePng,type ScreenTextRequest,type NativeSpawn,type LocalScreenTextOptions,type ScreenTextProcessOwnership} from '@vilox/device/integration';
 const sha=(data:Buffer|string)=>createHash('sha256').update(data).digest('hex');
 const config={provider:'apple-vision' as const,languages:['en-US'],recognitionLevel:'accurate' as const,revision:3,languageCorrection:false,minimumTextHeight:0};
 const capture={deviceId:'offline-device',appId:'dev.vilox.demo',observationId:'offline-observation',captureStartedAt:'2026-10-14T13:16:18.749Z',captureEndedAt:'2026-10-14T13:16:19.163Z',imageSource:'device-screen' as const,logicalGeometry:{width:30,height:20},rotation:0 as const};

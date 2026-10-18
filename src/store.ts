@@ -79,6 +79,25 @@ export class Store{
     return{items,total,...(rows.length>options.limit&&last?{nextCursor:Buffer.from(JSON.stringify({kind,updatedAt:last.updated_at,key:last.key})).toString('base64url')}:{})};
   }
   async keys(kind:string):Promise<string[]>{return(this.db.prepare('SELECT key FROM records WHERE kind=? ORDER BY key').all(kind) as any[]).map(row=>String(row.key));}
+  /** Search only declared metadata, retaining bodies in SQLite and bounding each response. */
+  async searchPage(kind:string,fields:Readonly<Record<string,string>>,options:{query:string;projectId?:string;offset:number;limit:number}) {
+    const projections=Object.entries(fields).map(([name,field])=>{
+      if(!/^[A-Za-z][A-Za-z0-9_]*$/.test(name)||!/^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*$/.test(field))throw Error('Invalid history metadata field');
+      return `'${name}',CASE WHEN json_type(json,'$.${field}') IN ('text','integer','real','true','false','null') THEN json(json -> '$.${field}') ELSE NULL END`;
+    });
+    if(!Number.isInteger(options.offset)||options.offset<0||!Number.isInteger(options.limit)||options.limit<1||options.limit>100)throw Error('Invalid history search page');
+    const clauses=['kind=?'],parameters:(string|number)[]=[kind];
+    if(options.projectId){clauses.push("json_extract(json,'$.projectId')=?");parameters.push(options.projectId);}
+    if(options.query){
+      const searchable=Object.entries(fields).filter(([name])=>['name','title','appId','projectId','config'].includes(name)).map(([,field])=>`COALESCE(CAST(json_extract(json,'$.${field}') AS TEXT),'')`);
+      clauses.push('('+['key',...searchable].map(expression=>`instr(lower(${expression}),lower(?))>0`).join(' OR ')+')');
+      parameters.push(...Array.from({length:searchable.length+1},()=>options.query));
+    }
+    const where=clauses.join(' AND ');
+    const total=Number((this.db.prepare(`SELECT COUNT(*) AS total FROM records WHERE ${where}`).get(...parameters) as {total:number}).total);
+    const rows=this.db.prepare(`SELECT key,json_object(${projections.join(',')}) AS metadata FROM records WHERE ${where} ORDER BY updated_at DESC,key DESC LIMIT ? OFFSET ?`).all(...parameters,options.limit,options.offset) as {key:string;metadata:string}[];
+    return{total,items:rows.map(row=>({id:row.key,...Object.fromEntries(Object.entries(parseExactJSON(row.metadata) as Record<string,unknown>).filter(([,value])=>value!==null))})),...(options.offset+rows.length<total?{nextOffset:options.offset+rows.length}:{})};
+  }
   async delete(kind:string,key:string){
     if(!/^[a-zA-Z0-9_.-]+$/.test(key)||!/^[a-zA-Z0-9_./-]+$/.test(kind))throw Error('Invalid record identity');
     const existing=this.db.prepare('SELECT immutable FROM records WHERE kind=? AND key=?').get(kind,key) as any;

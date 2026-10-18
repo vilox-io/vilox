@@ -19,10 +19,10 @@ const projectInput={id:'journey',name:'Journey',platform:'android' as const,appI
 const explicitRequest=(projectId:string,appId='dev.vilox.demo')=>({projectId,title:'Foreground journey',goal:'Remain in the selected App',cases:[{id:'foreground',title:'Foreground',goal:'The selected App is visible',steps:[{id:'observe',title:'Observe',action:{type:'observe',screenshot:false,tree:true}}],checks:[{id:'app',kind:'foreground',description:'Selected App',target:appId,expected:appId}]}]});
 
 class JourneyDriver implements Driver{
-  sequence=0;actions=0;closed=0;done=false;failClose=false;screenSources=0;screenCloses=0;
+  sequence=0;actions=0;closed=0;done=false;failClose=false;screenSources=0;screenCloses=0;launches:boolean[]=[];
   constructor(readonly device:Device){}
   async appIdentity(appId:string){return{appId,contentIdentity:{algorithm:'sha256',scope:'installed-bundle',digest:'a'.repeat(64),files:1}};}
-  async launch(_appId:string,restart=true){if(restart)this.done=false;}
+  async launch(_appId:string,restart=true){this.launches.push(restart);if(restart)this.done=false;}
   async observe():Promise<Observation>{return{id:`observation_${++this.sequence}`,deviceId:this.device.id,appId:'dev.vilox.demo',at:new Date().toISOString(),width:200,height:300,tree:'{}',treeComplete:true,elements:[{id:'button',resourceId:'submit',text:this.done?'Done':'Submit',description:'Submit',className:'Button',role:'button',clickable:true,enabled:true,visible:true,bounds:[10,10,100,60]}]};}
   async act(action:Action){this.actions++;if(action.type==='tap')this.done=true;}
   async close(){this.closed++;if(this.failClose)throw Error('Fixture bridge unavailable');}
@@ -97,6 +97,23 @@ await test('Inspector recording survives closure and service restart, runs throu
     const trace=JSON.parse(await readFile(path.join(exported.directory,'trace.json'),'utf8'));assert.equal(trace.spec.projectSnapshot.appId,projectInput.appId);
     await reopened.close();store.close();reopened=undefined;
   }finally{if(reopened){await reopened.close();reopened.store.close();}await f.close();}
+});
+
+await test('recording replay preserves the explicit cold or current App launch policy through the native runner',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;
+ try{
+  const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId});
+  await f.service.call('inspector.act',{sessionId:started.sessionId,command:{type:'tap',elementId:'button'}});
+  await f.service.call('inspector.act',{sessionId:started.sessionId,command:{type:'expect_text',elementId:'button',text:'Done'}});
+  await f.service.call('inspector.close',{sessionId:started.sessionId});
+  for(const restartApp of [false,true]){
+   const result:any=await f.service.call('recording.run',{id:started.sessionId,deviceId:driver.device.id,project:projectInput,restartApp});
+   assert.equal(result.report.status,'passed',JSON.stringify(result));assert.equal(driver.launches.at(-1),restartApp);
+   const report=await f.store.get<TestReport>('test-reports',result.report.tests[0].attempts[0].reportId);
+   const attempt=await f.store.get<{specId:string}>('run-attempts',report.attemptId);
+   assert.equal((await f.store.get<RunSpec>('run-specs',attempt.specId)).restartApp,restartApp);
+  }
+ }finally{await f.close();}
 });
 
 await test('Inspector live screen reuses the owned cross-platform frame source, emits action cursors and clears pixels on pause',async()=>{
@@ -244,7 +261,7 @@ await test('Desktop pause clears Inspector fallback pixels immediately and rejec
  assert.equal(pixels.some(value=>value?.frame?.screenshot==='stale'),false);assert.deepEqual(requests.map(request=>request.action),['start','frame','pause','start']);
  scheduled.shift()!();await new Promise(resolve=>setImmediate(resolve));assert.equal(pixels.at(-1).frame.screenshot,'new');
  const semantics=withoutInspectorPixels({observation:{id:'snapshot',screenshot:'cached'},candidates:[]});assert.equal(semantics.observation.screenshot,undefined);assert.equal(semantics.observation.id,'snapshot');
- const main=await readFile(new URL('../../web/src/main.tsx',import.meta.url),'utf8');assert.doesNotMatch(main,/inspector\.observation\.screenshot/,'Inspector snapshots must never be a preview fallback');
+ const [page,hook]=await Promise.all([readFile(new URL('../../web/src/studio/pages/inspector.tsx',import.meta.url),'utf8'),readFile(new URL('../../web/src/studio/use-inspection.ts',import.meta.url),'utf8')]);assert.match(page,/frame\.frame\.screenshot/,'The live frame source is the preview consumer');assert.match(hook,/setInspector\(withoutInspectorPixels\(value\)\)/,'Semantic state drops cached pixels at its real ingestion boundary');for(const source of [page,hook])assert.doesNotMatch(source,/inspector\.observation\.screenshot/,'Inspector snapshots must never be a preview fallback');
  await preview.configure(undefined,false);
 });
 
@@ -265,7 +282,7 @@ await test('Desktop unified close drains an in-flight frame and slow source stop
   void preview.configure('inspector',false);finishBackend();assert.deepEqual(await closing,{closed:true});
   await preview.configure('inspector',true);await preview.configure(undefined,false);assert.deepEqual(requests,['start','frame','stop','backend-close']);assert.deepEqual(errors,[]);
   await assert.rejects(preview.closeSession('inspector',async()=>{}),/already closed/);
-  const main=await readFile(new URL('../../web/src/main.tsx',import.meta.url),'utf8');assert.match(main,/closeSession\(sessionId,\(\)=>call<any>\('inspector.close'/,'React closes the backend through the same production preview owner');
+  const hook=await readFile(new URL('../../web/src/studio/use-inspection.ts',import.meta.url),'utf8');assert.match(hook,/closeSession\(sessionId,\s*\(\)\s*=>\s*call<InspectorClose>\('inspector.close'/,'React closes the backend through the same production preview owner');
  }finally{finishFrame?.({sessionId:'inspector',streamId:'source',paused:false,stopped:true});finishStop?.();finishBackend?.();}
 });
 
@@ -324,11 +341,30 @@ await test('failed Inspector close retains its recording and exposes a real clea
   const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!;
   try{
     const started:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId,title:'Retained result'});
+    const origin=(await f.store.events(started.sessionId)).find(event=>event.type==='debug_started')!.data as {nativeSessionId:string;serviceOwner:{serviceId:string}};
     await f.service.call('inspector.act',{sessionId:started.sessionId,command:{type:'expect_visible',elementId:'button'}});
     driver.failClose=true;await assert.rejects(f.service.call('inspector.close',{sessionId:started.sessionId}),/cleanup|bridge/i);
     const pending=await f.service.state();assert.equal(pending.pendingCleanup[0]?.id,started.sessionId);assert.equal(pending.recordings[0]?.recordedSteps,1);assert.equal(f.releases(),0);
     driver.failClose=false;await f.service.call('cleanup.retry',{id:started.sessionId});const recovered=await f.service.state();assert.equal(recovered.pendingCleanup.length,0);assert.equal(recovered.debugSessions.length,0);assert.equal(recovered.recordings[0]?.closed,true);assert.equal(f.releases(),1);assert.equal(driver.actions,0);
+    const receipt:any=await f.service.call('debug.close',{sessionId:started.sessionId});assert.equal(receipt.sessionId,started.sessionId);assert.equal(receipt.nativeSessionId,origin.nativeSessionId);assert.deepEqual(receipt.cleanup,{status:'clean',proof:'device_session_close_completed'});assert.deepEqual(await f.store.get('debug-closures',started.sessionId),receipt);
+    const event=(await f.store.events(started.sessionId)).find(e=>e.type==='debug_closed');assert.ok(event);assert.equal((event.data as any).nativeSessionId,origin.nativeSessionId);assert.equal((event.data as any).serviceOwner.serviceId,origin.serviceOwner.serviceId);const closes=driver.closed;assert.deepEqual(await f.service.call('debug.close',{sessionId:started.sessionId}),receipt);assert.equal(driver.closed,closes);assert.equal(f.releases(),1);
   }finally{await f.close();}
+});
+
+
+await test('a failed Debug closure receipt keeps the original retry entry after native cleanup completes',async()=>{
+ const f=await fixture(),driver=f.drivers.get(f.devices[0]!.id)!,put=f.store.put.bind(f.store);let rejectReceipt=true;
+ try{
+  const opened:any=await f.service.call('inspector.start',{deviceId:driver.device.id,appId:projectInput.appId,title:'Durable closure'});
+  const origin=(await f.store.events(opened.sessionId)).find(event=>event.type==='debug_started')!.data as {nativeSessionId:string};
+  f.store.put=async(kind,key,value,immutable)=>{if(kind==='debug-closures'&&rejectReceipt)throw Error('Closure persistence unavailable');return put(kind,key,value,immutable);};
+  await assert.rejects(f.service.call('inspector.close',{sessionId:opened.sessionId}),/Closure persistence unavailable/);
+  const pending=await f.service.state();assert.equal(pending.pendingCleanup[0]?.id,opened.sessionId);assert.equal(pending.debugSessions[0]?.id,opened.sessionId);assert.equal(f.releases(),1);assert.equal(driver.closed,1);
+  await assert.rejects(f.service.call('debug.act',{sessionId:opened.sessionId,action:{type:'tap',observationId:opened.observation.id,elementId:'button'},screenshot:false}),/closed/);assert.equal(driver.actions,0);
+  await assert.rejects(f.service.call('cleanup.retry',{id:opened.sessionId}),/Closure persistence unavailable/);assert.equal((await f.service.state()).pendingCleanup[0]?.id,opened.sessionId);assert.equal(driver.closed,1);
+  rejectReceipt=false;await f.service.call('cleanup.retry',{id:opened.sessionId});const receipt:any=await f.service.call('debug.close',{sessionId:opened.sessionId});assert.equal(receipt.nativeSessionId,origin.nativeSessionId);assert.equal(receipt.closed,true);assert.equal(driver.closed,1);assert.equal(f.releases(),1);assert.equal((await f.service.state()).pendingCleanup.length,0);assert.equal((await f.service.state()).debugSessions.length,0);
+  await assert.rejects(put('debug-closures',opened.sessionId,{...receipt,closed:false},true),/Immutable/);
+ }finally{f.store.put=put;await f.close();}
 });
 
 await test('Service keeps its store alive until an acquisition that outlives exploration cleanup has settled',async()=>{

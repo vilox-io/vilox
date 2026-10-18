@@ -1,6 +1,6 @@
 {
   "name": "@vilox/wright",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "type": "module",
   "description": "ViloxWright intelligent mobile test planning, exploration, execution and evidence",
   "files": [
@@ -45,7 +45,7 @@
     "check": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@vilox/device": "1.8.0",
+    "@vilox/device": "1.9.0",
     "zod": "4.6.5"
   },
   "license": "Apache-2.0"

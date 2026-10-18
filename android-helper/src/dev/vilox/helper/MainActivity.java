@@ -5,126 +5,136 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.EditText;
-import android.os.Handler;
-import android.os.Looper;
-import java.net.HttpURLConnection;
-import java.net.InetSocketAddress;
-import java.net.Proxy;
-import java.net.URL;
+import java.util.HashMap;
+import java.util.Map;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Phone setup and local service diagnostics. No test fixtures or automatic device actions. */
+/** Phone setup/status client. RunControl and RunSession remain the native authority. */
 public final class MainActivity extends Activity {
-    private LinearLayout page;
-    private TextView connectionText,taskText,detailText,proxyText;
-    private final Handler updates = new Handler(Looper.getMainLooper());
-    private final Runnable refresh = new Runnable() { public void run() { updateStatus(); updates.postDelayed(this, 1000); } };
-    private final int ink=Color.rgb(23,38,54), muted=Color.rgb(101,116,132), accent=Color.rgb(9,104,119);
-    private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
+    private static final String[] TABS={"概览","当前任务","接入","诊断"};
+    private final Handler updates=new Handler(Looper.getMainLooper());
+    private final Map<String,TextView> labels=new HashMap<>();
+    private final ProxyProbe probe=new ProxyProbe();
+    private final Runnable refresh=new Runnable(){public void run(){updateStatus();if(resumed)updates.postDelayed(this,1000);}};
+    private RunViews views;
+    private LinearLayout body, tabs;
+    private int selectedTab,probeGeneration;
+    private boolean resumed,destroyed,probeBusy;
+    private String proxyDraft="",proxyResult="尚未检查代理通路。";
+    private Button stopButton,blockButton,allowButton,probeButton;
+    private TextView proxyText;
+
+    @Override public void onCreate(Bundle state){
+        super.onCreate(state);views=new RunViews(this);
+        selectedTab=state==null?getPreferences(0).getInt("selectedTab",0):state.getInt("selectedTab",0);
+        if(selectedTab<0||selectedTab>=TABS.length)selectedTab=0;
+        proxyDraft=state==null?getPreferences(0).getString("proxy",""):state.getString("proxy","");
+        proxyResult=getPreferences(0).getString("proxyResult","尚未检查代理通路。");
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        getWindow().setStatusBarColor(RunViews.CANVAS);getWindow().setNavigationBarColor(RunViews.CANVAS);
+        render();
     }
-    @Override public void onResume() { super.onResume(); render(); updates.post(refresh); }
-    @Override public void onPause() { updates.removeCallbacks(refresh); super.onPause(); }
-    private TextView text(String value,int size,int color,boolean bold) {
-        TextView view=new TextView(this); view.setText(value); view.setTextSize(size); view.setTextColor(color);
-        if(bold)view.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        view.setLineSpacing(dp(3),1); return view;
+    @Override public void onResume(){super.onResume();resumed=true;if(proxyText!=null)proxyText.setText(proxyResult);if(probeButton!=null){probeButton.setEnabled(!probeBusy);probeButton.setText(probeBusy?"正在检查…":"检查 HTTP 代理通路");}updates.removeCallbacks(refresh);updates.post(refresh);}
+    @Override public void onPause(){
+        resumed=false;updates.removeCallbacks(refresh);probeGeneration++;probe.cancel();if(probeBusy){probeBusy=false;proxyResult="检查已暂停，请重新发起。";}
+        getPreferences(0).edit().putInt("selectedTab",selectedTab).putString("proxy",proxyDraft).putString("proxyResult",proxyResult).apply();super.onPause();
     }
-    private GradientDrawable background(int color,int radius) {
-        GradientDrawable result=new GradientDrawable(); result.setColor(color); result.setCornerRadius(dp(radius)); return result;
+    @Override public void onDestroy(){destroyed=true;probe.close();super.onDestroy();}
+    @Override public void onSaveInstanceState(Bundle state){state.putInt("selectedTab",selectedTab);state.putString("proxy",proxyDraft);super.onSaveInstanceState(state);}
+
+    private void render(){
+        LinearLayout root=views.vertical();root.setBackgroundColor(RunViews.CANVAS);
+        root.setOnApplyWindowInsetsListener((view,insets)->{root.setPadding(0,insets.getSystemWindowInsetTop(),0,insets.getSystemWindowInsetBottom());return insets;});
+        LinearLayout brand=new LinearLayout(this);brand.setGravity(Gravity.CENTER_VERTICAL);brand.setPadding(views.dp(20),views.dp(20),views.dp(20),views.dp(18));
+        ImageView icon=new ImageView(this);icon.setImageResource(getResources().getIdentifier("vilox_icon","drawable",getPackageName()));icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);brand.addView(icon,new LinearLayout.LayoutParams(views.dp(40),views.dp(40)));
+        LinearLayout name=views.vertical();name.addView(views.text("Vilox Run",24,RunViews.INK,true));name.addView(views.text("Android 执行端",11,RunViews.MUTED,false));LinearLayout.LayoutParams nameLayout=new LinearLayout.LayoutParams(0,-2,1);nameLayout.leftMargin=views.dp(12);brand.addView(name,nameLayout);root.addView(brand);
+        tabs=new LinearLayout(this);tabs.setPadding(views.dp(16),0,views.dp(16),views.dp(12));root.addView(tabs);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);body=views.vertical();body.setPadding(views.dp(16),0,views.dp(16),views.dp(16));scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        setContentView(root);renderTabs();renderPage();root.requestApplyInsets();
     }
-    private void gap(LinearLayout box,int height) { View space=new View(this); box.addView(space,new LinearLayout.LayoutParams(1,dp(height))); }
-    private LinearLayout card(int color) {
-        LinearLayout box=new LinearLayout(this); box.setOrientation(LinearLayout.VERTICAL); box.setPadding(dp(22),dp(22),dp(22),dp(22)); box.setBackground(background(color,24));
-        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2); params.bottomMargin=dp(16); page.addView(box,params); return box;
+    private void renderTabs(){
+        tabs.removeAllViews();
+        for(int i=0;i<TABS.length;i++){
+            final int target=i;Button button=views.action(TABS[i],false,view->{selectedTab=target;renderTabs();renderPage();});button.setTextSize(12);button.setMinWidth(0);button.setMinimumWidth(0);button.setSelected(i==selectedTab);
+            button.setBackgroundTintList(ColorStateList.valueOf(i==selectedTab?Color.WHITE:RunViews.CANVAS));button.setTextColor(i==selectedTab?RunViews.BLUE:RunViews.MUTED);button.setContentDescription(TABS[i]+(i==selectedTab?"，当前页面":""));
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);if(i>0)params.leftMargin=views.dp(4);tabs.addView(button,params);
+        }
     }
-    private Button button(String label,View.OnClickListener action) {
-        Button button=new Button(this); button.setText(label); button.setTextSize(14); button.setAllCaps(false); button.setTextColor(accent);
-        button.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(229,242,244))); button.setOnClickListener(action); return button;
-    }
-    private void settings(Intent intent) {
-        try{startActivity(intent);}catch(android.content.ActivityNotFoundException e){android.widget.Toast.makeText(this,"系统未提供此设置入口",android.widget.Toast.LENGTH_LONG).show();}
-    }
-    private boolean enabled() {
-        String value=Settings.Secure.getString(getContentResolver(),Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if(value==null)return false; ComponentName service=new ComponentName(this,TreeService.class);
-        for(String entry:value.split(":"))if(service.equals(ComponentName.unflattenFromString(entry)))return true; return false;
-    }
-    private void permission(LinearLayout box,String title,String description,String action,View.OnClickListener listener) {
-        LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout labels=new LinearLayout(this);labels.setOrientation(LinearLayout.VERTICAL);labels.addView(text(title,16,ink,true));gap(labels,5);labels.addView(text(description,13,muted,false));
-        row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
-        LinearLayout.LayoutParams buttonParams=new LinearLayout.LayoutParams(-2,dp(48));buttonParams.leftMargin=dp(12);row.addView(button(action,listener),buttonParams);box.addView(row);
-    }
-    private void render() {
-        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(Color.rgb(242,246,248));
-        page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(24),dp(48),dp(24),dp(24));scroll.addView(page);setContentView(scroll);
-        scroll.setOnApplyWindowInsetsListener((v,insets)->{page.setPadding(dp(24),dp(28)+insets.getSystemWindowInsetTop(),dp(24),dp(24)+insets.getSystemWindowInsetBottom());return insets;});
-        LinearLayout brand=new LinearLayout(this);brand.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView icon=new ImageView(this);icon.setImageResource(getResources().getIdentifier("vilox_icon","drawable",getPackageName()));icon.setBackground(background(ink,14));icon.setClipToOutline(true);icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);brand.addView(icon,new LinearLayout.LayoutParams(dp(56),dp(56)));
-        LinearLayout labels=new LinearLayout(this);labels.setOrientation(LinearLayout.VERTICAL);labels.addView(text("Vilox Run",28,ink,true));labels.addView(text("手机自动化执行端",13,muted,false));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.leftMargin=dp(16);brand.addView(labels,lp);page.addView(brand);gap(page,28);
-        boolean enabled=enabled(),listening=TreeService.isListening(),ready=enabled&&listening;
-        LinearLayout status=card(Color.rgb(13,34,49));status.addView(text(ready?"●  设备服务已启动":"○  设备服务未就绪",13,Color.rgb(78,220,208),true));gap(status,16);
-        connectionText=text("正在核对当前连接",23,Color.WHITE,true);status.addView(connectionText);gap(status,10);
-        taskText=text("",14,Color.rgb(177,198,209),false);status.addView(taskText);
-        gap(status,20);Button refresh=button("刷新连接状态",v->render());status.addView(refresh,new LinearLayout.LayoutParams(-1,dp(48)));
-        status.addView(button("停止当前任务",v->{TreeService service=TreeService.running();if(service!=null){service.control.localStop();updateStatus();}}));
-        status.addView(button("禁止接收新任务",v->{TreeService service=TreeService.running();if(service!=null){service.control.localBlock(this,true);updateStatus();}}));
-        status.addView(button("允许接收新任务",v->{TreeService service=TreeService.running();if(service!=null){service.control.localBlock(this,false);updateStatus();}}));
-        page.addView(text("权限与运行",13,muted,true));gap(page,12);LinearLayout permissions=card(Color.WHITE);
-        permission(permissions,"设备控制",enabled?"无障碍权限已开启":"需要开启无障碍权限","管理",v->settings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        gap(permissions,20);View divider=new View(this);divider.setBackgroundColor(Color.rgb(237,241,245));permissions.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));gap(permissions,20);
-        PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);boolean exempt=power!=null&&power.isIgnoringBatteryOptimizations(getPackageName());
-        permission(permissions,"后台运行",exempt?"Android 电池优化已豁免":"建议允许持续后台运行","设置",v->settings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        LinearLayout connection=card(Color.WHITE);
-        connection.addView(text("连接详情",16,ink,true));gap(connection,14);
-        detailText=text("",14,muted,false);connection.addView(detailText);
-        LinearLayout proxy=card(Color.WHITE);proxy.addView(text("电脑网络代理 · 无需 USB",16,ink,true));
-        EditText address=new EditText(this);address.setHint("电脑 IP 或主机名:端口");address.setSingleLine(true);address.setText(getPreferences(0).getString("proxy", ""));proxy.addView(address);
-        proxyText=text(getPreferences(0).getString("proxyResult", "尚未检查。控制连接与业务代理分别验证。"),13,muted,false);proxy.addView(proxyText);
-        proxy.addView(button("测试代理连接",v->{String value=address.getText().toString().trim();getPreferences(0).edit().putString("proxy",value).apply();proxyText.setText("正在检查电脑代理…");new Thread(()->probeProxy(value),"vilox-proxy-probe").start();}));
-        proxy.addView(button("打开 Wi-Fi 代理设置",v->settings(new Intent(Settings.ACTION_WIFI_SETTINGS))));
+    private void renderPage(){
+        body.removeAllViews();labels.clear();stopButton=blockButton=allowButton=probeButton=null;proxyText=null;
+        if(selectedTab==0)overview();else if(selectedTab==1)task();else if(selectedTab==2)setup();else diagnostics();
         updateStatus();
     }
-    private void updateStatus() {
-        TreeService service=TreeService.running();
-        if(connectionText==null)return;
-        if(service==null||service.control==null){connectionText.setText("电脑未连接");taskText.setText("请开启设备控制，然后从电脑接入此设备。");detailText.setText("本地服务未就绪；未验证 ADB 或无线连接。");return;}
-        try {
-            JSONObject state=service.control.status(TreeService.busy());String connection=state.getString("state");
-            connectionText.setText(connection.equals("connected")?"已连接："+state.getString("peer"):connection.equals("disabled")?"已禁止接收任务":connection.equals("stopped")?"已停止后续输入":"电脑连接已断开");
-            taskText.setText((state.getString("task").isEmpty()?"暂无当前任务":state.getString("task")+"\n"+state.getString("appId"))+"\n阶段："+state.getString("taskPhase"));
-            detailText.setText("本地监听："+(TreeService.isListening()?"正常":"不可用")+"\n最近通信："+(state.getLong("lastSeenAgeMs")/1000)+" 秒前\n原生操作："+(state.getBoolean("nativeQuiescent")?"已结算":"仍在执行，停止结果待确认")+"\n故障记录："+(state.getBoolean("historyAvailable")?"可读取":"存储异常")+"\n采集器："+TreeService.collectorRevision());
-            org.json.JSONArray history=service.control.request(new JSONObject().put("operation","history"),TreeService.busy()).getJSONArray("history");
-            for(int i=history.length()-1;i>=0;i--){JSONObject event=history.getJSONObject(i);if(event.optString("event").equals("request_failed")){detailText.append("\n最近失败阶段："+event.optString("phase")+"\n输入已派发："+(event.optBoolean("dispatched")?"是，结果需核对":"否"));break;}}
-        } catch(Exception e) {detailText.setText("当前会话状态无法确认，请在电脑读取 Run 诊断。");}
+    private void label(LinearLayout parent,String key,String title){labels.put(key,views.fact(parent,title));}
+    private void set(String key,String value){TextView view=labels.get(key);if(view!=null)view.setText(value);}
+    private void action(LinearLayout parent,Button button){LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(-1,-2);layout.bottomMargin=views.dp(6);parent.addView(button,layout);}
+    private void overview(){
+        LinearLayout connection=views.card(body,"电脑连接",null);TextView headline=views.text("正在读取连接状态",21,RunViews.INK,true);labels.put("connection",headline);connection.addView(headline);views.gap(connection,7);TextView description=views.text("",13,RunViews.MUTED,false);labels.put("connectionDetail",description);connection.addView(description);views.gap(connection,14);action(connection,views.action("查看当前任务",true,view->{selectedTab=1;renderTabs();renderPage();}));
+        LinearLayout current=views.card(body,"当前任务",null);label(current,"task","任务");label(current,"phase","阶段");label(current,"settlement","原生操作");
+        LinearLayout readiness=views.card(body,"设备准备",null);label(readiness,"accessibility","设备控制");label(readiness,"listener","本地服务");action(readiness,views.action("查看接入方式",false,view->{selectedTab=2;renderTabs();renderPage();}));
     }
-    private void probeProxy(String raw) {
-        String message;
-        HttpURLConnection connection=null;
-        try {
-            String[] parts=raw.split(":",-1);if(parts.length!=2||!parts[0].matches("[A-Za-z0-9.-]{1,253}"))throw new IllegalArgumentException();int port=Integer.parseInt(parts[1]);if(port<1||port>65535)throw new IllegalArgumentException();
-            connection=(HttpURLConnection)new URL("http://vilox-proxy.test/__vilox__/probe").openConnection(new Proxy(Proxy.Type.HTTP,new InetSocketAddress(parts[0],port)));connection.setConnectTimeout(4000);connection.setReadTimeout(4000);connection.setInstanceFollowRedirects(false);
-            if(connection.getResponseCode()!=200)throw new IllegalStateException();java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();try(java.io.InputStream input=connection.getInputStream()){byte[] buffer=new byte[1024];int n;while((n=input.read(buffer))!=-1){bytes.write(buffer,0,n);if(bytes.size()>4096)break;}}byte[] body=bytes.toByteArray();if(body.length>4096||!new JSONObject(new String(body,java.nio.charset.StandardCharsets.UTF_8)).optBoolean("viloxProxy"))throw new IllegalStateException();
-            message="已连接电脑 Vilox 代理。此检查只验证 HTTP 通路；目标 App 的 HTTPS 信任和 Mock 命中仍需单独验证。";
-        } catch(Exception e) {message="代理未通过检查。核对电脑地址、监听、防火墙及 Wi-Fi 网络；没有证明目标 App 已走代理。";}
-        finally {if(connection!=null)connection.disconnect();}
-        final String result=message;runOnUiThread(()->{getPreferences(0).edit().putString("proxyResult",result).apply();if(proxyText!=null)proxyText.setText(result);});
+    private void task(){
+        LinearLayout current=views.card(body,"任务与会话",null);label(current,"task","当前任务");label(current,"app","目标 App");label(current,"phase","当前阶段");label(current,"peer","电脑");label(current,"settlement","原生操作");
+        stopButton=views.action("停止当前任务",false,view->{TreeService service=TreeService.running();if(service!=null&&service.control!=null){service.control.localStop();updateStatus();}});stopButton.setTextColor(Color.rgb(176,72,83));action(current,stopButton);
+        current.addView(views.text("停止会阻止后续输入。已发出的原生操作仍需等待结算，任务结果由电脑核对。",12,RunViews.MUTED,false));
+        LinearLayout acceptance=views.card(body,"接收新任务",null);label(acceptance,"admission","当前状态");
+        blockButton=views.action("暂停接收新任务",false,view->{TreeService service=TreeService.running();if(service!=null&&service.control!=null){service.control.localBlock(this,true);updateStatus();}});
+        allowButton=views.action("允许接收新任务",false,view->{TreeService service=TreeService.running();if(service!=null&&service.control!=null){service.control.localBlock(this,false);updateStatus();}});
+        action(acceptance,blockButton);action(acceptance,allowButton);
+    }
+    private void settings(Intent intent){try{startActivity(intent);}catch(android.content.ActivityNotFoundException error){android.widget.Toast.makeText(this,"系统未提供此设置入口",android.widget.Toast.LENGTH_LONG).show();}}
+    private boolean accessibilityEnabled(){String value=Settings.Secure.getString(getContentResolver(),Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);if(value==null)return false;ComponentName service=new ComponentName(this,TreeService.class);for(String entry:value.split(":"))if(service.equals(ComponentName.unflattenFromString(entry)))return true;return false;}
+    private void setup(){
+        LinearLayout control=views.card(body,"设备控制", "首次接入需在系统中开启设备控制，再从电脑选择此设备。");label(control,"accessibility","无障碍权限");label(control,"listener","本地执行服务");action(control,views.action("管理设备控制权限",true,view->settings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+        label(control,"battery","后台运行");action(control,views.action("打开应用系统设置",false,view->settings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())))));
+        LinearLayout proxy=views.card(body,"电脑网络代理","控制连接与网络代理分别配置，电脑与手机需网络互通。");
+        EditText address=new EditText(this);address.setHint("电脑 IP 或主机名:端口");address.setTextSize(14);address.setSingleLine(true);address.setText(proxyDraft);proxy.addView(address);views.gap(proxy,10);
+        address.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence value,int start,int count,int after){}public void onTextChanged(CharSequence value,int start,int before,int count){}public void afterTextChanged(Editable value){proxyDraft=value.toString();probeGeneration++;probe.cancel();probeBusy=false;proxyResult="地址已修改，尚未检查。";if(proxyText!=null)proxyText.setText(proxyResult);if(probeButton!=null){probeButton.setEnabled(true);probeButton.setText("检查 HTTP 代理通路");}}});
+        proxyText=views.text(proxyResult,12,RunViews.MUTED,false);proxy.addView(proxyText);views.gap(proxy,10);
+        probeButton=views.action(probeBusy?"正在检查…":"检查 HTTP 代理通路",false,view->probeProxy());probeButton.setEnabled(!probeBusy);action(proxy,probeButton);action(proxy,views.action("打开 Wi-Fi 设置",false,view->settings(new Intent(Settings.ACTION_WIFI_SETTINGS))));
+    }
+    private void diagnostics(){
+        LinearLayout details=views.card(body,"连接诊断",null);label(details,"connection","连接状态");label(details,"peer","电脑");label(details,"age","最近通信");label(details,"settlement","原生操作");label(details,"collector","执行端版本");label(details,"historyState","诊断存储");action(details,views.action("刷新诊断",false,view->updateStatus()));
+        LinearLayout history=views.card(body,"最近诊断记录","只保留请求阶段和结算事实，不包含输入正文。");TextView records=views.text("",12,RunViews.MUTED,false);labels.put("history",records);history.addView(records);
+    }
+    private void updateStatus(){
+        TreeService service=TreeService.running();boolean available=service!=null&&service.control!=null;RunPresentation state;
+        PowerManager power=(PowerManager)getSystemService(POWER_SERVICE);set("battery",power!=null&&power.isIgnoringBatteryOptimizations(getPackageName())?"已豁免电池优化":"尚未豁免电池优化");
+        set("accessibility",accessibilityEnabled()?"已开启":"尚未开启");set("listener",TreeService.isListening()?"正在监听":"尚未启动");set("collector",String.valueOf(TreeService.collectorRevision()));
+        if(!available){state=RunPresentation.unavailable();set("peer","尚未连接");set("age","尚未取得通信记录");set("historyState","执行端未就绪");set("admission","执行端未就绪");set("history","执行端就绪后可读取诊断。");}
+        else try{
+            JSONObject status=service.control.status(TreeService.busy());
+            state=RunPresentation.from(status.getString("state"),status.getString("peer"),status.getString("task"),status.getString("appId"),status.getString("taskPhase"),status.getBoolean("nativeQuiescent"),status.getBoolean("blocked"));
+            set("peer",state.connected?status.getString("peer"):!status.getBoolean("nativeQuiescent")&&!status.getString("peer").isEmpty()?"原会话 · "+status.getString("peer"):"尚未连接");set("age",status.getString("peer").isEmpty()?"尚未取得通信记录":status.getLong("lastSeenAgeMs")/1000+" 秒前");set("admission",status.getBoolean("blocked")?"已暂停接收新任务":"已允许接收任务");set("historyState",status.getBoolean("historyAvailable")?"可读取":"存在写入异常");
+            if(selectedTab==3){JSONArray rows=service.control.request(new JSONObject().put("operation","history"),TreeService.busy()).getJSONArray("history");StringBuilder lines=new StringBuilder();for(int i=Math.max(0,rows.length()-12);i<rows.length();i++){JSONObject row=rows.getJSONObject(i);if(lines.length()>0)lines.append("\n\n");lines.append(android.text.format.DateFormat.format("HH:mm:ss",row.getLong("at"))).append("  ").append(row.getString("event"));if(!row.optString("phase").isEmpty())lines.append(" · ").append(row.getString("phase"));if(row.optBoolean("dispatched"))lines.append(" · 原生输入已派发");}set("history",lines.length()==0?"本次未读到诊断记录。":lines.toString());}
+        }catch(Exception error){state=RunPresentation.unknown();set("peer","未确认");set("age","未确认");set("admission","未确认");set("historyState","未确认");set("history","诊断读取失败，请在电脑检查原会话。");}
+        set("connection",state.connection);set("connectionDetail",state.detail);set("task",state.task);set("app",state.app);set("phase",state.phase);set("settlement",state.settlement);
+        if(stopButton!=null)stopButton.setEnabled(available&&(state.canStop||"状态读取失败".equals(state.connection)));
+        if(blockButton!=null)blockButton.setEnabled(available&&state.canBlock);if(allowButton!=null)allowButton.setEnabled(available&&state.canAllow);
+    }
+    private void probeProxy(){
+        final int token=++probeGeneration;final String address=proxyDraft.trim();probeBusy=true;proxyResult="正在检查 HTTP 代理通路…";if(proxyText!=null)proxyText.setText(proxyResult);if(probeButton!=null){probeButton.setEnabled(false);probeButton.setText("正在检查…");}
+        probe.start(address,(passed,message)->runOnUiThread(()->{
+            if(destroyed||!resumed||token!=probeGeneration||!address.equals(proxyDraft.trim()))return;
+            probeBusy=false;proxyResult=message;getPreferences(0).edit().putString("proxy",address).putString("proxyResult",message).apply();
+            if(proxyText!=null)proxyText.setText(message);if(probeButton!=null){probeButton.setEnabled(true);probeButton.setText("检查 HTTP 代理通路");}
+        }));
     }
 }

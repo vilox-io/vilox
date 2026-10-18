@@ -1,6 +1,6 @@
 {
   "name": "vilox",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "面向 Android、iOS 与 HarmonyOS 的智能测试与证据化回归。",
   "author": {
     "name": "Vilox"

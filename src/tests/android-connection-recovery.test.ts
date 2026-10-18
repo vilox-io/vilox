@@ -4,7 +4,7 @@ import {createServer,type Server,type Socket} from 'node:net';
 import {mkdtemp,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {AndroidTreeReader,AndroidDriver,LocalDriverOwnership,LocalDriverRecord,localDriverRecoveryBlocked,AndroidForwardOwner,DeviceSession,SessionQueue,ActionRejectedError,SUPPORTED_COLLECTOR_REVISION,type AndroidChannelState,type DeviceOwnership,type DeviceAllocator} from '@vilox/device/integration';
+import {AndroidTreeReader,AndroidDriver,LocalDriverOwnership,LocalDriverRecord,localDriverRecoveryBlocked,AndroidForwardOwner,SessionQueue,ActionRejectedError,SUPPORTED_COLLECTOR_REVISION,type AndroidChannelState,type DeviceOwnership} from '@vilox/device/integration';
 import type {Device} from '@vilox/device/protocol';
 import {Store} from '../store.js';
 import {operationError} from '../errors.js';

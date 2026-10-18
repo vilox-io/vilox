@@ -1,10 +1,10 @@
 import test,{mock} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import {createServer} from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import {connectionBinding,savedDeviceConnections,saveDeviceConnection,platformConnectionOperation,verifyIosConnection,DeviceConnectionSchema,iosTransportFlag,DeviceSession,DeviceTunnel,LocalDriverOwnership,DeviceLock,type DeviceConnection,type DeviceAllocator,type Driver} from '@vilox/device/integration';
+import {connectionBinding,savedDeviceConnections,saveDeviceConnection,platformConnectionOperation,verifyIosConnection,DeviceConnectionSchema,iosTransportFlag,DeviceSession,DeviceTunnel,LocalDriverOwnership,DeviceLock,type DeviceAllocator,type Driver} from '@vilox/device/integration';
 import {DeviceSchema,type Device} from '@vilox/device/protocol';
 import {coreDeviceIdentity,physicalIosReadiness} from '../../packages/device/dist/ios-coredevice.js';
 import {usbmuxDevices,assertUsbmuxRoute} from '../../packages/device/dist/ios-usbmux.js';

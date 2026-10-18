@@ -628,15 +628,21 @@ export class CaseExecutor {
       await this.dispatch({type:'press',observationId:observed.id,key:action.key},observed,step,deadline);return this.observe({screenshot:false,tree:true},deadline);
     }
     if(action.type==='pinch'||action.type==='drag'){
-      const end=actionDeadline(action.timeoutMs,deadline);
-      if(action.type==='pinch'){
-        const from=await this.resolveActionTarget(action.selector,step,end,current);await this.dispatch({type:'pinch',observationId:from.observation.id,elementId:from.element.id,scale:action.scale,durationMs:action.durationMs},from.observation,step,end);
-      }else{
-        const targets=await this.resolveActionTargets([action.selector,action.target],step,end,current),[source,target]=targets.elements;
-        if(source!.id===target!.id)throw new ActionRejectedError('Drag requires a distinct destination');
-        await this.dispatch({type:'drag',observationId:targets.observation.id,elementId:source!.id,targetId:target!.id,durationMs:action.durationMs},targets.observation,step,end);
+      const end=actionDeadline(action.timeoutMs,deadline);let initial=current;
+      while(true){
+        const targets=await this.resolveActionTargets(action.type==='pinch'?[action.selector]:[action.selector,action.target],step,end,initial),[source,target]=targets.elements;
+        if(action.type==='drag'&&source!.id===target!.id)throw new ActionRejectedError('Drag requires a distinct destination');
+        const gesture:Action=action.type==='pinch'
+          ?{type:'pinch',observationId:targets.observation.id,elementId:source!.id,scale:action.scale,durationMs:action.durationMs}
+          :{type:'drag',observationId:targets.observation.id,elementId:source!.id,targetId:target!.id,durationMs:action.durationMs};
+        try{await this.dispatch(gesture,targets.observation,step,end);}
+        catch(error){
+          if(!(error instanceof TargetChangedError)||error.dispatched!==false||this.signal.aborted||Date.now()>=end)throw error;
+          await this.collector.action('target_revalidation_rejected',{caseId:this.caseId,stepId:step.id,code:error.code,dispatched:false,diagnostic:error.diagnostic});
+          initial=undefined;await pause(Math.min(100,Math.max(0,end-Date.now())),undefined,{signal:this.signal});continue;
+        }
+        return this.observe({screenshot:false,tree:true},end);
       }
-      return this.observe({screenshot:false,tree:true},end);
     }
     if(action.type==='wait_for'){
       const end=actionDeadline(action.timeoutMs,deadline);

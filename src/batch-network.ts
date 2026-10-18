@@ -54,7 +54,7 @@ export class BatchNetworkRuntime {
   private entry(key:string,project:Project,deviceId:string){
     let entry=this.entries.get(key);
     if(!entry){
-      const route=project.networkRoute,{token}=this.route(project,deviceId);
+      this.route(project,deviceId);
       const service=new ProxyService(this.store,this.batchId,project,this.factory),sessions=new Map<string,NetworkSession>();
       for(const [peer,id] of this.definitions.get(key)!.peers)sessions.set(id,service.session(peer,id,this.batchId));
       entry={service,sessions,captureScenario:createScenario(project.id,'Batch capture',[],[],[]),project,devices:new Map(),finished:new Set(),closed:false};this.entries.set(key,entry);

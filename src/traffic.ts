@@ -10,6 +10,7 @@ export const TrafficDraftSchema=z.object({
  id:z.string().min(1),sourceRunId:z.string().min(1),sourceFlowId:z.string().min(1),projectId:z.string().min(1),
  rule:RuleSchema,losses:z.array(z.string()),schemaStatus:z.enum(['unverified','dry_run_passed','dry_run_failed']),status:z.enum(['draft','activated','rejected']),
  activationId:z.string().optional(),createdAt:z.string().datetime(),updatedAt:z.string().datetime(),
+ previousDraftId:z.string().min(1).optional(),sourceFlowHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).strict();
 export type TrafficDraft=z.infer<typeof TrafficDraftSchema>;
 export function trafficFlowDetail(flows:NetworkFlow[],flowId:string){const flow=flows.find(item=>item.id===flowId);if(!flow)throw new Error('Traffic flow is not owned by this run');return flow;}

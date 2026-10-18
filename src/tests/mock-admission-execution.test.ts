@@ -6,7 +6,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import type {Driver} from '@vilox/device/integration';
-import {ProjectSchema,TestPlanner,TestRequestSchema,RunSpecSchema,RunAttemptSchema,TestReportSchema,ExecutionReceiptSchema,WrightCorePolicy,RunCoordinator,createScenario,RuleSchema,digest,verifyTestDefinition,MockAdmissionResultSchema,verifyMockAdmission,nativeSceneInputHash,executeSuite,type MockAdmissionResult,type TestPlan,type RunSpec} from '@vilox/wright';
+import {ProjectSchema,TestPlanner,TestRequestSchema,RunSpecSchema,RunAttemptSchema,TestReportSchema,ExecutionReceiptSchema,WrightCorePolicy,RunCoordinator,createScenario,RuleSchema,digest,verifyTestDefinition,MockAdmissionResultSchema,verifyMockAdmission,nativeSceneInputHash,executeSuite,type MockAdmissionResult,type RunSpec} from '@vilox/wright';
 import type {SuiteHost} from '../../packages/wright/dist/authoring/runner.js';
 import {Store} from '../store.js';
 

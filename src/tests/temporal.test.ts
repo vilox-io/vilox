@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {setTimeout as pause} from 'node:timers/promises';
-import {DeviceSession,type Driver,type DeviceLeaseStore} from '@vilox/device/integration';
+import {DeviceSession,FrameSourcePool,FrameWaitTimeoutError,type Driver,type DeviceLeaseStore,type DeviceFrame,type DeviceFrameSource} from '@vilox/device/integration';
 import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -20,6 +20,44 @@ await test('a capped temporal window still captures a late transition and closes
  const result=await captureTimeline(driver,{durationMs:240,intervalMs:10,maxFrames:3,deadline:Date.now()+3000},new AbortController().signal);
  assert.equal(result.frames.length,3);assert.ok(Date.parse(result.endedAt)-Date.parse(result.startedAt)>=240);
  assert.ok(result.frames.at(-1)!.bytes.includes(Buffer.from('late')));assert.equal(closed,1);
+});
+
+await test('a temporal consumer selects a buffered new frame even after another consumer reads it',async()=>{
+ let stream!:ReadableStreamDefaultController<Uint8Array>,closed=0;
+ const body=new ReadableStream<Uint8Array>({start(controller){stream=controller;}});
+ const source=new MjpegFrameSource(device.id,'http://127.0.0.1:9100','test-only-token',{fetch:async(_url,init)=>{
+  init?.signal?.addEventListener('abort',()=>stream.close(),{once:true});
+  return new Response(body,{headers:{'content-type':'multipart/x-mixed-replace'}});
+ },onClose:()=>closed++});
+ const pool=new FrameSourcePool(),other=await pool.open(()=>source),controller=new AbortController(),selected=deferred();
+ const publish=(value:number)=>stream.enqueue(Buffer.concat([Buffer.from('--Frame\r\nContent-Length: 5\r\n\r\n'),Buffer.from([255,216,value,255,217])]));
+ let running:ReturnType<typeof captureTimeline>|undefined;
+ try{
+  const primed=other.next({afterSequence:0,timeoutMs:1000});publish(1);const first=await primed;
+  const driver={device,openFrameSource:async()=>{const lease=await pool.open(()=>source);return{...lease,latest:()=>{const frame=lease.latest();selected.resolve();return frame;}};}} as unknown as Driver;
+  running=captureTimeline(driver,{durationMs:100,intervalMs:50,maxFrames:2,deadline:Date.now()+3000},controller.signal);void running.catch(()=>{});
+  await selected.promise;
+  const received=other.next({afterSequence:first.sequence,timeoutMs:1000});publish(2);const buffered=await received,receipt=buffered.receivedAt,bytes=Buffer.from(buffered.bytes);
+  const result=await running;
+  assert.deepEqual(result.frames.map(frame=>frame.sequence),[first.sequence,buffered.sequence]);
+  assert.equal(result.frames[0],first);assert.equal(result.frames[1],buffered);
+  assert.equal(result.frames[1]!.receivedAt,receipt);assert.deepEqual(result.frames[1]!.bytes,bytes);
+  assert.equal(closed,0,'Closing the temporal lease must preserve the other consumer');
+  await other.close();assert.equal(closed,1);
+ }finally{controller.abort(Error('Temporal fixture complete'));await running?.catch(()=>{});await other.close();}
+});
+
+await test('a buffered terminal sample does not hide a frame source cleanup failure',async()=>{
+ const selected=deferred(),cleanup=new Error('Temporal native cleanup unconfirmed');let closed=0;
+ let current:DeviceFrame={sequence:1,receivedAt:new Date().toISOString(),mimeType:'image/png',bytes:png};
+ const source:DeviceFrameSource={deviceId:device.id,source:'buffered-fixture',mode:'continuous',latest:()=>{selected.resolve();return current;},next:async request=>{
+  const after=request?.afterSequence??current.sequence;if(current.sequence>after)return current;
+  throw new FrameWaitTimeoutError(device.id,'buffered-fixture',after,request?.timeoutMs??3000);
+ },close:async()=>{closed++;throw cleanup;}};
+ const running=captureTimeline({device,openFrameSource:async()=>source} as unknown as Driver,{durationMs:100,intervalMs:50,maxFrames:2,deadline:Date.now()+3000},new AbortController().signal);
+ const rejected=assert.rejects(running,error=>error===cleanup);
+ await selected.promise;current={sequence:2,receivedAt:new Date().toISOString(),mimeType:'image/png',bytes:Buffer.concat([png,Buffer.from('new')])};
+ await rejected;assert.equal(closed,1);
 });
 
 await test('frame reads and native capture barriers keep the device queue and lease until capture settles',async()=>{

@@ -368,6 +368,9 @@ Use `vilox_report` with `trace: true` for linked evidence. CLI `vilox report ID 
 Use `vilox_suites` for persisted target/retry results and `vilox_recordings` to
 reopen an Inspector recording after its session closes. Add expected results
 before `vilox_recording_run`; recorded actions alone are not a regression test.
+Choose `restartApp: true` (CLI `recording run ... --restart`) when replay requires
+a cold App launch. Omitting it preserves the existing launch policy; a recording
+does not prove that a later App session starts in the recorded initial state.
 Use `vilox_state` to inspect active operations, pending cleanup and recovery.
 `vilox_cancel` stops new dispatch; `vilox_cleanup` retries owned cleanup or verifies
 a departed owner. Never delete a lease or kill an arbitrary recorded PID to make

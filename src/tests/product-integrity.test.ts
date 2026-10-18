@@ -6,6 +6,9 @@ import {mkdtemp,mkdir,writeFile,readFile,rm,unlink,symlink,access,cp,utimes} fro
 import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
+import {pathToFileURL} from 'node:url';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {runtimeIdentity} from '../runtime-identity.js';
 import {exportRemoteReport,verifyReportExport} from '../report-export.js';
 import {main} from '../workbench-cli.js';
@@ -76,6 +79,41 @@ async function nativeFixture(root:string,content:Record<string,string|Buffer>){
  }
  const manifest={schema:1,kind:'vilox-native-assets',files};await writeFile(path.join(root,'inventory.json'),JSON.stringify(manifest));return manifest;
 }
+
+await test('Core identity survives relocation and ignores ambient profiles while declared hoisted profiles remain guarded',async()=>{
+ const root=await temporary(),ambient=path.join(root,'ambient'),product=path.join(ambient,'product'),dist=path.join(product,'dist'),moved=path.join(root,'relocated'),assets=path.join(root,'native');
+ const keys=['VILOX_DEVICE_ASSETS','VILOX_NETWORK_BINARY','VILOX_HELPER_APK','VILOX_DISABLE_PROFILES'] as const,previous=Object.fromEntries(keys.map(key=>[key,process.env[key]]));
+ const core={name:'@vilox/workbench',version:'1.9.0',type:'module',viloxProfiles:{}},declared={...core,optionalDependencies:{'@vilox/profile-bilibili':'1.9.0'},viloxProfiles:{bilibili:{module:'./dist/profile-bilibili-plugin.js',export:'createBilibiliProductPlugin'}}};
+ const pkg=async(base:string,name:string,value:string)=>{const directory=path.join(base,'node_modules',name);await mkdir(path.join(directory,'dist'),{recursive:true});await writeFile(path.join(directory,'package.json'),JSON.stringify({name,version:'1.9.0',type:'module',exports:'./dist/index.js'}));await writeFile(path.join(directory,'dist/index.js'),value);return directory;};
+ try{
+  await mkdir(dist,{recursive:true});await writeFile(path.join(product,'package.json'),JSON.stringify(core));await writeFile(path.join(dist,'profile-bilibili-plugin.js'),'export function createBilibiliProductPlugin(){}');
+  const source=(await readFile(new URL('../runtime-identity.js',import.meta.url),'utf8')).replace("'./native-assets.js'",JSON.stringify(new URL('../native-assets.js',import.meta.url).href)).replace("'@vilox/device/integration'",JSON.stringify(import.meta.resolve('@vilox/device/integration')));
+  await writeFile(path.join(dist,'runtime-identity.mjs'),source);
+  for(const name of ['@vilox/device','@vilox/wright'])await pkg(product,name,'export const required = true;');
+  const profile=await pkg(ambient,'@vilox/profile-bilibili','export const revision = 1;');
+  await nativeFixture(assets,{'Runner':'native'});await writeFile(path.join(root,'network'),'network');await writeFile(path.join(root,'helper.apk'),'helper');
+  process.env.VILOX_DEVICE_ASSETS=assets;process.env.VILOX_NETWORK_BINARY=path.join(root,'network');process.env.VILOX_HELPER_APK=path.join(root,'helper.apk');
+  const inside=await import(pathToFileURL(path.join(dist,'runtime-identity.mjs')).href) as typeof import('../runtime-identity.js');
+  const initial=await inside.runtimeIdentity(),coreGuard=await inside.RuntimeInstallGuard.capture();
+  await writeFile(path.join(profile,'dist/index.js'),'export const revision = 2;');assert.equal(await inside.runtimeIdentity(),initial);await coreGuard.guard.assert();
+  await cp(product,moved,{recursive:true});const outside=await import(pathToFileURL(path.join(moved,'dist/runtime-identity.mjs')).href) as typeof import('../runtime-identity.js');assert.equal(await outside.runtimeIdentity(),initial,'Identical Core bytes must not depend on an ancestor optional package');
+  await writeFile(path.join(product,'package.json'),JSON.stringify(declared));await assert.rejects(coreGuard.guard.assert(),/runtime installation changed/);
+  const bound=await inside.runtimeIdentity(),profileGuard=await inside.RuntimeInstallGuard.capture(),explicit=await inside.runtimeIdentity(undefined,{},{});
+  process.env.VILOX_DISABLE_PROFILES='1';assert.equal(await inside.runtimeIdentity(),bound,'Disabling profile loading does not change installation content');
+  await writeFile(path.join(profile,'dist/index.js'),'export const revision = 3;');assert.notEqual(await inside.runtimeIdentity(),bound);assert.equal(await inside.runtimeIdentity(undefined,{},{}),explicit);await assert.rejects(profileGuard.guard.assert(),/runtime installation changed/);
+  const beforeManifest=await inside.runtimeIdentity(),manifestGuard=await inside.RuntimeInstallGuard.capture();await writeFile(path.join(profile,'package.json'),JSON.stringify({name:'@vilox/profile-bilibili',version:'1.9.1',type:'module',exports:'./dist/index.js'}));assert.notEqual(await inside.runtimeIdentity(),beforeManifest);await assert.rejects(manifestGuard.guard.assert(),/runtime installation changed/);
+  const farther=await pkg(root,'@vilox/profile-bilibili','export const unused = true;'),selectedGuard=await inside.RuntimeInstallGuard.capture();await writeFile(path.join(farther,'package.json'),JSON.stringify({name:'@vilox/profile-bilibili',version:'unused'}));await selectedGuard.guard.assert();
+  await pkg(product,'@vilox/profile-bilibili','export const nearer = true;');await assert.rejects(selectedGuard.guard.assert(),/runtime installation changed/);await rm(farther,{recursive:true,force:true});
+  await writeFile(path.join(moved,'package.json'),JSON.stringify(declared));const absent=await outside.runtimeIdentity(),absentGuard=await outside.RuntimeInstallGuard.capture();assert.match(absent,/^[a-f0-9]{64}$/);
+  const globalRoot=path.join(root,'global'),globalProfile=await pkg(globalRoot,'@vilox/profile-bilibili','export const unused = true;'),moduleUrl=pathToFileURL(path.join(moved,'dist/runtime-identity.mjs')).href;
+  const ignoredGlobal=await promisify(execFile)(process.execPath,['--input-type=module','-e',`import {runtimeIdentity,RuntimeInstallGuard} from ${JSON.stringify(moduleUrl)};import {writeFile} from 'node:fs/promises';const saved=await RuntimeInstallGuard.capture();await writeFile(${JSON.stringify(path.join(globalProfile,'package.json'))},JSON.stringify({name:'@vilox/profile-bilibili',version:'changed-global'}));await saved.guard.assert();console.log(await runtimeIdentity());`],{env:{...process.env,NODE_PATH:path.join(globalRoot,'node_modules')},timeout:30000});assert.equal(ignoredGlobal.stdout.trim(),absent,'CJS global paths must not participate in ESM profile identity or guards');
+  await pkg(moved,'@vilox/profile-bilibili','export const revision = 3;');await assert.rejects(absentGuard.guard.assert(),/runtime installation changed/);
+  // Startup identity belongs to its process. After a guard refusal, a fresh
+  // owner must discover the installed package without relabelling the old one.
+  const fresh=await promisify(execFile)(process.execPath,['--input-type=module','-e',`import {runtimeIdentity} from ${JSON.stringify(pathToFileURL(path.join(moved,'dist/runtime-identity.mjs')).href)};console.log(await runtimeIdentity());`],{env:process.env,timeout:30000});assert.notEqual(fresh.stdout.trim(),absent);
+  await writeFile(path.join(moved,'package.json'),'{invalid');await assert.rejects(outside.runtimeIdentity(),SyntaxError);
+ }finally{for(const key of keys)if(previous[key]===undefined)delete process.env[key];else process.env[key]=previous[key];await rm(root,{recursive:true,force:true});}
+});
 
 await test('runtime identity binds verified native bytes, changes after restaging, and stays identical when equivalent assets move',async()=>{
  const root=await temporary(),assets=path.join(root,'assets'),moved=path.join(root,'equivalent-assets'),dist=path.join(root,'dist'),previous=process.env.VILOX_DEVICE_ASSETS;

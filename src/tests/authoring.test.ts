@@ -3,7 +3,7 @@ import test from 'node:test';
 import {stripTypeScriptTypes} from 'node:module';
 import {mkdtemp,readFile,writeFile,access,rm,cp,unlink,mkdir,realpath} from 'node:fs/promises';
 import os from 'node:os';import path from 'node:path';
-import {collectFromConfig,reportJunit,reportHtml,reportMarkdown,collectDefinitions,executeDefinition,beforeEach,afterEach,compileInspectorCommand,defineFlow,expect,finalSuiteAttempts,inspectObservation,locate,renderInspectorTest,test as viloxTest,writeReports,SuiteReportSchema,SuiteAttemptSchema,RunCoordinator,WrightCorePolicy,ProjectSchema,RunSpecSchema,TestPlanSchema} from '@vilox/wright';
+import {collectFromConfig,reportJunit,reportHtml,reportMarkdown,collectDefinitions,executeDefinition,beforeEach,afterEach,compileInspectorCommand,expect,finalSuiteAttempts,inspectObservation,locate,renderInspectorTest,test as viloxTest,writeReports,SuiteReportSchema,SuiteAttemptSchema,RunCoordinator,WrightCorePolicy,ProjectSchema,RunSpecSchema,TestPlanSchema} from '@vilox/wright';
 import type {Element,Observation} from '@vilox/device/protocol';
 
 await test('Code collection never runs test bodies; actions, assertions and teardown execute in source order',async()=>{

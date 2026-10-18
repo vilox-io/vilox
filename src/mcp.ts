@@ -8,7 +8,7 @@ import {DeviceOperationSchema,systemOperations,ObservationRequestSchema} from '@
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
-import {ActionSchema, CheckSchema, ExplorationInputSchema, InspectorCommandSchema,InspectorProgramStepSchema, ProjectInputSchema, TestRequestInputSchema,runConfig,RuntimeBindingInputSchema,MockAdmissionInputSchema} from '@vilox/wright';
+import {ActionSchema, CheckSchema, ExplorationInputSchema, InspectorCommandSchema,InspectorProgramStepSchema, ProjectInputSchema, TestRequestInputSchema,RuntimeBindingInputSchema,MockAdmissionInputSchema} from '@vilox/wright';
 import path from 'node:path';
 import {operationError} from './errors.js';
 import {applicationOperations} from '@vilox/device/integration';
@@ -20,6 +20,7 @@ import {ProxyAddressInputSchema} from './network-address.js';
 import {ConnectionStateInputSchema,ConnectionReconcileInputSchema} from './connection-input.js';
 import {IosManualRebootRecoverySchema} from './recovery.js';
 import {WorkspaceReadInputSchema,workspaceReadRequest} from './workspace-summary.js';
+import {RecordingRunInputSchema} from './service/contracts.js';
 
 const RunInput=RunInputSchema.shape;
 
@@ -76,7 +77,7 @@ export async function serveMcp(root: string,remote?:RemoteWorkspaceOptions) {
   tool('vilox_project_save','Save project settings for future plans and explorations. Existing plans retain their frozen settings.',ProjectInputSchema.shape,input=>connection.call('project.save',input));
   tool('vilox_suites','Read persisted code-suite results, including every target and retry.',{id:z.string().optional()},input=>connection.call(input.id?'suite.get':'suite.list',input.id?{id:input.id}:{}),{readOnly:true});
   tool('vilox_recordings','Read durable Inspector recordings after their device sessions close.',{id:z.string().optional()},input=>connection.call(input.id?'recording.get':'recording.list',input.id?{id:input.id}:{}),{readOnly:true});
-  tool('vilox_recording_run','Run a saved recording with explicit expectations through the standard code-suite execution engine.',{id:z.string().min(1),deviceId:z.string().min(1),project:ProjectInputSchema},input=>connection.call('recording.run',input),{openWorld:true});
+  tool('vilox_recording_run','Run a saved recording with explicit expectations through the standard code-suite execution engine. Set restartApp explicitly when replay needs a cold App launch; omission preserves the existing launch policy.',RecordingRunInputSchema.shape,input=>connection.call('recording.run',input),{openWorld:true});
   tool('vilox_export_report','Export a report, evidence files and integrity manifest into a new directory on the owning host.',{id:z.string().min(1),directory:z.string().min(1)},input=>connection.call('report.export',input));
   tool('vilox_scenarios', 'List immutable network fixture scenarios.', {}, () => connection.call('scenario.list'), {readOnly: true});
   tool('vilox_admit_mock','Validate one frozen plan/Scenario with the native offline codec before device use. Does not activate Mock, start a proxy or evaluate business acceptance.',MockAdmissionInputSchema.shape,input=>connection.call('scenario.admit',input));

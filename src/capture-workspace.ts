@@ -16,7 +16,7 @@ export const CaptureWorkspaceSchema=z.object({
 }).strict();
 export type CaptureWorkspace=z.infer<typeof CaptureWorkspaceSchema>;
 export function buildCaptureWorkspace(status:any):CaptureWorkspace{
- const state=status?.state??'not_configured',reachable=status?.reachable===true,worker=Boolean(status?.workerId);
+ const state=status?.state??'not_configured',reachable=status?.reachable===true;
  const blockers:string[]=[],nextActions:string[]=[];
  if(state==='not_configured')nextActions.push('Configure the resident proxy before starting a capture workspace.');
  if(state==='unreachable'){blockers.push('proxy_control_unreachable');nextActions.push('Inspect the original proxy owner and cleanup receipt; do not start another owner.');}
