@@ -140,9 +140,11 @@
       "id": "D02",
       "area": "device/android",
       "requirement": "same-process Compose+instrumentation, actual SDK local build",
-      "review": "built_simulator",
+      "review": "physical_android_smoke",
       "evidence": [
-        ".checks/verification/run-alzwm_ji/results.json"
+        ".checks/verification/run-gajkg58m/results.json",
+        ".checks/current-android-qualification/package.txt",
+        ".checks/current-android-qualification/launch.log"
       ]
     },
     {
