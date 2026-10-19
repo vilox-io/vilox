@@ -521,8 +521,8 @@
       "requirement": "matching bundled Node+worker/npm+native templates/APK/scrcpy manifests",
       "review": "verified_candidate",
       "evidence": [
-        ".checks/desktop-candidate-final3/build-receipt.json",
-        ".checks/plugin-candidate-final2/build-receipt.json"
+        ".checks/desktop-candidate-final6/build-receipt.json",
+        ".checks/plugin-candidate-final6/build-receipt.json"
       ]
     },
     {
@@ -538,8 +538,8 @@
       "requirement": "actual provenance/NOTICE/SBOM/license closure/assets hashes",
       "review": "verified_candidate",
       "evidence": [
-        ".checks/desktop-candidate-final3/build-receipt.json",
-        ".checks/plugin-candidate-final2/build-receipt.json"
+        ".checks/desktop-candidate-final6/build-receipt.json",
+        ".checks/plugin-candidate-final6/build-receipt.json"
       ]
     },
     {
@@ -548,8 +548,8 @@
       "requirement": "no old paths/CA/runtime/8899/compat/migration with isolation check",
       "review": "verified_candidate",
       "evidence": [
-        ".checks/desktop-candidate-final3/build-receipt.json",
-        ".checks/plugin-candidate-final2/build-receipt.json"
+        ".checks/desktop-candidate-final6/build-receipt.json",
+        ".checks/plugin-candidate-final6/build-receipt.json"
       ]
     },
     {
@@ -625,8 +625,8 @@
     "parentAcceptance": "accepted"
   },
   "releaseCandidate": {
-    "receipt": ".checks/desktop-candidate-final3/build-receipt.json",
-    "dmgSha256": "02f6cdbb461655ae1e288ce89b3f64bab31c1888daf5b2e1f6afea8f7c8427d5",
+    "receipt": ".checks/desktop-candidate-final6/build-receipt.json",
+    "dmgSha256": "bcf74280ca24095443793c4130f379fd850552b0f7a2ee50663a183a0f8d0465",
     "productionSigned": false,
     "notarized": false
   }
