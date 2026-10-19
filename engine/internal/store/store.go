@@ -1,0 +1,413 @@
+// Package store owns durable state. Callbacks must not perform external I/O.
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"dev.vilox/engine/internal/contracts"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	_ "modernc.org/sqlite"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var ErrConflict = errors.New("revision conflict")
+var ErrNotFound = errors.New("not found")
+
+type Store struct {
+	DB     *sql.DB
+	Root   string
+	mu     sync.Mutex
+	wake   chan struct{}
+	failed atomic.Bool
+}
+type Doc struct {
+	Kind, ID, Workspace string
+	Value               any
+	Expected            *int64
+	CreateOnly          bool
+	ReadOnly            bool
+}
+
+func ID(prefix string) string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic(err)
+	}
+	return prefix + "_" + hex.EncodeToString(b[:])
+}
+func Now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+func Open(root string) (*Store, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if info, e := os.Lstat(root); e == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("state root must not be a symlink")
+	}
+	if err = os.MkdirAll(root, 0700); err != nil {
+		return nil, err
+	}
+	if err = os.Chmod(root, 0700); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", filepath.Join(root, "state.sqlite")+"?_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	s := &Store{DB: db, Root: root, wake: make(chan struct{})}
+	schema := `CREATE TABLE IF NOT EXISTS docs(kind TEXT NOT NULL,id TEXT NOT NULL,workspace TEXT NOT NULL,body BLOB NOT NULL,revision INTEGER NOT NULL DEFAULT 1,created TEXT NOT NULL,PRIMARY KEY(kind,id));
+ CREATE INDEX IF NOT EXISTS docs_workspace ON docs(kind,workspace);
+ CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,workspace TEXT NOT NULL,kind TEXT NOT NULL,subject TEXT NOT NULL,body BLOB NOT NULL,at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS requests(principal TEXT NOT NULL,workspace TEXT NOT NULL,method TEXT NOT NULL,id TEXT NOT NULL,payload_hash TEXT NOT NULL,status TEXT NOT NULL,result BLOB,created INTEGER NOT NULL,PRIMARY KEY(principal,workspace,method,id));`
+	if _, err = db.Exec(schema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	var check string
+	if err = db.QueryRow("PRAGMA integrity_check").Scan(&check); err != nil || check != "ok" {
+		db.Close()
+		return nil, fmt.Errorf("SQLite integrity: %s: %v", check, err)
+	}
+	for _, f := range []string{"state.sqlite", "state.sqlite-wal", "state.sqlite-shm"} {
+		if err = os.Chmod(filepath.Join(root, f), 0600); err != nil && !os.IsNotExist(err) {
+			db.Close()
+			return nil, err
+		}
+	}
+	return s, nil
+}
+func (s *Store) Close() error          { return s.DB.Close() }
+func (s *Store) Wake() <-chan struct{} { s.mu.Lock(); defer s.mu.Unlock(); return s.wake }
+func (s *Store) notify()               { s.mu.Lock(); close(s.wake); s.wake = make(chan struct{}); s.mu.Unlock() }
+func (s *Store) Get(ctx context.Context, kind, id string, out any) (int64, error) {
+	var b []byte
+	var rev int64
+	err := s.reader(ctx).QueryRowContext(ctx, "SELECT body,revision FROM docs WHERE kind=? AND id=?", kind, id).Scan(&b, &rev)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	return rev, json.Unmarshal(b, out)
+}
+func (s *Store) List(ctx context.Context, kind, workspace string) ([]json.RawMessage, error) {
+	q := "SELECT body FROM docs WHERE kind=?"
+	args := []any{kind}
+	if workspace != "" {
+		q += " AND workspace=?"
+		args = append(args, workspace)
+	}
+	q += " ORDER BY created,id"
+	rows, err := s.reader(ctx).QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []json.RawMessage{}
+	for rows.Next() {
+		var b []byte
+		if err = rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		out = append(out, json.RawMessage(b))
+	}
+	return out, rows.Err()
+}
+func (s *Store) Put(ctx context.Context, kind, id, workspace string, value any) error {
+	return s.Batch(ctx, []Doc{{Kind: kind, ID: id, Workspace: workspace, Value: value}}, kind+".updated", id, nil)
+}
+func (s *Store) Batch(ctx context.Context, docs []Doc, event, subject string, data any) (result error) {
+	return s.batchEvents(ctx, docs, event, subject, data, nil)
+}
+
+// Device facts are shared, while subscribers are project scoped. Commit the
+// fact and each project's notification in one transaction, without changing
+// the stored device row's scope or exposing another project's event payload.
+func (s *Store) BatchEvents(ctx context.Context, docs []Doc, event, subject string, data any, workspaces []string) error {
+	return s.batchEvents(ctx, docs, event, subject, data, workspaces)
+}
+func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject string, data any, workspaces []string) (result error) {
+	defer func() { s.recordWriteError(result) }()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	workspace := ""
+	for _, d := range docs {
+		if workspace == "" {
+			workspace = d.Workspace
+		}
+		if d.ReadOnly {
+			if d.Expected == nil || d.CreateOnly || d.Value != nil {
+				return errors.New("read-only revision guard requires only an expected revision")
+			}
+			var revision int64
+			var scope string
+			err := tx.QueryRowContext(ctx, "SELECT revision,workspace FROM docs WHERE kind=? AND id=?", d.Kind, d.ID).Scan(&revision, &scope)
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrConflict
+			}
+			if err != nil {
+				return err
+			}
+			if revision != *d.Expected || d.Workspace != "" && scope != d.Workspace {
+				return ErrConflict
+			}
+			continue
+		}
+		b, e := json.Marshal(d.Value)
+		if e != nil {
+			return e
+		}
+		if d.CreateOnly {
+			if d.Expected != nil {
+				return errors.New("document cannot require creation and an existing revision")
+			}
+			res, e := tx.ExecContext(ctx, "INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO NOTHING", d.Kind, d.ID, d.Workspace, b, Now())
+			if e != nil {
+				return e
+			}
+			count, e := res.RowsAffected()
+			if e != nil {
+				return e
+			}
+			if count != 1 {
+				return ErrConflict
+			}
+		} else if d.Expected != nil {
+			res, e := tx.ExecContext(ctx, "UPDATE docs SET body=?,revision=revision+1 WHERE kind=? AND id=? AND revision=?", b, d.Kind, d.ID, *d.Expected)
+			if e != nil {
+				return e
+			}
+			n, e := res.RowsAffected()
+			if e != nil {
+				return e
+			}
+			if n != 1 {
+				return ErrConflict
+			}
+		} else {
+			_, e = tx.ExecContext(ctx, "INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body,revision=docs.revision+1", d.Kind, d.ID, d.Workspace, b, Now())
+			if e != nil {
+				return e
+			}
+		}
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	b, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	if len(workspaces) == 0 {
+		workspaces = []string{workspace}
+	}
+	seen := map[string]bool{}
+	for _, scope := range workspaces {
+		if seen[scope] {
+			continue
+		}
+		seen[scope] = true
+		if _, err = tx.ExecContext(ctx, "INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", scope, event, subject, b, Now()); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.notify()
+	return nil
+}
+func (s *Store) Append(ctx context.Context, workspace, event, subject string, data any) error {
+	return s.Batch(ctx, []Doc{{Kind: "audit", ID: ID("audit"), Workspace: workspace, Value: map[string]any{"event": event, "subject": subject, "at": Now(), "data": data}}}, event, subject, data)
+}
+func (s *Store) Seq(ctx context.Context) (string, error) {
+	var n int64
+	err := s.reader(ctx).QueryRowContext(ctx, "SELECT COALESCE(MAX(seq),0) FROM events").Scan(&n)
+	return strconv.FormatInt(n, 10), err
+}
+func (s *Store) Events(ctx context.Context, after int64, workspace string, limit int) ([]contracts.Event, error) {
+	q := "SELECT seq,workspace,kind,subject,body,at FROM events WHERE seq>?"
+	args := []any{after}
+	if workspace != "" {
+		q += " AND workspace=?"
+		args = append(args, workspace)
+	}
+	q += " ORDER BY seq LIMIT ?"
+	args = append(args, limit)
+	rows, err := s.reader(ctx).QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []contracts.Event{}
+	for rows.Next() {
+		var e contracts.Event
+		var n int64
+		var b []byte
+		if err = rows.Scan(&n, &e.WorkspaceID, &e.Kind, &e.SubjectID, &b, &e.At); err != nil {
+			return nil, err
+		}
+		e.Seq = strconv.FormatInt(n, 10)
+		if err = json.Unmarshal(b, &e.Data); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// BeginRequest reserves an immutable intent before the mutation. Pending intents never reexecute.
+func (s *Store) BeginRequest(ctx context.Context, principal, workspace, method, id, hash string) (json.RawMessage, bool, error) {
+	if err := s.DispatchError(); err != nil {
+		return nil, false, err
+	}
+	p := strings.SplitN(id, ":", 2)
+	if len(p) != 2 || len(p[1]) < 16 {
+		return nil, false, errors.New("INVALID_REQUEST_ID")
+	}
+	stamp, err := strconv.ParseInt(p[0], 10, 64)
+	if err != nil {
+		return nil, false, errors.New("INVALID_REQUEST_ID")
+	}
+	now := time.Now().UnixMilli()
+	if stamp > now+5*60*1000 {
+		return nil, false, errors.New("REQUEST_IN_FUTURE")
+	}
+	if stamp < now-24*60*60*1000 {
+		return nil, false, errors.New("REQUEST_EXPIRED")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback()
+	var old, status string
+	var result []byte
+	err = tx.QueryRowContext(ctx, "SELECT payload_hash,status,result FROM requests WHERE principal=? AND workspace=? AND method=? AND id=?", principal, workspace, method, id).Scan(&old, &status, &result)
+	if err == nil {
+		if old != hash {
+			return nil, false, errors.New("IDEMPOTENCY_CONFLICT")
+		}
+		if status != "complete" {
+			return nil, false, errors.New("REQUEST_PENDING_RECONCILIATION")
+		}
+		return json.RawMessage(result), false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, false, err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO requests(principal,workspace,method,id,payload_hash,status,created) VALUES(?,?,?,?,?,'pending',?)", principal, workspace, method, id, hash, stamp); err != nil {
+		return nil, false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, false, err
+	}
+	return nil, true, nil
+}
+func (s *Store) FinishRequest(ctx context.Context, principal, workspace, method, id string, response any) error {
+	b, err := json.Marshal(response)
+	if err != nil {
+		return err
+	}
+	res, err := s.DB.ExecContext(ctx, "UPDATE requests SET status='complete',result=? WHERE principal=? AND workspace=? AND method=? AND id=? AND status='pending'", b, principal, workspace, method, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if n != 1 && err == nil {
+		return ErrConflict
+	}
+	return err
+}
+
+// Snapshot gives pure read callbacks one SQLite view and an asOf from that SAME view.
+type reader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+type snapshotKey struct{}
+
+func (s *Store) reader(ctx context.Context) reader {
+	if tx, ok := ctx.Value(snapshotKey{}).(*sql.Tx); ok {
+		return tx
+	}
+	return s.DB
+}
+func (s *Store) Snapshot(ctx context.Context, read func(context.Context) (any, error)) (any, string, error) {
+	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if e != nil {
+		return nil, "", e
+	}
+	defer tx.Rollback()
+	scope := context.WithValue(ctx, snapshotKey{}, tx)
+	seq, e := s.Seq(scope)
+	if e != nil {
+		return nil, "", e
+	}
+	value, e := read(scope)
+	if e != nil {
+		return nil, "", e
+	}
+	if e = tx.Commit(); e != nil {
+		return nil, "", e
+	}
+	return value, seq, nil
+}
+
+// RequestStatus is read-only and remains queryable after the resubmission window.
+func (s *Store) RequestStatus(ctx context.Context, principal, workspace, method, id string) (any, error) {
+	var state string
+	var result []byte
+	var created int64
+	err := s.DB.QueryRowContext(ctx, "SELECT status,result,created FROM requests WHERE principal=? AND workspace=? AND method=? AND id=?", principal, workspace, method, id).Scan(&state, &result, &created)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var decoded any
+	if len(result) > 0 {
+		if err = json.Unmarshal(result, &decoded); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"status": state, "result": decoded, "createdAt": strconv.FormatInt(created, 10), "resubmissionExpired": time.Now().UnixMilli()-created > 24*60*60*1000}, nil
+}
+
+func (s *Store) CompactRequests(ctx context.Context, now time.Time) error {
+	_, e := s.DB.ExecContext(ctx, "UPDATE requests SET status='tombstone',result=NULL WHERE status='complete' AND created<?", now.Add(-7*24*time.Hour).UnixMilli())
+	return e
+}
+
+func (s *Store) recordWriteError(err error) {
+	if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		s.failed.Store(true)
+	}
+}
+
+// Once a durable write failed, no new external operation is admitted in this host
+// instance. Readback and closure receipts remain available; restart verifies SQLite.
+func (s *Store) DispatchError() error {
+	if s.failed.Load() {
+		return errors.New("STUDIO_DURABILITY_UNAVAILABLE")
+	}
+	return nil
+}
+
+func (s *Store) QuarantineWrites() { s.failed.Store(true) }

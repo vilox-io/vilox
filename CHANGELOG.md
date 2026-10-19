@@ -1,3 +1,14 @@
+# Unreleased reconstruction
+
+- Replaced the former implementation with the single root architecture defined
+  in `docs/ARCHITECTURE.md`: Go host, native device programs, Node author runtime
+  and Tauri/React desktop.
+- Removed the parallel Next build root and its temporary product identity.
+- Kept unresolved device effects and acceptance gates explicit. This is not a
+  production release or a completed physical-device qualification.
+
+---
+
 # Changelog
 
 All notable changes to Vilox are documented here.

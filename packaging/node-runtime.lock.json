@@ -1,0 +1,8 @@
+{
+  "version": "v24.22.0",
+  "lts": "Krypton",
+  "platform": "darwin-arm64",
+  "url": "https://nodejs.org/dist/v24.22.0/node-v24.22.0-darwin-arm64.tar.xz",
+  "sha256": "75ddfb875bbd868ebe57536f4442225f54dd10f6d2178dd439de869a5c648dc3",
+  "verification": "SHA256 from official HTTPS SHASUMS256.txt; detached release signature not checked"
+}

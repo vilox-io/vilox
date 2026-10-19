@@ -1,0 +1,85 @@
+package netplane
+
+import (
+	"context"
+	"dev.vilox/engine/internal/contracts"
+	"io"
+	"testing"
+	"time"
+)
+
+func TestBorrowSealsManualHistoryBeforeBindingChangesAndRestore(t *testing.T) {
+	n := setupNet(t)
+	session := openMock(t, n, "before-borrow")
+	ctx := context.Background()
+	client := proxyClient(t, session)
+	defer client.CloseIdleConnections()
+	response, err := client.Get("http://upstream.invalid/home")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || string(body) != "before-borrow" {
+		t.Fatal(string(body), err)
+	}
+	if _, err = n.Borrow(ctx, "w", session.DeviceID, "run", true); err != nil {
+		t.Fatal(err)
+	}
+	snapshots, err := n.Snapshots(ctx, "w", session.SessionID)
+	if err != nil || len(snapshots) != 1 {
+		t.Fatal(snapshots, err)
+	}
+	snapshot := snapshots[0]
+	if snapshot.State != "sealed" || snapshot.Reason != "borrow" || snapshot.InFlight != 0 || snapshot.BindingID != session.BindingID || len(snapshot.Flows) != 1 {
+		t.Fatalf("not a retired complete flow set: %#v", snapshot)
+	}
+	var original contracts.Binding
+	if _, err = n.DB.Get(ctx, "binding", session.BindingID, &original); err != nil || original.State != "sealed" {
+		t.Fatal(original, err)
+	}
+	if _, err = n.Activate(ctx, session.DeviceID, "run", "run", "run-revision", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = n.CloseRun(ctx, session.DeviceID, "run"); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := n.Resume(ctx, "w", session.SessionID, session.Generation, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.BindingID == snapshot.BindingID {
+		t.Fatal("restore reused retired binding")
+	}
+	after, err := n.Snapshots(ctx, "w", session.SessionID)
+	if err != nil || len(after) != 1 || after[0].Flows[0].FlowID != snapshot.Flows[0].FlowID || after[0].BindingID != session.BindingID {
+		t.Fatal("historical snapshot disappeared after restore", after, err)
+	}
+	if _, err = n.Snapshots(ctx, "another-workspace", session.SessionID); err == nil {
+		t.Fatal("missing/foreign workspace readable")
+	}
+}
+
+func TestBorrowCannotSealWhileManualCaptureProducerStillActive(t *testing.T) {
+	n := setupNet(t)
+	session := openMock(t, n, "body")
+	n.mu.Lock()
+	binding := n.listeners[session.DeviceID].current
+	binding.Active.Add(1)
+	n.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	_, err := n.Borrow(ctx, "w", session.DeviceID, "run", true)
+	binding.Active.Add(-1)
+	if err == nil {
+		t.Fatal("in-flight producer called sealed")
+	}
+	snapshots, err := n.Snapshots(context.Background(), "w", session.SessionID)
+	if err != nil || len(snapshots) != 1 || snapshots[0].State != "unresolved" {
+		t.Fatal(snapshots, err)
+	}
+	var current Session
+	if _, err = n.DB.Get(context.Background(), "network_session", session.SessionID, &current); err != nil || current.State != "paused" || current.BorrowedBy != "run" {
+		t.Fatal("borrow failure silently reopened manual session", current, err)
+	}
+}

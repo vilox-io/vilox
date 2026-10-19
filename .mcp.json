@@ -1,10 +1,11 @@
 {
   "mcpServers": {
     "vilox-rune": {
-      "command": "vilox",
+      "command": "./runtime/bin/vilox",
       "args": [
         "mcp"
-      ]
+      ],
+      "cwd": "."
     }
   }
 }

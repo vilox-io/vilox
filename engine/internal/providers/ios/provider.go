@@ -1,0 +1,229 @@
+package ios
+
+import (
+	"context"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+type Provider struct{ *providers.PlatformProvider }
+
+func New(tool string, r *providers.AgentRegistry) *Provider {
+	return &Provider{&providers.PlatformProvider{Name: "ios", Tool: tool, Registry: r}}
+}
+func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
+	if r.Kind == "wireless" || prep.CARef != "" {
+		return p.PlatformProvider.PlanPreparation(ctx, r, prep)
+	}
+	if !strings.HasSuffix(prep.Artifact, ".xctestrun") {
+		return r, &providers.PrepareError{Code: "IOS_PRESIGNED_XCTESTRUN_REQUIRED", BeforeEffect: true}
+	}
+	udid := strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "ios:")
+	actualEndpoint, routeErr := providers.IOSControlEndpoint(ctx, p.Tool, udid)
+	if routeErr != nil {
+		return r, routeErr
+	}
+	if prep.Endpoint != "" && prep.Endpoint != actualEndpoint {
+		return r, errors.New("IOS_DEVICE_ROUTE_MISMATCH")
+	}
+	prep.Endpoint = actualEndpoint
+	endpoint, e := url.Parse(prep.Endpoint)
+	if e != nil || endpoint.Scheme != "https" || endpoint.User != nil || net.ParseIP(endpoint.Hostname()) == nil {
+		return r, errors.New("IOS_DEVICE_HTTPS_NETWORK_ADDRESS_REQUIRED")
+	}
+	port, e := strconv.Atoi(endpoint.Port())
+	if e != nil || port < 1024 || port > 65535 || port == 8899 {
+		return r, errors.New("IOS_EXPLICIT_NATIVE_PORT_REQUIRED")
+	}
+	identity := strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "ios:")
+	if identity == r.BaseDevice.PlatformIdentityRef || strings.ContainsAny(identity, " ,\r\n") {
+		return r, errors.New("IOS_DEBUG_IDENTITY_INVALID")
+	}
+	artifact, e := filepath.Abs(prep.Artifact)
+	if e != nil {
+		return r, e
+	}
+	if e = p.SetupParameters(ctx, &r, prep, artifact); e != nil {
+		return r, e
+	}
+	testRun, e := readTestRun(ctx, artifact)
+	if e != nil {
+		return r, e
+	}
+	entries, e := providers.TestProductPlan(artifact, testRun)
+	if e != nil {
+		return r, e
+	}
+	r.Parameters["productEntries"] = entries
+	if e = configureTestRun(testRun, artifact, ""); e != nil {
+		return r, e
+	}
+	hash, e := providers.ArtifactHash(artifact)
+	if e != nil {
+		return r, e
+	}
+	r.Parameters["artifactHash"] = hash
+	providers.AddStep(&r, "credentials", "private_material")
+	providers.AddStep(&r, "launch", "native_launcher")
+	providers.AddStep(&r, "native_connect", "native_transport")
+	return r, nil
+}
+func readTestRun(ctx context.Context, artifact string) (map[string]any, error) {
+	document, e := providers.Run(ctx, providers.Command{Tool: "plutil", Args: []string{"-convert", "json", "-o", "-", artifact}})
+	if e != nil {
+		return nil, e
+	}
+	var value map[string]any
+	e = json.Unmarshal(document, &value)
+	return value, e
+}
+func configureTestRun(testRun map[string]any, artifact, encoded string) error {
+	var rebase func(map[string]any)
+	rebase = func(object map[string]any) {
+		for key, value := range object {
+			switch x := value.(type) {
+			case string:
+				object[key] = strings.ReplaceAll(x, "__TESTROOT__", filepath.Dir(artifact))
+			case map[string]any:
+				rebase(x)
+			case []any:
+				for index, item := range x {
+					if str, ok := item.(string); ok {
+						x[index] = strings.ReplaceAll(str, "__TESTROOT__", filepath.Dir(artifact))
+					}
+					if child, ok := item.(map[string]any); ok {
+						rebase(child)
+					}
+				}
+			}
+		}
+	}
+	rebase(testRun)
+	targets := 0
+	// xcodebuild supports both its original target dictionary and FormatVersion2 TestConfigurations.
+	var configure func(map[string]any)
+	configure = func(target map[string]any) {
+		if path, ok := target["TestBundlePath"].(string); ok && strings.Contains(path, "ViloxAutomation") {
+			env, _ := target["EnvironmentVariables"].(map[string]any)
+			if env == nil {
+				env = map[string]any{}
+			}
+			env["VILOX_BOOTSTRAP_BASE64"] = encoded
+			target["EnvironmentVariables"] = env
+			targets++
+		}
+		for _, value := range target {
+			switch x := value.(type) {
+			case map[string]any:
+				configure(x)
+			case []any:
+				for _, item := range x {
+					if child, ok := item.(map[string]any); ok {
+						configure(child)
+					}
+				}
+			}
+		}
+	}
+	configure(testRun)
+	if targets != 1 {
+		return errors.New("IOS_EXACT_VILOXRUNNER_TARGET_REQUIRED")
+	}
+	return nil
+}
+func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
+	if r.Kind == "wireless" || providers.Parameter(r, "clientBundleRef") != "" {
+		return p.PlatformProvider.ExecutePreparation(ctx, r, index)
+	}
+	dir := providers.PreparationDir(p.Registry, r)
+	identity := strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "ios:")
+	switch r.Steps[index].Kind {
+	case "credentials":
+		snapshot, products, e := providers.FreezeTestProducts(p.Registry, r)
+		if e != nil {
+			return providers.PreparationResult{}, e
+		}
+		endpoint, _ := url.Parse(providers.Parameter(r, "endpoint"))
+		port, _ := strconv.Atoi(endpoint.Port())
+		if e := os.MkdirAll(dir, 0700); e != nil {
+			return providers.PreparationResult{}, e
+		}
+		bootstrap, client, e := providers.GenerateBootstrap(ctx, dir, r.DeviceID, endpoint.Hostname(), port, providers.AllowedApps(r))
+		if e != nil {
+			return providers.PreparationResult{}, e
+		}
+		if e = p.SaveBootstrap(r, bootstrap, client); e != nil {
+			return providers.PreparationResult{}, e
+		}
+		testRun, e := readTestRun(ctx, snapshot)
+		if e != nil {
+			return providers.PreparationResult{}, e
+		}
+		payload, e := json.Marshal(bootstrap)
+		if e != nil {
+			return providers.PreparationResult{}, e
+		}
+		if e = configureTestRun(testRun, snapshot, base64.StdEncoding.EncodeToString(payload)); e != nil {
+			return providers.PreparationResult{}, e
+		}
+		originalRoot := filepath.Dir(providers.Parameter(r, "artifact"))
+		rewriteProductPaths(testRun, originalRoot, products)
+		raw, e := json.Marshal(testRun)
+		if e != nil {
+			return providers.PreparationResult{}, e
+		}
+		jsonFile, xmlFile := filepath.Join(dir, "run.json"), filepath.Join(dir, "run.xctestrun")
+		if e = os.WriteFile(jsonFile, raw, 0600); e != nil {
+			return providers.PreparationResult{}, e
+		}
+		if _, e = providers.Run(ctx, providers.Command{Tool: "plutil", Args: []string{"-convert", "xml1", "-o", xmlFile, jsonFile}}); e != nil {
+			return providers.PreparationResult{}, e
+		}
+		if e = os.Chmod(xmlFile, 0600); e != nil {
+			return providers.PreparationResult{}, e
+		}
+		return providers.PreparationResult{Binding: map[string]any{"controllerBinding": bootstrap.ControllerBinding, "endpoint": providers.Parameter(r, "endpoint")}, Resources: providers.FinishedResources(r, index, "scoped-xctestrun:"+r.PreparationID, true)}, nil
+	case "launch":
+		if e := p.Registry.Processes.Start(providers.ProcessKey(r), "xcodebuild", []string{"test-without-building", "-xctestrun", filepath.Join(dir, "run.xctestrun"), "-destination", "platform=iOS,id=" + identity, "-only-testing:ViloxAutomation/ViloxAutomationTests/testRunNativeServer", "-resultBundlePath", filepath.Join(dir, "result.xcresult")}); e != nil {
+			return providers.PreparationResult{}, e
+		}
+		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-xcodebuild:"+r.PreparationID, true)}, nil
+	case "native_connect":
+		return p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"), providers.Reference(r), providers.BindingString(r, "controllerBinding"))
+	default:
+		return providers.PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
+	}
+}
+
+func rewriteProductPaths(object map[string]any, original, snapshot string) {
+	for key, value := range object {
+		switch v := value.(type) {
+		case string:
+			if strings.HasPrefix(v, original+string(filepath.Separator)) {
+				object[key] = snapshot + strings.TrimPrefix(v, original)
+			}
+		case map[string]any:
+			rewriteProductPaths(v, original, snapshot)
+		case []any:
+			for i, item := range v {
+				switch child := item.(type) {
+				case string:
+					if strings.HasPrefix(child, original+string(filepath.Separator)) {
+						v[i] = snapshot + strings.TrimPrefix(child, original)
+					}
+				case map[string]any:
+					rewriteProductPaths(child, original, snapshot)
+				}
+			}
+		}
+	}
+}

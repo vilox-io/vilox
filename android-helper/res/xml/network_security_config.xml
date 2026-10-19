@@ -1,3 +1,0 @@
-<network-security-config>
-  <domain-config cleartextTrafficPermitted="true"><domain>vilox-proxy.test</domain></domain-config>
-</network-security-config>

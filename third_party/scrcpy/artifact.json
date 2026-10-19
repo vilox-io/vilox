@@ -1,0 +1,7 @@
+{
+  "version": "5.0.1",
+  "sourceCommit": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+  "artifactSha256": "78dc99bfb14a6640c01085d957c69d31e894bbc95dc21e63e1115ba1eba8aad3",
+  "build": "Gradle9.4.1 AGP9.1.0 compileSdk36 :server:assembleRelease",
+  "deviceExecution": false
+}

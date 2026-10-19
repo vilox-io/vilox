@@ -1,0 +1,183 @@
+import type {
+  Attempt,
+  Run,
+  EvidenceItem,
+  Device,
+  Verdict,
+  NativeInput,
+} from "./generated/protocol";
+export interface NativeInputOrigin {
+  inputId: string;
+  runId: string;
+  holdId: string;
+  deviceId: string;
+  attemptId?: string;
+  purpose: string;
+}
+export interface NativeRetryLink {
+  attemptId: string;
+  previousAttemptId: string;
+  resetInputId: string;
+  testId: string;
+  deviceId: string;
+}
+export interface Report {
+	 evidenceIssues?: Array<{attemptId:string;evidenceId:string;required:boolean;reason:string}>;
+  nativeScope: {
+    runId: string;
+    workspaceId: string;
+    holds: Array<{ holdId: string; deviceId: string; epoch: string }>;
+  };
+  nativeInputs: NativeInput[];
+  nativeInputOrigins: NativeInputOrigin[];
+  retryLinks: NativeRetryLink[];
+  devices?: Device[];
+  matrix?: Array<{
+    testId: string;
+    title: string;
+    deviceId: string;
+    status?: string;
+    applicable?: boolean;
+    verdict?: Verdict;
+  }>;
+  version: string;
+  workspaceId: string;
+  run: Run;
+  attempts: Attempt[];
+  sealedAt: string;
+  manifestHash: string;
+  sealedPayloadBase64: string;
+  notice: string;
+}
+function bytes(base64: string) {
+  return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+}
+export async function digest(b: Uint8Array) {
+  return Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", b as BufferSource)),
+    (v) => v.toString(16).padStart(2, "0"),
+  ).join("");
+}
+async function db() {
+  return await new Promise<IDBDatabase>((resolve, reject) => {
+    const r = indexedDB.open("dev.vilox.studio.sealed-reports", 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore("reports", { keyPath: "runId" });
+      r.result.createObjectStore("evidence", { keyPath: "id" });
+    };
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function put(store: string, value: unknown) {
+  const d = await db();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = d.transaction(store, "readwrite");
+      tx.objectStore(store).put(value);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    d.close();
+  }
+}
+async function get<T>(store: string, id?: string): Promise<T> {
+  const d = await db();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const object = d.transaction(store).objectStore(store);
+      const r = id ? object.get(id) : object.getAll();
+      r.onsuccess = () => resolve(r.result as T);
+      r.onerror = () => reject(r.error);
+    });
+  } finally {
+    d.close();
+  }
+}
+export async function verify(report: Report): Promise<Report> {
+  if (!report.sealedAt || !report.sealedPayloadBase64 || !report.manifestHash)
+    throw new Error("未封存报告不能离线保存");
+  const raw = bytes(report.sealedPayloadBase64);
+  if ((await digest(raw)) !== report.manifestHash)
+    throw new Error("报告清单校验失败");
+  const parsed = JSON.parse(new TextDecoder().decode(raw)) as Report;
+  if (
+    parsed.workspaceId !== report.workspaceId ||
+    parsed.run.runId !== report.run.runId ||
+    !parsed.run.sealedAt
+  )
+    throw new Error("报告身份不一致");
+  if (
+    !parsed.nativeScope ||
+    parsed.nativeScope.runId !== parsed.run.runId ||
+    parsed.nativeScope.workspaceId !== parsed.workspaceId ||
+    !Array.isArray(parsed.nativeScope.holds) ||
+    !Array.isArray(parsed.nativeInputs) ||
+    !Array.isArray(parsed.nativeInputOrigins) ||
+    !Array.isArray(parsed.retryLinks)
+  )
+    throw new Error("报告结构不符合当前协议");
+  return {
+    ...parsed,
+    manifestHash: report.manifestHash,
+    sealedPayloadBase64: report.sealedPayloadBase64,
+  };
+}
+export async function cacheReport(report: Report) {
+  const verified = await verify(report);
+  await put("reports", {
+    runId: verified.run.runId,
+    report: verified,
+    cachedAt: new Date().toISOString(),
+  });
+  return verified;
+}
+export async function cachedReport(runId: string) {
+  const row = await get<{ report: Report }>("reports", runId);
+  if (!row) throw new Error("此报告未保存到本机");
+  return await verify(row.report);
+}
+export async function cachedReports(workspaceId?: string) {
+  const rows =
+    await get<Array<{ report: Report; cachedAt: string }>>("reports");
+  const result: Report[] = [];
+  for (const row of rows) {
+    if (workspaceId && row.report.workspaceId !== workspaceId) continue;
+    try {
+      result.push(await verify(row.report));
+    } catch {
+      /* A damaged cache entry cannot become a report. */
+    }
+  }
+  return result;
+}
+export async function cacheEvidence(value: {
+  item: EvidenceItem;
+  base64: string;
+}) {
+  if (
+    value.item.sensitive ||
+    value.item.encrypted ||
+    value.item.mask !== "masked" ||
+    value.item.availability !== "available"
+  )
+    throw new Error("仅保存已脱敏证据");
+  if ((await digest(bytes(value.base64))) !== value.item.hash)
+    throw new Error("证据校验失败");
+  await put("evidence", { id: value.item.evidenceId, ...value });
+  return value;
+}
+export async function cachedEvidence(id: string) {
+  const v = await get<{ item: EvidenceItem; base64: string }>("evidence", id);
+  if (
+    !v ||
+    v.item.sensitive ||
+    v.item.encrypted ||
+    v.item.mask !== "masked" ||
+    v.item.availability !== "available" ||
+    (await digest(bytes(v.base64))) !== v.item.hash
+  )
+    throw new Error("证据未保存或校验失败");
+  return v;
+}

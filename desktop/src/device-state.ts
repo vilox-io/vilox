@@ -1,0 +1,52 @@
+import type { Device, Hold, PreparationSummary } from "./generated/protocol";
+
+const nativeOperations = ["observe", "tap", "type", "key", "swipe", "gesture"];
+
+export function canObserve(device: Device) {
+  return device.control?.status === "ready" &&
+    device.readiness.program?.status === "ready" &&
+    device.capabilities.observe?.status === "available";
+}
+
+export function canInput(device: Device, operation: string) {
+  return !device.fenced && !device.activeInputId && canObserve(device) && device.capabilities[operation]?.status === "available";
+}
+
+export function deviceState(
+  device: Device,
+  preparation?: PreparationSummary,
+  manualHold?: Hold | null,
+  unknownInput = false,
+) {
+  if (device.fenced || manualHold?.state === "needs_attention" || unknownInput ||
+    preparation?.state === "needs_attention" || preparation?.state === "interrupted") {
+    return { status: "attention", badge: "undetermined", label: "需处理", detail: "已有操作或接入结果未确认，请先核对原记录。" };
+  }
+  if (preparation?.state === "preparing" || preparation?.state === "closing") {
+    return { status: "preparing", badge: "running", label: "准备中", detail: "正在准备此设备的执行连接。" };
+  }
+  if (device.control?.status === "offline" ||
+    (device.presence?.status === "absent" && device.control?.status !== "ready")) {
+    return { status: "offline", badge: "offline", label: "离线", detail: "设备或控制连接已断开，重连后会重新核对。" };
+  }
+  if (device.control?.status === "unknown" ||
+    (device.presence?.status === "unknown" && device.control?.status !== "ready")) {
+    return { status: "unknown", badge: "unknown", label: "状态待确认", detail: "暂时无法确认连接；已暂停新增控制操作。" };
+  }
+  if (device.control?.status !== "ready" || device.readiness.program?.status !== "ready") {
+    return { status: "unprepared", badge: "needs_setup", label: "未接入", detail: "完成系统调试和设备准备后即可使用。" };
+  }
+  if (!nativeOperations.every((operation) => device.capabilities[operation]?.status === "available")) {
+    return { status: "unverified", badge: "needs_setup", label: "待验证", detail: "执行连接已建立，请完成本设备的原生操作验证。" };
+  }
+  return { status: "ready", badge: "ready", label: "可测试", detail: "设备与原生操作已验证。" };
+}
+
+export function deviceCarriers(device: Device) {
+  const carriers = device.presence?.carriers ?? [];
+  if (!carriers.length) return "连接方式尚未确认";
+  return [...new Set(carriers.map((carrier) => {
+    const name = carrier.kind === "usb" ? "USB" : carrier.kind === "wifi" ? "Wi-Fi" : "系统连接";
+    return name + (carrier.state === "needs_setup" ? " · 需要系统设置" : "");
+  }))].join(" / ");
+}

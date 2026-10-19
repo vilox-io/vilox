@@ -1,0 +1,11 @@
+fn main() {
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "engine_call",
+            "events_start",
+            "events_stop",
+            "engine_start",
+        ]),
+    ))
+    .expect("Tauri application manifest");
+}

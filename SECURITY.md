@@ -1,26 +1,19 @@
 # Security policy
 
-## Supported releases
+Untagged development builds are not supported production releases. Report
+vulnerabilities through the repository's private vulnerability reporting, with
+version, platform, minimal reproduction and the affected contract. Never attach
+credentials, raw private traffic or a full user workspace to a public issue.
 
-Security fixes are made against the current `1.x` release line. Older snapshots
-and untagged development builds are not supported releases.
+Device input requires current ownership, a matching runtime and verified
+capabilities. Unknown input keeps its durable journal and blocks later input;
+operator attestation, process exit and timeouts do not establish termination.
 
-## Reporting a vulnerability
+The local host authenticates separate clients on the current user's socket.
+MCP uses explicit workspace delegation and host-enforced policy. Secrets and
+raw evidence keys reside in Keychain, and raw evidence access is audited.
 
-Use GitHub private vulnerability reporting for the repository. Include the
-affected version, platform, device kind, minimal reproduction, expected impact,
-and whether credentials, device data, network interception, or generated
-artifacts are involved. Do not open a public issue for an unpatched vulnerability.
-
-Vilox stores screenshots, UI trees, logs, traffic, and model traces locally.
-Reports must remove credentials, tokens, private traffic, and user data. Vilox
-will not ask for production credentials or a full user workspace.
-
-## Security boundaries
-
-- Device actions require a current observation and exclusive device lease.
-- An unknown action outcome stops execution and is never replayed automatically.
-- Secrets are resolved from named environment variables and are not written to
-  plans, generated tests, or action events.
-- The network CA and captured traffic are workspace-scoped sensitive artifacts.
-- MCP, CLI, and Desktop share one authenticated local Service owner per workspace.
+Author modules execute as trusted local code, not in a file or network sandbox.
+Models receive only policy-approved redacted material. Redaction cannot promise
+to discover unknown personal data. Network CA and traffic are sensitive data;
+normal builds and cleanup must never erase or reuse existing live CA state.

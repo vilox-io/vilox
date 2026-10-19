@@ -1,0 +1,2 @@
+import{defineProject}from'@vilox/test';
+export default defineProject({assets:['data/tiers.csv','flows/login.flow.yaml','mocks/search.mockset.yaml'],policy:{flaky:'strict'},run:{retry:{max:0}},mockScopes:{'search-empty':[{id:'search-all-empty',method:'POST',host:'grpc.biliapi.net',path:'/bilibili.polymer.app.search.v1.Search/SearchAll',action:'mock',status:200,grpc:true,headers:{'Content-Type':'application/grpc+proto'},bodyBase64:'AAAAAAA='}]}});

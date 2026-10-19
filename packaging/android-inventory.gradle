@@ -1,0 +1,21 @@
+import groovy.json.JsonOutput
+
+allprojects { project ->
+    project.afterEvaluate {
+        if (project.plugins.hasPlugin('com.android.application')) {
+            project.tasks.register('viloxRuntimeInventory') {
+                doLast {
+                    def artifacts = project.configurations.getByName('debugRuntimeClasspath')
+                        .resolvedConfiguration.resolvedArtifacts.collect { artifact ->
+                            [group: artifact.moduleVersion.id.group, name: artifact.name,
+                             version: artifact.moduleVersion.id.version, classifier: artifact.classifier,
+                             type: artifact.type, file: artifact.file.absolutePath]
+                        }
+                    def output = new File(rootProject.projectDir, "../../.checks/android-runtime-${project.name}.json")
+                    output.parentFile.mkdirs()
+                    output.text = JsonOutput.prettyPrint(JsonOutput.toJson(artifacts)) + '\n'
+                }
+            }
+        }
+    }
+}

@@ -1,9 +1,0 @@
-{
-  "platform": "android",
-  "elements": [
-    {"id":"w1/0","text":"Vilox Demo","description":"vilox-title","resourceId":"","className":"android.widget.TextView","role":"text","clickable":false,"bounds":[24,40,400,96]},
-    {"id":"w1/1","text":"","description":"vilox-input","resourceId":"","className":"android.widget.EditText","role":"textbox","clickable":true,"editable":true,"bounds":[24,120,400,184]},
-    {"id":"w1/2","text":"Submit","description":"vilox-submit","resourceId":"","className":"android.widget.Button","role":"button","clickable":true,"bounds":[24,208,200,272]},
-    {"id":"w1/3","text":"Tap count: 0","description":"vilox-counter","resourceId":"","className":"android.widget.Button","role":"button","clickable":true,"bounds":[224,208,400,272]}
-  ]
-}
