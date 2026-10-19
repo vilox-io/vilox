@@ -618,7 +618,7 @@
     "compatibility": "none; obsolete interfaces and consumers deleted",
     "networkMode": "optional capture and Mock; no network setup prerequisite for UI-only automation"
   },
-  "lastLocalVerification": ".checks/verification/run-lhr3wqkc/results.json",
+  "lastLocalVerification": ".checks/verification/run-gajkg58m/results.json",
   "independentReview": {
     "run": "/private/tmp/vilox-opus-final-review-20261019-r7",
     "verdict": "pass",
