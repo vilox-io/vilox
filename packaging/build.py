@@ -84,6 +84,11 @@ def build_candidate(plugin, output=None):
                                                str(ROOT / '.toolchains/node/bin'),
                                                environment.get('PATH', '')))
         phase = 'build Studio application'
+        # Tauri copies the generated runtime into target. A previous bundle
+        # can contain read-only compliance files, so every candidate starts
+        # from a clean generated target and never reuses stale app resources.
+        subprocess.run(['cargo', 'clean', '--manifest-path', str(ROOT / 'desktop/src-tauri/Cargo.toml')],
+                       cwd=ROOT, env=environment, check=True)
         subprocess.run(['npm', 'run', 'tauri', '--', 'build', '--debug', '--bundles', 'app'],
                        cwd=ROOT / 'desktop', env=environment, check=True)
         require_unchanged(source_hash, 'Studio compilation')
