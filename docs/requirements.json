@@ -1,0 +1,618 @@
+{
+  "planSha256": "5fe2f3758a88af87ccfa4902c14e65bc862902b573f2223749f8f66bfb7d554b",
+  "requirements": [
+    {
+      "id": "C01",
+      "area": "contracts",
+      "requirement": "canonical schemas, method scopes, deterministic Go/TS/native generation",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "H01",
+      "area": "engine/store",
+      "requirement": "SQLite WAL/FULL, atomic mutation+event, crash/restart integrity",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "H02",
+      "area": "engine/api",
+      "requirement": "UDS0600/UID singleton/scoped independent client credentials",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "H03",
+      "area": "engine/authz",
+      "requirement": "workspace-owned authorization; no caller cwd trust",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "H04",
+      "area": "engine/api",
+      "requirement": "idempotency hash conflicts/24h immutable ID/7d tombstone/unresolved retention",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "H05",
+      "area": "engine/events",
+      "requirement": "persistent seq, snapshot asOf, SSE Last-Event-ID replay",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "A01",
+      "area": "authority",
+      "requirement": "planned/dispatching committed before IO; no dispatch after disk failure",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "A02",
+      "area": "authority",
+      "requirement": "single device lane, independent fence/query, no lock across native IO",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "A03",
+      "area": "authority",
+      "requirement": "matching receipt identity/hash/epoch/instance and terminal basis",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "A04",
+      "area": "authority",
+      "requirement": "INPUT_UNCERTAIN original, INPUT_FENCED later, no auto native retries",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "A05",
+      "area": "authority",
+      "requirement": "closure ownerScope/critical/required flags, unresolved retains correct owner",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "A06",
+      "area": "authority",
+      "requirement": "P-a complete journal + fence, P-b changed boot + blocked old producer",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "A07",
+      "area": "authority",
+      "requirement": "P-c no unfence/green/manual override; late evidence immutable attempts",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "A08",
+      "area": "authority",
+      "requirement": "manual TTL/offline hold, unknown never released by TTL",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "D01",
+      "area": "device/android",
+      "requirement": "fsync+fence admitted atomic core/10k cap/native terminal checks",
+      "review": "built_simulator",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "D02",
+      "area": "device/android",
+      "requirement": "same-process Compose+instrumentation, actual SDK local build",
+      "review": "built_simulator",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "D03",
+      "area": "device/ios",
+      "requirement": "XCTest Runner durable native fence and verified local stop when supported; no mandatory independent iOS status App",
+      "review": "built_simulator",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "D04",
+      "area": "device/ios",
+      "requirement": "official Xcode/devicectl discovery/start/query, real no-sign build",
+      "review": "built_simulator",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "D05",
+      "area": "device/harmony",
+      "requirement": "official SDK UiTest/main and test HAP with necessary local preparation; no independent status pairing",
+      "review": "built_simulator",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "D06",
+      "area": "device/common",
+      "requirement": "encrypted native input carrier and automatic bootstrap identity; no companion credential or status listener",
+      "review": "pending_physical",
+      "evidence": []
+    },
+    {
+      "id": "D07",
+      "area": "device/common",
+      "requirement": "task-oriented device readiness from verified carrier and native facts; internal diagnostic dimensions, no extra pairing flow",
+      "review": "pending_physical",
+      "evidence": []
+    },
+    {
+      "id": "D08",
+      "area": "device/common",
+      "requirement": "honest wireless/local stop/reset gates, explicitly scoped native operations",
+      "review": "pending_physical",
+      "evidence": []
+    },
+    {
+      "id": "W01",
+      "area": "worker",
+      "requirement": "TS author collection, test.each, test-only fixtures, fresh attempt processes",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "W02",
+      "area": "worker",
+      "requirement": "source graph/data/Mock/descriptor/runtime immutable snapshots",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "W03",
+      "area": "worker",
+      "requirement": "attempt manifest/runtime re-registration and asset mismatch fails",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "W04",
+      "area": "worker",
+      "requirement": "opaque secrets/recorded backend unknown_effect/scoped closure",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "W05",
+      "area": "worker",
+      "requirement": "Flow interpreted via same ops; one-way TS export; draft temporary snapshot",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "W06",
+      "area": "orchestrator",
+      "requirement": "eligible retry requires settlement/closure/reset receipt; flaky history",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "V01",
+      "area": "verdict",
+      "requirement": "full truth table/source+method+strength/five dimensions+all exit codes",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "N01",
+      "area": "netplane",
+      "requirement": "per-device listener, explicit interface/source filtering/proxy auth",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "N02",
+      "area": "netplane",
+      "requirement": "run transport owner+immutable attempt rules; accepted TCP binding pinned",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "N03",
+      "area": "netplane",
+      "requirement": "activation barrier H1 drain/H2 GOAWAY/WS close before next input",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "N04",
+      "area": "netplane",
+      "requirement": "manual busy/explicit borrow/latest revision CAS/restore after closure",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "N05",
+      "area": "netplane",
+      "requirement": "HTTP1/CONNECT TLS MITM/H2 actual integration/upstream validation/no env proxy",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "N06",
+      "area": "netplane",
+      "requirement": "gzip/deflate/br capture; full hash+length with bounded prefix",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "N07",
+      "area": "netplane",
+      "requirement": "gRPC unary framing/gzip/descriptors; reject unsupported stream rewrites",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "N08",
+      "area": "netplane",
+      "requirement": "proto descriptor import closure/workspace accessor/typed patch/unknown+presence+oneof",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "N09",
+      "area": "netplane",
+      "requirement": "L1-L5/App identity separated/failClosed vs passthrough policies",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "E01",
+      "area": "evidence",
+      "requirement": "captureSeq/geometry/app context/clocks/afterSettled explicit observation",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "E02",
+      "area": "privacy",
+      "requirement": "secret precise redaction/sensitive headers/mask sandwich unreliable fail-closed",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "E03",
+      "area": "evidence",
+      "requirement": "encrypted raw blobs/Keychain workspace key/0700/raw audit",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "E04",
+      "area": "evidence",
+      "requirement": "CAS blobs/sealed manifest/export re-redaction/static offline viewer",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "E05",
+      "area": "evidence",
+      "requirement": "retention/reference leases/expired artifacts do not rewrite original verdict",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "M01",
+      "area": "model",
+      "requirement": "OpenAI-compatible+Anthropic+local schema checked gateway/budgets",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "M02",
+      "area": "model",
+      "requirement": "exploration same admission/finish not pass/read-only review fail-closed",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "M03",
+      "area": "model",
+      "requirement": "egress policy/masked only/no raw body/no thought/settings persistence",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "P01",
+      "area": "mcp",
+      "requirement": "stdio vilox mcp same API/scopes/policy sensitive denials",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "P02",
+      "area": "mcp",
+      "requirement": "brief only .vilox/briefs with frozen run/evidence; no source repair",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "U01",
+      "area": "desktop",
+      "requirement": "Rust allowlisted UDS bridge/Keychain tokens not JS/minimal capabilities",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "U02",
+      "area": "desktop",
+      "requirement": "engine-backed task workbench and connection→necessary preparation→observe/run→stop/recover→report workflow",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "U03",
+      "area": "desktop",
+      "requirement": "device canvas manual/recording/recovery with clear readiness; no pairing tickets, approvals or status heartbeat",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "U04",
+      "area": "desktop",
+      "requirement": "Flow/code authoring+checks+freeze+matrix+real mutation errors",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "U05",
+      "area": "desktop",
+      "requirement": "report evidence timeline/five dimensions/brief/export and real pending stops",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "U06",
+      "area": "desktop",
+      "requirement": "validated sealed offline cache, no raw offline or queued commands",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "U07",
+      "area": "desktop",
+      "requirement": "light/dark tokens/responsiveness/keyboard/ARIA/status/contrast checks",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "U08",
+      "area": "desktop",
+      "requirement": "preview-only scrcpy H264+WebCodecs vs screenshot, no fake frames as proof",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "F01",
+      "area": "fixtures",
+      "requirement": "real 3-platform calibration app/local backend/proto/CSV/examples",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "R01",
+      "area": "release",
+      "requirement": "standalone build/install/launchd/upgrade/uninstall preserves data",
+      "review": "pending_release",
+      "evidence": []
+    },
+    {
+      "id": "R02",
+      "area": "release",
+      "requirement": "matching bundled Node+worker/npm+native templates/APK/scrcpy manifests",
+      "review": "pending_release",
+      "evidence": []
+    },
+    {
+      "id": "R03",
+      "area": "release",
+      "requirement": "unsigned app+DMG checks and explicit signing/notarization commands",
+      "review": "pending_release",
+      "evidence": []
+    },
+    {
+      "id": "R04",
+      "area": "release",
+      "requirement": "actual provenance/NOTICE/SBOM/license closure/assets hashes",
+      "review": "pending_release",
+      "evidence": []
+    },
+    {
+      "id": "R05",
+      "area": "release",
+      "requirement": "no old paths/CA/runtime/8899/compat/migration with isolation check",
+      "review": "pending_release",
+      "evidence": []
+    },
+    {
+      "id": "Q01",
+      "area": "validation",
+      "requirement": "Go race+fault-injection/restart/owner/verdict meaningful checks",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "Q02",
+      "area": "validation",
+      "requirement": "actual host->CLI->worker->fake backend->sealed report smoke",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "Q03",
+      "area": "validation",
+      "requirement": "worker build/test/pack, UI build+Rust build+interaction checks",
+      "review": "verified_local",
+      "evidence": [
+        ".checks/verification/run-alzwm_ji/results.json"
+      ]
+    },
+    {
+      "id": "Q04",
+      "area": "validation",
+      "requirement": "G1-G7 per-capability evidence plus real unplug/Wi-Fi loss/driver loss/restart and three-device isolation checks; no fake promotion",
+      "review": "pending_physical",
+      "evidence": []
+    }
+  ],
+  "deliveryRevision": {
+    "branch": "refactor/clean-rebuild",
+    "buildRoot": ".",
+    "deviceNamespace": "dev.vilox.mobile",
+    "authorPackage": "@vilox/test",
+    "supersedes": "parallel Next build root and forced reuse of prior app identities",
+    "sourcePlanSha256": "5fe2f3758a88af87ccfa4902c14e65bc862902b573f2223749f8f66bfb7d554b",
+    "deviceProductName": "Vilox Mobile",
+    "iosTestRunnerBundleId": "dev.vilox.mobile.xctrunner",
+    "productName": "Vilox Studio",
+    "productBundleId": "dev.vilox.studio",
+    "engineModule": "dev.vilox/engine",
+    "usageBoundary": "one Mac and three personal local devices",
+    "mainWorkflow": [
+      "connect device",
+      "necessary system preparation",
+      "observe or run",
+      "stop or recover",
+      "report"
+    ],
+    "removedProductFlows": [
+      "companion pairing",
+      "one-time pairing tickets",
+      "extra desktop approval",
+      "independent status heartbeat",
+      "mobile.connect",
+      "pairing.*"
+    ],
+    "compatibility": "none; obsolete interfaces and consumers deleted",
+    "networkMode": "optional capture and Mock; no network setup prerequisite for UI-only automation"
+  },
+  "lastLocalVerification": ".checks/verification/run-alzwm_ji/results.json",
+  "independentReview": {
+    "run": "/private/tmp/vilox-opus-final-review-20261019-r7",
+    "verdict": "pass",
+    "parentAcceptance": "accepted"
+  }
+}

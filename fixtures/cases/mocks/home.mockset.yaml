@@ -1,0 +1,18 @@
+version: 1
+scopes:
+  home:
+    - id: home
+      method: GET
+      path: /home
+      action: mock
+      status: 200
+      headers: {Content-Type: application/json}
+      body: '{"displayName":"林同学","label":"普通会员"}'
+  profile:
+    - id: profile
+      method: GET
+      path: /profile
+      action: mock
+      status: 200
+      headers: {Content-Type: application/json}
+      body: '{"tier":"{{tier}}","label":"{{label}}"}'

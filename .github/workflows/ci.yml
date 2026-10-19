@@ -2,55 +2,74 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'refactor/**']
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  contracts:
+  contracts-studio-and-runtime:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-python@v5
         with:
-          node-version: 22
-          cache: npm
+          python-version: '3.13'
       - uses: actions/setup-go@v5
         with:
-          go-version-file: network/go.mod
-          cache-dependency-path: network/go.sum
-      - run: npm ci --ignore-scripts
-      - run: npm run check
-      - run: npm test
-      - run: npm run test:conformance
-      - run: npm run test:product-packaging
-      - run: npm run test:network
-      - run: npm run check:licenses
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            worker/package-lock.json
+            desktop/package-lock.json
+      - run: python3 scripts/check-layout.py
+      - run: python3 contracts/generate.py --check
+      - run: go vet ./... && go test -race ./...
+        working-directory: engine
+      - run: npm ci && npm test
+        working-directory: worker
+      - run: npm ci && npm run build && npm test
+        working-directory: desktop
+      - run: make engine
+      - run: python3 scripts/smoke.py
+      - run: python3 scripts/parallel-cancel.py
 
-  macos-package:
+  desktop-native:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: network/go.mod
-          cache-dependency-path: network/go.sum
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: desktop
+      - run: mkdir -p .checks && node packaging/build-icons.mjs
+      - run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt
+      - run: cargo +1.99.1 fmt --check --manifest-path desktop/src-tauri/Cargo.toml
+      - name: Rust bridge unit checks without distribution payloads
+        run: |
+          TAURI_CONFIG="$(cat desktop/src-tauri/tauri.unit.conf.json)" \
+            cargo +1.99.1 test --locked --manifest-path desktop/src-tauri/Cargo.toml
+      - run: xcodebuild -project device/ios/Vilox.xcodeproj -scheme ViloxAutomation -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath .checks/ios-derived CODE_SIGNING_ALLOWED=NO build-for-testing
+
+  android-native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
       - uses: android-actions/setup-android@v3
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - run: npm ci
-      - run: npm run test:android-observation
-      - run: npm run build:helper
-      - run: node scripts/build-ios-wda.mjs
-      - run: npm run package:mac
-      - run: npm run test:native-staging
-      - run: npm run test:desktop-package
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - run: gradle -p device/android :app:testDebugUnitTest :app:assembleDebug :fixture:assembleDebug --no-daemon

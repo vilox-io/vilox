@@ -1,0 +1,127 @@
+package orchestrator
+
+import (
+	"context"
+	"dev.vilox/engine/internal/contracts"
+	"encoding/json"
+	"sort"
+)
+
+type CaseResult struct {
+	TestID     string            `json:"testId"`
+	Title      string            `json:"title"`
+	DeviceID   string            `json:"deviceId"`
+	Applicable bool              `json:"applicable"`
+	Status     string            `json:"status"`
+	Verdict    contracts.Verdict `json:"verdict"`
+}
+
+func caseResults(r contracts.Run, plan RunPlan, attempts []contracts.Attempt) []CaseResult {
+	out := []CaseResult{}
+	for _, cell := range plan.Cells {
+		result := CaseResult{TestID: cell.TestID, Title: cell.Title, DeviceID: cell.DeviceID, Applicable: cell.Applicable}
+		if !cell.Applicable {
+			result.Status = "skip"
+			result.Verdict = contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"platform_not_applicable"}, Flags: []string{}}
+		} else {
+			chain := []contracts.Attempt{}
+			for _, attempt := range attempts {
+				if attempt.TestID == cell.TestID && attempt.DeviceID == cell.DeviceID {
+					chain = append(chain, attempt)
+				}
+			}
+			sort.Slice(chain, func(i, j int) bool { return chain[i].Index < chain[j].Index })
+			result.Status = "finished"
+			result.Verdict = FoldRetry(chain, r.AllowFlaky)
+			if len(chain) == 0 {
+				result.Status = "not_started"
+				reason := "not_started"
+				if r.CancelRequested || contains(r.CancelledDeviceIDs, cell.DeviceID) {
+					reason = "cancelled_before_start"
+					result.Verdict.Flags = []string{"cancelled"}
+				} else if r.Lifecycle == "host_interrupted" {
+					reason = "host_interrupted_before_start"
+				}
+				result.Verdict.Reasons = []string{reason}
+			} else if chain[len(chain)-1].SealedAt == "" {
+				result.Status = "running"
+			}
+		}
+		out = append(out, result)
+	}
+	return out
+}
+
+func matrixVerdict(results []CaseResult) contracts.Verdict {
+	values := []contracts.Verdict{}
+	for _, result := range results {
+		if result.Applicable {
+			values = append(values, result.Verdict)
+		}
+	}
+	if len(values) == 0 {
+		return contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"all_skipped"}, Flags: []string{}}
+	}
+	return Aggregate(values)
+}
+func (o *Orchestrator) Details(ctx context.Context, workspace, runID string) (any, error) {
+	value, seq, err := o.Store.Snapshot(ctx, func(ctx context.Context) (any, error) {
+		return o.details(ctx, workspace, runID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	result := value.(map[string]any)
+	result["asOf"] = seq
+	return result, nil
+}
+
+func (o *Orchestrator) details(ctx context.Context, workspace, runID string) (any, error) {
+	run, e := o.Status(ctx, workspace, runID)
+	if e != nil {
+		return nil, e
+	}
+	attempts := []contracts.Attempt{}
+	inputs, e := o.Authority.Inputs(ctx, runID)
+	if e != nil {
+		return nil, e
+	}
+	closures, e := o.Store.List(ctx, "closure", workspace)
+	if e != nil {
+		return nil, e
+	}
+	for _, id := range run.AttemptIDs {
+		var attempt contracts.Attempt
+		if _, e = o.Store.Get(ctx, "attempt", id, &attempt); e != nil {
+			return nil, e
+		}
+		if attempt.SealedAt == "" {
+			attempt.Inputs = []contracts.NativeInput{}
+			for _, input := range inputs {
+				if input.AttemptID == id {
+					attempt.Inputs = append(attempt.Inputs, input)
+				}
+			}
+			attempt.Cleanup = []contracts.ResourceClosure{}
+			for _, raw := range closures {
+				var closure contracts.ResourceClosure
+				if e = json.Unmarshal(raw, &closure); e != nil {
+					return nil, e
+				}
+				if closure.OwnerID == id {
+					attempt.Cleanup = append(attempt.Cleanup, closure)
+				}
+			}
+		}
+		attempts = append(attempts, attempt)
+	}
+	matrix := []CaseResult{}
+	if run.Kind != "exploration" {
+		plan, err := o.runPlan(ctx, run)
+		if err != nil {
+			return nil, err
+		}
+		matrix = caseResults(run, plan, attempts)
+	}
+	return map[string]any{"run": run, "attempts": attempts, "matrix": matrix}, nil
+}

@@ -1,32 +1,23 @@
 Vilox
 Copyright 2026 Vilox contributors
 
-Vilox includes adapted source from Google ARTEMIS, licensed under the Apache
-License 2.0. The pinned source, license, hashes, and adaptation notes are kept
-under third_party/artemis, third_party/source-lock.json, and
-agents/android/PROVENANCE.md.
+Vilox source is licensed under the Apache License, Version 2.0, except where a
+file or third-party component supplies its own applicable license.
 
-Vilox includes a pinned and patched Appium WebDriverAgent distribution,
-licensed under the BSD 3-Clause License. Its upstream license and Vilox patch
-notes are kept under vendor/WebDriverAgent.
+The preview component builds scrcpy-server 5.0.1 from the pinned upstream
+source. The exact reference, checksum, license and video-only adaptation notes
+are in third_party/scrcpy/artifact.json, LICENSE and NOTICE.
 
-Installed packages carry the native licenses and adaptation/provenance notes
-under @vilox/device/assets/notices. Desktop bundles carry the same files under
-Resources/native-assets/notices, including WDA-LICENSE, WDA-PATCHES.md,
-ARTEMIS-LICENSE, ARTEMIS-PROVENANCE.md and ANDROID-HELPER-PROVENANCE.md.
+The narrow XCTest event declarations are checked against Appium WebDriverAgent.
+The pinned source reference and BSD license are in third_party/ios-events.md
+and third_party/ios-events.LICENSE.
 
-Third-party notices remain the property of their respective copyright holders.
+Go, npm, Rust, Node, Android and Harmony dependencies retain their respective
+copyrights and licenses. packaging/sbom.py inventories observed dependency
+artifacts and copies their license texts into distribution compliance output.
+Missing texts and unresolved provenance remain explicit release blockers; a
+metadata license field is not evidence of complete redistribution clearance.
 
-The Android Helper service, transport, observation lifecycle, target validation,
-text handling and native input are Vilox implementations using public Android
-APIs. Collector revision 36 replaced the earlier service and value-normalization
-implementation in full. The incorporated ARTEMIS collector remains subject to
-its Apache-2.0 license and attribution; see android-helper/PROVENANCE.md and
-agents/android/PROVENANCE.md for the current source boundary.
-
-This notice describes the current source snapshot. It does not assert rights
-to internal source retained in private Git history or replace the license,
-provenance and release-signing checks required for a particular distribution.
-
-The durable proxy evidence index incorporates go.etcd.io/bbolt v1.4.3 under
-the MIT license. Copyright and license text are in third_party/bbolt/LICENSE.
+The removed Electron, ARTEMIS collector, old WebDriverAgent fork and bbolt
+implementation are not part of the current source distribution. Their original
+notices remain in the Git revisions that contain those implementations.

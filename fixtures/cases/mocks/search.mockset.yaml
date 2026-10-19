@@ -1,0 +1,13 @@
+version: 1
+scopes:
+  search-empty:
+    - id: search-all-empty
+      method: POST
+      host: grpc.biliapi.net
+      path: /bilibili.polymer.app.search.v1.Search/SearchAll
+      action: mock
+      status: 200
+      grpc: true
+      headers:
+        Content-Type: application/grpc+proto
+      bodyBase64: "AAAAAAA="

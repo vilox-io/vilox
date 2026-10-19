@@ -1,0 +1,17 @@
+[package]
+name = "vilox-desktop"
+version = "1.9.0"
+edition = "2021"
+[build-dependencies]
+tauri-build = { version = "=2.7.3", features = [] }
+[dependencies]
+tauri = { version = "=2.12.4", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+security-framework = "=3.7.0"
+tokio = { version = "1", features = ["net", "io-util", "sync", "time"] }
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"

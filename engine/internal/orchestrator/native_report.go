@@ -1,0 +1,150 @@
+package orchestrator
+
+import (
+	"context"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
+	"errors"
+	"sort"
+)
+
+// Admission records the exact managed holders before install or author input.
+// The report freezes these relations; current workspace/device ownership cannot
+// substitute for the original run's execution scope after release or restart.
+type RunNativeHold struct {
+	HoldID   string `json:"holdId"`
+	DeviceID string `json:"deviceId"`
+	Epoch    string `json:"epoch"`
+}
+
+type RunNativeScope struct {
+	RunID       string          `json:"runId"`
+	WorkspaceID string          `json:"workspaceId"`
+	Holds       []RunNativeHold `json:"holds"`
+}
+
+type NativeInputOrigin struct {
+	InputID   string `json:"inputId"`
+	RunID     string `json:"runId"`
+	HoldID    string `json:"holdId"`
+	DeviceID  string `json:"deviceId"`
+	AttemptID string `json:"attemptId,omitempty"`
+	Purpose   string `json:"purpose"`
+}
+
+type NativeRetryLink struct {
+	AttemptID         string `json:"attemptId"`
+	PreviousAttemptID string `json:"previousAttemptId"`
+	ResetInputID      string `json:"resetInputId"`
+	TestID            string `json:"testId"`
+	DeviceID          string `json:"deviceId"`
+}
+
+func emptyNativeScope(run contracts.Run) RunNativeScope {
+	return RunNativeScope{RunID: run.RunID, WorkspaceID: run.WorkspaceID, Holds: []RunNativeHold{}}
+}
+
+func (o *Orchestrator) recordRunHold(ctx context.Context, run contracts.Run, hold contracts.Hold) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.WorkspaceID != run.WorkspaceID || !contains(run.DeviceIDs, hold.DeviceID) || hold.HoldID == "" || hold.Epoch == "" {
+		return errors.New("RUN_NATIVE_HOLD_SCOPE_MISMATCH")
+	}
+	var scope RunNativeScope
+	revision, err := o.Store.Get(ctx, "run_native_scope", run.RunID, &scope)
+	if err != nil {
+		return err
+	}
+	if scope.RunID != run.RunID || scope.WorkspaceID != run.WorkspaceID {
+		return errors.New("RUN_NATIVE_SCOPE_MISMATCH")
+	}
+	for _, existing := range scope.Holds {
+		if existing.DeviceID == hold.DeviceID || existing.HoldID == hold.HoldID {
+			if existing.HoldID == hold.HoldID && existing.DeviceID == hold.DeviceID && existing.Epoch == hold.Epoch {
+				return nil
+			}
+			return errors.New("RUN_NATIVE_HOLD_CONFLICT")
+		}
+	}
+	scope.Holds = append(scope.Holds, RunNativeHold{HoldID: hold.HoldID, DeviceID: hold.DeviceID, Epoch: hold.Epoch})
+	sort.Slice(scope.Holds, func(i, j int) bool { return scope.Holds[i].DeviceID < scope.Holds[j].DeviceID })
+	return o.Store.Batch(ctx, []store.Doc{{Kind: "run_native_scope", ID: run.RunID, Workspace: run.WorkspaceID, Value: scope, Expected: &revision}}, "run.native_holder_recorded", run.RunID, map[string]any{"holdId": hold.HoldID, "deviceId": hold.DeviceID})
+}
+
+func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, attempts []contracts.Attempt) (RunNativeScope, []contracts.NativeInput, []NativeInputOrigin, []NativeRetryLink, error) {
+	var scope RunNativeScope
+	if _, err := o.Store.Get(ctx, "run_native_scope", run.RunID, &scope); err != nil {
+		return scope, nil, nil, nil, err
+	}
+	if scope.RunID != run.RunID || scope.WorkspaceID != run.WorkspaceID {
+		return scope, nil, nil, nil, errors.New("RUN_NATIVE_SCOPE_MISMATCH")
+	}
+	holders := map[string]RunNativeHold{}
+	for _, frozen := range scope.Holds {
+		hold, err := o.Authority.Hold(ctx, frozen.HoldID, run.WorkspaceID)
+		if err != nil {
+			return scope, nil, nil, nil, err
+		}
+		if _, duplicate := holders[frozen.DeviceID]; duplicate || !contains(run.DeviceIDs, frozen.DeviceID) || hold.OwnerKind != "run" || hold.OwnerID != run.RunID || hold.DeviceID != frozen.DeviceID || hold.Epoch != frozen.Epoch {
+			return scope, nil, nil, nil, errors.New("RUN_NATIVE_HOLD_SCOPE_MISMATCH")
+		}
+		holders[frozen.DeviceID] = frozen
+	}
+	byAttempt := map[string]contracts.Attempt{}
+	for _, attempt := range attempts {
+		byAttempt[attempt.AttemptID] = attempt
+	}
+	inputs, err := o.Authority.Inputs(ctx, run.RunID)
+	if err != nil {
+		return scope, nil, nil, nil, err
+	}
+	sort.Slice(inputs, func(i, j int) bool {
+		if inputs[i].CreatedAt == inputs[j].CreatedAt {
+			return inputs[i].InputID < inputs[j].InputID
+		}
+		return inputs[i].CreatedAt < inputs[j].CreatedAt
+	})
+	origins := []NativeInputOrigin{}
+	byInput := map[string]contracts.NativeInput{}
+	for _, input := range inputs {
+		hold, exists := holders[input.DeviceID]
+		if !exists || input.OwnerID != run.RunID || input.InputID == "" || input.Epoch != hold.Epoch {
+			return scope, nil, nil, nil, errors.New("RUN_NATIVE_INPUT_SCOPE_MISMATCH")
+		}
+		purpose := "run"
+		if input.Operation == "install" {
+			purpose = "install"
+		}
+		if input.AttemptID != "" {
+			attempt, exists := byAttempt[input.AttemptID]
+			if !exists || attempt.RunID != run.RunID || attempt.DeviceID != input.DeviceID || attempt.HoldID != hold.HoldID || attempt.EpochAtStart != input.Epoch {
+				return scope, nil, nil, nil, errors.New("RUN_NATIVE_ATTEMPT_SCOPE_MISMATCH")
+			}
+			purpose = "attempt"
+			if input.Operation == "reset" {
+				purpose = "reset"
+			}
+		}
+		origins = append(origins, NativeInputOrigin{InputID: input.InputID, RunID: run.RunID, HoldID: hold.HoldID, DeviceID: input.DeviceID, AttemptID: input.AttemptID, Purpose: purpose})
+		byInput[input.InputID] = input
+	}
+	retries := []NativeRetryLink{}
+	for _, attempt := range attempts {
+		if attempt.Index == 0 {
+			continue
+		}
+		var previous contracts.Attempt
+		for _, candidate := range attempts {
+			if candidate.DeviceID == attempt.DeviceID && candidate.TestID == attempt.TestID && candidate.Index == attempt.Index-1 {
+				previous = candidate
+				break
+			}
+		}
+		reset, exists := byInput[previous.ResetReceipt]
+		if previous.AttemptID == "" || previous.Verdict.Headline != "fail" || !retryEligible(previous) || !exists || reset.Operation != "reset" || reset.AttemptID != previous.AttemptID || reset.Settlement != "settled_ok" {
+			return scope, nil, nil, nil, errors.New("RETRY_RESET_PROVENANCE_MISSING")
+		}
+		retries = append(retries, NativeRetryLink{AttemptID: attempt.AttemptID, PreviousAttemptID: previous.AttemptID, ResetInputID: reset.InputID, TestID: attempt.TestID, DeviceID: attempt.DeviceID})
+	}
+	return scope, inputs, origins, retries, nil
+}

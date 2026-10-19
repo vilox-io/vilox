@@ -1,9 +1,0 @@
-{
-  "platform": "ios",
-  "elements": [
-    {"id":"A1","text":"Vilox Demo","description":"Vilox Demo","resourceId":"vilox-title","className":"XCUIElementTypeStaticText","role":"text","clickable":false,"bounds":[24,52,366,96]},
-    {"id":"A2","text":"","description":"Input","resourceId":"vilox-input","className":"XCUIElementTypeTextField","role":"textbox","clickable":true,"editable":true,"bounds":[24,120,366,172]},
-    {"id":"A3","text":"Submit","description":"Submit","resourceId":"vilox-submit","className":"XCUIElementTypeButton","role":"button","clickable":true,"bounds":[24,196,180,248]},
-    {"id":"A4","text":"0","description":"Counter","resourceId":"vilox-counter","className":"XCUIElementTypeButton","role":"button","clickable":true,"bounds":[210,196,366,248]}
-  ]
-}

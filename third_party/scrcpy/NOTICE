@@ -1,0 +1,3 @@
+scrcpy Android video server, pinned commit a60891aea193d92e7e5c3942700eca63f9d19a5f.
+Upstream copyright and Apache-2.0 license apply.
+See LICENSE and source.lock.json; source acquisition/build scripts are included.

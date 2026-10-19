@@ -1,0 +1,12 @@
+case: 登录后首页
+requires:
+  首页姓名: ui
+inputs:
+  username: string
+  expectedName: string
+steps:
+  - launch
+  - type: {id: username, valueFrom: username}
+  - type: {id: password, secret: testPassword}
+  - tap: {id: login}
+  - check: {id: 首页姓名, ui: {id: greeting, text: {equalsFrom: expectedName}}}

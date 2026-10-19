@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/Genymobile/scrcpy",
+  "commit": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+  "url": "https://codeload.github.com/Genymobile/scrcpy/tar.gz/a60891aea193d92e7e5c3942700eca63f9d19a5f",
+  "archiveSha256": "a0d699fc7388b8252416c49e6293639de39ab76a03e7302ddced56c284d45200",
+  "license": "Apache-2.0",
+  "scope": "Android preview server only; control=false, audio=false; no upstream client binary"
+}

@@ -1,0 +1,1 @@
+{"modelVersion":"6.0.0","name":"vilox-device","version":"1.0.0","description":"Vilox Mobile native executor and local preparation","dependencies":{},"devDependencies":{"@ohos/hypium":"1.0.18"}}

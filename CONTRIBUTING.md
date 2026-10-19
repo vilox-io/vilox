@@ -1,33 +1,27 @@
 # Contributing to Vilox
 
-Vilox has one product runtime and clear package boundaries. User tests import
-`@vilox/wright`; Wright owns test semantics and calls `@vilox/device`; Device owns
-only devices, native observations, atomic actions, and leases. Network owns
-general capture and mocking. Product-specific behavior belongs in optional
-Profile packages.
+Use the repository root as the sole build root. `contracts/` owns schemas and
+method scopes; `engine/` owns durable state and effects; `device/` owns native
+execution; `worker/` publishes `@vilox/test`; `desktop/` consumes the same API.
+The complete responsibility and dependency map is in `docs/ARCHITECTURE.md`.
 
-Before changing code, describe the affected contract and trace its producers and
-consumers across Desktop, CLI, MCP, Wright, Device, Network, and Profiles. Do not
-add old-schema readers, migration paths, command aliases, silent fallbacks, a
-second runner, or automatic action replay.
-
-Run the checks that match the change:
+Trace producers, consumers, state transitions and terminal evidence before a
+change. Do not add legacy readers, compatibility shims, a parallel runner,
+silent transport fallback or automatic native input replay. Change generators
+and authoritative schemas, then regenerate their outputs.
 
 ```sh
-npm ci
-npm run check
-npm test
-npm run test:network
-npm run check:licenses
-npm run sbom
+make generate
+python3 scripts/verify-local.py
+python3 scripts/verify-local.py --native-builds
 git diff --check
 ```
 
-Native changes also require the applicable staging/build check and a real-device
-run. Report static checks, build, package, installation, device execution,
-network evidence, and business verdicts separately.
+Report source checks, builds, packages, signatures, installation, actual device
+execution and business acceptance separately. The local verifier never drives a
+physical device. Test state and evidence under `.checks/` must survive cleanup.
+Review the final source and affected contracts before independent review.
 
-Keep tests focused on public contracts, cross-layer failure semantics, and real
-regressions. Avoid tests that duplicate implementation branches. New vendored or
-adapted source must include an SPDX-compatible license, immutable upstream
-reference, source hashes, and an adaptation note.
+Keep fixed upstream references, licenses and adaptation notes with incorporated
+third-party code. Research notes are evidence of investigated call chains, not
+proof that a dependency or runtime capability is shipped or accepted.

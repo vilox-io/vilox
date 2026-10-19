@@ -1,0 +1,28 @@
+{
+  "name": "vilox-desktop",
+  "version": "1.9.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5123 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.12.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.12.3",
+    "@types/react": "19.1.13",
+    "@types/react-dom": "19.1.9",
+    "fake-indexeddb": "6.2.2",
+    "prettier": "3.6.2",
+    "sharp": "0.34.5",
+    "typescript": "5.9.2",
+    "vite": "7.1.3"
+  }
+}

@@ -1,0 +1,4 @@
+import XCTest
+final class ViloxAutomationTests:XCTestCase {
+    func testRunNativeServer()throws{continueAfterFailure=false;let environment=ProcessInfo.processInfo.environment;guard let encoded=environment["VILOX_BOOTSTRAP_BASE64"],let bytes=Data(base64Encoded:encoded)else{throw XCTSkip("Explicit per-device TLS bootstrap is required; no production transport fallback")};let config=try jsonObject(bytes);let bundle=Bundle(for:ViloxAutomationTests.self);guard let schema=bundle.url(forResource:"schema",withExtension:"json")else{throw ViloxError.invalid("compiled schema missing")};let group=bundle.object(forInfoDictionaryKey:"VILOXAppGroup") as? String;let server=try NativeServer(config:config,group:group,schema:schema);server.start();defer{server.stop()};while !Task.isCancelled{RunLoop.current.run(until:Date().addingTimeInterval(0.1))}}
+}

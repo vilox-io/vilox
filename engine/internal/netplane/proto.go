@@ -1,0 +1,212 @@
+package netplane
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/bufbuild/protocompile"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
+	"io"
+	"path"
+	"strings"
+)
+
+type Schemas struct{ Files *protoregistry.Files }
+
+func CompileProto(ctx context.Context, sources map[string]string, roots []string) (*Schemas, error) {
+	for n := range sources {
+		if path.Clean(n) != n || strings.HasPrefix(n, "/") || strings.HasPrefix(n, "../") || strings.Contains(n, "\\") {
+			return nil, errors.New("schema import outside frozen asset closure")
+		}
+	}
+	compiler := protocompile.Compiler{Resolver: &protocompile.SourceResolver{Accessor: func(n string) (io.ReadCloser, error) {
+		v, ok := sources[n]
+		if !ok {
+			return nil, fmt.Errorf("frozen schema import missing: %s", n)
+		}
+		return io.NopCloser(strings.NewReader(v)), nil
+	}}}
+	fs, e := compiler.Compile(ctx, roots...)
+	if e != nil {
+		return nil, e
+	}
+	set := &descriptorpb.FileDescriptorSet{}
+	seen := map[string]bool{}
+	var add func(protoreflect.FileDescriptor)
+	add = func(f protoreflect.FileDescriptor) {
+		if seen[f.Path()] {
+			return
+		}
+		seen[f.Path()] = true
+		for i := 0; i < f.Imports().Len(); i++ {
+			add(f.Imports().Get(i).FileDescriptor)
+		}
+		set.File = append(set.File, protodesc.ToFileDescriptorProto(f))
+	}
+	for _, f := range fs {
+		add(f)
+	}
+	files, e := protodesc.NewFiles(set)
+	return &Schemas{files}, e
+}
+func DescriptorSet(b []byte) (*Schemas, error) {
+	var set descriptorpb.FileDescriptorSet
+	if e := proto.Unmarshal(b, &set); e != nil {
+		return nil, e
+	}
+	f, e := protodesc.NewFiles(&set)
+	if e != nil {
+		return nil, e
+	}
+	return &Schemas{f}, nil
+}
+
+type Patch struct {
+	Path  []string        `json:"path"`
+	Op    string          `json:"op"`
+	Value json.RawMessage `json:"value,omitempty"`
+}
+
+func (s *Schemas) Patch(message string, raw []byte, patches []Patch) ([]byte, error) {
+	d, e := s.Files.FindDescriptorByName(protoreflect.FullName(message))
+	if e != nil {
+		return nil, e
+	}
+	md, ok := d.(protoreflect.MessageDescriptor)
+	if !ok {
+		return nil, errors.New("descriptor is not a message")
+	}
+	m := dynamicpb.NewMessage(md)
+	if e = proto.Unmarshal(raw, m); e != nil {
+		return nil, e
+	}
+	for _, p := range patches {
+		if len(p.Path) == 0 {
+			return nil, errors.New("empty patch path")
+		}
+		target := m.ProtoReflect()
+		absentParent := false
+		for _, part := range p.Path[:len(p.Path)-1] {
+			field := target.Descriptor().Fields().ByName(protoreflect.Name(part))
+			if field == nil || field.Message() == nil || field.IsList() || field.IsMap() {
+				return nil, errors.New("patch path must traverse singular messages")
+			}
+			if p.Op == "clear" {
+				// Get on an absent message is read-only. Continue validating the
+				// descriptor path without materializing presence or switching an
+				// enclosing oneof merely to clear a descendant that does not exist.
+				absentParent = absentParent || !target.Has(field)
+				target = target.Get(field).Message()
+			} else {
+				target = target.Mutable(field).Message()
+			}
+		}
+		field := target.Descriptor().Fields().ByName(protoreflect.Name(p.Path[len(p.Path)-1]))
+		if field == nil {
+			return nil, errors.New("unknown patch field")
+		}
+		switch p.Op {
+		case "clear":
+			if !absentParent {
+				target.Clear(field)
+			}
+		case "set", "switchOneof":
+			if one := field.ContainingOneof(); one != nil && !one.IsSynthetic() {
+				active := target.WhichOneof(one)
+				if active != nil && active.Number() != field.Number() && p.Op != "switchOneof" {
+					return nil, errors.New("oneof change requires switchOneof")
+				}
+			}
+			object := []byte(`{"` + field.JSONName() + `":` + string(p.Value) + `}`)
+			scratch := dynamicpb.NewMessage(target.Descriptor())
+			if e = protojson.Unmarshal(object, scratch); e != nil {
+				return nil, e
+			}
+			if !scratch.Has(field) && string(p.Value) != "null" {
+				if field.HasPresence() {
+					return nil, errors.New("patch failed explicit presence")
+				}
+			}
+			if string(p.Value) == "null" {
+				return nil, errors.New("use clear to remove presence")
+			}
+			target.Set(field, scratch.Get(field))
+		default:
+			return nil, errors.New("unknown patch operation")
+		}
+	}
+	return proto.MarshalOptions{Deterministic: true}.Marshal(m)
+}
+func DecodeUnary(raw []byte, encoding string) ([]byte, error) {
+	if len(raw) < 5 {
+		return nil, errors.New("truncated gRPC frame")
+	}
+	n := int(binary.BigEndian.Uint32(raw[1:5]))
+	if n != len(raw)-5 {
+		return nil, errors.New("streaming/multiple/truncated gRPC frames cannot be rewritten")
+	}
+	if raw[0] == 0 {
+		return raw[5:], nil
+	}
+	if raw[0] != 1 || encoding != "gzip" {
+		return nil, errors.New("unsupported gRPC compression")
+	}
+	r, e := gzip.NewReader(bytes.NewReader(raw[5:]))
+	if e != nil {
+		return nil, e
+	}
+	defer r.Close()
+	b, e := io.ReadAll(io.LimitReader(r, 32<<20+1))
+	if len(b) > 32<<20 {
+		return nil, errors.New("decoded gRPC body too large")
+	}
+	return b, e
+}
+func EncodeUnary(b []byte, encoding string) ([]byte, error) {
+	flag := byte(0)
+	if encoding != "" && encoding != "identity" {
+		if encoding != "gzip" {
+			return nil, errors.New("unsupported gRPC compression")
+		}
+		var z bytes.Buffer
+		w := gzip.NewWriter(&z)
+		if _, e := w.Write(b); e != nil {
+			return nil, e
+		}
+		if e := w.Close(); e != nil {
+			return nil, e
+		}
+		b = z.Bytes()
+		flag = 1
+	}
+	out := make([]byte, 5, len(b)+5)
+	out[0] = flag
+	binary.BigEndian.PutUint32(out[1:], uint32(len(b)))
+	return append(out, b...), nil
+}
+
+func (s *Schemas) FromJSON(message string, body []byte) ([]byte, error) {
+	descriptor, e := s.Files.FindDescriptorByName(protoreflect.FullName(message))
+	if e != nil {
+		return nil, e
+	}
+	md, ok := descriptor.(protoreflect.MessageDescriptor)
+	if !ok {
+		return nil, errors.New("descriptor is not a message")
+	}
+	value := dynamicpb.NewMessage(md)
+	if e = protojson.Unmarshal(body, value); e != nil {
+		return nil, e
+	}
+	return proto.MarshalOptions{Deterministic: true}.Marshal(value)
+}
