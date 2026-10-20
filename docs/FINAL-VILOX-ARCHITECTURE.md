@@ -23,9 +23,8 @@ Vilox Studio / CLI / MCP
  Android/iOS/Harmony   HTTP/TLS/H2/gRPC/WS/Mock
 ```
 
-`@vilox/profile-bilibili` 是可选业务包。它不进入 Engine、Wright 或 Network
-Core；只有项目显式设置 `profileId: "bilibili"` 时才加载。普通 UI、搜索、
-抓包和 Mock 不依赖它。
+当前最终产品不内置 Bilibili 业务包。若未来需要，必须作为独立 Profile 插件
+单独实现和显式打包；普通 UI、搜索、抓包和 Mock 不依赖它。
 
 ## 唯一职责
 
@@ -49,7 +48,8 @@ Engine 不读取旧数据库、旧 CA、旧 schema、旧 report 或旧 workspace
 
 - `defineConfig`、`test`、fixtures/hooks、Flow；
 - Locator、auto-wait、expect、DOM/WebView 端口；
-- Agent 的 act/query/check/watch（模型和证据均经 Engine port）；
+- Agent 的 act/query/check/watch（模型能力必须经过 Engine port；未配置模型时
+  明确返回不可用，不伪造结果）；
 - plan、explore、freeze、replay、batch、report；
 - 源码/数据/Mock/descriptor/knowledge 快照和冻结身份。
 
@@ -70,25 +70,17 @@ gRPC unary/descriptor/typed patch、WebSocket frame、压缩、trailers、匹配
 Mock 响应。它不能自行拥有 listener、CA、session、scope 或 cleanup；这些由
 Engine Netplane 调度。
 
-## 必须删除的旧逻辑
+## 当前树状态与禁止回退
 
-迁移完成并有 Engine 收据后，直接删除以下代码，不留 fallback：
+当前 `main` 已经是 clean-rebuild 的 Engine-only 树，不存在旧 main 的
+`Service`、`@vilox/device`、`NetworkWorker`、旧 proxy owner 或旧 migration
+reader。后续代码不得重新引入以下逻辑：
 
-- `Service` 中的本地 DevicePool、DeviceSession、DeviceLock、输入/报告写入；
-- `@vilox/device` 中的机器级 lease、local Store、native input journal、旧
-  recovery owner；只保留协议 DTO 和实际平台适配；
-- `NetworkWorker`、`NetworkRuntimePool`、旧 proxy daemon owner、旧 CA/session
-  lifecycle、旧 global 代理切换；
-- 旧 `src/store` 对设备/run/network 的事实写入；Studio 只读 Engine projection；
-- 旧 schema reader、migration reader、兼容请求名、旧 MCP alias、旧 workspace
-  fallback、旧 `8899` 接管逻辑；
-- 重复的 TS verdict/evidence writer；Wright 只提交声明，Engine 依据 evidence
-  计算 verdict；
-- 任何 `if (engineClient) ... else oldOwner` 双路径。生产启动没有 Engine 就失败；
-- 只为旧版本保留的 package、demo、helper、status App、配对/票据/心跳入口。
-
-删除顺序固定为：先让对应 Engine RPC 和 receipt 在生产入口生效，再删旧 owner；
-删完后若没有 Engine，操作必须明确失败，不能悄悄回退。
+- 任何本地 DevicePool、DeviceSession、DeviceLock、输入 journal 或报告 writer；
+- 任何 NetworkWorker、旧 proxy owner、旧 CA/session lifecycle 或 8899 接管；
+- 任何 schema/migration/兼容请求名、旧 MCP alias、旧 workspace fallback；
+- 任何 `if (engineClient) ... else oldOwner` 双路径；
+- 任何没有 Engine receipt 的 native 或网络副作用。
 
 ## 核心流程
 
@@ -150,28 +142,24 @@ schema。所有平台、CLI、MCP 和 Studio 使用同一个 schema hash。
 7. DMG/插件/runtime 使用同一 source hash，SBOM/NOTICE 和签名边界可读回；
 8. Opus 复审最终源码和实际测试收据，评分 ≥90 且 `REVIEW_VERDICT: pass`。
 
-当前 main 的 Go Engine、Engine client、Wright/Device/Network 接口迁移属于
-进行中工作；在上述门槛全部闭合前，不能称为最终完成。
+当前 main 的 Go Engine、Wright Worker、Studio 与三端模板已构建通过；Agent 的
+模型 query、TS↔Go 合同测试、真实设备收据和正式发行收据仍是未闭合门，不能称
+为最终完成。
 
 ## 具体迁移映射与删除门
 
 Engine-only 生产入口的 RPC 映射固定如下；未列出的旧 operation 不得通过字符串
 透传：
 
-| main 入口 | Engine RPC | 旧实现完成后的处理 |
+| 产品入口 | Engine RPC | 当前实现 |
 |---|---|---|
-| `devices` | `device.list` / `device.readiness` | 删除 `LocalDeviceAllocator` 发现路径 |
-| `device.execute` | `manual.open → manual.observe/input → manual.close` | 删除 `DevicePool/DeviceSession` 派发 |
-| `helper.status/install` | `device.diagnostics` / `device.prepare` | 删除旧 Helper owner |
-| `run.execute/regress/replay` | `run.start` / `verification.submit` | 删除 TS `RunCoordinator` 写入 |
-| `exploration.execute` | `explore.start` | 删除 TS `ExplorationCoordinator` 写入 |
-| `traffic.page/flow` | `network.flows` / `network.snapshots` | 删除旧 `src/store` traffic 读取 |
-| `traffic.draft/update/dry-run/activate` | `network.edit/apply` + Engine evidence | 删除旧 `NetworkWorker` 激活 |
-| `proxy.*` | `network.open/close/resume/ca` | 删除 `proxy-daemon.ts`、8899 默认 owner |
-| `report/history` | `report.get/export` | 删除 TS verdict/report writer |
+| `device.list/readiness/prepare` | Engine device methods | 已由 Go Authority/Providers 负责 |
+| `run/verification/explore` | `run.start` / `verification.*` / `explore.start` | Worker 通过 Engine contract 调用 |
+| `network capture/Mock` | `network.*` / evidence | Engine Netplane 负责生命周期和 receipt |
+| `report/history` | `report.get/export` | Engine sealed report 负责裁决 |
 
-删除门必须是可机械检查的。迁移完成后，下列搜索在生产源码中必须只剩文档或
-删除记录，不能再有构造、调用或 fallback：
+删除门必须是可机械检查的。当前树中下列搜索必须只剩文档或测试说明，不能出现
+新的 owner：
 
 ```text
 new DevicePool
