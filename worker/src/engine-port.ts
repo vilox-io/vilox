@@ -1,5 +1,7 @@
 import http from "node:http";
+import { randomUUID } from "node:crypto";
 import { runtime } from "./index.js";
+import { PROTOCOL_VERSION, SCHEMA_HASH } from "./generated/protocol.js";
 
 export interface EngineRequest {
   readonly method: string;
@@ -22,10 +24,12 @@ export interface EnginePort {
 }
 
 function request<T>(client: RuntimeClient, input: EngineRequest): Promise<T> {
+  const mutates = new Set(["verification.submit", "explore.start", "case.freeze", "run.start", "run.cancel", "run.cancelDevice", "network.open", "network.edit", "network.apply", "network.close", "network.resume"]);
+  const requestId = input.requestId ?? (mutates.has(input.method) ? `wright_${randomUUID().replaceAll("-", "")}` : undefined);
   const body = JSON.stringify({
     method: input.method,
     workspaceId: input.workspaceId ?? client.workspaceId,
-    requestId: input.requestId,
+    requestId,
     params: input.params ?? {},
   });
   return new Promise<T>((resolve, reject) => {
@@ -81,8 +85,13 @@ export function createEnginePort(client?: RuntimeClient): EnginePort {
     if (!current.socket || !current.token) throw new Error("ENGINE_PORT_REQUIRES_ATTEMPT_AUTHORITY");
     return { socket: current.socket, token: current.token, workspaceId: current.workspaceId };
   })();
+  let handshake: Promise<void> | undefined;
+  const ensureHandshake = () => handshake ??= request<{protocolVersion:string;schemaHash:string}>(selected, {method:"studio.status"}).then(status => {
+    if (status.protocolVersion !== PROTOCOL_VERSION || status.schemaHash !== SCHEMA_HASH)
+      throw new Error("ENGINE_SCHEMA_MISMATCH");
+  });
   return {
-    call: <T>(input: EngineRequest) => request<T>(selected, input),
+    call: <T>(input: EngineRequest) => ensureHandshake().then(() => request<T>(selected, input)),
     submitVerification: <T>(params: Record<string, unknown>) => request<T>(selected, { method: "verification.submit", params }),
     startExploration: <T>(params: Record<string, unknown>) => request<T>(selected, { method: "explore.start", params }),
     report: <T>(runId: string) => request<T>(selected, { method: "report.get", params: { runId } }),

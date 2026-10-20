@@ -22,6 +22,7 @@ import {
   type Runtime,
   type TestOptions,
 } from "./index.js";
+import { PROTOCOL_VERSION } from "./generated/protocol.js";
 interface ManifestTest {
   testId: string;
   title: string;
@@ -481,7 +482,7 @@ export async function collect(inputPath: string, outputPath: string) {
   finalizeRegistrations(frozenConfig);
   const data: Omit<Snapshot, "hash"> = {
     version: VERSION,
-    protocolVersion: "1.0.0",
+    protocolVersion: PROTOCOL_VERSION,
     runtimeHash: await runtimeHash(),
     bundle: Buffer.from(bytes).toString("base64"),
     bundleHash: hash(bytes),
