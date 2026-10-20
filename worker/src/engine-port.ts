@@ -1,7 +1,7 @@
 import http from "node:http";
 import { randomUUID } from "node:crypto";
 import { runtime } from "./index.js";
-import { PROTOCOL_VERSION, SCHEMA_HASH } from "./generated/protocol.js";
+import { METHODS, PROTOCOL_VERSION, SCHEMA_HASH } from "./generated/protocol.js";
 
 export interface EngineRequest {
   readonly method: string;
@@ -24,8 +24,8 @@ export interface EnginePort {
 }
 
 function request<T>(client: RuntimeClient, input: EngineRequest): Promise<T> {
-  const mutates = new Set(["verification.submit", "explore.start", "case.freeze", "run.start", "run.cancel", "run.cancelDevice", "network.open", "network.edit", "network.apply", "network.close", "network.resume"]);
-  const requestId = input.requestId ?? (mutates.has(input.method) ? `wright_${randomUUID().replaceAll("-", "")}` : undefined);
+  const mutates = (METHODS as Record<string, {mutates?: boolean}>)[input.method]?.mutates === true;
+  const requestId = input.requestId ?? (mutates ? `${Date.now()}:${randomUUID().replaceAll("-", "")}` : undefined);
   const body = JSON.stringify({
     method: input.method,
     workspaceId: input.workspaceId ?? client.workspaceId,
@@ -92,8 +92,8 @@ export function createEnginePort(client?: RuntimeClient): EnginePort {
   });
   return {
     call: <T>(input: EngineRequest) => ensureHandshake().then(() => request<T>(selected, input)),
-    submitVerification: <T>(params: Record<string, unknown>) => request<T>(selected, { method: "verification.submit", params }),
-    startExploration: <T>(params: Record<string, unknown>) => request<T>(selected, { method: "explore.start", params }),
-    report: <T>(runId: string) => request<T>(selected, { method: "report.get", params: { runId } }),
+    submitVerification: <T>(params: Record<string, unknown>) => ensureHandshake().then(() => request<T>(selected, { method: "verification.submit", params })),
+    startExploration: <T>(params: Record<string, unknown>) => ensureHandshake().then(() => request<T>(selected, { method: "explore.start", params })),
+    report: <T>(runId: string) => ensureHandshake().then(() => request<T>(selected, { method: "report.get", params: { runId } })),
   };
 }
