@@ -196,7 +196,7 @@ B 并不排斥复用：WDA（BSD）里可以独立出来的元素快照和查询
 | 网络面 | Go 标准库 `net/http`、`crypto/tls`、`x/net/http2`，自写 CONNECT/MITM 和连接归属层；go-mitmproxy（MIT）在 G4 作为对照 | 核心合同是"连接按接入时刻钉在归属和修订上、按绑定排空、证据计账"，需要直接控制 accept 和 H2 连接层。goproxy 的默认值不安全（B32）只是附带原因，不是理由；如果 G4 证明 go-mitmproxy 的 addon 和 stream 钩子（B10）能干净承载这些合同，就改用它的薄包装 | 自研为主，G4 复核 |
 | Protobuf / gRPC | protobuf-go dynamicpb、protocompile | 保留 unknown、oneof、presence 信息（B30）；导入图冻结（B27） | 直接用 |
 | 存储 | SQLite（WAL；关键写连接/数据库配置 `synchronous=FULL`，必要时输入日志独立数据库）加文件系统内容寻址 blob | 单宿主单写者，离线可读 | 直接用；具体 Go 驱动在实现时固定版本并核对许可（本调查未覆盖） |
-| 作者语言 | TypeScript（Node LTS，随包分发，实现时固定版本） | 类型能约束 op 协议；Codex 和前端生态；worker 进程隔离简单。比较过 Python：原生侧全部自研，所以 u2 和 Airtest 生态带来的优势不存在 | 自研 `@vilox/test` |
+| 作者语言 | TypeScript（Node LTS，随包分发，实现时固定版本） | 类型能约束 op 协议；Codex 和前端生态；worker 进程隔离简单。比较过 Python：原生侧全部自研，所以 u2 和 Airtest 生态带来的优势不存在 | 自研 `@vilox/wright` |
 | 桌面壳 | Tauri 2（WKWebView）加 React/TS 界面 | 安装包小；共享界面可用于离线报告，局域网 Web 客户端属于后续能力；H.264 预览依赖 WebCodecs【门 G5】。如果 G5 不通过，改用 Electron | 直接用 |
 | 手机辅助界面 | Android Compose、必要的 iOS 本地辅助能力、ArkUI | 权限准备、本地诊断及已验证停止；无独立配对 | 自研 |
 | 视觉比较 | odiff（MIT）为默认比较器，looks-same（MIT）可选 | 比较策略显式，冻结在定义里（B19、B34） | 直接用 |
@@ -225,7 +225,7 @@ privacy, store, events → (无内部依赖)
 - `vilox-worker`（Node）：每个 attempt 一个，收集阶段另起一个。
 - 设备端：Android Vilox Mobile（辅助界面和 instrumentation）以及 scrcpy-server；iOS XCTest Runner；Harmony Vilox Mobile 与 ohosTest。仅保留执行、系统准备和已验证本地能力所必需的程序，不建立独立状态配对服务。
 
-**③ 发布包**：只有一个 npm 包 `@vilox/test`，内含作者 API、worker 运行时和 Flow 解释器，项目里以 devDependency 方式安装。Go 宿主不作为作者库发布。DMG 内只含一份 worker bootstrap；项目安装的 `@vilox/test`、bootstrap 协议版本及内容哈希进入 RunDefinition，准入拒绝不匹配的组合，不在两个副本之间隐式回退。
+**③ 发布包**：只有一个 npm 包 `@vilox/wright`，内含作者 API、worker 运行时和 Flow 解释器，项目里以 devDependency 方式安装。Go 宿主不作为作者库发布。DMG 内只含一份 worker bootstrap；项目安装的 `@vilox/wright`、bootstrap 协议版本及内容哈希进入 RunDefinition，准入拒绝不匹配的组合，不在两个副本之间隐式回退。
 
 **④ 用户安装交付**：
 
@@ -235,7 +235,7 @@ privacy, store, events → (无内部依赖)
 | `vilox-device.apk` | 随 App 分发，向导经 adb 安装 | 我们的 Android 签名 |
 | iOS XCTest Runner / 必要辅助模板 | 用户选自己的 Team 构建签名；不为手机状态配对强制增加 App | 用户的 Apple Team |
 | Harmony HAP 组 | ArkTS 工程模板；向导引导用户用自己的证书和 profile 签名 | 用户的签名【门 G3】 |
-| `@vilox/test` | npm | — |
+| `@vilox/wright` | npm | — |
 
 这里只有一种口径：内部 Go 模块是 ①，进程是 ②，npm 只有 1 个包，用户安装就是上表 5 项。
 
@@ -462,7 +462,7 @@ IDB 源码就是这样做的：已知会静默失效的通道，在能力层直�
 
 ```ts
 // vilox.config.ts
-import { defineProject } from "@vilox/test";
+import { defineProject } from "@vilox/wright";
 
 export default defineProject({
   app: {
@@ -486,7 +486,7 @@ export default defineProject({
 
 ```ts
 // tests/home.vilox.ts
-import { test, expect, fixture, data } from "@vilox/test";
+import { test, expect, fixture, data } from "@vilox/wright";
 
 // test 级 fixture：每个 attempt 单独 setup / teardown；不存在 worker 级或 suite 级 fixture
 const account = fixture("account", async ({ backend, secrets, row }, use) => {
@@ -1014,7 +1014,7 @@ Vilox Mobile
 | `device/android` | `vilox-device`：Kotlin helper 加 Compose 状态界面 | 设备协议 | `vilox-device.apk` |
 | `device/ios` | XCTest Runner 及必要本地辅助模板 | 设备协议；可 vendoring 的 WDA 组件（保留 BSD 声明） | 用户自行签名 |
 | `device/harmony` | Vilox Mobile 主/测试 HAP 模板 | 设备协议、@ohos.UiTest | 用户自行签名 |
-| `worker/` | `@vilox/test`：作者 API、Flow 解释器 | op 协议 | npm 包 |
+| `worker/` | `@vilox/wright`：作者 API、Flow 解释器 | op 协议 | npm 包 |
 | `desktop/` | Tauri 壳加 React 界面，共享组件 `ui/`，共享离线报告组件；局域网 Web 页面留待后续交付 | 由 contracts 生成的客户端 | Vilox Studio.app |
 | `third_party/` | scrcpy-server 固定源码和构建、NOTICE | — | 随 dmg 分发 |
 | `fixtures/` | 三端干净示例 App、示例后端、.proto | — | 只用于测试 |

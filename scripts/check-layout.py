@@ -25,9 +25,9 @@ def load(name):
     return json.loads((ROOT / name).read_text())
 
 
-if load('worker/package.json')['name'] != '@vilox/test':
+if load('worker/package.json')['name'] != '@vilox/wright':
     errors.append('author package identity differs')
-if load('fixtures/cases/package.json')['devDependencies'] != {'@vilox/test': 'file:../../worker'}:
+if load('fixtures/cases/package.json')['devDependencies'] != {'@vilox/wright': 'file:../../worker'}:
     errors.append('fixture author runtime is not the sole SDK')
 tauri = load('desktop/src-tauri/tauri.conf.json')
 if tauri['identifier'] != 'dev.vilox.studio' or tauri['productName'] != 'Vilox Studio':

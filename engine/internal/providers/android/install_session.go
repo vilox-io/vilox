@@ -60,7 +60,16 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 		if _, err := strconv.ParseUint(session, 10, 32); err != nil {
 			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_SESSION_RECEIPT_REQUIRED")
 		}
-		out, err := p.shell(ctx, r.BaseDevice, []string{"pm", "install-commit", session})
+		// OEM install protection (for example vivo Super Care) can keep the
+		// shell command open while the user confirms the package.  The
+		// install session has already been sealed; give the platform enough
+		// time to return its final receipt instead of turning a later success
+		// into an unknown preparation effect at the generic 30s tool limit.
+		out, err := providers.Run(ctx, providers.Command{
+			Tool:    p.Tool,
+			Args:    []string{"-s", providers.DebugTarget(r.BaseDevice), "shell", "pm", "install-commit", session},
+			Timeout: 2 * time.Minute,
+		})
 		if err != nil || strings.TrimSpace(string(out)) != "Success" {
 			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_SESSION_COMMIT_UNCONFIRMED")
 		}

@@ -6,8 +6,8 @@
 
 | 来源能力 | 最终归属 | 当前实现 | 处理决定 |
 |---|---|---|---|
-| ViloxWright `test` / Flow / data / fixture | `@vilox/test` + Worker | `worker/src/index.ts`, `worker/src/runner.ts` | 唯一公共作者包；不再发布第二个 `@vilox/wright` npm 包 |
-| Wright Locator / auto-wait / expect | `@vilox/test` observation facade | `worker/src/index.ts`, `engine/internal/orchestrator/ops.go` | 等待只发生在观察层；原生输入仍以 inputId 单次准入 |
+| ViloxWright `test` / Flow / data / fixture | `@vilox/wright`（Worker 是内部 attempt 载体） | `worker/src/index.ts`, `worker/src/runner.ts` | 唯一公共作者包；不再建立第二个公共作者 API |
+| Wright Locator / auto-wait / expect | `@vilox/wright` observation facade | `worker/src/index.ts`, `engine/internal/orchestrator/ops.go` | 等待只发生在观察层；原生输入仍以 inputId 单次准入 |
 | Wright Agent / exploration / replay | Engine exploration + Worker op bridge | `engine/internal/orchestrator/explore.go`, `engine/internal/orchestrator/ops.go` | Planner 只能提出 intent；Engine 负责预算、准入、设备租约和 verdict |
 | Wright report / evidence / verdict | Engine sealed report + Desktop view | `engine/internal/evidence/`, `engine/internal/orchestrator/results.go`, `desktop/src/features/Runs.tsx` | 业务结论不能由模型自述产生 |
 | `@vilox/device` lease / observation / native input | Go Authority + platform Providers | `engine/internal/authority/`, `engine/internal/providers/` | 设备权威不下沉到 Worker；不保留第二份 lease/input journal |

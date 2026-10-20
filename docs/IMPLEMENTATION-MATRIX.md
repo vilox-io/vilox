@@ -1,10 +1,10 @@
 # 完整方案实施与验收映射
 
-本文件由当前方案场景和能力映射维护，不能单独作为完成证明。当前主流程为 Codex/ViloxWright（实现包 `@vilox/test`）验证请求→Engine 生命周期→Worker→原生 Device Provider/Network→证据报告；额外手机状态配对、票据、审批和心跳已从目标合同删除。`@vilox/test` 是唯一作者与智能测试 API，Wright 是产品能力层的名称，不再另发第二个公共 npm 包；Go Engine/原生 Device 是唯一设备权威。源码、构建、本机模拟、真机与最终独立审核分别留证。
+本文件由当前方案场景和能力映射维护，不能单独作为完成证明。当前主流程为 Codex/ViloxWright（实现包 `@vilox/wright`）验证请求→Engine 生命周期→Worker→原生 Device Provider/Network→证据报告；额外手机状态配对、票据、审批和心跳已从目标合同删除。`@vilox/wright` 是唯一作者与智能测试 API；Go Engine/原生 Device 是唯一设备权威，Worker 是其内部 attempt 载体，不再另设第二个公共作者包。源码、构建、本机模拟、真机与最终独立审核分别留证。
 
 | ID | 义务 | 源码 | 检查与边界 |
 |---|---|---|---|
-| WR01 | `@vilox/test` 是唯一公共智能测试 API；Codex 默认通过 `verification.*`/MCP 调用，TS/Flow 仅作为同一运行时的可选作者入口 | `worker/src/index.ts; worker/src/runner.ts; engine/internal/orchestrator/verification.go` | `@vilox/wright` 只保留为产品能力名，不再建立第二个公共包 |
+| WR01 | `@vilox/wright` 是唯一公共智能测试 API；Codex 默认通过 `verification.*`/MCP 调用，TS/Flow 仅作为同一运行时的可选作者入口 | `worker/src/index.ts; worker/src/runner.ts; engine/internal/orchestrator/verification.go` | Worker 只提供内部 attempt 运行物料，不建立第二个公共作者包 |
 | WR02 | Wright Locator/auto-wait/expect/探索/回放/报告能力由 Worker 与 Engine 分层实现 | `worker/src/index.ts (Locator/expect/fixture); engine/internal/orchestrator/explore.go; engine/internal/orchestrator/results.go; desktop/src/features/` | 设备准入、探索预算、报告封存不由作者代码绕过 |
 | WR03 | 三端 Driver、lease、observation、unknown settlement、cleanup 由 Go Authority/Provider 与 `device/` 原生程序共同提供 | `engine/internal/authority/; engine/internal/providers/; device/android/; device/ios/; device/harmony/` | Worker 只持有 attempt token，不创建第二份设备租约或输入日志 |
 | WR04 | B 站/搜索样本以项目 fixture、MockSet、descriptor 与 oracle 资产存在，不进入通用 Engine | `fixtures/cases/; fixtures/proto/; outputs/vilox-complete-plan-20261019-6hpazt98/search-migration-inventory.json` | 业务适配按项目资产增量演进，不复制历史 Python harness |

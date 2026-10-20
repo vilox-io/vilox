@@ -1,1 +1,1 @@
-{"name":"vilox-clean-fixtures","private":true,"type":"module","devDependencies":{"@vilox/test":"file:../../worker"}}
+{"name":"vilox-clean-fixtures","private":true,"type":"module","devDependencies":{"@vilox/wright":"file:../../worker"}}

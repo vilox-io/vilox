@@ -1,4 +1,4 @@
-import { expect, test } from "@vilox/test";
+import { expect, test } from "@vilox/wright";
 
 // Search is a project profile example. The engine owns the proxy and gRPC
 // transport; the case only declares the business intent and deterministic

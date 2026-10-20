@@ -3,6 +3,12 @@ import { readFileSync, realpathSync } from "node:fs";
 import { resolve, relative, sep } from "node:path";
 import http from "node:http";
 import YAML from "yaml";
+import { Agent } from "./agent.js";
+export { Agent } from "./agent.js";
+export * from "./engine-port.js";
+export * from "./planning.js";
+export * from "./replay.js";
+export * from "./reporting.js";
 export const VERSION = "1.0.0";
 export type Source = "ui" | "network" | "visual" | "backend" | "value";
 export interface SecretRef {
@@ -172,6 +178,9 @@ export const test: TestFn = Object.assign(
 export function defineProject<T>(config: T): T {
   return config;
 }
+
+/** Public Wright spelling; the project object is still frozen by collection. */
+export const defineConfig = defineProject;
 export function asset(path: string): Buffer {
   const r = runtime();
   if (!path || path.startsWith("/") || path.split(/[\\/]/).includes(".."))
@@ -394,6 +403,7 @@ export function fixture<T>(
   return { name, setup };
 }
 export interface TestContext {
+  agent: Agent;
   app: { launch: () => Promise<unknown>; terminate: () => Promise<unknown> };
   ui: {
     tap: (s: Selector) => Promise<unknown>;
@@ -490,6 +500,7 @@ export async function makeContext(
   };
 
   const context: TestContext = {
+    agent: undefined as unknown as Agent,
     app: {
       launch: () => input("launch", {}),
       terminate: () => input("terminate", {}),
@@ -563,6 +574,7 @@ export async function makeContext(
       return (await registered.ready) as T;
     },
   };
+  context.agent = new Agent(context);
   current = context;
   r.context = context;
   return {
@@ -804,7 +816,7 @@ function validateFlowInputs(doc: FlowDoc, params: Record<string, string>) {
 export function flowToTS(source: string, params: Record<string, string> = {}): string {
   const d = parseFlow(source);
   validateFlowInputs(d, params);
-  return `import { test, inlineFlow, parseFlow } from '@vilox/test';\n\nconst source = ${JSON.stringify(source)};\nconst values = JSON.parse(${JSON.stringify(JSON.stringify(params))}) as Record<string, string>;\n// Collection validates the same embedded Flow that the attempt executes.\nparseFlow(source);\n\ntest(${JSON.stringify(d.case)}, ${JSON.stringify(flowOptions(d), null, 2)}, async () => {\n  await inlineFlow(source, values);\n});\n`;
+  return `import { test, inlineFlow, parseFlow } from '@vilox/wright';\n\nconst source = ${JSON.stringify(source)};\nconst values = JSON.parse(${JSON.stringify(JSON.stringify(params))}) as Record<string, string>;\n// Collection validates the same embedded Flow that the attempt executes.\nparseFlow(source);\n\ntest(${JSON.stringify(d.case)}, ${JSON.stringify(flowOptions(d), null, 2)}, async () => {\n  await inlineFlow(source, values);\n});\n`;
 }
 
 function validateSelector(value: unknown): asserts value is Selector {
