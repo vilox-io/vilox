@@ -9,7 +9,7 @@ Android、iOS 与 HarmonyOS 的移动测试工作台。桌面、CLI 和 MCP 共�
 | `contracts/` | 唯一控制协议、方法表和生成器 |
 | `engine/` | 状态、设备所有权、调度、网络、证据、模型、CLI/MCP |
 | `device/` | Android、iOS、Harmony 原生执行与状态程序 |
-| `worker/` | 唯一作者包 `@vilox/test`、Flow 和独立 attempt 进程 |
+| `worker/` | 唯一作者包 `@vilox/wright`、Flow 和独立 attempt 进程 |
 | `desktop/` | Tauri/React 任务工作台、设备画布与报告 |
 | `fixtures/` | 校准 App、用例、数据与一次性后端 |
 | `packaging/` | 运行时载荷、候选 App/DMG、签名和显式部署入口 |
@@ -46,7 +46,7 @@ make engine worker
 
 ## 项目与数据
 
-作者项目安装 `@vilox/test`，配置为 `vilox.config.ts`，用例为 `*.vilox.ts` 或 YAML Flow。TS 和 Flow 共用 op 接口；Flow 可以单向导出 TS。源码模块图、数据、Mock、descriptor、基线和 runtime 身份一起冻结，attempt 只读取该快照。作者代码以当前用户身份执行，不是文件或网络沙箱。
+作者项目安装 `@vilox/wright`，配置为 `vilox.config.ts`，用例为 `*.vilox.ts` 或 YAML Flow。TS 和 Flow 共用 op 接口；Flow 可以单向导出 TS。源码模块图、数据、Mock、descriptor、基线和 runtime 身份一起冻结，attempt 只读取该快照。作者代码以当前用户身份执行，不是文件或网络沙箱。
 
 默认宿主数据为 `~/Library/Application Support/dev.vilox.studio`，权限 0700。桌面、CLI、MCP 与 LaunchAgent 使用相同根和当前用户的 0600 UDS；凭证与敏感对象密钥放在 Keychain。不会读取旧数据库、CA、锁、报告或自动接管 8899。
 

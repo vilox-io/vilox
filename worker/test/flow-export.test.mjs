@@ -25,7 +25,7 @@ const values = { username: 'a quoted "name"\nsecond line', expected: "你好，�
 async function author() {
   const root = await mkdtemp("/tmp/vilox-flow-export-");
   await mkdir(join(root, "node_modules/@vilox"), { recursive: true });
-  await symlink(sdk, join(root, "node_modules/@vilox/test"));
+  await symlink(sdk, join(root, "node_modules/@vilox/wright"));
   return root;
 }
 async function freeze(root, parameters) {

@@ -65,7 +65,7 @@ endpoint, absent process or absent package alone is not terminal evidence.
 
 ## Collect, execute and assess
 
-1. Use the project author package `@vilox/test`, `vilox.config.ts` and
+1. Use the project author package `@vilox/wright`, `vilox.config.ts` and
    `*.vilox.ts` or Flow. Studio/CLI may collect or save a reviewed draft;
    `verification.submit` is the Codex/MCP path and `case.freeze` freezes source,
    assets, checks and runtime identity.

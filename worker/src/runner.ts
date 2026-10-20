@@ -154,7 +154,7 @@ function frozenAssetReferences(modules: Map<string, SourceModule>) {
     const key = file + "\0" + name;
     if (seen.has(key)) return;
     seen = new Set([...seen, key]);
-    if (file === "@vilox/test") {
+    if (file === "@vilox/wright") {
       if (name === "asset" || name === "flow" || name === "data") return { kind: name };
       return;
     }
@@ -209,7 +209,7 @@ function frozenAssetReferences(modules: Map<string, SourceModule>) {
     if (!value) return false;
     if (["asset", "flow", "dataRead", "data"].includes(value.kind)) return true;
     if (value.kind !== "namespace" || seen.has(value.module)) return false;
-    if (value.module === "@vilox/test") return true;
+    if (value.module === "@vilox/wright") return true;
     const module = modules.get(value.module);
     if (!module) return false;
     seen = new Set([...seen, value.module]);
@@ -408,7 +408,7 @@ export async function collect(inputPath: string, outputPath: string) {
             const imports = new Map<string, string>();
             for (const node of tree.body) {
               if (!node.source || typeof node.source.value !== "string") continue;
-              if (node.source.value === "@vilox/test") imports.set(node.source.value, "@vilox/test");
+              if (node.source.value === "@vilox/wright") imports.set(node.source.value, "@vilox/wright");
               else {
                 const dependency = await b.resolve(node.source.value, { resolveDir: dirname(args.path), kind: "import-statement" });
                 if (!dependency.errors.length && !dependency.external) imports.set(node.source.value, dependency.path);

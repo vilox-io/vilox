@@ -1,4 +1,14 @@
-# @vilox/test
+# @vilox/wright
+
+ViloxWright is the public authoring and intelligent-testing layer. It is the
+only package test projects import; the Go Engine remains the authority for
+device ownership, native input, Network/Mock, evidence and verdict persistence.
+
+The package exports `defineConfig`, `test`, `fixture`, `Locator`, `expect`,
+`flow`, `Agent`, `plan`, `explore`, `freeze`, `replay`, `report` and the typed
+`EnginePort`. `Agent` can observe, wait and watch without bypassing the Engine;
+actions still enter through the same `attempt.op` admission path. Planning and
+reporting use an explicit Engine port and never create a second runner.
 
 Vilox 的唯一作者包。安装匹配的 SDK/runtime 后用 `test`、`test.each(data.csv(...))`、test 级 `fixture`、`expect.ui`、`net.expectHit` 编写用例。
 

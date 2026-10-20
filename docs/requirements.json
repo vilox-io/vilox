@@ -593,7 +593,7 @@
     "branch": "refactor/clean-rebuild",
     "buildRoot": ".",
     "deviceNamespace": "dev.vilox.mobile",
-    "authorPackage": "@vilox/test",
+    "authorPackage": "@vilox/wright",
     "supersedes": "parallel Next build root and forced reuse of prior app identities",
     "sourcePlanSha256": "5fe2f3758a88af87ccfa4902c14e65bc862902b573f2223749f8f66bfb7d554b",
     "deviceProductName": "Vilox Mobile",
