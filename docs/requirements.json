@@ -3037,7 +3037,8 @@
       "ios",
       "harmony"
     ],
-    "testSupport": "Go *_test.go only; internal/testsupport/device is excluded from production command dependencies"
+    "testSupport": "Go *_test.go only; internal/testsupport/device is excluded from production command dependencies",
+    "productVersion": "0.0.1"
   },
   "areas": {
     "contracts": {
@@ -3192,9 +3193,9 @@
     }
   },
   "currentAcceptance": {
-    "state": "r38_base_candidates_built_signed_parent_verified_device_and_model_work_deferred_whole_product_incomplete",
-    "note": "Current-source base plugin and Mac DMG built with existing Apple Development identity; parent independently rehashed1136 runtime leaves and1464 App entries, verified signatures and read-only mounted DMG contents. Final source-bound numeric contract checks/source reviews remain valid. Device operations stay paused and human explicitly deferred live-model acceptance. Matching candidates were not installed/launched; whole refactor remains incomplete. The matching native Mac candidate was then actually launched with an absent independent state: cached sealed report, honest missing-evidence feedback and disabled model settings were parent-verified. No Engine started; owned GUI closed.",
-    "updatedAt": "2026-10-22T04:06:41.425386+00:00",
+    "state": "version_0_0_1_source_build_number_reset_rebuild_pending_whole_product_incomplete",
+    "note": "Product source versions are 0.0.1 and native integer build numbers are reset to 1. Protocol stays 1.0.0. Earlier plugin, CLI runtime and Mac installation receipts describe source 54b4d02dd49346133ccb61a6a1fb818ebcff75265ea6f2f1518c9992d5a055c9, whose native build number was 1900001; they do not verify the current source or a new native package. This correction has not rebuilt, signed, installed or launched any package. Device work remains paused and actual model acceptance remains deferred. The current final architecture documents define a target plan with explicit implementation gaps; whole refactor remains incomplete.",
+    "updatedAt": "2026-10-22T07:46:35.977547+00:00",
     "localChecks": {
       "receipt": ".checks/verification/run-x0345we0/results.json",
       "sourceTreeSha256": "9a36a36d1565dd31993ddc8cc6fd1fc013121947082002e51643e497484cb1a1",
@@ -4376,9 +4377,9 @@
       "limit": "One-second sampling cannot exclude shorter peaks. No physical/live-model/heavy-load qualification."
     },
     "currentScopedParentReview": {
-      "sourceTreeSha256": "7ff08c8d7bc6ad727657924dc11d69d5c251e92021aefab812cdc16a1fd8c99b",
-      "receipt": ".checks/verification/native-repair-20261020/nondevice-intelligence-final-fix/parent-review.json",
-      "scope": "Non-device intelligent-test draft Mock numeric contract: editor admission, exact Engine continuation/conflict, Worker collection rejection, freeze admission, ZIP export and controlled public errors.",
+      "sourceTreeSha256": "54b4d02dd49346133ccb61a6a1fb818ebcff75265ea6f2f1518c9992d5a055c9",
+      "receipt": ".checks/version-0.0.1-20261022053211Z/parent-final-review.json",
+      "scope": "Version reset and matching local plugin, CLI and Mac installation; no device or actual model acceptance",
       "passed": true,
       "wholeProductApproved": false
     },
@@ -4391,7 +4392,8 @@
       "Static canonical canvas tap/swipe recording is implemented and r35 browser actual receipts/save passed. Matching r36 Web focus-layout click activation passed; screenshot readback returned RAW_SCOPE_REQUIRED. Native Mac physical mouse and live-preview-bound control remain separate paused-device acceptance/product work.",
       "gRPC structured modification remains unary; streaming raw frames/chunks do not establish structured per-message patch support.",
       "Current r34 offline viewer passed source review/full local checks/current Mac ZIP export and embedded-data validation;file:// browser interaction remains denied and unaccepted. No workaround attempted.",
-      "No whole-product final parent review or independent Opus approval; production signing/notarization not performed."
+      "No whole-product final parent review or independent Opus approval; production signing/notarization not performed.",
+      "CLI has generic RPC but no agent-device-style apps/open/snapshot/press/diff commands. Current MCP permits read tools and authorized verification submission, not manual device open/observe/input. Engine/Wright source support does not establish equivalent direct-agent product entry or current native qualification."
     ],
     "historicalScopedAssessments": {
       "capturedAt": "2026-10-21T23:09:54.365719+00:00",
@@ -5093,6 +5095,27 @@
         "devicesOperated": false,
         "ownedAppClosed": true,
         "scope": "Actual independent current Mac candidate, read-only offline behavior only. Cached report is historical; no current device/model acceptance."
+      },
+      "versionReset001": {
+        "sourceTreeSha256": "54b4d02dd49346133ccb61a6a1fb818ebcff75265ea6f2f1518c9992d5a055c9",
+        "checks": ".checks/version-0.0.1-20261022053211Z/checks.json",
+        "checkedSourceReconciliation": ".checks/version-0.0.1-20261022053211Z/checks-source-reconciliation.json",
+        "installedPluginReview": ".checks/version-0.0.1-20261022053211Z/installed-plugin-parent-review.json",
+        "installedAppReview": ".checks/version-0.0.1-20261022053211Z/installed-app-parent-review.json",
+        "packagingTests": 65,
+        "workerTests": 205,
+        "desktopTests": 361,
+        "goRuntimeRacePassed": true,
+        "nativeBuildNumber": 1900001,
+        "protocolVersionUnchanged": "1.0.0",
+        "deviceOrModelValidationPerformed": false
+      },
+      "historicalEntryComparison": {
+        "receipt": ".checks/version-0.0.1-20261022053211Z/before-after-entry-comparison.json",
+        "historicalCommit": "03b19da4b01afa1643a255212a267651de5ad5ba",
+        "currentSourceTreeSha256": "54b4d02dd49346133ccb61a6a1fb818ebcff75265ea6f2f1518c9992d5a055c9",
+        "sourceLevelRegressionConfirmed": true,
+        "deviceValidationPerformed": false
       }
     },
     "priorAcceptanceRevisions": [
@@ -5622,12 +5645,11 @@
       "doesNotEstablishDeviceAcceptance": true
     },
     "nonDeviceCloseout": {
-      "receipt": ".checks/verification/native-repair-20261020/nondevice-closeout-r38/CLOSEOUT.md",
-      "sourceTreeSha256": "7ff08c8d7bc6ad727657924dc11d69d5c251e92021aefab812cdc16a1fd8c99b",
-      "status": "current_base_candidates_delivered_whole_refactor_incomplete",
+      "receipt": ".checks/version-0.0.1-20261022053211Z/CLOSEOUT.md",
+      "sourceTreeSha256": "54b4d02dd49346133ccb61a6a1fb818ebcff75265ea6f2f1518c9992d5a055c9",
+      "status": "version_reset_installed_whole_refactor_incomplete",
       "noScopeExpansion": true,
-      "boundedRepairReviewReceipt": ".checks/verification/native-repair-20261020/nondevice-intelligence-final-fix/parent-review.json",
-      "artifactReviewReceipt": ".checks/verification/native-repair-20261020/nondevice-closeout-r38/parent-delivery-review.json",
+      "artifactReviewReceipt": ".checks/version-0.0.1-20261022053211Z/parent-final-review.json",
       "remainingGroups": [
         "Paused device implementation and qualification, including live-preview controls and foreground/multiwindow/display ownership",
         "Explicitly deferred actual model acceptance; offline-viewer interaction remains unaccepted",
@@ -5642,25 +5664,29 @@
       "preflightRuntimeRevision": "r36 existing immutable service, not current-source runtime acceptance"
     },
     "currentDelivery": {
-      "sourceTreeSha256": "7ff08c8d7bc6ad727657924dc11d69d5c251e92021aefab812cdc16a1fd8c99b",
-      "receipt": ".checks/verification/native-repair-20261020/nondevice-closeout-r38/parent-delivery-review.json",
-      "scope": "Current non-device base delivery; artifact integrity/signatures/identity and previous matching source-check evidence",
+      "version": "0.0.1",
+      "sourceTreeSha256": "54b4d02dd49346133ccb61a6a1fb818ebcff75265ea6f2f1518c9992d5a055c9",
+      "receipt": ".checks/version-0.0.1-20261022053211Z/parent-final-review.json",
+      "scope": "Product version reset; local plugin, CLI and Mac package identity, development signatures and installed contents verified",
       "passed": true,
       "wholeProductApproved": false,
-      "pluginBuildReceipt": ".checks/verification/native-repair-20261020/plugin-final-r38/build-receipt.json",
-      "studioBuildReceipt": ".checks/verification/native-repair-20261020/studio-final-r38/build-receipt.json",
-      "plugin": ".checks/verification/native-repair-20261020/plugin-final-r38/plugin",
-      "app": ".checks/verification/native-repair-20261020/studio-final-r38-candidate/Vilox Studio.app",
-      "dmg": ".checks/verification/native-repair-20261020/studio-final-r38/Vilox-1.9.0-macos-arm64-candidate.dmg",
-      "dmgSha256": "9ac67bb73e5c97026b14c485ab5aa3b0c822885f9438fd8f6f00a4d6cec3ec8c",
-      "dmgBytes": 111599645,
+      "pluginBuildReceipt": ".checks/version-0.0.1-20261022053211Z/plugin-final/build-receipt.json",
+      "studioBuildReceipt": ".checks/version-0.0.1-20261022053211Z/studio-final/build-receipt.json",
+      "plugin": ".checks/version-0.0.1-20261022053211Z/plugin-final/plugin",
+      "installedPlugin": "/Users/aeatho/plugins/vilox",
+      "installedCLI": "/Users/aeatho/bin/vilox",
+      "installedApp": "/Users/aeatho/Applications/Vilox Studio.app",
+      "dmg": ".checks/version-0.0.1-20261022053211Z/studio-final/Vilox-0.0.1-macos-arm64-candidate.dmg",
+      "dmgSha256": "2ec01337b3a187d0d60ee6a1bc4528d8304b04e04cfae2996d06171ecd29f240",
       "runtimeLeafFilesVerified": 1136,
-      "fullAppEntriesVerified": 1464,
+      "fullAppEntriesVerified": 1467,
       "developmentSigningPerformed": true,
       "productionNotarized": false,
       "appLaunched": false,
+      "engineStarted": false,
       "liveServicesReplaced": false,
-      "devicesOperated": false
+      "devicesOperated": false,
+      "currentMCPConnectionReconnected": false
     }
   },
   "historicalDeliveryRecords": {
@@ -5774,7 +5800,79 @@
           "currentWorkingTreeAccepted": false
         }
       }
-    ]
+    ],
+    "beforeVersionReset001": {
+      "recordedAt": "2026-10-22T05:41:33.719474+00:00",
+      "releaseCandidate": {
+        "state": "r38_matching_base_candidates_built_signed_parent_verified_product_acceptance_deferred",
+        "sourceTreeSha256": "7ff08c8d7bc6ad727657924dc11d69d5c251e92021aefab812cdc16a1fd8c99b",
+        "schemaHash": "cfffe7153e922e64355fa80190e756a9f8322ffbe9918cf0e7bb1bd3c844967d",
+        "receipt": ".checks/verification/native-repair-20261020/plugin-final-r38/build-receipt.json",
+        "studioBuildReceipt": ".checks/verification/native-repair-20261020/studio-final-r38/build-receipt.json",
+        "parentArtifactReviewReceipt": ".checks/verification/native-repair-20261020/nondevice-closeout-r38/parent-delivery-review.json",
+        "parentScopedSourceReviewReceipt": ".checks/verification/native-repair-20261020/nondevice-intelligence-final-fix/parent-review.json",
+        "developmentSigningPerformed": true,
+        "productionSigned": false,
+        "notarized": false,
+        "nativeQualificationAccepted": false,
+        "currentWorkingTreeAccepted": false,
+        "simulatorMatrixAcceptedForThisNewSource": false,
+        "appLaunched": true,
+        "liveServicesReplaced": false,
+        "macStatus": "Current source signed Mac candidate independently launched: cached sealed report opened, missing evidence feedback and offline model settings verified; no Engine started. Owned App closed. Online integration not accepted.",
+        "dmg": ".checks/verification/native-repair-20261020/studio-final-r38/Vilox-1.9.0-macos-arm64-candidate.dmg",
+        "dmgSha256": "9ac67bb73e5c97026b14c485ab5aa3b0c822885f9438fd8f6f00a4d6cec3ec8c",
+        "plugin": ".checks/verification/native-repair-20261020/plugin-final-r38/plugin",
+        "deviceWorkDeferred": true,
+        "modelAcceptanceDeferred": true,
+        "priorFullMatrixSourceTreeSha256": "dba62ce7e4825546affc74f0ac92245579af292af4ab1dd4408548f4004aff6f",
+        "priorFullMatrixReceipt": ".checks/verification/native-repair-20261020/runtime-final-r33/full-parent-verification.json",
+        "offlineViewerInteractionAccepted": false,
+        "offlineGuiReceipt": ".checks/verification/native-repair-20261020/nondevice-closeout-r38/native-offline/parent-review.json"
+      },
+      "currentDelivery": {
+        "sourceTreeSha256": "7ff08c8d7bc6ad727657924dc11d69d5c251e92021aefab812cdc16a1fd8c99b",
+        "receipt": ".checks/verification/native-repair-20261020/nondevice-closeout-r38/parent-delivery-review.json",
+        "scope": "Current non-device base delivery; artifact integrity/signatures/identity and previous matching source-check evidence",
+        "passed": true,
+        "wholeProductApproved": false,
+        "pluginBuildReceipt": ".checks/verification/native-repair-20261020/plugin-final-r38/build-receipt.json",
+        "studioBuildReceipt": ".checks/verification/native-repair-20261020/studio-final-r38/build-receipt.json",
+        "plugin": ".checks/verification/native-repair-20261020/plugin-final-r38/plugin",
+        "app": ".checks/verification/native-repair-20261020/studio-final-r38-candidate/Vilox Studio.app",
+        "dmg": ".checks/verification/native-repair-20261020/studio-final-r38/Vilox-1.9.0-macos-arm64-candidate.dmg",
+        "dmgSha256": "9ac67bb73e5c97026b14c485ab5aa3b0c822885f9438fd8f6f00a4d6cec3ec8c",
+        "dmgBytes": 111599645,
+        "runtimeLeafFilesVerified": 1136,
+        "fullAppEntriesVerified": 1464,
+        "developmentSigningPerformed": true,
+        "productionNotarized": false,
+        "appLaunched": false,
+        "liveServicesReplaced": false,
+        "devicesOperated": false
+      },
+      "currentScopedParentReview": {
+        "sourceTreeSha256": "7ff08c8d7bc6ad727657924dc11d69d5c251e92021aefab812cdc16a1fd8c99b",
+        "receipt": ".checks/verification/native-repair-20261020/nondevice-intelligence-final-fix/parent-review.json",
+        "scope": "Non-device intelligent-test draft Mock numeric contract: editor admission, exact Engine continuation/conflict, Worker collection rejection, freeze admission, ZIP export and controlled public errors.",
+        "passed": true,
+        "wholeProductApproved": false
+      },
+      "nonDeviceCloseout": {
+        "receipt": ".checks/verification/native-repair-20261020/nondevice-closeout-r38/CLOSEOUT.md",
+        "sourceTreeSha256": "7ff08c8d7bc6ad727657924dc11d69d5c251e92021aefab812cdc16a1fd8c99b",
+        "status": "current_base_candidates_delivered_whole_refactor_incomplete",
+        "noScopeExpansion": true,
+        "boundedRepairReviewReceipt": ".checks/verification/native-repair-20261020/nondevice-intelligence-final-fix/parent-review.json",
+        "artifactReviewReceipt": ".checks/verification/native-repair-20261020/nondevice-closeout-r38/parent-delivery-review.json",
+        "remainingGroups": [
+          "Paused device implementation and qualification, including live-preview controls and foreground/multiwindow/display ownership",
+          "Explicitly deferred actual model acceptance; offline-viewer interaction remains unaccepted",
+          "Current-candidate online integration and whole-product final review; production distribution not performed"
+        ]
+      },
+      "currentAcceptanceNote": "Current-source base plugin and Mac DMG built with existing Apple Development identity; parent independently rehashed1136 runtime leaves and1464 App entries, verified signatures and read-only mounted DMG contents. Final source-bound numeric contract checks/source reviews remain valid. Device operations stay paused and human explicitly deferred live-model acceptance. Matching candidates were not installed/launched; whole refactor remains incomplete. The matching native Mac candidate was then actually launched with an absent independent state: cached sealed report, honest missing-evidence feedback and disabled model settings were parent-verified. No Engine started; owned GUI closed."
+    }
   },
   "independentReview": {
     "verdict": "pending",
@@ -5784,31 +5882,33 @@
     "pendingScope": "Final current-root diff, upstream/downstream contracts, matching artifact identity and actual scoped receipts; no overall review pass claimed by this bounded docs audit."
   },
   "releaseCandidate": {
-    "state": "r38_matching_base_candidates_built_signed_parent_verified_product_acceptance_deferred",
-    "sourceTreeSha256": "7ff08c8d7bc6ad727657924dc11d69d5c251e92021aefab812cdc16a1fd8c99b",
+    "state": "version_0_0_1_matching_candidates_built_signed_installed_product_acceptance_deferred",
+    "version": "0.0.1",
+    "sourceTreeSha256": "54b4d02dd49346133ccb61a6a1fb818ebcff75265ea6f2f1518c9992d5a055c9",
     "schemaHash": "cfffe7153e922e64355fa80190e756a9f8322ffbe9918cf0e7bb1bd3c844967d",
-    "receipt": ".checks/verification/native-repair-20261020/plugin-final-r38/build-receipt.json",
-    "studioBuildReceipt": ".checks/verification/native-repair-20261020/studio-final-r38/build-receipt.json",
-    "parentArtifactReviewReceipt": ".checks/verification/native-repair-20261020/nondevice-closeout-r38/parent-delivery-review.json",
-    "parentScopedSourceReviewReceipt": ".checks/verification/native-repair-20261020/nondevice-intelligence-final-fix/parent-review.json",
+    "receipt": ".checks/version-0.0.1-20261022053211Z/plugin-final/build-receipt.json",
+    "studioBuildReceipt": ".checks/version-0.0.1-20261022053211Z/studio-final/build-receipt.json",
+    "parentArtifactReviewReceipt": ".checks/version-0.0.1-20261022053211Z/parent-final-review.json",
     "developmentSigningPerformed": true,
     "productionSigned": false,
     "notarized": false,
     "nativeQualificationAccepted": false,
     "currentWorkingTreeAccepted": false,
     "simulatorMatrixAcceptedForThisNewSource": false,
-    "appLaunched": true,
+    "appLaunched": false,
+    "engineStarted": false,
     "liveServicesReplaced": false,
-    "macStatus": "Current source signed Mac candidate independently launched: cached sealed report opened, missing evidence feedback and offline model settings verified; no Engine started. Owned App closed. Online integration not accepted.",
-    "dmg": ".checks/verification/native-repair-20261020/studio-final-r38/Vilox-1.9.0-macos-arm64-candidate.dmg",
-    "dmgSha256": "9ac67bb73e5c97026b14c485ab5aa3b0c822885f9438fd8f6f00a4d6cec3ec8c",
-    "plugin": ".checks/verification/native-repair-20261020/plugin-final-r38/plugin",
+    "macStatus": "Installed and LaunchServices registered; exact file inventory and development signature verified. Current package not launched; previous runtime/UI evidence is not current-source runtime acceptance.",
+    "dmg": ".checks/version-0.0.1-20261022053211Z/studio-final/Vilox-0.0.1-macos-arm64-candidate.dmg",
+    "dmgSha256": "2ec01337b3a187d0d60ee6a1bc4528d8304b04e04cfae2996d06171ecd29f240",
+    "plugin": ".checks/version-0.0.1-20261022053211Z/plugin-final/plugin",
+    "installedPlugin": "/Users/aeatho/plugins/vilox",
+    "installedApp": "/Users/aeatho/Applications/Vilox Studio.app",
     "deviceWorkDeferred": true,
     "modelAcceptanceDeferred": true,
-    "priorFullMatrixSourceTreeSha256": "dba62ce7e4825546affc74f0ac92245579af292af4ab1dd4408548f4004aff6f",
-    "priorFullMatrixReceipt": ".checks/verification/native-repair-20261020/runtime-final-r33/full-parent-verification.json",
     "offlineViewerInteractionAccepted": false,
-    "offlineGuiReceipt": ".checks/verification/native-repair-20261020/nondevice-closeout-r38/native-offline/parent-review.json"
+    "currentMCPConnectionReconnected": false,
+    "sourceMatchesWorkingTree": false
   },
   "focusedRequirements": [
     "WR02",

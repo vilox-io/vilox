@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "dev.vilox.mobile"
     compileSdk = 36
-    defaultConfig { applicationId = "dev.vilox.mobile"; minSdk = 29; targetSdk = 36; versionCode = 1900000; versionName = "1.9.0"; testInstrumentationRunner = "dev.vilox.mobile.ViloxInstrumentation" }
+    defaultConfig { applicationId = "dev.vilox.mobile"; minSdk = 29; targetSdk = 36; versionCode = 1; versionName = "0.0.1"; testInstrumentationRunner = "dev.vilox.mobile.ViloxInstrumentation" }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

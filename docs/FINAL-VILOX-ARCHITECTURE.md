@@ -1,341 +1,294 @@
 # Vilox 最终产品架构
 
-这是最终目标架构和删除清单。它不承担旧版本兼容，不保留两套执行器，也不
-把过渡 adapter 当成产品能力。当前实现必须按本文收敛，未达到的部分保持
-未完成状态，不用包装层伪装成完成。
+修订：2026-10-22。本文定义目标产品、模块、对外接口、运行方式和验收边界；**不是当前代码已全部实现或验收通过的声明**。实现基线为 `main@47946cacdb0947d398cb0ee8cbd2ec7d450cd236` 及本轮开始时已有的 40 项工作区改动；本轮仅设计、调研和文档，不变更产品代码。
 
-上游维护位置、最新固定源码、吸收决定与当前实施差距统一见[最新源码复核](research/CURRENT-SOURCE-REASSESSMENT-20261021.md)；旧研究目录或远程 HEAD 核对本身不表示机制已落地或运行通过。
+本文取代 [ARCHITECTURE.md](ARCHITECTURE.md) 中的装配、公共包与进程决策。旧文件作为历史设计材料，不再是第二份最终架构。[执行与证据合同](EXECUTION-CONTRACTS.md)保留细节；出现冲突以本文为准，实际已暴露 API 仍以 [schema](../contracts/schema.json) 为准。目标 API 改动必须先修订 schema 再生成绑定，不能靠文档宣称存在。
 
-## 产品入口
+## 1. 产品与总体决定
 
-Vilox Studio 保留 Mac Tauri App，并提供共用 `desktop/` React 界面的本机浏览器入口。Tauri 经 Rust bridge 调用 Engine；生产浏览器入口由同一个 `viloxd` 在显式 loopback 地址托管构建资源，转发 RPC 和事件到同一条 Engine 权限链，不向页面提供 Engine token。它不是第二个设备宿主，也不表示 Mac App 已删除或界面已全量验收。
+Vilox 是智能自动化测试工作台。设备控制和网络调试是可独立使用的基础能力；智能测试在它们之上组织需求、操作、Mock、检查、证据和回归。使用基础能力不要求先创建测试、冻结用例或配置模型。
 
-Mac 默认状态目录与 CLI 相同；也可通过显式 `--state` 选择绝对目录并在窗口标题显示。该根统一决定 UDS、Keychain 客户端身份和内置 Engine 启动参数；无效参数直接失败，不回退、不迁移。选择已有 Engine 的状态仅连接该 Engine，单用户单 Engine 的约束保持一致。
+保留四种入口：Vilox Studio 的 Mac App、本机网页、CLI、MCP。原 `dev.vilox.demo` 是跨平台验收样例，不能用新的“校准 App”替代。电脑产品名 Vilox Studio / `dev.vilox.studio`，设备端 Vilox Mobile / `dev.vilox.mobile`，Go 模块 `dev.vilox/engine`，本次产品版本 `0.0.1`。
 
-发行包从同一个已验证插件运行时取得 `runtime/web`：浏览器由 Engine 托管它，Mac 将同一目录嵌入 Tauri。Mac 打包不得另行编译第二份前端。ZIP 导出须在 Mac 的实际 WebView 下载链路与浏览器中分别确认；页面点击或构建通过不能替代文件落盘。
+总体采用**模块化 Go 运行时、薄客户端、可选测试作者层**。完整 Studio 默认共享一个 `viloxd` 进程；Device、Network、Test 是代码和合同边界，不是三个必须常驻的服务。没有活跃测试时不启动 Node 作者 worker；没有网络会话时不监听代理、不创建 CA；没有模型任务时不加载模型连接。
 
-```text
-Vilox Studio / CLI / MCP       @vilox/wright
-            │              test · Locator · expect · Agent
-            │              plan · explore · replay · report
-            │                         │
-            └───── Engine RPC ─────────┘
-                          │
-                          ▼
-        Vilox Engine
-  authority · scheduler · network · evidence · verdict
-       │                  │
-       ▼                  ▼
- Native Executors      Network Core
- Android/iOS/Harmony   HTTP/TLS/H2/gRPC/WS/Mock
+```mermaid
+flowchart TB
+    S["Studio Mac / 本机网页"] --> API["统一操作合同与 Dispatcher"]
+    C["Go CLI / stdio MCP"] --> API
+    D["设备 SDK"] --> API
+    N["网络 SDK"] --> API
+    W["Wright 测试代码 / Node worker"] --> T["Test：计划、调度、AI、检查与报告"]
+    API --> T
+    API --> DC["Device：会话、观察、定位、执行"]
+    API --> NC["Network：抓包、编辑、Mock、重放"]
+    T --> DC
+    T --> NC
+    DC --> E["三端 Native Executor"]
+    NC --> P["HTTP / TLS / H2 / gRPC / WS 数据面"]
+    DC --> A["共享存储、证据与事件基础设施"]
+    NC --> A
+    T --> A
 ```
 
-当前最终产品不内置 Bilibili 业务包。若未来需要，必须作为独立 Profile 插件
-单独实现和显式打包；普通 UI、搜索、抓包和 Mock 不依赖它。
+图中 Test、Device、Network 默认处于同一个 Go 进程。数据面不经过 Node、MCP 或模型。共享存储是基础设施，不负责指挥设备或推断业务结论。
 
-## 唯一职责
+## 2. 模块、包、安装与进程
 
-### Vilox Engine（Go）
+### 2.1 职责与依赖方向
 
-Engine 是唯一事实源和唯一写入者，负责：
-
-- workspace、设备身份、设备 lease、准备和连接 generation；
-- inputId、epoch、native receipt、unknown/fenced/reconcile；
-- Network session、listener、CA、Mock binding、generation/CAS、gRPC descriptor；
-- observation、flow、raw/safe evidence、retention、sealed report；
-- run/attempt/plan/exploration/replay、模型预算和最终 verdict；
-- SQLite WAL、原子事件、权限、MCP/CLI token 和 owner recovery。
-
-Engine 不读取旧数据库、旧 CA、旧 schema、旧 report 或旧 workspace；不接管
-已有 8899；不根据当前目录猜项目；不允许本地客户端绕过 Engine 写设备或网络。
-
-### `@vilox/wright`
-
-这是唯一公共作者包，也是唯一智能测试层。它提供：
-
-- `defineConfig`、`test`、test 级 fixtures、Flow；beforeEach / afterEach 已有实现中的源码，最终生命周期验收见矩阵；
-- Locator、auto-wait、expect；独立 DOM/WebView 通道使用实际调试协议和文档身份，不用原生树观察替代；视口外的 DOM 点击／输入先通过 Engine 的 `web.scroll` 单独准入并取得回执，再重新观察后准入激活操作；读取和断言不滚动，滚动未知或取消时不继续点击；
-- 原生 Locator 只构造 canonical Selector AST，由 Engine 唯一匹配；支持属性、RE2、组合、后代和相对过滤。完整性或字段未知时返回不可判定，不当作空集合；原生执行器只消费当前捕获的 `nodeId`；
-- Flow 使用相同 Selector AST。收集器把已解析的静态 Flow 选择器与原文哈希、实际资产路径一起交给 Engine，在冻结和发布定义前调用唯一 RE2 编译器；运行时构造的 Flow 仍在实际操作时校验，不宣称静态分析整个动态函数；
-- Screen 文本识别是显式的截图文字通道，当前由 Engine 在 macOS 上对实际 masked 截图运行 Apple Vision，不是普通 Locator、视觉 Agent 或网络测试的前置条件。同帧条件共享一份图像；capture 身份、识别配置、行框和哈希进入证据。识别延迟不延长输入权限或改写捕获时间。该实现沿用重构前选择，尚未证明优于其他 OCR；来源与多项目比较见[界面感知复核](research/SCREEN-PERCEPTION-COMPARISON.md)；
-- 结构化跨页采集使用显式 container、起止标记、稳定键和顺序重叠证明，数据结果带完整／部分覆盖状态，不保留过期 Locator，不重放未知手势；
-- Agent 的 act/query/watch/check。`act` 会把模型动作重新送回同一条输入准入链，
-  `query/watch` 只使用当前 masked observation，并由 Engine 按调用方 JSON Schema
-  校验模型结果；未配置模型时明确返回不可用，不伪造结果；
-- `Agent.locate` 返回不可变 `VisualTarget`：直接定位，或搜索区域后精确定位。裁图由证据层从实际已脱敏截图派生，记录来源、图像哈希、物理坐标变换和模型引用。`click/type` 重新捕获、结合历史参考图定位当前目标，最终动作仍只生成一个原生输入；点击检查目标像素区域，输入要求唯一且真实可编辑的节点；
-- plan、explore、replay、report。草稿冻结由 Studio／交互式 CLI 明确发起，仍由 Engine 的 `case.freeze` 执行；作者 SDK 不拥有人工批准权限。批量执行由多个源码入口和数据行收集成一个冻结测试集，再由 `replay` 提交该测试集与设备矩阵，Engine 统一并发调度；没有独立的 SDK `batch` 调度器；
-- 源码/数据/Mock/descriptor/knowledge 快照和冻结身份。
-
-Wright 不拥有设备、不持久化 input journal、不启动代理、不写最终报告。作者
-代码在独立 attempt 内运行，所有副作用通过 Engine attempt token 进入同一条
-准入和清理链。
-
-作者运行时在模型推理前创建动作 inputId。Engine 先查询这个请求的原回执，再
-捕获或推理；作者请求哈希与最终原生命令哈希绑定同一个 NativeInput。`wait/finish`
-只保存模型决定，不制造原生回执；响应丢失后查询原结果，不重新推理为另一个动作。
-推理中断且没有完成结果时明确返回不完整，新的尝试需要作者发起新的动作。
-
-原生作用域由 canonical descendant AST 表示真实后代关系，不能由矩形包含推断；
-观察的 `origin` 必须绑定生成它的 hold 与完整原生连接摘要，包含硬件、平台、boot、
-provider、journal、controller、接入记录和连接代际。释放控制权后重新取得 hold，或
-更换连接来源，原观察立即失效；时效和相同 provider/epoch 不能代替这项绑定。
-控制探测和观察准入共用同一连接投影，采集结束还要核对来源没有变化。Wright 的
-稳定等待同时比较 origin 和隐私规则指纹；它们改变时终止本次等待。原 inputId
-回执查询仍先于新输入准入，不重放原输入。摘要只是非秘密控制元数据，不是凭证。
-独立的旧 `scope[]` 参数已删除。每份原生观察必须
-声明 `treeStructure: hierarchical | flat`；两次采集结构必须一致，声明随观察身份
-和 tree/screenshot 引用一起存储。三端执行器均实现真实层级；Harmony 使用
-UiTest 整树快照，截图前后核对有效快照，并按原生 accessibility/window/hash
-身份绑定输入，不逐节点拼装层级。该路径的模拟器与真机验收仍须分别完成，见
-[平台采集边界](../third_party/harmony-capture.md)。平面观察不额外禁止无层级关系的全局
-唯一节点读取、输入和检查；链式 Locator、带 descendant 的等待／断言／截图和
-container 自动滚动明确返回
-`UI_HIERARCHY_UNAVAILABLE`，检查记为 `unverified`，不制造父子关系或假通过。
-全屏自动滚动仍要求真实、稳定的 surface 和明确键盘状态。Harmony 原生 Capture
-没有键盘字段；Go Provider 从同一 HDC target 的窗口表补充可见性，以原生
-capture 前后的硬件身份和原生 hello 中的 provider／journal／controller／epoch
-身份夹读约束归属，不重复传输完整历史 journal；接入记录
-含真实 boot 时还须在两端匹配它，没有 boot 读取能力不阻断这项只读元数据。
-这项连接身份校验不能替代未知输入恢复所需的独立运行环境边界。
-附加探测失败只保留未知，不丢弃 capture。两次有效且相等的读数才能进入最终
-观察，未知状态不能默认关闭；身份夹读不保证窗口表与截图 UI 状态原子一致，
-也不代表全屏滚动或本次夹读已通过运行验收，详见[能力边界](CAPABILITY-MAPPING.md)。
-原 Demo 的跨端 scope 义务继续保留；有层级实现和本地合同检查，不代表这些
-功能已经通过实际设备验收。
-
-原生 `visible` 是元素自身的可见／可命中事实，不继承成子元素的隐藏状态；
-XCTest 的不可命中结构节点可以包含真实可见的子元素。Locator 滚动与采集保留
-目标自身可见性、祖先 enabled、视口与祖先几何裁剪，以及两份独立稳定采集；
-不根据父节点的 `visible=false` 否定子元素的原生事实。
-
-### Native Executor
-
-Android、iOS、Harmony 只实现平台执行窄协议：hello、observe、input、journal、
-fence、diagnostics。系统身份、签名、安装、forward、Runner/UiTest 进程由 Engine
-准备和回收。Native App 不提供第二状态服务、pairing ticket 或业务 verdict。
-
-原生控制不使用自建设备 mTLS 或每次接入的 Keychain 设备凭据。Android/Harmony 执行器只监听设备 loopback，经本次拥有的 ADB/HDC 转发访问；iOS 模拟器使用本机 loopback，真机使用官方 CoreDevice 对精确 UDID 返回的已配对 tunnel 地址。HTTP 窄协议的接入还须核对协议/源码 hash、provider/journal/controller 和连接世代；controller binding 是归属标识，不是认证口令。平台调试信任、开发签名、可选 HTTPS 抓包 CA、本地证据加密和 Engine 客户端权限各自保留独立职责，见[设备准备](NATIVE-PREPARATION.md)。
-
-### Network Core
-
-Network Core 只保留协议实现和数据处理：HTTP/1、CONNECT TLS MITM、HTTP/2、
-gRPC unary/descriptor/typed patch、WebSocket frame、压缩、trailers、匹配和
-Mock 响应。它不能自行拥有 listener、CA、session、scope 或 cleanup；这些由
-Engine Netplane 调度。
-
-`proxyroute` 是通用的设备到代理连接管理：只持有地址、端口、设备／连接身份、
-映射和关闭证明，不持有目标 App、账号、登录、搜索或业务 Mock 规则。
-Netplane 在上层关联 session、binding 与 run；作者项目和 Demo 定义业务路径。
-纯抓包只需独立监听，不依赖 native 控制准备或 Mock。
-
-手工抓包会话与自动化用例的网络生命周期分开。自动化用例取得专属、不可变的
-客户端入口；规则 binding 可以在同一个用例内更新，不能把下一用例接到上一
-用例的入口。用例结束须关闭入口、连接、上游 Transport 和流量证据生产者，
-关闭未确认时不继续下一用例。Engine 与代理内核共用，活跃自动化入口按设备
-并发数增长，不按累计用例数增长。
-
-自动化入口交付给冻结定义中声明的被测 App。已关闭入口的端口只隔离到所属
-运行的受管理客户端退役，不永久排除历史端口。运行收尾须取得真实的 worker
-退出／操作关闭事实，以及对应 App 已结算的终止事实；没有已有的有效终止
-回执时，通过同一 Authority 输入链关闭该 App 进程，不清除 App 数据。
-未知输入和未确认终止不能伪造为退役，也不能释放相应端口。未交付自动化入口
-的 UI 任务与手工抓包不增加 App 终止行为。入口仍声明 `route-only`，不声称
-认证了设备上所有 App，也不把代理入口归属等同于任意后台任务的因果证明。
-当前源码已实现上述生命周期。定向检查覆盖旧连接隔离、HTTP/2／WebSocket
-生产者关闭、取消及未知输入，以及 300 条用例在 3 个设备归属下分批并发运行后的
-资源回收和运行结束后的端口复用。这些检查使用隔离的本地传输与执行器，
-匹配候选包的三端 Demo 运行仍须单独验收，不能由定向检查替代。
-
-取消先停止普通作者操作。已经交付自动化入口的运行若没有活动或未知输入，
-保留原持有者和世代，供运行收尾经过同一输入链终止被测 App；该操作必须使用
-事先固定的退役输入 ID，核对冻结 App、定义、设备及已关闭的生产者。它不是
-取消后的普通输入许可。有活动或未知输入时仍执行原生停止与隔离，不能为了
-回收端口改写结算或跨世代派发。每台设备独立完成收尾，一个设备失败不能
-让其他设备跳过清理。
-
-## 当前树状态与禁止回退
-
-当前 `main` 已经是 clean-rebuild 的 Engine-only 树，不存在旧 main 的
-`Service`、`@vilox/device`、`NetworkWorker`、旧 proxy owner 或旧 migration
-reader。后续代码不得重新引入以下逻辑：
-
-- 任何本地 DevicePool、DeviceSession、DeviceLock、输入 journal 或报告 writer；
-- 任何 NetworkWorker、旧 proxy owner、旧 CA/session lifecycle 或 8899 接管；
-- 任何 schema/migration/兼容请求名、旧 MCP alias、旧 workspace fallback；
-- 任何 `if (engineClient) ... else oldOwner` 双路径；
-- 任何没有 Engine receipt 的 native 或网络副作用。
-
-## 核心流程
-
-### 需求到回归
-
-```text
-需求 + userPath + mock + sourceRefs + .knowledge
-  → verification.submit
-  → Engine 生成 draft
-  → 人工/规则审查
-  → case.freeze / TestPlan
-  → run.start / attempt
-  → observe → admitted input → receipt → post-observe
-  → sealed evidence → verdict → report
-```
-
-没有给定 Mock 时，规划器可以根据显式需求、预期、操作路径和项目接口上下文，
-在同一份结构化输出中提议 Flow 与 Mock scopes。已有 Mock 必须保留；规则经
-规范校验，Flow 必须引用同一 scope 中的规则并声明必需的网络命中检查。
-这些规则随草稿编辑、试跑和冻结进入同一快照，不直接应用到手工抓包会话，
-也不代表已经捕获真实请求或验证通过。
-
-`verification.submit` 的新目标在 `execute:false` 时可以不连接设备，先生成供复核的草稿；它不占用设备、不创建运行，也不产生通过报告。实际执行及已有冻结用例的设备矩阵规划仍要求明确选择设备。项目源码和需求附件由 Engine 的 `LoadContext` 读取，保留原文件路径、内容哈希和提取文本；Office、CSV、XMind 只作为有界文本上下文，不运行公式、脚本或外部链接。
-
-同一 Flow 用例的新增需求通过 `verification.submit` 的 `baseCase:{caseId,revision}` 明确续写，不能混用冻结回放的 `caseId` 或 `definitionHash`。Engine 在规划前读取该工作区的完整底稿、输入值、Mock、既有义务与历史上下文，再重新读取声明的源码／知识路径；遗漏路径声明时继承原声明，显式空数组清除显式声明并使用当前默认知识目录。旧文本仅是历史事实，不冒充当前源码。TypeScript 底稿继续由作者源码迭代，不自动转成 Flow。
-
-草稿公开携带 `revision`；编辑、草稿试跑、引用草稿冻结与导出都必须指定 `expectedRevision`。规划结果把完整草稿和上下文一次 CAS 保存；期间被编辑就报 `REVISION_CONFLICT`，不覆盖、不自动重基。试跑和冻结还在最终提交事务中核对相同草稿版本。导出始终使用精确版本的一份内存快照。纯 `collectionId` 冻结仍是作者 TypeScript 收集路径，因其引用不可变定义而不接受草稿 revision。同 case 后续冻结递增 version，旧定义、运行与报告保持不变。
-
-Mock 数值在 Engine 的存储、续写合并、给定规则冲突比较和 ZIP 导出中保留原始 JSON 表示。Studio 编辑器和 JavaScript 作者运行时遵守 JS 数值边界：安全整数与普通有限小数正常使用，无法安全表示的整数或非有限数明确拒绝，不能舍入或转成 `null` 后保存／冻结。Worker 在读取收集请求、合并每个项目／MockSet 来源及发布快照前都核对同一规则；失败返回 `UNSAFE_JSON_INTEGER`，不发布定义。不得为绕过校验改变业务字段类型，ProtoJSON int64／uint64 的十进制字符串仍按其协议使用。导出保留原文不等于所有 JSON 数值都能重新收集到 JavaScript。
-
-续写的 `iteration` 保留原比较基线及完整输入、义务、具体检查、动作前缀和共享环境／Mock 差异；手工编辑也在最终保存事务前重新计算，不能靠保留同名 check 或二次续写隐藏条件变化。改变旧条件或无法可靠提取差异时，自动验证保存候选并返回 `review_required`，明确指定该版本的试跑与冻结仍可进行。自由文本 expected 不充当业务正确性证明。显式冻结 Flow 草稿时，CaseVersion.sourceDraft 原样保存该 revision 的源码、输入和 Mock 声明，并与草稿 CAS 校验在同一事务发布。后续保存以已接受的最新草稿修订为比较基线，iteration.baselineVersion 指向该不可变版本；baseCase 始终指向直接父修订。未冻结的试跑、手工保存和 AI 续写不会提升基线，旧候选的差异也不因后来冻结被改写。TypeScript 和独立 collection 不推测 Flow 来源。
-
-列表、规划、收集、试跑、冻结和导出共用完整草稿读取校验：先核对实际存储 revision，再验证 canonical 对象与差异完整性，最后核对 payload 的 case／workspace／revision，才投影为收集字段。桌面只呈现服务端差异；保存期间继续编辑会保留后输入，试跑／冻结确认只提交已展示的精确 revision，编辑使原确认失效。
-
-探索生成的路径以 `explorationOrigin` 记录实际 run、attempt、device、定义、证据与原始 revision；Attempt 的 `generatedDraft` 保存准确 case／revision。草稿和已封存 Attempt 在同一事务发布，失败不留下单边引用。编辑保留历史来源，但不把来源运行的结果赋予新内容。报告按来源身份打开草稿，版本已变化时明确区分原始与当前版本，不按标题猜测；探索仍是路径记录，业务预期另需声明与验证。
-
-Flow 的字符串参数、Mock scopes 与源码共同保存、试跑和冻结。导出为一个 ZIP，包含 TypeScript、完整 Mock scopes 及合并现有配置的说明；导出不会改写作者项目配置，也不会自动将 Mock 应用到手工会话。
-
-探索和 Agent.act 仅携带本 attempt 最近八条实际完成的公开结果作为上下文。
-旧选择器、原生句柄和动作参数不进入历史；每次模型调用仍须取得当前观察。
-录制只固化当前树中唯一的稳定选择器，并保留追加输入与替换输入的区别。
-画布录制点击在派发前要求完整树，并把点击位置解析为唯一、已知可用且具有稳定选择器的语义控件。手工语义点击／输入提交前取得一次新观察，沿用原来的固定选择器验证完整唯一性、同一 App、控制来源、输入历史和敏感性；向 Engine 提交该选择器和新观察，由 Engine 再解析为原生句柄。截图下载不阻塞这次准入；目标缺失、歧义、未知竞争者或来源变化时，在输入之前停止并展示新观察，不切换备用定位。录制保存同一个选择器。普通坐标、按键焦点、手势和匿名句柄不自动迁移到新画面。
-录制点击和输入均在派发前核对完整树与步骤可表示性；已知不可录制的输入保留草稿并拒绝派发，非录制手工输入不受此限制。准备阶段拒绝不显示输入成功提示，也不创建输入预约。新目标已知不可用时停止提交，未知字段仍交由原生最终检查，不能把占位 false 当作已知事实。
-无显式容器的自动滚动不以可见装饰根推断全屏手势区域。目标已在层级中但不可见时，沿真实祖先从近到远选择范围内首个就绪的滚动区域；目标尚未物化时，从就绪候选按真实层级保留最外层区域，仅有一个时才可滚动。内部可滚动文本框不与其外层列表当成独立区域，多个独立外层仍须明确容器。自动选择外层不承诺搜索所有内部滚动区域，也不会在外层失败后擅自选一个内部区域。组合定位保留必要祖先范围：交集须同时满足，受限并集取各分支范围；不能界定范围时，已可见目标可直接返回，需要滚动则要求明确容器。祖先匹配交由 Engine，不在 SDK 重写选择器解释器。区域未就绪时只读等待，保持原预算；不重试已拒绝或未知输入。iOS 仅从冻结 XCTest 的 ScrollView／Table／CollectionView 类型声明滚动容器；未知类型不猜测。该事实不保证还有更多内容。显式容器必须为同一上下文的 Locator，指定区域仍须完整几何、稳定捕获和原生最终检查；平面树不能据几何补造祖先关系或消除嵌套歧义。
-开始录制先创建普通 CaseDraft；每个实际成功结算且可固化的动作串行保存到该
-草稿的精确 revision。页面离开或连接变化停止接收新动作，已准入动作仍只保存到
-原工作区、原草稿。保存失败与原生结果分开处理，不能为了保存而重放设备操作。
-响应丢失只保留原请求定位符，供 `request.status` 只读核查；浏览器不另存一份录制
-源码或步骤，也不建立第二个录制事实源。
-Engine 明确返回 `notAdmitted` 的输入仅撤销该次录制预约，不追加步骤、不使录制永久失败，也不自动重发；已存在的 planned 记录仍保留。观察超时、输入历史失效和隐私变化在持久准入之前被拒绝时携带该事实。响应丢失、未知结算或持久化错误不能推断为未准入，仍停止录制并保留原输入身份。
-
-执行检查时，Engine 将当次实际作者预期与检查结果写入同一个 CheckResult 事务；动态参数、显式 null、网络来源要求及视觉基准身份均来自实际调用。模型复核只接收 attemptId/obligationId，由 Engine 选择该检查的可外发证据，并再次核对当前脱敏策略。缺少已执行预期、策略改变、证据不足或暂不支持的纯值／DOM 来源均明确拒绝；不从观察或历史结论猜预期。复核仅追加说明，不改变封存结论。截图按 evidenceRef/hash/imageIndex 绑定到实际模型图片。
-
-### 抓包和 Mock
-
-同一台或多台设备各自拥有 Engine Network binding。只看请求时只打开 capture，
-不创建 Mock rule；需要 Mock 时从 Flow 生成 Draft，完成 schema dry-run、loss
-report、review 后生成 revision。一个 MockSet revision 可以绑定多个设备，但
-每个设备有独立 hit/response receipt。任何 listener、CA、scope、generation
-冲突都 fail closed。
-
-gRPC 转发保留请求实际声明的 `TE: trailers`。普通终端 trailers 与单一 HEADERS
-结束的 trailers-only 响应分别记录，状态和消息始终来自同一实际终端 block；
-缺少状态时保留缺失，不补成成功。流式 gRPC 保留原始数据和流式证据，当前
-descriptor 解码及结构化消息 patch 的范围仍是 unary。
-
-原生 gRPC 的协议分类只接受 `application/grpc` 或 `application/grpc+…`
-ASCII 媒体类型，类型两侧只去除 HTTP 的空格／制表符，参数不参与类型判断。
-抓包、终端形状、Mock 校验和界面使用相同边界；
-`application/grpc-web`／`application/grpc-web-text` 按 HTTP 原始字节保留，
-不套用原生 gRPC 的帧和 trailers。其他 `+json` 媒体类型仍按 JSON 编辑规则处理。
-
-### 输入和停止
-
-每个输入在 Engine 中先持久化 intent，再派发到 Native Executor。结果只有
-rejected、settled、unknown；unknown 保留原 owner 和 fence，禁止重放。停止只
-阻止后续输入，并等待或记录原生结算；进程退出、截图、ACK、手工确认都不能单独
-解除隔离。
-
-iOS 模拟器的独立恢复分为只读规划与人工确认后的运行环境重启。规划固定
-精确模拟器、原 owner/hold、未知输入及当前签名产物；恢复须证明旧启动进程
-已消失、新启动进程与新执行连接真实建立，才原子发布释放证明。原输入结果
-仍为 unknown，不回放、不改写。重启命令结果不明时仅核查事实，不自动重发。
-
-## 共享合同
-
-- `Workspace`：项目、App、设备、Profile、Mock scope、knowledge roots；
-- `Device`：稳定平台身份、transport、generation、readiness、capabilities；
-- `Preparation`：artifact hash、签名、bootstrap、forward、process、receipt；
-- `Observation`：captureSeq、App context、geometry、treeStructure、tree/screenshot evidence；
-- `NativeInput`：inputId、payloadHash、epoch、provider/journal、settlement；
-- `NetworkSession`：device、listener、CA、binding、generation、rules、closures；
-- `TestPlan/Run/Attempt/Report`：definition/runtime identity、evidence refs、
-  cleanup 和 verdict；
-- `Engine RPC`：所有 mutating 方法有 requestId、scope、CAS 和幂等回执。
-
-TypeScript/native bindings 必须从 `contracts/schema.json` 生成，不手写第二份
-schema。所有平台、CLI、MCP 和 Studio 使用同一个 schema hash。
-
-## 90 分验收门槛
-
-架构达到 90 分前必须同时满足：
-
-1. 生产 Studio/CLI/MCP 启动必有 Engine；没有 Engine 直接失败；
-2. source search 能证明旧 owner、旧 proxy、旧 journal 和双路径已经删除；
-3. Wright 的 test/plan/explore/replay/report 均通过 Engine attempt；
-4. TS↔Go 合同测试覆盖 hold、observe、input、unknown、fence、reconcile、
-   network CAS、Mock 多设备和 cleanup；
-5. Engine 与三端 native 构建、模拟器、Android/iOS/Harmony 真机证据分开记录；
-6. 三设备并发、USB/Wi‑Fi 断线、Runner/UiTest 崩溃、Engine 重启后恢复均有
-   可核查 receipt；
-7. DMG/插件/runtime 使用同一 source hash，SBOM/NOTICE 和签名边界可读回；
-8. 交付主线程亲自复核最终源码、上下游契约与实际测试收据，修复发现的问题后再审。
-   审查执行者按用户当次选择安排；Opus 复审在用户指定的实现阶段完成后进行。
-   模型名称或评分不能替代问题闭环与实际验收证据。
-
-当前实现与未完成项以[生成的实施矩阵](IMPLEMENTATION-MATRIX.md)和[权威需求源](requirements.json)为准。DOM/WebView、JSON 请求／响应结构化 patch、hooks 和 Agent.check 已有实现与合同／单元检查；最终三端设备和业务集成验收仍未完成。源码和构建不能替代实际安装产物、设备执行、断线恢复与发行收据，也不能直接据此宣称整体完成或评分达标。
-
-当前原生 Demo 的跨端模拟器矩阵尚未全部通过。原生、Hybrid、真实后端／Mock、无线、多设备并发故障和最终 UI／发行产物分别验收，收据必须绑定实际源码、协议与安装产物。已有未知输入保持原结果；独立运行环境恢复证明只能关闭原执行源，不能证明未知操作成功，也不能替代新版本的功能验收。
-
-生产设备平台只有 Android、iOS、HarmonyOS。内部 test double 位于 `engine/internal/testsupport/device/`，仅被 Go 测试引用，生产 CLI / Engine / Studio 不提供该运行模式或测试凭据。本次只保留普通日志与模型外发的基础密码／Token／Cookie 脱敏，用户仍可查看原始抓包；不增加隐私治理平台、审批或配置层。
-
-## 具体迁移映射与删除门
-
-Engine-only 生产入口的 RPC 映射固定如下；未列出的旧 operation 不得通过字符串
-透传：
-
-| 产品入口 | Engine RPC | 当前实现 |
+| 模块 | 独占的事实与职责 | 不能承担 |
 |---|---|---|
-| `device.list/readiness/prepare` | Engine device methods | 已由 Go Authority/Providers 负责 |
-| `run/verification/explore` | `run.start` / `verification.*` / `explore.start` | Worker 通过 Engine contract 调用 |
-| `network capture/Mock` | `network.*` / evidence | Engine Netplane 负责生命周期和 receipt |
-| `report/history` | `report.get/export` | Engine sealed report 负责裁决 |
+| Device | 设备身份、准备、连接代际、物理设备占用、观察、Selector、actionability、输入回执、停止和恢复 | 用例调度、Mock 规则、模型业务 verdict |
+| Network | 代理端点与连接、流量原文、编辑、Mock 绑定和状态、协议处理、重放、网络资源关闭 | 强制创建设备、依赖原生控制准备、判定整个测试通过 |
+| Test | 需求与上下文快照、草稿/版本、run/attempt、矩阵调度、模型预算、检查、报告、失败复测 | 第二套设备锁/输入日志/代理 owner |
+| 基础设施 | SQLite、证据字节、事务事件、授权、时钟、运行时发现与关闭 | 反向依赖 Test 或复制领域状态机 |
 
-删除门必须是可机械检查的。当前树中下列搜索必须只剩文档或测试说明，不能出现
-新的 owner：
+Device 和 Network 不导入 Test、模型或 Wright。Test 通过显式接口调用两个领域服务。设备到代理的 ADB/HDC 路由作为窄接入适配器组合，不让纯网络模块导入整套 Device。所有设备输入只经 Device 的同一条准入链；所有网络副作用只经 Network 的 owner。一个运行时内共享事务，不把模块拆成微服务再用 RPC 拼回来。
 
-```text
-new DevicePool
-new LocalDeviceAllocator
-new NetworkWorker
-new NetworkRuntimePool
-new DeviceLock
-createNetworkWorker
-DeviceSession.acquire
-proxy-daemon
-8899
-engineClient ? ... :
-if (engineClient)
-new VerdictEngine
-new ReportBuilder
-```
+### 2.2 对外 TypeScript 包
 
-同时删除或重写仍依赖这些 owner 的旧测试；新增真实 Engine contract tests，不能
-用旧 fake allocator 继续证明 Engine 集成。`EngineClient` 必须在握手时核对
-`protocolVersion` 和 `schemaHash`，所有 TS、Go、Desktop、Android、iOS、Harmony
-DTO 从 `contracts/schema.json` 生成。非 attempt 的 Wright API 通过
-`VILOX_ENGINE_SOCKET`、`VILOX_ENGINE_TOKEN` 和可选 `VILOX_WORKSPACE_ID` 接入
-Engine；缺少任一 host credential 直接失败。
+| 公共包 | 给谁用 | 内容与运行依赖 |
+|---|---|---|
+| `@vilox/device` | 自写 Node 程序、Agent、二次开发者 | 设备/App/观察/Locator/操作薄门面；只需 Device 运行域，不依赖 Wright、Network SDK、Studio、模型或测试用例 |
+| `@vilox/network` | 抓包/Mock 工具和 API 测试开发者 | session/flows/编辑/Mock/replay 薄门面；不依赖 Device SDK、手机连接、Wright 或模型 |
+| `@vilox/wright` | 编写可维护测试代码的人 | test、fixtures/hooks、Flow、expect 和 Test 服务门面；复用前两者及统一合同，在有界 Node attempt 中执行 |
 
-### 原生采集与稳定准备合同
+单仓私有生成客户端提供 transport、DTO、错误、事件、deadline 和协议握手；三个公共包复用同一源码与生成过程，不各自实现。私有 workspace 组件在发行构建时打入所需 SDK，不让公共 npm 包依赖一个无法下载的 `private:true` 包，也不另公开 `@vilox/client`/`@vilox/rpc` 产品。Wright 对 Device 和 Network 两个薄 SDK 都是明确的必需依赖，复用领域 API，不再打包第二份领域实现；安装 Wright 会带上两者，但不会因此启动网络。只用设备的人安装 Device SDK，不必安装 Wright 或 Network SDK。跨包错误用合同的 code/details 判别，不依赖多份打包后错误类的 `instanceof` 身份。包内不装整套 Mac App，不在每次方法调用时启动 CLI 或 daemon。
 
-每次成功的 Engine observation 消费一次原生 capture。固定的原生实现保留真实的树前读→PNG→树后读，以及原有身份、完整值、窗口／几何、epoch 和资源释放校验；capture.source 绑定实际 journal 与 controller，peerTree 是另一侧已物化的树。Android 保留后树及其目标，iOS／Harmony 保留前树及其目标。Engine 验证平台算法、来源、两侧 canonical 节点与几何，再进行同次隐私分类和存证。该字段不是独立证明，也不扩大原有窗口／屏幕范围。
+SDK 是 RPC 客户端，**仍需要 Go runtime**；安装包分离并不等于没有运行时。用户只装 Device 或 Network 的 SDK 和基础 runtime 就能写自己的程序，不能宣传成纯 JS、进程内直接嵌入 Go。非 Node 程序可按公开合同接入本机 API；本版不再增加未经需求的公共 Go SDK/Go 嵌入 ABI。
 
-iOS 未取得配置 App 前台树时使用 screen-only-v1：空树、treeComplete=false、键盘未知，没有 peerTree，不能认证遮罩或据此操作。Harmony 两份完整 WM 表夹住同一次原生采集，一致且来源确认才发布键盘状态；不可用保持未知，明确换源则拒绝捕获。
+`@vilox/*` 是给写程序的人使用的 npm 命名空间，不是面向普通用户的几个 App，也不表示几个后台进程。Go CLI/MCP 和 Studio 不需要通过 Wright 调用底座。Go 负责事实与执行；TypeScript 用在 React 界面、第三方 Node SDK、测试作者代码和 Node worker。Rust 只承担 Tauri 本机桥，三端执行器使用各自平台语言。
 
-Wright 两次独立 observation 的目标稳定等待、既有节奏和预算、完整 Selector 依赖解析以及输入前原生目标重验均保留。只有原生明确报告捕获期间 UI 变化，Engine 才在既有界限内重取只读采集；错误数据、传输错误、换源或取消不授权重试输入。源码检查与匹配安装包／设备／负载验收分别记录，不把静态调用次数换算成已测提速倍数。
+### 2.3 运行与安装方式
 
-### 工作台读取与通知
+| 使用方式 | 安装内容 | 实际进程与归属 |
+|---|---|---|
+| 完整 Studio / Codex | Mac App 或 CLI/MCP 插件及匹配 runtime | 默认一个共享 `viloxd`；Node 只随活跃 attempt 启动；入口退出不杀共享运行时 |
+| 第三方设备程序 | Device SDK + 基础 runtime + 所用平台工具/执行器 | 可 attach 已选实例，或显式启动自有 Device-only child；后者不构造 Test、模型、Netplane |
+| 第三方网络程序 | Network SDK + 基础 runtime | 可 attach 或启动 Network-only child；不构造 Device、原生执行器、Test、模型或 Node worker |
+| 只用 CLI/MCP 操作底座 | Go `vilox` + `viloxd` 及声明的域 | 无需 npm SDK/Wright；按需启动或连接精确实例 |
 
-`studio.snapshot` 的 full 视图返回工作区、实时设备及历史资产；live 视图只返回工作区、设备、发现候选、手工占用和接入状态，不读取运行、用例或网络会话历史。每个视图都在同一个 SQLite 读事务内取得设备、占用事实和 asOf。live 的游标不能冒充用例编辑与验证所需的完整历史游标。
+只发行同源 `vilox`、`viloxd` 两个 Go 可执行。通过显式运行域 `device/network/all` 选择组合根，运行时仅构造已选领域；“基础 runtime”是安装清单子集，不是另写一套引擎，也不必为每个域编译新 executable。SDK 不在 npm 安装脚本中暗下二进制或启动服务，基础 runtime 从官方安装通道显式安装，缺失直接报 `RUNTIME_NOT_INSTALLED`。
 
-Mac 与 Web 共用每次工作区访问的一个串行刷新协调器。三种已经核对为仅改变实时事实的事件使用 live：`device.control_changed`、`device.presence_changed`、`discovery_candidate.updated`；其余事件保守请求 full。同一批 full 覆盖 live，SSE 保留原有 80ms 有界合并，操作后的读回与首次连接立即请求。请求开始后到达的变化必须由后续真实读取覆盖；旧工作区、断线和已销毁协调器的迟到结果不得发布。该机制不缓存输入资格，也不另建状态事实源。
+完整 Studio 的默认发现位置是每用户一个共享实例；独立程序可有明确的自有 stateRoot/child，不能悄悄复用调用方未选择的实例。每个 stateRoot 单进程、单 SQLite writer，状态库有持久 storeId，不能仅以 socket/PID 判断同一事实源。领域子集实例不动态升级为完整实例；所需域缺失明确失败，不能切到另一个实例继续同一操作。自有 child 的 `close()` 只关闭它自己，先 drain 并保存未结算及关闭结果；不能完成清理时返回 needs_attention，不把退出说成资源已关闭。父程序崩溃不证明设备操作完成，持久 owner 引用继续阻止其他实例越过未知状态。attach 的 `close()` 仅释放客户端资源。
 
-鉴权逐次读取当前权威 principal；派生的 SQLite tokenHash 索引只改变查询成本，不缓存权限或延迟撤销。纯只读 CAS 仍在事务内校验，但没有状态变化时不发布空事件；真实写入与显式事件继续通知订阅者。
+跨实例控制同一物理设备必须互斥：稳定平台/硬件身份的 OS 锁覆盖所有遵守协议的 Vilox 实例，不能只锁 stateRoot。锁只能协调 Vilox，不能承诺阻止人手、外部 ADB 或其他工具。锁释放也不证明旧输入终止；跨状态根的未结算 owner 发现与恢复见下文，缺证据时拒绝换源输入。
+
+完整发行包的 Mac、CLI、MCP 共用 runtime manifest：Go 二进制、可选 Node/worker、同一份 React 构建、三端匹配的执行器与 Demo。浏览器资源与 Mac 内嵌前端来自同一构建，不在 Mac 打包时再造第二份。设备基础安装不需要 Studio、React、Node 或模型；网络基础安装不需要 Android SDK、Xcode、HDC 或手机 App。
+
+### 2.4 第三方与平台依赖
+
+当前 Go 直接依赖见 [go.mod](../engine/go.mod)：go-ios 适配 iOS 通道、x/net 提供 H2、gorilla/websocket、protobuf/protocompile、压缩与 JSON patch/schema、plist/yaml、modernc SQLite 等。它们是库依赖，不等于独立后台服务；基础运行域只构造需要的组件。
+
+设备操作仍需该平台实际工具与信任：Android platform-tools/ADB，Harmony HDC/UiTest，iOS Xcode/xcrun、匹配 Runner 和必要开发签名。Network-only 不要求这些工具。当前 Wright 要求 Node ≥24，依赖 acorn、ajv、esbuild、looks-same、odiff-bin、yaml；其中 esbuild/odiff-bin 有平台二进制，不能把“基础 SDK 不在安装脚本拉起 runtime”误写成整个测试工具链纯 JS 或从不下载二进制。Mac App 使用 Tauri、React；网页不要求另装 Mac 客户端。
+
+### 2.5 单仓代码组织与依赖检查
+
+目录按职责收敛，不为架构图把可用的底层代码整套重写/改名；现有路径映射如下，提取后必须通过导入方向和独立组合检查。
+
+| 路径 | 最终归属与调整 |
+|---|---|
+| `contracts/` | 唯一操作/类型/错误/暴露描述源和生成器；不放业务流程 |
+| `engine/cmd/vilox*`、`engine/internal/api`、`webui` | 薄入口、Dispatcher、组合根与实例生命周期；workspace/policy 基础服务从 orchestrator 提取，不反向依赖 Test |
+| `engine/internal/authority`、`providers`、`webview`、`screentext` | Device；平台执行、原生定位/等待和派生观察，保留现有有效实现 |
+| `engine/internal/netplane`（含现有协议处理子模块） | Network；路由适配由组合根注入，数据面不导入模型/作者层 |
+| `engine/internal/orchestrator`、`model`、`workersup` | Test；调度、AI、检查与作者 worker 生命周期，不复制 Device/Network owner |
+| `engine/internal/store`、`evidence`、`authz`、`privacy` | 共享基础设施；显式接口，不发展成任意依赖的 common 工具堆 |
+| 目标 `packages/device`、`packages/network`、`packages/wright` | 三个公共包；同一私有生成客户端源码供构建复用；当前 `worker/` 中公共作者 API 按此提取 |
+| `worker/`、`desktop/`、`device/`、`fixtures/` | 私有作者进程载体、共用 UI/壳、平台执行器、原 Demo/项目测试资产；不再公开第二套作者实现 |
+
+作者包与私有 worker 对同一冻结执行合同和 runtime manifest 构建，不保留新旧两份 index.ts/runner。目录调整必须保留源码/定义/产物身份验证；不让改包路径暗中改变冻结用例内容。
+
+## 3. 运行时生命周期与跨入口可见性
+
+### 3.1 启动、连接、停止
+
+完整产品按需启动受管 `viloxd`，不要求登录时启动。Mac、CLI、MCP 的启动代码共用同一发现与握手规则：精确状态根、运行时实例、协议/schema/source 身份；并发首次启动用 spawn 锁串行化。地址已占用、版本不匹配或明确指定实例不存在时直接报错，不静默选另一套状态，也不连接旧版本。
+
+读操作不凭 cwd 猜工作区。CLI 显式传工作区或选定配置；MCP 先 `workspace_list`/`workspace_select`，连接内选定项目。网络独立使用只需要显式存储/配置上下文，不需伪造被测 App、设备或 TestPlan。基础运行域也有轻量 workspace：Device/Network 管理会话、资产与保留周期，通用证据/GC 服务由运行时启动并遵守读取 reservation，不借用 Test 才能落盘。
+
+`run.start` 等提交成功即产生持久 runId，由运行时拥有；CLI/MCP 退出、网页关闭或 Mac 窗口关闭只结束该客户端。设备会话、抓包和预览分别显式关闭；客户端拥有的临时会话可有断连清理策略，不能终止其他入口的资源。任何入口能通过同一运行时、工作区和 runId 查看该次执行、证据和报告。独立自有 stateRoot 的历史不会自动合并到默认 Studio；需要共享可见性时显式 attach 同一实例，界面显示正在连接的实例/根目录，不能按同名项目拼接两份历史。
+
+空闲指没有在途操作、准备/恢复、设备控制会话、网络生产者、活动 run/worker、预览或待关闭资源。普通 SSE/MCP 连接、历史报告和打开的空页面本身不保活。默认全空闲五分钟后退出，这是产品初值，不是性能结论。退出先原子停止新准入并复核占用；新操作与退出竞争时客户端按明确的实例关闭结果重新连接，不能重发结果未知的变更。浏览器页面可提示运行时已停止，由显式连接动作恢复，不靠无穷探测保活。
+
+普通 `engine stop` 忙时说明阻塞资源并拒绝；关闭运行通过 run cancel/stop 与原有结算链，不能以 kill 冒充清理。崩溃恢复先读取持久意图和原生/网络事实；未知结果保留，不能靠新进程启动自动变绿。
+
+### 3.2 Mac 与本机网页
+
+- Mac：React → Tauri Rust bridge → 本机 UDS API。
+- 网页：同份 React → loopback HTTP/SSE → **同一 Dispatcher 与授权链**。同进程不再经 UDS 自连，不使用 desktop 全权 token 代替 browser principal。
+- CLI/MCP：Go 薄入口 → UDS；MCP stdio 结束只停止该 MCP 桥。
+- Node SDK：私有生成客户端 → UDS；不每个动作 shell 启动 CLI。
+
+网页由运行时直接托管，CLI 也能显式开启网页入口，不要求先启动 Mac。监听地址、端口和精确 Origin 由该实例配置并返回，不写死 5123、不向外网默认暴露。Engine 管理 token 不下发前端；页面只持有本机同源会话与必要的防伪标识，服务端保留 workspace 范围的 browser principal。缺失或不符的 Origin 拒绝，状态变更请求使用同源校验与防伪机制。按已授权的工作区能力查看抓包原文，不为每次查看/编辑新增人工审批；策略管理权限另行限制。嵌入与独立浏览器下载均需实际落盘验收。
+
+## 4. 统一操作合同与独立设备能力
+
+公开领域操作、参数、返回值、错误、只读/变更、所需 scope、平台能力、CLI/MCP/SDK 暴露范围都来自唯一合同。公开操作名保持领域结构，例如目标 `device.app.launch` 在 CLI 为 `vilox device app launch`、MCP 为 `device_app_launch`、SDK 为 `device.app.launch()`；这是同一操作的语法投影，不是三份实现。上述新命名是目标合同，当前 schema 尚未全部具备；改名不保留旧 alias。
+
+内部 attempt token、输入日志操作和恢复证明不全量暴露给 MCP。MCP 默认只得到模型可用的脱敏视图，不委托 `evidence.raw`；确有需要时由工作区策略显式授予，不做逐次审批。MCP 得到已授权的基础设备/网络操作，与完整智能测试提交并存；不能只暴露 verification.submit，也不能无条件转发所有 Engine 方法。缺 scope、平台不支持、准备未完成和结果未知分别返回明确错误。
+
+设备基础能力包括发现/筛选、连接与准备、能力查询、App 列表/安装/卸载/启动/关闭、截图与完整性声明的树、稳定定位、点击/双击/长按/拖动/滑动/捏合、文本替换/追加、物理按键、方向、停止/诊断/恢复。预览/视频、快照 diff、App URL/deep link 等扩展同样通过能力查询暴露，不能把 diff 当原生动作。截图/树的 node 引用只在对应观察与连接世代内有效，类似 `@e12` 的简短编号也不是跨画面的永久定位符。每项按平台、真机/模拟器、系统版本公开 supported/unsupported/unknown，不能列出同名命令便承诺六种环境等价可用。
+
+普通基础操作产生 operationId、输入结算和可查询证据，不自动生成“测试通过”。第三方可以直接组织自己的程序/断言，也可选择把结果提交给 Test；要宣称 Vilox 测试通过仍须满足完整检查与报告合同。
+
+### 定位、等待、输入的唯一实现
+
+原生 Selector AST 和 RE2 匹配由 Go Device 唯一解释。SDK Locator 只是可序列化查询与方法门面。原生 actionability、稳定性、等待预算和自动滚动策略也统一在 Go Device，不在 Wright、CLI、MCP 各写一份。DOM/WebView 有独立文档/frame 身份和真实调试协议，不能拿原生树代替 DOM。
+
+每次操作固定请求身份和 payload；准入前的只读重采使用同一个截止时间，取调用 deadline、会话/attempt 上限的最小值，取消不重置预算、不隐式续权。已知永久错误即时返回；仅暂态条件未满足才在有界节奏下等待，能接收平台事件时用事件唤醒，不能用忙循环刷完整屏幕。
+
+输入前仍需当前观察、唯一目标、来源与状态校验。自动滚动是独立持久化输入，有自己的回执；目标重新观察后才准入点击/输入。拖动两端必须来自同一有效观察；不能把已过期节点或旧图片当当前目标。响应丢失查询原 operation/input 身份；同原 store、owner、同请求体且合同明确为重复查询的 inputId 可重新提交查询，但不能跨新 store 派发。新实例身份不等于新 store 身份，旧观察在实例重启后也不能取得新输入资格。unknown 停止后续输入，绝不重新推理、换 inputId 或盲发下一次。取消只阻止后续派发：有真实终态仍按原回执结算，没有终态才能记未知，取消本身不能覆盖原结果。持久 planned/not_sent 与返回未准入都不算成功：准入前拒绝单独保存状态/原因，不污染已经派发的 input 结算；写入 planned 后取消必须明确终态化为未派发，重复请求不能把遗留 planned 解释成成功。已发生的自动滚动仍单独保留，不能把复合操作整体说成“未执行”。ACK、进程退出、截图以及人工说“成功”均不是原生成功回执。同 store 的幂等去重不是对原生/外部操作的 exactly-once 承诺。
+
+## 5. 网络调试作为独立领域
+
+### 5.1 会话、端点、路由与规则分开
+
+`NetworkSession` 是首要对象，拥有明确监听地址、连接、流量、配置版本和关闭记录。`deviceId` 是可选的来源/路由关联，不能再作为 listener 的唯一索引。抓包入口可以服务模拟器、真机、电脑程序或普通 HTTP 客户端。只看流量时 capture + passthrough，不创建 Mock，也不需连接设备控制服务。
+
+设备通过代理设置、App 注入或 ADB/HDC 反向路由接入某个端点；同一系统代理/路由槽在某时刻只有一个 owner。多个会话允许存在，但冲突路由必须明确选择，不能通过“两个会话”暗中改同一台手机的系统代理。路由与源 IP 只能证明路径，不能据此断言目标 App 精确来源。
+
+`MockSet revision` 只含不可变匹配/响应规则和资产。可应用到多台手机/多个 session。`Binding` 将规则版本绑定到某个会话/attempt 的流量入口。命中、计数、响应顺序是独立运行状态，不写回规则。默认每个 binding 隔离；显式共享时固定 workspace、stateId 与规则 revision，原子分配响应与序号，持久化决定后再发送；重启不能悄悄归零。分配决定不保证客户端一定收到；发送中断保存未确认交付，不能回滚计数后把同一顺序响应再次分配为未发生，也不承诺外部交付 exactly-once。只对有状态 Mock 规则做原子序号分配；普通透传不新增逐请求同步规则状态事务。共享状态的请求间顺序是实际准入顺序，不保证网络到达前的业务顺序，重置必须显式生成新状态世代。
+
+手工会话长期存在；测试只创建/借用经明确选择的资源，用独立 binding，结束后只关闭自己的生产者。借用手工路由需明确借用、CAS 保存/恢复原配置；默认发生冲突即拒绝，不自动暂停、污染或关闭手工会话。自动化完成不等于关闭所有端口。
+
+### 5.2 高性能数据面与可编辑语义
+
+保留 Go 网络数据面，不另建 Python mitmproxy 常驻服务，不把流量传给 Node/AI 再转发。这个决定来自现有实现与部署边界，**不是 Go/goproxy 已被证明更快**。现有 Netplane/协议实现继续评估和优化；第三方库按具体协议缺口吸收，不因为名字换栈。
+
+转发与落盘各自有界：连接复用、流式读取、写入背压、请求/响应体分块或磁盘 spool；有限内存队列和显式配额，不按流量无限堆 goroutine/Buffer。小流量完整即时查看，大流量可分页/分块读取。要求完整捕获时，达到配额必须明确失败/partial、提示保留范围，不能丢字节却显示“完整”。
+
+全文编辑与低延迟流式转发是不同模式：整包结构化修改要有缓冲上限；直播流/无限流按帧/消息处理，不能承诺先看完再转发。编辑记录保存原始数据、实际生效数据、规则/人工版本和响应证据。请求重放是新的网络副作用，默认不自动重放可能改变后端状态的请求。
+
+| 协议 | 目标能力与真实边界 |
+|---|---|
+| HTTP/1、明文 H2 | 请求/响应、headers/body、编辑/Mock/重放；明文不需要解密 CA |
+| HTTPS、TLS 上的 H2 | CONNECT/TLS MITM，客户端信任该会话 CA 后查看明文；pinning、未走代理的 QUIC 不承诺透明解密 |
+| 原生 gRPC | H2、原始帧、messages、trailers、terminal status；有 descriptor 才做可靠类型解码/结构化编辑 |
+| gRPC streaming | 保留双向消息顺序、背压、取消和终端来源；**当前结构化 patch 只实现 unary，流式结构化编辑是实施差距** |
+| gRPC-Web | 作为独立协议识别/处理目标；当前只能按 HTTP 原始字节查看，不能套用原生 gRPC trailers 语义 |
+| WebSocket | 双向帧、时间与关闭原因，显式帧编辑/注入按会话准入；不伪装成普通一次 HTTP 响应 |
+
+数百用例只在活跃并发需要时创建网络入口。未启动用例不占端口；结束即回收所属入口和连接。旧连接钉在旧 binding，不能通过复用地址把迟到请求算到新用例。相同 Mock revision 跨设备共享不意味着可变命中状态全局共享。
+
+## 6. 智能测试与 Wright
+
+Wright 是**可选的代码编写与测试执行层**，有明确用途：test、fixtures、hooks、数据参数、Flow、expect、Locator 门面，以及调用规划/探索/报告服务。它不拥有设备、网络、业务真值或最终报告。它复用 Device/Network API，不再复制原生等待或代理生命周期。
+
+Test/AI 在 Go Test 模块：模型只提出结构化计划、目标、动作 intent 和解释；所有副作用仍由领域服务准入。没有模型配置时确定性测试、手工设备、抓包、Mock 均能使用；需要模型的操作明确不可用，不模拟“智能成功”。
+
+主要流程不是只能“先生成 Mock”：
+
+1. **基础调试**：选择设备/网络入口 → 观察/操作/抓包 → 可选编辑与 Mock → 查看原文和结果。
+2. **需求验证**：需求 + 当前代码/知识 + 预期 → 草稿（路径/输入/Mock/检查）→ 有界试跑 → 分别验证 UI、请求、响应与真实后端效果 → 保存可复核结果。
+3. **给定 Mock 和路径**：读取给定规则/参数 → 实际操作与观察 → 形成可维护 Flow/TypeScript 与断言 → 保留来源 → 评审后成为不可变回归版本。
+4. **探索**：有预算的观察与动作、路径覆盖和候选缺陷 → 可追溯草稿；探索覆盖不等于业务正确，不能自动报“通过”。
+5. **回归**：冻结定义 × 数据行 × 显式设备/平台矩阵 → 按设备 lane 调度 → 每个 attempt 独立上下文和结算 → 聚合报告。
+
+控件树/DOM 提供结构化定位；视觉模型处理无法结构化表达的画面与意图；OCR 是独立文字读取能力，不能替代业务 oracle，也不是所有操作的前置条件。当前 macOS Apple Vision 是已有后端，不是横评胜出或全部平台通用方案；是否增换实现以实际中文/多语种准确率、延迟、成本和发行条件判断，见[感知比较](research/SCREEN-PERCEPTION-COMPARISON.md)。
+
+### 知识来源与 OOPS
+
+Vilox 通过已选 workspace 的配置和约定识别知识：显式 `sourceRefs`/`knowledgeRoots`，未指定时才读取 workspace 内 `.knowledge`。默认目录不存在表示无该知识源，不向全盘、cwd 或别的项目猜读。OOPS 可维护这个目录或提供声明的项目内文件，两个产品不合并、不互为必装依赖。额外外部数据源必须显式配置边界后另行支持，不能现阶段写成已可任意读取外部目录。
+
+每次规划/迭代读取有界文档集合并固定路径、内容哈希、文本与 bundle digest；同一次多轮模型调用使用该快照，避免混入两版代码。后续新需求重新读取并保留旧上下文出处。规划结束发现来源已变化时仍保存候选与原快照，标记 stale/review_required 并展示差异，不自动混版，也不因代码仍在编辑无限重试。冻结或执行明确记录采用哪个快照及其审阅状态，文件更新不把旧文本升级成当前事实。对操作和断言的正确性还需真实观察与网络/后端证据。
+
+### 用例、数据、迭代与失败复测
+
+CaseDraft 有 revision，编辑/试跑/冻结/导出指定 expectedRevision 并 CAS；模型不能覆盖用户新编辑。CaseVersion/Definition 保存完整作者源码、输入、Mock、descriptor、知识与 runtime 身份，旧运行与报告不因续写改变。接受的版本作为之后迭代基线，试跑和手工保存不自动提升基线。
+
+新增需求可以新增 case，也可明确续写 baseCase/revision；保留旧义务，展示预期、输入、Mock 与断言的差异，不能因为同名 check 就声称旧场景还在。原 TypeScript 项目保持源码迭代，不强行转 Flow。历史 gradation_air 的定义/断言/数据按场景族、平台变体和 oracle 迁移；不把函数数当真实业务场景数，也不要求先逐条运行所有旧用例才能开始迁移。
+
+失败复测产生新 RunPlan，固定所选失败 case、数据行、设备、原定义与修复版本的映射；不改原报告，不因筛选少跑就宣称全量通过。先停止有问题的平台后续输入，修复后跑失败集合，再跑完整集合。unknown 原输入先只读核查/独立恢复，不把“重跑 case”当作重放许可。
+
+调度数量取设备控制 lane、配置并发和资源预算最小值。排队几百/上千用例只增加持久任务记录。Node worker 只随活跃 attempt 数量增长；初版每活跃 attempt 独立进程，结束 drain/终止，不能未经测量就池化带全局变量和定时器的任意作者代码。网络和模型并发另有限额，不等同于用例总数。
+
+## 7. 事实、证据、结论与安全边界
+
+### 多实例仍只有一个设备 owner
+
+状态根锁只保护该实例的数据库，物理设备锁才保护受管设备。设备/路由锁和引用统一位于每用户固定共享目录 `~/Library/Application Support/Vilox/ownership/`，独立于任何 stateRoot；所有遵守协议的实例（含基础域 child）按同一稳定身份/路由槽规则发现它，不能另选私有位置。其他宿主须定义等价的每用户固定位置后才可支持。每台硬件另保留一个权限受限、持久化的 owner 引用：格式版本、protocolVersion、设备身份、原运行时/状态库身份与路径、控制连接来源。它只指向原事实源，不复制 input journal、业务数据或密钥，不形成另一个常驻服务。
+
+取得硬件锁后，在启动控制生产者或派发任何输入之前先读取既有引用并核对版本，再可靠发布本次引用；读取、版本解析或发布失败均不准入。读不懂/版本不符按未结算处理，引导使用原匹配版本恢复；不按空文件处理，也不添加旧协议兼容运行路径。旧引用未确认关闭时，新实例必须检查原库与原生 journal/执行源事实，不能用新建 stateRoot、PID 消失、锁空闲或修改引用绕过隔离。原库丢失/不可读、连接身份不匹配或旧生产者未确认关闭均停止输入并报告需恢复；不得删除引用后从头控制。只在原 owner 的输入/资源已真实结算或具有独立恢复证明后清理/替换引用。
+
+引用在副作用前发布，原数据库保存意图与终态；不尝试让两个文件承诺跨文件原子事务，也不把引用当终态证据。崩溃可留下需核查的旧引用，不能留下无出处的已派发输入。实现须覆盖发布前后、数据库提交前后、派发前后与关闭后的崩溃窗口。新状态库不得清除旧引用，只能回到原 store 按原身份恢复。原库丢失或搬走时先恢复原 store/密钥；无法恢复则当前产品保持 blocked，不能凭手工“放弃记录”接管。这项限制不能包装成全自动恢复：当前 `runtime_recovery.go` 及平台适配依赖原库保存的 owner、输入与恢复计划，已有 iOS/Harmony 模拟器恢复源码也不能处理原库缺失；真机/各平台独立恢复能力仍按实际 capability 和收据判断。将来若支持无原库恢复，必须另有沿原 owner 身份验证的可信日志或关闭旧执行源证明，本版不承诺。
+
+硬件锁键不使用会变化的 USB/Wi-Fi 地址，也不使用可复用的 emulator 端口；必须绑定稳定硬件/模拟器实例身份，boot 是独立运行世代，不能通过重启换锁键绕过旧义务。系统代理和 reverse 等路由槽另有同样跨实例的 owner 引用，不与原生输入锁混用。Network-only 不自动装平台工具；手工设代理不需要控制设备，自动设备路由附着才要求对应显式适配能力。每个网络实例/工作区的 CA 指纹随端点公开，切换后必须重新核对客户端信任，不能把未知 TLS 失败直接认作 CA 问题或伪造已信任。
+
+### 证据与权限
+
+Device 的操作回执、Network 的流量/Mock 证据与 Test 的检查结论分开。基础操作成功不代表业务通过；UI 显示成功不证明后端真实改变；Mock 响应成功不证明服务端持久化；模型解释不能覆写检查结果。
+
+原始证据和普通日志/AI 内容分离：完整流量保留并允许查看，Token/Cookie/密码等对日志和模型进行基础脱敏；不能改真实请求、用户输入或内部控制 hash。脱敏规则变化不能延长旧观察的输入资格。不扩展企业隐私治理、审批平台或一次性配对票据。
+
+原生控制复用平台授权调试通道：Android ADB、Harmony HDC、iOS 官方配对/Runner 通道。不重新引入自建设备 mTLS 或接入 Keychain 凭据。平台开发签名、系统调试信任、HTTPS 解密 CA、本机 API 权限、模型服务凭据与本地证据加密各有不同用途；不得统称“临时设备证书”，也不能为消除弹窗而删除证据密钥。
+
+KeyStore 的选择是运行时组合参数，所有模式对同一 stateRoot 使用同一已确定后端和密钥引用，client/secret/证据密钥按 storeId 与用途分命名空间，不跨状态库复用同名 `client/cli` 身份。macOS 默认复用稳定 Apple 签名和系统 Keychain；无头读取必须非交互且有界，授权不可用即返回明确错误，不挂住自动化等待系统弹窗。其他宿主/CI 需要显式可用的安全后端，当前尚未具备的不得宣称已支持；不自动退回明文、内存密钥或重新生成密钥。现有 macOS Keychain 适配使用 cgo/Security.framework，不能因 SQLite 是纯 Go 就声称整个 runtime 无 cgo。
+
+证据先可靠保存再发布引用与结论；SQLite WAL、原子元数据/事件和输入 intent 语义保留。已有 CommitEvidenceGroups 批量提交不能被当作尚未做过的优化。报告区分生命周期、检查结果、输入确定性、证据完整性和清理；缺失检查、尚未运行、unsupported、unknown 与失败分别展示，不能压成“没报错就是通过”。
+
+## 8. 产品界面与场景推演
+
+工作台围绕工作区，设备、网络、用例、运行/报告、模型/设置提供同一套可交叉跳转的资产。智能测试可直接引用已有网络会话/Mock，网络页也可以从流量创建规则或用例；不强迫每次调试进入 AI 向导。设备页直接做基础操作，测试页显示计划、当前动作、阻塞原因与停止状态。
+
+| 场景 | 应有行为 |
+|---|---|
+| 手机 A 自动化，B 人工 Mock，C 只抓包 | A 独立设备 hold/attempt/binding，B 手工 network session，C passthrough；彼此不覆盖配置 |
+| 不连接设备，只调试 API | 只开 Network；无设备/模型/测试准备 |
+| 一份 Mock 用到两台设备 | 共享不可变 revision；各自命中状态，显式选择时才共享状态对象 |
+| 同台设备手工操作与自动化同时争用 | 明确 busy/排队；不能同时执行原生输入 |
+| 同设备两个网络会话 | 会话可共存，具体 App/系统路由槽只能有明确 owner；不声称所有流量自动分流 |
+| Codex 发起执行后打开 Mac/网页 | 打开同 runtime/workspace/runId，订阅当前状态与持久历史 |
+| MCP 退出、Mac 关闭 | 已提交任务/其他入口继续；仅释放该连接自己的资源 |
+| 测试中关闭网络/设备断线/Engine 崩溃 | 停止对应后续操作，保存部分证据、未知与未清理资源，按原 owner 恢复 |
+| 几百用例、三台设备 | 三台可用设备对应有界活跃 lane/worker；无网络用例不创建代理入口 |
+| 网络流量很大 | 数据面背压/分块，UI 分页；达到预算明确 partial/失败，不静默丢包 |
+| 无模型或无 .knowledge | 确定性操作和测试可用；依赖模型的步骤明确不可用，缺上下文不猜业务预期 |
+| iOS/Harmony 某平台能力不足 | 显式 unsupported/unknown，保留其他平台独立结果；不靠备用坐标假成功 |
+
+## 9. 性能机制与验收方法
+
+高性能是可测的交付条件，不由 Go、守护进程或少几个进程自动保证。先定位开销，再更改实现：原生采集、树/截图体积、解码/遮罩/编码、RPC、SQLite/Keychain、Node 冷启动、代理协议、UI 刷新分别计时，不能从 Activity Monitor 的一个峰值直接归因。
+
+| 负载 | 必须采集 | 机制与验收依据 |
+|---|---|---|
+| 真空闲、开空页面、MCP 仅连接 | CPU 时间/唤醒、RSS、存活进程、代理端口 | 不刷完整观察/历史；按空闲规则退出，无遗留 producer |
+| 单端与三端定位/输入 | 端到端 p50/p95/p99、observe 次数、原生/处理/落盘分段、成功率 | 统一等待、事件唤醒、有界只读重采；同源正确性检查不能减弱 |
+| 300/1000 case、固定三 lane | 峰值 worker/process/listener、RSS、FD、WAL、总体耗时 | 并发上限固定，进程/端口不随历史用例数增长，重复批次无资源累积 |
+| HTTP/TLS/H2/gRPC/WS、小包/大包/长流 | 吞吐、延迟分位、CPU/字节、内存、完整性、取消与背压 | 与 passthrough/不开捕获/开完整捕获分组对比，不混为同一负载 |
+| UI 同时看执行与网络 | RPC/事件数、刷新耗时、首屏和列表滚动、导出落盘 | 分页与增量事件，统一刷新协调，不因多窗口重复全量抓屏 |
+
+可先设空闲 CPU p95 ≤1% 单核、三 lane 1000 case 的活跃 worker ≤3 等预算；这些是**待测目标**，不是已有成绩。延迟/吞吐绝对 SLO 需在固定机器、系统、产物、屏幕/协议负载下建立当前与重构前或上游基线，之后锁定；没有同环境对照不能声称“快几倍”。CPU >100% 在 macOS 表示使用超过一个逻辑核，不自动等于异常，也不能解释掉持续无效工作。
+
+已有历史候选 r27 包含 66 项适用 Demo/Hybrid/业务执行与 CPU/耗时采样，见[源码复核](research/CURRENT-SOURCE-REASSESSMENT-20261021.md)。它是该候选的证据，不是当前根树完整验收，也没有提供当前/旧版/上游的同环境性能优劣结论。本轮不运行设备或模型、不更新实现状态。
+
+## 10. 当前实现到目标的完整差距
+
+以下是本轮源码复核得到的差距，不能写成已经实现。检查点和产物是一份完整交付清单，不表示按批次交付半成品。
+
+| 当前源码 | 最终调整 | 完成证据 |
+|---|---|---|
+| `viloxd/main.go` 无条件装配全部领域，用户全局 Singleton | 显式组合、领域依赖倒置、惰性资源和明确实例边界 | 无 Node/模型/代理基础安装启动检查；跨实例同设备互斥 |
+| Wright 是唯一 npm 作者包且 API 多需 attempt | 拆出两个领域薄 SDK、复用私有生成客户端；Wright 为可选作者层 | 独立普通 Node 示例、发行安装/依赖/类型检查，禁止缺配置假成功 |
+| Locator/actionability 分布在 TS，Engine 有另一个 wait | Go Device 唯一 actionability/等待服务，统一 attempt/manual 上下文 | 六环境能力矩阵、取消/断线/未知/多目标/滚动检查 |
+| `network.open` 必填 deviceId、listeners 按 deviceId，当前无条件 EnsureCA | session/endpoint 为主，可选路由和来源；只有明确 TLS 解密需求才创建/使用 CA | 无设备捕获、多端点、路由冲突、三设备并行 |
+| Mock rules 无共享计数/顺序状态 | 不可变规则 + 独立 binding/shared 状态、持久化序号 | 并发共享/隔离、重启无静默归零 |
+| MCP permits/delegation 未完整开放基础能力 | schema 暴露描述与 domain scopes 驱动 CLI/MCP/SDK | 同一操作跨入口错误/参数/结果一致；授权边界检查 |
+| CLI/MCP 只连接已有 Engine，无 idle 退出 | 单实例发现、串行启动、精确握手、无活跃资源后退出 | 并发启动、忙时 stop、MCP EOF、跨窗口继续运行 |
+| Web 同进程自连 UDS/desktop token，地址与 Mac 启动耦合 | 同 Dispatcher 的 browser principal，CLI 也能开网页 | Origin/权限、同 run 可见、断线恢复、Mac/Web 导出 |
+| raw 规则视图与 full 导出依赖 desktop/cli human kind | 原文查看按 scope；受验证的 browser 会话可做范围选择/完整导出，MCP 默认脱敏 | browser 规则可见、scope 拒绝、完整 ZIP 落盘；rawExportPlan 只选导出范围，不新增审批 |
+| 跨库设备/路由 unresolved owner 没有共同发现合同；恢复依赖原库 | 固定共享 owner 引用及版本校验，原库丢失无法恢复时明确 blocked | 多 stateRoot/USB-Wi-Fi/模拟器身份、崩溃窗口与缺失原库检查 |
+| frozen run.testIds 可筛选，但无完整失败复测产品合同 | 新 RunPlan 选择与原计划/版本映射，清晰 partial/full | 失败子集后全量、定义更新、unknown 不重放 |
+| SDK-only 仍依赖全量装配、KeyStore/GC 没有独立组合合同 | 显式 workspace、证据保留、非交互 KeyStore，基础安装不加载 Test | 无 Test 的落盘/读取/GC 与密钥不可用即时失败 |
+| 平台实现、Demo、模型/UI/发行有分别状态和历史证据 | 保留原 Demo，重建同源完整收据 | 构建、模拟器、真机、模型、发行分别通过，不能互相替代 |
+
+删除错误的“Wright 唯一智能层”和 JS 原生等待 owner，保持 Go Selector 唯一；移除 device 强绑定网络、硬编码 MCP 白名单、同进程 web 自转发、无 owner 的后台服务与旧 alias。允许无状态 SDK `DeviceSession`/`NetworkSession` 门面；禁止的是第二套物理设备锁、输入日志、代理状态机和报告 writer，不能再用类名搜索替代职责审查。
+
+不恢复旧 TS Service、旧数据库/CA/schema 迁移器、兼容请求、8899 接管或业务耦合。最终目录按职责收敛，而不是另起 next 项目；产品重编译并使用匹配的新协议。过渡实现不对外暴露为第二产品路径。
+
+## 11. 依据、讨论与接受边界
+
+本方案依据用户场景、当前调用链和固定上游源码，不把仓库目录数量当成模块成熟度。主要吸收：agent-device 的 typed client、资源归属和空闲回收；MobileNext 的基础设备层/CLI/MCP 与测试作者层分开；iCTRL 的窄执行服务；Appium/Maestro/uiautomator2 的平台驱动与测试编排分工；mitmproxy 的数据面与交互分离；DITING 的来源与复测证据关系。吸收点、反例、确切 SHA/文件和本轮 Pi 讨论见[架构审查记录](research/ARCHITECTURE-REVIEW-20261022.md)，持续项目总表见[调研入口](research/README.md)。
+
+完成判据是：这份设计没有互相矛盾的 owner/生命周期/接口，所有用户场景有确定归属；之后实现还需完成上表与[实施矩阵](IMPLEMENTATION-MATRIX.md)的实际检查。本轮文档审查通过不意味着当前代码已经达到目标，不能自评分“9分/90分”替代实现和运行证据。

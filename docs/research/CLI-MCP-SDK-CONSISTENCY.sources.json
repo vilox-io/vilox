@@ -1,0 +1,1601 @@
+{
+  "checkedAt": "2026-10-22T06:06:40.406731+00:00",
+  "scope": "远端 HEAD 与选定来源的取回／哈希登记；不等于全仓审查或实际执行。",
+  "remoteHeadChecks": [
+    {
+      "repository": "0xNatoshi/jev-codex-router",
+      "checkedAt": "2026-10-22T05:48:26.688333+00:00",
+      "head": "8701ef788aa8cb0948f299538747fb01029d32b8",
+      "previousHead": "8701ef788aa8cb0948f299538747fb01029d32b8",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "AirtestProject/Airtest",
+      "checkedAt": "2026-10-22T05:48:26.688534+00:00",
+      "head": "d729c631d2032521be1e2168a249a2a89d79af2a",
+      "previousHead": "d729c631d2032521be1e2168a249a2a89d79af2a",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "DeviceFarmer/stf",
+      "checkedAt": "2026-10-22T05:48:26.691410+00:00",
+      "head": "be79c0c9546ceb2da761c9ff2ada29d68c1f5f23",
+      "previousHead": "be79c0c9546ceb2da761c9ff2ada29d68c1f5f23",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "Genymobile/scrcpy",
+      "checkedAt": "2026-10-22T05:48:26.691775+00:00",
+      "head": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+      "previousHead": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "HuolalaTech/hadice",
+      "checkedAt": "2026-10-22T05:48:26.694007+00:00",
+      "head": "c81d1bfb59292c1fcc34ba06958db380c1ef2ea1",
+      "previousHead": "c81d1bfb59292c1fcc34ba06958db380c1ef2ea1",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "IPADS-SAI/MobiAgent",
+      "checkedAt": "2026-10-22T05:48:26.695288+00:00",
+      "head": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+      "previousHead": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "checkedAt": "2026-10-22T05:48:26.699259+00:00",
+      "head": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "previousHead": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "ShawnPana/phone-harness",
+      "checkedAt": "2026-10-22T05:48:26.699648+00:00",
+      "head": "840d2966c3b551710be6cb7fb6a060e84bb7554c",
+      "previousHead": "840d2966c3b551710be6cb7fb6a060e84bb7554c",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "Tencent/GAutomator",
+      "checkedAt": "2026-10-22T05:48:29.172457+00:00",
+      "head": "2d61ec1487e1790ea11634e2fd69de6631b16e2b",
+      "previousHead": "2d61ec1487e1790ea11634e2fd69de6631b16e2b",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "TencentQQGYLab/AppAgent",
+      "checkedAt": "2026-10-22T05:48:29.195569+00:00",
+      "head": "2c1900422caf6f9e94e96d5dd984b530e5a5fbf8",
+      "previousHead": "2c1900422caf6f9e94e96d5dd984b530e5a5fbf8",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "TianyuCodings/JevHarness",
+      "checkedAt": "2026-10-22T05:48:29.302887+00:00",
+      "head": "d7676033c34c0e5636829b769d3641a2e61580f1",
+      "previousHead": "d7676033c34c0e5636829b769d3641a2e61580f1",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "Visual-Regression-Tracker/Visual-Regression-Tracker",
+      "checkedAt": "2026-10-22T05:48:29.789469+00:00",
+      "head": "e133d6b0fa704779ac4eb008ed697bc630c3dd02",
+      "previousHead": "e133d6b0fa704779ac4eb008ed697bc630c3dd02",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "Visual-Regression-Tracker/backend",
+      "checkedAt": "2026-10-22T05:48:29.795422+00:00",
+      "head": "73dc6af5fb3ff6abdd775a2955a8f7dbf0659b5e",
+      "previousHead": "73dc6af5fb3ff6abdd775a2955a8f7dbf0659b5e",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "X-PLUG/MobileAgent",
+      "checkedAt": "2026-10-22T05:48:30.114618+00:00",
+      "head": "11cea575561fb7800b5fb6b6cafa56f7a91de11f",
+      "previousHead": "11cea575561fb7800b5fb6b6cafa56f7a91de11f",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "alipay/SoloPi",
+      "checkedAt": "2026-10-22T05:48:30.298195+00:00",
+      "head": "47d12f4904488b9c4bab5db3b0d164a83df36519",
+      "previousHead": "47d12f4904488b9c4bab5db3b0d164a83df36519",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "appium/WebDriverAgent",
+      "checkedAt": "2026-10-22T05:48:31.595829+00:00",
+      "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "appium/appium-ios",
+      "checkedAt": "2026-10-22T05:48:31.745126+00:00",
+      "head": "9dd1aa639f56e3b89c8011d7dd4cf5bb7e7fa2c6",
+      "previousHead": "9dd1aa639f56e3b89c8011d7dd4cf5bb7e7fa2c6",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "appium/appium-mcp",
+      "checkedAt": "2026-10-22T05:48:32.171847+00:00",
+      "head": "85ae0c7702f4f752fa7eeb5f0f329326aee7ff1b",
+      "previousHead": null,
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "appium/appium-remote-debugger",
+      "checkedAt": "2026-10-22T05:48:32.240959+00:00",
+      "head": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+      "previousHead": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "appium/appium-uiautomator2-server",
+      "checkedAt": "2026-10-22T05:48:32.245765+00:00",
+      "head": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "previousHead": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "appium/appium-xcuitest-driver",
+      "checkedAt": "2026-10-22T05:48:32.893449+00:00",
+      "head": "71ab559399ef0a88a337cfe781af9e1a8ba4205b",
+      "previousHead": "71ab559399ef0a88a337cfe781af9e1a8ba4205b",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "autodevice/autodevice-js",
+      "checkedAt": "2026-10-22T05:48:33.183529+00:00",
+      "head": "e7dc45dc5fe998e6e8191262beb9003d40720beb",
+      "previousHead": "e7dc45dc5fe998e6e8191262beb9003d40720beb",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "autodevice/swiftclicker",
+      "checkedAt": "2026-10-22T05:48:33.970544+00:00",
+      "head": "bc38bfc4ce7610a6b9852b8758ca51edaa87fc2b",
+      "previousHead": "bc38bfc4ce7610a6b9852b8758ca51edaa87fc2b",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "babelcloud/android_world_benchmark",
+      "checkedAt": "2026-10-22T05:48:34.567179+00:00",
+      "head": "f788f4eb3cb91213b532112c9874e7d1d7eb796a",
+      "previousHead": "f788f4eb3cb91213b532112c9874e7d1d7eb796a",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "babelcloud/gbox",
+      "checkedAt": "2026-10-22T05:48:34.673139+00:00",
+      "head": "2e83ee895086c285ab4957ae8531bb6532935a85",
+      "previousHead": "2e83ee895086c285ab4957ae8531bb6532935a85",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "bluechips-zhao/DITING",
+      "checkedAt": "2026-10-22T05:48:34.994411+00:00",
+      "head": "f12b9c956005605ce2203c3dbe3670897d13d8c4",
+      "previousHead": "f12b9c956005605ce2203c3dbe3670897d13d8c4",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "bufbuild/protocompile",
+      "checkedAt": "2026-10-22T05:48:35.151582+00:00",
+      "head": "56248e843b5056e34c2665ee98515013b5165b45",
+      "previousHead": "56248e843b5056e34c2665ee98515013b5165b45",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "bytedance/Fastbot_Android",
+      "checkedAt": "2026-10-22T05:48:35.911700+00:00",
+      "head": "d057b99115caf0c315d2b3bd6950326f3a51045c",
+      "previousHead": "d057b99115caf0c315d2b3bd6950326f3a51045c",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "bytedance/UI-TARS",
+      "checkedAt": "2026-10-22T05:48:36.649804+00:00",
+      "head": "582f3a7ea5d285ee8ed9e2e84048d1ab01453c49",
+      "previousHead": "582f3a7ea5d285ee8ed9e2e84048d1ab01453c49",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "bytedance/UI-TARS-desktop",
+      "checkedAt": "2026-10-22T05:48:37.258660+00:00",
+      "head": "3ac2cb8d946d78d5ff92ad17b318eaafa18c178c",
+      "previousHead": "3ac2cb8d946d78d5ff92ad17b318eaafa18c178c",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "callstack/agent-device",
+      "checkedAt": "2026-10-22T05:48:37.475607+00:00",
+      "head": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "previousHead": "642393cadb4510cdccab581c1046ac83e9b52ae8",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "callstackincubator/agent-device",
+      "checkedAt": "2026-10-22T05:48:37.652474+00:00",
+      "head": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "previousHead": "642393cadb4510cdccab581c1046ac83e9b52ae8",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "codematrixer/hmdriver2",
+      "checkedAt": "2026-10-22T05:48:37.954496+00:00",
+      "head": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+      "previousHead": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "danielealbano/android-remote-control-mcp",
+      "checkedAt": "2026-10-22T05:48:38.064682+00:00",
+      "head": "379ba1870e8d004ab363b303e67f32319ada4f3a",
+      "previousHead": "379ba1870e8d004ab363b303e67f32319ada4f3a",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "danielpaulus/go-ios",
+      "checkedAt": "2026-10-22T05:48:38.259254+00:00",
+      "head": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+      "previousHead": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "devagrawal09/jev-review",
+      "checkedAt": "2026-10-22T05:48:38.681054+00:00",
+      "head": "31f89602797fb7bea007f8a480bf368bf564954e",
+      "previousHead": "31f89602797fb7bea007f8a480bf368bf564954e",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "devicelab-dev/maestro-runner",
+      "checkedAt": "2026-10-22T05:48:39.201881+00:00",
+      "head": "a83e0f7db62537bc90ea9daa22501d05f3177b2e",
+      "previousHead": "a83e0f7db62537bc90ea9daa22501d05f3177b2e",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "dmtrKovalenko/odiff",
+      "checkedAt": "2026-10-22T05:48:40.336144+00:00",
+      "head": "6dd1e9629810042c03a81fc787f37b245772970a",
+      "previousHead": "6dd1e9629810042c03a81fc787f37b245772970a",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "doronz88/pymobiledevice3",
+      "checkedAt": "2026-10-22T05:48:40.679994+00:00",
+      "head": "aa202727ca73834214d49824190771aca3b12a18",
+      "previousHead": "0c3925488fcb832fa606105fb9b3652105c6448a",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "droid-ash/finalrun-agent",
+      "checkedAt": "2026-10-22T05:48:40.685691+00:00",
+      "head": "6cdcae797833a953964c01d5a19ec7453f1d1c72",
+      "previousHead": "6cdcae797833a953964c01d5a19ec7453f1d1c72",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "droidrun/droidrun",
+      "checkedAt": "2026-10-22T05:48:40.859183+00:00",
+      "head": "301856138c6edeb2ae692bfab85b279ace520e59",
+      "previousHead": "301856138c6edeb2ae692bfab85b279ace520e59",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "droidrun/mobile-jev",
+      "checkedAt": "2026-10-22T05:48:41.047542+00:00",
+      "head": "395fc222beac4f059f9a0beb337d114a2b066e99",
+      "previousHead": "395fc222beac4f059f9a0beb337d114a2b066e99",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "checkedAt": "2026-10-22T05:48:41.148311+00:00",
+      "head": "301856138c6edeb2ae692bfab85b279ace520e59",
+      "previousHead": "301856138c6edeb2ae692bfab85b279ace520e59",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "checkedAt": "2026-10-22T05:48:41.948915+00:00",
+      "head": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+      "previousHead": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "ecnusse/Kea2",
+      "checkedAt": "2026-10-22T05:48:42.962364+00:00",
+      "head": "a294f566527aacf629a0793c53e70fb020824d0e",
+      "previousHead": "a294f566527aacf629a0793c53e70fb020824d0e",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "edgecasehuman/droidsight",
+      "checkedAt": "2026-10-22T05:48:43.123644+00:00",
+      "head": "acc44d942b4d679d8e5c49ea439b5c8c06868e99",
+      "previousHead": "acc44d942b4d679d8e5c49ea439b5c8c06868e99",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "elazarl/goproxy",
+      "checkedAt": "2026-10-22T05:48:43.621789+00:00",
+      "head": "a05e9220be0b6fd84566bf0d5f5880be94f3db36",
+      "previousHead": "a05e9220be0b6fd84566bf0d5f5880be94f3db36",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "ellipsis-dev/blink",
+      "checkedAt": "2026-10-22T05:48:43.996915+00:00",
+      "head": "a621ede75649303a933828c18c27ad800bb43ef0",
+      "previousHead": "a621ede75649303a933828c18c27ad800bb43ef0",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "envoyproxy/envoy",
+      "checkedAt": "2026-10-22T05:48:44.368822+00:00",
+      "head": "36cfbfb5d1795326561aaee5a4796e83407fc494",
+      "previousHead": "a071a0b1a27c59f910ee8b978c3566aec45a93cf",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "facebook/idb",
+      "checkedAt": "2026-10-22T05:48:44.453217+00:00",
+      "head": "2b55c11ed9e1ccd80de46a76f5b470b6c0d29321",
+      "previousHead": "56cd11d06e901b70650cbbe76bc12e41806a31e7",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "firerpa/lamda",
+      "checkedAt": "2026-10-22T05:48:44.806284+00:00",
+      "head": "a980a38130ba00711311e509e3009301e8ff705a",
+      "previousHead": "a980a38130ba00711311e509e3009301e8ff705a",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "fullstorydev/grpcurl",
+      "checkedAt": "2026-10-22T05:48:44.941116+00:00",
+      "head": "1bac0f73832fa58af6af5c4c19a581886e1fe7a0",
+      "previousHead": "1bac0f73832fa58af6af5c4c19a581886e1fe7a0",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "gemini-testing/looks-same",
+      "checkedAt": "2026-10-22T05:48:45.528406+00:00",
+      "head": "aa0be3758e68c4f7658cf609e3bf09b74e56884b",
+      "previousHead": "aa0be3758e68c4f7658cf609e3bf09b74e56884b",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "google-research/android_world",
+      "checkedAt": "2026-10-22T05:48:46.052368+00:00",
+      "head": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f",
+      "previousHead": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "google/Accessibility-Test-Framework-for-Android",
+      "checkedAt": "2026-10-22T05:48:46.876057+00:00",
+      "head": "c65cab02b2a845c29c3da100d6adefd345a144e3",
+      "previousHead": "c65cab02b2a845c29c3da100d6adefd345a144e3",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "google/artemis",
+      "checkedAt": "2026-10-22T05:48:47.191989+00:00",
+      "head": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "previousHead": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "heyjunpenn/awesome-jev",
+      "checkedAt": "2026-10-22T05:48:47.229067+00:00",
+      "head": "119d8cf59d7faf059b4e09c12db2039f1d84ad61",
+      "previousHead": "119d8cf59d7faf059b4e09c12db2039f1d84ad61",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "httptoolkit/mockttp",
+      "checkedAt": "2026-10-22T05:48:47.798347+00:00",
+      "head": "7a5a46c0e35e21958e70e14f52c4717b35f365e3",
+      "previousHead": "7a5a46c0e35e21958e70e14f52c4717b35f365e3",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "hypothesisworks/hypothesis",
+      "checkedAt": "2026-10-22T05:48:47.954104+00:00",
+      "head": "8735162943b3416f3dab37360a75961684b1e08a",
+      "previousHead": "b475ba52baa8512676d28ae3e9d0903f07b03013",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "itsmostafa/typesafe-mcp",
+      "checkedAt": "2026-10-22T05:48:48.280752+00:00",
+      "head": "993e068b0b9a0790f42a57b9f404bec4a7443aa2",
+      "previousHead": "993e068b0b9a0790f42a57b9f404bec4a7443aa2",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "jerryjliu/docjev",
+      "checkedAt": "2026-10-22T05:48:48.626124+00:00",
+      "head": "c7abe276a970605feb9cb8b27513365b6c10726e",
+      "previousHead": "c7abe276a970605feb9cb8b27513365b6c10726e",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "jkudish/jev-mcp",
+      "checkedAt": "2026-10-22T05:48:48.960490+00:00",
+      "head": "6faa53961ade29edd0a9a2381ce74f84d64540b0",
+      "previousHead": "75cf447a8a1c22d11bf606547d8d7616015ede5f",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "checkedAt": "2026-10-22T05:48:49.531144+00:00",
+      "head": "642f5255959e6050e288167ee15791efb87ace68",
+      "previousHead": "fe7357987b470166cf15c80aa5d0bcb46826b790",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "lqqyt2423/go-mitmproxy",
+      "checkedAt": "2026-10-22T05:48:49.683622+00:00",
+      "head": "6efdf1b0d17258e5f437e04632676e16d4adaf84",
+      "previousHead": "6efdf1b0d17258e5f437e04632676e16d4adaf84",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "lycorp-jp/sim-use",
+      "checkedAt": "2026-10-22T05:48:50.432768+00:00",
+      "head": "c02295edfd2f442249b869096dda3dc7bfcd308d",
+      "previousHead": "c02295edfd2f442249b869096dda3dc7bfcd308d",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "mao026/hon-cli",
+      "checkedAt": "2026-10-22T05:48:50.471115+00:00",
+      "head": "ec8a1af074800b08eb35dda3aa8697b14cb75f81",
+      "previousHead": "ec8a1af074800b08eb35dda3aa8697b14cb75f81",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "microsoft/playwright",
+      "checkedAt": "2026-10-22T05:48:50.704199+00:00",
+      "head": "ca7ca36145b84183cf423c2a099bd7e9cd8b1cb3",
+      "previousHead": "66070a1eaa0b869379607a9e0e1a652ddf2a77da",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "microsoft/playwright-mcp",
+      "checkedAt": "2026-10-22T05:48:51.014124+00:00",
+      "head": "ab6d67cbf8b619338f096980806fdbe29432cc4d",
+      "previousHead": null,
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "minitap-ai/mobile-use",
+      "checkedAt": "2026-10-22T05:48:51.189332+00:00",
+      "head": "88daffb20281e0f0a4bb5c5049005c078f63cad6",
+      "previousHead": "88daffb20281e0f0a4bb5c5049005c078f63cad6",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "mitmproxy/mitmproxy",
+      "checkedAt": "2026-10-22T05:48:51.363412+00:00",
+      "head": "f6c166c1e69638f55090bd59da27714c47edba1b",
+      "previousHead": "c2c5b4ed3ea672bebb6fb16bbf61187ab13b4d86",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "mobile-dev-inc/maestro",
+      "checkedAt": "2026-10-22T05:48:52.052277+00:00",
+      "head": "028c18b9ce7441c117f161da4dfe8007e46fa61d",
+      "previousHead": "028c18b9ce7441c117f161da4dfe8007e46fa61d",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "checkedAt": "2026-10-22T05:48:52.096178+00:00",
+      "head": "c659f8ee34873a832adea7daca9c69172d887e70",
+      "previousHead": "c659f8ee34873a832adea7daca9c69172d887e70",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "checkedAt": "2026-10-22T05:48:52.983323+00:00",
+      "head": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "previousHead": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "mobile-next/mobilewright",
+      "checkedAt": "2026-10-22T05:48:53.753264+00:00",
+      "head": "9f5db7b0a9a84b505b493d96c1d7d84fd0da1d3d",
+      "previousHead": "9f5db7b0a9a84b505b493d96c1d7d84fd0da1d3d",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "modstart-lib/linkandroid",
+      "checkedAt": "2026-10-22T05:48:54.349330+00:00",
+      "head": "b57ffba4ed5a0e7d99b3b77594fa6ce0e4b24e06",
+      "previousHead": "b57ffba4ed5a0e7d99b3b77594fa6ce0e4b24e06",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "mrx1203/hmdriver",
+      "checkedAt": "2026-10-22T05:48:54.418445+00:00",
+      "head": "1736d48305995fa4acd1e6a9a31e42591cb80516",
+      "previousHead": "1736d48305995fa4acd1e6a9a31e42591cb80516",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "mwitkow/grpc-proxy",
+      "checkedAt": "2026-10-22T05:48:54.468840+00:00",
+      "head": "2866842de9a5e5e7c4916394e68b30fab0b0c282",
+      "previousHead": "2866842de9a5e5e7c4916394e68b30fab0b0c282",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "nano-muse/nanoMuse",
+      "checkedAt": "2026-10-22T05:48:54.749176+00:00",
+      "head": "d72659e702ef9bd4a3bf911e927615ab51632236",
+      "previousHead": "4ba855cf1fbed336e02b12566fef19bac5ce65d7",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "openatx/uiautomator2",
+      "checkedAt": "2026-10-22T05:48:55.370632+00:00",
+      "head": "bad641e7a8614836833f11ee9a4e07fec1c151c3",
+      "previousHead": "bad641e7a8614836833f11ee9a4e07fec1c151c3",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "openharmony/developtools_hdc",
+      "checkedAt": "2026-10-22T05:48:55.783933+00:00",
+      "head": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+      "previousHead": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "checkedAt": "2026-10-22T05:48:56.729900+00:00",
+      "head": "2663426adad3c9c2cecdb75f0e5d23c852cf82d1",
+      "previousHead": "2663426adad3c9c2cecdb75f0e5d23c852cf82d1",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "protocolbuffers/protobuf-go",
+      "checkedAt": "2026-10-22T05:48:56.772471+00:00",
+      "head": "df958731cf190b73dccd295b4ce4aeeaf989e345",
+      "previousHead": "df958731cf190b73dccd295b4ce4aeeaf989e345",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "qkal/Canny",
+      "checkedAt": "2026-10-22T05:48:57.183624+00:00",
+      "head": "f2c5e53779445d60dc4a09d2dbced2308fccb820",
+      "previousHead": "f2c5e53779445d60dc4a09d2dbced2308fccb820",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "reg-viz/reg-suit",
+      "checkedAt": "2026-10-22T05:48:57.325962+00:00",
+      "head": "5c09c8eb1e356d7e8145e5850e6de17b2b25a5a0",
+      "previousHead": "5c09c8eb1e356d7e8145e5850e6de17b2b25a5a0",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "schemathesis/schemathesis",
+      "checkedAt": "2026-10-22T05:48:57.339576+00:00",
+      "head": "f81ecb2762fb6f124ca5647a6744ccb44e0dc682",
+      "previousHead": "daec38555a76fa388e0e5cb33f83795cd31f305e",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "sinyu1012/proxypin-mcp-workbench",
+      "checkedAt": "2026-10-22T05:48:58.698748+00:00",
+      "head": "690db55bbf862bbebff66b9017273e515e6ef241",
+      "previousHead": "690db55bbf862bbebff66b9017273e515e6ef241",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "software-mansion/argent",
+      "checkedAt": "2026-10-22T05:48:59.249836+00:00",
+      "head": "0b6d95f5fe4bad9cbc5a2abd1eb6a3590a424dbb",
+      "previousHead": "0b6d95f5fe4bad9cbc5a2abd1eb6a3590a424dbb",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "sudorandom/fauxrpc",
+      "checkedAt": "2026-10-22T05:48:59.647541+00:00",
+      "head": "8e5367077b1db46e922bbd95510da5ceced14a0b",
+      "previousHead": "8e5367077b1db46e922bbd95510da5ceced14a0b",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "takahirom/arbigent",
+      "checkedAt": "2026-10-22T05:49:00.035006+00:00",
+      "head": "f28f63d32bb5b1aa5482b26b7cc60e8f89cdd5c8",
+      "previousHead": "f28f63d32bb5b1aa5482b26b7cc60e8f89cdd5c8",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "tester-army/e2e",
+      "checkedAt": "2026-10-22T05:49:00.037166+00:00",
+      "head": "72abdddd961e2e3a7d24c973eeb2783bea43ee47",
+      "previousHead": "72abdddd961e2e3a7d24c973eeb2783bea43ee47",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "vostride/agent-qa",
+      "checkedAt": "2026-10-22T05:49:00.155476+00:00",
+      "head": "22636e183bb4ee4528bf90db676837369a498e8f",
+      "previousHead": "22636e183bb4ee4528bf90db676837369a498e8f",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "checkedAt": "2026-10-22T05:49:00.520117+00:00",
+      "head": "049af95f2fc10c25a4ac404fe79c4715bd036451",
+      "previousHead": "09799774791f6cbc3db8abcb8e3cc70366c4ace6",
+      "changed": true,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "wix/Detox",
+      "checkedAt": "2026-10-22T05:49:00.917513+00:00",
+      "head": "d80a57405142839dfe47ae95de6a191c42c3a7be",
+      "previousHead": "d80a57405142839dfe47ae95de6a191c42c3a7be",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "wuyoscar/jev-skill",
+      "checkedAt": "2026-10-22T05:49:01.311734+00:00",
+      "head": "86b19a2c9856cc908ad29b5cf02ff1c4e7323c09",
+      "previousHead": "86b19a2c9856cc908ad29b5cf02ff1c4e7323c09",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "xinwang-nwpu/jev-mobile",
+      "checkedAt": "2026-10-22T05:49:02.373476+00:00",
+      "head": "679a90a955d72e6f11bbfcc2d17bb39185c536f4",
+      "previousHead": "679a90a955d72e6f11bbfcc2d17bb39185c536f4",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "zai-org/Open-AutoGLM",
+      "checkedAt": "2026-10-22T05:49:02.597541+00:00",
+      "head": "86f55382982fb054e8fc98ca80609dff8a2cdc3c",
+      "previousHead": "86f55382982fb054e8fc98ca80609dff8a2cdc3c",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "zhihu/appium-harmonyos-driver",
+      "checkedAt": "2026-10-22T05:49:02.822955+00:00",
+      "head": "025ddf92f040d40d300dd73a0febade5a833df68",
+      "previousHead": "025ddf92f040d40d300dd73a0febade5a833df68",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "zhongerxin/iPhone-use",
+      "checkedAt": "2026-10-22T05:49:03.623157+00:00",
+      "head": "80006885df81531ce7a874b3b0df65980e25e59b",
+      "previousHead": "80006885df81531ce7a874b3b0df65980e25e59b",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "ziguiway/hmnextauto",
+      "checkedAt": "2026-10-22T05:49:03.733789+00:00",
+      "head": "18f2cd59c4c8ea561c49f2c9f7e99f4cd58cc7e2",
+      "previousHead": "18f2cd59c4c8ea561c49f2c9f7e99f4cd58cc7e2",
+      "changed": false,
+      "exitCode": 0,
+      "error": null
+    },
+    {
+      "repository": "AirtestProject/Poco",
+      "checkedAt": "2026-10-22T06:01:07.911179+00:00",
+      "head": "2481259f64c9f9fd4c78a611bd57880558144113",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "android/android-test",
+      "checkedAt": "2026-10-22T06:01:07.912579+00:00",
+      "head": "edea994e9ad118c4ac6869c7105dcd06d66da7df",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "appium/appium-espresso-driver",
+      "checkedAt": "2026-10-22T06:01:07.913660+00:00",
+      "head": "ab9cc482c60dded1b6554b9d3c0d50a08781cacf",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "bazelbuild/apple_support",
+      "checkedAt": "2026-10-22T06:01:07.914598+00:00",
+      "head": "d4595d8f66887617b084a57279544c9e6f2e9261",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "bazelbuild/buildtools",
+      "checkedAt": "2026-10-22T06:01:07.915928+00:00",
+      "head": "f8f588752d5c23f5d288efa92b505082752eb9f7",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "browserbase/stagehand",
+      "checkedAt": "2026-10-22T06:01:07.917767+00:00",
+      "head": "6aec9d16a8f503d0e81f22b92ff15a01205c4db2",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "chrisbanes/haze",
+      "checkedAt": "2026-10-22T06:01:07.919201+00:00",
+      "head": "03e1ab9efea5ab23dba3f8b93afbcc3cb732fe2f",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "Dimezis/BlurView",
+      "checkedAt": "2026-10-22T06:01:07.919294+00:00",
+      "head": "16f4f05e417fe6a1838b7af4e0211906d0ea1510",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "FletchMcKee/liquid",
+      "checkedAt": "2026-10-22T06:01:10.680718+00:00",
+      "head": "efaa06e802046e54f6d99df33a84c95f93ffdf5a",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "fscarmen/sing-box",
+      "checkedAt": "2026-10-22T06:01:10.723549+00:00",
+      "head": "f44a437b55b9a2c97c1e1d45f253b9425a560d6c",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "grpc/grpc",
+      "checkedAt": "2026-10-22T06:01:10.750584+00:00",
+      "head": "e2542a83cc3626c2dda4cc9426cb4e4d271dc0e5",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "grpc/proposal",
+      "checkedAt": "2026-10-22T06:01:10.862596+00:00",
+      "head": "f7a142880a77a61269277f02564973b3481f28ba",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "honeynet/droidbot",
+      "checkedAt": "2026-10-22T06:01:10.953372+00:00",
+      "head": "cc4cc93cc53941ccc188c59ef45ab173e2347113",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "kachetong1314/ninja",
+      "checkedAt": "2026-10-22T06:01:11.331625+00:00",
+      "head": "eebe9315308444ee4f4e42605f052c777ebbcb1e",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "leancodepl/patrol",
+      "checkedAt": "2026-10-22T06:01:11.614234+00:00",
+      "head": "13c176c53c3a3832361eb54842b03dbd30748eb9",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "lynx-family/lynx",
+      "checkedAt": "2026-10-22T06:01:11.627484+00:00",
+      "head": "d3b4fa714127b17da40093c6bc3044eff242d76b",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "MadeAgents/mobile-use",
+      "checkedAt": "2026-10-22T06:01:13.041924+00:00",
+      "head": "babec07fd0e5faa7e7bcc7d3d0ee2320f6b83347",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "openharmony/accessibility",
+      "checkedAt": "2026-10-22T06:01:13.209514+00:00",
+      "head": "3ffbe3513f07cb1df2bd98d74089582dff5eb33a",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "openharmony/window_window_manager",
+      "checkedAt": "2026-10-22T06:01:13.376273+00:00",
+      "head": "8b0d8fe1b973d865904c942c286b3d2a3b9b08e7",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "QuantumNous/new-api",
+      "checkedAt": "2026-10-22T06:01:14.403574+00:00",
+      "head": "0c2af9780e45f6f9073528fb0fcbdcd64b5d9495",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "router-for-me/CLIProxyAPI",
+      "checkedAt": "2026-10-22T06:01:14.513837+00:00",
+      "head": "0db19025571684b198a2ef508f99b41c717337e8",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "simular-ai/Agent-S",
+      "checkedAt": "2026-10-22T06:01:15.394260+00:00",
+      "head": "0fff0e634869dab72027435b4586e62300185d41",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "WecomTeam/wecom-cli",
+      "checkedAt": "2026-10-22T06:01:15.641621+00:00",
+      "head": "55785fa0a5c922279533a5b5a836b44b56f65ce7",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "Wei-Shaw/sub2api",
+      "checkedAt": "2026-10-22T06:01:15.907574+00:00",
+      "head": "dba770d56a0ee0ae5bad1b3dc5e11614d323163c",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "wix-incubator/DetoxSync",
+      "checkedAt": "2026-10-22T06:01:15.945522+00:00",
+      "head": "90f993520d8076ba42c089527d236f8cd86b123b",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "yetone/magpie",
+      "checkedAt": "2026-10-22T06:01:16.329359+00:00",
+      "head": "ea6be1592706ea4a0dd6cd526acec0b5d1fb967e",
+      "error": null,
+      "exitCode": 0
+    },
+    {
+      "repository": "zyycn/codex-proxy-rs",
+      "checkedAt": "2026-10-22T06:01:16.566221+00:00",
+      "head": "28fa655c26815402652bc29242ac9e09c218300e",
+      "error": null,
+      "exitCode": 0
+    }
+  ],
+  "selectedSources": [
+    {
+      "repository": "callstack/agent-device",
+      "commit": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "path": "docs/adr/0008-command-descriptor-registry.md",
+      "url": "https://raw.githubusercontent.com/callstack/agent-device/9935ef51c2e9c06c15b009bbd1cf66ba35afee5c/docs/adr/0008-command-descriptor-registry.md",
+      "sha256": "fcee1767b6000e475a491d6704597b3974474289052f46715ea361fdb2cd2b66",
+      "bytes": 8511,
+      "fetchedAt": "2026-10-22T05:50:27.036283+00:00"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "path": "packages/command-registry/src/catalog.ts",
+      "url": "https://raw.githubusercontent.com/callstack/agent-device/9935ef51c2e9c06c15b009bbd1cf66ba35afee5c/packages/command-registry/src/catalog.ts",
+      "sha256": "1b450b15ae1f894e75239de7b94eb4ed14ec49615d4d0807ccc5d56b78d8884c",
+      "bytes": 1735,
+      "fetchedAt": "2026-10-22T05:50:27.689827+00:00"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "path": "packages/command-registry/src/derive.ts",
+      "url": "https://raw.githubusercontent.com/callstack/agent-device/9935ef51c2e9c06c15b009bbd1cf66ba35afee5c/packages/command-registry/src/derive.ts",
+      "sha256": "ab3f1bed35f8fd83dbb6af426350bb7b7f425da6c99ba1d404a22dbb40e51414",
+      "bytes": 1145,
+      "fetchedAt": "2026-10-22T05:50:28.789593+00:00"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "path": "src/mcp/command-tools.ts",
+      "url": "https://raw.githubusercontent.com/callstack/agent-device/9935ef51c2e9c06c15b009bbd1cf66ba35afee5c/src/mcp/command-tools.ts",
+      "sha256": "000a84843110363f026eccadcda96fac5f405943d761269988532a5983a14bd3",
+      "bytes": 22765,
+      "fetchedAt": "2026-10-22T05:50:27.947227+00:00"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "path": "src/mcp/router.ts",
+      "url": "https://raw.githubusercontent.com/callstack/agent-device/9935ef51c2e9c06c15b009bbd1cf66ba35afee5c/src/mcp/router.ts",
+      "sha256": "84c3049de6d7ca5a70674f6251cf1babeb563ccae86d1f46089b40e7f061be0a",
+      "bytes": 5980,
+      "fetchedAt": "2026-10-22T05:50:27.019607+00:00"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "path": "packages/contracts/src/client-app.ts",
+      "url": "https://raw.githubusercontent.com/callstack/agent-device/9935ef51c2e9c06c15b009bbd1cf66ba35afee5c/packages/contracts/src/client-app.ts",
+      "sha256": "ea47c5b522c099bcd2cd43c220fde526eb69b6a4506bbd5591ad280cc15e94ce",
+      "bytes": 7343,
+      "fetchedAt": "2026-10-22T05:50:27.065167+00:00"
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "commit": "c659f8ee34873a832adea7daca9c69172d887e70",
+      "path": "src/server.ts",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobile-mcp/c659f8ee34873a832adea7daca9c69172d887e70/src/server.ts",
+      "sha256": "ef96a6ed3203db70c1e4b8aa3226ac044e57aebb3f8e7db8739d837eb9dac781",
+      "bytes": 56407,
+      "fetchedAt": "2026-10-22T05:50:27.967298+00:00"
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "commit": "c659f8ee34873a832adea7daca9c69172d887e70",
+      "path": "src/mobilecli.ts",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobile-mcp/c659f8ee34873a832adea7daca9c69172d887e70/src/mobilecli.ts",
+      "sha256": "150806116a7ab3dae257c37ec0da0c5b06c7c6b891f4e59ffcdd6104881841b3",
+      "bytes": 7566,
+      "fetchedAt": "2026-10-22T05:50:28.939510+00:00"
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "commit": "c659f8ee34873a832adea7daca9c69172d887e70",
+      "path": "src/robot.ts",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobile-mcp/c659f8ee34873a832adea7daca9c69172d887e70/src/robot.ts",
+      "sha256": "aea6e6e612d457920a0527e21b68c802d56228806d78625bb4bd15f32cd64c85",
+      "bytes": 5739,
+      "fetchedAt": "2026-10-22T05:50:28.417877+00:00"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "path": "commands/apps.go",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobilecli/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/commands/apps.go",
+      "sha256": "54092db4b023f9cd9a895178d663279c49e0117f6658dab0545e14a454a1508b",
+      "bytes": 7270,
+      "fetchedAt": "2026-10-22T05:50:28.514182+00:00"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "path": "commands/registry.go",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobilecli/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/commands/registry.go",
+      "sha256": "8d8c121c0ab11edebb8d065cc1e767d7096c29b420d52f40f27402275518365f",
+      "bytes": 4419,
+      "fetchedAt": "2026-10-22T05:50:29.041091+00:00"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "path": "daemon/protocol.go",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobilecli/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/daemon/protocol.go",
+      "sha256": "1f98f506d6cdc5be2395f0c9f8e0788d80c5c4bb21e70e033f1da366c3247d9f",
+      "bytes": 3307,
+      "fetchedAt": "2026-10-22T05:50:29.100315+00:00"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "path": "rpc/rpc.go",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobilecli/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/rpc/rpc.go",
+      "sha256": "b16b41493f5a535e632d037fd49587a8cc9dadad2cac737e4e1c6f3d9b67c2f1",
+      "bytes": 2993,
+      "fetchedAt": "2026-10-22T05:50:29.162599+00:00"
+    },
+    {
+      "repository": "mobile-next/mobilewright",
+      "commit": "9f5db7b0a9a84b505b493d96c1d7d84fd0da1d3d",
+      "path": "packages/driver-mobilecli/src/driver.ts",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobilewright/9f5db7b0a9a84b505b493d96c1d7d84fd0da1d3d/packages/driver-mobilecli/src/driver.ts",
+      "sha256": "3406aeba271c97251204d562211f523b45fb214c8e0533143a351273cffc29ab",
+      "bytes": 28619,
+      "fetchedAt": "2026-10-22T05:50:31.688852+00:00"
+    },
+    {
+      "repository": "mobile-next/mobilewright",
+      "commit": "9f5db7b0a9a84b505b493d96c1d7d84fd0da1d3d",
+      "path": "packages/mobilewright-core/src/device.ts",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobilewright/9f5db7b0a9a84b505b493d96c1d7d84fd0da1d3d/packages/mobilewright-core/src/device.ts",
+      "sha256": "2c6d4330a8c9ccc072a60eec155ed154c04b61d2244ede8c8d17f0bd34b44612",
+      "bytes": 8549,
+      "fetchedAt": "2026-10-22T05:50:30.573119+00:00"
+    },
+    {
+      "repository": "mobile-next/mobilewright",
+      "commit": "9f5db7b0a9a84b505b493d96c1d7d84fd0da1d3d",
+      "path": "packages/protocol/src/driver.ts",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobilewright/9f5db7b0a9a84b505b493d96c1d7d84fd0da1d3d/packages/protocol/src/driver.ts",
+      "sha256": "d1c865ca21490583562b6a1f6bac39b269dd5159587abeb2405f5fff24f62944",
+      "bytes": 12519,
+      "fetchedAt": "2026-10-22T05:50:30.025799+00:00"
+    },
+    {
+      "repository": "appium/appium-mcp",
+      "commit": "85ae0c7702f4f752fa7eeb5f0f329326aee7ff1b",
+      "path": "src/server.ts",
+      "url": "https://raw.githubusercontent.com/appium/appium-mcp/85ae0c7702f4f752fa7eeb5f0f329326aee7ff1b/src/server.ts",
+      "sha256": "608f7d15223f7374fd7ef8cc8b4ca24986c5d89dabbf7e9e94cd7bf52b27ad5c",
+      "bytes": 840,
+      "fetchedAt": "2026-10-22T05:50:30.083373+00:00"
+    },
+    {
+      "repository": "appium/appium-mcp",
+      "commit": "85ae0c7702f4f752fa7eeb5f0f329326aee7ff1b",
+      "path": "src/tools/app-management/app.ts",
+      "url": "https://raw.githubusercontent.com/appium/appium-mcp/85ae0c7702f4f752fa7eeb5f0f329326aee7ff1b/src/tools/app-management/app.ts",
+      "sha256": "1b0092fa02813d834c2cba427393a54ad93e084ac2f2e6ea528f5690937d9056",
+      "bytes": 5216,
+      "fetchedAt": "2026-10-22T05:50:30.236298+00:00"
+    },
+    {
+      "repository": "appium/appium-mcp",
+      "commit": "85ae0c7702f4f752fa7eeb5f0f329326aee7ff1b",
+      "path": "src/tools/app-management/activate-app.ts",
+      "url": "https://raw.githubusercontent.com/appium/appium-mcp/85ae0c7702f4f752fa7eeb5f0f329326aee7ff1b/src/tools/app-management/activate-app.ts",
+      "sha256": "5b77a23611221257a0e2607e2bbca2ea27e92868fbf6998b98ffe8286617b4f5",
+      "bytes": 644,
+      "fetchedAt": "2026-10-22T05:50:30.235881+00:00"
+    },
+    {
+      "repository": "appium/appium-mcp",
+      "commit": "85ae0c7702f4f752fa7eeb5f0f329326aee7ff1b",
+      "path": "src/tools/app-management/uninstall-app.ts",
+      "url": "https://raw.githubusercontent.com/appium/appium-mcp/85ae0c7702f4f752fa7eeb5f0f329326aee7ff1b/src/tools/app-management/uninstall-app.ts",
+      "sha256": "e4aa78af716b0d5869268e98cd451e937c4a0b35aa28b297df30bb1c8c18eadf",
+      "bytes": 1105,
+      "fetchedAt": "2026-10-22T05:50:30.559728+00:00"
+    },
+    {
+      "repository": "mobile-dev-inc/Maestro",
+      "commit": "028c18b9ce7441c117f161da4dfe8007e46fa61d",
+      "path": "maestro-cli/src/main/java/maestro/cli/mcp/McpServer.kt",
+      "url": "https://raw.githubusercontent.com/mobile-dev-inc/Maestro/028c18b9ce7441c117f161da4dfe8007e46fa61d/maestro-cli/src/main/java/maestro/cli/mcp/McpServer.kt",
+      "sha256": "f66835630a4a5718eddf70f64051c384b9b0062338de44e526e2bd28c345019d",
+      "bytes": 5600,
+      "fetchedAt": "2026-10-22T05:50:31.437194+00:00"
+    },
+    {
+      "repository": "mobile-dev-inc/Maestro",
+      "commit": "028c18b9ce7441c117f161da4dfe8007e46fa61d",
+      "path": "maestro-cli/src/main/java/maestro/cli/mcp/tools/RunTool.kt",
+      "url": "https://raw.githubusercontent.com/mobile-dev-inc/Maestro/028c18b9ce7441c117f161da4dfe8007e46fa61d/maestro-cli/src/main/java/maestro/cli/mcp/tools/RunTool.kt",
+      "sha256": "c851b16f91d84a30dad9ca1d4bef3e0fa6c5727f40df27d2c979c68798a03a43",
+      "bytes": 15378,
+      "fetchedAt": "2026-10-22T05:50:31.314179+00:00"
+    },
+    {
+      "repository": "mobile-dev-inc/Maestro",
+      "commit": "028c18b9ce7441c117f161da4dfe8007e46fa61d",
+      "path": "maestro-cli/src/main/java/maestro/cli/mcp/tools/InspectScreenTool.kt",
+      "url": "https://raw.githubusercontent.com/mobile-dev-inc/Maestro/028c18b9ce7441c117f161da4dfe8007e46fa61d/maestro-cli/src/main/java/maestro/cli/mcp/tools/InspectScreenTool.kt",
+      "sha256": "18e1242aa1bd8c3c798f5fa7f21b394c6d35195931232d46cb56544aae8a86be",
+      "bytes": 3850,
+      "fetchedAt": "2026-10-22T05:50:31.405017+00:00"
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "commit": "049af95f2fc10c25a4ac404fe79c4715bd036451",
+      "path": "packages/android/src/cli.ts",
+      "url": "https://raw.githubusercontent.com/web-infra-dev/midscene/049af95f2fc10c25a4ac404fe79c4715bd036451/packages/android/src/cli.ts",
+      "sha256": "ab55303a9241d008569823d6d8c42c315a9b10fb5363d99e9edb1956a8f4b76b",
+      "bytes": 452,
+      "fetchedAt": "2026-10-22T05:50:31.759204+00:00"
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "commit": "049af95f2fc10c25a4ac404fe79c4715bd036451",
+      "path": "packages/android/src/device.ts",
+      "url": "https://raw.githubusercontent.com/web-infra-dev/midscene/049af95f2fc10c25a4ac404fe79c4715bd036451/packages/android/src/device.ts",
+      "sha256": "8b37edd876b0d73a4d2f8fa71000f66ee6553522a3253c167199a68080113f21",
+      "bytes": 95688,
+      "fetchedAt": "2026-10-22T05:50:32.287105+00:00"
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "commit": "049af95f2fc10c25a4ac404fe79c4715bd036451",
+      "path": "packages/shared/src/cli/cli-runner.ts",
+      "url": "https://raw.githubusercontent.com/web-infra-dev/midscene/049af95f2fc10c25a4ac404fe79c4715bd036451/packages/shared/src/cli/cli-runner.ts",
+      "sha256": "389f89a2a12ab494228d976d5e88be2de0bb3e5df63819d3c76a92e020862708",
+      "bytes": 10335,
+      "fetchedAt": "2026-10-22T05:50:31.753666+00:00"
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "commit": "049af95f2fc10c25a4ac404fe79c4715bd036451",
+      "path": "apps/site/docs/en/mcp.mdx",
+      "url": "https://raw.githubusercontent.com/web-infra-dev/midscene/049af95f2fc10c25a4ac404fe79c4715bd036451/apps/site/docs/en/mcp.mdx",
+      "sha256": "65f24f9a05603ea80961a12779c2d14d7d34727de9c61e2d013cdb51f1b0e306",
+      "bytes": 827,
+      "fetchedAt": "2026-10-22T05:50:32.487640+00:00"
+    },
+    {
+      "repository": "facebook/idb",
+      "commit": "2b55c11ed9e1ccd80de46a76f5b470b6c0d29321",
+      "path": "idb/cli/commands/app.py",
+      "url": "https://raw.githubusercontent.com/facebook/idb/2b55c11ed9e1ccd80de46a76f5b470b6c0d29321/idb/cli/commands/app.py",
+      "sha256": "1848537dbb2a70508646f4ec04e5210aab3ddfc09e3c9ed5c882ee0ae8ad92fa",
+      "bytes": 5294,
+      "fetchedAt": "2026-10-22T05:50:32.548354+00:00"
+    },
+    {
+      "repository": "facebook/idb",
+      "commit": "2b55c11ed9e1ccd80de46a76f5b470b6c0d29321",
+      "path": "idb/common/types.py",
+      "url": "https://raw.githubusercontent.com/facebook/idb/2b55c11ed9e1ccd80de46a76f5b470b6c0d29321/idb/common/types.py",
+      "sha256": "8bd6d6fc938c72f1fa3a3d7ce64d7b730694f2bc84dd75742aaa15aaef3fce0b",
+      "bytes": 42919,
+      "fetchedAt": "2026-10-22T05:50:34.122049+00:00"
+    },
+    {
+      "repository": "openatx/uiautomator2",
+      "commit": "bad641e7a8614836833f11ee9a4e07fec1c151c3",
+      "path": "uiautomator2/agent_cli/commands.py",
+      "url": "https://raw.githubusercontent.com/openatx/uiautomator2/bad641e7a8614836833f11ee9a4e07fec1c151c3/uiautomator2/agent_cli/commands.py",
+      "sha256": "e57acf820c0673908015cd83bac23f36df4cc6bf07df952ff74b8fb8271a05b3",
+      "bytes": 30030,
+      "fetchedAt": "2026-10-22T05:50:33.219491+00:00"
+    },
+    {
+      "repository": "openatx/uiautomator2",
+      "commit": "bad641e7a8614836833f11ee9a4e07fec1c151c3",
+      "path": "uiautomator2/__init__.py",
+      "url": "https://raw.githubusercontent.com/openatx/uiautomator2/bad641e7a8614836833f11ee9a4e07fec1c151c3/uiautomator2/__init__.py",
+      "sha256": "03f72d9c8e278609a4a66da20b9a06489cb41f842801d42d859113786e608c88",
+      "bytes": 33385,
+      "fetchedAt": "2026-10-22T05:50:33.073290+00:00"
+    },
+    {
+      "repository": "AirtestProject/Airtest",
+      "commit": "d729c631d2032521be1e2168a249a2a89d79af2a",
+      "path": "airtest/core/api.py",
+      "url": "https://raw.githubusercontent.com/AirtestProject/Airtest/d729c631d2032521be1e2168a249a2a89d79af2a/airtest/core/api.py",
+      "sha256": "e9f054bf6b51bb4e5c4c232355eed7dd1f367314d3709f4462d4c01dd8632a25",
+      "bytes": 24840,
+      "fetchedAt": "2026-10-22T05:50:33.003661+00:00"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "path": "iCTRLUITests/iCTRLUITests.swift",
+      "url": "https://raw.githubusercontent.com/OpenMinis/iCTRL/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/iCTRLUITests.swift",
+      "sha256": "ec1eddaa1aa914287979326d6ac10aa5b350ca81bd394b09deed5d29d254109e",
+      "bytes": 116788,
+      "fetchedAt": "2026-10-22T05:50:33.839708+00:00"
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "commit": "642f5255959e6050e288167ee15791efb87ace68",
+      "path": "crates/mcp/src/registry.rs",
+      "url": "https://raw.githubusercontent.com/leeguooooo/iphone-use/642f5255959e6050e288167ee15791efb87ace68/crates/mcp/src/registry.rs",
+      "sha256": "37442a435090876c34a099b9af99ce038abff9ceb3ad5eb50add85911919478c",
+      "bytes": 39888,
+      "fetchedAt": "2026-10-22T05:50:34.185986+00:00"
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "commit": "642f5255959e6050e288167ee15791efb87ace68",
+      "path": "crates/mcp/src/device.rs",
+      "url": "https://raw.githubusercontent.com/leeguooooo/iphone-use/642f5255959e6050e288167ee15791efb87ace68/crates/mcp/src/device.rs",
+      "sha256": "d27eec6be6a7fe74017ec2844f07ac2fac6b31d88bb817a2f567273fe28286bb",
+      "bytes": 26896,
+      "fetchedAt": "2026-10-22T05:50:33.764722+00:00"
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "commit": "642f5255959e6050e288167ee15791efb87ace68",
+      "path": "crates/mcp/src/screen.rs",
+      "url": "https://raw.githubusercontent.com/leeguooooo/iphone-use/642f5255959e6050e288167ee15791efb87ace68/crates/mcp/src/screen.rs",
+      "sha256": "c8603544dad41b02f68fd4247a86d9abd8e40eafcffd150c4d482264102f9681",
+      "bytes": 12107,
+      "fetchedAt": "2026-10-22T05:50:38.512747+00:00"
+    },
+    {
+      "repository": "droidrun/droidrun",
+      "commit": "301856138c6edeb2ae692bfab85b279ace520e59",
+      "path": "mobilerun/cli/device_commands.py",
+      "url": "https://raw.githubusercontent.com/droidrun/droidrun/301856138c6edeb2ae692bfab85b279ace520e59/mobilerun/cli/device_commands.py",
+      "sha256": "61002600e72f4e7ddcddf5e159c6991ea92aa22b9db9ad7835e7ebdba7469e25",
+      "bytes": 13276,
+      "fetchedAt": "2026-10-22T05:50:34.628892+00:00"
+    },
+    {
+      "repository": "droidrun/droidrun",
+      "commit": "301856138c6edeb2ae692bfab85b279ace520e59",
+      "path": "mobilerun/agent/tool_registry.py",
+      "url": "https://raw.githubusercontent.com/droidrun/droidrun/301856138c6edeb2ae692bfab85b279ace520e59/mobilerun/agent/tool_registry.py",
+      "sha256": "204d92bca5d2c7799a2871ddc90c6969ef16744f7366e385a13a51303d7731b2",
+      "bytes": 9396,
+      "fetchedAt": "2026-10-22T05:50:34.655936+00:00"
+    },
+    {
+      "repository": "microsoft/playwright-mcp",
+      "commit": "ab6d67cbf8b619338f096980806fdbe29432cc4d",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/microsoft/playwright-mcp/ab6d67cbf8b619338f096980806fdbe29432cc4d/README.md",
+      "sha256": "b33aa71a13d655e96e6b736d0c9de1e5ddea52f205916ca20b876387ff830e87",
+      "bytes": 66837,
+      "fetchedAt": "2026-10-22T05:50:35.959546+00:00"
+    },
+    {
+      "repository": "microsoft/playwright-mcp",
+      "commit": "ab6d67cbf8b619338f096980806fdbe29432cc4d",
+      "path": "src/README.md",
+      "url": "https://raw.githubusercontent.com/microsoft/playwright-mcp/ab6d67cbf8b619338f096980806fdbe29432cc4d/src/README.md",
+      "sha256": "3d00272808ea1d6e079ae69638aa9f2b713309d0c082ee5d23aa6aa2d58587d5",
+      "bytes": 281,
+      "fetchedAt": "2026-10-22T05:50:35.013119+00:00"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "path": "packages/command-registry/src/registry.ts",
+      "url": "https://raw.githubusercontent.com/callstack/agent-device/9935ef51c2e9c06c15b009bbd1cf66ba35afee5c/packages/command-registry/src/registry.ts",
+      "sha256": "22b98a40e6748879a59e71897733a504924e86a44e40a9ab5241cb41630a9bb9",
+      "bytes": 86116,
+      "fetchedAt": "2026-10-22T05:51:55.229995+00:00"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "path": "src/commands/command-surface.ts",
+      "url": "https://raw.githubusercontent.com/callstack/agent-device/9935ef51c2e9c06c15b009bbd1cf66ba35afee5c/src/commands/command-surface.ts",
+      "sha256": "5b48ef5852457b5bf6f26cf99d42ae46d676e631c7d39b343f45b0af620f2f17",
+      "bytes": 1512,
+      "fetchedAt": "2026-10-22T05:51:54.935461+00:00"
+    },
+    {
+      "repository": "callstack/agent-device",
+      "commit": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "path": "src/commands/management/app.ts",
+      "url": "https://raw.githubusercontent.com/callstack/agent-device/9935ef51c2e9c06c15b009bbd1cf66ba35afee5c/src/commands/management/app.ts",
+      "sha256": "39a82600a9add498e88f3df1dbe0564c4d030b682ae84d10356caba99892c4c5",
+      "bytes": 12130,
+      "fetchedAt": "2026-10-22T05:51:54.925545+00:00"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "path": "cli/apps.go",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobilecli/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/cli/apps.go",
+      "sha256": "ca7ae64b2742362dd2d6fb88d7f02d7b64d7f40426142fae3b3eeb4ed02828a1",
+      "bytes": 5789,
+      "fetchedAt": "2026-10-22T05:51:55.602194+00:00"
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "commit": "049af95f2fc10c25a4ac404fe79c4715bd036451",
+      "path": "packages/android/src/agent-tools.ts",
+      "url": "https://raw.githubusercontent.com/web-infra-dev/midscene/049af95f2fc10c25a4ac404fe79c4715bd036451/packages/android/src/agent-tools.ts",
+      "sha256": "e45bdbc45f12492467c262dc7430ae95ca469907b4f6c02b2906a01602ef92b9",
+      "bytes": 6166,
+      "fetchedAt": "2026-10-22T05:51:55.637481+00:00"
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "commit": "049af95f2fc10c25a4ac404fe79c4715bd036451",
+      "path": "packages/shared/src/agent-tools/tool-generator.ts",
+      "url": "https://raw.githubusercontent.com/web-infra-dev/midscene/049af95f2fc10c25a4ac404fe79c4715bd036451/packages/shared/src/agent-tools/tool-generator.ts",
+      "sha256": "bf4f8c841deb2e98aa12a0c8febf3d370a603516e6464647f7a5aae2007e5e61",
+      "bytes": 26521,
+      "fetchedAt": "2026-10-22T05:51:55.708132+00:00"
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "commit": "642f5255959e6050e288167ee15791efb87ace68",
+      "path": "crates/mcp/src/main.rs",
+      "url": "https://raw.githubusercontent.com/leeguooooo/iphone-use/642f5255959e6050e288167ee15791efb87ace68/crates/mcp/src/main.rs",
+      "sha256": "8c4181de5b9c739b5207d512164b1c6c09f08824e7af2aefa0a802a92ad52f59",
+      "bytes": 23146,
+      "fetchedAt": "2026-10-22T05:51:56.157707+00:00"
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "commit": "642f5255959e6050e288167ee15791efb87ace68",
+      "path": "crates/mcp/src/server.rs",
+      "url": "https://raw.githubusercontent.com/leeguooooo/iphone-use/642f5255959e6050e288167ee15791efb87ace68/crates/mcp/src/server.rs",
+      "sha256": "3dc6983b8fe0c5283fa73b910ea99c7a5450fa47c43164fa0e740036cc43bfec",
+      "bytes": 236370,
+      "fetchedAt": "2026-10-22T05:51:56.623571+00:00"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "path": "iCTRLKit/JSONRPCServer.swift",
+      "url": "https://raw.githubusercontent.com/OpenMinis/iCTRL/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLKit/JSONRPCServer.swift",
+      "sha256": "d5eb0313d29562ea47dfb2a6e820267a25f4f031f16dffc27a4dad4822d3e218",
+      "bytes": 61490,
+      "fetchedAt": "2026-10-22T05:51:56.588465+00:00"
+    },
+    {
+      "repository": "droidrun/droidrun",
+      "commit": "301856138c6edeb2ae692bfab85b279ace520e59",
+      "path": "mobilerun/mcp/adapter.py",
+      "url": "https://raw.githubusercontent.com/droidrun/droidrun/301856138c6edeb2ae692bfab85b279ace520e59/mobilerun/mcp/adapter.py",
+      "sha256": "d5fe9bef2b92e90603665867d4712179e257949f42d74bcdab5f5c0c01c249bd",
+      "bytes": 2494,
+      "fetchedAt": "2026-10-22T05:51:56.830314+00:00"
+    },
+    {
+      "repository": "droidrun/droidrun",
+      "commit": "301856138c6edeb2ae692bfab85b279ace520e59",
+      "path": "mobilerun/tools/__init__.py",
+      "url": "https://raw.githubusercontent.com/droidrun/droidrun/301856138c6edeb2ae692bfab85b279ace520e59/mobilerun/tools/__init__.py",
+      "sha256": "0b516dfef24138bc5cb982a9d00ba049a44c93af12d093ab34cc7c9e6bc12564",
+      "bytes": 432,
+      "fetchedAt": "2026-10-22T05:51:57.002190+00:00"
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "commit": "c659f8ee34873a832adea7daca9c69172d887e70",
+      "path": "src/mobile-device.ts",
+      "url": "https://raw.githubusercontent.com/mobile-next/mobile-mcp/c659f8ee34873a832adea7daca9c69172d887e70/src/mobile-device.ts",
+      "sha256": "0a82ccf58c8dc410ef962f3d6b3d0bad1125d88ce0d800483a2044d9f8f303d6",
+      "bytes": 10862,
+      "fetchedAt": "2026-10-22T05:52:48.135078+00:00"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "path": "iCTRLKit/RPCMethod.swift",
+      "url": "https://raw.githubusercontent.com/OpenMinis/iCTRL/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLKit/RPCMethod.swift",
+      "sha256": "250aad86fc9760c8791bceee5e7e130ecca6a14dc1aa17da4c7c0d6471dc7cb1",
+      "bytes": 77707,
+      "fetchedAt": "2026-10-22T05:54:16.331453+00:00"
+    }
+  ],
+  "missingPaths": [],
+  "localEvidenceDirectory": ".checks/interface-consistency-20261021",
+  "canonicalAliasChecks": [
+    {
+      "requested": "droidrun/droidrun",
+      "fullName": "droidrun/mobilerun",
+      "htmlUrl": "https://github.com/droidrun/mobilerun",
+      "defaultBranch": "main",
+      "archived": false,
+      "checkedAt": "2026-10-22T06:04:17.251827+00:00"
+    },
+    {
+      "requested": "droidrun/mobilerun",
+      "fullName": "droidrun/mobilerun",
+      "htmlUrl": "https://github.com/droidrun/mobilerun",
+      "defaultBranch": "main",
+      "archived": false,
+      "checkedAt": "2026-10-22T06:04:18.559799+00:00"
+    },
+    {
+      "requested": "callstackincubator/agent-device",
+      "fullName": "callstack/agent-device",
+      "htmlUrl": "https://github.com/callstack/agent-device",
+      "defaultBranch": "main",
+      "archived": false,
+      "checkedAt": "2026-10-22T06:04:21.622024+00:00"
+    },
+    {
+      "requested": "callstack/agent-device",
+      "fullName": "callstack/agent-device",
+      "htmlUrl": "https://github.com/callstack/agent-device",
+      "defaultBranch": "main",
+      "archived": false,
+      "checkedAt": "2026-10-22T06:04:23.148675+00:00"
+    }
+  ]
+}

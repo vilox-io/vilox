@@ -1,3 +1,5 @@
+> **历史设计材料（2026-10-22 归档）**：当前总体架构以 [FINAL-VILOX-ARCHITECTURE.md](FINAL-VILOX-ARCHITECTURE.md) 为唯一目标来源。下文保留当时的方案、推演与记录，其中“唯一公共包”、全局单例、网络按设备绑定和验收状态等不再作为当前目标或现状声明；执行/证据的有效细则另见 [EXECUTION-CONTRACTS.md](EXECUTION-CONTRACTS.md)。旧方案没有被视为已实现，当前完成状态仍需核对源码与同源收据。
+
 > 当前交付修订（2026-10-20）：以一台 Mac、Android/iOS/HarmonyOS 真机和模拟器的个人本地使用为边界。在同一仓库落地唯一工程；电脑端 Vilox Studio（dev.vilox.studio），内部 Go 模块 dev.vilox/engine，手机端 Vilox Mobile（dev.vilox.mobile）。Mac Tauri App 与本机浏览器共用 React 界面和同一个 Engine。主流程固定为连接设备→必要系统准备→观察/任务→停止/恢复→报告。删除额外手机状态配对、票据、审批、独立状态心跳及其接口，不做旧请求兼容。原生控制使用已授权的平台调试载体，不再建立设备自有 mTLS 或每次接入的 Keychain 设备凭据。Mock/抓包按需独立启用。设备 App 可以重新打包签名，不要求复用旧身份。实际完成状态以当前源码、IMPLEMENTATION-MATRIX.md 和本轮检查收据为准。
 > 原始批准方案 SHA-256：`5fe2f3758a88af87ccfa4902c14e65bc862902b573f2223749f8f66bfb7d554b`。此哈希只记录方案来源；本文件按用户后续决定修订当前产品、布局和验收合同。
 
