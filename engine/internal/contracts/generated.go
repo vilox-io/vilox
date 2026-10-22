@@ -1727,4 +1727,4 @@ var Methods = map[string]MethodInfo{
 	"network.flowRead":                 {"evidence.raw", false, false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "786a46f8f8a377f9d6907308c294a43db94a7a24cdb027fbd1a74a3fe4e45a62", "ios": "0f1985af1598e1f2f153b9a88f2a46ec2060f615c90023c4bab0cfc15704cebd", "harmony": "af86cb5d6d391954af28afd279e48fd5ba079ec81c10b5954173691f292c9f94"}
+var NativeSourceHashes = map[string]string{"android": "6237401762c629135928feac6fa621c2ba1c4428e72d77288d09048358087b04", "ios": "b3d6705744847a7104a274d8f5e30589e7ecb4d32f1dd7a919cf16cccb491b0c", "harmony": "e90df16ad53531433c2f641167d1c90ffcce0dabdf29c54c9f7b84487dd3c2e0"}

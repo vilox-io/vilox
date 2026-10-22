@@ -1,8 +1,10 @@
-# Unreleased reconstruction
+# 0.0.1 — reconstruction
 
 - Replaced the former implementation with the single root architecture defined
   in `docs/ARCHITECTURE.md`: Go host, native device programs, Node author runtime
   and Tauri/React desktop.
+- Reset current Vilox product, SDK, plugin and native App versions to 0.0.1.
+  Android/Harmony versionCode and iOS CFBundleVersion are reset to 1.
 - Removed the parallel Next build root and its temporary product identity.
 - Kept unresolved device effects and acceptance gates explicit. This is not a
   production release or a completed physical-device qualification.

@@ -56,7 +56,7 @@ func runtimeTestManifest(t *testing.T, root string) runtimeManifest {
 func runtimeFixture(t *testing.T) (string, *Supervisor) {
 	t.Helper()
 	root := t.TempDir()
-	runtimeTestFile(t, root, "package.json", map[string]any{"name": "@vilox/wright", "version": "1.9.0", "dependencies": map[string]string{"alpha": "1"}, "optionalDependencies": map[string]string{"optional": "1", "absent": "1"}, "devDependencies": map[string]string{"developer": "1"}})
+	runtimeTestFile(t, root, "package.json", map[string]any{"name": "@vilox/wright", "version": "0.0.1", "dependencies": map[string]string{"alpha": "1"}, "optionalDependencies": map[string]string{"optional": "1", "absent": "1"}, "devDependencies": map[string]string{"developer": "1"}})
 	for path, content := range map[string]string{"dist/index.js": "export const sdk=1;", "dist/agent.js": "export const agent=1;", "dist/generated/schema.json": `{"const":1}`, "dist/runner.js": "console.log('worker');", "node_modules/alpha/index.js": "export const alpha=1;", "node_modules/alpha/node_modules/beta/data.wasm": "\x00\x01\x02\xff"} {
 		runtimeTestFile(t, root, path, content)
 	}

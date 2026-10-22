@@ -1,23 +1,30 @@
 # Vilox capability mapping
 
-这份文件把 master 中既有能力、上游调研和 clean-rebuild 的最终归属放在同一张表里。它记录的是当前代码边界；真机和发行状态仍以 `docs/requirements.json` 与 `.checks/verification/` 收据为准。
+这份文件把 master 中既有能力、上游调研和 clean-rebuild 的最终归属放在同一张表里。**最终目标以 [FINAL-VILOX-ARCHITECTURE.md](FINAL-VILOX-ARCHITECTURE.md) 为准**；本表区分现有实现和目标归属，不能把旧包已删除理解成设备能力不再提供。真机和发行状态仍以 `docs/requirements.json` 与 `.checks/verification/` 收据为准。
 
 ## 旧 Vilox 能力到新边界
 
 | 来源能力 | 最终归属 | 当前实现 | 处理决定 |
 |---|---|---|---|
-| ViloxWright `test` / Flow / data / fixture | `@vilox/wright`（Worker 是内部 attempt 载体） | `worker/src/index.ts`, `worker/src/runner.ts` | 唯一公共作者包；不再建立第二个公共作者 API |
-| Wright Locator / auto-wait / expect | `@vilox/wright` observation facade | `worker/src/index.ts`, `engine/internal/orchestrator/ops.go` | 等待只发生在观察层；原生输入仍以 inputId 单次准入 |
+| ViloxWright `test` / Flow / data / fixture | `@vilox/wright`（Worker 是内部 attempt 载体） | `worker/src/index.ts`, `worker/src/runner.ts` | 测试作者包；目标复用独立 Device/Network SDK，基础操作不依赖它 |
+| Wright Locator / auto-wait / expect | Go Device actionability + SDK Locator 门面 | `worker/src/index.ts`, `engine/internal/orchestrator/ops.go` | 当前等待分布在 TS/Go；目标统一迁至 Go Device，SDK 不再另有等待 owner；输入仍以 inputId 单次准入 |
 | 原生复合定位、属性和正则 | Engine canonical Selector + Wright AST | `engine/internal/authority/selector.go`, `worker/src/selector.ts` | Go RE2 是唯一匹配器；JS 不解释原生查询；未知事实不变成未找到 |
 | OCR / Screen 文本定位 | Engine 本地 Apple Vision + Wright Screen | `engine/internal/screentext/`, `engine/internal/orchestrator/screentext.go`, `worker/src/screen.ts` | 只读取实际 masked 截图；同帧条件、图像哈希、行框与证据绑定；非 macOS 明确不可用 |
 | 跨页结构数据采集 | Wright collect，输入仍由 Engine 准入 | `worker/src/collect.ts`, `worker/src/index.ts` | 必须证明起止边界、稳定键及连续顺序重叠；限页、冲突或未知操作保留 partial，不能当全量 |
 | Wright Agent / exploration / replay | Engine exploration + Worker op bridge | `engine/internal/orchestrator/explore.go`, `engine/internal/orchestrator/ops.go` | Planner 只能提出 intent；Engine 负责预算、准入、设备租约和 verdict |
 | Wright report / evidence / verdict | Engine sealed report + Desktop view | `engine/internal/evidence/`, `engine/internal/orchestrator/results.go`, `desktop/src/features/Runs.tsx` | 业务结论不能由模型自述产生 |
-| `@vilox/device` lease / observation / native input | Go Authority + platform Providers | `engine/internal/authority/`, `engine/internal/providers/` | 设备权威不下沉到 Worker；不保留第二份 lease/input journal |
+| 独立 Device SDK / lease / observation / native input | Go Device（Authority + platform Providers） | `engine/internal/authority/`, `engine/internal/providers/` | 独立薄 SDK 尚未拆出；设备权威不下沉到 Worker/SDK，不保留第二份 lease/input journal |
 | Android driver / WebView / wireless | Android Provider + `device/android` | `engine/internal/providers/android/`, `device/android/` | 官方 adb/UiAutomation 适配；无线身份必须重新核对 |
 | iOS XCTest/WDA execution | iOS Provider + `device/ios` | `engine/internal/providers/ios/`, `device/ios/` | 官方 Xcode/devicectl 优先；不依赖独立状态 App 心跳 |
 | Harmony driver / UiTest | Harmony Provider + `device/harmony` | `engine/internal/providers/harmony/`, `device/harmony/` | 官方 UiTest HAP；不复用来源不明 agent.so |
 | Bilibili profile / placement / fixture / PB patch | Project-owned fixture/profile assets | `fixtures/cases/`, `fixtures/proto/`, `docs/research/` | 通用 Engine 不内置业务；搜索样例通过 Mock scope + network obligation 接入 |
+
+## 本轮目标边界与现状差距
+
+- `@vilox/device`、`@vilox/network` 为独立薄公共 SDK；`@vilox/wright` 为可选测试作者层。私有生成客户端不独立发布产品包。当前只有 Wright，两个 SDK、Go 统一等待与独立基础运行域都尚未完成。
+- NetworkSession/端点为主、device route 可选；当前 `network.open` 仍强制 deviceId。共享不可变 Mock 与独立/显式共享运行状态是目标，不能把现有规则哈希当作有状态 Mock 已实现。
+- 完整 Studio 默认一个 Go 运行时；独立 SDK 可 attach 或显式自有子进程，不以 SDK 包数决定服务数量。自动拉起、空闲退出、跨状态库设备/路由 owner 与恢复、browser principal 均需实际实施。
+- Studio/CLI/MCP 不经 Wright；MCP 手工设备/网络权限缺口要正式修正，不通过旧 alias 或任意 RPC 透传兼容。
 
 ## 调研来源到设计决策
 

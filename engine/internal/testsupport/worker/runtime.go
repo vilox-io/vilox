@@ -44,7 +44,7 @@ func Write(t testing.TB, sdk, bootstrap string) string {
 		t.Fatal(err)
 	}
 	contents := map[string][]byte{
-		"package.json":   []byte(`{"name":"@vilox/wright","version":"1.9.0","type":"module","dependencies":{}}`),
+		"package.json":   []byte(`{"name":"@vilox/wright","version":"0.0.1","type":"module","dependencies":{}}`),
 		"dist/index.js":  []byte(sdk),
 		"dist/runner.js": []byte(bootstrap),
 	}
@@ -62,7 +62,7 @@ func Write(t testing.TB, sdk, bootstrap string) string {
 	sort.Slice(sdkFiles, func(i, j int) bool { return sdkFiles[i].Path < sdkFiles[j].Path })
 	sort.Slice(bootstrapFiles, func(i, j int) bool { return bootstrapFiles[i].Path < bootstrapFiles[j].Path })
 	manifest, err := json.Marshal(map[string]any{
-		"format": "vilox-runtime-v1", "version": "1.9.0", "protocolVersion": "1.0.0",
+		"format": "vilox-runtime-v1", "version": "0.0.1", "protocolVersion": "1.0.0",
 		"sdkHash": filesHash(sdkFiles), "bootstrapFilesHash": filesHash(bootstrapFiles),
 		"sdkFiles": sdkFiles, "bootstrapFiles": bootstrapFiles,
 	})

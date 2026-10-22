@@ -95,7 +95,7 @@ runtime manifest. Generated notice resources are excluded from source identity.
 
 Studio is emitted at
 `desktop/src-tauri/target/debug/bundle/macos/Vilox Studio.app`; its local candidate
-DMG is `dist/Vilox-1.9.0-macos-arm64-candidate.dmg`. These commands neither install
+DMG is `dist/Vilox-0.0.1-macos-arm64-candidate.dmg`. These commands neither install
 an App/LaunchAgent nor start or stop an Engine, sign for Developer ID, notarize,
 or mutate development accounts. iOS/Harmony source templates are material,
 not evidence of signed physical-device qualification. A source change requires a

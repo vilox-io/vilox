@@ -1,0 +1,254 @@
+{
+  "checkedAt": "2026-10-22T07:16:46.729361+00:00",
+  "scope": "Selected upstream source and current producer-consumer chains; HEAD metadata for 12 repositories does not imply 12 full repository audits or runtime validation.",
+  "baseline": {
+    "branch": "main",
+    "head": "47946cacdb0947d398cb0ee8cbd2ec7d450cd236",
+    "preexistingDirtyEntries": 40
+  },
+  "repositories": [
+    {
+      "repository": "callstack/agent-device",
+      "sha": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+      "commitDate": "2026-10-22T03:12:19Z",
+      "subject": "Prepare shared resource ownership and selection for #3325 (#3887)"
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "sha": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "commitDate": "2026-10-19T08:28:30Z",
+      "subject": "Merge pull request #4 from OpenMinis/fix/auth-hardening"
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "sha": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "commitDate": "2026-10-19T08:13:44Z",
+      "subject": "docs: list apps clear and io pinch as shipped in the roadmap (#532)"
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "sha": "c659f8ee34873a832adea7daca9c69172d887e70",
+      "commitDate": "2026-10-18T18:48:04Z",
+      "subject": "fix: only offer get_more_tools when no other tool fits a mobile task (#519)"
+    },
+    {
+      "repository": "mobile-next/mobilewright",
+      "sha": "9f5db7b0a9a84b505b493d96c1d7d84fd0da1d3d",
+      "commitDate": "2026-10-18T13:56:21Z",
+      "subject": "feat: detect jetpack compose material3 alert dialogs (#423)"
+    },
+    {
+      "repository": "appium/appium",
+      "sha": "353e9b11e387ad9ebc3fb7d5b37d9ad84d840c63",
+      "commitDate": "2026-10-22T06:33:02Z",
+      "subject": "docs(appium): Update documentation translations (#23065)"
+    },
+    {
+      "repository": "mobile-dev-inc/Maestro",
+      "sha": "028c18b9ce7441c117f161da4dfe8007e46fa61d",
+      "commitDate": "2026-10-16T12:05:12Z",
+      "subject": "fix(orchestra): stop assertScreenshot from crashing workspace validation (#3690)"
+    },
+    {
+      "repository": "openatx/uiautomator2",
+      "sha": "bad641e7a8614836833f11ee9a4e07fec1c151c3",
+      "commitDate": "2026-10-18T13:00:54Z",
+      "subject": "fix: let u2cli HTTP requests outlast operation timeouts (#1199)"
+    },
+    {
+      "repository": "mitmproxy/mitmproxy",
+      "sha": "f6c166c1e69638f55090bd59da27714c47edba1b",
+      "commitDate": "2026-10-22T02:20:37Z",
+      "subject": "reopen main for development"
+    },
+    {
+      "repository": "lqqyt2423/go-mitmproxy",
+      "sha": "6efdf1b0d17258e5f437e04632676e16d4adaf84",
+      "commitDate": "2026-10-15T03:40:01Z",
+      "subject": "upgrade version"
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "sha": "301856138c6edeb2ae692bfab85b279ace520e59",
+      "commitDate": "2026-10-14T19:22:22Z",
+      "subject": "Merge pull request #492 from droidrun/develop"
+    },
+    {
+      "repository": "bluechips-zhao/DITING",
+      "sha": "f12b9c956005605ce2203c3dbe3670897d13d8c4",
+      "commitDate": "2026-10-16T16:41:10Z",
+      "subject": "release: publish DITING 2.5.0 Docker deployment"
+    }
+  ],
+  "evidenceManifests": [
+    "docs/research/CLI-MCP-SDK-CONSISTENCY.sources.json",
+    "docs/research/CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+    ".checks/runtime-boundaries-20261021/source-review-manifest.json",
+    ".checks/mobile-next-architecture-20261021/source-review-manifest.json",
+    ".checks/daemon-lifecycle-20261021/sources.json"
+  ],
+  "sourceSnapshotSHA256": {
+    "engine/cmd/viloxd/main.go": "fc9a1252023e14ebddeeae5df68be4b4b56c5be4ef319dc59f41fe33a92e2a5c",
+    "engine/cmd/vilox/main.go": "6de16d7b9f3c61106dba9f5cea8d9924a96544a0b7bb730f22674e4f0684ea26",
+    "contracts/schema.json": "cfffe7153e922e64355fa80190e756a9f8322ffbe9918cf0e7bb1bd3c844967d",
+    "worker/src/index.ts": "687fb3a9324322705cbc27bcc28af98f1a1164ee7a563ff932af0b28f53a9d0e",
+    "worker/src/engine-port.ts": "c9207f0e605588ab21a5c873a937df820a7c4a1cb3859706aad9aba461bca610",
+    "worker/package.json": "827722b19e4c3972b8cbfe707a80a0a94a50c97bc69979747b7fc8edb0b98ea6",
+    "desktop/src/bridge.ts": "8c7f9dc1252025fddc7d032db148473e23b449418e991f92e5a1ed1344b51925",
+    "desktop/src-tauri/src/main.rs": "6361bed8746b0a8811852e379c5d0c86988c7d5d550a267d93c980e36f6ba382",
+    "engine/internal/webui/server.go": "c62d07e7d8b08d8bef650963d3bfcad11955ba5eeebd925817b747a647fe94be",
+    "engine/internal/netplane/netplane.go": "486af35c81608992110de42dbb968e3275c020cb55c01718b6c19e808f1e9bf2"
+  },
+  "pi": {
+    "alias": "opus-5.5-xhigh",
+    "provider": "b-cc",
+    "model": "claude-opus-5-5",
+    "effort": "xhigh",
+    "tools": [
+      "read",
+      "grep",
+      "find",
+      "ls"
+    ],
+    "role": "planner/reviewer",
+    "nativeMCP": false,
+    "note": "Actual outbound model and effort audited in each round; no claim about provider internal reasoning."
+  },
+  "discussionRounds": [
+    {
+      "round": 1,
+      "role": "planner",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "status": "completed_pending_review",
+      "durationSeconds": 262.78,
+      "toolCalls": 74,
+      "readPaths": [
+        ".checks/architecture-dialog-20261022/user-requirements.md",
+        ".checks/daemon-lifecycle-20261021/callstack__agent-device__packages__daemon__src__sessions__server__daemon-idle-reap.ts",
+        ".checks/daemon-lifecycle-20261021/mobile-next__mobilecli__daemon__ensure.go",
+        ".checks/mobile-next-architecture-20261021/sources/mobile-next__mobilewright/packages/mobilewright-core/package.json",
+        ".checks/runtime-boundaries-20261021/sources",
+        "contracts/schema.json",
+        "desktop/src-tauri/src/engine_start.rs",
+        "desktop/src-tauri/src/main.rs",
+        "docs/FINAL-VILOX-ARCHITECTURE.md",
+        "docs/research/CLI-MCP-SDK-CONSISTENCY.md",
+        "engine/cmd/vilox/main.go",
+        "engine/cmd/viloxd/main.go",
+        "engine/internal/authority/observe.go",
+        "engine/internal/authz/delegate.go",
+        "engine/internal/netplane/netplane.go",
+        "engine/internal/orchestrator/attempt_execution.go",
+        "engine/internal/orchestrator/context.go",
+        "engine/internal/webui/server.go",
+        "engine/internal/workersup/supervisor.go",
+        "worker/package.json",
+        "worker/src/engine-port.ts"
+      ],
+      "toolErrors": 1,
+      "reportSHA256": "4667ae0a7ecf08f0380a3cc44b179ed820cd22f82a77ddf027eef628ec259d3e"
+    },
+    {
+      "round": 2,
+      "role": "planner",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "status": "completed_pending_review",
+      "durationSeconds": 241.94,
+      "toolCalls": 33,
+      "readPaths": [
+        "engine/cmd/viloxd/main.go",
+        "engine/internal/authz/authz.go",
+        "engine/internal/authz/delegate.go",
+        "engine/internal/netplane/netplane.go",
+        "engine/internal/orchestrator/accepted_baseline.go",
+        "engine/internal/orchestrator/context.go",
+        "engine/internal/orchestrator/draft.go",
+        "engine/internal/orchestrator/run_plan.go",
+        "engine/internal/store/lock_unix.go",
+        "engine/internal/workersup/supervisor.go",
+        "round1-report.md",
+        "user-requirements.md",
+        "worker/src/index.ts"
+      ],
+      "toolErrors": 2,
+      "reportSHA256": "e5fdf9863e7ae49ca047002f527614e5d36cfdb022e708d632dd286078d8a738"
+    },
+    {
+      "round": 3,
+      "role": "planner",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "status": "completed_pending_review",
+      "durationSeconds": 217.8,
+      "toolCalls": 20,
+      "readPaths": [
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/final-draft.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/round1-report.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/round2-report.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/user-requirements.md",
+        "desktop/package.json",
+        "engine/go.mod",
+        "engine/internal/api/server.go",
+        "engine/internal/authority/authority.go",
+        "engine/internal/authz/authz.go",
+        "engine/internal/authz/delegate.go",
+        "worker/package.json"
+      ],
+      "toolErrors": 0,
+      "reportSHA256": "27d774fb4c20ccf0b4cdc6ea414952d8972d0f822aa7c68f21bafdd3efa66743"
+    },
+    {
+      "round": 4,
+      "role": "reviewer",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "status": "completed_pending_review",
+      "reviewVerdict": "changes_requested",
+      "durationSeconds": 208.81,
+      "toolCalls": 21,
+      "readPaths": [
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/candidate-doc-hashes.json",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/round1-report.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/round2-report.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/round3-report.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/user-requirements.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/ARCHITECTURE.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/CAPABILITY-MAPPING.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/EXECUTION-CONTRACTS.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/FINAL-VILOX-ARCHITECTURE.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/research/ARCHITECTURE-REVIEW-20261022.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/research/ARCHITECTURE-REVIEW-20261022.sources.json",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/engine/internal/api/server.go",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/engine/internal/api/snapshot.go"
+      ],
+      "toolErrors": 0,
+      "reportSHA256": "b4e65bb591163c04affcaeaeda9ff86047f4400e53cbbfba78060fa3941513df"
+    },
+    {
+      "round": 5,
+      "role": "reviewer",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "status": "completed_pending_review",
+      "reviewVerdict": "pass",
+      "durationSeconds": 62.28,
+      "toolCalls": 14,
+      "readPaths": [
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/candidate-doc-v2-hashes.json",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/parent-review-notes.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/round4-report.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/user-requirements.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/ARCHITECTURE.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/CAPABILITY-MAPPING.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/EXECUTION-CONTRACTS.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/FINAL-VILOX-ARCHITECTURE.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/research/ARCHITECTURE-REVIEW-20261022.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/engine/internal/netplane/netplane.go"
+      ],
+      "toolErrors": 0,
+      "reportSHA256": "2558cbec97313ebc5a6104627ce96bc205a3b048489419a795f1087a1886731c"
+    }
+  ]
+}

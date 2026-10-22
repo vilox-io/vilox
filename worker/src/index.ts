@@ -29,7 +29,7 @@ export * from "./engine-port.js";
 export * from "./planning.js";
 export * from "./replay.js";
 export * from "./reporting.js";
-export const VERSION = "1.0.0";
+export const VERSION = "0.0.1";
 export type Source = "ui" | "network" | "visual" | "backend" | "value";
 export interface SecretRef {
   readonly $secret: string;

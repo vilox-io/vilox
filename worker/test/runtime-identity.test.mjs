@@ -11,7 +11,7 @@ async function put(root,path,value) {await mkdir(dirname(join(root,path)),{recur
 async function publish(root) {const manifest=await createRuntimeManifest(root,'1.0.0');await put(root,'dist/runtime.json',manifest);return manifest;}
 async function fixture(t) {
  const root=await mkdtemp(join(tmpdir(),'vilox-runtime-identity-'));t.after(()=>rm(root,{recursive:true,force:true}));
- await put(root,'package.json',{name:'@vilox/wright',version:'1.9.0',type:'module',exports:{'.':'./dist/index.js'},dependencies:{alpha:'1'},optionalDependencies:{optional:'1',absent:'1'},devDependencies:{developer:'1'}});
+ await put(root,'package.json',{name:'@vilox/wright',version:'0.0.1',type:'module',exports:{'.':'./dist/index.js'},dependencies:{alpha:'1'},optionalDependencies:{optional:'1',absent:'1'},devDependencies:{developer:'1'}});
  for(const [path,body] of Object.entries({'dist/index.js':'export const test=()=>{};','dist/agent.js':'export const agent=1;','dist/generated/schema.json':'{"const":1}','dist/runner.js':'console.log("runner");'}))await put(root,path,body);
  await put(root,'node_modules/alpha/package.json',{name:'alpha',version:'1',dependencies:{beta:'1'},peerDependencies:{peer:'1',absentPeer:'1'},peerDependenciesMeta:{absentPeer:{optional:true}}});
  await put(root,'node_modules/alpha/index.js','export const alpha=1;');
