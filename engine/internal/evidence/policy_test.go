@@ -12,9 +12,6 @@ import (
 	"image/color"
 	"image/png"
 	"io"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +24,7 @@ func policyStore(t *testing.T) (*Store, contracts.Workspace, *privacy.MemoryKeys
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	w := contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"fake": "dev.vilox.fixture"}, Policy: map[string]any{"modelEgress": "masked-only"}, Privacy: map[string]any{}}
+	w := contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{"modelEgress": "masked-only"}, Privacy: map[string]any{}}
 	if err = db.Put(context.Background(), "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +50,7 @@ func policyCapture(t *testing.T, ev *Store) *privacy.Capture {
 	var raw bytes.Buffer
 	_ = png.Encode(&raw, img)
 	tree := []contracts.UINode{{NodeID: "1", ID: "label", Text: "ordinary visible label", Bounds: []int64{2, 2, 12, 12}, Children: []contracts.UINode{}}}
-	capture, err := pc.MaskCapture(tree, tree, raw.Bytes(), true, "fake", "dev.vilox.fixture", "1")
+	capture, err := pc.MaskCapture(tree, tree, raw.Bytes(), true, "android", "dev.vilox.fixture", "1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +65,7 @@ func TestCapturePolicyChangesCannotPersistOrReauthorizeOldPixels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = ev.Read(ctx, shot.EvidenceID, "w", "viewer", false); err != nil {
+	if _, _, err = readTest(t, ev, ctx, shot.EvidenceID, "w", "viewer", false); err != nil {
 		t.Fatal(err)
 	}
 	w.Privacy["sensitiveSelectors"] = []any{map[string]any{"id": "label"}}
@@ -78,14 +75,14 @@ func TestCapturePolicyChangesCannotPersistOrReauthorizeOldPixels(t *testing.T) {
 	if _, err = ev.PutCaptured(ctx, "w", "tree", capture); err == nil {
 		t.Fatal("capture was persisted under a different masking policy")
 	}
-	if _, _, err = ev.Read(ctx, shot.EvidenceID, "w", "viewer", false); err == nil {
+	if _, _, err = readTest(t, ev, ctx, shot.EvidenceID, "w", "viewer", false); err == nil {
 		t.Fatal("old pixels bypassed changed masking policy")
 	}
 	pc, err := ev.PrivacyContext(ctx, "w")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = ev.ReadModel(ctx, shot.EvidenceID, "w", pc); err == nil {
+	if _, _, err = readModelTest(t, ev, ctx, shot.EvidenceID, "w", pc); err == nil {
 		t.Fatal("old screenshot kept permanent model permission")
 	}
 	fresh := policyCapture(t, ev)
@@ -142,34 +139,29 @@ func TestEvidenceRevisionGuardRejectsPolicyRaceAtomically(t *testing.T) {
 	if err := ev.DB.DispatchError(); err != nil {
 		t.Fatal("legitimate privacy conflict poisoned host", err)
 	}
-	objects, err := filepath.Glob(filepath.Join(ev.DB.Root, "objects", "*", "*"))
-	if err != nil || len(objects) != 0 {
-		t.Fatal("failed policy commit left a new unreferenced object", len(objects), err)
+	var objects int
+	if err := ev.DB.DB.QueryRowContext(ctx, "SELECT count(*) FROM evidence_objects").Scan(&objects); err != nil || objects != 0 {
+		t.Fatal("failed policy stage left an object", objects, err)
 	}
 }
 
-func TestLegacyTextReadAndExportLoadLatestSecretsWithoutWarmup(t *testing.T) {
+func TestIndexedTextReadAndExportLoadLatestSecretsWithoutWarmup(t *testing.T) {
 	ctx := context.Background()
 	ev, w, keys := policyStore(t)
 	secret := `new-persisted-token-2394"\value`
+	data := []byte("prefix " + secret + " suffix")
+	item, err := ev.Put(ctx, "w", "author_note", data, false, "masked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := item.Hash
 	_ = keys.Set("secret/token", []byte(secret))
 	w.Policy["secretRefs"] = []any{"keychain:vilox/token"}
 	if err := ev.DB.Put(ctx, "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}
-	// This object represents text indexed by the old host before the boundary
-	// fix. The current read returns a derived view; original indexed facts stay.
-	data := []byte("prefix " + secret + " suffix")
-	hash := privacy.Hash(data)
-	dir := filepath.Join(ev.DB.Root, "objects", hash[:2])
-	_ = os.MkdirAll(dir, 0700)
-	_ = os.WriteFile(filepath.Join(dir, hash), data, 0600)
-	item := contracts.EvidenceItem{EvidenceID: "ev_legacy", WorkspaceID: "w", Kind: "tree", Hash: hash, Size: strconv.Itoa(len(data)), Availability: "available", Mask: "masked", ModelAllowed: true}
-	if err := ev.DB.Put(ctx, "evidence", item.EvidenceID, "w", item); err != nil {
-		t.Fatal(err)
-	}
 	ev.Privacy = privacy.New(keys)
-	view, derived, err := ev.Read(ctx, item.EvidenceID, "w", "viewer", false)
+	view, derived, err := readTest(t, ev, ctx, item.EvidenceID, "w", "viewer", false)
 	if err != nil || bytes.Contains(view, []byte(secret)) || derived.Hash != privacy.Hash(view) {
 		t.Fatal("fresh secret not applied at read boundary", err)
 	}
@@ -182,18 +174,19 @@ func TestLegacyTextReadAndExportLoadLatestSecretsWithoutWarmup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = ev.ReadModel(ctx, item.EvidenceID, "w", pc); err == nil {
+	if _, _, err = readModelTest(t, ev, ctx, item.EvidenceID, "w", pc); err == nil {
 		t.Fatal("legacy ModelAllowed boolean authorized missing capture proof")
 	}
-	archive, err := ev.Export(ctx, "w", "run", "viewer", "share", map[string]any{"evidence": []string{item.EvidenceID}, "note": secret}, "")
+	archive, err := ev.ExportDownload(ctx, "w", "run", "viewer", "share", map[string]any{"evidence": []string{item.EvidenceID}, "note": secret}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	z, err := zip.OpenReader(archive)
+	archiveBody := archiveBytesTest(t, ev, ctx, "w", "viewer", archive)
+	z, err := zip.NewReader(bytes.NewReader(archiveBody), int64(len(archiveBody)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer z.Close()
+	t.Cleanup(func() { _ = ev.CloseArchive(ctx, "w", "viewer", archive.ArchiveID) })
 	for _, file := range z.File {
 		r, err := file.Open()
 		if err != nil {
@@ -234,7 +227,7 @@ func TestModelPolicyProofDeniesChangedAppAllowlistAndForbiddenSelectors(t *testi
 			case "forbidden app":
 				w.Policy["forbiddenModelApps"] = []string{"dev.vilox.fixture"}
 			case "allowed app":
-				w.Apps["fake"] = "dev.vilox.other"
+				w.Apps["android"] = "dev.vilox.other"
 			case "forbidden selector":
 				w.Privacy["forbiddenModelSelectors"] = []any{map[string]any{"id": "label"}}
 			}
@@ -245,7 +238,7 @@ func TestModelPolicyProofDeniesChangedAppAllowlistAndForbiddenSelectors(t *testi
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err = ev.ReadModel(ctx, item.EvidenceID, "w", pc); err == nil {
+			if _, _, err = readModelTest(t, ev, ctx, item.EvidenceID, "w", pc); err == nil {
 				t.Fatal("current policy change did not revoke old proof")
 			}
 		})
@@ -261,7 +254,7 @@ func TestCurrentHeaderPolicyRedactsLegacyFlowMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _, err := ev.Read(ctx, item.EvidenceID, "w", "viewer", false)
+	data, _, err := readTest(t, ev, ctx, item.EvidenceID, "w", "viewer", false)
 	if err != nil || strings.Contains(string(data), "fake-private-9841") {
 		t.Fatal("workspace header bypassed evidence persistence", err)
 	}

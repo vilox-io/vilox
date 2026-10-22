@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "dev.vilox.fixture",
+    "bundleName": "dev.vilox.demo",
     "vendor": "Vilox",
     "versionCode": 1900000,
     "versionName": "1.9.0",

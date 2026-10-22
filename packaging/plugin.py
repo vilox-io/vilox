@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Build, verify and explicitly install the self-contained local Codex plugin.
 
-No command starts/stops a Host, edits old Vilox state or rewrites Codex caches.
+No command starts/stops an Engine, edits old Vilox state or rewrites Codex caches.
 The service-plan command writes a reviewable LaunchAgent to the selected output.
 """
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import argparse
 import datetime
 import hashlib
@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 import zipfile
 from plugin_licenses import supplement_license
+from local_signing import sign_binaries
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location('vilox_sources', ROOT / 'scripts/source-manifest.py')
@@ -29,7 +30,8 @@ IGNORED = shutil.ignore_patterns('node_modules', 'dist', 'build', 'target', '.gr
                                 'local.properties', 'DerivedData', '*.xcuserstate')
 REQUIRED = ('bin/viloxd', 'bin/vilox', 'node/bin/node', 'worker/dist/runner.js',
             'worker/dist/index.js', 'worker/dist/runtime.json', 'native/vilox-device.apk',
-            'native/vilox-fixture.apk', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
+            'native/vilox-demo.apk', 'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
+PLUGIN_DYNAMIC_FILES = frozenset({'.mcp.json', '.codex-plugin/installation.json'})
 
 
 def digest(path):
@@ -42,8 +44,71 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
 
 
+def read_json(path):
+    def unique_object(pairs):
+        value = {}
+        for key, item in pairs:
+            if key in value:
+                raise SystemExit('Duplicate JSON key in plugin material')
+            value[key] = item
+        return value
+    return json.loads(path.read_text(), object_pairs_hook=unique_object)
+
+
 def run(command, **kwargs):
     subprocess.run([str(item) for item in command], check=True, **kwargs)
+
+
+def plugin_inventory(plugin):
+    """Hash plugin material without following aliases or including mutable routing."""
+    if plugin.is_symlink() or not plugin.is_dir():
+        raise SystemExit('Plugin root must be a real directory')
+    files = {}
+
+    def visit(directory, record=True):
+        for path in sorted(directory.iterdir()):
+            name = path.relative_to(plugin).as_posix()
+            if path.is_symlink():
+                raise SystemExit('Plugin material contains a symlink: ' + name)
+            if name == 'runtime':
+                if not path.is_dir():
+                    raise SystemExit('Plugin runtime must be a real directory')
+                # Runtime bytes have their own inventory. Still reject aliases
+                # anywhere below the plugin root instead of hiding them here.
+                visit(path, record=False)
+            elif name in PLUGIN_DYNAMIC_FILES:
+                if not path.is_file():
+                    raise SystemExit('Plugin routing configuration must be a regular file: ' + name)
+            elif path.is_dir():
+                visit(path, record)
+            elif path.is_file():
+                if record:
+                    files[name] = {'sha256': digest(path), 'size': path.stat().st_size}
+            else:
+                raise SystemExit('Plugin material contains a non-regular file: ' + name)
+
+    visit(plugin)
+    return files
+
+
+def verify_plugin_files(plugin, manifest):
+    expected = manifest.get('pluginFiles') if isinstance(manifest, dict) else None
+    if not isinstance(expected, dict) or not 0 < len(expected) <= 25000:
+        raise SystemExit('Invalid plugin file inventory')
+    for name, entry in expected.items():
+        if not isinstance(name, str):
+            raise SystemExit('Invalid plugin payload path type')
+        relative = PurePosixPath(name)
+        if not relative.parts or relative.is_absolute() or '..' in relative.parts or relative.as_posix() != name or '\\' in name or '\x00' in name or relative.parts[0] == 'runtime' or name in PLUGIN_DYNAMIC_FILES:
+            raise SystemExit('Invalid plugin payload entry: ' + name)
+        if not isinstance(entry, dict) or set(entry) != {'sha256', 'size'} or type(entry['size']) is not int or entry['size'] < 0 or not isinstance(entry['sha256'], str) or not re.fullmatch(r'[a-f0-9]{64}', entry['sha256']):
+            raise SystemExit('Invalid plugin payload metadata: ' + name)
+    observed = plugin_inventory(plugin)
+    if set(observed) != set(expected):
+        raise SystemExit('Plugin contains missing or unlisted payload files')
+    for name, entry in expected.items():
+        if entry != observed[name]:
+            raise SystemExit('Plugin payload hash/size mismatch: ' + name)
 
 
 def inventory(runtime, host_source):
@@ -112,23 +177,25 @@ def inventory(runtime, host_source):
     (compliance / 'NOTICE.txt').write_text((ROOT / 'NOTICE').read_text() + '\nSee sbom.json and licenses/ for the actual plugin runtime dependencies.\n')
 
 
-def build(output):
+def build(output, sign_identity=None):
     output = output.resolve()
     if output.exists():
         raise SystemExit('Refusing to overwrite an earlier build/evidence directory: ' + str(output))
     output.mkdir(parents=True)
     before = SOURCES.manifest()
     write_json(output / 'source-before.json', before)
+    run(['python3', ROOT / 'contracts/generate.py', '--check'], cwd=ROOT)
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     work = output / 'build'
     work.mkdir()
     plugin.mkdir()
     for name in ['.codex-plugin', 'skills']:
-        shutil.copytree(ROOT / name, plugin / name, ignore=IGNORED)
+        shutil.copytree(ROOT / name, plugin / name, ignore=IGNORED, symlinks=True)
     for name in ['.mcp.json', 'LICENSE', 'NOTICE']:
-        shutil.copy2(ROOT / name, plugin / name)
-    version = json.loads((plugin / '.codex-plugin/plugin.json').read_text())['version']
+        shutil.copy2(ROOT / name, plugin / name, follow_symlinks=False)
+    plugin_inventory(plugin)
+    version = read_json(plugin / '.codex-plugin/plugin.json')['version']
     source_hash = before['sourceTreeSha256']
     host = work / 'studio'
     shutil.copytree(ROOT / 'engine', host, ignore=IGNORED)
@@ -138,6 +205,8 @@ def build(output):
         if name == 'vilox':
             command += ['-ldflags', '-X main.buildVersion=' + version + ' -X main.buildSourceHash=' + source_hash]
         run(command + ['-o', runtime / 'bin' / name, './cmd/' + name], cwd=host)
+    if sign_identity:
+        write_json(output / 'development-signing.json', sign_binaries(runtime / 'bin', sign_identity))
     toolchain = ROOT / '.toolchains/node'
     node = toolchain / 'bin/node'
     if not node.is_file():
@@ -158,6 +227,12 @@ def build(output):
     run(npm + ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=worker, env=environment)
     run(npm + ['run', 'build'], cwd=worker, env=environment)
     run(npm + ['prune', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=worker, env=environment)
+    # Mac and browser use the identical production frontend and Engine.
+    frontend = work / 'desktop'
+    shutil.copytree(ROOT / 'desktop', frontend, ignore=IGNORED)
+    run(npm + ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=frontend, env=environment)
+    run(npm + ['run', 'build'], cwd=frontend, env=environment)
+    shutil.copytree(frontend / 'dist', runtime / 'web')
     (runtime / 'worker').mkdir()
     for name in ['dist', 'node_modules']:
         shutil.copytree(worker / name, runtime / 'worker' / name, symlinks=False)
@@ -165,11 +240,23 @@ def build(output):
         shutil.copy2(worker / name, runtime / 'worker' / name)
     for platform in ['ios', 'harmony']:
         shutil.copytree(ROOT / 'device' / platform, runtime / 'templates' / platform, ignore=IGNORED)
-    shutil.copytree(ROOT / 'fixtures/harmony', runtime / 'templates/harmony-fixture', ignore=IGNORED)
+    shutil.copytree(ROOT / 'fixtures/harmony', runtime / 'templates/harmony-demo', ignore=IGNORED)
     native = runtime / 'native'
     native.mkdir()
-    shutil.copy2(ROOT / 'device/android/app/build/outputs/apk/debug/app-debug.apk', native / 'vilox-device.apk')
-    shutil.copy2(ROOT / 'device/android/fixture/build/outputs/apk/debug/fixture-debug.apk', native / 'vilox-fixture.apk')
+    # Build both APKs from the same frozen source copy as this runtime. A package
+    # name and output hash cannot prove that a pre-existing Demo APK is current.
+    android = work / 'android'
+    shutil.copytree(ROOT / 'device/android', android, ignore=IGNORED)
+    gradle = ROOT / '.toolchains/gradle-8.13/bin/gradle'
+    if not gradle.is_file():
+        raise SystemExit('Pinned Gradle 8.13 is required to build current Android sources')
+    android_environment = dict(environment)
+    android_environment.setdefault('ANDROID_HOME', str(Path.home() / 'Android/sdk'))
+    android_command = [gradle, '-p', android, ':app:assembleDebug', ':demo:assembleDebug', '--no-daemon']
+    with (output / 'android-build.log').open('wb') as log:
+        run(android_command, env=android_environment, stdout=log, stderr=subprocess.STDOUT)
+    shutil.copy2(android / 'app/build/outputs/apk/debug/app-debug.apk', native / 'vilox-device.apk')
+    shutil.copy2(android / 'demo/build/outputs/apk/debug/demo-debug.apk', native / 'vilox-demo.apk')
     expected_android = json.loads((ROOT / 'contracts/generated/native-source-manifest.json').read_text())['android']['sourceHash']
     expected_schema = digest(ROOT / 'contracts/schema.json')
     android_proof = verify_android(native / 'vilox-device.apk', expected_android, expected_schema)
@@ -179,11 +266,14 @@ def build(output):
                          key=lambda path: tuple(int(part) for part in path.parent.name.split('.')))
     if not build_tools:
         raise SystemExit('Android aapt required to verify actual APK package identities')
-    for name, package in [('vilox-device.apk', 'dev.vilox.mobile'), ('vilox-fixture.apk', 'dev.vilox.fixture')]:
+    for name, package in [('vilox-device.apk', 'dev.vilox.mobile'), ('vilox-demo.apk', 'dev.vilox.demo')]:
         badging = subprocess.check_output([str(build_tools[-1]), 'dump', 'badging', str(native / name)], text=True)
         if not badging.startswith("package: name='" + package + "'"):
             raise SystemExit('Actual APK package identity differs: ' + name)
-    android_proof['fixtureSha256'] = digest(native / 'vilox-fixture.apk')
+    android_proof['demoSha256'] = digest(native / 'vilox-demo.apk')
+    android_proof['sourceTreeSha256'] = source_hash
+    android_proof['buildLogSha256'] = digest(output / 'android-build.log')
+    android_proof['basis'] = 'Isolated current-source Gradle build of Mobile and Demo; Mobile compiled source/schema identity also verified'
     preview = ROOT / 'third_party/scrcpy/build/scrcpy-server'
     provenance = json.loads((ROOT / 'third_party/scrcpy/artifact.json').read_text())
     if digest(preview) != provenance['artifactSha256']:
@@ -199,17 +289,19 @@ def build(output):
                'sourceTreeSha256': source_hash, 'sourceStable': stable,
                'sourceAfterSha256': after['sourceTreeSha256'], 'development': True,
                'nodeVersion': node_version, 'androidBuildProof': android_proof,
-               'missing': [], 'files': files})
+               'missing': [], 'files': files, 'pluginFiles': plugin_inventory(plugin)})
     configure_entry(plugin, runtime)
     receipt = {'status': 'built' if stable else 'source_changed_rebuild_required',
                'plugin': str(plugin), 'version': version, 'sourceTreeSha256': source_hash,
                'sourceAfterSha256': after['sourceTreeSha256'], 'sourceStable': stable,
-               'nativeQualificationAccepted': False, 'productionSigned': False}
-    write_json(output / 'build-receipt.json', receipt)
-    print(json.dumps(receipt))
+               'nativeQualificationAccepted': False, 'productionSigned': False,
+               'developmentSigningPerformed': bool(sign_identity)}
     if not stable:
+        write_json(output / 'build-receipt.json', receipt)
         raise SystemExit(3)
     verify(plugin)
+    write_json(output / 'build-receipt.json', receipt)
+    print(json.dumps(receipt))
 
 
 def configure_entry(plugin, runtime):
@@ -238,8 +330,10 @@ def verify_runtime(runtime, manifest):
         if path.stat().st_size != entry['size'] or digest(path) != entry['sha256']:
             raise SystemExit('Payload hash/size mismatch: ' + name)
     proof = manifest.get('androidBuildProof', {})
+    if proof.get('sourceTreeSha256') != manifest.get('sourceTreeSha256'):
+        raise SystemExit('Android Mobile/Demo build proof does not match runtime source')
     verify_android(runtime / 'native/vilox-device.apk', proof.get('sourceHash', ''), proof.get('schemaHash', ''))
-    if proof.get('apkSha256') != digest(runtime / 'native/vilox-device.apk') or proof.get('fixtureSha256') != digest(runtime / 'native/vilox-fixture.apk'):
+    if proof.get('apkSha256') != digest(runtime / 'native/vilox-device.apk') or proof.get('demoSha256') != digest(runtime / 'native/vilox-demo.apk'):
         raise SystemExit('Android build proof differs')
 
 
@@ -258,9 +352,12 @@ def verify_android(apk, source_hash, schema_hash):
 
 
 def verify(plugin):
+    if plugin.is_symlink() or (plugin / 'runtime').is_symlink():
+        raise SystemExit('Plugin root/runtime must not be a symlink')
     plugin = plugin.resolve()
-    manifest = json.loads((plugin / 'runtime/manifest.json').read_text())
-    metadata = json.loads((plugin / '.codex-plugin/plugin.json').read_text())
+    manifest = read_json(plugin / 'runtime/manifest.json')
+    verify_plugin_files(plugin, manifest)
+    metadata = read_json(plugin / '.codex-plugin/plugin.json')
     if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', manifest.get('version', '')) or not re.fullmatch(r'[a-f0-9]{64}', manifest.get('sourceTreeSha256', '')):
         raise SystemExit('Invalid immutable runtime identity')
     if not manifest.get('sourceStable') or manifest.get('sourceTreeSha256') != manifest.get('sourceAfterSha256'):
@@ -269,13 +366,15 @@ def verify(plugin):
         raise SystemExit('Plugin/runtime metadata mismatch')
     bundled_runtime = plugin / 'runtime'
     verify_runtime(bundled_runtime, manifest)
-    installation = json.loads((plugin / '.codex-plugin/installation.json').read_text())
+    installation = read_json(plugin / '.codex-plugin/installation.json')
+    if not isinstance(installation, dict) or set(installation) != {'runtime', 'manifestSha256'} or not isinstance(installation['runtime'], str) or not isinstance(installation['manifestSha256'], str):
+        raise SystemExit('Invalid plugin runtime routing configuration')
     runtime = Path(installation['runtime'])
-    if not runtime.is_absolute() or digest(runtime / 'manifest.json') != installation['manifestSha256'] or digest(runtime / 'manifest.json') != digest(bundled_runtime / 'manifest.json'):
+    if not runtime.is_absolute() or runtime != runtime.resolve() or digest(runtime / 'manifest.json') != installation['manifestSha256'] or digest(runtime / 'manifest.json') != digest(bundled_runtime / 'manifest.json'):
         raise SystemExit('Installed runtime identity differs from its bundled copy')
     verify_runtime(runtime, manifest)
-    command = json.loads((plugin / '.mcp.json').read_text())['mcpServers']['vilox-rune']
-    if command != {'command': str(runtime / 'bin/vilox'), 'args': ['mcp']}:
+    command = {'command': str(runtime / 'bin/vilox'), 'args': ['mcp']}
+    if read_json(plugin / '.mcp.json') != {'mcpServers': {'vilox-rune': command}}:
         raise SystemExit('MCP command does not select its own runtime')
     identity = json.loads(subprocess.check_output([str(runtime / 'bin/vilox'), 'version'], text=True))
     if identity['version'] != manifest['version'] or identity['sourceTreeSha256'] != manifest['sourceTreeSha256']:
@@ -296,14 +395,15 @@ def verify(plugin):
         raise SystemExit('Unbound MCP exposed project tools')
     receipt = {'status': 'verified', 'plugin': str(plugin), 'version': metadata['version'],
                'sourceTreeSha256': manifest['sourceTreeSha256'], 'runtimeFiles': len(manifest['files']),
+               'pluginFiles': len(manifest['pluginFiles']),
                'mcp': command, 'bootstrapTools': sorted(tools), 'studioStarted': False}
     print(json.dumps(receipt))
     return receipt
 
 
 def install(plugin, destination, runtime_root):
-    plugin, destination = plugin.resolve(), destination.expanduser().absolute()
     verify(plugin)
+    plugin, destination = plugin.resolve(), destination.expanduser().absolute()
     if destination.is_symlink():
         raise SystemExit('Refusing to replace an unreviewed plugin source symlink')
     if destination.exists():
@@ -355,13 +455,14 @@ def install(plugin, destination, runtime_root):
 
 
 def service_plan(plugin, output):
-    plugin = plugin.resolve()
     verify(plugin)
+    plugin = plugin.resolve()
     runtime = Path(json.loads((plugin / '.codex-plugin/installation.json').read_text())['runtime'])
     state = Path.home() / 'Library/Application Support/dev.vilox.studio'
     agent = {'Label': 'dev.vilox.studio', 'ProgramArguments': [str(runtime / 'bin/viloxd'),
              '--state', str(state), '--node', str(runtime / 'node/bin/node'), '--worker',
-             str(runtime / 'worker/dist/runner.js'), '--scrcpy', str(runtime / 'native/scrcpy-server'),
+             str(runtime / 'worker/dist/runner.js'), '--web-listen', '127.0.0.1:5123',
+             '--web-assets', str(runtime / 'web'), '--scrcpy', str(runtime / 'native/scrcpy-server'),
              '--payload-manifest', str(runtime / 'manifest.json')],
              'RunAtLoad': True, 'KeepAlive': {'SuccessfulExit': False},
              'ProcessType': 'Interactive', 'Umask': 63,
@@ -415,6 +516,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
     item = sub.add_parser('build'); item.add_argument('--output', type=Path, required=True)
+    item.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
     for name in ['verify', 'install', 'install-cli', 'service-plan']:
         item = sub.add_parser(name); item.add_argument('--plugin', type=Path, required=True)
         if name == 'install':
@@ -428,7 +530,7 @@ def main():
     if args.action == 'build':
         output_existed = args.output.exists()
         try:
-            build(args.output)
+            build(args.output, args.sign_identity)
         except BaseException as error:
             # Preserve failed compilation and changed-source attempts as well
             # as successful builds; never repurpose their output directory.
@@ -441,7 +543,7 @@ def main():
             raise
     elif args.action == 'verify': verify(args.plugin)
     elif args.action == 'install': install(args.plugin, args.destination, args.runtime_root)
-    elif args.action == 'install-cli': install_cli(args.plugin.resolve(), args.destination)
+    elif args.action == 'install-cli': install_cli(args.plugin, args.destination)
     else: service_plan(args.plugin, args.output)
 
 if __name__ == '__main__':

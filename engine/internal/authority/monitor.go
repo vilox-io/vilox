@@ -12,12 +12,26 @@ import (
 // The monitor observes the actual native executor. It never installs, replays,
 // reconnects, changes the selected carrier or advances an input fence.
 func (a *Authority) Monitor(ctx context.Context) {
-	for {
+	var observers sync.WaitGroup
+	for _, observe := range []func(context.Context) error{
+		func(cycle context.Context) error { _, err := a.List(cycle, true); return err },
+		a.ProbeControls,
+	} {
+		observers.Add(1)
+		go func(observe func(context.Context) error) {
+			defer observers.Done()
+			monitorFacts(ctx, observe)
+		}(observe)
+	}
+	observers.Wait()
+}
+
+// Inventory and pinned control have independent budgets. A slow platform
+// inventory cannot consume another device's chance to prove its live control.
+func monitorFacts(ctx context.Context, observe func(context.Context) error) {
+	for ctx.Err() == nil {
 		cycle, cancel := context.WithTimeout(ctx, 7*time.Second)
-		_, inventoryErr := a.List(cycle, true)
-		if inventoryErr == nil {
-			_ = a.ProbeControls(cycle)
-		}
+		_ = observe(cycle)
 		cancel()
 		timer := time.NewTimer(2 * time.Second)
 		select {
@@ -31,6 +45,24 @@ func (a *Authority) Monitor(ctx context.Context) {
 func readyControl(d contracts.Device, basis string) contracts.DeviceControl {
 	return contracts.DeviceControl{Status: "ready", CheckedAt: store.Now(), Basis: basis, ProviderInstance: d.ProviderInstance, JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding}
 }
+
+func controlCheckedAfter(control contracts.DeviceControl, at string) bool {
+	checked, err := time.Parse(time.RFC3339Nano, control.CheckedAt)
+	boundary, boundaryErr := time.Parse(time.RFC3339Nano, at)
+	return err == nil && boundaryErr == nil && !checked.Before(boundary)
+}
+
+// Only authenticated native responses call this, with the host response time,
+// not a device clock or the time spent later retaining/masking evidence.
+func confirmControl(current *contracts.Device, observed contracts.Device, at, basis string) bool {
+	if !sameControlConnection(observed, *current) || controlCheckedAfter(current.Control, at) {
+		return false
+	}
+	current.Control = readyControl(*current, basis)
+	current.Control.CheckedAt = at
+	return true
+}
+
 func RequireControl(d contracts.Device) error {
 	if d.Control.Status != "ready" || d.Control.ProviderInstance != d.ProviderInstance || d.Control.JournalInstanceID != d.JournalInstanceID || d.Control.ControllerBinding != d.ControllerBinding {
 		return &Error{Code: "DEVICE_CONTROL_UNAVAILABLE", NotAdmitted: true, Settlement: "not_sent"}
@@ -61,7 +93,8 @@ func (a *Authority) ProbeControls(ctx context.Context) error {
 	return result
 }
 func (a *Authority) probeControl(ctx context.Context, observed contracts.Device) error {
-	next := contracts.DeviceControl{Status: "unprepared", CheckedAt: store.Now(), Basis: "native executor has not been prepared"}
+	started := store.Now()
+	next := contracts.DeviceControl{Status: "unprepared", CheckedAt: started, Basis: "native executor has not been prepared"}
 	if observed.ProviderInstance != "" && observed.JournalInstanceID != "" && observed.ControllerBinding != "" && observed.Readiness["program"].Status == "ready" {
 		bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
 		provider := a.providers[observed.Platform]
@@ -82,14 +115,25 @@ func (a *Authority) probeControl(ctx context.Context, observed contracts.Device)
 		}
 	}
 	lock := a.lane(observed.DeviceID)
-	lock.Lock()
+	if !lock.TryLock() {
+		return errDeviceFactsBusy
+	}
 	defer lock.Unlock()
 	var current contracts.Device
 	revision, err := a.Store.Get(ctx, "device", observed.DeviceID, &current)
 	if err != nil {
 		return err
 	}
-	if !sameControlIdentity(observed, current) || observed.DebugTarget != current.DebugTarget || observed.PlatformIdentityRef != current.PlatformIdentityRef || observed.BootIdentity != current.BootIdentity {
+	if !sameControlConnection(observed, current) {
+		return nil
+	}
+	boundary := next.CheckedAt
+	if next.Status != "ready" {
+		// A timed-out probe cannot disprove a native response received while
+		// it was outstanding, even if this failure is published later.
+		boundary = started
+	}
+	if controlCheckedAfter(current.Control, boundary) {
 		return nil
 	}
 	current.Control = next

@@ -33,11 +33,11 @@ tauri = load('desktop/src-tauri/tauri.conf.json')
 if tauri['identifier'] != 'dev.vilox.studio' or tauri['productName'] != 'Vilox Studio':
     errors.append('desktop product identity differs')
 for name, identity in [('device/harmony/AppScope/app.json5', 'dev.vilox.mobile'),
-                       ('fixtures/harmony/AppScope/app.json5', 'dev.vilox.fixture')]:
+                       ('fixtures/harmony/AppScope/app.json5', 'dev.vilox.demo')]:
     if load(name)['app']['bundleName'] != identity:
         errors.append(f'Harmony identity differs: {name}')
 for name, identity in [('device/android/app/build.gradle.kts', 'dev.vilox.mobile'),
-                       ('device/android/fixture/build.gradle.kts', 'dev.vilox.fixture')]:
+                       ('device/android/demo/build.gradle.kts', 'dev.vilox.demo')]:
     if not re.search(r'applicationId\s*=\s*"' + re.escape(identity) + '"', (ROOT / name).read_text()):
         errors.append(f'Android identity differs: {name}')
 

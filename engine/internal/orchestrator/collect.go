@@ -64,6 +64,23 @@ func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []
 	return d, nil
 }
 func (o *Orchestrator) frozenWorkspace(ctx context.Context, a contracts.Attempt, w contracts.Workspace) (contracts.Workspace, error) {
+	run, err := o.Status(ctx, w.WorkspaceID, a.RunID)
+	if err != nil {
+		return w, err
+	}
+	if run.Kind == "exploration" {
+		var definition ExplorationDefinition
+		if _, err := o.Store.Get(ctx, "exploration_definition", a.DefinitionHash, &definition); err != nil {
+			return w, err
+		}
+		if definition.Workspace.WorkspaceID != w.WorkspaceID {
+			return w, errors.New("DEFINITION_WORKSPACE_SCOPE_MISSING")
+		}
+		w.Apps = definition.Workspace.Apps
+		w.AllowedApps = definition.Workspace.AllowedApps
+		w.BackendOrigins = definition.Workspace.BackendOrigins
+		return w, nil
+	}
 	var def workersup.Definition
 	if _, e := o.Store.Get(ctx, "definition", a.DefinitionHash, &def); e != nil {
 		return w, e

@@ -1,0 +1,284 @@
+package webview
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+const maxProtocolBytes = 8 << 20
+
+// CDPPage is a serial, single-send protocol connection. A write error may be a
+// partial write and is therefore uncertain for a mutating command.
+type CDPPage struct {
+	mu       sync.Mutex
+	conn     *websocket.Conn
+	next     int
+	closed   bool
+	closeErr error
+	onClose  func()
+}
+
+func NewCDPPage(ctx context.Context, endpoint string) (*CDPPage, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Scheme != "ws" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/devtools/page/") {
+		return nil, errors.New("WEBVIEW_LOCAL_ENDPOINT_REQUIRED")
+	}
+	dialer := websocket.Dialer{Proxy: nil, HandshakeTimeout: 5 * time.Second}
+	conn, response, err := dialer.DialContext(ctx, endpoint, nil)
+	if response != nil && response.Body != nil {
+		response.Body.Close()
+	}
+	if err != nil {
+		return nil, errors.New("WEBVIEW_PROTOCOL_CONNECT_FAILED")
+	}
+	conn.SetReadLimit(maxProtocolBytes)
+	return &CDPPage{conn: conn}, nil
+}
+
+func protocolDeadline(ctx context.Context) time.Time {
+	deadline := time.Now().Add(8 * time.Second)
+	if value, ok := ctx.Deadline(); ok && value.Before(deadline) {
+		deadline = value
+	}
+	return deadline
+}
+
+func (p *CDPPage) Call(ctx context.Context, method string, params map[string]any, mutation bool) (json.RawMessage, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || ctx.Err() != nil {
+		return nil, &DispatchError{Code: "WEBVIEW_PROTOCOL_CLOSED_BEFORE_SEND"}
+	}
+	p.next++
+	id := p.next
+	deadline := protocolDeadline(ctx)
+	_ = p.conn.SetWriteDeadline(deadline)
+	_ = p.conn.SetReadDeadline(deadline)
+	// Cancellation closes this connection instead of leaving a read producer
+	// alive whose late reply could be mistaken for another command.
+	stop := context.AfterFunc(ctx, func() { _ = p.conn.Close() })
+	defer stop()
+	if err := p.conn.WriteJSON(map[string]any{"id": id, "method": method, "params": params}); err != nil {
+		p.closed = true
+		_ = p.conn.Close()
+		return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_WRITE_UNCONFIRMED"}
+	}
+	for {
+		_, body, err := p.conn.ReadMessage()
+		if err != nil {
+			p.closed = true
+			_ = p.conn.Close()
+			return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_REPLY_UNCONFIRMED"}
+		}
+		var message struct {
+			ID     int             `json:"id"`
+			Result json.RawMessage `json:"result"`
+			Error  json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(body, &message) != nil {
+			return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_INVALID_REPLY"}
+		}
+		if message.ID != id {
+			continue
+		}
+		if len(message.Error) > 0 || len(message.Result) == 0 {
+			return nil, &DispatchError{Sent: mutation, Code: "WEBVIEW_PROTOCOL_COMMAND_FAILED"}
+		}
+		return message.Result, nil
+	}
+}
+
+func (p *CDPPage) Close() error {
+	p.mu.Lock()
+	if !p.closed {
+		p.closed = true
+		p.closeErr = p.conn.Close()
+	}
+	callback, err := p.onClose, p.closeErr
+	if err == nil {
+		p.onClose = nil
+	}
+	p.mu.Unlock()
+	if callback != nil && err == nil {
+		callback()
+	}
+	return err
+}
+
+// CDPBrowser only connects to an adapter-created local forward. verify must
+// prove the exact selected App foreground/process/socket before every call.
+type CDPBrowser struct {
+	base       string
+	app        string
+	verify     func(context.Context) (Owner, error)
+	closeRoute func(context.Context) error
+	mu         sync.Mutex
+	pages      map[*CDPPage]struct{}
+	closed     bool
+	closeMu    sync.Mutex
+	closeErr   error
+}
+
+func NewCDPBrowser(base, app string, verify func(context.Context) (Owner, error), closeRoute func(context.Context) error) (*CDPBrowser, error) {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.Path != "" || u.RawQuery != "" || u.User != nil || verify == nil || closeRoute == nil {
+		return nil, errors.New("WEBVIEW_OWNED_LOCAL_FORWARD_REQUIRED")
+	}
+	return &CDPBrowser{base: base, app: app, verify: verify, closeRoute: closeRoute, pages: map[*CDPPage]struct{}{}}, nil
+}
+
+func (b *CDPBrowser) Verify(ctx context.Context) (Owner, error) {
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	if closed {
+		return Owner{}, errors.New("WEBVIEW_BROWSER_CLOSED")
+	}
+	owner, err := b.verify(ctx)
+	if err != nil {
+		return Owner{}, err
+	}
+	if owner.App != b.app || owner.ProcessID == "" || owner.ProcessStart == "" || owner.Proof == "" {
+		return Owner{}, errors.New("WEBVIEW_APP_OWNER_UNCONFIRMED")
+	}
+	return owner, nil
+}
+
+func (b *CDPBrowser) inventory(ctx context.Context) ([]struct {
+	Target
+	Path string
+}, error) {
+	before, err := b.Verify(ctx)
+	if err != nil {
+		return nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, "GET", b.base+"/json/list", nil)
+	if err != nil {
+		return nil, err
+	}
+	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, errors.New("WEBVIEW_TARGET_INVENTORY_UNAVAILABLE")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 {
+		return nil, errors.New("WEBVIEW_TARGET_INVENTORY_UNAVAILABLE")
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20+1))
+	if err != nil || len(body) > 1<<20 {
+		return nil, errors.New("WEBVIEW_TARGET_INVENTORY_BUDGET")
+	}
+	var entries []struct {
+		ID, Type, Title, URL string
+		WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
+	}
+	if json.Unmarshal(body, &entries) != nil || len(entries) > 128 {
+		return nil, errors.New("WEBVIEW_TARGET_INVENTORY_INVALID")
+	}
+	seen := map[string]bool{}
+	targets := []struct {
+		Target
+		Path string
+	}{}
+	for _, entry := range entries {
+		if entry.Type != "page" {
+			continue
+		}
+		remote, err := url.Parse(entry.WebSocketDebuggerURL)
+		if err != nil || remote.Scheme != "ws" || remote.User != nil || remote.RawQuery != "" || remote.Fragment != "" || !strings.HasPrefix(remote.Path, "/devtools/page/") || entry.ID == "" || seen[entry.ID] {
+			return nil, errors.New("WEBVIEW_TARGET_INVENTORY_INVALID")
+		}
+		seen[entry.ID] = true
+		targets = append(targets, struct {
+			Target
+			Path string
+		}{Target{TargetID: entry.ID, App: b.app, URL: entry.URL, Title: entry.Title}, remote.EscapedPath()})
+	}
+	after, err := b.Verify(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if before != after {
+		return nil, errors.New("WEBVIEW_APP_OWNER_CHANGED")
+	}
+	return targets, nil
+}
+func (b *CDPBrowser) Targets(ctx context.Context) ([]Target, error) {
+	entries, err := b.inventory(ctx)
+	out := []Target{}
+	for _, entry := range entries {
+		out = append(out, entry.Target)
+	}
+	return out, err
+}
+func (b *CDPBrowser) Attach(ctx context.Context, id string) (Page, error) {
+	entries, err := b.inventory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if entry.TargetID == id {
+			page, err := NewCDPPage(ctx, "ws"+strings.TrimPrefix(b.base, "http")+entry.Path)
+			if err != nil {
+				return nil, err
+			}
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.closed {
+				page.Close()
+				return nil, errors.New("WEBVIEW_BROWSER_CLOSED")
+			}
+			page.onClose = func() { b.mu.Lock(); delete(b.pages, page); b.mu.Unlock() }
+			b.pages[page] = struct{}{}
+			return page, nil
+		}
+	}
+	return nil, errors.New("WEBVIEW_TARGET_NOT_OWNED")
+}
+func (b *CDPBrowser) Close() error {
+	b.closeMu.Lock()
+	defer b.closeMu.Unlock()
+	b.mu.Lock()
+	if b.closed {
+		err := b.closeErr
+		b.mu.Unlock()
+		return err
+	}
+	b.closed = true
+	pages := make([]*CDPPage, 0, len(b.pages))
+	for page := range b.pages {
+		pages = append(pages, page)
+	}
+	b.mu.Unlock()
+	var failures []error
+	for _, page := range pages {
+		if err := page.Close(); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := b.closeRoute(ctx); err != nil {
+		failures = append(failures, err)
+	}
+	if len(failures) > 0 {
+		b.mu.Lock()
+		b.closeErr = fmt.Errorf("WEBVIEW_CLOSE_UNCONFIRMED: %w", errors.Join(failures...))
+		b.mu.Unlock()
+	}
+	return b.closeErr
+}

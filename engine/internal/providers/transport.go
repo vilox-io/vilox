@@ -3,20 +3,19 @@ package providers
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -33,34 +32,37 @@ type Agent struct {
 	DeviceID    string
 }
 
-func NewAgent(endpoint string, ca, cert, key []byte, serverName string) (*Agent, error) {
+// The endpoint is derived by the platform adapter from an owned debug forward
+// or the paired CoreDevice tunnel. Arbitrary LAN endpoints are never accepted.
+func NewAgent(endpoint string) (*Agent, error) {
 	u, e := url.Parse(endpoint)
-	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("native endpoint requires explicit HTTPS identity")
+	if e != nil || u.Scheme != "http" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Port() == "" {
+		return nil, errors.New("NATIVE_DEBUG_CARRIER_ENDPOINT_REQUIRED")
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(ca) {
-		return nil, errors.New("invalid pinned native CA")
-	}
-	pair, e := tls.X509KeyPair(cert, key)
-	if e != nil {
-		return nil, e
+	ip := net.ParseIP(u.Hostname())
+	if ip == nil || !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+		return nil, errors.New("NATIVE_DEBUG_CARRIER_ENDPOINT_REQUIRED")
 	}
 	client := func(limit int) *http.Client {
-		return &http.Client{Transport: &http.Transport{Proxy: nil, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, Certificates: []tls.Certificate{pair}, ServerName: serverName}, DisableKeepAlives: true, MaxConnsPerHost: limit, TLSHandshakeTimeout: 5 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		return &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true, MaxConnsPerHost: limit}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	root, cancel := context.WithCancel(context.Background())
-	return &Agent{root: root, cancel: cancel, BaseURL: strings.TrimRight(endpoint, "/"), Control: client(2), Read: client(2), InputClient: client(1)}, nil
-
+	return &Agent{root: root, cancel: cancel, BaseURL: endpoint, Control: client(2), Read: client(2), InputClient: client(1)}, nil
 }
 func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
-	if err := ctx.Err(); err != nil {
+	fail := func(code observationFailureCode, err error) error {
+		if method == "observe" {
+			return observationFailure(code, err)
+		}
 		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return fail(observationTransportFailed, err)
 	}
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
-		return errors.New("NATIVE_BINDING_CLOSED")
+		return fail(observationTransportFailed, errors.New("NATIVE_BINDING_CLOSED"))
 	}
 	a.calls.Add(1)
 	a.mu.Unlock()
@@ -81,14 +83,20 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	b, e := json.Marshal(in)
 	if e != nil {
-		return e
+		return fail(observationRequestInvalid, e)
 	}
 	r, e := http.NewRequestWithContext(ctx, http.MethodPost, a.BaseURL+"/v1/"+method, bytes.NewReader(b))
 	if e != nil {
-		return e
+		return fail(observationRequestInvalid, e)
 	}
 	r.GetBody = nil
 	r.Header.Set("Content-Type", "application/json")
+	if method == "observe" || method == "app-context" {
+		// This internal read contract keeps the request stream open until the
+		// response. A peer FIN then explicitly abandons the read, rather than
+		// being mistaken for a generic HTTP client's legitimate half-close.
+		r.Header.Set("X-Vilox-Read-Lifetime", "connection")
+	}
 	client := a.Control
 	if method == "input" {
 		client = a.InputClient
@@ -97,47 +105,99 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	resp, e := client.Do(r)
 	if e != nil {
-		return e
+		return fail(observationTransportFailed, e)
 	}
 	defer resp.Body.Close()
-	body, e := io.ReadAll(io.LimitReader(resp.Body, 8<<20+1))
-	if e != nil {
-		return e
+	limit := int64(8 << 20)
+	if method == "observe" && resp.StatusCode != http.StatusOK {
+		limit = 4096
 	}
-	if len(body) > 8<<20 {
-		return errors.New("native response too large")
+	body, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if e != nil {
+		return fail(observationTransportFailed, e)
+	}
+	if int64(len(body)) > limit {
+		return fail(observationResponseInvalid, errors.New("native response too large"))
 	}
 	if resp.StatusCode != 200 {
+		if method == "observe" {
+			return decodeObservationFailure(resp, body)
+		}
 		return fmt.Errorf("native %s: status %d", method, resp.StatusCode)
 	}
-	return json.Unmarshal(body, out)
+	if e = json.Unmarshal(body, out); e != nil {
+		return fail(observationDecodeFailed, e)
+	}
+	return nil
 }
 
 type Command struct {
-	Tool    string
-	Args    []string
-	Stdin   []byte
-	Timeout time.Duration
+	Tool        string
+	Args        []string
+	Stdin       []byte
+	Timeout     time.Duration
+	OutputLimit int // Default 4 MiB; explicit complete inventories may use up to 32 MiB.
 }
+
+var ErrCommandOutputLimit = errors.New("PLATFORM_COMMAND_OUTPUT_LIMIT_EXCEEDED")
+
+// CommandError retains process diagnostics for scoped internal inspection.
+// Its public text never includes command arguments or process output.
+type CommandError struct {
+	ExitCode   int
+	Signal     os.Signal
+	ContextErr error
+	cause      error
+}
+
+func (e *CommandError) Error() string {
+	if errors.Is(e.ContextErr, context.DeadlineExceeded) {
+		return "PLATFORM_COMMAND_DEADLINE_EXCEEDED"
+	}
+	if errors.Is(e.ContextErr, context.Canceled) {
+		return "PLATFORM_COMMAND_CANCELLED"
+	}
+	if errors.Is(e.cause, ErrCommandOutputLimit) {
+		return ErrCommandOutputLimit.Error()
+	}
+	return "PLATFORM_COMMAND_FAILED"
+}
+
+func (e *CommandError) Unwrap() error { return e.cause }
+
+func (e *CommandError) Is(target error) bool {
+	return e.ContextErr != nil && errors.Is(e.ContextErr, target)
+}
+
 type limitedBuffer struct {
-	bytes.Buffer
-	limit int
+	data     bytes.Buffer
+	limit    int
+	overflow bool
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
 	n := len(p)
-	if b.Len() < b.limit {
-		keep := b.limit - b.Len()
+	if n > b.limit-b.data.Len() {
+		b.overflow = true
+	}
+	if b.data.Len() < b.limit {
+		keep := b.limit - b.data.Len()
 		if keep > n {
 			keep = n
 		}
-		b.Buffer.Write(p[:keep])
+		b.data.Write(p[:keep])
 	}
 	return n, nil
 }
 
 // Tool stderr is not returned: SDKs may echo provisioning secrets or signed settings.
 func Run(ctx context.Context, c Command) ([]byte, error) {
+	if c.OutputLimit == 0 {
+		c.OutputLimit = 4 << 20
+	}
+	if c.OutputLimit < 1 || c.OutputLimit > 32<<20 {
+		return nil, errors.New("PLATFORM_COMMAND_OUTPUT_LIMIT_INVALID")
+	}
 	if c.Timeout == 0 {
 		c.Timeout = 30 * time.Second
 	}
@@ -146,7 +206,7 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, c.Tool, c.Args...)
 	cmd.Stdin = bytes.NewReader(c.Stdin)
 	var out limitedBuffer
-	out.limit = 4 << 20
+	out.limit = c.OutputLimit
 	cmd.Stdout = &out
 	cmd.Stderr = io.Discard
 	for _, v := range os.Environ() {
@@ -157,9 +217,19 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 		cmd.Env = append(cmd.Env, v)
 	}
 	if e := cmd.Run(); e != nil {
-		return nil, fmt.Errorf("%s failed (%T); inspect scoped platform diagnostics", c.Tool, e)
+		failure := &CommandError{ExitCode: -1, ContextErr: ctx.Err(), cause: e}
+		if cmd.ProcessState != nil {
+			failure.ExitCode = cmd.ProcessState.ExitCode()
+			if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+				failure.Signal = status.Signal()
+			}
+		}
+		return nil, failure
 	}
-	return out.Bytes(), nil
+	if out.overflow {
+		return nil, &CommandError{ExitCode: 0, cause: ErrCommandOutputLimit}
+	}
+	return out.data.Bytes(), nil
 }
 
 type AgentRegistry struct {
@@ -169,11 +239,10 @@ type AgentRegistry struct {
 	Processes  *ManagedProcesses
 	mu         sync.RWMutex
 	agents     map[string]*Agent
-	Keys       privacy.KeyStore
 }
 
-func NewRegistry(keys privacy.KeyStore) *AgentRegistry {
-	return &AgentRegistry{InstanceID: randomID(), agents: map[string]*Agent{}, Keys: keys, Processes: NewProcesses()}
+func NewRegistry() *AgentRegistry {
+	return &AgentRegistry{InstanceID: randomID(), agents: map[string]*Agent{}, Processes: NewProcesses()}
 }
 func (r *AgentRegistry) Get(d contracts.Device) (*Agent, error) {
 	r.mu.RLock()

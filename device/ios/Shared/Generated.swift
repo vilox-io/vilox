@@ -38,6 +38,8 @@ struct Device: Codable {
   var `preparationId`: String?
   var `presence`: DevicePresence?
   var `control`: DeviceControl?
+  var `kind`: String
+  var `architectures`: [String]?
 }
 struct Workspace: Codable {
   var `workspaceId`: String
@@ -83,6 +85,7 @@ struct NativeInput: Codable {
   var `reconciliations`: [Receipt]?
   var `certaintyMode`: String?
   var `releaseProofRef`: String?
+  var `authoredRequestHash`: String?
 }
 struct Receipt: Codable {
   var `inputId`: String
@@ -122,6 +125,7 @@ struct CheckResult: Codable {
   var `notRunReason`: String?
   var `afterUnknownInput`: Bool
   var `message`: String?
+  var `assertion`: ExecutedCheckAssertion?
 }
 struct Obligation: Codable {
   var `obligationId`: String
@@ -158,6 +162,9 @@ struct Attempt: Codable {
   var `resetReceipt`: String?
   var `workerHash`: String?
   var `definitionHash`: String?
+  var `attachments`: [AttemptAttachment]?
+  var `authorFailures`: [AuthorFailure]?
+  var `generatedDraft`: CaseDraftBase?
 }
 struct Run: Codable {
   var `runId`: String
@@ -175,7 +182,21 @@ struct Run: Codable {
   var `allowFlaky`: Bool?
   var `cancelledDeviceIds`: [String]?
 }
+struct NativeCaptureSource: Codable {
+  var `journalInstanceId`: String
+  var `controllerBinding`: String
+}
+struct NativeCaptureEvidence: Codable {
+  var `method`: String
+  var `source`: NativeCaptureSource
+  var `peerTree`: [UINode]?
+}
+struct ObservationOrigin: Codable {
+  var `holdId`: String
+  var `connectionHash`: String
+}
 struct Observation: Codable {
+  var `origin`: ObservationOrigin
   var `obsId`: String
   var `captureSeq`: String
   var `deviceId`: String
@@ -193,14 +214,19 @@ struct Observation: Codable {
   var `contentHash`: String
   var `mask`: String
   var `tree`: [UINode]?
+  var `treeStructure`: String
   var `screenshotRef`: String?
   var `treeRef`: String?
   var `studioInstanceId`: String
+  var `inputStateHash`: String
+  var `keyboardVisible`: Bool?
+  var `privacyFingerprint`: String
+  var `treeComplete`: Bool?
 }
 struct UINode: Codable {
   var `nodeId`: String
   var `id`: String?
-  var `text`: String?
+  var `text`: String
   var `class`: String?
   var `package`: String?
   var `bounds`: [Int64]
@@ -209,6 +235,17 @@ struct UINode: Codable {
   var `clickable`: Bool?
   var `children`: [UINode]?
   var `checked`: Bool?
+  var `visible`: Bool?
+  var `focused`: Bool?
+  var `inputProtection`: String?
+  var `label`: String?
+  var `placeholder`: String?
+  var `hint`: String?
+  var `role`: String?
+  var `scrollable`: Bool?
+  var `selected`: Bool?
+  var `editable`: Bool?
+  var `unavailableFields`: [String]?
 }
 struct Binding: Codable {
   var `bindingId`: String
@@ -225,6 +262,9 @@ struct Binding: Codable {
   var `terminated`: Int64?
   var `mockSetId`: String?
   var `mockRevision`: String?
+  var `sessionId`: String
+  var `attemptId`: String?
+  var `endpointId`: String?
 }
 struct Flow: Codable {
   var `flowId`: String
@@ -264,7 +304,20 @@ struct Flow: Codable {
   var `grpcStatus`: String?
   var `grpcStatusMessage`: String?
   var `websocketFrameCount`: Int64?
-  var `websocketFramesRef`: String?
+  var `forwardedRequestBodyRef`: String?
+  var `forwardedRequestHash`: String?
+  var `forwardedRequestSize`: String?
+  var `deliveredResponseBodyRef`: String?
+  var `deliveredResponseHash`: String?
+  var `deliveredResponseSize`: String?
+  var `forwardedRequestHeaders`: [String: String]?
+  var `deliveredResponseHeaders`: [String: String]?
+  var `exchangeRef`: String?
+  var `lifecycle`: String?
+  var `sessionId`: String
+  var `generation`: String
+  var `streamChunkCount`: Int64?
+  var `streamEvidenceRefs`: [String]?
 }
 struct EvidenceItem: Codable {
   var `evidenceId`: String
@@ -299,6 +352,7 @@ struct CaseVersion: Codable {
   var `frozenAt`: String?
   var `sourceKind`: String
   var `draft`: Bool
+  var `sourceDraft`: CaseIterationBaseline?
 }
 struct Event: Codable {
   var `seq`: String
@@ -343,6 +397,7 @@ struct NativeCommand: Codable {
   var `operation`: String
   var `params`: JSONValue
   var `observation`: Observation?
+  var `secretText`: Bool?
 }
 struct JournalProof: Codable {
   var `journalInstanceId`: String
@@ -359,6 +414,7 @@ struct ModelAction: Codable {
   var `action`: String
   var `params`: JSONValue
   var `publicExplanation`: String
+  var `evidenceRefs`: [String]
 }
 struct ModelReview: Codable {
   var `status`: String
@@ -377,7 +433,7 @@ struct NetworkRule: Codable {
   var `path`: String?
   var `action`: String
   var `status`: Int64?
-  var `headers`: [String: String]?
+  var `headers`: [String: [String]]?
   var `requestHeaders`: [String: String]?
   var `query`: [String: String]?
   var `body`: String?
@@ -390,10 +446,14 @@ struct NetworkRule: Codable {
   var `schemaSources`: [String: String]?
   var `schemaRoots`: [String]?
   var `grpc`: Bool?
+  var `jsonPatches`: [JSONPatchOperation]?
+  var `trailers`: [String: [String]]?
+  var `grpcTrailersOnly`: Bool?
 }
 struct PlannedCase: Codable {
   var `title`: String
   var `source`: String
+  var `mockScopes`: [String: [NetworkRule]]?
   var `publicExplanation`: String
 }
 struct PreparationRecord: Codable {
@@ -423,6 +483,22 @@ struct PreparationStep: Codable {
   var `startedAt`: String?
   var `finishedAt`: String?
   var `errorCode`: String?
+}
+struct NativeReadError: Codable {
+  var `method`: String
+  var `code`: String
+}
+struct NativeAppContextParams: Codable {
+  var `controllerBinding`: String
+  var `epoch`: String
+}
+struct NativeAppContext: Codable {
+  var `deviceId`: String
+  var `controllerBinding`: String
+  var `providerInstance`: String
+  var `journalInstanceId`: String
+  var `epoch`: String
+  var `appContext`: String
 }
 struct NativeHello: Codable {
   var `protocolVersion`: String
@@ -454,4 +530,1068 @@ struct DeviceControl: Codable {
   var `providerInstance`: String?
   var `journalInstanceId`: String?
   var `controllerBinding`: String?
+}
+typealias Selector = JSONValue
+struct AgentQuery: Codable {
+  var `value`: JSONValue
+  var `publicExplanation`: String
+  var `evidenceRefs`: [String]
+}
+struct AgentFrame: Codable {
+  var `observation`: Observation
+  var `value`: JSONValue
+  var `publicExplanation`: String
+  var `evidenceRefs`: [String]
+}
+struct AgentWatchResult: Codable {
+  var `frames`: [AgentFrame]
+  var `status`: String
+}
+struct NetworkSession: Codable {
+  var `sessionId`: String
+  var `workspaceId`: String
+  var `deviceId`: String
+  var `generation`: String
+  var `state`: String
+  var `address`: String
+  var `sourceAddress`: String
+  var `rules`: [NetworkRule]
+  var `borrowedBy`: String?
+  var `bindingId`: String?
+  var `mockSetId`: String?
+  var `mockRevision`: String?
+  var `rulesHash`: String?
+  var `rulesOmitted`: Bool?
+  var `routeId`: String?
+}
+typealias AttemptOperationRequest = JSONValue
+struct AttemptLaunchParams: Codable {
+  var `arguments`: [String: String]?
+  var `abilityName`: String?
+  var `inputId`: String
+}
+struct AttemptLaunch: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptLaunchParams
+}
+struct AttemptTerminateParams: Codable {
+  var `arguments`: [String: String]?
+  var `abilityName`: String?
+  var `inputId`: String
+}
+struct AttemptTerminate: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptTerminateParams
+}
+struct AttemptTapParams: Codable {
+  var `selector`: Selector?
+  var `x`: Double?
+  var `y`: Double?
+  var `inputId`: String
+  var `observationId`: String?
+}
+struct AttemptTap: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptTapParams
+}
+struct AttemptTypeParams: Codable {
+  var `selector`: Selector
+  var `text`: JSONValue
+  var `replace`: Bool?
+  var `inputId`: String
+  var `observationId`: String?
+}
+struct AttemptType: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptTypeParams
+}
+struct AttemptSwipeParams: Codable {
+  var `from`: [Double]
+  var `to`: [Double]
+  var `durationMs`: Int64?
+  var `inputId`: String
+  var `observationId`: String?
+}
+struct AttemptSwipe: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptSwipeParams
+}
+struct AttemptKeyParams: Codable {
+  var `key`: String
+  var `inputId`: String
+  var `observationId`: String?
+}
+struct AttemptKey: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptKeyParams
+}
+struct AttemptGestureParams: Codable {
+  var `from`: [Double]
+  var `to`: [Double]
+  var `durationMs`: Int64?
+  var `inputId`: String
+  var `observationId`: String?
+}
+struct AttemptGesture: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptGestureParams
+}
+struct AttemptCheckUIParams: Codable {
+  var `obligationId`: String
+  var `selector`: Selector
+  var `matcher`: JSONValue
+  var `expected`: JSONValue?
+  var `timeoutMs`: Int64?
+  var `observationId`: String?
+}
+struct AttemptCheckUI: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptCheckUIParams
+}
+struct AttemptCheckNetworkParams: Codable {
+  var `obligationId`: String
+  var `rule`: String
+  var `timeoutMs`: Int64?
+  var `sourceStrength`: String?
+}
+struct AttemptCheckNetwork: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptCheckNetworkParams
+}
+struct AttemptCheckBackendParams: Codable {
+  var `obligationId`: String
+  var `path`: String
+  var `expected`: JSONValue?
+}
+struct AttemptCheckBackend: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptCheckBackendParams
+}
+struct AttemptCheckValueParams: Codable {
+  var `obligationId`: String
+  var `actual`: JSONValue
+  var `expected`: JSONValue
+}
+struct AttemptCheckValue: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptCheckValueParams
+}
+struct AttemptCheckVisualParams: Codable {
+  var `obligationId`: String
+  var `baseline`: String
+}
+struct AttemptCheckVisual: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptCheckVisualParams
+}
+struct AttemptBackendParams: Codable {
+  var `method`: JSONValue
+  var `path`: String
+  var `body`: JSONValue?
+}
+struct AttemptBackend: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptBackendParams
+}
+typealias AttemptObserveParams = JSONValue
+struct AttemptObserve: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptObserveParams
+}
+struct AttemptWaitParams: Codable {
+  var `selector`: Selector
+  var `timeoutMs`: Int64?
+}
+struct AttemptWait: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptWaitParams
+}
+struct AttemptFixtureOpenParams: Codable {
+  var `name`: String
+}
+struct AttemptFixtureOpen: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptFixtureOpenParams
+}
+struct AttemptFixtureCloseParams: Codable {
+  var `name`: String
+  var `status`: JSONValue
+}
+struct AttemptFixtureClose: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptFixtureCloseParams
+}
+struct AttemptAgentActParams: Codable {
+  var `goal`: String
+  var `hints`: JSONValue?
+  var `inputId`: String
+}
+struct AttemptAgentAct: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptAgentActParams
+}
+struct AttemptAgentQueryParams: Codable {
+  var `instruction`: String
+  var `schema`: JSONValue
+}
+struct AttemptAgentQuery: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptAgentQueryParams
+}
+struct AttemptAgentWatchParams: Codable {
+  var `instruction`: String
+  var `schema`: JSONValue
+  var `durationMs`: Int64?
+  var `intervalMs`: Int64?
+  var `maxFrames`: Int64?
+}
+struct AttemptAgentWatch: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptAgentWatchParams
+}
+struct AttemptDragParams: Codable {
+  var `from`: [Double]
+  var `to`: [Double]
+  var `durationMs`: Int64?
+  var `inputId`: String
+  var `observationId`: String?
+}
+struct AttemptDrag: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptDragParams
+}
+struct AttemptPinchParams: Codable {
+  var `center`: [Double]?
+  var `scale`: Double
+  var `durationMs`: Int64?
+  var `inputId`: String
+  var `observationId`: String?
+  var `selector`: Selector?
+}
+struct AttemptPinch: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptPinchParams
+}
+struct AttemptBackgroundParams: Codable {
+  var `inputId`: String
+  var `durationMs`: Int64?
+  var `abilityName`: String?
+  var `observationId`: String?
+  var `launchType`: String?
+}
+struct AttemptBackground: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptBackgroundParams
+}
+struct AttemptArtifactScreenshotParams: Codable {
+  var `selector`: Selector
+}
+struct AttemptArtifactScreenshot: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptArtifactScreenshotParams
+}
+struct AttemptArtifactAttachParams: Codable {
+  var `name`: String
+  var `contentType`: String
+  var `evidenceId`: String?
+  var `bounds`: [Int64]?
+  var `text`: String?
+}
+struct AttemptArtifactAttach: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptArtifactAttachParams
+}
+struct ProtoDecodeParams: Codable {
+  var `flowId`: String
+  var `evidenceId`: String
+  var `messageType`: String
+  var `schemaSources`: [String: String]
+  var `schemaRoots`: [String]
+  var `encoding`: String?
+  var `framed`: Bool
+}
+struct AttemptAttachment: Codable {
+  var `name`: String
+  var `contentType`: String
+  var `evidenceId`: String
+  var `bounds`: [Int64]?
+}
+struct AuthorFailure: Codable {
+  var `stage`: String
+  var `index`: Int64
+  var `code`: String
+}
+struct AttemptAgentCheckParams: Codable {
+  var `obligationId`: String
+  var `expectation`: String
+}
+struct AttemptAgentCheck: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptAgentCheckParams
+}
+struct JSONPatchOperation: Codable {
+  var `op`: String
+  var `path`: String
+  var `from`: String?
+  var `value`: JSONValue?
+}
+struct WebSocketFrame: Codable {
+  var `direction`: String
+  var `seq`: Int64
+  var `opcode`: Int64
+  var `fin`: Bool
+  var `rsv1`: Bool
+  var `rsv2`: Bool
+  var `rsv3`: Bool
+  var `masked`: Bool
+  var `payloadBase64`: String
+}
+struct WebSocketEvidence: Codable {
+  var `version`: Int64
+  var `frames`: [WebSocketFrame]
+  var `truncated`: Bool
+}
+struct NetworkRequestMetadata: Codable {
+  var `method`: String
+  var `url`: String
+  var `host`: String?
+  var `protocol`: String?
+  var `headers`: [String: [String]]
+  var `trailers`: [String: [String]]?
+  var `contentLength`: String?
+  var `transferEncoding`: [String]?
+}
+struct NetworkResponseMetadata: Codable {
+  var `status`: Int64
+  var `headers`: [String: [String]]
+  var `trailers`: [String: [String]]?
+  var `contentLength`: String?
+  var `transferEncoding`: [String]?
+  var `protocol`: String?
+  var `statusText`: String?
+  var `grpcTrailersOnly`: Bool?
+}
+struct NetworkExchange: Codable {
+  var `version`: Int64
+  var `flowId`: String
+  var `request`: NetworkRequestMetadata
+  var `response`: NetworkResponseMetadata?
+  var `forwardedRequest`: NetworkRequestMetadata?
+  var `deliveredResponse`: NetworkResponseMetadata?
+}
+struct DiscoveryCandidate: Codable {
+  var `candidateId`: String
+  var `platform`: String
+  var `kind`: String
+  var `debugTarget`: String
+  var `code`: String
+  var `checkedAt`: String
+}
+struct InstallArtifactSource: Codable {
+  var `platform`: String
+  var `runtimeKinds`: [String]
+  var `path`: String
+}
+struct FrozenInstallArtifact: Codable {
+  var `platform`: String
+  var `runtimeKinds`: [String]
+  var `sha256`: String
+  var `extension`: String
+  var `size`: String
+}
+struct WebTarget: Codable {
+  var `targetId`: String
+  var `app`: String
+  var `url`: String
+  var `title`: String
+}
+struct WebRoot: Codable {
+  var `kind`: String
+  var `selector`: String
+  var `expectedUrl`: String?
+}
+struct WebBinding: Codable {
+  var `contextId`: String
+  var `deviceId`: String
+  var `app`: String
+  var `targetId`: String
+  var `url`: String
+  var `documentId`: String
+  var `rootPath`: [WebRoot]
+  var `epoch`: String
+  var `providerInstance`: String
+  var `nativeObservationId`: String
+}
+struct WebSelectorStep: Codable {
+  var `kind`: String
+  var `value`: String?
+  var `name`: String?
+  var `exact`: Bool?
+  var `includeHidden`: Bool?
+  var `index`: Int64?
+}
+struct WebSelector: Codable {
+  var `steps`: [WebSelectorStep]
+}
+struct WebBox: Codable {
+  var `x`: Double
+  var `y`: Double
+  var `width`: Double
+  var `height`: Double
+}
+struct WebElement: Codable {
+  var `nodeId`: String
+  var `tag`: String
+  var `id`: String
+  var `text`: String
+  var `textComplete`: Bool
+  var `value`: String?
+  var `valueAvailable`: Bool
+  var `sensitive`: Bool
+  var `enabled`: Bool
+  var `visible`: Bool
+  var `editable`: Bool
+  var `checked`: Bool?
+  var `focused`: Bool
+  var `bounds`: WebBox
+}
+struct WebInspection: Codable {
+  var `binding`: WebBinding
+  var `captureId`: String
+  var `complete`: Bool
+  var `total`: Int64
+  var `elements`: [WebElement]
+  var `evidenceRef`: String
+}
+struct WebBindRequest: Codable {
+  var `targetId`: String?
+  var `url`: String
+  var `parentContextId`: String?
+  var `rootPath`: [WebRoot]?
+}
+struct WebInspectRequest: Codable {
+  var `contextId`: String
+  var `selector`: WebSelector
+}
+struct WebAction: Codable {
+  var `app`: String
+  var `contextId`: String
+  var `captureId`: String
+  var `selector`: WebSelector
+  var `text`: String?
+}
+struct AttemptWebClickParams: Codable {
+  var `contextId`: String
+  var `captureId`: String
+  var `selector`: WebSelector
+  var `inputId`: String
+  var `observationId`: String
+}
+struct AttemptWebClick: Codable {
+  var `attemptId`: String
+  var `operation`: String
+  var `params`: AttemptWebClickParams
+}
+struct AttemptWebFillParams: Codable {
+  var `contextId`: String
+  var `captureId`: String
+  var `selector`: WebSelector
+  var `text`: String
+  var `inputId`: String
+  var `observationId`: String
+}
+struct AttemptWebFill: Codable {
+  var `attemptId`: String
+  var `operation`: String
+  var `params`: AttemptWebFillParams
+}
+struct AttemptWebTargetsParams: Codable {
+}
+struct AttemptWebTargets: Codable {
+  var `attemptId`: String
+  var `operation`: String
+  var `params`: AttemptWebTargetsParams
+}
+struct AttemptWebBindParams: Codable {
+  var `targetId`: String?
+  var `url`: String
+  var `parentContextId`: String?
+  var `rootPath`: [WebRoot]?
+}
+struct AttemptWebBind: Codable {
+  var `attemptId`: String
+  var `operation`: String
+  var `params`: AttemptWebBindParams
+}
+struct AttemptWebInspectParams: Codable {
+  var `contextId`: String
+  var `selector`: WebSelector
+}
+struct AttemptWebInspect: Codable {
+  var `attemptId`: String
+  var `operation`: String
+  var `params`: AttemptWebInspectParams
+}
+struct AttemptCheckWebParams: Codable {
+  var `obligationId`: String
+  var `contextId`: String
+  var `selector`: WebSelector
+  var `matcher`: String
+  var `expected`: JSONValue
+  var `timeoutMs`: Int64?
+  var `negated`: Bool?
+}
+struct AttemptCheckWeb: Codable {
+  var `attemptId`: String
+  var `operation`: String
+  var `params`: AttemptCheckWebParams
+}
+struct ProxyRouteRequest: Codable {
+  var `kind`: String
+  var `devicePort`: Int64?
+  var `advertiseHost`: String?
+}
+struct ProxyRoute: Codable {
+  var `routeId`: String
+  var `workspaceId`: String
+  var `sessionId`: String
+  var `deviceId`: String
+  var `platformIdentityRef`: String
+  var `debugTarget`: String
+  var `resourceId`: String
+  var `studioInstance`: String
+  var `platform`: String
+  var `runtimeKind`: String
+  var `bootIdentity`: String?
+  var `connectionGeneration`: String?
+  var `kind`: String
+  var `state`: String
+  var `hostAddress`: String
+  var `proxyAddress`: String
+  var `metadata`: [String: String]
+  var `proofRef`: String?
+  var `errorCode`: String?
+  var `createdAt`: String
+  var `updatedAt`: String
+  var `endpointId`: String?
+  var `runId`: String?
+  var `attemptId`: String?
+}
+struct NetworkProxyEndpoint: Codable {
+  var `routeId`: String
+  var `sessionId`: String
+  var `bindingId`: String
+  var `proxyAddress`: String
+  var `sourceStrength`: String
+  var `endpointId`: String
+  var `attemptId`: String
+}
+struct AttemptNetProxyParams: Codable {
+}
+struct AttemptNetProxy: Codable {
+  var `attemptId`: String
+  var `operation`: String
+  var `params`: AttemptNetProxyParams
+}
+struct ReportArchive: Codable {
+  var `archiveId`: String
+  var `runId`: String
+  var `fileName`: String
+  var `byteLength`: Int64
+  var `chunkBytes`: Int64
+  var `sha256`: String
+  var `expiresAt`: String
+}
+struct ReportArchiveChunk: Codable {
+  var `archiveId`: String
+  var `offset`: Int64
+  var `byteLength`: Int64
+  var `base64`: String
+  var `sha256`: String
+  var `eof`: Bool
+}
+struct NetworkReviewLoss: Codable {
+  var `code`: String
+  var `ruleId`: String?
+  var `flowId`: String?
+}
+struct NetworkReviewSample: Codable {
+  var `flowId`: String
+  var `ruleId`: String?
+  var `action`: String?
+  var `state`: String
+}
+struct NetworkReview: Codable {
+  var `reviewId`: String
+  var `rulesHash`: String
+  var `schemaHash`: String
+  var `createdAt`: String
+  var `expiresAt`: String
+  var `ruleCount`: Int64
+  var `losses`: [NetworkReviewLoss]
+  var `samples`: [NetworkReviewSample]
+}
+struct NetworkFlowPage: Codable {
+  var `flows`: [NetworkFlowSummary]
+  var `nextCursor`: String
+  var `highWatermark`: String
+}
+struct NetworkSnapshotSummary: Codable {
+  var `snapshotId`: String
+  var `workspaceId`: String
+  var `sessionId`: String
+  var `deviceId`: String
+  var `bindingId`: String
+  var `generation`: String
+  var `reason`: String
+  var `state`: String
+  var `createdAt`: String
+  var `expiresAt`: String
+  var `borrowedBy`: String?
+  var `revision`: String
+  var `inFlight`: Int64
+  var `flowCount`: Int64
+}
+struct NetworkSnapshotPage: Codable {
+  var `snapshots`: [NetworkSnapshotSummary]
+  var `nextCursor`: String
+  var `highWatermark`: String
+}
+struct NetworkStreamChunk: Codable {
+  var `chunkId`: String
+  var `flowId`: String
+  var `sessionId`: String
+  var `bindingId`: String
+  var `deviceId`: String
+  var `evidenceId`: String
+  var `at`: String
+  var `hash`: String
+  var `sequence`: String
+  var `kind`: String
+  var `direction`: String
+  var `offset`: String
+  var `size`: String
+  var `firstFrame`: Int64?
+  var `lastFrame`: Int64?
+}
+struct NetworkStreamPage: Codable {
+  var `chunks`: [NetworkStreamChunk]
+  var `nextCursor`: String
+  var `highWatermark`: String
+  var `lifecycle`: String
+  var `truncated`: Bool
+}
+struct NetworkFlowSummary: Codable {
+  var `flowId`: String
+  var `sessionId`: String
+  var `bindingId`: String
+  var `deviceId`: String
+  var `generation`: String
+  var `status`: Int64?
+  var `sourceLevel`: String
+  var `at`: String
+  var `protocol`: String?
+  var `grpc`: Bool?
+  var `lifecycle`: String?
+  var `incomplete`: Bool?
+  var `truncated`: Bool?
+  var `exchangeRef`: String?
+  var `streamChunkCount`: Int64?
+  var `urlPreview`: String
+  var `urlTruncated`: Bool
+  var `methodPreview`: String
+  var `methodTruncated`: Bool
+  var `ruleIdPreview`: String
+  var `ruleIdTruncated`: Bool
+}
+struct NetworkFlowRead: Codable {
+  var `flowId`: String
+  var `sessionId`: String
+  var `bindingId`: String
+  var `deviceId`: String
+  var `generation`: String
+  var `workspaceId`: String
+  var `sourceKind`: String
+  var `sourceId`: String
+  var `revision`: String
+  var `offset`: String
+  var `total`: String
+  var `base64`: String
+  var `nextCursor`: String
+}
+struct CaseDraftBase: Codable {
+  var `caseId`: String
+  var `revision`: Int64
+}
+struct ExplorationOrigin: Codable {
+  var `runId`: String
+  var `attemptId`: String
+  var `deviceId`: String
+  var `definitionHash`: String
+  var `recordedRevision`: Int64
+  var `evidenceRefs`: [String]
+}
+struct CaseIterationBaseline: Codable {
+  var `caseId`: String
+  var `revision`: Int64
+  var `source`: String
+  var `inputs`: [String: String]
+  var `mockScopes`: [String: [NetworkRule]]
+}
+struct CaseIterationChange: Codable {
+  var `category`: String
+  var `operation`: String
+  var `id`: String
+  var `occurrence`: Int64?
+  var `before`: JSONValue?
+  var `after`: JSONValue?
+}
+struct CaseIteration: Codable {
+  var `baseline`: CaseIterationBaseline
+  var `baselineHash`: String
+  var `candidateHash`: String
+  var `changesHash`: String
+  var `state`: String
+  var `changes`: [CaseIterationChange]
+  var `error`: String?
+  var `baselineVersion`: Int64?
+}
+struct CaseDraft: Codable {
+  var `caseId`: String
+  var `workspaceId`: String
+  var `revision`: Int64
+  var `title`: String
+  var `source`: String
+  var `sourceKind`: String
+  var `draft`: Bool
+  var `updatedAt`: String
+  var `inputs`: [String: String]
+  var `mockScopes`: [String: [NetworkRule]]
+  var `publicExplanation`: String?
+  var `expected`: JSONValue?
+  var `userPath`: String?
+  var `contextDigest`: String?
+  var `contextRefs`: [JSONValue]?
+  var `baseCase`: CaseDraftBase?
+  var `sourceRefs`: [String]
+  var `knowledgeRoots`: [String]
+  var `iteration`: CaseIteration?
+  var `explorationOrigin`: ExplorationOrigin?
+}
+struct ScreenTextConfig: Codable {
+  var `languages`: [String]
+  var `recognitionLevel`: String
+  var `revision`: Int64
+  var `languageCorrection`: Bool
+  var `minimumTextHeight`: Double
+}
+struct ScreenTextLine: Codable {
+  var `text`: String
+  var `confidence`: Double
+  var `bounds`: [Double]
+}
+struct ScreenTextReadResult: Codable {
+  var `resultId`: String
+  var `observationId`: String
+  var `captureSeq`: String
+  var `deviceId`: String
+  var `appContext`: String
+  var `screenshotRef`: String
+  var `evidenceId`: String
+  var `source`: String
+  var `imageHash`: String
+  var `width`: Int64
+  var `height`: Int64
+  var `config`: ScreenTextConfig
+  var `lines`: [ScreenTextLine]
+}
+struct AttemptScreenReadParams: Codable {
+  var `config`: ScreenTextConfig
+  var `timeoutMs`: Int64?
+}
+struct AttemptScreenRead: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptScreenReadParams
+}
+typealias TextLiteral = String
+struct TextContains: Codable {
+  var `mode`: JSONValue
+  var `value`: String
+}
+struct TextRegex: Codable {
+  var `mode`: JSONValue
+  var `pattern`: String
+  var `flags`: String?
+}
+typealias TextMatch = JSONValue
+struct SelectorIdentity: Codable {
+  var `id`: String?
+  var `nodeId`: String?
+  var `class`: String?
+  var `package`: String?
+  var `role`: String?
+  var `text`: TextMatch?
+  var `label`: TextMatch?
+  var `placeholder`: TextMatch?
+  var `hint`: TextMatch?
+  var `enabled`: Bool?
+  var `visible`: Bool?
+  var `clickable`: Bool?
+  var `checked`: Bool?
+  var `focused`: Bool?
+  var `scrollable`: Bool?
+  var `selected`: Bool?
+  var `editable`: Bool?
+}
+struct SelectorAnd: Codable {
+  var `kind`: JSONValue
+  var `locators`: [Selector]
+}
+struct SelectorOr: Codable {
+  var `kind`: JSONValue
+  var `locators`: [Selector]
+}
+struct SelectorDescendant: Codable {
+  var `kind`: JSONValue
+  var `ancestor`: Selector
+  var `locator`: Selector
+}
+struct SelectorFilter: Codable {
+  var `kind`: JSONValue
+  var `locator`: Selector
+  var `hasText`: TextMatch?
+  var `hasNotText`: TextMatch?
+  var `has`: Selector?
+  var `hasNot`: Selector?
+}
+struct SelectorNth: Codable {
+  var `kind`: JSONValue
+  var `locator`: Selector
+  var `index`: Int64
+}
+struct NativeTargetSelector: Codable {
+  var `nodeId`: String
+}
+struct SelectorQuery: Codable {
+  var `queryId`: String
+  var `selector`: Selector
+}
+struct SelectorQueryResult: Codable {
+  var `queryId`: String
+  var `nodeIds`: [String]
+  var `complete`: Bool
+  var `unavailableReasons`: [String]
+}
+struct AttemptResolveParams: Codable {
+  var `observationId`: String
+  var `queries`: [SelectorQuery]
+}
+struct AttemptResolveResult: Codable {
+  var `observationId`: String
+  var `results`: [SelectorQueryResult]
+}
+struct AttemptResolve: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptResolveParams
+}
+struct ModelVisualSearch: Codable {
+  var `status`: String
+  var `bounds`: [Double]?
+  var `publicExplanation`: String
+  var `evidenceRefs`: [String]
+}
+struct ModelVisualGround: Codable {
+  var `status`: String
+  var `bounds`: [Double]?
+  var `publicExplanation`: String
+  var `evidenceRefs`: [String]
+}
+struct VisualTargetFrame: Codable {
+  var `evidenceId`: String
+  var `sourceBounds`: [Int64]
+  var `width`: Int64
+  var `height`: Int64
+  var `sourceScreenshotRef`: String
+  var `role`: String
+  var `sourceWidth`: Int64
+  var `sourceHeight`: Int64
+}
+struct VisualTargetResult: Codable {
+  var `targetId`: String
+  var `description`: String
+  var `precision`: String
+  var `observationId`: String
+  var `captureSeq`: String
+  var `deviceId`: String
+  var `appContext`: String
+  var `screenshotRef`: String
+  var `imageHash`: String
+  var `width`: Int64
+  var `height`: Int64
+  var `bounds`: [Int64]
+  var `frames`: [VisualTargetFrame]
+  var `publicExplanation`: String
+  var `evidenceRefs`: [String]
+  var `evidenceId`: String
+}
+struct AttemptAgentLocateParams: Codable {
+  var `description`: String
+  var `precision`: String
+}
+struct AttemptAgentTargetInputParams: Codable {
+  var `targetId`: String
+  var `inputId`: String
+  var `operation`: String
+  var `text`: JSONValue?
+  var `replace`: Bool?
+}
+struct AttemptAgentLocate: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptAgentLocateParams
+}
+struct AttemptAgentTargetInput: Codable {
+  var `attemptId`: String
+  var `operation`: JSONValue
+  var `params`: AttemptAgentTargetInputParams
+}
+struct AttemptWebScrollParams: Codable {
+  var `contextId`: String
+  var `captureId`: String
+  var `selector`: WebSelector
+  var `inputId`: String
+  var `observationId`: String
+}
+struct AttemptWebScroll: Codable {
+  var `attemptId`: String
+  var `operation`: String
+  var `params`: AttemptWebScrollParams
+}
+struct ModelBudget: Codable {
+  var `maxSteps`: Int64
+  var `maxTokens`: Int64
+  var `maxWallMs`: Int64
+  var `maxOutputTokens`: Int64
+  var `maxCostMicros`: Int64
+  var `inputMicrosPerMillion`: Int64
+  var `outputMicrosPerMillion`: Int64
+}
+struct ModelConfiguration: Codable {
+  var `workspaceId`: String
+  var `role`: String
+  var `provider`: String
+  var `endpoint`: String
+  var `model`: String
+  var `credentialRef`: String
+  var `budget`: ModelBudget
+}
+struct ModelConfigurationResult: Codable {
+  var `workspaceId`: String
+  var `role`: String
+  var `configured`: Bool
+  var `config`: ModelConfiguration?
+}
+struct ExecutedUIAssertion: Codable {
+  var `selector`: Selector
+  var `matcher`: String
+  var `expected`: JSONValue?
+  var `timeoutMs`: Int64?
+  var `observationId`: String?
+}
+struct ExecutedNetworkAssertion: Codable {
+  var `rule`: String
+  var `timeoutMs`: Int64?
+  var `sourceStrength`: String
+}
+struct ExecutedBackendAssertion: Codable {
+  var `path`: String
+  var `expected`: JSONValue
+}
+struct ExecutedValueAssertion: Codable {
+  var `expected`: JSONValue
+}
+struct ExecutedVisualAssertion: Codable {
+  var `baseline`: String
+  var `evidenceId`: String
+  var `hash`: String
+}
+struct ExecutedWebAssertion: Codable {
+  var `contextId`: String
+  var `selector`: WebSelector
+  var `matcher`: String
+  var `expected`: JSONValue
+  var `timeoutMs`: Int64?
+  var `negated`: Bool?
+}
+struct ExecutedAgentAssertion: Codable {
+  var `expectation`: String
+}
+struct ExecutedCheckAssertion: Codable {
+  var `state`: String
+  var `privacyFingerprint`: String?
+  var `reason`: String?
+  var `ui`: ExecutedUIAssertion?
+  var `network`: ExecutedNetworkAssertion?
+  var `backend`: ExecutedBackendAssertion?
+  var `value`: ExecutedValueAssertion?
+  var `visual`: ExecutedVisualAssertion?
+  var `web`: ExecutedWebAssertion?
+  var `agent`: ExecutedAgentAssertion?
+}
+struct NetworkAttemptEndpoint: Codable {
+  var `endpointId`: String
+  var `workspaceId`: String
+  var `sessionId`: String
+  var `deviceId`: String
+  var `runId`: String
+  var `attemptId`: String
+  var `platformIdentityRef`: String
+  var `kind`: String
+  var `hostAddress`: String
+  var `proxyAddress`: String
+  var `routeId`: String?
+  var `bindingId`: String?
+  var `state`: String
+  var `createdAt`: String
+  var `closedAt`: String?
+  var `appId`: String?
+  var `definitionHash`: String
+  var `clientGeneration`: String
+  var `delivered`: Bool
+  var `retirementStatus`: String
+  var `retirementProofRef`: String?
+  var `retirementInputId`: String?
+}
+struct NetworkEndpointClient: Codable {
+  var `appId`: String?
+  var `definitionHash`: String
+  var `clientGeneration`: String
 }

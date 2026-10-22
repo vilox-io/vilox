@@ -3,7 +3,6 @@ package orchestrator
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/base64"
 	"encoding/json"
@@ -38,10 +37,14 @@ func (o *Orchestrator) validateDefinition(ctx context.Context, d workersup.Defin
 	if workersup.DefinitionIdentity(d.WorkspaceID, d.SnapshotHash, d.Runtime, artifacts) != d.DefinitionHash {
 		return errors.New("DEFINITION_ENVELOPE_MISMATCH")
 	}
-	if items, ok := artifacts.(map[string]any); ok {
-		for _, raw := range items {
-			asset, ok := raw.(map[string]any)
-			if !ok {
+	if artifacts != nil {
+		raw, err := json.Marshal(artifacts)
+		var items []map[string]any
+		if err != nil || contracts.DecodeJSON(raw, &items) != nil {
+			return errors.New("INVALID_FROZEN_INSTALL_TARGET_SET")
+		}
+		for _, asset := range items {
+			if contracts.Validate("FrozenInstallArtifact", asset) != nil {
 				return errors.New("INVALID_INSTALL_ASSET")
 			}
 			if _, err := o.Workers.ArtifactPath(asset); err != nil {
@@ -49,7 +52,22 @@ func (o *Orchestrator) validateDefinition(ctx context.Context, d workersup.Defin
 			}
 		}
 	}
+	if _, err := frozenMockScopes(d.Config); err != nil {
+		return err
+	}
+	if _, err := selectedTests(d); err != nil {
+		return err
+	}
 	for _, test := range d.Manifest {
+		for _, group := range []struct{ values, allowed []string }{{test.Options.Platforms, []string{"android", "ios", "harmony"}}, {test.Options.RuntimeKinds, []string{"physical", "simulator"}}} {
+			seen := map[string]bool{}
+			for _, v := range group.values {
+				if seen[v] || !contains(group.allowed, v) {
+					return errors.New("INVALID_TEST_TARGET_SELECTOR")
+				}
+				seen[v] = true
+			}
+		}
 		if _, err := networkRules(ctx, d, test); err != nil {
 			return err
 		}
@@ -67,28 +85,6 @@ func (o *Orchestrator) validateDefinition(ctx context.Context, d workersup.Defin
 		}
 		if test.Options.Retry < 0 || test.Options.Retry > 3 {
 			return errors.New("INVALID_RETRY_BUDGET")
-		}
-	}
-	if raw, exists := d.Config["rules"]; exists {
-		bytes, e := json.Marshal(raw)
-		if e != nil {
-			return e
-		}
-		var definitions []any
-		if json.Unmarshal(bytes, &definitions) != nil {
-			return errors.New("INVALID_FROZEN_NETWORK_RULES")
-		}
-		for _, rule := range definitions {
-			if err := contracts.Validate("NetworkRule", rule); err != nil {
-				return errors.New("INVALID_FROZEN_NETWORK_RULE")
-			}
-		}
-		var rules []netplane.Rule
-		if e = json.Unmarshal(bytes, &rules); e != nil {
-			return e
-		}
-		if e = netplane.ValidateRules(ctx, rules); e != nil {
-			return e
 		}
 	}
 	if kind == "regression" {

@@ -1,5 +1,9 @@
-> 当前交付修订（2026-10-19）：以一台 Mac、Android/iOS/HarmonyOS 三台手机的个人本地使用为边界。在同一仓库重构分支中落地唯一工程；电脑端 Vilox Studio（dev.vilox.studio），内部 Go 模块 dev.vilox/engine，手机端 Vilox Mobile（dev.vilox.mobile）。主流程固定为连接设备→必要系统准备→观察/任务→停止/恢复→报告。删除额外手机状态配对、票据、审批、独立状态心跳及其接口，不做旧请求兼容。Mock/抓包按需独立启用。设备 App 可以重新打包签名，不要求复用旧身份。实际完成状态以当前源码、IMPLEMENTATION-MATRIX.md 和本轮检查收据为准。
+> 当前交付修订（2026-10-20）：以一台 Mac、Android/iOS/HarmonyOS 真机和模拟器的个人本地使用为边界。在同一仓库落地唯一工程；电脑端 Vilox Studio（dev.vilox.studio），内部 Go 模块 dev.vilox/engine，手机端 Vilox Mobile（dev.vilox.mobile）。Mac Tauri App 与本机浏览器共用 React 界面和同一个 Engine。主流程固定为连接设备→必要系统准备→观察/任务→停止/恢复→报告。删除额外手机状态配对、票据、审批、独立状态心跳及其接口，不做旧请求兼容。原生控制使用已授权的平台调试载体，不再建立设备自有 mTLS 或每次接入的 Keychain 设备凭据。Mock/抓包按需独立启用。设备 App 可以重新打包签名，不要求复用旧身份。实际完成状态以当前源码、IMPLEMENTATION-MATRIX.md 和本轮检查收据为准。
 > 原始批准方案 SHA-256：`5fe2f3758a88af87ccfa4902c14e65bc862902b573f2223749f8f66bfb7d554b`。此哈希只记录方案来源；本文件按用户后续决定修订当前产品、布局和验收合同。
+
+> 当前实现与验收以[生成的实施矩阵](IMPLEMENTATION-MATRIX.md)和[权威需求源](requirements.json)为准；本文仍包含目标合同、设计推演和未完成能力，不能整体读作已实现。生产运行只包含 Android、iOS、HarmonyOS；内部 Go test double 不进入 Engine / CLI / Studio 启动路径，也不计为真机验收。DOM/WebView 端口、JSON 请求／响应 patch 及 hooks / Agent.check 的最终状态分别记录在矩阵中。
+> 本次隐私范围是密码、Token、Cookie 的普通日志与模型外发基础脱敏，保留用户查看原始流量的能力；不新增隐私治理平台、审批或配置层。已有控制身份、输入哈希、观察绑定和权限正确性仍必须成立。
+> 当前原生 Demo 14 项跨端模拟器矩阵尚未全部通过。Android 首次输入 preflight、iOS 观察与后台结算修复须在新包复验；旧 iOS 未知输入继续隔离，当前没有独立可信的 iOS 启动世代证明，不能用模拟器重启或 Runner 退出解除。Harmony、Hybrid、业务网络、无线／断线恢复以及 Mac／浏览器最终交互和发行收据仍分别验收，源码与构建不能替代这些限制。
 
 # Vilox 新一代：完整重建方案（FINAL-REBUILD-PLAN）
 
@@ -28,7 +32,7 @@
    - 每个登录用户一个受管 Go 执行引擎进程 `viloxd`，网络面（netplane）在进程内，不拆分布式服务。
    - 三端各有一个自研的窄协议设备端程序：Android instrumentation helper、iOS XCTest Runner、Harmony 测试 HAP。
    - 每次 attempt 起一个 Node 作者 worker。
-   - 桌面壳用 Tauri 加 React。CLI 和 MCP 是同一个二进制 `vilox`。
+   - 桌面壳用 Tauri 加 React；同一份 React 构建也由 Engine 提供本机浏览器入口。CLI 和 MCP 是同一个二进制 `vilox`。
 3. **确定性**：受管原生输入采用宿主意图日志、设备持久日志和本地围栏。解除输入阻断只接受两条有前提的路线：可信日志结算 P-a，或已关闭旧生产者并核验新设备启动世代 P-b。人工核对 P-c 只保存记录和发起准备操作，不是终止证明，不解锁受管输入，也不使 CI 转绿。
 
    没有"静默窗口"这条路，也没有 exactly-once 的承诺。
@@ -114,7 +118,7 @@
 
 viloxd 是唯一的事实源。三种客户端通过 API 改变状态，不保存权威状态。桌面可以缓存已封存、校验且脱敏的报告版本，离线规则见 §5.5。
 
-| | 桌面 | CLI `vilox` | MCP（`vilox mcp`，stdio） |
+| | Studio（Mac App／本机浏览器） | CLI `vilox` | MCP（`vilox mcp`，stdio） |
 |---|---|---|---|
 | 主要职责 | 接入向导、画布、手工控制、编写、报告、恢复、策略 | run/collect/report/export、CI、脚本 | Agent 读报告和证据、在策略内发起运行或探索、生成草稿和修复提案 |
 | 只能由人现场做 | 必要的系统调试信任和开发签名、记录人工核对、基线接受、冻结（默认）、修改隐私和外发策略 | 同左（需要交互式 TTY 确认） | 都不能做 |
@@ -137,12 +141,12 @@ viloxd 是唯一的事实源。三种客户端通过 API 改变状态，不保�
 | 内部事实 | 证明与用途 |
 |---|---|
 | 系统调试信任 | Android 的 adb 授权/无线调试，iOS 的信任电脑/开发者模式/Xcode 网络连接，Harmony 的 hdc 授权/网络鉴权。保留平台必需步骤。 |
-| 设备程序与原生控制 | 精确构建/签名来源、当前 provider/journal/controller 身份、取树与截图、获准校准 App 的真实输入探针。设备独占、inputId 去重和未知输入围栏保持有效。 |
+| 设备程序与原生控制 | 精确构建/签名来源、当前 provider/journal/controller 身份、取树与截图、获准的 Vilox Demo 的真实输入探针。设备独占、inputId 去重和未知输入围栏保持有效。 |
 | 载体可达性 | USB 枚举与已验证 Wi‑Fi 分别记录，实际原生控制链另行核验。App 状态页在前台、画面仍可播放、进程仍在都不证明可控制。 |
 | 媒体 | 画面与进度是内部实时传输；其失败只影响对应展示能力，不能产生输入成功证明。 |
 | 可选业务网络 | 用户开启抓包/Mock 或用例明确要求时，才准备代理、CA 和相应网络证据。未开启不能阻塞纯 UI 自动化。 |
 
-**自动接入边界**：引擎发现已完成系统授权的 USB 设备后，自动核对设备身份与准备状态。已授权范围内的安装、启动和私有密钥 bootstrap 由接入流程管理，不要求手机输入 deviceId、电脑 IP 或 Vilox 票据。平台确实要求用户操作时，只展示该必要步骤。后台身份校验、原生 mTLS 与本机 UDS 客户端凭证保留，不开放匿名远程控制。
+**自动接入边界**：引擎发现已完成系统授权的设备后，核对实际硬件或模拟器身份与准备状态。已授权范围内的安装、启动、连接配置和转发由接入流程管理，不要求手机输入 deviceId、电脑 IP 或 Vilox 票据。Android/Harmony 只经 ADB/HDC 转发访问设备 loopback；iOS 模拟器使用本机 loopback，真机使用官方 CoreDevice 对精确 UDID 返回的已配对 tunnel。配置只含设备、App 范围、监听地址及 controller binding，不包含自建 mTLS 密钥；binding 标识日志归属，不充当认证凭证。平台确实要求用户操作时，只展示该必要步骤；本机 Engine 的 UDS 客户端权限另行核对。
 
 **断线事实链**：平台枚举/原生探针→设备事实存储→工作区事件→Studio 卡片必须贯通，并以最终包实测断线识别时间上界。成功枚举后缺席的载体不能继续保持在线；枚举命令失败是“暂时无法确认”，不能判全部离线。实际控制程序不可达时禁止新输入；手机辅助 UI 退到后台不能单独判定控制不可用。
 
@@ -195,9 +199,9 @@ B 并不排斥复用：WDA（BSD）里可以独立出来的元素快照和查询
 | Harmony 设备端 | ArkTS ohosTest HAP，调用官方 `@ohos.UiTest`，经 hdc 启动 | 不依赖来源不明的 agent.so（C13、C14） | 自研；只借鉴 hmdriver 的机制（无根 LICENSE，不复用） |
 | 网络面 | Go 标准库 `net/http`、`crypto/tls`、`x/net/http2`，自写 CONNECT/MITM 和连接归属层；go-mitmproxy（MIT）在 G4 作为对照 | 核心合同是"连接按接入时刻钉在归属和修订上、按绑定排空、证据计账"，需要直接控制 accept 和 H2 连接层。goproxy 的默认值不安全（B32）只是附带原因，不是理由；如果 G4 证明 go-mitmproxy 的 addon 和 stream 钩子（B10）能干净承载这些合同，就改用它的薄包装 | 自研为主，G4 复核 |
 | Protobuf / gRPC | protobuf-go dynamicpb、protocompile | 保留 unknown、oneof、presence 信息（B30）；导入图冻结（B27） | 直接用 |
-| 存储 | SQLite（WAL；关键写连接/数据库配置 `synchronous=FULL`，必要时输入日志独立数据库）加文件系统内容寻址 blob | 单宿主单写者，离线可读 | 直接用；具体 Go 驱动在实现时固定版本并核对许可（本调查未覆盖） |
+| 存储 | SQLite WAL/FULL；内容寻址的不可变证据 BLOB、元数据和事件在同一事务发布 | 单 Engine 写入；客户端通过 API 读取或缓存已封存报告，不直读数据库 | 当前驱动与版本见 `engine/go.mod` |
 | 作者语言 | TypeScript（Node LTS，随包分发，实现时固定版本） | 类型能约束 op 协议；Codex 和前端生态；worker 进程隔离简单。比较过 Python：原生侧全部自研，所以 u2 和 Airtest 生态带来的优势不存在 | 自研 `@vilox/wright` |
-| 桌面壳 | Tauri 2（WKWebView）加 React/TS 界面 | 安装包小；共享界面可用于离线报告，局域网 Web 客户端属于后续能力；H.264 预览依赖 WebCodecs【门 G5】。如果 G5 不通过，改用 Electron | 直接用 |
+| Studio 界面 | Tauri 2（WKWebView）加 React/TS；同一 React 构建的本机浏览器入口 | Mac App 经 Rust bridge；浏览器经同一个 Engine 的 loopback Web 入口代理 RPC/SSE，不取得 Engine token。远程 LAN 客户端不在当前入口范围；H.264、焦点与交互仍按 G5 验收 | 共用界面和 Engine |
 | 手机辅助界面 | Android Compose、必要的 iOS 本地辅助能力、ArkUI | 权限准备、本地诊断及已验证停止；无独立配对 | 自研 |
 | 视觉比较 | odiff（MIT）为默认比较器，looks-same（MIT）可选 | 比较策略显式，冻结在定义里（B19、B34） | 直接用 |
 | 模型调用 | 宿主 `model` 模块统一网关，按 OpenAI 兼容和 Anthropic 两类 HTTP 接口加本地模型端点；结构化输出用 JSON Schema 校验 | 外发策略集中在一处 | 自研薄层 |
@@ -209,7 +213,7 @@ B 并不排斥复用：WDA（BSD）里可以独立出来的元素快照和查询
 ```
 api → authz, orchestrator, authority, netplane, evidence, store, events
 orchestrator → authority, netplane, evidence, model, workersup, store, events
-authority → providers/{android,ios,harmony,fake}, store, events
+authority → providers/{android,ios,harmony}, store, events
 netplane → evidence, privacy, store, events
 model → privacy, evidence(只读接口), store
 evidence → privacy, store
@@ -222,6 +226,7 @@ privacy, store, events → (无内部依赖)
 - `viloxd`：每个 UID 一份，launchd 用户级 agent，OS 级单例锁。
 - `vilox`：CLI，以及 `vilox mcp` stdio 桥接。
 - `Vilox Studio.app`：Tauri 桌面壳。
+- 本机浏览器：访问 `viloxd` 显式启用的 loopback Web 入口，不启动第二个 Engine；页面、RPC 和事件共用精确 origin。
 - `vilox-worker`（Node）：每个 attempt 一个，收集阶段另起一个。
 - 设备端：Android Vilox Mobile（辅助界面和 instrumentation）以及 scrcpy-server；iOS XCTest Runner；Harmony Vilox Mobile 与 ohosTest。仅保留执行、系统准备和已验证本地能力所必需的程序，不建立独立状态配对服务。
 
@@ -231,7 +236,7 @@ privacy, store, events → (无内部依赖)
 
 | 交付物 | 内容 | 签名 |
 |---|---|---|
-| `Vilox.dmg` | App，内含 viloxd、vilox、Node 运行时、worker bootstrap、匹配的 npm 安装包、`vilox-device.apk`、scrcpy-server、iOS 和 Harmony 设备端工程模板；adb/hdc/Xcode 由向导核对用户已安装的正式工具 | 我们的 Developer ID 签名加公证 |
+| `Vilox.dmg` | App，内含 viloxd、vilox、Node 运行时、worker bootstrap、匹配的 npm 安装包、`vilox-device.apk`、scrcpy-server、iOS 和 Harmony 设备端工程模板；adb/hdc/Xcode 由向导核对用户已安装的正式工具 | 当前本地候选使用显式选择的 Apple Development 签名；对外分发另需 Developer ID 和公证，尚未交付 |
 | `vilox-device.apk` | 随 App 分发，向导经 adb 安装 | 我们的 Android 签名 |
 | iOS XCTest Runner / 必要辅助模板 | 用户选自己的 Team 构建签名；不为手机状态配对强制增加 App | 用户的 Apple Team |
 | Harmony HAP 组 | ArkTS 工程模板；向导引导用户用自己的证书和 profile 签名 | 用户的签名【门 G3】 |
@@ -247,13 +252,15 @@ flowchart LR
     UI[React UI] -->|受限 command bridge| R[Tauri Rust]
     R -->|UDS + token| D
     CLI[vilox / vilox mcp] -->|UDS + token| D
+    WEB[本机浏览器 / 共享 React 构建] -->|same-origin RPC / SSE| B[viloxd 本机 Web 入口]
+    B -->|UDS + desktop token| D
     D[viloxd<br/>api·orchestrator·authority·netplane·evidence·model·store]
     D -. 监管 .-> W[vilox-worker 每 attempt 一个]
     W -->|op 端口 UDS + attempt token| D
   end
-  D -->|已授权 adb USB/Wi-Fi + 原生 mTLS| A[Android Vilox Mobile]
-  D -->|官方 Xcode/devicectl + 原生 mTLS| I[iOS XCTest Runner]
-  D -->|已授权 hdc USB/Wi-Fi + 原生 mTLS| H[Harmony Vilox Mobile / ohosTest]
+  D -->|已授权 ADB 转发 / 设备 loopback| A[Android Vilox Mobile]
+  D -->|官方 Xcode / sim loopback 或精确 CoreDevice tunnel| I[iOS XCTest Runner]
+  D -->|已授权 HDC 转发 / 设备 loopback| H[Harmony Vilox Mobile / ohosTest]
   A & I & H -->|仅按需启用的系统代理 HTTP/S| N[(viloxd netplane<br/>每设备一个端口)]
   N --> UP[(上游服务，显式出站，默认校验 TLS)]
   D -->|模型网关，按外发策略| M[(模型端点)]
@@ -272,12 +279,14 @@ flowchart LR
 |---|---|---|
 | 本机客户端（桌面、CLI、MCP 各自独立） | UDS（0600），加每个客户端一个 token，存在 Keychain | 按 scope：`view`、`control.manual`、`run`、`network.manual`、`evidence.raw`、`policy.admin`；MCP 的默认 scope 由项目策略决定 |
 | worker | 每个 attempt 一个 token，经 UDS | 只能操作本 attempt 持有的设备和绑定；attempt 结束即失效 |
-| 设备端 Runner / helper | 经授权调试通道 bootstrap 安装密钥/nonce与当前 providerInstance；私钥不进 argv 或日志。实际 socket 采用固定身份的 TLS 或 G1/G2/G3/G7 已核验的加密载体，HMAC 单独使用不提供机密性 | 仅当前 controller binding / epoch，输入、状态和媒体权限分离 |
+| 设备端 Runner / helper | 已授权的平台调试载体、精确设备/端点与协议/源码身份；不建立自有设备 mTLS，不创建每次接入的 Keychain 设备凭据 | controller binding、provider/journal、epoch 和连接世代共同约束归属；binding 不是认证口令 |
 | 工作区 | 宿主数据库里的一个项目；token 可以限定在某些工作区 | 不用调用方自报的 cwd 判定归属（反例 AD17） |
 
 **桌面桥**：WKWebView 不直连 UDS。Rust 侧仅暴露 allowlist 的异步命令，保存 Keychain/token 并连接 UDS，JS 不拿宿主凭据；媒体另用短期一次性票据。[Tauri 官方 command 文档](https://v2.tauri.app/develop/calling-rust/)提供这一桥接原语，具体权限边界仍需 G5/G7 验收。
 
-**不提供额外的局域网控制/状态 API**。Studio、CLI、MCP 和 worker 通过本机私有 UDS 接入。实际设备原生通道仍核对每设备 mTLS 身份；代理数据面按需绑定具体接口，不监听所有地址，见 §5。
+**浏览器入口**：生产 Engine 同时配置 `--web-listen` 和 `--web-assets`，在显式 loopback 地址提供 `desktop/dist` 构建资源，以及同源 `/__vilox/rpc` 和 `/__vilox/events`。服务端核对 Host/Origin 并持有 desktop 客户端 token，页面不接收该 token。开发脚本 `scripts/ui-stack.py` 另起开发桥和 Vite，连接已运行的 Engine；它不代替生产入口，不启动第二个设备宿主。
+
+**独立机制**：平台信任/调试授权与开发签名决定设备载体和程序是否可用；可选 HTTPS 抓包 CA 只服务 MITM；本机 Engine 客户端 token 与工作区证据加密密钥仍由 Keychain 管理。它们不属于设备配对，也不因设备自建 mTLS 移除而被删除。当前不提供任意 LAN 控制/状态 API；原生通道经平台适配器固定的调试端点，代理数据面按需绑定具体接口，见 §5。
 
 ### 2.6 统一 API 方法与最小责任面
 
@@ -335,14 +344,15 @@ Receipt { inputId, payloadHash, epoch, providerInstance, journalInstanceId?, seq
                   'in_flight'|'unknown', source, terminalBasis?, at }
 CheckResult { obligationId, required, source:'ui'|'network'|'visual'|'backend'|'value',
               method:'deterministic'|'model_review', sourceStrength, evidenceRefs,
-              status:'pass'|'fail'|'unverified'|'not_run', notRunReason?, afterUnknownInput }
+              status:'pass'|'fail'|'unverified'|'not_run', notRunReason?, afterUnknownInput,
+              assertion? /*执行时的实际预期、来源要求和策略指纹*/ }
 ResourceClosure { resourceId, kind, ownerScope, critical, requiredForVerdict, status:'pending'|'closed'|'failed'|'unresolved'|
                   'superseded', proofRef? }
 Attempt { attemptId, runId, testId, deviceId, index, holdId, epochAtStart, bindingId,
           lifecycle, checks, certainty, evidence, cleanup:ResourceClosure[], headline }
 ```
 
-每个 closure 标注 ownerScope（attempt/run/manual/studio）、control-critical 与 requiredForVerdict。Attempt 只等待自身范围；Run 最终还要核对运行持有的 Hold/传输绑定。释放本 Hold 的回执是释放结果，不反向成为它释放前的自依赖。敏感输入的 payloadHash 使用带密钥摘要或不含明文的固定 SecretVersionRef，公开报告不保存裸密码摘要，避免低熵秘密可被离线猜测；实际加密载体和密钥处理由 G7 验收。
+每个 closure 标注 ownerScope（attempt/run/manual/studio）、control-critical 与 requiredForVerdict。Attempt 只等待自身范围；Run 最终还要核对运行持有的 Hold/传输绑定。释放本 Hold 的回执是释放结果，不反向成为它释放前的自依赖。敏感输入的 payloadHash 使用带密钥摘要或不含明文的固定 SecretVersionRef，公开报告不保存裸密码摘要，避免低熵秘密可被离线猜测；平台调试载体、端点绑定与本机密钥处理由 G7 验收。
 
 ### 3.2 日志、注入与终止语义
 
@@ -433,7 +443,7 @@ fenceSeq 只能替代其已证明失效的准入/生产者资源，不能作为�
 每一级准备都有独立探针和证据，诊断详情逐项可查；默认设备卡片显示面向任务的状态：
 1. 调试信任：adb 显示 `device`，hdc 已授权，iOS 已配对且开启开发者模式。
 2. 设备端程序：已安装，签名有效，版本与宿主匹配。
-3. Runner 可执行：启动成功；诊断 ping 不注入，取树/截图分别确认。输入能力在明确获准的校准 App 上验证，不能用“no-op 输入”冒充无副作用或验证全部手势。
+3. Runner 可执行：启动成功；诊断 ping 不注入，取树/截图分别确认。输入能力在明确获准的 Vilox Demo 上验证，不能用“no-op 输入”冒充无副作用或验证全部手势。
 4. 无障碍或系统开关已开，但 3 不成立时，显示"设置已开启，但测试程序没有响应"。
 5. 可选网络：仅在开启抓包/Mock 或用例需要时核对 CA：已安装；"完全信任"由用户自查；"目标 App 完成过 TLS"要看 §5 的 L3 证据。三者分开显示。
 
@@ -462,9 +472,9 @@ IDB 源码就是这样做的：已知会静默失效的通道，在能力层直�
 
 ```ts
 // vilox.config.ts
-import { defineProject } from "@vilox/wright";
+import { defineConfig } from "@vilox/wright";
 
-export default defineProject({
+export default defineConfig({
   app: {
     android: { package: "com.example.shop" },
     ios: { bundleId: "com.example.shop" },
@@ -549,6 +559,8 @@ steps:
 - `expect(value)` 这类纯值断言的来源记为 `value`。它只有在检查项显式声明来源为 `value` 时才能满足该检查项，报告里显示为"作者值检查"。
 - 只由 `value` 来源或 `method=model_review` 满足的用例，**不能**显示为业务通过，判为未决，原因是"缺少可判定的业务检查"。
 - 没有 `business:true` 这种运行时开关。
+
+检查预期与结果在同一 CAS 写入 CheckResult；未运行项没有执行断言。`model.review` 只接受 attemptId/obligationId，从该项已保存的实际预期和当前可外发证据生成只读复核。缺失预期、隐私策略改变及不支持的证据来源不能补推为可复核；复核结果不改写封存 verdict。
 
 ### 4.3 op 端口
 
@@ -762,6 +774,7 @@ T1 登录、T2 首页 Mock、T3 资料编辑，`retry.max=1`。以下是设计�
 ### 5.5 证据包
 
 - **manifest**：每个 attempt 一份。条目包括：kind、SHA-256、大小、采集窗口 `{studioStart, studioEnd}`（宿主单调时钟加墙钟）、设备时间和偏移估计、因果链接（afterInput、bindingId、flowId、obligationId）、脱敏状态、截断标记。封存时计算 manifest 哈希。
+- **发布**：已脱敏或已加密的不可变内容存为 SQLite `evidence_objects` BLOB，与引用元数据、预算更新和事件在同一事务提交；不依赖外置 blob 文件与数据库之间的发布顺序。读取仍须核对工作区权限、内容哈希、长度和保留状态。
 - **非原子采集**：树和截图不是同一瞬间采集的，用"树‑截图‑树"三明治方式采集，见 §5.6。媒体帧带 PTS 和宿主接收时间，只用于预览，**不等于**操作回执，也不能当作检查证据。首版静态检查使用 afterSettled 的显式新观察（或无前序输入的初始观察）；需要媒体序列的后续能力必须先接入帧序/时间/留存/来源合同，不能直接拿当前预览帧冒充。
 - **离线可读**：宿主唯一权威；客户端仅缓存已封存、校验且脱敏的报告版本。宿主离线只读确实缓存的版本，标注时间与缺失对象，不直读宿主数据库、不伪造完整历史、不排队命令。原始敏感对象首版离线不可读。
 - **导出**：`vilox export <runId> --profile share|full`。导出时重新跑一遍脱敏，打包成 zip，内含 manifest、离线 HTML 查看器（静态，无外部请求）和"未知 PII 不保证清除"的声明。
@@ -913,7 +926,7 @@ T1 登录、T2 首页 Mock、T3 资料编辑，`retry.max=1`。以下是设计�
 
 1. 启动 Vilox Studio。检查本机正式 adb、hdc、Xcode 工具，创建工作区并填写被测 App 的三端身份。
 2. USB 接上三台手机。引擎发现设备并核对身份；手机只完成平台必需的系统授权、开发者模式和开发签名准备。Android 使用 adb 授权与本工程 APK，iOS 使用自己的 Team 签名 XCTest Runner，Harmony 使用自己的证书/profile 签名主/测试 HAP。
-3. 接入流程完成当前设备程序、原生 mTLS、取树和截图核对；在获准的校准 App 中验证指定输入。卡片显示可测试或具体阻塞原因。无需扫码、粘贴票据、电脑审批或手输设备 ID/IP。
+3. 接入流程核对当前设备程序、平台调试端点、协议/源码和日志归属，再核对取树和截图；在获准的 Vilox Demo 中验证指定输入。卡片显示可测试或具体阻塞原因。无需扫码、粘贴票据、电脑审批或手输设备 ID/IP。
 4. 进入画布观察、手工控制和录制，产出草稿。选择自然语言探索时产出发现和草稿，探索完成不显示通过。
 5. 补充可判定的检查项，冻结用例；TS/Flow/CSV 和已声明资产一并冻结。预览用例×设备矩阵，再运行三端任务。
 6. 运行可请求停止；存在未知动作时进入恢复，核对原 inputId 和本次关键资源。已生效但回执丢失的点击不能重发。
@@ -992,7 +1005,7 @@ Vilox Mobile
   - 窗口 < 1280 时，检查器变为右侧覆盖式抽屉；
   - < 1100 时，侧栏折叠为 56px；
   - 设备页 < 960 的内容宽度时改为单列；
-  - 离线只读报告按 360px 起做响应式；局域网 Web 页面是后续交付。
+  - 离线只读报告按 360px 起做响应式；本机浏览器共用 Studio 界面，远程局域网页面不在当前交付范围。
 
 ### 6.7 草图修订
 
@@ -1015,7 +1028,7 @@ Vilox Mobile
 | `device/ios` | XCTest Runner 及必要本地辅助模板 | 设备协议；可 vendoring 的 WDA 组件（保留 BSD 声明） | 用户自行签名 |
 | `device/harmony` | Vilox Mobile 主/测试 HAP 模板 | 设备协议、@ohos.UiTest | 用户自行签名 |
 | `worker/` | `@vilox/wright`：作者 API、Flow 解释器 | op 协议 | npm 包 |
-| `desktop/` | Tauri 壳加 React 界面，共享组件 `ui/`，共享离线报告组件；局域网 Web 页面留待后续交付 | 由 contracts 生成的客户端 | Vilox Studio.app |
+| `desktop/` | Tauri 壳和共用的 React 界面 `src/`；构建资源 `dist/` 也由同一个 Engine 的本机浏览器入口托管 | 由 contracts 生成的客户端；Rust bridge 或同源 RPC/SSE | Vilox Studio.app 与本机 Web 构建 |
 | `third_party/` | scrcpy-server 固定源码和构建、NOTICE | — | 随 dmg 分发 |
 | `fixtures/` | 三端干净示例 App、示例后端、.proto | — | 只用于测试 |
 | `packaging/` | dmg、公证、SBOM、许可证汇总 | — | — |
@@ -1032,7 +1045,7 @@ Vilox Mobile
 | G4 网络 | 连接钉住归属；H2 GOAWAY 排空；Proxy-Authorization；Mock 和 gRPC unary；与 go-mitmproxy 对照 | 改用 go-mitmproxy 薄包装，或把协议层级下调 |
 | G5 Tauri | WKWebView 里 WebCodecs 解码 H.264；画布键盘焦点；读屏 | 改用 Electron |
 | G6 iOS 启动 | `xcodebuild test-without-building` 和 `devicectl` 能满足启动和进程查询；若改用 go-ios，`go list -deps` 依赖闭包和许可清单可以接受 | 两条路都不通就重选 iOS 底座，再决定是否进入 Phase 4 |
-| G7 安全 | 本机 UDS 客户端边界；自动 bootstrap 与设备原生 mTLS 身份、实际输入载体加密；Keychain；证据加密和脱敏；审计 | 仅开放已验证的原生能力；不增设手机状态授权，也不以页面在线替代实际输入通道验证 |
+| G7 安全 | 本机 UDS 客户端和浏览器 Host/Origin 边界；精确平台调试载体/端点与原生日志身份；独立的 Keychain 客户端权限、证据加密与抓包 CA；基础脱敏和审计 | 仅按实际源码与运行证据判定，不增设手机状态授权，不以页面在线或 loopback 本身证明输入身份与终止 |
 
 ### 7.3 完整落地与验收组织
 

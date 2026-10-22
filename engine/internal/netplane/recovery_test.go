@@ -21,7 +21,7 @@ func TestHostRestartPausesSavedSessionUntilExplicitResume(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].State != "paused" || n.Configured("device") {
 		t.Fatal(rows, err)
 	}
-	resumed, err := n.Resume(context.Background(), "w", s.SessionID, s.Generation, true)
+	resumed, err := n.Resume(context.Background(), "w", capturedSession(t, n, s.SessionID))
 	if err != nil || resumed.State != "active" || resumed.BindingID == s.BindingID {
 		t.Fatal(resumed, err)
 	}

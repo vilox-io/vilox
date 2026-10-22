@@ -3,21 +3,25 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
-	"net"
 	"sort"
-	"sync"
 	"time"
 )
+
+var errDeviceFactsBusy = errors.New("DEVICE_FACTS_BUSY")
+var errInventoryRefreshBusy = errors.New("INVENTORY_REFRESH_BUSY")
 
 // Discovery records presence. It never selects a replacement carrier, retires
 // a producer, releases ownership or settles a dispatched input.
 func (a *Authority) List(ctx context.Context, refresh bool) ([]contracts.Device, error) {
 	if refresh {
-		a.discovery.Lock()
+		if !a.discovery.TryLock() {
+			return nil, errInventoryRefreshBusy
+		}
 		err := a.refreshInventory(ctx)
 		a.discovery.Unlock()
 		if err != nil {
@@ -41,37 +45,30 @@ func (a *Authority) List(ctx context.Context, refresh bool) ([]contracts.Device,
 
 type discoveryResult struct {
 	platform string
-	devices  []contracts.Device
+	report   providers.Discovery
 	err      error
 }
 
 func (a *Authority) refreshInventory(ctx context.Context) error {
 	results := make(chan discoveryResult, len(a.providers))
-	var wg sync.WaitGroup
 	for platform, provider := range a.providers {
-		wg.Add(1)
 		go func(platform string, provider providers.Provider) {
-			defer wg.Done()
 			bounded, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
-			devices, err := provider.Discover(bounded)
-			results <- discoveryResult{platform, devices, err}
+			report, err := provider.Discover(bounded)
+			results <- discoveryResult{platform, report, err}
 		}(platform, provider)
 	}
-	wg.Wait()
-	close(results)
-	for result := range results {
-		if err := a.publishInventory(ctx, result); err != nil {
-			return err
+	var resultErr error
+	for range a.providers {
+		select {
+		case result := <-results:
+			resultErr = errors.Join(resultErr, a.publishInventory(ctx, result))
+		case <-ctx.Done():
+			return errors.Join(resultErr, ctx.Err())
 		}
 	}
-	return nil
-}
-func carrierKind(target string) string {
-	if host, _, err := net.SplitHostPort(target); err == nil && net.ParseIP(host) != nil {
-		return "wifi"
-	}
-	return "usb"
+	return resultErr
 }
 func (a *Authority) publishInventory(ctx context.Context, result discoveryResult) error {
 	known, err := a.List(ctx, false)
@@ -79,26 +76,27 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 		return err
 	}
 	groups := map[string][]contracts.Device{}
-	for _, found := range result.devices {
+	for _, found := range result.report.Devices {
 		if found.Platform != result.platform || found.PlatformIdentityRef == "" {
-			result.err = errors.New("INVENTORY_IDENTITY_UNCONFIRMED")
-			break
+			result.report.Failures = append(result.report.Failures, providers.DiscoveryFailure{Kind: "unknown", DebugTarget: found.DebugTarget, Code: "INVENTORY_IDENTITY_UNCONFIRMED"})
+			continue
 		}
 		groups[found.PlatformIdentityRef] = append(groups[found.PlatformIdentityRef], found)
 	}
+	var publishErr error
 	for _, device := range known {
 		if device.Platform != result.platform {
 			continue
 		}
 		found := groups[device.PlatformIdentityRef]
 		delete(groups, device.PlatformIdentityRef)
-		if err = a.updateInventoryDevice(ctx, device.DeviceID, found, result.err); err != nil {
-			return err
+		var uncertain error
+		if len(found) == 0 {
+			uncertain = inventoryUncertainty(device, result)
 		}
+		publishErr = errors.Join(publishErr, a.updateInventoryDevice(ctx, device.DeviceID, found, uncertain))
 	}
-	if result.err != nil {
-		return nil
-	}
+	publishErr = errors.Join(publishErr, a.publishDiscoveryCandidates(ctx, result))
 	for _, found := range groups {
 		if len(found) == 0 {
 			continue
@@ -108,13 +106,16 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 			device.DeviceID = store.ID("device")
 		}
 		lock := a.lane(device.DeviceID)
-		lock.Lock()
+		if !lock.TryLock() {
+			publishErr = errors.Join(publishErr, errDeviceFactsBusy)
+			continue
+		}
 		var exists contracts.Device
 		_, readErr := a.Store.Get(ctx, "device", device.DeviceID, &exists)
 		if !errors.Is(readErr, store.ErrNotFound) {
 			lock.Unlock()
 			if readErr != nil {
-				return readErr
+				publishErr = errors.Join(publishErr, readErr)
 			}
 			continue
 		}
@@ -126,16 +127,11 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 			device.Capabilities = map[string]contracts.Capability{}
 		}
 		device.Control = contracts.DeviceControl{Status: "unprepared", Basis: "native executor has not been prepared", CheckedAt: store.Now()}
-		if device.Platform == "fake" {
-			device.Control = readyControl(device, "explicit isolated test provider")
-		}
 		err = a.saveDeviceFacts(ctx, device, nil, "device.presence_changed")
 		lock.Unlock()
-		if err != nil {
-			return err
-		}
+		publishErr = errors.Join(publishErr, err)
 	}
-	return nil
+	return publishErr
 }
 func presenceFor(found []contracts.Device, discoveryErr error) contracts.DevicePresence {
 	presence := contracts.DevicePresence{Status: "present", CheckedAt: store.Now(), Basis: "official platform inventory observed this hardware", Carriers: []contracts.DeviceCarrier{}}
@@ -159,17 +155,11 @@ func presenceFor(found []contracts.Device, discoveryErr error) contracts.DeviceP
 		if d.Readiness["debug"].Status == "needs_setup" {
 			state = "needs_setup"
 		}
-		kind := carrierKind(d.DebugTarget)
-		if d.Platform == "ios" {
-			kind = "platform"
-			for _, carrier := range d.Presence.Carriers {
-				if carrier.DebugTarget == d.DebugTarget {
-					kind = carrier.Kind
-					state = carrier.State
-				}
+		kind := "unknown"
+		for _, carrier := range d.Presence.Carriers {
+			if carrier.DebugTarget == d.DebugTarget {
+				kind, state = carrier.Kind, carrier.State
 			}
-		} else if d.Platform == "fake" {
-			kind = "platform"
 		}
 		presence.Carriers = append(presence.Carriers, contracts.DeviceCarrier{DebugTarget: d.DebugTarget, Kind: kind, State: state})
 	}
@@ -178,7 +168,9 @@ func presenceFor(found []contracts.Device, discoveryErr error) contracts.DeviceP
 }
 func (a *Authority) updateInventoryDevice(ctx context.Context, id string, found []contracts.Device, discoveryErr error) error {
 	lock := a.lane(id)
-	lock.Lock()
+	if !lock.TryLock() {
+		return errDeviceFactsBusy
+	}
 	defer lock.Unlock()
 	var current contracts.Device
 	revision, err := a.Store.Get(ctx, "device", id, &current)
@@ -192,14 +184,28 @@ func (a *Authority) updateInventoryDevice(ctx context.Context, id string, found 
 		if d.PlatformIdentityRef != current.PlatformIdentityRef || d.Platform != current.Platform {
 			return errors.New("INVENTORY_PLATFORM_IDENTITY_CONFLICT")
 		}
-		if d.Model != "" && d.Model != "ready" && d.Model != "needs_setup" {
+		if d.Kind != "" && d.Kind != "unknown" {
+			if current.Kind != "" && current.Kind != "unknown" && current.Kind != d.Kind {
+				current.Fenced = true
+				current.Control.Status = "unknown"
+				current.Control.Basis = "runtime kind changed; explicit preparation required"
+				current.Presence.Status = "unknown"
+				current.Presence.Basis = "conflicting runtime kind for the same stable identity"
+				return a.saveDeviceFacts(ctx, current, &revision, "device.presence_changed")
+			}
+			current.Kind = d.Kind
+		}
+		if len(d.Architectures) > 0 {
+			current.Architectures = d.Architectures
+		}
+		if d.Model != "" {
 			current.Model = d.Model
 		}
 		if d.OSVersion != "" && current.OSVersion != "" && d.OSVersion != current.OSVersion {
 			current.Fenced = true
 			current.Readiness["program"] = contracts.Readiness{Status: "needs_setup", Basis: "platform inventory observed a changed OS; explicit recovery required"}
 			for name, capability := range current.Capabilities {
-				capability.Status = "unverified"
+				capability.Status = "needs_setup"
 				capability.Basis = "OS changed"
 				current.Capabilities[name] = capability
 			}
@@ -224,4 +230,75 @@ func (a *Authority) saveDeviceFacts(ctx context.Context, device contracts.Device
 		scopes = append(scopes, w.WorkspaceID)
 	}
 	return a.Store.BatchEvents(ctx, []store.Doc{{Kind: "device", ID: device.DeviceID, Value: device, Expected: revision}}, event, device.DeviceID, nil, scopes)
+}
+
+// Absence is established by a complete inventory of this runtime, never by an
+// unrelated source failure or a candidate whose stable identity is unknown.
+func inventoryUncertainty(device contracts.Device, result discoveryResult) error {
+	if result.err != nil {
+		return result.err
+	}
+	complete := false
+	for _, kind := range result.report.CompletedKinds {
+		if kind == device.Kind || device.Kind == "" && kind == "unknown" {
+			complete = true
+		}
+	}
+	if !complete {
+		return errors.New("RUNTIME_INVENTORY_UNCONFIRMED")
+	}
+	for _, failure := range result.report.Failures {
+		if failure.DebugTarget == "" && (failure.Kind == device.Kind || failure.Kind == "unknown") {
+			return errors.New(failure.Code)
+		}
+		if failure.DebugTarget != "" {
+			if failure.DebugTarget == device.DebugTarget {
+				return errors.New(failure.Code)
+			}
+			for _, carrier := range device.Presence.Carriers {
+				if carrier.DebugTarget == failure.DebugTarget {
+					return errors.New(failure.Code)
+				}
+			}
+			if failure.Kind == "unknown" {
+				return errors.New(failure.Code)
+			}
+		}
+	}
+	return nil
+}
+func (a *Authority) publishDiscoveryCandidates(ctx context.Context, result discoveryResult) error {
+	failures := result.report.Failures
+	if result.err != nil {
+		failures = append(failures, providers.DiscoveryFailure{Kind: "unknown", Code: "PLATFORM_INVENTORY_UNAVAILABLE"})
+	}
+	rows, err := a.Store.List(ctx, "discovery_candidate", "")
+	if err != nil {
+		return err
+	}
+	wanted := map[string]bool{}
+	for _, failure := range failures {
+		kind := failure.Kind
+		if kind == "" {
+			kind = "unknown"
+		}
+		id := privacy.Hash([]byte(result.platform + ":" + kind + ":" + failure.DebugTarget))
+		wanted[id] = true
+		candidate := contracts.DiscoveryCandidate{CandidateID: id, Platform: result.platform, Kind: kind, DebugTarget: failure.DebugTarget, Code: failure.Code, CheckedAt: store.Now()}
+		if err := a.Store.Put(ctx, "discovery_candidate", id, "", candidate); err != nil {
+			return err
+		}
+	}
+	for _, raw := range rows {
+		var prior contracts.DiscoveryCandidate
+		if err := contracts.DecodeJSON(raw, &prior); err != nil {
+			return err
+		}
+		if prior.Platform == result.platform && !wanted[prior.CandidateID] {
+			if _, err := a.Store.DB.ExecContext(ctx, "DELETE FROM docs WHERE kind='discovery_candidate' AND id=?", prior.CandidateID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

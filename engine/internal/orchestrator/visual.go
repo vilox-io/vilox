@@ -32,21 +32,26 @@ func (o *Orchestrator) checkVisual(ctx context.Context, w contracts.Workspace, a
 	if json.Unmarshal(raw, &baseline) != nil || baseline.WorkspaceID != w.WorkspaceID {
 		return contracts.CheckResult{}, errors.New("FROZEN_BASELINE_REQUIRED")
 	}
+	// The expected frame comes from this definition's frozen baseline, never
+	// from the new observation. Preserve its role and identity in the assertion.
+	assertionParams := map[string]any{"obligationId": id, "baseline": p["baseline"], "evidenceId": baseline.EvidenceID, "hash": baseline.Hash}
 	observation, e := o.Authority.Observe(ctx, w.WorkspaceID, a.HoldID)
 	if e != nil || observation.Mask != "masked" || !observation.AfterSettled {
-		return o.recordCheck(ctx, w, a, id, "visual", "odiff", "unverified", []string{}, "masked settled observation unavailable")
+		return o.recordCheck(ctx, w, a, id, "visual", "odiff", "unverified", []string{}, "masked settled observation unavailable", executedCheckRequest{"check.visual", assertionParams})
 	}
-	expected, _, e := o.Evidence.Read(ctx, baseline.EvidenceID, w.WorkspaceID, "comparator", false)
+	expected, _, releaseExpected, e := o.Evidence.ReadOwned(ctx, baseline.EvidenceID, w.WorkspaceID, "comparator", false)
 	if e != nil {
 		return contracts.CheckResult{}, e
 	}
+	defer releaseExpected()
 	if workersup.Hash(expected) != baseline.Hash {
 		return contracts.CheckResult{}, errors.New("BASELINE_HASH_MISMATCH")
 	}
-	actual, _, e := o.Evidence.Read(ctx, observation.ScreenshotRef, w.WorkspaceID, "comparator", false)
+	actual, _, releaseActual, e := o.Evidence.ReadOwned(ctx, observation.ScreenshotRef, w.WorkspaceID, "comparator", false)
 	if e != nil {
 		return contracts.CheckResult{}, e
 	}
+	defer releaseActual()
 	dir := filepath.Join(o.Store.Root, "comparisons", store.ID("visual"))
 	if e = os.MkdirAll(dir, 0700); e != nil {
 		return contracts.CheckResult{}, e
@@ -73,5 +78,5 @@ func (o *Orchestrator) checkVisual(ctx context.Context, w contracts.Workspace, a
 			}
 		}
 	}
-	return o.recordCheck(ctx, w, a, id, "visual", "odiff", status, []string{baseline.EvidenceID, observation.ScreenshotRef}, "")
+	return o.recordCheck(ctx, w, a, id, "visual", "odiff", status, []string{baseline.EvidenceID, observation.ScreenshotRef}, "", executedCheckRequest{"check.visual", assertionParams})
 }

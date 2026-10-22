@@ -11,7 +11,7 @@ for file,digest in expected.items():
 outputs={}
 for destination in ['desktop/public/vilox-icon.png','skills/vilox-testing/assets/vilox-icon.png','device/harmony/AppScope/resources/base/media/app_icon.png','device/harmony/entry/src/main/resources/base/media/app_icon.png','fixtures/harmony/AppScope/resources/base/media/app_icon.png','fixtures/harmony/entry/src/main/resources/base/media/app_icon.png','device/ios/Assets.xcassets/AppIcon.appiconset/icon-1024.png']:
  outputs[destination]=large.read_bytes()
-for module in ['app','fixture']:outputs[f'device/android/{module}/src/main/res/drawable-nodpi/vilox_icon.png']=android.read_bytes()
+for module in ['app','demo']:outputs[f'device/android/{module}/src/main/res/drawable-nodpi/vilox_icon.png']=android.read_bytes()
 outputs['device/ios/Assets.xcassets/Contents.json']=(json.dumps({'info':{'author':'xcode','version':1}},indent=2)+'\n').encode()
 outputs['device/ios/Assets.xcassets/AppIcon.appiconset/Contents.json']=(json.dumps({'images':[{'filename':'icon-1024.png','idiom':'universal','platform':'ios','size':'1024x1024'}],'info':{'author':'xcode','version':1}},indent=2)+'\n').encode()
 bad=[]

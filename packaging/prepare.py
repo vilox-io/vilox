@@ -57,11 +57,11 @@ def verify_cli(runtime, manifest):
 def checked_plugin(plugin, expected_source_hash=None):
     if not plugin.is_absolute():
         raise ValueError('--plugin must be an absolute path')
-    plugin = plugin.resolve(strict=True)
     manifest_path = plugin / 'runtime/manifest.json'
     raw = manifest_path.read_bytes()
     manifest = json.loads(raw)
     plugin_bundle.verify(plugin)
+    plugin = plugin.resolve(strict=True)
     if manifest_path.read_bytes() != raw:
         raise RuntimeError('Selected plugin manifest changed during verification')
     current = source_manifest()

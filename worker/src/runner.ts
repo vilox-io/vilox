@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile, realpath, stat } from "node:fs/promises";
 import { resolve, relative, sep, dirname } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
+import { registerHooks } from "node:module";
 import {
   flowToTS,
   flowOptions,
@@ -12,7 +13,7 @@ import {
   asset,
   installRuntime,
   hash,
-  makeContext,
+  executeRegistration,
   parseFlow,
   executeFlow,
   test,
@@ -22,7 +23,21 @@ import {
   type Runtime,
   type TestOptions,
 } from "./index.js";
+import { flowSelectorSources, bindFlowAsset } from "./selector.js";
+import type { Selector } from "./generated/protocol.js";
 import { PROTOCOL_VERSION } from "./generated/protocol.js";
+import { verifyRuntimeManifest } from "./runtime-identity.js";
+import { checkedJSONValue, parseJSON } from "./json.js";
+// Frozen author modules reference the SDK supplied by this verified Worker.
+// Bundling a second SDK creates different Locator/Agent class identities and
+// runtime-local state. The opaque specifier keeps snapshots relocatable while
+// the bootstrap/runtime hashes bind the one actual implementation.
+const authorRuntimeSpecifier = "vilox:author-runtime";
+registerHooks({ resolve(specifier, context, nextResolve) {
+  if (specifier === authorRuntimeSpecifier)
+    return { url: new URL("index.js", import.meta.url).href, shortCircuit: true };
+  return nextResolve(specifier, context);
+} });
 interface ManifestTest {
   testId: string;
   title: string;
@@ -31,6 +46,13 @@ interface ManifestTest {
   hash: string;
   options: TestOptions;
   row?: Record<string, string>;
+}
+interface FlowSelectorDeclaration {
+  kind: "asset" | "inline";
+  sourceHash: string;
+  path?: string;
+  source?: string;
+  selectors: Selector[];
 }
 interface Snapshot {
   version: string;
@@ -42,6 +64,7 @@ interface Snapshot {
   assets: Record<string, Asset>;
   config: Record<string, unknown>;
   sourceGraph: Record<string, string>;
+  flowSelectors: FlowSelectorDeclaration[];
   hash: string;
 }
 
@@ -291,7 +314,7 @@ const abort = new AbortController();
 process.on("SIGTERM", () => abort.abort());
 process.on("SIGINT", () => abort.abort());
 async function readJSON(path: string) {
-  return JSON.parse(await readFile(path, "utf8"));
+  return parseJSON(await readFile(path, "utf8"));
 }
 async function rootPath(root: string, path: string) {
   const full = await realpath(resolve(root, path));
@@ -301,10 +324,9 @@ async function rootPath(root: string, path: string) {
   return full;
 }
 async function runtimeHash() {
-  const meta = await readJSON(
-    fileURLToPath(new URL("runtime.json", import.meta.url)),
-  );
-  return String(meta.sdkHash);
+  const meta = await verifyRuntimeManifest(fileURLToPath(new URL("..", import.meta.url)));
+  if (meta.protocolVersion !== PROTOCOL_VERSION) throw new Error("RUNTIME_MANIFEST_INVALID");
+  return meta.sdkHash;
 }
 function manifest(t: Registration): ManifestTest {
   return {
@@ -317,7 +339,28 @@ function manifest(t: Registration): ManifestTest {
     row: t.row,
   };
 }
+function mockScopesFrom(source: unknown, field: "mockScopes" | "scopes"): Record<string, unknown> | undefined {
+  if (!source || typeof source !== "object" || Array.isArray(source))
+    throw new Error(field === "scopes" ? "INVALID_MOCKSET" : "INVALID_MOCK_CONFIG");
+  if (Object.hasOwn(source, "rules")) throw new Error("UNSCOPED_MOCK_RULES_UNSUPPORTED");
+  if (!Object.hasOwn(source, field)) return;
+  const scopes = (source as Record<string, unknown>)[field];
+  if (!scopes || typeof scopes !== "object" || Array.isArray(scopes))
+    throw new Error("INVALID_MOCK_SCOPES");
+  // Validate each source before merging so a later override cannot hide an
+  // invalid container. Engine validates complete rules after substituting vars.
+  for (const [scope, rules] of Object.entries(scopes)) {
+    if (!scope.trim() || !Array.isArray(rules) || rules.some(rule =>
+      !rule || typeof rule !== "object" || Array.isArray(rule)))
+      throw new Error("INVALID_MOCK_SCOPES");
+  }
+  // Check each source before precedence merging can hide a lossy value.
+  JSON.stringify(scopes, checkedJSONValue);
+  return scopes as Record<string, unknown>;
+}
 export async function collect(inputPath: string, outputPath: string) {
+  const sdkHash = await runtimeHash();
+  const verifiedSDKs = new Set<string>();
   const input = (await readJSON(inputPath)) as {
     root: string;
     entryPoints: string[];
@@ -356,7 +399,8 @@ export async function collect(inputPath: string, outputPath: string) {
       hash: hash(input.flowSource),
       base64: Buffer.from(input.flowSource).toString("base64"),
     };
-    imports = `import {test,flow} from ${JSON.stringify(fileURLToPath(new URL("index.js", import.meta.url)))};test(${JSON.stringify(d.case)},${JSON.stringify(flowOptions(d))},async()=>{await flow('case.flow.yaml',${JSON.stringify(input.flowInputs ?? {})})});`;
+    bindFlowAsset(r, "case.flow.yaml", input.flowSource);
+    imports = `import {test,flow} from ${JSON.stringify(authorRuntimeSpecifier)};test(${JSON.stringify(d.case)},${JSON.stringify(flowOptions(d))},async()=>{await flow('case.flow.yaml',${JSON.stringify(input.flowInputs ?? {})})});`;
   }
   const configPath = resolve(root, "vilox.config.ts");
   try {
@@ -388,7 +432,8 @@ export async function collect(inputPath: string, outputPath: string) {
       {
         name: "vilox-register-source",
         setup(b) {
-          b.onResolve({ filter: /^@vilox\/test$/ }, async (args) => {
+          b.onResolve({ filter: /^vilox:author-runtime$/ }, () => ({ path: authorRuntimeSpecifier, external: true }));
+          b.onResolve({ filter: /^@vilox\/wright$/ }, async (args) => {
             if (args.pluginData?.viloxSDKResolving) return;
             const resolved = await b.resolve(args.path, {
               resolveDir: args.resolveDir,
@@ -396,9 +441,16 @@ export async function collect(inputPath: string, outputPath: string) {
               pluginData: { viloxSDKResolving: true },
             });
             if (resolved.errors.length) return { errors: resolved.errors };
-            if (hash(await readFile(resolved.path)) !== (await runtimeHash()))
-              throw new Error("AUTHOR_SDK_RUNTIME_MISMATCH");
-            return { path: resolved.path };
+            const sdkEntry = await realpath(resolved.path);
+            const packageRoot = dirname(dirname(sdkEntry));
+            if (sdkEntry !== resolve(packageRoot, "dist/index.js")) throw new Error("AUTHOR_SDK_RUNTIME_MISMATCH");
+            if (!verifiedSDKs.has(packageRoot)) {
+              const sdk = await verifyRuntimeManifest(packageRoot, false);
+              if (sdk.sdkHash !== sdkHash || sdk.protocolVersion !== PROTOCOL_VERSION)
+                throw new Error("AUTHOR_SDK_RUNTIME_MISMATCH");
+              verifiedSDKs.add(packageRoot);
+            }
+            return { path: authorRuntimeSpecifier, external: true };
           });
           b.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async (args) => {
             if (args.path.startsWith(sdkDirectory + sep)) return;
@@ -418,7 +470,7 @@ export async function collect(inputPath: string, outputPath: string) {
             sourceModules.set(args.path, { tree, imports, scope: { bindings: new Map() } });
             return {
               contents:
-                (/\.vilox\.[cm]?[jt]s$/.test(args.path) ? `globalThis[Symbol.for('dev.vilox.author.runtime')].currentFile=${JSON.stringify(relative(root, args.path))};\n` : "") +
+                `globalThis[Symbol.for('dev.vilox.author.runtime')].currentFile=${JSON.stringify(relative(root, args.path))};\n` +
                 text,
               loader,
             };
@@ -430,7 +482,11 @@ export async function collect(inputPath: string, outputPath: string) {
   const references = frozenAssetReferences(sourceModules);
   for (const [path, isFlow] of references.literals) {
     const bytes = asset(path);
-    if (isFlow) parseFlow(bytes.toString("utf8"));
+    if (isFlow) {
+      const source = bytes.toString("utf8");
+      parseFlow(source);
+      bindFlowAsset(r, path, source);
+    }
   }
   const bytes = result.outputFiles.find((f) => f.path === modulePath)?.contents;
   if (!bytes) throw new Error("Bundle missing");
@@ -442,10 +498,11 @@ export async function collect(inputPath: string, outputPath: string) {
     if (p === "vilox-collection-entry.ts") continue;
     sourceGraph[p] = hash(await readFile(full));
   }
-  const suppliedConfig = input.config ?? {};
-  const suppliedMockScopes = suppliedConfig.mockScopes as Record<string, unknown> | undefined;
-  const frozenConfig = { ...(r.projectConfig ?? {}), ...suppliedConfig };
-  const declaredProjectScopes = (r.projectConfig ?? {}).mockScopes as Record<string, unknown> | undefined;
+  const suppliedConfig = input.config === undefined ? {} : input.config;
+  const projectConfig = r.projectConfig === undefined ? {} : r.projectConfig;
+  const declaredProjectScopes = mockScopesFrom(projectConfig, "mockScopes");
+  const suppliedMockScopes = mockScopesFrom(suppliedConfig, "mockScopes");
+  const frozenConfig = { ...projectConfig, ...suppliedConfig };
   if (declaredProjectScopes || suppliedMockScopes) {
     frozenConfig.mockScopes = { ...(declaredProjectScopes ?? {}), ...(suppliedMockScopes ?? {}) };
   }
@@ -454,7 +511,7 @@ export async function collect(inputPath: string, outputPath: string) {
       throw new Error(
         "Project config functions must be evaluated during collection",
       );
-    return value;
+    return checkedJSONValue("", value);
   });
   const declaredAssets = frozenConfig.assets;
   if (declaredAssets !== undefined && (!Array.isArray(declaredAssets) || declaredAssets.some((path) => typeof path !== "string")))
@@ -470,29 +527,34 @@ export async function collect(inputPath: string, outputPath: string) {
       JSON.stringify(
         (await import("yaml")).default.parse(
           asset(network.mockset).toString("utf8"),
-        ),
+        ), checkedJSONValue,
       ),
-    ) as Record<string, unknown>;
-    if (mockset.rules && frozenConfig.rules === undefined) frozenConfig.rules = mockset.rules;
-    if (mockset.scopes) {
-      const projectScopes = mockset.scopes as Record<string, unknown>;
+    ) as unknown;
+    const projectScopes = mockScopesFrom(mockset, "scopes");
+    if (projectScopes) {
       frozenConfig.mockScopes = { ...(frozenConfig.mockScopes as Record<string, unknown> | undefined ?? {}), ...projectScopes, ...(suppliedMockScopes ?? {}) };
     }
   }
   finalizeRegistrations(frozenConfig);
+  // Static flow(asset) calls and parseFlow during module evaluation use the
+  // same compiler ledger. Runtime-only inlineFlow bodies are not claimed here.
+  const flowSelectors = flowSelectorSources(r).flatMap<FlowSelectorDeclaration>(value => value.assetPaths.length
+    ? value.assetPaths.map(path => ({ kind: "asset" as const, path, sourceHash: value.sourceHash, selectors: value.selectors }))
+    : [{ kind: "inline" as const, source: value.source, sourceHash: value.sourceHash, selectors: value.selectors }]);
   const data: Omit<Snapshot, "hash"> = {
     version: VERSION,
     protocolVersion: PROTOCOL_VERSION,
-    runtimeHash: await runtimeHash(),
+    runtimeHash: sdkHash,
     bundle: Buffer.from(bytes).toString("base64"),
     bundleHash: hash(bytes),
     manifest: r.tests.map(manifest),
     assets: r.assets,
     config: frozenConfig,
     sourceGraph,
+    flowSelectors,
   };
   if (data.manifest.length === 0) throw new Error("No registered tests");
-  const value = { ...data, hash: hash(JSON.stringify(data)) };
+  const value = { ...data, hash: hash(JSON.stringify(data, checkedJSONValue)) };
   await writeFile(out, JSON.stringify(value), { mode: 0o600 });
   console.log(
     JSON.stringify({
@@ -538,29 +600,13 @@ async function attempt(snapshotPath: string, testId: string) {
   const secretConfig = s.config.secrets as
     | Record<string, { ref: string }>
     | undefined;
-  const { context, cleanup } = await makeContext(
+  const failures = await executeRegistration(
     reg,
     Object.fromEntries(
       Object.entries(secretConfig ?? {}).map(([k, v]) => [k, v.ref]),
     ),
   );
-  let error = "";
-  try {
-    await reg.fn(context);
-  } catch (e) {
-    error =
-      e instanceof Error && e.message.startsWith("DEFINITION_")
-        ? "DEFINITION_MISMATCH"
-        : e instanceof Error && e.name === "OpError"
-          ? String((e as Error & { code?: string }).code ?? "OPERATION_FAILED")
-          : "AUTHOR_EXECUTION_ERROR";
-  } finally {
-    try {
-      await cleanup();
-    } catch (e) {
-      error = error || "fixture cleanup unresolved";
-    }
-  }
+  const error = failures[0]?.code ?? "";
   console.log(
     JSON.stringify({
       testId,
@@ -568,6 +614,7 @@ async function attempt(snapshotPath: string, testId: string) {
       status: error ? "error" : "completed",
       error: error.slice(0, 200),
       fenced: r.fenced,
+      failures,
     }),
   );
   if (error) process.exitCode = 1;
@@ -596,7 +643,7 @@ async function main() {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   main().catch((e) => {
     const collectionCode = process.argv[2] === "collect" && e instanceof Error &&
-      ["DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS", "INVALID_EXPLICIT_ASSET_CLOSURE"].includes(e.message)
+      ["DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS", "INVALID_EXPLICIT_ASSET_CLOSURE", "UNSCOPED_MOCK_RULES_UNSUPPORTED", "INVALID_MOCK_SCOPES", "INVALID_MOCK_CONFIG", "INVALID_MOCKSET", "UNSAFE_JSON_INTEGER"].includes(e.message)
       ? e.message : "WORKER_FAILED";
     console.log(
       JSON.stringify({

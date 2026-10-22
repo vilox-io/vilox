@@ -16,12 +16,12 @@ func TestNativeReconciliationCannotReleaseAnActiveExecutionSource(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = a.Stop(ctx, "w", hold.DeviceID); err != nil {
+	if _, err = a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
 	// The empty, complete native journal is terminal. The run source can still
 	// issue future work, so that fact alone must not end its ownership.
-	if err = a.Reconcile(ctx, "w", hold.DeviceID); err == nil {
+	if err = a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err == nil {
 		t.Fatal("native proof released an active execution source")
 	}
 	device, err := a.Device(ctx, hold.DeviceID)
@@ -37,7 +37,7 @@ func TestNativeReconciliationCannotReleaseAnActiveExecutionSource(t *testing.T) 
 	if err = a.Store.Put(ctx, "closure", resource.ResourceID, "w", resource); err != nil {
 		t.Fatal(err)
 	}
-	if err = a.Reconcile(ctx, "w", hold.DeviceID); err != nil {
+	if err = a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err != nil {
 		t.Fatal("retired execution source could not recover", err)
 	}
 	device, err = a.Device(ctx, hold.DeviceID)

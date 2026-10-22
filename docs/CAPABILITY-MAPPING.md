@@ -8,6 +8,9 @@
 |---|---|---|---|
 | ViloxWright `test` / Flow / data / fixture | `@vilox/wright`（Worker 是内部 attempt 载体） | `worker/src/index.ts`, `worker/src/runner.ts` | 唯一公共作者包；不再建立第二个公共作者 API |
 | Wright Locator / auto-wait / expect | `@vilox/wright` observation facade | `worker/src/index.ts`, `engine/internal/orchestrator/ops.go` | 等待只发生在观察层；原生输入仍以 inputId 单次准入 |
+| 原生复合定位、属性和正则 | Engine canonical Selector + Wright AST | `engine/internal/authority/selector.go`, `worker/src/selector.ts` | Go RE2 是唯一匹配器；JS 不解释原生查询；未知事实不变成未找到 |
+| OCR / Screen 文本定位 | Engine 本地 Apple Vision + Wright Screen | `engine/internal/screentext/`, `engine/internal/orchestrator/screentext.go`, `worker/src/screen.ts` | 只读取实际 masked 截图；同帧条件、图像哈希、行框与证据绑定；非 macOS 明确不可用 |
+| 跨页结构数据采集 | Wright collect，输入仍由 Engine 准入 | `worker/src/collect.ts`, `worker/src/index.ts` | 必须证明起止边界、稳定键及连续顺序重叠；限页、冲突或未知操作保留 partial，不能当全量 |
 | Wright Agent / exploration / replay | Engine exploration + Worker op bridge | `engine/internal/orchestrator/explore.go`, `engine/internal/orchestrator/ops.go` | Planner 只能提出 intent；Engine 负责预算、准入、设备租约和 verdict |
 | Wright report / evidence / verdict | Engine sealed report + Desktop view | `engine/internal/evidence/`, `engine/internal/orchestrator/results.go`, `desktop/src/features/Runs.tsx` | 业务结论不能由模型自述产生 |
 | `@vilox/device` lease / observation / native input | Go Authority + platform Providers | `engine/internal/authority/`, `engine/internal/providers/` | 设备权威不下沉到 Worker；不保留第二份 lease/input journal |
@@ -30,9 +33,81 @@
 
 ## 当前验收状态
 
-- `verified_local`：协议、Store/API/Authz、Authority、Netplane、Evidence/Privacy、Worker、Desktop、MCP 和 fake-only 三设备并发链路。
-- `built_simulator`：Android、iOS、Harmony 的无签名/模拟器构建和 fixture 构建。
-- `pending_physical`：真实设备的 native carrier、无线断线/重连、本地 Stop/Reset、三设备隔离和当前签名信任。
-- `pending_release`：DMG 安装/升级/卸载、launchd、最终 SBOM/许可闭包、公证和生产发行收据。
+[requirements.json](requirements.json) 是需求、源码映射与状态的权威来源，[IMPLEMENTATION-MATRIX.md](IMPLEMENTATION-MATRIX.md) 由生成器输出。历史验收值保留为历史记录，缺失收据或没有当前源码身份的记录不作为本轮通过证明。
 
-模拟器、fake provider、静态 mapping 和模型边界测试不能提升 `pending_physical` 或 `pending_release` 状态。
+- 生产设备平台只有 Android、iOS、HarmonyOS。内部 test double 位于 `engine/internal/testsupport/device/`，只由 Go 测试引用；产品没有模拟设备启动、文件凭据或模拟环境配置。
+- 原生构建、真机输入与无线、桌面 WKWebView、发行包和最终父级／独立审核分别留证；当前矩阵未登记收据的条目保持待验证。
+- DOM / WebView 专用端口和 JSON 请求／响应结构化 patch 已有实现与合同检查。原 Demo 的 Android Hybrid 表单、frame、shadow 有历史候选执行证据，iOS 三个场景有同源 r13 执行证据；这些只覆盖各自记录的候选，当前根树和 Harmony 仍须分别验证。`data.json` 的冻结作者数据读取不作为 HTTP JSON patch 的证据。
+- beforeEach / afterEach、JSON 数据读取及 Agent.check 已有实现；Worker 生命周期检查覆盖已处理的失败、遗漏 await 和未知输入隔离。最终设备与故障场景仍须用同源候选验证，不能以 API 名称或单元测试存在宣告完成。
+- 普通日志和模型外发保留基础密码／Token／Cookie 脱敏；原始流量可供用户查看。本次不扩张为隐私治理平台。
+
+原生观察必须声明 `treeStructure`。Android Accessibility 和 iOS XCTest 返回真实
+`hierarchical` 树；Harmony 通过 UiTest 整树快照保留真实窗口及子节点，并按原生
+accessibility/window/hash 元组绑定输入，见[采集边界](../third_party/harmony-capture.md)。
+该新路径已编译并完成局部测试，实际模拟器／真机验收仍待完成。
+链式 Locator、带 descendant 条件的 wait/assert/screenshot 及
+指定 container 的自动滚动只使用真实后代关系；空子树不会吸纳矩形重叠的兄弟节点。
+平面观察的结构查询明确返回 `UI_HIERARCHY_UNAVAILABLE`，检查结果保留
+tree/screenshot 证据并记为 `unverified`，不能算未找到、通过或完整功能验收。
+`flat` 不额外禁止无层级关系的全局唯一节点读取、输入和检查；这些操作仍须通过各自
+真实能力、准入和回执校验。全屏自动滚动还要求连续观测中的明确键盘状态和稳定
+surface，不能仅凭全局节点可用就宣称滚动可用。
+
+Harmony 的[原生 Capture](../device/harmony/entry/src/main/ets/native/NativeExecutor.ets)
+未直接提供 `keyboardVisible`；[Go Provider](../engine/internal/providers/harmony/keyboard.go)
+在同一显式 HDC target 上读取 WindowManagerService 窗口表，按输入法窗口类型
+`2105`、非负 ZOrd 和正尺寸补充状态，不以输入法已启用代替可见。原生 capture 前
+核对硬件身份，再通过现有
+`ProbeControl` 校验 hello 的协议／源码及 provider／journal／controller／epoch
+身份，不为只读元数据重复传输完整历史 journal。读取窗口表后，
+再次核对同一硬件和 provider／journal／controller／epoch。接入记录存在
+`bootIdentity` 时，两端还必须匹配真实 boot；未开放 kernel boot ID 的设备仍须
+通过完整的硬件和原生连接校验，不编造 boot，也不据此放宽未知输入恢复。
+任一身份校验缺失或失败只将键盘状态保留未知，不丢弃原生 capture。两端附加探测各最多三秒，
+服从调用方更短的 deadline，不缩短原生 capture 预算，也不重试。这是一次观察内
+的身份夹读，仍不保证窗口表与截图的 UI 状态原子一致。
+[Authority](../engine/internal/authority/observe.go) 仍只在两次读数均有效且相等时
+保留布尔值；读取失败、格式不支持或状态变化保留未知，
+[Worker](../worker/src/index.ts) 不会把未知当作键盘关闭来准入自动滚动。
+当前 Harmony 全屏自动滚动及本次夹读仍需运行验收，不能宣称保留了完整能力。
+
+Harmony 当前从同次 UiTest 整树快照保留真实父子关系，并将捕获节点的
+accessibility／window／hash 身份绑定到最终 Component；详见[采集边界](../third_party/harmony-capture.md)。
+独立 `uitest dumpLayout` 的层级不能按文本、数组次序或几何拼接进现有捕获。
+原 Demo 的双列隔离、横向容器和拖动前容器滚动义务继续保留；有层级源码不代表
+这些 scope 场景已通过最终候选的运行验收。
+
+内部测试、源码 mapping、历史构建或模型边界测试不能提升真机与发行状态。
+
+## 捕获事实与派生读取
+
+`treeComplete` 只表示该次声明范围的枚举没有截断或丢失节点，不代表虚拟化列表的
+全部业务数据，也不代表树与截图是原子事务。缺失完整性或属性时，Selector 返回
+不可判定；`and/or/descendant/filter/nth` 共享同一有限预算解释器。原先单独的
+`scope[]` 请求已删除，作用域只能写成 canonical descendant AST。原生执行器只接收
+Engine 第一次准入解析出的 `nodeId`，重复 inputId 查询不重新解析或派发。
+
+`role` 是明确的平台类型归一化：已知 Button、原生可编辑类型等映射到对应角色，
+其他已声明类型为 `generic`；不会按点击能力、标签、业务 ID 或坐标猜角色。
+平台没有提供的事实保留未知，例如 iOS 不伪造 `scrollable`。遮挡后的事实列入
+`unavailableFields`，不能把 `[masked]` 当原生值做否定匹配。
+
+OCR 是原截图的只读派生，识别完成不刷新捕获时间。发布前仍核对原控制权、设备
+generation、输入状态和隐私版本；真实点击独立执行原有的新鲜度和输入校验。
+当前已有真实 Apple Vision、SQLite 和证据链的本地集成检查，尚不等于三端截图
+与 OCR 点击的当前候选验收。
+最新候选在本机 accurate/revision 3 的官方 API 独立探针仍失败，旧通过记录不能
+覆盖当前失败。Apple Vision 沿用旧实现，并非多后端横评结论；多项目实际路线、
+不同执行位置及选型限制见[界面感知复核](research/SCREEN-PERCEPTION-COMPARISON.md)。
+
+独立视觉定位已映射到 `Agent.locate → VisualTarget.read/click/type`。直接定位或
+搜索／精确两阶段共享同一模型预算；证据层内部从已核实截图裁图并保留原图引用、
+区域和尺寸变换。延迟操作把历史目标图与当前截图明确分开，重新定位后再核对
+归属、视口、输入状态及目标像素；三端执行器在实际触点前比较同区域像素。
+视觉输入要求唯一真实 editable 节点，Canvas 可以坐标点击，不能伪造编辑属性。
+Harmony 当前仅有公开 API 明确支持的 TextInput 可确认 editable，TextArea、Search
+和自定义类型没有对应事实时保留未知。
+
+当前已有 Engine／模型／证据与 SDK 的本地链路检查，三端原生保护分别有生产源码
+单元或 SDK 检查；这些不代替统一构建及实际设备运行。Flow 静态选择器也已接入
+同一 AST 和 Engine 编译器，动态函数内才创建的 Flow 不能冒充静态已收集覆盖。

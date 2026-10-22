@@ -4,11 +4,20 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+FOUNDATION_EXPORT NSErrorDomain const ViloxNativeErrorDomain;
+typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
+    ViloxNativeErrorCodeFailure = 1,
+    ViloxNativeErrorCodeCaptureChanged = 2,
+};
+
 // The only Objective-C exception boundary and private XCTest surface in the runner.
 // Records are completely constructed before dispatch. No fallback sends public tap/type calls.
 @interface ViloxNativeEvents : NSObject
++ (nullable NSNumber *)foregroundForApplication:(XCUIApplication *)app error:(NSError **)error;
 + (nullable NSDictionary *)geometryForApplication:(XCUIApplication *)app error:(NSError **)error;
++ (nullable NSDictionary *)screenshotForApplication:(XCUIApplication *)app error:(NSError **)error;
 + (nullable NSDictionary *)captureForApplication:(XCUIApplication *)app error:(NSError **)error;
++ (nullable NSDictionary *)textStateForElement:(XCUIElement *)element application:(XCUIApplication *)app error:(NSError **)error;
 + (nullable id)recordForOperation:(NSString *)operation
                            point:(CGPoint)point
                              end:(CGPoint)end
@@ -16,10 +25,14 @@ NS_ASSUME_NONNULL_BEGIN
                             text:(NSString *)text
                      orientation:(NSInteger)orientation
                            error:(NSError **)error;
++ (nullable id)pinchRecordAtCenter:(CGPoint)center radius:(double)radius scale:(double)scale
+                         duration:(double)duration orientation:(NSInteger)orientation error:(NSError **)error;
 + (BOOL)submitRecord:(id)record
           completion:(void (^)(BOOL success, NSString *basis))completion
                error:(NSError **)error;
-+ (BOOL)lifecycle:(NSString *)operation application:(XCUIApplication *)app error:(NSError **)error;
++ (nullable NSDictionary *)lifecycle:(NSString *)operation application:(XCUIApplication *)app error:(NSError **)error;
+// Read-only transition confirmation; call outside the journal's dispatch/fence lock.
++ (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app;
 @end
 
 NS_ASSUME_NONNULL_END

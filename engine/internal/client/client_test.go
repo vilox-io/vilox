@@ -97,3 +97,45 @@ func TestRPCAllowsNativePreparationToReturnItsDurableResult(t *testing.T) {
 		t.Fatal("client discarded slow durable native result", string(result), err)
 	}
 }
+
+type deadlineTransport func(*http.Request) (*http.Response, error)
+
+func (f deadlineTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPreparationAndRecoveryPreservePlatformAndCallerDeadlines(t *testing.T) {
+	for _, method := range []string{"device.prepare", "input.recoverBoot", "input.recoverRuntime", "device.list"} {
+		for _, callerBudget := range []time.Duration{0, 50 * time.Millisecond} {
+			t.Run(fmt.Sprintf("%s/%s", method, callerBudget), func(t *testing.T) {
+				ctx := context.Background()
+				if callerBudget != 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, callerBudget)
+					defer cancel()
+				}
+				client := New("unused", "isolated-token")
+				client.HTTP.Transport = deadlineTransport(func(r *http.Request) (*http.Response, error) {
+					deadline, ok := r.Context().Deadline()
+					if !ok {
+						t.Fatal("RPC has no bounded lifetime")
+					}
+					remaining := time.Until(deadline)
+					if callerBudget != 0 {
+						if remaining > callerBudget {
+							t.Fatal("platform budget extended caller cancellation")
+						}
+					} else if method == "device.list" {
+						if remaining > 2*time.Minute {
+							t.Fatal("ordinary read received a native installation budget")
+						}
+					} else if remaining < 10*time.Minute {
+						t.Fatal("RPC would cancel before two five-minute native installation receipts")
+					}
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"result":{"state":"completed"}}`)), Header: make(http.Header)}, nil
+				})
+				if _, err := client.Call(ctx, method, "w", map[string]any{}); err != nil {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}

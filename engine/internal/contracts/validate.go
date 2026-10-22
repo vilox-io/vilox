@@ -4,11 +4,60 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 	"strings"
 	"sync"
 )
+
+// ValidateJSONSchema validates a model-produced value against a caller-owned
+// JSON schema. Resources belong to this call; no URL or file loader is permitted.
+func ValidateJSONSchema(document map[string]any, value any) error {
+	if document == nil {
+		return fmt.Errorf("empty json schema")
+	}
+	compiler := jsonschema.NewCompiler()
+	compiler.DefaultDraft(jsonschema.Draft2020)
+	compiler.UseLoader(closedSchemaLoader{})
+	raw, err := json.Marshal(document)
+	if err != nil {
+		return err
+	}
+	if len(raw) > 1<<20 {
+		return errors.New("JSON_SCHEMA_BUDGET_EXCEEDED")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var normalized any
+	if err = decoder.Decode(&normalized); err != nil {
+		return err
+	}
+	if err = compiler.AddResource("https://dev.vilox.engine/agent-schema.json", normalized); err != nil {
+		return err
+	}
+	schema, err := compiler.Compile("https://dev.vilox.engine/agent-schema.json")
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	decoder = json.NewDecoder(bytes.NewReader(encoded))
+	decoder.UseNumber()
+	var decoded any
+	if err = decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	return schema.Validate(decoded)
+}
+
+type closedSchemaLoader struct{}
+
+func (closedSchemaLoader) Load(string) (any, error) {
+	return nil, errors.New("EXTERNAL_SCHEMA_RESOURCE_FORBIDDEN")
+}
 
 //go:embed schema.json
 var schemaBytes []byte

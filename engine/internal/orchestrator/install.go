@@ -9,14 +9,12 @@ import (
 )
 
 func (o *Orchestrator) installOnce(ctx context.Context, r contracts.Run, d contracts.Device, h contracts.Hold, definition workersup.Definition) error {
-	assets, _ := definition.Config["frozenInstallArtifacts"].(map[string]any)
-	value, exists := assets[d.Platform]
-	if !exists {
-		return nil
+	artifact, err := workersup.InstallArtifactFor(definition.Config, d)
+	if err != nil {
+		return err
 	}
-	artifact, ok := value.(map[string]any)
-	if !ok {
-		return errors.New("INVALID_FROZEN_INSTALL_ARTIFACT")
+	if artifact == nil {
+		return nil
 	}
 	path, e := o.Workers.ArtifactPath(artifact)
 	if e != nil {

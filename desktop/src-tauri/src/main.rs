@@ -1,5 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod download;
+#[path = "engine_start.rs"]
+mod engine_startup;
+mod entry_state;
+mod generated_limits;
+mod picker;
 use bytes::Bytes;
+use generated_limits::{RPC_REQUEST_BYTES, RPC_RESPONSE_BYTES};
 use http_body_util::{BodyExt, Full};
 use hyper::{client::conn::http1, Request};
 use hyper_util::rt::TokioIo;
@@ -12,9 +19,21 @@ use tokio::{net::UnixStream, sync::Mutex};
 
 struct Bridge {
     token_cache: std::sync::Mutex<Option<String>>,
+    startup: engine_startup::Starter,
     root: PathBuf,
     socket: PathBuf,
-    events: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    events: Mutex<Option<Owned<tokio::task::JoinHandle<()>>>>,
+}
+struct Owned<T> {
+    id: String,
+    value: T,
+}
+fn take_owned<T>(active: &mut Option<Owned<T>>, id: &str) -> Option<T> {
+    if active.as_ref().is_some_and(|owner| owner.id == id) {
+        active.take().map(|owner| owner.value)
+    } else {
+        None
+    }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -91,7 +110,7 @@ async fn engine_call(
         return Err("Method not permitted by bridge".into());
     }
     let raw=serde_json::to_vec(&json!({"method":request.method,"workspaceId":request.workspace_id.unwrap_or_default(),"requestId":request.request_id.unwrap_or_default(),"params":request.params})).map_err(|_|"Invalid request".to_string())?;
-    if raw.len() > 16 * 1024 * 1024 {
+    if raw.len() > RPC_REQUEST_BYTES {
         return Err("Request budget exceeded".into());
     }
     let mut response = request_fn(&state, "/rpc", Bytes::from(raw)).await?;
@@ -99,7 +118,7 @@ async fn engine_call(
     while let Some(frame) = response.body_mut().frame().await {
         let frame = frame.map_err(|_| "Engine response interrupted".to_string())?;
         if let Ok(data) = frame.into_data() {
-            if buffer.len() + data.len() > 32 * 1024 * 1024 {
+            if buffer.len() + data.len() > RPC_RESPONSE_BYTES {
                 return Err("Response budget exceeded".into());
             }
             buffer.extend_from_slice(&data)
@@ -120,26 +139,37 @@ async fn events_start(
     state: tauri::State<'_, Arc<Bridge>>,
     workspace_id: String,
     after: String,
+    subscription_id: String,
 ) -> Result<(), String> {
     if !workspace_id
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        || after.is_empty()
         || !after.chars().all(|c| c.is_ascii_digit())
+        || subscription_id.is_empty()
+        || subscription_id.len() > 128
+        || !subscription_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
         return Err("Invalid event cursor".into());
     }
     let bridge = state.inner().clone();
     let mut guard = state.events.lock().await;
     if let Some(old) = guard.take() {
-        old.abort()
+        old.value.abort()
     }
+    let owner_id = subscription_id.clone();
     let task = tokio::spawn(async move {
         let path = format!("/events?workspace={workspace_id}");
         let result = request(&bridge, &path, "GET", Bytes::new(), Some(&after)).await;
         let mut response = match result {
             Ok(r) if r.status().is_success() => r,
             _ => {
-                let _ = app.emit("vilox:offline", json!({"reason":"events unavailable"}));
+                let _ = app.emit(
+                    "vilox:offline",
+                    json!({"subscriptionId":subscription_id,"reason":"events unavailable"}),
+                );
                 return;
             }
         };
@@ -152,19 +182,31 @@ async fn events_start(
                     Err(_) => break,
                 };
                 for event in events {
-                    let _ = app.emit("vilox:change", event);
+                    let _ = app.emit(
+                        "vilox:change",
+                        json!({"subscriptionId":subscription_id,"event":event}),
+                    );
                 }
             }
         }
 
-        let _ = app.emit("vilox:offline", json!({"reason":"event stream ended"}));
+        let _ = app.emit(
+            "vilox:offline",
+            json!({"subscriptionId":subscription_id,"reason":"event stream ended"}),
+        );
     });
-    *guard = Some(task);
+    *guard = Some(Owned {
+        id: owner_id,
+        value: task,
+    });
     Ok(())
 }
 #[tauri::command]
-async fn events_stop(state: tauri::State<'_, Arc<Bridge>>) -> Result<(), String> {
-    if let Some(task) = state.events.lock().await.take() {
+async fn events_stop(
+    state: tauri::State<'_, Arc<Bridge>>,
+    subscription_id: String,
+) -> Result<(), String> {
+    if let Some(task) = take_owned(&mut *state.events.lock().await, &subscription_id) {
         task.abort()
     }
     Ok(())
@@ -173,46 +215,70 @@ async fn events_stop(state: tauri::State<'_, Arc<Bridge>>) -> Result<(), String>
 async fn engine_start(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<Bridge>>,
-) -> Result<(), String> {
+) -> Result<(), engine_startup::Failure> {
     let runtime = app
         .path()
         .resource_dir()
-        .map_err(|_| "Bundle resources unavailable".to_string())?
+        .map_err(|_| engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"))?
         .join("runtime");
     let binary = runtime.join("bin/viloxd");
     let worker = runtime.join("worker/dist/runner.js");
     let node = runtime.join("node/bin/node");
-    if !binary.is_file() || !worker.is_file() || !node.is_file() {
-        return Err("Matching bundled host, Node and worker payload are required".into());
+    if !binary.is_file()
+        || !worker.is_file()
+        || !node.is_file()
+        || !runtime.join("web/index.html").is_file()
+    {
+        return Err(engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"));
     }
-    std::process::Command::new(binary)
+    let mut command = tokio::process::Command::new(binary);
+    command
         .arg("--state")
         .arg(&state.root)
         .arg("--worker")
         .arg(worker)
         .arg("--node")
         .arg(node)
+        .arg("--web-listen")
+        .arg("127.0.0.1:5123")
+        .arg("--web-assets")
+        .arg(runtime.join("web"))
         .arg("--scrcpy")
         .arg(runtime.join("native/scrcpy-server"))
         .arg("--payload-manifest")
-        .arg(runtime.join("manifest.json"))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|_| "Engine could not be started".to_string())?;
-    for _ in 0..50 {
-        if UnixStream::connect(&state.socket).await.is_ok() {
-            return Ok(());
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    Err("Engine did not become ready within startup budget".into())
+        .arg(runtime.join("manifest.json"));
+    let schema: Value = serde_json::from_str(include_str!("../../../contracts/schema.json"))
+        .map_err(|_| engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"))?;
+    let protocol_version = schema["protocolVersion"]
+        .as_str()
+        .ok_or_else(|| engine_startup::Failure::new("STUDIO_RUNTIME_UNAVAILABLE"))?;
+    state
+        .startup
+        .start(
+            command,
+            engine_startup::Identity {
+                socket: state.socket.clone(),
+                web_url: "http://127.0.0.1:5123".into(),
+                protocol_version: protocol_version.into(),
+            },
+            std::time::Duration::from_secs(5),
+        )
+        .await
 }
+
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(picker::Pickers::default())
         .setup(|app| {
-            let root = app.path().data_dir()?.join("dev.vilox.studio");
+            let selected = entry_state::resolve(
+                app.path().data_dir()?.join("dev.vilox.studio"),
+                std::env::args_os().skip(1),
+            )?;
+            let root = selected.root;
+            let title = selected
+                .explicit
+                .then(|| format!("Vilox Studio — {}", root.display()));
             let uid = unsafe { getuid() };
             let socket = PathBuf::from(format!(
                 "/tmp/dev.vilox.studio-{uid}/{}.sock",
@@ -223,14 +289,59 @@ fn main() {
                 socket,
                 events: Mutex::new(None),
                 token_cache: std::sync::Mutex::new(None),
+                startup: engine_startup::Starter::default(),
             }));
+            let window = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .ok_or_else(|| std::io::Error::other("main window configuration missing"))?;
+            let downloads = download::Downloads::new(app.path().download_dir().ok());
+            let mut builder = tauri::WebviewWindowBuilder::from_config(app, window)?;
+            if let Some(title) = title {
+                builder = builder.title(title);
+            }
+            builder
+                .on_download(move |webview, event| match event {
+                    tauri::webview::DownloadEvent::Requested { url, destination } => {
+                        let Ok(page) = webview.url() else {
+                            let _ = webview.emit_to("main", download::EVENT, json!({
+                                "downloadId": "download-window-unavailable", "status": "rejected",
+                                "code": "DOWNLOAD_SOURCE_REJECTED"
+                            }));
+                            return false;
+                        };
+                        match downloads.request(&page, &url, destination) {
+                            Ok((stage, feedback)) => {
+                                *destination = stage;
+                                let _ = webview.emit_to("main", download::EVENT, feedback);
+                                true
+                            }
+                            Err(feedback) => {
+                                let _ = webview.emit_to("main", download::EVENT, feedback);
+                                false
+                            }
+                        }
+                    }
+                    tauri::webview::DownloadEvent::Finished { url, path, success } => {
+                        if let Some(feedback) = downloads.finish(&url, path.as_deref(), success) {
+                            let _ = webview.emit_to("main", download::EVENT, feedback);
+                        }
+                        true
+                    }
+                    _ => false,
+                })
+                .build()?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             engine_call,
             events_start,
             events_stop,
-            engine_start
+            engine_start,
+            picker::studio_pick
         ])
         .run(tauri::generate_context!())
         .expect("Vilox could not start")
@@ -255,6 +366,17 @@ mod tests {
             root_id(std::path::Path::new("/tmp/example")),
             format!("{:x}", Sha256::digest(b"/tmp/example"))[..16]
         );
+    }
+    #[test]
+    fn stale_subscription_cleanup_preserves_current_stream() {
+        let mut active = Some(Owned {
+            id: "workspace-b".into(),
+            value: 2,
+        });
+        assert_eq!(take_owned(&mut active, "workspace-a"), None);
+        assert_eq!(active.as_ref().unwrap().value, 2);
+        assert_eq!(take_owned(&mut active, "workspace-b"), Some(2));
+        assert!(active.is_none());
     }
 }
 

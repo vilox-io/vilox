@@ -1,5 +1,5 @@
 import fs from '@ohos.file.fs';
-import { journalChecksum } from './JournalDigest';
+import { journalChecksum, JournalChecksumFailure, JournalChecksumStage, JournalWireDiagnostic } from './JournalDigest';
 import { FenceFile, compareEpoch } from './FenceFile';
 import { BusinessError } from '@ohos.base';
 import util from '@ohos.util';
@@ -8,13 +8,36 @@ import { NativeCommand, Receipt, JournalProof } from '../protocol/Generated';
 
 interface Frame { seq: string; previous: string; body: string; hash: string; }
 interface Transition { kind: string; journalInstance: string; epoch: string; inputId?: string; wireHash?: string; receipt?: Receipt; }
+export enum JournalReadStage { Lock = 'JOURNAL_LOCK', EpochSync = 'JOURNAL_EPOCH_SYNC', Entries = 'JOURNAL_ENTRIES', Checksum = 'JOURNAL_CHECKSUM' }
+export class JournalReadFailure extends Error {
+  readonly stage: JournalReadStage;
+  readonly checksumStage?: JournalChecksumStage;
+  readonly checksumWire?: JournalWireDiagnostic;
+  readonly sdkCode?: number;
+  constructor(stage: JournalReadStage, cause?: Object) {
+    super('native journal proof failed'); this.stage = stage;
+    if (stage === JournalReadStage.Checksum && cause instanceof JournalChecksumFailure) {
+      this.checksumStage = cause.stage;
+      this.checksumWire = cause.wire;
+      this.sdkCode = cause.sdkCode;
+    }
+  }
+}
 export function sha256(text: string): string {
-  const md = crypto.createMd('SHA256');
-  md.updateSync({ data: new util.TextEncoder().encodeInto(text) });
-  const result = md.digestSync().data;
-  let hex = '';
-  for (const byte of result) { hex += byte.toString(16).padStart(2, '0'); }
-  return hex;
+  let stage: JournalChecksumStage = JournalChecksumStage.CreateMD;
+  try {
+    const md = crypto.createMd('SHA256');
+    stage = JournalChecksumStage.Encode;
+    const data = new util.TextEncoder().encodeInto(text);
+    stage = JournalChecksumStage.UpdateMD;
+    md.updateSync({ data: data });
+    stage = JournalChecksumStage.DigestMD;
+    const result = md.digestSync().data;
+    stage = JournalChecksumStage.HexDigest;
+    let hex = '';
+    for (const byte of result) { hex += byte.toString(16).padStart(2, '0'); }
+    return hex;
+  } catch (error) { throw new JournalChecksumFailure(stage, error); }
 }
 export class Journal {
   readonly providerInstance: string = util.generateRandomUUID(true);
@@ -108,7 +131,13 @@ export class Journal {
       if (prior) { if (prior.payloadHash !== c.payloadHash || this.wireHashes.get(c.inputId) !== sha256(raw)) { throw new Error('INPUT_ID_CONFLICT'); } return prior; }
       if (c.controllerBinding !== this.controller || c.epoch !== this.currentEpoch || c.providerInstance !== this.providerInstance || c.journalInstanceId !== this.journalInstance) { return this.rejected(c, 'identity_or_epoch_rejected'); }
       if (this.entries.size >= 10000) { return this.rejected(c, 'journal_capacity'); }
-      for (const receipt of this.entries.values()) { if (receipt.outcome === 'in_flight') { return this.rejected(c, 'native_lane_busy'); } }
+      // A previous provider's unknown receipt remains in the full proof. Only
+      // Engine's independent producer-closure gate can authorize a new owner.
+      for (const receipt of this.entries.values()) {
+        if (receipt.outcome !== 'in_flight') { continue; }
+        const owner = receipt.providerInstance;
+        if (typeof owner !== 'string' || !/^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$/.test(owner) || owner.toLowerCase() === this.providerInstance.toLowerCase()) { return this.rejected(c, 'native_lane_busy'); }
+      }
       const receipt: Receipt = { inputId: c.inputId, payloadHash: c.payloadHash, epoch: c.epoch, providerInstance: this.providerInstance, journalInstanceId: this.journalInstance, outcome: 'in_flight', source: 'device_journal', seq: String(this.seq + 1), at: new Date().toISOString() };
       const transition: Transition = { kind: 'admitted', journalInstance: this.journalInstance, epoch: this.currentEpoch, inputId: c.inputId, receipt: receipt, wireHash: sha256(raw) };
       this.append(transition);
@@ -132,8 +161,7 @@ export class Journal {
     this.fenceFile.locked(() => { this.syncFenceUnlocked(); this.progressUnlocked(input, activeContact); });
   }
   private progressUnlocked(input: Receipt, activeContact: boolean): void {
-    const prior = this.entries.get(input.inputId);
-    if (!prior || prior.outcome !== 'in_flight' || prior.payloadHash !== input.payloadHash) { throw new Error('input transition conflict'); }
+    const prior = this.transitionRow(input);
     const result: Receipt = { inputId: prior.inputId, payloadHash: prior.payloadHash, epoch: prior.epoch, providerInstance: prior.providerInstance, journalInstanceId: prior.journalInstanceId, outcome: 'in_flight', source: 'device_journal', seq: String(this.seq + 1), at: new Date().toISOString(), activeContact: activeContact };
     this.append({ kind: 'progress', journalInstance: this.journalInstance, epoch: this.currentEpoch, inputId: result.inputId, receipt: result });
     this.entries.set(result.inputId, result);
@@ -141,14 +169,21 @@ export class Journal {
   finish(input: Receipt, outcome: string, basis: string): Receipt {
     return this.fenceFile.locked(() => {
       this.syncFenceUnlocked();
-      const prior = this.entries.get(input.inputId);
-      if (!prior || prior.outcome !== 'in_flight' || prior.payloadHash !== input.payloadHash || ['native_settled_ok', 'native_settled_error', 'rejected_before_effect'].indexOf(outcome) < 0) { throw new Error('input transition conflict'); }
-      const result: Receipt = { inputId: input.inputId, payloadHash: input.payloadHash, epoch: input.epoch, providerInstance: input.providerInstance, journalInstanceId: input.journalInstanceId, outcome: outcome, source: 'device_journal', terminalBasis: basis, seq: String(this.seq + 1), at: new Date().toISOString(), activeContact: false };
+      const prior = this.transitionRow(input);
+      if (['native_settled_ok', 'native_settled_error', 'rejected_before_effect'].indexOf(outcome) < 0) { throw new Error('input transition conflict'); }
+      const result: Receipt = { inputId: prior.inputId, payloadHash: prior.payloadHash, epoch: prior.epoch, providerInstance: prior.providerInstance, journalInstanceId: prior.journalInstanceId, outcome: outcome, source: 'device_journal', terminalBasis: basis, seq: String(this.seq + 1), at: new Date().toISOString(), activeContact: false };
       const transition: Transition = { kind: 'finished', journalInstance: this.journalInstance, epoch: this.currentEpoch, inputId: result.inputId, receipt: result };
       this.append(transition);
       this.entries.set(result.inputId, result);
       return result;
     });
+  }
+  private transitionRow(input: Receipt): Receipt {
+    const prior = this.entries.get(input.inputId);
+    if (!prior || prior.outcome !== 'in_flight' || prior.payloadHash !== input.payloadHash ||
+      prior.providerInstance !== this.providerInstance || prior.journalInstanceId !== this.journalInstance ||
+      prior.providerInstance !== input.providerInstance || prior.journalInstanceId !== input.journalInstanceId || prior.epoch !== input.epoch) { throw new Error('input transition conflict'); }
+    return prior;
   }
   fence(next: string): JournalProof {
     return this.fenceFile.locked(() => {
@@ -159,13 +194,29 @@ export class Journal {
     });
   }
   proof(): JournalProof {
-    return this.fenceFile.locked(() => { this.syncFenceUnlocked(); return this.proofUnlocked(); });
+    let failure: JournalReadFailure | undefined;
+    try {
+      return this.fenceFile.locked(() => {
+        try { this.syncFenceUnlocked(); return this.proofUnlocked(); }
+        catch (error) {
+          failure = error instanceof JournalReadFailure ? error : new JournalReadFailure(JournalReadStage.EpochSync);
+          throw failure;
+        }
+      });
+    } catch (error) {
+      // A lock's finally may replace a callback failure. Only the exact
+      // callback error keeps its stage; unlock/close failures belong to Lock.
+      if (failure !== undefined && error === failure) { throw failure; }
+      throw new JournalReadFailure(JournalReadStage.Lock);
+    }
   }
   private proofUnlocked(): JournalProof {
     const entries: Array<Receipt> = [];
-    for (const receipt of this.entries.values()) { entries.push(receipt); }
+    try { for (const receipt of this.entries.values()) { entries.push(receipt); } }
+    catch (error) { throw new JournalReadFailure(JournalReadStage.Entries); }
     const result: JournalProof = { journalInstanceId: this.journalInstance, providerInstance: this.providerInstance, fenceEpoch: this.currentEpoch, fenceSeq: String(this.seq), complete: !this.broken, atomicFence: true, uniquePath: true, entries: entries, checksum: '' };
-    result.checksum = journalChecksum(result, sha256);
+    try { result.checksum = journalChecksum(result, sha256); }
+    catch (error) { throw new JournalReadFailure(JournalReadStage.Checksum, error); }
     return result;
   }
 }

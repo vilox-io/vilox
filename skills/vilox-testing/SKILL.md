@@ -52,8 +52,8 @@ are separate facts. USB/network aliases share one physical input owner. There is
 no separate Mobile pairing, ticket, approval or status-heartbeat requirement.
 
 `device.prepare` records a complete preparation plan before effects. Device
-programs are named Vilox Mobile and use `dev.vilox.mobile`, and the owned calibration App is
-`dev.vilox.fixture`; iOS and Harmony require matching development signatures.
+programs are named Vilox Mobile and use `dev.vilox.mobile`, and the owned test App is
+Vilox Demo (`dev.vilox.demo`); iOS and Harmony require matching development signatures.
 Do not register certificates/profiles, reboot, uninstall, change accounts or
 terminate another producer without the applicable human authorization.
 
@@ -69,9 +69,9 @@ endpoint, absent process or absent package alone is not terminal evidence.
    `*.vilox.ts` or Flow. Studio/CLI may collect or save a reviewed draft;
    `verification.submit` is the Codex/MCP path and `case.freeze` freezes source,
    assets, checks and runtime identity.
-2. Check prerequisites before acquiring a device. Build or calibration success
+2. Check prerequisites before acquiring a device. Build or Vilox Demo execution success
    does not establish business requirements. Start with the exact owned
-   calibration App when validating the execution stack.
+   Vilox Demo when validating the execution stack.
 3. Use `run.start` or CLI `run DEFINITION DEVICE...`. Multiple devices may run
    concurrently with independent ownership and cancellation. Unknown input on
    one device must not be replayed or redirected to another transport.

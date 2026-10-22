@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
@@ -37,7 +38,6 @@ type Server struct {
 	Evidence     *evidence.Store
 	Privacy      *privacy.Privacy
 	Model        *model.Gateway
-	TestMode     bool
 	Socket       string
 	server       *http.Server
 	mutation     sync.Mutex
@@ -70,26 +70,51 @@ func (s *Server) Serve(ctx context.Context, ready func() error) error {
 	if e = os.Chmod(s.Socket, 0600); e != nil {
 		return e
 	}
+	serveCtx, stopServing := context.WithCancel(ctx)
+	defer stopServing()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /rpc", s.rpc)
 	mux.HandleFunc("GET /events", s.events)
-	s.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 1 << 16}
+	s.server = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 1 << 16, BaseContext: func(net.Listener) context.Context { return serveCtx }}
 	if ready != nil {
 		if e = ready(); e != nil {
 			return e
 		}
 	}
+	shutdown := make(chan error, 1)
 	go func() {
-		<-ctx.Done()
-		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		<-serveCtx.Done()
+		stop, cancel := context.WithTimeout(context.Background(), orchestrator.ShutdownTimeout)
 		defer cancel()
-		s.server.Shutdown(stop)
+		shutdown <- s.shutdown(stop)
 	}()
 	e = s.server.Serve(listener)
+	stopServing()
 	if errors.Is(e, http.ErrServerClosed) {
-		return nil
+		e = nil
 	}
-	return e
+	return errors.Join(e, <-shutdown)
+}
+
+func (s *Server) shutdown(ctx context.Context) error {
+	if s.Orchestrator != nil {
+		s.Orchestrator.StopAdmission()
+	}
+	httpDone := make(chan error, 1)
+	go func() {
+		err := s.server.Shutdown(ctx)
+		if err != nil {
+			// Shutdown does not close active connections when its budget expires.
+			// Cut those transports, retain the error, and never claim normal drain.
+			err = errors.Join(err, s.server.Close())
+		}
+		httpDone <- err
+	}()
+	var runErr error
+	if s.Orchestrator != nil {
+		runErr = s.Orchestrator.Close(ctx)
+	}
+	return errors.Join(runErr, <-httpDone)
 }
 func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 	principal, e := s.Auth.Authenticate(r.Context(), r.Header.Get("Authorization"))
@@ -97,14 +122,16 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, e, 401)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, contracts.RPCRequestBytes)
 	body, e := io.ReadAll(r.Body)
 	if e != nil {
 		s.write(w, nil, errors.New("REQUEST_TOO_LARGE"), 413)
 		return
 	}
 	var request contracts.APIRequest
-	if e = json.Unmarshal(body, &request); e != nil {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if e = decoder.Decode(&request); e != nil || decoder.Decode(new(any)) != io.EOF {
 		s.write(w, nil, errors.New("INVALID_JSON"), 400)
 		return
 	}
@@ -120,11 +147,11 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, errors.New("MCP_PROJECT_DELEGATION_REQUIRED"), 403)
 		return
 	}
-	if principal.Kind == "mcp" && request.WorkspaceID == "" && request.Method != "studio.status" && request.Method != "workspace.list" {
+	if (principal.Kind == "mcp" || principal.Kind == "wright") && request.WorkspaceID == "" && request.Method != "studio.status" && request.Method != "workspace.list" {
 		s.write(w, nil, errors.New("WORKSPACE_REQUIRED"), 403)
 		return
 	}
-	global := map[string]bool{"studio.status": true, "studio.snapshot": true, "workspace.list": true, "workspace.create": true, "device.list": true, "device.readiness": true, "device.diagnostics": true}
+	global := map[string]bool{"studio.status": true, "studio.snapshot": true, "workspace.list": true, "workspace.create": true, "device.list": true, "device.candidates": true, "device.readiness": true, "device.diagnostics": true}
 	if request.WorkspaceID == "" && !global[request.Method] {
 		s.write(w, nil, errors.New("WORKSPACE_REQUIRED"), 400)
 		return
@@ -208,21 +235,84 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	result, e := s.dispatch(r.Context(), principal, request)
+	if owned, ok := result.(ownedResponse); ok {
+		defer owned.release()
+		result = owned.value
+	}
 	response := s.response(result, e)
 	if info.Mutates {
 		sealed, sealErr := s.sealResult(principal, request, response)
 		if sealErr != nil {
-			s.write(w, nil, errors.New("MUTATION_RESULT_KEY_UNAVAILABLE"), 503)
+			s.writeMutationFailure(w, response, "MUTATION_RESULT_KEY_UNAVAILABLE")
 			return
 		}
 		if err := s.Store.FinishRequest(context.Background(), principal.ID, request.WorkspaceID, request.Method, request.RequestID, sealed); err != nil {
-			s.write(w, nil, errors.New("MUTATION_RESULT_NOT_DURABLE"), 503)
+			s.writeMutationFailure(w, response, "MUTATION_RESULT_NOT_DURABLE")
 			return
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
 }
+
+func (s *Server) writeMutationFailure(w http.ResponseWriter, operation contracts.APIResponse, code string) {
+	response := s.response(nil, errors.New(code))
+	// This receipt contains only MockSet identity and per-target outcomes. Keep
+	// it even if sealing/storing the request result also fails; never copy a
+	// generic successful result, which may contain a delegated credential.
+	if operation.Error.Code == "NETWORK_APPLY_RECEIPT_NOT_DURABLE" {
+		response.Error.Data = map[string]any{"operationError": operation.Error}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	json.NewEncoder(w).Encode(response)
+}
+
+type routePreparationError struct {
+	sessionID string
+	route     contracts.ProxyRoute
+	cause     error
+}
+
+// Evidence memory stays reserved until the HTTP writer has consumed the
+// encoded response, including client-disconnect and encoding-error paths.
+type ownedResponse struct {
+	value   any
+	release func()
+}
+
+func (e *routePreparationError) Error() string { return "PROXY_ROUTE_PREPARATION_FAILED" }
+func (e *routePreparationError) Unwrap() error { return e.cause }
+
+type reconcileStage uint8
+
+const (
+	reconcileReattach reconcileStage = iota
+	reconcileStop
+	reconcileJournal
+)
+
+// Public recovery diagnostics identify only the failed boundary. Transport
+// errors may contain endpoints or input material; retain them only as causes.
+type reconcileError struct {
+	stage reconcileStage
+	cause error
+}
+
+func (e *reconcileError) Error() string {
+	switch e.stage {
+	case reconcileReattach:
+		return "INPUT_RECONCILE_REATTACH_FAILED"
+	case reconcileStop:
+		return "INPUT_RECONCILE_STOP_FAILED"
+	case reconcileJournal:
+		return "INPUT_RECONCILE_JOURNAL_FAILED"
+	default:
+		return "INPUT_RECONCILE_FAILED"
+	}
+}
+func (e *reconcileError) Unwrap() error { return e.cause }
+
 func (s *Server) response(result any, e error) contracts.APIResponse {
 	seq, _ := s.Store.Seq(context.Background())
 	if e == nil {
@@ -238,13 +328,19 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 		code = "OPERATION_FAILED"
 	}
 	data := any(nil)
+	var applyErr *netplane.ApplyError
+	if errors.As(e, &applyErr) {
+		code = applyErr.Error()
+		return contracts.APIResponse{Error: contracts.APIError{Code: code, Message: publicMessage(code), Data: map[string]any{"receipt": applyErr.Receipt, "receiptPersisted": false}}, AsOf: seq}
+	}
 	var verificationErr *orchestrator.VerificationError
 	if errors.As(e, &verificationErr) {
 		data = map[string]any{"verificationId": verificationErr.VerificationID, "state": verificationErr.State}
 	}
-	var editErr *netplane.EditError
-	if errors.As(e, &editErr) {
-		data = map[string]any{"session": editErr.Session, "state": "applied_unbound"}
+	var routeErr *routePreparationError
+	if errors.As(e, &routeErr) {
+		code = "PROXY_ROUTE_PREPARATION_FAILED"
+		data = map[string]any{"sessionId": routeErr.sessionID, "route": routeErr.route}
 	}
 	var a *authority.Error
 	if errors.As(e, &a) {
@@ -257,10 +353,23 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 	if errors.Is(e, store.ErrConflict) {
 		code = "REVISION_CONFLICT"
 	}
+	var reconciliation *reconcileError
+	if errors.As(e, &reconciliation) {
+		code = reconciliation.Error()
+		data = nil
+	}
 	return contracts.APIResponse{Error: contracts.APIError{Code: code, Message: publicMessage(code), Data: data}, AsOf: seq}
 }
 func publicMessage(code string) string {
 	messages := map[string]string{"DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS": "动态资产引用需要在 vilox.config.ts 的 assets 数组中显式列出完整文件集合。", "INVALID_EXPLICIT_ASSET_CLOSURE": "assets 必须是工作区内文件路径组成的数组。", "INPUT_UNCERTAIN": "操作可能已发送，后续输入已阻断，请核对设备日志。", "INPUT_FENCED": "设备已隔离，未准入本次输入。", "MANUAL_NETWORK_BUSY": "手工网络会话占用中。", "CAPABILITY_UNVERIFIED": "原生能力尚未通过设备验证。", "NOT_FOUND": "对象不存在。", "FORBIDDEN": "没有此操作的权限。"}
+	messages["REVISION_CONFLICT"] = "草稿已被修改，请重新读取并核对本地编辑后再提交。"
+	messages["CASE_DRAFT_REVISION_REQUIRED"] = "请先读取当前草稿版本，再试跑、导出或冻结。"
+	messages["CASE_CONTEXT_DECLARATIONS_REQUIRED"] = "草稿缺少源码和知识库的引用声明，请重新保存后继续。"
+	messages["CASE_BASE_REQUIRES_FLOW"] = "智能续写需要 Flow 草稿；TypeScript 用例请在原模块中编辑并重新收集。"
+	messages["UNSCOPED_MOCK_RULES_UNSUPPORTED"] = "Mock 规则必须放在具名 scope 中；项目配置和 MockSet 不支持顶层 rules。"
+	messages["INVALID_MOCK_SCOPES"] = "Mock scopes 必须是具名规则数组组成的对象，规则必须是对象。"
+	messages["INVALID_MOCK_CONFIG"] = "项目和请求配置必须是对象。"
+	messages["INVALID_MOCKSET"] = "MockSet 的根节点必须是对象。"
 	if m := messages[code]; m != "" {
 		return m
 	}
@@ -290,13 +399,17 @@ func decodeParams[T any](p any) (T, error) {
 	if e != nil {
 		return t, e
 	}
-	e = json.Unmarshal(b, &t)
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.UseNumber()
+	e = decoder.Decode(&t)
 	return t, e
 }
 func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
 	x := r.Params
 	ws := r.WorkspaceID
 	switch r.Method {
+	case "device.candidates":
+		return s.Store.List(ctx, "discovery_candidate", "")
 	case "request.status":
 		status, err := s.Store.RequestStatus(ctx, p.ID, ws, str(x, "method"), str(x, "requestId"))
 		if err != nil {
@@ -310,7 +423,7 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 				return nil, err
 			}
 			var value any
-			if err = json.Unmarshal(clear, &value); err != nil {
+			if err = contracts.DecodeJSON(clear, &value); err != nil {
 				return nil, err
 			}
 			record["result"] = value
@@ -318,14 +431,18 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		return record, nil
 	case "auth.delegateMcp":
 		return s.Auth.DelegateMCP(ctx, p, ws)
+	case "auth.delegateWright":
+		return s.Auth.DelegateWright(ctx, p, ws)
+	case "auth.revokeWright":
+		return map[string]any{"revoked": true}, s.Auth.RevokeWright(ctx, p, ws, str(x, "principalId"))
 	case "studio.status":
 		state := "ready"
 		if s.Store.DispatchError() != nil {
 			state = "durability_unavailable"
 		}
-		return map[string]any{"protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash, "testMode": s.TestMode, "state": state, "workspaceAuthority": "studio", "lanControl": false}, nil
+		return map[string]any{"protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash, "state": state, "workspaceAuthority": "studio", "lanControl": false}, nil
 	case "studio.snapshot":
-		return s.snapshot(ctx, p, ws)
+		return s.snapshot(ctx, p, ws, str(x, "view"))
 	case "workspace.list":
 		return s.allowedWorkspaces(ctx, p)
 	case "workspace.create":
@@ -342,6 +459,9 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 			return nil, e
 		}
 		w := contracts.Workspace{WorkspaceID: store.ID("workspace"), Name: str(x, "name"), Root: root, Apps: apps, AllowedApps: map[string][]string{}, BackendOrigins: stringsParam(x, "backendOrigins"), Policy: map[string]any{"flaky": "strict", "unattendedBorrowManualNet": false, "mcp": map[string]any{"view": true, "run": false, "freeze": false}, "secretRefs": []string{}, "backendSecretFields": []string{}, "modelEgress": "masked-only"}, Privacy: map[string]any{"rawRetentionDays": 7, "redactedRetentionDays": 90, "maxBytes": "21474836480"}, CreatedAt: store.Now()}
+		for key, value := range object(x, "privacy") {
+			w.Privacy[key] = value
+		}
 		if err := privacy.ValidateWorkspace(w); err != nil {
 			return nil, err
 		}
@@ -393,13 +513,17 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 	case "device.connectWireless":
 		return s.Authority.ConnectWireless(ctx, ws, str(x, "deviceId"), providers.WirelessRequest{Address: str(x, "address"), PairAddress: str(x, "pairAddress"), PairCode: str(x, "pairCode")})
 	case "device.reattach":
-		return s.Authority.Reattach(ctx, ws, str(x, "deviceId"))
+		d, err := s.Authority.Device(ctx, str(x, "deviceId"))
+		if err != nil {
+			return nil, err
+		}
+		return s.Authority.Reattach(ctx, ws, d)
 	case "device.preparations":
 		return s.Authority.Preparations(ctx, ws, str(x, "deviceId"))
 	case "device.closePreparationResources":
 		return s.Authority.ClosePreparationResources(ctx, ws, str(x, "preparationId"))
 	case "device.prepare":
-		return s.Authority.Prepare(ctx, str(x, "deviceId"), providers.Preparation{WorkspaceID: ws, Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), TeamID: str(x, "teamId"), Transport: str(x, "transport"), Endpoint: str(x, "endpoint"), CARef: str(x, "caRef"), ServerName: str(x, "serverName")})
+		return s.Authority.Prepare(ctx, str(x, "deviceId"), providers.Preparation{WorkspaceID: ws, Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), TeamID: str(x, "teamId"), Transport: str(x, "transport")})
 	case "device.alias":
 		return s.Authority.SetAlias(ctx, str(x, "deviceId"), str(x, "alias"))
 	case "manual.open":
@@ -413,6 +537,9 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		}
 		if h.PrincipalID != p.ID {
 			return nil, errors.New("FORBIDDEN")
+		}
+		if err := s.Authority.CloseWebDevice(ctx, ws, h.OwnerID, h.DeviceID); err != nil {
+			return nil, err
 		}
 		return map[string]any{"closed": true}, s.Authority.Release(ctx, ws, h.HoldID)
 	case "manual.stop":
@@ -443,23 +570,34 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 				return nil, holdErr
 			}
 			if hold.OwnerKind == "run" {
-				if _, e = s.Orchestrator.CancelDevice(ctx, ws, hold.OwnerID, device); e != nil {
-					return nil, e
+				e = s.Orchestrator.ReconcileRunDevice(ctx, ws, d, hold)
+				var recovery *orchestrator.RunDeviceReconcileError
+				if errors.As(e, &recovery) {
+					stage := reconcileReattach
+					switch recovery.Stage {
+					case orchestrator.RunDeviceStop:
+						stage = reconcileStop
+					case orchestrator.RunDeviceJournal:
+						stage = reconcileJournal
+					}
+					e = &reconcileError{stage: stage, cause: recovery}
 				}
+				return map[string]any{"reconciled": e == nil}, e
 			}
 			if _, e = s.Authority.Hold(ctx, d.HoldID, ws); e != nil {
 				return nil, e
 			}
 		}
-		if d.Platform != "fake" {
-			if _, err := s.Authority.Reattach(ctx, ws, device); err != nil {
-				return nil, err
-			}
+		if d, e = s.Authority.Reattach(ctx, ws, d); e != nil {
+			return nil, &reconcileError{stage: reconcileReattach, cause: e}
 		}
-		if e = s.Authority.Stop(ctx, ws, device); e != nil {
-			return nil, e
+		if d, e = s.Authority.Stop(ctx, ws, d); e != nil {
+			return nil, &reconcileError{stage: reconcileStop, cause: e}
 		}
-		return map[string]any{"reconciled": true}, s.Authority.Reconcile(ctx, ws, device)
+		if e = s.Authority.Reconcile(ctx, ws, d); e != nil {
+			return nil, &reconcileError{stage: reconcileJournal, cause: e}
+		}
+		return map[string]any{"reconciled": true}, nil
 	case "input.status":
 		rows, err := s.Store.List(ctx, "input", ws)
 		if err != nil {
@@ -467,7 +605,7 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		}
 		for _, raw := range rows {
 			var input contracts.NativeInput
-			if err = json.Unmarshal(raw, &input); err != nil {
+			if err = contracts.DecodeJSON(raw, &input); err != nil {
 				return nil, err
 			}
 			if input.InputID == str(x, "inputId") {
@@ -476,15 +614,25 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		}
 		return nil, store.ErrNotFound
 	case "input.recoverBoot":
-		return s.Authority.RecoverBoot(ctx, ws, str(x, "deviceId"), providers.Preparation{Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), Endpoint: str(x, "endpoint"), TeamID: str(x, "teamId"), WorkspaceID: ws})
+		return s.Authority.RecoverBoot(ctx, ws, str(x, "deviceId"), providers.Preparation{Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), TeamID: str(x, "teamId"), WorkspaceID: ws})
+	case "input.planRuntimeRecovery":
+		return s.Authority.PlanRuntimeRecovery(ctx, ws, str(x, "deviceId"), providers.Preparation{Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), TeamID: str(x, "teamId"), WorkspaceID: ws}, authority.RuntimeRecoveryRequest{Subject: str(x, "subject"), PreparationID: str(x, "preparationId"), RoundID: str(x, "roundId"), RetryPreparationID: str(x, "retryPreparationId")})
+	case "input.recoverRuntime":
+		return s.Authority.RecoverRuntime(ctx, ws, str(x, "intentId"), str(x, "roundId"))
+	case "input.cancelRuntimeRecoveryPlan":
+		return s.Authority.CancelRuntimeRecoveryPlan(ctx, ws, str(x, "intentId"), str(x, "roundId"))
 	case "input.attest":
 		return s.Authority.Attest(ctx, ws, str(x, "deviceId"), p.ID, str(x, "note"), stringsParam(x, "choices"))
 	case "case.tryDraft":
-		return s.Orchestrator.TryDraft(ctx, ws, str(x, "caseId"), stringsParam(x, "deviceIds"))
+		revision, err := decodeParams[int64](x["expectedRevision"])
+		if err != nil {
+			return nil, err
+		}
+		return s.Orchestrator.TryDraft(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"))
 	case "case.planDraft":
 		return s.Orchestrator.PlanDraft(ctx, ws, str(x, "goal"), s.Model)
 	case "case.list":
-		drafts, e := s.Store.List(ctx, "case_draft", ws)
+		drafts, e := s.Orchestrator.Drafts(ctx, ws)
 		if e != nil {
 			return nil, e
 		}
@@ -495,12 +643,51 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		if e != nil {
 			return nil, e
 		}
-		return s.Orchestrator.SaveDraft(ctx, ws, str(x, "caseId"), str(x, "title"), str(x, "source"), str(x, "sourceKind"), inputs)
+		var expected *int64
+		if value, exists := x["expectedRevision"]; exists {
+			var revision int64
+			if revision, e = decodeParams[int64](value); e != nil {
+				return nil, e
+			}
+			expected = &revision
+		}
+		return s.Orchestrator.SaveDraft(ctx, ws, str(x, "caseId"), str(x, "title"), str(x, "source"), str(x, "sourceKind"), inputs, object(x, "mockScopes"), expected)
 	case "case.collect":
 		return s.Orchestrator.Collect(ctx, ws, stringsParam(x, "entryPoints"), object(x, "config"), "", nil)
 	case "case.freeze":
-		return s.Orchestrator.Freeze(ctx, ws, str(x, "caseId"), str(x, "collectionId"))
+		var expected *int64
+		if value, exists := x["expectedRevision"]; exists {
+			revision, err := decodeParams[int64](value)
+			if err != nil {
+				return nil, err
+			}
+			expected = &revision
+		}
+		return s.Orchestrator.Freeze(ctx, ws, str(x, "caseId"), str(x, "collectionId"), expected)
 	case "verification.submit":
+		var sourceRefs, knowledgeRoots []string
+		if value, exists := x["sourceRefs"]; exists {
+			decoded, err := decodeParams[[]string](value)
+			if err != nil {
+				return nil, err
+			}
+			sourceRefs = decoded
+		}
+		if value, exists := x["knowledgeRoots"]; exists {
+			decoded, err := decodeParams[[]string](value)
+			if err != nil {
+				return nil, err
+			}
+			knowledgeRoots = decoded
+		}
+		var base *contracts.CaseDraftBase
+		if value, exists := x["baseCase"]; exists {
+			decoded, err := decodeParams[contracts.CaseDraftBase](value)
+			if err != nil {
+				return nil, err
+			}
+			base = &decoded
+		}
 		execute := true
 		if _, exists := x["execute"]; exists {
 			execute = boolean(x, "execute")
@@ -515,24 +702,17 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 				return nil, errors.New("NETWORK_BORROW_POLICY_DENIED")
 			}
 		}
-		return s.Orchestrator.SubmitVerification(ctx, ws, str(x, "goal"), object(x, "expected"), str(x, "caseId"), str(x, "definitionHash"), stringsParam(x, "deviceIds"), object(x, "budget"), str(x, "userPath"), object(x, "mock"), stringsParam(x, "sourceRefs"), stringsParam(x, "knowledgeRoots"), execute, borrow, boolean(x, "allowFlaky"), s.Model)
+		return s.Orchestrator.SubmitVerification(ctx, ws, str(x, "goal"), object(x, "expected"), str(x, "caseId"), str(x, "definitionHash"), stringsParam(x, "deviceIds"), object(x, "budget"), str(x, "userPath"), object(x, "mock"), sourceRefs, knowledgeRoots, execute, borrow, boolean(x, "allowFlaky"), base, s.Model)
 	case "verification.status":
 		return s.Orchestrator.VerificationStatus(ctx, ws, str(x, "verificationId"))
 	case "verification.report":
 		return s.Orchestrator.VerificationReport(ctx, ws, str(x, "verificationId"))
 	case "case.exportTS":
-		var draft struct {
-			WorkspaceID, Source string
-			Inputs              map[string]string
+		revision, err := decodeParams[int64](x["expectedRevision"])
+		if err != nil {
+			return nil, err
 		}
-		if _, e := s.Store.Get(ctx, "case_draft", str(x, "caseId"), &draft); e != nil {
-			return nil, e
-		}
-		if draft.WorkspaceID != ws {
-			return nil, errors.New("FORBIDDEN")
-		}
-		exported, e := s.Orchestrator.Workers.ExportFlow(ctx, draft.Source, draft.Inputs)
-		return map[string]any{"source": exported, "flow": draft.Source}, e
+		return s.Orchestrator.ExportDraft(ctx, ws, str(x, "caseId"), revision)
 	case "run.start":
 		borrow := boolean(x, "borrowManualNetwork")
 		if borrow && p.Kind != "desktop" && p.Kind != "cli" {
@@ -593,8 +773,19 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		if e != nil {
 			return nil, e
 		}
-		path, e := s.Evidence.Export(ctx, ws, str(x, "runId"), p.ID, str(x, "profile"), report, str(x, "rawExportPlanId"))
-		return map[string]any{"path": path}, e
+		return s.Evidence.ExportDownload(ctx, ws, str(x, "runId"), p.ID, str(x, "profile"), report, str(x, "rawExportPlanId"))
+	case "report.exportRead":
+		offset, valid := contracts.JSONInteger(x["offset"])
+		if !valid {
+			return nil, errors.New("REPORT_EXPORT_OFFSET_INVALID")
+		}
+		chunk, release, err := s.Evidence.ReadArchive(ctx, ws, p.ID, str(x, "archiveId"), offset)
+		if err != nil {
+			return nil, err
+		}
+		return ownedResponse{value: chunk, release: release}, nil
+	case "report.exportClose":
+		return map[string]any{"closed": true}, s.Evidence.CloseArchive(ctx, ws, p.ID, str(x, "archiveId"))
 	case "report.brief":
 		path, e := s.Orchestrator.Brief(ctx, ws, str(x, "runId"), str(x, "attemptId"))
 		return map[string]any{"path": path}, e
@@ -603,51 +794,121 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		if raw && !p.Has("evidence.raw", ws) {
 			return nil, errors.New("RAW_SCOPE_REQUIRED")
 		}
-		b, item, e := s.Evidence.Read(ctx, str(x, "evidenceId"), ws, p.ID, raw)
+		b, item, release, e := s.Evidence.ReadOwned(ctx, str(x, "evidenceId"), ws, p.ID, raw)
 		if e != nil {
 			return nil, e
 		}
-		return map[string]any{"item": item, "base64": base64.StdEncoding.EncodeToString(b)}, nil
+		return ownedResponse{value: map[string]any{"item": item, "base64": base64.StdEncoding.EncodeToString(b)}, release: release}, nil
 	case "network.status":
-		return s.Net.Sessions(ctx, ws)
+		sessions, err := s.Net.Sessions(ctx, ws)
+		if err != nil {
+			return nil, err
+		}
+		for index := range sessions {
+			sessions[index] = networkSessionView(p, ws, sessions[index])
+		}
+		return sessions, nil
 	case "network.flows":
-		return s.Net.Flows(ctx, ws, str(x, "bindingId"))
+		return s.Net.FlowPage(ctx, ws, str(x, "sessionId"), str(x, "bindingId"), str(x, "cursor"), networkPageLimit(x))
+	case "network.decodeProto":
+		params, err := decodeParams[contracts.ProtoDecodeParams](x)
+		if err != nil {
+			return nil, err
+		}
+		return s.Net.DecodeProto(ctx, ws, p.ID, params)
 	case "network.open":
 		rules, e := decodeParams[[]netplane.Rule](x["rules"])
 		if e != nil {
 			return nil, e
 		}
-		return s.Net.Open(ctx, netplane.Session{WorkspaceID: ws, DeviceID: str(x, "deviceId"), Address: str(x, "listenAddress"), SourceAddress: str(x, "sourceAddress"), Rules: rules, ProxyAuth: boolean(x, "proxyAuth")})
-	case "network.edit":
+		device, e := s.Authority.Device(ctx, str(x, "deviceId"))
+		if e != nil {
+			return nil, e
+		}
+		var routeRequest contracts.ProxyRouteRequest
+		if x["route"] != nil {
+			if s.Net.Routes == nil {
+				return nil, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
+			}
+			routeRequest, e = decodeParams[contracts.ProxyRouteRequest](x["route"])
+			if e != nil {
+				return nil, e
+			}
+			if e = s.Net.Routes.Preflight(device, str(x, "listenAddress"), str(x, "sourceAddress"), routeRequest); e != nil {
+				return nil, e
+			}
+		}
+		session, e := s.Net.Open(ctx, netplane.Session{WorkspaceID: ws, DeviceID: device.DeviceID, Address: str(x, "listenAddress"), SourceAddress: str(x, "sourceAddress"), Rules: rules})
+		if e != nil || x["route"] == nil {
+			return session, e
+		}
+		route, e := s.Net.PrepareProxyRoute(ctx, ws, session.SessionID, device, routeRequest)
+		if e != nil {
+			return nil, &routePreparationError{sessionID: session.SessionID, route: route, cause: e}
+		}
+		_, e = s.Store.GetInWorkspace(ctx, "network_session", session.SessionID, ws, &session)
+		return session, e
+	case "network.prepareRoute":
+		var session netplane.Session
+		if _, e := s.Store.GetInWorkspace(ctx, "network_session", str(x, "sessionId"), ws, &session); e != nil {
+			return nil, e
+		}
+		device, e := s.Authority.Device(ctx, session.DeviceID)
+		if e != nil {
+			return nil, e
+		}
+		request, e := decodeParams[contracts.ProxyRouteRequest](x["route"])
+		if e != nil {
+			return nil, e
+		}
+		return s.Net.PrepareProxyRoute(ctx, ws, session.SessionID, device, request)
+	case "network.route":
+		if s.Net.Routes == nil {
+			return nil, errors.New("PROXY_ROUTE_MANAGER_UNAVAILABLE")
+		}
+		return s.Net.Routes.Get(ctx, ws, str(x, "routeId"))
+	case "network.review":
 		rules, e := decodeParams[[]netplane.Rule](x["rules"])
 		if e != nil {
 			return nil, e
 		}
-		return s.Net.Edit(ctx, ws, str(x, "sessionId"), str(x, "expectedGeneration"), rules)
+		flows := stringsParam(x, "flowIds")
+		if len(flows) > 0 && !p.Has("evidence.raw", ws) {
+			return nil, errors.New("RAW_SCOPE_REQUIRED")
+		}
+		return s.Net.Review(ctx, ws, p.ID, rules, flows)
 	case "network.apply":
-		rules, e := decodeParams[[]netplane.Rule](x["rules"])
-		if e != nil {
-			return nil, e
-		}
 		generations, e := decodeParams[map[string]string](x["expectedGenerations"])
 		if e != nil {
 			return nil, e
 		}
-		return s.Net.Apply(ctx, ws, stringsParam(x, "sessionIds"), generations, rules)
+		return s.Net.ApplyReview(ctx, ws, p.ID, str(x, "reviewId"), stringsParam(x, "sessionIds"), generations)
 	case "network.close":
 		return map[string]any{"closed": true}, s.Net.CloseSession(ctx, ws, str(x, "sessionId"))
 	case "network.resume":
-		return s.Net.Resume(ctx, ws, str(x, "sessionId"), str(x, "expectedGeneration"), s.networkClear(ctx, ws, str(x, "sessionId")))
+		return s.Orchestrator.NetworkResume(ctx, ws, str(x, "sessionId"), str(x, "expectedGeneration"))
 	case "network.ca":
-		ca, e := netplane.LoadCA(s.Privacy.Keys, ws)
+		ca, e := netplane.ReadCA(s.Privacy.Keys, ws)
 		if e != nil {
 			return nil, e
 		}
 		return map[string]any{"pem": string(ca.PEM), "hash": privacy.Hash(ca.PEM), "trustNotVerified": true}, nil
 	case "network.snapshot":
-		return s.Net.CaptureSnapshot(ctx, ws, str(x, "sessionId"))
+		snapshot, err := s.Net.CaptureSnapshot(ctx, ws, str(x, "sessionId"))
+		if err != nil {
+			return nil, err
+		}
+		return s.Net.SnapshotSummary(ctx, ws, snapshot.SnapshotID)
 	case "network.snapshots":
-		return s.Net.Snapshots(ctx, ws, str(x, "sessionId"))
+		return s.Net.SnapshotPage(ctx, ws, str(x, "sessionId"), str(x, "cursor"), networkPageLimit(x))
+	case "network.snapshotInfo":
+		return s.Net.SnapshotSummary(ctx, ws, str(x, "snapshotId"))
+	case "network.snapshotFlows":
+		return s.Net.SnapshotFlowPage(ctx, ws, str(x, "snapshotId"), str(x, "cursor"), networkPageLimit(x))
+	case "network.streamChunks":
+		return s.Net.StreamPage(ctx, ws, str(x, "flowId"), str(x, "snapshotId"), str(x, "cursor"), networkPageLimit(x))
+	case "network.flowRead":
+		return s.Net.FlowRead(ctx, ws, str(x, "flowId"), str(x, "snapshotId"), str(x, "cursor"))
 	case "policy.get":
 		w, e := s.Orchestrator.Workspace(ctx, ws)
 		return map[string]any{"policy": w.Policy, "privacy": w.Privacy}, e
@@ -673,57 +934,27 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 		return w, s.Store.Put(ctx, "workspace", ws, ws, w)
 	case "baseline.accept":
 		item := str(x, "evidenceId")
-		b, metadata, e := s.Evidence.Read(ctx, item, ws, p.ID, false)
+		b, metadata, release, e := s.Evidence.ReadOwned(ctx, item, ws, p.ID, false)
 		if e != nil {
 			return nil, e
 		}
+		defer release()
 		if metadata.Mask != "masked" || metadata.Kind != "screenshot" {
 			return nil, errors.New("MASKED_SCREENSHOT_REQUIRED")
 		}
 		record := map[string]any{"baselineId": store.ID("baseline"), "workspaceId": ws, "name": str(x, "name"), "evidenceId": item, "hash": privacy.Hash(b), "acceptedBy": p.ID, "acceptedAt": store.Now()}
 		return record, s.Store.Put(ctx, "baseline", ws+":"+str(x, "name"), ws, record)
+	case "model.get":
+		return s.Model.Configuration(ctx, ws, str(x, "role"))
 	case "model.configure":
 		return s.Model.Configure(ctx, ws, x)
 	case "explore.start":
 		return s.Orchestrator.Explore(ctx, ws, stringsParam(x, "deviceIds"), str(x, "goal"), object(x, "budget"), s.Model)
 	case "model.review":
-		return s.Orchestrator.ModelReview(ctx, ws, str(x, "attemptId"), str(x, "obligationId"), stringsParam(x, "evidenceRefs"), s.Model)
+		return s.Orchestrator.ModelReview(ctx, ws, str(x, "attemptId"), str(x, "obligationId"), s.Model)
 	default:
 		return nil, fmt.Errorf("UNKNOWN_METHOD")
 	}
-}
-func (s *Server) networkClear(ctx context.Context, workspace, sessionID string) bool {
-	sessions, e := s.Net.Sessions(ctx, workspace)
-	if e != nil {
-		return false
-	}
-	for _, session := range sessions {
-		if session.SessionID != sessionID {
-			continue
-		}
-		if session.BorrowedBy == "" {
-			return true
-		}
-		run, err := s.Orchestrator.Status(ctx, workspace, session.BorrowedBy)
-		if err != nil || run.SealedAt == "" {
-			return false
-		}
-		clear, e := s.Authority.ClosuresClearDevice(ctx, session.BorrowedBy, session.DeviceID)
-		if e != nil || !clear {
-			return false
-		}
-		inputs, e := s.Authority.Inputs(ctx, session.BorrowedBy)
-		if e != nil {
-			return false
-		}
-		for _, i := range inputs {
-			if i.DeviceID == session.DeviceID && (i.Settlement == "unknown_maybe_dispatched" || i.Settlement == "unknown_in_flight") {
-				return false
-			}
-		}
-		return true
-	}
-	return false
 }
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	workspace := r.URL.Query().Get("workspace")
@@ -830,15 +1061,6 @@ func (s *Server) manualInput(ctx context.Context, p authz.Principal, ws string, 
 	params["app"] = target
 	op := str(x, "operation")
 	obsID := str(x, "observationId")
-	if op != "launch" && op != "terminate" {
-		var obs contracts.Observation
-		if _, e = s.Store.Get(ctx, "observation", obsID, &obs); e != nil {
-			return nil, e
-		}
-		if obs.AppContext != target && !contains(w.AllowedApps[d.Platform], obs.AppContext) {
-			return nil, errors.New("APP_CONTEXT_OUT_OF_SCOPE")
-		}
-	}
 	if v, ok := params["text"].(map[string]any); ok {
 		ref := str(v, "$secret")
 		refs, _ := w.Policy["secretRefs"].([]any)
@@ -857,7 +1079,7 @@ func (s *Server) manualInput(ctx context.Context, p authz.Principal, ws string, 
 		var unknown *authority.Error
 		if errors.As(e, &unknown) && unknown.Code == "INPUT_UNCERTAIN" {
 			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			s.Authority.Stop(stop, ws, d.DeviceID)
+			s.Authority.StopOwned(stop, ws, h)
 			cancel()
 		}
 	}
@@ -870,4 +1092,15 @@ func contains(ss []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func networkPageLimit(params map[string]any) int {
+	if params["limit"] == nil {
+		return 0
+	}
+	value, valid := contracts.JSONInteger(params["limit"])
+	if !valid || value < 1 || value > 100 {
+		return -1
+	}
+	return int(value)
 }

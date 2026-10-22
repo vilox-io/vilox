@@ -1,0 +1,11 @@
+{
+  "argv": [
+    "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc",
+    "-t",
+    "127.0.0.1:13582",
+    "shell",
+    "hidumper -s WindowManagerService -a -a"
+  ],
+  "exitCode": 0,
+  "readOnly": true
+}

@@ -19,7 +19,7 @@ func New(tool string, r *providers.AgentRegistry) *Provider {
 	return &Provider{&providers.PlatformProvider{Name: "android", Tool: tool, Registry: r}}
 }
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
-	if r.Kind == "wireless" || prep.Endpoint != "" {
+	if r.Kind == "wireless" {
 		if e := p.verifyDeviceIdentity(ctx, r.BaseDevice); e != nil {
 			return r, &providers.PrepareError{Code: "ANDROID_HARDWARE_IDENTITY_UNCONFIRMED", BeforeEffect: true}
 		}
@@ -79,7 +79,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	r.BindingProof["androidSerial"] = strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "android:")
 	r.BindingProof["androidBootIdentity"] = boot
 	r.BindingProof["androidUserId"] = user
-	providers.AddStep(&r, "credentials", "private_material")
+	providers.AddStep(&r, "configure", "private_material")
 	providers.AddStep(&r, "install_create", "package_install_session")
 	providers.AddStep(&r, "install_write")
 	providers.AddStep(&r, "install_commit")
@@ -90,7 +90,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	return r, nil
 }
 func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
-	if r.Kind == "wireless" || providers.Parameter(r, "clientBundleRef") != "" {
+	if r.Kind == "wireless" {
 		return p.executeCarrierPreparation(ctx, r, index)
 	}
 	if e := p.verifyPreparationIdentity(ctx, r); e != nil {
@@ -106,7 +106,7 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 	serial := providers.DebugTarget(r.BaseDevice)
 	var e error
 	switch r.Steps[index].Kind {
-	case "credentials":
+	case "configure":
 		snapshot, e := providers.FreezeFile(p.Registry, r)
 		if e != nil {
 			return providers.PreparationResult{}, e
@@ -115,18 +115,15 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		if e = os.MkdirAll(dir, 0700); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		bootstrap, client, e := providers.GenerateBootstrap(ctx, dir, r.DeviceID, "127.0.0.1", 37191, providers.AllowedApps(r))
-		if e != nil {
-			return providers.PreparationResult{}, e
-		}
-		if e = p.SaveBootstrap(r, bootstrap, client); e != nil {
+		bootstrap := providers.NewBootstrap(r.DeviceID, "127.0.0.1", 37191, providers.AllowedApps(r))
+		if e = p.SaveBootstrap(r, bootstrap); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		port, e := providers.FreePort()
 		if e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Binding: map[string]any{"artifactSnapshot": snapshot, "controllerBinding": bootstrap.ControllerBinding, "forwardPort": port, "forwardTarget": "tcp:37191", "endpoint": "https://127.0.0.1:" + strconv.Itoa(port)}, Resources: providers.FinishedResources(r, index, "scoped-credentials:"+r.PreparationID, true)}, nil
+		return providers.PreparationResult{Binding: map[string]any{"artifactSnapshot": snapshot, "controllerBinding": bootstrap.ControllerBinding, "forwardPort": port, "forwardTarget": "tcp:37191", "endpoint": "http://127.0.0.1:" + strconv.Itoa(port)}, Resources: providers.FinishedResources(r, index, "connection-settings:"+r.PreparationID, true)}, nil
 	case "install_create", "install_write", "install_commit":
 		return p.preparationInstall(ctx, r, index)
 	case "bootstrap":
@@ -168,7 +165,7 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-instrumentation:"+r.PreparationID, true)}, nil
 	case "native_connect":
-		result, e := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"), providers.Reference(r), providers.BindingString(r, "controllerBinding"))
+		result, e := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"), providers.BindingString(r, "controllerBinding"))
 		if e != nil {
 			// Read only the exact signed App's safe diagnostic phases, never its private bootstrap.
 			raw, queryErr := p.shell(ctx, r.BaseDevice, []string{"content", "query", "--uri", "content://dev.vilox.mobile.bootstrap/diagnostics"})
@@ -220,6 +217,14 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 		return p.closeInstallSession(ctx, r)
 	}
 	if resource.Kind == "android_native_process" {
+		proof, changed, err := providers.VerifyProcessClosedAfterBoot(ctx, providers.BindingString(r, "androidBootIdentity"),
+			func(ctx context.Context) (string, error) { return p.Boot(ctx, r.BaseDevice) },
+			func(ctx context.Context) ([]byte, error) {
+				return p.shell(ctx, r.BaseDevice, []string{"ps", "-A", "-o", "PID,NAME"})
+			})
+		if changed || err != nil {
+			return proof, err
+		}
 		return p.closeOwnedNativeProcess(ctx, r, r.BaseDevice)
 	}
 	return p.PlatformProvider.ClosePreparationResource(ctx, r, resource)

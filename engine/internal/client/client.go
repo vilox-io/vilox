@@ -9,7 +9,6 @@ import (
 	"dev.vilox/engine/internal/store"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -44,60 +43,131 @@ type Client struct {
 	HTTP   *http.Client
 }
 
-func New(socket, token string) *Client {
-	return &Client{Socket: socket, Token: token, HTTP: &http.Client{Transport: &http.Transport{Proxy: nil, ResponseHeaderTimeout: 2 * time.Minute, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", socket)
-	}}, Timeout: 2 * time.Minute}}
+// DispatchState describes only this client's RPC transport. Even an HTTP
+// response does not establish whether a mutation reached native dispatch or
+// settled: callers must inspect the original request and its durable records.
+type DispatchState string
+
+const (
+	NotDispatched    DispatchState = "not_dispatched"
+	DispatchUnknown  DispatchState = "unknown"
+	ResponseReceived DispatchState = "response_received"
+)
+
+type RequestReference struct {
+	Method      string        `json:"method"`
+	WorkspaceID string        `json:"workspaceId"`
+	RequestID   string        `json:"requestId,omitempty"`
+	Mutates     bool          `json:"mutates"`
+	Dispatch    DispatchState `json:"dispatch"`
 }
-func Credentials(root, kind string, testMode bool) (string, error) {
-	var k privacy.KeyStore = privacy.Keychain{}
-	if testMode {
-		keys, e := privacy.NewTestKeys(root)
-		if e != nil {
-			return "", e
-		}
-		k = keys
+
+// CallError retains the exact request.status locator and canonical public
+// API error. It never contains the token, request body or raw transport error.
+// Transport ambiguity is not permission to replay a mutation.
+type CallError struct {
+	Request    RequestReference   `json:"request"`
+	APIError   contracts.APIError `json:"error"`
+	HTTPStatus int                `json:"httpStatus,omitempty"`
+	cause      error
+}
+
+func (e *CallError) Error() string {
+	if e.APIError.Message == "" || e.APIError.Message == e.APIError.Code {
+		return e.APIError.Code
 	}
-	b, e := k.Get("client/" + ClientID(root, kind))
+	return e.APIError.Code + ": " + e.APIError.Message
+}
+
+func (e *CallError) Unwrap() error { return e.cause }
+
+func New(socket, token string) *Client {
+	return &Client{Socket: socket, Token: token, HTTP: &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "unix", socket)
+	}}}}
+}
+func Credentials(root, kind string) (string, error) {
+	b, e := (privacy.Keychain{}).Get("client/" + ClientID(root, kind))
 	return string(b), e
 }
 func RequestID() string {
 	return strconv.FormatInt(time.Now().UnixMilli(), 10) + ":" + store.ID("request")
 }
+
+// WithRPCBudget bounds an RPC through its complete response body, including
+// byte-preserving browser forwarding. Event streams have their own lifetime.
+func WithRPCBudget(ctx context.Context, method string) (context.Context, context.CancelFunc) {
+	budget := 2 * time.Minute
+	if method == "device.prepare" || method == "input.recoverBoot" || method == "input.recoverRuntime" {
+		// A Harmony preparation may await two official package-install receipts,
+		// each bounded at five minutes, plus native startup. The RPC transport
+		// must not cancel these owned steps before their platform budgets expire.
+		budget = 15 * time.Minute
+	}
+	return context.WithTimeout(ctx, budget)
+}
+
 func (c *Client) Call(ctx context.Context, method, workspace string, params map[string]any) (json.RawMessage, error) {
+	ctx, cancel := WithRPCBudget(ctx, method)
+	defer cancel()
 	id := ""
-	if info, ok := contracts.Methods[method]; ok && info.Mutates {
+	info := contracts.Methods[method]
+	if info.Mutates {
 		id = RequestID()
+	}
+	reference := RequestReference{Method: method, WorkspaceID: workspace, RequestID: id, Mutates: info.Mutates, Dispatch: NotDispatched}
+	failure := func(code, message string, status int) *CallError {
+		return &CallError{Request: reference, APIError: contracts.APIError{Code: code, Message: message}, HTTPStatus: status, cause: ctx.Err()}
 	}
 	req := contracts.APIRequest{Method: method, WorkspaceID: workspace, RequestID: id, Params: params}
 	raw, e := json.Marshal(req)
 	if e != nil {
-		return nil, e
+		return nil, failure("STUDIO_REQUEST_INVALID", "The RPC request could not be encoded.", 0)
 	}
 	r, e := http.NewRequestWithContext(ctx, http.MethodPost, "http://vilox/rpc", bytes.NewReader(raw))
 	if e != nil {
-		return nil, e
+		return nil, failure("STUDIO_REQUEST_INVALID", "The RPC request could not be created.", 0)
 	}
 	r.Header.Set("Authorization", "Bearer "+c.Token)
 	r.Header.Set("Content-Type", "application/json")
-	resp, e := c.HTTP.Do(r)
-	if e != nil {
-		return nil, errors.New("STUDIO_UNREACHABLE")
+	if ctx.Err() != nil {
+		return nil, failure("STUDIO_REQUEST_CANCELLED", "The RPC request was cancelled before transport dispatch.", 0)
 	}
+	if c.HTTP == nil {
+		return nil, failure("STUDIO_UNREACHABLE", "The RPC transport is unavailable.", 0)
+	}
+	// Redirects can replay POST bodies (307/308). This canonical local RPC
+	// endpoint never redirects; preserve that response instead of resending.
+	transport := *c.HTTP
+	transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	reference.Dispatch = DispatchUnknown
+	resp, e := transport.Do(r)
+	if e != nil {
+		return nil, failure("STUDIO_UNREACHABLE", "The RPC transport did not return a confirmed response; the operation result is unknown.", 0)
+	}
+	reference.Dispatch = ResponseReceived
 	defer resp.Body.Close()
-	body, e := io.ReadAll(io.LimitReader(resp.Body, 32<<20+1))
-	if e != nil || len(body) > 32<<20 {
-		return nil, errors.New("STUDIO_RESPONSE_INVALID")
+	body, e := io.ReadAll(io.LimitReader(resp.Body, contracts.RPCResponseBytes+1))
+	if e != nil || len(body) > contracts.RPCResponseBytes {
+		return nil, failure("STUDIO_RESPONSE_INVALID", "The RPC response was incomplete or exceeded its byte budget; the operation result is unknown.", resp.StatusCode)
 	}
 	var result struct {
-		Result json.RawMessage    `json:"result"`
-		Error  contracts.APIError `json:"error"`
+		Result json.RawMessage     `json:"result"`
+		Error  *contracts.APIError `json:"error"`
+		AsOf   string              `json:"asOf"`
 	}
-	if e = json.Unmarshal(body, &result); e != nil {
-		return nil, e
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	decoder.DisallowUnknownFields()
+	if e = decoder.Decode(&result); e != nil || decoder.Decode(new(any)) != io.EOF ||
+		result.Error != nil && result.Error.Code == "" || result.Error == nil && len(result.Result) == 0 && result.AsOf == "" {
+		return nil, failure("STUDIO_RESPONSE_INVALID", "The RPC response was not a canonical result; the operation result is unknown.", resp.StatusCode)
 	}
-	if result.Error.Code != "" {
-		return nil, fmt.Errorf("%s: %s", result.Error.Code, result.Error.Message)
+	if result.Error != nil {
+		return nil, &CallError{Request: reference, APIError: *result.Error, HTTPStatus: resp.StatusCode}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, failure("STUDIO_HTTP_ERROR", "The RPC endpoint returned a non-success HTTP response without a canonical API error; the operation result is unknown.", resp.StatusCode)
 	}
 	return result.Result, nil
 }
@@ -117,7 +187,15 @@ func (c *Client) OpenEvents(ctx context.Context, query, lastID string) (*http.Re
 	if lastID != "" {
 		req.Header.Set("Last-Event-ID", lastID)
 	}
-	stream := &http.Client{Transport: c.HTTP.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	transport := c.HTTP.Transport
+	if configured, ok := transport.(*http.Transport); ok {
+		owned := configured.Clone()
+		owned.ResponseHeaderTimeout = 2 * time.Minute
+		owned.DisableKeepAlives = true
+		defer owned.CloseIdleConnections()
+		transport = owned
+	}
+	stream := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := stream.Do(req)
 	if err != nil {
 		return nil, err

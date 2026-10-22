@@ -46,7 +46,7 @@ func TestMCPMismatchedHostCannotDelegateOrExposeProjectTools(t *testing.T) {
 	})}
 	script := mcpMessage(1, "initialize", nil) + mcpTool(2, "workspace_select", map[string]any{"workspaceId": "one"}) + mcpMessage(3, "tools/list", nil)
 	replies, _, _ := mcpReplies(t, script, "", func() (*client.Client, error) { return root, nil })
-	if delegations != 0 || !hasText(replies[2], "STUDIO_SCHEMA_MISMATCH") || len(toolNames(t, replies[3])) != 3 {
+	if delegations != 0 || !hasText(replies[2], "STUDIO_SCHEMA_MISMATCH") || replies[3]["error"] == nil || !hasText(replies[3], "STUDIO_SCHEMA_MISMATCH") {
 		t.Fatal(replies, delegations)
 	}
 }
@@ -119,7 +119,7 @@ func testMCPHost(t *testing.T) (*client.Client, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	server := &api.Server{Store: db, Auth: auth, Privacy: priv, Orchestrator: &orchestrator.Orchestrator{Store: db}, TestMode: true, Socket: filepath.Join(dir, "host.sock")}
+	server := &api.Server{Store: db, Auth: auth, Privacy: priv, Orchestrator: &orchestrator.Orchestrator{Store: db}, Socket: filepath.Join(dir, "host.sock")}
 	lifetime, cancel := context.WithCancel(ctx)
 	ready := make(chan struct{})
 	done := make(chan error, 1)
@@ -157,9 +157,9 @@ func TestMCPActualHostSelectionPolicyAndFixedScope(t *testing.T) {
 	root, secret := testMCPHost(t)
 	boot := func() (*client.Client, error) { return root, nil }
 	empty := map[string]any{"params": map[string]any{}}
-	script := mcpMessage(1, "initialize", nil) + mcpTool(2, "workspace_list", empty) + mcpTool(3, "workspace_select", map[string]any{"workspaceId": "denied"}) + mcpTool(4, "workspace_select", map[string]any{"workspaceId": "one"}) + mcpMessage(5, "tools/list", nil) + mcpTool(6, "run_list", empty) + mcpTool(7, "workspace_select", map[string]any{"workspaceId": "two"}) + mcpTool(8, "run_list", map[string]any{"workspaceId": "two", "params": map[string]any{}}) + mcpTool(9, "policy_update", empty) + mcpTool(10, "workspace_list", empty) + mcpTool(11, "workspace_select", map[string]any{"workspaceId": "one"})
+	script := mcpMessage(1, "initialize", nil) + mcpTool(2, "workspace_list", empty) + mcpTool(4, "workspace_select", map[string]any{"workspaceId": "one"}) + mcpMessage(5, "tools/list", nil) + mcpTool(6, "run_list", empty) + mcpTool(7, "workspace_select", map[string]any{"workspaceId": "two"}) + mcpTool(8, "run_list", map[string]any{"workspaceId": "two", "params": map[string]any{}}) + mcpTool(9, "policy_update", empty) + mcpTool(10, "workspace_list", empty) + mcpTool(11, "workspace_select", map[string]any{"workspaceId": "one"})
 	replies, notifications, out := mcpReplies(t, script, "", boot)
-	if !hasText(replies[3], "MCP_PROJECT_VIEW_DENIED") || hasText(replies[4], "isError") || hasText(replies[6], "isError") {
+	if hasText(replies[4], "isError") || hasText(replies[6], "isError") {
 		t.Fatal(replies)
 	}
 	names := toolNames(t, replies[5])

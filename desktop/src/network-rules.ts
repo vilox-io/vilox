@@ -1,0 +1,96 @@
+import type { Flow, JSONPatchOperation, NetworkRule } from "./generated/protocol";
+import { exchangeIsGRPC, exchangeIsWebSocket, flowRequestMatcher, readFlowExchange, type ReadFlowEvidence } from "./network-flow-mock.ts";
+import { parseEditorJSON } from "./editor-json.ts";
+export const JSON_PATCH_OPERATIONS = ["add", "remove", "replace", "test", "move", "copy"] as const satisfies readonly JSONPatchOperation["op"][];
+
+function exactJSON(source: string): unknown {
+  return parseEditorJSON(source, "整数超出 JavaScript 精确范围，当前编辑器拒绝舍入；ProtoJSON int64／uint64 值请用十进制字符串填写。");
+}
+export function parseNetworkRules(source: string): unknown[] {
+  const rules = exactJSON(source);
+  if (!Array.isArray(rules)) throw new Error("Mock 规则必须是数组。");
+  for (const rule of rules) {
+    if (!rule || typeof rule !== "object") continue;
+    for (const field of ["headers", "trailers"] as const) {
+      if (rule[field] === undefined) continue;
+      if (!rule[field] || typeof rule[field] !== "object" || Array.isArray(rule[field]) ||
+          Object.values(rule[field]).some((values) => !Array.isArray(values) || !values.length || values.some((value) => typeof value !== "string")))
+        throw new Error(`响应 ${field} 的每个值必须是非空字符串数组，单值也必须写成 ["value"]；不接受 scalar metadata。`);
+    }
+  }
+  return rules;
+}
+
+export function editGRPCMockTerminal(source: string, id: string, status: string, message: string, metadataJSON: string, trailersOnly: boolean): string {
+  const rules = parseNetworkRules(source) as NetworkRule[];
+  const matches = rules.filter((rule) => rule.id === id);
+  if (matches.length !== 1 || matches[0].action !== "mock" || matches[0].grpc !== true)
+    throw new Error("请选择唯一的 gRPC Mock 规则。");
+  if (!/^(?:[0-9]|1[0-6])$/.test(status) || trailersOnly && status === "0")
+    throw new Error("请选择 0–16 的 gRPC 状态；trailers-only 只用于非零错误。");
+  if (/[^\x20-\x7e]/.test(message) || /%(?![a-f\d]{2})/i.test(message))
+    throw new Error("grpc-message 必须使用原始百分号编码的 ASCII 文本；不会自动二次编码。");
+  const custom = exactJSON(metadataJSON);
+  if (!custom || typeof custom !== "object" || Array.isArray(custom)) throw new Error("自定义终端 metadata 必须是 JSON 对象。");
+  const fields: Array<[string, string[]]> = [["grpc-status", [status]], ...(message ? [["grpc-message", [message]]] as Array<[string, string[]]> : [])];
+  for (const [name, values] of Object.entries(custom)) {
+    if (!/^[0-9a-z_.-]+$/.test(name) || name === "grpc-status" || name === "grpc-message" ||
+        !Array.isArray(values) || !values.length || values.some((value) => typeof value !== "string"))
+      throw new Error("终端 metadata 使用小写字段和非空字符串数组；状态与消息请在单独字段编辑。");
+    fields.push([name, [...values]]);
+  }
+  const trailers: Record<string, string[]> = Object.fromEntries(fields);
+  const updated = { ...matches[0], trailers, grpcTrailersOnly: trailersOnly };
+  if (trailersOnly) {
+    // The form labels this explicit action as clearing the message. It never
+    // keeps hidden descriptor/wire data behind a bodyless response switch.
+    delete updated.bodyBase64; delete updated.messageType; delete updated.schemaSources; delete updated.schemaRoots; delete updated.patches;
+    updated.body = "";
+  }
+  return JSON.stringify(rules.map((rule) => rule.id === id ? updated : rule), null, 2);
+}
+
+function pointer(value: string, field: string): string {
+  if (typeof value !== "string" || value.length > 4096 || (value !== "" && !value.startsWith("/")) || /~(?:[^01]|$)/.test(value))
+    throw new Error(`${field} 必须是 JSON Pointer（以 / 开头或留空表示整个文档，~ 只能写作 ~0 或 ~1）。`);
+  return value;
+}
+export function makeJSONPatchOperation(op: JSONPatchOperation["op"], path: string, from = "", valueJSON = ""): JSONPatchOperation {
+  if (!JSON_PATCH_OPERATIONS.includes(op)) throw new Error("请选择 RFC 6902 的六种 JSON 操作之一。");
+  const patch: JSONPatchOperation = { op, path: pointer(path, "path") };
+  if (op === "move" || op === "copy") patch.from = pointer(from, "from");
+  if (op === "add" || op === "replace" || op === "test") {
+    if (!valueJSON.trim()) throw new Error("此操作必须提供 JSON value；字符串需要双引号，空值请填写 null。");
+    try { patch.value = exactJSON(valueJSON); }
+    catch (error) { throw new Error("JSON value 无效：" + (error instanceof Error ? error.message : "无法解析")); }
+  }
+  return patch;
+}
+export async function flowJSONPatchRule(flow: Flow, workspace: string, read: ReadFlowEvidence,
+  direction: "request" | "response", patches: readonly JSONPatchOperation[]): Promise<NetworkRule> {
+  if (flow.grpc || flow.websocketFrameCount || flow.status === 101)
+    throw new Error("此字段编辑器只用于 HTTP JSON；gRPC／WebSocket 不能生成 JSON patch 规则。");
+  if (direction !== "request" && direction !== "response") throw new Error("请选择请求或响应方向。");
+  if (!patches.length) throw new Error("请先添加至少一个 JSON 字段操作。");
+  for (const patch of patches) {
+    pointer(patch.path, "path");
+    if (!JSON_PATCH_OPERATIONS.includes(patch.op)) throw new Error("JSON patch 操作无效。");
+    if (["add", "replace", "test"].includes(patch.op) && (!Object.hasOwn(patch, "value") || patch.value === undefined))
+      throw new Error("JSON patch 缺少 value。");
+    if (patch.op === "move" || patch.op === "copy") {
+      if (!Object.hasOwn(patch, "from") || typeof patch.from !== "string") throw new Error("JSON patch 缺少 from。");
+      pointer(patch.from, "from");
+    }
+  }
+  const exchange = await readFlowExchange(flow, workspace, read);
+  if (exchangeIsGRPC(exchange)) throw new Error("原始流量为 gRPC，不能使用 HTTP JSON patch 规则。");
+  if (exchangeIsWebSocket(exchange)) throw new Error("原始流量为 WebSocket，不能使用 HTTP JSON patch 规则。");
+  return { id: `json-${flow.flowId}-${direction}`, ...flowRequestMatcher(flow, exchange), action: "jsonPatch", direction,
+    jsonPatches: [...patches], onError: "failClosed" };
+}
+export function appendNetworkRuleDraft(source: string, rule: NetworkRule): string {
+  const rules = parseNetworkRules(source);
+  if (rules.some((existing) => existing && typeof existing === "object" && (existing as { id?: unknown }).id === rule.id))
+    throw new Error("此请求已有同名规则草稿，请在规则编辑器中修改或删除后再生成，避免重复规则遮蔽生效顺序。");
+  return JSON.stringify([...rules, rule], null, 2);
+}

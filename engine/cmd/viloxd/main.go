@@ -15,14 +15,19 @@ import (
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/providers/android"
-	"dev.vilox/engine/internal/providers/fake"
 	"dev.vilox/engine/internal/providers/harmony"
 	"dev.vilox/engine/internal/providers/ios"
+	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/webui"
+	"dev.vilox/engine/internal/webview"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -36,16 +41,15 @@ func main() {
 		os.Exit(70)
 	}
 }
-func run() error {
+func run() (result error) {
 	syscall.Umask(0077)
 	root := flag.String("state", client.DefaultRoot(), "Vilox Engine state directory")
 	socket := flag.String("socket", "", "authenticated local control socket")
-	fakeCount := flag.Int("test-devices", 1, "number of devices in the explicit isolated fake provider")
-	fakeDelay := flag.Int("test-input-delay-ms", 0, "isolated fake injection delay for fault tests")
-	testMode := flag.Bool("test-provider", false, "isolated fake-only engine, no real-device providers or production Keychain")
 	scrcpy := flag.String("scrcpy", "", "pinned scrcpy preview artifact")
 	worker := flag.String("worker", "", "matching worker bootstrap")
 	payloadManifest := flag.String("payload-manifest", "", "exact packaged runtime manifest")
+	webAddress := flag.String("web-listen", "", "local Studio web endpoint (for example 127.0.0.1:5123)")
+	webAssets := flag.String("web-assets", "", "built Studio UI directory")
 	node := flag.String("node", "node", "Node runtime path")
 	flag.Parse()
 	if *payloadManifest != "" {
@@ -62,9 +66,6 @@ func run() error {
 		*socket = client.Socket(*root)
 	}
 	lockRoot := client.DefaultRoot()
-	if *testMode {
-		lockRoot = *root
-	}
 	lock, e := store.Singleton(lockRoot)
 	if e != nil {
 		return e
@@ -74,29 +75,8 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	defer db.Close()
-	var mode struct {
-		TestMode bool `json:"testMode"`
-	}
-	_, e = db.Get(context.Background(), "studio", "mode", &mode)
-	if e == nil && mode.TestMode != *testMode {
-		return fmt.Errorf("state root belongs to a different execution mode")
-	}
-	if e != nil && e != store.ErrNotFound {
-		return e
-	}
-	if e == store.ErrNotFound {
-		if e = db.Put(context.Background(), "studio", "mode", "", map[string]any{"testMode": *testMode, "protocolVersion": contracts.ProtocolVersion}); e != nil {
-			return e
-		}
-	}
+	defer func() { result = errors.Join(result, db.Close()) }()
 	var keys privacy.KeyStore = privacy.Keychain{}
-	if *testMode {
-		keys, e = privacy.NewTestKeys(*root)
-		if e != nil {
-			return e
-		}
-	}
 	priv := privacy.New(keys)
 	ev, e := evidence.New(db, priv)
 	if e != nil {
@@ -104,6 +84,7 @@ func run() error {
 	}
 	auth := authz.New(db, keys)
 	scopes := []string{"view", "control.manual", "run", "network.manual", "evidence.raw", "policy.admin"}
+	var desktopToken string
 	for _, kind := range []string{"cli", "desktop", "mcp"} {
 		given := scopes
 		principalKind := kind
@@ -111,40 +92,47 @@ func run() error {
 			given = []string{"bootstrap.mcp", "view"}
 			principalKind = "mcp-bootstrap"
 		}
-		if _, e = auth.Client(context.Background(), client.ClientID(*root, kind), principalKind, given); e != nil {
-			return e
+		token, err := auth.Client(context.Background(), client.ClientID(*root, kind), principalKind, given)
+		if err != nil {
+			return err
+		}
+		if kind == "desktop" {
+			desktopToken = token
 		}
 	}
-	ps := []providers.Provider{}
-	if *testMode {
-		p, e := fake.NewMulti(filepath.Join(*root, "fake-device-journal"), *fakeCount)
-		if e != nil {
-			return e
-		}
-		defer p.Close()
-		for _, device := range p.Devices {
-			device.Delay = time.Duration(*fakeDelay) * time.Millisecond
-		}
-		ps = append(ps, p)
-	} else {
-		registry := providers.NewRegistry(keys)
-		registry.Root = filepath.Join(*root, "preparation")
-		registry.Workspace = func(ctx context.Context, id string) (contracts.Workspace, error) {
-			var w contracts.Workspace
-			_, e := db.Get(ctx, "workspace", id, &w)
-			return w, e
-		}
-		ps = []providers.Provider{android.New(providers.InstalledTool("adb"), registry), ios.New(providers.InstalledTool("xcrun"), registry), harmony.New(providers.InstalledTool("hdc"), registry)}
+	registry := providers.NewRegistry()
+	registry.Root = filepath.Join(*root, "preparation")
+	registry.Workspace = func(ctx context.Context, id string) (contracts.Workspace, error) {
+		var w contracts.Workspace
+		_, e := db.Get(ctx, "workspace", id, &w)
+		return w, e
 	}
+	ps := []providers.Provider{android.New(providers.InstalledTool("adb"), registry), ios.New(providers.InstalledTool("xcrun"), registry), harmony.New(providers.InstalledTool("hdc"), registry)}
 	a := authority.New(db, ev, priv, ps)
+	adapters := map[string]webview.Adapter{}
+	for _, provider := range ps {
+		if v, ok := provider.(interface{ WebViewAdapter() webview.Adapter }); ok {
+			adapters[provider.Platform()] = v.WebViewAdapter()
+		}
+	}
+	web := webview.New(db, ev, adapters)
+	a.SetWebViews(web)
+	defer func() { result = errors.Join(result, web.Close(context.Background())) }()
 	if e = a.Recover(context.Background()); e != nil {
 		return e
 	}
-	if _, e = a.List(context.Background(), *testMode); e != nil {
+	if _, e = a.List(context.Background(), false); e != nil {
 		return e
 	}
 	n := netplane.New(db, ev, priv)
-	defer n.Close()
+	routeAdapters := map[string]proxyroute.Adapter{}
+	for _, provider := range ps {
+		if adapter, ok := provider.(proxyroute.Adapter); ok {
+			routeAdapters[provider.Platform()] = adapter
+		}
+	}
+	n.Routes = proxyroute.New(db, routeAdapters, registry.InstanceID, n.ClaimProxyRoute, n.VerifyProxyListener)
+	defer func() { result = errors.Join(result, n.Close()) }()
 	if e = n.Recover(context.Background()); e != nil {
 		return e
 	}
@@ -154,12 +142,44 @@ func run() error {
 		return e
 	}
 	gateway := model.New(db, priv, ev)
-	media, e := authority.NewMedia(a, *scrcpy, []string{"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:5123"})
+	orch.SetModel(gateway)
+	origins := []string{"tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", "http://127.0.0.1:5123"}
+	var browser *http.Server
+	var browserListener net.Listener
+	browserURL := ""
+	if (*webAddress == "") != (*webAssets == "") {
+		return fmt.Errorf("web-listen and web-assets are required together")
+	}
+	if *webAddress != "" {
+		host, _, err := net.SplitHostPort(*webAddress)
+		if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+			return fmt.Errorf("Studio web endpoint must be loopback")
+		}
+		assets, err := os.OpenRoot(*webAssets)
+		if err != nil {
+			return err
+		}
+		defer assets.Close()
+		browserListener, err = net.Listen("tcp", *webAddress)
+		if err != nil {
+			return err
+		}
+		defer browserListener.Close()
+		browserURL = "http://" + browserListener.Addr().String()
+		handler, err := webui.Handler(client.New(*socket, desktopToken), browserURL, "/__vilox", assets.FS())
+		if err != nil {
+			return err
+		}
+		browser = &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 1 << 16}
+		defer browser.Close()
+		origins = append(origins, browserURL)
+	}
+	media, e := authority.NewMedia(a, *scrcpy, origins)
 	if e != nil {
 		return e
 	}
 	defer media.Close()
-	server := &api.Server{Media: media, Store: db, Auth: auth, Authority: a, Orchestrator: orch, Net: n, Evidence: ev, Privacy: priv, Model: gateway, TestMode: *testMode, Socket: *socket}
+	server := &api.Server{Media: media, Store: db, Auth: auth, Authority: a, Orchestrator: orch, Net: n, Evidence: ev, Privacy: priv, Model: gateway, Socket: *socket}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	go a.Monitor(ctx)
@@ -184,6 +204,9 @@ func run() error {
 								if err = ev.Collect(ctx, workspace.WorkspaceID, now); err != nil {
 									_ = db.Append(ctx, workspace.WorkspaceID, "evidence.retention_requires_attention", workspace.WorkspaceID, map[string]any{"reason": "retention or quota maintenance unavailable"})
 								}
+								if err = n.CollectReviews(ctx, workspace.WorkspaceID, now); err != nil {
+									_ = db.Append(ctx, workspace.WorkspaceID, "network.review_retention_requires_attention", workspace.WorkspaceID, map[string]any{"reason": "draft review maintenance unavailable"})
+								}
 							}
 						}
 					}
@@ -192,6 +215,14 @@ func run() error {
 		}
 	}()
 	return server.Serve(ctx, func() error {
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"status": "ready", "socket": *socket, "testMode": *testMode, "protocolVersion": contracts.ProtocolVersion})
+		if browser != nil {
+			go func() {
+				if err := browser.Serve(browserListener); err != nil && err != http.ErrServerClosed {
+					fmt.Fprintln(os.Stderr, "Studio web server stopped:", err)
+					cancel()
+				}
+			}()
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"status": "ready", "socket": *socket, "webURL": browserURL, "protocolVersion": contracts.ProtocolVersion})
 	})
 }

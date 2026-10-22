@@ -1,6 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import type { Device } from "../generated/protocol";
-import { deviceState } from "../device-state";
+import { deviceState, deviceLabel } from "../device-state";
 const icons: Record<string, string> = {
   pass: "✓",
   fail: "✕",
@@ -145,10 +145,11 @@ export function DeviceChoices({ devices }: { devices: Device[] }) {
             name="devices"
             type="checkbox"
             value={d.deviceId}
-            disabled={d.fenced || d.control?.status !== "ready" || d.readiness.program?.status !== "ready"}
+            disabled={d.fenced || !!d.holdId || !!d.activeInputId || d.control?.status !== "ready" || d.readiness.program?.status !== "ready"}
           />
-          {d.alias ?? d.model ?? d.deviceId} · {d.platform}
+          {deviceLabel(d)} · {d.platform}
           {" · " + deviceState(d).label}
+          {(d.holdId || d.activeInputId) && " · 已占用，请先结束当前控制或任务"}
         </label>
       ))}
     </fieldset>

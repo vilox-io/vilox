@@ -2,13 +2,10 @@ package evidence
 
 import (
 	"context"
-	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
 	"encoding/hex"
 	"errors"
-	"io"
-	"os"
-	"path/filepath"
 	"strconv"
 )
 
@@ -33,18 +30,16 @@ func (s *Store) Verify(ctx context.Context, id, workspace string) (contracts.Evi
 	if _, err = hex.DecodeString(item.Hash); err != nil {
 		return item, errors.New("EVIDENCE_INDEX_INVALID")
 	}
-	file, err := os.Open(filepath.Join(s.DB.Root, "objects", item.Hash[:2], item.Hash))
+	releaseMemory, err := s.reserveRead(workspace, size, 3)
 	if err != nil {
-		if os.IsNotExist(err) {
+		return item, err
+	}
+	defer releaseMemory()
+	if err := s.DB.VerifyEvidenceObject(ctx, item.Hash, size); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
 			item.Availability = "missing"
 		}
-		return item, errors.New("EVIDENCE_OBJECT_UNAVAILABLE")
-	}
-	defer file.Close()
-	hash := sha256.New()
-	count, err := io.Copy(hash, io.LimitReader(file, size+1))
-	if err != nil || count != size || hex.EncodeToString(hash.Sum(nil)) != item.Hash {
-		return item, errors.New("EVIDENCE_OBJECT_INTEGRITY_FAILED")
+		return item, err
 	}
 	return item, nil
 }

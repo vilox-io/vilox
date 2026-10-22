@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
-/** Public phases only; TLS payloads, exception messages and user content never enter diagnostics. */
+/** Public phases only; Connection settings, exception messages and user content never enter diagnostics. */
 object RuntimeDiagnostics {
     private var phase = "not_started"
     @Synchronized fun record(context: Context, stage: String, bootstrapHash: String, failure: Exception? = null) {

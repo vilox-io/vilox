@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -13,9 +15,14 @@ import (
 type coreDevice struct {
 	Properties struct {
 		Hardware struct {
-			UDID          string `json:"udid"`
-			Reality       string `json:"reality"`
-			MarketingName string `json:"marketingName"`
+			UDID              string `json:"udid"`
+			Reality           string `json:"reality"`
+			MarketingName     string `json:"marketingName"`
+			Platform          string `json:"platform"`
+			SupportedCPUTypes []struct {
+				Type    uint64 `json:"type"`
+				Subtype uint64 `json:"subtype"`
+			} `json:"supportedCPUTypes"`
 		} `json:"hardware"`
 		Connection struct {
 			State                 string `json:"state"`
@@ -34,7 +41,166 @@ type coreDevice struct {
 	} `json:"properties"`
 }
 
-func DiscoverIOS(ctx context.Context, tool string) ([]contracts.Device, error) {
+const IOSSimulatorPrefix = "ios:simulator:"
+
+var simulatorUUID = regexp.MustCompile(`^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$`)
+
+func IOSSimulatorUDID(identity string) (string, bool) {
+	if !strings.HasPrefix(identity, IOSSimulatorPrefix) {
+		return "", false
+	}
+	id := strings.TrimPrefix(identity, IOSSimulatorPrefix)
+	return id, simulatorUUID.MatchString(id)
+}
+
+func DiscoverIOS(ctx context.Context, tool string) (Discovery, error) {
+	type coreResult struct {
+		devices []coreDevice
+		err     error
+	}
+	type simResult struct {
+		devices []contracts.Device
+		err     error
+	}
+	coreChannel := make(chan coreResult, 1)
+	simChannel := make(chan simResult, 1)
+	go func() { devices, err := coreIOSInventory(ctx, tool); coreChannel <- coreResult{devices, err} }()
+	go func() { devices, err := DiscoverIOSSimulators(ctx, tool); simChannel <- simResult{devices, err} }()
+	core, sim := <-coreChannel, <-simChannel
+	result := Discovery{Devices: []contracts.Device{}, CompletedKinds: []string{}, Failures: []DiscoveryFailure{}}
+	if core.err != nil {
+		result.Failures = append(result.Failures, DiscoveryFailure{Kind: "physical", Code: "IOS_PLATFORM_INVENTORY_UNCONFIRMED"})
+	} else {
+		result.CompletedKinds = append(result.CompletedKinds, "physical")
+		result.Devices = append(result.Devices, physicalIOSDevices(core.devices)...)
+	}
+	if sim.err != nil {
+		result.Failures = append(result.Failures, DiscoveryFailure{Kind: "simulator", Code: "IOS_SIMULATOR_INVENTORY_UNCONFIRMED"})
+	} else {
+		result.CompletedKinds = append(result.CompletedKinds, "simulator")
+		for _, device := range sim.devices {
+			for _, metadata := range core.devices {
+				if metadata.Properties.Hardware.Platform == "iOS" && metadata.Properties.Hardware.Reality == "simulated" && metadata.Properties.Hardware.UDID == device.DebugTarget {
+					device.Architectures = coreArchitectures(metadata)
+				}
+			}
+			result.Devices = append(result.Devices, device)
+		}
+	}
+	return result, nil
+}
+
+func coreArchitectures(device coreDevice) []string {
+	result := []string{}
+	seen := map[string]bool{}
+	for _, value := range device.Properties.Hardware.SupportedCPUTypes {
+		name := ""
+		switch value.Type {
+		case 0x100000c:
+			if value.Subtype&0x00ffffff == 2 {
+				name = "arm64e"
+			} else if value.Subtype&0x00ffffff <= 1 {
+				name = "arm64"
+			}
+		case 0x1000007:
+			name = "x86_64"
+		}
+		if name != "" && !seen[name] {
+			result = append(result, name)
+			seen[name] = true
+		}
+	}
+	sort.Strings(result)
+	return result
+}
+
+func DiscoverIOSSimulators(ctx context.Context, tool string) ([]contracts.Device, error) {
+	raw, err := Run(ctx, Command{Tool: tool, Args: []string{"simctl", "list", "devices", "booted", "--json"}, Timeout: 3 * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	var response struct {
+		Devices map[string][]struct {
+			UDID      string `json:"udid"`
+			Name      string `json:"name"`
+			State     string `json:"state"`
+			Available *bool  `json:"isAvailable"`
+		} `json:"devices"`
+	}
+	if contracts.DecodeJSON(raw, &response) != nil || response.Devices == nil {
+		return nil, errors.New("IOS_SIMULATOR_INVENTORY_UNCONFIRMED")
+	}
+	result := []contracts.Device{}
+	seen := map[string]bool{}
+	for runtime, devices := range response.Devices {
+		if !strings.HasPrefix(runtime, "com.apple.CoreSimulator.SimRuntime.iOS-") {
+			continue
+		}
+		for _, value := range devices {
+			if !simulatorUUID.MatchString(value.UDID) || value.State == "" || value.Available == nil || seen[value.UDID] {
+				return nil, errors.New("IOS_SIMULATOR_IDENTITY_UNCONFIRMED")
+			}
+			seen[value.UDID] = true
+			if value.State != "Booted" || !*value.Available {
+				continue
+			}
+			version := strings.ReplaceAll(strings.TrimPrefix(runtime, "com.apple.CoreSimulator.SimRuntime.iOS-"), "-", ".")
+			result = append(result, contracts.Device{Platform: "ios", Kind: "simulator", Architectures: []string{}, PlatformIdentityRef: IOSSimulatorPrefix + value.UDID, DebugTarget: value.UDID,
+				Model: value.Name + " Simulator", OSVersion: version, Epoch: "1",
+				Presence:  contracts.DevicePresence{Carriers: []contracts.DeviceCarrier{{DebugTarget: value.UDID, Kind: "local", State: "available"}}},
+				Readiness: map[string]contracts.Readiness{"debug": {Status: "unknown", Basis: "selected CoreSimulator is booted; native XCTest preparation is separate"}}, Capabilities: map[string]contracts.Capability{}})
+		}
+	}
+	return result, nil
+}
+
+func VerifyIOSSimulator(ctx context.Context, tool string, d contracts.Device) error {
+	id, ok := IOSSimulatorUDID(d.PlatformIdentityRef)
+	if !ok || d.Platform != "ios" || d.Kind != "simulator" || d.DebugTarget != id {
+		return errors.New("IOS_SIMULATOR_TARGET_IDENTITY_REQUIRED")
+	}
+	devices, err := DiscoverIOSSimulators(ctx, tool)
+	if err != nil {
+		return err
+	}
+	for _, current := range devices {
+		if current.PlatformIdentityRef == d.PlatformIdentityRef && current.DebugTarget == id && (d.OSVersion == "" || d.OSVersion == current.OSVersion) {
+			return nil
+		}
+	}
+	return errors.New("IOS_SELECTED_SIMULATOR_NOT_BOOTED")
+}
+
+func VerifyIOSNativeRuntime(expected, reported contracts.Device) error {
+	if expected.Platform != "ios" || reported.Platform != "ios" {
+		return errors.New("IOS_NATIVE_RUNTIME_PLATFORM_MISMATCH")
+	}
+	_, simulator := IOSSimulatorUDID(expected.PlatformIdentityRef)
+	if strings.HasPrefix(expected.PlatformIdentityRef, IOSSimulatorPrefix) || strings.HasPrefix(reported.PlatformIdentityRef, IOSSimulatorPrefix) {
+		if !simulator || expected.Kind != "simulator" || reported.Kind != "simulator" || reported.Platform != "ios" || reported.PlatformIdentityRef != expected.PlatformIdentityRef {
+			return errors.New("IOS_SIMULATOR_NATIVE_IDENTITY_MISMATCH")
+		}
+	}
+	if expected.Kind != "physical" && expected.Kind != "simulator" || reported.Kind != expected.Kind {
+		return errors.New("IOS_NATIVE_RUNTIME_KIND_MISMATCH")
+	}
+	if len(expected.Architectures) > 0 {
+		matched := false
+		for _, actual := range reported.Architectures {
+			for _, supported := range expected.Architectures {
+				if actual == supported {
+					matched = true
+				}
+			}
+		}
+		if !matched {
+			return errors.New("IOS_NATIVE_RUNTIME_ABI_MISMATCH")
+		}
+	}
+	return nil
+}
+
+func coreIOSInventory(ctx context.Context, tool string) ([]coreDevice, error) {
 	raw, err := Run(ctx, Command{Tool: tool, Args: []string{"devicectl", "list", "devices", "--json-output", "/dev/stdout", "--omit-deprecated-fields-in-json"}, Timeout: 3 * time.Second})
 	if err != nil {
 		return nil, err
@@ -44,21 +210,37 @@ func DiscoverIOS(ctx context.Context, tool string) ([]contracts.Device, error) {
 			Devices []coreDevice `json:"devices"`
 		} `json:"result"`
 	}
-	if json.Unmarshal(raw, &response) != nil || response.Result.Devices == nil {
+	if contracts.DecodeJSON(raw, &response) != nil || response.Result.Devices == nil {
 		return nil, errors.New("IOS_PLATFORM_INVENTORY_UNCONFIRMED")
 	}
-	result := []contracts.Device{}
 	for _, device := range response.Result.Devices {
 		value := device.Properties
+		if value.Hardware.Platform != "iOS" {
+			if value.Hardware.Platform == "" {
+				return nil, errors.New("IOS_PLATFORM_INVENTORY_UNCONFIRMED")
+			}
+			continue
+		}
 		if value.Hardware.Reality == "" || value.Hardware.UDID == "" || value.Connection.State == "" {
 			return nil, errors.New("IOS_PLATFORM_INVENTORY_UNCONFIRMED")
 		}
-		if value.Hardware.Reality != "physical" || value.Connection.State != "connected" {
+		if value.Hardware.Reality != "physical" && value.Hardware.Reality != "simulated" || strings.ContainsAny(value.Hardware.UDID, " ,\t\r\n") {
+			return nil, errors.New("IOS_PLATFORM_INVENTORY_UNCONFIRMED")
+		}
+	}
+	return response.Result.Devices, nil
+}
+
+func physicalIOSDevices(devices []coreDevice) []contracts.Device {
+	result := []contracts.Device{}
+	for _, device := range devices {
+		value := device.Properties
+		if value.Hardware.Platform != "iOS" || value.Hardware.Reality != "physical" || value.Connection.State != "connected" {
 			continue
 		}
 		id := value.Hardware.UDID
 		if id == "" || strings.ContainsAny(id, " ,\r\n") {
-			return nil, errors.New("IOS_HARDWARE_IDENTITY_UNCONFIRMED")
+			continue
 		}
 		state := "needs_setup"
 		if value.Connection.PairingState == "paired" {
@@ -75,9 +257,9 @@ func DiscoverIOS(ctx context.Context, tool string) ([]contracts.Device, error) {
 		if state == "needs_setup" {
 			carrierState = "needs_setup"
 		}
-		result = append(result, contracts.Device{Platform: "ios", PlatformIdentityRef: "ios:" + id, DebugTarget: id, Model: value.Hardware.MarketingName, OSVersion: value.Software.OSVersionNumber.StringValue, Epoch: "1", Presence: contracts.DevicePresence{Carriers: []contracts.DeviceCarrier{{DebugTarget: id, Kind: kind, State: carrierState}}}, Readiness: map[string]contracts.Readiness{"debug": {Status: state, Basis: "current CoreDevice physical connection observed; execution requires native preparation"}}, Capabilities: map[string]contracts.Capability{}})
+		result = append(result, contracts.Device{Platform: "ios", Kind: "physical", Architectures: coreArchitectures(device), PlatformIdentityRef: "ios:" + id, DebugTarget: id, Model: value.Hardware.MarketingName, OSVersion: value.Software.OSVersionNumber.StringValue, Epoch: "1", Presence: contracts.DevicePresence{Carriers: []contracts.DeviceCarrier{{DebugTarget: id, Kind: kind, State: carrierState}}}, Readiness: map[string]contracts.Readiness{"debug": {Status: state, Basis: "current CoreDevice physical connection observed; execution requires native preparation"}}, Capabilities: map[string]contracts.Capability{}})
 	}
-	return result, nil
+	return result
 }
 
 // CoreDevice reports the actual per-device tunnel. No guessed LAN endpoint,
@@ -95,8 +277,8 @@ func IOSControlEndpoint(ctx context.Context, tool, udid string) (string, error) 
 	}
 	d := response.Result.Properties
 	ip := net.ParseIP(d.Connection.TunnelIPAddressString)
-	if d.Hardware.UDID != udid || d.Connection.State != "connected" || d.Connection.PairingState != "paired" || ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
+	if d.Hardware.Platform != "iOS" || d.Hardware.Reality != "physical" || d.Hardware.UDID != udid || d.Connection.State != "connected" || d.Connection.PairingState != "paired" || ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
 		return "", errors.New("IOS_DEVICE_ROUTE_UNCONFIRMED")
 	}
-	return "https://" + net.JoinHostPort(ip.String(), "37191"), nil
+	return "http://" + net.JoinHostPort(ip.String(), "37191"), nil
 }

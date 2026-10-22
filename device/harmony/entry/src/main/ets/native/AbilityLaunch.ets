@@ -1,0 +1,35 @@
+import { abilityDelegatorRegistry } from '@kit.TestKit';
+
+function shellWord(value: string): string {
+  if (value.indexOf('\u0000') >= 0) { throw new Error('ability_argument_unrepresentable'); }
+  return "'" + value.replace(/'/g, "'\"'\"'") + "'";
+}
+
+export function abilityLaunchCommand(app: string, ability: string, parameters?: Record<string, string>): string {
+  if (!/^[A-Za-z0-9_.]+$/.test(app) || !/^[A-Za-z0-9_.$]+$/.test(ability)) { throw new Error('ability_identity_invalid'); }
+  // Keep the first token literal: executeShellCommand checks its aa allowlist.
+  let command = 'aa start -b ' + shellWord(app) + ' -a ' + shellWord(ability);
+  if (parameters) {
+    for (const key of Object.keys(parameters).sort()) {
+      const value = parameters[key];
+      // aa parses --ps through getopt and treats option-looking values as
+      // options even after shell quoting. Reserved control keys are not plain
+      // Want string parameters on this tool path. Reject before any dispatch.
+      if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(key) || key === 'perfCmd' || key === 'debugApp' || key === 'isDelegatorCall' || typeof value !== 'string' || value.startsWith('-')) { throw new Error('ability_argument_unrepresentable'); }
+      command += value === '' ? ' --psn ' + shellWord(key) : ' --ps ' + shellWord(key) + ' ' + shellWord(value);
+    }
+  }
+  return command;
+}
+
+export function abilityLaunchCompletion(result?: abilityDelegatorRegistry.ShellCmdResult): string {
+  // The official shell executor returns pclose's wait status; -1 is also the
+  // explicit timeout result and does not prove its command process has exited.
+  if (!result || !Number.isInteger(result.exitCode) || result.exitCode < 0 || result.exitCode > 65535 || (result.exitCode & 127) !== 0 || typeof result.stdResult !== 'string') { return 'unconfirmed'; }
+  if (result.exitCode !== 0) { return 'failed'; }
+  // Exact official aa completion messages, not arbitrary substring matches.
+  const lines = result.stdResult.split(/\r?\n/).filter((line: string) => line !== '');
+  if (lines.length === 1 && lines[0] === 'start ability successfully.') { return 'started'; }
+  if (lines.length > 0 && lines[0] === 'error: failed to start ability.') { return 'failed'; }
+  return 'unconfirmed';
+}

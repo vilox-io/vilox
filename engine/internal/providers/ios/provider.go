@@ -15,38 +15,53 @@ import (
 	"strings"
 )
 
-type Provider struct{ *providers.PlatformProvider }
+type Provider struct {
+	*providers.PlatformProvider
+	plistTool, signTool, processTool, xcodeTool string
+}
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
-	return &Provider{&providers.PlatformProvider{Name: "ios", Tool: tool, Registry: r}}
+	return &Provider{PlatformProvider: &providers.PlatformProvider{Name: "ios", Tool: tool, Registry: r}, plistTool: "plutil", signTool: "codesign", processTool: "/bin/ps", xcodeTool: "xcodebuild"}
 }
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
-	if r.Kind == "wireless" || prep.CARef != "" {
-		return p.PlatformProvider.PlanPreparation(ctx, r, prep)
+	if r.Parameters == nil {
+		r.Parameters = map[string]any{}
+	}
+	identity, simulator, targetErr := iosTarget(r.BaseDevice)
+	if targetErr != nil {
+		return r, targetErr
+	}
+	if r.Kind == "wireless" {
+		return r, errors.New("IOS_USES_PAIRED_COREDEVICE_CARRIER")
 	}
 	if !strings.HasSuffix(prep.Artifact, ".xctestrun") {
 		return r, &providers.PrepareError{Code: "IOS_PRESIGNED_XCTESTRUN_REQUIRED", BeforeEffect: true}
 	}
-	udid := strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "ios:")
-	actualEndpoint, routeErr := providers.IOSControlEndpoint(ctx, p.Tool, udid)
-	if routeErr != nil {
-		return r, routeErr
-	}
-	if prep.Endpoint != "" && prep.Endpoint != actualEndpoint {
-		return r, errors.New("IOS_DEVICE_ROUTE_MISMATCH")
-	}
-	prep.Endpoint = actualEndpoint
-	endpoint, e := url.Parse(prep.Endpoint)
-	if e != nil || endpoint.Scheme != "https" || endpoint.User != nil || net.ParseIP(endpoint.Hostname()) == nil {
-		return r, errors.New("IOS_DEVICE_HTTPS_NETWORK_ADDRESS_REQUIRED")
-	}
-	port, e := strconv.Atoi(endpoint.Port())
-	if e != nil || port < 1024 || port > 65535 || port == 8899 {
-		return r, errors.New("IOS_EXPLICIT_NATIVE_PORT_REQUIRED")
-	}
-	identity := strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "ios:")
-	if identity == r.BaseDevice.PlatformIdentityRef || strings.ContainsAny(identity, " ,\r\n") {
-		return r, errors.New("IOS_DEBUG_IDENTITY_INVALID")
+	if simulator {
+		if e := providers.VerifyIOSSimulator(ctx, p.Tool, r.BaseDevice); e != nil {
+			return r, e
+		}
+		_, scheduled, e := p.runnerState(ctx, r.BaseDevice)
+		if e != nil {
+			return r, e
+		}
+		if scheduled {
+			return r, &providers.PrepareError{Code: "IOS_SIMULATOR_RUNNER_ALREADY_PRESENT", BeforeEffect: true}
+		}
+	} else {
+		actualEndpoint, routeErr := providers.IOSControlEndpoint(ctx, p.Tool, identity)
+		if routeErr != nil {
+			return r, routeErr
+		}
+		r.Parameters["endpoint"] = actualEndpoint
+		endpoint, e := url.Parse(actualEndpoint)
+		if e != nil || endpoint.Scheme != "http" || endpoint.User != nil || net.ParseIP(endpoint.Hostname()) == nil {
+			return r, errors.New("IOS_DEVICE_TUNNEL_ADDRESS_REQUIRED")
+		}
+		port, e := strconv.Atoi(endpoint.Port())
+		if e != nil || port < 1024 || port > 65535 || port == 8899 {
+			return r, errors.New("IOS_EXPLICIT_NATIVE_PORT_REQUIRED")
+		}
 	}
 	artifact, e := filepath.Abs(prep.Artifact)
 	if e != nil {
@@ -64,6 +79,23 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		return r, e
 	}
 	r.Parameters["productEntries"] = entries
+	runnerHash, e := p.validateTestProducts(ctx, r.BaseDevice, artifact, entries)
+	if e != nil {
+		return r, e
+	}
+	r.Parameters["runnerExecutableHash"] = runnerHash
+	if !simulator {
+		executable, e := p.physicalRunnerExecutable(ctx, artifact, entries, runnerHash)
+		if e != nil {
+			return r, e
+		}
+		r.Parameters["runnerExecutableName"] = executable
+	}
+	destination := "platform=iOS,id=" + identity
+	if simulator {
+		destination = "platform=iOS Simulator,id=" + identity
+	}
+	r.Parameters["destination"] = destination
 	if e = configureTestRun(testRun, artifact, ""); e != nil {
 		return r, e
 	}
@@ -72,8 +104,12 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		return r, e
 	}
 	r.Parameters["artifactHash"] = hash
-	providers.AddStep(&r, "credentials", "private_material")
-	providers.AddStep(&r, "launch", "native_launcher")
+	providers.AddStep(&r, "configure", "private_material")
+	if simulator {
+		providers.AddStep(&r, "launch", "ios_simulator_process", "native_launcher")
+	} else {
+		providers.AddStep(&r, "launch", "ios_physical_process", "native_launcher")
+	}
 	providers.AddStep(&r, "native_connect", "native_transport")
 	return r, nil
 }
@@ -117,7 +153,7 @@ func configureTestRun(testRun map[string]any, artifact, encoded string) error {
 			if env == nil {
 				env = map[string]any{}
 			}
-			env["VILOX_BOOTSTRAP_BASE64"] = encoded
+			env["VILOX_CONNECTION_BASE64"] = encoded
 			target["EnvironmentVariables"] = env
 			targets++
 		}
@@ -141,29 +177,39 @@ func configureTestRun(testRun map[string]any, artifact, encoded string) error {
 	return nil
 }
 func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
-	if r.Kind == "wireless" || providers.Parameter(r, "clientBundleRef") != "" {
+	if r.Kind == "wireless" {
 		return p.PlatformProvider.ExecutePreparation(ctx, r, index)
 	}
 	dir := providers.PreparationDir(p.Registry, r)
-	identity := strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "ios:")
+	_, simulator, targetErr := iosTarget(r.BaseDevice)
+	if targetErr != nil {
+		return providers.PreparationResult{}, targetErr
+	}
+	if simulator {
+		if err := providers.VerifyIOSSimulator(ctx, p.Tool, r.BaseDevice); err != nil {
+			return providers.PreparationResult{}, err
+		}
+	}
 	switch r.Steps[index].Kind {
-	case "credentials":
+	case "configure":
 		snapshot, products, e := providers.FreezeTestProducts(p.Registry, r)
 		if e != nil {
 			return providers.PreparationResult{}, e
 		}
-		endpoint, _ := url.Parse(providers.Parameter(r, "endpoint"))
+		endpointText := providers.Parameter(r, "endpoint")
+		if simulator {
+			port, e := providers.FreePort()
+			if e != nil {
+				return providers.PreparationResult{}, e
+			}
+			endpointText = "http://127.0.0.1:" + strconv.Itoa(port)
+		}
+		endpoint, _ := url.Parse(endpointText)
 		port, _ := strconv.Atoi(endpoint.Port())
 		if e := os.MkdirAll(dir, 0700); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		bootstrap, client, e := providers.GenerateBootstrap(ctx, dir, r.DeviceID, endpoint.Hostname(), port, providers.AllowedApps(r))
-		if e != nil {
-			return providers.PreparationResult{}, e
-		}
-		if e = p.SaveBootstrap(r, bootstrap, client); e != nil {
-			return providers.PreparationResult{}, e
-		}
+		bootstrap := providers.NewBootstrap(r.DeviceID, endpoint.Hostname(), port, providers.AllowedApps(r))
 		testRun, e := readTestRun(ctx, snapshot)
 		if e != nil {
 			return providers.PreparationResult{}, e
@@ -191,14 +237,37 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e = os.Chmod(xmlFile, 0600); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Binding: map[string]any{"controllerBinding": bootstrap.ControllerBinding, "endpoint": providers.Parameter(r, "endpoint")}, Resources: providers.FinishedResources(r, index, "scoped-xctestrun:"+r.PreparationID, true)}, nil
+		return providers.PreparationResult{Binding: map[string]any{"controllerBinding": bootstrap.ControllerBinding, "endpoint": endpointText}, Resources: providers.FinishedResources(r, index, "scoped-xctestrun:"+r.PreparationID, true)}, nil
 	case "launch":
-		if e := p.Registry.Processes.Start(providers.ProcessKey(r), "xcodebuild", []string{"test-without-building", "-xctestrun", filepath.Join(dir, "run.xctestrun"), "-destination", "platform=iOS,id=" + identity, "-only-testing:ViloxAutomation/ViloxAutomationTests/testRunNativeServer", "-resultBundlePath", filepath.Join(dir, "result.xcresult")}); e != nil {
+		if simulator {
+			_, scheduled, e := p.runnerState(ctx, r.BaseDevice)
+			if e != nil || scheduled {
+				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "not-dispatched", false)}, errors.New("IOS_SIMULATOR_RUNNER_ALREADY_PRESENT")
+			}
+		}
+		if e := p.Registry.Processes.Start(providers.ProcessKey(r), p.xcodeTool, []string{"test-without-building", "-xctestrun", filepath.Join(dir, "run.xctestrun"), "-destination", providers.Parameter(r, "destination"), "-only-testing:ViloxAutomation/ViloxAutomationTests/testRunNativeServer", "-parallel-testing-enabled", "NO", "-resultBundlePath", filepath.Join(dir, "result.xcresult")}); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-xcodebuild:"+r.PreparationID, true)}, nil
 	case "native_connect":
-		return p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"), providers.Reference(r), providers.BindingString(r, "controllerBinding"))
+		result, e := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"), providers.BindingString(r, "controllerBinding"))
+		if e != nil {
+			return result, e
+		}
+		result.Device.Capabilities["boot.identity"] = contracts.Capability{Operation: "boot.identity", Status: "unsupported", Basis: "no independently verified iOS runtime boot incarnation proof", CertaintyMode: "verified_tool_receipt", ProtocolVersion: contracts.ProtocolVersion}
+		var proof map[string]any
+		if simulator {
+			proof, e = p.runnerProof(ctx, r)
+		} else {
+			proof, e = p.physicalRunnerProof(ctx, r)
+		}
+		if e != nil {
+			return result, e
+		}
+		for key, value := range proof {
+			result.Binding[key] = value
+		}
+		return result, nil
 	default:
 		return providers.PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
 	}

@@ -12,10 +12,13 @@ final class NativeJournal {
     private let lock = NSLock()
     private var broken = false
 
-    init(config: [String: Any], group: String?) throws {
+    convenience init(config: [String: Any], group: String?) throws {
+        try self.init(config: config, fenceFile: FenceFile(group: group))
+    }
+    init(config: [String: Any], fenceFile: FenceFile) throws {
         controller = try required(config, "controllerBinding")
         deviceId = try required(config, "deviceId")
-        fenceFile = try FenceFile(group: group)
+        self.fenceFile = fenceFile
         guard sqlite3_open(fenceFile.directory.appendingPathComponent("journal.sqlite").path, &db) == SQLITE_OK else {
             throw ViloxError.invalid("journal open")
         }
@@ -75,6 +78,10 @@ final class NativeJournal {
         var row = try jsonObject(Data(scalar("SELECT body FROM inputs WHERE id=?", [id]).utf8))
         guard row["payloadHash"] as? String == original["payloadHash"] as? String,
               row["providerInstance"] as? String == providerInstance,
+              row["providerInstance"] as? String == original["providerInstance"] as? String,
+              row["journalInstanceId"] as? String == journalInstance,
+              row["journalInstanceId"] as? String == original["journalInstanceId"] as? String,
+              row["epoch"] as? String == original["epoch"] as? String,
               row["outcome"] as? String == "in_flight" else { throw ViloxError.invalid("input transition conflict") }
         for (key, value) in changes { row[key] = value }
         row["at"] = ISO8601DateFormatter().string(from: Date())
@@ -114,7 +121,15 @@ final class NativeJournal {
                 return rejected("identity_or_epoch_rejected")
             }
             if (Int(try scalar("SELECT COUNT(*) FROM inputs")) ?? 10000) >= 10000 { return rejected("journal_capacity") }
-            if try entries().contains(where: { $0["outcome"] as? String == "in_flight" }) { return rejected("native_lane_busy") }
+            // Historical unknown receipts remain in the complete proof. Engine must
+            // independently close their producer before it can acquire this lane.
+            // They are not work executing in this new provider process.
+            if try entries().contains(where: { row in
+                guard row["outcome"] as? String == "in_flight" else { return false }
+                guard let owner = row["providerInstance"] as? String,
+                      let instance = UUID(uuidString: owner) else { return true }
+                return instance == UUID(uuidString: providerInstance)
+            }) { return rejected("native_lane_busy") }
             return try transaction {
                 receipt["seq"] = try event("admitted", receipt)
                 try execute("INSERT INTO inputs VALUES(?,?,?,?)", [id, hash, wire, String(decoding: try jsonBytes(receipt), as: UTF8.self)])

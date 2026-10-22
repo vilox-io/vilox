@@ -41,8 +41,36 @@ func TestBootRecoveryCannotSupersedeAnUnclosedReplacement(t *testing.T) {
 		d := contracts.Device{DeviceID: "device", Fenced: true, HoldID: "hold", PreparationID: "prior"}
 		r := contracts.PreparationRecord{PreparationID: "new", DeviceID: d.DeviceID, Kind: "boot", KeepFenced: true, Parameters: map[string]any{"oldProducerClosure": "preparation-resources-closed:prior"}}
 		prior := contracts.PreparationRecord{PreparationID: "prior", DeviceID: d.DeviceID, State: state}
-		if _, _, err := Claim(r, d, &prior); err == nil {
+		if _, _, err := Claim(r, d, &prior, nil); err == nil {
 			t.Fatalf("boot recovered over %s", state)
+		}
+	}
+}
+
+func TestHoldFreeBootClaimRequiresValidatedPreparationBoundary(t *testing.T) {
+	d := contracts.Device{DeviceID: "device", Fenced: true, PreparationID: "prior"}
+	prior := contracts.PreparationRecord{PreparationID: "prior", DeviceID: d.DeviceID, State: "resources_closed"}
+	r := contracts.PreparationRecord{PreparationID: "new", DeviceID: d.DeviceID, Kind: "boot", KeepFenced: true, Parameters: map[string]any{"oldProducerClosure": "preparation-resources-closed:prior", "runtimeRecoveryIntentId": "intent", "runtimeRecoveryRoundId": "round", "runtimeRecoveryBoundaryProofId": "boundary"}}
+	if _, _, err := Claim(r, d, &prior, nil); err == nil {
+		t.Fatal("untrusted parameters admitted hold-free boot")
+	}
+	auth := &BootRecoveryAuthorization{IntentID: "intent", RoundID: "round", PreparationID: "prior", BoundaryProofID: "boundary"}
+	if _, _, err := Claim(r, d, &prior, auth); err != nil {
+		t.Fatal(err)
+	}
+	for _, which := range []string{"input", "round", "boundary"} {
+		changed := d
+		bad := *auth
+		switch which {
+		case "input":
+			changed.ActiveInputID = "active"
+		case "round":
+			bad.RoundID = "foreign"
+		case "boundary":
+			bad.BoundaryProofID = "foreign"
+		}
+		if _, _, err := Claim(r, changed, &prior, &bad); err == nil {
+			t.Fatal("invalid boundary admitted", which)
 		}
 	}
 }

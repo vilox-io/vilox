@@ -1,0 +1,178 @@
+#import <Foundation/Foundation.h>
+
+typedef NS_ENUM(NSUInteger, XCUIApplicationState) {
+    XCUIApplicationStateUnknown,
+    XCUIApplicationStateNotRunning,
+    XCUIApplicationStateRunningBackgroundSuspended,
+    XCUIApplicationStateRunningBackground,
+    XCUIApplicationStateRunningForeground
+};
+typedef NS_ENUM(NSUInteger, XCTWaiterResult) {
+    XCTWaiterResultCompleted = 1, XCTWaiterResultTimedOut
+};
+typedef NS_ENUM(NSUInteger, XCUIDeviceButton) { XCUIDeviceButtonHome };
+
+@interface XCUIApplication : NSObject
+@property(nonatomic) XCUIApplicationState state;
+@property(nonatomic) XCUIApplicationState nextState;
+@property(nonatomic) BOOL readThrows;
+@property(nonatomic) BOOL preserveStateAfterDispatch;
+@property(nonatomic) NSUInteger activations;
+- (void)launch;
+- (void)terminate;
+- (void)activate;
+@end
+@implementation XCUIApplication
+- (XCUIApplicationState)state {
+    if (_readThrows) @throw [NSException exceptionWithName:@"StateRead" reason:nil userInfo:nil];
+    return _state;
+}
+- (void)launch { if (!self.preserveStateAfterDispatch) self.state = XCUIApplicationStateRunningForeground; }
+- (void)terminate { if (!self.preserveStateAfterDispatch) self.state = XCUIApplicationStateNotRunning; }
+- (void)activate { self.activations++; if (!self.preserveStateAfterDispatch) self.state = XCUIApplicationStateRunningForeground; }
+@end
+
+static NSUInteger homeCalls;
+static BOOL homeThrows;
+@interface XCUIDevice : NSObject
++ (instancetype)sharedDevice;
+- (void)pressButton:(XCUIDeviceButton)button;
+@end
+@implementation XCUIDevice
++ (instancetype)sharedDevice { return [self new]; }
+- (void)pressButton:(XCUIDeviceButton)button {
+    NSCAssert(button == XCUIDeviceButtonHome, @"Unexpected device input");
+    homeCalls++;
+    if (homeThrows) @throw [NSException exceptionWithName:@"HomeDispatch" reason:nil userInfo:nil];
+}
+@end
+
+@interface XCTNSPredicateExpectation : NSObject
+@property(nonatomic, strong) NSPredicate *predicate;
+@property(nonatomic, strong) XCUIApplication *object;
+- (instancetype)initWithPredicate:(NSPredicate *)predicate object:(id)object;
+@end
+@implementation XCTNSPredicateExpectation
+- (instancetype)initWithPredicate:(NSPredicate *)predicate object:(id)object {
+    if ((self = [super init])) { self.predicate = predicate; self.object = object; }
+    return self;
+}
+@end
+static NSUInteger waits;
+static BOOL transitionThrows;
+@interface XCTWaiter : NSObject
++ (XCTWaiterResult)waitForExpectations:(NSArray<XCTNSPredicateExpectation *> *)expectations timeout:(NSTimeInterval)timeout;
+@end
+@implementation XCTWaiter
++ (XCTWaiterResult)waitForExpectations:(NSArray<XCTNSPredicateExpectation *> *)expectations timeout:(NSTimeInterval)timeout {
+    NSCAssert(timeout > 0 && timeout <= 2 && expectations.count == 1, @"Unbounded or malformed state wait");
+    waits++;
+    XCTNSPredicateExpectation *expectation = expectations.firstObject;
+    // Model the real XCTest boundary: Home has returned, but the application
+    // state's update is delivered only while awaiting the native transition.
+    if (transitionThrows) expectation.object.readThrows = YES;
+    if (expectation.object.nextState != XCUIApplicationStateUnknown) expectation.object.state = expectation.object.nextState;
+    return [expectation.predicate evaluateWithObject:expectation.object] ? XCTWaiterResultCompleted : XCTWaiterResultTimedOut;
+}
+@end
+
+static NSError *ViloxEventError(NSString *reason) {
+    return [NSError errorWithDomain:@"test-native" code:1 userInfo:@{NSLocalizedDescriptionKey: reason}];
+}
+@interface ViloxNativeEvents : NSObject
++ (NSNumber *)foregroundForApplication:(XCUIApplication *)app error:(NSError **)error;
++ (NSDictionary *)lifecycle:(NSString *)operation application:(XCUIApplication *)app error:(NSError **)error;
++ (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app;
+@end
+@implementation ViloxNativeEvents
+#include "NativeAppContext.inc"
+#include "NativeLifecycle.inc"
+@end
+
+static NSUInteger checks;
+static void require(BOOL condition, NSString *message) {
+    checks++;
+    if (!condition) { fprintf(stderr, "Lifecycle check failed: %s\n", message.UTF8String); exit(1); }
+}
+static void requireWireResult(NSDictionary *result, BOOL confirmed) {
+    for (NSString *key in @[@"dispatched", @"confirmed"])
+        require(result[key] && CFGetTypeID((__bridge CFTypeRef)result[key]) == CFBooleanGetTypeID(),
+                @"lifecycle results must be actual CFBooleans");
+    NSError *error = nil;
+    NSData *wire = [NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingSortedKeys error:&error];
+    NSString *json = [[NSString alloc] initWithData:wire encoding:NSUTF8StringEncoding];
+    NSString *expected = [NSString stringWithFormat:@"{\"confirmed\":%@,\"dispatched\":true}", confirmed ? @"true" : @"false"];
+    require(error == nil && [json isEqualToString:expected], @"lifecycle wire uses JSON booleans and preserves native confirmation");
+}
+int main(void) {
+    @autoreleasepool {
+        XCUIApplication *app = [XCUIApplication new];
+        app.state = XCUIApplicationStateRunningForeground;
+        require([[ViloxNativeEvents foregroundForApplication:app error:nil] boolValue],
+                @"context must confirm the actual foreground state");
+        for (NSNumber *state in @[@(XCUIApplicationStateUnknown), @(XCUIApplicationStateNotRunning),
+                                  @(XCUIApplicationStateRunningBackground), @(XCUIApplicationStateRunningBackgroundSuspended)]) {
+            app.state = state.unsignedIntegerValue;
+            require([[ViloxNativeEvents foregroundForApplication:app error:nil] isEqual:@NO],
+                    @"non-foreground state must not be accepted or trigger an activation");
+        }
+        app.readThrows = YES;
+        NSError *contextError = nil;
+        require([ViloxNativeEvents foregroundForApplication:app error:&contextError] == nil && contextError != nil,
+                @"a failed state read must not turn into a foreground fact");
+        app.readThrows = NO;
+        require(homeCalls == 0 && waits == 0 && app.activations == 0,
+                @"context reads must not dispatch lifecycle input or wait for a transition");
+        for (NSNumber *state in @[@(XCUIApplicationStateRunningBackground), @(XCUIApplicationStateRunningBackgroundSuspended)]) {
+            app.state = XCUIApplicationStateRunningForeground;
+            app.nextState = state.unsignedIntegerValue;
+            NSDictionary *result = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
+            require([result[@"dispatched"] boolValue] && ![result[@"confirmed"] boolValue] && waits == homeCalls - 1,
+                    @"Home dispatch must return without waiting while the journal fence is held");
+            require([ViloxNativeEvents confirmBackgroundForApplication:app],
+                    @"Home must await an actual background or suspended state update");
+        }
+        require(homeCalls == 2 && waits == 2 && app.activations == 0,
+                @"state confirmation must not repeat Home or activate the app");
+        app.state = XCUIApplicationStateRunningForeground; app.nextState = XCUIApplicationStateUnknown;
+        NSDictionary *timeout = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
+        require([timeout[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app],
+                @"a completed Home without confirmed transition remains a known partial error");
+        app.nextState = XCUIApplicationStateNotRunning;
+        NSDictionary *stopped = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
+        require([stopped[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app],
+                @"a terminated app is not confirmed background");
+        transitionThrows = YES;
+        NSDictionary *readFailure = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
+        require([readFailure[@"dispatched"] boolValue] && ![ViloxNativeEvents confirmBackgroundForApplication:app],
+                @"read failures after completed Home must preserve its known completion");
+        transitionThrows = NO; app.readThrows = NO; homeThrows = YES;
+        NSError *error = nil;
+        require([ViloxNativeEvents lifecycle:@"background" application:app error:&error] == nil && error != nil,
+                @"an exception during Home still has unknown effects");
+        homeThrows = NO; app.state = XCUIApplicationStateNotRunning;
+        NSDictionary *activation = [ViloxNativeEvents lifecycle:@"activate" application:app error:nil];
+        require(![activation[@"dispatched"] boolValue] && app.activations == 0,
+                @"the stopped original process cannot be relaunched as background recovery");
+        app.state = XCUIApplicationStateRunningBackgroundSuspended;
+        NSDictionary *resume = [ViloxNativeEvents lifecycle:@"activate" application:app error:nil];
+        require([resume[@"dispatched"] boolValue] && [resume[@"confirmed"] boolValue] && app.activations == 1,
+                @"the original suspended process can be activated and confirmed");
+        for (NSString *operation in @[@"launch", @"terminate", @"background", @"activate"]) {
+            for (NSNumber *confirmed in @[@NO, @YES]) {
+                BOOL expected = confirmed.boolValue;
+                app.preserveStateAfterDispatch = !expected;
+                if ([operation isEqualToString:@"activate"])
+                    app.state = XCUIApplicationStateRunningBackground;
+                else if ([operation isEqualToString:@"background"])
+                    app.state = expected ? XCUIApplicationStateRunningBackground : XCUIApplicationStateRunningForeground;
+                else
+                    app.state = [operation isEqualToString:@"launch"] ? XCUIApplicationStateNotRunning : XCUIApplicationStateRunningForeground;
+                NSDictionary *result = [ViloxNativeEvents lifecycle:operation application:app error:nil];
+                requireWireResult(result, expected);
+            }
+        }
+        printf("Native lifecycle: %lu production-method checks passed; no XCTest/device execution\n", (unsigned long)checks);
+    }
+    return 0;
+}

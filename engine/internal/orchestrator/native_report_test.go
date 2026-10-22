@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
@@ -10,8 +11,9 @@ import (
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/providers/fake"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/testsupport/device"
+	"dev.vilox/engine/internal/testsupport/worker"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/base64"
 	"encoding/json"
@@ -28,7 +30,7 @@ import (
 )
 
 type nativeReportProvider struct {
-	*fake.Provider
+	*testdevice.Provider
 	mu           sync.Mutex
 	commands     []contracts.NativeCommand
 	resets       int
@@ -41,12 +43,9 @@ func (p *nativeReportProvider) Input(ctx context.Context, d contracts.Device, co
 	unknown := p.unknownReset && command.Operation == "reset"
 	p.mu.Unlock()
 	if unknown {
-		params := map[string]any{}
-		for key, value := range command.Params {
-			params[key] = value
+		if err := p.Provider.SetInputFault(command.InputID, "disconnect"); err != nil {
+			return contracts.Receipt{}, err
 		}
-		params["fault"] = "disconnect"
-		command.Params = params
 	}
 	receipt, err := p.Provider.Input(ctx, d, command)
 	if err == nil && command.Operation == "reset" && receipt.Outcome == "native_settled_ok" {
@@ -59,15 +58,30 @@ func (p *nativeReportProvider) Input(ctx context.Context, d contracts.Device, co
 
 func (p *nativeReportProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
 	observation, err := p.Provider.Observe(ctx, d)
+	if err != nil {
+		return observation, err
+	}
 	p.mu.Lock()
 	reset := p.resets > 0
 	p.mu.Unlock()
 	if !reset {
+		var capture contracts.NativeCaptureEvidence
+		if err := contracts.DecodeJSON(observation.Capture, &capture); err != nil {
+			return observation, err
+		}
 		for index := range observation.Tree {
 			if observation.Tree[index].ID == "login" {
 				observation.Tree[index].Text = "before-reset"
 			}
 		}
+		// Project the independently materialized second fixture sample too;
+		// copying the modified main tree would fabricate the native bookend.
+		for index := range capture.PeerTree {
+			if capture.PeerTree[index].ID == "login" {
+				capture.PeerTree[index].Text = "before-reset"
+			}
+		}
+		observation.Capture, err = json.Marshal(capture)
 	}
 	return observation, err
 }
@@ -88,7 +102,7 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	if err != nil {
 		t.Fatal(err)
 	}
-	fakeProvider, err := fake.New(t.TempDir())
+	fakeProvider, err := testdevice.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,26 +113,17 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	if _, err = a.List(ctx, true); err != nil {
 		t.Fatal(err)
 	}
+	if err = a.ProbeControls(ctx); err != nil {
+		t.Fatal(err)
+	}
 	net := netplane.New(db, ev, priv)
 	t.Cleanup(func() { net.Close() })
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := t.TempDir()
-	bootstrap := filepath.Join(runtime, "runner.mjs")
-	index := []byte("export const isolated=true;\n")
-	if err = os.WriteFile(filepath.Join(runtime, "index.js"), index, 0600); err != nil {
-		t.Fatal(err)
-	}
-	meta, _ := json.Marshal(map[string]any{"sdkHash": workersup.Hash(index), "protocolVersion": "1.0.0"})
-	if err = os.WriteFile(filepath.Join(runtime, "runtime.json"), meta, 0600); err != nil {
-		t.Fatal(err)
-	}
 	script := `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);const response=await fetch(process.env.VILOX_SOCKET,{method:'POST',headers:{authorization:'Bearer '+process.env.VILOX_ATTEMPT_TOKEN,'content-type':'application/json'},body:JSON.stringify({attemptId:process.env.VILOX_ATTEMPT_ID,operation:'check.ui',params:{obligationId:'visible',matcher:'text',selector:{id:'login'},expected:'登录'}})});if(!response.ok)throw Error('host rejected operation');await response.json();console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false}));`
-	if err = os.WriteFile(bootstrap, []byte(script), 0600); err != nil {
-		t.Fatal(err)
-	}
+	bootstrap := testworker.Write(t, "export const isolated=true;\n", script)
 	sup := &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
 	identity, err := sup.Identity(ctx)
 	if err != nil {
@@ -128,7 +133,7 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	test.Options.Requires = map[string]json.RawMessage{"visible": json.RawMessage(`"ui"`)}
 	test.Options.TimeoutMs = 5000
 	test.Options.Retry = 1
-	test.Options.Reset = map[string]string{"fake": "app-data"}
+	test.Options.Reset = map[string]string{"android": "app-data"}
 	artifactBytes := []byte("isolated install artifact, not a real APK")
 	artifactHash := workersup.Hash(artifactBytes)
 	artifactDir := filepath.Join(db.Root, "install-assets")
@@ -138,9 +143,9 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	if err = os.WriteFile(filepath.Join(artifactDir, artifactHash+".apk"), artifactBytes, 0400); err != nil {
 		t.Fatal(err)
 	}
-	artifacts := map[string]any{"fake": map[string]any{"sha256": artifactHash, "extension": ".apk", "size": strconv.Itoa(len(artifactBytes))}}
-	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"fake": "dev.vilox.fixture"}}, "frozenInstallArtifacts": artifacts}
-	snapshot := workersup.Snapshot{Version: "1.0.0", ProtocolVersion: "1.0.0", RuntimeHash: identity.SDKHash, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
+	artifacts := []map[string]any{{"platform": "android", "runtimeKinds": []string{"physical", "simulator"}, "sha256": artifactHash, "extension": ".apk", "size": strconv.Itoa(len(artifactBytes))}}
+	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}, "frozenInstallArtifacts": artifacts}
+	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: "1.0.0", RuntimeHash: identity.SDKHash, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
 	raw, _ := json.Marshal(snapshot)
 	suffix := `,"hash":""}`
 	if string(raw[len(raw)-len(suffix):]) != suffix {
@@ -154,7 +159,7 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	}
 	definition := workersup.Definition{WorkspaceID: "w", SnapshotPath: path, SnapshotHash: workersup.Hash(raw), Runtime: identity, Manifest: snapshot.Manifest, Config: config}
 	definition.DefinitionHash = workersup.DefinitionIdentity("w", definition.SnapshotHash, identity, artifacts)
-	w := contracts.Workspace{WorkspaceID: "w", Root: t.TempDir(), Apps: map[string]string{"fake": "dev.vilox.fixture"}, Policy: map[string]any{}, Privacy: map[string]any{}}
+	w := contracts.Workspace{WorkspaceID: "w", Root: t.TempDir(), Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Privacy: map[string]any{}}
 	foreign := contracts.NativeInput{InputID: "another-run-input", OwnerID: "another-run", DeviceID: "fake-device", Operation: "install", Settlement: "settled_ok"}
 	if err = db.Batch(ctx, []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: w}, {Kind: "definition", ID: definition.DefinitionHash, Workspace: "w", Value: definition}, {Kind: "case_version", ID: "case:1", Workspace: "w", Value: contracts.CaseVersion{WorkspaceID: "w", CaseID: "case", Version: 1, DefinitionHash: definition.DefinitionHash}}, {Kind: "input", ID: foreign.InputID, Workspace: "w", Value: foreign}}, "fixture", "native-report", nil); err != nil {
 		t.Fatal(err)
@@ -267,15 +272,32 @@ func TestRunReportFreezesInstallResetAndRetryProvenance(t *testing.T) {
 	if len(commands) != 3 || commands[0].Operation != "install" || commands[1].Operation != "reset" || commands[2].Operation != "reset" {
 		t.Fatal("unexpected native request replay", commands)
 	}
-	archive, err := o.Evidence.Export(ctx, "w", run.RunID, "isolated-human", "share", report, "")
+	archive, err := o.Evidence.ExportDownload(ctx, "w", run.RunID, "isolated-human", "share", report, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	z, err := zip.OpenReader(archive)
+	var archiveBody bytes.Buffer
+	for offset := int64(0); offset < archive.ByteLength; {
+		chunk, releaseRead, err := o.Evidence.ReadArchive(ctx, "w", "isolated-human", archive.ArchiveID, offset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := base64.StdEncoding.DecodeString(chunk.Base64)
+		releaseRead()
+		if err != nil || len(data) == 0 || privacy.Hash(data) != chunk.Sha256 {
+			t.Fatal("invalid report archive chunk", err)
+		}
+		archiveBody.Write(data)
+		offset += int64(len(data))
+	}
+	if privacy.Hash(archiveBody.Bytes()) != archive.Sha256 {
+		t.Fatal("report archive hash differs")
+	}
+	z, err := zip.NewReader(bytes.NewReader(archiveBody.Bytes()), int64(archiveBody.Len()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer z.Close()
+	t.Cleanup(func() { _ = o.Evidence.CloseArchive(ctx, "w", "isolated-human", archive.ArchiveID) })
 	found := false
 	for _, file := range z.File {
 		if file.Name != "report.json" {

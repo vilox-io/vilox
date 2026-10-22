@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
 	"encoding/hex"
 	"encoding/json"
@@ -31,10 +32,11 @@ type ManifestTest struct {
 	LineHash string `json:"lineHash"`
 	Hash     string `json:"hash"`
 	Options  struct {
-		Requires  map[string]json.RawMessage `json:"requires"`
-		Reset     map[string]string          `json:"reset"`
-		Platforms []string                   `json:"platforms"`
-		Network   struct {
+		Requires     map[string]json.RawMessage `json:"requires"`
+		Reset        map[string]string          `json:"reset"`
+		Platforms    []string                   `json:"platforms"`
+		RuntimeKinds []string                   `json:"runtimeKinds"`
+		Network      struct {
 			Scope string         `json:"scope"`
 			Vars  map[string]any `json:"vars"`
 		} `json:"network"`
@@ -55,9 +57,10 @@ type Snapshot struct {
 		Hash   string `json:"hash"`
 		Base64 string `json:"base64"`
 	} `json:"assets"`
-	Config      map[string]any    `json:"config"`
-	SourceGraph map[string]string `json:"sourceGraph"`
-	Hash        string            `json:"hash"`
+	Config        map[string]any    `json:"config"`
+	SourceGraph   map[string]string `json:"sourceGraph"`
+	FlowSelectors json.RawMessage   `json:"flowSelectors"`
+	Hash          string            `json:"hash"`
 }
 type Definition struct {
 	DefinitionHash string          `json:"definitionHash"`
@@ -87,6 +90,16 @@ func (e *CollectionError) PublicMessage() string {
 		return "动态资产引用需要在 vilox.config.ts 的 assets 数组中显式列出完整文件集合。"
 	case "INVALID_EXPLICIT_ASSET_CLOSURE":
 		return "assets 必须是工作区内文件路径组成的数组。"
+	case "UNSCOPED_MOCK_RULES_UNSUPPORTED":
+		return "Mock 规则必须放在具名 scope 中；项目配置和 MockSet 不支持顶层 rules。"
+	case "INVALID_MOCK_SCOPES":
+		return "Mock scopes 必须是具名规则数组组成的对象，规则必须是对象。"
+	case "INVALID_MOCK_CONFIG":
+		return "项目和请求配置必须是对象。"
+	case "INVALID_MOCKSET":
+		return "MockSet 的根节点必须是对象。"
+	case "UNSAFE_JSON_INTEGER":
+		return "作者配置包含 JavaScript 无法安全表示的数值，未生成定义；请保留字段的原始类型。ProtoJSON int64／uint64 按协议使用十进制字符串。"
 	}
 	return "Collection failed."
 }
@@ -94,7 +107,7 @@ func (e *CollectionError) PublicMessage() string {
 func collectionFailure(result map[string]any) error {
 	code, _ := result["error"].(string)
 	switch code {
-	case "DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS", "INVALID_EXPLICIT_ASSET_CLOSURE":
+	case "DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS", "INVALID_EXPLICIT_ASSET_CLOSURE", "UNSCOPED_MOCK_RULES_UNSUPPORTED", "INVALID_MOCK_SCOPES", "INVALID_MOCK_CONFIG", "INVALID_MOCKSET", "UNSAFE_JSON_INTEGER":
 		return &CollectionError{code: code}
 	}
 	return nil
@@ -102,33 +115,7 @@ func collectionFailure(result map[string]any) error {
 
 func Hash(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 func (s *Supervisor) Identity(ctx context.Context) (RuntimeIdentity, error) {
-	b, e := os.ReadFile(s.Bootstrap)
-	if e != nil {
-		return RuntimeIdentity{}, e
-	}
-	meta, e := os.ReadFile(filepath.Join(filepath.Dir(s.Bootstrap), "runtime.json"))
-	if e != nil {
-		return RuntimeIdentity{}, e
-	}
-	var m struct {
-		SDKHash         string `json:"sdkHash"`
-		ProtocolVersion string `json:"protocolVersion"`
-	}
-	if e = json.Unmarshal(meta, &m); e != nil {
-		return RuntimeIdentity{}, e
-	}
-	actualSDK, e := os.ReadFile(filepath.Join(filepath.Dir(s.Bootstrap), "index.js"))
-	if e != nil {
-		return RuntimeIdentity{}, e
-	}
-	if Hash(actualSDK) != m.SDKHash {
-		return RuntimeIdentity{}, errors.New("SDK_RUNTIME_HASH_MISMATCH")
-	}
-	v, e := exec.CommandContext(ctx, s.Node, "--version").Output()
-	if e != nil {
-		return RuntimeIdentity{}, errors.New("NODE_RUNTIME_UNAVAILABLE")
-	}
-	return RuntimeIdentity{NodeVersion: strings.TrimSpace(string(v)), BootstrapHash: Hash(b), SDKHash: m.SDKHash, ProtocolVersion: m.ProtocolVersion}, nil
+	return verifyRuntimeIdentity(ctx, s.Bootstrap, s.Node)
 }
 func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entries []string, config map[string]any, flow string, inputs map[string]string) (Definition, error) {
 	identity, e := s.Identity(ctx)
@@ -141,7 +128,11 @@ func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entrie
 	}
 	input := filepath.Join(dir, "input.json")
 	snapshot := filepath.Join(dir, "snapshot.json")
-	body, e := json.Marshal(map[string]any{"root": root, "entryPoints": entries, "config": config, "flowSource": flow, "flowInputs": inputs})
+	request := map[string]any{"root": root, "entryPoints": entries, "flowSource": flow, "flowInputs": inputs}
+	if config != nil {
+		request["config"] = config
+	}
+	body, e := json.Marshal(request)
 	if e != nil {
 		return Definition{}, e
 	}
@@ -162,6 +153,9 @@ func (s *Supervisor) Collect(ctx context.Context, workspace, root string, entrie
 	}
 	if snap.RuntimeHash != identity.SDKHash || snap.ProtocolVersion != identity.ProtocolVersion {
 		return Definition{}, errors.New("DEFINITION_RUNTIME_MISMATCH")
+	}
+	if e = validateFlowSelectors(snap, flow); e != nil {
+		return Definition{}, e
 	}
 	artifacts, e := s.freezeArtifacts(ctx, root, snap.Config)
 	if e != nil {
@@ -301,7 +295,7 @@ func (s *Supervisor) ExecuteAttempt(ctx context.Context, d Definition, testID, a
 	if expected.TestID == "" {
 		return nil, errors.New("DEFINITION_MISMATCH")
 	}
-	result, err := s.execute(ctx, []string{"attempt", snapshot, testID}, []string{"VILOX_SOCKET=" + s.Socket, "VILOX_ATTEMPT_TOKEN=" + token, "VILOX_ATTEMPT_ID=" + attemptID, "VILOX_WORKSPACE=" + d.WorkspaceID}, timeout)
+	result, err := s.executeOwned(ctx, attemptID, []string{"attempt", snapshot, testID}, []string{"VILOX_SOCKET=" + s.Socket, "VILOX_ATTEMPT_TOKEN=" + token, "VILOX_ATTEMPT_ID=" + attemptID, "VILOX_WORKSPACE=" + d.WorkspaceID}, timeout)
 	if err != nil {
 		return result, err
 	}
@@ -321,19 +315,62 @@ func (b *limited) Write(p []byte) (int, error) {
 	}
 	return n, nil
 }
-func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout time.Duration) (map[string]any, error) {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, s.Node, append([]string{s.Bootstrap}, args...)...)
-	cmd.Dir = filepath.Dir(s.Bootstrap)
-	for _, v := range os.Environ() {
-		k := strings.ToLower(strings.SplitN(v, "=", 2)[0])
-		if strings.HasPrefix(k, "vilox_") || k == "http_proxy" || k == "https_proxy" || k == "all_proxy" || k == "no_proxy" {
+
+func runtimeOverrideEnvironment(key string) bool {
+	if strings.HasPrefix(key, "dyld_") || strings.HasPrefix(key, "esbuild_") {
+		return true
+	}
+	switch key {
+	case "node_options", "node_path", "node_icu_data", "node_extra_ca_certs", "node_compile_cache",
+		"ld_preload", "ld_library_path", "ld_audit", "openssl_conf", "openssl_modules", "openssl_engines":
+		return true
+	}
+	return false
+}
+
+// Runtime code and executable selection come from the verified installation,
+// never inherited preload, module-search, compiler or dynamic-loader overrides.
+// Ordinary author inputs remain available; attempt credentials are added only
+// by the owning Engine call after removing all inherited Vilox credentials.
+func workerEnvironment(explicit []string) []string {
+	result := make([]string, 0, len(os.Environ())+len(explicit))
+	for _, value := range os.Environ() {
+		key := strings.ToLower(strings.SplitN(value, "=", 2)[0])
+		if strings.HasPrefix(key, "vilox_") || key == "http_proxy" || key == "https_proxy" || key == "all_proxy" || key == "no_proxy" || runtimeOverrideEnvironment(key) {
 			continue
 		}
-		cmd.Env = append(cmd.Env, v)
+		result = append(result, value)
 	}
-	cmd.Env = append(cmd.Env, env...)
+	for _, value := range explicit {
+		if !runtimeOverrideEnvironment(strings.ToLower(strings.SplitN(value, "=", 2)[0])) {
+			result = append(result, value)
+		}
+	}
+	return result
+}
+
+func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout time.Duration) (map[string]any, error) {
+	return s.executeOwned(ctx, "", args, env, timeout)
+}
+func (s *Supervisor) executeOwned(ctx context.Context, attemptID string, args, env []string, timeout time.Duration) (map[string]any, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	// Resolve configured paths before changing the child's cwd. A relative
+	// --worker or --node is relative to the Engine's startup directory.
+	bootstrap, err := filepath.Abs(s.Bootstrap)
+	if err != nil || s.Bootstrap == "" {
+		return nil, errors.New("RUNTIME_BOOTSTRAP_UNAVAILABLE")
+	}
+	node, err := exec.LookPath(s.Node)
+	if err == nil {
+		node, err = filepath.Abs(node)
+	}
+	if err != nil {
+		return nil, errors.New("NODE_RUNTIME_UNAVAILABLE")
+	}
+	cmd := exec.CommandContext(ctx, node, append([]string{bootstrap}, args...)...)
+	cmd.Dir = filepath.Dir(bootstrap)
+	cmd.Env = workerEnvironment(env)
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
@@ -344,7 +381,39 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 	var stdout limited
 	cmd.Stdout = &stdout
 	cmd.Stderr = io.Discard
-	e := cmd.Run()
+	var worker contracts.ResourceClosure
+	workspace := ""
+	if attemptID != "" {
+		var attempt contracts.Attempt
+		if _, err := s.Store.Get(ctx, "attempt", attemptID, &attempt); err != nil {
+			return nil, err
+		}
+		var run contracts.Run
+		if _, err := s.Store.Get(ctx, "run", attempt.RunID, &run); err != nil {
+			return nil, err
+		}
+		workspace = run.WorkspaceID
+		worker = contracts.ResourceClosure{ResourceID: attemptID + ":worker", Kind: "worker_process", OwnerScope: "attempt", OwnerID: attemptID, DeviceID: attempt.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending"}
+		if err := s.Store.Batch(ctx, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Workspace: workspace, Value: worker, CreateOnly: true}}, "worker.start_planned", attemptID, nil); err != nil {
+			return nil, err
+		}
+	}
+	startErr := cmd.Start()
+	e := startErr
+	if startErr == nil {
+		e = cmd.Wait()
+	}
+	if attemptID != "" {
+		var retirementErr error
+		worker, retirementErr = workerRetirementClosure(worker, startErr, cmd.ProcessState)
+		e = errors.Join(e, retirementErr)
+		persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		writeErr := s.Store.Batch(persist, []store.Doc{{Kind: "closure", ID: worker.ResourceID, Workspace: workspace, Value: worker}}, "worker.retired", attemptID, nil)
+		cancel()
+		if writeErr != nil {
+			return nil, errors.Join(e, writeErr)
+		}
+	}
 	lines := bytes.Split(bytes.TrimSpace(stdout.Bytes()), []byte("\n"))
 	var result map[string]any
 	if len(lines) > 0 {
@@ -368,6 +437,17 @@ func (s *Supervisor) execute(ctx context.Context, args, env []string, timeout ti
 		return nil, errors.New("WORKER_INVALID_RESULT")
 	}
 	return result, nil
+}
+
+func workerRetirementClosure(worker contracts.ResourceClosure, startErr error, state *os.ProcessState) (contracts.ResourceClosure, error) {
+	worker.Status, worker.ProofRef, worker.Reason = "closed", "worker-waited:"+worker.OwnerID, ""
+	if startErr != nil {
+		worker.ProofRef = "worker-not-started:" + worker.OwnerID
+	} else if state == nil {
+		worker.Status, worker.ProofRef, worker.Reason = "unresolved", "", "WORKER_WAIT_UNCONFIRMED"
+		return worker, errors.New("WORKER_WAIT_UNCONFIRMED")
+	}
+	return worker, nil
 }
 func (s *Supervisor) ExportFlow(ctx context.Context, source string, inputs map[string]string) (string, error) {
 	if inputs == nil {

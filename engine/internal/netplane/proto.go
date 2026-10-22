@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"dev.vilox/engine/internal/contracts"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -71,13 +72,18 @@ func DescriptorSet(b []byte) (*Schemas, error) {
 	return &Schemas{f}, nil
 }
 
-type Patch struct {
-	Path  []string        `json:"path"`
-	Op    string          `json:"op"`
-	Value json.RawMessage `json:"value,omitempty"`
-}
+// Patch is the generated protocol DTO. The network implementation does not maintain a second patch contract.
+type Patch = contracts.ProtoPatch
 
 func (s *Schemas) Patch(message string, raw []byte, patches []Patch) ([]byte, error) {
+	value, err := s.patchMessage(message, raw, patches)
+	if err != nil {
+		return nil, err
+	}
+	return proto.MarshalOptions{Deterministic: true}.Marshal(value)
+}
+
+func (s *Schemas) patchMessage(message string, raw []byte, patches []Patch) (proto.Message, error) {
 	d, e := s.Files.FindDescriptorByName(protoreflect.FullName(message))
 	if e != nil {
 		return nil, e
@@ -127,17 +133,21 @@ func (s *Schemas) Patch(message string, raw []byte, patches []Patch) ([]byte, er
 					return nil, errors.New("oneof change requires switchOneof")
 				}
 			}
-			object := []byte(`{"` + field.JSONName() + `":` + string(p.Value) + `}`)
+			value := p.Value
+			if !json.Valid(value) {
+				return nil, errors.New("patch value must be valid JSON")
+			}
+			object := []byte(`{"` + field.JSONName() + `":` + string(value) + `}`)
 			scratch := dynamicpb.NewMessage(target.Descriptor())
 			if e = protojson.Unmarshal(object, scratch); e != nil {
 				return nil, e
 			}
-			if !scratch.Has(field) && string(p.Value) != "null" {
+			if !scratch.Has(field) && string(value) != "null" {
 				if field.HasPresence() {
 					return nil, errors.New("patch failed explicit presence")
 				}
 			}
-			if string(p.Value) == "null" {
+			if string(value) == "null" {
 				return nil, errors.New("use clear to remove presence")
 			}
 			target.Set(field, scratch.Get(field))
@@ -145,7 +155,7 @@ func (s *Schemas) Patch(message string, raw []byte, patches []Patch) ([]byte, er
 			return nil, errors.New("unknown patch operation")
 		}
 	}
-	return proto.MarshalOptions{Deterministic: true}.Marshal(m)
+	return m, nil
 }
 func DecodeUnary(raw []byte, encoding string) ([]byte, error) {
 	if len(raw) < 5 {
@@ -209,4 +219,20 @@ func (s *Schemas) FromJSON(message string, body []byte) ([]byte, error) {
 		return nil, e
 	}
 	return proto.MarshalOptions{Deterministic: true}.Marshal(value)
+}
+
+func (s *Schemas) ToJSON(message string, body []byte) ([]byte, error) {
+	descriptor, err := s.Files.FindDescriptorByName(protoreflect.FullName(message))
+	if err != nil {
+		return nil, err
+	}
+	md, ok := descriptor.(protoreflect.MessageDescriptor)
+	if !ok {
+		return nil, errors.New("descriptor is not a message")
+	}
+	value := dynamicpb.NewMessage(md)
+	if err := proto.Unmarshal(body, value); err != nil {
+		return nil, err
+	}
+	return (protojson.MarshalOptions{UseProtoNames: true, Indent: "  "}).Marshal(value)
 }

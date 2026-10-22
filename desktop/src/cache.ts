@@ -77,6 +77,7 @@ async function put(store: string, value: unknown) {
       tx.objectStore(store).put(value);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error("Offline cache transaction aborted"));
     });
   } finally {
     d.close();
@@ -124,13 +125,27 @@ export async function verify(report: Report): Promise<Report> {
     sealedPayloadBase64: report.sealedPayloadBase64,
   };
 }
+// Only this storage-stage error carries a report that already passed the
+// sealed-byte verification above. Validation errors never use this type.
+export class ReportCacheWriteError extends Error {
+  readonly report: Report;
+  constructor(report: Report, cause: unknown) {
+    super("本机离线缓存未保存；当前在线报告已校验，仍可查看和导出。", { cause });
+    this.name = "ReportCacheWriteError";
+    this.report = report;
+  }
+}
 export async function cacheReport(report: Report) {
   const verified = await verify(report);
-  await put("reports", {
-    runId: verified.run.runId,
-    report: verified,
-    cachedAt: new Date().toISOString(),
-  });
+  try {
+    await put("reports", {
+      runId: verified.run.runId,
+      report: verified,
+      cachedAt: new Date().toISOString(),
+    });
+  } catch (cause) {
+    throw new ReportCacheWriteError(verified, cause);
+  }
   return verified;
 }
 export async function cachedReport(runId: string) {
@@ -152,10 +167,20 @@ export async function cachedReports(workspaceId?: string) {
   }
   return result;
 }
-export async function cacheEvidence(value: {
+export interface EvidenceValue {
   item: EvidenceItem;
   base64: string;
-}) {
+}
+// This error is only produced after the evidence policy and digest checks.
+export class EvidenceCacheWriteError extends Error {
+  readonly evidence: EvidenceValue;
+  constructor(evidence: EvidenceValue, cause: unknown) {
+    super("本机离线证据缓存未保存；当前在线证据已校验，仍可查看。", { cause });
+    this.name = "EvidenceCacheWriteError";
+    this.evidence = evidence;
+  }
+}
+export async function cacheEvidence(value: EvidenceValue) {
   if (
     value.item.sensitive ||
     value.item.encrypted ||
@@ -165,7 +190,11 @@ export async function cacheEvidence(value: {
     throw new Error("仅保存已脱敏证据");
   if ((await digest(bytes(value.base64))) !== value.item.hash)
     throw new Error("证据校验失败");
-  await put("evidence", { id: value.item.evidenceId, ...value });
+  try {
+    await put("evidence", { id: value.item.evidenceId, ...value });
+  } catch (cause) {
+    throw new EvidenceCacheWriteError(value, cause);
+  }
   return value;
 }
 export async function cachedEvidence(id: string) {

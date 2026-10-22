@@ -8,10 +8,14 @@ import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { createHash } from "node:crypto";
+import sharp from "sharp";
+import { verify } from "../src/cache.ts";
 
 const require = createRequire(import.meta.url);
 let temporary;
 let ReportView;
+let ScreenshotRegion;
 before(async () => {
   temporary = await mkdtemp(join(tmpdir(), "vilox-report-ui-"));
   const output = join(temporary, "report.mjs");
@@ -23,7 +27,7 @@ before(async () => {
       builder.onResolve({ filter: /^react(?:\/.*)?$/ }, (args) => ({ path: require.resolve(args.path), external: true }));
     } }],
   });
-  ({ ReportView } = await import(pathToFileURL(output).href));
+  ({ ReportView, ScreenshotRegion } = await import(pathToFileURL(output).href));
 });
 after(async () => { if (temporary) await rm(temporary, { recursive: true }); });
 function render(cell, extra = {}) {
@@ -119,4 +123,44 @@ test("failed native settlement is red and missing retry input is stated without 
   assert.match(html, /已结算失败/);
   assert.match(html, /关联的重置记录不可用/);
   assert.doesNotMatch(html, /timeline-dot pass/);
+});
+
+test("sealed report renders attachment identity, original-image region and structured author failures", async () => {
+  const stages = ["beforeEach", "body", "afterEach", "fixture", "operation"];
+  const selected = { ...attempt("sealed-attempt", 0), sealedAt: "2026-10-20T00:00:00Z",
+    attachments: [
+      { name: "保存按钮", contentType: "image/png", evidenceId: "masked-screen", bounds: [10, 20, 110, 70] },
+      { name: "执行摘要", contentType: "text/plain", evidenceId: "masked-summary" },
+      { name: "结构化结果", contentType: "application/json", evidenceId: "masked-json" },
+    ],
+    authorFailures: stages.map((stage, index) => ({ stage, index, code: "OPERATION_FAILED" })),
+  };
+  const body = { version: "1.0.0", workspaceId: "w", run: { runId: "sealed-report", sealedAt: selected.sealedAt, deviceIds: ["device"], cleanup: [], verdict: { headline: "fail" } },
+    attempts: [selected], nativeScope: { runId: "sealed-report", workspaceId: "w", holds: [] }, nativeInputs: [], nativeInputOrigins: [], retryLinks: [], sealedAt: selected.sealedAt, notice: "sealed fixture" };
+  const bytes = Buffer.from(JSON.stringify(body));
+  const report = await verify({ ...body, manifestHash: createHash("sha256").update(bytes).digest("hex"), sealedPayloadBase64: bytes.toString("base64") });
+  const html = renderToStaticMarkup(createElement(ReportView, { report, online: false, workspace: "w", perform: async () => {}, back() {} }));
+  for (const value of ["本次尝试附件", "保存按钮", "image/png", "masked-screen", "执行摘要", "text/plain", "application/json", "原截图附件区域：左 10、上 20、右 110、下 70（100 × 50 像素）", "查看附件：保存按钮", "作者执行失败", "OPERATION_FAILED"])
+    assert.ok(html.includes(value), value);
+  for (const stage of stages) assert.match(html, new RegExp(`data-author-failure-stage="${stage}"`));
+  assert.match(html, /第 5 项/);
+  assert.match(html, /原始或不安全附件不可离线读取/);
+  const unsafeText = "private-exception-text-must-not-appear";
+  const unexpectedExtras = { ...report, attempts: report.attempts.map((a) => ({ ...a, authorFailures: a.authorFailures.map((failure) => ({ ...failure, message: unsafeText, exception: unsafeText })) })) };
+  const protectedHTML = renderToStaticMarkup(createElement(ReportView, { report: unexpectedExtras, online: false, workspace: "w", perform: async () => {}, back() {} }));
+  assert.ok(!protectedHTML.includes(unsafeText));
+});
+
+test("screenshot attachment clips the verified original coordinate region rather than relabeling a full image", async () => {
+  const bytes = await sharp({ create: { width: 160, height: 100, channels: 4, background: "#ffffff" } }).png().toBuffer();
+  const metadata = await sharp(bytes).metadata();
+  const html = renderToStaticMarkup(createElement(ScreenshotRegion, {
+    source: "data:image/png;base64," + bytes.toString("base64"), bounds: [10, 20, 110, 70], width: metadata.width, height: metadata.height, name: "按钮区域",
+  }));
+  assert.match(html, /viewBox="10 20 100 50"/);
+  assert.match(html, /<image[^>]+width="160" height="100"/);
+  assert.match(html, /已脱敏原截图的附件区域/);
+  const invalid = renderToStaticMarkup(createElement(ScreenshotRegion, { source: "unused", bounds: [10, 20, 200, 70], width: metadata.width, height: metadata.height, name: "越界" }));
+  assert.match(invalid, /范围超出原截图/);
+  assert.doesNotMatch(invalid, /<svg/);
 });

@@ -12,19 +12,17 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/andybalholm/brotli"
+	"golang.org/x/net/http/httpguts"
 	"golang.org/x/net/http2"
 	"hash"
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -76,8 +74,9 @@ func (c *writeConn) Write(b []byte) (int, error) {
 
 type boundListener struct {
 	net.Listener
-	n *Netplane
-	l *listener
+	n        *Netplane
+	l        *listener
+	endpoint *attemptEndpoint
 }
 
 func (b *boundListener) Accept() (net.Conn, error) {
@@ -87,13 +86,21 @@ func (b *boundListener) Accept() (net.Conn, error) {
 			return nil, e
 		}
 		host, _, e := net.SplitHostPort(c.RemoteAddr().String())
-		if e != nil || host != b.l.session.SourceAddress {
+		if e != nil || host != b.l.sourceAddress {
 			c.Close()
 			continue
 		}
 		b.n.mu.Lock()
 		current := b.l.current
-		if current == nil || len(b.l.conns) >= 128 {
+		if b.endpoint != nil {
+			current = b.endpoint.current
+			if b.endpoint.closing || b.l.endpoints[b.endpoint.info.AttemptID] != b.endpoint {
+				current = nil
+			}
+		} else if current != nil && current.Info.OwnerScope != "manual" {
+			current = nil
+		}
+		if b.l.closing || b.l.retiring || current == nil || len(b.l.conns) >= 128 {
 			b.n.mu.Unlock()
 			c.Close()
 			continue
@@ -106,32 +113,40 @@ func (b *boundListener) Accept() (net.Conn, error) {
 }
 
 type capture struct {
-	reader    io.Reader
-	hash      hash.Hash
-	prefix    bytes.Buffer
-	total     int64
-	limit     int
-	truncated bool
+	reader          io.Reader
+	hash            hash.Hash
+	prefix          captureBuffer
+	total           int64
+	limit           int
+	truncated       bool
+	memoryExhausted bool
+	live            func([]byte)
 }
 
-const maxCapturedBody = 32 << 20
+const maxCapturedBody = contracts.MaxCapturedBodyBytes
 
-func newCapture(r io.Reader) *capture {
-	return &capture{reader: r, hash: sha256.New(), limit: maxCapturedBody}
+func newCapture(r io.Reader, memory *captureMemory, workspace string) *capture {
+	return &capture{reader: r, hash: sha256.New(), limit: maxCapturedBody, prefix: captureBuffer{pool: memory, workspace: workspace}}
 }
 func (c *capture) Read(b []byte) (int, error) {
 	n, e := c.reader.Read(b)
 	if n > 0 {
+		if c.live != nil {
+			c.live(b[:n])
+		}
 		c.hash.Write(b[:n])
 		c.total += int64(n)
 		keep := c.limit - c.prefix.Len()
 		if keep > n {
 			keep = n
 		}
-		if keep > 0 {
-			c.prefix.Write(b[:keep])
+		if keep > 0 && !c.truncated {
+			if !c.prefix.append(b[:keep]) {
+				c.memoryExhausted = true
+				c.truncated = true
+			}
 		}
-		c.truncated = c.total > int64(c.limit)
+		c.truncated = c.truncated || c.total > int64(c.limit)
 	}
 	return n, e
 }
@@ -141,36 +156,100 @@ type websocketFrame struct {
 	Direction string `json:"direction"`
 	Seq       int    `json:"seq"`
 	Opcode    byte   `json:"opcode"`
+	Fin       bool   `json:"fin"`
+	RSV1      bool   `json:"rsv1"`
+	RSV2      bool   `json:"rsv2"`
+	RSV3      bool   `json:"rsv3"`
 	Masked    bool   `json:"masked"`
-	Payload   string `json:"payloadBase64"`
+	Payload   []byte `json:"payloadBase64"`
 }
 
 type websocketCapture struct {
-	mu        sync.Mutex
-	frames    []websocketFrame
-	bytes     int
-	truncated bool
+	mu                         sync.Mutex
+	bytes                      int
+	truncated, memoryExhausted bool
+	reservedFrames             int
+	totalFrames                int64
+	pool                       *captureMemory
+	workspace                  string
+	stream                     *streamCapture
+	active                     map[*captureBuffer]bool
 }
 
-func (c *websocketCapture) add(frame websocketFrame, payload []byte) {
+const websocketFrameMemory = 256
+
+func (c *websocketCapture) beginFrame(length uint64) *captureBuffer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.truncated {
-		return
+		return nil
 	}
-	if c.bytes+len(payload) > maxCapturedBody {
+	if c.reservedFrames >= contracts.MaxWebSocketFrames || length > uint64(maxCapturedBody-c.bytes) {
 		c.truncated = true
-		return
+		if c.stream != nil {
+			c.stream.markFailure("stream_frame_budget_exhausted")
+		}
+		return nil
 	}
-	frame.Payload = base64.StdEncoding.EncodeToString(payload)
-	c.frames = append(c.frames, frame)
-	c.bytes += len(payload)
+	buffer := &captureBuffer{pool: c.pool, workspace: c.workspace, data: []byte{}}
+	if !c.pool.acquire(c.workspace, websocketFrameMemory) {
+		c.truncated = true
+		c.memoryExhausted = true
+		if c.stream != nil {
+			c.stream.markFailure("capture_memory_budget_exhausted")
+		}
+		return nil
+	}
+	if !buffer.reserve(int(length)) {
+		c.pool.release(c.workspace, websocketFrameMemory)
+		c.truncated = true
+		c.memoryExhausted = true
+		if c.stream != nil {
+			c.stream.markFailure("capture_memory_budget_exhausted")
+		}
+		return nil
+	}
+	c.bytes += int(length)
+	c.reservedFrames++
+	if c.active == nil {
+		c.active = map[*captureBuffer]bool{}
+	}
+	c.active[buffer] = true
+	return buffer
 }
-
-func (c *websocketCapture) snapshot() ([]websocketFrame, bool) {
+func (c *websocketCapture) add(frame websocketFrame, payload *captureBuffer) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]websocketFrame(nil), c.frames...), c.truncated
+	c.totalFrames++
+	if payload == nil {
+		return false
+	}
+	delete(c.active, payload)
+	if c.stream == nil {
+		payload.close()
+		c.pool.release(c.workspace, websocketFrameMemory)
+		c.truncated = true
+		return false
+	}
+	accepted := c.stream.frame(frame, payload)
+	if !accepted {
+		c.truncated = true
+	}
+	return accepted
+}
+func (c *websocketCapture) snapshot() (bool, bool, int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.truncated, c.memoryExhausted, c.totalFrames
+}
+func (c *websocketCapture) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for buffer := range c.active {
+		buffer.close()
+		c.pool.release(c.workspace, websocketFrameMemory)
+	}
+	c.active = nil
 }
 
 func grpcFrameCount(raw []byte) int64 {
@@ -264,20 +343,19 @@ func removeHop(h http.Header) {
 		h.Del(k)
 	}
 }
+func removeRequestHop(outgoing, incoming http.Header) {
+	removeHop(outgoing)
+	// HTTP/2 permits only this TE value. Read the original request because
+	// Connection may have nominated TE for removal along with other hop fields.
+	if httpguts.HeaderValuesContainsToken(incoming.Values("Te"), "trailers") {
+		outgoing.Set("Te", "trailers")
+	}
+}
 func (n *Netplane) handle(l *listener, w http.ResponseWriter, r *http.Request) {
 	c, ok := r.Context().Value(boundKey{}).(*boundConn)
 	if !ok {
 		http.Error(w, "missing connection ownership", 500)
 		return
-	}
-	if l.auth != "" {
-		value := r.Header.Get("Proxy-Authorization")
-		expected := "Basic " + base64.StdEncoding.EncodeToString([]byte("vilox:"+l.auth))
-		if !authEqual(value, expected) {
-			w.Header().Set("Proxy-Authenticate", `Basic realm="Vilox"`)
-			http.Error(w, "proxy authentication required", 407)
-			return
-		}
 	}
 	r.Header.Del("Proxy-Authorization")
 	if r.Method == http.MethodConnect {
@@ -327,7 +405,7 @@ func (n *Netplane) connect(l *listener, c *boundConn, w http.ResponseWriter, r *
 	tlsConn.SetDeadline(time.Time{})
 	c.active.Add(1)
 	defer c.active.Add(-1)
-	n.DB.Append(context.Background(), l.session.WorkspaceID, "network.tls_completed", c.binding.Info.BindingID, map[string]any{"level": "L3", "host": host, "notProofOfAppIdentity": true})
+	n.DB.Append(context.Background(), l.workspaceID, "network.tls_completed", c.binding.Info.BindingID, map[string]any{"level": "L3", "host": host, "notProofOfAppIdentity": true})
 	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
 		in.URL.Scheme = "https"
 		in.URL.Host = r.Host
@@ -399,354 +477,27 @@ func (c *notifyConn) Close() error {
 	})
 	return e
 }
-func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request) {
-	if !c.binding.enter() {
-		http.Error(w, "binding sealed", 503)
-		return
-	}
-	defer c.binding.Active.Add(-1)
-	c.active.Add(1)
-	defer c.active.Add(-1)
-	binding := c.binding
-	select {
-	case <-binding.Ready:
-	case <-r.Context().Done():
-		return
-	case <-binding.ctx.Done():
-		http.Error(w, "binding sealed", 503)
-		return
-	}
-	ctx, cancel := context.WithCancel(binding.ctx)
-	stop := context.AfterFunc(r.Context(), cancel)
-	defer stop()
-	defer cancel()
-	pc, privacyErr := n.Evidence.PrivacyContext(ctx, l.session.WorkspaceID)
-	if privacyErr != nil {
-		if err := n.DB.Append(context.Background(), l.session.WorkspaceID, "network.capture_blocked", binding.Info.BindingID, map[string]any{"reason": "workspace_privacy_unavailable"}); err != nil {
-			binding.stop()
-		}
-		http.Error(w, "workspace privacy unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	flow := contracts.Flow{FlowID: store.ID("flow"), BindingID: binding.Info.BindingID, DeviceID: l.session.DeviceID, Method: r.Method, URL: string(pc.Redact([]byte(r.URL.String()))), SourceLevel: "L2", At: store.Now(), Protocol: r.Proto, MockSetID: binding.Info.MockSetID, MockRevision: binding.Info.MockRevision, RequestHeaders: headerMap(pc, r.Header)}
-	flow.RequestContentType = r.Header.Get("Content-Type")
-	flow.RequestContentEncoding = r.Header.Get("Content-Encoding")
-	flow.Grpc = strings.HasPrefix(strings.ToLower(flow.RequestContentType), "application/grpc") || strings.Contains(strings.ToLower(r.URL.Path), "/grpc")
-	if r.TLS != nil || r.URL.Scheme == "https" {
-		flow.SourceLevel = "L3"
-	}
-	if token := r.Header.Get("X-VILOX-Attempt"); token != "" {
-		flow.AppIdentity = "unverified_token"
-	}
-	r.Header.Del("X-VILOX-Attempt")
-	reqCap := newCapture(r.Body)
-	responseEncoding := ""
-	var respCap *capture
-	var response *http.Response
-	var e error
-	var wsCapture *websocketCapture
-	defer func() {
-		flow.RequestHash = reqCap.digest()
-		flow.RequestSize = strconv.FormatInt(reqCap.total, 10)
-		flow.Truncated = reqCap.truncated
-		if reqCap.prefix.Len() > 0 {
-			item, e := n.Evidence.Put(context.Background(), l.session.WorkspaceID, "request_body", reqCap.prefix.Bytes(), true, "unmasked")
-			if e == nil {
-				flow.RequestBodyRef = item.EvidenceID
-			} else {
-				flow.Incomplete = true
-			}
-		}
-		if respCap != nil {
-			flow.ResponseHash = respCap.digest()
-			flow.ResponseSize = strconv.FormatInt(respCap.total, 10)
-			flow.Truncated = flow.Truncated || respCap.truncated
-			if respCap.prefix.Len() > 0 {
-				item, e := n.Evidence.Put(context.Background(), l.session.WorkspaceID, "response_body", respCap.prefix.Bytes(), true, "unmasked")
-				if e == nil {
-					flow.ResponseBodyRef = item.EvidenceID
-				} else {
-					flow.Incomplete = true
-				}
-			}
-		}
-		if response != nil {
-			flow.ResponseTrailers = trailerMap(pc, response.Trailer)
-			if flow.Grpc {
-				flow.GrpcStatus = response.Trailer.Get("Grpc-Status")
-				flow.GrpcStatusMessage = response.Trailer.Get("Grpc-Message")
-			}
-		}
-		if wsCapture != nil {
-			frames, truncated := wsCapture.snapshot()
-			flow.WebsocketFrameCount = int64(len(frames))
-			flow.Incomplete = flow.Incomplete || truncated
-			if len(frames) > 0 {
-				if encoded, err := json.Marshal(map[string]any{"version": 1, "frames": frames, "truncated": truncated}); err == nil {
-					if item, err := n.Evidence.Put(context.Background(), l.session.WorkspaceID, "websocket_frames", encoded, true, "unmasked"); err == nil {
-						flow.WebsocketFramesRef = item.EvidenceID
-					} else {
-						flow.Incomplete = true
-					}
-				}
-			}
-		}
-		if !reqCap.truncated && reqCap.total > 0 {
-			if decoded, err := decodeBody(reqCap.prefix.Bytes(), r.Header.Get("Content-Encoding")); err == nil {
-				if item, err := n.Evidence.Put(context.Background(), l.session.WorkspaceID, "decoded_request_body", decoded, true, "unmasked"); err == nil {
-					flow.RequestDecodedBodyRef = item.EvidenceID
-				}
-			}
-		}
-		if respCap != nil && !respCap.truncated && respCap.total > 0 {
-			if decoded, err := decodeBody(respCap.prefix.Bytes(), responseEncoding); err == nil {
-				if item, err := n.Evidence.Put(context.Background(), l.session.WorkspaceID, "decoded_response_body", decoded, true, "unmasked"); err == nil {
-					flow.ResponseDecodedBodyRef = item.EvidenceID
-				}
-			}
-		}
-		flow.RequestTrailers = trailerMap(pc, r.Trailer)
-		if ctx.Err() != nil {
-			flow.Incomplete = true
-			flow.Error = "terminated_by_switch_or_disconnect"
-		}
-		if err := n.persistFlow(l.session.WorkspaceID, flow); err != nil {
-			binding.stop()
-		}
-	}()
-	rule := selectRule(binding.Rules, r)
-	if rule != nil {
-		flow.RuleID = rule.ID
-		flow.SourceLevel = "L4"
-		if rule.DelayMs > 0 {
-			select {
-			case <-time.After(time.Duration(rule.DelayMs) * time.Millisecond):
-			case <-ctx.Done():
-				flow.Incomplete = true
-				return
-			}
-		}
-		if rule.Action == "error" {
-			flow.Status = 502
-			flow.Error = "injected_error"
-			w.Header().Set("X-VILOX-Error", "injected_error")
-			http.Error(w, "Vilox injected network error", 502)
-			return
-		}
-		if rule.Action == "mock" {
-			if _, e := io.Copy(io.Discard, reqCap); e != nil {
-				flow.Incomplete = true
-			}
-			for k, v := range rule.Headers {
-				w.Header().Set(k, v)
-			}
-			body, bodyErr := mockBody(ctx, *rule)
-			if bodyErr != nil {
-				flow.Status = 502
-				flow.Error = "typed_mock_invalid"
-				w.Header().Set("X-VILOX-Error", flow.Error)
-				http.Error(w, "Vilox typed mock rejected", 502)
-				return
-			}
-			if rule.GRPC {
-				flow.Grpc = true
-				if w.Header().Get("Content-Type") == "" {
-					w.Header().Set("Content-Type", "application/grpc+proto")
-				}
-				w.Header().Add("Trailer", "Grpc-Status")
-				w.Header().Set(http.TrailerPrefix+"Grpc-Status", "0")
-			}
-			flow.ResponseContentType = w.Header().Get("Content-Type")
-			flow.ResponseContentEncoding = w.Header().Get("Content-Encoding")
-			flow.ResponseHeaders = headerMap(pc, w.Header())
-			flow.Status = int64(rule.Status)
-			w.WriteHeader(rule.Status)
-			respCap = newCapture(bytes.NewReader(body))
-			flow.ResponseSize = strconv.Itoa(len(body))
-			if rule.GRPC {
-				flow.GrpcFrameCount = grpcFrameCount(body)
-				flow.GrpcStatus = "0"
-				flow.ResponseTrailers = map[string]string{"Grpc-Status": "0"}
-			}
-			if _, e := io.Copy(w, respCap); e != nil {
-				flow.Incomplete = true
-			}
-			return
-		}
-	}
-	outgoing := r.Clone(ctx)
-	outgoing.RequestURI = ""
-	outgoing.URL.Scheme = r.URL.Scheme
-	if outgoing.URL.Scheme == "" {
-		outgoing.URL.Scheme = "http"
-	}
-	if outgoing.URL.Scheme != "http" && outgoing.URL.Scheme != "https" {
-		flow.Error = "unsupported_scheme"
-		http.Error(w, "unsupported upstream scheme", 400)
-		return
-	}
-	if outgoing.URL.Host == "" {
-		outgoing.URL.Host = r.Host
-	}
-	outgoing.Header = r.Header.Clone()
-	ws := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
-	removeHop(outgoing.Header)
-	if ws {
-		outgoing.Header.Set("Connection", "Upgrade")
-		outgoing.Header.Set("Upgrade", "websocket")
-	}
-	if r.Body != nil {
-		outgoing.Body = io.NopCloser(reqCap)
-	}
-	outgoing.GetBody = nil
-	if rule != nil && rule.Action == "patch" && rule.Direction == "request" {
-		original, readErr := io.ReadAll(io.LimitReader(reqCap, 32<<20+1))
-		if readErr != nil {
-			flow.Incomplete = true
-			http.Error(w, "request body incomplete", 502)
-			return
-		}
-		if len(original) > 32<<20 {
-			if rule.OnError == "passThrough" {
-				outgoing.Body = io.NopCloser(io.MultiReader(bytes.NewReader(original), reqCap))
-			} else {
-				flow.Error = "request_patch_budget"
-				http.Error(w, "Vilox request rewrite budget exceeded", 502)
-				return
-			}
-		} else {
-			patched, patchErr := patchBody(ctx, *rule, original, r.Header.Get("Content-Encoding"), r.Header.Get("Grpc-Encoding"))
-			if patchErr != nil {
-				if rule.OnError != "passThrough" {
-					flow.Error = "request_patch_failed"
-					http.Error(w, "Vilox request rewrite rejected", 502)
-					return
-				}
-				patched = original
-			} else {
-				outgoing.Header.Del("Content-Encoding")
-			}
-			outgoing.Body = io.NopCloser(bytes.NewReader(patched))
-			outgoing.ContentLength = int64(len(patched))
-			outgoing.Header.Del("Content-Length")
-			outgoing.GetBody = nil
-		}
-	}
-	response, e = binding.Transport.RoundTrip(outgoing)
-	if e != nil {
-		flow.Status = 502
-		flow.Error = "upstream_error"
-		w.Header().Set("X-VILOX-Error", "upstream_error")
-		http.Error(w, "Vilox upstream unavailable", 502)
-		return
-	}
-	defer response.Body.Close()
-	flow.Status = int64(response.StatusCode)
-	flow.ResponseHeaders = headerMap(pc, response.Header)
-	responseEncoding = response.Header.Get("Content-Encoding")
-	flow.ResponseContentType = response.Header.Get("Content-Type")
-	flow.ResponseContentEncoding = responseEncoding
-	flow.Grpc = flow.Grpc || strings.HasPrefix(strings.ToLower(flow.ResponseContentType), "application/grpc")
-	if ws && response.StatusCode == 101 {
-		wsCapture = &websocketCapture{}
-		if e = n.websocket(l, c, w, r, response, flow.FlowID, wsCapture); e != nil {
-			flow.Incomplete = true
-			flow.Error = "websocket_incomplete"
-		}
-		return
-	}
-	headers := response.Header.Clone()
-	removeHop(headers)
-	for k, vs := range headers {
-		for _, v := range vs {
-			w.Header().Add(k, v)
-		}
-	}
-	respCap = newCapture(response.Body)
-	for k := range response.Trailer {
-		w.Header().Add("Trailer", k)
-	}
-	if len(response.Trailer) > 0 {
-		w.Header().Del("Content-Length")
-	}
-	defer func() {
-		for k, vs := range response.Trailer {
-			for _, v := range vs {
-				w.Header().Add(http.TrailerPrefix+k, v)
-			}
-		}
-	}()
-	if rule != nil && rule.Action == "patch" && rule.Direction != "request" {
-		body, e := io.ReadAll(io.LimitReader(respCap, 32<<20+1))
-		if e == nil && len(body) > 32<<20 {
-			if rule.OnError == "passThrough" {
-				w.WriteHeader(response.StatusCode)
-				_, writeErr := io.Copy(w, io.MultiReader(bytes.NewReader(body), respCap))
-				if writeErr != nil {
-					flow.Incomplete = true
-				}
-				return
-			}
-			_, _ = io.Copy(io.Discard, respCap)
-			e = errors.New("patch body exceeds rewrite limit")
-		}
-
-		original := body
-		if e == nil {
-			body, e = decodeBody(body, response.Header.Get("Content-Encoding"))
-		}
-		if e == nil && rule.GRPC {
-			body, e = DecodeUnary(body, response.Header.Get("Grpc-Encoding"))
-		}
-		if e == nil {
-			var schemas *Schemas
-			schemas, e = CompileProto(ctx, rule.SchemaSources, rule.SchemaRoots)
-			if e == nil {
-				body, e = schemas.Patch(rule.MessageType, body, rule.Patches)
-			}
-		}
-		if e == nil && rule.GRPC {
-			body, e = EncodeUnary(body, response.Header.Get("Grpc-Encoding"))
-		}
-		if e != nil {
-			if rule.OnError == "passThrough" {
-				body = original
-			} else {
-				flow.Status = 502
-				flow.Error = "typed_patch_failed"
-				w.Header().Set("X-VILOX-Error", "typed_patch_failed")
-				http.Error(w, "Vilox typed patch rejected", 502)
-				return
-			}
-		} else {
-			w.Header().Del("Content-Encoding")
-			w.Header().Del("Content-Length")
-			if len(response.Trailer) == 0 {
-				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-			}
-		}
-		w.WriteHeader(response.StatusCode)
-		if _, e = w.Write(body); e != nil {
-			flow.Incomplete = true
-		}
-		return
-	}
-	w.WriteHeader(response.StatusCode)
-	if _, e = io.Copy(w, respCap); e != nil {
-		flow.Incomplete = true
-	}
-	if flow.Grpc {
-		flow.GrpcFrameCount = grpcFrameCount(respCap.prefix.Bytes())
-		flow.GrpcStatus = response.Trailer.Get("Grpc-Status")
-		flow.GrpcStatusMessage = response.Trailer.Get("Grpc-Message")
-	}
-}
 func decodeBody(b []byte, encoding string) ([]byte, error) {
+	if encoding == "" || encoding == "identity" {
+		return b, nil
+	}
+	r, e := contentReader(b, encoding)
+	if e != nil {
+		return nil, e
+	}
+	defer r.Close()
+	out, e := io.ReadAll(io.LimitReader(r, maxCapturedBody+1))
+	if len(out) > maxCapturedBody {
+		return nil, errors.New("decoded body exceeds limit")
+	}
+	return out, e
+}
+func contentReader(b []byte, encoding string) (io.ReadCloser, error) {
 	var r io.ReadCloser
 	var e error
 	switch strings.ToLower(strings.TrimSpace(encoding)) {
 	case "", "identity":
-		return b, nil
+		return io.NopCloser(bytes.NewReader(b)), nil
 	case "gzip":
 		r, e = gzip.NewReader(bytes.NewReader(b))
 	case "deflate":
@@ -763,47 +514,76 @@ func decodeBody(b []byte, encoding string) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
-	defer r.Close()
-	out, e := io.ReadAll(io.LimitReader(r, 32<<20+1))
-	if len(out) > 32<<20 {
-		return nil, errors.New("decoded body exceeds limit")
-	}
-	return out, e
+	return r, nil
 }
-func (n *Netplane) websocket(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request, response *http.Response, flowID string, capture *websocketCapture) error {
+func (n *Netplane) websocket(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request, response *http.Response, flowID string, capture *websocketCapture, delivered func()) (bool, error) {
 	up, ok := response.Body.(io.ReadWriteCloser)
 	if !ok {
-		return errors.New("upgrade transport missing")
+		return false, errors.New("upgrade transport missing")
 	}
 	h, ok := w.(http.Hijacker)
 	if !ok {
-		return errors.New("upgrade unavailable")
+		return false, errors.New("upgrade unavailable")
 	}
 	down, rw, e := h.Hijack()
 	if e != nil {
-		return e
+		return false, e
 	}
 	defer down.Close()
 	defer up.Close()
 	c.upgraded.Store(true)
-	fmt.Fprintf(rw, "HTTP/1.1 101 Switching Protocols\r\n")
-	for k, vs := range response.Header {
-		for _, v := range vs {
-			fmt.Fprintf(rw, "%s: %s\r\n", k, v)
-		}
+	if _, e = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\n"); e != nil {
+		return false, e
 	}
-	rw.WriteString("\r\n")
+	if e = response.Header.Write(rw); e != nil {
+		return false, e
+	}
+	if _, e = rw.WriteString("\r\n"); e != nil {
+		return false, e
+	}
 	if e = rw.Flush(); e != nil {
-		return e
+		return false, e
 	}
+	delivered()
 	done := make(chan error, 2)
 	go func() { done <- n.pumpWS(l, flowID, "request", up, rw.Reader, capture) }()
 	go func() { done <- n.pumpWS(l, flowID, "response", down, up, capture) }()
-	e = <-done
+	finished := 0
+	select {
+	case e = <-done:
+		finished++
+	case <-r.Context().Done():
+		e = r.Context().Err()
+	case <-c.binding.ctx.Done():
+		e = c.binding.ctx.Err()
+	}
+	complete := false
+	if e == nil {
+		// A received close frame must be forwarded before waiting for the
+		// opposite peer's close; closing immediately would lose its receipt.
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case e = <-done:
+			finished++
+			complete = e == nil && r.Context().Err() == nil && c.binding.ctx.Err() == nil
+		case <-timer.C:
+			e = errors.New("WEBSOCKET_CLOSE_UNCONFIRMED")
+		case <-r.Context().Done():
+			e = r.Context().Err()
+		case <-c.binding.ctx.Done():
+			e = c.binding.ctx.Err()
+		}
+		timer.Stop()
+	}
 	down.Close()
 	up.Close()
-	<-done
-	return e
+	// Closing the two transport connections unblocks both pump readers. Their
+	// terminal receipts are required before capture buffers can be released.
+	for finished < 2 {
+		<-done
+		finished++
+	}
+	return complete, e
 }
 func (n *Netplane) pumpWS(l *listener, flowID, direction string, w io.Writer, r io.Reader, capture *websocketCapture) error {
 	seq := 0
@@ -832,9 +612,6 @@ func (n *Netplane) pumpWS(l *listener, flowID, direction string, w io.Writer, r 
 				}
 			}
 		}
-		if length > 32<<20 {
-			return errors.New("websocket frame exceeds capture budget")
-		}
 		key := []byte{}
 		if header[1]&128 != 0 {
 			key = make([]byte, 4)
@@ -845,24 +622,34 @@ func (n *Netplane) pumpWS(l *listener, flowID, direction string, w io.Writer, r 
 		if _, e := w.Write(append(append(header, extra...), key...)); e != nil {
 			return e
 		}
-		payload := make([]byte, length)
-		if _, e := io.ReadFull(r, payload); e != nil {
-			return e
-		}
-		if _, e := w.Write(payload); e != nil {
-			return e
+		payload := capture.beginFrame(length)
+		chunk := make([]byte, 32<<10)
+		for offset := uint64(0); offset < length; {
+			size := min(uint64(len(chunk)), length-offset)
+			part := chunk[:int(size)]
+			if _, err := io.ReadFull(r, part); err != nil {
+				return err
+			}
+			if count, err := w.Write(part); err != nil {
+				return err
+			} else if count != len(part) {
+				return io.ErrShortWrite
+			}
+			if payload != nil {
+				if len(key) == 4 {
+					for i := range part {
+						part[i] ^= key[(offset+uint64(i))%4]
+					}
+				}
+				// Capacity was reserved before the frame; this append cannot grow.
+				payload.data = append(payload.data, part...)
+			}
+			offset += size
 		}
 		seq++
-		evidencePayload := append([]byte(nil), payload...)
-		if len(key) == 4 {
-			for i := range evidencePayload {
-				evidencePayload[i] ^= key[i%4]
-			}
-		}
-		capture.add(websocketFrame{Direction: direction, Seq: seq, Opcode: header[0] & 15, Masked: len(key) == 4}, evidencePayload)
-		if e := n.DB.Append(context.Background(), l.session.WorkspaceID, "network.websocket_frame", flowID, map[string]any{"direction": direction, "seq": seq, "opcode": header[0] & 15, "length": strconv.FormatUint(length, 10), "payloadRetained": true}); e != nil {
-			return e
-		}
+		frame := websocketFrame{Direction: direction, Seq: seq, Opcode: header[0] & 15, Fin: header[0]&128 != 0, RSV1: header[0]&64 != 0, RSV2: header[0]&32 != 0, RSV3: header[0]&16 != 0, Masked: len(key) == 4}
+		capture.add(frame, payload)
+
 		if header[0]&15 == 8 {
 			return nil
 		}
@@ -901,7 +688,7 @@ func (n *Netplane) persistFlow(workspace string, flow contracts.Flow) error {
 	}
 	// Do not retain request metadata under an unknown policy. Keep a literal gap
 	// fact so network checks cannot mistake a dropped capture for a clean run.
-	gap := contracts.Flow{FlowID: flow.FlowID, BindingID: flow.BindingID, DeviceID: flow.DeviceID, Method: flow.Method, URL: "", SourceLevel: flow.SourceLevel, At: flow.At, Protocol: flow.Protocol, MockSetID: flow.MockSetID, MockRevision: flow.MockRevision, Incomplete: true, Error: "workspace_privacy_unavailable_or_changed"}
+	gap := contracts.Flow{FlowID: flow.FlowID, SessionID: flow.SessionID, Generation: flow.Generation, StreamEvidenceRefs: flow.StreamEvidenceRefs, StreamChunkCount: flow.StreamChunkCount, BindingID: flow.BindingID, DeviceID: flow.DeviceID, Method: flow.Method, URL: "", SourceLevel: flow.SourceLevel, At: flow.At, Protocol: flow.Protocol, MockSetID: flow.MockSetID, MockRevision: flow.MockRevision, Lifecycle: flow.Lifecycle, Incomplete: true, Error: "workspace_privacy_unavailable_or_changed"}
 	if saveErr := n.DB.Put(ctx, "flow", gap.FlowID, workspace, gap); saveErr != nil {
 		return saveErr
 	}

@@ -2,84 +2,12 @@ package harmony
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/x509"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"regexp"
 	"strconv"
 	"strings"
-	"time"
 )
-
-func publicProbeKey(output, preparation string) (string, error) {
-	pattern := regexp.MustCompile(`VILOX_PUBLIC ` + regexp.QuoteMeta(preparation) + ` (\{[^\r\n]+\})`)
-	matches := pattern.FindAllStringSubmatch(output, -1)
-	if len(matches) != 1 || strings.Contains(output, "VILOX_FAILED") {
-		return "", errors.New("HARMONY_DEBUG_PUBLIC_KEY_UNCONFIRMED")
-	}
-	var public struct {
-		InstallationKey string `json:"installationKey"`
-	}
-	if err := json.Unmarshal([]byte(matches[0][1]), &public); err != nil {
-		return "", errors.New("HARMONY_DEBUG_PUBLIC_KEY_INVALID")
-	}
-	der, err := base64.StdEncoding.DecodeString(public.InstallationKey)
-	if err != nil {
-		return "", errors.New("HARMONY_DEBUG_PUBLIC_KEY_INVALID")
-	}
-	key, err := x509.ParsePKIXPublicKey(der)
-	ecc, ok := key.(*ecdsa.PublicKey)
-	if err != nil || !ok || ecc.Curve != elliptic.P256() {
-		return "", errors.New("HARMONY_DEBUG_PUBLIC_KEY_ALGORITHM")
-	}
-	return public.InstallationKey, nil
-}
-
-func (p *Provider) prepareInstallationKey(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
-	args := []string{"aa", "test", "-b", "dev.vilox.mobile", "-m", "entry_test", "-s", "unittest", "OpenHarmonyTestRunner", "-s", "vilox_action", "keys", "-s", "vilox_preparation", r.PreparationID, "-w", "20"}
-	words := make([]string, len(args))
-	for i, arg := range args {
-		words[i] = word(arg)
-	}
-	out, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", providers.DebugTarget(r.BaseDevice), "shell", strings.Join(words, " ")}, Timeout: 25 * time.Second})
-	if err != nil {
-		// A timeout does not end a device-side test. The predeclared probe
-		// resource remains pending until explicit owned cleanup is confirmed.
-		return providers.PreparationResult{}, errors.New("HARMONY_KEY_PROBE_COMPLETION_UNCONFIRMED")
-	}
-	key, err := publicProbeKey(string(out), r.PreparationID)
-	result := providers.PreparationResult{Binding: map[string]any{"keyProbeDiagnostics": probeDiagnostics(string(out), r.PreparationID)}}
-	if err != nil {
-		return result, err
-	}
-	result.Binding["installationKey"] = key
-	proof, err := p.closeOwnedNativeProcess(ctx, r)
-	if err != nil {
-		return result, err
-	}
-	result.Resources = providers.FinishedResources(r, index, proof, false)
-	return result, nil
-}
-
-func probeDiagnostics(output, preparation string) []string {
-	// Retain only fixed stage names and numeric SDK error codes. Bootstrap
-	// values, filesystem paths, tool output and arbitrary messages are excluded.
-	stage := regexp.MustCompile(`VILOX_STAGE ` + regexp.QuoteMeta(preparation) + ` (module_context|installation|key_lock|key_generate|key_persist|bootstrap|schema|tls_listen|serving)(?:\r?\n|$)`)
-	result := []string{}
-	for _, match := range stage.FindAllStringSubmatch(output, 32) {
-		result = append(result, match[1])
-	}
-	failure := regexp.MustCompile(`VILOX_FAILED stage=(arguments|module_context|installation|key_lock|key_generate|key_persist|bootstrap|schema|tls_listen|serving) code=([0-9]+|unknown)(?:\r?\n|$)`)
-	if match := failure.FindStringSubmatch(output); len(match) == 3 {
-		result = append(result, "failed:"+match[1]+":"+match[2])
-	}
-	return result
-}
 
 // This bundle is installed by this exact preparation and is a dedicated signed
 // runner. No target App, global UiTest daemon, or unrelated process is stopped.

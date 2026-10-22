@@ -1,0 +1,212 @@
+package netplane
+
+import (
+	"context"
+	"dev.vilox/engine/internal/contracts"
+	"io"
+	"mime"
+	"net/http"
+	"net/http/httptrace"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+func exchangeHeaders(headers http.Header) map[string][]string {
+	result := map[string][]string{}
+	for key, values := range headers {
+		if strings.EqualFold(key, "Proxy-Authorization") || strings.EqualFold(key, "X-VILOX-Attempt") {
+			continue
+		}
+		result[key] = append([]string{}, values...)
+	}
+	return result
+}
+func requestMetadata(request *http.Request) contracts.NetworkRequestMetadata {
+	return contracts.NetworkRequestMetadata{Method: request.Method, URL: request.URL.String(), Host: request.Host, Protocol: request.Proto, Headers: exchangeHeaders(request.Header), Trailers: exchangeHeaders(request.Trailer), ContentLength: strconv.FormatInt(request.ContentLength, 10), TransferEncoding: append([]string{}, request.TransferEncoding...)}
+}
+
+// Classification uses an ASCII MIME token with HTTP optional whitespace;
+// rule validation separately checks parameters. gRPC-Web has different framing.
+func grpcMediaType(contentType string) bool {
+	media, _, _ := strings.Cut(contentType, ";")
+	media = strings.Trim(media, " \t")
+	for i := range len(media) {
+		if media[i] <= 0x20 || media[i] >= 0x7f {
+			return false
+		}
+	}
+	name, _, err := mime.ParseMediaType(media)
+	return err == nil && (name == "application/grpc" || strings.HasPrefix(name, "application/grpc+"))
+}
+
+func responseMetadata(response *http.Response) contracts.NetworkResponseMetadata {
+	metadata := contracts.NetworkResponseMetadata{Status: int64(response.StatusCode), Headers: exchangeHeaders(response.Header), Trailers: exchangeHeaders(response.Trailer), ContentLength: strconv.FormatInt(response.ContentLength, 10), TransferEncoding: append([]string{}, response.TransferEncoding...), Protocol: response.Proto, StatusText: response.Status}
+	if grpcMediaType(response.Header.Get("Content-Type")) {
+		method := ""
+		if response.Request != nil {
+			method = response.Request.Method
+		}
+		shape := grpcTrailersOnly(response, method)
+		metadata.GrpcTrailersOnly = &shape
+	}
+	return metadata
+}
+func exchangeBound(exchange contracts.NetworkExchange) int {
+	stringsBound := func(values ...string) int {
+		size := 0
+		for _, value := range values {
+			size += len(value)*6 + 2
+		}
+		return size
+	}
+	headersBound := func(headers map[string][]string) int {
+		size := 0
+		for key, values := range headers {
+			size += len(key)*6 + 8
+			for _, value := range values {
+				size += len(value)*6 + 4
+			}
+		}
+		return size
+	}
+	requestBound := func(request contracts.NetworkRequestMetadata) int {
+		return stringsBound(request.Method, request.URL, request.Host, request.Protocol, request.ContentLength) + headersBound(request.Headers) + headersBound(request.Trailers) + len(request.TransferEncoding)*64
+	}
+	responseBound := func(response contracts.NetworkResponseMetadata) int {
+		return stringsBound(response.Protocol, response.StatusText, response.ContentLength) + headersBound(response.Headers) + headersBound(response.Trailers) + len(response.TransferEncoding)*64
+	}
+	return 2048 + requestBound(exchange.Request) + requestBound(exchange.ForwardedRequest) + responseBound(exchange.Response) + responseBound(exchange.DeliveredResponse)
+}
+
+// WroteRequest is a distinct producer receipt: RoundTrip may return the response
+// while the transport's body writer is still active. Each connection attempt is
+// accounted independently, including retries that the HTTP transport itself owns.
+type outgoingTrace struct {
+	mu                            sync.Mutex
+	binding                       *runtimeBinding
+	headers, trailers             http.Header
+	headersDone                   bool
+	active                        int
+	returned, closed, writeFailed bool
+	done                          chan struct{}
+}
+
+func newOutgoingTrace(binding *runtimeBinding) *outgoingTrace {
+	binding.Active.Add(1)
+	return &outgoingTrace{binding: binding, headers: http.Header{}, trailers: http.Header{}, done: make(chan struct{})}
+}
+func (trace *outgoingTrace) completeLocked() {
+	if trace.returned && trace.active == 0 && !trace.closed {
+		trace.closed = true
+		close(trace.done)
+	}
+}
+func (trace *outgoingTrace) context(ctx context.Context) context.Context {
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) {
+			trace.mu.Lock()
+			defer trace.mu.Unlock()
+			trace.active++
+			trace.binding.Active.Add(1)
+			trace.headers = http.Header{}
+			trace.trailers = http.Header{}
+			trace.headersDone = false
+		},
+		WroteHeaderField: func(key string, values []string) {
+			trace.mu.Lock()
+			defer trace.mu.Unlock()
+			headers := trace.headers
+			if trace.headersDone {
+				headers = trace.trailers
+			}
+			for _, value := range values {
+				headers.Add(key, value)
+			}
+		},
+		WroteHeaders: func() { trace.mu.Lock(); trace.headersDone = true; trace.mu.Unlock() },
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			trace.mu.Lock()
+			defer trace.mu.Unlock()
+			if trace.active > 0 {
+				trace.active--
+				trace.binding.Active.Add(-1)
+			}
+			trace.writeFailed = trace.writeFailed || info.Err != nil
+			trace.completeLocked()
+		},
+	})
+}
+func (trace *outgoingTrace) returnedFromTransport() {
+	trace.mu.Lock()
+	defer trace.mu.Unlock()
+	trace.returned = true
+	trace.binding.Active.Add(-1)
+	trace.completeLocked()
+}
+func (trace *outgoingTrace) wait() bool {
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-trace.done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+func (trace *outgoingTrace) snapshot(request *http.Request) (contracts.NetworkRequestMetadata, bool, bool) {
+	trace.mu.Lock()
+	defer trace.mu.Unlock()
+	if !trace.headersDone {
+		return contracts.NetworkRequestMetadata{}, false, false
+	}
+	headers := http.Header(exchangeHeaders(trace.headers))
+	protocol := "HTTP/1.1"
+	if headers.Get(":method") != "" {
+		protocol = "HTTP/2.0"
+	}
+	method := request.Method
+	if value := headers.Get(":method"); value != "" {
+		method = value
+	}
+	host := request.Host
+	if value := headers.Get(":authority"); value != "" {
+		host = value
+	} else if value := headers.Get("Host"); value != "" {
+		host = value
+	}
+	url := request.URL.Scheme + "://" + request.URL.Host + request.URL.RequestURI()
+	for _, key := range []string{":method", ":path", ":scheme", ":authority"} {
+		headers.Del(key)
+	}
+	metadata := contracts.NetworkRequestMetadata{Method: method, URL: url, Host: host, Protocol: protocol, Headers: headers, Trailers: exchangeHeaders(trace.trailers), ContentLength: headers.Get("Content-Length")}
+	if value := headers.Get("Transfer-Encoding"); value != "" {
+		metadata.TransferEncoding = strings.Split(value, ",")
+	}
+	return metadata, true, trace.closed && !trace.writeFailed
+}
+
+type streamWriter struct {
+	writer http.ResponseWriter
+	ctx    context.Context
+	flush  bool
+}
+
+func (writer streamWriter) Write(data []byte) (int, error) {
+	if err := writer.ctx.Err(); err != nil {
+		return 0, err
+	}
+	n, err := writer.writer.Write(data)
+	if err == nil && n > 0 && writer.flush {
+		err = http.NewResponseController(writer.writer).Flush()
+	}
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+	return n, err
+}
+func streamingResponse(response *http.Response) bool {
+	contentType := response.Header.Get("Content-Type")
+	return response.ContentLength < 0 || grpcMediaType(contentType) || strings.HasPrefix(strings.ToLower(contentType), "text/event-stream")
+}

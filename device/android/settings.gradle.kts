@@ -3,4 +3,4 @@ dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_P
 rootProject.name = "vilox-device"
 include(":app")
 
-include(":fixture")
+include(":demo")

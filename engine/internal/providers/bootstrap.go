@@ -2,23 +2,13 @@ package providers
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"dev.vilox/engine/internal/contracts"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"io"
-	"math/big"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 )
@@ -35,151 +25,21 @@ type NativeBootstrap struct {
 	ControllerBinding string   `json:"controllerBinding"`
 	Port              int      `json:"port"`
 	ListenHost        string   `json:"listenHost"`
-	CAPEM             string   `json:"caPEM"`
-	ServerPKCS12      string   `json:"serverPKCS12"`
-	Password          string   `json:"password"`
-	ServerCertPEM     string   `json:"serverCertPEM"`
-	ServerKeyPEM      string   `json:"serverKeyPEM"`
 	AllowedApps       []string `json:"allowedApps"`
-	InstallationKey   string   `json:"installationKey,omitempty"`
-}
-type ClientBundle struct {
-	CA          string `json:"ca"`
-	Certificate string `json:"certificate"`
-	PrivateKey  string `json:"privateKey"`
-	ServerName  string `json:"serverName"`
 }
 
 func randomID() string {
 	b := make([]byte, 16)
-	if _, e := rand.Read(b); e != nil {
-		panic(e)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
 	}
 	return hex.EncodeToString(b)
 }
-func serial() (*big.Int, error) { return rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128)) }
-func privatePEM(key *ecdsa.PrivateKey) (string, error) {
-	b, e := x509.MarshalPKCS8PrivateKey(key)
-	if e != nil {
-		return "", e
-	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: b})), nil
-}
-func GenerateBootstrap(ctx context.Context, root, device, listen string, port int, apps []string) (NativeBootstrap, ClientBundle, error) {
-	return generateBootstrap(ctx, root, device, listen, port, apps, nil)
-}
-func GeneratePublicBootstrap(ctx context.Context, root, device, listen string, port int, apps []string, publicDER []byte) (NativeBootstrap, ClientBundle, error) {
-	return generateBootstrap(ctx, root, device, listen, port, apps, publicDER)
-}
-func generateBootstrap(ctx context.Context, root, device, listen string, port int, apps []string, publicDER []byte) (NativeBootstrap, ClientBundle, error) {
-	var b NativeBootstrap
-	var c ClientBundle
-	caKey, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if e != nil {
-		return b, c, e
-	}
-	s, e := serial()
-	if e != nil {
-		return b, c, e
-	}
-	now := time.Now()
-	caTemplate := &x509.Certificate{SerialNumber: s, Subject: pkix.Name{CommonName: "Vilox native channel " + device}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(1, 0, 0), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	caDER, e := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
-	if e != nil {
-		return b, c, e
-	}
-	ca, e := x509.ParseCertificate(caDER)
-	if e != nil {
-		return b, c, e
-	}
-	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}))
-	serverName := "vilox-" + strings.ReplaceAll(device, "_", "-") + ".local"
-	var serverKey *ecdsa.PrivateKey
-	var serverPublic any
-	if publicDER == nil {
-		serverKey, e = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		if e != nil {
-			return b, c, e
-		}
-		serverPublic = &serverKey.PublicKey
-	} else {
-		parsed, err := x509.ParsePKIXPublicKey(publicDER)
-		if err != nil {
-			return b, c, err
-		}
-		key, ok := parsed.(*ecdsa.PublicKey)
-		if !ok || key.Curve != elliptic.P256() {
-			return b, c, errors.New("unsupported native installation key")
-		}
-		serverPublic = key
-	}
 
-	ss, e := serial()
-	if e != nil {
-		return b, c, e
-	}
-	serverTemplate := &x509.Certificate{SerialNumber: ss, Subject: pkix.Name{CommonName: serverName}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(0, 1, 0), DNSNames: []string{serverName}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	serverDER, e := x509.CreateCertificate(rand.Reader, serverTemplate, ca, serverPublic, caKey)
-	if e != nil {
-		return b, c, e
-	}
-	serverPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverDER}))
-	serverPrivate := ""
-	if serverKey != nil {
-		serverPrivate, e = privatePEM(serverKey)
-		if e != nil {
-			return b, c, e
-		}
-	}
-
-	clientKey, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if e != nil {
-		return b, c, e
-	}
-	cs, e := serial()
-	if e != nil {
-		return b, c, e
-	}
-	clientTemplate := &x509.Certificate{SerialNumber: cs, Subject: pkix.Name{CommonName: "controller " + device}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(0, 1, 0), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
-	clientDER, e := x509.CreateCertificate(rand.Reader, clientTemplate, ca, &clientKey.PublicKey, caKey)
-	if e != nil {
-		return b, c, e
-	}
-	clientPrivate, e := privatePEM(clientKey)
-	if e != nil {
-		return b, c, e
-	}
-	if serverKey == nil {
-		c = ClientBundle{CA: caPEM, Certificate: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: clientDER})), PrivateKey: clientPrivate, ServerName: serverName}
-		b = NativeBootstrap{DeviceID: device, ControllerBinding: randomID(), Port: port, ListenHost: listen, CAPEM: caPEM, ServerCertPEM: serverPEM, AllowedApps: apps, InstallationKey: base64.StdEncoding.EncodeToString(publicDER)}
-		return b, c, nil
-	}
-	if e = os.MkdirAll(root, 0700); e != nil {
-		return b, c, e
-	}
-	dir, e := os.MkdirTemp(root, "bootstrap-")
-	if e != nil {
-		return b, c, e
-	}
-	defer os.RemoveAll(dir)
-	keyFile, certFile, p12 := filepath.Join(dir, "key.pem"), filepath.Join(dir, "cert.pem"), filepath.Join(dir, "identity.p12")
-	if e = os.WriteFile(keyFile, []byte(serverPrivate), 0600); e != nil {
-		return b, c, e
-	}
-	if e = os.WriteFile(certFile, []byte(serverPEM+caPEM), 0600); e != nil {
-		return b, c, e
-	}
-	password := randomID()
-	if _, e = Run(ctx, Command{Tool: "openssl", Args: []string{"pkcs12", "-export", "-inkey", keyFile, "-in", certFile, "-out", p12, "-passout", "stdin"}, Stdin: []byte(password + "\n")}); e != nil {
-		return b, c, e
-	}
-	p12Bytes, e := os.ReadFile(p12)
-	if e != nil {
-		return b, c, e
-	}
-	c = ClientBundle{CA: caPEM, Certificate: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: clientDER})), PrivateKey: clientPrivate, ServerName: serverName}
-	b = NativeBootstrap{DeviceID: device, ControllerBinding: randomID(), Port: port, ListenHost: listen, CAPEM: caPEM, ServerPKCS12: base64.StdEncoding.EncodeToString(p12Bytes), Password: password, ServerCertPEM: serverPEM, ServerKeyPEM: serverPrivate, AllowedApps: apps}
-	return b, c, nil
+// NewBootstrap configures one native executor over its platform debug carrier.
+// ControllerBinding identifies the journal owner; it is not a credential.
+func NewBootstrap(device, listen string, port int, apps []string) NativeBootstrap {
+	return NativeBootstrap{DeviceID: device, ControllerBinding: randomID(), Port: port, ListenHost: listen, AllowedApps: apps}
 }
 
 type managedChild struct {
@@ -237,13 +97,25 @@ func (m *ManagedProcesses) StopAndWait(ctx context.Context, key string) error {
 		return nil
 	}
 	_ = child.Command.Process.Signal(os.Interrupt)
+	grace := time.NewTimer(5 * time.Second)
+	defer grace.Stop()
 	select {
 	case <-child.Done:
 		return nil
 	case <-ctx.Done():
-		_ = child.Command.Process.Kill()
-		<-child.Done
-		return ctx.Err()
+	case <-grace.C:
+	}
+	// The exact retained host child may ignore SIGINT (for example while
+	// Xcode gathers diagnostics). Bound shutdown without inferring that any
+	// separate native executor stopped along with this launcher.
+	_ = child.Command.Process.Kill()
+	reaped := time.NewTimer(2 * time.Second)
+	defer reaped.Stop()
+	select {
+	case <-child.Done:
+		return nil
+	case <-reaped.C:
+		return errors.New("OWNED_LAUNCHER_TERMINATION_UNCONFIRMED")
 	}
 }
 
@@ -270,11 +142,4 @@ func RuntimeCapabilities(platform string, native map[string]contracts.Capability
 		out[op] = contracts.Capability{Operation: op, Status: "available", Basis: "official platform adapter is prepared; each dispatch must return its own matching completion receipt", CertaintyMode: "verified_tool_receipt", ProtocolVersion: contracts.ProtocolVersion, ProbedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	}
 	return out
-}
-func PersistClientBundle(r *AgentRegistry, device string, c ClientBundle) error {
-	b, e := json.Marshal(c)
-	if e != nil {
-		return e
-	}
-	return r.Keys.Set("native/"+device, b)
 }

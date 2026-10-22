@@ -1,0 +1,50 @@
+{
+  "referenceDefinitionHash": "fe80265e2fb3f4ccef5a0f283e1b814fdfeae82c9e518d5a192a2487a8a38745",
+  "referenceCollectionPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/verification/native-repair-20261020/native-r13-collection.json",
+  "referenceCollectionSha256": "2d6b7c499b581576a0d44f821633f0820483f39f0e20cf499a8f89c87fc1b7ef",
+  "originalRequest": {
+    "entryPoints": [
+      "demo.vilox.ts"
+    ],
+    "config": {
+      "run": {
+        "install": {
+          "targets": [
+            {
+              "path": ".vilox/candidates/r13/demo.apk",
+              "platform": "android",
+              "runtimeKinds": [
+                "simulator"
+              ]
+            },
+            {
+              "path": ".vilox/candidates/r13/demo-simulator.ipa",
+              "platform": "ios",
+              "runtimeKinds": [
+                "simulator"
+              ]
+            },
+            {
+              "path": ".vilox/candidates/r13/demo.hap",
+              "platform": "harmony",
+              "runtimeKinds": [
+                "simulator"
+              ]
+            }
+          ],
+          "when": "once-per-run"
+        },
+        "retry": {
+          "max": 0
+        },
+        "timeouts": {
+          "actionability": "30s",
+          "inputSettle": "20s",
+          "lifecycleSettle": "3m",
+          "test": "3m"
+        }
+      }
+    }
+  },
+  "change": "Only install target artifact paths r13 to r14. Original entry point, timeouts, retry and all assertions retained."
+}

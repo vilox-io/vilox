@@ -6,16 +6,26 @@ import (
 	"errors"
 )
 
-func (a *Authority) Reattach(ctx context.Context, workspace, device string) (contracts.Device, error) {
-	d, e := a.Device(ctx, device)
+func (a *Authority) Reattach(ctx context.Context, workspace string, expected contracts.Device) (contracts.Device, error) {
+	lock := a.lane(expected.DeviceID)
+	lock.Lock()
+	d, e := a.Device(ctx, expected.DeviceID)
 	if e != nil {
+		lock.Unlock()
 		return d, e
 	}
-	if e = a.preparationBindingReady(ctx, d); e != nil {
+	if !sameRecoveryGeneration(expected, d) {
+		lock.Unlock()
+		return expected, errors.New("NATIVE_OWNER_CHANGED")
+	}
+	source, e := a.completedPreparationBinding(ctx, d)
+	if e != nil {
+		lock.Unlock()
 		return d, e
 	}
 	if d.HoldID != "" {
 		if _, e = a.Hold(ctx, d.HoldID, workspace); e != nil {
+			lock.Unlock()
 			return d, e
 		}
 	}
@@ -23,40 +33,38 @@ func (a *Authority) Reattach(ctx context.Context, workspace, device string) (con
 		Reattach(context.Context, contracts.Device, map[string]any) (contracts.Device, error)
 	})
 	if !ok {
+		lock.Unlock()
 		return d, errors.New("NATIVE_REATTACH_UNSUPPORTED")
 	}
-	var binding map[string]any
-	if _, e = a.Store.Get(ctx, "native_binding", device, &binding); e != nil {
-		return d, e
-	}
-	attached, e := provider.Reattach(ctx, d, binding)
+	lock.Unlock()
+	attached, e := provider.Reattach(ctx, d, source.BindingProof)
 	if e != nil {
 		return d, e
 	}
-	lock := a.lane(device)
 	lock.Lock()
 
-	current, e := a.Device(ctx, device)
+	current, e := a.Device(ctx, d.DeviceID)
 	if e != nil {
 		lock.Unlock()
 		return current, e
 	}
-	if !sameControlIdentity(d, current) || current.ProviderInstance != attached.ProviderInstance || current.ControllerBinding != attached.ControllerBinding {
+	if !sameRecoveryGeneration(d, current) || !sameRecoveryGeneration(d, attached) {
 		lock.Unlock()
 		return current, errors.New("NATIVE_OWNER_CHANGED")
 	}
+	if _, e = a.completedPreparationBinding(ctx, current); e != nil {
+		lock.Unlock()
+		return current, e
+	}
+	if current.Readiness == nil {
+		current.Readiness = map[string]contracts.Readiness{}
+	}
 	current.Readiness["program"] = attached.Readiness["program"]
 	current.Control = readyControl(current, "same executor reattached through its pinned native connection")
-	err := a.Store.Put(ctx, "device", device, "", current)
+	err := a.Store.Put(ctx, "device", d.DeviceID, "", current)
 	lock.Unlock()
 	if err != nil {
 		return current, err
-	}
-	if current.Fenced {
-		if err = a.Stop(ctx, workspace, device); err != nil {
-			return current, err
-		}
-		return a.Device(ctx, device)
 	}
 	return current, nil
 }

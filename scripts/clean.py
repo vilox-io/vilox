@@ -3,7 +3,7 @@
 from pathlib import Path
 import shutil
 ROOT=Path(__file__).resolve().parent.parent
-for relative in ['dist','worker/dist','desktop/dist','desktop/src-tauri/target','desktop/src-tauri/resources/runtime','device/android/app/build','device/android/fixture/build','device/android/build','device/harmony/entry/build','fixtures/harmony/entry/build']:
+for relative in ['dist','worker/dist','desktop/dist','desktop/src-tauri/target','desktop/src-tauri/resources/runtime','device/android/app/build','device/android/demo/build','device/android/build','device/harmony/entry/build','fixtures/harmony/entry/build']:
  path=ROOT/relative
  if not path.resolve().is_relative_to(ROOT):raise SystemExit('Refusing clean path outside build root')
  if path.is_dir():shutil.rmtree(path)

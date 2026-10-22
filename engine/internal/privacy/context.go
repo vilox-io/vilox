@@ -24,6 +24,7 @@ type Context struct {
 	allowed                        map[string][]string
 	forbiddenApps                  []string
 	sensitive, forbidden           []map[string]string
+	publicInputs                   []publicInputPolicy
 	headers                        map[string]bool
 	known                          map[string]string
 	secrets                        map[string][]byte
@@ -136,6 +137,13 @@ func parseWorkspace(w contracts.Workspace) (*Context, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	c.publicInputs = []publicInputPolicy{}
+	if value, declared := w.Privacy["publicInputs"]; declared {
+		c.publicInputs, err = publicInputsField(value, w)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	headers, err := stringsField(w.Privacy["sensitiveHeaders"])
 	if err != nil {
 		return nil, nil, err
@@ -164,7 +172,7 @@ func ValidateWorkspace(w contracts.Workspace) error {
 	}
 	for key := range w.Privacy {
 		switch key {
-		case "sensitiveSelectors", "forbiddenModelSelectors", "sensitiveHeaders", "rawRetentionDays", "redactedRetentionDays", "maxBytes":
+		case "sensitiveSelectors", "forbiddenModelSelectors", "sensitiveHeaders", "publicInputs", "rawRetentionDays", "redactedRetentionDays", "maxBytes":
 		default:
 			return errors.New("PRIVACY_POLICY_FIELD_UNKNOWN")
 		}
@@ -215,7 +223,7 @@ func (p *Privacy) ForWorkspace(w contracts.Workspace) (*Context, error) {
 	for value, replacement := range c.known {
 		knownHashes[Hash([]byte(value))] = replacement
 	}
-	policy, err := json.Marshal(map[string]any{"version": "workspace-privacy-v1", "workspace": c.workspace, "egress": c.egress, "apps": c.apps, "allowed": c.allowed, "forbiddenApps": c.forbiddenApps, "sensitive": c.sensitive, "forbidden": c.forbidden, "headers": c.headers, "secretRefs": refs, "known": knownHashes})
+	policy, err := json.Marshal(map[string]any{"version": "workspace-privacy-v1", "workspace": c.workspace, "egress": c.egress, "apps": c.apps, "allowed": c.allowed, "forbiddenApps": c.forbiddenApps, "sensitive": c.sensitive, "forbidden": c.forbidden, "publicInputs": c.publicInputs, "headers": c.headers, "secretRefs": refs, "known": knownHashes})
 	if err != nil {
 		return nil, err
 	}
@@ -249,15 +257,35 @@ func (c *Context) HasSecret(text string) bool {
 	return false
 }
 func (c *Context) redactString(text string) string {
-	keys := make([]string, 0, len(c.known))
-	for key := range c.known {
+	if len(c.known) == 0 {
+		return text
+	}
+	// A boundary may receive already-masked evidence. Only these exact
+	// reserved tokens are opaque; ordinary business words remain subject
+	// to the dictionary. A longer secret spanning a token still wins.
+	replacements := make(map[string]string, len(c.known)+2)
+	for key, value := range c.known {
+		replacements[key] = value
+	}
+	replacements["[redacted]"] = "[redacted]"
+	replacements["[masked]"] = "[masked]"
+	keys := make([]string, 0, len(replacements))
+	for key := range replacements {
 		keys = append(keys, key)
 	}
-	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
+	sort.Slice(keys, func(i, j int) bool {
+		if len(keys[i]) != len(keys[j]) {
+			return len(keys[i]) > len(keys[j])
+		}
+		return keys[i] < keys[j]
+	})
+	pairs := make([]string, 0, len(keys)*2)
 	for _, key := range keys {
-		text = strings.ReplaceAll(text, key, c.known[key])
+		pairs = append(pairs, key, replacements[key])
 	}
-	return text
+	// Replace scans the original input once. New placeholders never enter
+	// another dictionary pass and therefore cannot grow recursively.
+	return strings.NewReplacer(pairs...).Replace(text)
 }
 func (c *Context) RedactValue(value any) any {
 	if result, ok := c.protocolValue(value); ok {
@@ -494,6 +522,7 @@ func (c *Context) MaskCapture(first, second []contracts.UINode, image []byte, st
 		return nil, err
 	}
 	allowed := c.ModelAppAllowed(platform, app)
+	c.classifyPublicInputs(a, b, platform, app)
 	var mark func([]contracts.UINode)
 	mark = func(nodes []contracts.UINode) {
 		for i := range nodes {
@@ -503,14 +532,7 @@ func (c *Context) MaskCapture(first, second []contracts.UINode, image []byte, st
 					allowed = false
 				}
 			}
-			if c.HasSecret(n.Text) {
-				n.Sensitive = true
-			}
-			for _, s := range c.sensitive {
-				if matchNode(*n, s) {
-					n.Sensitive = true
-				}
-			}
+			n.Sensitive = c.sensitiveNode(*n)
 			mark(n.Children)
 		}
 	}
@@ -538,16 +560,6 @@ func (c *Context) MaskCapture(first, second []contracts.UINode, image []byte, st
 			masked = append([]byte{}, image...)
 		}
 	}
-	var sanitize func([]contracts.UINode)
-	sanitize = func(ns []contracts.UINode) {
-		for i := range ns {
-			if ns[i].Sensitive {
-				ns[i].Text = "[masked]"
-			}
-			sanitize(ns[i].Children)
-		}
-	}
-	sanitize(a)
 	tree, err := json.Marshal(c.RedactValue(a))
 	if err != nil {
 		return nil, err

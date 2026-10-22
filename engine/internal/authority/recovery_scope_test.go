@@ -3,7 +3,7 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/providers/fake"
+	"dev.vilox/engine/internal/testsupport/device"
 	"errors"
 	"testing"
 )
@@ -33,16 +33,16 @@ func TestAttemptCriticalBackendRetainsItsRunDeviceOwner(t *testing.T) {
 	if clear, err := a.ClosuresClearDevice(ctx, "run", "another-device"); err != nil || !clear {
 		t.Fatal("unrelated device was blocked", clear, err)
 	}
-	if err = a.Stop(ctx, "w", hold.DeviceID); err != nil {
+	if _, err = a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
-	if err = a.Reconcile(ctx, "w", hold.DeviceID); err == nil {
+	if err = a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err == nil {
 		t.Fatal("P-a bypassed related critical backend")
 	}
 }
 
 type delayedInputReply struct {
-	*fake.Provider
+	*testdevice.Provider
 	finished chan struct{}
 	reply    chan struct{}
 }
@@ -61,17 +61,17 @@ func TestLateLostReplyCannotUndoPaOrFenceTheNewOwner(t *testing.T) {
 	a, p, hold := setup(t)
 	ctx := context.Background()
 	delayed := &delayedInputReply{Provider: p, finished: make(chan struct{}), reply: make(chan struct{})}
-	a.providers["fake"] = delayed
+	a.providers["android"] = delayed
 	done := make(chan error, 1)
 	go func() {
 		_, err := a.Input(ctx, "w", hold.HoldID, "", "late", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
 		done <- err
 	}()
 	<-delayed.finished
-	if err := a.Stop(ctx, "w", hold.DeviceID); err != nil {
+	if _, err := a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Reconcile(ctx, "w", hold.DeviceID); err != nil {
+	if err := a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
 	next, err := a.Acquire(ctx, "w", hold.DeviceID, "new-owner", "manual")
@@ -99,10 +99,10 @@ func TestPaCannotInferNotSentFromAnotherNativeInstance(t *testing.T) {
 	if err := a.Store.Put(ctx, "input", old.InputID, "w", old); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Stop(ctx, "w", hold.DeviceID); err != nil {
+	if _, err := a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Reconcile(ctx, "w", hold.DeviceID); err == nil || err.Error() != "INPUT_INSTANCE_PROOF_MISMATCH" {
+	if err := a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err == nil || err.Error() != "INPUT_INSTANCE_PROOF_MISMATCH" {
 		t.Fatal("foreign journal absence was trusted", err)
 	}
 	old.ReleaseProofRef = "boot-release"
@@ -112,11 +112,30 @@ func TestPaCannotInferNotSentFromAnotherNativeInstance(t *testing.T) {
 	if err := a.Store.Put(ctx, "input", old.InputID, "w", old); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Reconcile(ctx, "w", hold.DeviceID); err != nil {
-		t.Fatal(err)
+	if err := a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err == nil || err.Error() != "INPUT_INSTANCE_PROOF_MISMATCH" {
+		t.Fatal("unverified boot claim was trusted", err)
 	}
 	var after contracts.NativeInput
 	if _, err := a.Store.Get(ctx, "input", "old", &after); err != nil || after.Settlement != "unknown_maybe_dispatched" || len(after.Reconciliations) != 0 {
+		t.Fatal("history rewritten by unverified P-b", after, err)
+	}
+}
+
+func TestPaPreservesGenuinelyBootReleasedHistoricalInput(t *testing.T) {
+	a, old, previous := bootOwnerSetup(t)
+	ctx := context.Background()
+	hold, err := a.Acquire(ctx, "w", previous.DeviceID, "new-owner", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, hold.DeviceID)); err != nil {
+		t.Fatal(err)
+	}
+	var after contracts.NativeInput
+	if _, err := a.Store.Get(ctx, "input", old.InputID, &after); err != nil || after.Settlement != old.Settlement || len(after.Reconciliations) != 0 {
 		t.Fatal("P-b history rewritten by later P-a", after, err)
 	}
 }

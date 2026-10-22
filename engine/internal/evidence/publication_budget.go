@@ -1,0 +1,162 @@
+package evidence
+
+import (
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
+	"encoding"
+	"encoding/json"
+	"errors"
+	"math"
+	"reflect"
+	"strings"
+)
+
+// Bound metadata before Store's serializer allocates it. The constructor is
+// trusted Go code, but its returned graph still cannot retain an unbounded
+// parent/event payload in a prepared queue. Bounds deliberately include JSON
+// escaping and object overhead; they are not a total-process heap limit.
+func stageMetadataBudget(docs []store.Doc, events []store.EventData) (int64, error) {
+	limit := int64(contracts.MaxWorkspaceEvidencePublishMemoryBytes)
+	var total int64
+	consume := func(size int64) error {
+		if size < 0 || size > limit-total {
+			return errors.New("EVIDENCE_STAGE_METADATA_BUDGET")
+		}
+		total += size
+		return nil
+	}
+	var walk func(reflect.Value, int) error
+	walk = func(value reflect.Value, depth int) error {
+		if depth > 128 {
+			return errors.New("EVIDENCE_STAGE_METADATA_DEPTH")
+		}
+		if !value.IsValid() {
+			return consume(4)
+		}
+		if value.Type() == reflect.TypeOf(json.RawMessage{}) {
+			if !value.IsNil() && !json.Valid(value.Bytes()) {
+				return errors.New("EVIDENCE_STAGE_INVALID_JSON")
+			}
+			return consume(int64(value.Len()) + 16)
+		}
+		if value.Kind() == reflect.Pointer && value.Type().Elem() == reflect.TypeOf(json.RawMessage{}) {
+			if value.IsNil() {
+				return consume(4)
+			}
+			return walk(value.Elem(), depth+1)
+		}
+		if value.Type() == reflect.TypeOf(json.Number("")) {
+			raw := value.String()
+			var parsed json.Number
+			if json.Unmarshal([]byte(raw), &parsed) != nil || parsed.String() != raw || raw == "" || !(raw[0] == '-' || raw[0] >= '0' && raw[0] <= '9') {
+				return errors.New("EVIDENCE_STAGE_INVALID_JSON_NUMBER")
+			}
+			return consume(int64(value.Len()) + 16)
+		}
+		if value.CanInterface() {
+			if _, ok := value.Interface().(json.Marshaler); ok {
+				return errors.New("EVIDENCE_STAGE_CUSTOM_SERIALIZER_REJECTED")
+			}
+			if _, ok := value.Interface().(encoding.TextMarshaler); ok {
+				return errors.New("EVIDENCE_STAGE_CUSTOM_SERIALIZER_REJECTED")
+			}
+		}
+		switch value.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if value.IsNil() {
+				return consume(4)
+			}
+			return walk(value.Elem(), depth+1)
+		case reflect.String:
+			return consume(int64(value.Len())*6 + 16)
+		case reflect.Bool:
+			return consume(8)
+		case reflect.Float32, reflect.Float64:
+			if math.IsNaN(value.Float()) || math.IsInf(value.Float(), 0) {
+				return errors.New("EVIDENCE_STAGE_NONFINITE_NUMBER")
+			}
+			return consume(32)
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return consume(32)
+		case reflect.Slice, reflect.Array:
+			if value.Kind() == reflect.Slice && value.IsNil() {
+				return consume(4)
+			}
+			if value.Type().Elem().Kind() == reflect.Uint8 {
+				return consume(int64(value.Len())*2 + 16)
+			}
+			if err := consume(16); err != nil {
+				return err
+			}
+			for i := 0; i < value.Len(); i++ {
+				if err := walk(value.Index(i), depth+1); err != nil {
+					return err
+				}
+			}
+			return nil
+		case reflect.Map:
+			if value.IsNil() {
+				return consume(4)
+			}
+			switch value.Type().Key().Kind() {
+			case reflect.String, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			default:
+				return errors.New("EVIDENCE_STAGE_MAP_KEY_REJECTED")
+			}
+			if err := consume(16); err != nil {
+				return err
+			}
+			iterator := value.MapRange()
+			for iterator.Next() {
+				if err := walk(iterator.Key(), depth+1); err != nil {
+					return err
+				}
+				if err := walk(iterator.Value(), depth+1); err != nil {
+					return err
+				}
+			}
+			return nil
+		case reflect.Struct:
+			if err := consume(16); err != nil {
+				return err
+			}
+			kind := value.Type()
+			for i := 0; i < kind.NumField(); i++ {
+				field := kind.Field(i)
+				name := strings.Split(field.Tag.Get("json"), ",")[0]
+				if field.PkgPath != "" || name == "-" {
+					continue
+				}
+				if name == "" {
+					name = field.Name
+				}
+				if err := consume(int64(len(name))*6 + 16); err != nil {
+					return err
+				}
+				if err := walk(value.Field(i), depth+1); err != nil {
+					return err
+				}
+			}
+			return nil
+		default:
+			return errors.New("EVIDENCE_STAGE_METADATA_TYPE_REJECTED")
+		}
+	}
+	for _, doc := range docs {
+		if err := consume(int64(len(doc.Kind)+len(doc.ID)+len(doc.Workspace))*6 + 128); err != nil {
+			return 0, err
+		}
+		if err := walk(reflect.ValueOf(doc.Value), 0); err != nil {
+			return 0, err
+		}
+	}
+	for _, event := range events {
+		if err := consume(int64(len(event.Kind)+len(event.Subject)+len(event.Workspace))*6 + 128); err != nil {
+			return 0, err
+		}
+		if err := walk(reflect.ValueOf(event.Data), 0); err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
+}

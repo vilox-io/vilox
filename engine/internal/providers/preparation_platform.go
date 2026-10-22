@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,22 +22,13 @@ func (p *PlatformProvider) PlanPreparation(ctx context.Context, r contracts.Prep
 	if r.Kind == "wireless" {
 		return p.planWireless(ctx, r)
 	}
-	if prep.Endpoint == "" || prep.CARef == "" {
-		return r, &PrepareError{Code: "EXPLICIT_NATIVE_BOOTSTRAP_REQUIRED", BeforeEffect: true}
-	}
-	r.Parameters["endpoint"] = prep.Endpoint
-	r.Parameters["clientBundleRef"] = prep.CARef
-	AddStep(&r, "native_connect", "native_transport")
-	return r, nil
+	return r, &PrepareError{Code: "PLATFORM_PREPARATION_REQUIRED", BeforeEffect: true}
 }
 func (p *PlatformProvider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (PreparationResult, error) {
 	if r.Kind == "wireless" {
 		return p.executeWireless(ctx, r, index)
 	}
-	if r.Steps[index].Kind != "native_connect" {
-		return PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
-	}
-	return p.ConnectPrepared(ctx, r, index, Parameter(r, "endpoint"), Parameter(r, "clientBundleRef"), "")
+	return PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
 }
 func PreparationDir(r *AgentRegistry, record contracts.PreparationRecord) string {
 	return filepath.Join(r.Root, "preparations", record.PreparationID)
@@ -68,34 +60,47 @@ func (p *PlatformProvider) SetupParameters(ctx context.Context, r *contracts.Pre
 		}
 	}
 	r.Parameters["allowedApps"] = allowed
-	r.Parameters["endpoint"] = prep.Endpoint
 	r.Parameters["teamId"] = prep.TeamID
-	r.BindingProof = map[string]any{"preparationId": r.PreparationID, "platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "studioInstance": r.StudioInstance, "clientBundleRef": Reference(*r), "processKey": ProcessKey(*r), "debugTarget": DebugTarget(r.BaseDevice), "artifact": artifact}
+	r.BindingProof = map[string]any{"preparationId": r.PreparationID, "platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "studioInstance": r.StudioInstance, "processKey": ProcessKey(*r), "debugTarget": DebugTarget(r.BaseDevice), "artifact": artifact}
 	return nil
 }
-func (p *PlatformProvider) SaveBootstrap(r contracts.PreparationRecord, b NativeBootstrap, c ClientBundle) error {
+func (p *PlatformProvider) SaveBootstrap(r contracts.PreparationRecord, b NativeBootstrap) error {
 	dir := PreparationDir(p.Registry, r)
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	// Scratch private files are inside the predeclared resource root, including on generation failure.
-	if err := PersistClientBundle(p.Registry, Reference(r), c); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(b)
 	if err != nil {
 		return err
 	}
-	return p.Registry.Keys.Set("bootstrap/"+Reference(r), raw)
+	return os.WriteFile(filepath.Join(dir, "connection.json"), raw, 0600)
 }
 func (p *PlatformProvider) LoadBootstrap(r contracts.PreparationRecord) (NativeBootstrap, []byte, error) {
 	var b NativeBootstrap
-	raw, err := p.Registry.Keys.Get("bootstrap/" + Reference(r))
+	raw, err := os.ReadFile(filepath.Join(PreparationDir(p.Registry, r), "connection.json"))
 	if err != nil {
 		return b, nil, err
 	}
 	err = json.Unmarshal(raw, &b)
 	return b, raw, err
+}
+
+// verifyNativeEndpoint binds every connection to an owned debug forward or the
+// exact paired CoreDevice tunnel, including reconnects after Engine restart.
+func (p *PlatformProvider) verifyNativeEndpoint(ctx context.Context, d contracts.Device, endpoint string) error {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return errors.New("NATIVE_DEBUG_CARRIER_ENDPOINT_REQUIRED")
+	}
+	if p.Name == "ios" && d.Kind == "physical" {
+		expected, err := IOSControlEndpoint(ctx, p.Tool, DebugTarget(d))
+		if err != nil || endpoint != expected {
+			return errors.New("IOS_DEVICE_ROUTE_MISMATCH")
+		}
+	} else if ip := net.ParseIP(u.Hostname()); ip == nil || !ip.IsLoopback() {
+		return errors.New("NATIVE_LOOPBACK_FORWARD_REQUIRED")
+	}
+	return nil
 }
 func FreePort() (int, error) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -109,16 +114,11 @@ func FreePort() (int, error) {
 	}
 	return port, err
 }
-func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.PreparationRecord, index int, endpoint, reference, controller string) (PreparationResult, error) {
-	raw, err := p.Registry.Keys.Get("native/" + reference)
-	if err != nil {
+func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.PreparationRecord, index int, endpoint, controller string) (PreparationResult, error) {
+	if err := p.verifyNativeEndpoint(ctx, r.BaseDevice, endpoint); err != nil {
 		return PreparationResult{}, err
 	}
-	var c ClientBundle
-	if err = json.Unmarshal(raw, &c); err != nil {
-		return PreparationResult{}, err
-	}
-	agent, err := NewAgent(endpoint, []byte(c.CA), []byte(c.Certificate), []byte(c.PrivateKey), c.ServerName)
+	agent, err := NewAgent(endpoint)
 	if err != nil {
 		return PreparationResult{}, err
 	}
@@ -139,7 +139,7 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 			break
 		}
 		if time.Now().After(deadline) {
-			return PreparationResult{}, errors.New("NATIVE_TLS_HELLO_UNCONFIRMED")
+			return PreparationResult{}, errors.New("NATIVE_HELLO_UNCONFIRMED")
 		}
 		select {
 		case <-ctx.Done():
@@ -148,13 +148,25 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		}
 	}
 	next := hello.Device
+	if p.Name == "ios" {
+		if err := VerifyIOSNativeRuntime(r.BaseDevice, next); err != nil {
+			return PreparationResult{}, err
+		}
+	}
 	if hello.ProtocolVersion != contracts.ProtocolVersion || hello.SchemaHash != contracts.SchemaHash || hello.SourceHash != contracts.NativeSourceHashes[p.Name] || next.DeviceID != r.DeviceID || next.ProviderInstance == "" || next.JournalInstanceID == "" || next.ControllerBinding == "" || controller != "" && next.ControllerBinding != controller {
 		return PreparationResult{}, errors.New("NATIVE_IDENTITY_MISMATCH")
 	}
 	if r.Kind == "wireless" && (next.ProviderInstance != r.BaseDevice.ProviderInstance || next.JournalInstanceID != r.BaseDevice.JournalInstanceID || next.ControllerBinding != r.BaseDevice.ControllerBinding) {
 		return PreparationResult{}, errors.New("WIRELESS_NATIVE_IDENTITY_CHANGED")
 	}
+	if p.Name == "ios" {
+		next.OSVersion = r.BaseDevice.OSVersion
+	}
 	next.Platform = p.Name
+	if p.Name != "ios" {
+		next.Kind = r.BaseDevice.Kind
+		next.Architectures = append([]string(nil), r.BaseDevice.Architectures...)
+	}
 	next.PlatformIdentityRef = r.BaseDevice.PlatformIdentityRef
 	next.DebugTarget = DebugTarget(r.BaseDevice)
 	next.Capabilities = RuntimeCapabilities(p.Name, hello.Device.Capabilities)
@@ -166,20 +178,20 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		}
 		next.Capabilities = r.BaseDevice.Capabilities
 	}
-	next.Readiness = map[string]contracts.Readiness{"debug": {Status: "ready", Basis: "explicit platform target and pinned native identity"}, "program": {Status: "ready", Basis: "pinned mutual TLS and matching protocol hello"}, "native": {Status: "ready", Basis: "native runtime capabilities reported; results assessed per operation"}, "proxy": {Status: "unknown", Basis: "independent traffic configuration"}}
+	next.Readiness = map[string]contracts.Readiness{"debug": {Status: "ready", Basis: "platform debug carrier and matching native identity"}, "program": {Status: "ready", Basis: "system debug carrier and matching protocol hello"}, "native": {Status: "ready", Basis: "native runtime capabilities reported; results assessed per operation"}, "proxy": {Status: "unknown", Basis: "independent traffic configuration"}}
 	var observation RawObservation
 	if err = agent.Call(ctx, "observe", map[string]any{"epoch": next.Epoch, "controllerBinding": next.ControllerBinding}, &observation); err != nil {
 		return PreparationResult{}, err
 	}
 	if err = ValidateObservation(observation, next); err != nil {
-		return PreparationResult{}, err
+		return PreparationResult{}, observationFailure(observationValidationFailed, err)
 	}
-	next.Capabilities["observe"] = contracts.Capability{Operation: "observe", Status: "available", Basis: "fresh native tree and screenshot over pinned TLS", ProtocolVersion: contracts.ProtocolVersion, CertaintyMode: "device_journal"}
+	next.Capabilities["observe"] = contracts.Capability{Operation: "observe", Status: "available", Basis: "fresh native tree and screenshot over the platform debug carrier", ProtocolVersion: contracts.ProtocolVersion, CertaintyMode: "device_journal"}
 	if err = p.Registry.Bind(next, agent); err != nil {
-		return PreparationResult{}, err
+		return PreparationResult{}, observationFailure(observationBindingFailed, err)
 	}
 	keep = true
-	return PreparationResult{Device: next, Binding: map[string]any{"endpoint": endpoint, "clientBundleRef": reference, "controllerBinding": next.ControllerBinding, "nativeIdentityVerified": true, "schemaHash": hello.SchemaHash, "sourceHash": hello.SourceHash}, Resources: FinishedResources(r, index, "pinned-native-hello:"+next.ProviderInstance, true)}, nil
+	return PreparationResult{Device: next, Binding: map[string]any{"endpoint": endpoint, "controllerBinding": next.ControllerBinding, "nativeIdentityVerified": true, "schemaHash": hello.SchemaHash, "sourceHash": hello.SourceHash}, Resources: FinishedResources(r, index, "native-hello:"+next.ProviderInstance, true)}, nil
 }
 func (p *PlatformProvider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
 	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
@@ -194,26 +206,20 @@ func (p *PlatformProvider) ClosePreparationResource(ctx context.Context, r contr
 		}
 		return "host-transport-closed:" + r.PreparationID, nil
 	case "private_material":
-		if err := p.Registry.Keys.Delete("native/" + Reference(r)); err != nil {
-			return "", err
-		}
-		if err := p.Registry.Keys.Delete("bootstrap/" + Reference(r)); err != nil {
-			return "", err
-		}
 		if err := os.RemoveAll(PreparationDir(p.Registry, r)); err != nil {
 			return "", err
 		}
 		return "private-material-deleted:" + r.PreparationID, nil
 	case "native_launcher":
 		if r.StudioInstance != p.Registry.InstanceID {
-			return "", errors.New("OLD_STUDIO_PRODUCER_INVENTORY_UNAVAILABLE")
+			return p.priorLauncherClosure(ctx, r)
 		}
 		if err := p.Registry.Processes.StopAndWait(ctx, ProcessKey(r)); err != nil {
 			return "", err
 		}
 		return "owned-launcher-closed:" + r.PreparationID, nil
 	case "native_forward":
-		return p.closePreparationForward(ctx, r)
+		return p.ClosePreparationForward(ctx, r, BindingInt(r, "forwardPort"), BindingString(r, "forwardTarget"))
 	case "wireless_connection":
 		address := Parameter(r, "address")
 		args := []string{"disconnect", address}
@@ -237,13 +243,13 @@ func (p *PlatformProvider) ClosePreparationResource(ctx context.Context, r contr
 		return "", errors.New("PREPARATION_CLOSURE_KIND_UNSUPPORTED")
 	}
 }
-func (p *PlatformProvider) closePreparationForward(ctx context.Context, r contracts.PreparationRecord) (string, error) {
-	port := BindingInt(r, "forwardPort")
+
+// ClosePreparationForward retires one exact recorded debug-carrier mapping.
+func (p *PlatformProvider) ClosePreparationForward(ctx context.Context, r contracts.PreparationRecord, port int, target string) (string, error) {
 	if port < 1024 || port > 65535 {
 		return "", errors.New("FORWARD_RECEIPT_REQUIRED")
 	}
 	local := "tcp:" + strconv.Itoa(port)
-	target := BindingString(r, "forwardTarget")
 	serial := BindingString(r, "debugTarget")
 	if serial == "" {
 		serial = DebugTarget(r.BaseDevice)
@@ -251,42 +257,87 @@ func (p *PlatformProvider) closePreparationForward(ctx context.Context, r contra
 	if target == "" {
 		return "", errors.New("FORWARD_OWNER_REQUIRED")
 	}
-	args := []string{"forward", "--list"}
+	listArgs := []string{"forward", "--list"}
 	if p.Name == "harmony" {
-		args = []string{"-t", serial, "fport", "ls"}
+		listArgs = []string{"-t", serial, "fport", "ls"}
 	}
-	raw, err := Run(ctx, Command{Tool: p.Tool, Args: args})
+	inventory := func() (bool, error) {
+		raw, err := Run(ctx, Command{Tool: p.Tool, Args: listArgs})
+		if err != nil {
+			return false, err
+		}
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		found := false
+		for _, line := range lines {
+			f := strings.Fields(line)
+			if len(f) == 0 {
+				continue
+			}
+			if p.Name == "harmony" && len(lines) == 1 && line == "[Empty]" {
+				continue
+			}
+			if p.Name == "android" {
+				if len(f) != 3 || !validForwardEndpoint(f[1]) || !validForwardEndpoint(f[2]) {
+					return false, errors.New("FORWARD_INVENTORY_UNCONFIRMED")
+				}
+				if f[1] == local {
+					if f[0] != serial || f[2] != target {
+						return false, errors.New("FORWARD_OWNERSHIP_CHANGED")
+					}
+					found = true
+				}
+			} else if p.Name == "harmony" {
+				if len(f) != 4 || !validForwardEndpoint(f[1]) || !validForwardEndpoint(f[2]) || (f[3] != "[Forward]" && f[3] != "[Reverse]") {
+					return false, errors.New("FORWARD_INVENTORY_UNCONFIRMED")
+				}
+				if f[1] == local {
+					if f[0] != serial || f[2] != target || f[3] != "[Forward]" {
+						return false, errors.New("FORWARD_OWNERSHIP_CHANGED")
+					}
+					found = true
+				}
+			} else {
+				return false, errors.New("FORWARD_PLATFORM_UNSUPPORTED")
+			}
+		}
+		return found, nil
+	}
+	found, err := inventory()
 	if err != nil {
 		return "", err
 	}
-	found := false
-	for _, line := range strings.Split(string(raw), "\n") {
-		f := strings.Fields(line)
-		if p.Name == "android" {
-			if len(f) == 3 && f[1] == local {
-				if f[0] != serial || f[2] != target {
-					return "", errors.New("FORWARD_OWNERSHIP_CHANGED")
-				}
-				found = true
-			}
-		}
-		if p.Name == "harmony" && strings.Contains(line, local) {
-			if len(f) < 3 || f[0] != serial || f[1] != local || f[2] != target {
-				return "", errors.New("FORWARD_OWNERSHIP_CHANGED")
-			}
-			found = true
-		}
-	}
 	if found {
-		args = []string{"-s", serial, "forward", "--remove", local}
+		args := []string{"-s", serial, "forward", "--remove", local}
 		if p.Name == "harmony" {
 			args = []string{"-t", serial, "fport", "rm", local, target}
 		}
 		if _, err = Run(ctx, Command{Tool: p.Tool, Args: args}); err != nil {
 			return "", err
 		}
+		remaining, checkErr := inventory()
+		if checkErr != nil {
+			return "", checkErr
+		}
+		if remaining {
+			return "", errors.New("FORWARD_CLOSURE_UNCONFIRMED")
+		}
 	}
 	return "owned-forward-absent:" + serial + ":" + local, nil
+}
+func validForwardEndpoint(value string) bool {
+	kind, address, ok := strings.Cut(value, ":")
+	if !ok || address == "" {
+		return false
+	}
+	switch kind {
+	case "tcp":
+		port, e := strconv.Atoi(address)
+		return e == nil && port > 0 && port <= 65535
+	case "localabstract", "localreserved", "localfilesystem", "dev", "dev-raw", "jdwp", "vsock", "acceptfd":
+		return true
+	default:
+		return false
+	}
 }
 func ArtifactHash(path string) (string, error) {
 	file, err := os.Open(path)

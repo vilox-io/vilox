@@ -19,12 +19,12 @@ type preparationCall struct {
 }
 
 func (a *Authority) Prepare(ctx context.Context, id string, p providers.Preparation) (providers.Prepared, error) {
-	record, err := a.runPreparation(ctx, id, p, "native", nil, false)
+	record, err := a.runPreparation(ctx, id, p, "native", nil, false, nil)
 	return providers.Prepared{Device: record.CandidateDevice, BindingProof: record.BindingProof, Resources: record.Resources}, err
 }
 
 // runPreparation is the sole setup writer. Adapters see immutable snapshots and never receive a save callback.
-func (a *Authority) runPreparation(ctx context.Context, id string, p providers.Preparation, kind string, parameters map[string]any, keepFenced bool) (contracts.PreparationRecord, error) {
+func (a *Authority) runPreparation(ctx context.Context, id string, p providers.Preparation, kind string, parameters map[string]any, keepFenced bool, expected *contracts.Device) (contracts.PreparationRecord, error) {
 	var zero contracts.PreparationRecord
 	if a.poisoned.Load() || a.Store.DispatchError() != nil {
 		return zero, errors.New("STUDIO_DURABILITY_UNAVAILABLE")
@@ -32,6 +32,9 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	d, err := a.Device(ctx, id)
 	if err != nil {
 		return zero, err
+	}
+	if kind == "wireless" && (expected == nil || !sameRecoveryGeneration(*expected, d)) {
+		return zero, errors.New("NATIVE_OWNER_CHANGED")
 	}
 	adapter := a.providers[d.Platform]
 	if adapter == nil {
@@ -46,6 +49,7 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 	}
 	record := contracts.PreparationRecord{PreparationID: store.ID("prepare"), WorkspaceID: p.WorkspaceID, DeviceID: id, Kind: kind, State: "preparing", BaseDevice: d, Parameters: parameters, Resources: []contracts.ResourceClosure{}, Steps: []contracts.PreparationStep{}, Dependencies: []string{}, StudioInstance: host, KeepFenced: keepFenced, CreatedAt: store.Now(), UpdatedAt: store.Now()}
 	if kind == "wireless" {
+		parameters["sourcePreparationId"] = expected.PreparationID
 		if binding, ok := parameters["binding"].(map[string]any); ok {
 			record.BindingProof = binding
 			delete(parameters, "binding")
@@ -71,6 +75,16 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		lock.Unlock()
 		return record, lifecycle.ErrState
 	}
+	if kind == "wireless" {
+		if !sameRecoveryGeneration(*expected, current) {
+			lock.Unlock()
+			return record, errors.New("NATIVE_OWNER_CHANGED")
+		}
+		if _, err = a.completedPreparationBinding(ctx, current); err != nil {
+			lock.Unlock()
+			return record, err
+		}
+	}
 	var prior *contracts.PreparationRecord
 	if current.PreparationID != "" {
 		var loaded contracts.PreparationRecord
@@ -80,7 +94,13 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		}
 		prior = &loaded
 	}
-	record, current, err = lifecycle.Claim(record, current, prior)
+	var recoveryClaim *lifecycle.BootRecoveryAuthorization
+	if kind == "boot" {
+		recoveryClaim, err = a.runtimePreparationClaim(ctx, record, current)
+	}
+	if err == nil {
+		record, current, err = lifecycle.Claim(record, current, prior, recoveryClaim)
+	}
 	if err != nil {
 		lock.Unlock()
 		return record, err
@@ -135,6 +155,9 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 			code := ""
 			if effectErr != nil {
 				code = "PREPARATION_EFFECT_UNCONFIRMED"
+				if readCode := providers.NativeReadFailureCode(effectErr); readCode != "" {
+					code = readCode
+				}
 			}
 			record, loadErr = lifecycle.Receipt(record, index, result.Resources, result.Device, result.Binding, code, store.Now())
 		}
@@ -213,9 +236,6 @@ func (a *Authority) commitPreparation(ctx context.Context, r contracts.Preparati
 	}
 	if d != nil {
 		docs = append(docs, store.Doc{Kind: "device", ID: d.DeviceID, Value: *d})
-		if event == "device.prepared" {
-			docs = append(docs, store.Doc{Kind: "native_binding", ID: d.DeviceID, Workspace: r.WorkspaceID, Value: r.BindingProof})
-		}
 	}
 	if err := a.Store.Batch(ctx, docs, event, r.DeviceID, map[string]any{"preparationId": r.PreparationID, "state": r.State}); err != nil {
 		a.poisoned.Store(true)
@@ -248,7 +268,7 @@ func (a *Authority) alignPreparation(ctx context.Context, r contracts.Preparatio
 		return providers.PreparationResult{}, errors.New("PREPARATION_FENCE_UNCONFIRMED")
 	}
 	for _, receipt := range proof.Entries {
-		if !terminal(receipt) {
+		if !terminal(receipt) && !a.runtimeHistoricalInputClosed(ctx, r, next, receipt) {
 			return providers.PreparationResult{}, errors.New("NATIVE_STILL_IN_FLIGHT")
 		}
 	}
@@ -293,6 +313,12 @@ func (a *Authority) ClosePreparationResources(ctx context.Context, workspace, id
 	return a.closePreparation(ctx, workspace, id, "", map[string]bool{}, nil)
 }
 func (a *Authority) closePreparation(ctx context.Context, workspace, id, bootHold string, seen map[string]bool, carrier *contracts.Device) (contracts.PreparationRecord, error) {
+	return a.closePreparationMode(ctx, workspace, id, bootHold, seen, carrier, nil)
+}
+
+// Installation retirement is admitted only by the exact durable recovery owner.
+// Ordinary cleanup never obtains this deferred-closure authorization.
+func (a *Authority) closePreparationMode(ctx context.Context, workspace, id, bootHold string, seen map[string]bool, carrier *contracts.Device, retirement *runtimePreparationRetirement) (contracts.PreparationRecord, error) {
 	var r contracts.PreparationRecord
 	if seen[id] {
 		return r, errors.New("PREPARATION_DEPENDENCY_CYCLE")
@@ -382,15 +408,18 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id, bootHol
 		copy := r.CandidateDevice
 		carrier = &copy
 	}
+	if (r.Kind == "wireless" && (len(r.Dependencies) != 1 || providers.Parameter(r, "sourcePreparationId") != r.Dependencies[0])) || (r.Kind != "wireless" && len(r.Dependencies) != 0) {
+		return r, errors.New("PREPARATION_DEPENDENCY_OWNER_MISMATCH")
+	}
 	for _, dependency := range r.Dependencies {
 		var parent contracts.PreparationRecord
 		if _, err = a.Store.Get(ctx, "preparation", dependency, &parent); err != nil {
 			return r, err
 		}
-		if parent.DeviceID != r.DeviceID || parent.WorkspaceID != workspace {
+		if dependency == r.PreparationID || parent.PreparationID != dependency || parent.DeviceID != r.DeviceID || parent.CandidateDevice.PreparationID != parent.PreparationID || !sameNativeBindingIdentity(parent.CandidateDevice, r.BaseDevice) || (parent.State != "completed" && parent.State != "closing" && parent.State != "needs_attention" && parent.State != "resources_closed") {
 			return r, errors.New("PREPARATION_DEPENDENCY_OWNER_MISMATCH")
 		}
-		if _, err = a.closePreparation(bound, workspace, dependency, bootHold, seen, carrier); err != nil {
+		if _, err = a.closePreparation(bound, parent.WorkspaceID, dependency, bootHold, seen, carrier); err != nil {
 			persist, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			lock.Lock()
 			currentRevision, loadErr := a.Store.Get(persist, "preparation", id, &r)
@@ -402,6 +431,16 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id, bootHol
 			lock.Unlock()
 			cancelPersist()
 			return r, errors.Join(err, loadErr)
+		}
+	}
+	deferredInstallation := false
+	if retirement != nil {
+		intent := retirement.intent
+		if intent.SourcePreparation.PreparationID != id || runtimePreparationSnapshot(r) != runtimePreparationSnapshot(intent.SourcePreparation) || intent.Stage != "closing_producers" && intent.Stage != "boundary_observed" {
+			return r, errors.New("RUNTIME_RECOVERY_SOURCE_CHANGED")
+		}
+		if _, e := a.runtimeOwner(bound, intent, false); e != nil {
+			return r, e
 		}
 	}
 	for index := len(r.Resources) - 1; index >= 0; index-- {
@@ -419,8 +458,54 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id, bootHol
 		}
 		proof := "not_dispatched"
 		var closeErr error
-		if dispatched {
-			remote := resource.Kind == "android_native_process" || resource.Kind == "harmony_key_probe" || resource.Kind == "harmony_native_process"
+		deferredGuestMaterial := false
+		if dispatched && retirement != nil && runtimeStoppedSource(retirement.intent) && (resource.Kind == "harmony_native_process" || resource.Kind == "harmony_uitest_process") {
+			if retirement.boundary {
+				boundary, err := a.runtimeBoundary(bound, retirement.intent)
+				if err != nil {
+					return r, err
+				}
+				proof = boundary.ProofID
+			} else {
+				runtimeAdapter, ok := adapter.(providers.RuntimeRecoveryAdapter)
+				if !ok {
+					return r, errors.New("RUNTIME_RECOVERY_SOURCE_UNSUPPORTED")
+				}
+				snapshot, err := inspectRecoveryRuntime(bound, runtimeAdapter, r.BaseDevice, retirement.intent)
+				if err != nil || snapshot.State != "Shutdown" || !snapshot.OldInstanceAbsent || !snapshot.RunnerAbsent {
+					return r, errors.New("RUNTIME_RECOVERY_STOPPED_SOURCE_CHANGED")
+				}
+				proof = "runtime-source-absent:" + retirement.intent.IntentID + ":" + retirement.intent.RoundID + ":" + runtimeDigest(retirement.intent.StoppedSource)
+			}
+		} else if dispatched && retirement != nil && runtimeStoppedSource(retirement.intent) && resource.Kind == "harmony_uitest_material" {
+			if !retirement.boundary {
+				deferredInstallation = true
+				deferredGuestMaterial = true
+			} else {
+				if _, err := a.runtimeBoundary(bound, retirement.intent); err != nil {
+					return r, err
+				}
+				closer, ok := adapter.(providers.RuntimeSourceAdapter)
+				if !ok {
+					return r, errors.New("RUNTIME_RECOVERY_SOURCE_UNSUPPORTED")
+				}
+				proof, closeErr = closer.CloseRuntimeSourceMaterial(bound, r, resource, *retirement.intent.Source, retirement.intent.After)
+			}
+		} else if dispatched && runtimeInstallResource(resource) && runtimeResourceUnknown(r, resource.ResourceID) && retirement != nil {
+			if retirement.boundary {
+				boundary, e := a.runtimeBoundary(bound, retirement.intent)
+				if e != nil {
+					return r, e
+				}
+				proof = boundary.ProofID
+			} else {
+				// The original outcome remains unknown. A real VM boundary, not process
+				// absence or current package presence, must retire the guest installer.
+				deferredInstallation = true
+				continue
+			}
+		} else if dispatched {
+			remote := resource.Kind == "android_native_process" || resource.Kind == "harmony_key_probe" || resource.Kind == "harmony_native_process" || resource.Kind == "harmony_uitest_process" || resource.Kind == "harmony_uitest_material"
 			if carrier != nil && remote {
 				closer, ok := adapter.(providers.PreparationCarrierCloser)
 				if !ok {
@@ -435,7 +520,11 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id, bootHol
 		resource.Status = "closed"
 		resource.ProofRef = proof
 		resource.Reason = ""
-		if closeErr != nil || proof == "" {
+		if deferredGuestMaterial {
+			resource.Status = "pending"
+			resource.ProofRef = ""
+			resource.Reason = "awaiting_new_runtime_material_cleanup"
+		} else if closeErr != nil || proof == "" {
 			resource.Status = "unresolved"
 			resource.Reason = "closure_unconfirmed"
 		}
@@ -444,7 +533,7 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id, bootHol
 		revision, err = a.Store.Get(persist, "preparation", id, &r)
 		if err == nil {
 			r.Resources[index] = resource
-			if closeErr != nil || proof == "" {
+			if !deferredGuestMaterial && (closeErr != nil || proof == "") {
 				r.State = "needs_attention"
 			}
 			err = a.commitPreparation(persist, r, revision, nil, "device.preparation_resource_closed")
@@ -453,6 +542,9 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id, bootHol
 		cancelPersist()
 		if err != nil {
 			return r, err
+		}
+		if deferredGuestMaterial {
+			continue
 		}
 		if closeErr != nil {
 			return r, closeErr
@@ -468,8 +560,13 @@ func (a *Authority) closePreparation(ctx context.Context, workspace, id, bootHol
 		return r, err
 	}
 	r.State = "resources_closed"
+	event := "device.preparation_resources_closed"
+	if deferredInstallation {
+		r.State = "needs_attention"
+		event = "device.preparation_host_resources_closed"
+	}
 	r.UpdatedAt = store.Now()
-	return r, a.commitPreparation(ctx, r, revision, nil, "device.preparation_resources_closed")
+	return r, a.commitPreparation(ctx, r, revision, nil, event)
 }
 func (a *Authority) endPreparationExecution(id, device string, call *preparationCall) {
 	persist, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -522,12 +619,35 @@ func (a *Authority) preparationBindingReady(ctx context.Context, d contracts.Dev
 	if d.PreparationID == "" {
 		return nil
 	}
+	_, err := a.completedPreparationRecord(ctx, d)
+	return err
+}
+
+// The current preparation publishes the connection and its binding atomically.
+// Its workspace records ownership of setup effects, not the scope of the machine's connection.
+func (a *Authority) completedPreparationBinding(ctx context.Context, d contracts.Device) (contracts.PreparationRecord, error) {
+	record, err := a.completedPreparationRecord(ctx, d)
+	if err == nil && record.BindingProof == nil {
+		err = errors.New("PREPARATION_MUST_BE_RESOLVED")
+	}
+	return record, err
+}
+
+func (a *Authority) completedPreparationRecord(ctx context.Context, d contracts.Device) (contracts.PreparationRecord, error) {
 	var record contracts.PreparationRecord
+	if d.PreparationID == "" {
+		return record, errors.New("PREPARATION_MUST_BE_RESOLVED")
+	}
 	if _, err := a.Store.Get(ctx, "preparation", d.PreparationID, &record); err != nil {
-		return err
+		return record, err
 	}
-	if record.State != "completed" || record.CandidateDevice.ControllerBinding != d.ControllerBinding || record.CandidateDevice.ProviderInstance != d.ProviderInstance || record.CandidateDevice.ConnectionGeneration != d.ConnectionGeneration {
-		return errors.New("PREPARATION_MUST_BE_RESOLVED")
+	if record.PreparationID != d.PreparationID || record.DeviceID != d.DeviceID || record.State != "completed" || record.CandidateDevice.PreparationID != record.PreparationID || !sameNativeBindingIdentity(record.CandidateDevice, d) {
+		return record, errors.New("PREPARATION_MUST_BE_RESOLVED")
 	}
-	return nil
+	return record, nil
+}
+
+// Epoch/fence/hold state may change while this connection remains the same.
+func sameNativeBindingIdentity(a, b contracts.Device) bool {
+	return a.DeviceID == b.DeviceID && a.Platform == b.Platform && a.Kind == b.Kind && a.PlatformIdentityRef == b.PlatformIdentityRef && a.DebugTarget == b.DebugTarget && a.BootIdentity == b.BootIdentity && a.ProviderInstance == b.ProviderInstance && a.ControllerBinding == b.ControllerBinding && a.JournalInstanceID == b.JournalInstanceID && a.ConnectionGeneration == b.ConnectionGeneration
 }

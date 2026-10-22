@@ -1,13 +1,13 @@
 # Codex plugin installation
 
 Changing this repository does not update the separately installed plugin. The
-installed marketplace source, Codex cache, MCP command, runtime files and Host
+installed marketplace source, Codex cache, MCP command, runtime files and Engine
 must be checked together. The product version and protocol version are separate.
 
 The repository `.mcp.json` is a packaging template. `packaging/plugin.py` expands
 it to an **absolute** executable path in the built or installed runtime. Neither
 the installed command nor project selection depends on the caller's cwd or PATH.
-A packaged plugin contains its Go CLI/Host, pinned Node, worker dependencies,
+A packaged plugin contains its Go CLI/Engine, pinned Node, worker dependencies,
 phone preparation templates, native artifacts and observed license inventory.
 No old Node service or previous Vilox data is imported.
 
@@ -20,6 +20,12 @@ python3 packaging/plugin.py build --output .checks/plugin-delivery-001
 python3 packaging/plugin.py verify --plugin .checks/plugin-delivery-001/plugin
 ```
 
+Before any Go, npm or native compilation, the plugin builder runs the canonical
+`contracts/generate.py --check`. Stale or missing generated protocol/native
+identity material rejects the build; the builder never regenerates it silently.
+A rejected freshness check retains source-before/source-after and a
+non-installable error receipt, without a successful build receipt.
+
 The build copies Go and worker sources to its own build directory and never
 replaces running `dist` binaries. It records the authoritative source tree
 before and after compilation. Any concurrent source change makes the receipt
@@ -27,9 +33,9 @@ before and after compilation. Any concurrent source change makes the receipt
 hash and product version are compiled into `vilox version`. Native artifact
 hashes are preserved in the runtime manifest. The Android APK must contain the
 current native source/schema hashes in its DEX and the exact schema asset;
-`aapt` verifies the actual Run and fixture package identities. The runtime
-includes `native/vilox-fixture.apk`, the iOS fixture project and a separate
-Harmony fixture template. Packaging never grants native
+`aapt` verifies the actual Vilox Mobile and Vilox Demo package identities. The runtime
+includes `native/vilox-demo.apk`, the iOS Vilox Demo project and a separate
+Harmony Vilox Demo template. Packaging never grants native
 qualification or a device/business verdict.
 
 Packages that omit license text can receive a supplement only from the exact
@@ -37,10 +43,22 @@ version-tag URL and SHA256 pinned in `packaging/plugin_licenses.py`. The reusabl
 `supplement_license(name, version, cache)` returns verified bytes and provenance.
 Unknown versions, unavailable sources and hash failures remain unresolved.
 
-Verification hashes all runtime files, rejects missing or unlisted files,
+The runtime manifest also contains `pluginFiles`, binding all static plugin
+material to that runtime: instructions, skill assets, plugin metadata, LICENSE,
+NOTICE and any other actual plugin files. Verification rejects missing, changed
+or extra files, non-canonical/escaping paths, duplicate JSON keys and symlinks
+before executing the CLI or MCP. Only the exact `runtime` tree and two dynamic
+files, `.mcp.json` and `.codex-plugin/installation.json`, are outside this static
+inventory. The runtime has its own complete inventory; the two configurations
+must match their full canonical structures, selected runtime path and manifest
+hash. Extra MCP servers or arbitrary configuration fields are not exempt.
+Plugins without this inventory require rebuilding; there is no old-manifest
+fallback.
+
+Verification also hashes all runtime files, rejects missing or unlisted files,
 compares the bundled and selected runtime, and invokes the actual packaged MCP
 from an unrelated temporary cwd. Initialization and the three bootstrap tools
-must work even while the Host is offline.
+must work even while the Engine is offline.
 
 ## Build the Studio candidate from the same runtime
 
@@ -57,6 +75,10 @@ python3 packaging/build.py --plugin "$PWD/.checks/plugin-delivery-001/plugin" \
 ```
 
 The selected plugin's source hash must equal the current authoritative source.
+Preparation uses the same complete plugin verification before copying material;
+it does not accept runtime bytes with unverified or stale plugin instructions.
+Runtime-only verification of the Mac App still requires only its shared runtime,
+not a second plugin directory inside the App.
 The compiled CLI version/source/protocol/schema and every payload file are
 verified before the byte-identical runtime is promoted into Tauri resources.
 A failed copy or changed source preserves the previous generated payload.
@@ -78,6 +100,32 @@ an App/LaunchAgent nor start or stop an Engine, sign for Developer ID, notarize,
 or mutate development accounts. iOS/Harmony source templates are material,
 not evidence of signed physical-device qualification. A source change requires a
 new plugin build and a new Studio receipt directory.
+
+## Local Apple development signing
+
+When explicitly authorized, pass the same installed certificate identity to both
+builders with `--sign-identity IDENTITY`. The plugin signs its Go programs before
+hashing the runtime; Studio signs only the outer App after checking that its local
+programs match that signing identity. The runtime remains byte-identical between
+the plugin and Mac App. Local verification also accepts `--sign-identity` for its
+newly built `dist` programs; never rebuild or sign a running Engine in place.
+
+`packaging/local_signing.py --identity IDENTITY --binaries CANDIDATE_DIRECTORY`
+signs idle standalone candidates. Studio, Engine and CLI share the certificate-backed
+`dev.vilox.studio` designated identity, allowing Keychain authorization to survive
+rebuilds under that identity. No certificate is selected automatically, no Keychain
+access list is rewritten and no private key is exported. Switching from an old
+ad-hoc identity may still require an initial system authorization. These commands
+do not register App IDs, change developer accounts or perform notarization.
+
+There is no post-build command that re-signs the embedded runtime. Re-signing
+Node or a native Worker dependency changes its execution identity as well as the
+outer payload inventory; rewriting just the App's manifest cannot repair that
+identity or preserve the selected plugin's bytes. The obsolete in-place release
+signer has been removed. Developer ID distribution and notarization remain
+unimplemented and require separate authorization and a pipeline that signs all
+runtime code before freezing both canonical manifests. A local development
+candidate is never reported as notarized or ready for public distribution.
 
 ## Rust bridge unit checks versus an actual App bundle
 

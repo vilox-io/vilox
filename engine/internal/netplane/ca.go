@@ -25,7 +25,15 @@ type CA struct {
 	leaves map[string]*tls.Certificate
 }
 
-func LoadCA(keys privacy.KeyStore, workspace string) (*CA, error) {
+func EnsureCA(keys privacy.KeyStore, workspace string) (*CA, error) {
+	return workspaceCA(keys, workspace, true)
+}
+
+func ReadCA(keys privacy.KeyStore, workspace string) (*CA, error) {
+	return workspaceCA(keys, workspace, false)
+}
+
+func workspaceCA(keys privacy.KeyStore, workspace string, create bool) (*CA, error) {
 	name := "ca/" + workspace
 	var saved struct {
 		Certificate string `json:"certificate"`
@@ -33,6 +41,9 @@ func LoadCA(keys privacy.KeyStore, workspace string) (*CA, error) {
 	}
 	b, e := keys.Get(name)
 	if errors.Is(e, privacy.ErrKeyNotFound) {
+		if !create {
+			return nil, errors.New("WORKSPACE_CA_NOT_CONFIGURED")
+		}
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			return nil, err

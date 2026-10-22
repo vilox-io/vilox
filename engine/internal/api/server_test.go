@@ -29,7 +29,7 @@ func testAPI(t *testing.T) (*Server, string) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	return &Server{Store: db, Auth: auth, Privacy: priv, TestMode: true}, token
+	return &Server{Store: db, Auth: auth, Privacy: priv}, token
 }
 func request(t *testing.T, s *Server, token, method, workspace, id string, params map[string]any) (int, contracts.APIResponse) {
 	t.Helper()

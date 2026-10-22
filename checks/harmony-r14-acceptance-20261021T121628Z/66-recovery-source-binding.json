@@ -1,0 +1,26 @@
+[
+  {
+    "path": "engine/internal/authority/runtime_recovery.go",
+    "r14SourceSha256": "8717b17aa018182b660d152958ee3edf5ab6f0ecdc268526cd0329f2c669de11",
+    "currentSourceSha256": "8717b17aa018182b660d152958ee3edf5ab6f0ecdc268526cd0329f2c669de11",
+    "matchesR14FrozenSource": true
+  },
+  {
+    "path": "engine/internal/authority/runtime_recovery_preparation.go",
+    "r14SourceSha256": "2bb3ee97bb3ab8a071b72646c080c6fcaccce104e388fa745f678c6bad2c860d",
+    "currentSourceSha256": "2bb3ee97bb3ab8a071b72646c080c6fcaccce104e388fa745f678c6bad2c860d",
+    "matchesR14FrozenSource": true
+  },
+  {
+    "path": "engine/internal/providers/harmony/runtime_recovery.go",
+    "r14SourceSha256": "199154b10b5657a0a17a6a3ca46a4de2935ef8a4d5b1e531d6760e692965bb91",
+    "currentSourceSha256": "199154b10b5657a0a17a6a3ca46a4de2935ef8a4d5b1e531d6760e692965bb91",
+    "matchesR14FrozenSource": true
+  },
+  {
+    "path": "engine/internal/providers/harmony/discovery.go",
+    "r14SourceSha256": "31790ed1f441ea14c1909a41c01225d259b4aa8b9718386a0af36722e1bc7f0b",
+    "currentSourceSha256": "31790ed1f441ea14c1909a41c01225d259b4aa8b9718386a0af36722e1bc7f0b",
+    "matchesR14FrozenSource": true
+  }
+]

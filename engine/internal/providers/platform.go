@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/store"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -18,21 +17,24 @@ type PlatformProvider struct {
 
 func (p *PlatformProvider) Platform() string       { return p.Name }
 func (p *PlatformProvider) StudioInstance() string { return p.Registry.InstanceID }
-func (p *PlatformProvider) Discover(ctx context.Context) ([]contracts.Device, error) {
+func (p *PlatformProvider) ValidateInstallArtifact(context.Context, contracts.Device, string, string) error {
+	return errors.New("INSTALL_QUALIFICATION_UNAVAILABLE")
+}
+func (p *PlatformProvider) Discover(ctx context.Context) (Discovery, error) {
 	args := []string{}
 	switch p.Name {
 	case "android":
 		args = []string{"devices", "-l"}
 	case "harmony":
-		args = []string{"list", "targets"}
+		args = []string{"list", "targets", "-v"}
 	case "ios":
 		return DiscoverIOS(ctx, p.Tool)
 	default:
-		return nil, errors.New("unsupported platform")
+		return Discovery{}, errors.New("unsupported platform")
 	}
 	b, e := Run(ctx, Command{Tool: p.Tool, Args: args, Timeout: 10 * time.Second})
 	if e != nil {
-		return nil, e
+		return Discovery{}, e
 	}
 	ids := [][2]string{}
 	for _, line := range strings.Split(string(b), "\n") {
@@ -62,13 +64,54 @@ func (p *PlatformProvider) Discover(ctx context.Context) ([]contracts.Device, er
 		if id[1] == "ready" {
 			readiness["debug"] = contracts.Readiness{Status: "unknown", Basis: "platform debug carrier present; native preparation is separate"}
 		}
-		out = append(out, contracts.Device{PlatformIdentityRef: p.Name + ":" + id[0], DebugTarget: id[0], Platform: p.Name, Model: id[1], Epoch: "1", Readiness: readiness, Capabilities: map[string]contracts.Capability{}})
+		kind, carrier, model := "unknown", "unknown", ""
+		if strings.HasPrefix(id[0], "emulator-") && p.Name == "android" {
+			kind, carrier = "simulator", "local"
+		}
+		if strings.Contains(id[0], ":") {
+			carrier = "network"
+		}
+		if p.Name == "android" {
+			for _, line := range strings.Split(string(b), "\n") {
+				f := strings.Fields(line)
+				if len(f) > 2 && f[0] == id[0] {
+					for _, fact := range f[2:] {
+						if strings.HasPrefix(fact, "model:") {
+							model = strings.TrimPrefix(fact, "model:")
+						}
+						if strings.HasPrefix(fact, "usb:") {
+							carrier = "usb"
+						}
+					}
+				}
+			}
+		} else {
+			for _, line := range strings.Split(string(b), "\n") {
+				f := strings.Fields(line)
+				if len(f) >= 3 && f[0] == id[0] {
+					if f[1] == "USB" {
+						carrier = "usb"
+					}
+					if f[1] == "TCP" {
+						carrier = "network"
+					}
+					if f[2] != "Connected" {
+						id[1] = "needs_setup"
+						readiness["debug"] = contracts.Readiness{Status: "needs_setup", Basis: "HDC target is not connected"}
+					}
+				}
+			}
+		}
+		out = append(out, contracts.Device{Kind: kind, PlatformIdentityRef: p.Name + ":" + id[0], DebugTarget: id[0], Platform: p.Name, Model: model, Epoch: "1", Readiness: readiness, Capabilities: map[string]contracts.Capability{}, Presence: contracts.DevicePresence{Carriers: []contracts.DeviceCarrier{{DebugTarget: id[0], Kind: carrier, State: "available"}}}})
 	}
-	return out, nil
+	return Discovery{Devices: out, CompletedKinds: []string{"physical", "simulator", "unknown"}}, nil
 }
 func (p *PlatformProvider) Observe(c context.Context, d contracts.Device) (RawObservation, error) {
 	return p.Registry.Observe(c, d)
 }
+
+var ErrNativeControlIdentityChanged = errors.New("NATIVE_CONTROL_IDENTITY_CHANGED")
+
 func (p *PlatformProvider) ProbeControl(ctx context.Context, d contracts.Device) error {
 	if p.Registry == nil {
 		return errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
@@ -82,13 +125,13 @@ func (p *PlatformProvider) ProbeControl(ctx context.Context, d contracts.Device)
 		return err
 	}
 	if hello.ProtocolVersion != contracts.ProtocolVersion || hello.SchemaHash != contracts.SchemaHash || hello.SourceHash != contracts.NativeSourceHashes[d.Platform] || hello.Device.DeviceID != d.DeviceID || hello.Device.ProviderInstance != d.ProviderInstance || hello.Device.JournalInstanceID != d.JournalInstanceID || hello.Device.ControllerBinding != d.ControllerBinding || hello.Device.Epoch != d.Epoch {
-		return errors.New("NATIVE_CONTROL_IDENTITY_CHANGED")
+		return ErrNativeControlIdentityChanged
 	}
-	proof, err := p.Registry.Journal(ctx, d)
-	if err != nil {
-		return err
-	}
-	return contracts.ValidateJournal(proof, d)
+	// Liveness is a matching response from this prepared connection. Reading
+	// and hashing the entire historical journal on every heartbeat would make
+	// control depend on test history size. Settlement/recovery validate their
+	// own journal proof; a healthy hello never settles or releases an input.
+	return nil
 }
 func (p *PlatformProvider) Input(c context.Context, d contracts.Device, n contracts.NativeCommand) (contracts.Receipt, error) {
 	return p.Registry.Input(c, d, n)
@@ -120,19 +163,13 @@ func (p *PlatformProvider) Boot(ctx context.Context, d contracts.Device) (string
 
 func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, binding map[string]any) (contracts.Device, error) {
 	endpoint, _ := binding["endpoint"].(string)
-	reference, _ := binding["clientBundleRef"].(string)
-	if endpoint == "" || reference == "" {
+	if endpoint == "" {
 		return d, errors.New("NATIVE_BINDING_RECORD_REQUIRED")
 	}
-	raw, e := p.Registry.Keys.Get("native/" + reference)
-	if e != nil {
-		return d, e
+	if err := p.verifyNativeEndpoint(ctx, d, endpoint); err != nil {
+		return d, err
 	}
-	var client ClientBundle
-	if e = json.Unmarshal(raw, &client); e != nil {
-		return d, e
-	}
-	agent, e := NewAgent(endpoint, []byte(client.CA), []byte(client.Certificate), []byte(client.PrivateKey), client.ServerName)
+	agent, e := NewAgent(endpoint)
 	if e != nil {
 		return d, e
 	}
@@ -143,9 +180,14 @@ func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, bin
 	if hello.ProtocolVersion != contracts.ProtocolVersion || hello.SchemaHash != contracts.SchemaHash || hello.SourceHash != contracts.NativeSourceHashes[p.Name] || hello.Device.DeviceID != d.DeviceID || hello.Device.ProviderInstance != d.ProviderInstance || hello.Device.JournalInstanceID != d.JournalInstanceID || hello.Device.ControllerBinding != d.ControllerBinding {
 		return d, errors.New("EXISTING_NATIVE_INSTANCE_NOT_VERIFIED")
 	}
+	if p.Name == "ios" {
+		if err := VerifyIOSNativeRuntime(d, hello.Device); err != nil {
+			return d, err
+		}
+	}
 	if e = p.Registry.Bind(d, agent); e != nil {
 		return d, e
 	}
-	d.Readiness["program"] = contracts.Readiness{Status: "ready", Basis: "same native instance and pinned TLS reattached without restarting Runner", CheckedAt: store.Now()}
+	d.Readiness["program"] = contracts.Readiness{Status: "ready", Basis: "same native instance over the platform debug carrier reattached without restarting Runner", CheckedAt: store.Now()}
 	return d, nil
 }

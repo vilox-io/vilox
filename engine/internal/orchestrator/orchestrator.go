@@ -7,6 +7,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/lifecycle"
+	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
@@ -18,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -30,137 +32,378 @@ type Orchestrator struct {
 	Net           *netplane.Netplane
 	Workers       *workersup.Supervisor
 	Privacy       *privacy.Privacy
+	Model         *model.Gateway
 	mu            sync.Mutex
-	active        map[string]context.CancelFunc
+	runMu         sync.Mutex
+	active        map[string]managedRun
+	deviceGates   map[runDeviceKey]*runDeviceGate
+	closingRuns   map[string]managedRun
+	closing       bool
+	drained       chan struct{}
+	shutdownOnce  sync.Once
+	shutdownDone  chan struct{}
+	shutdownErr   error
 	deviceCancels map[string]context.CancelFunc
 	attemptLocks  sync.Map
 	attemptOps    sync.Map
+	modelSessions sync.Map
+	agentActions  sync.Map
+}
+
+type agentModelSession struct {
+	config  model.Config
+	session *model.Session
+}
+
+// SetModel wires the single Engine model gateway after construction. Keeping
+// this explicit prevents worker code from creating an out-of-band provider.
+func (o *Orchestrator) SetModel(g *model.Gateway) { o.Model = g }
+
+func (o *Orchestrator) agentModel(ctx context.Context, workspace, attemptID string) (model.Config, *model.Session, error) {
+	return o.agentModelRole(ctx, workspace, attemptID, "planner")
+}
+
+func (o *Orchestrator) agentModelRole(ctx context.Context, workspace, attemptID, role string) (model.Config, *model.Session, error) {
+	if o.Model == nil {
+		return model.Config{}, nil, errors.New("MODEL_GATEWAY_UNAVAILABLE")
+	}
+	key := attemptID + ":" + role
+	if current, ok := o.modelSessions.Load(key); ok {
+		entry := current.(agentModelSession)
+		return entry.config, entry.session, nil
+	}
+	config, session, err := o.Model.Start(ctx, workspace, role)
+	if err != nil {
+		return model.Config{}, nil, err
+	}
+	actual, loaded := o.modelSessions.LoadOrStore(key, agentModelSession{config: config, session: session})
+	if loaded {
+		entry := actual.(agentModelSession)
+		return entry.config, entry.session, nil
+	}
+	return config, session, nil
+}
+
+func (o *Orchestrator) clearAgentModel(attemptID string) {
+	o.modelSessions.Delete(attemptID + ":planner")
+	o.modelSessions.Delete(attemptID + ":reviewer")
+	o.agentActions.Delete(attemptID)
 }
 
 func New(s *store.Store, a *authority.Authority, auth *authz.Auth, e *evidence.Store, n *netplane.Netplane, w *workersup.Supervisor, p *privacy.Privacy) *Orchestrator {
-	return &Orchestrator{Store: s, Authority: a, Auth: auth, Evidence: e, Net: n, Workers: w, Privacy: p, active: map[string]context.CancelFunc{}, deviceCancels: map[string]context.CancelFunc{}}
+	return &Orchestrator{Store: s, Authority: a, Auth: auth, Evidence: e, Net: n, Workers: w, Privacy: p, active: map[string]managedRun{}, deviceCancels: map[string]context.CancelFunc{}}
 }
 func (o *Orchestrator) Workspace(ctx context.Context, id string) (contracts.Workspace, error) {
 	var w contracts.Workspace
 	_, e := o.Store.Get(ctx, "workspace", id, &w)
 	return w, e
 }
-func (o *Orchestrator) SaveDraft(ctx context.Context, workspace, id, title, source, kind string, inputs map[string]string) (map[string]any, error) {
+func (o *Orchestrator) SaveDraft(ctx context.Context, workspace, id, title, source, kind string, inputs map[string]string, mockScopes map[string]any, expectedRevision *int64) (map[string]any, error) {
+	return o.saveDraft(ctx, workspace, id, title, source, kind, inputs, mockScopes, expectedRevision, nil)
+}
+
+// Both manual edits and model proposals publish a complete draft in one CAS
+// transaction. A planner must supply the revision read before its model call.
+func (o *Orchestrator) saveDraft(ctx context.Context, workspace, id, title, source, kind string, inputs map[string]string, mockScopes map[string]any, expectedRevision *int64, metadata map[string]any) (map[string]any, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	d, err := o.buildDraftLocked(ctx, workspace, id, title, source, kind, inputs, mockScopes, expectedRevision, metadata)
+	if err != nil {
+		return nil, err
+	}
+	if err := o.Store.Batch(ctx, []store.Doc{{Kind: "case_draft", ID: d["caseId"].(string), Workspace: workspace, Value: d, Expected: expectedRevision, CreateOnly: id == ""}}, "case.draft_saved", d["caseId"].(string), nil); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// The caller holds o.mu. Building a validated draft has no publication side
+// effect, so exploration can commit it with the sealed producing Attempt.
+func (o *Orchestrator) buildDraftLocked(ctx context.Context, workspace, id, title, source, kind string, inputs map[string]string, mockScopes map[string]any, expectedRevision *int64, metadata map[string]any) (map[string]any, error) {
+	creating := id == ""
+	if creating && expectedRevision != nil || !creating && (expectedRevision == nil || *expectedRevision < 1) {
+		return nil, errors.New("CASE_DRAFT_REVISION_REQUIRED")
+	}
 	if id == "" {
 		id = store.ID("case")
 	}
 	if err := o.caseWorkspace(ctx, workspace, id); err != nil {
 		return nil, err
 	}
-	d := map[string]any{"caseId": id, "workspaceId": workspace, "title": title, "source": source, "sourceKind": kind, "inputs": inputs, "draft": true, "updatedAt": store.Now()}
+	d := map[string]any{"caseId": id, "workspaceId": workspace, "title": title, "source": source, "sourceKind": kind, "inputs": inputs, "draft": true, "updatedAt": store.Now(), "revision": int64(1), "sourceRefs": []string{}, "knowledgeRoots": []string{}}
 	var existing map[string]any
+	var existingRevision int64
 	if revision, err := o.Store.Get(ctx, "case_draft", id, &existing); err == nil {
+		if creating || existing["workspaceId"] != workspace {
+			return nil, errors.New("FORBIDDEN")
+		}
+		if revision != *expectedRevision {
+			return nil, store.ErrConflict
+		}
+		if revision >= 9007199254740991 {
+			return nil, errors.New("CASE_DRAFT_REVISION_LIMIT")
+		}
+		d["revision"] = revision + 1
+		existingRevision = revision
 		oldSource, _ := existing["source"].(string)
+		if inputs == nil {
+			d["inputs"] = existing["inputs"]
+		}
+		if mockScopes == nil && existing["mockScopes"] != nil {
+			var ok bool
+			mockScopes, ok = existing["mockScopes"].(map[string]any)
+			if !ok {
+				return nil, errors.New("MOCK_SCOPE_INVALID")
+			}
+		}
+		for _, key := range []string{"sourceRefs", "knowledgeRoots"} {
+			if value, ok := existing[key]; ok && value != nil {
+				d[key] = value
+			}
+		}
 		if oldSource == source {
-			for _, key := range []string{"mockScopes", "expected", "userPath", "contextDigest", "contextRefs"} {
+			for _, key := range []string{"expected", "userPath", "contextDigest", "contextRefs", "publicExplanation"} {
 				if value, ok := existing[key]; ok {
 					d[key] = value
 				}
 			}
 		}
-		return d, o.Store.Batch(ctx, []store.Doc{{Kind: "case_draft", ID: id, Workspace: workspace, Value: d, Expected: &revision}}, "case.draft_saved", id, nil)
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
+	} else if !creating {
+		return nil, err
 	}
-	return d, o.Store.Put(ctx, "case_draft", id, workspace, d)
+	if err := validateMockScopes(ctx, mockScopes); err != nil {
+		return nil, err
+	}
+	if d["inputs"] == nil || inputs == nil && existing == nil {
+		d["inputs"] = map[string]string{}
+	}
+	if mockScopes == nil {
+		mockScopes = map[string]any{}
+	}
+	d["mockScopes"] = mockScopes
+	for key, value := range metadata {
+		d[key] = value
+	}
+	// Origin describes the revision actually recorded by an exploration. Later
+	// edits and model proposals neither rerun that exploration nor replace it.
+	if origin, ok := existing["explorationOrigin"]; ok {
+		d["explorationOrigin"] = origin
+	}
+	accepted, err := o.acceptedBaselineForDraft(ctx, workspace, id, existingRevision, existing)
+	if err != nil {
+		return nil, err
+	}
+	if err := recomputeDraftIteration(existing, d, accepted); err != nil {
+		return nil, err
+	}
+	if err := contracts.Validate("CaseDraft", d); err != nil {
+		return nil, err
+	}
+	return d, nil
 }
-func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collectionID string) (contracts.CaseVersion, error) {
+
+func (o *Orchestrator) Drafts(ctx context.Context, workspace string) ([]map[string]any, error) {
+	rows, err := o.Store.List(ctx, "case_draft", workspace)
+	if err != nil {
+		return nil, err
+	}
+	drafts := []map[string]any{}
+	for _, raw := range rows {
+		var row struct {
+			CaseID   string
+			Revision int64
+		}
+		if err := contracts.DecodeJSON(raw, &row); err != nil {
+			return nil, err
+		}
+		_, draft, _, err := o.readCollectionDraft(ctx, workspace, row.CaseID, row.Revision)
+		if err != nil {
+			return nil, err
+		}
+		drafts = append(drafts, draft)
+	}
+	return drafts, nil
+}
+
+// Freeze binds a reviewed draft revision or a standalone immutable collection.
+// A draft guard and its new frozen version commit together, after collection.
+func (o *Orchestrator) Freeze(ctx context.Context, workspace, caseID, collectionID string, expectedRevision *int64) (contracts.CaseVersion, error) {
+	var def workersup.Definition
+	var guard *store.Doc
+	var sourceDraft json.RawMessage
+	kind, title := "typescript", ""
 	if caseID != "" {
-		if err := o.caseWorkspace(ctx, workspace, caseID); err != nil {
+		if expectedRevision == nil || *expectedRevision < 1 {
+			return contracts.CaseVersion{}, errors.New("CASE_DRAFT_REVISION_REQUIRED")
+		}
+		draft, snapshot, actual, err := o.readCollectionDraft(ctx, workspace, caseID, *expectedRevision)
+		if err != nil {
 			return contracts.CaseVersion{}, err
 		}
-	}
-	var def workersup.Definition
-	var e error
-	kind, title := "typescript", caseID
-	if collectionID != "" {
-		_, e = o.Store.Get(ctx, "definition", collectionID, &def)
-		if e == nil && def.WorkspaceID != workspace {
-			e = errors.New("FORBIDDEN")
-		}
-		if caseID != "" && e == nil {
-			var draft struct{ WorkspaceID, Title, SourceKind string }
-			if _, err := o.Store.Get(ctx, "case_draft", caseID, &draft); err == nil {
-				if draft.WorkspaceID != workspace {
-					return contracts.CaseVersion{}, errors.New("FORBIDDEN")
-				}
-				title = draft.Title
-				kind = draft.SourceKind
-			} else if !errors.Is(err, store.ErrNotFound) {
+		title, kind = draft.Title, draft.SourceKind
+		guard = &store.Doc{Kind: "case_draft", ID: caseID, Workspace: workspace, Expected: &actual, ReadOnly: true}
+		if draft.SourceKind == "flow" {
+			if collectionID != "" {
+				return contracts.CaseVersion{}, errors.New("FLOW_DRAFT_COLLECTION_NOT_ALLOWED")
+			}
+			collected, err := o.collectDraftDefinition(ctx, workspace, caseID, actual)
+			if err != nil {
 				return contracts.CaseVersion{}, err
 			}
+			def = collected.definition
+			sourceDraft, err = marshalSourceDraft(snapshot)
+			if err != nil {
+				return contracts.CaseVersion{}, err
+			}
+		} else if draft.SourceKind == "typescript" {
+			if collectionID == "" {
+				return contracts.CaseVersion{}, errors.New("TYPESCRIPT_COLLECTION_REQUIRED")
+			}
+			if _, err := o.Store.GetInWorkspace(ctx, "definition", collectionID, workspace, &def); err != nil {
+				return contracts.CaseVersion{}, err
+			}
+			// Recollect these exact author entry modules with the original public
+			// configuration. An unrelated or stale collection cannot be attached to
+			// the reviewed draft merely because it shares a workspace.
+			config := map[string]any{}
+			for key, value := range def.Config {
+				if key != "workspaceSnapshot" && key != "frozenBaselines" && key != "frozenInstallArtifacts" {
+					config[key] = value
+				}
+			}
+			entries := []string{}
+			for _, line := range strings.Split(draft.Source, "\n") {
+				if entry := strings.TrimSpace(line); entry != "" {
+					entries = append(entries, entry)
+				}
+			}
+			if len(entries) == 0 {
+				return contracts.CaseVersion{}, errors.New("TYPESCRIPT_ENTRY_MODULE_REQUIRED")
+			}
+			exact, err := o.Collect(ctx, workspace, entries, config, "", draft.Inputs)
+			if err != nil {
+				return contracts.CaseVersion{}, err
+			}
+			same, err := o.sameCollectedDefinition(ctx, def, exact)
+			if err != nil {
+				return contracts.CaseVersion{}, err
+			}
+			if !same {
+				return contracts.CaseVersion{}, errors.New("DRAFT_COLLECTION_MISMATCH")
+			}
+		} else {
+			return contracts.CaseVersion{}, errors.New("CASE_SOURCE_KIND_INVALID")
 		}
 	} else {
-		var draft struct {
-			WorkspaceID, Title, Source, SourceKind string
-			Inputs                                 map[string]string
-			MockScopes                             map[string]any
+		if expectedRevision != nil || collectionID == "" {
+			return contracts.CaseVersion{}, errors.New("CASE_COLLECTION_REQUIRED")
 		}
-		_, e = o.Store.Get(ctx, "case_draft", caseID, &draft)
-		if e != nil {
-			return contracts.CaseVersion{}, e
-		}
-		if draft.WorkspaceID != workspace {
-			return contracts.CaseVersion{}, errors.New("FORBIDDEN")
-		}
-		if _, err := o.Workspace(ctx, workspace); err != nil {
+		if _, err := o.Store.GetInWorkspace(ctx, "definition", collectionID, workspace, &def); err != nil {
 			return contracts.CaseVersion{}, err
 		}
-		if draft.SourceKind != "flow" {
-			return contracts.CaseVersion{}, errors.New("Use collect for author TypeScript entry modules")
-		}
-		config := map[string]any{}
-		if draft.MockScopes != nil {
-			config["mockScopes"] = draft.MockScopes
-		}
-		def, e = o.Collect(ctx, workspace, []string{}, config, draft.Source, draft.Inputs)
-		kind = draft.SourceKind
-		title = draft.Title
-	}
-	if e != nil {
-		return contracts.CaseVersion{}, e
-	}
-	if caseID == "" {
 		caseID = store.ID("case")
+	}
+	if collectionID != "" && def.DefinitionHash != collectionID {
+		return contracts.CaseVersion{}, errors.New("DEFINITION_IDENTITY_MISMATCH")
 	}
 	if title == "" && len(def.Manifest) > 0 {
 		title = def.Manifest[0].Title
 	}
-	if e := o.validateDefinition(ctx, def, "draft"); e != nil {
-		return contracts.CaseVersion{}, e
+	if err := o.validateDefinition(ctx, def, "draft"); err != nil {
+		return contracts.CaseVersion{}, err
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if err := o.caseWorkspace(ctx, workspace, caseID); err != nil {
 		return contracts.CaseVersion{}, err
 	}
-	versions, e := o.Store.List(ctx, "case_version", workspace)
-	if e != nil {
-		return contracts.CaseVersion{}, e
+	versions, err := o.caseVersionSnapshots(ctx, workspace, caseID)
+	if err != nil {
+		return contracts.CaseVersion{}, err
 	}
 	version := int64(1)
-	for _, b := range versions {
-		var c contracts.CaseVersion
-		if json.Unmarshal(b, &c) == nil && c.CaseID == caseID && c.Version >= version {
-			version = c.Version + 1
+	for _, prior := range versions {
+		number, _ := contracts.JSONInteger(prior["version"])
+		if number >= version {
+			version = number + 1
+		}
+		if len(sourceDraft) > 0 && prior["sourceDraft"] != nil {
+			candidate, _ := iterationObject(sourceDraft)
+			accepted, _ := iterationObject(prior["sourceDraft"])
+			if sameVerificationSnapshot(candidate["revision"], accepted["revision"]) && !sameVerificationSnapshot(candidate, accepted) {
+				return contracts.CaseVersion{}, errors.New("CASE_ACCEPTED_BASELINE_CONFLICT")
+			}
 		}
 	}
-	for _, t := range def.Manifest {
-		if t.Options.Reset["ios"] == "app-data" {
+	for _, test := range def.Manifest {
+		if test.Options.Reset["ios"] == "app-data" {
 			return contracts.CaseVersion{}, errors.New("iOS does not support reset.app-data; declare reinstall")
 		}
 	}
-	c := contracts.CaseVersion{CaseID: caseID, Version: version, WorkspaceID: workspace, Title: title, DefinitionHash: def.DefinitionHash, FrozenAt: store.Now(), SourceKind: kind, Draft: false}
-	return c, o.Store.Put(ctx, "case_version", fmt.Sprintf("%s:%d", caseID, version), workspace, c)
+	frozen := contracts.CaseVersion{CaseID: caseID, Version: version, WorkspaceID: workspace, Title: title, DefinitionHash: def.DefinitionHash, FrozenAt: store.Now(), SourceKind: kind, Draft: false, SourceDraft: sourceDraft}
+	if err := contracts.Validate("CaseVersion", frozen); err != nil {
+		return contracts.CaseVersion{}, err
+	}
+	docs := []store.Doc{{Kind: "case_version", ID: fmt.Sprintf("%s:%d", caseID, version), Workspace: workspace, Value: frozen, CreateOnly: true}}
+	if guard != nil {
+		docs = append(docs, *guard)
+	}
+	return frozen, o.Store.Batch(ctx, docs, "case.frozen", caseID, nil)
 }
+
+// Recollection can change JSON object insertion order without changing any
+// author content. Validate both immutable envelopes, then compare their full
+// canonical payloads. The selected original DefinitionHash is never rewritten.
+func (o *Orchestrator) sameCollectedDefinition(ctx context.Context, original, collected workersup.Definition) (bool, error) {
+	for _, definition := range []workersup.Definition{original, collected} {
+		if err := o.validateDefinition(ctx, definition, "draft"); err != nil {
+			return false, err
+		}
+	}
+	if original.WorkspaceID != collected.WorkspaceID || original.Runtime != collected.Runtime || !sameVerificationSnapshot(original.Config, collected.Config) || !sameVerificationSnapshot(original.Manifest, collected.Manifest) {
+		return false, nil
+	}
+	snapshots := []map[string]any{}
+	for _, definition := range []workersup.Definition{original, collected} {
+		raw, err := os.ReadFile(definition.SnapshotPath)
+		if err != nil {
+			return false, err
+		}
+		if workersup.Hash(raw) != definition.SnapshotHash {
+			return false, errors.New("DEFINITION_MISMATCH")
+		}
+		_, err = workersup.VerifySnapshot(raw)
+		if err != nil {
+			return false, err
+		}
+		var snapshot map[string]any
+		if err = contracts.DecodeJSON(raw, &snapshot); err != nil {
+			return false, err
+		}
+		delete(snapshot, "hash")
+		snapshots = append(snapshots, snapshot)
+	}
+	return sameVerificationSnapshot(snapshots[0], snapshots[1]), nil
+}
+
 func (o *Orchestrator) Start(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky, borrow bool) (contracts.Run, error) {
+	return o.startRun(ctx, workspace, definition, devices, kind, allowFlaky, borrow, nil)
+}
+
+func (o *Orchestrator) startRun(ctx context.Context, workspace, definition string, devices []string, kind string, allowFlaky, borrow bool, admission *runAdmission) (contracts.Run, error) {
+	runID := store.ID("run")
+	ctx, runCtx, finishRun, err := o.admitRun(ctx, workspace, runID)
+	if err != nil {
+		return contracts.Run{}, err
+	}
+	launched := false
+	defer func() {
+		if !launched {
+			finishRun()
+		}
+	}()
 	if err := o.Store.DispatchError(); err != nil {
 		return contracts.Run{}, err
 	}
@@ -194,21 +437,25 @@ func (o *Orchestrator) Start(ctx context.Context, workspace, definition string, 
 	if e := o.validateDeviceAdmission(ctx, def, devices); e != nil {
 		return contracts.Run{}, e
 	}
-	r := contracts.Run{RunID: store.ID("run"), WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: devices, Kind: kind, Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: allowFlaky, Cleanup: []contracts.ResourceClosure{}}
+	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: definition, DeviceIDs: devices, Kind: kind, Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), AllowFlaky: allowFlaky, Cleanup: []contracts.ResourceClosure{}}
 	plan, e := o.planRun(ctx, r, def)
 	if e != nil {
 		return contracts.Run{}, e
 	}
-	if e = o.Store.Batch(ctx, []store.Doc{{Kind: "run", ID: r.RunID, Workspace: workspace, Value: r, CreateOnly: true}, {Kind: "run_plan", ID: r.RunID, Workspace: workspace, Value: plan, CreateOnly: true}, {Kind: "run_native_scope", ID: r.RunID, Workspace: workspace, Value: emptyNativeScope(r), CreateOnly: true}}, "run.queued", r.RunID, nil); e != nil {
+	docs := []store.Doc{{Kind: "run", ID: r.RunID, Workspace: workspace, Value: r, CreateOnly: true}, {Kind: "run_plan", ID: r.RunID, Workspace: workspace, Value: plan, CreateOnly: true}, {Kind: "run_native_scope", ID: r.RunID, Workspace: workspace, Value: emptyNativeScope(r), CreateOnly: true}}
+	if admission != nil {
+		linked, err := o.runAdmissionDocuments(ctx, r, *admission)
+		if err != nil {
+			return contracts.Run{}, err
+		}
+		docs = append(docs, linked...)
+	}
+	if e = o.Store.Batch(ctx, docs, "run.queued", r.RunID, nil); e != nil {
 		return r, e
 	}
-	runCtx, cancel := context.WithCancel(context.Background())
-	o.mu.Lock()
-	o.active[r.RunID] = cancel
-	o.mu.Unlock()
+	launched = true
 	go func() {
-		defer cancel()
-		defer func() { o.mu.Lock(); delete(o.active, r.RunID); o.mu.Unlock() }()
+		defer finishRun()
 		o.execute(runCtx, r, def, borrow)
 	}()
 	return r, nil
@@ -226,11 +473,11 @@ func (o *Orchestrator) Cancel(ctx context.Context, workspace, id string) (contra
 	if err != nil || r.SealedAt != "" {
 		return r, err
 	}
-	o.mu.Lock()
-	cancel := o.active[id]
-	o.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	o.runMu.Lock()
+	active, exists := o.active[id]
+	o.runMu.Unlock()
+	if exists {
+		active.cancel()
 	}
 	for _, device := range r.DeviceIDs {
 		o.stopOwnedDevice(ctx, r, device)
@@ -239,12 +486,15 @@ func (o *Orchestrator) Cancel(ctx context.Context, workspace, id string) (contra
 }
 func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workersup.Definition, borrow bool) {
 	workspace := r.WorkspaceID
-	plan, err := o.runPlan(ctx, r)
+	// Even a run canceled before its goroutine starts must read its immutable
+	// plan and seal the unstarted matrix, rather than dropping its queued owner.
+	plan, err := o.runPlan(context.Background(), r)
 	if err != nil {
 		o.reportSealFailed(r)
 		return
 	}
 	holds := map[string]contracts.Hold{}
+	admittedNetwork := map[string]string{}
 	devices := []string{}
 	applicable := map[string]map[string]bool{}
 	for _, cell := range plan.Cells {
@@ -308,7 +558,7 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 			finish()
 			return
 		}
-		_, err = o.Net.Borrow(ctx, workspace, device, r.RunID, borrow)
+		admittedNetwork[device], err = o.Net.Borrow(ctx, workspace, device, r.RunID, borrow)
 		if err != nil {
 			final = append(final, contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"manual_network_busy"}, Flags: []string{}})
 			finish()
@@ -345,6 +595,19 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 				resultMu.Unlock()
 				return
 			}
+			targetMatches := false
+			for _, cell := range plan.Cells {
+				if cell.DeviceID == device && cell.Platform == d.Platform && cell.RuntimeKind == d.Kind {
+					targetMatches = true
+					break
+				}
+			}
+			if !targetMatches {
+				resultMu.Lock()
+				final = append(final, contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"run_target_runtime_changed"}, Flags: []string{}})
+				resultMu.Unlock()
+				return
+			}
 			if err := o.installOnce(deviceCtx, r, d, holds[device], def); err != nil {
 				resultMu.Lock()
 				final = append(final, contracts.Verdict{Headline: "incomplete", ExitCode: 3, Reasons: []string{"run_install_not_completed"}, Flags: []string{}})
@@ -356,7 +619,10 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 					continue
 				}
 				for index := 0; index <= test.Options.Retry; index++ {
-					a := o.runAttempt(deviceCtx, r, def, test, d, holds[device], index)
+					a := o.runAttempt(deviceCtx, r, def, test, d, holds[device], admittedNetwork[device], index)
+					if runCleanupUnresolved(a.Cleanup) {
+						return
+					}
 					if a.Verdict.Headline != "fail" || a.ResetReceipt == "" || !retryEligible(a) || deviceCtx.Err() != nil {
 						break
 					}
@@ -565,13 +831,17 @@ func (o *Orchestrator) sealReport(ctx context.Context, r contracts.Run) error {
 	report["evidenceManifest"] = manifest
 	report["evidenceIssues"] = issues
 	if definitionAvailable {
-		report["definition"] = map[string]any{"definitionHash": definition.DefinitionHash, "runtime": definition.Runtime, "manifest": definition.Manifest, "workspaceSnapshot": definition.Config["workspaceSnapshot"]}
+		frozen := map[string]any{"definitionHash": definition.DefinitionHash, "runtime": definition.Runtime, "manifest": definition.Manifest, "workspaceSnapshot": definition.Config["workspaceSnapshot"]}
+		if planningContext, exists := definition.Config["planningContext"]; exists {
+			frozen["planningContext"] = planningContext
+		}
+		report["definition"] = frozen
 	}
 	pc, guard, e := o.privacyBoundary(ctx, r.WorkspaceID)
 	if e != nil {
 		return e
 	}
-	report = pc.RedactValue(report).(map[string]any)
+	report = pc.RedactReport(report)
 	b, e := json.Marshal(report)
 	if e != nil {
 		return e
@@ -784,14 +1054,24 @@ func (o *Orchestrator) stopOwnedDevice(ctx context.Context, r contracts.Run, dev
 		return
 	}
 	h, e := o.Authority.Hold(ctx, d.HoldID, r.WorkspaceID)
-	if e != nil || h.OwnerID != r.RunID {
+	if e != nil || h.OwnerID != r.RunID || h.OwnerKind != "run" || h.DeviceID != device {
 		return
 	}
 	stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = o.Authority.Stop(stop, r.WorkspaceID, device)
+	_ = o.stopOwnedRunHold(stop, r.WorkspaceID, h)
 }
 func (o *Orchestrator) CancelDevice(ctx context.Context, workspace, id, device string) (contracts.Run, error) {
+	r, err := o.cancelDeviceExecution(ctx, workspace, id, device)
+	if err == nil && r.SealedAt == "" {
+		o.stopOwnedDevice(ctx, r, device)
+	}
+	return r, err
+}
+
+// Cancellation is recorded before its execution context is notified. Recovery
+// can use this phase without recursively entering the device completion gate.
+func (o *Orchestrator) cancelDeviceExecution(ctx context.Context, workspace, id, device string) (contracts.Run, error) {
 	r, err := o.transitionRun(ctx, workspace, id, lifecycle.RunEvent{Kind: "cancel_device", DeviceID: device})
 	if err != nil || r.SealedAt != "" {
 		return r, err
@@ -802,7 +1082,6 @@ func (o *Orchestrator) CancelDevice(ctx context.Context, workspace, id, device s
 	if cancel != nil {
 		cancel()
 	}
-	o.stopOwnedDevice(ctx, r, device)
 	return r, nil
 }
 

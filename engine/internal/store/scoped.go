@@ -3,7 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"dev.vilox/engine/internal/contracts"
 	"errors"
 )
 
@@ -21,5 +21,5 @@ func (s *Store) GetScoped(ctx context.Context, kind, id, workspace string, out a
 	if err != nil {
 		return 0, err
 	}
-	return revision, json.Unmarshal(body, out)
+	return revision, contracts.DecodeJSON(body, out)
 }

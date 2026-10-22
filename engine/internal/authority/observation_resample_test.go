@@ -1,0 +1,199 @@
+package authority
+
+import (
+	"context"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+)
+
+// Obtain the typed error through the real native read decoder, rather than
+// granting an arbitrary message permission to resample a capture.
+func nativeReadError(t *testing.T, code string) error {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(contracts.NativeReadError{Method: "observe", Code: code})
+	}))
+	defer server.Close()
+	agent, err := providers.NewAgent(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agent.Close(context.Background())
+	err = agent.Call(context.Background(), "observe", map[string]any{}, &providers.RawObservation{})
+	if providers.NativeReadFailureCode(err) != code {
+		t.Fatal("read fixture did not produce the requested typed failure", err)
+	}
+	return err
+}
+
+type changingCaptureProvider struct {
+	providers.Provider
+	read          func(int) error
+	calls, inputs int
+	sequences     []string
+}
+
+func (p *changingCaptureProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
+	p.calls++
+	if err := p.read(p.calls); err != nil {
+		return providers.RawObservation{}, err
+	}
+	o, err := p.Provider.Observe(ctx, d)
+	if err == nil {
+		p.sequences = append(p.sequences, o.CaptureSeq)
+	}
+	return o, err
+}
+
+func (p *changingCaptureProvider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+	p.inputs++
+	return p.Provider.Input(ctx, d, c)
+}
+
+func invalidatedCaptures(t *testing.T, a *Authority) []contracts.Event {
+	t.Helper()
+	events, err := a.Store.Events(context.Background(), 0, "w", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result []contracts.Event
+	for _, event := range events {
+		if event.Kind == "observation.capture_invalidated" {
+			result = append(result, event)
+		}
+	}
+	return result
+}
+
+func TestChangedNativeCaptureDiscardsWholeCaptureBeforePublishing(t *testing.T) {
+	changed := nativeReadError(t, "NATIVE_OBSERVATION_CAPTURE_CHANGED")
+	for _, failedRead := range []int{0, 1, 2} {
+		t.Run(strconv.Itoa(failedRead), func(t *testing.T) {
+			a, base, hold := setup(t)
+			var invalidatedAt int64
+			p := &changingCaptureProvider{Provider: base, read: func(call int) error {
+				if call <= failedRead {
+					invalidatedAt = time.Since(a.start).Nanoseconds()
+					return changed
+				}
+				return nil
+			}}
+			a.providers[base.Platform()] = p
+			o, err := a.Observe(context.Background(), "w", hold.HoldID)
+			if err != nil || !o.AfterSettled || p.calls != failedRead+1 || p.inputs != 0 {
+				t.Fatal("capture did not recover without native input", err, p.calls, p.inputs)
+			}
+			start, err := strconv.ParseInt(o.StudioMonotonicStart, 10, 64)
+			if err != nil || start <= invalidatedAt || o.CaptureSeq != p.sequences[len(p.sequences)-1] {
+				t.Fatal("discarded capture or its timing reused", o.CaptureSeq, p.sequences, start, invalidatedAt)
+			}
+			for kind, count := range map[string]int{"observation": 1, "evidence": 2} {
+				rows, err := a.Store.List(context.Background(), kind, "w")
+				if err != nil || len(rows) != count {
+					t.Fatal("invalidated capture published evidence", kind, len(rows), err)
+				}
+			}
+			events := invalidatedCaptures(t, a)
+			if len(events) != failedRead {
+				t.Fatal("capture invalidation missing", events)
+			}
+			for _, event := range events {
+				data, ok := event.Data.(map[string]any)
+				if !ok || event.WorkspaceID != "w" || event.SubjectID != hold.HoldID || data["code"] != "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
+					t.Fatal("capture invalidation not recorded in its workspace", events)
+				}
+			}
+			if err := a.CurrentObservation(context.Background(), "w", hold.HoldID, o); err != nil {
+				t.Fatal("fresh bookended capture not admissible", err)
+			}
+		})
+	}
+}
+
+func TestChangingCaptureIsBoundedAndNeverPublishesPartialEvidence(t *testing.T) {
+	changed := nativeReadError(t, "NATIVE_OBSERVATION_CAPTURE_CHANGED")
+	a, base, hold := setup(t)
+	p := &changingCaptureProvider{Provider: base, read: func(int) error { return changed }}
+	a.providers[base.Platform()] = p
+	_, err := a.Observe(context.Background(), "w", hold.HoldID)
+	if ObservationFailureCode(err) != "OBSERVATION_CAPTURE_CHANGED" || p.calls != contracts.ObservationCaptureAttempts || p.inputs != 0 || len(invalidatedCaptures(t, a)) != contracts.ObservationCaptureAttempts {
+		t.Fatal("changing capture exceeded its bound or lost diagnostics", err, p.calls, p.inputs)
+	}
+	for _, kind := range []string{"observation", "evidence"} {
+		rows, err := a.Store.List(context.Background(), kind, "w")
+		if err != nil || len(rows) != 0 {
+			t.Fatal("inconsistent read published partial data", kind, len(rows), err)
+		}
+	}
+}
+
+func TestCaptureResamplingDoesNotHideFailuresCancellationOrInputChanges(t *testing.T) {
+	for _, code := range []string{"NATIVE_OBSERVATION_CAPTURE_FAILED", "NATIVE_OBSERVATION_TRANSPORT_FAILED", "NATIVE_OBSERVATION_BINDING_FAILED", "NATIVE_OBSERVATION_EPOCH_UNAVAILABLE", "untyped-changed"} {
+		t.Run(code, func(t *testing.T) {
+			a, base, hold := setup(t)
+			failure := errors.New("NATIVE_OBSERVATION_CAPTURE_CHANGED")
+			if code != "untyped-changed" {
+				failure = nativeReadError(t, code)
+			}
+			p := &changingCaptureProvider{Provider: base, read: func(int) error { return failure }}
+			a.providers[base.Platform()] = p
+			_, err := a.Observe(context.Background(), "w", hold.HoldID)
+			if !errors.Is(err, failure) || p.calls != 1 || p.inputs != 0 || len(invalidatedCaptures(t, a)) != 0 {
+				t.Fatal("unproven capture change was retried", err, p.calls, p.inputs)
+			}
+		})
+	}
+	changed := nativeReadError(t, "NATIVE_OBSERVATION_CAPTURE_CHANGED")
+	t.Run("cancelled", func(t *testing.T) {
+		a, base, hold := setup(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		p := &changingCaptureProvider{Provider: base, read: func(int) error { cancel(); return changed }}
+		a.providers[base.Platform()] = p
+		_, err := a.Observe(ctx, "w", hold.HoldID)
+		if !errors.Is(err, context.Canceled) || p.calls != 1 || p.inputs != 0 {
+			t.Fatal("cancelled capture resampled", err, p.calls, p.inputs)
+		}
+	})
+	t.Run("cancelled-after-native-capture", func(t *testing.T) {
+		a, base, hold := setup(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		p := &changingCaptureProvider{Provider: base, read: func(int) error { cancel(); return nil }}
+		a.providers[base.Platform()] = p
+		_, err := a.Observe(ctx, "w", hold.HoldID)
+		if !errors.Is(err, context.Canceled) || p.calls != 1 || p.inputs != 0 {
+			t.Fatal("capture published after cancellation", err, p.calls, p.inputs)
+		}
+	})
+	t.Run("input-during-invalidated-capture", func(t *testing.T) {
+		a, base, hold := setup(t)
+		p := &changingCaptureProvider{Provider: base, read: func(call int) error {
+			if call == 1 {
+				_, err := a.Input(context.Background(), "w", hold.HoldID, "", "during-capture", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return changed
+			}
+			return nil
+		}}
+		a.providers[base.Platform()] = p
+		o, err := a.Observe(context.Background(), "w", hold.HoldID)
+		if err != nil || o.AfterSettled || p.inputs != 1 {
+			t.Fatal("resampling concealed input change or repeated input", err, o.AfterSettled, p.inputs)
+		}
+		if err = a.CurrentObservation(context.Background(), "w", hold.HoldID, o); err == nil {
+			t.Fatal("capture spanning native input admitted")
+		}
+	})
+}

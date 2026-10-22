@@ -8,8 +8,8 @@ import (
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/providers/fake"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/testsupport/device"
 	"dev.vilox/engine/internal/workersup"
 	"testing"
 )
@@ -30,13 +30,16 @@ func TestHostRecoveryRetainsValidFailureAndSealsOutstandingAttempt(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := fake.New(t.TempDir())
+	p, err := testdevice.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p.Close()
 	a := authority.New(s, ev, priv, []providers.Provider{p})
 	if _, err = a.List(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.ProbeControls(ctx); err != nil {
 		t.Fatal(err)
 	}
 	auth := authz.New(s, keys)
@@ -48,7 +51,7 @@ func TestHostRecoveryRetainsValidFailureAndSealsOutstandingAttempt(t *testing.T)
 	attempt := contracts.Attempt{AttemptID: "a", RunID: "r", TestID: "t", DeviceID: h.DeviceID, HoldID: h.HoldID, EpochAtStart: h.Epoch, Lifecycle: "running", EvidenceComplete: true, Checks: []contracts.CheckResult{{ObligationID: "before-crash", Required: true, Status: "fail", Source: "ui", Method: "deterministic"}}}
 	input := contracts.NativeInput{InputID: "i", OwnerID: "r", DeviceID: h.DeviceID, AttemptID: "a", Epoch: h.Epoch, StudioState: "dispatching", Settlement: "unknown_maybe_dispatched"}
 	run := contracts.Run{RunID: "r", WorkspaceID: "w", Lifecycle: "running", AttemptIDs: []string{"a"}, DeviceIDs: []string{h.DeviceID}}
-	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "t"}}}, map[string]string{h.DeviceID: "fake"})
+	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "t"}}}, map[string]contracts.Device{h.DeviceID: {Platform: "android", Kind: "unknown"}})
 	if err != nil {
 		t.Fatal(err)
 	}
