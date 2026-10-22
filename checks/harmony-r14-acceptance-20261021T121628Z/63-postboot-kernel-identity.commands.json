@@ -1,0 +1,12 @@
+{
+  "at": "2026-10-21T12:28:31.977113+00:00",
+  "argv": [
+    "/Applications/DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc",
+    "-t",
+    "127.0.0.1:13582",
+    "shell",
+    "cat /proc/sys/kernel/random/boot_id"
+  ],
+  "readOnly": true,
+  "exitCode": 0
+}

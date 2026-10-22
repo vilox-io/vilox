@@ -45,7 +45,7 @@ func TestDelayedManualStopCannotTouchNewManualOrRunOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 			spy := &manualStopSpy{Provider: p}
-			a.providers["fake"] = spy
+			a.providers["android"] = spy
 			before, err := a.Device(ctx, old.DeviceID)
 			if err != nil {
 				t.Fatal(err)
@@ -83,7 +83,7 @@ func TestManualStopRejectsForeignPrincipalAndRunKind(t *testing.T) {
 				_ = a.Store.Put(ctx, "hold", h.HoldID, "w", h)
 			}
 			spy := &manualStopSpy{Provider: p}
-			a.providers["fake"] = spy
+			a.providers["android"] = spy
 			before, _ := a.Device(ctx, h.DeviceID)
 			if err := a.StopManual(ctx, workspace, h.DeviceID, h.HoldID, principal); err == nil {
 				t.Fatal("foreign/non-manual owner accepted")
@@ -97,13 +97,16 @@ func TestManualStopRejectsForeignPrincipalAndRunKind(t *testing.T) {
 }
 
 func TestCurrentManualOwnerCanFenceWithoutDiscardingUnknownInput(t *testing.T) {
-	a, _, h := setup(t)
+	a, p, h := setup(t)
+	if err := p.SetInputFault("unknown-manual-stop", "disconnect"); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	obs, err := a.Observe(ctx, "w", h.HoldID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := a.Input(ctx, "w", h.HoldID, "", "unknown-manual-stop", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}, "fault": "disconnect"}, obs.ObsID)
+	input, err := a.Input(ctx, "w", h.HoldID, "", "unknown-manual-stop", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, obs.ObsID)
 	if err == nil || !pending(input) {
 		t.Fatal("isolated unknown fixture not reached")
 	}
@@ -127,7 +130,7 @@ func TestLateStopJournalCannotRefenceOwnerAfterIndependentRecovery(t *testing.T)
 	a, p, h := setup(t)
 	ctx := context.Background()
 	spy := &manualStopSpy{Provider: p, entered: make(chan struct{}), release: make(chan struct{})}
-	a.providers["fake"] = spy
+	a.providers["android"] = spy
 	released := false
 	defer func() {
 		if !released {
@@ -143,10 +146,10 @@ func TestLateStopJournalCannotRefenceOwnerAfterIndependentRecovery(t *testing.T)
 	}
 	// Another valid Stop and P-a close the old owner while its
 	// read response is delayed. The late response cannot touch the next Run.
-	if err := a.Stop(ctx, "w", h.DeviceID); err != nil {
+	if _, err := a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, h.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Reconcile(ctx, "w", h.DeviceID); err != nil {
+	if err := a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, h.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.Acquire(ctx, "w", h.DeviceID, "new-run", "run"); err != nil {

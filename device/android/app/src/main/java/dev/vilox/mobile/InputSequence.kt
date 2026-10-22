@@ -1,7 +1,8 @@
 package dev.vilox.mobile
 
 /** An admitted input owns every event and every closing event in its sequence. */
-data class NativeEvent(val kind: String, val action: String, val code: Int = 0, val x: Float = 0f, val y: Float = 0f, val down: Long = 0, val time: Long = 0, val metaState: Int = 0, val scanCode: Int = 0, val repeatCount: Int = 0, val flags: Int = 0, val deviceId: Int = -1, val source: Int = 257)
+data class TouchPoint(val id: Int, val x: Float, val y: Float)
+data class NativeEvent(val kind: String, val action: String, val code: Int = 0, val x: Float = 0f, val y: Float = 0f, val down: Long = 0, val time: Long = 0, val metaState: Int = 0, val scanCode: Int = 0, val repeatCount: Int = 0, val flags: Int = 0, val deviceId: Int = -1, val source: Int = 257, val pointers: List<TouchPoint> = emptyList(), val actionIndex: Int = 0)
 interface InputSink { fun inject(event: NativeEvent): Boolean }
 /** Proven dispatch rejection, raised only before handing an event to the SDK. */
 class SequenceFenced : IllegalStateException("fence advanced before native step")
@@ -24,6 +25,28 @@ class InputSequence(private val sink: InputSink, private val ledger: SequenceLed
     private var failed = false
     private var closed = false
 
+    /** Readback has no native mutation. Failure here cannot turn a fully
+     * acknowledged, contact-free dispatch into an unknown native call. */
+    fun verify(read: () -> Boolean): Boolean {
+        check(!closed && contact == null && keys.isEmpty()) { "readback requires closed contacts" }
+        val matches = try { read() } catch (fence: SequenceFenced) { throw fence } catch (_: Exception) { false }
+        if (!matches) failed = true
+        return matches
+    }
+
+    /** One completed, non-contact native operation, under the original admission. */
+    fun perform(action: () -> Boolean): Boolean {
+        check(!closed) { "sequence already closed" }
+        val accepted = ledger.dispatch(events, contact != null) {
+            try { action() } catch (error: Exception) { uncertain = true; throw error }
+        }
+        // Even a completed operation with a failed readback may have changed the App.
+        events++
+        if (!accepted) failed = true
+        ledger.progress(events, contact != null)
+        return accepted
+    }
+
     fun send(event: NativeEvent): Boolean {
         check(!closed) { "sequence already closed" }
         // The original admission already owns cleanup. Progress must precede each business event.
@@ -35,6 +58,8 @@ class InputSequence(private val sink: InputSink, private val ledger: SequenceLed
         if (accepted) {
             events++
             if (event.kind == "touch" && event.action in listOf("up", "cancel")) contact = null
+            if (event.kind == "touch" && event.action == "pointerUp")
+                contact = event.copy(action = "move", pointers = event.pointers.filterIndexed { index, _ -> index != event.actionIndex }, actionIndex = 0)
             if (event.kind == "key" && event.action == "up") keys.remove(event.code)
         } else failed = true
         ledger.progress(events, contact != null)

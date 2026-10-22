@@ -2,7 +2,6 @@ package providers
 
 import (
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"os"
 	"path/filepath"
 	"testing"
@@ -28,7 +27,7 @@ func TestSelectedXcodeProductGraphExcludesUnreferencedFilesAndDetectsMutation(t 
 			}
 			hash, _ := ArtifactHash(descriptor)
 			r := contracts.PreparationRecord{PreparationID: "owned-operation", Parameters: map[string]any{"artifact": descriptor, "artifactHash": hash, "productEntries": entries}}
-			registry := NewRegistry(privacy.NewMemoryKeys())
+			registry := NewRegistry()
 			registry.Root = t.TempDir()
 			if mutate {
 				os.WriteFile(executable, []byte("changed-executable"), 0700)

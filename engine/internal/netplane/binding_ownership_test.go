@@ -10,7 +10,13 @@ import (
 
 func TestActivationIsOwnedBeforeDrainAndClosureRejectsNewHandlers(t *testing.T) {
 	n := setupNet(t)
-	openMock(t, n, "manual")
+	session := openMock(t, n, "manual")
+	if _, err := n.Borrow(context.Background(), "w", "device", "run", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.ActivateRun(context.Background(), "w", "device", "run", session.SessionID, "initial", endpointTestClient(), nil); err != nil {
+		t.Fatal(err)
+	}
 	n.mu.Lock()
 	old := n.listeners["device"].current
 	n.mu.Unlock()
@@ -25,7 +31,7 @@ func TestActivationIsOwnedBeforeDrainAndClosureRejectsNewHandlers(t *testing.T) 
 	}()
 	finished := make(chan error, 1)
 	go func() {
-		_, err := n.Activate(context.Background(), "device", "run", "run", "attempt", nil)
+		_, err := n.ActivateRun(context.Background(), "w", "device", "run", session.SessionID, "initial", endpointTestClient(), nil)
 		finished <- err
 	}()
 	deadline := time.After(time.Second)
@@ -38,7 +44,7 @@ func TestActivationIsOwnedBeforeDrainAndClosureRejectsNewHandlers(t *testing.T) 
 		}
 		for _, raw := range rows {
 			var c contracts.ResourceClosure
-			if json.Unmarshal(raw, &c) == nil && c.OwnerID == "run" && c.Kind == "transport_binding" {
+			if json.Unmarshal(raw, &c) == nil && c.OwnerID == "initial" && c.Kind == "transport_binding" {
 				planned = c
 			}
 		}

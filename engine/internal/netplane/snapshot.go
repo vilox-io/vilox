@@ -7,7 +7,6 @@ import (
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
-	"sort"
 	"time"
 )
 
@@ -38,7 +37,11 @@ func (n *Netplane) snapshotPolicy(ctx context.Context, workspace string) (*priva
 	}
 	pc, err := n.Privacy.ForWorkspace(w)
 	days := 90
-	if value, ok := w.Privacy["redactedRetentionDays"].(float64); ok {
+	if declared, ok := w.Privacy["redactedRetentionDays"]; ok {
+		value, valid := contracts.JSONInteger(declared)
+		if !valid || value < 1 || value > 3650 {
+			return nil, 0, 0, errors.New("INVALID_SNAPSHOT_RETENTION_DAYS")
+		}
 		days = int(value)
 	}
 	return pc, revision, days, err
@@ -90,37 +93,6 @@ func (n *Netplane) CaptureSnapshot(ctx context.Context, workspace, session strin
 	}
 	err = n.DB.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &wsRevision, ReadOnly: true}, {Kind: "network_session", ID: session, Workspace: workspace, Expected: &revision, ReadOnly: true}, {Kind: "manual_network_snapshot", ID: snapshot.SnapshotID, Workspace: workspace, Value: snapshot, CreateOnly: true}}, "network.snapshot_created", snapshot.SnapshotID, nil)
 	return snapshot, err
-}
-
-func (n *Netplane) Snapshots(ctx context.Context, workspace, session string) ([]Snapshot, error) {
-	pc, _, _, err := n.snapshotPolicy(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := n.DB.List(ctx, "manual_network_snapshot", workspace)
-	if err != nil {
-		return nil, err
-	}
-	result := []Snapshot{}
-	for _, raw := range rows {
-		var snapshot Snapshot
-		if err = json.Unmarshal(raw, &snapshot); err != nil {
-			return nil, err
-		}
-		if snapshot.WorkspaceID != workspace {
-			return nil, errors.New("FORBIDDEN")
-		}
-		if session != "" && snapshot.SessionID != session {
-			continue
-		}
-		snapshot.Flows, err = redactSnapshotFlows(pc, snapshot.Flows)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, snapshot)
-	}
-	sort.Slice(result, func(i, j int) bool { return result[i].CreatedAt > result[j].CreatedAt })
-	return result, nil
 }
 
 func (n *Netplane) finishBorrowSnapshot(ctx context.Context, snapshot Snapshot, closureErr error) error {

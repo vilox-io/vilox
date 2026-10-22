@@ -9,17 +9,38 @@ import (
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/providers/fake"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/testsupport/device"
+	"dev.vilox/engine/internal/testsupport/worker"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestRunPlanFreezesOnlyExplicitlySelectedOriginalTests(t *testing.T) {
+	manifest := []workersup.ManifestTest{{TestID: "passed", Title: "already passed"}, {TestID: "failed", Title: "failed case"}}
+	definition := workersup.Definition{Manifest: manifest, Config: map[string]any{"run": map[string]any{"testIds": []string{"failed"}}}}
+	run := contracts.Run{RunID: "focused", WorkspaceID: "w", DefinitionHash: "frozen", DeviceIDs: []string{"android"}}
+	plan, err := makeRunPlan(run, definition, map[string]contracts.Device{"android": {Platform: "android", Kind: "simulator"}})
+	if err != nil || len(plan.Cells) != 1 || plan.Cells[0].TestID != "failed" || !plan.Cells[0].Applicable || plan.Hash != runPlanHash(plan) {
+		t.Fatal("focused plan changed or expanded selected work", plan, err)
+	}
+	if !reflect.DeepEqual(definition.Manifest, manifest) {
+		t.Fatal("selection rewrote the frozen author manifest")
+	}
+	for _, ids := range []any{nil, []string{}, []string{"failed", "failed"}, []string{"missing"}, []string{""}, []any{17}, "failed"} {
+		definition.Config["run"] = map[string]any{"testIds": ids}
+		if _, err := makeRunPlan(run, definition, map[string]contracts.Device{}); err == nil {
+			t.Fatal("invalid selection became a run", ids)
+		}
+	}
+}
 
 func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) {
 	ctx := context.Background()
@@ -34,7 +55,7 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	if e != nil {
 		t.Fatal(e)
 	}
-	fakeProvider, e := fake.New(t.TempDir())
+	fakeProvider, e := testdevice.New(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -44,25 +65,16 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	if _, e = a.List(ctx, true); e != nil {
 		t.Fatal(e)
 	}
+	if e = a.ProbeControls(ctx); e != nil {
+		t.Fatal(e)
+	}
 	net := netplane.New(s, ev, p)
 	defer net.Close()
 	node, e := exec.LookPath("node")
 	if e != nil {
 		t.Fatal(e)
 	}
-	runtime := t.TempDir()
-	bootstrap := filepath.Join(runtime, "runner.mjs")
-	index := []byte("export const audit=true;\n")
-	if e = os.WriteFile(filepath.Join(runtime, "index.js"), index, 0600); e != nil {
-		t.Fatal(e)
-	}
-	meta, _ := json.Marshal(map[string]any{"sdkHash": workersup.Hash(index), "protocolVersion": "1.0.0"})
-	if e = os.WriteFile(filepath.Join(runtime, "runtime.json"), meta, 0600); e != nil {
-		t.Fatal(e)
-	}
-	if e = os.WriteFile(bootstrap, []byte(`import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);await new Promise(r=>setTimeout(r,120));console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false}));`), 0600); e != nil {
-		t.Fatal(e)
-	}
+	bootstrap := testworker.Write(t, "export const audit=true;\n", `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);await new Promise(r=>setTimeout(r,120));console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false}));`)
 	sup := &workersup.Supervisor{Store: s, Node: node, Bootstrap: bootstrap}
 	id, e := sup.Identity(ctx)
 	if e != nil {
@@ -75,8 +87,10 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	two.TestID = "two"
 	two.Title = "second"
 	two.Hash = "second"
-	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"fake": "dev.vilox.fixture"}}}
-	snap := workersup.Snapshot{Version: "1.0.0", ProtocolVersion: "1.0.0", RuntimeHash: id.SDKHash, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{one, two}, Config: config}
+	excluded := one
+	excluded.TestID, excluded.Title, excluded.Hash = "already-passed", "not selected", "not-selected"
+	config := map[string]any{"run": map[string]any{"testIds": []string{"one", "two"}}, "workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}
+	snap := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: "1.0.0", RuntimeHash: id.SDKHash, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{excluded, one, two}, Config: config}
 	raw, _ := json.Marshal(snap)
 	suffix := `,"hash":""}`
 	if string(raw[len(raw)-len(suffix):]) != suffix {
@@ -90,7 +104,7 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	}
 	def := workersup.Definition{WorkspaceID: "w", SnapshotPath: path, SnapshotHash: workersup.Hash(raw), Runtime: id, Manifest: snap.Manifest, Config: config}
 	def.DefinitionHash = workersup.DefinitionIdentity("w", def.SnapshotHash, id, nil)
-	w := contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"fake": "dev.vilox.fixture"}, Policy: map[string]any{}, Privacy: map[string]any{}}
+	w := contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Privacy: map[string]any{}}
 	if e = s.Put(ctx, "workspace", "w", "w", w); e != nil {
 		t.Fatal(e)
 	}
@@ -119,8 +133,8 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if attempt.AttemptID == "" {
-		t.Fatal("first attempt never registered")
+	if attempt.AttemptID == "" || attempt.TestID != "one" {
+		t.Fatal("first selected attempt never registered or an excluded test ran", attempt)
 	}
 	rawLeave, e := o.enterAttemptOp(attempt.AttemptID)
 	if e != nil {
@@ -202,7 +216,7 @@ func TestRunPlanSkipsInapplicablePlatformsWithoutCreatingAttempts(t *testing.T) 
 	run := contracts.Run{RunID: "r", WorkspaceID: "w", DefinitionHash: "frozen", DeviceIDs: []string{"android", "ios"}, SealedAt: store.Now()}
 	test := workersup.ManifestTest{TestID: "android-test", Title: "Android only"}
 	test.Options.Platforms = []string{"android"}
-	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{test}}, map[string]string{"android": "android", "ios": "ios"})
+	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{test}}, map[string]contracts.Device{"android": {Platform: "android", Kind: "physical"}, "ios": {Platform: "ios", Kind: "simulator"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +240,7 @@ func TestRunPlanSkipsInapplicablePlatformsWithoutCreatingAttempts(t *testing.T) 
 }
 func TestCancelledUnstartedCaseDoesNotEraseEarlierValidFailure(t *testing.T) {
 	run := contracts.Run{RunID: "r", WorkspaceID: "w", DefinitionHash: "d", DeviceIDs: []string{"device"}, CancelRequested: true, SealedAt: store.Now()}
-	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "first"}, {TestID: "second"}}}, map[string]string{"device": "fake"})
+	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "first"}, {TestID: "second"}}}, map[string]contracts.Device{"device": {Platform: "android", Kind: "unknown"}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,13 +16,12 @@ const steps: Record<string, string> = {
   snapshot: "冻结选定的设备程序",
   snapshot_test: "冻结对应的测试 HAP",
   install_test: "安装对应的测试 HAP",
-  credentials: "准备此连接的安全身份",
+  configure: "配置设备调试连接",
   install: "安装设备程序",
   install_create: "登记设备安装会话",
   install_write: "写入已冻结的设备程序",
   install_commit: "提交并核对安装结果",
   bootstrap: "提交设备配置",
-  installation_key: "核对设备身份",
   forward: "建立调试连接",
   launch: "启动设备程序",
   native_connect: "核对原生通道",
@@ -32,7 +31,6 @@ const steps: Record<string, string> = {
   wireless_connect: "连接无线调试",
   wireless_forward: "建立无线通道",
   wireless_native: "核对无线设备身份",
-  fake_bind: "模拟设备连接",
 };
 const outcomes: Record<string, string> = {
   planned: "等待",

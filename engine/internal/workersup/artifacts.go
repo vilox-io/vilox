@@ -3,6 +3,7 @@ package workersup
 import (
 	"context"
 	"crypto/sha256"
+	"dev.vilox/engine/internal/contracts"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,12 +14,16 @@ import (
 	"strings"
 )
 
-func (s *Supervisor) freezeArtifacts(ctx context.Context, root string, config map[string]any) (map[string]any, error) {
-	out := map[string]any{}
+func (s *Supervisor) freezeArtifacts(ctx context.Context, root string, config map[string]any) ([]map[string]any, error) {
+	out := []map[string]any{}
 	run, _ := config["run"].(map[string]any)
-	install, _ := run["install"].(map[string]any)
-	if install == nil {
+	rawInstall, exists := run["install"]
+	if !exists {
 		return out, nil
+	}
+	install, ok := rawInstall.(map[string]any)
+	if !ok {
+		return nil, errors.New("INVALID_INSTALL_DECLARATION")
 	}
 	if when, ok := install["when"].(string); ok && when != "once-per-run" {
 		return nil, errors.New("INSTALL_LIFECYCLE_UNSUPPORTED")
@@ -31,11 +36,35 @@ func (s *Supervisor) freezeArtifacts(ctx context.Context, root string, config ma
 	if e = os.MkdirAll(folder, 0700); e != nil {
 		return nil, e
 	}
-	for platform, extension := range map[string]string{"android": ".apk", "ios": ".ipa", "harmony": ".hap"} {
-		path, ok := install[platform].(string)
-		if !ok {
-			continue
+	if len(install) != 2 || install["when"] != "once-per-run" {
+		return nil, errors.New("INSTALL_REQUIRES_TARGET_SET_AND_LIFECYCLE")
+	}
+	rawTargets, exists := install["targets"]
+	if !exists {
+		return nil, errors.New("INSTALL_TARGETS_REQUIRED")
+	}
+	encoded, err := json.Marshal(rawTargets)
+	if err != nil {
+		return nil, err
+	}
+	var targets []contracts.InstallArtifactSource
+	if contracts.DecodeJSON(encoded, &targets) != nil || len(targets) == 0 || len(targets) > 64 {
+		return nil, errors.New("INVALID_INSTALL_TARGET_SET")
+	}
+	selected := map[string]bool{}
+	for _, target := range targets {
+		if contracts.Validate("InstallArtifactSource", target) != nil {
+			return nil, errors.New("INVALID_INSTALL_TARGET")
 		}
+		for _, kind := range target.RuntimeKinds {
+			key := target.Platform + ":" + kind
+			if selected[key] {
+				return nil, errors.New("AMBIGUOUS_INSTALL_TARGET")
+			}
+			selected[key] = true
+		}
+		platform, path := target.Platform, target.Path
+		extension := map[string]string{"android": ".apk", "ios": ".ipa", "harmony": ".hap"}[platform]
 		if filepath.IsAbs(path) {
 			return nil, errors.New("INSTALL_ASSET_MUST_BE_WORKSPACE_RELATIVE")
 		}
@@ -87,7 +116,7 @@ func (s *Supervisor) freezeArtifacts(ctx context.Context, root string, config ma
 			os.Remove(name)
 			return nil, e
 		}
-		out[platform] = map[string]any{"sha256": digest, "extension": extension, "size": strconv.FormatInt(size, 10)}
+		out = append(out, map[string]any{"platform": platform, "runtimeKinds": target.RuntimeKinds, "sha256": digest, "extension": extension, "size": strconv.FormatInt(size, 10)})
 	}
 	return out, nil
 }
@@ -131,11 +160,67 @@ func (s *Supervisor) ArtifactPath(artifact map[string]any) (string, error) {
 	}
 	defer file.Close()
 	h := sha256.New()
-	if _, e = io.Copy(h, file); e != nil {
+	size, e := io.Copy(h, file)
+	if e != nil {
 		return "", e
+	}
+	expectedSize, _ := artifact["size"].(string)
+	if strconv.FormatInt(size, 10) != expectedSize {
+		return "", errors.New("INSTALL_ASSET_SIZE_MISMATCH")
 	}
 	if hex.EncodeToString(h.Sum(nil)) != digest {
 		return "", errors.New("INSTALL_ASSET_CONTENT_MISMATCH")
 	}
 	return path, nil
+}
+
+// Resolve only explicit frozen target selectors. An unknown runtime can consume
+// a material declared for both environments; platform-specific SDK checks still
+// run before the installation intent through the actual Provider.
+func InstallArtifactFor(config map[string]any, device contracts.Device) (map[string]any, error) {
+	raw, exists := config["frozenInstallArtifacts"]
+	if !exists {
+		return nil, nil
+	}
+	bytes, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	var entries []map[string]any
+	if contracts.DecodeJSON(bytes, &entries) != nil {
+		return nil, errors.New("INVALID_FROZEN_INSTALL_TARGET_SET")
+	}
+	var selected map[string]any
+	for _, entry := range entries {
+		if contracts.Validate("FrozenInstallArtifact", entry) != nil {
+			return nil, errors.New("INVALID_FROZEN_INSTALL_ARTIFACT")
+		}
+		var metadata contracts.FrozenInstallArtifact
+		b, _ := json.Marshal(entry)
+		_ = contracts.DecodeJSON(b, &metadata)
+		if metadata.Platform != device.Platform {
+			continue
+		}
+		matches := false
+		if device.Kind == "unknown" {
+			matches = len(metadata.RuntimeKinds) == 2
+		} else {
+			for _, kind := range metadata.RuntimeKinds {
+				if kind == device.Kind {
+					matches = true
+				}
+			}
+		}
+		if !matches {
+			continue
+		}
+		if selected != nil {
+			return nil, errors.New("AMBIGUOUS_FROZEN_INSTALL_TARGET")
+		}
+		selected = entry
+	}
+	if len(entries) > 0 && selected == nil {
+		return nil, errors.New("INSTALL_TARGET_NOT_QUALIFIED")
+	}
+	return selected, nil
 }

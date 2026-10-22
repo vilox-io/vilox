@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const attemptOperationDrainTimeout = 6 * time.Minute // exceeds every admitted native and backend operation budget
+
 type attemptOperations struct {
 	mu      sync.Mutex
 	closing bool
@@ -49,7 +51,7 @@ func (o *Orchestrator) closeAttemptOps(id string) error {
 		}
 	}
 	ops.mu.Unlock()
-	timer := time.NewTimer(6 * time.Minute) // exceeds every admitted native and backend operation budget
+	timer := time.NewTimer(attemptOperationDrainTimeout)
 	defer timer.Stop()
 	select {
 	case <-ops.done:

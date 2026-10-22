@@ -6,8 +6,8 @@ import (
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/providers/fake"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/testsupport/device"
 	"errors"
 	"fmt"
 	"reflect"
@@ -15,7 +15,7 @@ import (
 )
 
 type stagedPreparation struct {
-	*fake.Provider
+	*testdevice.Provider
 	store    *store.Store
 	fail     int
 	executed []int
@@ -65,7 +65,7 @@ func stagedSetup(t *testing.T) (*Authority, *stagedPreparation) {
 		t.Fatal(e)
 	}
 	staged := &stagedPreparation{Provider: p, store: a.Store, fail: -1}
-	a.providers["fake"] = staged
+	a.providers["android"] = staged
 	return a, staged
 }
 func TestPreparationFailureMatrixOwnsEffectsAndNeverReplays(t *testing.T) {
@@ -122,7 +122,7 @@ func TestLatePreparationReceiptSurvivesStopWithoutPublishing(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := a.Prepare(ctx, "fake-device", providers.Preparation{WorkspaceID: "w"}); done <- err }()
 	<-entered
-	if err := a.Stop(ctx, "w", "fake-device"); err != nil {
+	if _, err := a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, "fake-device")); err != nil {
 		t.Fatal(err)
 	}
 	stopped, _ := a.Device(ctx, "fake-device")
@@ -175,8 +175,11 @@ func TestRestartPreservesUnfinishedPreparationInventoryWithoutExecution(t *testi
 	if records[0].State != "interrupted" || len(records[0].Resources) != 4 || records[0].Steps[0].State != "dispatching" || len(p.executed) != 0 {
 		t.Fatal(records, p.executed)
 	}
-	var published map[string]any
-	if _, err := a.Store.Get(ctx, "native_binding", d.DeviceID, &published); !errors.Is(err, store.ErrNotFound) {
-		t.Fatal("crash published binding", published, err)
+	current, err := fresh.Device(ctx, d.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fresh.completedPreparationBinding(ctx, current); err == nil {
+		t.Fatal("crash published a usable binding")
 	}
 }

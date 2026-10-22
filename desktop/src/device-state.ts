@@ -2,6 +2,10 @@ import type { Device, Hold, PreparationSummary } from "./generated/protocol";
 
 const nativeOperations = ["observe", "tap", "type", "key", "swipe", "gesture"];
 
+export function deviceLabel(device?: Device, deviceId = device?.deviceId ?? "") {
+  return device?.alias?.trim() || device?.model?.trim() || deviceId.slice(-8);
+}
+
 export function canObserve(device: Device) {
   return device.control?.status === "ready" &&
     device.readiness.program?.status === "ready" &&
@@ -37,16 +41,16 @@ export function deviceState(
     return { status: "unprepared", badge: "needs_setup", label: "未接入", detail: "完成系统调试和设备准备后即可使用。" };
   }
   if (!nativeOperations.every((operation) => device.capabilities[operation]?.status === "available")) {
-    return { status: "unverified", badge: "needs_setup", label: "待验证", detail: "执行连接已建立，请完成本设备的原生操作验证。" };
+    return { status: "unverified", badge: "needs_setup", label: "部分操作可用", detail: "执行连接已建立；可用操作请查看能力清单，运行结果以各次回执与检查为准。" };
   }
-  return { status: "ready", badge: "ready", label: "可测试", detail: "设备与原生操作已验证。" };
+  return { status: "ready", badge: "ready", label: "可测试", detail: "执行连接可用；运行结果以各次回执与检查为准。" };
 }
 
 export function deviceCarriers(device: Device) {
   const carriers = device.presence?.carriers ?? [];
   if (!carriers.length) return "连接方式尚未确认";
   return [...new Set(carriers.map((carrier) => {
-    const name = carrier.kind === "usb" ? "USB" : carrier.kind === "wifi" ? "Wi-Fi" : "系统连接";
+    const name = carrier.kind === "usb" ? "USB" : carrier.kind === "wifi" ? "Wi-Fi" : carrier.kind === "local" ? "本机模拟器连接" : carrier.kind === "network" ? "网络调试连接" : carrier.kind === "unknown" ? "连接待确认" : "系统连接";
     return name + (carrier.state === "needs_setup" ? " · 需要系统设置" : "");
   }))].join(" / ");
 }

@@ -63,7 +63,7 @@ func protectedReport(pc *privacy.Context, workspace, runID string, report map[st
 		return nil, errors.New("SEALED_REPORT_HASH_MISMATCH")
 	}
 	var value map[string]any
-	if json.Unmarshal(payload, &value) != nil || value["workspaceId"] != workspace {
+	if contracts.DecodeJSON(payload, &value) != nil || value["workspaceId"] != workspace {
 		return nil, errors.New("SEALED_REPORT_IDENTITY_MISMATCH")
 	}
 	run, _ := value["run"].(map[string]any)

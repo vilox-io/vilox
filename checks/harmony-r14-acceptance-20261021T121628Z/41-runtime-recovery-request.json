@@ -1,0 +1,21 @@
+{
+  "authorizedScope": "User explicitly authorized this exact new Harmony VM canonical restart recovery; no wipe or replay; no old VM actions.",
+  "method": "input.recoverRuntime",
+  "params": {
+    "intentId": "runtime_recovery_7821a144aac7ff6c0bd92408c6a3e062",
+    "roundId": "runtime_round_b44659b37263aee50329cb443659e627"
+  },
+  "baseline": {
+    "platformIdentity": "harmony:454D5504D4143041524D0034CA51D47FF48E18E403264FDAA07FE00000000000",
+    "hostBootUuid": "2E6619CF-8D42-47DC-9EC5-C1B6C478195D",
+    "pid": 6887,
+    "startSeconds": 1792583477,
+    "startMicroseconds": 488034,
+    "executable": "/Applications/DevEco-Studio.app/Contents/tools/emulator/Emulator",
+    "hostUid": 503,
+    "vmUuid": "034ca51d-47ff-48e1-8e40-3264fdaa07fe",
+    "vmName": "Vilox Final 20261021",
+    "instancePath": "/Users/aeatho/.Huawei/Emulator/deployed/Vilox Final 20261021",
+    "debugTarget": "127.0.0.1:13582"
+  }
+}

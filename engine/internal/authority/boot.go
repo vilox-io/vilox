@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
+	"strings"
 
 	"errors"
 )
@@ -52,7 +53,7 @@ func (a *Authority) RecoverBoot(ctx context.Context, workspace, device string, p
 		return BootProof{}, errors.New("NEW_DEVICE_BOOT_NOT_VERIFIED")
 	}
 	prep.WorkspaceID = workspace
-	record, e := a.runPreparation(ctx, device, prep, "boot", map[string]any{"oldProducerClosure": closure}, true)
+	record, e := a.runPreparation(ctx, device, prep, "boot", map[string]any{"oldProducerClosure": closure}, true, nil)
 	prepared := providers.Prepared{Device: record.CandidateDevice, BindingProof: record.BindingProof, Resources: record.Resources}
 	if e != nil {
 		return BootProof{}, e
@@ -108,7 +109,76 @@ func (a *Authority) releaseResolved(ctx context.Context, input contracts.NativeI
 	}
 	var proof BootProof
 	if _, e := a.Store.Get(ctx, "boot_proof", input.ReleaseProofRef, &proof); e != nil {
+		if errors.Is(e, store.ErrNotFound) {
+			return a.runtimeReleaseResolved(ctx, input)
+		}
 		return false
 	}
-	return proof.DeviceID == input.DeviceID && proof.OldBoot != "" && proof.NewBoot != "" && proof.OldBoot != proof.NewBoot && proof.OldProducerClosure != ""
+	if proof.ProofID != input.ReleaseProofRef || proof.DeviceID != input.DeviceID || proof.OldBoot == "" || proof.NewBoot == "" ||
+		proof.OldBoot == proof.NewBoot || proof.NewProvider == "" || proof.NewProvider == input.ProviderInstance || proof.At == "" {
+		return false
+	}
+	const closedPrefix = "preparation-resources-closed:"
+	if !strings.HasPrefix(proof.OldProducerClosure, closedPrefix) {
+		return false
+	}
+	var old contracts.PreparationRecord
+	oldID := strings.TrimPrefix(proof.OldProducerClosure, closedPrefix)
+	if oldID == "" {
+		return false
+	}
+	if _, err := a.Store.Get(ctx, "preparation", oldID, &old); err != nil || old.PreparationID != oldID || old.WorkspaceID == "" || old.DeviceID != input.DeviceID || old.State != "resources_closed" {
+		return false
+	}
+	if _, err := a.Store.GetScoped(ctx, "preparation", oldID, old.WorkspaceID, &old); err != nil {
+		return false
+	}
+	if _, err := a.Store.GetScoped(ctx, "boot_proof", proof.ProofID, old.WorkspaceID, &proof); err != nil {
+		return false
+	}
+	for _, resource := range old.Resources {
+		if resource.Status != "closed" || resource.ProofRef == "" {
+			return false
+		}
+	}
+	var recorded contracts.NativeInput
+	if _, err := a.Store.GetScoped(ctx, "input", input.InputID, old.WorkspaceID, &recorded); err != nil ||
+		runtimeInput(recorded) != runtimeInput(input) || recorded.ReleaseProofRef != proof.ProofID {
+		return false
+	}
+	holds, err := a.Store.List(ctx, "hold", old.WorkspaceID)
+	if err != nil {
+		return false
+	}
+	for _, raw := range holds {
+		var hold contracts.Hold
+		if contracts.DecodeJSON(raw, &hold) != nil {
+			return false
+		}
+		if hold.WorkspaceID != old.WorkspaceID || hold.DeviceID != input.DeviceID || hold.OwnerID != input.OwnerID ||
+			hold.State != "released" || hold.ReleaseProof != proof.ProofID {
+			continue
+		}
+		var closure contracts.ResourceClosure
+		if _, err := a.Store.GetScoped(ctx, "closure", hold.HoldID, old.WorkspaceID, &closure); err != nil ||
+			closure.Kind != "device_hold" || closure.ResourceID != hold.HoldID || closure.OwnerID != input.OwnerID ||
+			closure.DeviceID != input.DeviceID || closure.Status != "closed" || closure.ProofRef != proof.ProofID {
+			return false
+		}
+		preparations, err := a.Preparations(ctx, old.WorkspaceID, input.DeviceID)
+		if err != nil {
+			return false
+		}
+		for _, next := range preparations {
+			if next.Kind == "boot" && (next.State == "completed" || next.State == "resources_closed") && next.KeepFenced &&
+				next.Parameters["oldProducerClosure"] == proof.OldProducerClosure && next.BaseDevice.HoldID == hold.HoldID &&
+				next.BaseDevice.BootIdentity == proof.OldBoot && next.CandidateDevice.DeviceID == input.DeviceID &&
+				next.CandidateDevice.PreparationID == next.PreparationID && next.CandidateDevice.BootIdentity == proof.NewBoot &&
+				next.CandidateDevice.ProviderInstance == proof.NewProvider && next.CandidateDevice.ControllerBinding != "" &&
+				next.CandidateDevice.ControllerBinding != next.BaseDevice.ControllerBinding {
+				return true
+			}
+		}
+	}
+	return false
 }

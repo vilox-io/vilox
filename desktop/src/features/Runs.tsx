@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { call } from "../bridge";
 import type { Perform, Draft, Session } from "../types";
 import type {
@@ -13,6 +13,11 @@ import type {
   Flow,
   EvidenceItem,
   NativeInput,
+  AttemptAttachment,
+  AuthorFailure,
+  CheckResult,
+  ModelReview,
+  CaseDraftBase,
 } from "../generated/protocol";
 import {
   Badge,
@@ -23,7 +28,71 @@ import {
   json,
   names,
 } from "../components/ui";
-import { cacheEvidence, cachedEvidence, type Report } from "../cache";
+import { cacheEvidence, cachedEvidence, EvidenceCacheWriteError, type EvidenceValue, type Report } from "../cache";
+import { downloadReport, type ReportDownloadProgress } from "../report-download";
+
+export async function reviewRecordedCheck(workspace: string, attemptId: string, check: CheckResult, invoke: typeof call = call): Promise<string> {
+  if (check.status === "not_run" || check.status === "skip" || check.assertion?.state !== "available")
+    throw new Error("此检查没有可复核的已执行断言。");
+  if (check.assertion.value || check.assertion.web)
+    throw new Error("此检查的证据类型尚不支持模型复核。");
+  const result = await invoke<ModelReview>("model.review", workspace, { attemptId, obligationId: check.obligationId });
+  if (!["pass", "fail", "unverified"].includes(result.status) || typeof result.publicExplanation !== "string")
+    throw new Error("模型复核返回了无效结果。");
+  return `${result.status} · ${result.publicExplanation}`;
+}
+
+const authorStages: Record<AuthorFailure["stage"], string> = {
+  beforeEach: "前置步骤 beforeEach",
+  body: "用例正文 body",
+  afterEach: "后置步骤 afterEach",
+  fixture: "fixture 收尾",
+  operation: "作者操作 operation",
+};
+
+function validRegion(bounds?: readonly number[]): bounds is readonly number[] {
+  return !!bounds && bounds.length === 4 && bounds.every((value) => Number.isSafeInteger(value) && value >= 0) &&
+    bounds[2] > bounds[0] && bounds[3] > bounds[1];
+}
+function regionDescription(bounds: readonly number[]) {
+  return `左 ${bounds[0]}、上 ${bounds[1]}、右 ${bounds[2]}、下 ${bounds[3]}（${bounds[2] - bounds[0]} × ${bounds[3] - bounds[1]} 像素）`;
+}
+
+// Bounds refer to the original masked screenshot. A viewBox clips that same
+// evidence without inventing another screenshot or changing its content hash.
+export function ScreenshotRegion({ source, bounds, width, height, name }: {
+  source: string; bounds: readonly number[]; width: number; height: number; name: string;
+}) {
+  if (!validRegion(bounds) || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0 || bounds[2] > width || bounds[3] > height)
+    return <p className="warning-text">附件范围超出原截图，裁剪预览不可用。</p>;
+  return <svg className="report-screenshot-region" role="img" aria-label={`${name} · 已脱敏原截图的附件区域`}
+    viewBox={`${bounds[0]} ${bounds[1]} ${bounds[2] - bounds[0]} ${bounds[3] - bounds[1]}`}
+    width={bounds[2] - bounds[0]} height={bounds[3] - bounds[1]} overflow="hidden">
+    <title>{`${name} · 附件区域 ${regionDescription(bounds)}`}</title>
+    <image href={source} width={width} height={height} />
+  </svg>;
+}
+function ScreenshotEvidence({ base64, attachment }: { base64: string; attachment?: AttemptAttachment }) {
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const [imageError, setImageError] = useState(false);
+  const source = "data:image/png;base64," + base64;
+  const bounds = attachment?.bounds;
+  const region = validRegion(bounds) ? bounds : null;
+  const canCrop = !!(region && size && region[2] <= size.width && region[3] <= size.height && !imageError);
+  return <figure className="report-screenshot">
+    {bounds && <figcaption>
+      {region ? `附件区域（原截图像素）：${regionDescription(region)}。` : "附件区域元数据无效。"}
+      {canCrop ? "下方显示该区域预览；证据引用和 SHA-256 仍属于已脱敏原截图。" : "当前显示已脱敏原截图，不是单独裁剪图。"}
+    </figcaption>}
+    {canCrop && size && region && <ScreenshotRegion source={source} bounds={region} width={size.width} height={size.height} name={attachment?.name ?? "附件"} />}
+    {region && size && !canCrop && !imageError && <p className="warning-text">附件范围超出原截图，未生成裁剪预览。</p>}
+    {imageError && <p className="warning-text">原截图无法显示，附件区域预览不可用。</p>}
+    <img hidden={canCrop} src={source} alt="封存的已脱敏原截图（不是单独裁剪图）"
+      onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+      onError={() => setImageError(true)} />
+    {canCrop && <details><summary>查看已脱敏原截图</summary><img src={source} alt="附件所引用的已脱敏完整原截图" /></details>}
+  </figure>;
+}
 
 // The same input appears in both the run ledger and its sealed attempt. Keep
 // one timeline entry, using the ledger's final fact for that input identity.
@@ -174,80 +243,201 @@ export function RunTable({
     </div>
   );
 }
+export type ReportProtection = { state: "pending" | "protected" | "unprotected"; expiresAt?: string; error?: string };
+type ReportLease = { leaseId: string; workspaceId: string; runId: string; expiresAt: string };
+export function protectReport(workspace: string, runId: string, changed: (value: ReportProtection) => void, io = {
+  invoke: <T,>(method: string, params: Record<string, unknown>) => call<T>(method, workspace, params),
+  schedule: (callback: () => void, ms: number) => setTimeout(callback, ms),
+  clear: (timer: ReturnType<typeof setTimeout>) => clearTimeout(timer),
+  now: () => Date.now(),
+}) {
+  let disposed = false, failed = false, leaseId = "";
+  let renewal: ReturnType<typeof setTimeout> | undefined, expiry: ReturnType<typeof setTimeout> | undefined;
+  const closed = new Set<string>();
+  function clearTimers() {
+    if (renewal !== undefined) io.clear(renewal);
+    if (expiry !== undefined) io.clear(expiry);
+    renewal = expiry = undefined;
+  }
+  function close(id: string) {
+    if (closed.has(id)) return;
+    closed.add(id);
+    void io.invoke("report.close", { leaseId: id }).catch(() => {});
+  }
+  function fail(error: unknown) {
+    if (disposed || failed) return;
+    failed = true;
+    clearTimers();
+    changed({ state: "unprotected", error: error instanceof Error ? error.message : "证据保留保护不可用" });
+  }
+  function validate(value: ReportLease, expected?: string) {
+    if (!value || typeof value.leaseId !== "string" || !value.leaseId || value.workspaceId !== workspace || value.runId !== runId ||
+        expected !== undefined && value.leaseId !== expected || !Number.isFinite(Date.parse(value.expiresAt)) || Date.parse(value.expiresAt) <= io.now())
+      throw new Error("证据保留保护回执身份或到期时间无效");
+    return value;
+  }
+  function protectedUntil(value: ReportLease) {
+    clearTimers();
+    changed({ state: "protected", expiresAt: value.expiresAt });
+    expiry = io.schedule(() => fail(new Error("证据保留保护已到期；未确认续约")), Date.parse(value.expiresAt) - io.now());
+    renewal = io.schedule(() => {
+      renewal = undefined;
+      void io.invoke<ReportLease>("report.renew", { leaseId }).then((renewed) => {
+        if (!disposed && !failed) protectedUntil(validate(renewed, leaseId));
+      }).catch(fail);
+    }, Math.min(30000, Math.max(1, (Date.parse(value.expiresAt) - io.now()) / 2)));
+  }
+  changed({ state: "pending" });
+  void io.invoke<ReportLease>("report.open", { runId }).then((value) => {
+    const valid = validate(value);
+    leaseId = valid.leaseId;
+    if (disposed) close(leaseId);
+    else protectedUntil(valid);
+  }).catch(fail);
+  return () => { disposed = true; clearTimers(); if (leaseId) close(leaseId); };
+}
+export function ReportProtectionNotice({ protection }: { protection: ReportProtection }) {
+  return <p className={protection.state === "unprotected" ? "warning-text" : "muted"} role="status" data-report-protection={protection.state}>
+    {protection.state === "pending" ? "正在申请当前报告的证据保留保护…" : protection.state === "protected"
+      ? `当前报告证据保留保护有效，已确认至 ${date(protection.expiresAt)}。`
+      : `当前报告没有证据保留保护：${protection.error ?? "保护不可用"}。证据可能按保留规则清理；封存结果未改变，未自动重试。`}
+  </p>;
+}
+export async function openCurrentEvidence({ workspace, evidenceId, online, current, opened, unavailable, cacheUnavailable }: {
+  workspace: string; evidenceId: string; online: boolean; current: () => boolean;
+  opened: (value: EvidenceValue) => void; unavailable: (message: string) => void; cacheUnavailable: (message: string) => void;
+}, io = {
+  read: (workspace: string, evidenceId: string) => call<EvidenceValue>("evidence.read", workspace, { evidenceId, raw: false }),
+  remember: cacheEvidence,
+  cached: cachedEvidence,
+}) {
+  if (!current()) return;
+  try {
+    let cacheWarning = "";
+    let value = online ? await io.read(workspace, evidenceId) : await io.cached(evidenceId);
+    if (!current()) return;
+    if (value.item.evidenceId !== evidenceId || value.item.workspaceId !== workspace)
+      throw new Error("证据身份与当前报告工作区不一致");
+    if (online) {
+      try {
+        value = await io.remember(value);
+      } catch (error) {
+        if (!(error instanceof EvidenceCacheWriteError)) throw error;
+        value = error.evidence;
+        cacheWarning = error.message;
+      }
+      if (!current()) return;
+      if (value.item.evidenceId !== evidenceId || value.item.workspaceId !== workspace)
+        throw new Error("已校验证据身份与当前报告工作区不一致");
+    }
+    if (current()) opened(value);
+    if (cacheWarning && current()) cacheUnavailable(cacheWarning);
+  } catch (error) {
+    if (current()) unavailable(error instanceof Error ? error.message : "证据未保存");
+  }
+}
+export function GeneratedDraftLink({ attempt, workspace, reportWorkspace, online, openDraft }: {
+  attempt: Attempt; workspace: string; reportWorkspace: string; online: boolean;
+  openDraft?: (workspaceId: string, reference: CaseDraftBase) => void;
+}) {
+  const reference = attempt.generatedDraft;
+  if (!reference) return null;
+  const valid = reportWorkspace === workspace && !!reference.caseId && Number.isSafeInteger(reference.revision) && reference.revision > 0;
+  return <section className="notice notice-block" aria-label="探索生成草稿">
+    <p>本次探索生成 <code>{reference.caseId}</code> · 原始 r{reference.revision}</p>
+    <p>只记录当时的操作路径；探索完成及后续编辑均不代表业务验证通过。</p>
+    {!online && <p>执行引擎离线，暂时无法核对并打开当前草稿。</p>}
+    {!valid && <p className="warning-text">草稿来源身份与当前工作区不一致，无法打开。</p>}
+    <button disabled={!online || !valid || !openDraft} onClick={() => openDraft?.(reportWorkspace, { caseId: reference.caseId, revision: reference.revision })}>
+      打开本次探索草稿 r{reference.revision}
+    </button>
+  </section>;
+}
+
 export function ReportView({
   report,
   online,
   workspace,
   perform,
   back,
+  openDraft,
 }: {
   report: Report;
   online: boolean;
   workspace: string;
   perform: Perform;
   back: () => void;
+  openDraft?: (workspaceId: string, reference: CaseDraftBase) => void;
 }) {
+  const offlineProtection: ReportProtection = { state: "unprotected", error: "执行引擎离线，仅可读取本机已保存内容" };
+  const [protection, setProtection] = useState<ReportProtection>(online ? { state: "pending" } : offlineProtection);
   useEffect(() => {
-    if (!online) return;
-    let lease = "";
-    let disposed = false;
-    let timer: ReturnType<typeof setInterval> | undefined;
-    void call<{ leaseId: string }>("report.open", workspace, {
-      runId: report.run.runId,
-    })
-      .then((result) => {
-        lease = result.leaseId;
-        if (disposed) {
-          void call("report.close", workspace, { leaseId: lease }).catch(
-            () => {},
-          );
-          return;
-        }
-        timer = setInterval(
-          () =>
-            void call("report.renew", workspace, { leaseId: lease }).catch(
-              () => {},
-            ),
-          30000,
-        );
-      })
-      .catch(() => {});
-    return () => {
-      disposed = true;
-      clearInterval(timer);
-      if (lease)
-        void call("report.close", workspace, { leaseId: lease }).catch(
-          () => {},
-        );
-    };
+    if (!online) { setProtection(offlineProtection); return; }
+    return protectReport(workspace, report.run.runId, setProtection);
   }, [online, workspace, report.run.runId]);
   const [selected, setSelected] = useState<Attempt>(report.attempts[0]);
   const [evidence, setEvidence] = useState<{
     item: EvidenceItem;
     base64: string;
+    attachment?: AttemptAttachment;
   } | null>(null);
   const [unavailable, setUnavailable] = useState("");
+  const [evidenceCacheWarning, setEvidenceCacheWarning] = useState("");
   const [review, setReview] = useState("");
+  const [download, setDownload] = useState<ReportDownloadProgress | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const downloadBusy = useRef(false);
+  const downloadScope = useRef({ key: "", revision: 0, mounted: true });
+  const downloadKey = [workspace, report.run.runId, online].join("\n");
+  if (downloadScope.current.key !== downloadKey) downloadScope.current = {
+    key: downloadKey, revision: downloadScope.current.revision + 1, mounted: true,
+  };
+  useEffect(() => {
+    downloadScope.current.mounted = true;
+    return () => { downloadScope.current.mounted = false; downloadScope.current.revision++; };
+  }, []);
+  useEffect(() => {
+    downloadBusy.current = false;
+    setDownloading(false);
+    setDownload(null);
+  }, [downloadKey]);
+  function exportReport() {
+    if (!online || downloadBusy.current) return;
+    const revision = downloadScope.current.revision;
+    const current = () => downloadScope.current.mounted && downloadScope.current.revision === revision;
+    downloadBusy.current = true;
+    setDownloading(true);
+    setDownload(null);
+    void perform(async () => {
+      try { return await downloadReport(workspace, report.run.runId, current, (progress) => { if (current()) setDownload(progress); }); }
+      catch (error) { if (current()) { setDownload(null); throw error; } }
+    }).finally(() => {
+      if (current()) { downloadBusy.current = false; setDownloading(false); }
+    });
+  }
+  const evidenceRequest = useRef(0);
+  const evidenceScope = useRef({ key: "", revision: 0 });
+  const evidenceKey = [workspace, report.run.runId, online, selected?.attemptId].join("\n");
+  if (evidenceScope.current.key !== evidenceKey)
+    evidenceScope.current = { key: evidenceKey, revision: evidenceScope.current.revision + 1 };
+  useEffect(() => {
+    setEvidence(null); setUnavailable(""); setEvidenceCacheWarning("");
+  }, [evidenceKey]);
+  useEffect(() => () => { evidenceRequest.current++; }, []);
   const nativeInputs = reportNativeInputs(report);
-  async function openEvidence(id: string) {
+  async function openEvidence(id: string, attachment?: AttemptAttachment) {
+    const request = ++evidenceRequest.current;
+    const revision = evidenceScope.current.revision;
+    const current = () => evidenceRequest.current === request && evidenceScope.current.revision === revision;
     setUnavailable("");
-    try {
-      const value = online
-        ? await call<{ item: EvidenceItem; base64: string }>(
-            "evidence.read",
-            workspace,
-            { evidenceId: id, raw: false },
-          )
-        : await cachedEvidence(id);
-      if (online) await cacheEvidence(value);
-      setEvidence(value);
-    } catch (e) {
-      setEvidence(null);
-      setUnavailable(e instanceof Error ? e.message : "证据未保存");
-    }
+    setEvidenceCacheWarning("");
+    setEvidence(null);
+    await openCurrentEvidence({ workspace, evidenceId: id, online, current,
+      opened: (value) => setEvidence({ ...value, attachment }), unavailable: setUnavailable, cacheUnavailable: setEvidenceCacheWarning });
   }
   return (
     <>
+      <ReportProtectionNotice protection={online ? protection : offlineProtection} />
       {!!report.evidenceIssues?.length && (
         <p className="warning-text" role="status">
           封存时有 {report.evidenceIssues.length} 项证据不可用或校验未通过。原始尝试记录保留；必需证据缺失会使运行保持未决。
@@ -275,22 +465,19 @@ export function ReportView({
             生成修复提案
           </button>
           <button
-            disabled={!online}
-            onClick={() =>
-              void perform(
-                () =>
-                  call("report.export", workspace, {
-                    runId: report.run.runId,
-                    profile: "share",
-                  }),
-                "离线报告包已生成。",
-              )
-            }
+            disabled={!online || downloading}
+            onClick={exportReport}
           >
-            导出脱敏报告
+            {downloading ? "正在准备报告下载…" : "导出脱敏报告"}
           </button>
         </div>
       </div>
+      {download && <p className="muted" role="status" data-report-download={download.phase}>
+        {download.phase === "preparing" ? "正在生成受限报告归档…" : download.phase === "reading"
+          ? `正在校验报告分块：${download.received} / ${download.byteLength} bytes。`
+          : `报告下载已开始：${download.fileName}；这不代表文件已落盘，请查看浏览器下载结果或 Mac 保存反馈。`}
+        {download.sha256 && <> 归档 SHA-256：<code>{download.sha256}</code></>}
+      </p>}
       <p className="muted">
         封存于 {date(report.sealedAt)} ·{" "}
         {online ? "已校验清单" : "本机保存的封存版本，仅只读"} · {report.notice}
@@ -345,8 +532,10 @@ export function ReportView({
             key={a.attemptId}
             className={selected?.attemptId === a.attemptId ? "selected" : ""}
             onClick={() => {
+              evidenceRequest.current++;
               setSelected(a);
               setEvidence(null);
+              setUnavailable("");
             }}
           >
             <Badge state={a.verdict?.headline ?? "undetermined"} />
@@ -358,6 +547,7 @@ export function ReportView({
       </div>
       {selected ? (
         <>
+          {selected.generatedDraft && <GeneratedDraftLink attempt={selected} workspace={workspace} reportWorkspace={report.workspaceId} online={online} openDraft={openDraft} />}
           <div className="dimension-row">
             <Badge
               state={selected.lifecycle === "completed" ? "pass" : "incomplete"}
@@ -366,7 +556,7 @@ export function ReportView({
             </Badge>
             <Badge
               state={
-                selected.checks.some((c) => c.required && c.status !== "pass")
+                selected.checks.length === 0 ? "unverified" : selected.checks.some((c) => c.required && c.status !== "pass")
                   ? "undetermined"
                   : "pass"
               }
@@ -374,6 +564,7 @@ export function ReportView({
               检查项：
               {selected.checks.filter((c) => c.status === "pass").length}/
               {selected.checks.length}
+              {selected.checks.length === 0 && " · 未验证（无检查项）"}
             </Badge>
             <Badge
               state={
@@ -437,17 +628,11 @@ export function ReportView({
                     ))}
                     <button
                       className="subtle"
-                      disabled={!online || !c.evidenceRefs?.length}
+                      disabled={!online || !c.evidenceRefs?.length || c.status === "not_run" || c.status === "skip" || c.assertion?.state !== "available" || !!c.assertion.value || !!c.assertion.web}
+                      title={c.assertion?.state !== "available" ? "此检查没有可复核的已执行断言。" : c.assertion.value || c.assertion.web ? "此检查的证据类型尚不支持模型复核。" : "仅复核固定断言与当前隐私策略允许的证据；不改变封存结论。"}
                       onClick={() =>
                         void perform(async () => {
-                          const result = await call<{
-                            publicExplanation: string;
-                          }>("model.review", workspace, {
-                            attemptId: selected.attemptId,
-                            obligationId: c.obligationId,
-                            evidenceRefs: c.evidenceRefs,
-                          });
-                          setReview(result.publicExplanation);
+                          setReview(await reviewRecordedCheck(workspace, selected.attemptId, c));
                         }, "只读复核另行记录，不改变封存结论。")
                       }
                     >
@@ -462,6 +647,24 @@ export function ReportView({
               {review && (
                 <div className="notice">模型复核（独立注释）：{review}</div>
               )}
+              {!!selected.authorFailures?.length && <section className="report-author-failures" aria-label="作者执行失败">
+                <h3>作者执行失败</h3>
+                <p className="muted">以下为封存的阶段、序号和错误代码，不显示私有异常文本。</p>
+                {selected.authorFailures.map((failure, index) => <div className="check-card" key={index} data-author-failure-stage={failure.stage}>
+                  <strong>{authorStages[failure.stage]}</strong>
+                  <small>第 {failure.index + 1} 项 · <code>{failure.code}</code></small>
+                </div>)}
+              </section>}
+              {!!selected.attachments?.length && <section className="report-attachments" aria-label="本次尝试附件">
+                <h3>本次尝试附件</h3>
+                {selected.attachments.map((attachment, index) => <div className="check-card" key={index} data-attachment-id={attachment.evidenceId}>
+                  <strong>{attachment.name}</strong>
+                  <small>{attachment.contentType} · <span className="mono">{attachment.evidenceId}</span></small>
+                  {attachment.bounds && <p>{validRegion(attachment.bounds) ? `原截图附件区域：${regionDescription(attachment.bounds)}` : "附件区域元数据无效；不能作为裁剪图展示。"}</p>}
+                  <button className="subtle" onClick={() => void openEvidence(attachment.evidenceId, attachment)}>查看附件：{attachment.name}</button>
+                </div>)}
+                {!online && <p className="muted">离线仅可查看本机已保存且校验通过的脱敏证据；原始或不安全附件不可离线读取。</p>}
+              </section>}
             </section>
             <section className="panel">
               <h2>本次尝试资源收尾</h2>
@@ -481,6 +684,7 @@ export function ReportView({
             </section>
             <aside className="panel evidence-view">
               <h2>证据查看器</h2>
+              {evidenceCacheWarning && <p className="warning-text" role="status" data-evidence-cache="unavailable">{evidenceCacheWarning}</p>}
               {unavailable && (
                 <p className="warning-text">
                   {unavailable}。缺失对象不会被补造。
@@ -493,10 +697,7 @@ export function ReportView({
                     {evidence.item.kind}
                   </p>
                   {evidence.item.kind === "screenshot" ? (
-                    <img
-                      src={"data:image/png;base64," + evidence.base64}
-                      alt="封存的检查证据截图"
-                    />
+                    <ScreenshotEvidence key={evidence.item.evidenceId + ":" + (evidence.attachment?.bounds?.join(",") ?? "full")} base64={evidence.base64} attachment={evidence.attachment} />
                   ) : (
                     <pre>
                       {new TextDecoder().decode(

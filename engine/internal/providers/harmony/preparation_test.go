@@ -3,14 +3,11 @@ package harmony
 import (
 	"archive/zip"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/providers"
-	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,54 +26,29 @@ func fakeTool(t *testing.T, body string) string {
 }
 
 func TestDiscoveryAnchorsBothCarriersToOneHardwareIdentity(t *testing.T) {
-	tool := fakeTool(t, "if [ \"$1\" = list ]; then printf 'usb-key\\n192.0.2.1:5555\\n'; else printf 'udid of current device is :\\n"+testUDID+"\\n'; fi\n")
+	tool := fakeTool(t, "if [ \"$1\" = list ]; then printf 'usb-key\\tUSB\\tConnected\\tlocalhost\\n192.0.2.1:5555\\tTCP\\tConnected\\tlocalhost\\n'; else printf 'udid of current device is :\\n"+testUDID+"\\n'; fi\n")
 	p := New(tool, nil)
+	p.emulatorTool = emulatorInventoryTool(t, []any{})
 	devices, err := p.Discover(context.Background())
-	if err != nil || len(devices) != 2 {
+	if err != nil || len(devices.Devices) != 2 {
 		t.Fatalf("discovery: %v %#v", err, devices)
 	}
-	for _, d := range devices {
+	for _, d := range devices.Devices {
 		if d.PlatformIdentityRef != "harmony:"+testUDID {
 			t.Fatalf("carrier became hardware: %#v", d)
 		}
 	}
-	if devices[0].DebugTarget != "usb-key" || devices[1].DebugTarget != "192.0.2.1:5555" {
+	if devices.Devices[0].DebugTarget != "usb-key" || devices.Devices[1].DebugTarget != "192.0.2.1:5555" {
 		t.Fatalf("explicit carriers lost: %#v", devices)
 	}
 }
 
 func TestDiscoveryRefusesUnconfirmedHardware(t *testing.T) {
-	tool := fakeTool(t, "if [ \"$1\" = list ]; then printf 'usb-key\\n'; else printf 'permission denied\\n'; fi\n")
-	if devices, err := New(tool, nil).Discover(context.Background()); err == nil || len(devices) != 0 {
+	tool := fakeTool(t, "if [ \"$1\" = list ]; then printf 'usb-key\\tUSB\\tConnected\\tlocalhost\\n'; else printf 'permission denied\\n'; fi\n")
+	p := New(tool, nil)
+	p.emulatorTool = emulatorInventoryTool(t, []any{})
+	if devices, err := p.Discover(context.Background()); err != nil || len(devices.Devices) != 0 || len(devices.Failures) != 1 {
 		t.Fatalf("invented hardware identity: %v %#v", err, devices)
-	}
-}
-
-func TestPublicKeyProbeRequiresOneCorrelatedValidSPKI(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded := base64.StdEncoding.EncodeToString(der)
-	line := `VILOX_PUBLIC prepare_test {"installationKey":"` + encoded + `"}`
-	if got, err := publicProbeKey("TestFinished-ResultMsg: "+line+"\n", "prepare_test"); err != nil || got != encoded {
-		t.Fatalf("valid native result: %v %q", err, got)
-	}
-	for name, output := range map[string]string{
-		"wrong owner": strings.ReplaceAll(line, "prepare_test", "prepare_other"),
-		"duplicate":   line + "\n" + line,
-		"failure":     line + "\nVILOX_FAILED stage=key_generate code=401",
-		"invalid key": `VILOX_PUBLIC prepare_test {"installationKey":"aGVsbG8="}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := publicProbeKey(output, "prepare_test"); err == nil {
-				t.Fatal("accepted untrusted public key probe result")
-			}
-		})
 	}
 }
 
@@ -89,7 +61,7 @@ func ownedPreparation() contracts.PreparationRecord {
 	}
 }
 
-func TestProbeClosureRequiresDeviceInstallAndPlatformProof(t *testing.T) {
+func TestNativeProcessClosureRequiresDeviceInstallAndPlatformProof(t *testing.T) {
 	tool := fakeTool(t, "case \"$4\" in *\"'bm' 'get' '--udid'\"*) printf '"+testUDID+"\\n';; *\"'aa' 'force-stop' 'dev.vilox.mobile'\"*) printf 'force stop process successfully.\\n';; *\"'ps'\"*) printf ' PID NAME\\n 123 hdcd\\n';; *) exit 9;; esac\n")
 	p := New(tool, &providers.AgentRegistry{})
 	r := ownedPreparation()
@@ -107,7 +79,7 @@ func TestProbeClosureRequiresDeviceInstallAndPlatformProof(t *testing.T) {
 	}
 }
 
-func TestProbeClosureRetainsPresentDeviceProcess(t *testing.T) {
+func TestNativeProcessClosureRetainsPresentDeviceProcess(t *testing.T) {
 	tool := fakeTool(t, "case \"$4\" in *\"'bm'\"*) printf '"+testUDID+"\\n';; *\"'aa'\"*) printf 'force stop process successfully.\\n';; *\"'ps'\"*) printf ' PID NAME\\n 123 dev.vilox.mobile\\n';; *) exit 9;; esac\n")
 	if _, err := New(tool, nil).closeOwnedNativeProcess(context.Background(), ownedPreparation()); err == nil {
 		t.Fatal("platform ACK replaced actual process closure")
@@ -169,34 +141,62 @@ func TestResetValidatesReplacementBeforeUninstall(t *testing.T) {
 	}
 }
 
-func TestProbeDiagnosticsExcludeUncorrelatedAndPrivateOutput(t *testing.T) {
-	output := "VILOX_STAGE prepare_other installation\nVILOX_STAGE prepare_test key_generate\nsecret=x\nVILOX_STAGE prepare_test bootstrap password=value\nVILOX_FAILED stage=key_generate code=401\n"
-	got := probeDiagnostics(output, "prepare_test")
-	if strings.Join(got, ",") != "key_generate,failed:key_generate:401" {
-		t.Fatalf("unsafe diagnostic retained: %#v", got)
+func bridgeELFFixture(machine uint16) []byte {
+	raw := make([]byte, 64)
+	copy(raw, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
+	binary.LittleEndian.PutUint16(raw[16:], 3)
+	binary.LittleEndian.PutUint16(raw[18:], machine)
+	binary.LittleEndian.PutUint32(raw[20:], 1)
+	binary.LittleEndian.PutUint16(raw[52:], 64)
+	return raw
+}
+func addBridgeFixture(t *testing.T, z *zip.Writer) {
+	t.Helper()
+	for architecture, machine := range map[string]uint16{"arm64": 183, "x86_64": 62} {
+		w, e := z.Create("resources/rawfile/vilox-uitest-bridge-" + architecture + ".so")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = w.Write(bridgeELFFixture(machine)); e != nil {
+			t.Fatal(e)
+		}
 	}
+}
+func preparationHAP(t *testing.T, module, kind string, minimum int) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "artifact.hap")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(f)
+	entry, err := z.Create("module.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.NewEncoder(entry).Encode(map[string]any{
+		"app":    map[string]any{"bundleName": "dev.vilox.mobile", "minAPIVersion": minimum, "compileSdkType": "HarmonyOS"},
+		"module": map[string]string{"name": module, "type": kind},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	addBridgeFixture(t, z)
+	if err = z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func preparationTool(t *testing.T) string {
+	t.Helper()
+	return fakeTool(t, "case \"$4\" in \"'uname' '-m'\") printf 'aarch64\\n';; \"'bm' 'get' '--udid'\") printf '"+testUDID+"\\n';; \"'param' 'get' 'const.ohos.apiversion'\") printf '23\\n';; \"'param' 'get' 'const.product.os.dist.apiversion'\") printf '60100\\n';; *) exit 9;; esac\n")
 }
 
 func TestPreparationDeclaresEveryRemoteProducerBeforeDispatch(t *testing.T) {
-	artifact := func(module, kind string) string {
-		path := filepath.Join(t.TempDir(), "artifact.hap")
-		f, err := os.Create(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		z := zip.NewWriter(f)
-		entry, err := z.Create("module.json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = entry.Write([]byte(`{"app":{"bundleName":"dev.vilox.mobile"},"module":{"name":"` + module + `","type":"` + kind + `"}}`))
-		if err = z.Close(); err != nil {
-			t.Fatal(err)
-		}
-		_ = f.Close()
-		return path
-	}
-	tool := fakeTool(t, "case \"$4\" in \"'bm' 'get' '--udid'\") printf '"+testUDID+"\\n';; *) exit 9;; esac\n")
+	tool := preparationTool(t)
 	registry := &providers.AgentRegistry{InstanceID: "host_test", Workspace: func(context.Context, string) (contracts.Workspace, error) {
 		return contracts.Workspace{Apps: map[string]string{"harmony": "dev.vilox.fixture"}}, nil
 	}}
@@ -207,14 +207,14 @@ func TestPreparationDeclaresEveryRemoteProducerBeforeDispatch(t *testing.T) {
 	r.StudioInstance = "host_test"
 	r.Parameters = map[string]any{}
 	r.Steps = []contracts.PreparationStep{}
-	plan, err := New(tool, registry).PlanPreparation(context.Background(), r, providers.Preparation{WorkspaceID: "workspace_test", Artifact: artifact("entry", "entry"), TestArtifact: artifact("entry_test", "feature")})
+	plan, err := New(tool, registry).PlanPreparation(context.Background(), r, providers.Preparation{WorkspaceID: "workspace_test", Artifact: preparationHAP(t, "entry", "entry", 60100023), TestArtifact: preparationHAP(t, "entry_test", "feature", 60100023)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = lifecycle.Validate(plan); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"harmony_main_installation", "harmony_test_installation", "harmony_key_probe", "harmony_native_process"} {
+	for _, kind := range []string{"harmony_main_installation", "harmony_test_installation", "harmony_native_process", "harmony_uitest_material", "harmony_uitest_forward", "harmony_uitest_process"} {
 		count := 0
 		for _, resource := range plan.Resources {
 			if resource.Kind == kind {
@@ -227,6 +227,35 @@ func TestPreparationDeclaresEveryRemoteProducerBeforeDispatch(t *testing.T) {
 		if count != 1 {
 			t.Fatalf("producer %s not declared exactly once: %d", kind, count)
 		}
+	}
+}
+
+func TestPreparationRejectsEitherIncompatibleProductBeforeDeclaringEffects(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		main, runner int
+		code         string
+	}{
+		{"main distribution", 60101024, 60100023, "HAP_MIN_DISTRIBUTION_NOT_SUPPORTED"},
+		{"test distribution", 60100023, 60101024, "HAP_MIN_DISTRIBUTION_NOT_SUPPORTED"},
+		{"test API", 60100023, 60100024, "HAP_MIN_API_NOT_SUPPORTED"},
+		{"missing minimum", 0, 60100023, "HAP_MIN_API_UNCONFIRMED"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			registry := &providers.AgentRegistry{Workspace: func(context.Context, string) (contracts.Workspace, error) {
+				return contracts.Workspace{Apps: map[string]string{"harmony": "dev.vilox.demo"}}, nil
+			}}
+			r := ownedPreparation()
+			r.Parameters = map[string]any{}
+			r.Steps = nil
+			plan, err := New(preparationTool(t), registry).PlanPreparation(context.Background(), r, providers.Preparation{
+				WorkspaceID: "workspace_test", Artifact: preparationHAP(t, "entry", "entry", test.main),
+				TestArtifact: preparationHAP(t, "entry_test", "feature", test.runner),
+			})
+			if err == nil || err.Error() != test.code || len(plan.Steps) != 0 || len(plan.Resources) != 0 {
+				t.Fatalf("incompatible install was planned: %v %#v", err, plan)
+			}
+		})
 	}
 }
 

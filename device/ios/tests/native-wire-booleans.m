@@ -1,0 +1,314 @@
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <math.h>
+#import <string.h>
+
+typedef NS_ENUM(NSUInteger, XCUIElementType) {
+    XCUIElementTypeOther, XCUIElementTypeTextField, XCUIElementTypeTextView,
+    XCUIElementTypeSearchField, XCUIElementTypeSecureTextField
+};
+typedef NS_ENUM(NSUInteger, XCUIApplicationState) {
+    XCUIApplicationStateNotRunning, XCUIApplicationStateRunningBackground,
+    XCUIApplicationStateRunningForeground
+};
+enum { UIInterfaceOrientationPortrait = 1, UIInterfaceOrientationLandscapeRight = 4 };
+
+@protocol XCUIElementSnapshot <NSObject>
+@property(nonatomic, readonly) CGRect frame;
+@property(nonatomic, readonly, copy) id value;
+@property(nonatomic, readonly, copy) NSString *identifier;
+@property(nonatomic, readonly, copy) NSString *label;
+@property(nonatomic, readonly, copy) NSString *placeholderValue;
+@property(nonatomic, readonly) XCUIElementType elementType;
+@property(nonatomic, readonly) BOOL enabled;
+@property(nonatomic, readonly) BOOL selected;
+@end
+
+@interface XCUIElementQuery : NSObject
+@property(nonatomic, strong) id<XCUIElementSnapshot> snapshot;
+@property(nonatomic, copy) NSArray *snapshots;
+@property(nonatomic) NSUInteger reads;
+- (id<XCUIElementSnapshot>)uniqueMatchingSnapshotWithError:(NSError **)error;
+@end
+@implementation XCUIElementQuery
+- (id<XCUIElementSnapshot>)uniqueMatchingSnapshotWithError:(NSError **)error {
+    self.reads++;
+    if (!self.snapshots) return self.snapshot;
+    id snapshot = self.reads <= self.snapshots.count ? self.snapshots[self.reads - 1] : NSNull.null;
+    if (snapshot != NSNull.null) return snapshot;
+    if (error) *error = [NSError errorWithDomain:@"controlled-XCTest-query" code:1 userInfo:nil];
+    return nil;
+}
+@end
+
+@interface XCUIElement : NSObject
+@property(nonatomic, strong) XCUIElementQuery *query;
+@property(nonatomic, strong) id<XCUIElementSnapshot> snapshot;
+@property(nonatomic, copy) NSArray *snapshots;
+@property(nonatomic) NSUInteger reads;
+- (id<XCUIElementSnapshot>)snapshotWithError:(NSError **)error;
+@end
+@implementation XCUIElement
+- (id<XCUIElementSnapshot>)snapshotWithError:(NSError **)error {
+    self.reads++;
+    if (!self.snapshots) return self.snapshot;
+    id snapshot = self.reads <= self.snapshots.count ? self.snapshots[self.reads - 1] : NSNull.null;
+    if (snapshot != NSNull.null) return snapshot;
+    if (error) *error = [NSError errorWithDomain:@"controlled-XCTest-snapshot" code:1 userInfo:nil];
+    return nil;
+}
+@end
+
+@interface XCUIApplication : NSObject
+@property(nonatomic) XCUIApplicationState state;
+@property(nonatomic) CGRect frame;
+@property(nonatomic) NSInteger interfaceOrientation;
+@end
+@implementation XCUIApplication
+@end
+
+static NSError *ViloxEventError(NSString *reason) {
+    return [NSError errorWithDomain:@"wire-boolean-test" code:1 userInfo:@{NSLocalizedDescriptionKey: reason}];
+}
+// Production capture, value and identity functions are extracted unchanged.
+#include "NativeWireHelpers.inc"
+
+@interface AXFixture : NSObject
+@property(nonatomic) int processIdentifier;
+@property(nonatomic) unsigned long long originPlatform;
+@property(nonatomic) unsigned long long elementOrHash;
+@property(nonatomic) unsigned long long elementID;
+@property(nonatomic, copy) NSData *token;
+@end
+@implementation AXFixture
+@end
+
+@interface HitFixture : NSObject
+@property(nonatomic) CGPoint hitPoint;
+@property(nonatomic, getter=isHittable) BOOL hittable;
+@end
+@implementation HitFixture
+@end
+
+@interface SnapshotFixture : NSObject <XCUIElementSnapshot>
+@property(nonatomic) CGRect frame;
+@property(nonatomic, copy) id value;
+@property(nonatomic, copy) NSString *identifier;
+@property(nonatomic, copy) NSString *label;
+@property(nonatomic, copy) NSString *placeholderValue;
+@property(nonatomic) XCUIElementType elementType;
+@property(nonatomic) BOOL enabled;
+@property(nonatomic) BOOL selected;
+@property(nonatomic) BOOL hasKeyboardFocus;
+@property(nonatomic) BOOL isTruncatedValue;
+@property(nonatomic, strong) AXFixture *accessibilityElement;
+@property(nonatomic, copy) NSDictionary *additionalAttributes;
+@property(nonatomic, strong) HitFixture *hit;
+@end
+@implementation SnapshotFixture
+- (id)hitPoint:(NSError **)error { (void)error; return self.hit; }
+@end
+
+@interface NativeWireEvents : NSObject
+@end
+@implementation NativeWireEvents
+#include "NativeWireGeometry.inc"
+#include "NativeWireTextState.inc"
+@end
+
+static NSUInteger checks;
+static void require(BOOL value, NSString *message) {
+    checks++;
+    if (!value) { fprintf(stderr, "Native boolean wire check failed: %s\n", message.UTF8String); exit(1); }
+}
+static void requireBoolean(NSDictionary *object, NSString *key, BOOL expected) {
+    NSNumber *value = object[key];
+    require(value && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID(), @"producer must provide CFBoolean");
+    require(value.boolValue == expected, @"boolean retains native fact");
+    NSError *error = nil;
+    NSData *wire = [NSJSONSerialization dataWithJSONObject:@{key: value} options:NSJSONWritingSortedKeys error:&error];
+    NSString *json = [[NSString alloc] initWithData:wire encoding:NSUTF8StringEncoding];
+    NSString *expectedJSON = [NSString stringWithFormat:@"{\"%@\":%@}", key, expected ? @"true" : @"false"];
+    require(error == nil && [json isEqualToString:expectedJSON], @"wire must contain JSON boolean, never integer");
+}
+
+static SnapshotFixture *textSnapshot(NSString *value, BOOL truncated, BOOL focused) {
+    AXFixture *ax = [AXFixture new]; ax.processIdentifier = 123; ax.elementID = 9;
+    SnapshotFixture *snapshot = [SnapshotFixture new];
+    snapshot.accessibilityElement = ax; snapshot.frame = CGRectMake(10, 20, 100, 30);
+    snapshot.identifier = @"field"; snapshot.label = @"Field"; snapshot.placeholderValue = @"Enter text";
+    snapshot.value = value; snapshot.elementType = XCUIElementTypeTextField; snapshot.enabled = YES;
+    snapshot.hasKeyboardFocus = focused; snapshot.isTruncatedValue = truncated;
+    return snapshot;
+}
+
+static XCUIElement *textElement(SnapshotFixture *before, SnapshotFixture *after, NSArray *complete) {
+    XCUIElement *element = [XCUIElement new];
+    element.snapshots = @[before, after];
+    element.query = [XCUIElementQuery new]; element.query.snapshots = complete ?: @[];
+    return element;
+}
+
+static void requireReads(XCUIElement *element, NSUInteger standard, NSUInteger complete) {
+    require(element.reads == standard, @"text-state reads only the required standard snapshots");
+    require(element.query.reads == complete, @"complete values never add unnecessary queries");
+}
+
+static void checkTextState(XCUIApplication *app) {
+    for (NSNumber *focus in @[@NO, @YES]) {
+        SnapshotFixture *before = textSnapshot(@"value", NO, focus.boolValue);
+        SnapshotFixture *after = textSnapshot(@"value", NO, focus.boolValue);
+        XCUIElement *element = textElement(before, after, nil);
+        NSError *error = nil;
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        require(state != nil && error == nil, @"stable focused and unfocused complete fields are readable");
+        requireBoolean(state, @"focused", focus.boolValue);
+        require([state[@"value"] isEqualToString:@"value"], @"stable text value remains exact");
+        requireReads(element, 2, 0);
+
+        after.hasKeyboardFocus = !focus.boolValue;
+        element = textElement(before, after, nil); error = nil;
+        state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        require(state == nil && error != nil, @"focus acquired or lost inside the read cannot publish stale focus");
+        requireReads(element, 2, 0);
+    }
+    for (NSNumber *focus in @[@NO, @YES]) {
+        SnapshotFixture *before = textSnapshot(@"val", YES, focus.boolValue);
+        SnapshotFixture *after = textSnapshot(@"val", YES, focus.boolValue);
+        SnapshotFixture *full = textSnapshot(@"value", NO, focus.boolValue);
+        SnapshotFixture *fullAfter = textSnapshot(@"value", NO, focus.boolValue);
+        XCUIElement *element = textElement(before, after, @[full, fullAfter]);
+        NSError *error = nil;
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        require(state != nil && error == nil, @"real complete snapshots resolve a stable truncated field");
+        requireBoolean(state, @"focused", focus.boolValue);
+        require([state[@"value"] isEqualToString:@"value"], @"truncated projection returns complete exact text");
+        requireReads(element, 2, 2);
+
+        after.hasKeyboardFocus = !focus.boolValue; fullAfter.hasKeyboardFocus = !focus.boolValue;
+        element = textElement(before, after, @[full, fullAfter]); error = nil;
+        state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        require(state == nil && error != nil, @"a truncated target cannot acquire or lose focus during the read");
+        requireReads(element, 2, 2);
+
+        after.hasKeyboardFocus = focus.boolValue;
+        full.hasKeyboardFocus = !focus.boolValue; fullAfter.hasKeyboardFocus = !focus.boolValue;
+        element = textElement(before, after, @[full, fullAfter]); error = nil;
+        state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        require(state == nil && error != nil, @"stable standard and complete focus must not contradict each other");
+        requireReads(element, 2, 2);
+    }
+    for (NSString *change in @[@"focus", @"selected", @"enabled", @"identity", @"value", @"truncated", @"failure"]) {
+        SnapshotFixture *before = textSnapshot(@"val", YES, YES);
+        SnapshotFixture *after = textSnapshot(@"val", YES, YES);
+        SnapshotFixture *full = textSnapshot(@"value", NO, YES);
+        SnapshotFixture *fullAfter = textSnapshot(@"value", NO, YES);
+        if ([change isEqualToString:@"focus"]) fullAfter.hasKeyboardFocus = NO;
+        if ([change isEqualToString:@"selected"]) fullAfter.selected = YES;
+        if ([change isEqualToString:@"enabled"]) fullAfter.enabled = NO;
+        if ([change isEqualToString:@"identity"]) fullAfter.identifier = @"other-field";
+        if ([change isEqualToString:@"value"]) fullAfter.value = @"value-changed";
+        if ([change isEqualToString:@"truncated"]) fullAfter.isTruncatedValue = YES;
+        XCUIElement *element = textElement(before, after, @[full, [change isEqualToString:@"failure"] ? NSNull.null : fullAfter]);
+        NSError *error = nil;
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        require(state == nil && error != nil, @"changed or unavailable complete facts cannot settle a text read");
+        requireReads(element, 2, 2);
+    }
+    for (NSString *change in @[@"selected", @"enabled", @"identity", @"value", @"geometry"]) {
+        SnapshotFixture *before = textSnapshot(@"value", NO, YES);
+        SnapshotFixture *after = textSnapshot(@"value", NO, YES);
+        if ([change isEqualToString:@"selected"]) after.selected = YES;
+        if ([change isEqualToString:@"enabled"]) after.enabled = NO;
+        if ([change isEqualToString:@"identity"]) after.identifier = @"other-field";
+        if ([change isEqualToString:@"value"]) after.value = @"value-changed";
+        if ([change isEqualToString:@"geometry"]) after.frame = CGRectMake(11, 20, 100, 30);
+        XCUIElement *element = textElement(before, after, nil);
+        NSError *error = nil;
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:&error];
+        require(state == nil && error != nil, @"complete final-side changes retain identity, selected, enabled and value guards");
+        requireReads(element, 2, 0);
+    }
+    for (NSString *value in @[@"", @"Enter text"]) {
+        SnapshotFixture *before = textSnapshot(value, NO, YES);
+        SnapshotFixture *after = textSnapshot(value, NO, YES);
+        XCUIElement *element = textElement(before, after, nil);
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:nil];
+        requireBoolean(state, @"empty", value.length == 0);
+        require([state[@"value"] isEqualToString:value], @"literal placeholder text is not silently cleared");
+        requireReads(element, 2, 0);
+    }
+    for (NSString *value in @[@"", @"••••"]) {
+        SnapshotFixture *before = textSnapshot(value, NO, YES);
+        SnapshotFixture *after = textSnapshot(value, NO, YES);
+        before.elementType = XCUIElementTypeSecureTextField; after.elementType = XCUIElementTypeSecureTextField;
+        XCUIElement *element = textElement(before, after, nil);
+        NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:nil];
+        requireBoolean(state, @"secure", YES); requireBoolean(state, @"empty", value.length == 0);
+        require(state[@"value"] == nil, @"secure native state never publishes the value");
+        requireReads(element, 2, 0);
+    }
+    XCUIElement *nilValue = textElement(textSnapshot(nil, NO, YES), textSnapshot(nil, NO, YES), nil);
+    NSDictionary *emptyState = [NativeWireEvents textStateForElement:nilValue application:app error:nil];
+    requireBoolean(emptyState, @"empty", YES);
+    require([emptyState[@"value"] isEqualToString:@""], @"known nil native value preserves canonical empty text");
+    requireReads(nilValue, 2, 0);
+
+    SnapshotFixture *secureBefore = textSnapshot(@"••", YES, YES), *secureAfter = textSnapshot(@"••", YES, YES);
+    SnapshotFixture *secureFull = textSnapshot(@"••••", NO, YES), *secureFullAfter = textSnapshot(@"••••", NO, YES);
+    for (SnapshotFixture *snapshot in @[secureBefore, secureAfter, secureFull, secureFullAfter])
+        snapshot.elementType = XCUIElementTypeSecureTextField;
+    XCUIElement *secure = textElement(secureBefore, secureAfter, @[secureFull, secureFullAfter]);
+    NSDictionary *secureState = [NativeWireEvents textStateForElement:secure application:app error:nil];
+    requireBoolean(secureState, @"secure", YES); requireBoolean(secureState, @"empty", NO);
+    require(secureState[@"value"] == nil, @"resolved secure text still never publishes the value");
+    requireReads(secure, 2, 2);
+
+    XCUIElement *failed = textElement(textSnapshot(@"val", YES, YES), textSnapshot(@"val", YES, YES), @[NSNull.null]);
+    NSError *error = nil;
+    require([NativeWireEvents textStateForElement:failed application:app error:&error] == nil && error != nil,
+            @"first complete failure stops before the second standard snapshot");
+    requireReads(failed, 1, 1);
+}
+
+int main(void) {
+    @autoreleasepool {
+        AXFixture *ax = [AXFixture new]; ax.processIdentifier = 123; ax.elementID = 9;
+        SnapshotFixture *snapshot = [SnapshotFixture new];
+        snapshot.accessibilityElement = ax; snapshot.frame = CGRectMake(10, 20, 100, 30);
+        snapshot.identifier = @"field"; snapshot.label = @"Field"; snapshot.placeholderValue = @"Enter text";
+        snapshot.value = @""; snapshot.elementType = XCUIElementTypeTextField; snapshot.enabled = YES;
+        snapshot.additionalAttributes = @{@"visible": @YES};
+        HitFixture *hit = [HitFixture new]; hit.hitPoint = CGPointMake(20, 30); hit.hittable = YES;
+        snapshot.hit = hit;
+        for (NSNumber *hittable in @[@YES, @NO]) {
+            hit.hittable = hittable.boolValue;
+            NSError *error = nil;
+            NSDictionary *facts = ViloxSnapshotFacts(snapshot, @{@"key": @"visible"}, &error);
+            require(facts != nil && error == nil, @"actual snapshot producer captures both native hit states");
+            requireBoolean(facts, @"hittable", hittable.boolValue);
+            require((facts[@"hitPoint"] != NSNull.null) == hittable.boolValue, @"clickability remains tied to captured native point");
+        }
+        snapshot.hit = nil;
+        NSDictionary *withoutHit = ViloxSnapshotFacts(snapshot, @{@"key": @"visible"}, nil);
+        requireBoolean(withoutHit, @"hittable", NO);
+        XCUIApplication *app = [XCUIApplication new]; app.frame = CGRectMake(0, 0, 390, 844);
+        app.interfaceOrientation = UIInterfaceOrientationPortrait;
+        for (NSNumber *state in @[@(XCUIApplicationStateRunningForeground), @(XCUIApplicationStateRunningBackground)]) {
+            app.state = state.unsignedIntegerValue;
+            NSDictionary *geometry = [NativeWireEvents geometryForApplication:app error:nil];
+            requireBoolean(geometry, @"foreground", app.state == XCUIApplicationStateRunningForeground);
+        }
+        app.state = XCUIApplicationStateRunningForeground;
+        XCUIElement *element = [XCUIElement new]; element.snapshot = snapshot;
+        for (NSString *text in @[@"", @"value"]) {
+            snapshot.value = text;
+            NSDictionary *state = [NativeWireEvents textStateForElement:element application:app error:nil];
+            requireBoolean(state, @"empty", text.length == 0);
+            require([state[@"value"] isEqualToString:text], @"text-state value is unchanged");
+        }
+        checkTextState(app);
+        printf("Native boolean wire: %lu production-function checks passed; no XCTest/device execution\n", (unsigned long)checks);
+    }
+    return 0;
+}

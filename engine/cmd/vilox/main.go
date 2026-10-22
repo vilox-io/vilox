@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"dev.vilox/engine/internal/client"
 	"dev.vilox/engine/internal/contracts"
@@ -28,14 +29,18 @@ func run() int {
 	root := f.String("state", client.DefaultRoot(), "state root")
 	socket := f.String("socket", "", "UDS endpoint")
 	workspace := f.String("workspace", os.Getenv("VILOX_WORKSPACE"), "workspace ID (or explicit VILOX_WORKSPACE)")
-	testMode := f.Bool("test-provider", false, "connect to explicit fake-only state")
+	output := f.String("output", "", "new report ZIP path (export command only)")
 	if f.Parse(os.Args[1:]) != nil {
 		return 64
 	}
 	args := f.Args()
 	if len(args) == 0 {
-		fmt.Println("vilox [--state DIR] [--workspace ID] status|devices|workspaces|rpc METHOD [JSON]|run DEFINITION DEVICE...|report ID|cancel ID|export ID share|export ID full EVIDENCE_ID...|mcp|version|secret set NAME")
+		fmt.Println("vilox [--state DIR] [--workspace ID] [--output FILE] status|devices|workspaces|rpc METHOD [JSON]|run DEFINITION DEVICE...|report ID|cancel ID|export ID share|export ID full EVIDENCE_ID...|exec COMMAND [ARG...]|mcp|version|secret set NAME")
 		return 0
+	}
+	if *output != "" && args[0] != "export" {
+		fmt.Fprintln(os.Stderr, "--output is only valid for the export command")
+		return 64
 	}
 	if args[0] == "version" {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"version": buildVersion, "sourceTreeSha256": buildSourceHash, "protocolVersion": contracts.ProtocolVersion, "schemaHash": contracts.SchemaHash})
@@ -60,12 +65,7 @@ func run() int {
 			return 70
 		}
 		var keys privacy.KeyStore = privacy.Keychain{}
-		if *testMode {
-			keys, e = privacy.NewTestKeys(*root)
-			if e != nil {
-				return 70
-			}
-		}
+
 		if e = keys.Set("secret/"+args[2], secret); e != nil {
 			fmt.Fprintln(os.Stderr, "Keychain write unavailable")
 			return 70
@@ -74,19 +74,22 @@ func run() int {
 	}
 	if args[0] == "mcp" {
 		return serveMCP(os.Stdin, os.Stdout, func() (*client.Client, error) {
-			token, err := client.Credentials(*root, "mcp", *testMode)
+			token, err := client.Credentials(*root, "mcp")
 			if err != nil {
 				return nil, errors.New("STUDIO_CREDENTIALS_UNAVAILABLE: start the matching Vilox host")
 			}
 			return client.New(*socket, token), nil
 		}, *workspace)
 	}
-	token, e := client.Credentials(*root, "cli", *testMode)
-	if e != nil {
-		fmt.Fprintln(os.Stderr, "Host credentials unavailable; start the matching host first.")
-		return 69
+	if args[0] == "exec" {
+		token, err := client.Credentials(*root, "cli")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Host credentials unavailable; start the matching host first.")
+			return 69
+		}
+		return runWrightCommand(client.New(*socket, token), *workspace, args[1:])
 	}
-	c := client.New(*socket, token)
+
 	method := ""
 	params := map[string]any{}
 	wait := false
@@ -104,7 +107,9 @@ func run() int {
 		}
 		method = args[1]
 		if len(args) > 2 {
-			if json.Unmarshal([]byte(args[2]), &params) != nil {
+			decoder := json.NewDecoder(bytes.NewReader([]byte(args[2])))
+			decoder.UseNumber()
+			if decoder.Decode(&params) != nil || decoder.Decode(new(any)) != io.EOF {
 				fmt.Fprintln(os.Stderr, "Invalid JSON")
 				return 64
 			}
@@ -146,9 +151,17 @@ func run() int {
 			fmt.Fprintln(os.Stderr, "Raw export needs a human in an interactive terminal.")
 			return 77
 		}
+	}
+	token, e := client.Credentials(*root, "cli")
+	if e != nil {
+		fmt.Fprintln(os.Stderr, "Host credentials unavailable; start the matching host first.")
+		return 69
+	}
+	c := client.New(*socket, token)
+	if method == "report.export" && params["profile"] == "full" {
 		body, err := c.Call(context.Background(), "report.rawExportPlan", *workspace, map[string]any{"runId": params["runId"], "evidenceIds": args[3:]})
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			writeCLIError(os.Stderr, err)
 			return 69
 		}
 		var plan struct {
@@ -182,8 +195,17 @@ func run() int {
 	}
 	result, e := c.Call(context.Background(), method, *workspace, params)
 	if e != nil {
-		fmt.Fprintln(os.Stderr, e)
+		writeCLIError(os.Stderr, e)
 		return 69
+	}
+	if args[0] == "export" {
+		path, err := downloadReport(c, *workspace, result, *output)
+		if err != nil {
+			writeCLIError(os.Stderr, err)
+			return 74
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"path": path})
+		return 0
 	}
 	if !wait {
 		fmt.Println(string(result))
@@ -196,7 +218,7 @@ func run() int {
 	for {
 		result, e = c.Call(context.Background(), "run.status", *workspace, map[string]any{"runId": r.RunID})
 		if e != nil {
-			fmt.Fprintln(os.Stderr, e)
+			writeCLIError(os.Stderr, e)
 			return 69
 		}
 		if json.Unmarshal(result, &r) != nil {
@@ -210,19 +232,70 @@ func run() int {
 	}
 }
 
+type callErrorView struct {
+	*client.CallError
+	Message string              `json:"message"`
+	Related []*client.CallError `json:"relatedErrors,omitempty"`
+}
+
+// Cleanup can fail after an earlier RPC (for example an archive read). Retain
+// every original request locator instead of discarding a joined mutation error.
+func structuredCallError(err error) *callErrorView {
+	var calls []*client.CallError
+	var visit func(error)
+	visit = func(current error) {
+		if current == nil {
+			return
+		}
+		if call, ok := current.(*client.CallError); ok {
+			calls = append(calls, call)
+			return
+		}
+		if joined, ok := current.(interface{ Unwrap() []error }); ok {
+			for _, cause := range joined.Unwrap() {
+				visit(cause)
+			}
+		} else if wrapped, ok := current.(interface{ Unwrap() error }); ok {
+			visit(wrapped.Unwrap())
+		}
+	}
+	visit(err)
+	if len(calls) == 0 {
+		return nil
+	}
+	return &callErrorView{CallError: calls[0], Message: err.Error(), Related: calls[1:]}
+}
+
+func writeCLIError(output io.Writer, err error) {
+	if details := structuredCallError(err); details != nil {
+		_ = json.NewEncoder(output).Encode(details)
+		return
+	}
+	fmt.Fprintln(output, err)
+}
+
+func mcpRPCError(err error) map[string]any {
+	result := map[string]any{"code": -32000, "message": err.Error()}
+	if details := structuredCallError(err); details != nil {
+		result["data"] = details
+	}
+	return result
+}
+
 // A connection begins with bootstrap reads. Explicit selection exchanges the
 // bootstrap credential for one project token; a bound connection cannot switch.
 type mcpConnection struct {
-	bootstrap   func() (*client.Client, error)
-	client      *client.Client
-	workspace   string
-	requested   string
-	allowRun    bool
-	allowFreeze bool
-	actions     map[string]bool
+	bootstrap      func() (*client.Client, error)
+	client         *client.Client
+	workspace      string
+	requested      string
+	selectionError error
+	allowRun       bool
+	allowFreeze    bool
+	actions        map[string]bool
 }
 
-func (s *mcpConnection) selectWorkspace(workspace string) error {
+func (s *mcpConnection) selectWorkspace(workspace string) (err error) {
 	if workspace == "" {
 		return errors.New("WORKSPACE_REQUIRED: select an exact workspaceId from workspace_list")
 	}
@@ -235,6 +308,16 @@ func (s *mcpConnection) selectWorkspace(workspace string) error {
 	if s.requested != "" && workspace != s.requested {
 		return errors.New("WORKSPACE_SCOPE_LOCKED: explicit --workspace scope cannot be replaced")
 	}
+	if s.selectionError != nil {
+		return s.selectionError
+	}
+	// Selection may create a delegated principal even when its response is lost.
+	// Preserve that attempt's original error; only a new connection may retry.
+	defer func() {
+		if err != nil {
+			s.selectionError = err
+		}
+	}()
 	root, err := s.bootstrap()
 	if err != nil {
 		return err
@@ -295,6 +378,9 @@ func (s *mcpConnection) selectWorkspace(workspace string) error {
 	return nil
 }
 func (s *mcpConnection) ready() error {
+	if s.selectionError != nil {
+		return s.selectionError
+	}
 	if s.workspace == "" && s.requested != "" {
 		return s.selectWorkspace(s.requested)
 	}
@@ -323,7 +409,11 @@ func (s *mcpConnection) permits(name string, info contracts.MethodInfo) bool {
 }
 func mcpResult(value any, err error) map[string]any {
 	if err != nil {
-		return map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": err.Error()}}}
+		result := map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": err.Error()}}}
+		if details := structuredCallError(err); details != nil {
+			result["structuredContent"] = details
+		}
+		return result
 	}
 	var text string
 	if raw, ok := value.(json.RawMessage); ok {
@@ -349,7 +439,9 @@ func serveMCP(input io.Reader, output io.Writer, bootstrap func() (*client.Clien
 		var result any
 		var rpcErr any
 		notifySelection := false
-		if json.Unmarshal(scanner.Bytes(), &req) != nil {
+		decoder := json.NewDecoder(bytes.NewReader(scanner.Bytes()))
+		decoder.UseNumber()
+		if decoder.Decode(&req) != nil || decoder.Decode(new(any)) != io.EOF {
 			rpcErr = map[string]any{"code": -32700, "message": "Parse error"}
 			req.ID = json.RawMessage("null")
 		} else if len(req.ID) == 0 {
@@ -363,9 +455,13 @@ func serveMCP(input io.Reader, output io.Writer, bootstrap func() (*client.Clien
 			case "ping":
 				result = map[string]any{}
 			case "tools/list":
-				// Bootstrap tools remain available while Host is offline.
-				if s.requested != "" && s.workspace == "" {
-					_ = s.ready()
+				// An unselected connection exposes bootstrap tools without I/O.
+				// A failed selection must remain visible instead of delegating again.
+				if s.selectionError != nil || s.requested != "" && s.workspace == "" {
+					if err := s.ready(); err != nil {
+						rpcErr = mcpRPCError(err)
+						break
+					}
 				}
 				names := make([]string, 0, len(contracts.Methods))
 				for name, info := range contracts.Methods {
@@ -457,12 +553,12 @@ func serveMCP(input io.Reader, output io.Writer, bootstrap func() (*client.Clien
 					break
 				}
 				if err := s.ready(); err != nil {
-					rpcErr = map[string]any{"code": -32000, "message": err.Error()}
+					rpcErr = mcpRPCError(err)
 					break
 				}
 				body, err := s.client.Call(context.Background(), "run.list", s.workspace, map[string]any{})
 				if err != nil {
-					rpcErr = map[string]any{"code": -32000, "message": err.Error()}
+					rpcErr = mcpRPCError(err)
 				} else {
 					result = map[string]any{"contents": []any{map[string]any{"uri": uri, "mimeType": "application/json", "text": string(body)}}}
 				}

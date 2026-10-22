@@ -4,13 +4,13 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/providers/fake"
+	"dev.vilox/engine/internal/testsupport/device"
 	"errors"
 	"testing"
 )
 
 type slowPreparation struct {
-	*fake.Provider
+	*testdevice.Provider
 	entered chan struct{}
 	resume  chan struct{}
 }
@@ -29,15 +29,13 @@ func TestStopWinsOverAsynchronousPreparation(t *testing.T) {
 				t.Fatal(e)
 			}
 			if wireless {
+				a.providers["android"] = &bindingLifecycleProvider{Provider: p}
 				if _, e := a.Prepare(ctx, h.DeviceID, providers.Preparation{WorkspaceID: "w"}); e != nil {
 					t.Fatal(e)
 				}
 			}
 			slow := &slowPreparation{Provider: p, entered: make(chan struct{}), resume: make(chan struct{})}
-			a.providers["fake"] = slow
-			if e := a.Store.Put(ctx, "native_binding", h.DeviceID, "w", map[string]any{"original": true}); e != nil {
-				t.Fatal(e)
-			}
+			a.providers["android"] = slow
 			done := make(chan error, 1)
 			go func() {
 				if wireless {
@@ -48,8 +46,8 @@ func TestStopWinsOverAsynchronousPreparation(t *testing.T) {
 					done <- e
 				}
 			}()
-			<-slow.entered
-			if e := a.Stop(ctx, "w", h.DeviceID); e != nil {
+			waitRecoveryBoundary(t, slow.entered)
+			if _, e := a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, h.DeviceID)); e != nil {
 				t.Fatal(e)
 			}
 			stopped, _ := a.Device(ctx, h.DeviceID)
@@ -61,16 +59,14 @@ func TestStopWinsOverAsynchronousPreparation(t *testing.T) {
 			if !after.Fenced || after.Epoch != stopped.Epoch {
 				t.Fatal("preparation undid stop", after)
 			}
-			var binding map[string]any
-			a.Store.Get(ctx, "native_binding", h.DeviceID, &binding)
-			if binding["stale"] != nil || binding["original"] != true {
-				t.Fatal("stale binding was published", binding)
+			if _, e := a.completedPreparationBinding(ctx, after); e == nil {
+				t.Fatal("interrupted preparation published a usable binding")
 			}
 		})
 	}
 }
 
-type failedFence struct{ *fake.Provider }
+type failedFence struct{ *testdevice.Provider }
 
 func (p failedFence) Fence(context.Context, contracts.Device, string) (contracts.JournalProof, error) {
 	return contracts.JournalProof{}, errors.New("device unavailable")
@@ -78,8 +74,8 @@ func (p failedFence) Fence(context.Context, contracts.Device, string) (contracts
 
 func TestDeviceFenceTransportFailureDoesNotPoisonHostDurability(t *testing.T) {
 	a, p, h := setup(t)
-	a.providers["fake"] = failedFence{p}
-	if e := a.Stop(context.Background(), "w", h.DeviceID); e == nil {
+	a.providers["android"] = failedFence{p}
+	if _, e := a.Stop(context.Background(), "w", capturedRecoveryDevice(t, a, context.Background(), h.DeviceID)); e == nil {
 		t.Fatal("transport failure hidden")
 	}
 	d, _ := a.Device(context.Background(), h.DeviceID)
@@ -89,7 +85,7 @@ func TestDeviceFenceTransportFailureDoesNotPoisonHostDurability(t *testing.T) {
 }
 
 type slowObservation struct {
-	*fake.Provider
+	*testdevice.Provider
 	entered chan struct{}
 	resume  chan struct{}
 	first   bool
@@ -109,7 +105,7 @@ func TestInputSettlingDuringCaptureCannotMakeObservationAfterSettled(t *testing.
 	a, p, h := setup(t)
 	ctx := context.Background()
 	slow := &slowObservation{Provider: p, entered: make(chan struct{}), resume: make(chan struct{})}
-	a.providers["fake"] = slow
+	a.providers["android"] = slow
 	done := make(chan contracts.Observation, 1)
 	failure := make(chan error, 1)
 	go func() {

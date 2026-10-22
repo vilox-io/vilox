@@ -81,32 +81,29 @@ func (a *Auth) Authenticate(ctx context.Context, header string) (Principal, erro
 		return zero, errors.New("UNAUTHENTICATED")
 	}
 	hash := Hash(strings.TrimPrefix(header, "Bearer "))
-	rows, e := a.Store.List(ctx, "principal", "")
-	if e != nil {
-		return zero, e
-	}
-	for _, r := range rows {
-		var p Principal
-		if e = decode(r, &p); e != nil {
-			return zero, e
+	var p Principal
+	if _, err := a.Store.PrincipalByTokenHash(ctx, hash, &p); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return zero, errors.New("UNAUTHENTICATED")
 		}
-		if subtle.ConstantTimeCompare([]byte(p.TokenHash), []byte(hash)) == 1 && !p.Revoked {
-			if p.ExpiresAt != "" {
-				expiry, err := time.Parse(time.RFC3339Nano, p.ExpiresAt)
-				if err != nil || time.Now().After(expiry) {
-					return zero, errors.New("CREDENTIAL_EXPIRED")
-				}
-			}
-			if p.ParentID != "" {
-				var parent Principal
-				if _, err := a.Store.Get(ctx, "principal", p.ParentID, &parent); err != nil || parent.Revoked {
-					return zero, errors.New("CREDENTIAL_REVOKED")
-				}
-			}
-			return p, nil
+		return zero, err
+	}
+	if subtle.ConstantTimeCompare([]byte(p.TokenHash), []byte(hash)) != 1 || p.Revoked {
+		return zero, errors.New("UNAUTHENTICATED")
+	}
+	if p.ExpiresAt != "" {
+		expiry, err := time.Parse(time.RFC3339Nano, p.ExpiresAt)
+		if err != nil || time.Now().After(expiry) {
+			return zero, errors.New("CREDENTIAL_EXPIRED")
 		}
 	}
-	return zero, errors.New("UNAUTHENTICATED")
+	if p.ParentID != "" {
+		var parent Principal
+		if _, err := a.Store.Get(ctx, "principal", p.ParentID, &parent); err != nil || parent.Revoked {
+			return zero, errors.New("CREDENTIAL_REVOKED")
+		}
+	}
+	return p, nil
 }
 func (a *Auth) RevokeAttempt(ctx context.Context, attempt, workspace string) error {
 	rows, e := a.Store.List(ctx, "principal", workspace)

@@ -6,13 +6,13 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:5123",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "../dist"
+    "frontendDist": "resources/runtime/web"
   },
   "app": {
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Vilox Studio",
         "width": 1440,
         "height": 920,

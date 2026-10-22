@@ -42,7 +42,7 @@ class Journal(context: Context, val controller: String, val deviceId: String) {
         if(c.getString("controllerBinding")!=controller||c.getString("epoch")!=meta("epoch")||c.getString("providerInstance")!=providerInstance||c.getString("journalInstanceId")!=journalInstance)return@synchronized receipt(c,"rejected_before_effect","identity_or_epoch_rejected") to false
         val count=db.rawQuery("SELECT body FROM inputs",null).use{rows->var n=0L;while(rows.moveToNext()){if(JSONObject(rows.getString(0)).optString("journalInstanceId")==journalInstance)n++};n}
         if(count>=10000)return@synchronized receipt(c,"rejected_before_effect","journal_capacity") to false
-        val active=db.rawQuery("SELECT body FROM inputs",null).use { rows -> var found=false;while(rows.moveToNext()){val record=JSONObject(rows.getString(0));if(record.optString("journalInstanceId")==journalInstance&&record.getString("outcome")=="in_flight")found=true};found }
+        val active=db.rawQuery("SELECT body FROM inputs",null).use { rows -> var found=false;while(rows.moveToNext()){val record=JSONObject(rows.getString(0));if(record.optString("journalInstanceId")==journalInstance&&journalLaneBusy(record.optString("providerInstance"),record.getString("outcome"),providerInstance))found=true};found }
         if(active)return@synchronized receipt(c,"rejected_before_effect","native_lane_busy") to false
         val admitted=receipt(c,"in_flight").put("activeContact",false)
         db.beginTransaction();try { val seq=event("admitted",admitted);admitted.put("seq",seq);db.execSQL("INSERT INTO inputs VALUES(?,?,?,?)",arrayOf(c.getString("inputId"),c.getString("payloadHash"),wire,admitted.toString()));db.setTransactionSuccessful() } finally { db.endTransaction() }
@@ -55,8 +55,25 @@ class Journal(context: Context, val controller: String, val deviceId: String) {
         }
         action()
     }
-    fun progress(input:JSONObject,activeContact:Boolean,events:Int) = synchronized(gate) { val current=JSONObject(input.toString()).put("activeContact",activeContact);db.beginTransaction();try{event("progress",JSONObject().put("inputId",input.getString("inputId")).put("events",events).put("activeContact",activeContact));db.execSQL("UPDATE inputs SET body=? WHERE id=?",arrayOf(current.toString(),input.getString("inputId")));db.setTransactionSuccessful()}finally{db.endTransaction()} }
-    fun finish(input:JSONObject,outcome:String,basis:String,partial:Boolean=false):JSONObject=synchronized(gate) { require(outcome=="native_settled_ok"||outcome=="native_settled_error"||outcome=="rejected_before_effect");val r=JSONObject(input.toString()).put("outcome",outcome).put("terminalBasis",basis).put("activeContact",false).put("partial",partial).put("at",Instant.now().toString());db.beginTransaction();try{r.put("seq",event("finished",r));db.execSQL("UPDATE inputs SET body=? WHERE id=?",arrayOf(r.toString(),r.getString("inputId")));db.setTransactionSuccessful()}finally{db.endTransaction()};r }
+    private fun transitionRow(input:JSONObject):JSONObject {
+        val row=db.rawQuery("SELECT body FROM inputs WHERE id=?",arrayOf(input.getString("inputId"))).use {
+            require(it.moveToFirst()) { "input transition conflict" };JSONObject(it.getString(0))
+        }
+        require(row.getString("providerInstance")==providerInstance && row.getString("journalInstanceId")==journalInstance &&
+            row.getString("outcome")=="in_flight" && row.getString("payloadHash")==input.getString("payloadHash") &&
+            row.getString("epoch")==input.getString("epoch") && row.getString("providerInstance")==input.getString("providerInstance") &&
+            row.getString("journalInstanceId")==input.getString("journalInstanceId")) { "input transition conflict" }
+        return row
+    }
+    fun progress(input:JSONObject,activeContact:Boolean,events:Int) = synchronized(gate) {
+        val current=transitionRow(input).put("activeContact",activeContact)
+        db.beginTransaction();try{event("progress",JSONObject().put("inputId",input.getString("inputId")).put("events",events).put("activeContact",activeContact));db.execSQL("UPDATE inputs SET body=? WHERE id=?",arrayOf(current.toString(),input.getString("inputId")));db.setTransactionSuccessful()}finally{db.endTransaction()}
+    }
+    fun finish(input:JSONObject,outcome:String,basis:String,partial:Boolean=false):JSONObject=synchronized(gate) {
+        require(outcome=="native_settled_ok"||outcome=="native_settled_error"||outcome=="rejected_before_effect")
+        val r=transitionRow(input).put("outcome",outcome).put("terminalBasis",basis).put("activeContact",false).put("partial",partial).put("at",Instant.now().toString())
+        db.beginTransaction();try{r.put("seq",event("finished",r));db.execSQL("UPDATE inputs SET body=? WHERE id=?",arrayOf(r.toString(),r.getString("inputId")));db.setTransactionSuccessful()}finally{db.endTransaction()};r
+    }
     fun fence(value:String?=null):JSONObject=synchronized(dispatchGate) { synchronized(gate) { val old=meta("epoch").toULong();val next=value?.toULong() ?: (old+1u);require(next>=old && next>0u);db.beginTransaction();try {db.execSQL("UPDATE meta SET value=? WHERE name='epoch'",arrayOf(next.toString()));event("fence",JSONObject().put("epoch",next.toString()));db.setTransactionSuccessful()}finally{db.endTransaction()};proof() } }
     fun proof():JSONObject=synchronized(gate) { val entries=JSONArray();db.rawQuery("SELECT body FROM inputs ORDER BY rowid",null).use{while(it.moveToNext()){val record=JSONObject(it.getString(0));if(record.optString("journalInstanceId")==journalInstance)entries.put(record)}};val seq=db.rawQuery("SELECT COALESCE(MAX(seq),0) FROM events",null).use{it.moveToFirst();it.getLong(0).toString()};JSONObject().put("journalInstanceId",journalInstance).put("providerInstance",providerInstance).put("fenceEpoch",meta("epoch")).put("fenceSeq",seq).put("complete",true).put("atomicFence",true).put("uniquePath",true).put("entries",entries).put("checksum","").also { it.put("checksum",journalChecksum(it)) } }
     companion object {fun sha256(b:ByteArray)=MessageDigest.getInstance("SHA-256").digest(b).joinToString(""){"%02x".format(it)}}

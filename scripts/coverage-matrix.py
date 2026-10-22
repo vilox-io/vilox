@@ -1,58 +1,180 @@
 #!/usr/bin/env python3
-"""Render the pinned parent acceptance list into an honest source/check coverage ledger."""
+"""Render current requirements and source mappings without claiming acceptance."""
 from pathlib import Path
+import argparse
+import copy
+import hashlib
 import json
-ROOT=Path(__file__).resolve().parent.parent
-source=ROOT/'docs/requirements.json'
-if not source.is_file():raise SystemExit('Parent acceptance list required; do not invent completion evidence')
-items=json.loads(source.read_text())['requirements']
-entries={
-'contracts':('contracts/schema.json; contracts/generate.py','deterministic generation check'),
-'engine/store':('engine/internal/store/','WAL/FULL, CAS, idempotency and restart Go tests'),
-'engine/api':('engine/internal/api/','API auth, encrypted idempotency cache and atomic snapshot checks'),
-'engine/authz':('engine/internal/authz/','local client scopes, workspace MCP delegation and attempt worker boundaries'),
-'engine/events':('engine/internal/store/; engine/internal/api/snapshot.go','same SQLite snapshot/asOf; SSE cursor; Rust fragmented UTF8 test'),
-'authority':('engine/internal/authority/','race/failure/dedupe/uncertain/fence/attestation/owner tests; fake3 cancellation'),
-'device/android':('device/android/; engine/internal/providers/android/','native helper and calibration APK; verify G1 against current build and physical receipts'),
-'device/ios':('device/ios/; engine/internal/providers/ios/','XCTest Runner and calibration; verify G2/G6 against signed build and physical receipts'),
-'device/harmony':('device/harmony/; engine/internal/providers/harmony/','official SDK main/test HAP; verify G3 against current build and physical receipts'),
-'device/common':('engine/internal/providers/; engine/internal/lifecycle/; engine/internal/authority/preparation.go','durable preparation and pinned native identity; actual carrier and native health facts; no companion pairing'),
-'worker':('worker/src/; engine/internal/workersup/','SDK/Flow/data/fixture/no-retry tests and actual Node smoke'),
-'orchestrator':('engine/internal/orchestrator/','verdict/retry tests; parallel fake3 run and local cancel'),
-'verdict':('engine/internal/orchestrator/verdict.go','truth table, retry and aggregation tests'),
-'netplane':('engine/internal/netplane/','HTTP1/TLS/H2 switch/CAS/proto/unary/bounded capture integration tests'),
-'evidence':('engine/internal/evidence/; engine/internal/authority/observe.go','raw encryption/audit/tamper/lease/retention; export and offline checks'),
-'privacy':('engine/internal/privacy/','secret structural redaction, AES-GCM and mask sandwich tests'),
-'model':('engine/internal/model/; engine/internal/orchestrator/explore.go','schema failure/retry/budget/egress tests; no live model account calls'),
-'mcp':('engine/cmd/vilox/; engine/internal/authz/delegate.go','canonical schemas, narrow workspace delegation and policy checks'),
-'desktop':('desktop/src/; desktop/src-tauri/','TS/Vite, offline/contrast tests, Rust and real browser checks'),
-'fixtures':('fixtures/; device/android/fixture/; device/ios/Fixture/','3 platform clean fixture sources/builds; local backend/proto/CSV'),
-'release':('packaging/; third_party/; scripts/prepare-node.py','matching App/DMG/runtime manifests and observed dependency notices; separate local installation and production signing receipts'),
-'validation':('scripts/; engine/internal/; .checks/','actual local command receipts; physical and production gates separate')}
-lines=['# 完整方案实施与验收映射','', '本文件由当前 66 项需求和源码映射生成，不能作为完成证明。当前主流程为连接设备→必要系统准备→观察/任务→停止/恢复→报告；额外手机状态配对、票据、审批和心跳已从目标合同删除，不兼容旧接口。源码、构建、本机模拟、真机与最终独立审核分别留证。','', '| ID | 义务 | 源码 | 检查与边界 |','|---|---|---|---|']
-for item in items:
- files,checks=entries[item['area']]
- lines.append(f"| {item['id']} | {item['requirement']} | `{files}` | {checks} |")
-lines += [
- '', '## 外部门 G1–G7', '',
- '- G1 Android：真实输入、日志、围栏、停止、崩溃、无线拔线/断网/重连和 boot 证据分别验证。',
- '- G2 iOS：真实 XCTest completion、日志、围栏、必要本地能力、无线与性能分别验证；无需独立状态 App 配对。',
- '- G3 Harmony：当前签名主/测试 HAP、UiTest 真实终止、本地主程序生命周期、无线与 reset 分别验证。',
- '- G4 网络：HTTP/TLS/H2/归属/CAS/Proto/gRPC；真实 App/LAN/平台代理与可选 Mock 分开验证，不能阻塞 UI-only 任务。',
- '- G5 桌面：任务主流程、实际断线 UI、浏览器/WKWebView、H264、离线、键盘与读屏分别验证。',
- '- G6 iOS 启动：实际官方工具、匹配签名产品图、启动与进程查询；不以模拟器构建替代真机。',
- '- G7 安全：本机 UDS/MCP/worker 边界、自动 bootstrap 和实际原生 mTLS、Keychain、证据加密脱敏与模型外发。没有额外 companion listener 或凭证。',
- '', '完整验收还须覆盖：三台未做额外配对即可 USB 观察/任务/报告；空闲拔线与断 Wi-Fi 的实测时间上界；枚举失败显示不确定；辅助 UI 退后台与原生 driver 死亡；双载体身份核验；派发前/派发中断线；已生效但回执丢失不重放；三台之一断线不干扰其余设备；Studio 重启和旧回调隔离；Mock 未开启不影响 UI 自动化。',
- '', '模拟设备不能生成真实能力通过记录；人审核对不能解除未知输入隔离。每项实际结论以本轮源码哈希、构建和运行收据为准。',
- '', '## 本机复核命令', '', '```sh',
- 'python3 contracts/generate.py --check',
- 'cd engine && go vet ./... && go test -race ./...',
- 'cd ../worker && npm test',
- 'cd ../desktop && npm run build && npm test', '```',
- '', '另有 smoke、三设备并发取消、原生构建和签名、真实断线及恢复、Rust 检查与发行包检查。准确状态以本轮收据为准，不以旧日志或测试数量替代最终实现验收。',
- '', '## 独立审核和发行', '',
- '当前 Codex 编写产品代码并先审查实际最终源码；父级审查通过后交给 Pi Opus 5.5 xhigh 全量审核，发现项修复后再审。设计讨论、局部文件审核或 worker 自审均不等于最终整体通过。',
- '', '真实安装、签名、账户写入和发行按已获得的具体授权执行。第三方来源与许可文本在内部保留实际依赖记录；个人本地主流程不增设额外许可审核操作，也不伪造法律清理结论。'
-]
-(ROOT/'docs/IMPLEMENTATION-MATRIX.md').write_text('\n'.join(lines)+'\n')
-print('Mapped',len(items),'full-plan obligations; final acceptance not asserted')
+import re
+from urllib.parse import unquote
+
+ROOT = Path(__file__).resolve().parent.parent
+SOURCE = ROOT / 'docs/requirements.json'
+TARGET = ROOT / 'docs/IMPLEMENTATION-MATRIX.md'
+STATES = {
+    'pending_current_verification': '待当前版本验证',
+    'pending_current_build': '待当前产物构建',
+    'pending_physical': '待真机验证',
+    'pending_release': '待发行验收',
+    'not_implemented': '未实现',
+    'in_progress': '实现中',
+    'partial': '部分实现',
+    'verified_local': '已有本地收据（不代表真机）',
+}
+IMPLEMENTATION_STATES = {
+    'source_mapped': '已有源码映射，未宣告完成',
+    'not_implemented': '未实现',
+    'in_progress': '实现中',
+    'partial': '部分实现',
+}
+
+
+def definition_hash(data):
+    fields = ('id', 'area', 'requirement', 'sources', 'checks', 'implementationState')
+    projection = {
+        'planSha256': data['planSha256'],
+        'areas': data['areas'],
+        'requirements': [{key: item[key] for key in fields if key in item} for item in data['requirements']],
+        'focusedRequirements': data.get('focusedRequirements', []),
+    }
+    return hashlib.sha256(json.dumps(projection, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def validate_ledger(data):
+    for item in data['requirements']:
+        state = item['review']
+        if state not in STATES:
+            raise ValueError('Unknown review state for ' + item['id'] + ': ' + state)
+        if state == 'verified_local' and not item.get('evidence'):
+            raise ValueError('Verified state needs an existing current receipt: ' + item['id'])
+        for reference in item.get('evidence', []):
+            checked_path(reference)
+
+
+def text(value):
+    return str(value).replace('|', '&#124;').replace('\n', '<br>')
+
+
+def checked_path(relative):
+    path = Path(relative)
+    if path.is_absolute() or '..' in path.parts or not (ROOT / path).exists():
+        raise ValueError('Missing or invalid current source/evidence reference: ' + relative)
+    return path
+
+
+def links(paths):
+    result = []
+    for relative in paths:
+        checked_path(relative)
+        result.append(f'[{text(relative)}](../{relative})')
+    return '<br>'.join(result)
+
+
+def render(data, source_hash):
+    requirements, areas = data['requirements'], data['areas']
+    ids = [item['id'] for item in requirements]
+    if len(ids) != len(set(ids)):
+        raise ValueError('Requirement IDs must be unique')
+    lines = [
+        '# 完整方案实施与验收映射', '',
+        '<!-- Generated by scripts/coverage-matrix.py from docs/requirements.json; do not hand edit. -->', '',
+        f'权威来源：[requirements.json](requirements.json)。当前 {len(requirements)} 项义务；静态需求／源码映射投影 SHA-256：`{source_hash}`。', '',
+        '本表区分目标、当前源码映射和验收状态。源码路径存在、测试替身返回成功、历史审核或历史构建都不等于当前产品已经完成。历史记录保留在权威来源的 history / historicalDeliveryRecords 中，失效或不匹配当前源码的收据不列为当前证据。', '',
+        '当前 review / evidence / 审核结果只保存在权威来源的验收记录中；此表不复制其动态值。登记收据不会改变被验收的源码身份；修改需求、源码映射或实现状态必须重新生成此表。', '',
+        '产品只提供 Android、iOS、HarmonyOS 三个真实平台。Go 单元与集成测试可使用内部 test double，生产 CLI、Engine 和 Studio 不提供模拟平台、测试凭据或测试启动入口；内部测试不能生成物理设备能力证明。', '',
+        '本次隐私范围是密码、Token、Cookie 在普通日志与模型外发中的基础脱敏；用户仍可查看原始抓包。不新增隐私治理平台、审批流程或配置层。设备身份、输入绑定、控制哈希、权限和日志正确性属于原有执行合同。', '',
+        '| ID | 义务 | 源码实现状态 | 源码 | 检查与边界 | 当前验收记录 |',
+        '|---|---|---|---|---|---|',
+    ]
+    for item in requirements:
+        area = areas[item['area']]
+        state = item['implementationState']
+        if state not in IMPLEMENTATION_STATES:
+            raise ValueError('Unknown implementation state for ' + item['id'] + ': ' + state)
+        source_links = links(item.get('sources', area['sources']))
+        evidence_links = '[查看 review / evidence](requirements.json)'
+        lines.append(f"| {text(item['id'])} | {text(item['requirement'])} | {IMPLEMENTATION_STATES[state]} | {source_links} | {text(item.get('checks', area['checks']))} | {evidence_links} |")
+    lines.extend(['', '## 未完成能力与最终验收', ''])
+    by_id = {item['id']: item for item in requirements}
+    for requirement_id in data.get('focusedRequirements', []):
+        item = by_id[requirement_id]
+        checks = item.get('checks', areas[item['area']]['checks'])
+        lines.append(f'- {item["id"]}（{IMPLEMENTATION_STATES[item["implementationState"]]}）：{checks}')
+    lines.extend([
+        '', '## 外部门 G1–G7', '',
+        '- G1 Android：实际输入、持久日志、围栏、停止、崩溃、无线与重连分别留证。',
+        '- G2 iOS：XCTest completion、日志、围栏、必要本地能力、无线和性能分别留证。',
+        '- G3 Harmony：当前签名主／测试 HAP、UiTest 终止、本地生命周期、无线和 reset 分别留证。',
+        '- G4 网络：协议与归属检查、真实 App/LAN/代理和可选 Mock 分别验证；UI-only 任务不要求先启用代理。',
+        '- G5 桌面：实际任务路径、断线显示、WKWebView/H264、离线与键盘操作分别验证。',
+        '- G6 iOS 启动：实际签名、官方启动和进程查询；模拟器构建不替代真机。',
+        '- G7 基础安全：UDS、权限、原生通道身份、Keychain、普通日志和模型外发脱敏；不新增隐私产品流程。',
+        '', '真机拔线、Wi-Fi 中断、原生进程退出、Engine 重启、未知输入不重发及三设备隔离，必须在当前源码和实际安装产物上分别验收。人工查看设备不能解除未知输入隔离。',
+        '', '## 重生成与检查', '', '```sh',
+        'python3 scripts/coverage-matrix.py',
+        'python3 scripts/coverage-matrix.py --check --check-links --self-test',
+        'python3 contracts/generate.py --check',
+        'cd engine && go vet ./... && go test -race ./...',
+        'cd ../worker && npm test',
+        'cd ../desktop && npm run build && npm test', '```', '',
+        '父级必须审查最终源码与实际验证收据；独立审核针对同一最终状态。个人使用不增加额外许可操作，但来源与依赖记录不能伪造。',
+    ])
+    return '\n'.join(lines) + '\n'
+
+
+def check_document_links():
+    for document in (ROOT / 'docs').rglob('*.md'):
+        for match in re.finditer(r'\]\(([^)]+)\)', document.read_text()):
+            reference = match.group(1).strip('<>')
+            if reference.startswith(('http://', 'https://', '#', 'mailto:')):
+                continue
+            target = unquote(reference.split('#', 1)[0])
+            if target and not (document.parent / target).exists():
+                raise ValueError(f'Broken document link: {document.relative_to(ROOT)} -> {reference}')
+
+
+def self_test(data):
+    baseline_hash = definition_hash(data)
+    baseline = render(data, baseline_hash)
+    ledger_only = copy.deepcopy(data)
+    ledger_only['requirements'][0]['review'] = 'pending_release'
+    ledger_only['requirements'][0]['evidence'] = ['README.md']
+    ledger_only['independentReview'] = {'verdict': 'test-only-changed-record'}
+    ledger_only['currentAcceptance'] = {'state': 'test-only-changed-record'}
+    assert definition_hash(ledger_only) == baseline_hash, 'mutable evidence/review changed source projection'
+    assert render(ledger_only, definition_hash(ledger_only)) == baseline, 'mutable evidence/review leaked into matrix'
+    requirement_change = copy.deepcopy(data)
+    requirement_change['requirements'][0]['requirement'] += ' (generator self-test only)'
+    assert definition_hash(requirement_change) != baseline_hash, 'requirement change lost source identity'
+    mapping_change = copy.deepcopy(data)
+    mapping_change['requirements'][0]['sources'] = ['docs/ARCHITECTURE.md']
+    assert definition_hash(mapping_change) != baseline_hash, 'source mapping change lost source identity'
+    assert render(mapping_change, definition_hash(mapping_change)) != baseline, 'source mapping change lost generated output'
+    print('Generator self-test passed: mutable acceptance is separate from source identity')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true', help='reject stale generated output')
+    parser.add_argument('--check-links', action='store_true', help='validate current source, evidence and local Markdown links')
+    parser.add_argument('--self-test', action='store_true', help='verify source identity is independent of acceptance ledger updates')
+    args = parser.parse_args()
+    if not SOURCE.is_file():
+        raise SystemExit('Authoritative requirements source is missing')
+    data = json.loads(SOURCE.read_bytes())
+    validate_ledger(data)
+    if args.self_test:
+        self_test(data)
+    output = render(data, definition_hash(data))
+    if args.check:
+        if not TARGET.is_file() or TARGET.read_text() != output:
+            raise SystemExit('Implementation matrix is stale; run scripts/coverage-matrix.py')
+    elif not args.self_test or args.check_links:
+        TARGET.write_text(output)
+    if args.check_links:
+        check_document_links()
+    print(f"{'Checked' if args.check else 'Rendered'} {len(data['requirements'])} obligations; acceptance not inferred")
+
+
+if __name__ == '__main__':
+    main()

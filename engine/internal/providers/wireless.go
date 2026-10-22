@@ -41,8 +41,8 @@ func (p *PlatformProvider) planWireless(ctx context.Context, r contracts.Prepara
 		}
 		AddStep(&r, "wireless_pair")
 	}
-	if BindingString(r, "clientBundleRef") == "" {
-		return r, errors.New("PREPARED_NATIVE_IDENTITY_REQUIRED")
+	if r.BaseDevice.ControllerBinding == "" || r.BaseDevice.ProviderInstance == "" {
+		return r, errors.New("PREPARED_NATIVE_INSTANCE_REQUIRED")
 	}
 	// Port choice is durably recorded before the forwarding step can execute.
 	present, e := p.debugTargetPresent(ctx, Parameter(r, "address"))
@@ -76,7 +76,7 @@ func (p *PlatformProvider) executeWireless(ctx context.Context, r contracts.Prep
 		if err != nil {
 			return PreparationResult{}, err
 		}
-		return PreparationResult{Binding: map[string]any{"forwardPort": port, "forwardTarget": "tcp:37191", "debugTarget": address, "endpoint": "https://127.0.0.1:" + strconv.Itoa(port)}}, nil
+		return PreparationResult{Binding: map[string]any{"forwardPort": port, "forwardTarget": "tcp:37191", "debugTarget": address, "endpoint": "http://127.0.0.1:" + strconv.Itoa(port)}}, nil
 	case "wireless_connect":
 		if reuse, _ := r.Parameters["reuseDebugConnection"].(bool); reuse {
 			return PreparationResult{}, nil
@@ -114,7 +114,7 @@ func (p *PlatformProvider) executeWireless(ctx context.Context, r contracts.Prep
 		}
 		return PreparationResult{Resources: FinishedResources(r, index, "network-native-forward:"+strconv.Itoa(port), true)}, nil
 	case "wireless_native":
-		return p.ConnectPrepared(ctx, r, index, BindingString(r, "endpoint"), BindingString(r, "clientBundleRef"), r.BaseDevice.ControllerBinding)
+		return p.ConnectPrepared(ctx, r, index, BindingString(r, "endpoint"), r.BaseDevice.ControllerBinding)
 	default:
 		return PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
 	}

@@ -5,7 +5,8 @@ export async function report(runId: string, port: EnginePort = createEnginePort(
   return port.report(runId);
 }
 
-export async function exportReport(runId: string, profile: "share" | "full" = "share", port: EnginePort = createEnginePort()) {
+export async function exportReport(runId: string, profile: "share" = "share", port?: EnginePort) {
   if (!runId) throw new Error("RUN_ID_REQUIRED");
-  return port.call({ method: "report.export", params: { runId, profile } });
+  if (profile !== "share") throw new Error("REPORT_EXPORT_PROFILE_UNSUPPORTED");
+  return (port ?? createEnginePort()).call({ method: "report.export", params: { runId, profile: "share" } });
 }

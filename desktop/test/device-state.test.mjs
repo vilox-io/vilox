@@ -106,14 +106,23 @@ test("old ready flags and status heartbeat cannot replace the new control fact",
   assert.doesNotMatch(render(d), /heartbeat|状态端配对/);
 });
 
-test("run device selection blocks offline and uncertain control without blocking other devices", () => {
+test("run device selection blocks disconnected, uncertain and occupied devices without blocking free devices", () => {
   const html = renderToStaticMarkup(createElement(DeviceChoices, { devices: [
     device({ deviceId: "offline", control: { status: "offline" } }),
     device({ deviceId: "unknown", control: { status: "unknown" } }),
+    device({ deviceId: "manual", holdId: "manual-hold" }),
+    device({ deviceId: "running", holdId: "run-hold", activeInputId: "current-input" }),
+    device({ deviceId: "input", activeInputId: "retained-input" }),
     device({ deviceId: "ready" }),
   ] }));
   assert.match(html, /<input[^>]*value="offline"[^>]*disabled=""|<input[^>]*disabled=""[^>]*value="offline"/);
   assert.match(html, /<input[^>]*value="unknown"[^>]*disabled=""|<input[^>]*disabled=""[^>]*value="unknown"/);
+  for (const id of ["manual", "running", "input"]) {
+    const input = html.match(new RegExp(`<input[^>]*value="${id}"[^>]*>`))?.[0];
+    assert.ok(input, id);
+    assert.match(input, /disabled/, id);
+  }
+  assert.equal((html.match(/已占用，请先结束当前控制或任务/g) ?? []).length, 3);
   const ready = html.match(/<input[^>]*value="ready"[^>]*>/)?.[0];
   assert.ok(ready);
   assert.doesNotMatch(ready, /disabled/);

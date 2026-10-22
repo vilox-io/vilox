@@ -53,8 +53,8 @@ func TestFreshWorkspacePrivacyMasksLiteralInputAuditBeforeAnySecretInjection(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	nodes := Find(after.Tree, map[string]any{"id": "username"})
-	if len(nodes) != 1 || !nodes[0].Sensitive || nodes[0].Text != "[masked]" {
+	resolved, err := ResolveSelector(after, map[string]any{"id": "username"})
+	if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 || !resolved.Nodes[0].Sensitive || resolved.Nodes[0].Text != "[masked]" {
 		t.Fatal("native wire value changed or visible secret was not masked")
 	}
 }
@@ -140,6 +140,49 @@ func TestInputPolicyRevocationBetweenPlannedAndDispatchingKeepsNotSent(t *testin
 	if err != nil || queried.Settlement != "not_sent" {
 		t.Fatal("original ID query retried or lost not_sent state", err)
 	}
+	observation, err := a.Observe(ctx, "w", h.HoldID)
+	if err != nil || !observation.AfterSettled {
+		t.Fatal("provably unsent input permanently prevented a stable observation", err)
+	}
+}
+
+func TestNewSensitivePolicyRejectsOldObservationBeforeInputAudit(t *testing.T) {
+	a, provider, hold := setup(t)
+	ctx := context.Background()
+	old, err := a.Observe(ctx, "w", hold.HoldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workspace contracts.Workspace
+	_, _ = a.Store.Get(ctx, "workspace", "w", &workspace)
+	workspace.Privacy["sensitiveSelectors"] = []any{map[string]any{"id": "username"}}
+	if err := a.Store.Put(ctx, "workspace", "w", "w", workspace); err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "username"}, "text": "new-sensitive-value"}
+	if _, err := a.Input(ctx, "w", hold.HoldID, "", "old-policy", "type", params, old.ObsID); err == nil || err.Error() != "OBSERVATION_PRIVACY_CHANGED" {
+		t.Fatal("old observation admitted under a different privacy policy", err)
+	}
+	var input contracts.NativeInput
+	if _, err := a.Store.Get(ctx, "input", "old-policy", &input); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("rejected input persisted an audit", err)
+	}
+	proof, err := provider.Journal(ctx, contracts.Device{})
+	if err != nil || len(proof.Entries) != 0 {
+		t.Fatal("rejected input reached native execution", err)
+	}
+	current, err := a.Observe(ctx, "w", hold.HoldID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err = a.Input(ctx, "w", hold.HoldID, "", "new-policy", "type", params, current.ObsID)
+	if err != nil || input.Settlement != "settled_ok" {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(input)
+	if bytes.Contains(raw, []byte("new-sensitive-value")) {
+		t.Fatal("sensitive input persisted as ordinary audit text")
+	}
 }
 
 func TestFrozenFunctionalSecretIntersectionDoesNotShrinkCurrentPrivacyDictionary(t *testing.T) {
@@ -156,7 +199,7 @@ func TestFrozenFunctionalSecretIntersectionDoesNotShrinkCurrentPrivacyDictionary
 	runID := "run_scope"
 	definition := "definition_scope"
 	_ = a.Store.Put(ctx, "run", runID, "w", contracts.Run{RunID: runID, WorkspaceID: "w", DefinitionHash: definition, Kind: "regression"})
-	_ = a.Store.Put(ctx, "definition", definition, "w", map[string]any{"workspaceId": "w", "config": map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]string{"fake": "dev.vilox.fixture"}, "allowedApps": map[string][]string{}, "secretRefs": []string{refA}}}})
+	_ = a.Store.Put(ctx, "definition", definition, "w", map[string]any{"workspaceId": "w", "config": map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]string{"android": "dev.vilox.fixture"}, "allowedApps": map[string][]string{}, "secretRefs": []string{refA}}}})
 	h.OwnerKind = "run"
 	h.OwnerID = runID
 	scope, err := a.inputPolicy(ctx, "w", "", h)
@@ -169,13 +212,13 @@ func TestFrozenFunctionalSecretIntersectionDoesNotShrinkCurrentPrivacyDictionary
 	if bytes.Contains(scope.privacy.Redact([]byte("current-private-not-in-frozen-9184")), []byte("current-private-not-in-frozen-9184")) {
 		t.Fatal("privacy context was narrowed to functional frozen refs")
 	}
-	w.Apps["fake"] = "dev.vilox.other"
+	w.Apps["android"] = "dev.vilox.other"
 	_ = a.Store.Put(ctx, "workspace", "w", "w", w)
 	scoped, err := a.inputPolicy(ctx, "w", "", h)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if scoped.workspace.Apps["fake"] == "dev.vilox.fixture" || containsString(scoped.workspace.AllowedApps["fake"], "dev.vilox.fixture") {
+	if scoped.workspace.Apps["android"] == "dev.vilox.fixture" || containsString(scoped.workspace.AllowedApps["android"], "dev.vilox.fixture") {
 		t.Fatal("frozen definition revived revoked current App permission")
 	}
 }
@@ -215,7 +258,7 @@ func TestKeychainPrivacyLoadingNeverOwnsDeviceLane(t *testing.T) {
 		t.Fatal("privacy Keychain read not reached")
 	}
 	bounded, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-	err := a.Stop(bounded, "w", h.DeviceID)
+	_, err := a.Stop(bounded, "w", capturedRecoveryDevice(t, a, bounded, h.DeviceID))
 	cancel()
 	close(keys.release)
 	if err != nil {
@@ -239,7 +282,7 @@ func TestKeychainPrivacyLoadingNeverOwnsDeviceLane(t *testing.T) {
 func TestAttestationUsesColdWorkspacePrivacyWithoutChangingIdentityOrInput(t *testing.T) {
 	a, _, h := setup(t)
 	ctx := context.Background()
-	if err := a.Stop(ctx, "w", h.DeviceID); err != nil {
+	if _, err := a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, h.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
 	secret := "cold-attestation-secret-3926"
@@ -276,7 +319,7 @@ func TestAttestationUsesColdWorkspacePrivacyWithoutChangingIdentityOrInput(t *te
 func TestAttestationPolicyRaceRollsBackWithoutPoisoning(t *testing.T) {
 	a, _, h := setup(t)
 	ctx := context.Background()
-	if err := a.Stop(ctx, "w", h.DeviceID); err != nil {
+	if _, err := a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, h.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
 	_ = a.Privacy.Keys.Set("secret/token", []byte("attestation-revocation-6319"))

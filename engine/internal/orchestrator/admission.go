@@ -8,14 +8,18 @@ import (
 )
 
 func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition workersup.Definition, devices []string) error {
+	tests, err := selectedTests(definition)
+	if err != nil {
+		return err
+	}
 	for _, id := range devices {
 		d, e := o.Authority.Device(ctx, id)
 		if e != nil {
 			return e
 		}
 		selected := false
-		for _, test := range definition.Manifest {
-			if len(test.Options.Platforms) > 0 && !contains(test.Options.Platforms, d.Platform) {
+		for _, test := range tests {
+			if !testApplies(test, d) {
 				continue
 			}
 			selected = true
@@ -24,7 +28,7 @@ func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition w
 				if !exists || cap.Status != "available" {
 					return errors.New("DECLARED_RESET_CAPABILITY_UNAVAILABLE")
 				}
-				if mode == "reinstall" && resetArtifact(o, definition, d.Platform) == "" {
+				if mode == "reinstall" && resetArtifact(o, definition, d) == "" {
 					return errors.New("FROZEN_REINSTALL_ARTIFACT_REQUIRED")
 				}
 			}
@@ -51,8 +55,11 @@ func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition w
 			if d.Readiness["program"].Status != "ready" {
 				return errors.New("NATIVE_TRANSPORT_NOT_REATTACHED")
 			}
-			assets, _ := definition.Config["frozenInstallArtifacts"].(map[string]any)
-			if _, exists := assets[d.Platform]; exists {
+			artifact, err := workersup.InstallArtifactFor(definition.Config, d)
+			if err != nil {
+				return err
+			}
+			if artifact != nil {
 				cap, exists := d.Capabilities["install"]
 				if !exists || cap.Status != "available" {
 					return errors.New("DECLARED_INSTALL_CAPABILITY_UNAVAILABLE")

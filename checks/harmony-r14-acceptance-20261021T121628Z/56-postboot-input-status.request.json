@@ -1,0 +1,15 @@
+{
+  "at": "2026-10-21T12:28:19.617086+00:00",
+  "argv": [
+    "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/verification/native-repair-20261020/plugin-parallel-final-r14/plugin/runtime/bin/vilox",
+    "--state",
+    "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/verification/native-repair-20261020/current-state",
+    "--workspace",
+    "workspace_a4494f87de180eafa77ed18a56451300",
+    "rpc",
+    "input.status",
+    "{\"inputId\":\"cbbd9d30-2dd2-452b-adea-4b18edc73aa1\"}"
+  ],
+  "readOnly": true,
+  "exitCode": 0
+}

@@ -29,7 +29,7 @@ func boundaryConfig(w, endpoint string) Config {
 	return Config{WorkspaceID: w, Role: "planner", Provider: "local", Endpoint: endpoint, Model: "isolated-test", Budget: boundaryBudget()}
 }
 func finishResponse(w http.ResponseWriter) {
-	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": `{"action":"finish","params":{},"publicExplanation":"checked"}`}}}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": `{"action":"finish","params":{},"publicExplanation":"checked","evidenceRefs":[]}`}}}})
 }
 func decide(g *Gateway, w string, c Config, refs []string, goal string) error {
 	_, err := g.Decide(context.Background(), w, "test", c, &Session{Started: time.Now(), Budget: c.Budget}, "ModelAction", refs, goal)
@@ -150,7 +150,7 @@ func modelCapture(t *testing.T, g *Gateway, w, text string) (string, string) {
 	var pngBytes bytes.Buffer
 	_ = png.Encode(&pngBytes, img)
 	nodes := []contracts.UINode{{NodeID: "1", ID: "label", Text: text, Bounds: []int64{2, 2, 12, 12}, Children: []contracts.UINode{}}}
-	capture, err := pc.MaskCapture(nodes, nodes, pngBytes.Bytes(), true, "fake", "dev.vilox.fixture", "1")
+	capture, err := pc.MaskCapture(nodes, nodes, pngBytes.Bytes(), true, "android", "dev.vilox.fixture", "1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestFreshPrivacyMasksRegisteredSecretBeforeAnyInputOrModelCall(t *testing.T
 	ctx := context.Background()
 	secret := `declared-before-host-start-4291"\value`
 	_ = g.Privacy.Keys.Set("secret/token", []byte(secret))
-	project := contracts.Workspace{WorkspaceID: w, Apps: map[string]string{"fake": "dev.vilox.fixture"}, Policy: map[string]any{"modelEgress": "masked-only", "secretRefs": []any{"keychain:vilox/token"}}, Privacy: map[string]any{}}
+	project := contracts.Workspace{WorkspaceID: w, Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{"modelEgress": "masked-only", "secretRefs": []any{"keychain:vilox/token"}}, Privacy: map[string]any{}}
 	if err := g.Store.Put(ctx, "workspace", w, w, project); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +203,7 @@ func TestFreshPrivacyMasksRegisteredSecretBeforeAnyInputOrModelCall(t *testing.T
 func TestCurrentForbiddenAppPolicyRevokesEarlierCaptureBeforeHTTP(t *testing.T) {
 	g, w := setupModel(t)
 	ctx := context.Background()
-	project := contracts.Workspace{WorkspaceID: w, Apps: map[string]string{"fake": "dev.vilox.fixture"}, Policy: map[string]any{"modelEgress": "masked-only"}, Privacy: map[string]any{}}
+	project := contracts.Workspace{WorkspaceID: w, Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{"modelEgress": "masked-only"}, Privacy: map[string]any{}}
 	_ = g.Store.Put(ctx, "workspace", w, w, project)
 	tree, shot := modelCapture(t, g, w, "ordinary")
 	project.Policy["forbiddenModelApps"] = []any{"dev.vilox.fixture"}

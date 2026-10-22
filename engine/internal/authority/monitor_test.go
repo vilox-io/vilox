@@ -6,39 +6,60 @@ import (
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/providers/fake"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/testsupport/device"
 	"errors"
+	"reflect"
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 )
 
 type observedProvider struct {
-	*fake.Multi
-	mu           sync.Mutex
-	missing      map[string]bool
-	offline      map[string]bool
-	discoveryErr bool
-	entered      chan struct{}
-	release      chan struct{}
+	*testdevice.Multi
+	mu               sync.Mutex
+	missing          map[string]bool
+	offline          map[string]bool
+	discoveryErr     bool
+	discoveryEntered chan struct{}
+	discoveryRelease chan struct{}
+	entered          chan struct{}
+	release          chan struct{}
 }
 
-func (p *observedProvider) Discover(ctx context.Context) ([]contracts.Device, error) {
+func (p *observedProvider) Discover(ctx context.Context) (providers.Discovery, error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.discoveryErr {
-		return nil, errors.New("platform enumeration unavailable")
+	failed, entered, release := p.discoveryErr, p.discoveryEntered, p.discoveryRelease
+	p.discoveryEntered = nil
+	missing := make(map[string]bool, len(p.missing))
+	for id, absent := range p.missing {
+		missing[id] = absent
+	}
+	p.mu.Unlock()
+	if entered != nil {
+		close(entered)
+	}
+	if release != nil {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return providers.Discovery{}, ctx.Err()
+		}
+	}
+	if failed {
+		return providers.Discovery{}, errors.New("platform enumeration unavailable")
 	}
 	all, err := p.Multi.Discover(ctx)
 	result := []contracts.Device{}
-	for _, d := range all {
-		if !p.missing[d.DeviceID] {
+	for _, d := range all.Devices {
+		if !missing[d.DeviceID] {
 			d.DebugTarget = d.DeviceID
 			result = append(result, d)
 		}
 	}
-	return result, err
+	all.Devices = result
+	return all, err
 }
 func (p *observedProvider) ProbeControl(ctx context.Context, d contracts.Device) error {
 	p.mu.Lock()
@@ -73,7 +94,7 @@ func monitoringSetup(t *testing.T) (*Authority, *observedProvider, []contracts.D
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := fake.NewMulti(t.TempDir(), 3)
+	p, err := testdevice.NewMulti(t.TempDir(), 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,11 +102,18 @@ func monitoringSetup(t *testing.T) (*Authority, *observedProvider, []contracts.D
 	observed := &observedProvider{Multi: p, missing: map[string]bool{}, offline: map[string]bool{}}
 	a := New(s, ev, priv, []providers.Provider{observed})
 	for _, id := range []string{"w", "other"} {
-		if err = s.Put(ctx, "workspace", id, id, contracts.Workspace{WorkspaceID: id, Apps: map[string]string{"fake": "dev.vilox.fixture"}, Policy: map[string]any{}, Privacy: map[string]any{}}); err != nil {
+		if err = s.Put(ctx, "workspace", id, id, contracts.Workspace{WorkspaceID: id, Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Privacy: map[string]any{}}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	devices, err := a.List(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.ProbeControls(ctx); err != nil {
+		t.Fatal(err)
+	}
+	devices, err = a.List(ctx, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,13 +234,16 @@ func TestLateHealthResponseCannotReviveReplacementRuntime(t *testing.T) {
 	}
 }
 func TestHealthRecoveryCannotEraseDispatchedUnknownOrReplayIt(t *testing.T) {
-	a, _, hold := setup(t)
+	a, p, hold := setup(t)
+	if err := p.SetInputFault("unknown-disconnect", "disconnect"); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	obs, err := a.Observe(ctx, "w", hold.HoldID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	input, err := a.Input(ctx, "w", hold.HoldID, "", "unknown-disconnect", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}, "fault": "disconnect"}, obs.ObsID)
+	input, err := a.Input(ctx, "w", hold.HoldID, "", "unknown-disconnect", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, obs.ObsID)
 	if err == nil || !pending(input) {
 		t.Fatal(input, err)
 	}
@@ -223,12 +254,272 @@ func TestHealthRecoveryCannotEraseDispatchedUnknownOrReplayIt(t *testing.T) {
 	if !current.Fenced || current.HoldID != hold.HoldID || current.ActiveInputID != input.InputID {
 		t.Fatal("healthy transport erased uncertain effect", current)
 	}
-	again, err := a.Input(ctx, "w", hold.HoldID, "", input.InputID, "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}, "fault": "disconnect"}, obs.ObsID)
+	again, err := a.Input(ctx, "w", hold.HoldID, "", input.InputID, "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, obs.ObsID)
 	if err == nil || !pending(again) {
 		t.Fatal(again, err)
 	}
 	rows, _ := a.Store.List(ctx, "input", "w")
 	if len(rows) != 1 {
 		t.Fatal("unknown action replayed", len(rows))
+	}
+}
+
+func waitDeviceFact(t *testing.T, ctx context.Context, a *Authority, after int64, id, kind string) int64 {
+	t.Helper()
+	for {
+		wake := a.Store.Wake()
+		events, err := a.Store.Events(ctx, after, "w", 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if event.SubjectID == id && event.Kind == kind {
+				seq, err := strconv.ParseInt(event.Seq, 10, 64)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return seq
+			}
+		}
+		select {
+		case <-wake:
+		case <-ctx.Done():
+			t.Fatal("device fact did not arrive", id, kind, ctx.Err())
+		}
+	}
+}
+
+func TestMonitorIsolatesBusyOwnerFromSlowOrFailedInventory(t *testing.T) {
+	for _, mode := range []string{"slow", "failed", "refresh_busy"} {
+		t.Run(mode, func(t *testing.T) {
+			a, p, devices := monitoringSetup(t)
+			ctx := context.Background()
+			first, neighbor := devices[0], devices[1]
+			hold, err := a.Acquire(ctx, "w", first.DeviceID, "desktop", "manual")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Devices[first.DeviceID].SetInputFault("monitor-unknown", "disconnect"); err != nil {
+				t.Fatal(err)
+			}
+			observation, err := a.Observe(ctx, "w", hold.HoldID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input, err := a.Input(ctx, "w", hold.HoldID, "", "monitor-unknown", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, observation.ObsID)
+			if err == nil || !pending(input) {
+				t.Fatal("missing real pending test input", input, err)
+			}
+			first, _ = a.Device(ctx, first.DeviceID)
+			beforeHold, _ := a.Hold(ctx, hold.HoldID, "w")
+			beforeInputs, _ := a.Inputs(ctx, hold.OwnerID)
+			neighbor.Control.CheckedAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+			if err := a.Store.Put(ctx, "device", neighbor.DeviceID, "", neighbor); err != nil {
+				t.Fatal(err)
+			}
+			if err := RequireControl(neighbor); err == nil {
+				t.Fatal("test did not begin with stale neighbor control")
+			}
+			lane := a.lane(first.DeviceID)
+			lane.Lock()
+			var unlock sync.Once
+			defer unlock.Do(lane.Unlock)
+			p.mu.Lock()
+			entered := make(chan struct{})
+			if mode == "slow" {
+				p.discoveryEntered, p.discoveryRelease = entered, make(chan struct{})
+			}
+			p.discoveryErr = mode == "failed"
+			p.mu.Unlock()
+			if mode == "refresh_busy" {
+				a.discovery.Lock()
+				defer a.discovery.Unlock()
+			}
+			before, _ := a.Store.Seq(ctx)
+			seq, _ := strconv.ParseInt(before, 10, 64)
+			monitorCtx, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			go func() { defer close(done); a.Monitor(monitorCtx) }()
+			defer func() {
+				cancel()
+				unlock.Do(lane.Unlock)
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					t.Error("monitor did not stop after cleanup")
+				}
+			}()
+			bounded, stop := context.WithTimeout(ctx, 8*time.Second)
+			defer stop()
+			if mode == "slow" {
+				select {
+				case <-entered:
+				case <-bounded.Done():
+					t.Fatal("slow inventory never started")
+				}
+			}
+			for range 2 {
+				seq = waitDeviceFact(t, bounded, a, seq, neighbor.DeviceID, "device.control_changed")
+				current, err := a.Device(ctx, neighbor.DeviceID)
+				if err != nil || RequireControl(current) != nil || current.HoldID != neighbor.HoldID || current.Fenced != neighbor.Fenced {
+					t.Fatal("independent neighbor control was not refreshed", current, err)
+				}
+			}
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("cancellation waited for a busy device lane")
+			}
+			after, _ := a.Device(ctx, first.DeviceID)
+			afterHold, _ := a.Hold(ctx, hold.HoldID, "w")
+			afterInputs, _ := a.Inputs(ctx, hold.OwnerID)
+			if !reflect.DeepEqual(first, after) || !reflect.DeepEqual(beforeHold, afterHold) || !reflect.DeepEqual(beforeInputs, afterInputs) {
+				t.Fatal("facts monitor rewrote busy ownership or unknown input", after, afterHold, afterInputs)
+			}
+		})
+	}
+}
+
+func TestControlProbeFollowsConnectionWithoutRewritingTaskOrUnknownInput(t *testing.T) {
+	a, p, devices := monitoringSetup(t)
+	ctx := context.Background()
+	before := devices[0]
+	p.mu.Lock()
+	entered, release := make(chan struct{}), make(chan struct{})
+	p.entered, p.release = entered, release
+	p.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- a.probeControl(ctx, before) }()
+	<-entered
+	current, _ := a.Device(ctx, before.DeviceID)
+	current.HoldID, current.ActiveInputID, current.Fenced = "new-owner", "uncertain-input", true
+	current.Control.CheckedAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	if err := a.Store.Put(ctx, "device", current.DeviceID, "", current); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	after, _ := a.Device(ctx, current.DeviceID)
+	if RequireControl(after) != nil || after.HoldID != current.HoldID || after.ActiveInputID != current.ActiveInputID || !after.Fenced {
+		t.Fatal("matching connection response lost or changed task authority", after)
+	}
+}
+
+func TestLateFailedControlProbeCannotEraseValidatedNativeObservation(t *testing.T) {
+	a, p, devices := monitoringSetup(t)
+	ctx := context.Background()
+	hold, err := a.Acquire(ctx, "w", devices[0].DeviceID, "owner", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := a.Device(ctx, hold.DeviceID)
+	p.mu.Lock()
+	entered, release := make(chan struct{}), make(chan struct{})
+	p.entered, p.release = entered, release
+	p.offline[before.DeviceID] = true
+	p.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- a.probeControl(ctx, before) }()
+	<-entered
+	if _, err := a.Observe(ctx, "w", hold.HoldID); err != nil {
+		t.Fatal(err)
+	}
+	confirmed, _ := a.Device(ctx, before.DeviceID)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	after, _ := a.Device(ctx, before.DeviceID)
+	if RequireControl(after) != nil || !reflect.DeepEqual(confirmed, after) {
+		t.Fatal("older failed probe erased a later authenticated response", confirmed, after)
+	}
+}
+
+func TestValidatedObservationRefreshesControlButCannotReviveReplacedConnection(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		t.Run(strconv.FormatBool(replaced), func(t *testing.T) {
+			a, p, hold := setup(t)
+			ctx := context.Background()
+			before, _ := a.Device(ctx, hold.DeviceID)
+			before.Control.CheckedAt = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+			if err := a.Store.Put(ctx, "device", before.DeviceID, "", before); err != nil {
+				t.Fatal(err)
+			}
+			slow := &slowObservation{Provider: p, entered: make(chan struct{}), resume: make(chan struct{})}
+			a.providers["android"] = slow
+			done := make(chan error, 1)
+			go func() { _, err := a.Observe(ctx, "w", hold.HoldID); done <- err }()
+			<-slow.entered
+			if replaced {
+				before.ConnectionGeneration = "replacement"
+				before.Control = contracts.DeviceControl{Status: "unprepared"}
+				if err := a.Store.Put(ctx, "device", before.DeviceID, "", before); err != nil {
+					t.Fatal(err)
+				}
+			}
+			close(slow.resume)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			after, _ := a.Device(ctx, before.DeviceID)
+			if replaced {
+				if !reflect.DeepEqual(before, after) {
+					t.Fatal("old observation revived a replacement connection", after)
+				}
+			} else if RequireControl(after) != nil || after.HoldID != hold.HoldID {
+				t.Fatal("valid native response did not refresh stale control", after)
+			}
+		})
+	}
+}
+
+type controlReceiptProvider struct {
+	providers.Provider
+	toolReceipt bool
+}
+
+func (p controlReceiptProvider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+	r, err := p.Provider.Input(ctx, d, c)
+	if p.toolReceipt {
+		r.Source, r.JournalInstanceID, r.Seq = "verified_tool_receipt", "", ""
+	}
+	return r, err
+}
+
+func TestOnlyDeviceJournalReceiptConfirmsNativeControl(t *testing.T) {
+	for _, toolReceipt := range []bool{false, true} {
+		t.Run(strconv.FormatBool(toolReceipt), func(t *testing.T) {
+			a, p, hold := setup(t)
+			ctx := context.Background()
+			before, _ := a.Device(ctx, hold.DeviceID)
+			if toolReceipt {
+				capability := before.Capabilities["launch"]
+				capability.CertaintyMode = "verified_tool_receipt"
+				before.Capabilities["launch"] = capability
+				if err := a.Store.Put(ctx, "device", before.DeviceID, "", before); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.providers["android"] = controlReceiptProvider{Provider: p, toolReceipt: toolReceipt}
+			input, err := a.Input(ctx, "w", hold.HoldID, "", "control-receipt", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
+			expected := "settled_ok"
+			if toolReceipt {
+				expected = "rejected_before_effect"
+			}
+			if err != nil || input.Settlement != expected {
+				t.Fatal(input, err)
+			}
+			after, _ := a.Device(ctx, hold.DeviceID)
+			if toolReceipt {
+				if !reflect.DeepEqual(before.Control, after.Control) {
+					t.Fatal("official tool receipt implied native control", before.Control, after.Control)
+				}
+			} else if !controlCheckedAfter(after.Control, before.Control.CheckedAt) || after.Control.CheckedAt == before.Control.CheckedAt {
+				t.Fatal("matching device journal receipt did not refresh control", before.Control, after.Control)
+			}
+		})
 	}
 }

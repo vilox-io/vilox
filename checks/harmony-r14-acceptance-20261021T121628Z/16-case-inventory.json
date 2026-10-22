@@ -1,0 +1,158 @@
+{
+  "allManifestCount": 15,
+  "applicableCount": 13,
+  "manifestEqualsR13": true,
+  "cases": [
+    {
+      "testId": "356b8b01ae23cc1f5feab85984e58574",
+      "title": "输入、提交并读取结果",
+      "requires": {
+        "echo": "ui",
+        "submitted": "ui"
+      },
+      "timeoutMs": 180000,
+      "hash": "43068521bfb91c3611f48a62e1d119174f74ae7eb411b811f552ecf47caf5604"
+    },
+    {
+      "testId": "437c18dcbf41b00c2ed16b79d4943220",
+      "title": "计数器可交互",
+      "requires": {
+        "counter": "ui"
+      },
+      "timeoutMs": 180000,
+      "hash": "546f9b342db4004bbb2f5493111acd701d2b45d7305389f4920f98970f926e0a"
+    },
+    {
+      "testId": "66a9b5868f86a84296f0da3671663753",
+      "title": "输入可替换和清空",
+      "requires": {
+        "cleared": "ui",
+        "first": "ui",
+        "readback": "value",
+        "replacement": "ui"
+      },
+      "timeoutMs": 180000,
+      "hash": "c8ad5dff92e1b5171b7ae914892b1fe1c3f29dafbaa460f5ff8cc6f842447754"
+    },
+    {
+      "testId": "878b863e5ee302e7faecf31070e25d10",
+      "title": "列表末项可滚动定位",
+      "requires": {
+        "lastText": "ui",
+        "lastVisible": "ui"
+      },
+      "timeoutMs": 180000,
+      "hash": "352b958cce22826cff751569b65fc887e406f2862fce7ec59dddf01824bee15d"
+    },
+    {
+      "testId": "b10d55d11dc981d74cded932b72a99a5",
+      "title": "嵌套双列列表按作用域滚动且互不干扰",
+      "requires": {
+        "leftEnd": "ui",
+        "leftStart": "ui",
+        "leftStillEnd": "ui",
+        "rightEnd": "ui",
+        "rightStart": "ui",
+        "rightStillEnd": "ui"
+      },
+      "timeoutMs": 240000,
+      "hash": "d066c12c6a15def30458fce070b6f5918c7b4eeed70664f31cbe0067a2425dff"
+    },
+    {
+      "testId": "ca34a4d2792909d90c3044a6089ba69c",
+      "title": "弹窗确认后回读结果与底层页面状态",
+      "requires": {
+        "confirm": "ui",
+        "counterUnchanged": "ui",
+        "result": "ui"
+      },
+      "timeoutMs": 180000,
+      "hash": "4f0291223db19841de79978727c537190ed69529e8a620963cb61b36736cdca1"
+    },
+    {
+      "testId": "23072c42e80dc435e46bb81ec4a062da",
+      "title": "输入按键和 Locator 读取",
+      "requires": {
+        "cleared": "value",
+        "enabled": "value",
+        "focused": "value",
+        "foreground": "value",
+        "geometry": "value",
+        "image": "value",
+        "keyboard": "value",
+        "readback": "value",
+        "text": "ui"
+      },
+      "timeoutMs": 180000,
+      "hash": "2e6e82495dc6ea780b2b7e697c11a85a602a279a06a9b835da691a5be973e1fb"
+    },
+    {
+      "testId": "9560abc78c6faaf023f969257e641524",
+      "title": "鸿蒙键盘状态与收起",
+      "requires": {
+        "foreground": "value",
+        "hidden": "value",
+        "shown": "value"
+      },
+      "timeoutMs": 180000,
+      "hash": "397d377602c7aac5b65d08ef39ee68917fe3a4bcf332f9d1c86ac758a9c33574"
+    },
+    {
+      "testId": "543803bd766e7512dd20ecd949ce3343",
+      "title": "横向容器可往返定位",
+      "requires": {
+        "end": "ui",
+        "start": "ui"
+      },
+      "timeoutMs": 180000,
+      "hash": "e157ecb7bf215c886b00c362eb8bae66698868b8ff3070478a6ce3864f874070"
+    },
+    {
+      "testId": "31ff46a22cb45da261037647d02a94dd",
+      "title": "拖动绑定源与目标元素",
+      "requires": {
+        "drop": "ui"
+      },
+      "timeoutMs": 180000,
+      "hash": "d43d679a742830b0c7dcdc10543d92fef587939469fefd316f1f3dd363b16fd6"
+    },
+    {
+      "testId": "69372d5e64ea5c47ef40cbe94fd659d9",
+      "title": "勾选设置可重复执行且原生状态准确",
+      "requires": {
+        "checked": "ui",
+        "count": "value",
+        "initial": "ui",
+        "unchecked": "ui"
+      },
+      "timeoutMs": 180000,
+      "hash": "b319029732da11f7b10b42bc6e2a043a6a77816e24ea1b8ca495667f35b75f5c"
+    },
+    {
+      "testId": "bb0042b0e4a9e1ea2752e6154dfacc80",
+      "title": "后台切回保留 App 状态",
+      "requires": {
+        "restored": "ui"
+      },
+      "timeoutMs": 180000,
+      "hash": "6095404a9270b4202871225091b6cf61d5ccca206e65e04d9ef38195c334e409"
+    },
+    {
+      "testId": "f92f0cb7bd125db8319fa8a1241f3a2c",
+      "title": "输入保留占位文本同值、完整长值和追加语义",
+      "requires": {
+        "appended": "value",
+        "cleared": "value",
+        "long": "value",
+        "placeholder": "value",
+        "placeholderText": "ui"
+      },
+      "timeoutMs": 180000,
+      "hash": "174379972a0ff66a572db8c398f69154ead3762907a8f3d77fe27e0380b08431"
+    }
+  ],
+  "excluded": [
+    "android 双指缩放",
+    "ios 双指缩放"
+  ]
+}

@@ -1,0 +1,93 @@
+"""Repository source identity excludes workspace state, not author source."""
+from pathlib import Path
+import importlib.util
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location('source_manifest', ROOT / 'scripts/source-manifest.py')
+source_manifest = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(source_manifest)
+
+
+class SourceManifestTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        selected_root = patch.object(source_manifest, 'ROOT', self.root)
+        selected_root.start()
+        self.addCleanup(selected_root.stop)
+        self.write('fixtures/cases/demo.vilox.ts', b'test source')
+        self.write('fixtures/cases/mocks/search.json', b'{"results":[]}')
+
+    def write(self, name, content):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        return path
+
+    def test_workspace_state_creation_replacement_and_removal_do_not_change_source(self):
+        baseline = source_manifest.manifest()
+        runtime_files = [
+            '.vilox/state.json',
+            'fixtures/cases/.vilox/candidates/current/demo-simulator.ipa',
+            'fixtures/cases/.vilox/candidates/current/demo.apk',
+            'fixtures/cases/.vilox/candidates/current/demo.hap',
+            'fixtures/cases/.vilox/runs/report.json',
+            'fixtures/projects/search/.vilox/state.json',
+        ]
+        for name in runtime_files:
+            with self.subTest(path=name):
+                path = self.write(name, b'first runtime material')
+                self.assertEqual(source_manifest.manifest(), baseline)
+                path.write_bytes(b'replacement runtime material with a different size')
+                self.assertEqual(source_manifest.manifest(), baseline)
+                path.unlink()
+                self.assertEqual(source_manifest.manifest(), baseline)
+
+    def test_real_case_mock_and_config_source_remain_content_bound(self):
+        for name, content in [
+            ('fixtures/cases/demo.vilox.ts', b'changed test source'),
+            ('fixtures/cases/mocks/search.json', b'{"results":[1]}'),
+            ('fixtures/cases/mocks/search.yaml', b'rules: []\n'),
+            ('fixtures/cases/vilox.config.ts', b'export default {};\n'),
+        ]:
+            with self.subTest(path=name):
+                baseline = source_manifest.manifest()
+                self.write(name, content)
+                changed = source_manifest.manifest()
+                self.assertNotEqual(changed['sourceTreeSha256'], baseline['sourceTreeSha256'])
+                self.assertIn(name, [entry['path'] for entry in changed['files']])
+
+    def test_kotlin_compiler_session_lifecycle_does_not_change_source(self):
+        self.write('device/android/app/src/main/NativeExecutor.kt', b'author source')
+        baseline = source_manifest.manifest()
+        session = self.write('device/android/.kotlin/sessions/kotlin-compiler-123.salive', b'alive')
+        self.assertEqual(source_manifest.manifest(), baseline)
+        session.write_bytes(b'compiler session changed')
+        self.assertEqual(source_manifest.manifest(), baseline)
+        session.unlink()
+        self.assertEqual(source_manifest.manifest(), baseline)
+        self.write('device/android/app/src/main/NativeExecutor.kt', b'changed author source')
+        self.assertNotEqual(source_manifest.manifest()['sourceTreeSha256'], baseline['sourceTreeSha256'])
+
+    def test_only_exact_runtime_directory_is_excluded(self):
+        for name in [
+            'fixtures/cases/.vilox.ts',
+            'fixtures/cases/.vilox-source/helper.ts',
+            'fixtures/cases/mocks/vilox.json',
+        ]:
+            with self.subTest(path=name):
+                baseline = source_manifest.manifest()
+                path = self.write(name, b'author source')
+                created = source_manifest.manifest()
+                self.assertNotEqual(created['sourceTreeSha256'], baseline['sourceTreeSha256'])
+                self.assertIn(name, [entry['path'] for entry in created['files']])
+                path.write_bytes(b'changed author source')
+                self.assertNotEqual(source_manifest.manifest()['sourceTreeSha256'], created['sourceTreeSha256'])
+
+
+if __name__ == '__main__':
+    unittest.main()

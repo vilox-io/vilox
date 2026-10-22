@@ -1,5 +1,6 @@
 // !$*UTF8*$!
 { archiveVersion = 1; classes = {}; objectVersion = 56; objects = {
+ADC449134DBC6D0104537F58 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Shared/RuntimeIdentity.swift"; sourceTree = "<group>";};
 1449239B75FBF685AB845A59 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Shared/NativeIdentity.swift"; sourceTree = "<group>";};
 F6C0CD9BFF36D1D5DB078D1F = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Shared/JSONValue.swift"; sourceTree = "<group>";};
 ADB2DB24FBC33583DFF050C3 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Shared/FenceFile.swift"; sourceTree = "<group>";};
@@ -8,12 +9,18 @@ ADB2DB24FBC33583DFF050C3 = {isa = PBXFileReference; lastKnownFileType = sourceco
 A83D79AF299563AAA3A00A4B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Shared/Generated.swift"; sourceTree = "<group>";};
 6BC47E4E25AB95A3114A134C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Mobile/ViloxMobile.swift"; sourceTree = "<group>";};
 188681CC124ABBB9EF40B3E4 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = "Runner/NativeEvents.m"; sourceTree = "<group>";};
+6C70E642475C1EC908BD7C93 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Runner/NativeReadError.swift"; sourceTree = "<group>";};
 DEB9E36434F86FD03A896293 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Runner/NativeExecutor.swift"; sourceTree = "<group>";};
 AB6F6F5C4B1AED82C7D455C7 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Runner/NativeServer.swift"; sourceTree = "<group>";};
 ED1EE243ECCEFB3C8E315322 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Runner/ViloxAutomationTests.swift"; sourceTree = "<group>";};
 92A0D0FFE330497C780BF5A6 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner/NativeEvents.h"; sourceTree = "<group>";};
 D6FD1D922F16394C024BA4F4 = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner/Bridging.h"; sourceTree = "<group>";};
-EAC0D460EA0465E732FE673C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Fixture/ViloxFixture.swift"; sourceTree = "<group>";};
+F57F871B2B762D67A6A637C1 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Demo/ContentView.swift"; sourceTree = "<group>";};
+E31B735C2F0E2B156DB825D6 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Demo/ViloxDemoApp.swift"; sourceTree = "<group>";};
+286FB1E4ECBA6A284ED1D15E = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Demo/ProxyAuthentication.swift"; sourceTree = "<group>";};
+1ECFC5E12FB82B971A1737F3 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Demo/BusinessView.swift"; sourceTree = "<group>";};
+F34D341239387E5104AD2DF7 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Demo/NetworkClient.swift"; sourceTree = "<group>";};
+4BC1C495A451E8E4B9B3768E = {isa = PBXFileReference; lastKnownFileType = text.html; path = "Demo/hybrid.html"; sourceTree = "<group>";};
 96DB449BE2D7808DF8697BDC = {isa = PBXFileReference; lastKnownFileType = text.json; path = "Shared/schema.json"; sourceTree = "<group>";};
 06BC19412AE3511D5A346960 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = "Assets.xcassets"; sourceTree = "<group>";};
 A1AACB6D3A16FDB3C766D927 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = ViloxMobile.app; sourceTree = BUILT_PRODUCTS_DIR;};
@@ -30,6 +37,7 @@ C44A5E9061481B1A3F4D4FA3 = {isa = PBXBuildFile; fileRef = 06BC19412AE3511D5A3469
 027E42CC6267FFE72394D32A = {isa = XCConfigurationList; buildConfigurations = (17453887A294DCFE5DABA7F3,6F0DF730EE57752F14D15F7A); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
 BA1F2F2E9279447C18E6C49F = {isa = PBXNativeTarget; buildConfigurationList = 027E42CC6267FFE72394D32A; buildPhases = (6B950B0327B0A82619B3B90A,19329483FD5622ACBAD4DBC6,60A5CB5E7D87170CDC2D5900); buildRules = (); dependencies = (); name = ViloxMobile; productName = ViloxMobile; productReference = A1AACB6D3A16FDB3C766D927; productType = "com.apple.product-type.application";};
 AC7A826E51F6A8D55DD66D9F = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = ViloxAutomation.xctest; sourceTree = BUILT_PRODUCTS_DIR;};
+3B3B7D816029610A08CCC955 = {isa = PBXBuildFile; fileRef = ADC449134DBC6D0104537F58;};
 F7ADDA5E542B7A4BEA3B5866 = {isa = PBXBuildFile; fileRef = 1449239B75FBF685AB845A59;};
 C86AA35C49280DE7052AF97F = {isa = PBXBuildFile; fileRef = F6C0CD9BFF36D1D5DB078D1F;};
 8EEF027817816F6ACECA6396 = {isa = PBXBuildFile; fileRef = ADB2DB24FBC33583DFF050C3;};
@@ -37,10 +45,11 @@ C86AA35C49280DE7052AF97F = {isa = PBXBuildFile; fileRef = F6C0CD9BFF36D1D5DB078D
 CC4859E88352AA4EC5F6A337 = {isa = PBXBuildFile; fileRef = 0932AE4D6DA8E71A780BCD43;};
 C99ACC8F6F5E1CB04DCA1966 = {isa = PBXBuildFile; fileRef = A83D79AF299563AAA3A00A4B;};
 89E8E75019B0E7DB1BBF1FD5 = {isa = PBXBuildFile; fileRef = 188681CC124ABBB9EF40B3E4;};
+CC5F0C4A82C4E106BF953870 = {isa = PBXBuildFile; fileRef = 6C70E642475C1EC908BD7C93;};
 74EAAB472EA9EA36B8FC2F4B = {isa = PBXBuildFile; fileRef = DEB9E36434F86FD03A896293;};
 86DBAB336C912DC53FDCEF8B = {isa = PBXBuildFile; fileRef = AB6F6F5C4B1AED82C7D455C7;};
 8A1D047C10A9BB46C4AC8470 = {isa = PBXBuildFile; fileRef = ED1EE243ECCEFB3C8E315322;};
-64582F7A3C4C20DD859ACFF0 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (F7ADDA5E542B7A4BEA3B5866,C86AA35C49280DE7052AF97F,8EEF027817816F6ACECA6396,1F2ADFF2A15861AC1A0E4A45,CC4859E88352AA4EC5F6A337,C99ACC8F6F5E1CB04DCA1966,89E8E75019B0E7DB1BBF1FD5,74EAAB472EA9EA36B8FC2F4B,86DBAB336C912DC53FDCEF8B,8A1D047C10A9BB46C4AC8470); runOnlyForDeploymentPostprocessing = 0;};
+64582F7A3C4C20DD859ACFF0 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (3B3B7D816029610A08CCC955,F7ADDA5E542B7A4BEA3B5866,C86AA35C49280DE7052AF97F,8EEF027817816F6ACECA6396,1F2ADFF2A15861AC1A0E4A45,CC4859E88352AA4EC5F6A337,C99ACC8F6F5E1CB04DCA1966,89E8E75019B0E7DB1BBF1FD5,CC5F0C4A82C4E106BF953870,74EAAB472EA9EA36B8FC2F4B,86DBAB336C912DC53FDCEF8B,8A1D047C10A9BB46C4AC8470); runOnlyForDeploymentPostprocessing = 0;};
 02385ABC67B1CC6D30FAF9F0 = {isa = PBXBuildFile; fileRef = 96DB449BE2D7808DF8697BDC;};
 8CCF8A7F61175120515940DA = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (02385ABC67B1CC6D30FAF9F0); runOnlyForDeploymentPostprocessing = 0;};
 04DA39D65EA7FC079D9D8881 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
@@ -50,21 +59,26 @@ EC1AA9AD2BEF54DF75972091 = {isa = XCBuildConfiguration; name = Debug; buildSetti
 8A067DDB8B7213AE4D1C7D3E = {isa = PBXContainerItemProxy; containerPortal = 244210E48437B6556980A702; proxyType = 1; remoteGlobalIDString = BA1F2F2E9279447C18E6C49F; remoteInfo = ViloxMobile;};
 C193CAF599F319B706139F8A = {isa = PBXTargetDependency; target = BA1F2F2E9279447C18E6C49F; targetProxy = 8A067DDB8B7213AE4D1C7D3E;};
 5377766A7304B5BC8A6E0E4D = {isa = PBXNativeTarget; buildConfigurationList = 452209DB6C33C216312D13D2; buildPhases = (64582F7A3C4C20DD859ACFF0,04DA39D65EA7FC079D9D8881,8CCF8A7F61175120515940DA); buildRules = (); dependencies = (C193CAF599F319B706139F8A); name = ViloxAutomation; productName = ViloxAutomation; productReference = AC7A826E51F6A8D55DD66D9F; productType = "com.apple.product-type.bundle.ui-testing";};
-B7367D6A2D4742A3361894FF = {isa = PBXFileReference; explicitFileType = wrapper.application; path = ViloxFixture.app; sourceTree = BUILT_PRODUCTS_DIR;};
-34222C8E6A589CC5787C2538 = {isa = PBXBuildFile; fileRef = EAC0D460EA0465E732FE673C;};
-BFC2FAEBFCF4D2AD8E6693E2 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (34222C8E6A589CC5787C2538); runOnlyForDeploymentPostprocessing = 0;};
-4F4A841A355603E057FE3381 = {isa = PBXBuildFile; fileRef = 96DB449BE2D7808DF8697BDC;};
-AB9C191BFC699E74558601EF = {isa = PBXBuildFile; fileRef = 06BC19412AE3511D5A346960;};
-7816BE95892944F6229ED69C = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (4F4A841A355603E057FE3381,AB9C191BFC699E74558601EF); runOnlyForDeploymentPostprocessing = 0;};
-52A6E53A1E8D08C20C88AEC1 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
-780587C63AE799055E168DCE = {isa = XCBuildConfiguration; name = Debug; buildSettings = {"PRODUCT_NAME" = "ViloxFixture";"MARKETING_VERSION" = "1.9.0";"CURRENT_PROJECT_VERSION" = "1900000";"PRODUCT_BUNDLE_IDENTIFIER" = "dev.vilox.fixture";"SWIFT_VERSION" = "5.0";"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";"SDKROOT" = "iphoneos";"TARGETED_DEVICE_FAMILY" = "1,2";"CODE_SIGN_STYLE" = "Manual";"GENERATE_INFOPLIST_FILE" = "NO";"INFOPLIST_KEY_CFBundleDisplayName" = "Vilox \u6821\u51c6";"INFOPLIST_KEY_VILOXAppGroup" = "$(VILOX_APP_GROUP)";"VILOX_APP_GROUP" = "";"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";"INFOPLIST_FILE" = "Fixture/Info.plist";};};
-95603697FD9AD1F4227FB584 = {isa = XCBuildConfiguration; name = Release; buildSettings = {"PRODUCT_NAME" = "ViloxFixture";"MARKETING_VERSION" = "1.9.0";"CURRENT_PROJECT_VERSION" = "1900000";"PRODUCT_BUNDLE_IDENTIFIER" = "dev.vilox.fixture";"SWIFT_VERSION" = "5.0";"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";"SDKROOT" = "iphoneos";"TARGETED_DEVICE_FAMILY" = "1,2";"CODE_SIGN_STYLE" = "Manual";"GENERATE_INFOPLIST_FILE" = "NO";"INFOPLIST_KEY_CFBundleDisplayName" = "Vilox \u6821\u51c6";"INFOPLIST_KEY_VILOXAppGroup" = "$(VILOX_APP_GROUP)";"VILOX_APP_GROUP" = "";"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";"SWIFT_OPTIMIZATION_LEVEL" = "-O";"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";"INFOPLIST_FILE" = "Fixture/Info.plist";};};
-281F3EF9F3EAA69F416A2F19 = {isa = XCConfigurationList; buildConfigurations = (780587C63AE799055E168DCE,95603697FD9AD1F4227FB584); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
-4C02F54C8E384BEAA97FE78F = {isa = PBXNativeTarget; buildConfigurationList = 281F3EF9F3EAA69F416A2F19; buildPhases = (BFC2FAEBFCF4D2AD8E6693E2,52A6E53A1E8D08C20C88AEC1,7816BE95892944F6229ED69C); buildRules = (); dependencies = (); name = ViloxFixture; productName = ViloxFixture; productReference = B7367D6A2D4742A3361894FF; productType = "com.apple.product-type.application";};
-0D6E4079E36703EBD37C0072 = {isa = PBXGroup; children = (1449239B75FBF685AB845A59,F6C0CD9BFF36D1D5DB078D1F,ADB2DB24FBC33583DFF050C3,5F99029BA3D7C01F6162A97B,0932AE4D6DA8E71A780BCD43,A83D79AF299563AAA3A00A4B,6BC47E4E25AB95A3114A134C,188681CC124ABBB9EF40B3E4,DEB9E36434F86FD03A896293,AB6F6F5C4B1AED82C7D455C7,ED1EE243ECCEFB3C8E315322,92A0D0FFE330497C780BF5A6,D6FD1D922F16394C024BA4F4,EAC0D460EA0465E732FE673C,96DB449BE2D7808DF8697BDC,06BC19412AE3511D5A346960,0A3E27B8CA818264D75C8D81); sourceTree = "<group>";};
-0A3E27B8CA818264D75C8D81 = {isa = PBXGroup; children = (A1AACB6D3A16FDB3C766D927,AC7A826E51F6A8D55DD66D9F,B7367D6A2D4742A3361894FF); name = Products; sourceTree = "<group>";};
+269795BC64DA7AF0A0033F87 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = ViloxDemo.app; sourceTree = BUILT_PRODUCTS_DIR;};
+C3FC442EBB20E23E9FFF5C40 = {isa = PBXBuildFile; fileRef = F57F871B2B762D67A6A637C1;};
+CE22FA465A67FDB02D089D3A = {isa = PBXBuildFile; fileRef = E31B735C2F0E2B156DB825D6;};
+39393CE5A539A2424877A865 = {isa = PBXBuildFile; fileRef = 286FB1E4ECBA6A284ED1D15E;};
+5CA40DB463DE35BFD904B807 = {isa = PBXBuildFile; fileRef = 1ECFC5E12FB82B971A1737F3;};
+D2A0DE8369E84F81EF4096F5 = {isa = PBXBuildFile; fileRef = F34D341239387E5104AD2DF7;};
+BC714513DC37481D4EA15773 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (C3FC442EBB20E23E9FFF5C40,CE22FA465A67FDB02D089D3A,39393CE5A539A2424877A865,5CA40DB463DE35BFD904B807,D2A0DE8369E84F81EF4096F5); runOnlyForDeploymentPostprocessing = 0;};
+35A0C70068AF0AB8BDB33F59 = {isa = PBXBuildFile; fileRef = 96DB449BE2D7808DF8697BDC;};
+67D16BB8E6C4F5902A8AED71 = {isa = PBXBuildFile; fileRef = 06BC19412AE3511D5A346960;};
+100760027BEDCC543E25CBA8 = {isa = PBXBuildFile; fileRef = 4BC1C495A451E8E4B9B3768E;};
+3BDCDEF1A5B279AA38E61090 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (35A0C70068AF0AB8BDB33F59,67D16BB8E6C4F5902A8AED71,100760027BEDCC543E25CBA8); runOnlyForDeploymentPostprocessing = 0;};
+D0EAEF583BC6F6E527F53CA1 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;};
+3782EE04AB4BEFB5C5FD8865 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {"PRODUCT_NAME" = "ViloxDemo";"MARKETING_VERSION" = "1.9.0";"CURRENT_PROJECT_VERSION" = "1900000";"PRODUCT_BUNDLE_IDENTIFIER" = "dev.vilox.demo";"SWIFT_VERSION" = "5.0";"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";"SDKROOT" = "iphoneos";"TARGETED_DEVICE_FAMILY" = "1,2";"CODE_SIGN_STYLE" = "Manual";"GENERATE_INFOPLIST_FILE" = "NO";"INFOPLIST_KEY_CFBundleDisplayName" = "Vilox Demo";"INFOPLIST_KEY_VILOXAppGroup" = "$(VILOX_APP_GROUP)";"VILOX_APP_GROUP" = "";"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";"INFOPLIST_FILE" = "Demo/Info.plist";};};
+6565F8CE4679FBC26309389D = {isa = XCBuildConfiguration; name = Release; buildSettings = {"PRODUCT_NAME" = "ViloxDemo";"MARKETING_VERSION" = "1.9.0";"CURRENT_PROJECT_VERSION" = "1900000";"PRODUCT_BUNDLE_IDENTIFIER" = "dev.vilox.demo";"SWIFT_VERSION" = "5.0";"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";"SDKROOT" = "iphoneos";"TARGETED_DEVICE_FAMILY" = "1,2";"CODE_SIGN_STYLE" = "Manual";"GENERATE_INFOPLIST_FILE" = "NO";"INFOPLIST_KEY_CFBundleDisplayName" = "Vilox Demo";"INFOPLIST_KEY_VILOXAppGroup" = "$(VILOX_APP_GROUP)";"VILOX_APP_GROUP" = "";"ENABLE_USER_SCRIPT_SANDBOXING" = "YES";"SWIFT_OPTIMIZATION_LEVEL" = "-O";"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";"INFOPLIST_FILE" = "Demo/Info.plist";};};
+D4A5B4FD22139ECED925FC4C = {isa = XCConfigurationList; buildConfigurations = (3782EE04AB4BEFB5C5FD8865,6565F8CE4679FBC26309389D); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
+CD62A236ECEA9C338ADAEA16 = {isa = PBXNativeTarget; buildConfigurationList = D4A5B4FD22139ECED925FC4C; buildPhases = (BC714513DC37481D4EA15773,D0EAEF583BC6F6E527F53CA1,3BDCDEF1A5B279AA38E61090); buildRules = (); dependencies = (); name = ViloxDemo; productName = ViloxDemo; productReference = 269795BC64DA7AF0A0033F87; productType = "com.apple.product-type.application";};
+0D6E4079E36703EBD37C0072 = {isa = PBXGroup; children = (ADC449134DBC6D0104537F58,1449239B75FBF685AB845A59,F6C0CD9BFF36D1D5DB078D1F,ADB2DB24FBC33583DFF050C3,5F99029BA3D7C01F6162A97B,0932AE4D6DA8E71A780BCD43,A83D79AF299563AAA3A00A4B,6BC47E4E25AB95A3114A134C,188681CC124ABBB9EF40B3E4,6C70E642475C1EC908BD7C93,DEB9E36434F86FD03A896293,AB6F6F5C4B1AED82C7D455C7,ED1EE243ECCEFB3C8E315322,92A0D0FFE330497C780BF5A6,D6FD1D922F16394C024BA4F4,F57F871B2B762D67A6A637C1,E31B735C2F0E2B156DB825D6,286FB1E4ECBA6A284ED1D15E,1ECFC5E12FB82B971A1737F3,F34D341239387E5104AD2DF7,4BC1C495A451E8E4B9B3768E,96DB449BE2D7808DF8697BDC,06BC19412AE3511D5A346960,0A3E27B8CA818264D75C8D81); sourceTree = "<group>";};
+0A3E27B8CA818264D75C8D81 = {isa = PBXGroup; children = (A1AACB6D3A16FDB3C766D927,AC7A826E51F6A8D55DD66D9F,269795BC64DA7AF0A0033F87); name = Products; sourceTree = "<group>";};
 D8000DF52FC16F39CEEF2E2C = {isa = XCBuildConfiguration; name = Debug; buildSettings = { CLANG_ENABLE_MODULES = YES; };};
 7E060186CDDDEB0E1EF8FA50 = {isa = XCBuildConfiguration; name = Release; buildSettings = { CLANG_ENABLE_MODULES = YES; };};
 3D87D0973D39FA3860DD2BC3 = {isa = XCConfigurationList; buildConfigurations = (D8000DF52FC16F39CEEF2E2C,7E060186CDDDEB0E1EF8FA50); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release;};
-244210E48437B6556980A702 = {isa = PBXProject; attributes = { LastUpgradeCheck = 2700; TargetAttributes = { 5377766A7304B5BC8A6E0E4D = { TestTargetID = BA1F2F2E9279447C18E6C49F; }; }; }; buildConfigurationList = 3D87D0973D39FA3860DD2BC3; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en,Base); mainGroup = 0D6E4079E36703EBD37C0072; productRefGroup = 0A3E27B8CA818264D75C8D81; projectDirPath = ""; projectRoot = ""; targets = (BA1F2F2E9279447C18E6C49F,5377766A7304B5BC8A6E0E4D,4C02F54C8E384BEAA97FE78F);};
+244210E48437B6556980A702 = {isa = PBXProject; attributes = { LastUpgradeCheck = 2700; TargetAttributes = { 5377766A7304B5BC8A6E0E4D = { TestTargetID = BA1F2F2E9279447C18E6C49F; }; }; }; buildConfigurationList = 3D87D0973D39FA3860DD2BC3; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en,Base); mainGroup = 0D6E4079E36703EBD37C0072; productRefGroup = 0A3E27B8CA818264D75C8D81; projectDirPath = ""; projectRoot = ""; targets = (BA1F2F2E9279447C18E6C49F,5377766A7304B5BC8A6E0E4D,CD62A236ECEA9C338ADAEA16);};
 }; rootObject = 244210E48437B6556980A702; }

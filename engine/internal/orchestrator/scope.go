@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
@@ -9,18 +10,42 @@ import (
 	"strings"
 )
 
+func frozenMockScopes(config map[string]any) (map[string]any, error) {
+	if _, exists := config["rules"]; exists {
+		return nil, errors.New("UNSCOPED_MOCK_RULES_UNSUPPORTED")
+	}
+	value, exists := config["mockScopes"]
+	if !exists {
+		return nil, nil
+	}
+	scopes, ok := value.(map[string]any)
+	if !ok || scopes == nil {
+		return nil, errors.New("INVALID_FROZEN_MOCK_SCOPES")
+	}
+	for scope, value := range scopes {
+		rules, ok := value.([]any)
+		if strings.TrimSpace(scope) == "" || !ok || rules == nil {
+			return nil, errors.New("INVALID_FROZEN_MOCK_SCOPES")
+		}
+		for _, value := range rules {
+			if rule, ok := value.(map[string]any); !ok || rule == nil {
+				return nil, errors.New("INVALID_FROZEN_MOCK_SCOPES")
+			}
+		}
+	}
+	return scopes, nil
+}
+
 func networkRules(ctx context.Context, d workersup.Definition, t workersup.ManifestTest) ([]netplane.Rule, error) {
+	scopes, err := frozenMockScopes(d.Config)
+	if err != nil {
+		return nil, err
+	}
 	var value any = []any{}
 	if t.Options.Network.Scope != "" {
-		if scopes, ok := d.Config["mockScopes"].(map[string]any); ok {
-			var exists bool
-			value, exists = scopes[t.Options.Network.Scope]
-			if !exists {
-				return nil, errors.New("FROZEN_MOCK_SCOPE_MISSING")
-			}
-		} else if d.Config["rules"] != nil {
-			value = d.Config["rules"]
-		} else {
+		var exists bool
+		value, exists = scopes[t.Options.Network.Scope]
+		if !exists {
 			return nil, errors.New("FROZEN_MOCK_SCOPE_MISSING")
 		}
 	}
@@ -108,14 +133,13 @@ func frozenApp(d workersup.Definition, platform string) string {
 	app, _ := apps[platform].(string)
 	return app
 }
-func resetArtifact(o *Orchestrator, d workersup.Definition, platform string) string {
-	assets, _ := d.Config["frozenInstallArtifacts"].(map[string]any)
-	asset, _ := assets[platform].(map[string]any)
-	if asset == nil {
+func resetArtifact(o *Orchestrator, definition workersup.Definition, device contracts.Device) string {
+	asset, err := workersup.InstallArtifactFor(definition.Config, device)
+	if err != nil || asset == nil {
 		return ""
 	}
-	path, e := o.Workers.ArtifactPath(asset)
-	if e != nil {
+	path, err := o.Workers.ArtifactPath(asset)
+	if err != nil {
 		return ""
 	}
 	return path

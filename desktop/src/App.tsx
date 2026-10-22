@@ -1,19 +1,60 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { call, StudioError, subscribe, startEngine } from "./bridge";
-import { cacheReport, cachedReport, cachedReports, type Report } from "./cache";
+import { cacheReport, cachedReport, cachedReports, ReportCacheWriteError, type Report } from "./cache";
 import {SCHEMA_HASH} from "./generated/protocol";
-import type { PreparationSummary, Device, Workspace, Run, CaseVersion, Hold } from "./generated/protocol";
+import type { PreparationSummary, DiscoveryCandidate, Device, Workspace, Run, CaseVersion, Hold, CaseDraftBase } from "./generated/protocol";
 import type { Draft, Session } from "./types";
 import { Badge, Empty, Modal, DeviceChoices, json } from "./components/ui";
 import { WorkspaceForm, RunForm } from "./features/Forms";
 import { DeviceCard } from "./features/Devices";
-import { CaseEditor } from "./features/Cases";
+import { CaseEditor, type CaseDraftOpenRequest } from "./features/Cases";
 import { RunTable, ReportView } from "./features/Runs";
 import { NetworkPage } from "./features/Network";
 import { Settings } from "./features/Settings";
 import { LiveRun } from "./features/LiveRun";
 import { BootRecovery } from "./features/BootRecovery";
+import { downloadMessage, retainDownloadFeedback, subscribeNativeDownloads, type DownloadFeedback } from "./native-download";
+import { createSnapshotRefreshCoordinator, snapshotViewForEvent, type SnapshotRefreshCoordinator, type SnapshotView } from "./snapshot-refresh";
 type Page = "工作台" | "设备" | "用例" | "运行" | "网络" | "设置";
+type StudioLiveSnapshot = {
+  schemaHash: string; asOf: string; preparations: PreparationSummary[];
+  workspaces: Workspace[]; devices: Device[]; candidates: DiscoveryCandidate[]; manualHolds: Hold[];
+};
+type StudioHistorySnapshot = { runs: Run[]; drafts: Draft[]; versions: CaseVersion[]; sessions: Session[] };
+type StudioSnapshot = StudioLiveSnapshot & Partial<StudioHistorySnapshot>;
+export async function openCurrentReport({ workspace, runId, online, current, opened, unavailable, cacheUnavailable }: {
+  workspace: string; runId: string; online: boolean; current: () => boolean;
+  opened: (report: Report) => void; unavailable: (message: string) => void; cacheUnavailable: (message: string) => void;
+}, io = {
+  read: (workspace: string, runId: string) => call<Report>("report.get", workspace, { runId }),
+  remember: cacheReport,
+  cached: cachedReport,
+}) {
+  if (!current()) return;
+  try {
+    let cacheWarning = "";
+    let value = online ? await io.read(workspace, runId) : await io.cached(runId);
+    if (!current()) return;
+    if (value.workspaceId !== workspace || value.run.workspaceId !== workspace || value.run.runId !== runId)
+      throw new Error("报告身份与当前运行或工作区不一致");
+    if (online) {
+      try {
+        value = await io.remember(value);
+      } catch (error) {
+        if (!(error instanceof ReportCacheWriteError)) throw error;
+        value = error.report;
+        cacheWarning = error.message;
+      }
+      if (!current()) return;
+      if (value.workspaceId !== workspace || value.run.workspaceId !== workspace || value.run.runId !== runId)
+        throw new Error("已校验报告身份与当前运行或工作区不一致");
+    }
+    if (current()) opened(value);
+    if (cacheWarning && current()) cacheUnavailable(cacheWarning);
+  } catch (error) {
+    if (current()) unavailable(error instanceof Error ? error.message : "报告不可用");
+  }
+}
 export function App() {
   const [page, setPage] = useState<Page>("工作台");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -21,17 +62,27 @@ export function App() {
     localStorage.getItem("vilox:selected-workspace") ?? "",
   );
   const [devices, setDevices] = useState<Device[]>([]);
+  const [candidates, setCandidates] = useState<DiscoveryCandidate[]>([]);
   const [manualHolds, setManualHolds] = useState<Hold[]>([]);
   const [preparations,setPreparations]=useState<PreparationSummary[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
   const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [draftOpenRequest, setDraftOpenRequest] = useState<CaseDraftOpenRequest>();
+  const draftOpenSequence = useRef(0);
   const [versions, setVersions] = useState<CaseVersion[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [online, setOnline] = useState(false);
-  const [testMode, setTestMode] = useState(false);
+  const connectionOnline = useRef(online);
+  connectionOnline.current = online;
+  const [snapshotAsOf, setSnapshotAsOf] = useState("0");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [reportCacheWarning, setReportCacheWarning] = useState("");
   const [notice, setNotice] = useState("");
+  const [downloads, setDownloads] = useState<DownloadFeedback[]>([]);
+  useEffect(() => subscribeNativeDownloads("__TAURI_INTERNALS__" in window, (feedback) => {
+    setDownloads((current) => retainDownloadFeedback(current, feedback));
+  }), []);
   const [dialog, setDialog] = useState<"workspace" | "run" | "explore" | null>(
     null,
   );
@@ -39,6 +90,9 @@ export function App() {
 
   const [selectedRun, setSelectedRun] = useState<Run | null>(null);
   const [attention, setAttention] = useState<Device | null>(null);
+  const recoveryDevice = attention
+    ? devices.find((device) => device.deviceId === attention.deviceId)
+    : undefined;
   useEffect(() => {
     if (!attention) return;
     const current = devices.find((device) => device.deviceId === attention.deviceId);
@@ -50,129 +104,146 @@ export function App() {
   selectedWorkspace.current = workspace;
   const mounted = useRef(true);
   const workspaceVisit = useRef(0);
+  const refreshOwner = useRef<{ key: string; coordinator: SnapshotRefreshCoordinator } | null>(null);
+  const reportRequest = useRef(0);
   const visit = workspaceVisit.current;
   const operations = useRef(new Map<number, number>());
+  function openDraft(sourceWorkspace: string, reference: CaseDraftBase) {
+    if (!mounted.current || selectedWorkspace.current !== workspace || workspaceVisit.current !== visit) return;
+    if (sourceWorkspace !== workspace || !reference || typeof reference.caseId !== "string" || !reference.caseId ||
+        !Number.isSafeInteger(reference.revision) || reference.revision < 1) {
+      setError("草稿来源身份与当前工作区不一致，未打开草稿。");
+      return;
+    }
+    if (!connectionOnline.current) {
+      setError("执行引擎离线，暂时无法核对并打开当前草稿。");
+      return;
+    }
+    setDraftOpenRequest({ caseId: reference.caseId, revision: reference.revision, workspaceId: sourceWorkspace, request: ++draftOpenSequence.current });
+    setReport(null); setPage("用例");
+  }
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      refreshOwner.current?.coordinator.dispose();
+      refreshOwner.current = null;
+    };
   }, []);
   const chooseWorkspace = useCallback((next: string) => {
-    if (selectedWorkspace.current !== next) workspaceVisit.current++;
+    if (selectedWorkspace.current !== next) {
+      workspaceVisit.current++;
+      refreshOwner.current?.coordinator.dispose();
+      refreshOwner.current = null;
+    }
     selectedWorkspace.current = next;
     setWorkspace(next);
-    setManualHolds([]); setDevices([]); setPreparations([]);
+    setManualHolds([]); setDevices([]); setPreparations([]); setCandidates([]);
     setReport(null); setSelectedRun(null); setAttention(null);
-    setError(""); setNotice("");
+    setDraftOpenRequest(undefined);
+    setSnapshotAsOf("0");
+    setError(""); setNotice(""); setReportCacheWarning("");
     setBusy((operations.current.get(workspaceVisit.current) ?? 0) > 0);
     if (next) localStorage.setItem("vilox:selected-workspace", next);
     else localStorage.removeItem("vilox:selected-workspace");
   }, []);
-  const refreshing = useRef(new Map<string, Promise<boolean>>());
-  const refreshAgain = useRef(new Set<string>());
-  const refresh = useCallback((): Promise<boolean> => {
+  const refresh = useCallback((view: SnapshotView = "full"): Promise<boolean> => {
     const current = () => mounted.current && selectedWorkspace.current === workspace && workspaceVisit.current === visit;
     if (!current()) return Promise.resolve(false);
     const key = visit + ":" + workspace;
-    const pending = refreshing.current.get(key);
-    if (pending) {
-      refreshAgain.current.add(key);
-      return pending;
-    }
-    const job = (async () => {
-      try {
-        const snapshot = await call<{
-          schemaHash:string;
-          preparations:PreparationSummary[];
-          testMode: boolean;
-          workspaces: Workspace[];
-          devices: Device[];
-          manualHolds: Hold[];
-          runs: Run[];
-          drafts: Draft[];
-          versions: CaseVersion[];
-          sessions: Session[];
-        }>("studio.snapshot", workspace);
-        if (!current()) return false;
-        if(snapshot.schemaHash!==SCHEMA_HASH)throw new StudioError("PROTOCOL_SCHEMA_MISMATCH","执行引擎与客户端版本不一致，请启动与当前客户端匹配的执行引擎。");
-        if (!Array.isArray(snapshot.manualHolds)) throw new StudioError("STUDIO_SNAPSHOT_INVALID", "执行引擎的手工会话事实不完整，请启动当前版本执行引擎。");
-        setOnline(true);
-        setTestMode(snapshot.testMode);
-        setWorkspaces(snapshot.workspaces);
-        if (!workspace && snapshot.workspaces.length) {
-          chooseWorkspace(snapshot.workspaces[0].workspaceId);
-          return false;
-        }
-        setDevices(snapshot.devices);
-        setManualHolds(snapshot.manualHolds);
-        setPreparations(snapshot.preparations);
-        setRuns(snapshot.runs.reverse());
-        setDrafts(snapshot.drafts);
-        setVersions(snapshot.versions);
-        setSessions(snapshot.sessions);
-        return true;
-      } catch (e) {
-        if (!current()) return false;
-        if (e instanceof StudioError && ["PROTOCOL_SCHEMA_MISMATCH", "STUDIO_SNAPSHOT_INVALID"].includes(e.code)) setError(e.message);
-        if (e instanceof StudioError && e.code === "NOT_FOUND" && workspace) {
-          chooseWorkspace("");
+    if (refreshOwner.current?.key !== key) {
+      refreshOwner.current?.coordinator.dispose();
+      const coordinator = createSnapshotRefreshCoordinator<StudioSnapshot>({
+        current,
+        read: (requested) => call<StudioSnapshot>("studio.snapshot", workspace, requested === "live" ? { view: "live" } : {}),
+        publish(snapshot, requested) {
+          if(snapshot.schemaHash!==SCHEMA_HASH)throw new StudioError("PROTOCOL_SCHEMA_MISMATCH","执行引擎与客户端版本不一致，请启动与当前客户端匹配的执行引擎。");
+          const fields = requested === "live"
+            ? [snapshot.workspaces, snapshot.devices, snapshot.candidates, snapshot.manualHolds, snapshot.preparations]
+            : [snapshot.workspaces, snapshot.devices, snapshot.candidates, snapshot.manualHolds, snapshot.preparations, snapshot.runs, snapshot.drafts, snapshot.versions, snapshot.sessions];
+          if (typeof snapshot.asOf !== "string" || fields.some((value) => !Array.isArray(value)))
+            throw new StudioError("STUDIO_SNAPSHOT_INVALID", "执行引擎的工作区事实不完整，请启动当前版本执行引擎。");
           setOnline(true);
-          return false;
-        }
-        setOnline(false);
-        setDevices([]);setManualHolds([]);setPreparations([]);
-        const saved = await cachedReports(workspace || undefined).catch(
-          () => [],
-        );
-        if (current())
-          setRuns(saved.map((r) => r.run).reverse());
-        return false;
-      } finally {
-        refreshing.current.delete(key);
-        if (refreshAgain.current.delete(key) && current()) {
-          queueMicrotask(() => void refresh());
-        }
-      }
-    })();
-    refreshing.current.set(key, job);
-    return job;
+          setWorkspaces(snapshot.workspaces);
+          if (!workspace && snapshot.workspaces.length) {
+            chooseWorkspace(snapshot.workspaces[0].workspaceId);
+            return false;
+          }
+          setDevices(snapshot.devices);
+          setCandidates(snapshot.candidates);
+          setManualHolds(snapshot.manualHolds);
+          setPreparations(snapshot.preparations);
+          if (requested === "full") {
+            const complete = snapshot as StudioLiveSnapshot & StudioHistorySnapshot;
+            setRuns([...complete.runs].reverse());
+            setDrafts(complete.drafts);
+            setVersions(complete.versions);
+            setSessions(complete.sessions);
+            // A live cursor covers only live facts, never CaseEditor/Verification
+            // prerequisites or their full snapshot revision.
+            setSnapshotAsOf(snapshot.asOf);
+          }
+          return true;
+        },
+        async failed(e, requested) {
+          if (e instanceof StudioError && ["PROTOCOL_SCHEMA_MISMATCH", "STUDIO_SNAPSHOT_INVALID"].includes(e.code)) setError(e.message);
+          if (e instanceof StudioError && e.code === "NOT_FOUND" && workspace) {
+            chooseWorkspace("");
+            setOnline(true);
+            return;
+          }
+          setOnline(false);
+          setDevices([]);setManualHolds([]);setPreparations([]);setCandidates([]);
+          if (requested === "live") return;
+          const saved = await cachedReports(workspace || undefined).catch(
+            () => [],
+          );
+          if (current() && refreshOwner.current?.coordinator === coordinator)
+            setRuns(saved.map((r) => r.run).reverse());
+        },
+      });
+      refreshOwner.current = { key, coordinator };
+    }
+    return refreshOwner.current.coordinator.request(view);
   }, [workspace, visit, chooseWorkspace]);
   useEffect(() => {
     let disposed = false;
+    let disconnected = false;
     let stop: (() => void) | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const current = () => !disposed && mounted.current && selectedWorkspace.current === workspace && workspaceVisit.current === visit;
+    function offline() {
+      if (!current() || disconnected) return;
+      disconnected = true;
+      refreshOwner.current?.coordinator.dispose();
+      refreshOwner.current = null;
+      stop?.();
+      stop = undefined;
+      setOnline(false);
+      setDevices([]);setManualHolds([]);setPreparations([]);setCandidates([]);
+      void cachedReports(workspace || undefined).then((saved) => {
+        // A new refresh owns any later result. Do not let an older offline
+        // cache read replace the history it has just published.
+        if (current() && !refreshOwner.current) setRuns(saved.map((r) => r.run).reverse());
+      }).catch(() => {});
+    }
     void (async () => {
-      const ready = await refresh();
+      const ready = await refresh("full");
       if (disposed || !ready) return;
       const dispose = await subscribe(
         workspace,
-        () => {
-          if (disposed || !mounted.current || selectedWorkspace.current !== workspace || workspaceVisit.current !== visit) return;
-          if (!timer)
-            timer = setTimeout(() => {
-              timer = undefined;
-              void refresh();
-            }, 80);
+        (event) => {
+          if (!current() || disconnected) return;
+          // Every subscription starts after a full read establishes this owner.
+          void refreshOwner.current?.coordinator.invalidate(snapshotViewForEvent(event?.kind));
         },
-        () => {
-          if (disposed || !mounted.current || selectedWorkspace.current !== workspace || workspaceVisit.current !== visit) return;
-          setOnline(false);
-          setDevices([]);setManualHolds([]);setPreparations([]);
-          void cachedReports(workspace || undefined).then((saved) => {
-            if (!disposed && mounted.current && selectedWorkspace.current === workspace && workspaceVisit.current === visit) setRuns(saved.map((r) => r.run).reverse());
-          });
-        },
+        offline,
       );
-      if (disposed) dispose();
+      if (disposed || disconnected) dispose();
       else stop = dispose;
-    })().catch(() => {
-      if (!disposed && mounted.current && selectedWorkspace.current === workspace && workspaceVisit.current === visit) {
-        setOnline(false); setDevices([]); setManualHolds([]);
-      }
-    });
+    })().catch(offline);
     return () => {
       disposed = true;
       stop?.();
-      clearTimeout(timer);
     };
   }, [refresh, workspace, visit, connectionRevision]);
   const perform = useCallback(
@@ -184,9 +255,10 @@ export function App() {
       try {
         const value = await fn();
         if (!current()) return undefined;
+        const refreshed = await refresh();
+        if (!refreshed || !current()) return undefined;
         if (message) setNotice(message);
-        await refresh();
-        return current() ? value : undefined;
+        return value;
       } catch (error) {
         if (current()) {
           setError(error instanceof Error ? error.message : "操作失败");
@@ -203,17 +275,13 @@ export function App() {
     }, [refresh, workspace, visit],
   );
   async function openReport(id: string) {
-    try {
-      const value = online
-        ? await cacheReport(
-            await call<Report>("report.get", workspace, { runId: id }),
-          )
-        : await cachedReport(id);
-      setReport(value);
-      setPage("运行");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "报告不可用");
-    }
+    const request = ++reportRequest.current;
+    await openCurrentReport({ workspace, runId: id, online,
+      current: () => mounted.current && selectedWorkspace.current === workspace && workspaceVisit.current === visit && reportRequest.current === request,
+      opened: (value) => { setError(""); setReportCacheWarning(""); setReport(value); setPage("运行"); },
+      unavailable: setError,
+      cacheUnavailable: setReportCacheWarning,
+    });
   }
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -288,6 +356,7 @@ export function App() {
             (name, i) => (
               <button
                 key={name}
+                aria-label={name}
                 className={page === name ? "selected" : ""}
                 aria-current={page === name ? "page" : undefined}
                 onClick={() => {
@@ -310,7 +379,6 @@ export function App() {
             ⚙ 设置
           </button>
           <p>一份事实，三端证据。</p>
-          <small>新系统 · 协议 1.0.0</small>
         </div>
       </aside>
       <section className="shell">
@@ -318,7 +386,6 @@ export function App() {
           <div>
             <span className={"status-dot " + (online ? "ready" : "offline")} />
             {online ? "这台 Mac · 执行引擎在线" : "执行引擎离线 · 已保存报告只读"}
-            {testMode && <span className="test-label">隔离模拟环境</span>}
           </div>
           <div className="top-actions">
             <button className="subtle" onClick={() => setSearch(true)}>
@@ -368,6 +435,18 @@ export function App() {
             </button>
           </div>
         )}
+        {reportCacheWarning && <div className="notice" role="alert">
+          {reportCacheWarning}
+          <button aria-label="关闭离线缓存提示" onClick={() => setReportCacheWarning("")}>×</button>
+        </div>}
+        {downloads.map((download) => (
+          <div key={download.downloadId}
+            className={download.status === "failed" || download.status === "rejected" ? "error-banner" : "notice"}
+            role={download.status === "failed" || download.status === "rejected" ? "alert" : "status"}>
+            {downloadMessage(download)}
+            <button aria-label="关闭下载提示" onClick={() => setDownloads((current) => current.filter((item) => item.downloadId !== download.downloadId))}>×</button>
+          </div>
+        ))}
         <main>
           <div className="page-title">
             <div>
@@ -434,6 +513,7 @@ export function App() {
               <p className="page-description">
                 连接设备、观察画面并运行任务。抓包和 Mock 可按需开启。
               </p>
+              {candidates.length>0 && <details className="warning-text"><summary>有 {candidates.length} 个发现来源或连接尚未确认</summary><ul>{candidates.map(c=><li key={c.candidateId}>{c.platform} · {c.debugTarget || "平台清单"} · {c.kind === "simulator" ? "模拟器" : c.kind === "physical" ? "真机" : "环境待确认"} · {c.code}</li>)}</ul><p>这些记录尚不具备可操作的设备身份。</p></details>}
               <div className="device-grid">
                 {devices.map((d) => (
                   <DeviceCard
@@ -445,7 +525,7 @@ export function App() {
                     online={online}
                     perform={perform}
                     attention={() => setAttention(d)}
-                    onDraft={() => { if (mounted.current && selectedWorkspace.current === workspace && workspaceVisit.current === visit) setPage("用例"); }}
+                    onDraft={openDraft}
                   />
                 ))}
               </div>
@@ -508,11 +588,16 @@ export function App() {
             <CaseEditor
               key={workspace}
               workspace={workspace}
+              workspaceRoot={activeWorkspace?.root ?? ""}
               devices={devices}
               drafts={drafts}
               versions={versions}
               online={online}
               perform={perform}
+              asOf={snapshotAsOf}
+              openRun={(run) => { setReport(null); setSelectedRun(run); setPage("运行"); }}
+              openReport={(runId) => void openReport(runId)}
+              openRequest={draftOpenRequest}
             />
           )}
           {page === "运行" &&
@@ -525,16 +610,10 @@ export function App() {
                 workspace={workspace}
                 perform={perform}
                 back={() => setReport(null)}
+                openDraft={openDraft}
               />
             ) : (
               <>
-                <RunTable
-                  runs={runs}
-                  open={(r) => {
-                    setSelectedRun(r);
-                    if (r.sealedAt) void openReport(r.runId);
-                  }}
-                />
                 {selectedRun && !selectedRun.sealedAt && (
                   <LiveRun
                     key={workspace + ":" + selectedRun.runId}
@@ -549,6 +628,13 @@ export function App() {
                     openReport={(id) => void openReport(id)}
                   />
                 )}
+                <RunTable
+                  runs={runs}
+                  open={(r) => {
+                    setSelectedRun(r);
+                    if (r.sealedAt) void openReport(r.runId);
+                  }}
+                />
               </>
             ))}
           {page === "网络" && workspace && (
@@ -680,7 +766,11 @@ export function App() {
               重新连接并核对
             </button>
           </div>
-          <BootRecovery device={attention} workspace={workspace} online={online} perform={perform} />
+          {recoveryDevice ? (
+            <BootRecovery device={recoveryDevice} workspace={workspace} online={online} perform={perform} />
+          ) : (
+            <p role="status">所选设备当前不可用，请重新选择设备后恢复。</p>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();

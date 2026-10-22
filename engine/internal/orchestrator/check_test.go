@@ -88,14 +88,17 @@ func TestCaseDraftCannotOverwriteAnotherWorkspace(t *testing.T) {
 	defer s.Close()
 	o := &Orchestrator{Store: s}
 	ctx := context.Background()
-	if _, err = o.SaveDraft(ctx, "one", "same-id", "original", "{}", "flow", nil); err != nil {
+	draft, err := o.SaveDraft(ctx, "one", "", "original", "{}", "flow", nil, nil, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = o.SaveDraft(ctx, "two", "same-id", "replacement", "{}", "flow", nil); err == nil {
+	id := draft["caseId"].(string)
+	if _, err = o.SaveDraft(ctx, "two", id, "replacement", "{}", "flow", nil, nil, draftRevision(t, o, "one", id)); err == nil {
 		t.Fatal("foreign draft overwritten")
 	}
-	var draft struct{ Title string }
-	if _, err = s.Get(ctx, "case_draft", "same-id", &draft); err != nil || draft.Title != "original" {
-		t.Fatal(draft, err)
+	var saved struct{ Title string }
+	if _, err = s.Get(ctx, "case_draft", id, &saved); err != nil || saved.Title != "original" {
+		t.Fatal(saved, err)
 	}
+
 }

@@ -1,7 +1,6 @@
-import {copyFile,mkdir,readFile,writeFile} from 'node:fs/promises';
-import {createHash} from 'node:crypto';
+import {copyFile,mkdir,writeFile} from 'node:fs/promises';
+import {createRuntimeManifest} from '../dist/runtime-identity.js';
 await mkdir('dist/generated',{recursive:true});await copyFile('src/generated/schema.json','dist/generated/schema.json');
-const metadata=JSON.parse(await readFile('package.json','utf8'));
 await copyFile('../LICENSE','dist/LICENSE');
-const hash=createHash('sha256').update(await readFile('dist/index.js')).digest('hex');
-await writeFile('dist/runtime.json',JSON.stringify({version:metadata.version,sdkHash:hash,protocolVersion:'1.0.0'})+'\n');
+const manifest=await createRuntimeManifest(process.cwd(),'1.0.0');
+await writeFile('dist/runtime.json',JSON.stringify(manifest)+'\n');

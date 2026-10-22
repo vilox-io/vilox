@@ -12,7 +12,7 @@ import (
 
 // A network address can be reassigned to another phone between adb calls.
 // Lifecycle commands select one observed ADB transport and never fall back to
-// the address. Native journal commands retain their independent mTLS binding.
+// the address. Native journal commands retain their execution ownership binding.
 type lifecycleTransport struct {
 	provider *Provider
 	id       string

@@ -12,6 +12,7 @@ import tempfile
 
 from prepare import (ROOT, checked_plugin, prepare_runtime, require_unchanged,
                      source_manifest, verify_cli, verify_material)
+from local_signing import require_idle, sign_app
 
 
 def write_json(path, value):
@@ -22,6 +23,12 @@ def file_inventory(folder):
     return {path.relative_to(folder).as_posix(): {
         'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'size': path.stat().st_size,
     } for path in sorted(folder.rglob('*')) if path.is_file()}
+
+
+def verify_frontend_config(config):
+    build = config.get('build', {})
+    if build.get('frontendDist') != 'resources/runtime/web' or build.get('beforeBuildCommand') is not None:
+        raise RuntimeError('Studio must embed the verified runtime/web without a second frontend build')
 
 
 def verify_application(app, material):
@@ -37,7 +44,7 @@ def verify_application(app, material):
     return verify_cli(runtime, material.manifest)
 
 
-def build_candidate(plugin, output=None):
+def build_candidate(plugin, output=None, sign_identity=None):
     if 'TAURI_CONFIG' in os.environ:
         raise ValueError('Studio packaging requires the base Tauri configuration, without TAURI_CONFIG overlays')
     checks = ROOT / '.checks'
@@ -57,8 +64,18 @@ def build_candidate(plugin, output=None):
         checked_plugin(plugin, source_hash)
         phase = 'check generated protocol'
         subprocess.run(['python3', str(ROOT / 'contracts/generate.py'), '--check'], check=True)
+        target = ROOT / 'desktop/src-tauri/target'
+        phase = 'verify idle Studio outputs'
+        require_idle(directories=[target, ROOT / 'desktop/src-tauri/resources/runtime'])
+        phase = 'prepare Studio runtime'
         material, prepared = prepare_runtime(plugin, expected_source_hash=source_hash)
         write_json(output / 'runtime-prepared.json', prepared)
+        phase = 'verify shared Studio frontend'
+        verify_frontend_config(json.loads((ROOT / 'desktop/src-tauri/tauri.conf.json').read_text()))
+        frontend_files = file_inventory(ROOT / 'desktop/src-tauri/resources/runtime/web')
+        if not frontend_files or frontend_files != file_inventory(material.plugin / 'runtime/web'):
+            raise RuntimeError('Studio frontend differs from the verified browser runtime')
+        write_json(output / 'embedded-frontend-source.json', frontend_files)
         phase = 'prepare Studio assets and notices'
         subprocess.run(['node', str(ROOT / 'packaging/build-icons.mjs')], check=True)
         subprocess.run(['python3', str(ROOT / 'packaging/sbom.py')], check=True)
@@ -83,11 +100,14 @@ def build_candidate(plugin, output=None):
         environment['PATH'] = os.pathsep.join((str(ROOT / '.toolchains/rust/bin'),
                                                str(ROOT / '.toolchains/node/bin'),
                                                environment.get('PATH', '')))
+        environment['CARGO_TARGET_DIR'] = str(target)
         phase = 'build Studio application'
         # Tauri copies the generated runtime into target. A previous bundle
         # can contain read-only compliance files, so every candidate starts
         # from a clean generated target and never reuses stale app resources.
-        subprocess.run(['cargo', 'clean', '--manifest-path', str(ROOT / 'desktop/src-tauri/Cargo.toml')],
+        require_idle(directories=[target])
+        subprocess.run(['cargo', 'clean', '--target-dir', str(target),
+                        '--manifest-path', str(ROOT / 'desktop/src-tauri/Cargo.toml')],
                        cwd=ROOT, env=environment, check=True)
         subprocess.run(['npm', 'run', 'tauri', '--', 'build', '--debug', '--bundles', 'app'],
                        cwd=ROOT / 'desktop', env=environment, check=True)
@@ -99,6 +119,9 @@ def build_candidate(plugin, output=None):
         cli = verify_application(app, material)
         if file_inventory(app / 'Contents/Resources/compliance') != compliance_files:
             raise RuntimeError('Built application notices differ from the selected inventory')
+        if sign_identity:
+            phase = 'sign local Studio candidate'
+            write_json(output / 'development-signing.json', sign_app(app, sign_identity))
         phase = 'create candidate DMG'
         version = material.manifest['version']
         dmg = ROOT / 'dist' / f'Vilox-{version}-macos-arm64-candidate.dmg'
@@ -120,7 +143,9 @@ def build_candidate(plugin, output=None):
                    'app': str(app), 'dmg': str(dmg),
                    'dmgSha256': hashlib.file_digest(dmg.open('rb'), 'sha256').hexdigest(),
                    'productionNotarized': False, 'developerIDSigningPerformed': False,
+                   'developmentSigningPerformed': bool(sign_identity),
                    'runtimeRecompiled': False, 'runtimeManifestRewritten': False,
+                   'embeddedFrontendSource': 'runtime/web', 'frontendRecompiled': False,
                    'dataMigration': False, 'studioStarted': False}
         write_json(output / 'build-receipt.json', receipt)
         print(json.dumps(receipt))
@@ -141,8 +166,9 @@ def main():
     parser.add_argument('--plugin', type=Path, required=True,
                         help='absolute path of the verified plugin from the final source freeze')
     parser.add_argument('--output', type=Path, help='new build receipt directory; must not exist')
+    parser.add_argument('--sign-identity', help='same explicit Apple identity as the selected signed plugin runtime')
     args = parser.parse_args()
-    build_candidate(args.plugin, args.output)
+    build_candidate(args.plugin, args.output, args.sign_identity)
 
 
 if __name__ == '__main__':

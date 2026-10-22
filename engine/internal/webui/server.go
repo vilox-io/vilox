@@ -1,0 +1,150 @@
+// Package webui exposes the Studio UI over an exact local browser origin.
+// The browser never receives the Engine's local control token.
+package webui
+
+import (
+	"dev.vilox/engine/internal/client"
+	"dev.vilox/engine/internal/contracts"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+)
+
+func Handler(c *client.Client, origin, prefix string, assets fs.FS) (http.Handler, error) {
+	parsedOrigin, err := ParseOrigin(origin)
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	authorize := func(w http.ResponseWriter, r *http.Request) bool {
+		if !AllowsRequest(origin, parsedOrigin, r) {
+			http.Error(w, "origin denied", 403)
+			return false
+		}
+		return true
+	}
+	mux.HandleFunc("POST "+prefix+"/rpc", func(w http.ResponseWriter, r *http.Request) {
+		if !authorize(w, r) {
+			return
+		}
+		body, e := io.ReadAll(io.LimitReader(r.Body, contracts.RPCRequestBytes+1))
+		if e != nil || len(body) > contracts.RPCRequestBytes {
+			http.Error(w, "budget", 413)
+			return
+		}
+		var req contracts.APIRequest
+		if json.Unmarshal(body, &req) != nil {
+			http.Error(w, "invalid", 400)
+			return
+		}
+		_, known := contracts.Methods[req.Method]
+		if !known || req.Method == "attempt.op" {
+			http.Error(w, "invalid", 400)
+			return
+		}
+		ctx, cancel := client.WithRPCBudget(r.Context(), req.Method)
+		defer cancel()
+		up, e := http.NewRequestWithContext(ctx, "POST", "http://vilox/rpc", strings.NewReader(string(body)))
+		if e != nil {
+			return
+		}
+		up.Header.Set("Authorization", "Bearer "+c.Token)
+		up.Header.Set("Content-Type", "application/json")
+		transport := *c.HTTP
+		// A redirect could resend this exact mutation or expose its local token.
+		transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		response, e := transport.Do(up)
+		if e != nil {
+			http.Error(w, "host unavailable", 503)
+			return
+		}
+		defer response.Body.Close()
+		body, e = io.ReadAll(io.LimitReader(response.Body, contracts.RPCResponseBytes+1))
+		if e != nil || len(body) > contracts.RPCResponseBytes {
+			http.Error(w, "Engine response budget exceeded", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(response.StatusCode)
+		_, _ = w.Write(body)
+	})
+	mux.HandleFunc("GET "+prefix+"/events", func(w http.ResponseWriter, r *http.Request) {
+		if !authorize(w, r) {
+			return
+		}
+		response, e := c.OpenEvents(r.Context(), r.URL.RawQuery, r.Header.Get("Last-Event-ID"))
+		if e != nil {
+			http.Error(w, "host unavailable", 503)
+			return
+		}
+		defer response.Body.Close()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			return
+		}
+		buffer := make([]byte, 4096)
+		for {
+			n, e := response.Body.Read(buffer)
+			if n > 0 {
+				if _, err := w.Write(buffer[:n]); err != nil {
+					return
+				}
+				flusher.Flush()
+			}
+			if e != nil {
+				return
+			}
+		}
+	})
+
+	if assets != nil {
+		if index, err := fs.Stat(assets, "index.html"); err != nil || !index.Mode().IsRegular() {
+			return nil, errors.New("STUDIO_WEB_ASSETS_REQUIRED")
+		}
+		files := http.FileServerFS(assets)
+		mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+			if r.Host != parsedOrigin.Host {
+				http.Error(w, "host denied", 403)
+				return
+			}
+			name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+			if name == "" {
+				name = "index.html"
+			}
+			info, err := fs.Stat(assets, name)
+			if err != nil || info.IsDir() {
+				apiPath := strings.TrimPrefix(prefix, "/")
+				if path.Ext(name) != "" || apiPath != "" && (name == apiPath || strings.HasPrefix(name, apiPath+"/")) {
+					http.NotFound(w, r)
+					return
+				}
+				copy := r.Clone(r.Context())
+				copy.URL.Path = "/"
+				r = copy
+			}
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:*; object-src 'none'; frame-ancestors 'none'; base-uri 'self'")
+			files.ServeHTTP(w, r)
+		})
+	}
+	return mux, nil
+}
+func ParseOrigin(raw string) (*url.URL, error) {
+	origin, err := url.Parse(raw)
+	if err != nil || origin.Scheme != "http" || origin.User != nil || origin.RawQuery != "" || origin.Fragment != "" || origin.Path != "" || net.ParseIP(origin.Hostname()) == nil || !net.ParseIP(origin.Hostname()).IsLoopback() {
+		return nil, errors.New("exact loopback UI origin required")
+	}
+	return origin, nil
+}
+func AllowsRequest(raw string, origin *url.URL, request *http.Request) bool {
+	return origin != nil && request.Host == origin.Host && (request.Header.Get("Origin") == raw || request.Method == "GET" && request.Header.Get("Origin") == "" && request.Header.Get("Sec-Fetch-Site") == "same-origin" && origin != nil && request.Host == origin.Host)
+}

@@ -5,8 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
-	"os"
-	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -29,18 +28,18 @@ func TestSensitiveEncryptionScopeAuditAndObjectHash(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	path := filepath.Join(db.Root, "objects", item.Hash[:2], item.Hash)
-	raw, e := os.ReadFile(path)
+	size, _ := strconv.ParseInt(item.Size, 10, 64)
+	raw, e := db.ReadEvidenceObject(ctx, item.Hash, size)
 	if e != nil || string(raw) == "secret-body" {
 		t.Fatal(e)
 	}
-	if _, _, e = ev.Read(ctx, item.EvidenceID, "w", "viewer", false); e == nil {
+	if _, _, e = readTest(t, ev, ctx, item.EvidenceID, "w", "viewer", false); e == nil {
 		t.Fatal("raw read without scope")
 	}
-	if _, _, e = ev.Read(ctx, item.EvidenceID, "other", "viewer", true); e == nil {
+	if _, _, e = readTest(t, ev, ctx, item.EvidenceID, "other", "viewer", true); e == nil {
 		t.Fatal("cross-workspace raw read")
 	}
-	b, _, e := ev.Read(ctx, item.EvidenceID, "w", "approved", true)
+	b, _, e := readTest(t, ev, ctx, item.EvidenceID, "w", "approved", true)
 	if e != nil || string(b) != "secret-body" {
 		t.Fatal(e)
 	}
@@ -49,8 +48,18 @@ func TestSensitiveEncryptionScopeAuditAndObjectHash(t *testing.T) {
 		t.Fatal(e, len(audits))
 	}
 	raw[len(raw)-1] ^= 1
-	os.WriteFile(path, raw, 0600)
-	if _, _, e = ev.Read(ctx, item.EvidenceID, "w", "approved", true); e == nil {
+	if _, err := db.DB.ExecContext(ctx, "UPDATE evidence_objects SET data=? WHERE hash=?", raw, item.Hash); err == nil {
+		t.Fatal("immutable object accepted update")
+	}
+	// Simulate offline storage corruption in this isolated test DB. There is
+	// no production bypass API; the ordinary object-update trigger rejects it.
+	if _, err := db.DB.ExecContext(ctx, "DROP TRIGGER evidence_object_immutable"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.DB.ExecContext(ctx, "UPDATE evidence_objects SET data=? WHERE hash=?", raw, item.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, e = readTest(t, ev, ctx, item.EvidenceID, "w", "approved", true); e == nil {
 		t.Fatal("tampered object accepted")
 	}
 }

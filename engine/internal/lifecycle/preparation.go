@@ -157,9 +157,18 @@ func Complete(r contracts.PreparationRecord, at string) (contracts.PreparationRe
 	return next, nil
 }
 
+// BootRecoveryAuthorization is resolved from the Authority's durable runtime
+// boundary; caller-supplied preparation parameters cannot create it.
+type BootRecoveryAuthorization struct {
+	IntentID        string
+	RoundID         string
+	PreparationID   string
+	BoundaryProofID string
+}
+
 // Claim defines the permitted predecessor for every setup mode. A second boot
 // recovery cannot supersede a preparing/completed replacement that has not been closed.
-func Claim(r contracts.PreparationRecord, d contracts.Device, prior *contracts.PreparationRecord) (contracts.PreparationRecord, contracts.Device, error) {
+func Claim(r contracts.PreparationRecord, d contracts.Device, prior *contracts.PreparationRecord, recovery *BootRecoveryAuthorization) (contracts.PreparationRecord, contracts.Device, error) {
 	copied, copyErr := Copy(r)
 	if copyErr != nil {
 		return r, d, copyErr
@@ -184,7 +193,10 @@ func Claim(r contracts.PreparationRecord, d contracts.Device, prior *contracts.P
 		}
 		r.BindingProof["preparationId"] = r.PreparationID
 	case "boot":
-		if !closed || !d.Fenced || d.HoldID == "" || r.Parameters["oldProducerClosure"] != "preparation-resources-closed:"+prior.PreparationID {
+		if !closed || !d.Fenced || r.Parameters["oldProducerClosure"] != "preparation-resources-closed:"+prior.PreparationID {
+			return r, d, errors.New("CLOSED_OWNED_BOOT_RECOVERY_REQUIRED")
+		}
+		if d.HoldID == "" && (d.ActiveInputID != "" || recovery == nil || recovery.IntentID == "" || recovery.RoundID == "" || recovery.BoundaryProofID == "" || recovery.PreparationID != prior.PreparationID || r.Parameters["runtimeRecoveryIntentId"] != recovery.IntentID || r.Parameters["runtimeRecoveryRoundId"] != recovery.RoundID || r.Parameters["runtimeRecoveryBoundaryProofId"] != recovery.BoundaryProofID) {
 			return r, d, errors.New("CLOSED_OWNED_BOOT_RECOVERY_REQUIRED")
 		}
 	default:

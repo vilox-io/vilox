@@ -1,0 +1,62 @@
+{
+  "intentId": "runtime_recovery_7821a144aac7ff6c0bd92408c6a3e062",
+  "roundId": "runtime_round_b44659b37263aee50329cb443659e627",
+  "deviceId": "device_89d4e33df1f2fc43e3c8286943c4d275",
+  "userAuthorizedScope": "Canonical restart recovery of only Vilox Final 20261021; no wipe, no replay; then read-only diagnosis. Parent authorized same-intent read reconciliation after ambiguous dispatch.",
+  "calls": [
+    {
+      "evidencePrefix": "42-runtime-recovery",
+      "method": "input.recoverRuntime",
+      "humanPTY": true,
+      "confirmationPromptRead": true,
+      "confirmationSent": "YES",
+      "exitCode": 69,
+      "requestId": "1792585401547:request_a8c29d4183f04e50a944c1775b90d516",
+      "dispatch": "response_received",
+      "error": "RUNTIME_RECOVERY_SHUTDOWN_UNCONFIRMED",
+      "actualEffect": "Canonical official VM stop occurred; durable stage remained shutdown_dispatching."
+    },
+    {
+      "evidencePrefix": "53-shutdown-reconciliation",
+      "method": "input.recoverRuntime",
+      "humanPTY": true,
+      "confirmationPromptRead": true,
+      "confirmationSent": "YES",
+      "exitCode": 0,
+      "priorStage": "shutdown_dispatching (canonical read 52)",
+      "resultStage": "shutdown_confirmed",
+      "resultStatus": "ready",
+      "actualEffect": "Inspect-only recovery branch; no stop or boot dispatch in this call."
+    },
+    {
+      "evidencePrefix": "54-boot-prepare-recovery",
+      "method": "input.recoverRuntime",
+      "humanPTY": true,
+      "confirmationPromptRead": true,
+      "confirmationSent": "YES",
+      "exitCode": 69,
+      "requestId": "1792585646049:request_984722e23350403f667b9296c9a667df",
+      "dispatch": "response_received",
+      "error": "HARMONY_BOOT_IDENTITY_UNCONFIRMED",
+      "actualEffect": "Single canonical coldboot start; new host process confirmed in durable intent. No new preparation or release."
+    }
+  ],
+  "durableStageEvidence": [
+    "52-existing-runtime-recovery-plan.json",
+    "53-shutdown-reconciliation-result.json",
+    "55-existing-postboot-runtime-plan.json"
+  ],
+  "identityAndUnknownComparisons": {
+    "intentId": true,
+    "roundId": true,
+    "subject": true,
+    "deviceId": true,
+    "workspaceId": true,
+    "before": true,
+    "inputs": true,
+    "oldDevice": true,
+    "oldHold": true
+  },
+  "unknownInputJSONUnchanged": true,
+  "noFurtherRecoverCalls": true
+}

@@ -40,7 +40,7 @@ func TestBackendCheckRecordsActualAllowedOriginObservation(t *testing.T) {
 	if err != nil || c.Status != "pass" || len(c.EvidenceRefs) != 2 {
 		t.Fatal(c, err)
 	}
-	_, item, err := ev.Read(ctx, c.EvidenceRefs[0], "w", "test", false)
+	_, item, err := evidenceRead(t, ev, ctx, c.EvidenceRefs[0], "w", "test", false)
 	if err != nil || item.Kind != "backend_response" {
 		t.Fatal(item, err)
 	}

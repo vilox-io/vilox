@@ -77,7 +77,7 @@ func (Keychain) Delete(name string) error {
 	defer C.free(unsafe.Pointer(n))
 	status := C.vilox_delete(n)
 	if status != 0 && status != -25300 {
-		return fmt.Errorf("Keychain deletion unavailable (OSStatus %d)", status)
+		return fmt.Errorf("KEYCHAIN_DELETE_OSSTATUS_%d", status)
 	}
 	return nil
 }

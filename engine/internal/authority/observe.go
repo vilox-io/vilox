@@ -8,6 +8,7 @@ import (
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strconv"
 	"time"
 )
@@ -41,48 +42,76 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string) (contra
 	if e != nil {
 		return contracts.Observation{}, e
 	}
-	start := store.Now()
-	mono := strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10)
-	first, e := p.Observe(ctx, d)
+	var native providers.RawObservation
+	var start, mono, confirmedAt string
+	for attempt := 1; attempt <= contracts.ObservationCaptureAttempts; attempt++ {
+		if e = ctx.Err(); e != nil {
+			return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_CAPTURE_FAILED", e}
+		}
+		start = store.Now()
+		mono = strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10)
+		native, e = p.Observe(ctx, d)
+		if e == nil {
+			e = ctx.Err()
+		}
+		if e == nil {
+			confirmedAt = store.Now()
+			break
+		}
+		// A native capture may prove that the UI changed across its screenshot.
+		// Discard the entire capture. Only this typed, canonical fact permits
+		// another read; transport, binding and invalid-data failures never do.
+		code := providers.NativeReadFailureCode(e)
+		if code != "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
+			return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_CAPTURE_FAILED", e}
+		}
+		if err := a.Store.BatchEvents(ctx, nil, "observation.capture_invalidated", hold, map[string]any{
+			"holdId": hold, "deviceId": d.DeviceID, "code": code, "attempt": attempt,
+			"maxAttempts": contracts.ObservationCaptureAttempts,
+		}, []string{workspace}); err != nil {
+			return contracts.Observation{}, err
+		}
+		if attempt == contracts.ObservationCaptureAttempts {
+			// A changing native capture is unavailable for this read. Preserve
+			// that fact separately from invalid geometry or conflicting data so
+			// an author's bounded readiness wait can keep reading without input.
+			return contracts.Observation{}, &observationError{"OBSERVATION_CAPTURE_CHANGED", e}
+		}
+	}
+	if e = providers.ValidateObservation(native, d); e != nil {
+		return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", e}
+	}
+	var bookends contracts.NativeCaptureEvidence
+	if e = contracts.DecodeJSON(native.Capture, &bookends); e != nil {
+		return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", e}
+	}
+	// The pinned producer supplied the other actual tree from the same native
+	// before → PNG → after transaction. A screen-only capture has no peer and
+	// cannot certify masking. Wright still obtains two independent observations.
+	capture, e := pc.MaskCapture(native.Tree, bookends.PeerTree, native.Screenshot,
+		bookends.Method != "screen-only-v1", d.Platform, native.AppContext, native.CaptureSeq)
 	if e != nil {
-		return contracts.Observation{}, e
-	}
-	second, e := p.Observe(ctx, d)
-	if e != nil {
-		return contracts.Observation{}, e
-	}
-	if e = providers.ValidateObservation(first, d); e != nil {
-		return contracts.Observation{}, e
-	}
-	if e = providers.ValidateObservation(second, d); e != nil {
-		return contracts.Observation{}, e
-	}
-	seqFirst, _ := strconv.ParseUint(first.CaptureSeq, 10, 64)
-	seqSecond, _ := strconv.ParseUint(second.CaptureSeq, 10, 64)
-	if seqSecond <= seqFirst {
-		return contracts.Observation{}, errors.New("NATIVE_CAPTURE_SEQUENCE_NOT_ADVANCING")
-	}
-	capture, e := pc.MaskCapture(first.Tree, second.Tree, first.Screenshot, first.AppContext == second.AppContext && equalGeometry(first.Viewport, second.Viewport), d.Platform, first.AppContext, first.CaptureSeq)
-	if e != nil {
-		return contracts.Observation{}, e
+		return contracts.Observation{}, &observationError{"OBSERVATION_CAPTURE_CONSISTENCY_FAILED", e}
 	}
 	raw, e := capture.Bytes("screenshot")
 	if e != nil {
 		return contracts.Observation{}, e
 	}
 	mask := capture.Mask()
-	first.Tree = capture.Tree()
-	tree, e := a.Evidence.PutCaptured(ctx, workspace, "tree", capture)
+	native.Tree = capture.Tree()
+	tree, releaseTree, e := a.Evidence.PutCapturedPinned(ctx, workspace, "tree", capture)
 	if e != nil {
 		return contracts.Observation{}, e
 	}
-	shot, e := a.Evidence.PutCaptured(ctx, workspace, "screenshot", capture)
+	defer releaseTree()
+	shot, releaseShot, e := a.Evidence.PutCapturedPinned(ctx, workspace, "screenshot", capture)
 	if e != nil {
 		return contracts.Observation{}, e
 	}
+	defer releaseShot()
 	for _, item := range []*contracts.EvidenceItem{&tree, &shot} {
-		item.AppContext = first.AppContext
-		item.CaptureSeq = first.CaptureSeq
+		item.AppContext = native.AppContext
+		item.CaptureSeq = native.CaptureSeq
 		item.StudioStart = start
 		item.StudioEnd = store.Now()
 		if err := a.Store.Put(ctx, "evidence", item.EvidenceID, workspace, *item); err != nil {
@@ -90,18 +119,22 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string) (contra
 		}
 	}
 	lock.Lock()
-	current, e := a.Device(ctx, h.DeviceID)
+	var current contracts.Device
+	revision, e := a.Store.Get(ctx, "device", h.DeviceID, &current)
 	if e != nil {
 		lock.Unlock()
 		return contracts.Observation{}, e
 	}
 	inputs, e := a.Inputs(ctx, h.OwnerID)
+	if e == nil && confirmControl(&current, d, confirmedAt, "validated capture returned on the pinned native connection") {
+		e = a.saveDeviceFacts(ctx, current, &revision, "device.control_changed")
+	}
 	lock.Unlock()
 	if e != nil {
 		return contracts.Observation{}, e
 	}
-	settled := first.AppContext == second.AppContext && equalGeometry(first.Viewport, second.Viewport) && first.ProviderInstance == d.ProviderInstance && second.ProviderInstance == d.ProviderInstance && first.Epoch == d.Epoch && second.Epoch == d.Epoch &&
-		current.Epoch == d.Epoch && current.HoldID == d.HoldID && current.ProviderInstance == d.ProviderInstance && d.ActiveInputID == "" && current.ActiveInputID == "" &&
+	settled := native.ProviderInstance == d.ProviderInstance && native.Epoch == d.Epoch &&
+		sameControlConnection(current, d) && current.HoldID == hold && d.ActiveInputID == "" && current.ActiveInputID == "" &&
 		sameObservedInputs(before, inputs, d.DeviceID)
 	after := ""
 	for _, i := range inputs {
@@ -112,7 +145,12 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string) (contra
 			after = i.InputID
 		}
 	}
-	o := contracts.Observation{StudioInstanceID: a.studioInstance, ObsID: store.ID("obs"), CaptureSeq: first.CaptureSeq, DeviceID: d.DeviceID, Epoch: d.Epoch, ProviderInstance: first.ProviderInstance, AppContext: first.AppContext, Viewport: first.Viewport, StudioStart: start, StudioEnd: store.Now(), StudioMonotonicStart: mono, StudioMonotonicEnd: strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10), AfterInput: after, AfterSettled: settled, ContentHash: privacy.Hash(raw), Mask: mask, Tree: first.Tree, TreeRef: tree.EvidenceID, ScreenshotRef: shot.EvidenceID}
+	o := contracts.Observation{StudioInstanceID: a.studioInstance, ObsID: store.ID("obs"), CaptureSeq: native.CaptureSeq, DeviceID: d.DeviceID, Epoch: d.Epoch, ProviderInstance: native.ProviderInstance, AppContext: native.AppContext, Viewport: native.Viewport, StudioStart: start, StudioEnd: store.Now(), StudioMonotonicStart: mono, StudioMonotonicEnd: strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10), AfterInput: after, AfterSettled: settled, ContentHash: privacy.Hash(raw), Mask: mask, Tree: native.Tree, TreeStructure: native.TreeStructure, TreeRef: tree.EvidenceID, ScreenshotRef: shot.EvidenceID}
+	o.InputStateHash = observedInputHash(inputs, d.DeviceID)
+	o.Origin = observationOrigin(d, hold)
+	o.TreeComplete = native.TreeComplete
+	o.PrivacyFingerprint = pc.Fingerprint()
+	o.KeyboardVisible = native.KeyboardVisible
 	redacted := pc.RedactValue(o)
 	b, _ := json.Marshal(redacted)
 	if e = json.Unmarshal(b, &o); e != nil {
@@ -127,7 +165,10 @@ func sameObservedInputs(before, after []contracts.NativeInput, device string) bo
 		filtered := []contracts.NativeInput{}
 		for _, input := range inputs {
 			if input.DeviceID == device {
-				if pending(input) || input.Settlement == "not_sent" {
+				// A persisted planned/not_sent fact is provably without native
+				// effects. The device lane serializes the dispatch commit, and
+				// identical snapshots still prevent capturing across that commit.
+				if pending(input) {
 					return nil, false
 				}
 				filtered = append(filtered, input)
@@ -140,33 +181,89 @@ func sameObservedInputs(before, after []contracts.NativeInput, device string) bo
 	b, okB := selectDevice(after)
 	return okA && okB && string(a) == string(b)
 }
+
+// Bind admission to the complete input state, not wall-clock comparisons or
+// the last item in an ID-sorted journal. The device lane guards the final check.
+func observedInputHash(inputs []contracts.NativeInput, device string) string {
+	filtered := []contracts.NativeInput{}
+	for _, input := range inputs {
+		if input.DeviceID == device {
+			filtered = append(filtered, input)
+		}
+	}
+	sort.Slice(filtered, func(i, j int) bool { return filtered[i].InputID < filtered[j].InputID })
+	raw, _ := json.Marshal(filtered)
+	return privacy.Hash(raw)
+}
+
+func (a *Authority) CurrentObservation(ctx context.Context, workspace, hold string, observation contracts.Observation) error {
+	return a.validateCapture(ctx, workspace, hold, observation, 5*time.Second)
+}
+
+// ValidateCaptureRead admits a read-only derivation from an immutable capture.
+// Recognition/model latency does not change the capture's timestamp or grant
+// input authority: an eventual action still requires CurrentObservation/Input.
+func (a *Authority) ValidateCaptureRead(ctx context.Context, workspace, hold string, observation contracts.Observation) error {
+	return a.validateCapture(ctx, workspace, hold, observation, 0)
+}
+
+func (a *Authority) validateCapture(ctx context.Context, workspace, hold string, observation contracts.Observation, maxAge time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if observation.TreeStructure != "hierarchical" && observation.TreeStructure != "flat" {
+		return errors.New("NATIVE_TREE_STRUCTURE_INVALID")
+	}
+	_, pc, revision, err := a.currentPrivacy(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	if observation.PrivacyFingerprint != pc.Fingerprint() {
+		return errors.New("OBSERVATION_PRIVACY_CHANGED")
+	}
+	h, err := a.Hold(ctx, hold, workspace)
+	if err != nil {
+		return err
+	}
+	expectedDevice := h.DeviceID
+	lock := a.lane(expectedDevice)
+	lock.Lock()
+	defer lock.Unlock()
+	h, err = a.Hold(ctx, hold, workspace)
+	if err != nil {
+		return err
+	}
+	if h.DeviceID != expectedDevice {
+		return errors.New("STALE_OBSERVATION")
+	}
+	d, err := a.Device(ctx, expectedDevice)
+	if err != nil {
+		return err
+	}
+	end, err := strconv.ParseInt(observation.StudioMonotonicEnd, 10, 64)
+	start, startErr := strconv.ParseInt(observation.StudioMonotonicStart, 10, 64)
+	age := time.Since(a.start) - time.Duration(end)
+	if err != nil || startErr != nil || start < 0 || end < start || age < 0 || maxAge > 0 && age > maxAge || observation.StudioInstanceID != a.studioInstance || observation.DeviceID != d.DeviceID || observation.ProviderInstance != d.ProviderInstance || observation.Epoch != d.Epoch || !matchesObservationOrigin(observation, d, hold) || !observation.AfterSettled || observation.Mask != "masked" || d.ActiveInputID != "" || d.Fenced || d.HoldID != h.HoldID || h.State != "active" {
+		return errors.New("STALE_OBSERVATION")
+	}
+	inputs, err := a.Inputs(ctx, h.OwnerID)
+	if err != nil {
+		return err
+	}
+	if observation.InputStateHash == "" || observation.InputStateHash != observedInputHash(inputs, d.DeviceID) {
+		return errors.New("STALE_OBSERVATION")
+	}
+	return a.Store.Batch(ctx, []store.Doc{{Kind: "workspace", ID: workspace, Workspace: workspace, Expected: &revision, ReadOnly: true}}, "", "", nil)
+}
+
+func Visible(node contracts.UINode) bool {
+	return node.Visible != nil && *node.Visible && len(node.Bounds) == 4 && node.Bounds[2] > node.Bounds[0] && node.Bounds[3] > node.Bounds[1]
+}
+
 func equalGeometry(a, b map[string]any) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
 	return string(x) == string(y)
-}
-func Find(nodes []contracts.UINode, selector map[string]any) []contracts.UINode {
-	out := []contracts.UINode{}
-	for _, n := range nodes {
-		match := len(selector) > 0
-		for k, v := range selector {
-			switch k {
-			case "id":
-				match = match && n.ID == v
-			case "text":
-				match = match && n.Text == v
-			case "nodeId":
-				match = match && n.NodeID == v
-			default:
-				match = false
-			}
-		}
-		if match {
-			out = append(out, n)
-		}
-		out = append(out, Find(n.Children, selector)...)
-	}
-	return out
 }
 func (a *Authority) Renew(ctx context.Context, workspace, hold, owner string) error {
 	h, e := a.Hold(ctx, hold, workspace)

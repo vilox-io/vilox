@@ -31,3 +31,37 @@ func (a *Auth) DelegateMCP(ctx context.Context, bootstrap Principal, workspace s
 	}
 	return map[string]any{"token": token, "expiresAt": principal.ExpiresAt, "workspaceId": workspace, "scopes": scopes}, nil
 }
+
+// Wright commands get a revocable single-project credential, never the local
+// CLI credential, manual control, policy administration or human privileges.
+func (a *Auth) DelegateWright(ctx context.Context, parent Principal, workspace string) (map[string]any, error) {
+	if (parent.Kind != "cli" && parent.Kind != "desktop") || workspace == "" || !parent.Has("run", workspace) {
+		return nil, errors.New("FORBIDDEN")
+	}
+	var w contracts.Workspace
+	if _, err := a.Store.Get(ctx, "workspace", workspace, &w); err != nil {
+		return nil, err
+	}
+	token := Token()
+	p := Principal{ID: store.ID("wright"), Kind: "wright", ParentID: parent.ID, Scopes: []string{"view", "run"}, Workspaces: []string{workspace}, TokenHash: Hash(token), ExpiresAt: time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339Nano)}
+	if err := a.Store.Put(ctx, "principal", p.ID, workspace, p); err != nil {
+		return nil, err
+	}
+	return map[string]any{"principalId": p.ID, "token": token, "expiresAt": p.ExpiresAt, "workspaceId": workspace, "root": w.Root}, nil
+}
+
+func (a *Auth) RevokeWright(ctx context.Context, parent Principal, workspace, id string) error {
+	if (parent.Kind != "cli" && parent.Kind != "desktop") || workspace == "" || !parent.Has("run", workspace) {
+		return errors.New("FORBIDDEN")
+	}
+	var p Principal
+	revision, err := a.Store.Get(ctx, "principal", id, &p)
+	if err != nil {
+		return err
+	}
+	if p.Kind != "wright" || p.ParentID != parent.ID || len(p.Workspaces) != 1 || p.Workspaces[0] != workspace {
+		return errors.New("FORBIDDEN")
+	}
+	p.Revoked = true
+	return a.Store.Batch(ctx, []store.Doc{{Kind: "principal", ID: p.ID, Workspace: workspace, Value: p, Expected: &revision}}, "auth.wright_revoked", p.ID, nil)
+}

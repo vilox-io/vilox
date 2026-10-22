@@ -6,9 +6,6 @@ import (
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
-	"sort"
 	"strconv"
 	"time"
 )
@@ -35,8 +32,9 @@ func (s *Store) limits(ctx context.Context, workspace string) (limits, error) {
 		l.Quota = n
 	}
 	for key, target := range map[string]*int{"rawRetentionDays": &l.RawDays, "redactedRetentionDays": &l.RedactedDays} {
-		if value, ok := w.Privacy[key].(float64); ok {
-			if value < 1 || value > 3650 || value != float64(int(value)) {
+		if declared, exists := w.Privacy[key]; exists {
+			value, ok := contracts.JSONInteger(declared)
+			if !ok || value < 1 || value > 3650 {
 				return l, errors.New("INVALID_EVIDENCE_RETENTION")
 			}
 			*target = int(value)
@@ -55,6 +53,8 @@ type ViewLease struct {
 }
 
 func (s *Store) OpenView(ctx context.Context, workspace, principal, runID string, report any) (ViewLease, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	refs := map[string]bool{}
 	raw, _ := json.Marshal(report)
 	var object any
@@ -85,6 +85,8 @@ func (s *Store) OpenView(ctx context.Context, workspace, principal, runID string
 	return lease, s.DB.Put(ctx, "view_lease", lease.LeaseID, workspace, lease)
 }
 func (s *Store) RenewView(ctx context.Context, workspace, principal, id string, close bool) (ViewLease, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var lease ViewLease
 	if _, e := s.DB.Get(ctx, "view_lease", id, &lease); e != nil {
 		return lease, e
@@ -102,7 +104,7 @@ func (s *Store) RenewView(ctx context.Context, workspace, principal, id string, 
 	}
 	return lease, s.DB.Put(ctx, "view_lease", id, workspace, lease)
 }
-func (s *Store) protected(ctx context.Context, workspace string) (map[string]bool, error) {
+func (s *Store) protected(ctx context.Context, workspace string, now time.Time) (map[string]bool, error) {
 	protected := map[string]bool{}
 	for id, count := range s.refs {
 		if count > 0 {
@@ -143,7 +145,7 @@ func (s *Store) protected(ctx context.Context, workspace string) (map[string]boo
 					return nil, errors.New("VIEW_LEASE_CORRUPT")
 				}
 				expiry, _ := time.Parse(time.RFC3339Nano, lease.Expires)
-				if expiry.Before(time.Now()) {
+				if expiry.Before(now) {
 					continue
 				}
 			}
@@ -172,7 +174,7 @@ func (s *Store) protected(ctx context.Context, workspace string) (map[string]boo
 		if err != nil || snapshot.WorkspaceID != workspace {
 			return nil, errors.New("NETWORK_SNAPSHOT_CORRUPT")
 		}
-		if !expires.After(time.Now()) {
+		if !expires.After(now) {
 			continue
 		}
 		refs := map[string]bool{}
@@ -196,7 +198,7 @@ func (s *Store) protected(ctx context.Context, workspace string) (map[string]boo
 				if err != nil {
 					return nil, err
 				}
-				if !expired.After(time.Now()) {
+				if !expired.After(now) {
 					continue
 				}
 			}
@@ -205,97 +207,96 @@ func (s *Store) protected(ctx context.Context, workspace string) (map[string]boo
 	}
 	return protected, nil
 }
-func (s *Store) makeRoom(ctx context.Context, workspace string, needed int64, now time.Time, force bool) error {
-	l, e := s.limits(ctx, workspace)
-	if e != nil {
-		return e
+func (s *Store) makeRoom(ctx context.Context, workspace, incomingHash string, needed int64, now time.Time, force bool) error {
+	limits, err := s.limits(ctx, workspace)
+	if err != nil {
+		return err
 	}
-	rows, e := s.DB.List(ctx, "evidence", workspace)
-	if e != nil {
-		return e
+	if err := s.DB.EvidenceRetentionConfirmed(ctx, workspace); err != nil {
+		return err
 	}
-	items := []contracts.EvidenceItem{}
-	hashes := map[string]int64{}
-	for _, raw := range rows {
-		var item contracts.EvidenceItem
-		if e = json.Unmarshal(raw, &item); e != nil {
-			return e
+	pressure := func() (bool, error) {
+		usage, err := s.DB.EvidenceUsage(ctx, workspace)
+		if err != nil {
+			return false, err
 		}
-		if item.Availability != "available" {
-			continue
-		}
-		size, e := strconv.ParseInt(item.Size, 10, 64)
-		if e != nil {
-			return e
-		}
-		hashes[item.Hash] = size
-		items = append(items, item)
-	}
-	usage := int64(0)
-	for _, size := range hashes {
-		usage += size
-	}
-	protected, e := s.protected(ctx, workspace)
-	if e != nil {
-		return e
-	}
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].Sensitive != items[j].Sensitive {
-			return items[i].Sensitive
-		}
-		return items[i].CreatedAt < items[j].CreatedAt
-	})
-	for _, item := range items {
-		expiredAt, e := time.Parse(time.RFC3339Nano, item.ExpiresAt)
-		if e != nil {
-			return e
-		}
-		expired := !expiredAt.After(now)
-		overQuota := usage+needed > l.Quota
-		if protected[item.EvidenceID] || !expired && (!force || !overQuota || !item.Sensitive) {
-			continue
-		}
-		item.Availability = "expired"
-		if e = s.DB.Put(ctx, "evidence", item.EvidenceID, workspace, item); e != nil {
-			return e
-		}
-		all, e := s.DB.List(ctx, "evidence", "")
-		if e != nil {
-			return e
-		}
-		shared := false
-		for _, raw := range all {
-			var other contracts.EvidenceItem
-			if json.Unmarshal(raw, &other) != nil {
-				return errors.New("EVIDENCE_INDEX_CORRUPT")
+		additional := needed
+		if incomingHash != "" {
+			if pending := s.DB.EvidenceState().PendingWorkspaceObjects[workspace][incomingHash]; pending != nil {
+				additional = 0
+			} else {
+				additional, err = s.DB.EvidenceAdditionalBytes(ctx, workspace, incomingHash, needed)
 			}
-			if other.Availability == "available" && other.Hash == item.Hash {
-				shared = true
+			if err != nil {
+				return false, err
+			}
+		}
+		reserved := s.DB.EvidenceState().PendingWorkspaceBytes[workspace]
+		return usage > limits.Quota || reserved > limits.Quota-usage || additional > limits.Quota-usage-reserved, nil
+	}
+	var protected map[string]bool
+	var referenceRevision int64
+	ensureProtected := func() error {
+		if protected != nil {
+			return nil
+		}
+		referenceRevision, err = s.DB.EvidenceReferenceRevision(ctx, workspace)
+		if err != nil {
+			return err
+		}
+		protected, err = s.protected(ctx, workspace, now)
+		return err
+	}
+	for _, quota := range []bool{false, true} {
+		if quota {
+			over, err := pressure()
+			if err != nil {
+				return err
+			}
+			if !force || !over {
 				break
 			}
 		}
-		if !shared {
-			if e = os.Remove(filepath.Join(s.DB.Root, "objects", item.Hash[:2], item.Hash)); e != nil && !os.IsNotExist(e) {
-				return e
+		afterOrder, afterID := int64(0), ""
+		for {
+			candidates, err := s.DB.EvidenceCandidates(ctx, workspace, now, quota, afterOrder, afterID, 128)
+			if err != nil {
+				return err
 			}
-		}
-		if size, exists := hashes[item.Hash]; exists {
-			stillReferenced := false
-			for _, raw := range all {
-				var other contracts.EvidenceItem
-				json.Unmarshal(raw, &other)
-				if other.Availability == "available" && other.WorkspaceID == workspace && other.Hash == item.Hash {
-					stillReferenced = true
+			if len(candidates) == 0 {
+				break
+			}
+			if err = ensureProtected(); err != nil {
+				return err
+			}
+			for _, candidate := range candidates {
+				item := candidate.Item
+				afterOrder, afterID = candidate.Order, item.EvidenceID
+				if protected[item.EvidenceID] {
+					continue
 				}
-			}
-			if !stillReferenced {
-				usage -= size
-				delete(hashes, item.Hash)
+				if quota {
+					over, err := pressure()
+					if err != nil {
+						return err
+					}
+					if !over {
+						return nil
+					}
+				}
+				item.Availability = "expired"
+				if err = s.DB.BatchEvidence(ctx, []store.Doc{{Kind: "evidence", ID: item.EvidenceID, Workspace: workspace, Value: item, Expected: &candidate.Revision}}, "evidence.updated", item.EvidenceID, nil, store.EvidenceGuard{Workspace: workspace, ReferenceRevision: &referenceRevision, CollectObjects: []string{item.Hash}}); err != nil {
+					return err
+				}
 			}
 		}
 	}
-	if needed > 0 && usage+needed > l.Quota {
-		return errors.New("EVIDENCE_QUOTA_REQUIRES_ATTENTION")
+	over, err := pressure()
+	if err != nil {
+		return err
+	}
+	if needed > 0 && over {
+		return store.ErrEvidenceQuota
 	}
 	return nil
 }

@@ -1,0 +1,29 @@
+version: 1
+scopes:
+  demo-live:
+    - {id: demo-login-live, method: POST, path: /login, action: pass}
+    - {id: demo-home-live, method: GET, path: /home, action: pass}
+    - {id: demo-profile-live, method: GET, path: /profile, action: pass}
+    - {id: demo-search-live, method: GET, path: /search, action: pass}
+  demo-profile-mock:
+    - {id: demo-login-live, method: POST, path: /login, action: pass}
+    - {id: demo-home-live, method: GET, path: /home, action: pass}
+    - id: demo-profile-premium
+      method: GET
+      path: /profile
+      action: mock
+      status: 200
+      headers: {Content-Type: [application/json], Cache-Control: [no-store]}
+      body: '{"tier":"premium","label":"高级会员"}'
+  demo-search-empty:
+    - {id: demo-login-live, method: POST, path: /login, action: pass}
+    - {id: demo-home-live, method: GET, path: /home, action: pass}
+    - {id: demo-profile-live, method: GET, path: /profile, action: pass}
+    - id: demo-search-empty
+      method: GET
+      path: /search
+      query: {q: Vilox}
+      action: mock
+      status: 200
+      headers: {Content-Type: [application/json], Cache-Control: [no-store]}
+      body: '{"query":"Vilox","items":[],"total":0}'

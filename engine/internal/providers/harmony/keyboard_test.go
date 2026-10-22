@@ -1,0 +1,581 @@
+package harmony
+
+import (
+	"context"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const keyboardHeader = "WindowName DisplayId Pid WinId Type Mode Flag ZOrd Orientation [ x y w h ]"
+const appWindow = "Vilox Demo 0 500 41 1 1 0 2 0 [ 0 0 1224 2700 ]"
+const shownKeyboardWindow = "Input Panel 0 700 52 2105 1 0 8 0 [ 0 1700 1224 1000 ]"
+
+func windowDump(rows ...string) string {
+	return "----------------ScreenGroup 0----------------\n" + keyboardHeader + "\n" +
+		strings.Join(rows, "\n") + "\nFocus window: 41\nAll Focus window:\nDisplayId: 0 WindowId: 41\n" +
+		"SingleHand: X[0] Y[0] scale[1]\nTotal window num: 8\nHighlighted windows: 41\n"
+}
+
+func TestKeyboardWindowInventoryRequiresVisibleOfficialType(t *testing.T) {
+	for name, fixture := range map[string]struct {
+		output string
+		want   bool
+	}{
+		"shown":                             {windowDump(appWindow, shownKeyboardWindow), true},
+		"absent":                            {windowDump(appWindow), false},
+		"background":                        {windowDump(appWindow, strings.Replace(shownKeyboardWindow, "0 8 0 [", "0 -1 0 [", 1)), false},
+		"zero geometry":                     {windowDump(appWindow, strings.Replace(shownKeyboardWindow, "1224 1000", "1224 0", 1)), false},
+		"name is not proof":                 {windowDump(appWindow, strings.Replace(shownKeyboardWindow, "52 2105", "52 2106", 1)), false},
+		"CRLF":                              {strings.ReplaceAll(windowDump(appWindow, shownKeyboardWindow), "\n", "\r\n"), true},
+		"map count may exceed printed rows": {windowDump(appWindow), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := keyboardStateFromWindowDump([]byte(fixture.output))
+			if err != nil || got != fixture.want {
+				t.Fatalf("state=%v err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestKeyboardWindowInventoryValidatesCurrentTransformColumns(t *testing.T) {
+	output := strings.Replace(windowDump(appWindow, shownKeyboardWindow), keyboardHeader,
+		keyboardHeader+" [ OffsetX OffsetY ] [ ScaleX ScaleY PivotX PivotY ]", 1)
+	for _, row := range []string{appWindow, shownKeyboardWindow} {
+		output = strings.Replace(output, row, row+" [ -1.25 0 ] [ 1 1 0.5 0.5 ]", 1)
+	}
+	if visible, err := keyboardStateFromWindowDump([]byte(output)); err != nil || !visible {
+		t.Fatal(visible, err)
+	}
+	for _, invalid := range []string{
+		strings.Replace(output, " [ -1.25 0 ] [ 1 1 0.5 0.5 ]", "", 1),
+		strings.Replace(output, "[ 1 1 0.5 0.5 ]", "[ 1 1 NaN 0.5 ]", 1),
+		strings.Replace(output, "[ 1 1 0.5 0.5 ]", "[ 1 1 0.5", 1),
+	} {
+		if _, err := keyboardStateFromWindowDump([]byte(invalid)); err == nil {
+			t.Fatal("accepted incomplete transform row")
+		}
+	}
+}
+
+func TestKeyboardWindowInventoryNeverTurnsIncompleteOrAmbiguousDataIntoFalse(t *testing.T) {
+	complete := windowDump(appWindow, shownKeyboardWindow)
+	cases := map[string]string{
+		"header only":             keyboardHeader,
+		"missing header":          strings.Replace(complete, keyboardHeader+"\n", "", 1),
+		"wrong header":            strings.Replace(complete, "WinId Type", "Type WinId", 1),
+		"missing end":             strings.Split(complete, "Focus window:")[0],
+		"missing total":           strings.Replace(complete, "Total window num: 8\n", "", 1),
+		"missing completion":      strings.Split(complete, "Highlighted windows:")[0],
+		"smaller total":           strings.Replace(complete, "Total window num: 8", "Total window num: 1", 1),
+		"duplicate ids":           windowDump(appWindow, strings.Replace(shownKeyboardWindow, "700 52", "700 41", 1)),
+		"canonical duplicate ids": windowDump(appWindow, strings.Replace(shownKeyboardWindow, "700 52", "700 041", 1)),
+		"invalid row":             windowDump(appWindow, "Error: window dump not available"),
+		"truncated row":           windowDump(appWindow, strings.TrimSuffix(shownKeyboardWindow, "1000 ]")),
+		"trailing row text":       windowDump(appWindow, shownKeyboardWindow+" truncated"),
+		"invalid z order":         windowDump(appWindow, strings.Replace(shownKeyboardWindow, "0 8 0 [", "0 -2 0 [", 1)),
+		"invalid width":           windowDump(appWindow, strings.Replace(shownKeyboardWindow, "1224 1000", "-1 1000", 1)),
+		"overflow coordinate":     windowDump(appWindow, strings.Replace(shownKeyboardWindow, "0 1700", "2147483648 1700", 1)),
+		"overflow id":             windowDump(appWindow, strings.Replace(shownKeyboardWindow, "700 52", "700 4294967296", 1)),
+		"duplicate header":        strings.Replace(complete, keyboardHeader, keyboardHeader+"\n"+keyboardHeader, 1),
+		"duplicate focus":         complete + "Focus window: 41\n",
+		"duplicate total":         complete + "Total window num: 8\n",
+		"duplicate completion":    complete + "Highlighted windows: 41\n",
+		"prefix failure":          "[Fail] permission denied\n" + complete,
+		"suffix failure":          complete + "Error: partial dump\n",
+		"unrecognized footer":     strings.Replace(complete, "SingleHand: X[0] Y[0] scale[1]", "unknown footer format", 1),
+		"empty table":             windowDump(),
+		"nul":                     complete + "\x00",
+	}
+	for name, output := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := keyboardStateFromWindowDump([]byte(output)); err == nil {
+				t.Fatal("inventory uncertainty became a known state")
+			}
+		})
+	}
+}
+
+const keyboardBoot = "d210da3d-5ef9-452e-8a04-a659e8fd42f5"
+
+type keyboardToolFixture struct {
+	tool, log, hardware, boot, inventory string
+}
+
+func keyboardReadTool(t *testing.T, dump string) keyboardToolFixture {
+	t.Helper()
+	root := t.TempDir()
+	f := keyboardToolFixture{log: filepath.Join(root, "commands"), hardware: filepath.Join(root, "hardware"), boot: filepath.Join(root, "boot"), inventory: filepath.Join(root, "inventory")}
+	for path, value := range map[string]string{f.hardware: testUDID, f.boot: keyboardBoot, f.inventory: dump} {
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := "set -eu\nprintf '%s\\n' \"$*\" >> " + word(f.log) + "\n[ \"$1\" = '-t' ] && [ \"$2\" = 'usb-key' ] && [ \"$3\" = shell ] && [ \"$#\" = 4 ] || exit 12\ncase \"$4\" in\n" +
+		" \"'bm' 'get' '--udid'\") cat " + word(f.hardware) + ";;\n" +
+		" \"'cat' '/proc/sys/kernel/random/boot_id'\") cat " + word(f.boot) + ";;\n" +
+		" \"'hidumper' '-s' 'WindowManagerService' '-a' '-a'\") cat " + word(f.inventory) + ";;\n *) exit 13;;\nesac\n"
+	f.tool = fakeTool(t, body)
+	return f
+}
+
+func keyboardDevice() contracts.Device {
+	return contracts.Device{Platform: "harmony", DeviceID: "phone", DebugTarget: "usb-key", PlatformIdentityRef: "harmony:" + testUDID,
+		BootIdentity: keyboardBoot, ProviderInstance: "provider", JournalInstanceID: "journal", ControllerBinding: "controller", Epoch: "1"}
+}
+
+func nativeKeyboardRegistry(t *testing.T, d contracts.Device, observation providers.RawObservation, log string,
+	mutate func(*http.Request, int, any)) *providers.AgentRegistry {
+	t.Helper()
+	var mu sync.Mutex
+	counts := map[string]int{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		counts[r.URL.Path]++
+		count := counts[r.URL.Path]
+		mu.Unlock()
+		file, err := os.OpenFile(log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, err = file.WriteString(r.URL.Path + "\n")
+		if err != nil {
+			t.Error(err)
+		}
+		_ = file.Close()
+		var value any
+		switch r.URL.Path {
+		case "/v1/hello":
+			if request["deviceId"] != d.DeviceID {
+				t.Error("hello lost device identity")
+			}
+			value = &contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash,
+				SourceHash: contracts.NativeSourceHashes[d.Platform], Device: d}
+		case "/v1/journal":
+			t.Error("optional keyboard metadata read historical journal")
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		case "/v1/observe":
+			if request["controllerBinding"] != d.ControllerBinding || request["epoch"] != d.Epoch {
+				t.Error("observe lost native binding")
+			}
+			copy := observation
+			value = &copy
+		default:
+			t.Error("unexpected native operation", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if mutate != nil {
+			mutate(r, count, value)
+		}
+		_ = json.NewEncoder(w).Encode(value)
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if counts["/v1/journal"] != 0 {
+			t.Fatal("keyboard metadata accessed historical journal", counts["/v1/journal"])
+		}
+	})
+	agent, err := providers.NewAgent(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := providers.NewRegistry()
+	if err = registry.Bind(d, agent); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.CloseBinding(context.Background(), d) })
+	return registry
+}
+
+func nativeKeyboardCapture(d contracts.Device) providers.RawObservation {
+	// Optional unproven metadata must not survive even when the raw producer
+	// includes a value. Only the host's complete bracket may publish this field.
+	unproven := false
+	capture, _ := json.Marshal(map[string]any{"method": "harmony-uitest-bookends-v1", "source": contracts.NativeCaptureSource{JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding}, "peerTree": []contracts.UINode{}})
+	return providers.RawObservation{AppContext: "dev.vilox.demo", ProviderInstance: d.ProviderInstance, Epoch: d.Epoch,
+		CaptureSeq: "1", Screenshot: []byte("native-image"), KeyboardVisible: &unproven, Capture: capture}
+}
+
+func requireKeyboardCapture(t *testing.T, got providers.RawObservation, err error) {
+	t.Helper()
+	if err != nil || got.AppContext != "dev.vilox.demo" || got.CaptureSeq != "1" || string(got.Screenshot) != "native-image" {
+		t.Fatal("optional keyboard proof invalidated native capture", err)
+	}
+}
+
+func keyboardCommands(t *testing.T, log string) string {
+	t.Helper()
+	commands, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(commands)
+}
+
+func TestKeyboardObservePinsExactHardwareBootNativeIdentityAndCarrier(t *testing.T) {
+	for name, fixture := range map[string]struct {
+		dump string
+		want bool
+	}{"shown": {windowDump(appWindow, shownKeyboardWindow), true}, "absent": {windowDump(appWindow), false}} {
+		t.Run(name, func(t *testing.T) {
+			d := keyboardDevice()
+			f := keyboardReadTool(t, fixture.dump)
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, nil)).Observe(context.Background(), d)
+			requireKeyboardCapture(t, got, err)
+			if got.KeyboardVisible == nil || *got.KeyboardVisible != fixture.want {
+				t.Fatal("complete bracket lost actual state", got.KeyboardVisible)
+			}
+			commands := keyboardCommands(t, f.log)
+			for needle, count := range map[string]int{"'bm'": 2, "'cat'": 2, "'hidumper'": 2, "/v1/hello": 2, "/v1/journal": 0, "/v1/observe": 1} {
+				if strings.Count(commands, needle) != count {
+					t.Fatalf("read retried or proof omitted: %s\n%s", needle, commands)
+				}
+			}
+			position := 0
+			for _, step := range []string{"'bm'", "'cat'", "/v1/hello", "'hidumper'", "/v1/observe", "'hidumper'", "'bm'", "'cat'", "/v1/hello"} {
+				next := strings.Index(commands[position:], step)
+				if next < 0 {
+					t.Fatalf("missing ordered boundary %s\n%s", step, commands)
+				}
+				position += next + len(step)
+			}
+		})
+	}
+}
+
+func TestKeyboardObserveSeparatesChangedSourceFromUnavailableIdentity(t *testing.T) {
+	for _, phase := range []string{"before", "after"} {
+		for _, invalid := range []string{"hardware", "boot", "missing boot", "malformed boot"} {
+			t.Run(phase+"/"+invalid, func(t *testing.T) {
+				d := keyboardDevice()
+				f := keyboardReadTool(t, windowDump(appWindow, shownKeyboardWindow))
+				change := func() {
+					path, value := f.boot, "014b8ce6-1ba8-4d28-a005-936dbaef6826"
+					switch invalid {
+					case "hardware":
+						path, value = f.hardware, strings.Repeat("A", 64)
+					case "missing boot":
+						value = ""
+					case "malformed boot":
+						value = "not-a-boot-id"
+					}
+					if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+						t.Error(err)
+					}
+				}
+				if phase == "before" {
+					change()
+				}
+				mutate := func(r *http.Request, _ int, _ any) {
+					if phase == "after" && r.URL.Path == "/v1/observe" {
+						change()
+					}
+				}
+				got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d)
+				if invalid == "hardware" || invalid == "boot" {
+					if !errors.Is(err, errKeyboardSourceChanged) {
+						t.Fatal("confirmed change became optional metadata failure", err)
+					}
+					if phase == "before" && strings.Contains(keyboardCommands(t, f.log), "/v1/observe") {
+						t.Fatal("captured from an already changed source")
+					}
+				} else {
+					requireKeyboardCapture(t, got, err)
+				}
+				if got.KeyboardVisible != nil {
+					t.Fatal("unconfirmed boundary became known keyboard state")
+				}
+			})
+		}
+	}
+	for _, field := range []string{"platformIdentityRef", "debugTarget"} {
+		t.Run("missing device field/"+field, func(t *testing.T) {
+			d := keyboardDevice()
+			switch field {
+			case "platformIdentityRef":
+				d.PlatformIdentityRef = ""
+			case "debugTarget":
+				d.DebugTarget = ""
+			}
+			f := keyboardReadTool(t, windowDump(appWindow, shownKeyboardWindow))
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, nil)).Observe(context.Background(), d)
+			requireKeyboardCapture(t, got, err)
+			if got.KeyboardVisible != nil {
+				t.Fatal("missing device identity accepted")
+			}
+		})
+	}
+}
+
+func TestKeyboardObserveRequiresBothNativeIdentityProofs(t *testing.T) {
+	for _, boundary := range []int{1, 2} {
+		for name, change := range map[string]func(any){
+			"hello device":     func(v any) { v.(*contracts.NativeHello).Device.DeviceID = "other" },
+			"hello provider":   func(v any) { v.(*contracts.NativeHello).Device.ProviderInstance = "other" },
+			"hello journal":    func(v any) { v.(*contracts.NativeHello).Device.JournalInstanceID = "" },
+			"hello controller": func(v any) { v.(*contracts.NativeHello).Device.ControllerBinding = "other" },
+			"hello epoch":      func(v any) { v.(*contracts.NativeHello).Device.Epoch = "2" },
+			"hello protocol":   func(v any) { v.(*contracts.NativeHello).ProtocolVersion = "" },
+			"hello schema":     func(v any) { v.(*contracts.NativeHello).SchemaHash = "other" },
+			"hello source":     func(v any) { v.(*contracts.NativeHello).SourceHash = "other" },
+		} {
+			phase := "before"
+			if boundary == 2 {
+				phase = "after"
+			}
+			t.Run(phase+"/"+name, func(t *testing.T) {
+				d := keyboardDevice()
+				f := keyboardReadTool(t, windowDump(appWindow, shownKeyboardWindow))
+				mutate := func(r *http.Request, count int, value any) {
+					if count == boundary && strings.HasPrefix(name, strings.TrimPrefix(r.URL.Path, "/v1/")+" ") {
+						change(value)
+					}
+				}
+				got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d)
+				if !errors.Is(err, errKeyboardSourceChanged) || got.KeyboardVisible != nil {
+					t.Fatal("mismatching native identity became optional metadata", err)
+				}
+				if boundary == 1 && strings.Contains(keyboardCommands(t, f.log), "'hidumper'") {
+					t.Fatal("read windows after failed initial native proof")
+				}
+			})
+		}
+	}
+}
+
+func TestKeyboardObserveWithoutKernelBootRequiresHardwareAndNativeBookends(t *testing.T) {
+	for _, scenario := range []string{"shown", "absent", "before hardware", "after hardware", "before native", "after native"} {
+		t.Run(scenario, func(t *testing.T) {
+			d := keyboardDevice()
+			d.BootIdentity = ""
+			dump := windowDump(appWindow, shownKeyboardWindow)
+			if scenario == "absent" {
+				dump = windowDump(appWindow)
+			}
+			f := keyboardReadTool(t, dump)
+			// Stock devices may deny the kernel read. It must not be attempted
+			// or replaced by an invented boot nonce for optional UI metadata.
+			if err := os.WriteFile(f.boot, []byte("permission denied"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			changeHardware := func() {
+				if err := os.WriteFile(f.hardware, []byte(strings.Repeat("A", 64)), 0600); err != nil {
+					t.Error(err)
+				}
+			}
+			if scenario == "before hardware" {
+				changeHardware()
+			}
+			mutate := func(r *http.Request, count int, value any) {
+				if scenario == "after hardware" && r.URL.Path == "/v1/observe" {
+					changeHardware()
+				}
+				if r.URL.Path == "/v1/hello" && ((scenario == "before native" && count == 1) || (scenario == "after native" && count == 2)) {
+					value.(*contracts.NativeHello).Device.ProviderInstance = "other"
+				}
+			}
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d)
+			commands := keyboardCommands(t, f.log)
+			if strings.Contains(commands, "'cat'") || d.BootIdentity != "" {
+				t.Fatal("optional metadata queried or fabricated a boot identity")
+			}
+			if scenario == "shown" || scenario == "absent" {
+				requireKeyboardCapture(t, got, err)
+				if got.KeyboardVisible == nil || *got.KeyboardVisible != (scenario == "shown") {
+					t.Fatal("complete live identity bracket lost actual keyboard state", got.KeyboardVisible)
+				}
+				for needle, count := range map[string]int{"'bm'": 2, "'hidumper'": 2, "/v1/hello": 2, "/v1/journal": 0, "/v1/observe": 1} {
+					if strings.Count(commands, needle) != count {
+						t.Fatalf("missing boundary or read retried: %s\n%s", needle, commands)
+					}
+				}
+			} else if !errors.Is(err, errKeyboardSourceChanged) || got.KeyboardVisible != nil {
+				t.Fatal("confirmed change became optional metadata", err)
+			}
+			if strings.HasPrefix(scenario, "before ") && strings.Contains(commands, "'hidumper'") {
+				t.Fatal("read windows after initial identity failed")
+			}
+		})
+	}
+}
+
+func TestKeyboardMetadataDoesNotInvalidateNativeCaptureWhenUnavailable(t *testing.T) {
+	for _, dump := range []string{"permission denied\n", keyboardHeader} {
+		t.Run(strings.Split(dump, "\n")[0], func(t *testing.T) {
+			d := keyboardDevice()
+			f := keyboardReadTool(t, dump)
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, nil)).Observe(context.Background(), d)
+			requireKeyboardCapture(t, got, err)
+			if got.KeyboardVisible != nil {
+				t.Fatal("unavailable metadata became false")
+			}
+		})
+	}
+}
+
+func TestKeyboardProbeBudgetDoesNotShortenNativeCapture(t *testing.T) {
+	for name, boundary := range map[string]int{"before": 1, "after": 2} {
+		t.Run(name, func(t *testing.T) {
+			d := keyboardDevice()
+			f := keyboardReadTool(t, windowDump(appWindow, shownKeyboardWindow))
+			mutate := func(r *http.Request, count int, _ any) {
+				if r.URL.Path == "/v1/hello" && count == boundary {
+					<-r.Context().Done()
+				}
+			}
+			start := time.Now()
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d)
+			requireKeyboardCapture(t, got, err)
+			if got.KeyboardVisible != nil || time.Since(start) > keyboardMetadataProbeBudget+2*time.Second {
+				t.Fatal("optional probe was unbounded or became a known keyboard state")
+			}
+			commands := keyboardCommands(t, f.log)
+			wantHello := 2 // a timed-out first probe does not suppress final identity verification
+			if strings.Count(commands, "/v1/hello") != wantHello || strings.Count(commands, "/v1/observe") != 1 || strings.Count(commands, "'hidumper'") != boundary {
+				t.Fatal("timed-out metadata was retried or suppressed native capture")
+			}
+		})
+	}
+}
+
+func TestKeyboardObserveCannotAttachMetadataToChangedNativeCapture(t *testing.T) {
+	for _, identity := range []string{"provider", "epoch", "journal", "controller"} {
+		t.Run(identity, func(t *testing.T) {
+			d := keyboardDevice()
+			f := keyboardReadTool(t, windowDump(appWindow, shownKeyboardWindow))
+			mutate := func(r *http.Request, _ int, value any) {
+				if r.URL.Path != "/v1/observe" {
+					return
+				}
+				capture := value.(*providers.RawObservation)
+				if identity == "provider" {
+					capture.ProviderInstance = "other"
+				} else if identity == "epoch" {
+					capture.Epoch = "2"
+				} else {
+					var evidence contracts.NativeCaptureEvidence
+					_ = contracts.DecodeJSON(capture.Capture, &evidence)
+					if identity == "journal" {
+						evidence.Source.JournalInstanceID = "other"
+					} else {
+						evidence.Source.ControllerBinding = "other"
+					}
+					capture.Capture, _ = json.Marshal(evidence)
+				}
+			}
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d)
+			if !errors.Is(err, errKeyboardSourceChanged) || got.KeyboardVisible != nil || strings.Count(keyboardCommands(t, f.log), "'hidumper'") != 1 {
+				t.Fatal("changed native identity accepted keyboard metadata")
+			}
+		})
+	}
+}
+
+func TestKeyboardObserveRequiresIdenticalCompleteWindowBookends(t *testing.T) {
+	shown := windowDump(appWindow, shownKeyboardWindow)
+	for name, after := range map[string]string{
+		"keyboard disappeared":            windowDump(appWindow),
+		"same boolean different IME":      strings.Replace(shown, "700 52", "700 53", 1),
+		"same boolean different geometry": strings.Replace(shown, "0 1700", "0 1600", 1),
+		"same boolean different focus":    strings.Replace(shown, "Focus window: 41", "Focus window: 52", 1),
+		"incomplete after":                keyboardHeader,
+		"denied after":                    "permission denied\n",
+		"CRLF normalized":                 strings.ReplaceAll(shown, "\n", "\r\n"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := keyboardDevice()
+			f := keyboardReadTool(t, shown)
+			mutate := func(r *http.Request, _ int, _ any) {
+				if r.URL.Path == "/v1/observe" {
+					if err := os.WriteFile(f.inventory, []byte(after), 0600); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			got, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d)
+			requireKeyboardCapture(t, got, err)
+			if name == "CRLF normalized" {
+				if got.KeyboardVisible == nil || !*got.KeyboardVisible {
+					t.Fatal("line-ending normalization lost complete matching inventories")
+				}
+			} else if got.KeyboardVisible != nil {
+				t.Fatal("different supported inventories collapsed into the same known bool")
+			}
+			commands := keyboardCommands(t, f.log)
+			if strings.Count(commands, "'hidumper'") != 2 || strings.Count(commands, "/v1/observe") != 1 || strings.Count(commands, "/v1/hello") != 2 {
+				t.Fatal("inventory read was skipped or retried", commands)
+			}
+		})
+	}
+}
+
+func TestKeyboardObserveRetainsConfirmedSourceChangeWhenMetadataIsUnavailable(t *testing.T) {
+	d := keyboardDevice()
+	f := keyboardReadTool(t, "permission denied\n")
+	mutate := func(r *http.Request, _ int, _ any) {
+		if r.URL.Path == "/v1/observe" {
+			if err := os.WriteFile(f.hardware, []byte(strings.Repeat("A", 64)), 0600); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	_, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(context.Background(), d)
+	if !errors.Is(err, errKeyboardSourceChanged) {
+		t.Fatal("failed metadata swallowed positively observed source change", err)
+	}
+}
+
+func TestKeyboardObserveCancellationStartsNoLaterRead(t *testing.T) {
+	for _, phase := range []string{"before", "hello", "native"} {
+		t.Run(phase, func(t *testing.T) {
+			d := keyboardDevice()
+			f := keyboardReadTool(t, windowDump(appWindow, shownKeyboardWindow))
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			if phase == "before" {
+				cancel()
+			}
+			mutate := func(r *http.Request, _ int, _ any) {
+				if phase == "hello" && r.URL.Path == "/v1/hello" || phase == "native" && r.URL.Path == "/v1/observe" {
+					cancel()
+				}
+			}
+			_, err := New(f.tool, nativeKeyboardRegistry(t, d, nativeKeyboardCapture(d), f.log, mutate)).Observe(ctx, d)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatal("canceled observation did not preserve cancellation", err)
+			}
+			commands := ""
+			if raw, readErr := os.ReadFile(f.log); readErr == nil {
+				commands = string(raw)
+			}
+			wantNative, wantWM := 0, 0
+			if phase == "native" {
+				wantNative, wantWM = 1, 1
+			}
+			if strings.Count(commands, "/v1/observe") != wantNative || strings.Count(commands, "'hidumper'") != wantWM || strings.Count(commands, "/v1/hello") > 1 {
+				t.Fatal("cancellation started a subsequent capture or WM/identity probe", commands)
+			}
+		})
+	}
+}

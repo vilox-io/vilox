@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -143,6 +144,28 @@ func TestAndroidCarrierCannotRetireLocalLauncher(t *testing.T) {
 	}
 }
 
+func TestAndroidRebootClosesOnlyAbsentOldProcessWithoutForceStop(t *testing.T) {
+	for _, present := range []bool{false, true} {
+		t.Run(strconv.FormatBool(present), func(t *testing.T) {
+			r, resource, carrier := processPreparation()
+			r.BaseDevice.DebugTarget = carrier.DebugTarget
+			processes := "100 adbd\\n"
+			if present {
+				processes += "200 dev.vilox.mobile\\n"
+			}
+			tool, log := processTool(t, testSerial, nextBoot, processes, strings.Repeat("d", 64), false)
+			proof, err := New(tool, nil).ClosePreparationResource(context.Background(), r, resource)
+			if !present && (err != nil || !strings.HasPrefix(proof, "old-process-absent-after-boot:"+testBoot+":"+nextBoot)) || present && (err == nil || proof != "") {
+				t.Fatal("incorrect boot closure", proof, err)
+			}
+			raw, _ := os.ReadFile(log)
+			if strings.Contains(string(raw), "'force-stop'") || strings.Contains(string(raw), "'pm'") {
+				t.Fatal("old ownership mutated an installation or process in the new boot", string(raw))
+			}
+		})
+	}
+}
+
 func TestAndroidRequiresExplicitCarrierRatherThanInferringFromHardware(t *testing.T) {
 	r, resource, _ := processPreparation()
 	r.BaseDevice.DebugTarget = ""
@@ -154,14 +177,14 @@ func TestAndroidRequiresExplicitCarrierRatherThanInferringFromHardware(t *testin
 func TestAndroidDiscoveryCanonicalHardwareAcrossUSBAndTCP(t *testing.T) {
 	tool := androidFakeTool(t, "if [ \"$1\" = devices ]; then printf 'List of devices attached\\nusb-carrier device\\n192.0.2.22:5555 device\\n'; else printf '"+testSerial+"\\n'; fi\n")
 	devices, err := New(tool, nil).Discover(context.Background())
-	if err != nil || len(devices) != 2 {
-		t.Fatal(err, len(devices))
+	if err != nil || len(devices.Devices) != 2 {
+		t.Fatal(err, len(devices.Devices))
 	}
-	if devices[0].PlatformIdentityRef != "android:"+testSerial || devices[1].PlatformIdentityRef != devices[0].PlatformIdentityRef || devices[0].DebugTarget != "usb-carrier" || devices[1].DebugTarget != "192.0.2.22:5555" {
+	if devices.Devices[0].PlatformIdentityRef != "android:"+testSerial || devices.Devices[1].PlatformIdentityRef != devices.Devices[0].PlatformIdentityRef || devices.Devices[0].DebugTarget != "usb-carrier" || devices.Devices[1].DebugTarget != "192.0.2.22:5555" {
 		t.Fatal("carrier was used as hardware identity", devices)
 	}
 	tool = androidFakeTool(t, "if [ \"$1\" = devices ]; then printf 'List of devices attached\\nusb-carrier device\\n'; else printf 'unknown\\n'; fi\n")
-	if devices, err = New(tool, nil).Discover(context.Background()); err == nil || len(devices) != 0 {
+	if devices, err = New(tool, nil).Discover(context.Background()); err != nil || len(devices.Devices) != 0 || len(devices.Failures) != 1 {
 		t.Fatal("unconfirmed hardware got a carrier-derived identity")
 	}
 }

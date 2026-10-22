@@ -1,0 +1,23 @@
+[
+  {
+    "packagedPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/verification/native-repair-20261020/plugin-parallel-final-r14/plugin/runtime/templates/harmony/entry/src/main/ets/native/Journal.ets",
+    "packagedSha256": "6b5c6d53792489328daf833112468e30fa48f665f5064f628cc3a11d3502c725",
+    "currentSourcePath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/device/harmony/entry/src/main/ets/native/Journal.ets",
+    "currentSourceSha256": "6b5c6d53792489328daf833112468e30fa48f665f5064f628cc3a11d3502c725",
+    "equal": true
+  },
+  {
+    "packagedPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/verification/native-repair-20261020/plugin-parallel-final-r14/plugin/runtime/templates/harmony/entry/src/main/ets/native/NativeExecutor.ets",
+    "packagedSha256": "dfaab77ca4facd325cec70543718e30781eef2755073243b4593530dfa4e92cd",
+    "currentSourcePath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/device/harmony/entry/src/main/ets/native/NativeExecutor.ets",
+    "currentSourceSha256": "dfaab77ca4facd325cec70543718e30781eef2755073243b4593530dfa4e92cd",
+    "equal": true
+  },
+  {
+    "packagedPath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/verification/native-repair-20261020/plugin-parallel-final-r14/plugin/runtime/templates/harmony/entry/src/main/ets/native/NativeUiTest.ets",
+    "packagedSha256": "19e1135dc908dddde0da094b944ca8c167f891a405c2eadae877250a96a9bd13",
+    "currentSourcePath": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/device/harmony/entry/src/main/ets/native/NativeUiTest.ets",
+    "currentSourceSha256": "19e1135dc908dddde0da094b944ca8c167f891a405c2eadae877250a96a9bd13",
+    "equal": true
+  }
+]

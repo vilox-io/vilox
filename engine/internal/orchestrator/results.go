@@ -86,10 +86,6 @@ func (o *Orchestrator) details(ctx context.Context, workspace, runID string) (an
 	if e != nil {
 		return nil, e
 	}
-	closures, e := o.Store.List(ctx, "closure", workspace)
-	if e != nil {
-		return nil, e
-	}
 	for _, id := range run.AttemptIDs {
 		var attempt contracts.Attempt
 		if _, e = o.Store.Get(ctx, "attempt", id, &attempt); e != nil {
@@ -103,6 +99,10 @@ func (o *Orchestrator) details(ctx context.Context, workspace, runID string) (an
 				}
 			}
 			attempt.Cleanup = []contracts.ResourceClosure{}
+			closures, err := o.Store.ListOwned(ctx, "closure", workspace, id)
+			if err != nil {
+				return nil, err
+			}
 			for _, raw := range closures {
 				var closure contracts.ResourceClosure
 				if e = json.Unmarshal(raw, &closure); e != nil {

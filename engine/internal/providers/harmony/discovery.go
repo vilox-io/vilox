@@ -7,6 +7,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 var hardwareUDID = regexp.MustCompile(`(?m)^([A-Fa-f0-9]{64})\r?$`)
@@ -26,21 +27,76 @@ func (p *Provider) hardwareIdentity(ctx context.Context, d contracts.Device) (st
 
 // HDC connect keys and TCP endpoints identify a carrier, not hardware. The
 // canonical identity is shared by its USB and explicitly connected Wi-Fi aliases.
-func (p *Provider) Discover(ctx context.Context) ([]contracts.Device, error) {
-	devices, err := p.PlatformProvider.Discover(ctx)
+func (p *Provider) Discover(ctx context.Context) (providers.Discovery, error) {
+	type inventoryResult struct {
+		instances map[string]emulatorRuntime
+		failures  []providers.DiscoveryFailure
+		err       error
+	}
+	inventory := make(chan inventoryResult, 1)
+	go func() {
+		instances, failures, err := p.simulatorInventory(ctx)
+		inventory <- inventoryResult{instances, failures, err}
+	}()
+	report, local, err := p.hdcInventory(ctx)
+	runtimes := <-inventory
 	if err != nil {
-		return nil, err
+		return providers.Discovery{}, err
 	}
-	result := make([]contracts.Device, 0, len(devices))
-	for _, d := range devices {
-		udid, err := p.hardwareIdentity(ctx, d)
-		if err != nil {
-			return nil, err
+	report.CompletedKinds = []string{"physical", "unknown"}
+	if runtimes.err != nil {
+		report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: "simulator", Code: "HARMONY_SIMULATOR_INVENTORY_UNCONFIRMED"})
+	} else {
+		report.Failures = append(report.Failures, runtimes.failures...)
+		if len(runtimes.failures) == 0 {
+			report.CompletedKinds = append(report.CompletedKinds, "simulator")
 		}
-		d.PlatformIdentityRef = "harmony:" + udid
-		result = append(result, d)
 	}
-	return result, nil
+	identified := make([]contracts.Device, len(report.Devices))
+	failed := make([]bool, len(report.Devices))
+	var probes sync.WaitGroup
+	slots := make(chan struct{}, 8)
+	for index, d := range report.Devices {
+		if runtime, ok := runtimes.instances[d.DebugTarget]; ok && local[d.DebugTarget] {
+			d.Kind = "simulator"
+			if emulatorArchitecture.MatchString(runtime.Architecture) {
+				d.Architectures = []string{runtime.Architecture}
+			}
+		}
+		// Read independent targets concurrently under the caller's discovery
+		// deadline. One unresponsive carrier must not consume its neighbor's
+		// chance to establish a canonical identity.
+		identified[index] = d
+		probes.Add(1)
+		go func(index int, d contracts.Device) {
+			defer probes.Done()
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			case <-ctx.Done():
+				failed[index] = true
+				return
+			}
+			udid, err := p.hardwareIdentity(ctx, d)
+			if err != nil {
+				failed[index] = true
+				return
+			}
+			d.PlatformIdentityRef = "harmony:" + udid
+			identified[index] = d
+		}(index, d)
+	}
+	probes.Wait()
+	result := make([]contracts.Device, 0, len(identified))
+	for index, d := range identified {
+		if failed[index] {
+			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: "HARMONY_IDENTITY_UNCONFIRMED"})
+		} else {
+			result = append(result, d)
+		}
+	}
+	report.Devices = result
+	return report, nil
 }
 
 func (p *Provider) verifyPreparationIdentity(ctx context.Context, r contracts.PreparationRecord) error {

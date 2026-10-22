@@ -88,12 +88,10 @@ func BindingString(r contracts.PreparationRecord, key string) string {
 	return v
 }
 func BindingInt(r contracts.PreparationRecord, key string) int {
-	switch v := r.BindingProof[key].(type) {
-	case float64:
-		return int(v)
-	case int:
-		return v
+	value, ok := contracts.JSONInteger(r.BindingProof[key])
+	if !ok || int64(int(value)) != value {
+		return 0
 	}
-	return 0
+	return int(value)
 }
 func PreparationTime() string { return store.Now() }

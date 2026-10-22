@@ -1,0 +1,85 @@
+// Package webview owns App-bound debug protocol sessions, never device leases
+// or a second input journal. Authority.Input calls Execute only after admitting
+// and durably recording the exact command in its existing device lane.
+package webview
+
+import (
+	"context"
+	"dev.vilox/engine/internal/contracts"
+	"encoding/json"
+	"errors"
+)
+
+const MaxElements = 1000
+
+type Scope struct {
+	WorkspaceID string `json:"workspaceId"`
+	HoldID      string `json:"holdId"`
+	AttemptID   string `json:"attemptId,omitempty"`
+	OwnerID     string `json:"ownerId"`
+	OwnerScope  string `json:"ownerScope"`
+	App         string `json:"app"`
+	DebugPort   int    `json:"-"` // Engine's frozen App configuration, never Worker data.
+}
+
+type Target = contracts.WebTarget
+
+// Owner is a fresh OS process/socket identity. Equality must not be based only
+// on an App name, a reusable PID, or a URL supplied by the debug endpoint.
+type Owner struct {
+	App          string `json:"app"`
+	ProcessID    string `json:"processId"`
+	ProcessStart string `json:"processStart"`
+	Proof        string `json:"proof"`
+}
+
+type Root = contracts.WebRoot
+type Binding = contracts.WebBinding
+type BindRequest = contracts.WebBindRequest
+type SelectorStep = contracts.WebSelectorStep
+type Selector = contracts.WebSelector
+type Box = contracts.WebBox
+type Element = contracts.WebElement
+type Inspection = contracts.WebInspection
+type InspectRequest = contracts.WebInspectRequest
+type Action = contracts.WebAction
+
+// Page.Call sends at most once. Implementations return a DispatchError whose
+// Sent bit is conservative at the actual wire-send boundary. There is no retry.
+// The returned raw value is the protocol method's result (without its envelope).
+type Page interface {
+	Call(context.Context, string, map[string]any, bool) (json.RawMessage, error)
+	Close() error
+}
+
+type Browser interface {
+	Verify(context.Context) (Owner, error)
+	Targets(context.Context) ([]Target, error)
+	Attach(context.Context, string) (Page, error)
+	Close() error
+}
+
+// Resources writes the plan before an adapter creates a forwarding rule, and
+// records its exact closure. It does not grant device control.
+type Resources interface {
+	Prepare(context.Context, string, map[string]any) (string, error)
+	Closed(context.Context, string, string) error
+}
+
+type Adapter interface {
+	Open(context.Context, contracts.Device, string, Options, Resources) (Browser, error)
+}
+
+type Options struct{ DebugPort int }
+
+type DispatchError struct {
+	Sent bool
+	Code string
+}
+
+func (e *DispatchError) Error() string { return e.Code }
+
+func WasSent(err error) bool {
+	var dispatched *DispatchError
+	return errors.As(err, &dispatched) && dispatched.Sent
+}

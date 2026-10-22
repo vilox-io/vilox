@@ -1,2 +1,13 @@
-import{defineProject}from'@vilox/wright';
-export default defineProject({assets:['data/tiers.csv','flows/login.flow.yaml','mocks/search.mockset.yaml'],policy:{flaky:'strict'},run:{retry:{max:0}},mockScopes:{'search-empty':[{id:'search-all-empty',method:'POST',host:'grpc.biliapi.net',path:'/bilibili.polymer.app.search.v1.Search/SearchAll',action:'mock',status:200,grpc:true,headers:{'Content-Type':'application/grpc+proto'},bodyBase64:'AAAAAAA='}]}});
+import { defineConfig } from '@vilox/wright';
+
+export default defineConfig({
+  app: {
+    android: { id: 'dev.vilox.demo' },
+    ios: { id: 'dev.vilox.demo' },
+    harmony: { id: 'dev.vilox.demo', abilityName: 'EntryAbility', launchType: 'singleton', webviewPort: 9222 },
+  },
+  assets: ['data/tiers.csv', 'flows/login.flow.yaml', 'mocks/demo.mockset.yaml'],
+  network: { mockset: 'mocks/demo.mockset.yaml' },
+  policy: { flaky: 'strict' },
+  run: { retry: { max: 0 } },
+});

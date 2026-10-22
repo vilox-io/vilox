@@ -14,7 +14,7 @@ import (
 
 func snapshotManualFacts(t *testing.T, server *Server, principal authz.Principal, workspace string) (map[string]any, []contracts.Hold) {
 	t.Helper()
-	value, err := server.snapshot(context.Background(), principal, workspace)
+	value, err := server.snapshot(context.Background(), principal, workspace, "full")
 	if err != nil {
 		t.Fatal(err)
 	}

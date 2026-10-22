@@ -5,6 +5,7 @@ fn main() {
             "events_start",
             "events_stop",
             "engine_start",
+            "studio_pick",
         ]),
     ))
     .expect("Tauri application manifest");

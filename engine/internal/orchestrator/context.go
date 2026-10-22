@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -47,13 +48,20 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, source
 	if err != nil {
 		return ContextBundle{}, err
 	}
+	files, err := os.OpenRoot(root)
+	if err != nil {
+		return ContextBundle{}, err
+	}
+	defer files.Close()
 	paths := append([]string{}, sourceRefs...)
 	explicitSource := map[string]bool{}
+	attachmentRefs := map[string]bool{}
 	for _, ref := range sourceRefs {
 		if ref == "" {
 			return ContextBundle{}, errors.New("CONTEXT_SOURCE_REQUIRED")
 		}
 		explicitSource[ref] = true
+		attachmentRefs[ref] = true
 	}
 	defaultKnowledge := len(knowledgeRoots) == 0
 	if len(knowledgeRoots) == 0 {
@@ -116,8 +124,11 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, source
 	sort.Strings(paths)
 	seen := map[string]bool{}
 	bundle := ContextBundle{Documents: []ContextDocument{}}
-	total := 0
+	total, totalText := 0, 0
 	for _, declared := range paths {
+		if err := ctx.Err(); err != nil {
+			return ContextBundle{}, err
+		}
 		if declared == "" {
 			continue
 		}
@@ -139,12 +150,30 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, source
 			}
 			continue
 		}
+		if !info.Mode().IsRegular() {
+			return ContextBundle{}, fmt.Errorf("CONTEXT_SOURCE_MUST_BE_FILE: %s", declared)
+		}
 		if info.Size() > maxContextFileBytes {
 			return ContextBundle{}, fmt.Errorf("CONTEXT_SOURCE_TOO_LARGE: %s", declared)
 		}
-		content, err := os.ReadFile(path)
+		relative, err := filepath.Rel(root, path)
 		if err != nil {
 			return ContextBundle{}, err
+		}
+		file, err := files.Open(relative)
+		if err != nil {
+			return ContextBundle{}, err
+		}
+		content, readErr := io.ReadAll(io.LimitReader(file, maxContextFileBytes+1))
+		closeErr := file.Close()
+		if readErr != nil {
+			return ContextBundle{}, readErr
+		}
+		if closeErr != nil {
+			return ContextBundle{}, closeErr
+		}
+		if len(content) > maxContextFileBytes {
+			return ContextBundle{}, fmt.Errorf("CONTEXT_SOURCE_TOO_LARGE: %s", declared)
 		}
 		if len(content) == 0 {
 			if explicitSource[declared] {
@@ -152,7 +181,8 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, source
 			}
 			continue
 		}
-		if !contextTextPath(declared) {
+		attachment := attachmentRefs[declared] && contextAttachmentPath(declared)
+		if !contextTextPath(declared) && !attachment {
 			if explicitSource[declared] {
 				return ContextBundle{}, fmt.Errorf("CONTEXT_SOURCE_UNSUPPORTED: %s", declared)
 			}
@@ -163,7 +193,18 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, source
 			return ContextBundle{}, errors.New("CONTEXT_BUDGET_EXCEEDED")
 		}
 		digest := sha256.Sum256(content)
-		text := pc.RedactText(string(content))
+		text := string(content)
+		if attachment {
+			text, err = contextAttachmentText(ctx, declared, content)
+			if err != nil {
+				return ContextBundle{}, fmt.Errorf("%w: %s", err, declared)
+			}
+		}
+		text = pc.RedactText(text)
+		totalText += len(text)
+		if len(text) > maxContextFileBytes || totalText > maxContextBytes {
+			return ContextBundle{}, errors.New("CONTEXT_BUDGET_EXCEEDED")
+		}
 		bundle.Documents = append(bundle.Documents, ContextDocument{Path: filepath.ToSlash(declared), SHA256: hex.EncodeToString(digest[:]), Text: text})
 		if len(bundle.Documents) > maxContextFiles {
 			return ContextBundle{}, errors.New("CONTEXT_FILE_COUNT_EXCEEDED")

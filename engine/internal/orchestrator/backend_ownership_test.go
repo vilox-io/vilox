@@ -8,8 +8,8 @@ import (
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/providers/fake"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/testsupport/device"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -34,13 +34,16 @@ func TestUnknownBackendEffectRetainsVerdictWithoutRetainingRetiredDeviceControl(
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider, err := fake.New(t.TempDir())
+	provider, err := testdevice.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer provider.Close()
 	authority := authority.New(s, ev, priv, []providers.Provider{provider})
 	if _, err = authority.List(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = authority.ProbeControls(ctx); err != nil {
 		t.Fatal(err)
 	}
 	owner, err := authority.Acquire(ctx, "w", "fake-device", "run", "run")

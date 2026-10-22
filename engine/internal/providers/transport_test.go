@@ -2,8 +2,6 @@ package providers
 
 import (
 	"context"
-	"crypto/x509"
-	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,7 +13,7 @@ import (
 func TestFenceTransportIndependentOfBlockedInputAndReads(t *testing.T) {
 	block := make(chan struct{})
 	started := make(chan string, 3)
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/input" || r.URL.Path == "/v1/observe" {
 			started <- r.URL.Path
 			<-block
@@ -24,16 +22,7 @@ func TestFenceTransportIndependentOfBlockedInputAndReads(t *testing.T) {
 		w.Write([]byte(`{}`))
 	}))
 	defer server.Close()
-	certificate := server.TLS.Certificates[0]
-	var certPEM []byte
-	for _, der := range certificate.Certificate {
-		certPEM = append(certPEM, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
-	}
-	private, e := x509.MarshalPKCS8PrivateKey(certificate.PrivateKey)
-	if e != nil {
-		t.Fatal(e)
-	}
-	agent, e := NewAgent(server.URL, certPEM, certPEM, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}), "")
+	agent, e := NewAgent(server.URL)
 	if e != nil {
 		t.Fatal(e)
 	}

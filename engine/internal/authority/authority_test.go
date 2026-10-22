@@ -6,22 +6,23 @@ import (
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/providers/fake"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/testsupport/device"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
 
-func setup(t *testing.T) (*Authority, *fake.Provider, contracts.Hold) {
+func setup(t *testing.T) (*Authority, *testdevice.Provider, contracts.Hold) {
 	t.Helper()
 	s, e := store.Open(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { s.Close() })
-	p, e := fake.New(t.TempDir())
+	p, e := testdevice.New(t.TempDir())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -31,11 +32,14 @@ func setup(t *testing.T) (*Authority, *fake.Provider, contracts.Hold) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e := s.Put(context.Background(), "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"fake": "dev.vilox.fixture"}, Policy: map[string]any{"secretRefs": []string{}}, Privacy: map[string]any{}}); e != nil {
+	if e := s.Put(context.Background(), "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{"secretRefs": []string{}}, Privacy: map[string]any{}}); e != nil {
 		t.Fatal(e)
 	}
 	a := New(s, ev, priv, []providers.Provider{p})
 	if _, e = a.List(context.Background(), true); e != nil {
+		t.Fatal(e)
+	}
+	if e = a.ProbeControls(context.Background()); e != nil {
 		t.Fatal(e)
 	}
 	h, e := a.Acquire(context.Background(), "w", "fake-device", "owner", "manual")
@@ -45,13 +49,16 @@ func setup(t *testing.T) (*Authority, *fake.Provider, contracts.Hold) {
 	return a, p, h
 }
 func TestUnknownInputFencesAndAttestationCannotUnlock(t *testing.T) {
-	a, _, h := setup(t)
+	a, p, h := setup(t)
+	if err := p.SetInputFault("uncertain", "disconnect"); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 	obs, e := a.Observe(ctx, "w", h.HoldID)
 	if e != nil {
 		t.Fatal(e)
 	}
-	i, e := a.Input(ctx, "w", h.HoldID, "", "uncertain", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}, "fault": "disconnect"}, obs.ObsID)
+	i, e := a.Input(ctx, "w", h.HoldID, "", "uncertain", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, obs.ObsID)
 	var typed *Error
 	if !errors.As(e, &typed) || typed.Code != "INPUT_UNCERTAIN" || i.StudioState != "dispatching" {
 		t.Fatal(i, e)
@@ -61,7 +68,7 @@ func TestUnknownInputFencesAndAttestationCannotUnlock(t *testing.T) {
 	if _, e = a.Attest(ctx, "w", h.DeviceID, "person", "saw screen", []string{"observed"}); e != nil {
 		t.Fatal(e)
 	}
-	if _, err := a.Input(ctx, "w", h.HoldID, "", "uncertain", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}, "fault": "disconnect"}, obs.ObsID); !errors.As(err, &typed) || typed.Code != "INPUT_UNCERTAIN" {
+	if _, err := a.Input(ctx, "w", h.HoldID, "", "uncertain", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, obs.ObsID); !errors.As(err, &typed) || typed.Code != "INPUT_UNCERTAIN" {
 		t.Fatal("original ID query lost the uncertainty result", err)
 	}
 	d, _ = a.Device(ctx, h.DeviceID)
@@ -75,10 +82,10 @@ func TestUnknownInputFencesAndAttestationCannotUnlock(t *testing.T) {
 	if e = a.Release(ctx, "w", h.HoldID); e == nil {
 		t.Fatal("unsettled owner released")
 	}
-	if e = a.Stop(ctx, "w", h.DeviceID); e != nil {
+	if _, e = a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, h.DeviceID)); e != nil {
 		t.Fatal(e)
 	}
-	if e = a.Reconcile(ctx, "w", h.DeviceID); e == nil {
+	if e = a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, h.DeviceID)); e == nil {
 		t.Fatal("in-flight journal incorrectly cleared")
 	}
 }
@@ -104,23 +111,53 @@ func TestNativeDedupAndPayloadConflict(t *testing.T) {
 		t.Fatal("second owner admitted")
 	}
 }
+
+type heldInputResponse struct {
+	providers.Provider
+	entered, expired, release chan struct{}
+}
+
+func (p *heldInputResponse) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+	// The native journal records a real terminal receipt, but its response is
+	// withheld after the caller's deadline. Control must still fence independently.
+	if _, err := p.Provider.Input(context.WithoutCancel(ctx), d, c); err != nil {
+		return contracts.Receipt{}, err
+	}
+	close(p.entered)
+	<-ctx.Done()
+	close(p.expired)
+	<-p.release
+	return contracts.Receipt{}, ctx.Err()
+}
+
 func TestFenceLaneDoesNotWaitForNativeAndLateEvidenceIsAppendOnly(t *testing.T) {
-	a, _, h := setup(t)
+	a, p, h := setup(t)
+	response := &heldInputResponse{Provider: p, entered: make(chan struct{}), expired: make(chan struct{}), release: make(chan struct{})}
+	a.providers["android"] = response
 	ctx := context.Background()
 	a.SetSettleTimeoutForTest(25 * time.Millisecond)
-	done := make(chan contracts.NativeInput)
+	done := make(chan contracts.NativeInput, 1)
+	finished := make(chan struct{})
+	var release sync.Once
 	go func() {
-		i, _ := a.Input(ctx, "w", h.HoldID, "", "slow", "launch", map[string]any{"app": "dev.vilox.fixture", "delayMs": float64(150)}, "")
+		defer close(finished)
+		i, _ := a.Input(ctx, "w", h.HoldID, "", "slow", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
 		done <- i
 	}()
-	time.Sleep(10 * time.Millisecond)
-	start := time.Now()
-	if e := a.Stop(ctx, "w", h.DeviceID); e != nil {
-		t.Fatal(e)
+	defer func() { release.Do(func() { close(response.release) }); <-finished }()
+	select {
+	case <-response.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("native input did not enter")
 	}
-	if time.Since(start) > 100*time.Millisecond {
-		t.Fatal("fence queued behind native")
+	<-response.expired
+	stopCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, e := a.Stop(stopCtx, "w", capturedRecoveryDevice(t, a, stopCtx, h.DeviceID)); e != nil {
+		t.Fatal("fence could not complete while input response remained blocked", e)
 	}
+	// Release after proving Stop completed; no wall-clock comparison with DB I/O.
+	release.Do(func() { close(response.release) })
 	input := <-done
 	if input.Settlement != "unknown_maybe_dispatched" {
 		t.Fatal(input)
@@ -129,8 +166,7 @@ func TestFenceLaneDoesNotWaitForNativeAndLateEvidenceIsAppendOnly(t *testing.T) 
 	if e := a.Store.Put(ctx, "sealed_history", "a", "w", input); e != nil {
 		t.Fatal(e)
 	}
-	time.Sleep(170 * time.Millisecond)
-	if e := a.Reconcile(ctx, "w", h.DeviceID); e != nil {
+	if e := a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, h.DeviceID)); e != nil {
 		t.Fatal(e)
 	}
 	var saved contracts.NativeInput
@@ -189,7 +225,7 @@ func TestFailedFenceWritePoisonsAdmission(t *testing.T) {
 	a, p, h := setup(t)
 	ctx := context.Background()
 	a.Store.DB.Exec("PRAGMA query_only=ON")
-	if e := a.Stop(ctx, "w", h.DeviceID); e == nil {
+	if _, e := a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, h.DeviceID)); e == nil {
 		t.Fatal("fence write failure ignored")
 	}
 	a.Store.DB.Exec("PRAGMA query_only=OFF")

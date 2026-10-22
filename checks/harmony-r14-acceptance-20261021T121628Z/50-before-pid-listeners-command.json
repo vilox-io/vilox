@@ -1,0 +1,15 @@
+{
+  "argv": [
+    "/usr/sbin/lsof",
+    "-nP",
+    "-a",
+    "-p",
+    "6887",
+    "-iTCP",
+    "-sTCP:LISTEN",
+    "-FpnT"
+  ],
+  "exitCode": 1,
+  "readOnly": true,
+  "at": "2026-10-21T12:24:18.068383+00:00"
+}

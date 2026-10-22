@@ -7,10 +7,19 @@ import (
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
-func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, index int) contracts.Attempt {
+// WebView transports retain the run as their authority owner, while their
+// lifetime and closure receipts belong to exactly one attempt on one device.
+func attemptCleanupResource(r contracts.Run, a contracts.Attempt, resource contracts.ResourceClosure) bool {
+	return resource.OwnerID == a.AttemptID ||
+		strings.HasPrefix(resource.Kind, "webview_") && resource.OwnerScope == "run" &&
+			resource.OwnerID == r.RunID && resource.DeviceID == a.DeviceID && resource.Metadata["attemptId"] == a.AttemptID
+}
+
+func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, networkSession string, index int) contracts.Attempt {
 	obs, definitionErr := obligations(t)
 	a := contracts.Attempt{AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: t.TestID, DeviceID: d.DeviceID, Index: int64(index), HoldID: h.HoldID, EpochAtStart: h.Epoch, Lifecycle: "running", Checks: []contracts.CheckResult{}, Obligations: obs, Inputs: []contracts.NativeInput{}, Cleanup: []contracts.ResourceClosure{}, EvidenceRefs: []string{}, EvidenceComplete: true, StartedAt: store.Now(), DefinitionHash: def.DefinitionHash, WorkerHash: def.Runtime.BootstrapHash}
 	for _, v := range obs {
@@ -35,12 +44,15 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 	if ctx.Err() != nil {
 		a.Lifecycle = "cancelled"
 	}
-	if a.Lifecycle == "running" && (o.Net.Configured(d.DeviceID) || requiresNetwork(t)) {
+	if a.Lifecycle == "running" && (requiresNetwork(t) || t.Options.Network.Scope != "") && networkSession == "" {
+		a.Lifecycle = "prepare_failed"
+	}
+	if a.Lifecycle == "running" && networkSession != "" {
 		rules, err := networkRules(ctx, def, t)
 		if err != nil {
 			a.Lifecycle = "prepare_failed"
 		} else {
-			binding, activateErr := o.Net.Activate(ctx, d.DeviceID, r.RunID, "run", a.AttemptID, rules)
+			binding, activateErr := o.Net.ActivateRun(ctx, r.WorkspaceID, d.DeviceID, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.Epoch}, rules)
 			if activateErr != nil {
 				a.Lifecycle = "prepare_failed"
 			} else {
@@ -61,16 +73,22 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 				a.Lifecycle = "definition_mismatch"
 			} else {
 				result, executeErr := o.Workers.ExecuteAttempt(ctx, def, t.TestID, a.AttemptID, token, timeout)
+				failures, failureErr := authorFailures(result)
+				a.AuthorFailures = failures
 				switch {
 				case ctx.Err() != nil:
 					a.Lifecycle = "cancelled"
 				case errors.Is(executeErr, workersup.ErrWorkerTimedOut):
 					a.Lifecycle = "timed_out"
+				case failureErr != nil:
+					a.Lifecycle = "author_error"
 				case executeErr != nil:
 					a.Lifecycle = "author_error"
 					if executeErr.Error() == "DEFINITION_MISMATCH" || executeErr.Error() == "DEFINITION_RUNTIME_MISMATCH" || result != nil && result["error"] == "DEFINITION_MISMATCH" {
 						a.Lifecycle = "definition_mismatch"
 					}
+				case len(failures) > 0:
+					a.Lifecycle = "author_error"
 				default:
 					a.Lifecycle = "completed"
 				}
@@ -80,11 +98,39 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 	return o.finishAttempt(r, def, t, d, h, a)
 }
 
+func authorFailures(result map[string]any) ([]contracts.AuthorFailure, error) {
+	if result == nil || result["failures"] == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(result["failures"])
+	if err != nil {
+		return nil, errors.New("AUTHOR_FAILURES_INVALID")
+	}
+	var entries []json.RawMessage
+	if err := contracts.DecodeJSON(raw, &entries); err != nil || len(entries) > 1024 {
+		return nil, errors.New("AUTHOR_FAILURES_INVALID")
+	}
+	for _, entry := range entries {
+		if err := contracts.Validate("AuthorFailure", entry); err != nil {
+			return nil, errors.New("AUTHOR_FAILURES_INVALID")
+		}
+	}
+	var failures []contracts.AuthorFailure
+	if err := contracts.DecodeJSON(raw, &failures); err != nil {
+		return nil, errors.New("AUTHOR_FAILURES_INVALID")
+	}
+	return failures, nil
+}
+
 func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, a contracts.Attempt) contracts.Attempt {
+	defer o.clearAgentModel(a.AttemptID)
 	// The durable source record remains critical until credentials and all
 	// already-accepted handlers are closed. Read that receipt with the facts below.
 	if err := o.retireAttemptOperations(context.Background(), r.WorkspaceID, a); err != nil && o.Store.DispatchError() != nil {
 		return failedAttempt(a, "attempt_producer_closure_not_durable")
+	}
+	if err := o.Net.CloseAttempt(context.Background(), r.WorkspaceID, a.DeviceID, r.RunID, a.AttemptID); err != nil {
+		a.EvidenceComplete = false
 	}
 	var recorded contracts.Attempt
 	revision, readErr := o.Store.Get(context.Background(), "attempt", a.AttemptID, &recorded)
@@ -95,9 +141,10 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 		return recorded
 	}
 	a.Checks = recorded.Checks
+	a.Attachments = recorded.Attachments
 	a.EvidenceRefs = recorded.EvidenceRefs
 	a.EvidenceComplete = a.EvidenceComplete && recorded.EvidenceComplete
-	resources, err := o.Store.List(context.Background(), "closure", r.WorkspaceID)
+	resources, err := o.Store.ListOwned(context.Background(), "closure", r.WorkspaceID, a.AttemptID, r.RunID)
 	if err != nil {
 		a.EvidenceComplete = false
 	} else {
@@ -107,7 +154,7 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 				a.EvidenceComplete = false
 				continue
 			}
-			if resource.OwnerID == a.AttemptID {
+			if attemptCleanupResource(r, a, resource) {
 				a.Cleanup = append(a.Cleanup, resource)
 			}
 		}
@@ -115,7 +162,7 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 	if mode := t.Options.Reset[d.Platform]; mode != "" && a.Lifecycle != "cancelled" && a.Lifecycle != "prepare_failed" && o.Store.DispatchError() == nil {
 		resetCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		inputID := store.ID("reset")
-		input, resetErr := o.Authority.Input(resetCtx, r.WorkspaceID, h.HoldID, a.AttemptID, inputID, "reset", map[string]any{"mode": mode, "artifact": resetArtifact(o, def, d.Platform), "app": frozenApp(def, d.Platform)}, "")
+		input, resetErr := o.Authority.Input(resetCtx, r.WorkspaceID, h.HoldID, a.AttemptID, inputID, "reset", map[string]any{"mode": mode, "artifact": resetArtifact(o, def, d), "app": frozenApp(def, d.Platform)}, "")
 		cancel()
 		if resetErr == nil && input.Settlement == "settled_ok" {
 			a.ResetReceipt = input.InputID

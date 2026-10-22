@@ -22,12 +22,14 @@ func savedFlow(t *testing.T, n *Netplane, workspace string) contracts.Flow {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rows) > 0 {
+		for _, row := range rows {
 			var flow contracts.Flow
-			if err = json.Unmarshal(rows[len(rows)-1], &flow); err != nil {
+			if err = json.Unmarshal(row, &flow); err != nil {
 				t.Fatal(err)
 			}
-			return flow
+			if flow.Lifecycle != "open" {
+				return flow
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("proxy did not persist its terminal capture")

@@ -8,8 +8,6 @@ import (
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -32,7 +30,15 @@ func TestSealingMissingRequiredEvidenceRecordsGapAndRetainsOriginalAttempt(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.Remove(filepath.Join(db.Root, "objects", item.Hash[:2], item.Hash)); err != nil {
+	// Simulate an externally damaged database in this isolated fixture. The
+	// production writer's FK prevents deleting a referenced object normally.
+	if _, err = db.DB.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.DB.ExecContext(ctx, "DELETE FROM evidence_objects WHERE hash=?", item.Hash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.DB.ExecContext(ctx, "PRAGMA foreign_keys=ON"); err != nil {
 		t.Fatal(err)
 	}
 	attempt := contracts.Attempt{AttemptID: "a", RunID: "r", TestID: "t", DeviceID: "device", Lifecycle: "completed", SealedAt: store.Now(), EvidenceComplete: true, Verdict: contracts.Verdict{Headline: "pass", ExitCode: 0}, Checks: []contracts.CheckResult{{ObligationID: "visible", Required: true, Source: "ui", Method: "deterministic", Status: "pass", EvidenceRefs: []string{item.EvidenceID}}}}
@@ -40,11 +46,11 @@ func TestSealingMissingRequiredEvidenceRecordsGapAndRetainsOriginalAttempt(t *te
 	if err = db.Put(ctx, "attempt", "a", "w", attempt); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "t"}}}, map[string]string{"device": "fake"})
+	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "t"}}}, map[string]contracts.Device{"device": {Platform: "android", Kind: "unknown"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.Batch(ctx, []store.Doc{{Kind: "run_plan", ID: run.RunID, Workspace: "w", Value: plan}, {Kind: "run_native_scope", ID: run.RunID, Workspace: "w", Value: emptyNativeScope(run)}, {Kind: "device", ID: "device", Value: contracts.Device{DeviceID: "device", Platform: "fake"}}}, "fixture.plan", run.RunID, nil); err != nil {
+	if err = db.Batch(ctx, []store.Doc{{Kind: "run_plan", ID: run.RunID, Workspace: "w", Value: plan}, {Kind: "run_native_scope", ID: run.RunID, Workspace: "w", Value: emptyNativeScope(run)}, {Kind: "device", ID: "device", Value: contracts.Device{DeviceID: "device", Platform: "android"}}}, "fixture.plan", run.RunID, nil); err != nil {
 		t.Fatal(err)
 	}
 	o := &Orchestrator{Store: db, Evidence: ev, Privacy: priv, Authority: authority.New(db, ev, priv, nil)}

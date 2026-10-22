@@ -1,0 +1,323 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { call } from "../bridge";
+import type { Flow, JSONPatchOperation, NetworkRule, NetworkStreamChunk, NetworkStreamPage } from "../generated/protocol";
+import { editGRPCMockTerminal, JSON_PATCH_OPERATIONS, makeJSONPatchOperation, parseNetworkRules } from "../network-rules";
+import type { FlowEvidence } from "../network-flow-mock";
+import { flowLifecycleLabel, protoDecodeParams, savedBytePreview, savedEvidenceBytes, savedFlowBodies, savedWebSocketFrames, savedStreamBytes, readCommittedStreamPage, savedMetadataPreview, savedMetadataValuePreview, savedStreamEncoding, createSavedByteDownload, type SavedFlowBody, type SavedFlowMetadata } from "../network-inspection";
+
+function SavedDownload({ bytes, name, label = "全部已保存字节" }: { bytes: Uint8Array; name: string; label?: string }) {
+  const [download, setDownload] = useState<{ bytes: Uint8Array; url: string } | null>(null);
+  const [owner] = useState(createSavedByteDownload);
+  useEffect(() => {
+    setDownload(null);
+    return owner.clear;
+  }, [bytes, owner]);
+  function prepare() {
+    const url = owner.prepare(bytes);
+    setDownload({ bytes, url });
+  }
+  return download?.bytes === bytes ? <a href={download.url} download={name}>下载{label}（{bytes.byteLength} bytes）</a>
+    : <button onClick={prepare}>准备下载{label}（{bytes.byteLength} bytes）</button>;
+}
+
+function MetadataFieldPreview({ label, value }: { label: string; value: unknown }) {
+  const [open, setOpen] = useState(false);
+  const preview = useMemo(() => open ? savedMetadataValuePreview(value) : null, [open, value]);
+  return <details onToggle={event => setOpen(event.currentTarget.open)}><summary>{label}（有界预览）</summary>
+    {preview && <><p className="muted">{preview.truncated ? "预览已截断，不代表完整字段；完整值保留在元数据下载中。" : "此字段的已存值。"}</p><pre>{preview.text}</pre></>}
+  </details>;
+}
+
+export function SavedMetadataInspector({ metadata }: { metadata: SavedFlowMetadata }) {
+  const { flow, bytes } = metadata;
+  const [open, setOpen] = useState(false);
+  const preview = useMemo(() => open ? savedMetadataPreview(bytes) : null, [open, bytes]);
+  return <section aria-label="完整已存元数据与有界预览">
+    <p className="muted">完整已存元数据已读取。页面只按需显示有界预览；下载保留全部 {bytes.byteLength} 个已存字节，不重新序列化。原始交换与正文仍通过各自证据读取。</p>
+    <SavedDownload bytes={bytes} name={`${flow.flowId}-saved-metadata.json`} label="完整已存元数据" />
+    <MetadataFieldPreview label="请求头" value={flow.requestHeaders ?? {}} />
+    <MetadataFieldPreview label="响应头" value={flow.responseHeaders ?? {}} />
+    {flow.forwardedRequestHeaders && <MetadataFieldPreview label="转发请求头" value={flow.forwardedRequestHeaders} />}
+    {flow.deliveredResponseHeaders && <MetadataFieldPreview label="交付响应头" value={flow.deliveredResponseHeaders} />}
+    {flow.requestTrailers && <MetadataFieldPreview label="请求 trailers" value={flow.requestTrailers} />}
+    {flow.responseTrailers && <MetadataFieldPreview label="响应 trailers" value={flow.responseTrailers} />}
+    <details onToggle={event => setOpen(event.currentTarget.open)}><summary>元数据 JSON（前 16 KiB 预览）</summary>
+      {preview && <><p className="muted">{preview.truncated ? "只显示已存 JSON 的前 16 KiB，可能在字段中间结束；完整内容请下载。" : "全部已存 JSON 均在此预览内。"}</p><pre>{preview.text}</pre></>}
+    </details>
+  </section>;
+}
+function SavedBody({ flow, workspace, body, payload }: {
+  flow: Flow; workspace: string; body: SavedFlowBody; payload: FlowEvidence;
+}) {
+  const decoded = useMemo(() => {
+    try {
+      const bytes = savedEvidenceBytes(payload, workspace, body);
+      return { bytes, preview: savedBytePreview(bytes), error: "" };
+    } catch (error) {
+      return { bytes: null, preview: null, error: error instanceof Error ? error.message : "证据读取失败" };
+    }
+  }, [payload, workspace, body.reference, body.kind]);
+  const partial = !!(flow.lifecycle !== "closed" || flow.incomplete || flow.truncated || payload.item.truncated);
+  let websocket: ReturnType<typeof savedWebSocketFrames> | null = null;
+  let websocketError = "";
+  if (body.kind === "websocket_frames" && decoded.bytes) {
+    try { websocket = savedWebSocketFrames(decoded.bytes); }
+    catch (error) { websocketError = error instanceof Error ? error.message : "帧记录读取失败"; }
+  }
+  return <details open>
+    <summary>{body.label} · 已保存内容{partial ? "（流量不完整）" : ""}</summary>
+    {decoded.error && <p className="warning-text" role="alert">{decoded.error}</p>}
+    {decoded.bytes && decoded.preview && <>
+      {partial && <p className="warning-text">此流量有截断或未完成；预览和下载仅包含已保存内容，不代表完整请求、响应或消息序列。</p>}
+      <SavedDownload bytes={decoded.bytes} name={`${flow.flowId}-${body.kind}${partial ? ".partial" : ""}.bin`} />
+      {websocketError && <p className="warning-text" role="alert">{websocketError}</p>}
+      {websocket ? <>
+        <p>{websocket.frames.length} 个已保存帧{websocket.truncated ? " · 帧记录已截断" : ""}；按原方向展示，不合并为完整消息。下方预览前 100 帧，下载包含全部已保存帧。</p>
+        {websocket.frames.slice(0, 100).map((frame, index) => {
+          let preview: string;
+          try { preview = savedBytePreview(Uint8Array.from(atob(frame.payloadBase64), (char) => char.charCodeAt(0))).text; }
+          catch { preview = "此帧的已保存 payload 无法读取。"; }
+          return <details key={index}><summary>{frame.direction === "request" ? "请求" : "响应"} #{frame.seq} · opcode {frame.opcode} · FIN {Number(frame.fin)} · RSV {Number(frame.rsv1)}{Number(frame.rsv2)}{Number(frame.rsv3)}{frame.rsv1 ? " · 扩展编码载荷" : ""}</summary><pre>{preview}</pre></details>;
+        })}
+      </> : <pre>{decoded.preview.text}</pre>}
+    </>}
+  </details>;
+}
+export function StreamInspector({ flow, workspace, online, snapshotId = "" }: { flow: Flow; workspace: string; online: boolean; snapshotId?: string }) {
+  const [page, setPage] = useState<NetworkStreamPage | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [selected, setSelected] = useState<{ chunk: NetworkStreamChunk; payload: FlowEvidence } | null>(null);
+  const owner = useRef(0);
+  const reading = useRef(0);
+  const loadRequest = useRef(0);
+  useEffect(() => {
+    owner.current++; reading.current++; loadRequest.current++; setPage(null); setSelected(null); setError(""); setBusy(false);
+    return () => { owner.current++; reading.current++; };
+  }, [workspace, flow.flowId, online, snapshotId]);
+  async function load(more = false) {
+    if (!online || busy) return;
+    const version = owner.current;
+    const request = ++loadRequest.current;
+    const current = () => version === owner.current && request === loadRequest.current;
+    setBusy(true); setError("");
+    try {
+      const value = await readCommittedStreamPage(flow, workspace, more ? page?.nextCursor ?? "" : "", current, call, snapshotId);
+      if (value && current()) setPage(previous => ({ ...value, chunks: more && previous ? [...previous.chunks, ...value.chunks] : value.chunks }));
+    } catch (error) { if (current()) setError(error instanceof Error ? error.message : "数据批次读取失败"); }
+    finally { if (current()) setBusy(false); }
+  }
+  async function readChunk(chunk: NetworkStreamChunk) {
+    const version = owner.current;
+    const request = ++reading.current;
+    setSelected(null); setError("");
+    try {
+      const payload = await call<FlowEvidence>("evidence.read", workspace, { evidenceId: chunk.evidenceId, raw: true });
+      if (version === owner.current && request === reading.current) {
+        await savedStreamBytes(payload, workspace, flow, chunk);
+        if (version !== owner.current || request !== reading.current) return;
+        setSelected({ chunk, payload });
+      }
+    } catch (error) { if (version === owner.current && request === reading.current) setError(error instanceof Error ? error.message : "数据批次证据读取失败"); }
+  }
+  return <details open><summary>{snapshotId ? "快照中已提交的数据批次" : "实时已提交的数据批次"}</summary>
+    <p className="muted">{snapshotId ? "只列出此快照冻结成员实际引用的已提交数据，不混入后续实时数据。" : "连接未关闭时也能读取已落盘的数据。"}HTTP / SSE / gRPC 显示原始字节片段；WebSocket 保留每帧方向、编码标记和分片，不合并为完整消息，不据此自动生成 Mock 或解码完整 Protobuf。列表分页固定本次已提交范围，刷新取得后续批次。</p>
+    <button disabled={!online || busy} onClick={() => void load()}>刷新已提交数据</button>
+    {page?.nextCursor && <button disabled={!online || busy} onClick={() => void load(true)}>加载更多数据批次</button>}
+    {error && <p role="alert" className="warning-text">{error}</p>}
+    {page && <p role="status">{page.chunks.length} 个已加载批次 · {page.lifecycle}{page.truncated ? " · 存在捕获缺口／截断" : ""}</p>}
+    {page?.chunks.map(chunk => <button key={chunk.chunkId} disabled={!online} onClick={() => void readChunk(chunk)}>
+      #{chunk.sequence} · {chunk.direction === "request" ? "请求" : "响应"} · {chunk.kind === "websocket" ? `帧 ${chunk.firstFrame}–${chunk.lastFrame}` : `字节偏移 ${chunk.offset}`} · {chunk.size} bytes · {savedStreamEncoding(flow, chunk.direction)}
+    </button>)}
+    {online && selected?.chunk.flowId === flow.flowId && <SavedBody flow={flow} workspace={workspace} body={{ reference: selected.chunk.evidenceId, kind: selected.chunk.kind === "websocket" ? "websocket_frames" : "network_stream_body", label: `数据批次 #${selected.chunk.sequence}（片段）` }} payload={selected.payload} />}
+  </details>;
+}
+export function FlowEvidenceInspector({ flow, workspace, online, payloads, loading, read, snapshotId = "" }: {
+  flow: Flow; workspace: string; online: boolean; payloads: Record<string, FlowEvidence>;
+  loading: string | null; read: (reference: string) => Promise<void>; snapshotId?: string;
+}) {
+  return <section aria-label="保存的流量内容">
+    <p className="muted" role="status">流量状态：{flowLifecycleLabel(flow)}{flow.lifecycle === "open" ? "。可读取下方已经提交的数据批次；完整正文等待传输结束后封存。" : ""}</p>
+    {(flow.incomplete || flow.truncated) && <p className="warning-text" role="status">{flow.incomplete ? "流量尚未完整结束。" : ""}{flow.truncated ? "流量证据已截断。" : ""}完整长度和哈希见流量元数据，不能将已保存片段作为完整消息。</p>}
+    <StreamInspector flow={flow} workspace={workspace} online={online} snapshotId={snapshotId} />
+    {savedFlowBodies(flow).map((body) => <div key={body.reference}>
+      <button disabled={!online || loading === body.reference} onClick={() => void read(body.reference)}>
+        {loading === body.reference ? "正在读取…" : `读取${body.label}`}
+      </button>
+      {payloads[body.reference] && <SavedBody flow={flow} workspace={workspace} body={body} payload={payloads[body.reference]} />}
+    </div>)}
+  </section>;
+}
+
+export function JSONPatchEditor({ flow, online, add }: {
+  flow: Flow; online: boolean; add: (direction: "request" | "response", patches: readonly JSONPatchOperation[]) => Promise<void>;
+}) {
+  const [direction, setDirection] = useState<"request" | "response">("response");
+  const [op, setOp] = useState<JSONPatchOperation["op"]>("replace");
+  const [path, setPath] = useState("");
+  const [from, setFrom] = useState("");
+  const [value, setValue] = useState("");
+  const [patches, setPatches] = useState<JSONPatchOperation[]>([]);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const unsupported = !!(flow.grpc || flow.websocketFrameCount || flow.status === 101);
+  return <details>
+    <summary>JSON 请求／响应字段编辑</summary>
+    {unsupported ? <p className="muted">此入口只处理 HTTP JSON，不将 gRPC 或 WebSocket 消息按 JSON 字段改写。</p> : <>
+      <p className="muted">操作按列表顺序写入同一条规则。写入时读取此 Flow 的原始请求地址确定 method／host／path／query；这里只生成草稿，不自动保存或应用。</p>
+      <label>修改方向<select value={direction} disabled={busy} onChange={(event) => { setDirection(event.target.value as "request" | "response"); setError(""); }}>
+        <option value="request">发送给服务端的请求</option><option value="response">交付给设备的响应</option>
+      </select></label>
+      <form onSubmit={(event) => {
+        event.preventDefault(); if (busy) return; setError("");
+        try { const patch = makeJSONPatchOperation(op, path, from, value); setPatches((previous) => [...previous, patch]); }
+        catch (error) { setError(error instanceof Error ? error.message : "字段操作无效"); }
+      }}>
+        <label>RFC 6902 操作<select value={op} onChange={(event) => { setOp(event.target.value as JSONPatchOperation["op"]); setError(""); }}>
+          {JSON_PATCH_OPERATIONS.map((name) => <option value={name} key={name}>{name}</option>)}
+        </select></label>
+        <label>path（JSON Pointer；留空表示整个文档）<input value={path} maxLength={4096} placeholder="/data/items/0/title" onChange={(event) => { setPath(event.target.value); setError(""); }} /></label>
+        {(op === "move" || op === "copy") && <label>from（JSON Pointer；留空表示整个文档）<input value={from} maxLength={4096} placeholder="/data/oldField" onChange={(event) => { setFrom(event.target.value); setError(""); }} /></label>}
+        {(op === "add" || op === "replace" || op === "test") && <label>value（JSON；字符串需双引号）<textarea value={value} placeholder='"新标题"' onChange={(event) => { setValue(event.target.value); setError(""); }} /></label>}
+        <button type="submit" disabled={busy}>添加字段操作</button>
+      </form>
+      {!!patches.length && <ol aria-label="按顺序执行的 JSON patch 草稿">
+        {patches.map((patch, index) => <li key={index}><code>{JSON.stringify(patch)}</code><button type="button" disabled={busy} onClick={() => setPatches((previous) => previous.filter((_, candidate) => candidate !== index))}>删除第 {index + 1} 项</button></li>)}
+      </ol>}
+      <button type="button" className="primary" disabled={!online || busy || !patches.length || flow.lifecycle !== "closed" || !!flow.incomplete || !!flow.truncated} onClick={() => {
+        setError(""); setBusy(true);
+        void add(direction, patches).catch((error) => { if (mounted.current) setError(error instanceof Error ? error.message : "无法生成 JSON patch 草稿"); })
+          .finally(() => { if (mounted.current) setBusy(false); });
+      }}>{busy ? "正在读取原始请求…" : "写入规则草稿（不应用）"}</button>
+      {(flow.incomplete || flow.truncated) && <p className="warning-text">此 Flow 未完成或有截断，不能据此自动生成精确规则。</p>}
+      {flow.lifecycle !== "closed" && <p className="muted">此 Flow 尚未成为已结束的完整记录；现在只能准备字段操作，不能从片段生成规则。</p>}
+    </>}
+    {error && <p className="warning-text" role="alert">{error}</p>}
+  </details>;
+}
+
+export function ProtoInspector({ flow, workspace, online }: { flow: Flow; workspace: string; online: boolean }) {
+  const choices = savedFlowBodies(flow).filter((body) => body.direction);
+  const preferred = choices.find((body) => body.direction === "response" && body.decoded) ??
+    choices.find((body) => body.direction === "response") ?? choices[0];
+  const [chosenEvidenceId, setEvidenceId] = useState(preferred?.reference ?? "");
+  const evidenceId = choices.some((body) => body.reference === chosenEvidenceId) ? chosenEvidenceId : preferred?.reference ?? "";
+  const [sources, setSources] = useState("{}");
+  const [roots, setRoots] = useState("");
+  const [messageType, setMessageType] = useState("");
+  const [encoding, setEncoding] = useState("identity");
+  const [framed, setFramed] = useState(!!flow.grpc);
+  const [result, setResult] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const generation = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; generation.current++; };
+  }, []);
+  function changed() { generation.current++; setResult(""); setError(""); setNotice(""); }
+  return <details>
+    <summary>Protobuf / gRPC 消息解析</summary>
+    <p className="muted">使用你明确提供的 .proto 源码和消息类型解析已保存消息；不推测 descriptor，不修改流量或 Mock 规则。</p>
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      if (busy) return;
+      const version = ++generation.current;
+      setBusy(true); setError(""); setResult(""); setNotice("");
+      void (async () => {
+        try {
+          const params = protoDecodeParams(flow, evidenceId, sources, roots, messageType, encoding, framed);
+          const value = await call<{ json: string; evidenceId: string; messageType: string }>("network.decodeProto", workspace, params);
+          if (!mounted.current || generation.current !== version) return;
+          if (value.evidenceId !== evidenceId || value.messageType !== params.messageType || typeof value.json !== "string")
+            throw new Error("解析结果与选择的消息体或类型不一致。");
+          setResult(value.json);
+        } catch (error) {
+          if (mounted.current && generation.current === version) setError(error instanceof Error ? error.message : "消息解析失败");
+        } finally { if (mounted.current) setBusy(false); }
+      })();
+    }}>
+      <label>已保存消息体<select value={evidenceId} onChange={(event) => { changed(); setEvidenceId(event.target.value); }}>
+        {choices.map((body) => <option key={body.reference} value={body.reference}>{body.label}</option>)}
+      </select></label>
+      <label>完整消息类型<input value={messageType} placeholder="package.SearchResponse" required onChange={(event) => { changed(); setMessageType(event.target.value); }} /></label>
+      <label>导入 .proto 文件（导入路径可在下方调整）<input type="file" accept=".proto" multiple onChange={(event) => {
+        const files = Array.from(event.target.files ?? []);
+        if (!files.length) return;
+        const version = ++generation.current;
+        setError(""); setResult(""); setNotice("");
+        void Promise.all(files.map(async (file) => [file.webkitRelativePath || file.name, await file.text()] as const)).then((entries) => {
+          if (!mounted.current || generation.current !== version) return;
+          if (new Set(entries.map(([name]) => name)).size !== entries.length) throw new Error("导入文件名重复，请在源码 JSON 中明确各自的导入路径。");
+          setSources(JSON.stringify(Object.fromEntries(entries), null, 2));
+          setRoots(entries.map(([name]) => name).join("\n"));
+        }).catch((error) => { if (mounted.current && generation.current === version) setError(error instanceof Error ? error.message : "文件导入失败"); });
+      }} /></label>
+      <label>.proto 源码 JSON（路径 → 完整源码）<textarea className="code-editor" value={sources} spellCheck={false} onChange={(event) => { changed(); setSources(event.target.value); }} /></label>
+      <label>入口 .proto 路径（每行一个）<textarea value={roots} onChange={(event) => { changed(); setRoots(event.target.value); }} /></label>
+      <label className="check-label"><input type="checkbox" checked={framed} onChange={(event) => { changed(); setFramed(event.target.checked); if (!event.target.checked) setEncoding("identity"); }} />消息体包含 gRPC 5 字节帧头（仅 unary）</label>
+      <label>消息压缩（以实际 grpc-encoding 为准）<select value={encoding} disabled={!framed} onChange={(event) => { changed(); setEncoding(event.target.value); }}><option value="identity">identity</option><option value="gzip">gzip</option></select></label>
+      <button disabled={!online || busy || !choices.length || flow.lifecycle !== "closed" || !!flow.truncated || !!flow.incomplete}>{busy ? "正在解析…" : "按 descriptor 解析消息"}</button>
+    </form>
+    {error && <p className="warning-text" role="alert">{error}</p>}
+    {result && <>
+      <label>解析结果 JSON<textarea readOnly className="code-editor" rows={14} value={result} /></label>
+      <button onClick={() => { void navigator.clipboard.writeText(result).then(() => setNotice("解析结果已复制。")).catch((error) => setError(error instanceof Error ? error.message : "复制失败")); }}>复制 JSON</button>
+    </>}
+    {notice && <p role="status">{notice}</p>}
+  </details>;
+}
+
+export function GRPCMockTerminalEditor({ source, disabled, change }: {
+  source: string; disabled: boolean; change: (value: string) => void;
+}) {
+  const rules = useMemo(() => {
+    try { return (parseNetworkRules(source) as NetworkRule[]).filter((rule) => rule && rule.grpc === true && rule.action === "mock" && typeof rule.id === "string"); }
+    catch { return []; }
+  }, [source]);
+  const [chosen, setChosen] = useState("");
+  const id = rules.some((rule) => rule.id === chosen) ? chosen : rules[0]?.id ?? "";
+  const [status, setStatus] = useState("");
+  const [message, setMessage] = useState("");
+  const [metadata, setMetadata] = useState("{}");
+  const [trailersOnly, setTrailersOnly] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const rule = rules.find((item) => item.id === id);
+    setStatus(rule?.trailers?.["grpc-status"]?.[0] ?? "");
+    setMessage(rule?.trailers?.["grpc-message"]?.[0] ?? "");
+    setMetadata(JSON.stringify(Object.fromEntries(Object.entries(rule?.trailers ?? {}).filter(([name]) => name !== "grpc-status" && name !== "grpc-message")), null, 2));
+    setTrailersOnly(rule?.grpcTrailersOnly === true);
+    setError("");
+  }, [source, id, rules]);
+  return <details>
+    <summary>gRPC Mock 终端状态与 metadata</summary>
+    <p className="muted">初始 HTTP headers、Protobuf 消息正文、终端 trailers 分别保存。这里修改终端字段并写回同一份规则草稿；审查后才会应用。Protobuf 消息可在规则中的 descriptor／body／typed patch 字段编辑。</p>
+    {!rules.length ? <p className="muted">先从完整 gRPC Flow 生成 Mock，或在 JSON 草稿中声明 gRPC Mock 规则。</p> : <form onSubmit={(event) => {
+      event.preventDefault(); setError("");
+      try { change(editGRPCMockTerminal(source, id, status, message, metadata, trailersOnly)); }
+      catch (error) { setError(error instanceof Error ? error.message : "无法修改终端 metadata"); }
+    }}>
+      <fieldset disabled={disabled}>
+        <legend>终端 metadata（不写入初始 headers）</legend>
+        <label>gRPC Mock 规则<select value={id} onChange={(event) => setChosen(event.target.value)}>
+          {rules.map((rule, index) => <option key={`${index}:${rule.id}`} value={rule.id}>{rule.id}</option>)}
+        </select></label>
+        <label>grpc-status<select value={status} onChange={(event) => setStatus(event.target.value)} required>
+          <option value="" disabled>请选择显式状态</option>
+          {Array.from({ length: 17 }, (_, index) => <option key={index} value={String(index)}>{index}{index === 0 ? " · OK" : " · 错误"}</option>)}
+        </select></label>
+        <label>grpc-message（原始百分号编码，不自动二次编码）<input value={message} placeholder="permission%20denied" onChange={(event) => setMessage(event.target.value)} /></label>
+        <label>自定义终端 metadata（JSON；重复值使用数组，-bin 使用 Base64）<textarea aria-label="gRPC 自定义终端 metadata" value={metadata} onChange={(event) => setMetadata(event.target.value)} /></label>
+        <label className="check-label"><input type="checkbox" checked={trailersOnly} onChange={(event) => setTrailersOnly(event.target.checked)} />
+          仅结束 metadata（trailers-only，非零错误；写入时清空消息正文与 descriptor）</label>
+        <button type="submit">写入终端字段草稿（不应用）</button>
+      </fieldset>
+    </form>}
+    {error && <p className="warning-text" role="alert">{error}</p>}
+  </details>;
+}

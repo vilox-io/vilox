@@ -8,8 +8,8 @@ import (
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/providers/fake"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/testsupport/device"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -63,7 +63,7 @@ func boundaryOrchestrator(t *testing.T) (*Orchestrator, *boundaryKeys, contracts
 	if err = keys.Set("secret/token", []byte(boundarySecret)); err != nil {
 		t.Fatal(err)
 	}
-	w := contracts.Workspace{WorkspaceID: "w", Root: t.TempDir(), Apps: map[string]string{"fake": "dev.vilox.fixture"}, Policy: map[string]any{"secretRefs": []any{"keychain:vilox/token"}}, Privacy: map[string]any{"sensitiveHeaders": []string{"X-Private-Account"}}}
+	w := contracts.Workspace{WorkspaceID: "w", Root: t.TempDir(), Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{"secretRefs": []any{"keychain:vilox/token"}}, Privacy: map[string]any{"sensitiveHeaders": []string{"X-Private-Account"}}}
 	if err = s.Put(context.Background(), "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}
@@ -129,14 +129,14 @@ func TestBackendHostCheckComparesOriginalOnceWhileWorkerNeverReceivesRaw(t *test
 	if err != nil || check.Status != "pass" || requests.Load() != 1 || len(check.EvidenceRefs) != 2 {
 		t.Fatal("host compared a masked placeholder or replayed the exchange", check.Status, requests.Load(), err)
 	}
-	public, _, err := o.Evidence.Read(ctx, check.EvidenceRefs[0], "w", "viewer", false)
+	public, _, err := evidenceRead(t, o.Evidence, ctx, check.EvidenceRefs[0], "w", "viewer", false)
 	if err != nil || bytes.Contains(public, []byte(boundarySecret)) {
 		t.Fatal("public check evidence exposed original values", err)
 	}
-	if _, _, err = o.Evidence.Read(ctx, check.EvidenceRefs[1], "w", "viewer", false); err == nil {
+	if _, _, err = evidenceRead(t, o.Evidence, ctx, check.EvidenceRefs[1], "w", "viewer", false); err == nil {
 		t.Fatal("encrypted original evidence was available without raw scope")
 	}
-	raw, metadata, err := o.Evidence.Read(ctx, check.EvidenceRefs[1], "w", "approved-test", true)
+	raw, metadata, err := evidenceRead(t, o.Evidence, ctx, check.EvidenceRefs[1], "w", "approved-test", true)
 	if err != nil || !metadata.Encrypted || !metadata.Sensitive || !bytes.Contains(raw, []byte(boundarySecret)) {
 		t.Fatal("host check did not retain encrypted original evidence", err)
 	}
@@ -343,13 +343,16 @@ func TestMaskedTextChecksAreUnverifiedButUnrelatedPublicIDRemainsVerifiable(t *t
 	if err := o.Store.Put(ctx, "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}
-	p, err := fake.New(t.TempDir())
+	p, err := testdevice.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p.Close()
 	o.Authority = authority.New(o.Store, o.Evidence, o.Privacy, []providers.Provider{p})
 	if _, err = o.Authority.List(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if err = o.Authority.ProbeControls(ctx); err != nil {
 		t.Fatal(err)
 	}
 	hold, err := o.Authority.Acquire(ctx, "w", "fake-device", "test-desktop", "manual")

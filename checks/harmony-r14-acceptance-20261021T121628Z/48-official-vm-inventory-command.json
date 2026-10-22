@@ -1,0 +1,10 @@
+{
+  "argv": [
+    "/Applications/DevEco-Studio.app/Contents/tools/emulator/emulator",
+    "-list",
+    "-details"
+  ],
+  "exitCode": 0,
+  "readOnly": true,
+  "at": "2026-10-21T12:24:17.985963+00:00"
+}

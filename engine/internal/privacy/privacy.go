@@ -148,8 +148,13 @@ func Mask(raw []byte, before, after []Rect) ([]byte, string, error) {
 	if e != nil {
 		return raw, "mask_unreliable", e
 	}
-	dst := image.NewRGBA(img.Bounds())
-	draw.Draw(dst, img.Bounds(), img, img.Bounds().Min, draw.Src)
+	var encoded image.Image = img
+	var dst *image.RGBA
+	if len(before) > 0 {
+		dst = image.NewRGBA(img.Bounds())
+		draw.Draw(dst, img.Bounds(), img, img.Bounds().Min, draw.Src)
+		encoded = dst
+	}
 	for _, r := range before {
 		if r.X0 < 0 || r.Y0 < 0 || r.X1 < r.X0 || r.Y1 < r.Y0 || r.X1 > img.Bounds().Max.X || r.Y1 > img.Bounds().Max.Y {
 			return raw, "mask_unreliable", fmt.Errorf("invalid mask bounds")
@@ -157,7 +162,10 @@ func Mask(raw []byte, before, after []Rect) ([]byte, string, error) {
 		draw.Draw(dst, image.Rect(r.X0, r.Y0, r.X1, r.Y1), image.NewUniform(color.Black), image.Point{}, draw.Src)
 	}
 	var out bytes.Buffer
-	e = png.Encode(&out, dst)
+	// Captures are latency-sensitive and remain lossless. Decoding and
+	// re-encoding also keeps untrusted source metadata out of evidence.
+	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
+	e = encoder.Encode(&out, encoded)
 	return out.Bytes(), "masked", e
 }
 

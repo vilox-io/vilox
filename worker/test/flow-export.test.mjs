@@ -1,4 +1,5 @@
 import test from "node:test";
+import { fixtureResolve } from "./engine-resolve-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, symlink, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -38,14 +39,20 @@ async function freeze(root, parameters) {
 async function execute(root, snapshot) {
   const socket = join(root, "op.sock");
   const calls = [];
+  let captureSeq = 0, latestCapture;
   const server = http.createServer((request, response) => {
     let body = "";
     request.on("data", (b) => body += b);
-    request.on("end", () => {
+    request.on("end", async () => {
       const call = JSON.parse(body);
       calls.push(call.params);
       response.setHeader("content-type", "application/json");
-      response.end(JSON.stringify({ result: { settlement: "settled_ok", status: "pass" } }));
+      const result = call.params.operation === "resolve" ? await fixtureResolve(latestCapture)(call.params.params) : ["wait", "observe"].includes(call.params.operation) ? {
+        obsId: `flow-observation-${++captureSeq}`, treeStructure: "hierarchical", captureSeq: String(captureSeq), deviceId:"device", appContext:"example.app", epoch:"epoch", providerInstance:"provider", studioInstanceId:"studio", origin: { holdId: "hold", connectionHash: "a".repeat(64) }, privacyFingerprint: "b".repeat(64), inputStateHash:"state", afterSettled:true, viewport: { physicalSize: [400, 800] },
+        tree: ["username", "password"].map(id => ({ nodeId: `node-${id}`, id, text: "", sensitive: id === "password", visible: true, enabled: true, bounds: [0, 100, 300, 150] })),
+      } : { settlement: "settled_ok", status: "pass" };
+      if (result.obsId) latestCapture = result;
+      response.end(JSON.stringify({ result }));
     });
   });
   await new Promise((resolve) => server.listen(socket, resolve));
@@ -85,10 +92,12 @@ test("UI Flow export is self-contained in a clean project and executes the same 
     await writeFile(join(root, "exported.vilox.ts"), "throw new Error('changed author cwd must not execute');");
     const expected = await execute(root, original);
     assert.deepEqual(await execute(root, generated), expected);
-    assert.deepEqual(expected.map((call) => call.operation), ["launch", "wait", "type", "wait", "type", "check.ui"]);
-    assert.equal(expected[2].params.text, values.username);
-    assert.deepEqual(expected[4].params.text, { $secret: "keychain:vilox/flow-test" });
-    assert.equal(expected[5].params.expected, values.expected);
+    assert.deepEqual(expected.map((call) => call.operation), ["launch", "observe", "resolve", "observe", "resolve", "type", "observe", "resolve", "observe", "resolve", "type", "check.ui"]);
+    assert.equal(expected[5].params.text, values.username);
+    assert.equal(expected[5].params.replace, true);
+    assert.equal(expected[5].params.observationId, "flow-observation-2");
+    assert.deepEqual(expected[10].params.text, { $secret: "keychain:vilox/flow-test" });
+    assert.equal(expected[11].params.expected, values.expected);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

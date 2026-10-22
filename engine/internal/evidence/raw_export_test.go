@@ -2,10 +2,12 @@ package evidence
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
+	"errors"
 	"io"
 	"testing"
 	"time"
@@ -40,28 +42,29 @@ func rawExportFixture(t *testing.T) (*Store, map[string]any, []contracts.Evidenc
 func TestRawExportExactObjectsSingleUseAndAudit(t *testing.T) {
 	ev, report, items := rawExportFixture(t)
 	ctx := context.Background()
-	if _, err := ev.Export(ctx, "w", "run", "actor", "full", report, ""); err == nil {
+	if _, err := ev.ExportDownload(ctx, "w", "run", "actor", "full", report, ""); err == nil {
 		t.Fatal("batch raw export without confirmation")
 	}
 	plan, err := ev.PlanRawExport(ctx, "w", "run", "actor", []string{items[0].EvidenceID}, report)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ev.Export(ctx, "w", "run", "another-actor", "full", report, plan.PlanID); err == nil {
+	if _, err = ev.ExportDownload(ctx, "w", "run", "another-actor", "full", report, plan.PlanID); err == nil {
 		t.Fatal("another actor consumed confirmation")
 	}
-	if _, err = ev.Export(ctx, "w", "another-run", "actor", "full", report, plan.PlanID); err == nil {
+	if _, err = ev.ExportDownload(ctx, "w", "another-run", "actor", "full", report, plan.PlanID); err == nil {
 		t.Fatal("another run consumed confirmation")
 	}
-	path, err := ev.Export(ctx, "w", "run", "actor", "full", report, plan.PlanID)
+	download, err := ev.ExportDownload(ctx, "w", "run", "actor", "full", report, plan.PlanID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	archive, err := zip.OpenReader(path)
+	data := archiveBytesTest(t, ev, ctx, "w", "actor", download)
+	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer archive.Close()
+	t.Cleanup(func() { _ = ev.CloseArchive(ctx, "w", "actor", download.ArchiveID) })
 	found := false
 	for _, file := range archive.File {
 		if file.Name == "evidence/"+items[1].EvidenceID {
@@ -83,7 +86,7 @@ func TestRawExportExactObjectsSingleUseAndAudit(t *testing.T) {
 	if !found {
 		t.Fatal("approved object missing")
 	}
-	if _, err = ev.Export(ctx, "w", "run", "actor", "full", report, plan.PlanID); err == nil {
+	if _, err = ev.ExportDownload(ctx, "w", "run", "actor", "full", report, plan.PlanID); err == nil {
 		t.Fatal("one-time confirmation reused")
 	}
 	var stored RawExportPlan
@@ -110,10 +113,10 @@ func TestRawExportPlanRejectsScopeObjectChangePolicyAndExpiry(t *testing.T) {
 			if mode == "workspace" {
 				item := items[0]
 				item.WorkspaceID = "other"
-				if err := ev.DB.Put(ctx, "evidence", item.EvidenceID, "other", item); err != nil {
-					t.Fatal(err)
+				if err := ev.DB.Put(ctx, "evidence", item.EvidenceID, "other", item); !errors.Is(err, store.ErrConflict) {
+					t.Fatal("evidence identity moved across workspace", err)
 				}
-				if _, err := ev.PlanRawExport(ctx, "w", "run", "actor", []string{item.EvidenceID}, report); err == nil {
+				if _, err := ev.PlanRawExport(ctx, "other", "run", "actor", []string{item.EvidenceID}, report); err == nil {
 					t.Fatal("cross-workspace object accepted")
 				}
 				return
@@ -125,7 +128,8 @@ func TestRawExportPlanRejectsScopeObjectChangePolicyAndExpiry(t *testing.T) {
 			switch mode {
 			case "changed-object":
 				item := items[0]
-				item.Hash = privacy.Hash([]byte("different"))
+				item.Hash = items[1].Hash
+				item.Size = items[1].Size
 				err = ev.DB.Put(ctx, "evidence", item.EvidenceID, "w", item)
 			case "policy":
 				var w contracts.Workspace
@@ -141,7 +145,7 @@ func TestRawExportPlanRejectsScopeObjectChangePolicyAndExpiry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = ev.Export(ctx, "w", "run", "actor", "full", report, plan.PlanID); err == nil {
+			if _, err = ev.ExportDownload(ctx, "w", "run", "actor", "full", report, plan.PlanID); err == nil {
 				t.Fatal("invalid confirmation accepted")
 			}
 		})

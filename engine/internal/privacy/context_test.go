@@ -12,7 +12,7 @@ import (
 )
 
 func workspacePolicy(id string) contracts.Workspace {
-	return contracts.Workspace{WorkspaceID: id, Apps: map[string]string{"fake": "dev.vilox.fixture"}, Policy: map[string]any{"modelEgress": "masked-only"}, Privacy: map[string]any{}}
+	return contracts.Workspace{WorkspaceID: id, Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{"modelEgress": "masked-only"}, Privacy: map[string]any{}}
 }
 
 func TestWorkspaceContextLoadsCurrentRefsWithoutSecretWarmup(t *testing.T) {
@@ -116,7 +116,7 @@ func TestKnownSecretInNonSecureNodeMasksItsPixelsAndTree(t *testing.T) {
 	var encoded bytes.Buffer
 	_ = png.Encode(&encoded, img)
 	nodes := []contracts.UINode{{NodeID: "1", ID: "ordinary-label", Text: "visible-known-token-4791", Bounds: []int64{2, 2, 10, 10}, Children: []contracts.UINode{}}}
-	capture, err := pc.MaskCapture(nodes, nodes, encoded.Bytes(), true, "fake", "dev.vilox.fixture", "1")
+	capture, err := pc.MaskCapture(nodes, nodes, encoded.Bytes(), true, "android", "dev.vilox.fixture", "1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestKnownSecretInNonSecureNodeMasksItsPixelsAndTree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blocked, err := restricted.MaskCapture(nodes, nodes, encoded.Bytes(), true, "fake", "dev.vilox.fixture", "2")
+	blocked, err := restricted.MaskCapture(nodes, nodes, encoded.Bytes(), true, "android", "dev.vilox.fixture", "2")
 	if err != nil || blocked.ModelAllowed() {
 		t.Fatal("masked text hid forbidden source selector", err)
 	}
@@ -187,9 +187,20 @@ func TestNumericOTPRedactsBusinessDataWithoutCorruptingTypedIdentities(t *testin
 		t.Fatal("untrusted ID-looking field bypassed privacy")
 	}
 	obs := contracts.Observation{ObsID: "obs_123456", Epoch: "123456", CaptureSeq: "123456", Tree: []contracts.UINode{{NodeID: "123456:0", ID: "field123456", Text: "123456", Bounds: []int64{1, 1, 2, 2}}}}
+	obs.InputStateHash = strings.Repeat("123456ab", 8)
+	obs.PrivacyFingerprint = strings.Repeat("ab123456", 8)
+	obs.Origin = contracts.ObservationOrigin{HoldID: "hold_123456", ConnectionHash: strings.Repeat("123456ab", 8)}
 	redacted := pc.RedactValue(obs).(map[string]any)
-	if redacted["epoch"] != "123456" || redacted["captureSeq"] != "123456" {
+	if redacted["epoch"] != "123456" || redacted["captureSeq"] != "123456" || redacted["inputStateHash"] != obs.InputStateHash || redacted["privacyFingerprint"] != obs.PrivacyFingerprint {
 		t.Fatal("typed capture identity was changed")
+	}
+	origin := redacted["origin"].(map[string]any)
+	if origin["holdId"] != obs.Origin.HoldID || origin["connectionHash"] != obs.Origin.ConnectionHash {
+		t.Fatal("typed capture source was changed", origin)
+	}
+	businessOrigin := pc.RedactValue(map[string]any{"origin": map[string]any{"holdId": "hold_123456", "connectionHash": obs.Origin.ConnectionHash}}).(map[string]any)["origin"].(map[string]any)
+	if businessOrigin["holdId"] != "hold_[redacted]" || businessOrigin["connectionHash"] == obs.Origin.ConnectionHash {
+		t.Fatal("untyped business origin gained a control exemption", businessOrigin)
 	}
 	node := redacted["tree"].([]any)[0].(map[string]any)
 	if node["nodeId"] != "123456:0" || node["id"] != "field[redacted]" || node["text"] != "[masked]" {
@@ -197,5 +208,33 @@ func TestNumericOTPRedactsBusinessDataWithoutCorruptingTypedIdentities(t *testin
 	}
 	if bytes.Contains(pc.Redact([]byte(`{"otp":123456.0,"value":1.23456e5}`)), []byte("123456")) {
 		t.Fatal("numeric JSON representation escaped")
+	}
+}
+
+func TestNumericSecretsCannotChangeObservationControlGeometry(t *testing.T) {
+	keys := NewMemoryKeys()
+	_ = keys.Set("secret/otp", []byte("1"))
+	w := workspacePolicy("w")
+	w.Policy["secretRefs"] = []string{"keychain:vilox/otp"}
+	pc, err := New(keys).ForWorkspace(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewport := map[string]any{"orientation": "portrait", "physicalSize": []int{100, 200}, "logicalSize": []int{100, 200}, "transform": []int{1, 0, 0, 1, 0, 0}, "extra": "private1"}
+	value := pc.RedactValue(contracts.Observation{Viewport: viewport}).(map[string]any)["viewport"].(map[string]any)
+	for _, name := range []string{"physicalSize", "logicalSize", "transform"} {
+		before, _ := json.Marshal(viewport[name])
+		after, _ := json.Marshal(value[name])
+		if !bytes.Equal(before, after) {
+			t.Fatal("typed control geometry was corrupted", name, string(after))
+		}
+	}
+	if value["extra"] != "private[redacted]" {
+		t.Fatal("arbitrary viewport extension bypassed redaction")
+	}
+	business := pc.RedactValue(map[string]any{"viewport": map[string]any{"transform": []int{1, 0, 0, 1, 0, 0}}})
+	raw, _ := json.Marshal(business)
+	if !bytes.Contains(raw, []byte("[redacted]")) {
+		t.Fatal("business map acquired a control-geometry exemption")
 	}
 }

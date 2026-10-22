@@ -1,76 +1,225 @@
 package dev.vilox.mobile
 
 import android.app.UiAutomation
+import android.graphics.BitmapFactory
 import android.graphics.Rect
+import android.graphics.Region
+import android.graphics.RegionIterator
+import android.os.Build
+import android.os.SystemClock
 import android.util.Base64
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.TimeoutException
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Empty/offscreen accessibility rectangles have no actionable screen area. */
+internal object CaptureBounds {
+    data class Region(val left: Int, val top: Int, val right: Int, val bottom: Int, val visible: Boolean)
+
+    fun clip(left: Int, top: Int, right: Int, bottom: Int, width: Int, height: Int, nativeVisible: Boolean): Region {
+        require(width > 0 && height > 0)
+        val l = left.coerceIn(0, width)
+        val t = top.coerceIn(0, height)
+        // An inverted platform/provider rectangle is empty; sorting its edges
+        // would manufacture a hit region that the native tree never reported.
+        if (right < left || bottom < top) return Region(l, t, l, t, false)
+        val r = right.coerceIn(0, width)
+        val b = bottom.coerceIn(0, height)
+        return Region(l, t, r, b, nativeVisible && r > l && b > t)
+    }
+}
+
 class NativeCapture(private val ui: UiAutomation, private val journal: Journal) {
     private val seq = AtomicLong()
-    private data class Frame(val app: String, val epoch: String, val width: Int, val height: Int, val nodes: JSONArray)
+    private val eventGeneration = AtomicLong()
+    init { ui.setOnAccessibilityEventListener { eventGeneration.incrementAndGet() } }
+    private data class Frame(val app: String, val epoch: String, val width: Int, val height: Int, val windowId: Int,
+                             val windows: List<CaptureWindow>, val nodes: JSONArray,
+                             val targets: Map<String, AccessibilityNodeInfo>, val png: ByteArray)
+    private data class Snapshot(val fingerprint: CaptureFingerprint, val nodes: JSONArray,
+                                val targets: Map<String, AccessibilityNodeInfo>)
     private val frames = linkedMapOf<String, Frame>()
+    private var frameBytes = 0L
     private fun bounds(node: AccessibilityNodeInfo) = Rect().also { node.getBoundsInScreen(it) }
     private class Budget(var nodes: Int = 0)
 
     private fun tree(node: AccessibilityNodeInfo?, width: Int, height: Int, capture: String,
-                     path: String = "0", budget: Budget = Budget()): JSONArray {
+                     path: String = "0", budget: Budget = Budget(), targets: MutableMap<String, AccessibilityNodeInfo>? = null,
+                     fresh: Boolean = false, clip: Boolean = true, deadline: Long = Long.MAX_VALUE): JSONArray {
         val result = JSONArray()
         if (node == null) return result
         budget.nodes++
+        targets?.put("$capture:$path", node)
         require(budget.nodes <= 10000 && path.count { it == '/' } < 64) { "capture tree exceeds budget" }
+        if (fresh && SystemClock.uptimeMillis() >= deadline) throw StableCapture.Unavailable()
+        if (fresh && !node.refresh()) throw StableCapture.Changed()
         val box = bounds(node)
+        val clipped = if (clip) CaptureBounds.clip(box.left, box.top, box.right, box.bottom, width, height, node.isVisibleToUser)
+            else CaptureBounds.Region(box.left, box.top, box.right, box.bottom, node.isVisibleToUser)
         val children = JSONArray()
         for (index in 0 until node.childCount) {
-            val found = tree(node.getChild(index), width, height, capture, "$path/$index", budget)
+            val child = node.getChild(index)
+            if (fresh && child == null) throw StableCapture.Changed()
+            val found = tree(child, width, height, capture, "$path/$index", budget, targets, fresh, clip, deadline)
             for (child in 0 until found.length()) children.put(found.get(child))
         }
-        result.put(JSONObject().put("nodeId", "$capture:$path").put("id", node.viewIdResourceName ?: "")
-            .put("text", if (node.isPassword) "" else node.text?.toString() ?: "")
+        result.put(JSONObject().put("nodeId", "$capture:$path").put("id", node.viewIdResourceName ?: node.contentDescription?.toString() ?: "")
+            .put("text", if (node.isPassword) "" else TextEdit.exposedValue(node.text?.toString(), node.isEditable, node.isShowingHintText))
             .put("class", node.className?.toString() ?: "").put("package", node.packageName?.toString() ?: "")
-            .put("bounds", JSONArray(listOf(box.left.coerceIn(0, width), box.top.coerceIn(0, height),
-                box.right.coerceIn(0, width), box.bottom.coerceIn(0, height))))
+            .put("bounds", JSONArray(listOf(clipped.left, clipped.top, clipped.right, clipped.bottom)))
             .put("sensitive", node.isPassword).put("enabled", node.isEnabled).put("clickable", node.isClickable)
+            .put("visible", clipped.visible)
+            .put("focused", node.isFocused)
+            .put("label", NativeSemantics.label(node.contentDescription?.toString(), node.text?.toString(), node.isEditable, node.isPassword, node.isShowingHintText))
+            .put("placeholder", node.hintText?.toString() ?: "")
+            .put("hint", node.hintText?.toString() ?: "")
+            .put("scrollable", node.isScrollable).put("selected", node.isSelected).put("editable", node.isEditable)
             .put("children", children))
+        if (node.isCheckable) result.getJSONObject(0).put("checked", node.isChecked)
+        NativeSemantics.role(node.className?.toString() ?: "", node.isEditable)?.let { result.getJSONObject(0).put("role", it) }
         return result
     }
 
-    fun observe(): JSONObject {
-        val epoch = journal.epoch()
-        val root = ui.rootInActiveWindow
-        val app = root?.packageName?.toString() ?: "unknown"
-        val image = ui.takeScreenshot() ?: error("screenshot unavailable")
-        val capture = seq.incrementAndGet().toString()
+    @Suppress("DEPRECATION")
+    private fun releaseTargets(targets: Map<String, AccessibilityNodeInfo>) {
+        val distinct = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AccessibilityNodeInfo, Boolean>())
+        targets.values.forEach { if (distinct.add(it)) it.recycle() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun windows(): List<CaptureWindow> {
+        val nativeWindows = ui.windows
         try {
+            require(nativeWindows.size <= 128) { "capture window budget exceeded" }
+            return nativeWindows.map { window ->
+                val box = Rect().also { window.getBoundsInScreen(it) }
+                val parent = window.parent
+                val parentId = try { parent?.id } finally { parent?.recycle() }
+                val childIds = (0 until window.childCount).map {
+                    val child = window.getChild(it) ?: throw StableCapture.Changed()
+                    try { child.id } finally { child.recycle() }
+                }
+                val region = mutableListOf<TouchRect>()
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val nativeRegion = Region().also { window.getRegionInScreen(it) }
+                    val iterator = RegionIterator(nativeRegion)
+                    val rectangle = Rect()
+                    while (iterator.next(rectangle)) {
+                        require(region.size < 1024) { "capture window region budget exceeded" }
+                        region.add(TouchRect(rectangle.left, rectangle.top, rectangle.right, rectangle.bottom))
+                    }
+                } else if (!box.isEmpty) {
+                    // A bounding rectangle safely over-blocks another window. It cannot
+                    // prove that this window's own touch region has no holes.
+                    region.add(TouchRect(box.left, box.top, box.right, box.bottom))
+                }
+                CaptureWindow(window.id, window.type, window.layer, parentId, childIds,
+                    listOf(box.left, box.top, box.right, box.bottom), window.isActive, window.isFocused,
+                    window.isAccessibilityFocused, window.title?.toString(),
+                    if (Build.VERSION.SDK_INT >= 30) window.displayId else 0, region.toList(), Build.VERSION.SDK_INT >= 30)
+            }.sortedWith(compareBy<CaptureWindow> { it.layer }.thenBy { it.id })
+        } finally { nativeWindows.forEach { it.recycle() } }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun snapshot(capture: String, remaining: Long): Snapshot {
+        val deadline = SystemClock.uptimeMillis() + remaining
+        val generation = eventGeneration.get()
+        val epoch = journal.epoch()
+        // Framework caches may still contain a dismissed dialog or pre-IME
+        // visibility. Refresh every node, including on Android versions before
+        // the public cache-clear API was introduced.
+        if (Build.VERSION.SDK_INT >= 34) ui.clearCache()
+        val root = ui.rootInActiveWindow ?: throw StableCapture.Changed()
+        val targets = mutableMapOf<String, AccessibilityNodeInfo>()
+        try {
+            val nodes = tree(root, 0, 0, capture, targets = targets, fresh = true, clip = false, deadline = deadline)
+            val windows = windows()
+            if (windows.none { it.id == root.windowId } || generation != eventGeneration.get() || epoch != journal.epoch())
+                throw StableCapture.Changed()
+            val fingerprint = CaptureFingerprint(epoch, root.packageName?.toString() ?: "unknown", root.windowId,
+                generation, windows, nodes.toString(), targets.toMap())
+            return Snapshot(fingerprint, nodes, targets.toMap())
+        } catch (error: Exception) {
+            releaseTargets(targets)
+            throw error
+        }
+    }
+
+    private fun clipTree(nodes: JSONArray, width: Int, height: Int) {
+        for (index in 0 until nodes.length()) {
+            val node = nodes.getJSONObject(index)
+            val box = node.getJSONArray("bounds")
+            val clipped = CaptureBounds.clip(box.getInt(0), box.getInt(1), box.getInt(2), box.getInt(3), width, height, node.getBoolean("visible"))
+            node.put("bounds", JSONArray(listOf(clipped.left, clipped.top, clipped.right, clipped.bottom)))
+                .put("visible", clipped.visible)
+            clipTree(node.getJSONArray("children"), width, height)
+        }
+    }
+
+    fun observe(): JSONObject {
+        val capture = seq.incrementAndGet().toString()
+        val stable = StableCapture(SystemClock::uptimeMillis, { remaining ->
+            try { ui.waitForIdle(100, remaining) }
+            catch (_: TimeoutException) { throw StableCapture.Unavailable() }
+        }, { remaining -> snapshot(capture, remaining) }, { ui.takeScreenshot() ?: error("screenshot unavailable") },
+            { before, after -> before.fingerprint == after.fingerprint },
+            { releaseTargets(it.targets) }, { it.recycle() }).read(3000) { it.fingerprint.nodeValues }
+        val source = stable.state
+        val image = stable.image
+        var retained = false
+        try {
+            val nodes = source.nodes
+            val peerNodes = JSONArray(stable.peer)
+            clipTree(nodes, image.width, image.height)
+            clipTree(peerNodes, image.width, image.height)
             val output = ByteArrayOutputStream()
             check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
-            val nodes = tree(root, image.width, image.height, capture)
-            require(ui.rootInActiveWindow?.packageName?.toString() == root?.packageName?.toString() && epoch == journal.epoch()) { "application or epoch changed during capture" }
+            val png = output.toByteArray()
+            require(png.size <= 32 * 1024 * 1024) { "capture screenshot exceeds budget" }
+            check(source.fingerprint.epoch == journal.epoch()) { "epoch changed during capture" }
             synchronized(frames) {
-                frames[capture] = Frame(app, epoch, image.width, image.height, nodes)
-                while (frames.size > 16) frames.remove(frames.keys.first())
+                frames[capture] = Frame(source.fingerprint.app, source.fingerprint.epoch, image.width, image.height,
+                    source.fingerprint.activeWindowId, source.fingerprint.windows, nodes, source.targets, png)
+                frameBytes += png.size
+                retained = true
+                while (frames.size > 16 || frameBytes > 64L * 1024 * 1024) frames.remove(frames.keys.first())?.let {
+                    frameBytes -= it.png.size
+                    releaseTargets(it.targets)
+                }
             }
-            return JSONObject().put("tree", nodes).put("screenshot", Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
-                .put("appContext", app)
+            return JSONObject().put("treeStructure", "hierarchical").put("treeComplete", true).put("tree", nodes).put("screenshot", Base64.encodeToString(png, Base64.NO_WRAP))
+                .put("capture", JSONObject().put("method", "android-ax-bookends-v1")
+                    .put("source", JSONObject().put("journalInstanceId", journal.journalInstance).put("controllerBinding", journal.controller))
+                    .put("peerTree", peerNodes))
+                .put("appContext", source.fingerprint.app)
                 .put("viewport", JSONObject().put("physicalSize", JSONArray(listOf(image.width, image.height)))
                     .put("logicalSize", JSONArray(listOf(image.width, image.height)))
                     .put("orientation", if (image.width > image.height) "landscape" else "portrait")
                     .put("transform", JSONArray(listOf(1, 0, 0, 1, 0, 0))))
-                .put("captureSeq", capture).put("providerInstance", journal.providerInstance).put("epoch", epoch)
-        } finally { image.recycle() }
+                .put("captureSeq", capture).put("providerInstance", journal.providerInstance).put("epoch", source.fingerprint.epoch)
+                .apply {
+                    // An empty window list is not proof that the IME is hidden.
+                    put("keyboardVisible", source.fingerprint.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD })
+                }
+        } finally {
+            image.recycle()
+            if (!retained) releaseTargets(source.targets)
+        }
     }
 
-    private fun frame(command: JSONObject): Frame {
+    private fun frame(command: JSONObject): Frame = NativePreflight.stage(NativePreflight.Code.CAPTURE_FRAME_INVALID) {
         val given = command.optJSONObject("observation") ?: error("observation required")
         val source = synchronized(frames) { frames[given.getString("captureSeq")] } ?: error("capture expired")
         require(given.getString("providerInstance") == journal.providerInstance && given.getString("epoch") == source.epoch)
         require(given.getString("appContext") == source.app)
         val size = given.getJSONObject("viewport").getJSONArray("physicalSize")
         require(size.length() == 2 && size.getInt(0) == source.width && size.getInt(1) == source.height)
-        return source
+        source
     }
 
     fun validate(command: JSONObject, allowed: List<String>) {
@@ -78,21 +227,62 @@ class NativeCapture(private val ui: UiAutomation, private val journal: Journal) 
         val app = params.getString("app")
         require(app in allowed) { "App outside explicit native scope" }
         val operation = command.getString("operation")
+        if (params.has("visualGuard")) visualGuard(params, operation, null)
         if (operation in listOf("launch", "terminate")) return
         val source = frame(command)
         val current = ui.rootInActiveWindow
-        require(current?.packageName?.toString() == app && source.app == app) { "application changed" }
-        val image = ui.takeScreenshot() ?: error("geometry unavailable")
-        try { require(source.width == image.width && source.height == image.height) { "geometry changed" } }
+        NativePreflight.require(current?.packageName?.toString() == app && source.app == app, NativePreflight.Code.APP_CONTEXT_CHANGED)
+        val image = NativePreflight.stage(NativePreflight.Code.VIEWPORT_CHANGED) { ui.takeScreenshot() ?: error("geometry unavailable") }
+        try { NativePreflight.require(source.width == image.width && source.height == image.height, NativePreflight.Code.VIEWPORT_CHANGED) }
         finally { image.recycle() }
-        require(source.epoch == journal.epoch() && command.getString("epoch") == source.epoch)
-        fun validPoint(x: Double, y: Double) = x.isFinite() && y.isFinite() && x >= 0 && y >= 0 && x < source.width && y < source.height
+        NativePreflight.require(source.epoch == journal.epoch() && command.getString("epoch") == source.epoch, NativePreflight.Code.EPOCH_CHANGED)
+        val touch = if (operation in listOf("tap", "type", "swipe", "gesture", "drag", "pinch")) touchGeometry(source) else null
+        fun validPoint(x: Double, y: Double) = x.isFinite() && y.isFinite() && x >= 0 && y >= 0 && x < source.width && y < source.height &&
+            touch?.contains(x, y) == true && touch.contains(x.toFloat().toDouble(), y.toFloat().toDouble())
         if (params.has("x") || params.has("y")) require(validPoint(params.getDouble("x"), params.getDouble("y"))) { "coordinates outside capture" }
-        if (operation in listOf("gesture", "swipe")) {
+        if (operation in listOf("gesture", "swipe", "drag")) {
             for (key in listOf("from", "to")) {
                 val point = params.getJSONArray(key)
-                require(point.length() == 2 && validPoint(point.getDouble(0), point.getDouble(1))) { "gesture coordinates outside capture" }
+                NativePreflight.require(point.length() == 2 && validPoint(point.getDouble(0), point.getDouble(1)),
+                    if (key == "from") NativePreflight.Code.GESTURE_START_COVERED else NativePreflight.Code.GESTURE_END_COVERED)
             }
+            val from = params.getJSONArray("from")
+            val to = params.getJSONArray("to")
+            touch!!.requirePath(from.getDouble(0).toFloat() to from.getDouble(1).toFloat(),
+                to.getDouble(0).toFloat() to to.getDouble(1).toFloat())
+        }
+        if (operation == "pinch") {
+            if (params.has("selector")) { bounds(params, command); return }
+            val center = params.getJSONArray("center")
+            require(center.length() == 2 && validPoint(center.getDouble(0), center.getDouble(1)))
+        }
+    }
+
+    private fun visualGuard(params: JSONObject, operation: String, source: Frame?): VisualGuard? =
+        NativePreflight.stage(NativePreflight.Code.VISUAL_GUARD_INVALID) {
+            if (!params.has("visualGuard")) return@stage null
+            require(operation == "tap" && !params.has("selector") && params.has("x") && params.has("y"))
+            val guard = params.getJSONObject("visualGuard")
+            require(guard.length() == 1 && guard.has("bounds"))
+            val bounds = guard.getJSONArray("bounds")
+            require(bounds.length() == 4 && (0 until 4).all { bounds.get(it) is Number })
+            if (source == null) return@stage null
+            VisualGuard.region((0 until 4).map { bounds.get(it) as Number }, source.width, source.height,
+                params.getDouble("x"), params.getDouble("y"))
+        }
+
+    private fun validateVisualPixels(source: Frame, guard: VisualGuard) {
+        NativePreflight.stage(NativePreflight.Code.VISUAL_GUARD_INVALID) {
+            val captured = BitmapFactory.decodeByteArray(source.png, 0, source.png.size) ?: error("capture pixels unavailable")
+            try {
+                val live = ui.takeScreenshot() ?: error("live pixels unavailable")
+                try {
+                    require(!captured.isRecycled && !live.isRecycled && captured.width == source.width && captured.height == source.height && live.width == source.width && live.height == source.height)
+                    val same = guard.unchanged({ y, row -> captured.getPixels(row, 0, row.size, guard.left, y, row.size, 1) },
+                        { y, row -> live.getPixels(row, 0, row.size, guard.left, y, row.size, 1) })
+                    NativePreflight.require(same, NativePreflight.Code.VISUAL_GUARD_CHANGED)
+                } finally { live.recycle() }
+            } finally { captured.recycle() }
         }
     }
 
@@ -100,15 +290,18 @@ class NativeCapture(private val ui: UiAutomation, private val journal: Journal) 
         val found = mutableListOf<JSONObject>()
         for (index in 0 until nodes.length()) {
             val node = nodes.getJSONObject(index)
-            var match = selector.length() > 0
-            for (key in selector.keys()) match = match && key in listOf("nodeId", "id", "text") && node.optString(key) == selector.getString(key)
+            val match = selector.length() == 1 && selector.has("nodeId") && node.getString("nodeId") == selector.getString("nodeId")
             if (match) found.add(node)
             found.addAll(select(node.getJSONArray("children"), selector))
         }
         return found
     }
-    private fun sameNode(live: JSONObject, source: JSONObject): Boolean =
-        listOf("id", "text", "class", "bounds", "sensitive", "enabled", "clickable").all { live.get(it).toString() == source.get(it).toString() }
+    private fun mismatch(live: JSONObject, source: JSONObject): NativePreflight.Code? =
+        NativePreflight.mismatch({ source.opt(it)?.toString() }, { live.opt(it)?.toString() })
+    private fun sameNode(live: JSONObject, source: JSONObject): Boolean = mismatch(live, source) == null
+    private fun requireSameNode(live: JSONObject, source: JSONObject) {
+        mismatch(live, source)?.let { throw NativePreflight.Rejected(it) }
+    }
     private fun matching(nodes: JSONArray, source: JSONObject): List<JSONObject> {
         val out = mutableListOf<JSONObject>()
         for (index in 0 until nodes.length()) {
@@ -118,15 +311,66 @@ class NativeCapture(private val ui: UiAutomation, private val journal: Journal) 
         }
         return out
     }
+    private fun touchGeometry(source: Frame): TouchGeometry {
+        val current = ui.rootInActiveWindow
+        NativePreflight.require(current?.windowId == source.windowId && current?.packageName?.toString() == source.app, NativePreflight.Code.TARGET_WINDOW_CHANGED)
+        return TouchGeometry(source.windowId, source.windows, source.width, source.height).also { it.requireUnchanged(windows()) }
+    }
     fun point(params: JSONObject, command: JSONObject): Pair<Float, Float> {
-        if (params.has("x") && params.has("y")) return params.getDouble("x").toFloat() to params.getDouble("y").toFloat()
         val source = frame(command)
+        val geometry = touchGeometry(source)
+        if (params.has("x") && params.has("y")) {
+            val x = params.getDouble("x"); val y = params.getDouble("y")
+            geometry.at(x, y)
+            visualGuard(params, command.getString("operation"), source)?.let { validateVisualPixels(source, it) }
+            geometry.requireUnchanged(windows())
+            return x.toFloat() to y.toFloat()
+        }
         val selected = select(source.nodes, params.getJSONObject("selector"))
-        require(selected.size == 1 && selected[0].getBoolean("enabled")) { "selector must resolve to one captured enabled element" }
+        NativePreflight.require(selected.size == 1, NativePreflight.Code.SELECTOR_NOT_UNIQUE)
+        NativePreflight.require(selected[0].getBoolean("enabled"), NativePreflight.Code.TARGET_NOT_ENABLED)
+        NativePreflight.require(selected[0].getBoolean("visible"), NativePreflight.Code.TARGET_NOT_VISIBLE)
         val live = tree(ui.rootInActiveWindow, source.width, source.height, "live")
-        require(matching(live, selected[0]).size == 1) { "selected element changed since capture" }
+        NativePreflight.require(matching(live, selected[0]).size == 1, NativePreflight.Code.TARGET_STATE_CHANGED)
+        val target = source.targets[selected[0].getString("nodeId")] ?: throw NativePreflight.Rejected(NativePreflight.Code.TARGET_HANDLE_MISSING)
+        NativePreflight.require(target.refresh(), NativePreflight.Code.TARGET_HANDLE_EXPIRED)
+        requireSameNode(tree(target, source.width, source.height, "target").getJSONObject(0), selected[0])
         val box = selected[0].getJSONArray("bounds")
         require(box.getInt(2) > box.getInt(0) && box.getInt(3) > box.getInt(1)) { "selected element outside viewport" }
-        return ((box.getDouble(0) + box.getDouble(2)) / 2).toFloat() to ((box.getDouble(1) + box.getDouble(3)) / 2).toFloat()
+        geometry.requireUnchanged(windows())
+        return geometry.point(TouchRect(box.getInt(0), box.getInt(1), box.getInt(2), box.getInt(3)))
+    }
+
+    fun bounds(params: JSONObject, command: JSONObject): IntArray {
+        point(params, command)
+        val node = select(frame(command).nodes, params.getJSONObject("selector")).single()
+        val box = node.getJSONArray("bounds")
+        val center = params.optJSONArray("center")?.let { it.getDouble(0) to it.getDouble(1) }
+        return touchGeometry(frame(command)).target(TouchRect(box.getInt(0), box.getInt(1), box.getInt(2), box.getInt(3)), center).toArray()
+    }
+
+    fun pinchBounds(params: JSONObject, command: JSONObject): IntArray {
+        if (params.has("selector")) return bounds(params, command)
+        val center = params.getJSONArray("center")
+        return touchGeometry(frame(command)).at(center.getDouble(0), center.getDouble(1)).toArray()
+    }
+
+    /** Return the exact live editable node proven against this capture, never a selector alias. */
+    fun editableTarget(params: JSONObject, command: JSONObject): AccessibilityNodeInfo {
+        val source = frame(command)
+        val selected = select(source.nodes, params.getJSONObject("selector"))
+        NativePreflight.require(selected.size == 1, NativePreflight.Code.SELECTOR_NOT_UNIQUE)
+        NativePreflight.require(selected[0].getBoolean("enabled"), NativePreflight.Code.TARGET_NOT_ENABLED)
+        NativePreflight.require(selected[0].getBoolean("visible"), NativePreflight.Code.TARGET_NOT_VISIBLE)
+        NativePreflight.require(ui.rootInActiveWindow?.packageName?.toString() == source.app, NativePreflight.Code.TARGET_APP_CHANGED)
+        val node = source.targets[selected[0].getString("nodeId")] ?: throw NativePreflight.Rejected(NativePreflight.Code.TARGET_HANDLE_MISSING)
+        NativePreflight.require(node.refresh(), NativePreflight.Code.TARGET_HANDLE_EXPIRED)
+        NativePreflight.require(node.isEditable, NativePreflight.Code.TARGET_NOT_EDITABLE)
+        NativePreflight.require(node.isVisibleToUser, NativePreflight.Code.TARGET_NOT_VISIBLE)
+        NativePreflight.require(node.isEnabled, NativePreflight.Code.TARGET_NOT_ENABLED)
+        NativePreflight.require(node.packageName?.toString() == source.app, NativePreflight.Code.TARGET_APP_CHANGED)
+        NativePreflight.require(node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }, NativePreflight.Code.TEXT_ACTION_UNSUPPORTED)
+        requireSameNode(tree(node, source.width, source.height, "target").getJSONObject(0), selected[0])
+        return node
     }
 }

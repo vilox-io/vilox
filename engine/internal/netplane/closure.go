@@ -3,16 +3,127 @@ package netplane
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/store"
 	"errors"
 	"time"
 )
 
+type sessionClose struct {
+	done chan struct{}
+	err  error
+}
+
 func (n *Netplane) Configured(device string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.listeners[device] != nil
+	return !n.shuttingDown && listenerLive(n.listeners[device])
+}
+
+// Keep the retiring listener registered until its producers and exact route
+// have been reconciled. A concurrent open cannot replace its ownership fence.
+func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutdown bool) error {
+	n.mu.Lock()
+	var session Session
+	revision, err := n.DB.GetInWorkspace(ctx, "network_session", id, workspace, &session)
+	if err != nil {
+		n.mu.Unlock()
+		return err
+	}
+	if !shutdown && session.BorrowedBy != "" {
+		n.mu.Unlock()
+		return errors.New("SESSION_BORROWED")
+	}
+	l := n.listeners[session.DeviceID]
+	if l != nil && l.session.SessionID != id {
+		l = nil
+	}
+	if l != nil && l.closing {
+		result := l.closeResult
+		n.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-result.done:
+			return result.err
+		}
+	}
+	if l == nil && session.State == "ended" {
+		n.mu.Unlock()
+		return nil
+	}
+	// Unresolved is a durable no-dispatch fence, not a closure claim.
+	session.State = "unresolved"
+	if err := n.DB.Batch(ctx, []store.Doc{{Kind: "network_session", ID: id, Workspace: workspace, Value: session, Expected: &revision}}, "network.closing", id, nil); err != nil {
+		n.mu.Unlock()
+		return err
+	}
+	var completion *sessionClose
+	if l != nil {
+		l.closing = true
+		l.retiring = true
+		completion = &sessionClose{done: make(chan struct{})}
+		l.closeResult = completion
+		l.session = session
+	}
+	n.mu.Unlock()
+	var closeErr error
+	if l != nil {
+		_ = l.net.Close()
+		_ = l.server.Close()
+		select {
+		case <-l.serveDone:
+		case <-ctx.Done():
+			closeErr = errors.New("NETWORK_LISTENER_STOP_UNCONFIRMED")
+		}
+		n.mu.Lock()
+		endpoints := []contracts.NetworkAttemptEndpoint{}
+		for _, e := range l.endpoints {
+			endpoints = append(endpoints, e.info)
+		}
+		n.mu.Unlock()
+		for _, e := range endpoints {
+			closeErr = errors.Join(closeErr, n.CloseAttempt(ctx, e.WorkspaceID, e.DeviceID, e.RunID, e.AttemptID))
+		}
+		_, producerErr := n.closeBindings(ctx, l, "")
+		closeErr = errors.Join(closeErr, producerErr)
+	}
+	if session.RouteID != "" {
+		if closeErr != nil || n.Routes == nil {
+			closeErr = errors.Join(closeErr, errors.New("PROXY_ROUTE_CLOSE_UNCONFIRMED"), n.interruptProxyRoute(session, "PROXY_ROUTE_PRODUCER_OR_MANAGER_UNCONFIRMED"))
+		} else {
+			persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_, routeErr := n.Routes.Close(persist, workspace, session.RouteID)
+			cancel()
+			closeErr = errors.Join(closeErr, routeErr)
+		}
+	}
+	final := session
+	if closeErr == nil {
+		final.State = "ended"
+		if shutdown {
+			final.State = "paused"
+		}
+	}
+	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	n.mu.Lock()
+	var latest Session
+	latestRevision, readErr := n.DB.GetInWorkspace(persist, "network_session", id, workspace, &latest)
+	if readErr != nil || !sameSession(latest, session) {
+		closeErr = errors.Join(closeErr, errors.New("NETWORK_SESSION_CHANGED_DURING_CLOSE"), readErr)
+	} else {
+		closeErr = errors.Join(closeErr, n.DB.Batch(persist, []store.Doc{{Kind: "network_session", ID: id, Workspace: workspace, Value: final, Expected: &latestRevision}}, "network.closed", id, map[string]any{"closed": closeErr == nil}))
+	}
+	if l != nil {
+		if closeErr == nil && n.listeners[session.DeviceID] == l {
+			delete(n.listeners, session.DeviceID)
+		}
+		l.closing = false
+		completion.err = closeErr
+		close(completion.done)
+	}
+	n.mu.Unlock()
+	return closeErr
 }
 
 // CloseRun retires every binding of this run, including an earlier activation
@@ -24,7 +135,20 @@ func (n *Netplane) CloseRun(ctx context.Context, device, owner string) (contract
 	if listener == nil {
 		return contracts.Binding{}, nil
 	}
-	return n.closeBindings(ctx, listener, owner)
+	n.mu.Lock()
+	endpoints := []contracts.NetworkAttemptEndpoint{}
+	for _, e := range listener.endpoints {
+		if e.info.RunID == owner {
+			endpoints = append(endpoints, e.info)
+		}
+	}
+	n.mu.Unlock()
+	var closeErr error
+	for _, e := range endpoints {
+		closeErr = errors.Join(closeErr, n.CloseAttempt(ctx, e.WorkspaceID, device, owner, e.AttemptID))
+	}
+	b, err := n.closeBindings(ctx, listener, owner)
+	return b, errors.Join(closeErr, err)
 }
 
 func (n *Netplane) closeBindings(ctx context.Context, l *listener, owner string) (contracts.Binding, error) {
@@ -53,6 +177,11 @@ func (n *Netplane) closeSelectedBindings(ctx context.Context, l *listener, owner
 			l.pending = append(l.pending, l.current)
 		}
 		l.current = nil
+	}
+	for _, e := range l.endpoints {
+		if selected[e.current] {
+			e.current = nil
+		}
 	}
 	bindings := []*runtimeBinding{}
 	for b := range selected {
@@ -107,7 +236,7 @@ wait:
 	var result contracts.Binding
 	for _, b := range bindings {
 		b.Info.Ready = false
-		resource := lifecycle.BindingResource(b.Info)
+		resource := bindingResource(b.Info)
 		if closureErr == nil {
 			b.Info.State = "sealed"
 			b.Info.ClosedAt = store.Now()
@@ -121,7 +250,14 @@ wait:
 		result = b.Info
 		docs = append(docs, store.Doc{Kind: "binding", ID: b.Info.BindingID, Workspace: l.session.WorkspaceID, Value: b.Info}, store.Doc{Kind: "closure", ID: resource.ResourceID, Workspace: l.session.WorkspaceID, Value: resource})
 	}
-	if closureErr == nil {
+	// Closing facts survive cancellation of the original caller.
+	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	writeErr := n.DB.Batch(persist, docs, "network.bindings_retired", result.BindingID, map[string]any{"ownerId": owner, "closed": closureErr == nil})
+	if closureErr == nil && writeErr == nil {
+		// Stopped is not durably closed. Keep these exact producer pointers
+		// until their binding and closure receipt commit together so a failed
+		// write can be reconciled by the same owner on an explicit retry.
 		remaining := []*runtimeBinding{}
 		for _, b := range l.pending {
 			if !selected[b] {
@@ -129,10 +265,9 @@ wait:
 			}
 		}
 		l.pending = remaining
+		for _, c := range connections {
+			delete(l.conns, c)
+		}
 	}
-	// Closing facts survive cancellation of the original caller.
-	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	writeErr := n.DB.Batch(persist, docs, "network.bindings_retired", result.BindingID, map[string]any{"ownerId": owner, "closed": closureErr == nil})
 	return result, errors.Join(closureErr, writeErr)
 }

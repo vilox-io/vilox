@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	_ "modernc.org/sqlite"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,11 +25,13 @@ var ErrConflict = errors.New("revision conflict")
 var ErrNotFound = errors.New("not found")
 
 type Store struct {
-	DB     *sql.DB
-	Root   string
-	mu     sync.Mutex
-	wake   chan struct{}
-	failed atomic.Bool
+	DB       *sql.DB
+	readDB   *sql.DB
+	Root     string
+	mu       sync.Mutex
+	wake     chan struct{}
+	failed   atomic.Bool
+	evidence EvidenceState
 }
 type Doc struct {
 	Kind, ID, Workspace string
@@ -36,6 +39,7 @@ type Doc struct {
 	Expected            *int64
 	CreateOnly          bool
 	ReadOnly            bool
+	Delete              bool
 }
 
 func ID(prefix string) string {
@@ -54,23 +58,62 @@ func Open(root string) (*Store, error) {
 	if info, e := os.Lstat(root); e == nil && info.Mode()&os.ModeSymlink != 0 {
 		return nil, errors.New("state root must not be a symlink")
 	}
+	existing, err := existingStateFormat(root)
+	if err != nil {
+		return nil, err
+	}
 	if err = os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
 	if err = os.Chmod(root, 0700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(root, "state.sqlite")+"?_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)")
+	db, err := sql.Open("sqlite", sqliteURI(filepath.Join(root, "state.sqlite"), url.Values{"mode": {"rwc"}, "_pragma": {"journal_mode(WAL)", "synchronous(FULL)", "fullfsync(ON)", "busy_timeout(5000)", "foreign_keys(ON)", "secure_delete(ON)"}}))
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{DB: db, Root: root, wake: make(chan struct{})}
-	schema := `CREATE TABLE IF NOT EXISTS docs(kind TEXT NOT NULL,id TEXT NOT NULL,workspace TEXT NOT NULL,body BLOB NOT NULL,revision INTEGER NOT NULL DEFAULT 1,created TEXT NOT NULL,PRIMARY KEY(kind,id));
- CREATE INDEX IF NOT EXISTS docs_workspace ON docs(kind,workspace);
- CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT,workspace TEXT NOT NULL,kind TEXT NOT NULL,subject TEXT NOT NULL,body BLOB NOT NULL,at TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS requests(principal TEXT NOT NULL,workspace TEXT NOT NULL,method TEXT NOT NULL,id TEXT NOT NULL,payload_hash TEXT NOT NULL,status TEXT NOT NULL,result BLOB,created INTEGER NOT NULL,PRIMARY KEY(principal,workspace,method,id));`
-	if _, err = db.Exec(schema); err != nil {
+	s := &Store{DB: db, Root: root, wake: make(chan struct{}), evidence: EvidenceState{Leases: map[string]int{}}}
+	if err = verifyWriterSettings(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if !existing {
+		schema := `CREATE TABLE state_format(id INTEGER PRIMARY KEY CHECK(id=1),format TEXT NOT NULL);
+ CREATE TABLE docs(kind TEXT NOT NULL,id TEXT NOT NULL,workspace TEXT NOT NULL,body BLOB NOT NULL,revision INTEGER NOT NULL DEFAULT 1,created TEXT NOT NULL,PRIMARY KEY(kind,id));
+ CREATE INDEX docs_workspace ON docs(kind,workspace);
+ CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,workspace TEXT NOT NULL,kind TEXT NOT NULL,subject TEXT NOT NULL,body BLOB NOT NULL,at TEXT NOT NULL);
+ CREATE TABLE requests(principal TEXT NOT NULL,workspace TEXT NOT NULL,method TEXT NOT NULL,id TEXT NOT NULL,payload_hash TEXT NOT NULL,status TEXT NOT NULL,result BLOB,created INTEGER NOT NULL,PRIMARY KEY(principal,workspace,method,id));`
+		tx, beginErr := db.Begin()
+		if beginErr != nil {
+			db.Close()
+			return nil, beginErr
+		}
+		if _, err = tx.Exec(schema + evidenceObjectsSchema); err == nil {
+			_, err = tx.Exec("INSERT INTO state_format(id,format) VALUES(1,?)", StateFormat)
+		}
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			tx.Rollback()
+			db.Close()
+			return nil, err
+		}
+	}
+	if err = s.installOwnerIndexes(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.installPrincipalIndex(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.installNetworkIndex(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = s.rebuildEvidenceIndex(context.Background()); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -85,9 +128,41 @@ func Open(root string) (*Store, error) {
 			return nil, err
 		}
 	}
+	if !existing {
+		if err = syncStateDirectory(root); err == nil {
+			err = syncStateDirectory(filepath.Dir(root))
+		}
+		if err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	if err = s.openReaders(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return s, nil
 }
-func (s *Store) Close() error          { return s.DB.Close() }
+func (s *Store) Close() error {
+	s.evidence.Gate.Lock()
+	s.evidence.Closing = true
+	publisher := s.evidence.Publisher
+	if publisher != nil {
+		publisher.StopAdmission()
+	}
+	s.evidence.Gate.Unlock()
+	if publisher != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := publisher.Close(ctx); err != nil {
+			if !publisher.Drained() {
+				return err
+			}
+			return errors.Join(err, s.closeDatabases())
+		}
+	}
+	return s.closeDatabases()
+}
 func (s *Store) Wake() <-chan struct{} { s.mu.Lock(); defer s.mu.Unlock(); return s.wake }
 func (s *Store) notify()               { s.mu.Lock(); close(s.wake); s.wake = make(chan struct{}); s.mu.Unlock() }
 func (s *Store) Get(ctx context.Context, kind, id string, out any) (int64, error) {
@@ -100,8 +175,21 @@ func (s *Store) Get(ctx context.Context, kind, id string, out any) (int64, error
 	if err != nil {
 		return 0, err
 	}
-	return rev, json.Unmarshal(b, out)
+	return rev, contracts.DecodeJSON(b, out)
 }
+func (s *Store) GetInWorkspace(ctx context.Context, kind, id, workspace string, out any) (int64, error) {
+	var body []byte
+	var revision int64
+	err := s.reader(ctx).QueryRowContext(ctx, "SELECT body,revision FROM docs WHERE kind=? AND id=? AND workspace=?", kind, id, workspace).Scan(&body, &revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	return revision, contracts.DecodeJSON(body, out)
+}
+
 func (s *Store) List(ctx context.Context, kind, workspace string) ([]json.RawMessage, error) {
 	q := "SELECT body FROM docs WHERE kind=?"
 	args := []any{kind}
@@ -129,81 +217,51 @@ func (s *Store) Put(ctx context.Context, kind, id, workspace string, value any) 
 	return s.Batch(ctx, []Doc{{Kind: kind, ID: id, Workspace: workspace, Value: value}}, kind+".updated", id, nil)
 }
 func (s *Store) Batch(ctx context.Context, docs []Doc, event, subject string, data any) (result error) {
-	return s.batchEvents(ctx, docs, event, subject, data, nil)
+	return s.batchEvents(ctx, docs, event, subject, data, nil, nil)
 }
 
 // Device facts are shared, while subscribers are project scoped. Commit the
 // fact and each project's notification in one transaction, without changing
 // the stored device row's scope or exposing another project's event payload.
 func (s *Store) BatchEvents(ctx context.Context, docs []Doc, event, subject string, data any, workspaces []string) error {
-	return s.batchEvents(ctx, docs, event, subject, data, workspaces)
+	return s.batchEvents(ctx, docs, event, subject, data, workspaces, nil)
 }
-func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject string, data any, workspaces []string) (result error) {
+func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject string, data any, workspaces []string, evidenceGuard *EvidenceGuard) (result error) {
 	defer func() { s.recordWriteError(result) }()
+	if evidenceGuard == nil && changesEvidence(docs) {
+		s.evidence.Gate.Lock()
+		defer s.evidence.Gate.Unlock()
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	workspace := ""
-	for _, d := range docs {
-		if workspace == "" {
-			workspace = d.Workspace
+	if evidenceGuard != nil && evidenceGuard.ReferenceRevision != nil {
+		var actual int64
+		if err := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT revision FROM evidence_reference_revision WHERE workspace=?),0)", evidenceGuard.Workspace).Scan(&actual); err != nil {
+			return err
 		}
-		if d.ReadOnly {
-			if d.Expected == nil || d.CreateOnly || d.Value != nil {
-				return errors.New("read-only revision guard requires only an expected revision")
-			}
-			var revision int64
-			var scope string
-			err := tx.QueryRowContext(ctx, "SELECT revision,workspace FROM docs WHERE kind=? AND id=?", d.Kind, d.ID).Scan(&revision, &scope)
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrConflict
-			}
-			if err != nil {
-				return err
-			}
-			if revision != *d.Expected || d.Workspace != "" && scope != d.Workspace {
-				return ErrConflict
-			}
-			continue
+		if actual != *evidenceGuard.ReferenceRevision {
+			return ErrConflict
 		}
-		b, e := json.Marshal(d.Value)
-		if e != nil {
-			return e
+	}
+	workspace, err := s.writeDocuments(ctx, tx, docs)
+	if err != nil {
+		return err
+	}
+	if evidenceGuard != nil && evidenceGuard.QuotaBytes != nil {
+		var usage int64
+		if err := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT bytes FROM evidence_workspace_usage WHERE workspace=?),0)", evidenceGuard.Workspace).Scan(&usage); err != nil {
+			return err
 		}
-		if d.CreateOnly {
-			if d.Expected != nil {
-				return errors.New("document cannot require creation and an existing revision")
-			}
-			res, e := tx.ExecContext(ctx, "INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO NOTHING", d.Kind, d.ID, d.Workspace, b, Now())
-			if e != nil {
-				return e
-			}
-			count, e := res.RowsAffected()
-			if e != nil {
-				return e
-			}
-			if count != 1 {
-				return ErrConflict
-			}
-		} else if d.Expected != nil {
-			res, e := tx.ExecContext(ctx, "UPDATE docs SET body=?,revision=revision+1 WHERE kind=? AND id=? AND revision=?", b, d.Kind, d.ID, *d.Expected)
-			if e != nil {
-				return e
-			}
-			n, e := res.RowsAffected()
-			if e != nil {
-				return e
-			}
-			if n != 1 {
-				return ErrConflict
-			}
-		} else {
-			_, e = tx.ExecContext(ctx, "INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body,revision=docs.revision+1", d.Kind, d.ID, d.Workspace, b, Now())
-			if e != nil {
-				return e
-			}
+		if usage > *evidenceGuard.QuotaBytes {
+			return ErrEvidenceQuota
+		}
+	}
+	if evidenceGuard != nil {
+		if err = s.collectEvidenceObjects(ctx, tx, evidenceGuard.CollectObjects); err != nil {
+			return err
 		}
 	}
 	if data == nil {
@@ -213,23 +271,42 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 	if err != nil {
 		return err
 	}
-	if len(workspaces) == 0 {
-		workspaces = []string{workspace}
+	// A pure revision guard validates the same transaction without publishing
+	// a fictitious change. Real document writes and explicit events still wake
+	// subscribers, including writes whose caller supplied an empty event kind.
+	publishEvent := evidenceGuard != nil || event != "" || len(docs) == 0
+	for _, doc := range docs {
+		publishEvent = publishEvent || !doc.ReadOnly
 	}
-	seen := map[string]bool{}
-	for _, scope := range workspaces {
-		if seen[scope] {
-			continue
+	if publishEvent {
+		if len(workspaces) == 0 {
+			workspaces = []string{workspace}
 		}
-		seen[scope] = true
-		if _, err = tx.ExecContext(ctx, "INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", scope, event, subject, b, Now()); err != nil {
+		seen := map[string]bool{}
+		for _, scope := range workspaces {
+			if seen[scope] {
+				continue
+			}
+			seen[scope] = true
+			if _, err = tx.ExecContext(ctx, "INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", scope, event, subject, b, Now()); err != nil {
+				return err
+			}
+		}
+	}
+	reconcile := func() {}
+	if changesEvidence(docs) {
+		reconcile, err = s.pendingReservationUpdate(ctx, tx)
+		if err != nil {
 			return err
 		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.notify()
+	reconcile()
+	if publishEvent {
+		s.notify()
+	}
 	return nil
 }
 func (s *Store) Append(ctx context.Context, workspace, event, subject string, data any) error {
@@ -263,7 +340,7 @@ func (s *Store) Events(ctx context.Context, after int64, workspace string, limit
 			return nil, err
 		}
 		e.Seq = strconv.FormatInt(n, 10)
-		if err = json.Unmarshal(b, &e.Data); err != nil {
+		if err = contracts.DecodeJSON(b, &e.Data); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -346,10 +423,10 @@ func (s *Store) reader(ctx context.Context) reader {
 	if tx, ok := ctx.Value(snapshotKey{}).(*sql.Tx); ok {
 		return tx
 	}
-	return s.DB
+	return s.readDB
 }
 func (s *Store) Snapshot(ctx context.Context, read func(context.Context) (any, error)) (any, string, error) {
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, e := s.readDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		return nil, "", e
 	}
@@ -383,7 +460,7 @@ func (s *Store) RequestStatus(ctx context.Context, principal, workspace, method,
 	}
 	var decoded any
 	if len(result) > 0 {
-		if err = json.Unmarshal(result, &decoded); err != nil {
+		if err = contracts.DecodeJSON(result, &decoded); err != nil {
 			return nil, err
 		}
 	}
@@ -396,7 +473,7 @@ func (s *Store) CompactRequests(ctx context.Context, now time.Time) error {
 }
 
 func (s *Store) recordWriteError(err error) {
-	if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+	if err != nil && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrEvidenceQuota) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		s.failed.Store(true)
 	}
 }

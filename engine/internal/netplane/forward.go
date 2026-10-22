@@ -1,0 +1,767 @@
+package netplane
+
+import (
+	"bytes"
+	"context"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/evidence"
+	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/store"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type flowCapture struct {
+	n                                                *Netplane
+	l                                                *listener
+	binding                                          *runtimeBinding
+	pc                                               *privacy.Context
+	ctx                                              context.Context
+	cancel                                           context.CancelFunc
+	flow                                             contracts.Flow
+	exchange                                         contracts.NetworkExchange
+	request, outgoing                                *http.Request
+	response                                         *http.Response
+	requestBody, responseBody                        *capture
+	websocket                                        *websocketCapture
+	websocketComplete                                bool
+	scope                                            *rewriteScope
+	trace                                            *outgoingTrace
+	forwardedBody, deliveredBody                     []byte
+	forwardedKnown, deliveredKnown, suppressTrailers bool
+	deliveredMirror, deliveredComplete               bool
+	deliveredStatus                                  int
+	deliveredHeaders                                 http.Header
+	deliveredGRPCTrailersOnly                        *bool
+	pins                                             []func()
+	commitGate                                       sync.Mutex
+	stream                                           *streamCapture
+	stageWrites                                      []evidence.StageWrite
+	stageRefs                                        []func(*contracts.Flow, string)
+}
+
+func (record *flowCapture) fail(w http.ResponseWriter, status int, code, message string) {
+	record.flow.Status = int64(status)
+	record.flow.Error = code
+	record.suppressTrailers = true
+	record.deliveredGRPCTrailersOnly = nil
+	for _, key := range []string{"Content-Encoding", "Content-Length", "Grpc-Encoding", "Trailer", "ETag", "Content-MD5", "Digest", "Content-Digest"} {
+		w.Header().Del(key)
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("X-VILOX-Error", code)
+	body := []byte(message + "\n")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	record.deliver(w, status, body)
+}
+func (record *flowCapture) deliver(w http.ResponseWriter, status int, body []byte) {
+	record.deliveredStatus = status
+	record.deliveredKnown = true
+	if grpcMediaType(w.Header().Get("Content-Type")) {
+		shape := false
+		record.deliveredGRPCTrailersOnly = &shape
+	}
+	record.prepareDelivery(w, status)
+	w.WriteHeader(status)
+	if record.request.Method == http.MethodHead || status == 204 || status == 304 || status < 200 {
+		record.deliveredBody = []byte{}
+		return
+	}
+	written, err := w.Write(body)
+	record.deliveredBody = body[:written]
+	if err != nil || written != len(body) {
+		record.flow.Incomplete = true
+	}
+}
+
+func (record *flowCapture) prepareDelivery(w http.ResponseWriter, status int) {
+	if _, exists := w.Header()["Date"]; !exists {
+		w.Header().Set("Date", time.Now().UTC().Format(http.TimeFormat))
+	}
+	if status < 200 || status == 204 || status == 304 {
+		for _, key := range []string{"Content-Length", "Content-Type", "Transfer-Encoding"} {
+			w.Header().Del(key)
+		}
+	}
+}
+func (record *flowCapture) gap(reason string) {
+	record.flow.Incomplete = true
+	record.flow.Truncated = true
+	if record.flow.Error == "" {
+		record.flow.Error = reason
+	}
+	if err := record.n.DB.Append(context.Background(), record.l.workspaceID, "network.capture_gap", record.flow.FlowID, map[string]any{"reason": reason}); err != nil {
+		record.binding.stop()
+	}
+}
+func (record *flowCapture) queueEvidence(kind string, body []byte, assign func(*contracts.Flow, string)) {
+	record.stageWrites = append(record.stageWrites, evidence.StageWrite{Kind: kind, Body: body, Sensitive: true, Mask: "unmasked"})
+	record.stageRefs = append(record.stageRefs, assign)
+}
+func (record *flowCapture) putBody(kind string, body []byte, assign func(*contracts.Flow, string), hash, size *string) {
+	*hash = privacy.Hash(body)
+	*size = strconv.Itoa(len(body))
+	record.queueEvidence(kind, body, assign)
+}
+
+// Each visible stage and its immutable evidence references become durable in
+// the same FULL transaction. Construction is pure; no Flow is published before
+// the actor returns its actual commit receipt.
+func (record *flowCapture) publishStage(view contracts.Flow) error {
+	record.commitGate.Lock()
+	defer record.commitGate.Unlock()
+	var current contracts.Flow
+	if _, err := record.n.DB.GetInWorkspace(context.Background(), "flow", view.FlowID, record.l.workspaceID, &current); err == nil {
+		if current.BindingID != view.BindingID || current.SessionID != view.SessionID || current.DeviceID != view.DeviceID {
+			return errors.New("NETWORK_FLOW_OWNER_CHANGED")
+		}
+		view.StreamEvidenceRefs = current.StreamEvidenceRefs
+		view.StreamChunkCount = current.StreamChunkCount
+		view.Truncated = view.Truncated || current.Truncated
+		if current.Truncated && view.Error == "" {
+			view.Error = current.Error
+			view.Incomplete = true
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	writes, assign := record.stageWrites, record.stageRefs
+	defer func() { record.stageWrites = nil; record.stageRefs = nil }()
+	items, release, err := record.n.Evidence.PutStagePinned(context.Background(), record.l.workspaceID, writes, func(items []contracts.EvidenceItem, pc *privacy.Context) ([]store.Doc, []store.EventData, error) {
+		encodedView, err := json.Marshal(view)
+		if err != nil {
+			return nil, nil, err
+		}
+		var next contracts.Flow
+		if err = contracts.DecodeJSON(encodedView, &next); err != nil {
+			return nil, nil, err
+		}
+		// Raw exchanges stay encrypted and intact. The ordinary Flow summary
+		// is re-redacted with the policy loaded for this publication stage.
+		for _, headers := range []map[string]string{next.RequestHeaders, next.ResponseHeaders, next.ForwardedRequestHeaders, next.DeliveredResponseHeaders, next.RequestTrailers, next.ResponseTrailers} {
+			for key, value := range headers {
+				headers[key] = pc.Header(key, value)
+			}
+		}
+		for i, item := range items {
+			assign[i](&next, item.EvidenceID)
+		}
+		encoded, err := json.Marshal(pc.RedactValue(next))
+		if err != nil {
+			return nil, nil, err
+		}
+		var safe contracts.Flow
+		if err = contracts.DecodeJSON(encoded, &safe); err != nil {
+			return nil, nil, err
+		}
+		if err = contracts.Validate("Flow", safe); err != nil {
+			return nil, nil, err
+		}
+		return []store.Doc{{Kind: "flow", ID: safe.FlowID, Workspace: record.l.workspaceID, Value: safe}}, []store.EventData{{Workspace: record.l.workspaceID, Kind: "flow.updated", Subject: safe.FlowID}}, nil
+	})
+	if err != nil {
+		return err
+	}
+	for i, item := range items {
+		assign[i](&record.flow, item.EvidenceID)
+	}
+	record.pins = append(record.pins, release)
+	return nil
+}
+
+// Checkpoints publish only immutable header facts. The live body buffers remain
+// owned by the active handler and are never copied by a timer or read endpoint.
+func (record *flowCapture) checkpoint() error {
+	view := record.flow
+	view.Lifecycle = "open"
+	view.Incomplete = true
+	if record.response != nil {
+		record.exchange.Response = responseMetadata(record.response)
+	}
+	if record.trace != nil {
+		if metadata, known, _ := record.trace.snapshot(record.outgoing); known {
+			record.exchange.ForwardedRequest = metadata
+			view.ForwardedRequestHeaders = headerMap(record.pc, http.Header(metadata.Headers))
+		}
+	}
+	scope := &rewriteScope{pool: record.n.captureMemory, workspace: record.l.workspaceID}
+	defer scope.close()
+	encoded, err := scope.allocated(exchangeBound(record.exchange), func() ([]byte, error) { return json.Marshal(record.exchange) })
+	if err == nil {
+		record.queueEvidence("network_exchange", encoded.Bytes(), func(flow *contracts.Flow, id string) { flow.ExchangeRef = id })
+	} else {
+		view.Error = "exchange_memory_budget_exhausted"
+	}
+	return record.publishStage(view)
+}
+func (record *flowCapture) persist(w http.ResponseWriter) {
+	interrupted := record.ctx.Err() != nil || record.websocket != nil && !record.websocketComplete
+	if record.websocketComplete && record.binding.ctx.Err() == nil {
+		// Both peers' actual close frames preceded our transport close. The
+		// latter cancels the server request context even for a clean handshake.
+		interrupted = false
+	}
+	record.flow.Lifecycle = "closed"
+	record.cancel()
+	requestDone := record.trace == nil || record.trace.wait()
+	if record.stream != nil {
+		if err := record.stream.close(); err != nil {
+			record.gap(err.Error())
+		}
+	}
+	closeBuffers := func() {
+		record.requestBody.prefix.close()
+		if record.responseBody != nil {
+			record.responseBody.prefix.close()
+		}
+		if record.websocket != nil {
+			record.websocket.close()
+		}
+		record.scope.close()
+		for _, release := range record.pins {
+			release()
+		}
+		record.pins = nil
+	}
+	if requestDone {
+		defer closeBuffers()
+	} else {
+		persisted := make(chan struct{})
+		defer close(persisted)
+		go func() {
+			<-record.trace.done
+			<-persisted
+			closeBuffers()
+		}()
+		record.gap("request_writer_completion_unconfirmed")
+		record.flow.Lifecycle = "interrupted"
+	}
+	if requestDone {
+		record.flow.RequestHash = record.requestBody.digest()
+		record.flow.RequestSize = strconv.FormatInt(record.requestBody.total, 10)
+		record.flow.Truncated = record.flow.Truncated || record.requestBody.truncated
+		if record.requestBody.prefix.Len() > 0 {
+			record.queueEvidence("request_body", record.requestBody.prefix.Bytes(), func(flow *contracts.Flow, id string) { flow.RequestBodyRef = id })
+		}
+		record.flow.RequestTrailers = trailerMap(record.pc, record.request.Trailer)
+		record.exchange.Request.Trailers = exchangeHeaders(record.request.Trailer)
+		if record.requestBody.memoryExhausted {
+			record.gap("capture_memory_budget_exhausted")
+		}
+	}
+	if record.responseBody != nil {
+		record.flow.ResponseHash = record.responseBody.digest()
+		record.flow.ResponseSize = strconv.FormatInt(record.responseBody.total, 10)
+		record.flow.Truncated = record.flow.Truncated || record.responseBody.truncated
+		if record.flow.Grpc {
+			record.flow.GrpcFrameCount = grpcFrameCount(record.responseBody.prefix.Bytes())
+		}
+		if record.responseBody.prefix.Len() > 0 {
+			record.queueEvidence("response_body", record.responseBody.prefix.Bytes(), func(flow *contracts.Flow, id string) { flow.ResponseBodyRef = id })
+		}
+		if record.responseBody.memoryExhausted {
+			record.gap("capture_memory_budget_exhausted")
+		}
+	}
+	if record.response != nil {
+		record.exchange.Response = responseMetadata(record.response)
+		record.flow.ResponseTrailers = trailerMap(record.pc, record.response.Trailer)
+		if record.flow.Grpc {
+			terminal := record.response.Trailer
+			if grpcTrailersOnly(record.response, record.request.Method) {
+				terminal = record.response.Header
+			}
+			record.flow.GrpcStatus = terminal.Get("Grpc-Status")
+			record.flow.GrpcStatusMessage = terminal.Get("Grpc-Message")
+		}
+	}
+	if record.trace != nil {
+		metadata, headersKnown, writeComplete := record.trace.snapshot(record.outgoing)
+		if headersKnown {
+			record.exchange.ForwardedRequest = metadata
+			record.flow.ForwardedRequestHeaders = headerMap(record.pc, http.Header(metadata.Headers))
+		}
+		if !writeComplete {
+			record.flow.Incomplete = true
+			record.flow.Lifecycle = "interrupted"
+		}
+		if record.forwardedKnown && writeComplete {
+			record.putBody("forwarded_request_body", record.forwardedBody, func(flow *contracts.Flow, id string) { flow.ForwardedRequestBodyRef = id }, &record.flow.ForwardedRequestHash, &record.flow.ForwardedRequestSize)
+		}
+	}
+	if record.deliveredStatus > 0 {
+		headers := http.Header{}
+		trailers := http.Header{}
+		source := w.Header()
+		if record.deliveredHeaders != nil {
+			source = record.deliveredHeaders
+		}
+		for key, values := range source {
+			if len(values) == 0 {
+				continue
+			}
+			if strings.HasPrefix(key, http.TrailerPrefix) {
+				trailers[strings.TrimPrefix(key, http.TrailerPrefix)] = values
+			} else {
+				headers[key] = values
+			}
+		}
+		record.exchange.DeliveredResponse = contracts.NetworkResponseMetadata{Status: int64(record.deliveredStatus), Headers: exchangeHeaders(headers), Trailers: exchangeHeaders(trailers), Protocol: record.request.Proto, ContentLength: headers.Get("Content-Length"), GrpcTrailersOnly: record.deliveredGRPCTrailersOnly}
+		record.flow.DeliveredResponseHeaders = headerMap(record.pc, headers)
+	}
+	if record.deliveredKnown {
+		record.putBody("delivered_response_body", record.deliveredBody, func(flow *contracts.Flow, id string) { flow.DeliveredResponseBodyRef = id }, &record.flow.DeliveredResponseHash, &record.flow.DeliveredResponseSize)
+	}
+	if record.deliveredMirror && record.deliveredComplete && record.responseBody != nil {
+		record.flow.DeliveredResponseHash = record.responseBody.digest()
+		record.flow.DeliveredResponseSize = strconv.FormatInt(record.responseBody.total, 10)
+		if !record.responseBody.truncated {
+			record.putBody("delivered_response_body", record.responseBody.prefix.Bytes(), func(flow *contracts.Flow, id string) { flow.DeliveredResponseBodyRef = id }, &record.flow.DeliveredResponseHash, &record.flow.DeliveredResponseSize)
+		}
+	}
+	if record.websocket != nil {
+		truncated, exhausted, total := record.websocket.snapshot()
+		record.flow.WebsocketFrameCount = total
+		record.flow.Incomplete = record.flow.Incomplete || truncated
+		record.flow.Truncated = record.flow.Truncated || truncated
+		if exhausted {
+			record.gap("capture_memory_budget_exhausted")
+		}
+	}
+	storeDecoded := func(source *capture, encoding, kind string, assign func(*contracts.Flow, string)) {
+		if source == nil || source.truncated || source.total == 0 || strings.TrimSpace(encoding) == "" || strings.EqualFold(strings.TrimSpace(encoding), "identity") {
+			return
+		}
+		decoded, err := record.scope.decode(context.Background(), source.prefix.Bytes(), encoding)
+		if err != nil {
+			if errors.Is(err, errRewriteMemory) {
+				record.gap("capture_memory_budget_exhausted")
+			}
+			return
+		}
+		record.queueEvidence(kind, decoded, assign)
+	}
+	if requestDone {
+		storeDecoded(record.requestBody, record.flow.RequestContentEncoding, "decoded_request_body", func(flow *contracts.Flow, id string) { flow.RequestDecodedBodyRef = id })
+	}
+	storeDecoded(record.responseBody, record.flow.ResponseContentEncoding, "decoded_response_body", func(flow *contracts.Flow, id string) { flow.ResponseDecodedBodyRef = id })
+	metadata, err := record.scope.allocated(exchangeBound(record.exchange), func() ([]byte, error) { return json.Marshal(record.exchange) })
+	if err != nil {
+		record.gap("exchange_memory_budget_exhausted")
+	} else {
+		record.queueEvidence("network_exchange", metadata.Bytes(), func(flow *contracts.Flow, id string) { flow.ExchangeRef = id })
+	}
+	if interrupted {
+		record.flow.Lifecycle = "interrupted"
+		record.flow.Incomplete = true
+		if record.flow.Error == "" {
+			record.flow.Error = "terminated_by_switch_or_disconnect"
+		}
+	}
+	if err := record.publishStage(record.flow); err != nil {
+		// Retain an explicit interrupted fact, never a closed Flow pointing at
+		// an uncommitted body. Original stage receipts remain in the ledger.
+		record.commitGate.Lock()
+		var gap contracts.Flow
+		revision, readErr := record.n.DB.GetInWorkspace(context.Background(), "flow", record.flow.FlowID, record.l.workspaceID, &gap)
+		if readErr == nil {
+			gap.Lifecycle = "interrupted"
+			gap.Incomplete = true
+			gap.Truncated = true
+			gap.Error = "evidence_publication_failed"
+			_ = record.n.DB.Batch(context.Background(), []store.Doc{{Kind: "flow", ID: gap.FlowID, Workspace: record.l.workspaceID, Expected: &revision, Value: gap}}, "flow.updated", gap.FlowID, nil)
+		}
+		record.commitGate.Unlock()
+		record.binding.stop()
+	}
+}
+func grpcTrailersOnly(response *http.Response, method string) bool {
+	// net/http gives a non-HEAD H2 response NoBody only when its initial
+	// HEADERS carried END_STREAM. An empty body read to EOF is insufficient:
+	// it may still have had a separate terminal block, including missing status.
+	return method != http.MethodHead && response.ProtoMajor == 2 && response.StatusCode == http.StatusOK && response.Body == http.NoBody && grpcMediaType(response.Header.Get("Content-Type"))
+}
+func bodyRewrite(rule *Rule) bool {
+	return rule != nil && (rule.Action == "patch" || rule.Action == "jsonPatch")
+}
+func jsonMediaType(contentType string) bool {
+	if contentType == "" {
+		return true
+	}
+	name, _, err := mime.ParseMediaType(contentType)
+	return err == nil && (name == "application/json" || strings.HasSuffix(name, "+json"))
+}
+func clearBodyHeaders(headers http.Header) {
+	for _, key := range []string{"Content-Encoding", "Content-Length", "Content-MD5", "Digest", "Content-Digest", "ETag"} {
+		headers.Del(key)
+	}
+}
+
+func (n *Netplane) forward(l *listener, c *boundConn, w http.ResponseWriter, r *http.Request) {
+	if !c.binding.enter() {
+		http.Error(w, "binding sealed", 503)
+		return
+	}
+	defer c.binding.Active.Add(-1)
+	c.active.Add(1)
+	defer c.active.Add(-1)
+	binding := c.binding
+	select {
+	case <-binding.Ready:
+	case <-r.Context().Done():
+		return
+	case <-binding.ctx.Done():
+		http.Error(w, "binding sealed", 503)
+		return
+	}
+	ctx, cancel := context.WithCancel(binding.ctx)
+	defer cancel()
+	stop := context.AfterFunc(r.Context(), cancel)
+	defer stop()
+	pc, err := n.Evidence.PrivacyContext(ctx, l.workspaceID)
+	if err != nil {
+		if e := n.DB.Append(context.Background(), l.workspaceID, "network.capture_blocked", binding.Info.BindingID, map[string]any{"reason": "workspace_privacy_unavailable"}); e != nil {
+			binding.stop()
+		}
+		http.Error(w, "workspace privacy unavailable", 503)
+		return
+	}
+	hasAttempt := r.Header.Get("X-VILOX-Attempt") != ""
+	r.Header.Del("X-VILOX-Attempt")
+	safeURL := *r.URL
+	safeURL.User = nil
+	flow := contracts.Flow{FlowID: store.ID("flow"), SessionID: binding.Info.SessionID, Generation: binding.Info.Revision, BindingID: binding.Info.BindingID, DeviceID: l.deviceID, Method: r.Method, URL: pc.RedactText(safeURL.String()), SourceLevel: "L2", At: store.Now(), Protocol: r.Proto, MockSetID: binding.Info.MockSetID, MockRevision: binding.Info.MockRevision, RequestHeaders: headerMap(pc, r.Header), RequestContentType: r.Header.Get("Content-Type"), RequestContentEncoding: r.Header.Get("Content-Encoding")}
+	flow.Grpc = grpcMediaType(flow.RequestContentType)
+	if r.TLS != nil || r.URL.Scheme == "https" {
+		flow.SourceLevel = "L3"
+	}
+	if hasAttempt {
+		flow.AppIdentity = "unverified_token"
+	}
+	capture := &flowCapture{n: n, l: l, binding: binding, pc: pc, ctx: ctx, cancel: cancel, flow: flow, request: r, requestBody: newCapture(r.Body, n.captureMemory, l.workspaceID), scope: &rewriteScope{pool: n.captureMemory, workspace: l.workspaceID}}
+	capture.exchange = contracts.NetworkExchange{Version: 1, FlowID: flow.FlowID, Request: requestMetadata(r)}
+	defer capture.persist(w)
+	if err := capture.checkpoint(); err != nil {
+		binding.stop()
+		capture.flow.Incomplete = true
+		capture.fail(w, 503, "capture_checkpoint_unavailable", "Vilox capture ownership could not be persisted")
+		return
+	}
+	// Only this handler creates the publisher, before starting a live reader
+	// or websocket pump. Producer callbacks retain that exact pointer and never
+	// create one after persist has closed it.
+	ensureStream := func() *streamCapture {
+		if capture.stream == nil {
+			capture.stream = newStreamCapture(capture)
+		}
+		return capture.stream
+	}
+	if r.ContentLength < 0 || flow.Grpc {
+		capture.requestBody.live = ensureStream().body("request")
+	}
+	// A proxy must be able to return an upstream early response while an HTTP/1
+	// upload is still active. The standard server otherwise drains that upload
+	// before writing, which can deadlock bidirectional application protocols.
+	// HTTP/2 already permits independent request and response streaming.
+	if r.ProtoMajor == 1 {
+		if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+			capture.flow.Incomplete = true
+			capture.fail(w, 503, "duplex_transport_unavailable", "Vilox proxy transport does not support independent streaming")
+			return
+		}
+	}
+	rule := selectRule(binding.Rules, r)
+	if rule != nil {
+		capture.flow.RuleID = rule.ID
+		capture.flow.SourceLevel = "L4"
+		if rule.DelayMs > 0 {
+			select {
+			case <-time.After(time.Duration(rule.DelayMs) * time.Millisecond):
+			case <-ctx.Done():
+				capture.flow.Incomplete = true
+				return
+			}
+		}
+		if rule.Action == "error" {
+			capture.fail(w, 502, "injected_error", "Vilox injected network error")
+			return
+		}
+		if rule.Action == "mock" {
+			if rule.Grpc && *rule.GrpcTrailersOnly && r.ProtoMajor != 2 {
+				capture.fail(w, 400, "grpc_trailers_only_requires_http2", "Vilox trailers-only gRPC Mock requires HTTP/2")
+				return
+			}
+			if _, err := io.Copy(io.Discard, capture.requestBody); err != nil {
+				capture.flow.Incomplete = true
+			}
+			for key, values := range rule.Headers {
+				for _, value := range values {
+					w.Header().Add(key, value)
+				}
+			}
+			body, bodyLength, err := mockReader(ctx, *rule, capture.scope)
+			if err != nil {
+				capture.fail(w, 502, "mock_body_unavailable", "Vilox mock body rejected or memory budget exhausted")
+				return
+			}
+			if rule.Grpc {
+				capture.flow.Grpc = true
+				if w.Header().Get("Content-Type") == "" {
+					w.Header().Set("Content-Type", "application/grpc+proto")
+				}
+				capture.deliveredGRPCTrailersOnly = rule.GrpcTrailersOnly
+				for key, values := range rule.Trailers {
+					name := http.CanonicalHeaderKey(key)
+					if *rule.GrpcTrailersOnly {
+						w.Header()[name] = append([]string{}, values...)
+					} else {
+						w.Header().Add("Trailer", name)
+						w.Header()[http.TrailerPrefix+name] = append([]string{}, values...)
+					}
+				}
+				capture.flow.GrpcStatus = rule.Trailers["grpc-status"][0]
+				if values := rule.Trailers["grpc-message"]; len(values) > 0 {
+					capture.flow.GrpcStatusMessage = values[0]
+				}
+				// Raw repeated metadata lives in the immutable exchange; the
+				// ordinary summary is masked using the same policy as upstream.
+				if !*rule.GrpcTrailersOnly {
+					terminal := http.Header{}
+					for key, values := range rule.Trailers {
+						terminal[http.CanonicalHeaderKey(key)] = values
+					}
+					capture.flow.ResponseTrailers = trailerMap(pc, terminal)
+				}
+			}
+			if w.Header().Get("Content-Type") == "" {
+				w.Header()["Content-Type"] = nil
+			}
+			w.Header().Del("Content-Length")
+			if !rule.Grpc {
+				w.Header().Set("Content-Length", strconv.Itoa(bodyLength))
+			}
+			capture.flow.ResponseContentType = w.Header().Get("Content-Type")
+			capture.flow.ResponseContentEncoding = w.Header().Get("Content-Encoding")
+			capture.flow.ResponseHeaders = headerMap(pc, w.Header())
+			capture.flow.Status = rule.Status
+			capture.responseBody = newCapture(body, n.captureMemory, l.workspaceID)
+			capture.deliveredStatus = int(rule.Status)
+			capture.prepareDelivery(w, int(rule.Status))
+			w.WriteHeader(int(rule.Status))
+			if rule.Grpc && *rule.GrpcTrailersOnly {
+				capture.deliveredKnown = true
+				capture.deliveredBody = []byte{}
+				return
+			}
+			if rule.Grpc {
+				// Even a bodyless non-OK RPC has a distinct terminal HEADERS
+				// block unless the author explicitly selected trailers-only.
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					capture.flow.Incomplete = true
+					return
+				}
+			}
+			if r.Method == http.MethodHead || rule.Status == 204 || rule.Status == 304 {
+				capture.responseBody = newCapture(http.NoBody, n.captureMemory, l.workspaceID)
+				capture.deliveredKnown = true
+				capture.deliveredBody = []byte{}
+				return
+			}
+			capture.deliveredMirror = true
+			written, err := io.Copy(streamWriter{writer: w, ctx: ctx, flush: rule.Grpc}, capture.responseBody)
+			capture.deliveredComplete = err == nil && written == int64(bodyLength)
+			if err != nil {
+				capture.flow.Incomplete = true
+			}
+			return
+		}
+	}
+	outgoing := r.Clone(ctx)
+	capture.outgoing = outgoing
+	outgoing.RequestURI = ""
+	if outgoing.URL.Scheme == "" {
+		outgoing.URL.Scheme = "http"
+	}
+	if outgoing.URL.Scheme != "http" && outgoing.URL.Scheme != "https" {
+		capture.fail(w, 400, "unsupported_scheme", "unsupported upstream scheme")
+		return
+	}
+	if outgoing.URL.Host == "" {
+		outgoing.URL.Host = r.Host
+	}
+	outgoing.Header = r.Header.Clone()
+	outgoing.Trailer = r.Trailer
+	websocket := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")
+	removeRequestHop(outgoing.Header, r.Header)
+	if websocket {
+		outgoing.Header.Set("Connection", "Upgrade")
+		outgoing.Header.Set("Upgrade", "websocket")
+	}
+	if r.Body != nil {
+		outgoing.Body = io.NopCloser(capture.requestBody)
+	}
+	outgoing.GetBody = nil
+	if bodyRewrite(rule) && rule.Direction == "request" {
+		var input *rewriteInput
+		var data []byte
+		if rule.Action == "jsonPatch" && !jsonMediaType(r.Header.Get("Content-Type")) {
+			err = errors.New("JSON_CONTENT_TYPE_REQUIRED")
+		} else {
+			input, err = capture.scope.read(ctx, capture.requestBody)
+			if err == nil {
+				data, err = capture.scope.patch(ctx, *rule, input.buffer.Bytes(), r.Header.Get("Content-Encoding"), r.Header.Get("Grpc-Encoding"))
+			}
+		}
+		if err != nil {
+			capture.flow.Incomplete = true
+			capture.flow.Error = "request_rewrite_not_applied"
+			if rule.OnError != "passThrough" {
+				capture.fail(w, 502, "request_rewrite_failed", "Vilox request rewrite rejected")
+				return
+			}
+			if input != nil {
+				outgoing.Body = io.NopCloser(input.replay(capture.requestBody))
+			}
+		} else {
+			clearBodyHeaders(outgoing.Header)
+			outgoing.Body = io.NopCloser(bytes.NewReader(data))
+			outgoing.ContentLength = int64(len(data))
+			outgoing.GetBody = nil
+			capture.forwardedBody = data
+			capture.forwardedKnown = true
+		}
+	}
+	capture.trace = newOutgoingTrace(binding)
+	outgoing = outgoing.WithContext(capture.trace.context(ctx))
+	capture.outgoing = outgoing
+	response, err := binding.Transport.RoundTrip(outgoing)
+	capture.trace.returnedFromTransport()
+	if err != nil {
+		capture.flow.Incomplete = true
+		capture.fail(w, 502, "upstream_error", "Vilox upstream unavailable")
+		return
+	}
+	defer response.Body.Close()
+	capture.response = response
+	if grpcMediaType(response.Header.Get("Content-Type")) {
+		shape := grpcTrailersOnly(response, r.Method)
+		capture.deliveredGRPCTrailersOnly = &shape
+	}
+	capture.flow.Status = int64(response.StatusCode)
+	capture.flow.ResponseHeaders = headerMap(pc, response.Header)
+	capture.flow.ResponseContentType = response.Header.Get("Content-Type")
+	capture.flow.ResponseContentEncoding = response.Header.Get("Content-Encoding")
+	capture.flow.Grpc = capture.flow.Grpc || grpcMediaType(capture.flow.ResponseContentType)
+	if err := capture.checkpoint(); err != nil {
+		binding.stop()
+		capture.flow.Incomplete = true
+		capture.fail(w, 503, "capture_checkpoint_unavailable", "Vilox response headers could not be persisted")
+		return
+	}
+	if websocket && response.StatusCode == 101 {
+		capture.websocket = &websocketCapture{pool: n.captureMemory, workspace: l.workspaceID, stream: ensureStream()}
+		complete, err := n.websocket(l, c, w, r, response, capture.flow.FlowID, capture.websocket, func() {
+			capture.deliveredStatus = 101
+			capture.deliveredHeaders = response.Header
+		})
+		capture.websocketComplete = complete
+		if err != nil {
+			capture.flow.Incomplete = true
+			capture.flow.Error = "websocket_incomplete"
+		}
+		return
+	}
+	headers := response.Header.Clone()
+	removeHop(headers)
+	for key, values := range headers {
+		for _, value := range values {
+			w.Header().Add(key, value)
+		}
+	}
+	if _, exists := headers["Content-Type"]; !exists {
+		w.Header()["Content-Type"] = nil
+	}
+	capture.responseBody = newCapture(response.Body, n.captureMemory, l.workspaceID)
+	if streamingResponse(response) {
+		capture.responseBody.live = ensureStream().body("response")
+	}
+	for key := range response.Trailer {
+		w.Header().Add("Trailer", key)
+	}
+	if len(response.Trailer) > 0 {
+		w.Header().Del("Content-Length")
+	}
+	defer func() {
+		if capture.suppressTrailers {
+			return
+		}
+		for key, values := range response.Trailer {
+			for _, value := range values {
+				w.Header().Add(http.TrailerPrefix+key, value)
+			}
+		}
+	}()
+	if bodyRewrite(rule) && rule.Direction != "request" {
+		var input *rewriteInput
+		var data []byte
+		if rule.Action == "jsonPatch" && !jsonMediaType(response.Header.Get("Content-Type")) {
+			err = errors.New("JSON_CONTENT_TYPE_REQUIRED")
+		} else {
+			input, err = capture.scope.read(ctx, capture.responseBody)
+			if err == nil {
+				data, err = capture.scope.patch(ctx, *rule, input.buffer.Bytes(), response.Header.Get("Content-Encoding"), response.Header.Get("Grpc-Encoding"))
+			}
+		}
+		if err != nil {
+			capture.flow.Incomplete = true
+			capture.flow.Error = "response_rewrite_not_applied"
+			if rule.OnError != "passThrough" {
+				capture.fail(w, 502, "response_rewrite_failed", "Vilox response rewrite rejected")
+				return
+			}
+			capture.deliveredStatus = response.StatusCode
+			if capture.deliveredGRPCTrailersOnly != nil {
+				shape := false
+				capture.deliveredGRPCTrailersOnly = &shape
+			}
+			capture.prepareDelivery(w, response.StatusCode)
+			w.WriteHeader(response.StatusCode)
+			reader := io.Reader(capture.responseBody)
+			if input != nil {
+				reader = input.replay(capture.responseBody)
+			}
+			if _, err := io.Copy(streamWriter{writer: w, ctx: ctx, flush: streamingResponse(response)}, reader); err != nil {
+				capture.flow.Incomplete = true
+			}
+			return
+		}
+		clearBodyHeaders(w.Header())
+		if len(response.Trailer) == 0 {
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		}
+		capture.deliver(w, response.StatusCode, data)
+		return
+	}
+	capture.deliveredStatus = response.StatusCode
+	capture.prepareDelivery(w, response.StatusCode)
+	w.WriteHeader(response.StatusCode)
+	// Keep genuine trailers-only responses in one ending HEADERS block. An
+	// eager Flush would turn them into initial metadata followed by empty DATA.
+	stream := streamingResponse(response) && !grpcTrailersOnly(response, r.Method)
+	if stream {
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			capture.flow.Incomplete = true
+			return
+		}
+	}
+	if _, err := io.Copy(streamWriter{writer: w, ctx: ctx, flush: stream}, capture.responseBody); err != nil {
+		capture.flow.Incomplete = true
+	}
+}

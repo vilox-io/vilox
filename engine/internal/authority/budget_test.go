@@ -133,7 +133,7 @@ func TestInputDispatchUsesTheSelectedOperationBudget(t *testing.T) {
 		t.Run(operation, func(t *testing.T) {
 			a, p, hold := setup(t)
 			observed := &deadlineBudgetProvider{Provider: p}
-			a.providers["fake"] = observed
+			a.providers["android"] = observed
 			params := map[string]any{"app": "dev.vilox.fixture"}
 			want := 20 * time.Second
 			if operation == "install" {

@@ -1,0 +1,11 @@
+{
+  "argv": [
+    "/bin/ps",
+    "-axww",
+    "-o",
+    "uid=,pid=,ppid=,lstart=,stat=,args="
+  ],
+  "exitCode": 0,
+  "readOnly": true,
+  "at": "2026-10-21T12:24:18.048639+00:00"
+}

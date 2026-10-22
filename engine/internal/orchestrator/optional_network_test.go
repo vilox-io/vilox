@@ -7,8 +7,8 @@ import (
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/providers/fake"
 	"dev.vilox/engine/internal/store"
+	"dev.vilox/engine/internal/testsupport/device"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"testing"
@@ -26,7 +26,7 @@ func TestOptionalNetworkDoesNotBlockOtherwiseReadyUIAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := fake.New(t.TempDir())
+	p, err := testdevice.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,6 +35,13 @@ func TestOptionalNetworkDoesNotBlockOtherwiseReadyUIAdmission(t *testing.T) {
 	devices, err := a.List(ctx, true)
 	if err != nil || len(devices) != 1 {
 		t.Fatal(devices, err)
+	}
+	if err = a.ProbeControls(ctx); err != nil {
+		t.Fatal(err)
+	}
+	devices, err = a.List(ctx, false)
+	if err != nil {
+		t.Fatal(err)
 	}
 	n := netplane.New(db, ev, priv)
 	t.Cleanup(func() { n.Close() })

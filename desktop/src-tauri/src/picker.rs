@@ -1,0 +1,398 @@
+use serde::Deserialize;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+use tauri::{Url, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum Mode {
+    Workspace,
+    Source,
+    Knowledge,
+    Author,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PickerRequest {
+    mode: Mode,
+    root: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Pickers(AtomicBool);
+
+struct Reservation<'a>(&'a AtomicBool);
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+impl Pickers {
+    fn reserve(&self) -> Result<Reservation<'_>, String> {
+        self.0
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| "PICKER_ALREADY_OPEN".to_string())?;
+        Ok(Reservation(&self.0))
+    }
+}
+
+struct Selection {
+    mode: Mode,
+    root: Option<PathBuf>,
+}
+
+impl Selection {
+    fn new(request: PickerRequest) -> Result<Self, String> {
+        let root = match (request.mode, request.root) {
+            (Mode::Workspace, None) => None,
+            (Mode::Workspace, Some(_)) => return Err("PICKER_REQUEST_INVALID".into()),
+            (_, Some(root)) if valid_path_text(&root) && Path::new(&root).is_absolute() => {
+                let root = Path::new(&root)
+                    .canonicalize()
+                    .map_err(|_| "PICKER_ROOT_UNAVAILABLE".to_string())?;
+                if !root.is_dir() {
+                    return Err("PICKER_ROOT_UNAVAILABLE".into());
+                }
+                Some(root)
+            }
+            _ => return Err("PICKER_ROOT_REQUIRED".into()),
+        };
+        Ok(Self {
+            mode: request.mode,
+            root,
+        })
+    }
+
+    fn finish(&self, paths: Option<Vec<PathBuf>>) -> Result<Option<Vec<String>>, String> {
+        let Some(paths) = paths else {
+            return Ok(None);
+        };
+        if paths.is_empty()
+            || paths.len() > 256
+            || matches!(self.mode, Mode::Workspace | Mode::Knowledge) && paths.len() != 1
+        {
+            return Err("PICKER_SELECTION_INVALID".into());
+        }
+        let mut result = Vec::new();
+        let mut seen = HashSet::new();
+        for path in paths {
+            if !path.is_absolute() {
+                return Err("PICKER_SELECTION_INVALID".into());
+            }
+            let path = path
+                .canonicalize()
+                .map_err(|_| "PICKER_SELECTION_UNAVAILABLE".to_string())?;
+            let metadata = path
+                .metadata()
+                .map_err(|_| "PICKER_SELECTION_UNAVAILABLE".to_string())?;
+            let directory = matches!(self.mode, Mode::Workspace | Mode::Knowledge);
+            if directory && !metadata.is_dir() || !directory && !metadata.is_file() {
+                return Err("PICKER_SELECTION_TYPE_INVALID".into());
+            }
+            let selected = if let Some(root) = &self.root {
+                // Component comparison rejects both sibling-prefix paths and
+                // symlinks resolving outside the Engine's workspace root.
+                path.strip_prefix(root)
+                    .ok()
+                    .filter(|relative| !relative.as_os_str().is_empty())
+                    .ok_or_else(|| "PICKER_OUTSIDE_WORKSPACE".to_string())?
+            } else {
+                path.as_path()
+            };
+            let value = selected
+                .to_str()
+                .filter(|value| valid_path_text(value))
+                .ok_or_else(|| "PICKER_SELECTION_INVALID".to_string())?
+                .to_string();
+            // The source/entry editors use trimmed lines. Do not return a
+            // different filename after their normal form parsing.
+            if self.root.is_some() && value.trim() != value {
+                return Err("PICKER_SELECTION_UNREPRESENTABLE".into());
+            }
+            if seen.insert(value.clone()) {
+                result.push(value);
+            }
+        }
+        Ok(Some(result))
+    }
+}
+
+fn valid_path_text(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control)
+}
+
+fn trusted_page(label: &str, page: &Url) -> bool {
+    label == "main"
+        && page.username().is_empty()
+        && page.password().is_none()
+        && match (page.scheme(), page.host_str(), page.port()) {
+            ("tauri", Some("localhost"), None)
+            | ("http" | "https", Some("tauri.localhost"), None) => true,
+            ("http", Some("127.0.0.1"), Some(5123)) => cfg!(debug_assertions),
+            _ => false,
+        }
+}
+
+#[tauri::command]
+pub async fn studio_pick(
+    window: WebviewWindow,
+    state: tauri::State<'_, Pickers>,
+    request: PickerRequest,
+) -> Result<Option<Vec<String>>, String> {
+    if !trusted_page(
+        window.label(),
+        &window.url().map_err(|_| "PICKER_CALLER_REJECTED")?,
+    ) {
+        return Err("PICKER_CALLER_REJECTED".into());
+    }
+    let selection = Selection::new(request)?;
+    let _reservation = state.reserve()?;
+    let mut dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_can_create_directories(false);
+    if let Some(root) = &selection.root {
+        dialog = dialog.set_directory(root);
+    }
+    let (send, receive) = tokio::sync::oneshot::channel();
+    match selection.mode {
+        Mode::Workspace | Mode::Knowledge => {
+            dialog
+                .set_title(if selection.mode == Mode::Workspace {
+                    "选择作者项目目录"
+                } else {
+                    "选择工作区内的知识目录"
+                })
+                .pick_folder(move |value| {
+                    let _ = send.send(value.map(|value| vec![value]));
+                });
+        }
+        Mode::Source | Mode::Author => {
+            dialog = if selection.mode == Mode::Author {
+                dialog.set_title("选择工作区内的测试作者文件").add_filter(
+                    "TypeScript / JavaScript",
+                    &["ts", "tsx", "js", "jsx", "mjs", "mts", "cts", "cjs"],
+                )
+            } else {
+                dialog.set_title("选择工作区内的需求或源码文件")
+            };
+            dialog.pick_files(move |value| {
+                let _ = send.send(value);
+            });
+        }
+    }
+    let selected = receive
+        .await
+        .map_err(|_| "PICKER_RESPONSE_UNAVAILABLE".to_string())?;
+    let paths = selected
+        .map(|values| {
+            values
+                .into_iter()
+                .map(|value| {
+                    value
+                        .into_path()
+                        .map_err(|_| "PICKER_SELECTION_INVALID".to_string())
+                })
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .transpose()?;
+    selection.finish(paths)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let path = std::env::temp_dir().join(format!(
+                "vilox-picker-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn selection(&self, mode: Mode) -> Selection {
+            Selection::new(PickerRequest {
+                mode,
+                root: Some(self.0.to_str().unwrap().into()),
+            })
+            .unwrap()
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn canonical_paths_remain_inside_the_workspace_and_preserve_unicode_and_spaces() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("搜索 requirement.md");
+        std::fs::write(&path, "Search requirements").unwrap();
+        let alias = fixture.0.join("alias.md");
+        symlink(&path, &alias).unwrap();
+        assert_eq!(
+            fixture
+                .selection(Mode::Source)
+                .finish(Some(vec![path, alias]))
+                .unwrap(),
+            Some(vec!["搜索 requirement.md".into()])
+        );
+        let directory = fixture.0.join(".knowledge");
+        std::fs::create_dir(&directory).unwrap();
+        assert_eq!(
+            fixture
+                .selection(Mode::Knowledge)
+                .finish(Some(vec![directory]))
+                .unwrap(),
+            Some(vec![".knowledge".into()])
+        );
+    }
+
+    #[test]
+    fn external_paths_sibling_prefix_and_escaping_symlinks_are_rejected() {
+        let fixture = Fixture::new();
+        let sibling = Fixture::new();
+        let external = sibling.0.join("outside.md");
+        std::fs::write(&external, "External").unwrap();
+        let escape = fixture.0.join("escape.md");
+        symlink(&external, &escape).unwrap();
+        for candidate in [external, escape] {
+            assert_eq!(
+                fixture
+                    .selection(Mode::Source)
+                    .finish(Some(vec![candidate])),
+                Err("PICKER_OUTSIDE_WORKSPACE".into())
+            );
+        }
+        assert_eq!(
+            fixture
+                .selection(Mode::Knowledge)
+                .finish(Some(vec![sibling.0.clone()])),
+            Err("PICKER_OUTSIDE_WORKSPACE".into())
+        );
+        let prefix = fixture.0.with_file_name(format!(
+            "{}-sibling",
+            fixture.0.file_name().unwrap().to_str().unwrap()
+        ));
+        std::fs::create_dir(&prefix).unwrap();
+        let result = fixture
+            .selection(Mode::Knowledge)
+            .finish(Some(vec![prefix.clone()]));
+        std::fs::remove_dir(prefix).unwrap();
+        assert_eq!(result, Err("PICKER_OUTSIDE_WORKSPACE".into()));
+    }
+
+    #[test]
+    fn only_existing_expected_types_and_supported_request_modes_are_accepted() {
+        let fixture = Fixture::new();
+        let file = fixture.0.join("test.vilox.ts");
+        std::fs::write(&file, "export {}").unwrap();
+        assert_eq!(
+            fixture.selection(Mode::Knowledge).finish(Some(vec![file])),
+            Err("PICKER_SELECTION_TYPE_INVALID".into())
+        );
+        assert_eq!(
+            fixture
+                .selection(Mode::Author)
+                .finish(Some(vec![fixture.0.clone()])),
+            Err("PICKER_SELECTION_TYPE_INVALID".into())
+        );
+        assert_eq!(
+            fixture
+                .selection(Mode::Knowledge)
+                .finish(Some(vec![fixture.0.clone()])),
+            Err("PICKER_OUTSIDE_WORKSPACE".into())
+        );
+        assert_eq!(
+            fixture
+                .selection(Mode::Source)
+                .finish(Some(vec![fixture.0.join("missing")])),
+            Err("PICKER_SELECTION_UNAVAILABLE".into())
+        );
+        assert!(Selection::new(PickerRequest {
+            mode: Mode::Source,
+            root: None
+        })
+        .is_err());
+        assert!(Selection::new(PickerRequest {
+            mode: Mode::Source,
+            root: Some("relative".into())
+        })
+        .is_err());
+        assert!(
+            serde_json::from_value::<PickerRequest>(serde_json::json!({"mode":"arbitrary"}))
+                .is_err()
+        );
+        assert!(serde_json::from_value::<PickerRequest>(
+            serde_json::json!({"mode":"workspace","command":"read"})
+        )
+        .is_err());
+        let spaced = fixture.0.join(" leading-space.md");
+        std::fs::write(&spaced, "Content").unwrap();
+        assert_eq!(
+            fixture.selection(Mode::Source).finish(Some(vec![spaced])),
+            Err("PICKER_SELECTION_UNREPRESENTABLE".into())
+        );
+    }
+
+    #[test]
+    fn cancellation_returns_no_selection_and_workspace_mode_only_returns_absolute_directory() {
+        let fixture = Fixture::new();
+        let selection = Selection::new(PickerRequest {
+            mode: Mode::Workspace,
+            root: None,
+        })
+        .unwrap();
+        assert_eq!(selection.finish(None).unwrap(), None);
+        assert_eq!(fixture.selection(Mode::Source).finish(None).unwrap(), None);
+        assert_eq!(
+            selection.finish(Some(vec![fixture.0.clone()])).unwrap(),
+            Some(vec![fixture
+                .0
+                .canonicalize()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .into()])
+        );
+        assert!(selection.finish(Some(vec![])).is_err());
+        assert!(selection
+            .finish(Some(vec![fixture.0.clone(), fixture.0.clone()]))
+            .is_err());
+    }
+
+    #[test]
+    fn only_main_local_page_may_pick_and_pending_dialogs_cannot_overlap() {
+        assert!(trusted_page(
+            "main",
+            &Url::parse("tauri://localhost/index.html").unwrap()
+        ));
+        for (label, page) in [
+            ("other", "tauri://localhost"),
+            ("main", "https://example.test"),
+            ("main", "http://localhost:5123"),
+            ("main", "http://127.0.0.1:5124"),
+            ("main", "http://user@tauri.localhost"),
+        ] {
+            assert!(!trusted_page(label, &Url::parse(page).unwrap()));
+        }
+        let state = Pickers::default();
+        let first = state.reserve().unwrap();
+        assert!(state.reserve().is_err());
+        drop(first);
+        assert!(state.reserve().is_ok());
+    }
+}
