@@ -15,7 +15,7 @@ func ValidateObservation(o RawObservation, d contracts.Device) error {
 	if o.TreeStructure != "hierarchical" && o.TreeStructure != "flat" {
 		return errors.New("NATIVE_TREE_STRUCTURE_INVALID")
 	}
-	if o.ProviderInstance != d.ProviderInstance || o.Epoch != d.Epoch || o.AppContext == "" {
+	if o.SessionID == "" || o.SessionID != d.SessionID || o.AppContext == "" {
 		return errors.New("NATIVE_OBSERVATION_IDENTITY_MISMATCH")
 	}
 	if seq, err := strconv.ParseUint(o.CaptureSeq, 10, 64); err != nil || seq == 0 {
@@ -42,7 +42,7 @@ func ValidateObservation(o RawObservation, d contracts.Device) error {
 	if contracts.Validate("NativeCaptureEvidence", o.Capture) != nil || contracts.DecodeJSON(o.Capture, &capture) != nil {
 		return errors.New("NATIVE_CAPTURE_EVIDENCE_INVALID")
 	}
-	if capture.Source.JournalInstanceID != d.JournalInstanceID || capture.Source.ControllerBinding != d.ControllerBinding {
+	if capture.Source.SessionID != d.SessionID {
 		return errors.New("NATIVE_CAPTURE_SOURCE_MISMATCH")
 	}
 	method := map[string]string{"android": "android-ax-bookends-v1", "ios": "ios-xctest-bookends-v1", "harmony": "harmony-uitest-bookends-v1"}[d.Platform]

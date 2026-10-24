@@ -103,7 +103,7 @@ type deadlineTransport func(*http.Request) (*http.Response, error)
 func (f deadlineTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestPreparationAndRecoveryPreservePlatformAndCallerDeadlines(t *testing.T) {
-	for _, method := range []string{"device.prepare", "input.recoverBoot", "input.recoverRuntime", "device.list"} {
+	for _, method := range []string{"device.prepare", "device.resetExecution", "device.list"} {
 		for _, callerBudget := range []time.Duration{0, 50 * time.Millisecond} {
 			t.Run(fmt.Sprintf("%s/%s", method, callerBudget), func(t *testing.T) {
 				ctx := context.Background()

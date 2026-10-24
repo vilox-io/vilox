@@ -31,6 +31,7 @@ import (
 type blackBoxHost struct {
 	db                *store.Store
 	auth              *authz.Auth
+	authority         *authority.Authority
 	devices           *testdevice.Multi
 	desktop, cli, mcp *client.Client
 	root              string
@@ -131,7 +132,7 @@ func newBlackBoxHostWithProvider(t *testing.T, delay time.Duration, decorate fun
 			t.Error(err)
 		}
 	})
-	return &blackBoxHost{db: db, auth: auth, devices: devices, desktop: client.New(socket, tokens["desktop"]), cli: client.New(socket, tokens["cli"]), mcp: client.New(socket, tokens["mcp"]), root: root}
+	return &blackBoxHost{db: db, auth: auth, authority: a, devices: devices, desktop: client.New(socket, tokens["desktop"]), cli: client.New(socket, tokens["cli"]), mcp: client.New(socket, tokens["mcp"]), root: root}
 }
 func rpcValue[T any](t *testing.T, c *client.Client, method, workspace string, params map[string]any) T {
 	t.Helper()
@@ -181,6 +182,11 @@ func (h *blackBoxHost) waitRun(t *testing.T, workspace, id string) contracts.Run
 }
 func (h *blackBoxHost) start(t *testing.T, workspace, definition string) (contracts.Run, []string) {
 	t.Helper()
+	for id := range h.devices.Devices {
+		if _, err := h.authority.Prepare(context.Background(), id, providers.Preparation{WorkspaceID: workspace}); err != nil {
+			t.Fatal("prepare test execution session", err)
+		}
+	}
 	devices := rpcValue[[]contracts.Device](t, h.desktop, "device.list", "", nil)
 	ids := []string{}
 	for _, device := range devices {
@@ -236,28 +242,35 @@ func TestBlackBoxEngineWorkerAndFencing(t *testing.T) {
 	if err := h.devices.Devices[ids[0]].SetInputFault("uncertain-test-input", "disconnect"); err != nil {
 		t.Fatal(err)
 	}
-	input := map[string]any{"holdId": manual.HoldID, "inputId": "uncertain-test-input", "operation": "tap", "params": map[string]any{"selector": map[string]any{"id": "save"}}, "observationId": observation.ObsID}
-	for _, expected := range []string{"INPUT_UNCERTAIN", "INPUT_FENCED"} {
-		_, err := h.desktop.Call(context.Background(), "manual.input", w, input)
-		if err == nil || !strings.Contains(err.Error(), expected) {
-			t.Fatal("unexpected input settlement", expected, err)
+	input := map[string]any{"holdId": manual.HoldID, "operationId": "uncertain-test-input", "operation": "tap", "params": map[string]any{"selector": map[string]any{"id": "save"}}, "observationId": observation.ObsID}
+	if _, err := h.desktop.Call(context.Background(), "manual.input", w, input); err == nil || !strings.Contains(err.Error(), "NATIVE_EXECUTION_INTERRUPTED") {
+		t.Fatal("lost response did not interrupt the current execution", err)
+	}
+	original := rpcValue[contracts.Device](t, h.desktop, "device.readiness", w, map[string]any{"deviceId": ids[0]})
+	if !original.Fenced {
+		t.Fatal("interrupted execution remained admitted")
+	}
+	reset := rpcValue[contracts.Device](t, h.desktop, "device.resetExecution", w, map[string]any{"deviceId": ids[0]})
+	if reset.Fenced || reset.SessionID == original.SessionID {
+		t.Fatal("session was not replaced", reset)
+	}
+	rpcValue[any](t, h.desktop, "manual.close", w, map[string]any{"holdId": manual.HoldID})
+	commands := h.devices.Devices[ids[0]].Commands()
+	count := 0
+	for _, command := range commands {
+		if command.RequestID == "uncertain-test-input" {
+			count++
 		}
-		input["inputId"] = "later-test-input"
 	}
-	rpcValue[any](t, h.desktop, "input.attest", w, map[string]any{"deviceId": ids[0], "choices": []string{"looked at screen"}, "note": "Attestation is not termination proof"})
-	device := rpcValue[contracts.Device](t, h.desktop, "device.readiness", w, map[string]any{"deviceId": ids[0]})
-	if !device.Fenced {
-		t.Fatal("human attestation cleared the fence")
-	}
-	if _, err := h.desktop.Call(context.Background(), "manual.close", w, map[string]any{"holdId": manual.HoldID}); err == nil || !strings.Contains(err.Error(), "CRITICAL_RESOURCE_UNRESOLVED") {
-		t.Fatal("unsettled owner was released", err)
+	if count != 1 {
+		t.Fatal("interrupted input replayed", count)
 	}
 	t.Log("actual UDS/Worker/report/MCP paths verified; Android transport is an internal test double, physicalDevices=false")
 }
 
 type completedBlackBoxInput struct {
-	device  contracts.Device
-	receipt contracts.Receipt
+	device contracts.Device
+	reply  contracts.NativeExecutionReply
 }
 
 type heldBlackBoxInputResponses struct {
@@ -267,8 +280,8 @@ type heldBlackBoxInputResponses struct {
 	once    sync.Once
 }
 
-func (p *heldBlackBoxInputResponses) Input(ctx context.Context, device contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
-	receipt, err := p.Multi.Input(ctx, device, command)
+func (p *heldBlackBoxInputResponses) Execute(ctx context.Context, device contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+	receipt, err := p.Multi.Execute(ctx, device, command)
 	if err != nil || command.Operation != "launch" {
 		return receipt, err
 	}
@@ -277,9 +290,9 @@ func (p *heldBlackBoxInputResponses) Input(ctx context.Context, device contracts
 		return receipt, nil
 	default:
 	}
-	// The real provider has finished and persisted its receipt. Hold only its
-	// response so StopOwned can still read the journal and fence this lane.
-	p.entered <- completedBlackBoxInput{device: device, receipt: receipt}
+	// The SDK fixture has completed. Withhold only its response; session stop
+	// must remain independent from the transport response lifetime.
+	p.entered <- completedBlackBoxInput{device: device, reply: receipt}
 	<-p.release
 	return receipt, nil
 }
@@ -314,24 +327,11 @@ func TestBlackBoxDeviceLocalCancel(t *testing.T) {
 		}
 	}
 	for id, completed := range entered {
-		proof, err := h.devices.Journal(gate, completed.device)
-		if err != nil {
-			t.Fatal("read completed input journal", id, err)
-		}
-		if err := contracts.ValidateJournal(proof, completed.device); err != nil {
-			t.Fatal("validate completed input journal", id, err)
-		}
-		found := false
-		for _, receipt := range proof.Entries {
-			if receipt == completed.receipt && receipt.Outcome == "native_settled_ok" && receipt.Source == "device_journal" && !receipt.ActiveContact {
-				found = true
-			}
-		}
-		if !found {
-			t.Fatal("held response has no matching real terminal journal entry", id, completed.receipt)
+		if completed.reply.Status != "completed" || completed.reply.SessionID != completed.device.SessionID {
+			t.Fatal("held response is not an actual completed SDK reply", id, completed.reply)
 		}
 		device := rpcValue[contracts.Device](t, h.desktop, "device.readiness", w, map[string]any{"deviceId": id})
-		if device.ActiveInputID != completed.receipt.InputID || device.HoldID == "" {
+		if device.ActiveInputID != completed.reply.RequestID || device.HoldID == "" {
 			t.Fatal("completed response was not held at the owned active input", device)
 		}
 	}

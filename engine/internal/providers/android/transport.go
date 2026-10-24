@@ -5,28 +5,28 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
-	"strconv"
+	"sort"
 	"strings"
 	"time"
 )
 
 // A network address can be reassigned to another phone between adb calls.
 // Lifecycle commands select one observed ADB transport and never fall back to
-// the address. Native journal commands retain their execution ownership binding.
+// the address. Native RPC ownership is carried by the execution session.
 type lifecycleTransport struct {
 	provider *Provider
 	id       string
+	target   string
 	identity string
 	boot     string
 }
 
 func (p *Provider) pinLifecycleTransport(ctx context.Context, d contracts.Device) (*lifecycleTransport, error) {
-	return p.pinTransport(ctx, d, d.BootIdentity)
+	return p.pinTransport(ctx, d, "")
 }
 
-// expectedBoot belongs to an existing lifecycle owner. A fresh preparation
-// selects the exact hardware/ADB transport first, then records its current boot
-// before any effect; it must not inherit the previous preparation's boot.
+// A boot guard is used only by explicit installer/route transactions. Ordinary
+// execution and reconnection bind stable hardware, never the phone boot cycle.
 func (p *Provider) pinTransport(ctx context.Context, d contracts.Device, expectedBoot string) (*lifecycleTransport, error) {
 	kind, err := identityKind(d.PlatformIdentityRef)
 	if err != nil || d.Platform != "android" || d.Kind != kind || d.DebugTarget == "" || strings.ContainsAny(d.DebugTarget, " \t\r\n") {
@@ -39,53 +39,53 @@ func (p *Provider) pinTransport(ctx context.Context, d contracts.Device, expecte
 	if err != nil {
 		return nil, errors.New("ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED")
 	}
-	id, err := lifecycleTransportID(string(raw), d.DebugTarget)
+	return p.resolveHardwareTransport(ctx, d, expectedBoot, raw)
+}
+
+// A serial/address is a preference, not the hardware identity. Select a live
+// alias from this inventory, then prove the exact physical phone/AVD on it.
+// This runs on attachment or management, never on a healthy native input.
+func (p *Provider) resolveHardwareTransport(ctx context.Context, d contracts.Device, boot string, raw []byte) (*lifecycleTransport, error) {
+	rows, err := adbInventory(raw)
 	if err != nil {
 		return nil, err
 	}
-	transport := &lifecycleTransport{provider: p, id: id, identity: d.PlatformIdentityRef, boot: expectedBoot}
-	if err = transport.verify(ctx); err != nil {
-		return nil, err
-	}
-	return transport, nil
-}
-
-func lifecycleTransportID(inventory, target string) (string, error) {
-	matches, selected := 0, ""
-	identities := map[string]int{}
-	for _, line := range strings.Split(inventory, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 || strings.HasPrefix(line, "List of devices") {
+	targets := []string{d.DebugTarget}
+	seen := map[string]bool{d.DebugTarget: true}
+	aliases := []string{}
+	for _, row := range rows {
+		if row.state != "device" || seen[row.target] {
 			continue
 		}
-		ids := []string{}
-		for _, field := range fields[2:] {
-			if strings.HasPrefix(field, "transport_id:") {
-				raw := strings.TrimPrefix(field, "transport_id:")
-				number, err := strconv.ParseUint(raw, 10, 64)
-				if err != nil || number == 0 {
-					ids = append(ids, "")
-				} else {
-					ids = append(ids, strconv.FormatUint(number, 10))
-				}
+		aliases = append(aliases, row.target)
+		seen[row.target] = true
+	}
+	sort.Strings(aliases)
+	targets = append(targets, aliases...)
+	var first error
+	for _, target := range targets {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		id, err := lifecycleTransportID(string(raw), target)
+		if err != nil {
+			if first == nil {
+				first = err
 			}
-		}
-		for _, id := range ids {
-			identities[id]++
-		}
-		if fields[0] != target {
 			continue
 		}
-		matches++
-		if fields[1] != "device" || len(ids) != 1 || ids[0] == "" {
-			return "", errors.New("ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED")
+		transport := &lifecycleTransport{provider: p, id: id, target: target, identity: d.PlatformIdentityRef, boot: boot}
+		if err = transport.verify(ctx); err == nil {
+			return transport, nil
 		}
-		selected = ids[0]
+		if first == nil {
+			first = err
+		}
 	}
-	if matches != 1 || selected == "" || identities[selected] != 1 {
-		return "", errors.New("ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED")
+	if first == nil {
+		first = errors.New("ANDROID_LIFECYCLE_TRANSPORT_UNCONFIRMED")
 	}
-	return selected, nil
+	return nil, first
 }
 
 func (t *lifecycleTransport) run(ctx context.Context, args []string, timeout time.Duration) ([]byte, error) {

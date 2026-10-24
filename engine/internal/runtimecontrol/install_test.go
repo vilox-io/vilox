@@ -15,7 +15,7 @@ import (
 func installFixture(t *testing.T, directory, build string) {
 	t.Helper()
 	files := map[string]payload.Entry{}
-	for _, relative := range []string{"bin/viloxd", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json", "web/index.html", "optional/unused.txt"} {
+	for _, relative := range []string{"bin/vilox-engine", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json", "web/index.html", "optional/unused.txt"} {
 		full := filepath.Join(directory, relative)
 		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
 			t.Fatal(err)
@@ -26,7 +26,7 @@ func installFixture(t *testing.T, directory, build string) {
 		}
 		files[relative] = payload.Entry{Size: int64(len(body))}
 	}
-	manifest := payload.Manifest{Version: "0.0.1", ProtocolVersion: contracts.ProtocolVersion, BuildID: build, Files: files}
+	manifest := payload.Manifest{Version: "0.0.2", ProtocolVersion: contracts.ProtocolVersion, BuildID: build, Files: files}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -157,8 +157,8 @@ func TestRuntimeInstallUsesVersionedIdentityAndNeverReplacesRunningPayload(t *te
 	if err != nil || next.Manifest == installed.Manifest || next.InstallationID == installed.InstallationID || next.BuildID != "second" {
 		t.Fatal(next, err)
 	}
-	body, err := os.ReadFile(filepath.Join(filepath.Dir(installed.Manifest), "bin/viloxd"))
-	if err != nil || string(body) != "bin/viloxdfirst" {
+	body, err := os.ReadFile(filepath.Join(filepath.Dir(installed.Manifest), "bin/vilox-engine"))
+	if err != nil || string(body) != "bin/vilox-enginefirst" {
 		t.Fatal("old runtime changed", string(body), err)
 	}
 }

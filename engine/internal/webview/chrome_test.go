@@ -111,7 +111,7 @@ func liveAction(t *testing.T, m *Manager, db *store.Store, s Scope, d *contracts
 	if value != nil {
 		params["text"] = *value
 	}
-	command := contracts.NativeCommand{InputID: id, PayloadHash: id, Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, Operation: operation, Params: params}
+	command := contracts.NativeCommand{RequestID: id, SessionID: d.SessionID, Operation: operation, Params: params}
 	input := contracts.NativeInput{InputID: id, PayloadHash: id, OwnerID: s.OwnerID, DeviceID: d.DeviceID, Operation: operation, CertaintyMode: "verified_tool_receipt", StudioState: "dispatching", Settlement: "unknown_maybe_dispatched"}
 	if err := db.Put(ctx, "device", d.DeviceID, "", *d); err != nil {
 		t.Fatal(err)

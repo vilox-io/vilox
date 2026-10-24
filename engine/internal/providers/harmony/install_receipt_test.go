@@ -162,7 +162,7 @@ func TestFreshInstallRequiresOriginalDurableSource(t *testing.T) {
 			if action == "app" {
 				_, err = p.ExecuteApp(context.Background(), d, providers.AppRequest{Action: "install", AppID: "dev.vilox.mobile", Artifact: artifact}, appCommandsTest{})
 			} else {
-				_, err = p.Input(context.Background(), d, contracts.NativeCommand{InputID: "input-test", Operation: action, Params: map[string]any{"app": "dev.vilox.mobile", "artifact": artifact, "mode": "reinstall"}})
+				_, err = p.ExecuteTool(context.Background(), d, contracts.NativeCommand{RequestID: "input-test", Operation: action, Params: map[string]any{"app": "dev.vilox.mobile", "artifact": artifact, "mode": "reinstall"}})
 			}
 			if err == nil {
 				t.Fatal("installation without durable checkpoint accepted")

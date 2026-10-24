@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """Deterministic local Xcode project. It never registers IDs, devices, profiles or certificates."""
 from pathlib import Path
-import argparse,hashlib,plistlib,json,re
+import hashlib,plistlib,json
 ROOT=Path(__file__).resolve().parent
-parser=argparse.ArgumentParser();parser.add_argument('--app-group',default='');args=parser.parse_args()
-if args.app_group and not re.fullmatch(r'group\.[A-Za-z0-9.-]+',args.app_group):raise SystemExit('Explicit App Group identifier must start with group.')
 for folder in ['Runner','Mobile']:
-    (ROOT/folder/'AppGroup.entitlements').write_bytes(plistlib.dumps({'com.apple.security.application-groups':[args.app_group]} if args.app_group else {}))
+    (ROOT/folder/'AppGroup.entitlements').write_bytes(plistlib.dumps({}))
 ID=lambda s:hashlib.sha256(s.encode()).hexdigest()[:24].upper()
 q=lambda s:json.dumps(str(s))
 objects={}
 def add(key,body):objects[ID(key)]=body;return ID(key)
-shared=['Shared/RuntimeIdentity.swift','Shared/NativeIdentity.swift','Shared/JSONValue.swift','Shared/FenceFile.swift','Shared/Journal.swift','Shared/JournalDigest.swift','Shared/Generated.swift']
-mobile=['Shared/JSONValue.swift','Shared/FenceFile.swift','Mobile/ViloxMobile.swift'];runner=['Runner/NativeEvents.m','Runner/NativeReadError.swift','Runner/NativeExecutor.swift','Runner/NativeServer.swift','Runner/ViloxAutomationTests.swift']
+shared=['Shared/JSONValue.swift','Shared/Generated.swift']
+mobile=['Mobile/ViloxMobile.swift'];runner=['Runner/ExecutionSession.swift','Runner/NativeEvents.m','Runner/NativeReadError.swift','Runner/NativeExecutor.swift','Runner/NativeServer.swift','Runner/ViloxAutomationTests.swift']
 files=list(dict.fromkeys(shared+mobile+runner))+['Runner/NativeEvents.h','Runner/Bridging.h','Demo/ContentView.swift','Demo/ViloxDemoApp.swift','Demo/ProxyAuthentication.swift','Demo/BusinessView.swift','Demo/NetworkClient.swift','Demo/hybrid.html','Shared/schema.json','Assets.xcassets']
 for f in files:add('ref:'+f,f'isa = PBXFileReference; lastKnownFileType = {"folder.assetcatalog" if f.endswith(".xcassets") else "text.json" if f.endswith("json") else "sourcecode.c.objc" if f.endswith(".m") else "sourcecode.c.h" if f.endswith(".h") else "text.html" if f.endswith(".html") else "sourcecode.swift"}; path = {q(f)}; sourceTree = "<group>";')
 products=[];targets=[];configs=[]
@@ -27,7 +25,7 @@ for target,typ,bundle,sources in [('ViloxMobile','application','dev.vilox.mobile
  frameworks=add('frameworks:'+target,'isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0;')
  names=[]
  for name in ['Debug','Release']:
-  settings={'PRODUCT_NAME':target,'MARKETING_VERSION':'0.0.1','CURRENT_PROJECT_VERSION':'1','PRODUCT_BUNDLE_IDENTIFIER':bundle,'SWIFT_VERSION':'5.0','IPHONEOS_DEPLOYMENT_TARGET':'15.0','SDKROOT':'iphoneos','TARGETED_DEVICE_FAMILY':'1,2','CODE_SIGN_STYLE':'Manual','GENERATE_INFOPLIST_FILE':'YES','INFOPLIST_KEY_CFBundleDisplayName':'Vilox Mobile' if target in ['ViloxMobile','ViloxAutomation'] else 'Vilox Demo','INFOPLIST_KEY_VILOXAppGroup':'$(VILOX_APP_GROUP)','VILOX_APP_GROUP':args.app_group,'ENABLE_USER_SCRIPT_SANDBOXING':'YES','SWIFT_OPTIMIZATION_LEVEL':'-Onone' if name=='Debug' else '-O'}
+  settings={'PRODUCT_NAME':target,'MARKETING_VERSION':'0.0.2','CURRENT_PROJECT_VERSION':'2','PRODUCT_BUNDLE_IDENTIFIER':bundle,'SWIFT_VERSION':'5.0','IPHONEOS_DEPLOYMENT_TARGET':'15.0','SDKROOT':'iphoneos','TARGETED_DEVICE_FAMILY':'1,2','CODE_SIGN_STYLE':'Manual','GENERATE_INFOPLIST_FILE':'YES','INFOPLIST_KEY_CFBundleDisplayName':'Vilox Mobile' if target in ['ViloxMobile','ViloxAutomation'] else 'Vilox Demo','ENABLE_USER_SCRIPT_SANDBOXING':'YES','SWIFT_OPTIMIZATION_LEVEL':'-Onone' if name=='Debug' else '-O'}
   if typ=='application':settings['ASSETCATALOG_COMPILER_APPICON_NAME']='AppIcon'
   if target in ['ViloxMobile','ViloxAutomation']:settings['CODE_SIGN_ENTITLEMENTS']=('Mobile' if target=='ViloxMobile' else 'Runner')+'/AppGroup.entitlements'
   if typ=='bundle.ui-testing':settings.update(TEST_TARGET_NAME='ViloxMobile',SWIFT_OBJC_BRIDGING_HEADER='Runner/Bridging.h',CLANG_ENABLE_OBJC_ARC='YES')

@@ -26,6 +26,7 @@ type compoundProvider struct {
 	candidate        func(context.Context, int, *contracts.NativeCandidate) error
 	capture          func(int, *providers.RawObservation)
 	input            func(contracts.NativeCommand) error
+	reply            func(contracts.NativeCommand) *contracts.NativeExecutionReply
 }
 
 func (p *compoundProvider) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
@@ -57,16 +58,21 @@ func (p *compoundProvider) Observe(ctx context.Context, d contracts.Device) (pro
 	observation.Capture, err = json.Marshal(bookends)
 	return observation, err
 }
-func (p *compoundProvider) Input(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *compoundProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	p.mu.Lock()
 	p.commands = append(p.commands, command)
 	p.mu.Unlock()
-	if p.input != nil {
-		if err := p.input(command); err != nil {
-			return contracts.Receipt{}, err
+	if p.reply != nil {
+		if reply := p.reply(command); reply != nil {
+			return *reply, nil
 		}
 	}
-	return p.Provider.Input(ctx, d, command)
+	if p.input != nil {
+		if err := p.input(command); err != nil {
+			return contracts.NativeExecutionReply{}, err
+		}
+	}
+	return p.Provider.Execute(ctx, d, command)
 }
 func (p *compoundProvider) inputs() []contracts.NativeCommand {
 	p.mu.Lock()
@@ -106,7 +112,7 @@ func TestNativeActionOwnsCandidateWaitAndCapturesOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := p.inputs()[0]
-	if command.Observation.CaptureSeq != observation.CaptureSeq || command.InputID != outcome.InputRefs[0] {
+	if command.Observation.CaptureSeq != observation.CaptureSeq || command.RequestID != outcome.InputRefs[0] {
 		t.Fatal("input borrowed candidate capture", command, observation)
 	}
 	before := p.candidates.Load()
@@ -119,6 +125,73 @@ func TestNativeActionOwnsCandidateWaitAndCapturesOnce(t *testing.T) {
 	conflict.Selector = map[string]any{"id": "save"}
 	if _, err := a.ActionNative(ctx, "w", h.HoldID, "", conflict); err == nil || err.Error() != "NATIVE_OPERATION_ID_CONFLICT" {
 		t.Fatal("changed request reused journal", err)
+	}
+}
+
+func TestNativeActionResolvesAgainOnlyAfterConfirmedStaleTargetRejection(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	p.reply = func(command contracts.NativeCommand) *contracts.NativeExecutionReply {
+		if len(p.inputs()) == 1 {
+			return &contracts.NativeExecutionReply{RequestID: command.RequestID, SessionID: command.SessionID, Status: "rejected", Code: "NATIVE_TARGET_CHANGED"}
+		}
+		return nil
+	}
+	outcome, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("stale-target"))
+	requireNativeOutcome(t, outcome, err, "succeeded")
+	commands := p.inputs()
+	if len(commands) != 2 || len(outcome.InputRefs) != 2 || p.full.Load() != 2 || len(p.Provider.Commands()) != 1 || commands[0].RequestID == commands[1].RequestID || commands[0].Observation.CaptureSeq == commands[1].Observation.CaptureSeq {
+		t.Fatal("stale child was replayed or reused its capture", outcome, commands)
+	}
+	for index, expected := range []string{"rejected_before_effect", "settled_ok"} {
+		var input contracts.NativeInput
+		if _, err := a.Store.Get(context.Background(), "input", outcome.InputRefs[index], &input); err != nil || input.Settlement != expected {
+			t.Fatal("original input history not preserved", input, err)
+		}
+	}
+}
+
+func TestNativeActionNeverRepeatsFailedOrInterruptedSDKCalls(t *testing.T) {
+	for _, status := range []string{"failed", "interrupted", "rejected"} {
+		t.Run(status, func(t *testing.T) {
+			a, p, h := compoundFixture(t)
+			p.reply = func(command contracts.NativeCommand) *contracts.NativeExecutionReply {
+				code := "NATIVE_TARGET_CHANGED"
+				if status == "rejected" {
+					code = "OPERATION_UNSUPPORTED"
+				}
+				return &contracts.NativeExecutionReply{RequestID: command.RequestID, SessionID: command.SessionID, Status: status, Code: code}
+			}
+			outcome, _ := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("no-repeat-"+status))
+			if outcome.Status == "succeeded" || len(p.inputs()) != 1 || p.full.Load() != 1 {
+				t.Fatal("SDK work was repeated", outcome, p.inputs())
+			}
+		})
+	}
+}
+
+func TestNativeTargetChangesKeepTheOriginalActionabilityDeadline(t *testing.T) {
+	a, p, h := compoundFixture(t)
+	var deadline time.Time
+	p.candidate = func(ctx context.Context, _ int, _ *contracts.NativeCandidate) error {
+		current, ok := ctx.Deadline()
+		if !ok {
+			t.Fatal("actionability has no deadline")
+		}
+		if deadline.IsZero() {
+			deadline = current
+		} else if current.After(deadline) {
+			t.Fatal("stale target renewed the budget")
+		}
+		return nil
+	}
+	p.reply = func(command contracts.NativeCommand) *contracts.NativeExecutionReply {
+		return &contracts.NativeExecutionReply{RequestID: command.RequestID, SessionID: command.SessionID, Status: "rejected", Code: "NATIVE_TARGET_CHANGED"}
+	}
+	request := tapRequest("continuously-changing-target")
+	request.TimeoutMs = 650
+	outcome, _ := a.ActionNative(context.Background(), "w", h.HoldID, "", request)
+	if outcome.Code != "NATIVE_OPERATION_TIMEOUT" || len(p.inputs()) == 0 || len(p.Provider.Commands()) != 0 {
+		t.Fatal("changing targets executed SDK input or escaped their budget", outcome, p.inputs())
 	}
 }
 func TestNativeConcurrentOperationIsQueryAndCrashDoesNotResume(t *testing.T) {
@@ -193,15 +266,15 @@ func TestNativeCheckedNoopIsDurableAndEmptyTypeRemainsOriginal(t *testing.T) {
 }
 func TestNativeUnknownChildStopsAndDuplicateDoesNotReplay(t *testing.T) {
 	a, p, h := compoundFixture(t)
-	p.input = func(command contracts.NativeCommand) error { return p.SetInputFault(command.InputID, "disconnect") }
+	p.input = func(command contracts.NativeCommand) error { return p.SetInputFault(command.RequestID, "disconnect") }
 	outcome, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("unknown"))
-	requireNativeOutcome(t, outcome, err, "input_uncertain")
-	if outcome.Code != "INPUT_UNCERTAIN" || len(outcome.InputRefs) != 1 || len(p.inputs()) != 1 {
+	requireNativeOutcome(t, outcome, err, "interrupted")
+	if outcome.Code != "NATIVE_EXECUTION_INTERRUPTED" || len(outcome.InputRefs) != 1 || len(p.inputs()) != 1 {
 		t.Fatal(outcome, p.inputs())
 	}
 	before := p.candidates.Load()
 	again, err := a.ActionNative(context.Background(), "w", h.HoldID, "", tapRequest("unknown"))
-	requireNativeOutcome(t, again, err, "input_uncertain")
+	requireNativeOutcome(t, again, err, "interrupted")
 	if !reflect.DeepEqual(again, outcome) || p.candidates.Load() != before || len(p.inputs()) != 1 {
 		t.Fatal("UNKNOWN replayed", again)
 	}
@@ -359,7 +432,7 @@ func TestNativePolicyAndConnectionChangesAreTerminal(t *testing.T) {
 				switch mode {
 				case "connection":
 					d, _ := a.Device(ctx, h.DeviceID)
-					d.ConnectionGeneration = "new"
+					d.SessionID = "new"
 					return a.Store.Put(ctx, "device", d.DeviceID, "", d)
 				case "cancelled-hold":
 					hold, _ := a.Hold(ctx, h.HoldID, "w")

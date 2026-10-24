@@ -30,6 +30,7 @@ import {
 } from "../components/ui";
 import { cacheEvidence, cachedEvidence, EvidenceCacheWriteError, type EvidenceValue, type Report } from "../cache";
 import { downloadReport, type ReportDownloadProgress } from "../report-download";
+import { deviceLabel } from "../device-state";
 
 export async function reviewRecordedCheck(workspace: string, attemptId: string, check: CheckResult, invoke: typeof call = call): Promise<string> {
   if (check.status === "not_run" || check.status === "skip" || check.assertion?.state !== "available")
@@ -115,22 +116,23 @@ function inputState(input: NativeInput) {
       : "undetermined";
 }
 function inputResult(input: NativeInput) {
-  if (input.settlement.startsWith("unknown")) return "? 操作未确认";
-  if (input.settlement === "settled_ok") return "已结算成功";
-  if (input.settlement === "settled_error") return "已结算失败";
+  if (input.settlement === "interrupted") return "本次执行中断";
+  if (input.settlement === "running") return "执行中";
+  if (input.settlement === "settled_ok") return "执行完成";
+  if (input.settlement === "settled_error") return "执行失败";
   if (input.settlement === "rejected_before_effect") return "生效前拒绝";
   return "未发送";
 }
 function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: NativeInput[] }) {
   const deviceName = (id: string) =>
-    report.devices?.find((device) => device.deviceId === id)?.alias ?? id;
+    deviceLabel(report.devices?.find((device) => device.deviceId === id), id);
   const attemptName = (id: string) => {
     const attempt = report.attempts.find((item) => item.attemptId === id);
     return attempt ? `第 ${attempt.index + 1} 次尝试 · ${attempt.testId}` : id;
   };
   return (
-    <section className="panel">
-      <h2>运行原生时间线</h2>
+    <details className="panel">
+      <summary>运行原生时间线 · {inputs.length} 条</summary>
       <p className="muted">包括运行准备、各次尝试与重试前重置；相同输入只记录一次。</p>
       <ol className="timeline">
         {inputs.map((input) => {
@@ -143,7 +145,7 @@ function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: Nati
               <strong>{input.operation}</strong>
               <p>{deviceName(input.deviceId)} · {attemptId ? attemptName(attemptId) : "运行层"}{origin?.purpose ? ` · ${origin.purpose}` : ""}</p>
               <p>{inputResult(input)} · <span className="mono">{input.inputId}</span></p>
-              <p className="muted">回执依据：{input.receipt?.terminalBasis ?? "未记录终止依据"} · {input.receipt?.source ?? "无原生回执"}</p>
+              <p className="muted">{input.execution ? `原生调用：${input.execution.status} · ${input.execution.code ?? ""}` : `平台工具：${input.receipt?.terminalBasis ?? input.errorCode ?? "未返回"}`}</p>
               <details>
                 <summary>回执与归属详情</summary>
                 <pre>{json({
@@ -157,7 +159,9 @@ function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: Nati
                   settlement: input.settlement,
                   certaintyMode: input.certaintyMode,
                   receipt: input.receipt,
-                  reconciliations: input.reconciliations,
+                  execution: input.execution,
+                  sessionId: input.sessionId,
+                  errorCode: input.errorCode,
                   releaseProofRef: input.releaseProofRef,
                 })}</pre>
               </details>
@@ -170,13 +174,15 @@ function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: Nati
         <>
           <h3>重试因果</h3>
           {report.retryLinks.map((link) => {
-            const reset = inputs.find((input) => input.inputId === link.resetInputId);
+            const reset = inputs.find((input) => input.inputId === link.baselineInputId);
             return (
               <div className="check-card" key={link.attemptId} data-retry-attempt={link.attemptId}>
                 <strong>{deviceName(link.deviceId)} · {link.testId}</strong>
-                <p>{attemptName(link.previousAttemptId)} → 重置 <span className="mono">{link.resetInputId}</span> → {attemptName(link.attemptId)}</p>
-                <p className={reset?.settlement === "settled_ok" ? "muted" : "warning-text"}>
-                  {reset ? inputResult(reset) : "关联的重置记录不可用"} · 回执依据：{reset?.receipt?.terminalBasis ?? "未记录终止依据"}
+                <p>{attemptName(link.previousAttemptId)} → {link.reason === "connection" ? "连接恢复后从头执行" : "断言失败后重试"} → {attemptName(link.attemptId)}</p>
+                <p className={!link.baselineInputId || reset?.settlement === "settled_ok" ? "muted" : "warning-text"}>
+                  {link.baselineInputId
+                    ? reset ? `${inputResult(reset)} · ${reset.execution?.code ?? reset.receipt?.terminalBasis ?? "平台调用已返回"}` : "关联的重置记录不可用"
+                    : "新尝试重新运行 fixtures 和 beforeEach；原尝试保留。"}
                 </p>
                 <details><summary>重试关联详情</summary><pre>{json(link)}</pre></details>
               </div>
@@ -184,7 +190,7 @@ function ReportNativeTimeline({ report, inputs }: { report: Report; inputs: Nati
           })}
         </>
       )}
-    </section>
+    </details>
   );
 }
 export function RunTable({
@@ -497,8 +503,8 @@ export function ReportView({
               <tr>
                 <th>用例 × 设备</th>
                 {report.devices.map((device) => (
-                  <th key={device.deviceId}>
-                    {device.alias ?? device.model ?? device.deviceId}
+                  <th key={device.deviceId} title={device.deviceId}>
+                    {deviceLabel(device)}
                   </th>
                 ))}
               </tr>
@@ -546,8 +552,7 @@ export function ReportView({
             }}
           >
             <Badge state={a.verdict?.headline ?? "undetermined"} />
-            {report.devices?.find((device) => device.deviceId === a.deviceId)
-              ?.alias ?? a.deviceId.slice(-8)}{" "}
+            {deviceLabel(report.devices?.find((device) => device.deviceId === a.deviceId), a.deviceId)}{" "}
             · 第 {a.index + 1} 次
           </button>
         ))}

@@ -13,61 +13,53 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import org.json.JSONObject
+import dev.vilox.mobile.protocol.NativeExecutionReply
+import dev.vilox.mobile.protocol.PROTOCOL_VERSION
 
 internal data class NativeOperationSupport(val status: String, val basis: String)
 
 internal fun nativeOperationSupport(operation: String, sdk: Int): NativeOperationSupport {
-    if (sdk < 30 && operation in listOf("tap", "type", "swipe", "gesture", "drag", "pinch"))
+    if (sdk < 30 && operation in listOf("tap", "swipe", "gesture", "drag", "pinch"))
         return NativeOperationSupport("unsupported", "Android API $sdk does not expose the exact owned window touch region required for pointer input")
-    return NativeOperationSupport("available", "UiAutomation executor exposes this operation; each input requires its own durable terminal receipt")
+    return NativeOperationSupport("available", "UiAutomation exposes this operation; completion is returned by the current RPC")
 }
 
 /** Operation selection is separate from capture and from the owned event sequence. */
-class NativeExecutor(private val ui: UiAutomation, private val journal: Journal, private val allowed: List<String>, private val context: Context, private val userId: Int) {
-    private val capture = NativeCapture(ui, journal)
-    private val lane = Any()
-    private var busy = false
+internal class NativeExecutor(private val ui: UiAutomation, private val session: ExecutionSession, private val allowed: List<String>, private val context: Context, private val userId: Int, commandScript: String) {
+    private val capture = NativeCapture(ui, session)
+    private val appCommand = AppCommand(ui, commandScript, userId)
     init {
         require(allowed.isNotEmpty()) { "explicit native App scope required" }
         require(userId >= 0) { "explicit Android user required" }
     }
-    fun observe(): JSONObject {
-        synchronized(lane) { check(!busy) { "native operation active; settled capture unavailable" }; busy = true }
-        return try { capture.observe() } finally { synchronized(lane) { busy = false } }
-    }
-    fun candidate(): JSONObject {
-        synchronized(lane) { check(!busy) { "native operation active; readiness unavailable" }; busy = true }
-        return try {
-            capture.candidate {
-                android.graphics.Point().also {
-                    @Suppress("DEPRECATION")
-                    (context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealSize(it)
-                }
-            }
-        } finally { synchronized(lane) { busy = false } }
+    fun observe(current: () -> Unit): JSONObject = capture.observe(current)
+    fun candidate(current: () -> Unit): JSONObject = capture.candidate(current) {
+        android.graphics.Point().also {
+            @Suppress("DEPRECATION")
+            (context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealSize(it)
+        }
     }
     @Suppress("DEPRECATION")
-    fun appContext(epoch: String): JSONObject {
-        synchronized(lane) { check(!busy) { "native operation active; App context unavailable" }; busy = true }
-        return try {
-            check(epoch == journal.epoch()) { "epoch changed" }
-            val root = ui.rootInActiveWindow ?: error("active App unavailable")
-            val app = try {
-                check(root.refresh()) { "active App unavailable" }
-                root.packageName?.toString() ?: error("active App unavailable")
-            } finally { root.recycle() }
-            check(app in allowed && epoch == journal.epoch()) { "App context changed" }
-            JSONObject().put("deviceId", journal.deviceId).put("controllerBinding", journal.controller)
-                .put("providerInstance", journal.providerInstance).put("journalInstanceId", journal.journalInstance)
-                .put("epoch", epoch).put("appContext", app)
-        } finally { synchronized(lane) { busy = false } }
+    fun appContext(expectedSessionId: String, current: () -> Unit = {}): JSONObject {
+        current()
+        require(expectedSessionId == session.id) { "execution session changed" }
+        val root = ui.rootInActiveWindow ?: error("active App unavailable")
+        val app = try {
+            check(root.refresh()) { "active App unavailable" }
+            root.packageName?.toString() ?: error("active App unavailable")
+        } finally { root.recycle() }
+        check(app in allowed) { "App context changed" }
+        current()
+        return JSONObject().put("deviceId", session.deviceId).put("sessionId", session.id).put("appContext", app)
     }
+    fun close() = capture.close()
+
     fun capabilities(): JSONObject {
         val result = JSONObject()
-        for (operation in listOf("tap", "type", "key", "swipe", "gesture", "drag", "pinch", "background")) {
+        for (operation in listOf("observe", "tap", "type", "key", "swipe", "gesture", "drag", "pinch", "background", "launch", "terminate")) {
             val support = nativeOperationSupport(operation, Build.VERSION.SDK_INT)
             val capability = JSONObject().put("operation", operation).put("status", support.status)
-                .put("protocolVersion", "1.0.0").put("certaintyMode", "device_journal")
+                .put("protocolVersion", PROTOCOL_VERSION).put("certaintyMode", "native_rpc")
                 .put("basis", support.basis)
             if (operation == "key") capability.put("supportedKeys", org.json.JSONArray(listOf("Enter", "Backspace", "Escape", "Back")))
             result.put(operation, capability)
@@ -102,23 +94,49 @@ class NativeExecutor(private val ui: UiAutomation, private val journal: Journal,
         }
     }
 
-    fun execute(command: JSONObject, admitted: JSONObject): JSONObject {
-        synchronized(lane) {
-            if (busy) return journal.finish(admitted, "rejected_before_effect", "native_lane_busy")
-            busy = true
-        }
-        val result = try { executeOwned(command, admitted) }
-        catch (_: Exception) { JSONObject(admitted.toString()).put("outcome", "unknown") }
-        // An unknown completion cannot establish that a later capture is settled.
-        if (result.optString("outcome") != "unknown") synchronized(lane) { busy = false }
-        return result
+    fun execute(command: JSONObject, task: ExecutionSession.Task): NativeExecutionReply = try {
+        executeOwned(command, task)
+    } catch (_: ExecutionSession.Stopped) {
+        session.finish(task, "rejected", "EXECUTION_SESSION_STOPPING")
+    } catch (_: Exception) {
+        session.finish(task, "interrupted", "SDK_COMPLETION_UNAVAILABLE", partial = true)
     }
 
-    private fun executeOwned(command: JSONObject, admitted: JSONObject): JSONObject {
+    private fun executeAppCommand(command:JSONObject,admitted:ExecutionSession.Task):NativeExecutionReply {
+        val operation=command.getString("operation")
+        val params=command.getJSONObject("params")
+        val app=params.getString("app")
+        val args:List<String>
+        try {
+            require(app in allowed) { "App outside explicit scope" }
+            args=if(operation=="terminate")appCommand.terminationArguments(app) else {
+                val intent=requireNotNull(context.packageManager.getLaunchIntentForPackage(app)) { "App launcher unavailable" }
+                require(intent.component?.packageName==app) { "App launcher identity changed" }
+                val extra=params.optJSONObject("arguments")
+                val values=mutableMapOf<String,String>()
+                extra?.keys()?.forEach { key -> values[key]=extra.getString(key) }
+                appCommand.launchArguments(intent,values)
+            }
+        } catch (_:Exception) { return session.finish(admitted,"rejected","App_command_preflight_failed") }
+        val sequence=command.getString("sequence")
+        var stream:java.io.InputStream?=null
+        try {
+            session.step(admitted) { stream=appCommand.start(sequence,operation,args);true }
+        } catch (_:ExecutionSession.Stopped) { return session.finish(admitted,"rejected","EXECUTION_SESSION_STOPPING") }
+        val result=appCommand.finish(requireNotNull(stream),sequence,operation)
+        if(result.exitCode!=0) return session.finish(admitted,"failed","ActivityManager_completed_error",true)
+        if(operation=="launch") {
+            if(!result.launched) return session.finish(admitted,"failed","ActivityManager_launch_status_unconfirmed",true)
+            val foreground=try { awaitForeground(admitted) { it==app }!=null } catch (_:Exception) { false }
+            if(!foreground) return session.finish(admitted,"failed","ActivityManager_completed_foreground_unconfirmed",true)
+        }
+        return session.finish(admitted,"completed","ActivityManager_"+operation+"_completed")
+    }
+
+    private fun executeOwned(command: JSONObject, admitted: ExecutionSession.Task): NativeExecutionReply {
         val operation = command.getString("operation")
         val params = command.getJSONObject("params")
-        if (operation in listOf("launch", "terminate"))
-            return journal.finish(admitted, "rejected_before_effect", "tool_receipt_required_for_app_lifecycle")
+        if (operation in listOf("launch", "terminate")) return executeAppCommand(command,admitted)
         // Resolve selectors and encodings before any event. A rejection here has no native effect.
         val body: (InputSequence) -> Boolean
         try {
@@ -136,18 +154,14 @@ class NativeExecutor(private val ui: UiAutomation, private val journal: Journal,
                 "type" -> {
                     val target = NativePreflight.stage(NativePreflight.Code.EDITABLE_TARGET) { capture.editableTarget(params, command) }
                     val semantics = AccessibilityNodeInfoCompat.wrap(target)
-                    val point = NativePreflight.stage(NativePreflight.Code.TARGET_POINT) { capture.point(params, command) }
                     val replace = params.optBoolean("replace", false)
                     val original = TextEdit.exposedValue(target.text?.toString(), target.isEditable, semantics.isShowingHintText)
                     val text = NativePreflight.stage(NativePreflight.Code.TEXT_VALUE) { TextEdit.value(replace, original, params.getString("text"), target.isPassword) }
                     val execute: (InputSequence) -> Boolean = { sequence ->
-                        val down = SystemClock.uptimeMillis()
-                        sequence.send(NativeEvent("touch", "down", x = point.first, y = point.second, down = down)) &&
-                        sequence.send(NativeEvent("touch", "up", x = point.first, y = point.second, down = down)) &&
                         sequence.verify {
                             // AccessibilityNodeInfo remains bound to the original native node;
                             // keyboard-driven layout changes never become a fresh selector lookup.
-                            target.refresh() && target.isFocused && target.isEditable && target.isEnabled &&
+                            target.refresh() && target.isEditable && target.isEnabled &&
                                 target.isVisibleToUser && ui.withActiveAccessibilityRoot { it?.packageName?.toString() == params.getString("app") } &&
                                 (target.isPassword || TextEdit.exposedValue(target.text?.toString(), target.isEditable, semantics.isShowingHintText) == original)
                         } && sequence.perform {
@@ -167,7 +181,7 @@ class NativeExecutor(private val ui: UiAutomation, private val journal: Journal,
                         "Backspace" -> KeyEvent.KEYCODE_DEL
                         "Escape" -> KeyEvent.KEYCODE_ESCAPE
                         "Back" -> KeyEvent.KEYCODE_BACK
-                        else -> return journal.finish(admitted, "rejected_before_effect", "key_unsupported")
+                        else -> return session.finish(admitted, "rejected", "key_unsupported")
                     }
                     val execute: (InputSequence) -> Boolean = { sequence -> sequence.send(NativeEvent("key", "down", code = code)) && sequence.send(NativeEvent("key", "up", code = code)) }
                     execute
@@ -183,19 +197,25 @@ class NativeExecutor(private val ui: UiAutomation, private val journal: Journal,
                         val home = sequence.send(NativeEvent("key", "down", code = KeyEvent.KEYCODE_HOME)) &&
                         sequence.send(NativeEvent("key", "up", code = KeyEvent.KEYCODE_HOME)) &&
                         sequence.verify {
-                            background = awaitForeground(command) { it != params.getString("app") } ?: ""
+                            background = awaitForeground(admitted) { it != params.getString("app") } ?: ""
                             background.isNotEmpty()
                         }
                         if (!home || duration == null) home else {
                             val deadline = SystemClock.uptimeMillis() + duration
                             while (SystemClock.uptimeMillis() < deadline) {
-                                if (command.getString("epoch") != journal.epoch()) throw SequenceFenced()
+                                session.checkCurrent(admitted)
                                 SystemClock.sleep(minOf(50, deadline - SystemClock.uptimeMillis()).coerceAtLeast(1))
                             }
-                            sequence.verify { ui.withActiveAccessibilityRoot { it?.packageName?.toString() == background } } && sequence.perform {
-                                activateApp(ui, intent!!, userId)
+                            var stream:java.io.InputStream?=null
+                            val args=appCommand.launchArguments(intent!!)
+                            val submitted=sequence.verify { ui.withActiveAccessibilityRoot { it?.packageName?.toString() == background } } && sequence.perform {
+                                stream=appCommand.start(command.getString("sequence"),"resume",args)
                                 true
-                            } && sequence.verify { awaitForeground(command) { it == params.getString("app") } != null }
+                            }
+                            if (!submitted) false else {
+                                val result=appCommand.finish(requireNotNull(stream),command.getString("sequence"),"resume")
+                                sequence.verify { result.launched } && sequence.verify { awaitForeground(admitted) { it == params.getString("app") } != null }
+                            }
                         }
                     }
                     execute
@@ -250,31 +270,17 @@ class NativeExecutor(private val ui: UiAutomation, private val journal: Journal,
                     }
                     execute
                 }
-                else -> return journal.finish(admitted, "rejected_before_effect", "operation_unsupported")
+                else -> return session.finish(admitted, "rejected", "operation_unsupported")
             }
-        } catch (error: Exception) { return journal.finish(admitted, "rejected_before_effect", NativePreflight.terminalBasis(error)) }
-        var terminal: JSONObject? = null
-        val ledger = object : SequenceLedger {
-            override fun dispatch(events: Int, activeContact: Boolean, action: () -> Boolean): Boolean =
-                journal.dispatch(admitted, activeContact, events, action)
-            override fun progress(events: Int, activeContact: Boolean) { journal.progress(admitted, activeContact, events) }
-            override fun fenced(events: Int) {
-                terminal = journal.finish(admitted, if (events == 0) "rejected_before_effect" else "native_settled_error",
-                    "fence_rejected_before_next_sdk_call_and_original_contacts_closed", events > 0)
-            }
-            override fun settled(success: Boolean, events: Int) {
-                terminal = journal.finish(admitted, if (success) "native_settled_ok" else "native_settled_error",
-                    if (success) "all native calls returned, text readback matched where exposed, and original contacts/keys closed" else "native call or required readback reported failure; original contacts/keys closed", events > 0 && !success)
-            }
-        }
-        InputSequence(sink, ledger).run(body)
-        return terminal ?: JSONObject(admitted.toString()).put("outcome", "unknown")
+        } catch (error: Exception) { return session.finish(admitted, "rejected", NativePreflight.terminalBasis(error)) }
+        val completion = InputSequence(sink) { session.checkCurrent(admitted) }.run(body)
+        return session.finish(admitted, completion.status, completion.code, completion.partial)
     }
 
-    private fun awaitForeground(command: JSONObject, accepts: (String) -> Boolean): String? {
+    private fun awaitForeground(task: ExecutionSession.Task, accepts: (String) -> Boolean): String? {
         val deadline = SystemClock.uptimeMillis() + 3000
         do {
-            if (command.getString("epoch") != journal.epoch()) throw SequenceFenced()
+            session.checkCurrent(task)
             val app = ui.withActiveAccessibilityRoot { it?.packageName?.toString() }
             if (app != null && accepts(app)) return app
             val remaining = deadline - SystemClock.uptimeMillis()

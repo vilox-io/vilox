@@ -62,8 +62,8 @@ func (a *Authority) PriorInputForRequest(ctx context.Context, workspace, hold, a
 	if !sameInputRequest(input, h, attempt, "", hash) {
 		return input, true, errors.New("INPUT_ID_CONFLICT")
 	}
-	if pending(input) {
-		return input, true, &Error{Code: "INPUT_UNCERTAIN", InputID: id, Settlement: input.Settlement}
+	if pending(input) || input.Settlement == "interrupted" {
+		return input, true, &Error{Code: "NATIVE_EXECUTION_INTERRUPTED", InputID: id, Settlement: input.Settlement}
 	}
 	return input, true, nil
 }

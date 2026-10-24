@@ -19,7 +19,7 @@ import (
 
 func TestLaunchdDefinitionKeepsArgumentsAndNeverRestarts(t *testing.T) {
 	t.Setenv("ANDROID_HOME", "/SDK with spaces/<android>&")
-	raw := launchdDefinition("dev.vilox.engine.test", "/Registry & space", "/App <new>/viloxd", []string{"--state", "/State with spaces"})
+	raw := launchdDefinition("dev.vilox.engine.test", "/Registry & space", "/App <new>/vilox-engine", []string{"--state", "/State with spaces"})
 	decoder := xml.NewDecoder(strings.NewReader(string(raw)))
 	values := map[string][]string{}
 	key := ""
@@ -50,7 +50,7 @@ func TestLaunchdDefinitionKeepsArgumentsAndNeverRestarts(t *testing.T) {
 			values[key] = []string{start.Name.Local}
 		}
 	}
-	if strings.Join(values["ProgramArguments"], "|") != "/App <new>/viloxd|--state|/State with spaces" || values["ANDROID_HOME"][0] != "/SDK with spaces/<android>&" {
+	if strings.Join(values["ProgramArguments"], "|") != "/App <new>/vilox-engine|--state|/State with spaces" || values["ANDROID_HOME"][0] != "/SDK with spaces/<android>&" {
 		t.Fatal("argument or environment corruption", values)
 	}
 	for key, want := range map[string]string{"RunAtLoad": "true", "KeepAlive": "false", "LaunchOnlyOnce": "true"} {

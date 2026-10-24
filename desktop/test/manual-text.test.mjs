@@ -106,7 +106,7 @@ async function cardHarness(receipt = async () => ({ settlement: "settled_ok" }),
   };
   const device = { deviceId: "device", platform: options.platform ?? "android", model: "Demo", kind: "simulator", holdId: "hold", epoch: 1,
     capabilities: Object.fromEntries(["observe", "type", "key", "tap", "swipe", "gesture"].map((key) => [key, { status: "available" }])),
-    readiness: { program: { status: "ready" } }, control: { status: "ready", providerInstance: "provider", journalInstanceId: "journal", controllerBinding: "binding" } };
+    readiness: { program: { status: "ready" } }, control: { status: "connected", sessionId: "native-session" } };
   const props = { device, workspace: "workspace", online: true,
     manualHold: { holdId: "hold", deviceId: "device", workspaceId: "workspace", ownerKind: "manual", state: "active", epoch: 1 },
     perform: async (fn, message) => { try { const value = await fn(); if (message) messages.push(message); return value; }
@@ -119,14 +119,14 @@ async function cardHarness(receipt = async () => ({ settlement: "settled_ok" }),
     if (method === "manual.observe") {
       const id = "capture-" + ++captures;
       const observed = { obsId: id, appContext: "dev.vilox.demo", captureSeq: String(captures), treeComplete: true,
-        deviceId: "device", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", inputStateHash: "inputs",
+        deviceId: "device", epoch: "1", sessionId: "native-session", studioInstanceId: "studio", inputStateHash: "inputs",
         origin: { holdId: "hold", connectionHash: "connection" }, afterSettled: true,
         viewport: { physicalSize: [100, 100] }, tree: [{ nodeId: id + ":field", id: "username", text: "",
           enabled: true, visible: true, clickable: true, bounds: [0, 0, 100, 100] }] };
       return options.observe ? options.observe(observed, captures) : observed;
     }
     if (method === "evidence.read" && options.readScreenshot) return options.readScreenshot(params);
-    if (method === "manual.input") return receipt(params);
+    if (method === "manual.input") return {result:await receipt(params)};
     if (method === "case.save") {
       if (saveFailure) throw saveFailure;
       return { caseId: params.caseId ?? "recorded", workspaceId: workspace,
@@ -426,19 +426,19 @@ test("semantic preparation never waits for PNG download or dispatches after work
 
 test("only explicit consistent Engine non-admission keeps the recording alive, without automatic retry", async () => {
   for (const scenario of [
-    { code: "STALE_OBSERVATION", facts: (id) => ({ notAdmitted: true, settlement: "not_sent", inputId: id }), keep: true },
+    { code: "STALE_OBSERVATION", facts: (id) => ({ notAdmitted: true, settlement: "not_sent", operationId: id }), keep: true },
     { code: "STALE_OBSERVATION", facts: () => ({}), keep: false },
-    { code: "STALE_OBSERVATION", facts: () => ({ notAdmitted: true, settlement: "not_sent", inputId: "another-input" }), keep: false },
-    { code: "STALE_OBSERVATION", facts: () => ({ notAdmitted: true, settlement: null, inputId: false }), keep: false },
+    { code: "STALE_OBSERVATION", facts: () => ({ notAdmitted: true, settlement: "not_sent", operationId: "another-input" }), keep: false },
+    { code: "STALE_OBSERVATION", facts: () => ({ notAdmitted: true, settlement: null, operationId: false }), keep: false },
     { code: "STALE_OBSERVATION", facts: () => ({ notAdmitted: true, settlement: "unknown_effects" }), keep: false },
     { code: "STUDIO_UNREACHABLE", facts: () => ({ notAdmitted: true, settlement: "not_sent" }), keep: false },
-    { code: "INPUT_UNCERTAIN", facts: () => ({ notAdmitted: true, settlement: "not_sent" }), keep: false },
+    { code: "NATIVE_EXECUTION_INTERRUPTED", facts: () => ({ notAdmitted: true, settlement: "not_sent" }), keep: false },
   ]) {
     let first = true;
-    const ui = await cardHarness(async ({ inputId }) => {
+    const ui = await cardHarness(async ({ operationId }) => {
       if (!first) return { settlement: "settled_ok" };
       first = false;
-      throw new CardError(scenario.code, "controlled refusal", scenario.facts(inputId));
+      throw new CardError(scenario.code, "controlled refusal", scenario.facts(operationId));
     });
     try {
       ui.button("录制操作").props.onClick(); await ui.settle();
@@ -455,7 +455,7 @@ test("only explicit consistent Engine non-admission keeps the recording alive, w
         await editor.props.submit({ target: editor.props.target, text: "second explicit intent", replace: true }); await ui.settle();
         const inputs = ui.requests.filter(({ method }) => method === "manual.input");
         assert.equal(inputs.length, 2);
-        assert.notEqual(inputs[0].params.inputId, inputs[1].params.inputId);
+        assert.notEqual(inputs[0].params.operationId, inputs[1].params.operationId);
         const saves = ui.requests.filter(({ method }) => method === "case.save");
         assert.equal(saves.length, 2);
         assert.ok(saves.at(-1).params.source.includes("second explicit intent"));

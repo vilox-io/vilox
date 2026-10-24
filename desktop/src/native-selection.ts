@@ -89,7 +89,7 @@ export function prepareNativeSelection(selection: NativeSelection, sessionKey: s
   const original = selectedNativeNode(selection, sessionKey, before);
   if (!original || before.obsId === after.obsId || before.treeComplete !== true || after.treeComplete !== true ||
       !before.afterSettled || !after.afterSettled) return null;
-  for (const field of ["deviceId", "epoch", "providerInstance", "studioInstanceId", "inputStateHash"] as const) {
+  for (const field of ["deviceId", "epoch", "sessionId", "studioInstanceId", "inputStateHash"] as const) {
     if (typeof before[field] !== "string" || !before[field] || before[field] !== after[field]) return null;
   }
   if (!before.origin?.holdId || !before.origin.connectionHash ||

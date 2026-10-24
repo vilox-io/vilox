@@ -83,7 +83,7 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	excluded := one
 	excluded.TestID, excluded.Title, excluded.Hash = "already-passed", "not selected", "not-selected"
 	config := map[string]any{"run": map[string]any{"testIds": []string{"one", "two"}}, "workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}
-	snap := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: "1.0.0", BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{excluded, one, two}, Config: config}
+	snap := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{excluded, one, two}, Config: config}
 	raw, _ := json.Marshal(snap)
 	suffix := `,"hash":""}`
 	if string(raw[len(raw)-len(suffix):]) != suffix {
@@ -99,6 +99,9 @@ func TestCancelledDeviceAfterSuccessfulWorkerRetainsUnstartedCase(t *testing.T) 
 	def.DefinitionHash = workersup.DefinitionIdentity("w", def.SnapshotHash, nil)
 	w := contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Evidence: map[string]any{}}
 	if e = s.Put(ctx, "workspace", "w", "w", w); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = a.Prepare(ctx, "fake-device", providers.Preparation{WorkspaceID: "w"}); e != nil {
 		t.Fatal(e)
 	}
 	if e = s.Put(ctx, "definition", def.DefinitionHash, "w", def); e != nil {

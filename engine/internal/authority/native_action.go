@@ -99,73 +99,78 @@ func (a *Authority) ActionNative(ctx context.Context, workspace, hold, attempt s
 	if err != nil {
 		return operation.finish(ctx, "failed", err)
 	}
-	observation, err := operation.scope.waitCapture(bounded, true, policy, func(obs contracts.Observation) (string, bool, error) {
-		var signature string
-		var ready bool
-		targets, signature, ready, err = actionTargets(obs, queries, policy)
-		return signature, ready, err
-	})
-	if err != nil {
-		return operation.finish(ctx, "failed", err)
-	}
-	if err = bounded.Err(); err != nil {
-		return operation.finish(ctx, "failed", err)
-	}
-	params := map[string]any{"selector": request.Selector}
-	native := request.Action
-	switch request.Action {
-	case "type":
-		params["text"] = request.Text
-		replace := false
-		if request.Replace != nil {
-			replace = *request.Replace
-		}
-		params["replace"] = replace
-	case "setChecked":
-		if targets[0].Checked == nil || containsString(targets[0].UnavailableFields, "checked") {
-			return operation.finish(ctx, "failed", errors.New("CHECKED_STATE_UNAVAILABLE"))
-		}
-		if *targets[0].Checked == *request.Checked {
-			return operation.finish(ctx, "noop", nil)
-		}
-		native = "tap"
-	case "drag":
-		layout, layoutErr := uiselect.Layout(observation)
-		if layoutErr != nil {
-			return operation.finish(ctx, "failed", layoutErr)
-		}
-		centers := [][]float64{}
-		for _, target := range targets {
-			box, visible := layout.Clip(target)
-			if !visible {
-				return operation.finish(ctx, "failed", errors.New("LOCATOR_CAPTURE_GEOMETRY_REQUIRED"))
-			}
-			centers = append(centers, []float64{float64(box[0]+box[2]) / 2, float64(box[1]+box[3]) / 2})
-		}
-		params = map[string]any{"from": centers[0], "to": centers[1]}
-		duration := request.DurationMs
-		if duration == 0 {
-			duration = 800
-		}
-		params["durationMs"] = duration
-	case "pinch":
-		duration := request.DurationMs
-		if duration == 0 {
-			duration = 800
-		}
-		params["scale"], params["durationMs"] = request.Scale, duration
-	}
-	if err = operation.input(bounded, native, params, observation); err != nil {
-		return operation.finish(ctx, "failed", err)
-	}
-	if request.Action == "setChecked" {
-		_, err = operation.scope.waitCapture(bounded, false, policy, func(obs contracts.Observation) (string, bool, error) {
-			matched, err := NativeCondition(obs, contracts.NativeWaitRequest{Selector: request.Selector, Condition: "checked", Expected: *request.Checked})
-			return "checked", matched, err
+	for {
+		observation, err := operation.scope.waitCapture(bounded, true, policy, func(obs contracts.Observation) (string, bool, error) {
+			var signature string
+			var ready bool
+			targets, signature, ready, err = actionTargets(obs, queries, policy)
+			return signature, ready, err
 		})
 		if err != nil {
 			return operation.finish(ctx, "failed", err)
 		}
+		if err = bounded.Err(); err != nil {
+			return operation.finish(ctx, "failed", err)
+		}
+		params := map[string]any{"selector": request.Selector}
+		native := request.Action
+		switch request.Action {
+		case "type":
+			params["text"] = request.Text
+			replace := false
+			if request.Replace != nil {
+				replace = *request.Replace
+			}
+			params["replace"] = replace
+		case "setChecked":
+			if targets[0].Checked == nil || containsString(targets[0].UnavailableFields, "checked") {
+				return operation.finish(ctx, "failed", errors.New("CHECKED_STATE_UNAVAILABLE"))
+			}
+			if *targets[0].Checked == *request.Checked {
+				return operation.finish(ctx, "noop", nil)
+			}
+			native = "tap"
+		case "drag":
+			layout, layoutErr := uiselect.Layout(observation)
+			if layoutErr != nil {
+				return operation.finish(ctx, "failed", layoutErr)
+			}
+			centers := [][]float64{}
+			for _, target := range targets {
+				box, visible := layout.Clip(target)
+				if !visible {
+					return operation.finish(ctx, "failed", errors.New("LOCATOR_CAPTURE_GEOMETRY_REQUIRED"))
+				}
+				centers = append(centers, []float64{float64(box[0]+box[2]) / 2, float64(box[1]+box[3]) / 2})
+			}
+			params = map[string]any{"from": centers[0], "to": centers[1]}
+			duration := request.DurationMs
+			if duration == 0 {
+				duration = 800
+			}
+			params["durationMs"] = duration
+		case "pinch":
+			duration := request.DurationMs
+			if duration == 0 {
+				duration = 800
+			}
+			params["scale"], params["durationMs"] = request.Scale, duration
+		}
+		if err = operation.input(bounded, native, params, observation); err != nil {
+			if errors.Is(err, errNativeTargetChanged) {
+				continue
+			}
+			return operation.finish(ctx, "failed", err)
+		}
+		if request.Action == "setChecked" {
+			_, err = operation.scope.waitCapture(bounded, false, policy, func(obs contracts.Observation) (string, bool, error) {
+				matched, err := NativeCondition(obs, contracts.NativeWaitRequest{Selector: request.Selector, Condition: "checked", Expected: *request.Checked})
+				return "checked", matched, err
+			})
+			if err != nil {
+				return operation.finish(ctx, "failed", err)
+			}
+		}
+		return operation.finish(ctx, "succeeded", nil)
 	}
-	return operation.finish(ctx, "succeeded", nil)
 }

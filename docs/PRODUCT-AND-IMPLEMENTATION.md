@@ -104,7 +104,7 @@ RunPlan 固定定义版本、数据行、所需资源、目标、预算与原运
 
 ## 4. 安装、按需构造与资源读取
 
-CLI/runtime 是必须提供的共同底座：含 `vilox`、`viloxd`、合同/manifest、匹配的私有 Node ≥24/作者 worker/类型工具、三端执行器/Demo 材料。可以直接安装 CLI；只安装 Mac App、MCP 插件或使用 Runtime 安装器时，其安装流程配齐同一底座，不要求手动再装 CLI、全局 Node 或独立 npm SDK。平台工具、系统授权与签名仍按实际准备。网络/模型客户端是 Go 内的代码，不伪造为额外安装服务；基础操作不启动 Test/Node worker/模型，未用网络不监听代理或创建 CA。
+CLI/runtime 是必须提供的共同底座：含 `vilox`、`vilox-engine`、合同/manifest、匹配的私有 Node ≥24/作者 worker/类型工具、三端执行器/Demo 材料。可以直接安装 CLI；只安装 Mac App、MCP 插件或使用 Runtime 安装器时，其安装流程配齐同一底座，不要求手动再装 CLI、全局 Node 或独立 npm SDK。平台工具、系统授权与签名仍按实际准备。网络/模型客户端是 Go 内的代码，不伪造为额外安装服务；基础操作不启动 Test/Node worker/模型，未用网络不监听代理或创建 CA。
 
 CLI 给 Terminal、脚本、CI 和能执行命令的 Agent 使用。MCP 用 `vilox mcp` 启动持续服务，再直接调 Engine API；Mac React 经 Tauri/Rust 薄桥直接访问 Engine Unix socket API，事件与字节流独立有界；Rust 启动调用共同 CLI，不复制生命周期或每动作 shell CLI。共同可执行不意味着 MCP 每次另起 CLI，也不意味着图形用户要操作终端。各入口复用同一操作合同、发现/锁/握手，事件与批量字节走有界 API 通道，不从命令输出中重建领域状态。
 

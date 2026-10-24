@@ -15,8 +15,8 @@ func (p *PlatformProvider) AppContext(ctx context.Context, d contracts.Device) (
 	if p == nil || p.Registry == nil {
 		return "", unconfirmed
 	}
-	params := contracts.NativeAppContextParams{ControllerBinding: d.ControllerBinding, Epoch: d.Epoch}
-	if contracts.Validate("NativeAppContextParams", params) != nil {
+	params := contracts.NativeSessionRequest{SessionID: d.SessionID}
+	if contracts.Validate("NativeSessionRequest", params) != nil {
 		return "", unconfirmed
 	}
 	agent, err := p.Registry.Get(d)
@@ -35,8 +35,7 @@ func (p *PlatformProvider) AppContext(ctx context.Context, d contracts.Device) (
 		return "", unconfirmed
 	}
 	var current contracts.NativeAppContext
-	if contracts.DecodeJSON(encoded, &current) != nil || current.DeviceID != d.DeviceID || current.ControllerBinding != d.ControllerBinding ||
-		current.ProviderInstance != d.ProviderInstance || current.JournalInstanceID != d.JournalInstanceID || current.Epoch != d.Epoch {
+	if contracts.DecodeJSON(encoded, &current) != nil || current.DeviceID != d.DeviceID || current.SessionID != d.SessionID {
 		return "", unconfirmed
 	}
 	return current.AppContext, nil

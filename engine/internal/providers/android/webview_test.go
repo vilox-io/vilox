@@ -42,14 +42,14 @@ func TestAndroidWebViewOwnerProofRetainsListenerWhenAcceptedConnectionsAppear(t 
 	registry := providers.NewRegistry()
 	p := New(tool, registry)
 	d := lifecycleDevice()
-	d.ControllerBinding, d.ProviderInstance, d.JournalInstanceID, d.Epoch = "controller", "native", "journal", "1"
+	d.SessionID, d.PreparationID = "session", "prepare"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/app-context" {
+		if r.URL.Path != "/v2/app-context" {
 			t.Error("unexpected native operation", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(contracts.NativeAppContext{DeviceID: d.DeviceID, ControllerBinding: d.ControllerBinding, JournalInstanceID: d.JournalInstanceID, AppContext: "dev.vilox.demo", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance})
+		_ = json.NewEncoder(w).Encode(contracts.NativeAppContext{DeviceID: d.DeviceID, SessionID: d.SessionID, AppContext: "dev.vilox.demo"})
 	}))
 	defer server.Close()
 	agent, err := providers.NewAgent(server.URL)
@@ -87,25 +87,25 @@ func TestAndroidWebViewOwnerProofRetainsListenerWhenAcceptedConnectionsAppear(t 
 // Real HTTP transport plus an isolated official-command boundary fixture. No
 // connected device, native input, browser debugger or forwarding rule is used.
 func TestAndroidWebViewContextFailureCannotPublishAnOwnerOrReadAScreenshot(t *testing.T) {
-	for _, mode := range []string{"context-error", "invalid-context-error", "wrong-app", "wrong-epoch", "wrong-provider"} {
+	for _, mode := range []string{"context-error", "invalid-context-error", "wrong-app", "wrong-session", "wrong-device"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			tool, commands, effects := lifecycleTool(t, "healthy")
 			registry := providers.NewRegistry()
 			p := New(tool, registry)
 			d := lifecycleDevice()
-			d.ControllerBinding, d.ProviderInstance, d.JournalInstanceID, d.Epoch = "controller", "native", "journal", "1"
-			current := contracts.NativeAppContext{DeviceID: d.DeviceID, ControllerBinding: d.ControllerBinding, JournalInstanceID: d.JournalInstanceID, AppContext: "dev.vilox.demo", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance}
+			d.SessionID, d.PreparationID = "session", "prepare"
+			current := contracts.NativeAppContext{DeviceID: d.DeviceID, SessionID: d.SessionID, AppContext: "dev.vilox.demo"}
 			switch mode {
 			case "wrong-app":
 				current.AppContext = "other.app"
-			case "wrong-epoch":
-				current.Epoch = "2"
-			case "wrong-provider":
-				current.ProviderInstance = "other-native"
+			case "wrong-session":
+				current.SessionID = "another-session"
+			case "wrong-device":
+				current.DeviceID = "another-device"
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/v1/app-context" {
+				if r.URL.Path != "/v2/app-context" {
 					t.Error("unexpected native operation", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
 					return

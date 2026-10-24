@@ -56,7 +56,7 @@ func (a *Authority) lifecycleSources(ctx context.Context, workspace, device stri
 
 func (a *Authority) originalLifecycleInput(ctx context.Context, s nativeLifecycleSource) (contracts.NativeInput, error) {
 	var i contracts.NativeInput
-	if _, err := a.Store.GetInWorkspace(ctx, "input", s.Spec.Command.InputID, s.Spec.WorkspaceID, &i); err != nil {
+	if _, err := a.Store.GetInWorkspace(ctx, "input", s.Spec.Command.RequestID, s.Spec.WorkspaceID, &i); err != nil {
 		return i, err
 	}
 	verified, err := a.nativeLifecycleSource(ctx, s.Spec.WorkspaceID, i)
@@ -70,7 +70,7 @@ func (a *Authority) originalLifecycleInput(ctx context.Context, s nativeLifecycl
 }
 
 func lifecycleDeviceMatches(original, current contracts.Device) bool {
-	return original.DeviceID == current.DeviceID && original.Platform == current.Platform && original.Kind == current.Kind && original.PlatformIdentityRef == current.PlatformIdentityRef && original.BootIdentity == current.BootIdentity && original.ProviderInstance == current.ProviderInstance && original.ControllerBinding == current.ControllerBinding && original.PreparationID == current.PreparationID
+	return original.DeviceID == current.DeviceID && original.Platform == current.Platform && original.Kind == current.Kind && original.PlatformIdentityRef == current.PlatformIdentityRef && original.SessionID == current.SessionID && original.PreparationID == current.PreparationID
 }
 
 func (a *Authority) stopNativeLifecycleSources(ctx context.Context, workspace string, d contracts.Device) error {

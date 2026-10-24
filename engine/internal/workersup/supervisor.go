@@ -34,6 +34,11 @@ type ManifestTest struct {
 			Scope string         `json:"scope"`
 			Vars  map[string]any `json:"vars"`
 		} `json:"network"`
+		Recovery struct {
+			Max       int    `json:"max"`
+			Baseline  string `json:"baseline"`
+			TimeoutMs int    `json:"timeoutMs"`
+		} `json:"recovery"`
 		Retry     int `json:"retry"`
 		TimeoutMs int `json:"timeoutMs"`
 	} `json:"options"`

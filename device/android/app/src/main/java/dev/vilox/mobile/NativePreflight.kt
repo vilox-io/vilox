@@ -10,7 +10,7 @@ internal object NativePreflight {
         TARGET_ID_CHANGED, TARGET_TEXT_CHANGED, TARGET_CLASS_CHANGED,
         TARGET_BOUNDS_CHANGED, TARGET_INPUT_PROTECTION_CHANGED, TARGET_ENABLED_CHANGED,
         TARGET_CLICKABLE_CHANGED, TARGET_VISIBLE_CHANGED, TARGET_CHECKED_CHANGED,
-        CAPTURE_FRAME_INVALID, APP_CONTEXT_CHANGED, VIEWPORT_CHANGED, EPOCH_CHANGED,
+        CAPTURE_FRAME_INVALID, APP_CONTEXT_CHANGED, VIEWPORT_CHANGED, SESSION_CHANGED,
         TARGET_WINDOW_CHANGED, TOUCH_WINDOWS_CHANGED, OWNED_TOUCH_REGION_UNAVAILABLE,
         INPUT_DISPLAY_UNAVAILABLE, GESTURE_START_COVERED, GESTURE_END_COVERED, GESTURE_PATH_COVERED,
         VISUAL_GUARD_INVALID, VISUAL_GUARD_CHANGED
@@ -43,6 +43,27 @@ internal object NativePreflight {
         return null
     }
 
-    fun terminalBasis(error: Exception): String = "operation_preflight_rejected" +
-        ((error as? Rejected)?.let { ":" + it.code.name.lowercase() } ?: "")
+    fun terminalBasis(error: Exception): String {
+        val code = (error as? Rejected)?.code
+        // A locator may re-resolve these stale facts only because this rejection
+        // precedes every SDK input. Session, scope and unsupported failures are final.
+        if (code in setOf(Code.TARGET_HANDLE_EXPIRED, Code.TARGET_STATE_CHANGED,
+                Code.TARGET_ID_CHANGED, Code.TARGET_TEXT_CHANGED, Code.TARGET_CLASS_CHANGED,
+                Code.TARGET_BOUNDS_CHANGED, Code.TARGET_ENABLED_CHANGED, Code.TARGET_CLICKABLE_CHANGED,
+                Code.TARGET_VISIBLE_CHANGED, Code.TARGET_CHECKED_CHANGED, Code.TARGET_WINDOW_CHANGED,
+                Code.TOUCH_WINDOWS_CHANGED, Code.VIEWPORT_CHANGED)) return "NATIVE_TARGET_CHANGED"
+        return "operation_preflight_rejected" + (code?.let { ":" + it.name.lowercase() } ?: "")
+    }
+
+    // Text assignment is bound to the retained native handle. Pointer geometry,
+    // keyboard focus and clickability are not conditions for ACTION_SET_TEXT.
+    fun editableMismatch(before: (String) -> String?, after: (String) -> String?): Code? {
+        for ((field, code) in listOf(
+            "id" to Code.TARGET_ID_CHANGED, "text" to Code.TARGET_TEXT_CHANGED,
+            "class" to Code.TARGET_CLASS_CHANGED, "inputProtection" to Code.TARGET_INPUT_PROTECTION_CHANGED,
+            "enabled" to Code.TARGET_ENABLED_CHANGED, "visible" to Code.TARGET_VISIBLE_CHANGED,
+            "editable" to Code.TARGET_NOT_EDITABLE,
+        )) if (before(field) != after(field)) return code
+        return null
+    }
 }

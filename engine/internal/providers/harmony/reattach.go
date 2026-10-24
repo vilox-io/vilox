@@ -2,7 +2,6 @@ package harmony
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net"
 	"strconv"
@@ -24,42 +23,6 @@ func (p *Provider) Reattach(ctx context.Context, d contracts.Device, r contracts
 	if err := p.verifyDeviceIdentity(ctx, d); err != nil {
 		return d, err
 	}
-	if d.BootIdentity != "" {
-		boot, err := p.Boot(ctx, d)
-		if err != nil || boot != d.BootIdentity {
-			return d, errors.New("HARMONY_REATTACH_BOOT_CHANGED")
-		}
-	}
-	// OS process facts identify the already-qualified source before restoring
-	// access to it. The final native hello independently checks the original
-	// provider/journal/controller, including platforms without a boot nonce.
-	switch providers.BindingString(r, "harmonyUiTestBackend") {
-	case "public-api26":
-		var saved publicUiTestSession
-		raw, err := json.Marshal(r.BindingProof["harmonyPublicSession"])
-		if err != nil || contracts.DecodeJSON(raw, &saved) != nil || saved.PID < 1 {
-			return d, errors.New("HARMONY_PUBLIC_UITEST_SOURCE_UNCONFIRMED")
-		}
-		carrierRecord := r
-		carrierRecord.BaseDevice = d
-		actual, err := p.publicUiTestSource(ctx, carrierRecord)
-		if err != nil {
-			return d, err
-		}
-		if actual != saved {
-			return d, errors.New("HARMONY_PUBLIC_UITEST_SOURCE_CHANGED")
-		}
-	case "extension":
-		actual, err := p.uiTestBridgeProcess(ctx, r, d)
-		if err != nil {
-			return d, err
-		}
-		if actual.PID < 1 || actual.PID != providers.BindingInt(r, "harmonyUiTestPID") || actual.Start != providers.BindingString(r, "harmonyUiTestProcessStart") {
-			return d, errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
-		}
-	default:
-		return d, errors.New("HARMONY_UITEST_BACKEND_UNCONFIRMED")
-	}
 	if err := p.restoreNativeForward(ctx, d, r); err != nil {
 		return d, err
 	}
@@ -69,9 +32,8 @@ func (p *Provider) Reattach(ctx context.Context, d contracts.Device, r contracts
 func nativeForwardOwner(d contracts.Device, r contracts.PreparationRecord) error {
 	failure := errors.New("HARMONY_NATIVE_FORWARD_OWNER_UNCONFIRMED")
 	if d.Platform != "harmony" || r.State != "completed" || r.PreparationID == "" || r.PreparationID != d.PreparationID || r.DeviceID != d.DeviceID ||
-		r.CandidateDevice.ProviderInstance != d.ProviderInstance || r.CandidateDevice.JournalInstanceID != d.JournalInstanceID || r.CandidateDevice.ControllerBinding != d.ControllerBinding ||
-		providers.BindingString(r, "platformIdentityRef") != d.PlatformIdentityRef || providers.BindingString(r, "debugTarget") != providers.DebugTarget(d) ||
-		providers.BindingString(r, "controllerBinding") != d.ControllerBinding || providers.BindingString(r, "sourceHash") != contracts.NativeSourceHashes["harmony"] {
+		r.CandidateDevice.SessionID != d.SessionID || d.SessionID == "" ||
+		providers.BindingString(r, "platformIdentityRef") != d.PlatformIdentityRef {
 		return failure
 	}
 	port := providers.BindingInt(r, "forwardPort")
@@ -134,8 +96,14 @@ func (p *Provider) restoreNativeForward(ctx context.Context, d contracts.Device,
 	if err := nativeForwardOwner(d, r); err != nil {
 		return err
 	}
-	port := providers.BindingInt(r, "forwardPort")
-	local, remote := "tcp:"+strconv.Itoa(port), "tcp:37191"
+	return p.restoreForwardMapping(ctx, d, providers.BindingInt(r, "forwardPort"), "tcp:37191")
+}
+
+func (p *Provider) restoreForwardMapping(ctx context.Context, d contracts.Device, port int, remote string) error {
+	if port < 1024 || port > 65535 || port == 8899 || remote != "tcp:37191" && remote != "tcp:37192" {
+		return errors.New("HARMONY_OWNED_FORWARD_BINDING_INVALID")
+	}
+	local := "tcp:" + strconv.Itoa(port)
 	inventory := func() (bool, error) {
 		raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "fport", "ls"}})
 		if err != nil {

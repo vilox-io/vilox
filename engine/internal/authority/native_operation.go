@@ -19,6 +19,8 @@ type nativeOperation struct {
 	revision int64
 }
 
+var errNativeTargetChanged = errors.New("NATIVE_TARGET_CHANGED")
+
 func (a *Authority) beginNativeOperation(ctx context.Context, workspace, hold, attempt, kind, id string, request any) (*nativeOperation, contracts.NativeOperationOutcome, error) {
 	empty := contracts.NativeOperationOutcome{OperationID: id, Status: "running", ObservationRefs: []string{}, InputRefs: []string{}, EvidenceRefs: []string{}}
 	if err := ctx.Err(); err != nil {
@@ -90,8 +92,8 @@ func (n *nativeOperation) finish(ctx context.Context, status string, err error) 
 			status = "partial"
 		}
 		var native *Error
-		if errors.As(err, &native) && native.Code == "INPUT_UNCERTAIN" {
-			status = "input_uncertain"
+		if errors.As(err, &native) && native.Code == "NATIVE_EXECUTION_INTERRUPTED" {
+			status = "interrupted"
 		}
 	}
 	n.journal.Outcome.Status = status
@@ -125,6 +127,12 @@ func (n *nativeOperation) input(ctx context.Context, operation string, params ma
 	}
 	if err != nil {
 		return err
+	}
+	if input.Settlement == "rejected_before_effect" && input.Execution.Status == "rejected" && input.Execution.Code == "NATIVE_TARGET_CHANGED" {
+		// This child is conclusively unexecuted. Keep its record, advance the
+		// read anchor, and let the locator resolve a fresh target in its budget.
+		n.scope.inputs = state
+		return errNativeTargetChanged
 	}
 	if input.Settlement != "settled_ok" {
 		return errors.New("NATIVE_INPUT_" + strings.ToUpper(input.Settlement))

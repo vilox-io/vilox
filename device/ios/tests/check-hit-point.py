@@ -19,7 +19,7 @@ declarations = section(native, '@interface NSObject (ViloxXCTestEvents)', '@inte
 getter = section(native, 'static BOOL ViloxHasTypedGetter', '// Preserve every field used by the current XCTest')
 point = section(native, 'static NSArray<NSNumber *> *ViloxCapturedHitPoint', 'static NSDictionary *ViloxSnapshotFacts')
 source = section(native, 'static id ViloxSnapshotAttributeDataSource', 'static id<XCUIElementSnapshot> ViloxVisibleSnapshot')
-guard = section(swift, 'private enum NativeHitPointGuard', '/// Every substep belongs to one admission.')
+guard = section(swift, 'private enum NativeHitPointGuard', '/// Captures and SDK calls belong to one replaceable execution session.')
 
 with tempfile.TemporaryDirectory(prefix='vilox-native-hit-point-') as directory:
     path = Path(directory)

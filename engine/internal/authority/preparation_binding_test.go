@@ -107,7 +107,7 @@ func bindingLifecycleFixture(t *testing.T) (*Authority, *bindingLifecycleProvide
 }
 func completedBinding(t *testing.T, a *Authority, device string) contracts.PreparationRecord {
 	t.Helper()
-	d := capturedRecoveryDevice(t, a, context.Background(), device)
+	d := capturedDevice(t, a, context.Background(), device)
 	r, err := a.completedPreparationBinding(context.Background(), d)
 	if err != nil {
 		t.Fatal(err)
@@ -174,22 +174,17 @@ func TestPreparationBindingRejectsUnpublishedAndWrongNativeIdentityBeforeIO(t *t
 		"device":          func(r *contracts.PreparationRecord) { r.DeviceID = "other" },
 		"candidate":       func(r *contracts.PreparationRecord) { r.CandidateDevice.DeviceID = "other" },
 		"candidate-owner": func(r *contracts.PreparationRecord) { r.CandidateDevice.PreparationID = "other" },
-		"provider":        func(r *contracts.PreparationRecord) { r.CandidateDevice.ProviderInstance = "other" },
-		"controller":      func(r *contracts.PreparationRecord) { r.CandidateDevice.ControllerBinding = "other" },
-		"journal":         func(r *contracts.PreparationRecord) { r.CandidateDevice.JournalInstanceID = "other" },
-		"generation":      func(r *contracts.PreparationRecord) { r.CandidateDevice.ConnectionGeneration = "other" },
+		"session":         func(r *contracts.PreparationRecord) { r.CandidateDevice.SessionID = "other" },
 		"platform":        func(r *contracts.PreparationRecord) { r.CandidateDevice.Platform = "ios" },
 		"hardware":        func(r *contracts.PreparationRecord) { r.CandidateDevice.PlatformIdentityRef = "other" },
 		"kind":            func(r *contracts.PreparationRecord) { r.CandidateDevice.Kind = "simulator" },
-		"carrier":         func(r *contracts.PreparationRecord) { r.CandidateDevice.DebugTarget = "other" },
-		"boot":            func(r *contracts.PreparationRecord) { r.CandidateDevice.BootIdentity = "other" },
 		"missing-binding": func(r *contracts.PreparationRecord) { r.BindingProof = nil },
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
 			a, p, device := bindingLifecycleFixture(t)
 			r := completedBindingFixture(t, a, device, "w")
-			d := capturedRecoveryDevice(t, a, context.Background(), device)
+			d := capturedDevice(t, a, context.Background(), device)
 			change(&r)
 			if err := a.Store.Put(context.Background(), "preparation", d.PreparationID, "w", r); err != nil {
 				t.Fatal(err)
@@ -207,7 +202,7 @@ func TestPreparationBindingRejectsUnpublishedAndWrongNativeIdentityBeforeIO(t *t
 	}
 	t.Run("missing-owner", func(t *testing.T) {
 		a, p, device := bindingLifecycleFixture(t)
-		d := capturedRecoveryDevice(t, a, context.Background(), device)
+		d := capturedDevice(t, a, context.Background(), device)
 		if _, err := a.Reattach(context.Background(), "w", d); err == nil {
 			t.Fatal("unprepared connection reattached")
 		}
@@ -246,7 +241,7 @@ func TestWirelessPreflightCannotClaimAReplacementPreparation(t *testing.T) {
 	if err = <-done; err == nil || p.wirelessEffects.Load() != 0 {
 		t.Fatal("stale binding reached a replacement", err)
 	}
-	after := capturedRecoveryDevice(t, a, ctx, device)
+	after := capturedDevice(t, a, ctx, device)
 	if !sameRecoveryGeneration(after, replacement.Device) || a.poisoned.Load() {
 		t.Fatal(after, replacement.Device, a.poisoned.Load())
 	}
@@ -283,7 +278,7 @@ func TestReattachCannotPublishAfterItsSourceRecordStopsBeingCompleted(t *testing
 	a, p, device := bindingLifecycleFixture(t)
 	ctx := context.Background()
 	r := completedBindingFixture(t, a, device, "w")
-	d := capturedRecoveryDevice(t, a, ctx, device)
+	d := capturedDevice(t, a, ctx, device)
 	entered, release := make(chan struct{}), make(chan struct{})
 	p.attachGate = func(_ context.Context) { close(entered); <-release }
 	done := make(chan error, 1)
@@ -301,8 +296,13 @@ func TestReattachCannotPublishAfterItsSourceRecordStopsBeingCompleted(t *testing
 	if err = <-done; err == nil || err.Error() != "PREPARATION_MUST_BE_RESOLVED" {
 		t.Fatal("closed record became usable again", err)
 	}
-	if after := capturedRecoveryDevice(t, a, ctx, device); !reflect.DeepEqual(after, d) {
-		t.Fatal("late reattach rewrote device", after, d)
+	after := capturedDevice(t, a, ctx, device)
+	if after.Control.Status != "needs_attention" {
+		t.Fatal("closed source still reported a reconnecting/connected carrier", after.Control)
+	}
+	after.Control = d.Control
+	if !reflect.DeepEqual(after, d) {
+		t.Fatal("late reattach changed the execution owner", after, d)
 	}
 }
 
@@ -310,7 +310,7 @@ func TestPreparationCleanupCancelsAndDrainsReattachBeforeClosingItsResources(t *
 	a, p, device := bindingLifecycleFixture(t)
 	ctx := context.Background()
 	r := completedBindingFixture(t, a, device, "w")
-	d := capturedRecoveryDevice(t, a, ctx, device)
+	d := capturedDevice(t, a, ctx, device)
 	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
@@ -325,9 +325,6 @@ func TestPreparationCleanupCancelsAndDrainsReattachBeforeClosingItsResources(t *
 	reattached := make(chan error, 1)
 	go func() { _, err := a.Reattach(ctx, "w", d); reattached <- err }()
 	waitRecoveryBoundary(t, entered)
-	if _, err := a.Reattach(ctx, "w", d); err == nil || err.Error() != "PREPARATION_OPERATION_IN_PROGRESS" {
-		t.Fatal("concurrent reattach started another resource writer", err)
-	}
 	closed := make(chan error, 1)
 	go func() { _, err := a.ClosePreparationResources(ctx, "w", r.PreparationID); closed <- err }()
 	waitRecoveryBoundary(t, cancelled)
@@ -384,7 +381,7 @@ func TestWirelessClosureRejectsForgedLineageAndUnrelatedSources(t *testing.T) {
 			case "other-hardware":
 				source.CandidateDevice.PlatformIdentityRef = "other-hardware"
 			case "other-generation":
-				source.CandidateDevice.ConnectionGeneration = "other-generation"
+				source.CandidateDevice.SessionID = "other-session"
 			case "same-workspace-wrong-source":
 				decoy := source
 				decoy.PreparationID = store.ID("prepare")

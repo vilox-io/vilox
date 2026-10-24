@@ -23,10 +23,9 @@ func forwardPreparation(t *testing.T) (contracts.Device, contracts.PreparationRe
 	r := ownedPreparation()
 	d := r.BaseDevice
 	d.DeviceID, d.PreparationID = r.DeviceID, r.PreparationID
-	d.ProviderInstance, d.JournalInstanceID, d.ControllerBinding = "provider", "journal", "controller"
+	d.SessionID = "session"
 	r.State, r.CandidateDevice = "completed", d
 	r.BindingProof["platformIdentityRef"], r.BindingProof["debugTarget"] = d.PlatformIdentityRef, d.DebugTarget
-	r.BindingProof["controllerBinding"], r.BindingProof["sourceHash"] = d.ControllerBinding, contracts.NativeSourceHashes["harmony"]
 	r.BindingProof["forwardPort"], r.BindingProof["forwardTarget"], r.BindingProof["endpoint"] = port, "tcp:37191", "http://127.0.0.1:"+strconv.Itoa(port)
 	id := r.PreparationID + ":native_forward"
 	r.Resources = []contracts.ResourceClosure{{ResourceID: id, Kind: "native_forward", OwnerID: r.PreparationID, DeviceID: d.DeviceID, Status: "pending"}}

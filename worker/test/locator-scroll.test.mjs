@@ -12,8 +12,8 @@ test("scroll delegates scoped selection, stability and child inputs to one Engin
  },request=>nativeOutcome(request,{status:"noop"}));
 });
 test("scroll never loops after limit, rejection, changed identity or UNKNOWN",async()=>{
- for(const code of ["LOCATOR_SCROLL_LIMIT","NATIVE_INPUT_REJECTED_BEFORE_EFFECT","ACTIONABILITY_IDENTITY_CHANGED","INPUT_UNCERTAIN"]){
-  await nativeHost(async(context,calls)=>{await assert.rejects(context.ui.getByTestId("target").scrollIntoViewIfNeeded(),error=>error.code===code);assert.equal(calls.length,1);},request=>nativeOutcome(request,{status:code==="INPUT_UNCERTAIN"?"input_uncertain":"partial",code}));
+ for(const code of ["LOCATOR_SCROLL_LIMIT","NATIVE_INPUT_REJECTED_BEFORE_EFFECT","ACTIONABILITY_IDENTITY_CHANGED","NATIVE_EXECUTION_INTERRUPTED"]){
+  await nativeHost(async(context,calls)=>{await assert.rejects(context.ui.getByTestId("target").scrollIntoViewIfNeeded(),error=>error.code===code);assert.equal(calls.length,1);},request=>nativeOutcome(request,{status:code==="NATIVE_EXECUTION_INTERRUPTED"?"interrupted":"partial",code}));
  }
 });
 test("foreign and invalid explicit containers fail before Engine admission",async()=>{

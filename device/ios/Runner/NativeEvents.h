@@ -34,7 +34,7 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
           completion:(void (^)(BOOL success, NSString *basis))completion
                error:(NSError **)error;
 + (nullable NSDictionary *)lifecycle:(NSString *)operation application:(XCUIApplication *)app error:(NSError **)error;
-// Read-only transition confirmation; call outside the journal's dispatch/fence lock.
+// Read-only transition confirmation; call after the synchronous Home call returns.
 + (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app;
 @end
 

@@ -20,10 +20,9 @@ import (
 
 type Provider struct {
 	*providers.PlatformProvider
-	emulatorTool  string
-	processTool   string
-	socketTool    string
-	runtimeReader *runtimeRecoveryReader
+	emulatorTool string
+	processTool  string
+	socketTool   string
 }
 
 func New(tool string, r *providers.AgentRegistry) *Provider {
@@ -113,7 +112,7 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	r.Parameters["testArtifact"] = testArtifact
 	r.Parameters["testArtifactHash"] = testHash
-	target := providers.DebugTarget(r.BaseDevice)
+	target := r.BaseDevice.DebugTarget
 	if target == r.BaseDevice.PlatformIdentityRef || strings.ContainsAny(target, " \r\n") {
 		return r, errors.New("HARMONY_DEBUG_IDENTITY_INVALID")
 	}
@@ -154,9 +153,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 			return r, err
 		}
 	}
-	if boot, err := p.Boot(ctx, r.BaseDevice); err == nil {
-		r.BindingProof["harmonyBootIdentity"] = boot
-	}
 	hash, e := providers.ArtifactHash(artifact)
 	if e != nil {
 		return r, e
@@ -170,13 +166,6 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		return r, errors.New("HARMONY_REGULAR_MAIN_AND_TEST_HAP_REQUIRED")
 	}
 	r.Parameters["productEntries"] = []providers.ProductEntry{{Path: "artifact.hap", Hash: hash, Mode: uint32(mainStat.Mode().Perm() & 0700)}, {Path: "test-artifact.hap", Hash: testHash, Mode: uint32(testStat.Mode().Perm() & 0700)}}
-	if r.BaseDevice.Kind == "simulator" {
-		source, err := p.capturePreparationRuntimeSource(ctx, r, p.runtimeRecoveryReader())
-		if err != nil {
-			return r, err
-		}
-		r.BindingProof[providers.SimulatorRuntimeSourceBinding] = source
-	}
 	providers.AddStep(&r, "snapshot", "private_material")
 	providers.AddStep(&r, "snapshot_test", "private_test_material")
 	r.Parameters["artifactSize"] = strconv.FormatInt(mainStat.Size(), 10)
@@ -207,12 +196,6 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 			if err := p.verifyDeviceIdentity(ctx, d); err != nil {
 				return err
 			}
-			if r.Kind == "wireless" && r.BaseDevice.BootIdentity != "" {
-				boot, err := p.Boot(ctx, d)
-				if err != nil || boot != r.BaseDevice.BootIdentity {
-					return errors.New("PREPARATION_CARRIER_BOOT_CHANGED_OR_UNCONFIRMED")
-				}
-			}
 			return nil
 		}
 		if step != "wireless_connect" && step != "wireless_port" {
@@ -224,21 +207,12 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e == nil && step != "wireless_port" {
 			e = verify()
 		}
-		if e == nil && result.Device.DeviceID != "" {
-			boot, err := p.Boot(ctx, d)
-			if r.Kind == "wireless" && r.BaseDevice.BootIdentity != "" && (err != nil || boot != r.BaseDevice.BootIdentity) {
-				return result, errors.New("PREPARATION_CARRIER_BOOT_CHANGED_OR_UNCONFIRMED")
-			}
-			if err == nil {
-				result.Device.BootIdentity = boot
-			}
-		}
 		return result, e
 	}
 	if e := p.verifyPreparationIdentity(ctx, r); e != nil {
 		return providers.PreparationResult{}, e
 	}
-	target := providers.DebugTarget(r.BaseDevice)
+	target := r.BaseDevice.DebugTarget
 	switch r.Steps[index].Kind {
 	case "snapshot":
 		snapshot, e := providers.FreezeFile(p.Registry, r)
@@ -267,11 +241,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 	case "uitest_start":
 		return p.startUiTestBridge(ctx, r, index)
 	case "configure":
-		bootstrap := providers.NewBootstrap(r.DeviceID, "127.0.0.1", 37191, providers.AllowedApps(r))
-		bootstrap.HarmonyUiTestBackend = providers.BindingString(r, "harmonyUiTestBackend")
-		if bootstrap.HarmonyUiTestBackend != "public-api26" && bootstrap.HarmonyUiTestBackend != "extension" {
-			return providers.PreparationResult{}, errors.New("HARMONY_UITEST_BACKEND_UNCONFIRMED")
-		}
+		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 37191, providers.AllowedApps(r))
 		if e := p.SaveBootstrap(r, bootstrap); e != nil {
 			return providers.PreparationResult{}, e
 		}
@@ -279,8 +249,8 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e != nil {
 			return providers.PreparationResult{}, e
 		}
-		binding := map[string]any{"controllerBinding": bootstrap.ControllerBinding, "forwardPort": port, "forwardTarget": "tcp:37191", "endpoint": "http://127.0.0.1:" + strconv.Itoa(port)}
-		if bootstrap.HarmonyUiTestBackend == "extension" {
+		binding := map[string]any{"forwardPort": port, "forwardTarget": "tcp:37191", "endpoint": "http://127.0.0.1:" + strconv.Itoa(port)}
+		if providers.BindingString(r, "harmonyUiTestBackend") == "extension" {
 			capturePort, err := providers.FreePort()
 			if err != nil {
 				return providers.PreparationResult{}, err
@@ -309,14 +279,11 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-uitest:"+r.PreparationID, true)}, nil
 	case "native_connect":
-		result, err := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"), providers.BindingString(r, "controllerBinding"))
-		if providers.BindingString(r, "harmonyUiTestBackend") == "public-api26" && result.Binding["nativeIdentityVerified"] == true {
+		result, err := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
+		if providers.BindingString(r, "harmonyUiTestBackend") == "public-api26" {
 			source, sourceErr := p.publicUiTestSource(ctx, r)
 			if sourceErr != nil {
-				if err != nil {
-					return result, err
-				}
-				return result, sourceErr
+				return result, errors.Join(err, sourceErr)
 			}
 			if result.Binding == nil {
 				result.Binding = map[string]any{}
@@ -333,23 +300,6 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		}
 		if err != nil {
 			return result, err
-		}
-		boot, err := p.Boot(ctx, r.BaseDevice)
-		if expected := providers.BindingString(r, "harmonyBootIdentity"); expected != "" && (err != nil || boot != expected) {
-			return result, errors.New("HARMONY_PREPARATION_BOOT_CHANGED_OR_UNCONFIRMED")
-		}
-		if err == nil {
-			result.Device.BootIdentity = boot
-		}
-		status, basis := "unsupported", "platform does not expose a trusted kernel boot nonce"
-		if err == nil {
-			status, basis = "available", "canonical hardware kernel boot nonce read; changed-boot recovery still requires old producer closure"
-		}
-		result.Device.Capabilities["boot.identity"] = contracts.Capability{Operation: "boot.identity", Status: status, Basis: basis, CertaintyMode: "verified_tool_receipt", ProtocolVersion: contracts.ProtocolVersion}
-		if r.BaseDevice.Kind == "simulator" {
-			if err := p.confirmPreparationRuntimeSource(ctx, r, &result, p.runtimeRecoveryReader()); err != nil {
-				return result, err
-			}
 		}
 		return result, nil
 	default:
@@ -368,9 +318,9 @@ func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.
 		return "", err
 	}
 	if resource.Kind != "harmony_native_process" {
-		return p.closeUiTestBridgeResourceOn(ctx, r, resource, carrier, true)
+		return p.closeUiTestBridgeResourceOn(ctx, r, resource, carrier)
 	}
-	return p.closeOwnedNativeProcessOn(ctx, r, carrier, true)
+	return p.closeOwnedNativeProcessOn(ctx, r, carrier)
 }
 
 func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
@@ -388,16 +338,6 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 		return "private-test-artifact-removed:" + r.PreparationID, nil
 	}
 	if resource.Kind == "harmony_native_process" {
-		if oldBoot := providers.BindingString(r, "harmonyBootIdentity"); oldBoot != "" {
-			proof, changed, err := providers.VerifyProcessClosedAfterBoot(ctx, oldBoot,
-				func(ctx context.Context) (string, error) { return p.Boot(ctx, r.BaseDevice) },
-				func(ctx context.Context) ([]byte, error) {
-					return p.shell(ctx, r.BaseDevice, []string{"ps", "-A", "-o", "PID,NAME"})
-				})
-			if changed || err != nil {
-				return proof, err
-			}
-		}
 		return p.closeOwnedNativeProcess(ctx, r)
 	}
 	if resource.Kind == "harmony_main_installation" || resource.Kind == "harmony_test_installation" || resource.Kind == "harmony_main_install_source" || resource.Kind == "harmony_test_install_source" {

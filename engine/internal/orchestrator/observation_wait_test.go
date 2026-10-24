@@ -51,9 +51,9 @@ func (p *waitingObservationProvider) ObserveCandidate(ctx context.Context, d con
 	return p.Provider.ObserveCandidate(ctx, d)
 }
 
-func (p *waitingObservationProvider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *waitingObservationProvider) Execute(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	p.inputs.Add(1)
-	return p.Provider.Input(ctx, d, c)
+	return p.Provider.Execute(ctx, d, c)
 }
 
 func waitingAttempt(t *testing.T) (*Orchestrator, *waitingObservationProvider, contracts.Attempt) {
@@ -68,7 +68,11 @@ func waitingNativeError(t *testing.T, code string) error {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		if code == "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
+			status = http.StatusConflict
+		}
+		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(contracts.NativeReadError{Method: "observe", Code: code})
 	}))
 	defer server.Close()
@@ -150,7 +154,7 @@ func TestObservationWaitDoesNotResampleHardFailures(t *testing.T) {
 		name, nativeCode, wantCode string
 		reads                      int32
 	}{
-		{"transport", "NATIVE_OBSERVATION_TRANSPORT_FAILED", "OBSERVATION_NATIVE_CAPTURE_FAILED", 1},
+		{"transport", "NATIVE_OBSERVATION_TRANSPORT_FAILED", "OBSERVATION_CONNECTION_INTERRUPTED", 1},
 		{"binding", "NATIVE_OBSERVATION_BINDING_FAILED", "OBSERVATION_NATIVE_CAPTURE_FAILED", 1},
 		{"untyped-changed", "", "OBSERVATION_NATIVE_CAPTURE_FAILED", 1},
 		{"consistency", "", "OBSERVATION_NATIVE_VALIDATION_FAILED", 2},

@@ -61,7 +61,7 @@ func (p *PlatformProvider) SetupParameters(ctx context.Context, r *contracts.Pre
 	}
 	r.Parameters["allowedApps"] = allowed
 	r.Parameters["teamId"] = prep.TeamID
-	r.BindingProof = map[string]any{"preparationId": r.PreparationID, "platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "studioInstance": r.StudioInstance, "processKey": ProcessKey(*r), "debugTarget": DebugTarget(r.BaseDevice), "artifact": artifact}
+	r.BindingProof = map[string]any{"preparationId": r.PreparationID, "platformIdentityRef": r.BaseDevice.PlatformIdentityRef, "studioInstance": r.StudioInstance, "processKey": ProcessKey(*r), "debugTarget": r.BaseDevice.DebugTarget, "artifact": artifact}
 	return nil
 }
 func (p *PlatformProvider) SaveBootstrap(r contracts.PreparationRecord, b NativeBootstrap) error {
@@ -93,7 +93,7 @@ func (p *PlatformProvider) verifyNativeEndpoint(ctx context.Context, d contracts
 		return errors.New("NATIVE_DEBUG_CARRIER_ENDPOINT_REQUIRED")
 	}
 	if p.Name == "ios" && d.Kind == "physical" {
-		expected, err := IOSControlEndpoint(ctx, p.Tool, DebugTarget(d))
+		expected, err := IOSControlEndpoint(ctx, p.Tool, d.DebugTarget)
 		if err != nil || endpoint != expected {
 			return errors.New("IOS_DEVICE_ROUTE_MISMATCH")
 		}
@@ -114,11 +114,12 @@ func FreePort() (int, error) {
 	}
 	return port, err
 }
-func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.PreparationRecord, index int, endpoint, controller string) (PreparationResult, error) {
-	if err := p.verifyNativeEndpoint(ctx, r.BaseDevice, endpoint); err != nil {
-		return PreparationResult{}, err
+func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.PreparationRecord, index int, endpoint string) (PreparationResult, error) {
+	device := r.BaseDevice
+	if r.Kind == "wireless" {
+		device.DebugTarget = Parameter(r, "address")
 	}
-	agent, err := NewAgent(endpoint)
+	agent, err := p.openAgent(ctx, device, endpoint)
 	if err != nil {
 		return PreparationResult{}, err
 	}
@@ -138,6 +139,10 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		if err == nil {
 			break
 		}
+		var protocol *ProtocolError
+		if errors.As(err, &protocol) {
+			return PreparationResult{}, err
+		}
 		if time.Now().After(deadline) {
 			return PreparationResult{}, errors.New("NATIVE_HELLO_UNCONFIRMED")
 		}
@@ -147,57 +152,41 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
-	next := hello.Device
-	if p.Name == "ios" {
-		if err := VerifyIOSNativeRuntime(r.BaseDevice, next); err != nil {
-			return PreparationResult{}, err
-		}
+	next := r.BaseDevice
+	if err := ValidateHello(hello, next); err != nil {
+		return PreparationResult{}, err
 	}
-	if hello.ProtocolVersion != contracts.ProtocolVersion || hello.SchemaHash != contracts.SchemaHash || hello.SourceHash != contracts.NativeSourceHashes[p.Name] || next.DeviceID != r.DeviceID || next.ProviderInstance == "" || next.JournalInstanceID == "" || next.ControllerBinding == "" || controller != "" && next.ControllerBinding != controller {
-		return PreparationResult{}, errors.New("NATIVE_IDENTITY_MISMATCH")
+	if hello.Session.State != "idle" {
+		return PreparationResult{}, errors.New("NATIVE_SESSION_NOT_IDLE")
 	}
-	if r.Kind == "wireless" && (next.ProviderInstance != r.BaseDevice.ProviderInstance || next.JournalInstanceID != r.BaseDevice.JournalInstanceID || next.ControllerBinding != r.BaseDevice.ControllerBinding) {
-		return PreparationResult{}, errors.New("WIRELESS_NATIVE_IDENTITY_CHANGED")
+	if r.Kind == "wireless" && hello.Session.SessionID != next.SessionID {
+		return PreparationResult{}, errors.New("WIRELESS_NATIVE_SESSION_CHANGED")
 	}
-	if p.Name == "ios" {
-		next.OSVersion = r.BaseDevice.OSVersion
-	}
+	next.SessionID = hello.Session.SessionID
+	next.PreparationID = r.PreparationID
 	next.Platform = p.Name
-	if p.Name != "ios" {
-		next.Kind = r.BaseDevice.Kind
-		next.Architectures = append([]string(nil), r.BaseDevice.Architectures...)
+	next.DebugTarget = BindingString(r, "debugTarget")
+	if next.DebugTarget == "" {
+		next.DebugTarget = r.BaseDevice.DebugTarget
 	}
-	next.PlatformIdentityRef = r.BaseDevice.PlatformIdentityRef
-	next.DebugTarget = DebugTarget(r.BaseDevice)
-	next.Capabilities = RuntimeCapabilities(p.Name, hello.Device.Capabilities)
+	next.Capabilities = RuntimeCapabilities(p.Name, hello.Capabilities)
 	if r.Kind == "wireless" {
 		next.DebugTarget = Parameter(r, "address")
-		next.ConnectionGeneration = incrementGeneration(r.BaseDevice.ConnectionGeneration)
-		if next.ConnectionGeneration == "" {
-			return PreparationResult{}, errors.New("CONNECTION_GENERATION_EXHAUSTED")
-		}
-		next.Capabilities = r.BaseDevice.Capabilities
 	}
-	next.Readiness = map[string]contracts.Readiness{"debug": {Status: "ready", Basis: "platform debug carrier and matching native identity"}, "program": {Status: "ready", Basis: "system debug carrier and matching protocol hello"}, "native": {Status: "ready", Basis: "native runtime capabilities reported; results assessed per operation"}, "proxy": {Status: "unknown", Basis: "independent traffic configuration"}}
-	// A matching hello is a source fact even when the subsequent observation
-	// cannot qualify control. Return only that binding on failure: no candidate,
-	// completed transport resource or live Registry entry has been published.
-	binding := map[string]any{"endpoint": endpoint, "controllerBinding": next.ControllerBinding, "nativeIdentityVerified": true, "schemaHash": hello.SchemaHash, "sourceHash": hello.SourceHash}
-	partial := PreparationResult{Binding: binding}
-	var observation RawObservation
-	if err = agent.Call(ctx, "observe", map[string]any{"epoch": next.Epoch, "controllerBinding": next.ControllerBinding}, &observation); err != nil {
-		return partial, err
+	next.Readiness = map[string]contracts.Readiness{
+		"debug":   {Status: "ready", Basis: "platform debug carrier present"},
+		"program": {Status: "ready", Basis: "native execution session ready"},
+		"native":  {Status: "ready", Basis: "native capabilities reported"},
+		"proxy":   {Status: "unknown", Basis: "independent traffic configuration"},
 	}
-	if err = ValidateObservation(observation, next); err != nil {
-		return partial, observationFailure(observationValidationFailed, err)
-	}
-	next.Capabilities["observe"] = contracts.Capability{Operation: "observe", Status: "available", Basis: "fresh native tree and screenshot over the platform debug carrier", ProtocolVersion: contracts.ProtocolVersion, CertaintyMode: "device_journal"}
+	binding := map[string]any{"endpoint": endpoint, "sessionId": next.SessionID}
 	if err = p.Registry.Bind(next, agent); err != nil {
-		return partial, observationFailure(observationBindingFailed, err)
+		return PreparationResult{Binding: binding}, err
 	}
 	keep = true
-	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index, "native-hello:"+next.ProviderInstance, true)}, nil
+	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index, "native-session:"+next.SessionID, true)}, nil
 }
+
 func (p *PlatformProvider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
 	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
 		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
@@ -257,7 +246,7 @@ func (p *PlatformProvider) ClosePreparationForward(ctx context.Context, r contra
 	local := "tcp:" + strconv.Itoa(port)
 	serial := BindingString(r, "debugTarget")
 	if serial == "" {
-		serial = DebugTarget(r.BaseDevice)
+		serial = r.BaseDevice.DebugTarget
 	}
 	if target == "" {
 		return "", errors.New("FORWARD_OWNER_REQUIRED")

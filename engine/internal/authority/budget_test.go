@@ -121,11 +121,18 @@ type deadlineBudgetProvider struct {
 	remaining time.Duration
 }
 
-func (p *deadlineBudgetProvider) Input(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *deadlineBudgetProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		p.remaining = time.Until(deadline)
 	}
-	return p.Provider.Input(ctx, d, command)
+	return p.Provider.Execute(ctx, d, command)
+}
+
+func (p *deadlineBudgetProvider) ExecuteTool(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
+	if deadline, ok := ctx.Deadline(); ok {
+		p.remaining = time.Until(deadline)
+	}
+	return p.Provider.(providers.ToolExecutor).ExecuteTool(ctx, d, command)
 }
 
 func TestInputDispatchUsesTheSelectedOperationBudget(t *testing.T) {

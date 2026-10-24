@@ -23,10 +23,20 @@ internal data class TouchRect(val left: Int, val top: Int, val right: Int, val b
  * API 29 bounds may conservatively block an input, but cannot prove the owned union. */
 internal class TouchGeometry(
     private val windowId: Int,
-    private val windows: List<CaptureWindow>,
+    windows: List<CaptureWindow>,
     width: Int,
     height: Int,
 ) {
+    private data class RoutingWindow(val id: Int, val type: Int, val layer: Int, val display: Int,
+                                     val bounds: List<Int>, val region: List<TouchRect>, val exact: Boolean)
+    private fun routingWindows(windows: List<CaptureWindow>): List<RoutingWindow>? {
+        if (windows.size !in 1..128 || windows.map { it.id }.distinct().size != windows.size) return null
+        val owner = windows.singleOrNull { it.id == windowId } ?: return null
+        return windows.filter { it.id == owner.id || it.displayId == owner.displayId && it.layer >= owner.layer }
+            .map { RoutingWindow(it.id, it.type, it.layer, it.displayId, it.bounds, it.touchRegion, it.exactTouchRegion) }
+            .sortedBy { it.id }
+    }
+    private val routing = routingWindows(windows)
     private val reachable: List<TouchRect>
     init {
         require(width > 0 && height > 0 && windows.size in 1..128)
@@ -53,7 +63,10 @@ internal class TouchGeometry(
     }
 
     fun requireUnchanged(current: List<CaptureWindow>) {
-        NativePreflight.require(windows == current, NativePreflight.Code.TOUCH_WINDOWS_CHANGED)
+        // Only the owned window and possible interceptors participate in touch
+        // routing. Titles, accessibility focus and windows below the target do
+        // not move a touch; native node identity and state are checked separately.
+        NativePreflight.require(routing == routingWindows(current), NativePreflight.Code.TOUCH_WINDOWS_CHANGED)
     }
 
     fun contains(x: Double, y: Double): Boolean = reachable.any { it.contains(x, y) }

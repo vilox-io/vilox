@@ -119,12 +119,12 @@ func TestOperatorLifecycleAndRestrictedSocketCannotAcquireOperator(t *testing.T)
 	}
 }
 func TestClosingAdmissionUsesActualContractMethods(t *testing.T) {
-	for _, method := range []string{"manual.close", "device.closePreparationResources", "input.recoverRuntime", "network.close"} {
+	for _, method := range []string{"manual.close", "device.closePreparationResources", "network.close"} {
 		if _, ok := contracts.Methods[method]; !ok || !closureMethod(method) {
 			t.Fatal(method)
 		}
 	}
-	if closureMethod("manual.input") || closureMethod("run.start") {
+	if closureMethod("manual.input") || closureMethod("run.start") || closureMethod("device.resetExecution") {
 		t.Fatal("new work treated as resource closure")
 	}
 }

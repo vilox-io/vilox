@@ -41,7 +41,7 @@ func TestPriorLauncherClosureRequiresCompleteInventoryAndAbsence(t *testing.T) {
 }
 
 func TestRuntimeCapabilitiesPreserveSupportedKeysWithoutGrantingMissingOperations(t *testing.T) {
-	native := map[string]contracts.Capability{"key": {Operation: "key", Status: "available", Basis: "native primitive available", CertaintyMode: "device_journal", ProtocolVersion: contracts.ProtocolVersion, SupportedKeys: []string{"Enter", "Backspace"}}}
+	native := map[string]contracts.Capability{"key": {Operation: "key", Status: "available", Basis: "native primitive available", CertaintyMode: "native_rpc", ProtocolVersion: contracts.ProtocolVersion, SupportedKeys: []string{"Enter", "Backspace"}}}
 	capabilities := RuntimeCapabilities("ios", native)
 	if capabilities["key"].Status != "available" || len(capabilities["key"].SupportedKeys) != 2 {
 		t.Fatal("native key capability was lost", capabilities["key"])

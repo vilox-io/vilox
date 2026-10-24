@@ -3,6 +3,7 @@ import { call } from "../bridge";
 import type { Attempt, Device, Run, Verdict } from "../generated/protocol";
 import type { Perform } from "../types";
 import { Badge, names } from "../components/ui";
+import { deviceLabel } from "../device-state";
 
 interface Details {
   run: Run;
@@ -70,9 +71,7 @@ export function LiveRun({
             {current.deviceIds.map((id) => (
               <div key={id}>
                 <span>
-                  {devices.find((device) => device.deviceId === id)?.alias ||
-                    devices.find((device) => device.deviceId === id)?.model ||
-                    id.slice(-8)}
+                  {deviceLabel(devices.find((device) => device.deviceId === id), id)}
                 </span>{" "}
                 <button
                   className="danger"
@@ -122,9 +121,8 @@ export function LiveRun({
                   <tr>
                     <th>用例 / 设备</th>
                     {current.deviceIds.map((id) => (
-                      <th key={id}>
-                        {devices.find((device) => device.deviceId === id)
-                          ?.alias || id.slice(-8)}
+                      <th key={id} title={id}>
+                        {deviceLabel(devices.find((device) => device.deviceId === id), id)}
                       </th>
                     ))}
                   </tr>
@@ -176,9 +174,7 @@ export function LiveRun({
             .map((attempt) => (
               <div className="check-card" key={attempt.attemptId}>
                 <strong>
-                  {devices.find(
-                    (device) => device.deviceId === attempt.deviceId,
-                  )?.alias || attempt.deviceId.slice(-8)}{" "}
+                  {deviceLabel(devices.find((device) => device.deviceId === attempt.deviceId), attempt.deviceId)}{" "}
                   · 第 {attempt.index + 1} 次尝试
                 </strong>
                 <span>
@@ -209,7 +205,7 @@ export function LiveRun({
                   }
                 </span>
                 <small>
-                  执行中的事实尚未封存；预览和停止 ACK 不代替终止回执。
+                  执行中的结果尚未封存；停止请求的完成情况以各设备的执行和资源收尾结果为准。
                 </small>
               </div>
             ))}

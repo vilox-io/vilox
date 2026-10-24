@@ -61,7 +61,7 @@ func Load(path string) (Manifest, error) {
 	if err != nil {
 		return manifest, err
 	}
-	for _, required := range []string{"bin/viloxd", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json"} {
+	for _, required := range []string{"bin/vilox-engine", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json"} {
 		if _, ok := manifest.Files[required]; !ok {
 			return manifest, errors.New("PAYLOAD_REQUIRED_FILE_MISSING")
 		}
@@ -80,7 +80,7 @@ func Load(path string) (Manifest, error) {
 		if !info.Mode().IsRegular() {
 			return manifest, errors.New("PAYLOAD_FILE_TYPE_INVALID")
 		}
-		if (required == "bin/viloxd" || required == "bin/vilox" || required == "node/bin/node") && info.Mode()&0111 == 0 {
+		if (required == "bin/vilox-engine" || required == "bin/vilox" || required == "node/bin/node") && info.Mode()&0111 == 0 {
 			return manifest, errors.New("PAYLOAD_EXECUTABLE_REQUIRED")
 		}
 	}

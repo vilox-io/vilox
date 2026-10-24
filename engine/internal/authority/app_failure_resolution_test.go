@@ -182,7 +182,7 @@ func TestAppRestartImportsFailureResolutionBeforeReceiptCommit(t *testing.T) {
 }
 
 func TestAppLateFailureDoesNotReleaseChangedOwnerOrGeneration(t *testing.T) {
-	for _, change := range []string{"owner", "epoch"} {
+	for _, change := range []string{"owner", "session"} {
 		t.Run(change, func(t *testing.T) {
 			a, p, op, source, _ := lateFailureOperation(t)
 			ctx := context.Background()
@@ -190,7 +190,7 @@ func TestAppLateFailureDoesNotReleaseChangedOwnerOrGeneration(t *testing.T) {
 			if change == "owner" {
 				d.HoldID = "other-hold"
 			} else {
-				d.Epoch = "other-epoch"
+				d.SessionID = "other-session"
 			}
 			if err := a.Store.Put(ctx, "device", d.DeviceID, "", d); err != nil {
 				t.Fatal(err)

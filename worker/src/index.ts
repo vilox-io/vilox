@@ -28,7 +28,7 @@ export * from "./engine-port.js";
 export * from "./planning.js";
 export * from "./replay.js";
 export * from "./reporting.js";
-export const VERSION = "0.0.1";
+export const VERSION = "0.0.2";
 export type Source = "ui" | "network" | "visual" | "backend" | "value";
 export interface TestOptions {
   requires: Record<
@@ -45,6 +45,7 @@ export interface TestOptions {
       | ((row: Record<string, string>) => Record<string, unknown>);
   };
   retry?: number;
+  recovery?: { max: number; baseline: "beforeEach" | "reset"; timeoutMs?: number };
   timeoutMs?: number;
 }
 export interface Registration {
@@ -306,7 +307,7 @@ export class OpError extends Error {
   }
 }
 const failureCodes = new Set([
-  "DEFINITION_MISMATCH", "OPERATION_FAILED", "INPUT_UNCERTAIN", "INPUT_FENCED",
+  "DEFINITION_MISMATCH", "OBSERVATION_CONNECTION_INTERRUPTED", "NATIVE_TRANSPORT_FAILED", "OPERATION_FAILED", "NATIVE_EXECUTION_INTERRUPTED", "INPUT_FENCED",
   "CANCELLED", "FIXTURE_CLEANUP_UNRESOLVED", "UNSAFE_JSON_INTEGER", "ATTEMPT_LIFECYCLE_CLOSED",
 ]);
 function authorFailureCode(error: unknown, operation = false): string {
@@ -431,7 +432,7 @@ async function sendOperation<T>(
             if (result.error) {
               if (typeof result.error.code !== "string" || !result.error.code) throw new Error("ENGINE_RESPONSE_INVALID");
               if (
-                ["INPUT_UNCERTAIN", "INPUT_FENCED"].includes(result.error.code)
+                ["NATIVE_EXECUTION_INTERRUPTED", "INPUT_FENCED"].includes(result.error.code)
               )
                 r.fenced = true;
               complete = true;
@@ -540,7 +541,7 @@ export class Locator {
   }
   private async native(...args: NativeOperationArgs): Promise<NativeOperationOutcome> {
     const outcome = await op<NativeOperationOutcome>(...args);
-    if (outcome.status === "input_uncertain") runtime().fenced = true;
+    if (outcome.status === "interrupted") runtime().fenced = true;
     if (outcome.status !== "succeeded" && outcome.status !== "noop")
       throw new OpError(outcome.code || (outcome.status === "running" ? "NATIVE_OPERATION_IN_PROGRESS" : "NATIVE_OPERATION_INCOMPLETE"), outcome);
     return outcome;
@@ -582,7 +583,7 @@ export class Locator {
         container: options.container.selector, start: options.start.selector, end: options.end.selector,
         fields: Object.fromEntries(Object.entries(options.fields).map(([name, field]) => [name, { ...field, ...(field.selector ? { selector: immutableSelector(field.selector) } : {}) }])),
         stableKey: options.stableKey, direction: options.direction ?? "up", maxPages: options.maxPages ?? 20, maxItems: options.maxItems ?? 1000, timeoutMs: options.timeoutMs ?? 30000 });
-      if (outcome.status === "input_uncertain") runtime().fenced = true;
+      if (outcome.status === "interrupted") runtime().fenced = true;
       if (!outcome.collect) throw new OpError(outcome.code || "COLLECT_RESULT_UNAVAILABLE", outcome);
       const collection = outcome.collect as CollectResult; // scalar fields are enforced by NativeCollectResult schema
       if (outcome.code || !["succeeded", "partial"].includes(outcome.status)) {
@@ -1005,6 +1006,7 @@ interface FlowDoc {
   requires: TestOptions["requires"];
   inputs?: Record<string, string>;
   reset?: TestOptions["reset"];
+  recovery?: TestOptions["recovery"];
   platforms?: string[];
   runtimeKinds?: Array<"physical" | "simulator">;
   network?: TestOptions["network"];
@@ -1051,6 +1053,7 @@ export function parseFlow(source: string): FlowDoc {
         "inputs",
         "steps",
         "reset",
+        "recovery",
         "platforms",
         "runtimeKinds",
         "network",
@@ -1240,6 +1243,7 @@ export function flowOptions(doc: FlowDoc): TestOptions {
   return {
     requires: doc.requires,
     ...(doc.reset ? { reset: doc.reset } : {}),
+    ...(doc.recovery ? { recovery: doc.recovery } : {}),
     ...(doc.platforms ? { platforms: doc.platforms } : {}),
     ...(doc.runtimeKinds ? { runtimeKinds: doc.runtimeKinds } : {}),
     ...(doc.network ? { network: doc.network } : {}),
@@ -1252,8 +1256,8 @@ export function finalizeRegistrations(config: Record<string, unknown>): void {
   const raw = config.run;
   if (raw !== undefined && (!raw || typeof raw !== "object" || Array.isArray(raw)))
     throw new Error("INVALID_PROJECT_RUN_POLICY");
-  const declared = (raw ?? {}) as { retry?: { max?: number }; timeouts?: { test?: string; inputSettle?: string; lifecycleSettle?: string; actionability?: string } };
-  for (const value of [declared.retry, declared.timeouts])
+  const declared = (raw ?? {}) as { recovery?: TestOptions["recovery"]; retry?: { max?: number }; timeouts?: { test?: string; inputSettle?: string; lifecycleSettle?: string; actionability?: string } };
+  for (const value of [declared.retry, declared.timeouts, declared.recovery])
     if (value !== undefined && (!value || typeof value !== "object" || Array.isArray(value)))
       throw new Error("INVALID_PROJECT_RUN_POLICY");
   for (const key of ["test", "inputSettle", "lifecycleSettle", "actionability"] as const) {
@@ -1301,6 +1305,19 @@ export function finalizeRegistrations(config: Record<string, unknown>): void {
       const values = options[field];
       if (values !== undefined && (!Array.isArray(values) || values.length === 0 || new Set(values).size !== values.length || values.some(value => !(allowed as readonly string[]).includes(value))))
         throw new Error("INVALID_TEST_TARGET_SELECTOR");
+    }
+    const recovery = options.recovery ?? projectRun.recovery;
+    if (recovery !== undefined) {
+      if (!recovery || typeof recovery !== "object" || Array.isArray(recovery) ||
+          !Number.isInteger(recovery.max) || recovery.max < 0 || recovery.max > 3 ||
+          !["beforeEach", "reset"].includes(recovery.baseline) ||
+          recovery.timeoutMs !== undefined && (!Number.isSafeInteger(recovery.timeoutMs) || recovery.timeoutMs < 1 || recovery.timeoutMs > 300000))
+        throw new Error("INVALID_CASE_RECOVERY_POLICY");
+      if (recovery.max > 0 && recovery.baseline === "beforeEach" && !registration.hooks.some(hook => hook.stage === "beforeEach"))
+        throw new Error("CASE_RECOVERY_BASELINE_REQUIRED");
+      if (recovery.max > 0 && recovery.baseline === "reset" && (!options.reset || Object.keys(options.reset).length === 0))
+        throw new Error("CASE_RECOVERY_BASELINE_REQUIRED");
+      options.recovery = { ...recovery, timeoutMs: recovery.timeoutMs ?? 30000 };
     }
     registration.options = options;
     registration.hash = hash(

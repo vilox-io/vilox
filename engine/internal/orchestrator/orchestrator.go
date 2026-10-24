@@ -26,28 +26,28 @@ import (
 )
 
 type Orchestrator struct {
-	Store         *store.Store
-	Authority     *authority.Authority
-	Auth          *authz.Auth
-	Evidence      *evidence.Store
-	Net           *netplane.Netplane
-	Workers       *workersup.Supervisor
-	Model         *model.Gateway
-	mu            sync.Mutex
-	runMu         sync.Mutex
-	active        map[string]managedRun
-	deviceGates   map[runDeviceKey]*runDeviceGate
-	closingRuns   map[string]managedRun
-	closing       bool
-	drained       chan struct{}
-	shutdownOnce  sync.Once
-	shutdownDone  chan struct{}
-	shutdownErr   error
-	deviceCancels map[string]context.CancelFunc
-	attemptLocks  sync.Map
-	attemptOps    sync.Map
-	modelSessions sync.Map
-	agentActions  sync.Map
+	Store            *store.Store
+	Authority        *authority.Authority
+	Auth             *authz.Auth
+	Evidence         *evidence.Store
+	Net              *netplane.Netplane
+	Workers          *workersup.Supervisor
+	Model            *model.Gateway
+	mu               sync.Mutex
+	runMu            sync.Mutex
+	active           map[string]managedRun
+	deviceGates      map[runDeviceKey]*runDeviceGate
+	closingRuns      map[string]managedRun
+	closing          bool
+	drained          chan struct{}
+	shutdownOnce     sync.Once
+	shutdownDone     chan struct{}
+	shutdownErr      error
+	deviceExecutions map[string]*deviceExecution
+	attemptLocks     sync.Map
+	attemptOps       sync.Map
+	modelSessions    sync.Map
+	agentActions     sync.Map
 }
 
 type agentModelSession struct {
@@ -91,7 +91,7 @@ func (o *Orchestrator) clearAgentModel(attemptID string) {
 }
 
 func New(s *store.Store, a *authority.Authority, auth *authz.Auth, e *evidence.Store, n *netplane.Netplane, w *workersup.Supervisor) *Orchestrator {
-	return &Orchestrator{Store: s, Authority: a, Auth: auth, Evidence: e, Net: n, Workers: w, active: map[string]managedRun{}, deviceCancels: map[string]context.CancelFunc{}}
+	return &Orchestrator{Store: s, Authority: a, Auth: auth, Evidence: e, Net: n, Workers: w, active: map[string]managedRun{}, deviceExecutions: map[string]*deviceExecution{}}
 }
 func (o *Orchestrator) Workspace(ctx context.Context, id string) (contracts.Workspace, error) {
 	var w contracts.Workspace
@@ -508,14 +508,30 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 	final := []contracts.Verdict{}
 	var resultMu sync.Mutex
 	started := map[string]bool{}
+	deviceFailures := []contracts.ResourceClosure{}
 	finish := func() {
+		unstarted := map[string]contracts.Hold{}
 		for device, hold := range holds {
 			if !started[device] {
 				// Admission failed before any device execution goroutine existed.
 				_ = o.retireDeviceExecution(context.Background(), workspace, hold)
+				unstarted[device] = hold
 			}
 		}
-		r.Cleanup = append(r.Cleanup, o.closeRunDevices(context.Background(), r, holds)...)
+		// Each started device has already completed its own finalization. The
+		// run barrier only gathers reports and closes unstarted reservations.
+		cleanup := o.closeRunDevices(context.Background(), r, unstarted)
+		known := map[string]bool{}
+		for _, resource := range cleanup {
+			known[resource.ResourceID] = true
+		}
+		for _, failure := range deviceFailures {
+			if !known[failure.ResourceID] {
+				cleanup = append(cleanup, failure)
+				known[failure.ResourceID] = true
+			}
+		}
+		r.Cleanup = append(r.Cleanup, cleanup...)
 		if runCleanupUnresolved(r.Cleanup) {
 			final = append(final, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"run_critical_cleanup_unresolved"}, Flags: []string{}})
 		}
@@ -578,7 +594,14 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			defer o.retireDeviceExecution(context.Background(), workspace, holds[device])
+			defer func() {
+				_ = o.retireDeviceExecution(context.Background(), workspace, holds[device])
+				if failure := o.closeRunDevice(context.Background(), r, device, holds[device]); failure != nil {
+					resultMu.Lock()
+					deviceFailures = append(deviceFailures, *failure)
+					resultMu.Unlock()
+				}
+			}()
 			deviceCtx, releaseContext, contextErr := o.deviceExecutionContext(ctx, r, device)
 			defer releaseContext()
 			if contextErr != nil {
@@ -617,14 +640,8 @@ func (o *Orchestrator) execute(ctx context.Context, r contracts.Run, def workers
 				if !applicable[device][test.TestID] {
 					continue
 				}
-				for index := 0; index <= test.Options.Retry; index++ {
-					a := o.runAttempt(deviceCtx, r, def, test, d, holds[device], admittedNetwork[device], index)
-					if runCleanupUnresolved(a.Cleanup) {
-						return
-					}
-					if a.Verdict.Headline != "fail" || a.ResetReceipt == "" || !retryEligible(a) || deviceCtx.Err() != nil {
-						break
-					}
+				if !o.runCase(deviceCtx, r, def, test, d, holds[device], admittedNetwork[device]) {
+					return
 				}
 				if deviceCtx.Err() != nil {
 					break
@@ -954,7 +971,7 @@ func (o *Orchestrator) Recover(ctx context.Context) error {
 			return err
 		}
 		for _, input := range inputs {
-			if input.Settlement == "unknown_in_flight" || input.Settlement == "unknown_maybe_dispatched" {
+			if input.Settlement == "interrupted" || input.Settlement == "running" {
 				verdicts = append(verdicts, contracts.Verdict{Headline: "undetermined", ExitCode: 2, Reasons: []string{"host_interrupted_with_unsettled_input"}, Flags: []string{}})
 				break
 			}
@@ -1078,10 +1095,10 @@ func (o *Orchestrator) cancelDeviceExecution(ctx context.Context, workspace, id,
 		return r, err
 	}
 	o.mu.Lock()
-	cancel := o.deviceCancels[id+"/"+device]
+	execution := o.deviceExecutions[id+"/"+device]
 	o.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if execution != nil {
+		execution.cancel()
 	}
 	return r, nil
 }

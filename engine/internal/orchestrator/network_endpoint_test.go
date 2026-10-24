@@ -9,6 +9,7 @@ import (
 	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
+	"dev.vilox/engine/internal/workersup"
 	"errors"
 	"reflect"
 	"sync"
@@ -20,6 +21,54 @@ import (
 // Only the external reverse carrier is a fixture. Session/endpoint ownership,
 // native Authority input admission/settlement, closure and reclamation are real.
 type managedRouteProbe struct{}
+
+func TestAttemptCreatesProxyEndpointOnlyForDeclaredNetworkWork(t *testing.T) {
+	for _, scope := range []string{"", "capture"} {
+		t.Run("scope="+scope, func(t *testing.T) {
+			base, run, hold, session, _ := managedNetworkFixture(t, nil)
+			ctx := context.Background()
+			o := New(base.Store, base.Authority, authz.New(base.Store), base.Authority.Evidence, base.Net, nil)
+			def := workersup.Definition{DefinitionHash: "definition", WorkspaceID: "w", Config: map[string]any{
+				"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}},
+				"mockScopes":        map[string]any{"capture": []any{}},
+			}}
+			run.DefinitionHash = def.DefinitionHash
+			if err := o.Store.Put(ctx, "run", run.RunID, "w", run); err != nil {
+				t.Fatal(err)
+			}
+			if err := o.Store.Put(ctx, "definition", def.DefinitionHash, "w", def); err != nil {
+				t.Fatal(err)
+			}
+			before, err := o.Net.RunEndpoints(ctx, "w", run.RunID, hold.DeviceID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			device, err := o.Authority.Device(ctx, hold.DeviceID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			test := networkScopeTest(scope)
+			// Stop at worker admission after exercising real attempt preparation.
+			// No native device result is fabricated by this resource-ownership test.
+			test.Options.TimeoutMs = 0
+			attempt := o.runAttempt(ctx, run, def, test, device, hold, session.SessionID, 0, "", "")
+			if attempt.Lifecycle != "definition_mismatch" {
+				t.Fatal("did not reach worker admission", attempt)
+			}
+			after, err := o.Net.RunEndpoints(ctx, "w", run.RunID, hold.DeviceID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := len(before)
+			if scope != "" {
+				want++
+			}
+			if len(after) != want {
+				t.Fatalf("scope %q allocated %d endpoints; want %d", scope, len(after), want)
+			}
+		})
+	}
+}
 
 func (*managedRouteProbe) PlanProxyRoute(context.Context, contracts.Device, string, int64) (map[string]string, error) {
 	return map[string]string{"fixture": "reverse"}, nil
@@ -47,7 +96,7 @@ func deliveredNetwork(t *testing.T, o *Orchestrator, r contracts.Run, h contract
 	if err := o.Store.Put(ctx, "definition", "definition", "w", map[string]any{"workspaceId": "w", "config": map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "managed", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: "definition", ClientGeneration: h.Epoch}, "", nil)
+	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "managed", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: "definition", ClientGeneration: h.HoldID}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +202,7 @@ func TestManagedNetworkCancellationStillStopsUnknownInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	input, err := o.Authority.Input(ctx, "w", h.HoldID, "", "unknown", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
-	if err == nil || input.Settlement != "unknown_maybe_dispatched" {
+	if err == nil || input.Settlement != "interrupted" {
 		t.Fatal(input, err)
 	}
 	r, err = o.Cancel(ctx, "w", r.RunID)
@@ -161,7 +210,7 @@ func TestManagedNetworkCancellationStillStopsUnknownInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	device, err := o.Authority.Device(ctx, h.DeviceID)
-	if err != nil || !device.Fenced || device.Epoch == h.Epoch {
+	if err != nil || !device.Fenced || device.SessionID != h.SessionID {
 		t.Fatal("unknown input bypassed native stop", device, err)
 	}
 	if err := o.retireNetworkClients(ctx, r, h.DeviceID, h); err == nil {
@@ -214,7 +263,7 @@ func TestManagedNetworkReconciliationRetiresOriginalFencedClientAndRestoresSessi
 	if err := o.Store.Put(ctx, "run", r.RunID, "w", r); err != nil {
 		t.Fatal(err)
 	}
-	if err := o.ReconcileRunDevice(ctx, "w", d, h); err != nil {
+	if _, err := o.ResetDeviceExecution(ctx, "w", d, h); err != nil {
 		t.Fatal(err)
 	}
 	completionReleased(t, o, h, nil)
@@ -227,7 +276,7 @@ func TestManagedNetworkReconciliationRetiresOriginalFencedClientAndRestoresSessi
 		t.Fatal(inputs, err)
 	}
 	var retired contracts.NativeInput
-	if _, err := o.Store.Get(ctx, "input", "pinned-retirement", &retired); err != nil || retired.Settlement != "settled_ok" || retired.Epoch == h.Epoch {
+	if _, err := o.Store.Get(ctx, "input", "pinned-retirement", &retired); err != nil || retired.Settlement != "settled_ok" || retired.SessionID == h.SessionID {
 		t.Fatal(retired, err)
 	}
 	var original contracts.NativeInput
@@ -251,7 +300,7 @@ func TestManagedNetworkUncertainOpStopsBeforeAnyCancellation(t *testing.T) {
 	if err := o.Store.Put(ctx, "definition", r.DefinitionHash, "w", map[string]any{"workspaceId": "w", "config": map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "uncertain-op", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: r.DefinitionHash, ClientGeneration: h.Epoch}, "", nil)
+	b, err := o.Net.ActivateRun(ctx, "w", h.DeviceID, r.RunID, s.SessionID, "uncertain-op", contracts.NetworkEndpointClient{AppID: "dev.vilox.fixture", DefinitionHash: r.DefinitionHash, ClientGeneration: h.HoldID}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,11 +317,11 @@ func TestManagedNetworkUncertainOpStopsBeforeAnyCancellation(t *testing.T) {
 	}
 	_, err = o.Op(ctx, principal, "w", a.AttemptID, "launch", map[string]any{"inputId": "op-unknown"})
 	var uncertain *authority.Error
-	if !errors.As(err, &uncertain) || uncertain.Code != "INPUT_UNCERTAIN" {
+	if !errors.As(err, &uncertain) || uncertain.Code != "NATIVE_EXECUTION_INTERRUPTED" {
 		t.Fatal(err)
 	}
 	device, err := o.Authority.Device(ctx, h.DeviceID)
-	if err != nil || !device.Fenced || device.Epoch == h.Epoch {
+	if err != nil || !device.Fenced || device.SessionID != h.SessionID {
 		t.Fatal("uncertain Op failed to stop/fence its managed owner", device, err)
 	}
 	current, err := o.Status(ctx, "w", r.RunID)
@@ -287,17 +336,17 @@ type heldNetworkTermination struct {
 	calls            atomic.Int32
 }
 
-func (p *heldNetworkTermination) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *heldNetworkTermination) Execute(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	if c.Operation != "terminate" {
-		return p.Provider.Input(ctx, d, c)
+		return p.Provider.Execute(ctx, d, c)
 	}
 	p.calls.Add(1)
 	close(p.entered)
 	select {
 	case <-p.release:
-		return contracts.Receipt{}, errors.New("fixture unavailable after held dispatch")
+		return contracts.NativeExecutionReply{}, errors.New("fixture unavailable after held dispatch")
 	case <-ctx.Done():
-		return contracts.Receipt{}, ctx.Err()
+		return contracts.NativeExecutionReply{}, ctx.Err()
 	}
 }
 
@@ -325,7 +374,7 @@ func TestManagedNetworkHeldTerminationNeverReclaimsOrRetriesUnknownInput(t *test
 		t.Fatal(err)
 	}
 	device, err := o.Authority.Device(context.Background(), h.DeviceID)
-	if err != nil || !device.Fenced || device.Epoch == h.Epoch {
+	if err != nil || !device.Fenced || device.SessionID != h.SessionID {
 		t.Fatal("active native input did not take the immediate cancel fence", device, err)
 	}
 	endpoints, _ := o.Net.RunEndpoints(context.Background(), "w", r.RunID, h.DeviceID)
@@ -349,7 +398,7 @@ func TestManagedNetworkHeldTerminationNeverReclaimsOrRetriesUnknownInput(t *test
 		t.Fatal("termination dispatched twice")
 	}
 	inputs, _ := o.Authority.Inputs(context.Background(), r.RunID)
-	if len(inputs) != 1 || inputs[0].Settlement != "unknown_maybe_dispatched" && inputs[0].Settlement != "unknown_in_flight" {
+	if len(inputs) != 1 || inputs[0].Settlement != "interrupted" && inputs[0].Settlement != "running" {
 		t.Fatal(inputs)
 	}
 	release.Do(func() { close(p.release) })

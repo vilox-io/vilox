@@ -47,6 +47,16 @@ class SourceManifestTests(unittest.TestCase):
                 path.unlink()
                 self.assertEqual(source_manifest.manifest(), baseline)
 
+    def test_only_mutable_acceptance_and_progress_ledgers_are_excluded(self):
+        baseline = source_manifest.manifest()
+        for name in ['docs/requirements.json', 'docs/REFACTOR-STATUS.md']:
+            path = self.write(name, b'pending acceptance')
+            self.assertEqual(source_manifest.manifest(), baseline)
+            path.write_bytes(b'new acceptance result')
+            self.assertEqual(source_manifest.manifest(), baseline)
+        self.write('docs/FINAL-VILOX-ARCHITECTURE.md', b'changed product contract')
+        self.assertNotEqual(source_manifest.manifest()['sourceTreeSha256'], baseline['sourceTreeSha256'])
+
     def test_real_case_mock_and_config_source_remain_content_bound(self):
         for name, content in [
             ('fixtures/cases/demo.vilox.ts', b'changed test source'),

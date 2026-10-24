@@ -54,7 +54,7 @@ const input=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
 // even though they never execute an author test or native input.
 const assets={};const flowSelectors=[];
 if(input.flowSource){const source=input.flowSource;assets['case.flow.yaml']={path:'case.flow.yaml',hash:hash(source),base64:Buffer.from(source).toString('base64')};flowSelectors.push({kind:'asset',path:'case.flow.yaml',sourceHash:hash(source),selectors:[]});}
-const data={version:'1.0.0',protocolVersion:'1.0.0',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-case',title:'iOS case',hash:'isolated',options:{platforms:['ios']}}],assets,flowSelectors,config:input.config,sourceGraph:{}};
+const data={version:'1.0.0',protocolVersion:'2.0.0',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-case',title:'iOS case',hash:'isolated',options:{platforms:['ios']}}],assets,flowSelectors,config:input.config,sourceGraph:{}};
 fs.writeFileSync(process.argv[4],JSON.stringify({...data,hash:hash(JSON.stringify(data))}));console.log('{}');`
 	bootstrap := testworker.Write(t, "export const isolatedCollectionProtocol=true;\n", script)
 	o := New(db, authority.New(db, ev, nil), nil, ev, nil, &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap})

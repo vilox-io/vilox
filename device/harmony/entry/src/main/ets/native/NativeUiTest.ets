@@ -1,11 +1,10 @@
 import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandle, AccessibilityScope } from './UiTestBackend';
 import http from '@ohos.net.http';
 import util from '@ohos.util';
-import { NativeIdentity } from './NativeIdentity';
 import { NativeAPIFailure } from './NativeReadError';
 
 interface BridgeReply {
-  sourceHash: string; controllerBinding: string; pid: number;
+  preparationId: string; pid: number;
   layout?: Object; screenshot?: string; reply?: ApiReply;
 }
 interface ApiReply { result?: Object; exception?: Object; }
@@ -19,15 +18,15 @@ export class NativeReadAbandoned extends Error {
 }
 
 // One preparation-owned UiTest process owns every platform handle. The App
-// process keeps admission and durable receipts; it never opens a second AAMS
+// process owns admission and the current execution task; it never opens a second AAMS
 // connection. No call is retried, including a lost response after native input.
 export class NativeUiTest implements UiTestBackend {
-  private binding: string;
+  private preparationId: string;
   private objects: UiTestObjects;
   private readCurrent?: () => void;
-  constructor(binding: string, objects?: UiTestObjects, readCurrent?: () => void) {
-    if (!/^[0-9a-f]{32}$/.test(binding)) { throw new Error('UiTest binding invalid'); }
-    this.binding = binding;
+  constructor(preparationId: string, objects?: UiTestObjects, readCurrent?: () => void) {
+    if (!/^prepare_[0-9a-f]{32}$/.test(preparationId)) { throw new Error('UiTest preparationId invalid'); }
+    this.preparationId = preparationId;
     this.objects = objects === undefined ? { driver: '', temporary: [] } : objects;
     this.readCurrent = readCurrent;
   }
@@ -35,13 +34,13 @@ export class NativeUiTest implements UiTestBackend {
   // connection. Input and cleanup always use the preparation-owned instance.
   accessibilityScope(): AccessibilityScope { return AccessibilityScope.App; }
   forObservation(current: () => void): NativeUiTest {
-    return new NativeUiTest(this.binding, this.objects, current);
+    return new NativeUiTest(this.preparationId, this.objects, current);
   }
   private async request(route: string, caller: string, args?: Array<Object>): Promise<BridgeReply> {
     if (this.readCurrent) { this.readCurrent(); }
     const request = http.createHttp();
     try {
-      const response = await request.request('http://127.0.0.1:37192/' + this.binding + '/' + route, {
+      const response = await request.request('http://127.0.0.1:37192/' + this.preparationId + '/' + route, {
         method: args === undefined ? http.RequestMethod.GET : http.RequestMethod.POST,
         header: { 'Content-Type': 'application/json', 'X-Vilox-Object': caller },
         extraData: args === undefined ? '' : JSON.stringify(args),
@@ -50,7 +49,7 @@ export class NativeUiTest implements UiTestBackend {
       });
       if (response.responseCode !== 200 || typeof response.result !== 'string') { throw new Error('UiTest response unavailable'); }
       const reply = JSON.parse(response.result) as BridgeReply;
-      if (reply.sourceHash !== NativeIdentity.sourceHash || reply.controllerBinding !== this.binding ||
+      if (reply.preparationId !== this.preparationId ||
           !Number.isSafeInteger(reply.pid) || reply.pid < 1) { throw new Error('UiTest identity unconfirmed'); }
       return reply;
     } finally { request.destroy(); }
@@ -83,7 +82,7 @@ export class NativeUiTest implements UiTestBackend {
   async cleanup(drain: boolean = false): Promise<void> {
     // A missing/failed read reply may leave no returned handles while the
     // synchronous bridge is still executing. Observation requires its real
-    // serialized cleaner response even for an empty ledger.
+    // serialized cleaner response even for an empty handle list.
     if (this.objects.temporary.length === 0 && !drain) { return; }
     await this.call<Object>('BackendObjectsCleaner', '', this.objects.temporary);
     this.objects.temporary = [];

@@ -49,8 +49,23 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
+	// Installer transactions have their own finite platform session. This
+	// context is not a prerequisite for native execution sessions or cleanup.
+	if r.Steps[index].Kind != "install_create" {
+		transport.boot = providers.BindingString(r, "androidInstallBootIdentity")
+		if !bootUUID.MatchString(transport.boot) {
+			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_CONTEXT_REQUIRED")
+		}
+		if err = transport.verify(ctx); err != nil {
+			return providers.PreparationResult{}, err
+		}
+	}
 	switch r.Steps[index].Kind {
 	case "install_create":
+		boot, err := transportBoot(ctx, transport)
+		if err != nil {
+			return providers.PreparationResult{}, err
+		}
 		out, err := transport.shell(ctx, []string{"pm", "install-create", "-r", "--user", providers.BindingString(r, "androidUserId"), "--pkg", "dev.vilox.mobile", "-S", strconv.FormatInt(info.Size(), 10)})
 		if err != nil {
 			return providers.PreparationResult{}, err
@@ -60,7 +75,7 @@ func (p *Provider) preparationInstall(ctx context.Context, r contracts.Preparati
 			return providers.PreparationResult{}, errors.New("ANDROID_INSTALL_SESSION_CREATE_UNCONFIRMED")
 		}
 		session := string(match[1])
-		return providers.PreparationResult{Binding: map[string]any{"installSessionId": session}, Resources: providers.FinishedResources(r, index, "package-installer-session:"+session, true)}, nil
+		return providers.PreparationResult{Binding: map[string]any{"installSessionId": session, "androidInstallBootIdentity": boot}, Resources: providers.FinishedResources(r, index, "package-installer-session:"+session, true)}, nil
 	case "install_write":
 		session := providers.BindingString(r, "installSessionId")
 		if _, err := strconv.ParseUint(session, 10, 32); err != nil {
@@ -142,7 +157,20 @@ func (p *Provider) closeInstallSession(ctx context.Context, r contracts.Preparat
 	if receipt := providers.BindingString(r, "installCommitReceipt"); strings.HasPrefix(receipt, "package-session-commit:"+session+":") {
 		return receipt, nil
 	}
-	transport, err := p.verifiedPreparationTransport(ctx, r)
+	transport, err := p.preparationTransport(r)
+	if err == nil {
+		transport.boot = providers.BindingString(r, "androidInstallBootIdentity")
+		if !bootUUID.MatchString(transport.boot) {
+			err = errors.New("ANDROID_INSTALL_CONTEXT_REQUIRED")
+		} else {
+			err = transport.verify(ctx)
+		}
+	}
+	if err == nil {
+		if user, userErr := p.currentUser(ctx, transport); userErr != nil || user != providers.BindingString(r, "androidUserId") {
+			err = errors.New("APP_INSTALL_TRANSACTION_USER_CHANGED")
+		}
+	}
 	if err != nil {
 		return p.finalInstallSessionOnCurrentCarrier(ctx, r, session)
 	}
@@ -176,7 +204,7 @@ func (p *Provider) finalInstallSessionOnCurrentCarrier(ctx context.Context, r co
 	if _, err := p.preparationTransport(r); err != nil {
 		return "", err
 	}
-	return p.readFinalInstallSession(ctx, r.BaseDevice, providers.BindingString(r, "androidBootIdentity"), providers.BindingString(r, "androidUserId"), session)
+	return p.readFinalInstallSession(ctx, r.BaseDevice, providers.BindingString(r, "androidInstallBootIdentity"), providers.BindingString(r, "androidUserId"), session)
 }
 
 // Final history is a read, independent of the original command's transport.

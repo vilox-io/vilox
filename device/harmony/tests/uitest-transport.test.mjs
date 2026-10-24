@@ -20,7 +20,7 @@ const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vilox-uitest-transport-
 after(() => fs.rmSync(directory, {recursive: true, force: true}));
 const file = path.join(directory, 'bridge.mjs'); fs.writeFileSync(file, bundle.outputFiles[0].text);
 const {NativeUiTest, NativeIdentity} = await import(pathToFileURL(file).href);
-const binding = 'b'.repeat(32);
+const binding = 'prepare_' + 'b'.repeat(32);
 function harness(handler) {
   const calls = []; let destroyed = 0;
   globalThis.bridgeHTTP = () => ({async request(url, options) {
@@ -31,7 +31,7 @@ function harness(handler) {
   }, destroy() {destroyed++;}});
   return {bridge: new NativeUiTest(binding), calls, destroyed: () => destroyed};
 }
-function response(value) { return {responseCode: 200, result: JSON.stringify({sourceHash: NativeIdentity.sourceHash, controllerBinding: binding, pid: 21, ...value})}; }
+function response(value) { return {responseCode: 200, result: JSON.stringify({preparationId: binding, pid: 21, ...value})}; }
 
 test('one driver, actual AX handles and explicit backend cleanup share a bound transport', async () => {
   const h = harness((route, options) => {
@@ -66,7 +66,7 @@ test('lost or rejected native response is never retried and releases the request
       if(failure==='lost') throw new Error('connection lost after native dispatch');
       if(failure==='exception') return response({reply: {exception: {code:1}}});
       if(failure==='status') return {responseCode:503,result:'{}'};
-      return response({sourceHash:'0'.repeat(64),reply:{result:null}});
+      return response({preparationId:'prepare_'+'0'.repeat(32),reply:{result:null}});
     });
     await assert.rejects(h.bridge.call('Component.click','Component#3',[]));
     assert.equal(h.calls.length,1); assert.equal(h.destroyed(),1);

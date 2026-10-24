@@ -38,9 +38,10 @@ func TestObservationCannotCrossReleasedAndReacquiredHold(t *testing.T) {
 	if _, err = a.Store.Get(ctx, "input", "old-capture", new(contracts.NativeInput)); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("rejected input was persisted", err)
 	}
-	journal, err := provider.Journal(ctx, contracts.Device{})
-	if err != nil || len(journal.Entries) != 0 {
-		t.Fatal("old capture dispatched native input", journal, err)
+	if commands := provider.Commands(); len(commands) != 0 {
+
+		t.Fatal("unexpected native dispatch count", commands)
+
 	}
 	current, err := a.Observe(ctx, "w", second.HoldID)
 	if err != nil {
@@ -55,7 +56,7 @@ func TestObservationCannotCrossReleasedAndReacquiredHold(t *testing.T) {
 }
 
 func TestObservationSourceTracksEveryControlConnectionMember(t *testing.T) {
-	fields := []string{"DeviceID", "Platform", "Kind", "PlatformIdentityRef", "DebugTarget", "BootIdentity", "Epoch", "ProviderInstance", "JournalInstanceID", "ControllerBinding", "PreparationID", "ConnectionGeneration"}
+	fields := []string{"DeviceID", "Platform", "PlatformIdentityRef", "SessionID", "PreparationID"}
 	for _, field := range fields {
 		t.Run(field, func(t *testing.T) {
 			a, _, hold := setup(t)
@@ -97,11 +98,11 @@ func TestCarrierChangeInvalidatesInputWithoutChangingProviderOrEpoch(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.ConnectionGeneration = "new-carrier-generation"
+	d.SessionID = "new-native-session"
 	if err = a.Store.Put(ctx, "device", hold.DeviceID, "", d); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.Input(ctx, "w", hold.HoldID, "", "carrier-stale", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, observation.ObsID); err == nil || err.Error() != "STALE_OBSERVATION" {
+	if _, err = a.Input(ctx, "w", hold.HoldID, "", "carrier-stale", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, observation.ObsID); err == nil || err.Error() != "DEVICE_CONTROL_UNAVAILABLE" {
 		t.Fatal("unchanged provider and epoch hid a changed carrier", err)
 	}
 	if _, err = a.Store.Get(ctx, "input", "carrier-stale", new(contracts.NativeInput)); !errors.Is(err, store.ErrNotFound) {
@@ -126,7 +127,7 @@ func TestConnectionChangeDuringObserveCannotProduceSettledCapture(t *testing.T) 
 	<-slow.entered
 	d, err := a.Device(ctx, hold.DeviceID)
 	if err == nil {
-		d.ConnectionGeneration = "changed-while-capturing"
+		d.SessionID = "changed-while-capturing"
 		err = a.Store.Put(ctx, "device", hold.DeviceID, "", d)
 	}
 	close(slow.resume)
@@ -161,8 +162,9 @@ func TestObservationSourceExpiryDoesNotChangeOriginalInputReceipt(t *testing.T) 
 	if err != nil || !reflect.DeepEqual(first, again) {
 		t.Fatal("a receipt query was turned into a new admission", first, again, err)
 	}
-	journal, err := provider.Journal(ctx, contracts.Device{})
-	if err != nil || len(journal.Entries) != 1 {
-		t.Fatal("receipt query replayed input", journal, err)
+	if commands := provider.Commands(); len(commands) != 1 {
+
+		t.Fatal("unexpected native dispatch count", commands)
+
 	}
 }

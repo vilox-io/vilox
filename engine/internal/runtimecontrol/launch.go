@@ -161,7 +161,10 @@ func (l Launch) start(ctx context.Context, recoveryID, source string) (Status, e
 			return Status{}, errors.New("RUNTIME_PAYLOAD_NOT_INSTALLED")
 		}
 		base := filepath.Dir(l.Payload)
-		l.Binary = filepath.Join(base, "bin/viloxd")
+		l.Binary, err = l.Paths.publishExecutable(ctx, base, manifest.Files["bin/vilox-engine"].Size)
+		if err != nil {
+			return Status{}, err
+		}
 		l.Node = filepath.Join(base, "node/bin/node")
 		l.Worker = filepath.Join(base, "worker/dist/runner.js")
 		l.Scrcpy = filepath.Join(base, "native/scrcpy-server")

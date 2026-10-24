@@ -43,7 +43,7 @@ rejectCapture(.captureShapeInvalid) { _ = try NativeCaptureTree.project(Array(re
 // not the wire assembly being tested, and no AX/XCTest implementation is loaded.
 struct CaptureFixture {
     let sequence: String
-    let epoch: String
+    let sessionId: String
     let app: String
     let viewport: [String: Any]
     let tree: [[String: Any]]
@@ -51,14 +51,10 @@ struct CaptureFixture {
     let keyboardVisible: Bool?
     let png: Data
 }
-struct JournalFixture {
-    let journalInstance = "actual-journal-fixture"
-    let controller = "actual-controller-fixture"
-    let providerInstance = "actual-provider-fixture"
-}
+struct SessionFixture { let id = "actual-session-fixture" }
 final class ObserveFixture {
-    let journal = JournalFixture()
-    var busy = false
+    let session = SessionFixture()
+    func checkReadable() throws {}
     let current = "fixture.app"
     var captures: [CaptureFixture] = []
     var calls = 0
@@ -72,23 +68,21 @@ final class ObserveFixture {
 // PRODUCTION_OBSERVE
 }
 let png = Data([1, 2, 3])
-let frame = CaptureFixture(sequence: "7", epoch: "actual-epoch", app: "fixture.app", viewport: ["physicalSize": [80, 60]], tree: mainProjection.tree, treeComplete: true, keyboardVisible: false, png: png)
+let frame = CaptureFixture(sequence: "7", sessionId: "actual-session-fixture", app: "fixture.app", viewport: ["physicalSize": [80, 60]], tree: mainProjection.tree, treeComplete: true, keyboardVisible: false, png: png)
 let fixture = ObserveFixture((frame, png, peerProjection.tree))
 let output = try fixture.observe()
 let evidence = output["capture"] as! [String: Any]
 requireCapture(evidence["method"] as? String == "ios-xctest-bookends-v1", "foreground method is explicit")
 let source = evidence["source"] as! [String: String]
-requireCapture(source == ["journalInstanceId": fixture.journal.journalInstance, "controllerBinding": fixture.journal.controller], "capture source comes from the actual journal fields")
+requireCapture(source == ["sessionId": fixture.session.id] && output["sessionId"] as? String == fixture.session.id,
+               "capture and native target scope come from the actual session")
 let outputMain = output["tree"] as! [[String: Any]], outputPeer = evidence["peerTree"] as! [[String: Any]]
 requireCapture(outputMain[0]["text"] as? String == "" && outputPeer[0]["text"] as? String == "after root", "actual observe body publishes the supplied distinct peer while preserving main")
 requireCapture(output["keyboardVisible"] as? Bool == false && fixture.calls == 1 && fixture.captures.count == 1, "one capture and known false keyboard preserve the original cache boundary")
 let wire = try JSONSerialization.data(withJSONObject: output)
 let decoded = try JSONSerialization.jsonObject(with: wire) as! [String: Any]
 requireCapture((decoded["capture"] as? [String: Any])?["peerTree"] != nil, "actual peer survives Foundation JSON")
-fixture.busy = true
-rejectCapture(.busy) { _ = try fixture.observe() }
-requireCapture(fixture.calls == 1, "busy observe does not read another capture")
-let screenFrame = CaptureFixture(sequence: "8", epoch: "actual-epoch", app: "unknown", viewport: ["physicalSize": [80, 60]], tree: [], treeComplete: false, keyboardVisible: nil, png: png)
+let screenFrame = CaptureFixture(sequence: "8", sessionId: "actual-session-fixture", app: "unknown", viewport: ["physicalSize": [80, 60]], tree: [], treeComplete: false, keyboardVisible: nil, png: png)
 let screen = try ObserveFixture((screenFrame, png, nil)).observe()
 let screenEvidence = screen["capture"] as! [String: Any]
 requireCapture(screenEvidence["method"] as? String == "screen-only-v1" && screenEvidence["peerTree"] == nil, "screen-only never publishes fabricated peer samples")

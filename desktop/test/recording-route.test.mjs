@@ -86,7 +86,7 @@ function renderHookComponent(component, props = {}) {
 }
 const device = { deviceId: "phone", platform: "android", model: "Demo", kind: "simulator", holdId: "hold", epoch: 1,
   capabilities: Object.fromEntries(["observe", "tap", "type", "key", "swipe"].map(key => [key, { status: "available" }])),
-  readiness: { program: { status: "ready" } }, control: { status: "ready", providerInstance: "provider", journalInstanceId: "journal", controllerBinding: "binding" } };
+  readiness: { program: { status: "ready" } }, control: { status: "connected", sessionId: "native-session" } };
 function savedDraft(workspace, params) {
   return { caseId: params.caseId ?? "recorded-exact", workspaceId: workspace, revision: (params.expectedRevision ?? 0) + 1,
     title: params.title, source: params.source, sourceKind: "flow", draft: true, updatedAt: "now", inputs: {}, mockScopes: {}, sourceRefs: [], knowledgeRoots: [] };
@@ -126,14 +126,14 @@ function environment(override = async () => undefined, options = {}) {
     if (method === "manual.observe") {
       const obsId = "capture-" + ++captures;
       latestObservation = { obsId, appContext: "dev.vilox.demo", captureSeq: String(captures), treeComplete: true, screenshotRef: obsId + "-png",
-        deviceId: "phone", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", inputStateHash: "inputs",
+        deviceId: "phone", epoch: "1", sessionId: "native-session", studioInstanceId: "studio", inputStateHash: "inputs",
         origin: { holdId: "hold", connectionHash: "connection" }, afterSettled: true, viewport: { physicalSize: [100, 100] },
         tree: [{ nodeId: obsId + ":counter", id: "vilox-counter", text: "Tap count: 0",
           enabled: true, visible: true, clickable: true, bounds: [0, 0, 100, 100], children: [] }] };
       return latestObservation;
     }
     if (method === "evidence.read") return { item: { evidenceId: params.evidenceId }, base64: "canonical-capture" };
-    if (method === "manual.input") return { settlement: "settled_ok" };
+    if (method === "manual.input") return { result: { settlement: "settled_ok" } };
     if (method === "case.save") { const draft = savedDraft(workspace, params); drafts.set(draft.caseId, draft); return draft; }
     if (method === "case.get") {
       const draft = drafts.get(params.caseId);
@@ -251,7 +251,7 @@ test("DeviceCard swipe records exactly the submitted coordinates and duration af
 
 test("DeviceCard non-success or uncertain swipe is never recorded or automatically resent", async () => {
   for (const settlement of ["settled_error", "unknown", "rejected_before_effect"]) {
-    const env = environment(method => method === "manual.input" ? { settlement } : undefined);
+    const env = environment(method => method === "manual.input" ? { result: { settlement } } : undefined);
     try {
       const card = env.card(); await startRecording(env, card); const canvas = canvasHarness(env, card);
       canvas.send("onPointerDown"); canvas.send("onPointerUp", { clientX: 80 }); canvas.click(); await env.settle();
@@ -264,7 +264,7 @@ test("DeviceCard non-success or uncertain swipe is never recorded or automatical
 
 test("pending DeviceCard swipe blocks a second gesture and saves only its eventual successful receipt", async () => {
   const receipt = deferred();
-  const env = environment(method => method === "manual.input" ? receipt.promise : undefined);
+  const env = environment(method => method === "manual.input" ? receipt.promise.then(result => ({result})) : undefined);
   try {
     const card = env.card(); await startRecording(env, card); const canvas = canvasHarness(env, card);
     canvas.send("onPointerDown"); canvas.send("onPointerUp", { clientX: 80 });

@@ -77,8 +77,8 @@ func TestNativeScrollUsesSettledChildrenAndNoopIsAQuery(t *testing.T) {
 				expected = "partial"
 			}
 			if mode == "unknown" {
-				expected = "input_uncertain"
-				p.input = func(c contracts.NativeCommand) error { return p.SetInputFault(c.InputID, "disconnect") }
+				expected = "interrupted"
+				p.input = func(c contracts.NativeCommand) error { return p.SetInputFault(c.RequestID, "disconnect") }
 			}
 			result, err := a.ScrollNative(context.Background(), "w", h.HoldID, "", request)
 			requireNativeOutcome(t, result, err, expected)
@@ -170,8 +170,8 @@ func TestNativeCollectPartialCannotClaimComplete(t *testing.T) {
 			case "pages":
 				request.MaxPages = 1
 			case "unknown":
-				expected = "input_uncertain"
-				p.input = func(c contracts.NativeCommand) error { return p.SetInputFault(c.InputID, "disconnect") }
+				expected = "interrupted"
+				p.input = func(c contracts.NativeCommand) error { return p.SetInputFault(c.RequestID, "disconnect") }
 			case "field":
 				request.Fields["key"] = contracts.NativeCollectField{Attribute: "role"}
 			case "incomplete":

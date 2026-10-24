@@ -44,8 +44,8 @@ func hdcRoute(t *testing.T, p *Provider) proxyroute.Route {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if metadata["boot"] != proxyTestBoot {
-		t.Fatal("actual boot not pinned", metadata)
+	if metadata["boot"] != "" || metadata["runtime"] != "" {
+		t.Fatal("network route depends on executor or phone runtime", metadata)
 	}
 	return proxyroute.Route{RouteID: "route", DeviceID: d.DeviceID, Platform: "harmony", PlatformIdentityRef: d.PlatformIdentityRef, DebugTarget: d.DebugTarget, Kind: "reverse", HostAddress: "127.0.0.1:28999", ProxyAddress: "127.0.0.1:18899", Metadata: metadata}
 }
@@ -69,8 +69,8 @@ func TestProxyReverseUsesRPortAndExactTargetReadback(t *testing.T) {
 		t.Fatal("absent reverse still ready")
 	}
 }
-func TestProxyReverseRefusesAmbiguousForwardAndUnknownBoot(t *testing.T) {
-	for _, which := range []string{"same tuple forward", "changed remote", "boot changed", "deletion unresolved"} {
+func TestProxyReverseRefusesAmbiguousForwardOrUnresolvedRemoval(t *testing.T) {
+	for _, which := range []string{"same tuple forward", "changed remote", "deletion unresolved"} {
 		t.Run(which, func(t *testing.T) {
 			p, state, log, boot := proxyHDC(t, "exit 0")
 			route := hdcRoute(t, p)
@@ -115,7 +115,7 @@ func TestProxyDirectCaptureDoesNotRequireBootOrNativePreparation(t *testing.T) {
 }
 
 func TestProxyAbsenceInspectionIsReadOnlyAndPinsBothIdentityReads(t *testing.T) {
-	for _, which := range []string{"absent", "neighbor only", "forward only", "present", "replaced", "duplicate", "malformed", "bounded inventory", "empty unconfirmed", "boot changed", "hardware changed", "target changed", "boot changes during inventory", "hardware changes during inventory"} {
+	for _, which := range []string{"absent", "neighbor only", "forward only", "present", "replaced", "duplicate", "malformed", "bounded inventory", "empty unconfirmed", "hardware changed", "target changed", "hardware changes during inventory"} {
 		t.Run(which, func(t *testing.T) {
 			p, state, log, boot := proxyHDC(t, "")
 			route := hdcRoute(t, p)
@@ -176,8 +176,8 @@ func TestProxyAbsenceInspectionIsReadOnlyAndPinsBothIdentityReads(t *testing.T) 
 			}
 			if wantClosed {
 				before, after, found := strings.Cut(string(commands), "-t selected fport ls\n")
-				if !found || !strings.Contains(before, "--udid") || !strings.Contains(before, "/proc/sys/kernel/random/boot_id") || !strings.Contains(after, "--udid") || !strings.Contains(after, "/proc/sys/kernel/random/boot_id") {
-					t.Fatal("absence was not bracketed by hardware and boot", string(commands))
+				if !found || !strings.Contains(before, "--udid") || !strings.Contains(after, "--udid") {
+					t.Fatal("absence was not bracketed by current hardware", string(commands))
 				}
 			}
 		})
@@ -200,89 +200,28 @@ func TestProxyCurrentOwnerRemovalPreservesNeighbor(t *testing.T) {
 	}
 }
 
-func simulatorProxyRoute(t *testing.T) (*recoveryHostFixture, string, proxyroute.Route) {
-	t.Helper()
-	p, _, log, boot := proxyHDC(t, "")
-	f := newRecoveryHost(t)
-	f.hardware = testUDID
-	f.d.PlatformIdentityRef = "harmony:" + testUDID
-	f.p.Tool = p.Tool
-	r := f.reader()
-	f.p.runtimeReader = &r
-	body, err := os.ReadFile(p.Tool)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p.Tool, []byte(strings.ReplaceAll(string(body), "selected", f.d.DebugTarget)), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(boot, []byte("permission denied"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	metadata, err := f.p.PlanProxyRoute(context.Background(), f.d, "127.0.0.1:28999", 18899)
-	if err != nil || metadata["runtime"] == "" || metadata["boot"] != "" {
-		t.Fatal("simulator route did not pin its official VM", metadata, err)
-	}
-	return f, log, proxyroute.Route{RouteID: "simulator-route", DeviceID: f.d.DeviceID, Platform: f.d.Platform,
-		RuntimeKind: f.d.Kind, PlatformIdentityRef: f.d.PlatformIdentityRef, DebugTarget: f.d.DebugTarget,
-		Kind: "reverse", HostAddress: "127.0.0.1:28999", ProxyAddress: "127.0.0.1:18899", Metadata: metadata}
-}
-
-func TestSimulatorProxyRouteUsesOfficialRuntimeWithoutGuestBootOrNativeControl(t *testing.T) {
-	f, log, route := simulatorProxyRoute(t)
-	ctx := context.Background()
-	if proof, err := f.p.OpenProxyRoute(ctx, route); err != nil || proof == "" {
-		t.Fatal(proof, err)
-	}
-	if err := f.p.VerifyProxyRoute(ctx, route); err != nil {
-		t.Fatal(err)
-	}
-	if proof, err := f.p.CloseProxyRoute(ctx, route); err != nil || proof == "" {
-		t.Fatal(proof, err)
-	}
-	if proof, err := f.p.ConfirmProxyRouteAbsent(ctx, route); err != nil || proof == "" {
-		t.Fatal(proof, err)
-	}
-	commands, err := os.ReadFile(log)
-	if err != nil || strings.Contains(string(commands), "boot_id") || strings.Count(string(commands), "rport tcp:18899 tcp:28999") != 1 || strings.Count(string(commands), "fport rm tcp:18899 tcp:28999") != 1 {
-		t.Fatal("unexpected carrier mutation or guest boot dependency", string(commands), err)
-	}
-}
-
-func TestSimulatorProxyRouteRejectsReplacedOrUnconfirmedRuntime(t *testing.T) {
-	for _, which := range []string{"process birth", "host boot", "hardware", "inventory missing", "invalid recorded runtime", "physical kind"} {
-		t.Run(which, func(t *testing.T) {
-			f, log, route := simulatorProxyRoute(t)
-			if _, err := f.p.OpenProxyRoute(context.Background(), route); err != nil {
+func TestProxyRouteAcrossPhysicalAndSimulatorNeedsNeitherNativeSessionNorBootNonce(t *testing.T) {
+	for _, kind := range []string{"physical", "simulator"} {
+		t.Run(kind, func(t *testing.T) {
+			p, _, log, boot := proxyHDC(t, "")
+			if err := os.WriteFile(boot, []byte("permission denied"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(log, nil, 0600); err != nil {
+			device := contracts.Device{DeviceID: "device", Platform: "harmony", Kind: kind, PlatformIdentityRef: "harmony:" + testUDID, DebugTarget: "selected"}
+			metadata, err := p.PlanProxyRoute(context.Background(), device, "127.0.0.1:28999", 18899)
+			if err != nil {
 				t.Fatal(err)
 			}
-			switch which {
-			case "process birth":
-				f.process.Seconds++
-				f.processes[f.process.PID] = f.process
-			case "host boot":
-				f.host = "00000000-0000-4000-8000-000000000001"
-			case "hardware":
-				f.hardware = strings.Repeat("B", 64)
-			case "inventory missing":
-				f.failTool = f.p.socketTool
-			case "invalid recorded runtime":
-				route.Metadata["runtime"] = "{}"
-			case "physical kind":
-				route.RuntimeKind = "physical"
+			route := proxyroute.Route{RouteID: "route", DeviceID: device.DeviceID, Platform: "harmony", RuntimeKind: kind, PlatformIdentityRef: device.PlatformIdentityRef, DebugTarget: device.DebugTarget, Kind: "reverse", HostAddress: "127.0.0.1:28999", ProxyAddress: "127.0.0.1:18899", Metadata: metadata}
+			if _, err := p.OpenProxyRoute(context.Background(), route); err != nil {
+				t.Fatal(err)
 			}
-			if proof, err := f.p.CloseProxyRoute(context.Background(), route); err == nil || proof != "" {
-				t.Fatal("unconfirmed carrier was changed or claimed closed", proof, err)
-			}
-			if proof, err := f.p.ConfirmProxyRouteAbsent(context.Background(), route); err == nil || proof != "" {
-				t.Fatal("unconfirmed carrier established absence", proof, err)
+			if _, err := p.CloseProxyRoute(context.Background(), route); err != nil {
+				t.Fatal(err)
 			}
 			commands, err := os.ReadFile(log)
-			if err != nil || strings.Contains(string(commands), "fport rm") || strings.Contains(string(commands), "rport") {
-				t.Fatal("changed runtime dispatched a mutation", string(commands), err)
+			if err != nil || strings.Contains(string(commands), "boot_id") {
+				t.Fatal("network route read boot nonce", string(commands), err)
 			}
 		})
 	}

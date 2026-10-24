@@ -4,7 +4,8 @@ import Foundation
 // Arbitrary NSError/exception descriptions never enter the response.
 enum NativeObservationFailure: String, Error, CaseIterable {
     case busy = "NATIVE_OBSERVATION_BUSY"
-    case epochUnavailable = "NATIVE_OBSERVATION_EPOCH_UNAVAILABLE"
+    case sessionChanged = "NATIVE_OBSERVATION_SESSION_CHANGED"
+    case sessionStopping = "NATIVE_OBSERVATION_SESSION_STOPPING"
     case captureFailed = "NATIVE_OBSERVATION_CAPTURE_FAILED"
     case captureChanged = "NATIVE_OBSERVATION_CAPTURE_CHANGED"
     case captureShapeInvalid = "NATIVE_OBSERVATION_CAPTURE_SHAPE_INVALID"
@@ -14,7 +15,7 @@ enum NativeObservationFailure: String, Error, CaseIterable {
     case encodingFailed = "NATIVE_OBSERVATION_ENCODING_FAILED"
 }
 
-enum NativeReadMethod: String { case observe, candidate }
+enum NativeReadMethod: String { case observe, candidate; case appContext = "app-context" }
 
 struct NativeObservationResponse {
     let status: Int
@@ -37,12 +38,13 @@ struct NativeObservationResponse {
     private static func failed(_ failure: NativeObservationFailure, method: NativeReadMethod) -> NativeObservationResponse {
         // The enum contains only fixed ASCII codes, so this error response does
         // not need the encoder whose failure it may be reporting.
-        NativeObservationResponse(status: 500,
+        let conflict = failure == .busy || failure == .sessionChanged || failure == .sessionStopping || failure == .captureChanged
+        return NativeObservationResponse(status: conflict ? 409 : 500,
             body: Data("{\"code\":\"\(failure.rawValue)\",\"method\":\"\(method.rawValue)\"}".utf8))
     }
 
     var httpBytes: Data {
-        let reason = status == 200 ? "OK" : "Internal Server Error"
+        let reason = status == 200 ? "OK" : status == 409 ? "Conflict" : "Internal Server Error"
         var bytes = Data("HTTP/1.1 \(status) \(reason)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
         bytes.append(body)
         return bytes

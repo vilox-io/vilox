@@ -145,7 +145,7 @@ export function DeviceChoices({ devices }: { devices: Device[] }) {
             name="devices"
             type="checkbox"
             value={d.deviceId}
-            disabled={d.fenced || !!d.holdId || !!d.activeInputId || d.control?.status !== "ready" || d.readiness.program?.status !== "ready"}
+            disabled={d.fenced || !!d.holdId || !!d.activeInputId || d.control?.status !== "connected" || d.readiness.program?.status !== "ready"}
           />
           {deviceLabel(d)} · {d.platform}
           {" · " + deviceState(d).label}

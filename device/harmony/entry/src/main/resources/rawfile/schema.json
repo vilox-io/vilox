@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://vilox.dev/contracts/1.0.0/schema.json",
+  "$id": "https://vilox.dev/contracts/2.0.0/schema.json",
   "title": "Vilox control protocol",
-  "protocolVersion": "1.0.0",
+  "protocolVersion": "2.0.0",
   "$defs": {
     "Readiness": {
       "type": "object",
@@ -59,9 +59,8 @@
         "certaintyMode": {
           "type": "string",
           "enum": [
-            "device_journal",
-            "verified_tool_receipt",
-            "provider_ack_only"
+            "native_rpc",
+            "verified_tool_receipt"
           ]
         },
         "supportedKeys": {
@@ -103,15 +102,6 @@
           "type": "string"
         },
         "alias": {
-          "type": "string"
-        },
-        "controllerBinding": {
-          "type": "string"
-        },
-        "providerInstance": {
-          "type": "string"
-        },
-        "journalInstanceId": {
           "type": "string"
         },
         "bootIdentity": {
@@ -169,6 +159,15 @@
           "items": {
             "type": "string"
           }
+        },
+        "nativeSequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Monotonic native dispatch sequence; independent of USB handles and executor process identity."
+        },
+        "sessionId": {
+          "type": "string"
         }
       },
       "required": [
@@ -303,6 +302,9 @@
         },
         "principalId": {
           "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
         }
       },
       "required": [
@@ -334,12 +336,6 @@
         "epoch": {
           "type": "string"
         },
-        "providerInstance": {
-          "type": "string"
-        },
-        "journalInstanceId": {
-          "type": "string"
-        },
         "payloadHash": {
           "type": "string"
         },
@@ -359,10 +355,10 @@
           "enum": [
             "not_sent",
             "rejected_before_effect",
-            "unknown_maybe_dispatched",
-            "unknown_in_flight",
             "settled_ok",
-            "settled_error"
+            "settled_error",
+            "running",
+            "interrupted"
           ]
         },
         "partial": {
@@ -374,19 +370,10 @@
         "receipt": {
           "$ref": "#/$defs/Receipt"
         },
-        "requestRejection": {
-          "$ref": "#/$defs/NativeInputRejection"
-        },
-        "reconciliations": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Receipt"
-          }
-        },
         "certaintyMode": {
           "type": "string",
           "enum": [
-            "device_journal",
+            "native_rpc",
             "verified_tool_receipt"
           ]
         },
@@ -396,6 +383,25 @@
         "authoredRequestHash": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "sequence": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "holdId": {
+          "type": "string"
+        },
+        "execution": {
+          "$ref": "#/$defs/NativeExecutionReply"
+        },
+        "finishedAt": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": "string"
         }
       },
       "required": [
@@ -403,12 +409,12 @@
         "ownerId",
         "deviceId",
         "epoch",
-        "providerInstance",
         "payloadHash",
         "operation",
         "studioState",
         "settlement",
-        "createdAt"
+        "createdAt",
+        "sessionId"
       ],
       "additionalProperties": false
     },
@@ -422,12 +428,6 @@
           "type": "string"
         },
         "epoch": {
-          "type": "string"
-        },
-        "providerInstance": {
-          "type": "string"
-        },
-        "journalInstanceId": {
           "type": "string"
         },
         "seq": {
@@ -457,13 +457,15 @@
         },
         "at": {
           "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
         }
       },
       "required": [
         "inputId",
         "payloadHash",
         "epoch",
-        "providerInstance",
         "outcome",
         "source",
         "at"
@@ -769,9 +771,6 @@
         "finishedAt": {
           "type": "string"
         },
-        "resetReceipt": {
-          "type": "string"
-        },
         "definitionHash": {
           "type": "string"
         },
@@ -790,6 +789,22 @@
         },
         "generatedDraft": {
           "$ref": "#/$defs/CaseDraftBase"
+        },
+        "sessionIdAtStart": {
+          "type": "string"
+        },
+        "previousAttemptId": {
+          "type": "string"
+        },
+        "retryReason": {
+          "type": "string",
+          "enum": [
+            "assertion",
+            "connection"
+          ]
+        },
+        "baselineInputId": {
+          "type": "string"
         }
       },
       "required": [
@@ -896,20 +911,15 @@
     },
     "NativeCaptureSource": {
       "type": "object",
-      "description": "Actual native journal and controller read by the pinned producer, not copied from the observation request.",
       "properties": {
-        "journalInstanceId": {
+        "sessionId": {
           "type": "string",
-          "minLength": 1
-        },
-        "controllerBinding": {
-          "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 200
         }
       },
       "required": [
-        "journalInstanceId",
-        "controllerBinding"
+        "sessionId"
       ],
       "additionalProperties": false
     },
@@ -1008,9 +1018,6 @@
         "epoch": {
           "type": "string"
         },
-        "providerInstance": {
-          "type": "string"
-        },
         "appContext": {
           "type": "string"
         },
@@ -1076,6 +1083,9 @@
         "treeComplete": {
           "type": "boolean",
           "x-preserve-presence": true
+        },
+        "sessionId": {
+          "type": "string"
         }
       },
       "required": [
@@ -1084,7 +1094,6 @@
         "captureSeq",
         "deviceId",
         "epoch",
-        "providerInstance",
         "appContext",
         "viewport",
         "studioStart",
@@ -1093,7 +1102,8 @@
         "contentHash",
         "studioInstanceId",
         "inputStateHash",
-        "treeStructure"
+        "treeStructure",
+        "sessionId"
       ],
       "additionalProperties": false
     },
@@ -1687,41 +1697,6 @@
       ],
       "additionalProperties": false
     },
-    "Attestation": {
-      "type": "object",
-      "properties": {
-        "attestationId": {
-          "type": "string"
-        },
-        "deviceId": {
-          "type": "string"
-        },
-        "who": {
-          "type": "string"
-        },
-        "at": {
-          "type": "string"
-        },
-        "choices": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "note": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "attestationId",
-        "deviceId",
-        "who",
-        "at",
-        "choices",
-        "note"
-      ],
-      "additionalProperties": false
-    },
     "APIRequest": {
       "type": "object",
       "properties": {
@@ -1775,79 +1750,11 @@
       ],
       "additionalProperties": false
     },
-    "NativeInputRejection": {
-      "type": "object",
-      "description": "A synchronous native request validation refusal for a new input ID. This is not a device journal receipt and never claims dispatch completion.",
-      "properties": {
-        "code": {
-          "type": "string",
-          "enum": [
-            "NATIVE_INPUT_NOT_ADMITTED"
-          ]
-        },
-        "method": {
-          "type": "string",
-          "enum": [
-            "input"
-          ]
-        },
-        "inputId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 200
-        },
-        "payloadHash": {
-          "type": "string",
-          "minLength": 64,
-          "maxLength": 64
-        },
-        "controllerBinding": {
-          "type": "string",
-          "minLength": 1
-        },
-        "epoch": {
-          "type": "string",
-          "minLength": 1
-        },
-        "providerInstance": {
-          "type": "string",
-          "minLength": 1
-        },
-        "journalInstanceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "operation": {
-          "type": "string",
-          "minLength": 1
-        }
-      },
-      "required": [
-        "code",
-        "method",
-        "inputId",
-        "payloadHash",
-        "controllerBinding",
-        "epoch",
-        "providerInstance",
-        "journalInstanceId",
-        "operation"
-      ],
-      "additionalProperties": false
-    },
     "NativeCaptureRef": {
       "type": "object",
       "description": "Reference to a capture retained by the native executor. Host trees, evidence references and hashes never cross the input boundary.",
       "properties": {
         "captureSeq": {
-          "type": "string",
-          "minLength": 1
-        },
-        "epoch": {
-          "type": "string",
-          "minLength": 1
-        },
-        "providerInstance": {
           "type": "string",
           "minLength": 1
         },
@@ -1857,12 +1764,16 @@
         },
         "viewport": {
           "type": "object"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         }
       },
       "required": [
         "captureSeq",
-        "epoch",
-        "providerInstance",
+        "sessionId",
         "appContext",
         "viewport"
       ],
@@ -1873,27 +1784,21 @@
       "properties": {
         "protocolVersion": {
           "type": "string",
-          "enum": [
-            "1.0.0"
-          ]
+          "const": "2.0.0"
         },
-        "inputId": {
-          "type": "string"
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         },
-        "payloadHash": {
-          "type": "string"
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         },
-        "controllerBinding": {
-          "type": "string"
-        },
-        "epoch": {
-          "type": "string"
-        },
-        "providerInstance": {
-          "type": "string"
-        },
-        "journalInstanceId": {
-          "type": "string"
+        "sequence": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,18}$"
         },
         "operation": {
           "type": "string"
@@ -1903,69 +1808,15 @@
         },
         "observation": {
           "$ref": "#/$defs/NativeCaptureRef"
-        },
-        "protectedInput": {
-          "type": "boolean"
         }
       },
       "required": [
         "protocolVersion",
-        "inputId",
-        "payloadHash",
-        "controllerBinding",
-        "epoch",
-        "providerInstance",
-        "journalInstanceId",
+        "requestId",
+        "sessionId",
+        "sequence",
         "operation",
         "params"
-      ],
-      "additionalProperties": false
-    },
-    "JournalProof": {
-      "type": "object",
-      "properties": {
-        "journalInstanceId": {
-          "type": "string"
-        },
-        "providerInstance": {
-          "type": "string"
-        },
-        "fenceEpoch": {
-          "type": "string"
-        },
-        "fenceSeq": {
-          "type": "string"
-        },
-        "complete": {
-          "type": "boolean"
-        },
-        "atomicFence": {
-          "type": "boolean"
-        },
-        "uniquePath": {
-          "type": "boolean"
-        },
-        "entries": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/Receipt"
-          }
-        },
-        "checksum": {
-          "type": "string",
-          "description": "SHA-256 of vilox-journal-v1: UTF-8 byte-length-prefixed snapshot identity, fence, flags and every receipt sorted by inputId; see contracts/journal-checksum.json and engine/internal/contracts/journal.go."
-        }
-      },
-      "required": [
-        "journalInstanceId",
-        "providerInstance",
-        "fenceEpoch",
-        "fenceSeq",
-        "complete",
-        "atomicFence",
-        "uniquePath",
-        "entries",
-        "checksum"
       ],
       "additionalProperties": false
     },
@@ -2561,14 +2412,14 @@
           "type": "string",
           "enum": [
             "observe",
-            "candidate"
+            "candidate",
+            "app-context"
           ]
         },
         "code": {
           "type": "string",
           "enum": [
             "NATIVE_OBSERVATION_BUSY",
-            "NATIVE_OBSERVATION_EPOCH_UNAVAILABLE",
             "NATIVE_OBSERVATION_CAPTURE_FAILED",
             "NATIVE_OBSERVATION_CAPTURE_CHANGED",
             "NATIVE_OBSERVATION_CAPTURE_SHAPE_INVALID",
@@ -2581,7 +2432,9 @@
             "NATIVE_OBSERVATION_RESPONSE_INVALID",
             "NATIVE_OBSERVATION_DECODE_FAILED",
             "NATIVE_OBSERVATION_VALIDATION_FAILED",
-            "NATIVE_OBSERVATION_BINDING_FAILED"
+            "NATIVE_OBSERVATION_BINDING_FAILED",
+            "NATIVE_OBSERVATION_SESSION_CHANGED",
+            "NATIVE_OBSERVATION_SESSION_STOPPING"
           ]
         }
       },
@@ -2590,90 +2443,70 @@
         "code"
       ]
     },
-    "NativeAppContextParams": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "controllerBinding": {
-          "type": "string",
-          "minLength": 1
-        },
-        "epoch": {
-          "type": "string",
-          "pattern": "^[1-9][0-9]*$"
-        }
-      },
-      "required": [
-        "controllerBinding",
-        "epoch"
-      ]
-    },
     "NativeAppContext": {
       "type": "object",
-      "additionalProperties": false,
       "properties": {
         "deviceId": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 200
         },
-        "controllerBinding": {
+        "sessionId": {
           "type": "string",
-          "minLength": 1
-        },
-        "providerInstance": {
-          "type": "string",
-          "minLength": 1
-        },
-        "journalInstanceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "epoch": {
-          "type": "string",
-          "pattern": "^[1-9][0-9]*$"
+          "minLength": 1,
+          "maxLength": 200
         },
         "appContext": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 200
         }
       },
       "required": [
         "deviceId",
-        "controllerBinding",
-        "providerInstance",
-        "journalInstanceId",
-        "epoch",
+        "sessionId",
         "appContext"
-      ]
+      ],
+      "additionalProperties": false
     },
     "NativeHello": {
       "type": "object",
-      "additionalProperties": false,
       "properties": {
         "protocolVersion": {
           "type": "string",
+          "const": "2.0.0"
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "platform": {
+          "type": "string",
           "enum": [
-            "1.0.0"
+            "android",
+            "ios",
+            "harmony"
           ]
         },
-        "schemaHash": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
+        "session": {
+          "$ref": "#/$defs/NativeExecutionStatus"
         },
-        "sourceHash": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        },
-        "device": {
-          "$ref": "#/$defs/Device"
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Capability"
+          }
         }
       },
       "required": [
         "protocolVersion",
-        "schemaHash",
-        "sourceHash",
-        "device"
-      ]
+        "deviceId",
+        "platform",
+        "session",
+        "capabilities"
+      ],
+      "additionalProperties": false
     },
     "PreparationSummary": {
       "type": "object",
@@ -2781,10 +2614,10 @@
         "status": {
           "type": "string",
           "enum": [
-            "ready",
-            "offline",
-            "unknown",
-            "unprepared"
+            "connected",
+            "reconnecting",
+            "disconnected",
+            "needs_attention"
           ]
         },
         "checkedAt": {
@@ -2793,13 +2626,7 @@
         "basis": {
           "type": "string"
         },
-        "providerInstance": {
-          "type": "string"
-        },
-        "journalInstanceId": {
-          "type": "string"
-        },
-        "controllerBinding": {
+        "sessionId": {
           "type": "string"
         }
       },
@@ -5117,15 +4944,13 @@
           "maxLength": 200,
           "minLength": 1
         },
-        "providerInstance": {
-          "type": "string",
-          "maxLength": 200,
-          "minLength": 1
-        },
         "nativeObservationId": {
           "type": "string",
           "maxLength": 200,
           "minLength": 1
+        },
+        "sessionId": {
+          "type": "string"
         }
       },
       "required": [
@@ -5137,7 +4962,6 @@
         "documentId",
         "rootPath",
         "epoch",
-        "providerInstance",
         "nativeObservationId"
       ],
       "additionalProperties": false
@@ -9696,7 +9520,7 @@
             "noop",
             "partial",
             "failed",
-            "input_uncertain"
+            "interrupted"
           ]
         },
         "code": {
@@ -9950,12 +9774,6 @@
         "captureSeq": {
           "type": "string"
         },
-        "epoch": {
-          "type": "string"
-        },
-        "providerInstance": {
-          "type": "string"
-        },
         "appContext": {
           "type": "string"
         },
@@ -9985,20 +9803,20 @@
           "type": "boolean",
           "x-preserve-presence": true
         },
-        "source": {
-          "$ref": "#/$defs/NativeCaptureSource"
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         }
       },
       "required": [
-        "source",
         "captureSeq",
-        "epoch",
-        "providerInstance",
         "appContext",
         "viewport",
         "tree",
         "treeStructure",
-        "treeComplete"
+        "treeComplete",
+        "sessionId"
       ]
     },
     "AppRecoveryPlan": {
@@ -10510,6 +10328,196 @@
         "states"
       ],
       "additionalProperties": false
+    },
+    "DeviceOperation": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workspaceId": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "app",
+            "native"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "not_sent",
+            "running",
+            "succeeded",
+            "failed",
+            "rejected",
+            "unknown",
+            "partial",
+            "interrupted"
+          ]
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/AppOperation"
+            },
+            {
+              "$ref": "#/$defs/NativeOperationOutcome"
+            },
+            {
+              "$ref": "#/$defs/NativeInput"
+            }
+          ]
+        }
+      },
+      "required": [
+        "operationId",
+        "deviceId",
+        "workspaceId",
+        "kind",
+        "state",
+        "startedAt",
+        "updatedAt",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "NativeExecutionReply": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Target session from the request; a pre-admission rejection echoes the requested session even if it is no longer current."
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "failed",
+            "rejected",
+            "interrupted"
+          ],
+          "type": "string"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "partial": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "requestId",
+        "sessionId",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "NativeExecutionStatus": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "running",
+            "stopping",
+            "stopped",
+            "restart_required"
+          ],
+          "type": "string"
+        },
+        "activeRequestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "sessionId",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "NativeSessionStopResult": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "state": {
+          "enum": [
+            "stopping",
+            "stopped",
+            "restart_required"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "NativeSessionRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "NativeHelloRequest": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "deviceId"
+      ],
+      "additionalProperties": false
     }
   },
   "x-methods": {
@@ -10899,9 +10907,6 @@
           "holdId": {
             "type": "string"
           },
-          "inputId": {
-            "type": "string"
-          },
           "operation": {
             "type": "string"
           },
@@ -10910,11 +10915,14 @@
           },
           "observationId": {
             "type": "string"
+          },
+          "operationId": {
+            "type": "string"
           }
         },
         "required": [
           "holdId",
-          "inputId",
+          "operationId",
           "operation",
           "params"
         ],
@@ -10925,61 +10933,6 @@
       "mcp": "vilox_manual_input",
       "description": "manual.input through the authoritative Vilox Engine.",
       "mcpPolicy": "device"
-    },
-    "input.reconcile": {
-      "scope": "control.manual",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "deviceId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "deviceId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "input reconcile",
-      "mcp": "vilox_input_reconcile",
-      "description": "input.reconcile through the authoritative Vilox Engine.",
-      "mcpPolicy": "device"
-    },
-    "input.attest": {
-      "scope": "control.manual",
-      "mutates": true,
-      "human": true,
-      "params": {
-        "type": "object",
-        "properties": {
-          "deviceId": {
-            "type": "string"
-          },
-          "choices": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "note": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "deviceId",
-          "choices",
-          "note"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "input attest",
-      "mcp": "",
-      "description": "input.attest through the authoritative Vilox Engine.",
-      "mcpPolicy": ""
     },
     "device.diagnostics": {
       "scope": "view",
@@ -12272,148 +12225,6 @@
       "description": "media.close through the authoritative Vilox Engine.",
       "mcpPolicy": "device"
     },
-    "input.recoverBoot": {
-      "scope": "control.manual",
-      "mutates": true,
-      "human": true,
-      "params": {
-        "type": "object",
-        "properties": {
-          "deviceId": {
-            "type": "string"
-          },
-          "artifact": {
-            "type": "string"
-          },
-          "teamId": {
-            "type": "string"
-          },
-          "testArtifact": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "deviceId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "input recover-boot",
-      "mcp": "",
-      "description": "input.recoverBoot through the authoritative Vilox Engine.",
-      "mcpPolicy": ""
-    },
-    "input.planRuntimeRecovery": {
-      "scope": "control.manual",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "deviceId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "artifact": {
-            "type": "string",
-            "minLength": 1
-          },
-          "teamId": {
-            "type": "string"
-          },
-          "testArtifact": {
-            "type": "string",
-            "minLength": 1
-          },
-          "subject": {
-            "type": "string",
-            "enum": [
-              "native_inputs",
-              "preparation"
-            ]
-          },
-          "preparationId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "roundId": {
-            "type": "string",
-            "pattern": "^runtime_round_[a-f0-9]{32}$"
-          },
-          "retryPreparationId": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "required": [
-          "deviceId",
-          "artifact",
-          "subject"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "input plan-runtime-recovery",
-      "mcp": "vilox_input_plan_runtime_recovery",
-      "description": "input.planRuntimeRecovery through the authoritative Vilox Engine.",
-      "mcpPolicy": "device"
-    },
-    "input.recoverRuntime": {
-      "scope": "control.manual",
-      "mutates": true,
-      "human": true,
-      "params": {
-        "type": "object",
-        "properties": {
-          "intentId": {
-            "type": "string",
-            "pattern": "^runtime_recovery_[a-f0-9]{32}$"
-          },
-          "roundId": {
-            "type": "string",
-            "pattern": "^runtime_round_[a-f0-9]{32}$"
-          }
-        },
-        "required": [
-          "intentId",
-          "roundId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "input recover-runtime",
-      "mcp": "",
-      "description": "input.recoverRuntime through the authoritative Vilox Engine.",
-      "mcpPolicy": ""
-    },
-    "input.cancelRuntimeRecoveryPlan": {
-      "scope": "control.manual",
-      "mutates": true,
-      "human": true,
-      "params": {
-        "type": "object",
-        "properties": {
-          "intentId": {
-            "type": "string",
-            "pattern": "^runtime_recovery_[a-f0-9]{32}$"
-          },
-          "roundId": {
-            "type": "string",
-            "pattern": "^runtime_round_[a-f0-9]{32}$"
-          }
-        },
-        "required": [
-          "intentId",
-          "roundId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "input cancel-runtime-recovery-plan",
-      "mcp": "",
-      "description": "input.cancelRuntimeRecoveryPlan through the authoritative Vilox Engine.",
-      "mcpPolicy": ""
-    },
     "device.connectWireless": {
       "scope": "control.manual",
       "mutates": true,
@@ -12668,28 +12479,6 @@
       "mcp": "vilox_device_reattach",
       "description": "device.reattach through the authoritative Vilox Engine.",
       "mcpPolicy": "device"
-    },
-    "input.status": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "inputId": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "inputId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "required",
-      "cli": "input status",
-      "mcp": "vilox_input_status",
-      "description": "input.status through the authoritative Vilox Engine.",
-      "mcpPolicy": "view"
     },
     "device.preparations": {
       "scope": "view",
@@ -13376,30 +13165,6 @@
       "description": "Open a URL in an explicitly selected app, subject to platform support.",
       "mcpPolicy": "device"
     },
-    "device.app.operation": {
-      "scope": "view",
-      "mutates": false,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "operationId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 1024
-          }
-        },
-        "required": [
-          "operationId"
-        ],
-        "additionalProperties": false
-      },
-      "workspace": "optional",
-      "cli": "device app operation",
-      "mcp": "vilox_device_app_operation",
-      "description": "Read a durable App-management result without dispatching the operation again.",
-      "mcpPolicy": "view"
-    },
     "auth.delegateDevice": {
       "scope": "bootstrap.mcp",
       "mutates": true,
@@ -13740,6 +13505,53 @@
       "mcp": "vilox_network_state_reset",
       "description": "Create a new Mock state generation; existing bindings keep their pins until explicit apply.",
       "mcpPolicy": "network"
+    },
+    "device.operation.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "operationId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device operation get",
+      "mcp": "vilox_device_operation_get",
+      "description": "Read the original device operation and its recorded outcome without dispatching or replaying effects.",
+      "mcpPolicy": "view"
+    },
+    "device.resetExecution": {
+      "scope": "control.manual",
+      "human": false,
+      "workspace": "required",
+      "cli": "device reset-execution",
+      "mcp": "vilox_device_reset_execution",
+      "description": "Stop the current execution session and open a fresh session without rebooting or clearing App data. Does not replay manual inputs.",
+      "params": {
+        "type": "object",
+        "required": [
+          "deviceId"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "mutates": true,
+      "mcpPolicy": "device"
     }
   },
   "x-state-transitions": {

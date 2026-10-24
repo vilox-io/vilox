@@ -37,9 +37,9 @@ func (p *selectorInputProvider) Observe(ctx context.Context, device contracts.De
 	observation.Capture, err = json.Marshal(capture)
 	return observation, err
 }
-func (p *selectorInputProvider) Input(ctx context.Context, device contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *selectorInputProvider) Execute(ctx context.Context, device contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	p.commands = append(p.commands, command)
-	return p.Provider.Input(ctx, device, command)
+	return p.Provider.Execute(ctx, device, command)
 }
 
 func TestInputResolvesOnlyFirstAdmissionAndNarrowsNativeTarget(t *testing.T) {
@@ -64,7 +64,7 @@ func TestInputResolvesOnlyFirstAdmissionAndNarrowsNativeTarget(t *testing.T) {
 			input, err := a.Input(ctx, "w", hold.HoldID, "", "selector-input", "tap", params, observation.ObsID)
 			if unknown {
 				var failure *Error
-				if !errors.As(err, &failure) || failure.Code != "INPUT_UNCERTAIN" {
+				if !errors.As(err, &failure) || failure.Code != "NATIVE_EXECUTION_INTERRUPTED" {
 					t.Fatal(input, err)
 				}
 			} else if err != nil || input.Settlement != "settled_ok" {
@@ -97,10 +97,10 @@ func TestInputResolvesOnlyFirstAdmissionAndNarrowsNativeTarget(t *testing.T) {
 			again, err := a.Input(ctx, "w", hold.HoldID, "", "selector-input", "tap", params, observation.ObsID)
 			if unknown {
 				var failure *Error
-				if !errors.As(err, &failure) || failure.Code != "INPUT_UNCERTAIN" {
+				if !errors.As(err, &failure) || failure.Code != "NATIVE_EXECUTION_INTERRUPTED" {
 					t.Fatal(again, err)
 				}
-			} else if err != nil || again.Receipt.Seq != input.Receipt.Seq {
+			} else if err != nil || again.Execution != input.Execution {
 				t.Fatal(again, err)
 			}
 			if again.PayloadHash != originalHash || len(provider.commands) != 1 {

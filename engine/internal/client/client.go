@@ -106,7 +106,7 @@ func RequestID() string {
 // byte-preserving browser forwarding. Event streams have their own lifetime.
 func WithRPCBudget(ctx context.Context, method string) (context.Context, context.CancelFunc) {
 	budget := 2 * time.Minute
-	if method == "device.prepare" || method == "input.recoverBoot" || method == "input.recoverRuntime" {
+	if method == "device.prepare" || method == "device.resetExecution" {
 		// A Harmony preparation may await two official package-install receipts,
 		// each bounded at five minutes, plus native startup. The RPC transport
 		// must not cancel these owned steps before their platform budgets expire.

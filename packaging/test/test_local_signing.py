@@ -38,7 +38,7 @@ class LocalSigningTests(unittest.TestCase):
         self.folder = Path(self.temp.name)
         self.addCleanup(patch.stopall)
         patch.object(local_signing.sys, 'platform', 'darwin').start()
-        self.other = self.file('other/viloxd')
+        self.other = self.file('other/vilox-engine')
 
     def file(self, name, raw=b'controlled file, never executed'):
         path = self.folder / name
@@ -47,7 +47,7 @@ class LocalSigningTests(unittest.TestCase):
         return path
 
     def binaries(self):
-        return [self.file('candidate/' + name) for name in ('viloxd', 'vilox', 'vilox-dev-bridge')]
+        return [self.file('candidate/' + name) for name in ('vilox-engine', 'vilox', 'vilox-dev-bridge')]
 
     def inventory(self, raw=None, stderr=b''):
         return subprocess.CompletedProcess([], 0, raw or mapped(self.other), stderr)
@@ -63,7 +63,7 @@ class LocalSigningTests(unittest.TestCase):
         self.assertEqual(before, [path.read_bytes() for path in paths])
 
     def test_hardlink_alias_is_rejected_by_kernel_file_identity(self):
-        candidate = self.file('candidate/viloxd')
+        candidate = self.file('candidate/vilox-engine')
         alias = self.folder / 'other-name'
         alias.hardlink_to(candidate)
         with patch.object(local_signing.subprocess, 'run', return_value=self.inventory(mapped(alias))):
@@ -71,7 +71,7 @@ class LocalSigningTests(unittest.TestCase):
                 local_signing.require_idle([candidate])
 
     def test_same_canonical_path_rejects_an_older_mapped_inode(self):
-        candidate = self.file('candidate/viloxd')
+        candidate = self.file('candidate/vilox-engine')
         info = candidate.stat()
         with patch.object(local_signing.subprocess, 'run', return_value=self.inventory(
                 mapped(candidate, identity=(info.st_dev, info.st_ino + 100)))):
@@ -79,14 +79,14 @@ class LocalSigningTests(unittest.TestCase):
                 local_signing.require_idle([candidate])
 
     def test_missing_candidate_still_rejects_mapped_old_path(self):
-        candidate = self.folder / 'missing/viloxd'
+        candidate = self.folder / 'missing/vilox-engine'
         with patch.object(local_signing.subprocess, 'run', return_value=self.inventory(
                 mapped(candidate, identity=(42, 99)))):
             with self.assertRaisesRegex(RuntimeError, 'in use by process'):
                 local_signing.require_idle([candidate])
 
     def test_canonical_alias_and_escaped_filename_are_rejected(self):
-        candidate = self.file('candidate/\u6d4b\u8bd5/viloxd')
+        candidate = self.file('candidate/\u6d4b\u8bd5/vilox-engine')
         alias = self.folder / 'alias'
         alias.symlink_to(candidate.parent, target_is_directory=True)
         info = candidate.stat()
@@ -103,14 +103,14 @@ class LocalSigningTests(unittest.TestCase):
 
     def test_new_candidates_and_sibling_prefix_are_not_blocked_by_names(self):
         paths = self.binaries()
-        sibling = self.file('candidate-old/viloxd')
+        sibling = self.file('candidate-old/vilox-engine')
         with patch.object(local_signing.subprocess, 'run', return_value=self.inventory(mapped(sibling))):
             local_signing.require_idle(paths)
             local_signing.require_idle(directories=[paths[0].parent])
 
     def test_target_tree_rejects_nested_app_runtime_and_external_hardlink(self):
         root = self.folder / 'target'
-        binary = self.file('target/debug/bundle/macos/Vilox Studio.app/Contents/Resources/runtime/bin/viloxd')
+        binary = self.file('target/debug/bundle/macos/Vilox Studio.app/Contents/Resources/runtime/bin/vilox-engine')
         for running in [binary, self.folder / 'external-runtime']:
             if not running.exists():
                 running.hardlink_to(binary)
@@ -119,7 +119,7 @@ class LocalSigningTests(unittest.TestCase):
                     local_signing.require_idle(directories=[root])
 
     def test_query_errors_timeout_warnings_and_malformed_output_fail_closed(self):
-        candidate = self.file('candidate/viloxd')
+        candidate = self.file('candidate/vilox-engine')
         for error in [FileNotFoundError('controlled missing lsof'),
                       subprocess.TimeoutExpired('controlled-lsof', 15),
                       subprocess.CalledProcessError(1, 'controlled-lsof')]:
@@ -138,7 +138,7 @@ class LocalSigningTests(unittest.TestCase):
                 local_signing.require_idle([candidate])
 
     def test_query_cannot_authorize_a_concurrent_replacement(self):
-        candidate = self.file('candidate/viloxd')
+        candidate = self.file('candidate/vilox-engine')
         def replaced(*args, **kwargs):
             replacement = self.file('replacement')
             replacement.replace(candidate)
@@ -181,7 +181,7 @@ class LocalSigningTests(unittest.TestCase):
     def test_outer_app_signing_does_not_resign_or_modify_runtime(self):
         app = self.folder / 'Vilox Studio.app'
         self.file('Vilox Studio.app/Contents/Info.plist', plistlib.dumps({'CFBundleIdentifier': local_signing.PRODUCT_ID}))
-        runtime = [self.file('Vilox Studio.app/Contents/Resources/runtime/bin/' + name) for name in ('viloxd', 'vilox')]
+        runtime = [self.file('Vilox Studio.app/Contents/Resources/runtime/bin/' + name) for name in ('vilox-engine', 'vilox')]
         before = [path.read_bytes() for path in runtime]
         commands = []
         def command(args, **kwargs):
@@ -391,7 +391,7 @@ class NativeInventoryTests(unittest.TestCase):
 
     def test_real_inventory_accepts_fresh_files_named_like_running_products(self):
         with tempfile.TemporaryDirectory(prefix='vilox-idle-candidates-') as folder:
-            paths = [Path(folder) / name for name in ('viloxd', 'vilox')]
+            paths = [Path(folder) / name for name in ('vilox-engine', 'vilox')]
             for path in paths:
                 path.write_bytes(b'controlled candidate, never executed or signed')
             local_signing.require_idle(paths)

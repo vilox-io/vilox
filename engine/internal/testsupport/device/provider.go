@@ -1,4 +1,4 @@
-// Package testdevice supplies Android test doubles to Go tests only. It is not a runtime provider.
+// Package testdevice supplies isolated UI fixtures to Go tests only.
 package testdevice
 
 import (
@@ -18,52 +18,39 @@ import (
 )
 
 type Provider struct {
-	id           string
-	mu           sync.Mutex
-	db           *store.Store
-	state        state
-	inputFaults  map[string]string
-	inputDelays  map[string]time.Duration
-	defaultDelay time.Duration
+	id                      string
+	mu                      sync.Mutex
+	state                   state
+	session, status, active string
+	sequence                uint64
+	commands                []contracts.NativeCommand
+	inputFaults             map[string]string
+	inputDelays             map[string]time.Duration
+	defaultDelay            time.Duration
+	taskDone                chan struct{}
 }
 type state struct {
-	Instance string            `json:"instance"`
-	Journal  string            `json:"journal"`
-	Boot     string            `json:"boot"`
-	Epoch    string            `json:"epoch"`
-	Seq      uint64            `json:"seq"`
-	Page     string            `json:"page"`
-	Values   map[string]string `json:"values"`
+	Seq    uint64
+	Page   string
+	Values map[string]string
 }
 
 func New(root string) (*Provider, error) { return NewDevice(root, "fake-device") }
-func NewDevice(root, id string) (*Provider, error) {
-	db, e := store.Open(root)
-	if e != nil {
-		return nil, e
-	}
-	p := &Provider{db: db, id: id, inputFaults: map[string]string{}, inputDelays: map[string]time.Duration{}}
-	_, e = db.Get(context.Background(), "state", "device", &p.state)
-	if errors.Is(e, store.ErrNotFound) {
-		p.state = state{Instance: store.ID("provider"), Journal: store.ID("journal"), Boot: store.ID("boot"), Epoch: "1", Page: "login", Values: map[string]string{}}
-		e = p.save()
-	}
-	if e != nil {
-		db.Close()
-		return nil, e
-	}
-	return p, nil
+func NewDevice(_ string, id string) (*Provider, error) {
+	return &Provider{id: id, session: store.ID("session"), status: "idle", state: state{Page: "login", Values: map[string]string{}}, inputFaults: map[string]string{}, inputDelays: map[string]time.Duration{}}, nil
 }
-func (p *Provider) Close() error { return p.db.Close() }
-func (p *Provider) save() error {
-	return p.db.Put(context.Background(), "state", "device", "", p.state)
+func (p *Provider) Close() error {
+	p.mu.Lock()
+	done := p.taskDone
+	p.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+	return nil
 }
-
-// This Android test double is only imported by Go tests. It is never an
-// executable device platform or a runtime fallback in the shipping daemon.
 func (p *Provider) Platform() string { return "android" }
 func (p *Provider) SetInputFault(id, fault string) error {
-	if id == "" || len(id) > 200 || (fault != "" && fault != "disconnect") {
+	if id == "" || fault != "" && fault != "disconnect" {
 		return errors.New("invalid test input fault")
 	}
 	p.mu.Lock()
@@ -72,8 +59,8 @@ func (p *Provider) SetInputFault(id, fault string) error {
 	return nil
 }
 func (p *Provider) SetInputDelay(id string, delay time.Duration) error {
-	if id == "" || len(id) > 200 || delay < 0 || delay > time.Minute {
-		return errors.New("invalid test input delay")
+	if id == "" || delay < 0 || delay > time.Minute {
+		return errors.New("invalid test delay")
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -82,30 +69,47 @@ func (p *Provider) SetInputDelay(id string, delay time.Duration) error {
 }
 func (p *Provider) SetDefaultInputDelay(delay time.Duration) error {
 	if delay < 0 || delay > time.Minute {
-		return errors.New("invalid test input delay")
+		return errors.New("invalid test delay")
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.defaultDelay = delay
 	return nil
 }
+func (p *Provider) Commands() []contracts.NativeCommand {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]contracts.NativeCommand{}, p.commands...)
+}
 func (p *Provider) device() contracts.Device {
 	caps := map[string]contracts.Capability{}
 	for _, op := range []string{"tap", "type", "swipe", "key", "gesture", "launch", "terminate", "observe", "reset.app-data", "reset.reinstall", "install"} {
-		caps[op] = contracts.Capability{Operation: op, Status: "available", Basis: "isolated Android test double, not hardware evidence", ProtocolVersion: contracts.ProtocolVersion, CertaintyMode: "device_journal"}
+		caps[op] = contracts.Capability{Operation: op, Status: "available", Basis: "isolated SDK fixture, not device acceptance", ProtocolVersion: contracts.ProtocolVersion, CertaintyMode: "native_rpc"}
+		if op == "install" || op == "reset.app-data" || op == "reset.reinstall" {
+			capability := caps[op]
+			capability.CertaintyMode = "verified_tool_receipt"
+			caps[op] = capability
+		}
 	}
 	ready := map[string]contracts.Readiness{}
-	for _, ch := range []string{"debug", "program", "native", "proxy"} {
-		ready[ch] = contracts.Readiness{Status: "ready", Basis: "explicit test provider"}
+	for _, channel := range []string{"debug", "program", "native", "proxy"} {
+		ready[channel] = contracts.Readiness{Status: "ready", Basis: "isolated SDK fixture"}
 	}
-	return contracts.Device{DeviceID: p.id, PlatformIdentityRef: "test:" + p.id, Platform: "android", Kind: "unknown", Model: "Isolated Android test double", OSVersion: "simulation", Epoch: p.state.Epoch, ProviderInstance: p.state.Instance, JournalInstanceID: p.state.Journal, ControllerBinding: "test-controller", BootIdentity: p.state.Boot, Readiness: ready, Capabilities: caps}
+	return contracts.Device{DeviceID: p.id, PlatformIdentityRef: "test:" + p.id, Platform: "android", Kind: "unknown", Model: "Isolated UI fixture", OSVersion: "simulation", Epoch: "1", SessionID: p.session, Readiness: ready, Capabilities: caps}
 }
 func (p *Provider) ProbeControl(ctx context.Context, d contracts.Device) error {
-	proof, err := p.Journal(ctx, d)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return contracts.ValidateJournal(proof, d)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if d.SessionID != p.session {
+		return providers.ErrNativeControlIdentityChanged
+	}
+	return nil
+}
+func (p *Provider) Reattach(ctx context.Context, d contracts.Device, _ contracts.PreparationRecord) (contracts.Device, error) {
+	return d, p.ProbeControl(ctx, d)
 }
 func (p *Provider) ValidateInstallArtifact(context.Context, contracts.Device, string, string) error {
 	return nil
@@ -115,25 +119,30 @@ func (p *Provider) Discover(context.Context) (providers.Discovery, error) {
 	defer p.mu.Unlock()
 	return providers.Discovery{Devices: []contracts.Device{p.device()}, CompletedKinds: []string{"physical", "simulator", "unknown"}}, nil
 }
-func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
+func (p *Provider) PlanPreparation(_ context.Context, r contracts.PreparationRecord, _ providers.Preparation) (contracts.PreparationRecord, error) {
 	providers.AddStep(&r, "test_bind")
 	return r, nil
 }
-func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
+func (p *Provider) ExecutePreparation(_ context.Context, r contracts.PreparationRecord, _ int) (providers.PreparationResult, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return providers.PreparationResult{Device: p.device()}, nil
+	if p.status == "stopped" || p.status == "restart_required" {
+		p.session, p.status, p.active, p.sequence = store.ID("session"), "idle", "", 0
+	}
+	d := p.device()
+	d.PreparationID = r.PreparationID
+	return providers.PreparationResult{Device: d}, nil
 }
 func (p *Provider) ClosePreparationResource(context.Context, contracts.PreparationRecord, contracts.ResourceClosure) (string, error) {
-	return "isolated-test-closed", nil
+	p.mu.Lock()
+	p.status = "stopped"
+	p.mu.Unlock()
+	return "isolated-executor-closed", nil
 }
 func (p *Provider) observationFacts(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.state.Seq++
-	if e := p.save(); e != nil {
-		return providers.RawObservation{}, e
-	}
 	texts := map[string]string{"login": "登录", "username": p.state.Values["username"], "password": "", "greeting": "你好，林同学", "badge": "普通会员", "save": "保存"}
 	readNodes := func() []contracts.UINode {
 		nodes := []contracts.UINode{}
@@ -145,12 +154,12 @@ func (p *Provider) observationFacts(ctx context.Context, d contracts.Device) (pr
 	// Independent materializations of the isolated fixture state, never device
 	// acceptance or a production fallback for missing native bookends.
 	nodes := readNodes()
-	capture, err := json.Marshal(map[string]any{"method": "android-ax-bookends-v1", "source": map[string]any{"journalInstanceId": d.JournalInstanceID, "controllerBinding": d.ControllerBinding}, "peerTree": readNodes()})
+	capture, err := json.Marshal(map[string]any{"method": "android-ax-bookends-v1", "source": map[string]any{"sessionId": d.SessionID}, "peerTree": readNodes()})
 	if err != nil {
 		return providers.RawObservation{}, err
 	}
 	complete := true
-	return providers.RawObservation{Capture: capture, TreeStructure: "hierarchical", TreeComplete: &complete, Tree: nodes, AppContext: "dev.vilox.fixture", Viewport: map[string]any{"physicalSize": []int{360, 640}, "logicalSize": []int{360, 640}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}}, CaptureSeq: strconv.FormatUint(p.state.Seq, 10), ProviderInstance: p.state.Instance, Epoch: d.Epoch}, nil
+	return providers.RawObservation{Capture: capture, TreeStructure: "hierarchical", TreeComplete: &complete, Tree: nodes, AppContext: "dev.vilox.fixture", Viewport: map[string]any{"physicalSize": []int{360, 640}, "logicalSize": []int{360, 640}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}}, CaptureSeq: strconv.FormatUint(p.state.Seq, 10), SessionID: p.session}, nil
 }
 func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
 	facts, err := p.observationFacts(ctx, d)
@@ -170,63 +179,41 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.R
 }
 func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
 	facts, err := p.observationFacts(ctx, d)
-	return contracts.NativeCandidate{CaptureSeq: facts.CaptureSeq, Epoch: facts.Epoch, ProviderInstance: facts.ProviderInstance,
-		AppContext: facts.AppContext, Viewport: facts.Viewport, Tree: facts.Tree, TreeStructure: facts.TreeStructure,
-		TreeComplete: true, Source: contracts.NativeCaptureSource{JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding}}, err
+	return contracts.NativeCandidate{CaptureSeq: facts.CaptureSeq, SessionID: facts.SessionID, AppContext: facts.AppContext, Viewport: facts.Viewport, Tree: facts.Tree, TreeStructure: facts.TreeStructure, TreeComplete: true}, err
 }
-func (p *Provider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
-	if err := contracts.Validate("input:"+c.Operation, c.Params); err != nil {
-		return contracts.Receipt{}, err
-	}
+
+func (p *Provider) Execute(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+	reply := contracts.NativeExecutionReply{RequestID: c.RequestID, SessionID: c.SessionID, Status: "rejected"}
 	p.mu.Lock()
-	var existing contracts.Receipt
-	_, e := p.db.Get(context.Background(), "receipt", c.InputID, &existing)
-	if e == nil {
+	sequence, err := strconv.ParseUint(c.Sequence, 10, 64)
+	if err != nil || sequence <= p.sequence || c.SessionID != p.session || d.SessionID != p.session {
 		p.mu.Unlock()
-		if existing.PayloadHash != c.PayloadHash {
-			return contracts.Receipt{}, errors.New("INPUT_ID_CONFLICT")
-		}
-		return existing, nil
+		reply.Code = "NATIVE_REQUEST_STALE"
+		return reply, nil
 	}
-	if !errors.Is(e, store.ErrNotFound) {
+	p.sequence = sequence
+	if p.status != "idle" {
 		p.mu.Unlock()
-		return existing, e
+		reply.Code = "NATIVE_SESSION_BUSY"
+		return reply, nil
 	}
-	r := contracts.Receipt{InputID: c.InputID, PayloadHash: c.PayloadHash, Epoch: c.Epoch, ProviderInstance: p.state.Instance, JournalInstanceID: p.state.Journal, Source: "device_journal", At: store.Now()}
-	if c.Epoch != p.state.Epoch || c.ControllerBinding != "test-controller" || c.ProviderInstance != p.state.Instance || c.JournalInstanceID != p.state.Journal {
-		r.Outcome = "rejected_before_effect"
-		r.TerminalBasis = "admission_rejected"
+	p.active, p.status = c.RequestID, "running"
+	p.commands = append(p.commands, c)
+	if p.inputFaults[c.RequestID] == "disconnect" {
+		p.status = "restart_required"
 		p.mu.Unlock()
-		return r, nil
+		return contracts.NativeExecutionReply{}, &providers.TransportError{Written: true, Cause: errors.New("isolated response lost")}
 	}
-	rows, e := p.db.List(ctx, "receipt", "")
-	if e != nil {
-		p.mu.Unlock()
-		return r, e
+	delay := p.defaultDelay
+	if value, ok := p.inputDelays[c.RequestID]; ok {
+		delay = value
 	}
-	if len(rows) >= 10000 {
-		r.Outcome = "rejected_before_effect"
-		r.TerminalBasis = "journal_capacity"
-		p.mu.Unlock()
-		return r, nil
-	}
-	p.state.Seq++
-	r.Seq = strconv.FormatUint(p.state.Seq, 10)
-	r.Outcome = "in_flight"
-	if e = p.db.Batch(ctx, []store.Doc{{Kind: "receipt", ID: c.InputID, Value: r}, {Kind: "state", ID: "device", Value: p.state}}, "native.admitted", c.InputID, nil); e != nil {
-		p.mu.Unlock()
-		return contracts.Receipt{}, e
-	}
-	fault, delay := p.inputFaults[c.InputID], p.defaultDelay
-	if configured, exists := p.inputDelays[c.InputID]; exists {
-		delay = configured
-	}
+	done := make(chan contracts.NativeExecutionReply, 1)
+	finished := make(chan struct{})
+	p.taskDone = finished
 	p.mu.Unlock()
-	if fault == "disconnect" {
-		return contracts.Receipt{}, errors.New("simulated connection lost after admission")
-	}
-	done := make(chan contracts.Receipt, 1)
 	go func() {
+		defer close(finished)
 		if delay > 0 {
 			time.Sleep(delay)
 		}
@@ -243,77 +230,83 @@ func (p *Provider) Input(ctx context.Context, d contracts.Device, c contracts.Na
 				}
 			}
 		}
-		p.state.Seq++
-		r.Outcome = "native_settled_ok"
-		r.TerminalBasis = "isolated test injection returned with zero active contacts"
-		r.Seq = strconv.FormatUint(p.state.Seq, 10)
-		r.At = store.Now()
-		e := p.db.Batch(context.Background(), []store.Doc{{Kind: "receipt", ID: c.InputID, Value: r}, {Kind: "state", ID: "device", Value: p.state}}, "native.finished", c.InputID, nil)
-		if e != nil {
-			r.Outcome = "unknown"
-			r.TerminalBasis = ""
+		reply.Status = "completed"
+		if p.status == "stopping" {
+			reply.Status = "interrupted"
+			reply.Code = "NATIVE_SESSION_STOPPED"
+			p.status = "stopped"
+		} else {
+			p.status = "idle"
 		}
-		done <- r
+		p.active = ""
+		done <- reply
 	}()
 	select {
-	case r := <-done:
-		return r, nil
+	case reply := <-done:
+		return reply, nil
 	case <-ctx.Done():
-		return contracts.Receipt{}, ctx.Err()
+		return contracts.NativeExecutionReply{}, &providers.TransportError{Written: true, Cause: ctx.Err()}
 	}
 }
-func (p *Provider) proof() (contracts.JournalProof, error) {
-	rows, e := p.db.List(context.Background(), "receipt", "")
-	if e != nil {
-		return contracts.JournalProof{}, e
+
+func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
+	if command.Operation != "install" && command.Operation != "reset" {
+		return contracts.Receipt{}, errors.New("ISOLATED_TOOL_UNSUPPORTED")
 	}
-	entries := []contracts.Receipt{}
-	for _, b := range rows {
-		var r contracts.Receipt
-		if e = json.Unmarshal(b, &r); e != nil {
-			return contracts.JournalProof{}, e
-		}
-		entries = append(entries, r)
+	if err := ctx.Err(); err != nil {
+		return contracts.Receipt{}, &providers.TransportError{Cause: err}
 	}
-	proof := contracts.JournalProof{JournalInstanceID: p.state.Journal, ProviderInstance: p.state.Instance, FenceEpoch: p.state.Epoch, FenceSeq: strconv.FormatUint(p.state.Seq, 10), Complete: true, AtomicFence: true, UniquePath: true, Entries: entries}
-	proof.Checksum = contracts.JournalChecksum(proof)
-	return proof, nil
-}
-func (p *Provider) Fence(ctx context.Context, d contracts.Device, epoch string) (contracts.JournalProof, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	a, e := strconv.ParseUint(epoch, 10, 64)
-	if e != nil {
-		return contracts.JournalProof{}, e
+	p.commands = append(p.commands, command)
+	if p.inputFaults[command.RequestID] == "disconnect" {
+		return contracts.Receipt{}, &providers.TransportError{Written: true, Cause: errors.New("isolated platform tool completion unavailable")}
 	}
-	old, _ := strconv.ParseUint(p.state.Epoch, 10, 64)
-	if a < old {
-		return contracts.JournalProof{}, errors.New("epoch rollback")
+	if command.Operation == "reset" {
+		p.state.Values = map[string]string{}
+		p.state.Page = "login"
 	}
-	p.state.Epoch = epoch
-	p.state.Seq++
-	if e = p.save(); e != nil {
-		return contracts.JournalProof{}, e
-	}
-	return p.proof()
+	return contracts.Receipt{InputID: command.RequestID, Epoch: d.Epoch, SessionID: d.SessionID,
+		Outcome: "native_settled_ok", Source: "verified_tool_receipt", TerminalBasis: "isolated-platform-tool-completed", At: store.Now()}, nil
 }
-func (p *Provider) Journal(context.Context, contracts.Device) (contracts.JournalProof, error) {
+func (p *Provider) SessionStatus(_ context.Context, d contracts.Device) (contracts.NativeExecutionStatus, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.proof()
+	if d.SessionID != p.session {
+		return contracts.NativeExecutionStatus{}, providers.ErrNativeControlIdentityChanged
+	}
+	return contracts.NativeExecutionStatus{SessionID: p.session, State: p.status, ActiveRequestID: p.active}, nil
 }
-func (p *Provider) Reset(ctx context.Context, d contracts.Device, request providers.ResetRequest) (string, error) {
+func (p *Provider) StopSession(_ context.Context, d contracts.Device) (contracts.NativeSessionStopResult, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if d.SessionID != p.session {
+		return contracts.NativeSessionStopResult{}, providers.ErrNativeControlIdentityChanged
+	}
+	switch p.status {
+	case "idle":
+		p.status = "stopped"
+	case "running":
+		p.status = "stopping"
+	}
+	return contracts.NativeSessionStopResult{SessionID: p.session, State: p.status}, nil
+}
+func (p *Provider) OpenSession(_ context.Context, d contracts.Device) (contracts.NativeHello, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if d.SessionID != p.session || p.status != "stopped" {
+		return contracts.NativeHello{}, errors.New("SESSION_NOT_STOPPED")
+	}
+	p.session, p.status, p.sequence = store.ID("session"), "idle", 0
+	return contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: p.id, Platform: "android", Session: contracts.NativeExecutionStatus{SessionID: p.session, State: p.status}, Capabilities: p.device().Capabilities}, nil
+}
+func (p *Provider) Reset(context.Context, contracts.Device, providers.ResetRequest) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.state.Values = map[string]string{}
 	p.state.Page = "login"
-	if e := p.save(); e != nil {
-		return "", e
-	}
-	return "test_reset:" + store.ID("receipt"), nil
+	return "isolated-reset", nil
 }
 func (p *Provider) Boot(context.Context, contracts.Device) (string, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.state.Boot, nil
+	return "isolated-boot", nil
 }

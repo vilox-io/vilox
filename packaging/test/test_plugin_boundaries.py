@@ -49,6 +49,20 @@ class PluginBoundaryTests(unittest.TestCase):
             receipt = plugin.verify(selected)
         self.assertEqual(receipt['pluginFiles'], len(expected))
 
+    def test_compiled_cli_protocol_and_schema_match_runtime_before_mcp(self):
+        selected = self.fixture()
+        manifest = plugin.read_json(selected / 'runtime/manifest.json')
+        correct = {'version': manifest['version'], 'sourceTreeSha256': manifest['sourceTreeSha256'],
+                   'protocolVersion': manifest['protocolVersion'],
+                   'schemaHash': plugin.digest(ROOT / 'contracts/schema.json')}
+        for field in ['protocolVersion', 'schemaHash']:
+            with self.subTest(field=field), patch.object(plugin.subprocess, 'check_output',
+                    return_value=json.dumps({**correct, field: 'different'})), \
+                    patch.object(plugin.subprocess, 'run') as mcp:
+                with self.assertRaisesRegex(SystemExit, 'CLI compiled identity differs'):
+                    plugin.verify(selected)
+                mcp.assert_not_called()
+
     def test_missing_and_changed_plugin_files_block_cli_and_mcp(self):
         selected = self.fixture()
         for name in ['.codex-plugin/plugin.json', 'skills/vilox-testing/SKILL.md',

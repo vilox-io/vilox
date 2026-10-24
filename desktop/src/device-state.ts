@@ -3,11 +3,16 @@ import type { Device, Hold, PreparationSummary } from "./generated/protocol";
 const nativeOperations = ["observe", "tap", "type", "key", "swipe", "gesture"];
 
 export function deviceLabel(device?: Device, deviceId = device?.deviceId ?? "") {
-  return device?.alias?.trim() || device?.model?.trim() || deviceId.slice(-8);
+  const name = device?.alias?.trim() || device?.model?.trim();
+  if (name) return name;
+  if (!device) return deviceId.slice(-8);
+  const platform = { android: "Android", ios: "iOS", harmony: "HarmonyOS" }[device.platform];
+  const kind = device.kind === "simulator" ? "模拟器" : device.kind === "physical" ? "真机" : "环境待确认";
+  return `${platform} · ${kind} · ${deviceId.slice(-8)}`;
 }
 
 export function canObserve(device: Device) {
-  return device.control?.status === "ready" &&
+  return device.control?.status === "connected" &&
     device.readiness.program?.status === "ready" &&
     device.capabilities.observe?.status === "available";
 }
@@ -35,15 +40,18 @@ export function deviceState(
   if (device.fenced) {
     return { status: "attention", badge: "undetermined", label: "需处理", detail: "后续输入已阻断，请先核对原记录。" };
   }
-  if (device.control?.status === "offline" ||
-    (device.presence?.status === "absent" && device.control?.status !== "ready")) {
+  if (device.control?.status === "reconnecting") {
+    return { status: "reconnecting", badge: "running", label: "重连中", detail: "正在恢复此设备的连接，已派发操作不会重发。" };
+  }
+  if (device.control?.status === "disconnected" ||
+    (device.presence?.status === "absent" && device.control?.status !== "connected")) {
     return { status: "offline", badge: "offline", label: "离线", detail: "设备或控制连接已断开，重连后会重新核对。" };
   }
-  if (device.control?.status === "unknown" ||
-    (device.presence?.status === "unknown" && device.control?.status !== "ready")) {
+  if ((device.control?.status === "needs_attention" && device.readiness.program?.status === "ready") ||
+    (device.presence?.status === "unknown" && device.control?.status !== "connected")) {
     return { status: "unknown", badge: "unknown", label: "状态待确认", detail: "暂时无法确认连接；已暂停新增控制操作。" };
   }
-  if (device.control?.status !== "ready" || device.readiness.program?.status !== "ready") {
+  if (device.control?.status !== "connected" || device.readiness.program?.status !== "ready") {
     return { status: "unprepared", badge: "needs_setup", label: "未接入", detail: "完成系统调试和设备准备后即可使用。" };
   }
   if (!nativeOperations.every((operation) => device.capabilities[operation]?.status === "available")) {

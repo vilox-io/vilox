@@ -209,7 +209,7 @@ void Case(Scenario value, const std::string &stage, int systemError = 0) {
     } else Require(encoded == (success ? expectedPNG : ""));
     Require(log == (success ? "" : "Vilox UiTest screenshot stage=" + stage + " errno=" + std::to_string(systemError) + "\n"));
     Require(log.find("PRIVATE_PLATFORM_REPLY") == std::string::npos && log.find(expectedPNG) == std::string::npos);
-    Require(log.find(binding) == std::string::npos && log.find("vilox-shot-") == std::string::npos);
+    Require(log.find(preparationId) == std::string::npos && log.find("vilox-shot-") == std::string::npos);
     Require(creates == 1 && calls == (value == Scenario::Create ? 0 : 1));
     if (value == Scenario::PartialRead) Require(reads == 11 && bytesRead == sizeof(png));
     if (value == Scenario::EmptyImage) Require(reads == 1 && bytesRead == 0);
@@ -224,7 +224,7 @@ void Case(Scenario value, const std::string &stage, int systemError = 0) {
 std::string ExchangeScreenshot() {
     int sockets[2]; Require(::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) == 0);
     std::thread server([&]() { Serve(sockets[1]); Require(::close(sockets[1]) == 0); });
-    const std::string request = "GET /" + binding + "/screenshot HTTP/1.1\r\nX-Vilox-Object: Driver#1\r\n\r\n";
+    const std::string request = "GET /" + preparationId + "/screenshot HTTP/1.1\r\nX-Vilox-Object: Driver#1\r\n\r\n";
     Require(::send(sockets[0], request.data(), request.size(), 0) == static_cast<ssize_t>(request.size()));
     Require(::shutdown(sockets[0], SHUT_WR) == 0);
     std::string response; char bytes[4096]; ssize_t count;
@@ -266,10 +266,10 @@ extern "C" int OH_LOG_Print(LogType type, LogLevel level, unsigned int domain, c
     return diagnosticResult;
 }
 int main(int argc, char **argv) {
-    Require(argc == 2); temporaryRoot = argv[1]; binding = std::string(32, 'b');
+    Require(argc == 2); temporaryRoot = argv[1]; preparationId = std::string("prepare_") + std::string(32, 'b');
     signal(SIGPIPE, SIG_IGN);
     std::string portNumber = "37192";
-    char *arguments[] = {binding.data(), portNumber.data()};
+    char *arguments[] = {preparationId.data(), portNumber.data()};
     UiTestPort port{};
     Require(UiTestExtension_OnInit(port, 2, arguments) == RETCODE_FAIL);
     Require(listenerCreates == 0 && listenerBinds == 0 && listenerListens == 0);

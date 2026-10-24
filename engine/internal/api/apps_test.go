@@ -121,7 +121,7 @@ func TestDeviceOnlyMCPManagesAppWithoutTestWorkspaceAndCannotEscapeScope(t *test
 			t.Fatal(call.method, status, result.Error)
 		}
 	}
-	status, result := request(t, s, delegated.Token, "device.app.operation", "", "", map[string]any{"operationId": operation.OperationID})
+	status, result := request(t, s, delegated.Token, "device.operation.get", "", "", map[string]any{"operationId": operation.OperationID})
 	if status != 200 || result.Error.Code != "" {
 		t.Fatal(status, result.Error)
 	}

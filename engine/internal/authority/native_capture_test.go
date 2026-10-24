@@ -18,7 +18,7 @@ type nativeCaptureHTTPProvider struct {
 
 func (p *nativeCaptureHTTPProvider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
 	var raw providers.RawObservation
-	err := p.agent.Call(ctx, "observe", map[string]any{}, &raw)
+	err := p.agent.Call(ctx, "observe", map[string]any{"sessionId": d.SessionID}, &raw)
 	return raw, err
 }
 
@@ -41,7 +41,7 @@ func TestObserveConsumesOneNativeCaptureAndRejectsInvalidBookends(t *testing.T) 
 			}
 			var calls atomic.Int64
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/v1/observe" {
+				if r.URL.Path != "/v2/observe" {
 					t.Error("unexpected native endpoint", r.URL.Path)
 					w.WriteHeader(404)
 					return
@@ -66,7 +66,7 @@ func TestObserveConsumesOneNativeCaptureAndRejectsInvalidBookends(t *testing.T) 
 				if mode == "screen only" {
 					complete := false
 					raw.Tree, raw.TreeComplete, raw.KeyboardVisible, raw.AppContext = []contracts.UINode{}, &complete, nil, "unknown"
-					raw.Capture, _ = json.Marshal(map[string]any{"method": "screen-only-v1", "source": contracts.NativeCaptureSource{JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding}})
+					raw.Capture, _ = json.Marshal(map[string]any{"method": "screen-only-v1", "source": contracts.NativeCaptureSource{SessionID: d.SessionID}})
 				}
 				w.Header().Set("Content-Type", "application/json")
 				if err := json.NewEncoder(w).Encode(raw); err != nil {

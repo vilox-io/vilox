@@ -51,15 +51,15 @@ test("a lost install response is recovered through its request and original oper
     assert.equal(workspace, "");
     if (stage++ === 0) throw new Error("connection lost");
     if (method === "request.status") return { status: "complete", result: { error: { code: "APP_OPERATION_RESULT_UNCONFIRMED", message: "unknown", data: { operationId: "app-original" } } } };
-    assert.equal(method, "device.app.operation"); assert.deepEqual(params, { operationId: "app-original" });
-    return receipt("device.app.install", { deviceId: "device-a" });
+    assert.equal(method, "device.operation.get"); assert.deepEqual(params, { operationId: "app-original" });
+    return { result: receipt("device.app.install", { deviceId: "device-a" }) };
   });
   await ui.controller.execute("install", { file: "/Users/test/App.hap" });
   assert.equal(ui.view().locator.operationId, undefined);
   await assert.rejects(ui.controller.execute("install", { file: "/Users/test/App.hap" }), /原 App 操作/);
   await ui.controller.readOriginal();
   assert.equal(ui.view().operation.state, "settled_ok");
-  assert.deepEqual(ui.calls.map(call => call[0]), ["device.app.install", "request.status", "device.app.operation"]);
+  assert.deepEqual(ui.calls.map(call => call[0]), ["device.app.install", "request.status", "device.operation.get"]);
 });
 
 test("changing device or going offline rejects late results without overwriting the new owner", async () => {

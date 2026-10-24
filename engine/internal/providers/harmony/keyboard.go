@@ -156,10 +156,8 @@ func keyboardStateFromWindowDump(output []byte) (bool, error) {
 }
 
 // Keyboard metadata belongs to the live hardware and native connection. A
-// recorded kernel boot ID strengthens that proof when available; devices which
-// cannot expose one still have to prove the exact hardware and native identity.
-// Hello reads the live journal identity and epoch without transferring historical
-// receipts. This read proof neither settles inputs nor substitutes for recovery.
+// exact hardware and current execution session are checked without reading
+// historical per-action results or requiring a kernel boot nonce.
 func (p *Provider) verifyKeyboardIdentity(ctx context.Context, d contracts.Device) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -174,16 +172,6 @@ func (p *Provider) verifyKeyboardIdentity(ctx context.Context, d contracts.Devic
 	}
 	if observed != expected {
 		return errKeyboardSourceChanged
-	}
-	if d.BootIdentity != "" {
-		out, err := p.shell(ctx, d, []string{"cat", "/proc/sys/kernel/random/boot_id"})
-		boot := strings.ToLower(strings.TrimSpace(string(out)))
-		if err != nil || !bootUUID.MatchString(boot) {
-			return errors.New("HARMONY_BOOT_IDENTITY_UNCONFIRMED")
-		}
-		if boot != d.BootIdentity {
-			return errKeyboardSourceChanged
-		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -282,14 +270,14 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.R
 	if err := ctx.Err(); err != nil {
 		return observation, err
 	}
-	if observation.ProviderInstance != d.ProviderInstance || observation.Epoch != d.Epoch {
+	if observation.SessionID != d.SessionID {
 		return observation, errKeyboardSourceChanged
 	}
 	var capture contracts.NativeCaptureEvidence
 	if contracts.DecodeJSON(observation.Capture, &capture) != nil {
 		return observation, nil // The common capture validator rejects malformed proof.
 	}
-	if capture.Source.JournalInstanceID != d.JournalInstanceID || capture.Source.ControllerBinding != d.ControllerBinding {
+	if capture.Source.SessionID != d.SessionID {
 		return observation, errKeyboardSourceChanged
 	}
 	observation.KeyboardVisible, err = p.keyboardCaptureEnd(ctx, d, before, beforeErr)

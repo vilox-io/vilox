@@ -23,99 +23,59 @@ func (p *Provider) shell(ctx context.Context, d contracts.Device, args []string)
 	}
 	return providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", d.DebugTarget, "shell", strings.Join(words, " ")}})
 }
-func (p *Provider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
-	if c.Operation != "launch" && c.Operation != "terminate" && c.Operation != "install" && c.Operation != "reset" {
-		return p.PlatformProvider.Input(ctx, d, c)
+
+// ExecuteTool is the official-tool boundary; it is never a native execution RPC.
+func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+	receipt := contracts.Receipt{InputID: c.RequestID, Epoch: d.Epoch, SessionID: d.SessionID, Source: "verified_tool_receipt", At: time.Now().UTC().Format(time.RFC3339Nano)}
+	reject := func(code string) (contracts.Receipt, error) {
+		receipt.Outcome = "rejected_before_effect"
+		receipt.TerminalBasis = code
+		return receipt, nil
 	}
-	r := contracts.Receipt{InputID: c.InputID, PayloadHash: c.PayloadHash, Epoch: c.Epoch, ProviderInstance: c.ProviderInstance, Source: "verified_tool_receipt", At: time.Now().UTC().Format(time.RFC3339Nano)}
-	reject := func(basis string) (contracts.Receipt, error) {
-		r.Outcome = "rejected_before_effect"
-		r.TerminalBasis = basis
-		return r, nil
+	if c.Operation != "install" && c.Operation != "reset" {
+		return reject("ANDROID_TOOL_OPERATION_UNSUPPORTED")
 	}
 	app, _ := c.Params["app"].(string)
 	if !packageID.MatchString(app) {
-		return reject("App identity rejected before invoking tool")
+		return reject("ANDROID_APP_IDENTITY_INVALID")
 	}
 	artifact, _ := c.Params["artifact"].(string)
 	reset := providers.ResetRequest{App: app, Artifact: artifact}
 	if c.Operation == "install" {
 		if err := validateReplacementAPK(ctx, app, artifact); err != nil {
-			return reject("Frozen APK package identity rejected before install")
+			return reject("ANDROID_INSTALL_ARTIFACT_INVALID")
 		}
 	}
 	if c.Operation == "reset" {
 		reset.Mode, _ = c.Params["mode"].(string)
 		if err := validateReset(ctx, reset); err != nil {
-			return reject("Reset parameters or replacement APK rejected before invoking tool")
+			return reject("ANDROID_RESET_INVALID")
 		}
 	}
 	transport, err := p.pinLifecycleTransport(ctx, d)
 	if err != nil {
-		return reject("Selected ADB transport did not prove the expected hardware before tool dispatch")
+		return reject("ANDROID_HARDWARE_UNCONFIRMED")
 	}
 	if c.Operation == "reset" {
 		proof, err := resetOnTransport(ctx, transport, reset)
 		if err != nil {
-			return r, err
+			return receipt, err
 		}
-		r.Outcome = "native_settled_ok"
-		r.TerminalBasis = proof
-		return r, nil
-	}
-	if c.Operation == "install" {
+		receipt.TerminalBasis = proof
+	} else {
 		output, err := transport.run(ctx, []string{"install", "-r", artifact}, 2*time.Minute)
 		if err != nil || !installSucceeded(output) {
-			return r, errors.New("ANDROID_INSTALL_UNCONFIRMED")
+			return receipt, errors.New("ANDROID_INSTALL_UNCONFIRMED")
 		}
 		if err = transport.verify(ctx); err != nil {
-			return r, err
+			return receipt, err
 		}
-		r.Outcome = "native_settled_ok"
-		r.TerminalBasis = "package installation tool completed on verified ADB transport: " + sha(output)
-		return r, nil
+		receipt.TerminalBasis = "android-package-install-tool-completed"
 	}
-	args := []string{"am", "force-stop", app}
-	if c.Operation == "launch" {
-		resolved, err := transport.shell(ctx, []string{"cmd", "package", "resolve-activity", "--brief", app})
-		if err != nil {
-			return reject("Launch resolution failed before invoking mutating tool")
-		}
-		component := ""
-		for _, line := range strings.Split(string(resolved), "\n") {
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, app+"/") && regexp.MustCompile(`^[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+$`).MatchString(line) {
-				component = line
-			}
-		}
-		if component == "" {
-			return reject("No launch component; no mutating tool invoked")
-		}
-		args = []string{"am", "start", "-W", "-n", component}
-		if values, ok := c.Params["arguments"].(map[string]any); ok {
-			for key, value := range values {
-				str, ok := value.(string)
-				if !ok || len(key) > 100 || len(str) > 4096 {
-					return reject("Launch arguments rejected before invoking mutating tool")
-				}
-				args = append(args, "--es", key, str)
-			}
-		}
-	}
-	output, err := transport.shell(ctx, args)
-	if err != nil {
-		return r, err
-	}
-	if c.Operation == "launch" && !strings.Contains(string(output), "Status: ok") {
-		return r, errors.New("ANDROID_LAUNCH_TOOL_TERMINATION_UNCONFIRMED")
-	}
-	if err = transport.verify(ctx); err != nil {
-		return r, err
-	}
-	r.Outcome = "native_settled_ok"
-	r.TerminalBasis = "official ActivityManager tool completed on verified ADB transport; not a device-journal proof"
-	return r, nil
+	receipt.Outcome = "native_settled_ok"
+	return receipt, nil
 }
+
 func validateReplacementAPK(ctx context.Context, app, artifact string) error {
 	if artifact == "" {
 		return errors.New("FROZEN_INSTALL_ARTIFACT_REQUIRED")

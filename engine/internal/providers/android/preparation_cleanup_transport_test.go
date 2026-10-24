@@ -23,8 +23,7 @@ func newCleanupTransportFixture(t *testing.T) cleanupTransportFixture {
 	t.Helper()
 	r, resource, carrier := processPreparation()
 	r.Kind = "native"
-	r.BindingProof["bootstrapHash"] = strings.Repeat("a", 64)
-	r.BindingProof["forwardPort"], r.BindingProof["forwardTarget"] = 24444, "tcp:37191"
+	r.Parameters["allowedApps"] = []string{"dev.vilox.demo"}
 	r.Steps = append(r.Steps, contracts.PreparationStep{Kind: "bootstrap", State: "completed"})
 	f := cleanupTransportFixture{record: r, resource: resource, carrier: carrier, root: t.TempDir()}
 	for name, value := range map[string]string{
@@ -33,13 +32,15 @@ func newCleanupTransportFixture(t *testing.T) cleanupTransportFixture {
 		"boot":      testBoot,
 		"user":      "0",
 		"hash":      strings.Repeat("b", 64),
-		"bootstrap": "Row: 0 hash=" + strings.Repeat("a", 64) + "\n",
-		"forward":   "192.0.2.22:5555 tcp:24444 tcp:37191\n",
+		"bootstrap": "Row: 0 deviceId=device_owned, preparationId=prepare_owned, allowedApps=[\"dev.vilox.demo\"], listenHost=127.0.0.1, port=37191, commandScript=/data/local/tmp/vilox-app-command-prepare_owned.sh\n",
 	} {
 		f.write(t, name, value)
 	}
 	body := `root=ROOT
 printf '%s\n' "$*" >> "$root/commands"
+if [ "$1" = forward ] && [ "$2" = --list ]; then
+ if [ -f "$root/forward" ]; then cat "$root/forward"; fi; exit
+fi
 if [ "$1" = devices ]; then
  [ ! -f "$root/inventory-failed" ] || exit 9
  cat "$root/inventory"; exit
@@ -121,14 +122,11 @@ func TestCleanupRepinsOnlyRetiredTransportWithoutChangingExecutionOwnership(t *t
 				t.Fatal("cleanup dispatched another effect", effects)
 			}
 			commands := f.read(t, "commands")
-			if strings.Contains(commands, "-s ") || strings.Count(commands, "content://dev.vilox.mobile.bootstrap/commit") != 1 {
+			if strings.Contains(commands, "-s ") || strings.Count(commands, "content://dev.vilox.mobile.bootstrap/configuration") != 1 {
 				t.Fatal("cleanup lost pinned ownership or restarted the provider after stop", commands)
 			}
-			if _, err := f.provider.ExecutePreparation(context.Background(), f.record, 0); err == nil {
-				t.Fatal("cleanup promoted the replacement to an execution carrier")
-			}
-			if _, err := f.provider.verifiedPreparationTransport(context.Background(), f.record); err == nil {
-				t.Fatal("original execution transport was rebound")
+			if current, err := f.provider.verifiedPreparationTransport(context.Background(), f.record); err != nil || current.id != "43" {
+				t.Fatal("same hardware could not use current carrier", current, err)
 			}
 			if f.read(t, "effects") != "force-stop:43\n" {
 				t.Fatal("strict execution dispatched an effect after cleanup")
@@ -137,34 +135,7 @@ func TestCleanupRepinsOnlyRetiredTransportWithoutChangingExecutionOwnership(t *t
 	}
 }
 
-func TestCleanupForwardUsesOnlyItsRecordedMappingOnReplacementCarrier(t *testing.T) {
-	for _, present := range []bool{false, true} {
-		t.Run(map[bool]string{false: "already-absent", true: "present"}[present], func(t *testing.T) {
-			f := newCleanupTransportFixture(t)
-			if !present {
-				if err := os.Remove(filepath.Join(f.root, "forward")); err != nil {
-					t.Fatal(err)
-				}
-			}
-			f.resource.Kind = "native_forward"
-			before, _ := json.Marshal(f.record)
-			proof, err := f.provider.ClosePreparationResource(context.Background(), f.record, f.resource)
-			if err != nil || proof != "owned-forward-absent:192.0.2.22:5555:tcp:24444" {
-				t.Fatal(proof, err, f.read(t, "commands"))
-			}
-			after, _ := json.Marshal(f.record)
-			want := ""
-			if present {
-				want = "forward-remove:43:tcp:24444\n"
-			}
-			if string(before) != string(after) || f.read(t, "effects") != want || strings.Contains(f.read(t, "commands"), "'content'") {
-				t.Fatal("forward cleanup adopted execution ownership or started Mobile", f.read(t, "commands"))
-			}
-		})
-	}
-}
-
-func TestCleanupNeverReplacesAnOriginalTransportStillInInventory(t *testing.T) {
+func TestCleanupUsesVerifiedHardwareWhenAnOldHandleStillAppearsInInventory(t *testing.T) {
 	for _, mode := range []string{"original-ready", "original-unavailable", "original-wrong-hardware"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCleanupTransportFixture(t)
@@ -180,15 +151,25 @@ func TestCleanupNeverReplacesAnOriginalTransportStillInInventory(t *testing.T) {
 				if err != nil || proof == "" || f.read(t, "effects") != "force-stop:42\n" || strings.Contains(f.read(t, "commands"), "devices -l") {
 					t.Fatal("valid original carrier was replaced", proof, err, f.read(t, "commands"))
 				}
-			} else if err == nil || proof != "" || f.read(t, "effects") != "" || strings.Contains(f.read(t, "commands"), "-t 43 ") {
-				t.Fatal("coexisting carrier was adopted", proof, err, f.read(t, "commands"))
+			} else if err != nil || proof == "" || f.read(t, "effects") != "force-stop:43\n" || strings.Contains(f.read(t, "commands"), "-t 42 shell 'am' 'force-stop'") {
+				t.Fatal("verified hardware was blocked by a stale/offline handle", proof, err, f.read(t, "commands"))
 			}
 		})
 	}
 }
 
+func TestCleanupResolvesANewAliasByHardwareInsteadOfItsHistoricalAddress(t *testing.T) {
+	f := newCleanupTransportFixture(t)
+	f.carrier.DebugTarget = "192.0.2.33:5555"
+	f.write(t, "inventory", "List of devices attached\n192.0.2.33:5555 device transport_id:43\n")
+	proof, err := f.provider.ClosePreparationResourceVia(context.Background(), f.record, f.resource, f.carrier)
+	if err != nil || proof == "" || f.read(t, "effects") != "force-stop:43\n" {
+		t.Fatal(proof, err, f.read(t, "commands"))
+	}
+}
+
 func TestCleanupReplacementRejectsUnconfirmedInventoryAndInstallation(t *testing.T) {
-	for _, mode := range []string{"hardware", "boot", "user", "APK", "unknown-install", "unknown-verification", "missing-signer", "missing-transport-binding", "inventory-failed", "truncated", "missing-header", "malformed-row", "missing-transport-id", "duplicate-transport-id", "noncanonical-id", "ambiguous-target", "offline-replacement", "other-target", "wrong-owner"} {
+	for _, mode := range []string{"hardware", "user", "APK", "unknown-install", "unknown-verification", "missing-signer", "missing-transport-binding", "inventory-failed", "truncated", "missing-header", "malformed-row", "missing-transport-id", "duplicate-transport-id", "noncanonical-id", "ambiguous-target", "offline-replacement", "wrong-owner"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCleanupTransportFixture(t)
 			switch mode {
@@ -246,22 +227,16 @@ func TestCleanupReplacementRejectsUnconfirmedInventoryAndInstallation(t *testing
 }
 
 func TestCleanupReplacementCannotStopAnotherBootstrapOwner(t *testing.T) {
-	for _, mode := range []string{"missing-bootstrap", "unknown-bootstrap", "invalid-hash", "changed-bootstrap", "unreadable-bootstrap", "partial-bootstrap", "boot-changed-during-read", "user-changed-during-read"} {
+	for _, mode := range []string{"changed-bootstrap", "unreadable-bootstrap", "partial-bootstrap", "user-changed-during-read"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newCleanupTransportFixture(t)
 			switch mode {
-			case "missing-bootstrap":
-				f.record.Steps = f.record.Steps[:1]
-			case "unknown-bootstrap":
-				f.record.Steps[1].State = "unknown"
-			case "invalid-hash":
-				f.record.BindingProof["bootstrapHash"] = "incomplete"
 			case "changed-bootstrap":
-				f.write(t, "bootstrap", "Row: 0 hash="+strings.Repeat("e", 64)+"\n")
+				f.write(t, "bootstrap", "Row: 0 preparationId=other\n")
 			case "unreadable-bootstrap":
 				f.write(t, "bootstrap-unreadable", "")
 			case "partial-bootstrap":
-				f.write(t, "bootstrap", "Row: 0 hash="+strings.Repeat("a", 64)+"\nRow: 1 hash="+strings.Repeat("e", 64)+"\n")
+				f.write(t, "bootstrap", "Row: 0 preparationId=prepare_owned\nRow: 1 preparationId=other\n")
 			case "boot-changed-during-read":
 				f.write(t, "change-boot-after-bootstrap", "")
 			case "user-changed-during-read":

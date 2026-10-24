@@ -16,7 +16,7 @@ import (
 )
 
 // Distribution builds set these from the product manifest and source receipt.
-var buildVersion = "development"
+var buildVersion = "0.0.2"
 var buildSourceHash = "unversioned"
 
 func main() { os.Exit(run()) }

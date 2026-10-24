@@ -102,14 +102,14 @@ def render(data, source_hash):
         lines.append(f'- {item["id"]}（{IMPLEMENTATION_STATES[item["implementationState"]]}）：{checks}')
     lines.extend([
         '', '## 外部门 G1–G7', '',
-        '- G1 Android：实际输入、持久日志、围栏、停止、崩溃、无线与重连分别留证。',
-        '- G2 iOS：XCTest completion、日志、围栏、必要本地能力、无线和性能分别留证。',
+        '- G1 Android：实际输入、会话停止、执行器退出、无线与重连分别留证。',
+        '- G2 iOS：XCTest completion、会话停止、必要本地能力、无线和性能分别留证。',
         '- G3 Harmony：当前签名主／测试 HAP、UiTest 终止、本地生命周期、无线和 reset 分别留证。',
         '- G4 网络：协议与归属检查、真实 App/LAN/代理和可选 Mock 分别验证；UI-only 任务不要求先启用代理。',
         '- G5 桌面：实际任务路径、断线显示、WKWebView/H264、离线与键盘操作分别验证。',
         '- G6 iOS 启动：实际签名、官方启动和进程查询；模拟器构建不替代真机。',
         '- G7 执行正确性：UDS、权限、原生通道身份、输入绑定、日志与原始内容一致性；保留 MITM CA/TLS 和平台签名，不恢复脱敏、Keychain 或本地加密存储。',
-        '', '真机拔线、Wi-Fi 中断、原生进程退出、Engine 重启、未知输入不重发及三设备隔离，必须在当前源码和实际安装产物上分别验收。人工查看设备不能解除未知输入隔离。',
+        '', '真机拔线、Wi-Fi 中断、原生进程退出、Engine 重启、中断动作不重发及五设备隔离，必须在当前源码和实际安装产物上分别验收。恢复必须结束原生任务并建立新会话；自动测试仅按声明的基线从用例开头重跑。',
         '', '## 重生成与检查', '', '```sh',
         'python3 scripts/coverage-matrix.py',
         'python3 scripts/coverage-matrix.py --check --check-links --self-test',

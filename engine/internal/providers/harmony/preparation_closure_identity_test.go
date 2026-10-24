@@ -1,12 +1,9 @@
 package harmony
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"image"
-	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -23,10 +20,8 @@ func TestPublicUiTestSourceSurvivesFailedControlQualificationAndPersistence(t *t
 	testPublicUiTestFailedQualification(t, "control")
 }
 
-func TestPublicUiTestSourceSurvivesFailedObservationWithoutPublishingControl(t *testing.T) {
-	for _, mode := range []string{"invalid-observation", "observation-error", "wrong-hello"} {
-		t.Run(mode, func(t *testing.T) { testPublicUiTestFailedQualification(t, mode) })
-	}
+func TestPublicUiTestWrongHelloRetainsOnlyMeasuredClosureSource(t *testing.T) {
+	testPublicUiTestFailedQualification(t, "wrong-hello")
 }
 
 func testPublicUiTestFailedQualification(t *testing.T, mode string) {
@@ -36,39 +31,24 @@ func testPublicUiTestFailedQualification(t *testing.T, mode string) {
 	r.WorkspaceID, r.Kind, r.State = "w", "native", "preparing"
 	r.BaseDevice.DeviceID, r.BaseDevice.Kind = r.DeviceID, "physical"
 	r.BaseDevice.Fenced = true
-	r.BaseDevice.Control.Status = "unprepared"
+	r.BaseDevice.Control.Status = "needs_attention"
 	r.Steps = append(r.Steps, contracts.PreparationStep{Kind: "launch", State: "completed"})
 	providers.AddStep(&r, "native_connect", "native_transport")
 	index := len(r.Steps) - 1
 	r.Steps[index].State = "dispatching"
-	d := contracts.Device{DeviceID: r.DeviceID, Platform: "harmony", Kind: "physical", Epoch: "1", ProviderInstance: "original-provider", JournalInstanceID: "original-journal", ControllerBinding: "original-controller"}
-	var pixels bytes.Buffer
-	if err := png.Encode(&pixels, image.NewRGBA(image.Rect(0, 0, 4, 8))); err != nil {
-		t.Fatal(err)
-	}
-	observation := providers.RawObservation{TreeStructure: "hierarchical", Tree: []contracts.UINode{}, Screenshot: pixels.Bytes(), AppContext: "dev.vilox.mobile", ProviderInstance: d.ProviderInstance, Epoch: d.Epoch, CaptureSeq: "1", Viewport: map[string]any{"physicalSize": []int{4, 8}, "logicalSize": []int{4, 8}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}}}
-	observation.Capture, _ = json.Marshal(map[string]any{"method": "harmony-uitest-bookends-v1", "source": contracts.NativeCaptureSource{JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding}, "peerTree": []contracts.UINode{}})
+	d := contracts.Device{DeviceID: r.DeviceID, Platform: "harmony", Kind: "physical", Epoch: "1", SessionID: "original-session"}
 	var hellos atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
-		case "/v1/hello":
-			hello := contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, SourceHash: contracts.NativeSourceHashes["harmony"], Device: d}
+		case "/v2/hello":
+			hello := contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: d.DeviceID, Platform: "harmony", Session: contracts.NativeExecutionStatus{SessionID: d.SessionID, State: "idle"}, Capabilities: map[string]contracts.Capability{}}
 			if hellos.Add(1) > 1 && mode == "control" {
-				hello.Device.ProviderInstance = "changed-provider"
+				hello.Session.SessionID = "changed-provider"
 			}
 			if mode == "wrong-hello" {
-				hello.SourceHash = "other-build"
+				hello.DeviceID = "other-device"
 			}
 			_ = json.NewEncoder(w).Encode(hello)
-		case "/v1/observe":
-			if mode == "observation-error" {
-				http.Error(w, "capture failed", http.StatusInternalServerError)
-				return
-			}
-			if mode == "invalid-observation" {
-				observation.Screenshot = nil
-			}
-			_ = json.NewEncoder(w).Encode(observation)
 		default:
 			http.NotFound(w, request)
 		}
@@ -77,7 +57,7 @@ func testPublicUiTestFailedQualification(t *testing.T, mode string) {
 	registry := providers.NewRegistry()
 	registry.Root = t.TempDir()
 	p := New(publicSessionTool(t, "dev.vilox.mobile@111@1001@1", "PID NAME\\n111 dev.vilox.mobile\\n222 uitest\\n"), registry)
-	r.BindingProof["endpoint"], r.BindingProof["controllerBinding"], r.BindingProof["harmonyUiTestBackend"] = server.URL, d.ControllerBinding, "public-api26"
+	r.BindingProof["endpoint"], r.BindingProof["harmonyUiTestBackend"] = server.URL, "public-api26"
 	result, effectErr := p.ExecutePreparation(ctx, r, index)
 	if mode == "control" {
 		if !errors.Is(effectErr, providers.ErrNativeControlIdentityChanged) || hellos.Load() != 2 {
@@ -91,11 +71,8 @@ func testPublicUiTestFailedQualification(t *testing.T, mode string) {
 		if _, err := registry.Get(d); err == nil {
 			t.Fatal("unqualified source bound a live transport")
 		}
-		if mode == "wrong-hello" {
-			if result.Binding["harmonyPublicSession"] != nil || result.Binding["nativeIdentityVerified"] == true {
-				t.Fatal("unmatched hello acquired closure identity", result.Binding)
-			}
-			return
+		if result.Binding["nativeIdentityVerified"] == true {
+			t.Fatal("unmatched hello acquired native control", result.Binding)
 		}
 	}
 	source, ok := result.Binding["harmonyPublicSession"].(publicUiTestSession)
@@ -103,7 +80,7 @@ func testPublicUiTestFailedQualification(t *testing.T, mode string) {
 		t.Fatal("control failure discarded the measured source", result.Binding)
 	}
 	receipt, err := lifecycle.Receipt(r, index, result.Resources, result.Device, result.Binding, &lifecycle.StepFailure{Code: effectErr.Error()}, store.Now())
-	if err != nil || receipt.State != "needs_attention" || receipt.Steps[index].State != "unknown" || !receipt.BaseDevice.Fenced || receipt.BaseDevice.Control.Status != "unprepared" {
+	if err != nil || receipt.State != "needs_attention" || receipt.Steps[index].State != "unknown" || !receipt.BaseDevice.Fenced || receipt.BaseDevice.Control.Status != "needs_attention" {
 		t.Fatal("closure identity granted control or changed the failed outcome", receipt, err)
 	}
 	if _, err := lifecycle.Complete(receipt, store.Now()); err == nil {

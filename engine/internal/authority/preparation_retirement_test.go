@@ -13,12 +13,11 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/store"
 )
 
 func requireRetiredPreparation(t *testing.T, d contracts.Device) {
 	t.Helper()
-	if d.PreparationID != "" || d.ProviderInstance != "" || d.ControllerBinding != "" || d.JournalInstanceID != "" || d.ConnectionGeneration != "" || d.Fenced || d.HoldID != "" || d.ActiveInputID != "" || d.Control.Status != "unprepared" || d.Readiness["program"].Status != "needs_setup" {
+	if d.PreparationID != "" || d.SessionID != "" || d.ConnectionGeneration != "" || d.Fenced || d.HoldID != "" || d.ActiveInputID != "" || d.Control.Status != "needs_attention" || d.Readiness["program"].Status != "needs_setup" {
 		t.Fatal("closed preparation remains published", d)
 	}
 }
@@ -152,12 +151,14 @@ func TestPreparationRetirementNeverWithdrawsAnotherOwner(t *testing.T) {
 			d.ActiveInputID = "active-input"
 		},
 		"other-workspace-hold": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
+			d.HoldID = "foreign-hold"
 			if err := a.Store.Put(context.Background(), "hold", "foreign-hold", "w2", contracts.Hold{HoldID: "foreign-hold", DeviceID: d.DeviceID, WorkspaceID: "w2", State: "active"}); err != nil {
 				t.Fatal(err)
 			}
 		},
 		"unknown-input": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
-			input := contracts.NativeInput{InputID: "unknown", DeviceID: d.DeviceID, StudioState: "dispatching", Settlement: "unknown_maybe_dispatched", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, JournalInstanceID: d.JournalInstanceID}
+			d.ActiveInputID = "unknown"
+			input := contracts.NativeInput{InputID: "unknown", DeviceID: d.DeviceID, StudioState: "dispatching", Settlement: "interrupted", Epoch: d.Epoch, SessionID: d.SessionID}
 			if err := a.Store.Put(context.Background(), "input", input.InputID, "w2", input); err != nil {
 				t.Fatal(err)
 			}
@@ -172,14 +173,7 @@ func TestPreparationRetirementNeverWithdrawsAnotherOwner(t *testing.T) {
 			r.Resources[0].ProofRef = ""
 		},
 		"different-generation": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
-			d.ConnectionGeneration = "new-connection"
-		},
-		"runtime-recovery": func(t *testing.T, a *Authority, r *contracts.PreparationRecord, d *contracts.Device) {
-			owner := runtimeRecoveryOwner{IntentID: "recover", WorkspaceID: "w"}
-			intent := RuntimeRecoveryIntent{IntentID: owner.IntentID, WorkspaceID: "w", DeviceID: d.DeviceID, Subject: "preparation", Stage: "planned", Status: "ready", SourcePreparation: *r, OldDevice: *d, SourceDevice: *d}
-			if err := a.Store.Batch(context.Background(), []store.Doc{{Kind: "runtime_recovery_owner", ID: d.DeviceID, Workspace: "w", Value: owner}, {Kind: "runtime_recovery_intent", ID: owner.IntentID, Workspace: "w", Value: intent}}, "test.recovery", d.DeviceID, nil); err != nil {
-				t.Fatal(err)
-			}
+			d.SessionID = "new-execution"
 		},
 	}
 	for name, change := range changes {
@@ -223,7 +217,7 @@ func TestPreparationRetirementNeverWithdrawsAnotherOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 			current, err = fresh.Device(ctx, device)
-			if err != nil || current.PreparationID != published.PreparationID || current.ControllerBinding != published.ControllerBinding || !current.Fenced || current.HoldID != published.HoldID || current.ActiveInputID != published.ActiveInputID {
+			if err != nil || current.PreparationID != published.PreparationID || current.SessionID != published.SessionID || !current.Fenced || current.HoldID != published.HoldID || current.ActiveInputID != published.ActiveInputID {
 				t.Fatal("restart withdrew a protected binding", current, err)
 			}
 		})

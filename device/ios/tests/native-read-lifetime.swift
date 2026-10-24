@@ -2,16 +2,19 @@ import Foundation
 import Network
 import Darwin
 
-// XCTest is deliberately absent: the real NativeServer is compiled unchanged
-// with controlled executor/journal boundaries and real local TCP connections.
+// Only the SDK boundary is controlled. NativeServer, ExecutionSession, schema
+// validation and Foundation/Network serialization are production code.
 private enum Harness {
     static let lock = NSLock()
     static let outputLock = NSLock()
     static var mainGate: DispatchSemaphore?
     static var readGate: DispatchSemaphore?
+    static var inputGate: DispatchSemaphore?
     static var slowNextRead = false
+    static var uncertainNextInput = false
     static var reads = 0
     static var inputs = 0
+    static var closed = 0
 
     static func emit(_ event: String, _ fields: [String: Any] = [:]) {
         var object = fields
@@ -59,82 +62,71 @@ private enum Harness {
             lock.lock(); let gate = readGate; readGate = nil; lock.unlock()
             gate?.signal()
             emit("command", ["id": id])
+        case "hold-input":
+            lock.lock(); inputGate = DispatchSemaphore(value: 0); lock.unlock()
+            emit("command", ["id": id])
+        case "release-input":
+            lock.lock(); let gate = inputGate; inputGate = nil; lock.unlock()
+            gate?.signal()
+            emit("command", ["id": id])
+        case "uncertain-next-input":
+            lock.lock(); uncertainNextInput = true; lock.unlock()
+            emit("command", ["id": id])
         case "barrier":
             DispatchQueue.main.async { emit("barrier", ["id": id]) }
         case "counts":
-            lock.lock(); let r = reads; let i = inputs; lock.unlock()
-            emit("counts", ["id": id, "reads": r, "inputs": i])
+            lock.lock(); let r = reads; let i = inputs; let c = closed; lock.unlock()
+            emit("counts", ["id": id, "reads": r, "inputs": i, "closed": c])
         default: fatalError("unexpected test control")
         }
     }
 }
 
-enum ViloxError: Error { case invalid(String) }
-func required(_ value: [String: Any], _ key: String) throws -> String {
-    guard let string = value[key] as? String else { throw ViloxError.invalid(key) }
-    return string
-}
-func jsonObject(_ data: Data) throws -> [String: Any] {
-    guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-        throw ViloxError.invalid("object")
-    }
-    return object
-}
-func jsonBytes(_ value: [String: Any]) throws -> Data {
-    try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
-}
-enum NativeIdentity { static let schemaHash = "schema"; static let sourceHash = "source" }
-enum RuntimeIdentity {
-    static let kind = "simulator"
-    static let architectures = ["arm64"]
-    static func platformIdentity() throws -> String { "test-boundary" }
-}
-final class SchemaValidator {
-    init(url: URL) throws {}
-    func validate(_ name: String, _ value: Any) throws {}
-}
-final class NativeJournal {
-    let deviceId = "device"
-    let providerInstance = "provider"
-    let journalInstance = "journal"
-    var controller: String {
-        Harness.emit("controller-checked")
-        return "controller"
-    }
-    init(config: [String: Any], group: String?) throws {}
-    func epoch() throws -> String { "epoch" }
-    func fence(_ epoch: String) throws -> [String: Any] { ["epoch": epoch] }
-    func proof() throws -> [String: Any] { [:] }
-    func provesNotAdmitted(_ params: [String: Any], validate: (String, Any) throws -> Void) throws -> Bool { false }
-    func admit(_ params: [String: Any], wire: String) throws -> ([String: Any], Bool) {
-        Harness.emit("input-admitted")
-        return (["inputId": "input", "state": "admitted"], true)
-    }
-    func settle() {
-        Harness.lock.lock(); Harness.inputs += 1; Harness.lock.unlock()
-        Harness.emit("input-settled")
-    }
-}
 final class NativeExecutor {
-    private let journal: NativeJournal
-    init(journal: NativeJournal, config: [String: Any]) throws { self.journal = journal }
+    private let session: ExecutionSession
+    init(session: ExecutionSession, config: [String: Any]) throws { self.session = session }
     func capabilities() -> [String: Any] { [:] }
     func observe() throws -> [String: Any] {
         Harness.read("observe")
-        return ["tree": [], "captureSeq": "1"]
+        return ["tree": [], "captureSeq": "1", "sessionId": session.id]
     }
     func candidate() throws -> [String: Any] {
         Harness.read("candidate")
-        return ["tree": [], "captureSeq": "1"]
+        return ["tree": [], "captureSeq": "1", "sessionId": session.id,
+                "appContext": "dev.vilox.demo", "viewport": [:],
+                "treeStructure": "hierarchical", "treeComplete": false]
     }
-    func appContext(expectedEpoch: String) throws -> [String: Any] {
+    func appContext() throws -> [String: Any] {
         Harness.read("app-context")
-        return ["epoch": expectedEpoch, "appId": "dev.vilox.demo"]
+        return ["deviceId": "device", "sessionId": session.id, "appContext": "dev.vilox.demo"]
     }
-    func execute(_ params: [String: Any], admitted: [String: Any], completion: @escaping ([String: Any]) -> Void) {
+    func close() {
+        precondition(session.status().state == "stopped")
+        Harness.lock.lock(); Harness.closed += 1; Harness.lock.unlock()
+    }
+    func execute(_ command: [String: Any], task: ExecutionSession.Task,
+                 completion: @escaping (NativeExecutionReply) -> Void) {
+        do { try session.checkActive(task) }
+        catch {
+            completion(session.finish(task, status: "rejected", code: "NATIVE_SESSION_STOPPING")!)
+            return
+        }
+        Harness.lock.lock()
+        Harness.inputs += 1
+        let gate = Harness.inputGate
+        let uncertain = Harness.uncertainNextInput
+        Harness.uncertainNextInput = false
+        Harness.lock.unlock()
         Harness.emit("input-start")
-        journal.settle()
-        completion(["inputId": "input", "state": "settled_ok"])
+        DispatchQueue.global().async {
+            gate?.wait()
+            DispatchQueue.main.async {
+                let result = self.session.finish(task, status: uncertain ? "interrupted" : "completed",
+                    code: uncertain ? "NATIVE_EVENT_COMPLETION_UNCONFIRMED" : nil)!
+                Harness.emit("input-settled")
+                completion(result)
+            }
+        }
     }
 }
 
@@ -142,10 +134,10 @@ final class NativeExecutor {
 struct NativeReadLifetimeChecks {
     static func main() throws {
         let port = Int(CommandLine.arguments[1])!
-        let server = try NativeServer(config: ["listenHost": "127.0.0.1", "port": port], group: nil,
-                                      schema: URL(fileURLWithPath: "/unused-test-schema"))
+        let server = try NativeServer(config: ["deviceId": "device", "preparationId": "test-preparation",
+            "allowedApps": ["dev.vilox.demo"], "listenHost": "127.0.0.1", "port": port],
+            schema: URL(fileURLWithPath: CommandLine.arguments[2]))
         server.start()
-        // Readiness comes from a real connection callback rather than a sleep.
         let probe = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(port))!, using: .tcp)
         probe.stateUpdateHandler = { state in
             switch state {

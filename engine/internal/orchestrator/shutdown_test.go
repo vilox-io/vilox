@@ -77,7 +77,7 @@ func shutdownProviderFixture(t *testing.T, wrap func(*testdevice.Provider) provi
 	test.Options.Requires = map[string]json.RawMessage{"visible": json.RawMessage(`"ui"`)}
 	test.Options.TimeoutMs = 20000
 	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}
-	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: "1.0.0", BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
+	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +97,15 @@ func shutdownProviderFixture(t *testing.T, wrap func(*testdevice.Provider) provi
 	w := contracts.Workspace{WorkspaceID: "w", Root: dir, Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Evidence: map[string]any{}}
 	if err = db.Batch(ctx, []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: w}, {Kind: "definition", ID: def.DefinitionHash, Workspace: "w", Value: def}, {Kind: "case_version", ID: "case:1", Workspace: "w", Value: contracts.CaseVersion{WorkspaceID: "w", CaseID: "case", Version: 1, DefinitionHash: def.DefinitionHash}}}, "fixture", "shutdown", nil); err != nil {
 		t.Fatal(err)
+	}
+	devices, err := a.List(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, device := range devices {
+		if _, err := a.Prepare(ctx, device.DeviceID, providers.Preparation{WorkspaceID: "w"}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	o := New(db, a, authz.New(db), ev, net, sup)
 	t.Cleanup(func() {
@@ -212,7 +221,7 @@ func TestCloseTimeoutPreservesUnknownInputAndLiveSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	input, err := o.Authority.Input(context.Background(), "w", attempt.HoldID, attempt.AttemptID, "shutdown-unknown", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, observation.ObsID)
-	if err == nil || input.Settlement != "unknown_maybe_dispatched" {
+	if err == nil || input.Settlement != "interrupted" {
 		t.Fatal("fixture failed to produce genuine unresolved input", input, err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -278,7 +287,7 @@ func TestCloseCancelsExplorationModelAndSealsRun(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	barrier := newCompletionBarrier(t)
-	provider.fence.Store(barrier)
+	provider.stop.Store(barrier)
 	device, err := o.Authority.Device(ctx, "fake-device")
 	if err != nil {
 		t.Fatal(err)

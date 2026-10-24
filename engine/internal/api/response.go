@@ -85,7 +85,7 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 	var a *authority.Error
 	if errors.As(e, &a) {
 		code = a.Code
-		data = map[string]any{"inputId": a.InputID, "settlement": a.Settlement, "notAdmitted": a.NotAdmitted}
+		data = map[string]any{"operationId": a.InputID, "settlement": a.Settlement, "notAdmitted": a.NotAdmitted}
 	}
 	if errors.Is(e, store.ErrNotFound) {
 		code = "NOT_FOUND"
@@ -93,15 +93,11 @@ func (s *Server) response(result any, e error) contracts.APIResponse {
 	if errors.Is(e, store.ErrConflict) {
 		code = "REVISION_CONFLICT"
 	}
-	var reconciliation *reconcileError
-	if errors.As(e, &reconciliation) {
-		code = reconciliation.Error()
-		data = nil
-	}
+
 	return contracts.APIResponse{Error: contracts.APIError{Code: code, Message: publicMessage(code), Data: data}, AsOf: seq}
 }
 func publicMessage(code string) string {
-	messages := map[string]string{"DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS": "动态资产引用需要在 vilox.config.ts 的 assets 数组中显式列出完整文件集合。", "INVALID_EXPLICIT_ASSET_CLOSURE": "assets 必须是工作区内文件路径组成的数组。", "INPUT_UNCERTAIN": "操作可能已发送，后续输入已阻断，请核对设备日志。", "INPUT_FENCED": "设备已隔离，未准入本次输入。", "MANUAL_NETWORK_BUSY": "手工网络会话占用中。", "CAPABILITY_UNVERIFIED": "原生能力尚未通过设备验证。", "NOT_FOUND": "对象不存在。", "FORBIDDEN": "没有此操作的权限。"}
+	messages := map[string]string{"DYNAMIC_ASSET_REQUIRES_EXPLICIT_CONFIG_ASSETS": "动态资产引用需要在 vilox.config.ts 的 assets 数组中显式列出完整文件集合。", "INVALID_EXPLICIT_ASSET_CLOSURE": "assets 必须是工作区内文件路径组成的数组。", "NATIVE_EXECUTION_INTERRUPTED": "本次执行已中断；恢复连接后可从用例开头重新运行。", "INPUT_FENCED": "设备已隔离，未准入本次输入。", "MANUAL_NETWORK_BUSY": "手工网络会话占用中。", "CAPABILITY_UNVERIFIED": "原生能力尚未通过设备验证。", "NOT_FOUND": "对象不存在。", "FORBIDDEN": "没有此操作的权限。"}
 	messages["REVISION_CONFLICT"] = "草稿已被修改，请重新读取并核对本地编辑后再提交。"
 	messages["CASE_DRAFT_REVISION_REQUIRED"] = "请先读取当前草稿版本，再试跑、导出或冻结。"
 	messages["CASE_CONTEXT_DECLARATIONS_REQUIRED"] = "草稿缺少源码和知识库的引用声明，请重新保存后继续。"

@@ -86,6 +86,11 @@ func (o *Orchestrator) validateDefinition(ctx context.Context, d workersup.Defin
 		if test.Options.Retry < 0 || test.Options.Retry > 3 {
 			return errors.New("INVALID_RETRY_BUDGET")
 		}
+		recovery := test.Options.Recovery
+		if recovery.Max < 0 || recovery.Max > 3 || recovery.Max > 0 && (recovery.TimeoutMs < 1 || recovery.TimeoutMs > 300000 || recovery.Baseline != "beforeEach" && recovery.Baseline != "reset") {
+			return errors.New("INVALID_CASE_RECOVERY_POLICY")
+		}
+
 	}
 	if kind == "regression" {
 		versions, e := o.Store.List(ctx, "case_version", d.WorkspaceID)

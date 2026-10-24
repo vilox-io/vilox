@@ -12,7 +12,7 @@ func TestPublicHistoryBoundsActualResultsAndKeepsDeviceContextsSeparate(t *testi
 	for i := 0; i < 10; i++ {
 		history.Native(contracts.NativeInput{InputID: fmt.Sprint(i), Operation: "tap", Settlement: "settled_ok"}, fmt.Sprintf("public-%02d", i), fmt.Sprintf("tree-%d", i))
 	}
-	for _, outcome := range []string{"unknown_in_flight", "unknown_maybe_dispatched", "accepted", "in_flight"} {
+	for _, outcome := range []string{"interrupted", "running", "accepted", "in_flight"} {
 		history.Native(contracts.NativeInput{InputID: "unknown", Operation: "type", Settlement: outcome}, "not completed", "unknown-evidence")
 	}
 	history.Native(contracts.NativeInput{Operation: "type", Settlement: "settled_ok"}, "missing input identity")

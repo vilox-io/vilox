@@ -50,7 +50,7 @@ std::string Read(int client) {
     assert(count == 0); close(client); return result;
 }
 std::string Request(const std::string &api) {
-    return "POST /" + binding + "/call/" + api + " HTTP/1.1\r\nX-Vilox-Object: \r\nContent-Length: 2\r\n\r\n[]";
+    return "POST /" + preparationId + "/call/" + api + " HTTP/1.1\r\nX-Vilox-Object: \r\nContent-Length: 2\r\n\r\n[]";
 }
 }
 extern "C" int OH_LOG_Print(LogType, LogLevel, unsigned int, const char *, const char *, ...) {
@@ -62,7 +62,7 @@ extern "C" int memfd_create(const char *, unsigned) noexcept {
 
 int main() {
     signal(SIGPIPE, SIG_IGN);
-    binding = std::string(32, 'b'); functions.callThroughMessage = FrameworkCall;
+    preparationId = std::string("prepare_") + std::string(32, 'b'); functions.callThroughMessage = FrameworkCall;
     listener = socket(AF_INET, SOCK_STREAM, 0); assert(listener >= 0);
     sockaddr_in address{}; address.sin_family = AF_INET; address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     assert(bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0);
@@ -88,7 +88,7 @@ int main() {
     assert(drained.find("\"reply\":{\"result\":null}") != std::string::npos);
     { std::lock_guard<std::mutex> lock(gate); assert(calls == 2 && firstFinished); }
     const int stop = Connect(address);
-    Write(stop, "POST /" + binding + "/close HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
+    Write(stop, "POST /" + preparationId + "/close HTTP/1.1\r\nContent-Length: 0\r\n\r\n");
     assert(Read(stop).find("200 OK") != std::string::npos);
     server.join(); assert(listener == -1);
 }

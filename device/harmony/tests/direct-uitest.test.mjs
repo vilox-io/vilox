@@ -31,7 +31,7 @@ const fixture = globalThis.fixture = { fs: {} };
 const modulePath = path.join(directory, 'adapter.mjs');
 fs.writeFileSync(modulePath, built.outputFiles[0].text);
 const source = await import(pathToFileURL(modulePath));
-const binding = 'a'.repeat(32);
+const binding = 'prepare_' + 'a'.repeat(32);
 function deferred() { let resolve; const promise = new Promise(yes => { resolve = yes; }); return { promise, resolve }; }
 function harness({ partial = false, capture = async () => true, remove = () => {} } = {}) {
   const cache = fs.mkdtempSync(path.join(directory, 'capture-'));

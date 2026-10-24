@@ -2,10 +2,8 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"encoding/json"
-	"errors"
 	"sort"
 	"time"
 )
@@ -57,58 +55,60 @@ func (o *Orchestrator) closeRunDevice(ctx context.Context, r contracts.Run, devi
 // The caller owns the run/device completion gate. Journal settlement, App
 // retirement and owner release stay ordered under that same gate in recovery.
 func (o *Orchestrator) finalizeRunDevice(ctx context.Context, r contracts.Run, device string, hold contracts.Hold) *contracts.ResourceClosure {
-	_, networkErr := o.Net.CloseRun(ctx, r.WorkspaceID, r.NetworkSessions[device], device, r.RunID)
-	if networkErr == nil {
-		current, readErr := o.Authority.Device(ctx, device)
-		if readErr != nil {
-			networkErr = readErr
-		} else if current.Fenced && current.HoldID == hold.HoldID {
-			// A terminal journal may settle inputs before other owned producers
-			// close. Retain the fence until those producers actually retire.
-			if err := o.Authority.Reconcile(ctx, r.WorkspaceID, current); err != nil && !errors.Is(err, authority.ErrOwnerResourcesUnresolved) {
+	released, err := o.Authority.Hold(ctx, hold.HoldID, r.WorkspaceID)
+	if err != nil {
+		return &contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "original device holder unavailable"}
+	}
+	if released.OwnerID != r.RunID || released.DeviceID != device || released.OwnerKind != "run" {
+		return &contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "device holder scope changed"}
+	}
+	if released.State != "released" {
+
+		_, networkErr := o.Net.CloseRun(ctx, r.WorkspaceID, r.NetworkSessions[device], device, r.RunID)
+		if networkErr == nil {
+			current, err := o.Authority.Device(ctx, device)
+			if err != nil {
 				networkErr = err
+			} else if current.Fenced && current.HoldID == hold.HoldID {
+				_, networkErr = o.Authority.ResetExecution(ctx, r.WorkspaceID, current)
 			}
 		}
-	}
-	if networkErr == nil {
-		networkErr = o.retireNetworkClients(ctx, r, device, hold)
-	}
-	clear, err := o.Authority.ClosuresClearDevice(ctx, r.RunID, device)
-	if err != nil || networkErr != nil {
-		clear = false
-	}
-	released, readErr := o.Authority.Hold(ctx, hold.HoldID, r.WorkspaceID)
-	if readErr != nil {
-		clear = false
-	}
-	alreadyReleased := readErr == nil && released.State == "released"
-	if clear && !alreadyReleased {
-		current, readErr := o.Authority.Device(ctx, device)
-		if readErr != nil || current.HoldID != hold.HoldID {
+		if networkErr == nil {
+			networkErr = o.retireNetworkClients(ctx, r, device, hold)
+		}
+		clear, err := o.Authority.ClosuresClearDevice(ctx, r.RunID, device)
+		if err != nil || networkErr != nil {
 			clear = false
-		} else if current.Fenced {
-			if err = o.Authority.Reconcile(ctx, r.WorkspaceID, current); err != nil {
+		}
+		if clear {
+			current, readErr := o.Authority.Device(ctx, device)
+			if readErr != nil || current.HoldID != hold.HoldID {
+				clear = false
+			} else if current.Fenced {
+				if _, err = o.Authority.ResetExecution(ctx, r.WorkspaceID, current); err != nil {
+					clear = false
+				}
+			}
+		}
+		if clear {
+			if err = o.Authority.Release(ctx, r.WorkspaceID, hold.HoldID); err != nil {
 				clear = false
 			}
 		}
-	}
-	if clear && !alreadyReleased {
-		if err = o.Authority.Release(ctx, r.WorkspaceID, hold.HoldID); err != nil {
-			clear = false
+		if !clear {
+			resource := contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "original managed source, native input or transport is not closed"}
+			if writeErr := o.Store.Put(ctx, "closure", resource.ResourceID, r.WorkspaceID, resource); writeErr != nil {
+				return &contracts.ResourceClosure{ResourceID: r.RunID + ":closure_write", Kind: "closure_inventory", OwnerScope: "run", OwnerID: r.RunID, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "resource receipt could not be persisted"}
+			}
+			// This completion phase already owns the gate. Re-entering the public
+			// stop path would deadlock; Authority still verifies the original hold.
+			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = o.Authority.StopOwned(stop, r.WorkspaceID, hold)
+			return nil
 		}
 	}
-	if !clear {
-		resource := contracts.ResourceClosure{ResourceID: hold.HoldID, Kind: "device_hold", OwnerScope: "run", OwnerID: r.RunID, DeviceID: device, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "original managed source, native input or transport is not closed"}
-		if writeErr := o.Store.Put(ctx, "closure", resource.ResourceID, r.WorkspaceID, resource); writeErr != nil {
-			return &contracts.ResourceClosure{ResourceID: r.RunID + ":closure_write", Kind: "closure_inventory", OwnerScope: "run", OwnerID: r.RunID, Critical: true, RequiredForVerdict: true, Status: "unresolved", Reason: "resource receipt could not be persisted"}
-		}
-		// This completion phase already owns the gate. Re-entering the public
-		// stop path would deadlock; Authority still verifies the original hold.
-		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = o.Authority.StopOwned(stop, r.WorkspaceID, hold)
-		return nil
-	}
+
 	// A released owner cannot fail later and leave manual traffic running
 	// while it still owns native control. Restoration has its own receipt.
 	sessionID := r.NetworkSessions[device]

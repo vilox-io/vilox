@@ -1,29 +1,33 @@
 package providers
 
 import (
+	"bytes"
 	"context"
+	"dev.vilox/engine/internal/contracts"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
 func TestReadLifetimeDeclarationDoesNotAlterInputOrControl(t *testing.T) {
-	for _, method := range []string{"observe", "app-context", "input", "hello", "fence", "journal"} {
+	for _, method := range []string{"observe", "candidate", "app-context", "execute", "hello", "session/status", "session/stop", "session/open"} {
 		t.Run(method, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				want := ""
-				if method == "observe" || method == "app-context" {
+				if method == "observe" || method == "candidate" || method == "app-context" {
 					want = "connection"
 				}
 				if got := r.Header.Get("X-Vilox-Read-Lifetime"); got != want {
 					t.Errorf("read lifetime %q, want %q", got, want)
 				}
 				_, _ = io.Copy(io.Discard, r.Body)
-				_, _ = io.WriteString(w, `{"result":"original"}`)
+				json.NewEncoder(w).Encode(lifetimeResponse(method))
 			}))
 			defer server.Close()
 			agent, err := NewAgent(server.URL)
@@ -32,7 +36,12 @@ func TestReadLifetimeDeclarationDoesNotAlterInputOrControl(t *testing.T) {
 			}
 			defer agent.Close(context.Background())
 			var result map[string]any
-			if err := agent.Call(context.Background(), method, map[string]any{}, &result); err != nil || result["result"] != "original" {
+			encoded, _ := json.Marshal(lifetimeResponse(method))
+			var expected map[string]any
+			decoder := json.NewDecoder(bytes.NewReader(encoded))
+			decoder.UseNumber()
+			_ = decoder.Decode(&expected)
+			if err := agent.Call(context.Background(), method, map[string]any{}, &result); err != nil || !reflect.DeepEqual(result, expected) {
 				t.Fatal("response semantics changed", result, err)
 			}
 		})
@@ -49,7 +58,8 @@ func TestDeclaredReadCancellationClosesOnlyItsRequest(t *testing.T) {
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if calls.Add(1) > 1 {
-					_, _ = io.WriteString(w, `{}`)
+					w.Header().Set("Content-Type", "application/json")
+					json.NewEncoder(w).Encode(lifetimeResponse(method))
 					return
 				}
 				if r.Header.Get("X-Vilox-Read-Lifetime") != "connection" {
@@ -96,5 +106,24 @@ func TestDeclaredReadCancellationClosesOnlyItsRequest(t *testing.T) {
 				t.Fatal("read was retried or fresh connection was lost", calls.Load())
 			}
 		})
+	}
+}
+
+func lifetimeResponse(method string) any {
+	switch method {
+	case "candidate":
+		return readinessCandidate(contracts.Device{SessionID: "session"})
+	case "app-context":
+		return contracts.NativeAppContext{DeviceID: "device", SessionID: "session", AppContext: "dev.vilox.demo"}
+	case "execute":
+		return contracts.NativeExecutionReply{RequestID: "request", SessionID: "session", Status: "completed"}
+	case "hello", "session/open":
+		return contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: "device", Platform: "ios", Session: contracts.NativeExecutionStatus{SessionID: "session", State: "idle"}, Capabilities: map[string]contracts.Capability{}}
+	case "session/status":
+		return contracts.NativeExecutionStatus{SessionID: "session", State: "idle"}
+	case "session/stop":
+		return contracts.NativeSessionStopResult{SessionID: "session", State: "stopped"}
+	default:
+		return map[string]any{"result": "original"}
 	}
 }

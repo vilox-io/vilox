@@ -187,6 +187,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 		defer o.retireDeviceExecution(context.Background(), r.WorkspaceID, hold)
 		a.HoldID = hold.HoldID
 		a.EpochAtStart = hold.Epoch
+		a.SessionIDAtStart = hold.SessionID
 		if err := o.recordRunHold(context.Background(), r, hold); err != nil {
 			a.Lifecycle = "prepare_failed"
 			a.EvidenceComplete = false
@@ -203,7 +204,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 			a.Lifecycle = "prepare_failed"
 		}
 		if a.Lifecycle == "running" && networkSession != "" {
-			binding, err := o.Net.ActivateRun(ctx, r.WorkspaceID, device, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{DefinitionHash: r.DefinitionHash, ClientGeneration: hold.Epoch}, "", nil)
+			binding, err := o.Net.ActivateRun(ctx, r.WorkspaceID, device, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{DefinitionHash: r.DefinitionHash, ClientGeneration: hold.HoldID}, "", nil)
 			if err != nil {
 				a.Lifecycle = "prepare_failed"
 			} else {
@@ -381,7 +382,7 @@ func (o *Orchestrator) sealExplorationAttempt(ctx context.Context, r contracts.R
 	if a.Lifecycle == "completed" && a.EvidenceComplete && !runCleanupUnresolved(a.Cleanup) {
 		uncertain := false
 		for _, input := range a.Inputs {
-			if input.Settlement == "unknown_in_flight" || input.Settlement == "unknown_maybe_dispatched" {
+			if input.Settlement == "running" || input.Settlement == "interrupted" {
 				uncertain = true
 			}
 		}

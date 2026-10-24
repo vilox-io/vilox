@@ -8,43 +8,22 @@ import (
 
 // Connection identity excludes changing readiness and task state. Keep this
 // projection shared by control responses and observation admission: neither can
-// confirm facts obtained from another native source or carrier generation.
+// confirm facts obtained from another native session. Carrier reconnects within
+// that session do not invalidate already obtained facts by themselves.
 type controlConnection struct {
-	DeviceID             string `json:"deviceId"`
-	Platform             string `json:"platform"`
-	Kind                 string `json:"kind"`
-	PlatformIdentityRef  string `json:"platformIdentityRef"`
-	DebugTarget          string `json:"debugTarget"`
-	BootIdentity         string `json:"bootIdentity"`
-	Epoch                string `json:"epoch"`
-	ProviderInstance     string `json:"providerInstance"`
-	JournalInstanceID    string `json:"journalInstanceId"`
-	ControllerBinding    string `json:"controllerBinding"`
-	PreparationID        string `json:"preparationId"`
-	ConnectionGeneration string `json:"connectionGeneration"`
+	DeviceID, PlatformIdentityRef, Platform, PreparationID, SessionID string
 }
 
 func connectionIdentity(d contracts.Device) controlConnection {
-	return controlConnection{
-		DeviceID: d.DeviceID, Platform: d.Platform, Kind: d.Kind,
-		PlatformIdentityRef: d.PlatformIdentityRef, DebugTarget: d.DebugTarget,
-		BootIdentity: d.BootIdentity, Epoch: d.Epoch, ProviderInstance: d.ProviderInstance,
-		JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding,
-		PreparationID: d.PreparationID, ConnectionGeneration: d.ConnectionGeneration,
-	}
+	return controlConnection{d.DeviceID, d.PlatformIdentityRef, d.Platform, d.PreparationID, d.SessionID}
 }
-
 func sameControlConnection(a, b contracts.Device) bool {
 	return connectionIdentity(a) == connectionIdentity(b)
 }
-
 func observationOrigin(d contracts.Device, hold string) contracts.ObservationOrigin {
-	// The projection contains only strings, so JSON encoding cannot fail. This
-	// hash is a source binding, not a credential or connection authorization.
 	raw, _ := json.Marshal(connectionIdentity(d))
 	return contracts.ObservationOrigin{HoldID: hold, ConnectionHash: digest.Hash(raw)}
 }
-
 func matchesObservationOrigin(o contracts.Observation, d contracts.Device, hold string) bool {
 	return o.Origin == observationOrigin(d, hold)
 }

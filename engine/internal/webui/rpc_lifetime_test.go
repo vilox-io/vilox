@@ -18,7 +18,7 @@ func (f budgetTransport) RoundTrip(r *http.Request) (*http.Response, error) { re
 
 func TestBrowserForwardingKeepsRPCBudgetAndCallerDeadline(t *testing.T) {
 	const origin = "http://127.0.0.1:5123"
-	for _, method := range []string{"device.prepare", "input.recoverBoot", "input.recoverRuntime", "studio.status"} {
+	for _, method := range []string{"device.prepare", "device.resetExecution", "studio.status"} {
 		for _, shorter := range []bool{false, true} {
 			t.Run(method+map[bool]string{false: "/platform", true: "/caller"}[shorter], func(t *testing.T) {
 				ctx := context.Background()

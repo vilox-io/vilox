@@ -51,9 +51,10 @@ func TestInputPreparationRefusalIsExplicitWithoutAdmissionOrNativeDispatch(t *te
 			if _, err = a.Store.Get(ctx, "input", "refused", &persisted); !errors.Is(err, store.ErrNotFound) {
 				t.Fatal("preparation refusal wrote an input", persisted, err)
 			}
-			proof, err := provider.Journal(ctx, contracts.Device{})
-			if err != nil || len(proof.Entries) != 0 {
-				t.Fatal("preparation refusal dispatched native input", proof, err)
+			if commands := provider.Commands(); len(commands) != 0 {
+
+				t.Fatal("unexpected native dispatch count", commands)
+
 			}
 		})
 	}

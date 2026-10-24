@@ -27,7 +27,7 @@ func TestUiTestBridgeProductRequiresOneMatchingNativeLibrary(t *testing.T) {
 	}{
 		{"arm64", "arm64", []uint16{183}, true}, {"x86_64", "x86_64", []uint16{62}, true},
 		{"wrong machine", "arm64", []uint16{62}, false}, {"missing", "arm64", nil, false},
-		{"duplicate", "arm64", []uint16{183, 183}, false}, {"unknown architecture", "arm", []uint16{183}, false},
+		{"duplicate", "arm64", []uint16{183, 183}, false}, {"stale source", "arm64", []uint16{183}, false}, {"unknown architecture", "arm", []uint16{183}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "main.hap")
@@ -41,7 +41,11 @@ func TestUiTestBridgeProductRequiresOneMatchingNativeLibrary(t *testing.T) {
 				if e != nil {
 					t.Fatal(e)
 				}
-				if _, e = w.Write(bridgeELFFixture(machine)); e != nil {
+				data := bridgeELFFixture(machine)
+				if test.name == "stale source" {
+					data = data[:64]
+				}
+				if _, e = w.Write(data); e != nil {
 					t.Fatal(e)
 				}
 			}
@@ -52,7 +56,7 @@ func TestUiTestBridgeProductRequiresOneMatchingNativeLibrary(t *testing.T) {
 				t.Fatal(e)
 			}
 			raw, e := uiTestBridgeArtifact(path, test.architecture)
-			if (e == nil) != test.ok || test.ok && len(raw) != 64 {
+			if (e == nil) != test.ok || test.ok && len(raw) != len(bridgeELFFixture(183)) {
 				t.Fatalf("native product admission: %d %v", len(raw), e)
 			}
 		})
@@ -74,15 +78,15 @@ func TestUiTestProcessArgumentsRejectTextTruncation(t *testing.T) {
 const bridgePID = 4213
 const bridgeSource = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const bridgeProduct = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-const bridgeBinding = "cccccccccccccccccccccccccccccccc"
+const bridgeBinding = "prepare_cccccccccccccccccccccccccccccccc"
 
 func bridgePreparation() (contracts.PreparationRecord, contracts.ResourceClosure, contracts.Device) {
 	r, resource, carrier := carrierPreparation()
 	r.BindingProof["harmonyBootIdentity"] = carrierBoot
 	r.BindingProof["harmonyUiTestSourceHash"] = bridgeSource
 	r.BindingProof["harmonyUiTestArtifactHash"] = bridgeProduct
-	r.BindingProof["controllerBinding"] = bridgeBinding
-	r.CandidateDevice.ControllerBinding, carrier.ControllerBinding = bridgeBinding, bridgeBinding
+	r.PreparationID = bridgeBinding
+	r.CandidateDevice.PreparationID, carrier.PreparationID = bridgeBinding, bridgeBinding
 	resource.Kind = "harmony_uitest_process"
 	resource.ResourceID = r.PreparationID + ":" + resource.Kind
 	return r, resource, carrier
@@ -113,7 +117,7 @@ func TestUiTestBridgeControlPinsRecordedSourceAndProcess(t *testing.T) {
 	for _, which := range []string{"recorded source", "other source", "other binding", "other process", "redirect", "oversized", "missing recorded source"} {
 		t.Run(which, func(t *testing.T) {
 			r, _, _ := bridgePreparation()
-			identity := uiTestBridgeIdentity{SourceHash: bridgeSource, ControllerBinding: bridgeBinding, PID: bridgePID}
+			identity := uiTestBridgeIdentity{SourceHash: bridgeSource, PreparationID: bridgeBinding, PID: bridgePID}
 			bridgeServer(t, &r, func(w http.ResponseWriter, request *http.Request) {
 				value := identity
 				if request.Method != http.MethodGet || request.URL.Path != "/"+bridgeBinding+"/hello" {
@@ -123,7 +127,7 @@ func TestUiTestBridgeControlPinsRecordedSourceAndProcess(t *testing.T) {
 				case "other source":
 					value.SourceHash = bridgeProduct
 				case "other binding":
-					value.ControllerBinding = strings.Repeat("d", 32)
+					value.PreparationID = "prepare_" + strings.Repeat("d", 32)
 				case "other process":
 					value.PID++
 				case "redirect":
@@ -167,7 +171,7 @@ func bridgeTool(t *testing.T, r contracts.PreparationRecord, target, inventory, 
 		" *\"'od' '-An' '-tx1' '-v' '/proc/4213/cmdline'\"*) printf '%s\\n' " + word(bridgeArguments(r)) + ";;\n" +
 		" *\"'cat' '/proc/4213/stat'\"*) printf '4213 (uitest) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 9999 20\\n';;\n" +
 		" *\"'sh' '-c' 'set -eu;\"*) touch " + word(closed) + "; printf signal-sent;;\n" +
-		" *\"'rm' '-f' '/data/local/tmp/vilox-uitest-prepare_test.so'\"*) :;;\n" +
+		" *\"'rm' '-f' '/data/local/tmp/vilox-uitest-prepare_cccccccccccccccccccccccccccccccc.so'\"*) :;;\n" +
 		" *\"'sh' '-c' 'if [ -e\"*) printf absent;;\n" +
 		" *) exit 13;;\nesac\n"
 	return bridgeLifecycleTool{tool: fakeTool(t, body), log: log, closed: closed}
@@ -195,7 +199,7 @@ func TestUiTestBridgeFindsCompleteOwnedCommandAndBirth(t *testing.T) {
 			case "duplicate pid":
 				inventory += "4213 uitest\n"
 			case "changed arguments":
-				overrides = " *\"'od'\"*) printf '%s\\n' " + word(strings.ReplaceAll(bridgeArguments(r), "63 63", "64 64")) + ";;\n"
+				overrides = " *\"'od'\"*) printf '%s\\n' " + word(changedBridgeToken(r)) + ";;\n"
 			case "changed birth":
 				overrides = " *\"'/proc/4213/stat'\"*) printf '4213 (uitest) truncated\\n';;\n"
 			case "multiple owners":
@@ -230,7 +234,7 @@ func TestUiTestBridgeStartPersistsOnlyCrossCheckedProcessIdentity(t *testing.T) 
 				if which == "wrong hello pid" {
 					pid++
 				}
-				json.NewEncoder(w).Encode(uiTestBridgeIdentity{SourceHash: bridgeSource, ControllerBinding: bridgeBinding, PID: pid})
+				json.NewEncoder(w).Encode(uiTestBridgeIdentity{SourceHash: bridgeSource, PreparationID: bridgeBinding, PID: pid})
 			})
 			result, err := New(tool.tool, nil).startUiTestBridge(context.Background(), r, 0)
 			if which == "started" {
@@ -273,7 +277,7 @@ func TestUiTestBridgeCloseRequiresActualProcessAbsence(t *testing.T) {
 						}
 					}
 				}
-				json.NewEncoder(w).Encode(uiTestBridgeIdentity{SourceHash: bridgeSource, ControllerBinding: bridgeBinding, PID: pid})
+				json.NewEncoder(w).Encode(uiTestBridgeIdentity{SourceHash: bridgeSource, PreparationID: bridgeBinding, PID: pid})
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -298,38 +302,56 @@ func TestUiTestBridgeCloseRequiresActualProcessAbsence(t *testing.T) {
 	}
 }
 
-func TestUiTestBridgeExplicitCarrierClosesOnlyExactOwnedProcess(t *testing.T) {
-	for _, lostResponse := range []bool{false, true} {
-		t.Run(fmt.Sprintf("launch response lost=%t", lostResponse), func(t *testing.T) {
-			r, resource, carrier := bridgePreparation()
-			if !lostResponse {
-				r.BindingProof["harmonyUiTestPID"], r.BindingProof["harmonyUiTestProcessStart"] = bridgePID, "9999"
+func TestUiTestBridgeExplicitCarrierUsesSameGracefulCloseWithoutKernelBootOrSignals(t *testing.T) {
+	r, resource, carrier := bridgePreparation()
+	r.BindingProof["harmonyUiTestPID"], r.BindingProof["harmonyUiTestProcessStart"] = bridgePID, "9999"
+	tool := bridgeTool(t, r, carrier.DebugTarget, "PID NAME\n4213 uitest\n", " *\"'/proc/sys/kernel/random/boot_id'\"*) exit 13;;\n")
+	var closes atomic.Int32
+	bridgeServer(t, &r, func(w http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPost {
+			closes.Add(1)
+			if err := os.WriteFile(tool.closed, nil, 0600); err != nil {
+				t.Error(err)
 			}
-			before, _ := json.Marshal(r)
-			tool := bridgeTool(t, r, carrier.DebugTarget, "PID NAME\n4213 uitest\n", "")
-			proof, err := New(tool.tool, nil).ClosePreparationResourceVia(context.Background(), r, resource, carrier)
-			if err != nil || proof != "owned-uitest-bridge-closed:harmony_uitest_process:prepare_test" {
-				t.Fatal(proof, err)
-			}
-			after, _ := json.Marshal(r)
-			if string(before) != string(after) || r.BaseDevice.DebugTarget != "usb-key" || resource.Status != "pending" {
-				t.Fatal("replacement carrier changed original ownership")
-			}
-			commands := tool.commands(t)
-			for _, guard := range []string{"/proc/sys/kernel/random/boot_id", carrierBoot, "/proc/4213/stat", "9999", "/proc/4213/cmdline", strings.ReplaceAll(bridgeArguments(r), " ", ""), bridgeProduct, "/data/local/tmp/vilox-uitest-prepare_test.so", "kill -TERM 4213"} {
-				if !strings.Contains(commands, guard) {
-					t.Fatalf("signal lacked identity guard %q\n%s", guard, commands)
-				}
-			}
-			if strings.Count(commands, "kill -TERM") != 1 || strings.Contains(commands, "fport") || strings.Contains(commands, "usb-key") {
-				t.Fatal("replacement carrier rewrote forward, used old carrier, or repeated stop", commands)
-			}
-		})
+		}
+		_ = json.NewEncoder(w).Encode(uiTestBridgeIdentity{SourceHash: bridgeSource, PreparationID: bridgeBinding, PID: bridgePID})
+	})
+	before, _ := json.Marshal(r)
+	proof, err := New(tool.tool, nil).ClosePreparationResourceVia(context.Background(), r, resource, carrier)
+	if err != nil || proof == "" || closes.Load() != 1 {
+		t.Fatal(proof, err, closes.Load())
+	}
+	after, _ := json.Marshal(r)
+	commands := tool.commands(t)
+	if string(before) != string(after) || strings.Contains(commands, "kill -TERM") || strings.Contains(commands, "boot_id") || strings.Contains(commands, "usb-key") {
+		t.Fatal("closure used old carrier or privileged signal", commands)
 	}
 }
 
-func TestUiTestBridgeCarrierRetainsUnknownClosureAndOwnershipChanges(t *testing.T) {
-	for _, which := range []string{"wrong hardware", "wrong boot", "missing source", "missing product", "changed pid", "changed birth", "partial birth", "invalid pid", "signal rejected", "signal ack only", "late boot change", "forward"} {
+func TestUiTestBridgeOriginalOwnerClosesWithoutKernelBootPermission(t *testing.T) {
+	r, resource, _ := bridgePreparation()
+	delete(r.BindingProof, "harmonyBootIdentity")
+	r.BindingProof["harmonyUiTestPID"], r.BindingProof["harmonyUiTestProcessStart"] = bridgePID, "9999"
+	tool := bridgeTool(t, r, r.BaseDevice.DebugTarget, "PID NAME\n4213 uitest\n", " *\"'/proc/sys/kernel/random/boot_id'\"*) exit 13;;\n")
+	bridgeServer(t, &r, func(w http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPost {
+			if err := os.WriteFile(tool.closed, nil, 0600); err != nil {
+				t.Error(err)
+			}
+		}
+		json.NewEncoder(w).Encode(uiTestBridgeIdentity{SourceHash: bridgeSource, PreparationID: bridgeBinding, PID: bridgePID})
+	})
+	proof, err := New(tool.tool, nil).ClosePreparationResource(context.Background(), r, resource)
+	if err != nil || proof == "" {
+		t.Fatal(proof, err)
+	}
+	if commands := tool.commands(t); strings.Contains(commands, "/proc/sys/kernel/random/boot_id") || strings.Contains(commands, "kill -TERM") {
+		t.Fatal("normal source closure required privileged shell access", commands)
+	}
+}
+
+func TestUiTestBridgeCarrierRejectsChangedProcessBeforeGracefulClose(t *testing.T) {
+	for _, which := range []string{"wrong hardware", "changed pid", "changed birth", "partial birth"} {
 		t.Run(which, func(t *testing.T) {
 			r, resource, carrier := bridgePreparation()
 			r.BindingProof["harmonyUiTestPID"], r.BindingProof["harmonyUiTestProcessStart"] = bridgePID, "9999"
@@ -337,84 +359,21 @@ func TestUiTestBridgeCarrierRetainsUnknownClosureAndOwnershipChanges(t *testing.
 			switch which {
 			case "wrong hardware":
 				overrides = " *\"'bm'\"*) printf '" + strings.Repeat("D", 64) + "\\n';;\n"
-			case "wrong boot":
-				overrides = " *\"'/proc/sys/kernel/random/boot_id'\"*) printf '" + laterBoot + "\\n';;\n"
-			case "missing source":
-				delete(r.BindingProof, "harmonyUiTestSourceHash")
-			case "missing product":
-				delete(r.BindingProof, "harmonyUiTestArtifactHash")
 			case "changed pid":
 				r.BindingProof["harmonyUiTestPID"] = bridgePID + 1
 			case "changed birth":
 				r.BindingProof["harmonyUiTestProcessStart"] = "9998"
 			case "partial birth":
 				delete(r.BindingProof, "harmonyUiTestPID")
-			case "invalid pid":
-				r.BindingProof["harmonyUiTestPID"] = "not-a-pid"
-				delete(r.BindingProof, "harmonyUiTestProcessStart")
-			case "signal rejected":
-				overrides = " *\"'sh' '-c' 'set -eu;\"*) exit 35;;\n"
-			case "signal ack only":
-				overrides = " *\"'sh' '-c' 'set -eu;\"*) printf signal-sent;;\n"
-			case "forward":
-				resource.Kind = "harmony_uitest_forward"
 			}
 			tool := bridgeTool(t, r, carrier.DebugTarget, "PID NAME\n4213 uitest\n", overrides)
-			if which == "late boot change" {
-				// The inventory disappears after the supported stop, but a reboot
-				// before the final identity read cannot be hidden by its ACK.
-				raw, err := os.ReadFile(tool.tool)
-				if err != nil {
-					t.Fatal(err)
-				}
-				old := "printf '" + carrierBoot + "\\n';;"
-				new := "if [ -f " + word(tool.closed) + " ]; then printf '" + laterBoot + "\\n'; else printf '" + carrierBoot + "\\n'; fi;;"
-				if err := os.WriteFile(tool.tool, []byte(strings.ReplaceAll(string(raw), old, new)), 0700); err != nil {
-					t.Fatal(err)
-				}
+			var controls atomic.Int32
+			bridgeServer(t, &r, func(w http.ResponseWriter, request *http.Request) { controls.Add(1); w.WriteHeader(500) })
+			if proof, err := New(tool.tool, nil).ClosePreparationResourceVia(context.Background(), r, resource, carrier); err == nil || proof != "" {
+				t.Fatal("changed process granted closure", proof, err)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			if proof, err := New(tool.tool, nil).ClosePreparationResourceVia(ctx, r, resource, carrier); err == nil || proof != "" {
-				t.Fatal("unconfirmed closure retired source", proof, err)
-			}
-			commands := tool.commands(t)
-			maySignal := which == "signal rejected" || which == "signal ack only" || which == "late boot change"
-			if !maySignal && strings.Contains(commands, "kill -TERM") {
-				t.Fatal("unconfirmed owner received signal", commands)
-			}
-			if maySignal && strings.Count(commands, "kill -TERM") != 1 {
-				t.Fatal("test did not reach the supported signal", commands)
-			}
-		})
-	}
-}
-
-func TestUiTestBridgeRebootOnlyProvesReadOnlyAbsence(t *testing.T) {
-	for _, which := range []string{"gone", "present", "boot changes during read"} {
-		t.Run(which, func(t *testing.T) {
-			r, resource, _ := bridgePreparation()
-			inventory := "PID NAME\n100 hdcd\n"
-			if which == "present" {
-				inventory += "4213 uitest\n"
-			}
-			overrides := " *\"'/proc/sys/kernel/random/boot_id'\"*) printf '" + laterBoot + "\\n';;\n"
-			if which == "boot changes during read" {
-				marker := filepath.Join(t.TempDir(), "read")
-				overrides = " *\"'/proc/sys/kernel/random/boot_id'\"*) if [ -f " + word(marker) + " ]; then printf '" + carrierBoot + "\\n'; else touch " + word(marker) + "; printf '" + laterBoot + "\\n'; fi;;\n"
-			}
-			tool := bridgeTool(t, r, r.BaseDevice.DebugTarget, inventory, overrides)
-			proof, err := New(tool.tool, nil).ClosePreparationResource(context.Background(), r, resource)
-			if which == "gone" {
-				if err != nil || proof == "" {
-					t.Fatal(proof, err)
-				}
-			} else if err == nil || proof != "" {
-				t.Fatal("unconfirmed reboot retired source", proof, err)
-			}
-			commands := tool.commands(t)
-			if strings.Contains(commands, "kill -TERM") || strings.Contains(commands, "'rm'") {
-				t.Fatal("new boot granted old process ownership", commands)
+			if controls.Load() != 0 || strings.Contains(tool.commands(t), "kill -TERM") {
+				t.Fatal("changed process received stop")
 			}
 		})
 	}
@@ -450,4 +409,10 @@ func TestUiTestBridgeMaterialCannotDisappearBeforeItsSource(t *testing.T) {
 			}
 		})
 	}
+}
+
+func changedBridgeToken(r contracts.PreparationRecord) string {
+	value := bridgeArguments(r)
+	start := strings.LastIndex(value, "70 72 65 70 61 72 65 5f")
+	return value[:start] + strings.Replace(value[start:], "63", "64", 1)
 }

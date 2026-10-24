@@ -19,18 +19,18 @@ class DirectSession {
 // API26 capture and modern primitives. The NativeExecutor owns their one lane.
 export class DirectUiTest implements UiTestBackend {
   private cache: string;
-  private binding: string;
+  private preparationId: string;
   private session: DirectSession;
   private current?: () => void;
-  constructor(cache: string, binding: string, session?: DirectSession, current?: () => void) {
-    if (!cache || !/^[0-9a-f]{32}$/.test(binding)) { throw new Error('direct UiTest storage identity required'); }
-    this.cache = cache; this.binding = binding;
+  constructor(cache: string, preparationId: string, session?: DirectSession, current?: () => void) {
+    if (!cache || !/^prepare_[0-9a-f]{32}$/.test(preparationId)) { throw new Error('direct UiTest storage identity required'); }
+    this.cache = cache; this.preparationId = preparationId;
     this.session = session === undefined ? new DirectSession() : session;
     this.current = current;
   }
   accessibilityScope(): AccessibilityScope { return AccessibilityScope.AllWindows; }
   forObservation(current: () => void): DirectUiTest {
-    return new DirectUiTest(this.cache, this.binding, this.session, current);
+    return new DirectUiTest(this.cache, this.preparationId, this.session, current);
   }
   async invoke<T>(api: string, action: () => Promise<T>): Promise<T> {
     if (this.current) { this.current(); }
@@ -57,7 +57,7 @@ export class DirectUiTest implements UiTestBackend {
   }
   private async capture(extension: string, maximum: number, action: (path: string) => Promise<boolean>): Promise<ArrayBuffer> {
     if (this.current) { this.current(); }
-    const path = this.cache + '/vilox-' + this.binding + '-' + String(++this.session.sequence) + extension;
+    const path = this.cache + '/vilox-' + this.preparationId + '-' + String(++this.session.sequence) + extension;
     // This preparation's unique path is truncated before the SDK opens it;
     // an older, longer capture can never leave a readable trailing suffix.
     const created = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);

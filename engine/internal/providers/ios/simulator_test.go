@@ -313,7 +313,7 @@ func TestWrongPlatformResetRejectsBeforeAnyUninstallCommand(t *testing.T) {
 	p := New(simulatorTool(t, root), nil)
 	bundle := filepath.Join(t.TempDir(), "Demo.app")
 	writeBundle(t, bundle, "dev.vilox.demo", "iPhoneOS", 2, macho.CpuArm64)
-	receipt, err := p.Input(context.Background(), simDevice(), contracts.NativeCommand{Operation: "reset", Params: map[string]any{"mode": "reinstall", "app": "dev.vilox.demo", "artifact": archiveBundle(t, bundle)}})
+	receipt, err := p.ExecuteTool(context.Background(), simDevice(), contracts.NativeCommand{Operation: "reset", Params: map[string]any{"mode": "reinstall", "app": "dev.vilox.demo", "artifact": archiveBundle(t, bundle)}})
 	if err != nil || receipt.Outcome != "rejected_before_effect" {
 		t.Fatal(receipt, err)
 	}
@@ -326,20 +326,17 @@ func TestSimulatorRunnerClosureRequiresExactOwnerAndClosesOnlySelectedRunner(t *
 	p, record, _, root := prepFixture(t)
 	bundle := filepath.Join(root, "Devices", simulatorID, "data", "Containers", "Bundle", "Application", "installation", "ViloxAutomation-Runner.app")
 	executable := writeBundle(t, bundle, runnerBundleID, "iPhoneSimulator", 7, macho.CpuArm64)
-	digest, err := providers.ArtifactHash(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	record.Parameters = map[string]any{"runnerExecutableHash": digest}
-	record.BindingProof = map[string]any{"simulatorRunnerPID": "77", "simulatorRunnerStart": "Tue Oct 20 10:00:00 2026", "simulatorRunnerExecutable": executable, "simulatorRunnerHash": digest}
-	resource := contracts.ResourceClosure{ResourceID: "prepare:ios_simulator_process", Kind: "ios_simulator_process", OwnerID: "prepare", DeviceID: "device"}
-	record.Resources = []contracts.ResourceClosure{{Kind: "native_launcher", Status: "closed"}, resource}
+	record.Parameters = map[string]any{"runnerBundleId": runnerBundleID, "runnerExecutableName": "ViloxAutomation-Runner"}
+	resource := contracts.ResourceClosure{ResourceID: "prepare:ios_simulator_process", Kind: "ios_simulator_process", OwnerScope: "studio", OwnerID: "prepare", DeviceID: "device"}
+	record.Resources = []contracts.ResourceClosure{{ResourceID: "prepare:native_launcher", Kind: "native_launcher", OwnerScope: "studio", OwnerID: "prepare", DeviceID: "device", Status: "closed", ProofRef: "owned-launcher-exited"}, resource}
+	record.Steps = []contracts.PreparationStep{{StepID: "prepare:launch", Kind: "launch", State: "completed", ResourceIDs: []string{resource.ResourceID, "prepare:native_launcher"}}}
+
 	os.WriteFile(filepath.Join(root, "container.txt"), []byte(bundle+"\n"), 0600)
 	os.WriteFile(filepath.Join(root, "processes.txt"), []byte("PID\tStatus\tLabel\n77\t0\tUIKitApplication:dev.vilox.automation.xctrunner[fixture]\n"), 0600)
 	p.processTool = filepath.Join(root, "ps")
-	script := "#!/bin/sh\nprintf '%s\\n' '77 Tue Oct 20 10:00:00 2026 " + executable + "'\n"
+	script := "#!/bin/sh\nprintf '%s\\n' '77 " + executable + "'\n"
 	os.WriteFile(p.processTool, []byte(script), 0700)
-	record.BindingProof["simulatorRunnerStart"] = "different-process"
+	record.Parameters["runnerExecutableName"] = "OtherExecutable"
 	if _, err := p.ClosePreparationResource(context.Background(), record, resource); err == nil {
 		t.Fatal("different process birth accepted")
 	}
@@ -347,7 +344,7 @@ func TestSimulatorRunnerClosureRequiresExactOwnerAndClosesOnlySelectedRunner(t *
 	if strings.Contains(string(commands), "simctl terminate") {
 		t.Fatal("unconfirmed owner was terminated")
 	}
-	record.BindingProof["simulatorRunnerStart"] = "Tue Oct 20 10:00:00 2026"
+	record.Parameters["runnerExecutableName"] = "ViloxAutomation-Runner"
 	proof, err := p.ClosePreparationResource(context.Background(), record, resource)
 	if err != nil || !strings.HasPrefix(proof, "owned-ios-simulator-runner-closed:") {
 		t.Fatal(proof, err)

@@ -202,14 +202,14 @@ func (r *recorder) run(ctx context.Context, c providers.Command, input io.Reader
 		// exit alone is insufficient when a tool left a child behind.
 		command.ChildrenClosed = errors.Is(syscall.Kill(-cmd.Process.Pid, 0), syscall.ESRCH)
 	}
-	if waitErr != nil || ctx.Err() != nil || !command.OutputComplete || !command.ChildrenClosed {
+	if waitErr != nil || ctx.Err() != nil || !command.OutputComplete || !command.ChildrenClosed || c.RequireEmptyStderr && len(command.Stderr) != 0 {
 		command.ErrorCode = "APP_COMMAND_RESULT_UNCONFIRMED"
 	}
 	r.journal.Commands[index] = command
 	if err := r.save(); err != nil {
 		return nil, err
 	}
-	if waitErr != nil || ctx.Err() != nil || !command.OutputComplete || !command.ChildrenClosed {
+	if waitErr != nil || ctx.Err() != nil || !command.OutputComplete || !command.ChildrenClosed || c.RequireEmptyStderr && len(command.Stderr) != 0 {
 		failure := &providers.CommandError{ExitCode: command.ExitCode, ContextErr: ctx.Err(), Stdout: command.Stdout, Stderr: command.Stderr, OutputComplete: command.OutputComplete}
 		if status, ok := func() (syscall.WaitStatus, bool) {
 			if cmd.ProcessState == nil {

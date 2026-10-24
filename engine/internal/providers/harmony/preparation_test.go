@@ -54,7 +54,7 @@ func TestDiscoveryRefusesUnconfirmedHardware(t *testing.T) {
 
 func ownedPreparation() contracts.PreparationRecord {
 	return contracts.PreparationRecord{
-		PreparationID: "prepare_test", DeviceID: "device_test",
+		PreparationID: "prepare_cccccccccccccccccccccccccccccccc", DeviceID: "device_test",
 		BaseDevice:   contracts.Device{Platform: "harmony", PlatformIdentityRef: "harmony:" + testUDID, DebugTarget: "usb-key"},
 		BindingProof: map[string]any{"harmonyUDID": testUDID, "harmonyRunnerBundle": "dev.vilox.mobile"},
 		Steps:        []contracts.PreparationStep{{Kind: "install", State: "completed"}, {Kind: "install_test", State: "completed"}},
@@ -65,7 +65,7 @@ func TestNativeProcessClosureRequiresDeviceInstallAndPlatformProof(t *testing.T)
 	tool := fakeTool(t, "case \"$4\" in *\"'bm' 'get' '--udid'\"*) printf '"+testUDID+"\\n';; *\"'aa' 'force-stop' 'dev.vilox.mobile'\"*) printf 'force stop process successfully.\\n';; *\"'ps'\"*) printf ' PID NAME\\n 123 hdcd\\n';; *) exit 9;; esac\n")
 	p := New(tool, &providers.AgentRegistry{})
 	r := ownedPreparation()
-	if proof, err := p.closeOwnedNativeProcess(context.Background(), r); err != nil || proof != "owned-harmony-test-process-closed:prepare_test" {
+	if proof, err := p.closeOwnedNativeProcess(context.Background(), r); err != nil || proof != "owned-harmony-test-process-closed:prepare_cccccccccccccccccccccccccccccccc" {
 		t.Fatalf("closure: %q %v", proof, err)
 	}
 	r.Steps[0].State = "unknown"
@@ -148,7 +148,7 @@ func bridgeELFFixture(machine uint16) []byte {
 	binary.LittleEndian.PutUint16(raw[18:], machine)
 	binary.LittleEndian.PutUint32(raw[20:], 1)
 	binary.LittleEndian.PutUint16(raw[52:], 64)
-	return raw
+	return append(raw, append([]byte(contracts.NativeSourceHashes["harmony"]), 0)...)
 }
 func addBridgeFixture(t *testing.T, z *zip.Writer) {
 	t.Helper()

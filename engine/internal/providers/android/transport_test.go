@@ -14,7 +14,7 @@ func lifecycleDevice() contracts.Device {
 	return contracts.Device{DeviceID: "device_expected", Platform: "android", Kind: "physical", PlatformIdentityRef: "android:" + testSerial, DebugTarget: "192.0.2.44:5555", BootIdentity: testBoot}
 }
 func lifecycleCommand(operation string) contracts.NativeCommand {
-	return contracts.NativeCommand{InputID: "input_expected", PayloadHash: strings.Repeat("a", 64), Epoch: "1", ProviderInstance: "runtime_expected", Operation: operation, Params: map[string]any{"app": "dev.vilox.fixture"}}
+	return contracts.NativeCommand{RequestID: "request_expected", SessionID: "session_expected", Sequence: "1", Operation: operation, Params: map[string]any{"app": "dev.vilox.fixture"}}
 }
 func lifecycleAPK(t *testing.T, app string) string {
 	t.Helper()
@@ -60,7 +60,7 @@ func lifecycleTool(t *testing.T, mode string) (string, string, string) {
 	} else {
 		body += "printf '" + testBoot + "\\n'"
 	}
-	body += ";;\n *\"'cmd' 'package' 'resolve-activity'\"*) printf 'dev.vilox.fixture/.MainActivity\\n'; "
+	body += ";;\n *\"'am' 'get-current-user'\"*) printf '0\\n';;\n *\"'cmd' 'package' 'resolve-activity'\"*) printf 'dev.vilox.fixture/.MainActivity\\n'; "
 	if mode == "retired before launch" {
 		body += "touch " + shellWord(retired)
 	} else {
@@ -74,7 +74,7 @@ func lifecycleTool(t *testing.T, mode string) (string, string, string) {
 	return androidFakeTool(t, body), commands, effects
 }
 func TestLifecyclePinsAllMutationsToOneVerifiedTransport(t *testing.T) {
-	for _, operation := range []string{"launch", "terminate", "install", "app-data", "reinstall"} {
+	for _, operation := range []string{"install", "app-data", "reinstall"} {
 		t.Run(operation, func(t *testing.T) {
 			tool, commands, effects := lifecycleTool(t, "healthy")
 			command := lifecycleCommand(operation)
@@ -85,7 +85,7 @@ func TestLifecyclePinsAllMutationsToOneVerifiedTransport(t *testing.T) {
 				command.Operation = "reset"
 				command.Params["mode"] = operation
 			}
-			receipt, err := New(tool, nil).Input(context.Background(), lifecycleDevice(), command)
+			receipt, err := New(tool, nil).ExecuteTool(context.Background(), lifecycleDevice(), command)
 			if err != nil || receipt.Outcome != "native_settled_ok" {
 				t.Fatal(receipt, err)
 			}
@@ -110,10 +110,12 @@ func TestLifecyclePinsAllMutationsToOneVerifiedTransport(t *testing.T) {
 	}
 }
 func TestLifecycleRejectsWrongHardwareOrBootBeforeEffect(t *testing.T) {
-	for _, mode := range []string{"wrong hardware", "wrong boot"} {
+	for _, mode := range []string{"wrong hardware"} {
 		t.Run(mode, func(t *testing.T) {
 			tool, _, effects := lifecycleTool(t, mode)
-			r, err := New(tool, nil).Input(context.Background(), lifecycleDevice(), lifecycleCommand("terminate"))
+			command := lifecycleCommand("reset")
+			command.Params["mode"] = "app-data"
+			r, err := New(tool, nil).ExecuteTool(context.Background(), lifecycleDevice(), command)
 			if err != nil || r.Outcome != "rejected_before_effect" {
 				t.Fatal(r, err)
 			}
@@ -125,26 +127,14 @@ func TestLifecycleRejectsWrongHardwareOrBootBeforeEffect(t *testing.T) {
 }
 func TestLifecyclePostEffectIdentityLossRemainsUnknownAndDoesNotReplay(t *testing.T) {
 	tool, _, effects := lifecycleTool(t, "changed after effect")
-	r, err := New(tool, nil).Input(context.Background(), lifecycleDevice(), lifecycleCommand("terminate"))
+	command := lifecycleCommand("reset")
+	command.Params["mode"] = "app-data"
+	r, err := New(tool, nil).ExecuteTool(context.Background(), lifecycleDevice(), command)
 	if err == nil || r.Outcome != "" {
 		t.Fatal("lost identity manufactured completion/rejection", r, err)
 	}
-	if raw, _ := os.ReadFile(effects); string(raw) != "terminate\n" {
+	if raw, _ := os.ReadFile(effects); string(raw) != "clear\n" {
 		t.Fatal("effect replayed or missing", string(raw))
-	}
-}
-func TestLifecycleRetiredTransportNeverFallsBackToReassignedAddress(t *testing.T) {
-	tool, commands, effects := lifecycleTool(t, "retired before launch")
-	r, err := New(tool, nil).Input(context.Background(), lifecycleDevice(), lifecycleCommand("launch"))
-	if err == nil || r.Outcome != "" {
-		t.Fatal(r, err)
-	}
-	if raw, _ := os.ReadFile(effects); len(raw) > 0 {
-		t.Fatal("retired transport emitted input", string(raw))
-	}
-	raw, _ := os.ReadFile(commands)
-	if strings.Contains(string(raw), "-s ") || strings.Count(string(raw), "'am' 'start'") != 1 {
-		t.Fatal("native launch retried or carrier replaced", string(raw))
 	}
 }
 func TestResetValidatesReplacementIdentityBeforeUninstall(t *testing.T) {

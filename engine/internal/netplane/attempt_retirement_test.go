@@ -3,6 +3,7 @@ package netplane
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
 	"errors"
 	"net"
 	"testing"
@@ -101,13 +102,13 @@ func TestAttemptEndpointReclaimRequiresExactProducerAndInputProofs(t *testing.T)
 			case "device":
 				bad.DeviceID = "other-device"
 			case "generation":
-				bad.Epoch = "next-generation"
+				bad.HoldID = "next-hold"
 			case "app":
 				bad.Payload = map[string]any{"app": "other-app"}
 			case "unknown":
 				bad.Settlement = "unknown_in_flight"
 			case "receipt":
-				bad.Receipt.InputID = "other-input"
+				bad.Execution.RequestID = "other-input"
 			}
 			if err := n.DB.Put(ctx, "input", "retire", "w", bad); err != nil {
 				t.Fatal(err)
@@ -171,8 +172,8 @@ func TestAttemptEndpointRestartPreservesReservationAndUnresolvedClosure(t *testi
 	}
 }
 
-func TestAttemptEndpointFencedRetirementRequiresOriginalHolderOnCurrentExecutor(t *testing.T) {
-	for _, changed := range []string{"", "tool-receipt", "holder", "generation", "executor", "journal", "fence", "active-input"} {
+func TestAttemptEndpointRetirementUsesActualCompletionAndCurrentRunHolder(t *testing.T) {
+	for _, changed := range []string{"", "tool-receipt", "holder", "hold-id", "session-reply", "interrupted", "active-input", "released"} {
 		t.Run(changed, func(t *testing.T) {
 			n := setupNet(t)
 			s := openMock(t, n, "manual")
@@ -189,45 +190,43 @@ func TestAttemptEndpointFencedRetirementRequiresOriginalHolderOnCurrentExecutor(
 				t.Fatal(err)
 			}
 			var input contracts.NativeInput
+			var d contracts.Device
+			var h contracts.Hold
 			if _, err := n.DB.Get(ctx, "input", "retire", &input); err != nil {
 				t.Fatal(err)
 			}
-			input.Epoch, input.Receipt.Epoch = "2", "2"
-			input.CertaintyMode = "device_journal"
-			input.JournalInstanceID, input.Receipt.JournalInstanceID = "journal", "journal"
-			d := contracts.Device{DeviceID: s.DeviceID, HoldID: "original-hold", Epoch: "2", ProviderInstance: input.ProviderInstance, JournalInstanceID: "journal", Fenced: true}
-			h := contracts.Hold{HoldID: d.HoldID, WorkspaceID: "w", DeviceID: d.DeviceID, OwnerKind: "run", OwnerID: "run", Epoch: "1", State: "needs_attention"}
+			if _, err := n.DB.Get(ctx, "device", s.DeviceID, &d); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := n.DB.Get(ctx, "hold", d.HoldID, &h); err != nil {
+				t.Fatal(err)
+			}
 			switch changed {
 			case "tool-receipt":
-				input.CertaintyMode, input.JournalInstanceID, input.Receipt.JournalInstanceID = "verified_tool_receipt", "", ""
+				input.CertaintyMode = "verified_tool_receipt"
+				input.Receipt = contracts.Receipt{InputID: input.InputID, SessionID: input.SessionID, PayloadHash: input.PayloadHash, Outcome: "native_settled_ok", Source: "verified_tool_receipt"}
 			case "holder":
 				h.OwnerID = "replacement-run"
-			case "generation":
-				h.Epoch = "replacement-generation"
-			case "executor":
-				d.ProviderInstance = "replacement-executor"
-			case "journal":
-				d.JournalInstanceID = "replacement-journal"
-			case "fence":
-				d.Fenced = false
+			case "hold-id":
+				input.HoldID = "replacement-hold"
+			case "session-reply":
+				input.Execution.SessionID = "other-session"
+			case "interrupted":
+				input.Execution.Status = "interrupted"
 			case "active-input":
-				d.ActiveInputID = "in-flight"
+				d.ActiveInputID = "new-input"
+			case "released":
+				h.State = "released"
 			}
-			for _, row := range []struct {
-				kind, id, workspace string
-				value               any
-			}{{"input", input.InputID, "w", input}, {"device", d.DeviceID, "", d}, {"hold", h.HoldID, "w", h}} {
-				if err := n.DB.Put(ctx, row.kind, row.id, row.workspace, row.value); err != nil {
+			for _, row := range []store.Doc{{Kind: "input", ID: input.InputID, Workspace: "w", Value: input}, {Kind: "device", ID: d.DeviceID, Value: d}, {Kind: "hold", ID: h.HoldID, Workspace: "w", Value: h}} {
+				if err := n.DB.Put(ctx, row.Kind, row.ID, row.Workspace, row.Value); err != nil {
 					t.Fatal(err)
 				}
 			}
 			err := n.ReclaimRunEndpoints(ctx, "w", "run", s.DeviceID, "retire")
 			valid := changed == "" || changed == "tool-receipt"
-			if valid && err != nil {
-				t.Fatal(err)
-			}
-			if !valid && err == nil {
-				t.Fatal("replacement/in-flight owner reclaimed original endpoint")
+			if (err == nil) != valid {
+				t.Fatal("wrong retirement decision", changed, err)
 			}
 		})
 	}

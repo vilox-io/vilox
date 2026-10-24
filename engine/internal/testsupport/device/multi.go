@@ -110,26 +110,48 @@ func (m *Multi) ObserveCandidate(ctx context.Context, d contracts.Device) (contr
 	}
 	return p.ObserveCandidate(ctx, d)
 }
-func (m *Multi) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
-	p, e := m.p(d)
-	if e != nil {
-		return contracts.Receipt{}, e
+func (m *Multi) Execute(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+	p, err := m.p(d)
+	if err != nil {
+		return contracts.NativeExecutionReply{}, err
 	}
-	return p.Input(ctx, d, c)
+	return p.Execute(ctx, d, c)
 }
-func (m *Multi) Fence(ctx context.Context, d contracts.Device, epoch string) (contracts.JournalProof, error) {
-	p, e := m.p(d)
-	if e != nil {
-		return contracts.JournalProof{}, e
+
+func (m *Multi) ExecuteTool(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+	p, err := m.p(d)
+	if err != nil {
+		return contracts.Receipt{}, err
 	}
-	return p.Fence(ctx, d, epoch)
+	return p.ExecuteTool(ctx, d, c)
 }
-func (m *Multi) Journal(ctx context.Context, d contracts.Device) (contracts.JournalProof, error) {
-	p, e := m.p(d)
-	if e != nil {
-		return contracts.JournalProof{}, e
+func (m *Multi) SessionStatus(ctx context.Context, d contracts.Device) (contracts.NativeExecutionStatus, error) {
+	p, err := m.p(d)
+	if err != nil {
+		return contracts.NativeExecutionStatus{}, err
 	}
-	return p.Journal(ctx, d)
+	return p.SessionStatus(ctx, d)
+}
+func (m *Multi) StopSession(ctx context.Context, d contracts.Device) (contracts.NativeSessionStopResult, error) {
+	p, err := m.p(d)
+	if err != nil {
+		return contracts.NativeSessionStopResult{}, err
+	}
+	return p.StopSession(ctx, d)
+}
+func (m *Multi) OpenSession(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
+	p, err := m.p(d)
+	if err != nil {
+		return contracts.NativeHello{}, err
+	}
+	return p.OpenSession(ctx, d)
+}
+func (m *Multi) Reattach(ctx context.Context, d contracts.Device, r contracts.PreparationRecord) (contracts.Device, error) {
+	p, err := m.p(d)
+	if err != nil {
+		return d, err
+	}
+	return p.Reattach(ctx, d, r)
 }
 func (m *Multi) Reset(ctx context.Context, d contracts.Device, request providers.ResetRequest) (string, error) {
 	p, e := m.p(d)

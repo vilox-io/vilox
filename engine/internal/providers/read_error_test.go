@@ -16,38 +16,47 @@ import (
 )
 
 func TestNativeObservationErrorProtocol(t *testing.T) {
-	for _, code := range []string{
-		"NATIVE_OBSERVATION_BUSY", "NATIVE_OBSERVATION_EPOCH_UNAVAILABLE", "NATIVE_OBSERVATION_CAPTURE_FAILED",
-		"NATIVE_OBSERVATION_CAPTURE_CHANGED",
-		"NATIVE_OBSERVATION_CAPTURE_SHAPE_INVALID", "NATIVE_OBSERVATION_GEOMETRY_INVALID", "NATIVE_OBSERVATION_NODE_INVALID",
-		"NATIVE_OBSERVATION_HIERARCHY_INVALID", "NATIVE_OBSERVATION_ENCODING_FAILED",
-	} {
-		t.Run(code, func(t *testing.T) {
-			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
-				if r.URL.Path != "/v1/observe" || r.Method != http.MethodPost {
-					t.Error("wrong dispatch", r.URL.Path)
+	for _, method := range []string{"observe", "candidate", "app-context"} {
+		for _, code := range []string{
+			"NATIVE_OBSERVATION_BUSY", "NATIVE_OBSERVATION_SESSION_CHANGED", "NATIVE_OBSERVATION_SESSION_STOPPING", "NATIVE_OBSERVATION_REQUEST_INVALID", "NATIVE_OBSERVATION_CAPTURE_FAILED",
+			"NATIVE_OBSERVATION_CAPTURE_CHANGED",
+			"NATIVE_OBSERVATION_CAPTURE_SHAPE_INVALID", "NATIVE_OBSERVATION_GEOMETRY_INVALID", "NATIVE_OBSERVATION_NODE_INVALID",
+			"NATIVE_OBSERVATION_HIERARCHY_INVALID", "NATIVE_OBSERVATION_ENCODING_FAILED",
+		} {
+			t.Run(method+"/"+code, func(t *testing.T) {
+				var calls atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					if r.URL.Path != "/v2/"+method || r.Method != http.MethodPost {
+						t.Error("wrong dispatch", r.URL.Path)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					status := http.StatusInternalServerError
+					switch code {
+					case "NATIVE_OBSERVATION_BUSY", "NATIVE_OBSERVATION_SESSION_CHANGED", "NATIVE_OBSERVATION_SESSION_STOPPING", "NATIVE_OBSERVATION_CAPTURE_CHANGED":
+						status = http.StatusConflict
+					case "NATIVE_OBSERVATION_REQUEST_INVALID":
+						status = http.StatusBadRequest
+					}
+					w.WriteHeader(status)
+					_ = json.NewEncoder(w).Encode(contracts.NativeReadError{Method: method, Code: code})
+				}))
+				defer server.Close()
+				a, err := NewAgent(server.URL)
+				if err != nil {
+					t.Fatal(err)
 				}
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_ = json.NewEncoder(w).Encode(contracts.NativeReadError{Method: "observe", Code: code})
-			}))
-			defer server.Close()
-			a, err := NewAgent(server.URL)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer a.Close(context.Background())
-			var result RawObservation
-			err = a.Call(context.Background(), "observe", map[string]any{"epoch": "7", "controllerBinding": "test-owner"}, &result)
-			if err == nil || err.Error() != code || NativeReadFailureCode(err) != code || calls.Load() != 1 {
-				t.Fatal("controlled code not delivered exactly once", err, calls.Load())
-			}
-			if NativeReadFailureCode(fmt.Errorf("internal wrapper: %w", err)) != code {
-				t.Fatal("typed code lost through internal wrapper")
-			}
-		})
+				defer a.Close(context.Background())
+				var result RawObservation
+				err = a.Call(context.Background(), method, map[string]any{"sessionId": "session"}, &result)
+				if err == nil || err.Error() != code || NativeReadFailureCode(err) != code || calls.Load() != 1 {
+					t.Fatal("controlled code not delivered exactly once", err, calls.Load())
+				}
+				if NativeReadFailureCode(fmt.Errorf("internal wrapper: %w", err)) != code {
+					t.Fatal("typed code lost through internal wrapper")
+				}
+			})
+		}
 	}
 }
 
@@ -158,21 +167,24 @@ func TestNativeObservationTransportAndDecodeRemainDistinct(t *testing.T) {
 	}
 }
 
-func TestNativeReadProtocolDoesNotAlterInputResponses(t *testing.T) {
+func TestNativeReadProtocolDoesNotAlterExecutionResponses(t *testing.T) {
 	for _, status := range []int{200, 500} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
-			_, _ = io.WriteString(w, `{"inputId":"original","outcome":"unknown"}`)
+			_, _ = io.WriteString(w, `{"requestId":"original","sessionId":"session","status":"interrupted"}`)
 		}))
 		a, _ := NewAgent(server.URL)
 		var receipt map[string]any
-		err := a.Call(context.Background(), "input", map[string]any{"original": true}, &receipt)
-		if status == 200 && (err != nil || receipt["inputId"] != "original" || receipt["outcome"] != "unknown") {
+		err := a.Call(context.Background(), "execute", map[string]any{"original": true}, &receipt)
+		if status == 200 && (err != nil || receipt["requestId"] != "original" || receipt["status"] != "interrupted") {
 			t.Fatal(receipt, err)
 		}
-		if status == 500 && (err == nil || NativeReadFailureCode(err) != "" || err.Error() != "native input: status 500") {
-			t.Fatal("input failure semantics changed", err)
+		if status == 500 {
+			var protocol *ProtocolError
+			if !errors.As(err, &protocol) || protocol.Code != "NATIVE_HTTP_RESPONSE_INVALID" || NativeReadFailureCode(err) != "" {
+				t.Fatal("execution protocol failure was mistaken for a read or connection failure", err)
+			}
 		}
 		a.Close(context.Background())
 		server.Close()

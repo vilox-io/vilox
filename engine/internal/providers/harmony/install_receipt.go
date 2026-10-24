@@ -21,6 +21,10 @@ var installInfoPrefix = regexp.MustCompile(`^\[Info\]App install path:([^\x00-\x
 // https://github.com/openharmony/docs/blob/master/zh-cn/application-dev/tools/bm-tool.md#9568263-无法降级安装
 const installDowngradeRefusal = "error: failed to install bundle. code:9568263 error: install version downgrade."
 
+// BMS refuses this update when the installed and proposed signatures differ.
+// https://github.com/openharmony/docs/blob/master/zh-cn/application-dev/tools/bm-tool.md#9568332-签名不一致导致安装失败
+const installSignatureRefusal = "error: failed to install bundle. code:9568332 error: install sign info inconsistent."
+
 // Keep the original bounded command capture when preparation cannot complete.
 // Bytes stay lossless across JSON persistence; diagnostics do not establish an
 // installation outcome or authorize closing its resource.
@@ -79,10 +83,19 @@ func installFailure(stdout, stderr []byte, app, artifact string) *providers.AppT
 		return nil
 	}
 	message, completed, ok := installMessage(stdout, artifact)
-	if !ok || !completed || message != installDowngradeRefusal {
+	if !ok || !completed {
 		return nil
 	}
-	return &providers.AppTerminalError{Code: "HARMONY_INSTALL_FAILED", Proof: "hdc-install-failed:" + app + ":bms:9568263:" + digest.Hash(stdout), Stdout: append([]byte(nil), stdout...), Stderr: append([]byte(nil), stderr...)}
+	var code string
+	switch message {
+	case installDowngradeRefusal:
+		code = "9568263"
+	case installSignatureRefusal:
+		code = "9568332"
+	default:
+		return nil
+	}
+	return &providers.AppTerminalError{Code: "HARMONY_INSTALL_FAILED", Proof: "hdc-install-failed:" + app + ":bms:" + code + ":" + digest.Hash(stdout), Stdout: append([]byte(nil), stdout...), Stderr: append([]byte(nil), stderr...)}
 }
 
 func installResult(output []byte, err error, app, artifact string) error {

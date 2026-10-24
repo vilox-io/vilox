@@ -27,7 +27,7 @@ func (o *Orchestrator) retireNetworkClients(ctx context.Context, r contracts.Run
 	}
 	first := delivered[0]
 	for _, e := range delivered {
-		if e.AppID == "" || e.AppID != first.AppID || e.DefinitionHash != first.DefinitionHash || e.ClientGeneration != hold.Epoch || e.State != "closed" {
+		if e.AppID == "" || e.AppID != first.AppID || e.DefinitionHash != first.DefinitionHash || e.ClientGeneration != hold.HoldID || e.State != "closed" {
 			return errors.New("NETWORK_CLIENT_OWNER_UNCONFIRMED")
 		}
 	}
@@ -65,6 +65,14 @@ func (o *Orchestrator) retireNetworkClients(ctx context.Context, r contracts.Run
 			}
 		}
 	}
+	current, err := o.Authority.Device(ctx, device)
+	if err != nil {
+		return finish(err)
+	}
+	if current.HoldID != hold.HoldID || current.Fenced || current.ActiveInputID != "" {
+		return finish(errors.New("NETWORK_CLIENT_SESSION_NOT_READY"))
+	}
+
 	inputs, err := o.Authority.Inputs(ctx, r.RunID)
 	if err != nil {
 		return finish(err)
@@ -74,15 +82,12 @@ func (o *Orchestrator) retireNetworkClients(ctx context.Context, r contracts.Run
 		if input.DeviceID != device {
 			continue
 		}
-		if input.Settlement == "unknown_in_flight" || input.Settlement == "unknown_maybe_dispatched" {
-			return finish(errors.New("NETWORK_CLIENT_INPUT_UNCERTAIN"))
-		}
 		if input.Settlement != "not_sent" && input.Settlement != "rejected_before_effect" && input.CreatedAt > latest.CreatedAt {
 			latest = input
 		}
 	}
 	candidate := ""
-	if payload, ok := latest.Payload.(map[string]any); ok && latest.Settlement == "settled_ok" && latest.Epoch == hold.Epoch && payload["app"] == first.AppID && (latest.Operation == "terminate" || latest.Operation == "reset" && payload["mode"] == "reinstall") {
+	if payload, ok := latest.Payload.(map[string]any); ok && latest.Settlement == "settled_ok" && latest.HoldID == hold.HoldID && latest.SessionID == current.SessionID && payload["app"] == first.AppID && latest.Operation == "terminate" {
 		candidate = latest.InputID
 	}
 	if candidate == "" {

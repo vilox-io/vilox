@@ -84,13 +84,18 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 		return r, e
 	}
 	r.Parameters["runnerExecutableHash"] = runnerHash
-	if !simulator {
-		executable, e := p.physicalRunnerExecutable(ctx, artifact, entries, runnerHash)
-		if e != nil {
-			return r, e
-		}
-		r.Parameters["runnerExecutableName"] = executable
+	executable, e := p.runnerProductExecutable(ctx, artifact, entries, runnerHash)
+	if e != nil {
+		return r, e
 	}
+	r.Parameters["runnerBundleId"] = runnerBundleID
+	r.Parameters["runnerExecutableName"] = executable
+	if !simulator {
+		if err := p.requirePhysicalRunnerAbsent(ctx, r); err != nil {
+			return r, err
+		}
+	}
+
 	destination := "platform=iOS,id=" + identity
 	if simulator {
 		destination = "platform=iOS Simulator,id=" + identity
@@ -209,7 +214,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e := os.MkdirAll(dir, 0700); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		bootstrap := providers.NewBootstrap(r.DeviceID, endpoint.Hostname(), port, providers.AllowedApps(r))
+		bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, endpoint.Hostname(), port, providers.AllowedApps(r))
 		testRun, e := readTestRun(ctx, snapshot)
 		if e != nil {
 			return providers.PreparationResult{}, e
@@ -237,7 +242,7 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 		if e = os.Chmod(xmlFile, 0600); e != nil {
 			return providers.PreparationResult{}, e
 		}
-		return providers.PreparationResult{Binding: map[string]any{"controllerBinding": bootstrap.ControllerBinding, "endpoint": endpointText}, Resources: providers.FinishedResources(r, index, "scoped-xctestrun:"+r.PreparationID, true)}, nil
+		return providers.PreparationResult{Binding: map[string]any{"endpoint": endpointText}, Resources: providers.FinishedResources(r, index, "scoped-xctestrun:"+r.PreparationID, true)}, nil
 	case "launch":
 		if simulator {
 			_, scheduled, e := p.runnerState(ctx, r.BaseDevice)
@@ -245,29 +250,18 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "not-dispatched", false)}, errors.New("IOS_SIMULATOR_RUNNER_ALREADY_PRESENT")
 			}
 		}
+		if !simulator {
+			if err := p.requirePhysicalRunnerAbsent(ctx, r); err != nil {
+				return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "not-dispatched", false)}, err
+			}
+		}
+
 		if e := p.Registry.Processes.Start(providers.ProcessKey(r), p.xcodeTool, []string{"test-without-building", "-xctestrun", filepath.Join(dir, "run.xctestrun"), "-destination", providers.Parameter(r, "destination"), "-only-testing:ViloxAutomation/ViloxAutomationTests/testRunNativeServer", "-parallel-testing-enabled", "NO", "-resultBundlePath", filepath.Join(dir, "result.xcresult")}); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-xcodebuild:"+r.PreparationID, true)}, nil
 	case "native_connect":
-		result, e := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"), providers.BindingString(r, "controllerBinding"))
-		if e != nil {
-			return result, e
-		}
-		result.Device.Capabilities["boot.identity"] = contracts.Capability{Operation: "boot.identity", Status: "unsupported", Basis: "no independently verified iOS runtime boot incarnation proof", CertaintyMode: "verified_tool_receipt", ProtocolVersion: contracts.ProtocolVersion}
-		var proof map[string]any
-		if simulator {
-			proof, e = p.runnerProof(ctx, r)
-		} else {
-			proof, e = p.physicalRunnerProof(ctx, r)
-		}
-		if e != nil {
-			return result, e
-		}
-		for key, value := range proof {
-			result.Binding[key] = value
-		}
-		return result, nil
+		return p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"))
 	default:
 		return providers.PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
 	}

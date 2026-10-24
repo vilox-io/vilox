@@ -283,7 +283,7 @@ func TestScreenTextOpRejectsCancelledInvalidAndUnverifiedCaptures(t *testing.T) 
 			if provider.reads.Load() != wantReads {
 				t.Fatal("rejected operation captured or retried unexpectedly", provider.reads.Load(), wantReads)
 			}
-			if condition == "unsupported-revision" && !strings.Contains(err.Error(), "UNSUPPORTED") || condition == "unstable-peer" && err.Error() != "OBSERVATION_NATIVE_VALIDATION_FAILED" || condition == "unsettled-capture" && err.Error() != "AGENT_OBSERVATION_UNVERIFIED" || condition == "run-cancelled" && err.Error() != "ATTEMPT_CANCELLED" || condition == "caller-cancelled" && !errors.Is(err, context.Canceled) {
+			if condition == "unsupported-revision" && !strings.Contains(err.Error(), "UNSUPPORTED") || condition == "unstable-peer" && err.Error() != "OBSERVATION_NATIVE_VALIDATION_FAILED" || condition == "unsettled-capture" && err.Error() != "STALE_OBSERVATION" || condition == "run-cancelled" && err.Error() != "ATTEMPT_CANCELLED" || condition == "caller-cancelled" && !errors.Is(err, context.Canceled) {
 				t.Fatal("operation did not fail at the intended boundary", err)
 			}
 			if condition == "unstable-peer" {

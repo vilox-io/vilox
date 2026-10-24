@@ -37,8 +37,8 @@ test("DOM writes use one Engine admission with capture and native observation id
   await page.getByTestId("web-name").fill("Vilox");
   assert.deepEqual(f.inputs, [{ operation: "web.fill", params: { contextId: "context-1", captureId: "capture", selector: { steps: [{ kind: "testId", value: "web-name" }] }, observationId: "obs", text: "Vilox" } }]);
   assert.deepEqual(f.calls.map(call => call.operation), ["web.bind", "web.inspect"]);
-  f.fail(new Error("INPUT_UNCERTAIN"));
-  await assert.rejects(page.getByTestId("web-submit").click(), /INPUT_UNCERTAIN/);
+  f.fail(new Error("NATIVE_EXECUTION_INTERRUPTED"));
+  await assert.rejects(page.getByTestId("web-submit").click(), /NATIVE_EXECUTION_INTERRUPTED/);
   assert.equal(f.inputs.length, 2, "an uncertain command is not retried");
 });
 
@@ -82,9 +82,9 @@ test("lost scroll receipts and cancellation cannot dispatch a later DOM activati
     f.set({ element: { visible: false } });
     f.onInput(() => {
       if (mode === "cancel") f.controller.abort();
-      else throw new Error("INPUT_UNCERTAIN");
+      else throw new Error("NATIVE_EXECUTION_INTERRUPTED");
     });
-    await assert.rejects(page.getByTestId("below-fold").fill("Vilox"), mode === "cancel" ? /WEB_WAIT_ABORTED/ : /INPUT_UNCERTAIN/);
+    await assert.rejects(page.getByTestId("below-fold").fill("Vilox"), mode === "cancel" ? /WEB_WAIT_ABORTED/ : /NATIVE_EXECUTION_INTERRUPTED/);
     assert.deepEqual(f.inputs.map(call => call.operation), ["web.scroll"]);
     assert.equal(f.calls.filter(call => call.operation === "web.inspect").length, 1);
   }

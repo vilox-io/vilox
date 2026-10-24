@@ -31,9 +31,9 @@ func (p *manualNativeProvider) Observe(ctx context.Context, d contracts.Device) 
 	c.KeyboardVisible = &v
 	return c, e
 }
-func (p *manualNativeProvider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *manualNativeProvider) Execute(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	p.inputs.Add(1)
-	return p.Provider.Input(ctx, d, c)
+	return p.Provider.Execute(ctx, d, c)
 }
 func TestManualNativeMethodsUseOneAuthorityAndPrincipalBoundary(t *testing.T) {
 	for _, kind := range []string{"desktop", "mcp", "program"} {

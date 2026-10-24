@@ -11,19 +11,19 @@ test.beforeEach(fresh);
 
 const control = (context: TestContext, id: string) => context.ui.locator({ id });
 
-test("输入、提交并读取结果", { requires: { echo: "ui", submitted: "ui" } }, async context => {
+test("输入、提交并读取结果", { recovery: { max: 1, baseline: "beforeEach" }, requires: { echo: "ui", submitted: "ui" } }, async context => {
   await control(context, "vilox-input").fill("Vilox");
   await expect(control(context, "vilox-echo"), "echo").toHaveText("Value: Vilox");
   await control(context, "vilox-submit").click();
   await expect(control(context, "vilox-submitted"), "submitted").toHaveText("Submitted: Vilox");
 });
 
-test("计数器可交互", { requires: { counter: "ui" } }, async context => {
+test("计数器可交互", { recovery: { max: 1, baseline: "beforeEach" }, requires: { counter: "ui" } }, async context => {
   await control(context, "vilox-counter").click();
   await expect(control(context, "vilox-counter"), "counter").toHaveText("Tap count: 1");
 });
 
-test("输入可替换和清空", { requires: { first: "ui", replacement: "ui", readback: "value", cleared: "ui" } }, async context => {
+test("输入可替换和清空", { recovery: { max: 1, baseline: "beforeEach" }, requires: { first: "ui", replacement: "ui", readback: "value", cleared: "ui" } }, async context => {
   const input = control(context, "vilox-input");
   await input.fill("Vilox first");
   await expect(control(context, "vilox-echo"), "first").toHaveText("Value: Vilox first");
@@ -34,7 +34,7 @@ test("输入可替换和清空", { requires: { first: "ui", replacement: "ui", r
   await expect(control(context, "vilox-echo"), "cleared").toHaveText("Value: ");
 });
 
-test("列表末项可滚动定位", { requires: { lastVisible: "ui", lastText: "ui" } }, async context => {
+test("列表末项可滚动定位", { recovery: { max: 1, baseline: "beforeEach" }, requires: { lastVisible: "ui", lastText: "ui" } }, async context => {
   const row = control(context, "vilox-row-11");
   await row.scrollIntoViewIfNeeded({ maxSwipes: 12 });
   await expect(row, "lastVisible").toBeVisible();
@@ -42,7 +42,7 @@ test("列表末项可滚动定位", { requires: { lastVisible: "ui", lastText: "
 });
 
 test("嵌套双列列表按作用域滚动且互不干扰", {
-  requires: { leftEnd: "ui", rightStart: "ui", rightEnd: "ui", leftStillEnd: "ui", leftStart: "ui", rightStillEnd: "ui" },
+  recovery: { max: 1, baseline: "beforeEach" }, requires: { leftEnd: "ui", rightStart: "ui", rightEnd: "ui", leftStillEnd: "ui", leftStart: "ui", rightStillEnd: "ui" },
   timeoutMs: 240000,
 }, async context => {
   await control(context, "vilox-open-lists").click();
@@ -61,7 +61,7 @@ test("嵌套双列列表按作用域滚动且互不干扰", {
   await expect(rightEnd, "rightStillEnd").toBeVisible();
 });
 
-test("弹窗确认后回读结果与底层页面状态", { requires: { confirm: "ui", result: "ui", counterUnchanged: "ui" } }, async context => {
+test("弹窗确认后回读结果与底层页面状态", { recovery: { max: 1, baseline: "beforeEach" }, requires: { confirm: "ui", result: "ui", counterUnchanged: "ui" } }, async context => {
   const opener = control(context, "vilox-open-dialog");
   await opener.scrollIntoViewIfNeeded({ timeoutMs: 20000 });
   await opener.click();
@@ -73,7 +73,7 @@ test("弹窗确认后回读结果与底层页面状态", { requires: { confirm: 
 });
 
 test("输入按键和 Locator 读取", {
-  requires: { text: "ui", readback: "value", enabled: "value", focused: "value", keyboard: "value", foreground: "value", geometry: "value", image: "value", cleared: "value" },
+  recovery: { max: 1, baseline: "beforeEach" }, requires: { text: "ui", readback: "value", enabled: "value", focused: "value", keyboard: "value", foreground: "value", geometry: "value", image: "value", cleared: "value" },
 }, async context => {
   const input = control(context, "vilox-input");
   await input.fill("ViloxX");
@@ -98,7 +98,7 @@ test("输入按键和 Locator 读取", {
   await expect(await input.inputValue(), "cleared").toEqual("");
 });
 
-test("鸿蒙键盘状态与收起", { platforms: ["harmony"], requires: { shown: "value", hidden: "value", foreground: "value", text: "ui" } }, async context => {
+test("鸿蒙键盘状态与收起", { platforms: ["harmony"], recovery: { max: 1, baseline: "beforeEach" }, requires: { shown: "value", hidden: "value", foreground: "value", text: "ui" } }, async context => {
   const input = control(context, "vilox-input");
   await input.fill("keyboard");
   if (!await context.ui.keyboardVisible()) await input.click();
@@ -116,7 +116,7 @@ test("鸿蒙键盘状态与收起", { platforms: ["harmony"], requires: { shown:
   await expect(input, "text").toHaveText("keyboard");
 });
 
-test("横向容器可往返定位", { requires: { end: "ui", start: "ui" } }, async context => {
+test("横向容器可往返定位", { recovery: { max: 1, baseline: "beforeEach" }, requires: { end: "ui", start: "ui" } }, async context => {
   await control(context, "vilox-open-lists").click();
   const pane = control(context, "vilox-horizontal");
   await pane.scrollIntoViewIfNeeded({ timeoutMs: 30000 });
@@ -128,7 +128,7 @@ test("横向容器可往返定位", { requires: { end: "ui", start: "ui" } }, as
   await expect(start, "start").toBeVisible();
 });
 
-test("拖动绑定源与目标元素", { requires: { drop: "ui" } }, async context => {
+test("拖动绑定源与目标元素", { recovery: { max: 1, baseline: "beforeEach" }, requires: { drop: "ui" } }, async context => {
   await control(context, "vilox-open-lists").click();
   const source = control(context, "vilox-drag-source");
   await source.scrollIntoViewIfNeeded({ container: control(context, "vilox-nested-page"), timeoutMs: 30000 });
@@ -139,7 +139,7 @@ test("拖动绑定源与目标元素", { requires: { drop: "ui" } }, async conte
 });
 
 for (const platform of ["android", "ios"]) test(`${platform} 双指缩放`, {
-  platforms: [platform], requires: { pinch: "ui" },
+  platforms: [platform], recovery: { max: 1, baseline: "beforeEach" }, requires: { pinch: "ui" },
 }, async context => {
   await control(context, "vilox-open-lists").click();
   const pad = control(context, "vilox-gesture-pad");
@@ -149,7 +149,7 @@ for (const platform of ["android", "ios"]) test(`${platform} 双指缩放`, {
 });
 
 test("勾选设置可重复执行且原生状态准确", {
-  requires: { count: "value", initial: "ui", checked: "ui", unchecked: "ui" },
+  recovery: { max: 1, baseline: "beforeEach" }, requires: { count: "value", initial: "ui", checked: "ui", unchecked: "ui" },
 }, async context => {
   const toggle = control(context, "vilox-toggle");
   await toggle.scrollIntoViewIfNeeded({ timeoutMs: 30000 });
@@ -161,7 +161,7 @@ test("勾选设置可重复执行且原生状态准确", {
   await expect(toggle, "unchecked").not.toBeChecked();
 });
 
-test("后台切回保留 App 状态", { requires: { restored: "ui" } }, async context => {
+test("后台切回保留 App 状态", { recovery: { max: 1, baseline: "beforeEach" }, requires: { restored: "ui" } }, async context => {
   await control(context, "vilox-counter").click();
   await context.app.background(1000);
   await expect(control(context, "vilox-counter"), "restored").toHaveText("Tap count: 1");
@@ -169,7 +169,7 @@ test("后台切回保留 App 状态", { requires: { restored: "ui" } }, async co
 
 test("输入保留占位文本同值、完整长值和追加语义", {
   platforms: ["android", "ios", "harmony"],
-  requires: { placeholder: "value", placeholderText: "ui", long: "value", appended: "value", cleared: "value" },
+  recovery: { max: 1, baseline: "beforeEach" }, requires: { placeholder: "value", placeholderText: "ui", long: "value", appended: "value", cleared: "value" },
 }, async context => {
   const input = control(context, "vilox-input");
   const placeholder = "Enter test text";

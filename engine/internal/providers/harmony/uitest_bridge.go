@@ -21,8 +21,7 @@ import (
 	"time"
 )
 
-var uiTestPreparationID = regexp.MustCompile(`^prepare_[A-Za-z0-9]+$`)
-var uiTestBinding = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var uiTestPreparationID = regexp.MustCompile(`^prepare_[0-9a-f]{32}$`)
 var uiTestHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func uiTestBridgeName(r contracts.PreparationRecord) (string, error) {
@@ -86,6 +85,9 @@ func uiTestBridgeArtifact(path, architecture string) ([]byte, error) {
 	if object.Class != elf.ELFCLASS64 || object.Type != elf.ET_DYN || architecture == "arm64" && object.Machine != elf.EM_AARCH64 || architecture == "x86_64" && object.Machine != elf.EM_X86_64 {
 		return nil, errors.New("HARMONY_UITEST_BRIDGE_ELF_ARCHITECTURE_MISMATCH")
 	}
+	if !bytes.Contains(raw, append([]byte(contracts.NativeSourceHashes["harmony"]), 0)) {
+		return nil, errors.New("HARMONY_UITEST_BRIDGE_SOURCE_MISMATCH")
+	}
 	return raw, nil
 }
 
@@ -119,7 +121,7 @@ func (p *Provider) installUiTestBridge(ctx context.Context, r contracts.Preparat
 		return providers.PreparationResult{}, err
 	}
 	remote := "/data/local/tmp/" + name
-	if _, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", providers.DebugTarget(r.BaseDevice), "file", "send", path, remote}}); err != nil {
+	if _, err = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", r.BaseDevice.DebugTarget, "file", "send", path, remote}}); err != nil {
 		return providers.PreparationResult{}, err
 	}
 	output, err := p.shell(ctx, r.BaseDevice, []string{"sha256sum", remote})
@@ -134,16 +136,16 @@ func (p *Provider) installUiTestBridge(ctx context.Context, r contracts.Preparat
 }
 
 type uiTestBridgeIdentity struct {
-	SourceHash        string `json:"sourceHash"`
-	ControllerBinding string `json:"controllerBinding"`
-	PID               int    `json:"pid"`
+	SourceHash    string `json:"sourceHash"`
+	PreparationID string `json:"preparationId"`
+	PID           int    `json:"pid"`
 }
 
 func uiTestBridgeRequest(ctx context.Context, r contracts.PreparationRecord, operation string, expectedPID int) (uiTestBridgeIdentity, error) {
 	port := providers.BindingInt(r, "harmonyUiTestForwardPort")
-	binding := providers.BindingString(r, "controllerBinding")
+	binding := r.PreparationID
 	source := providers.BindingString(r, "harmonyUiTestSourceHash")
-	if port < 1024 || port > 65535 || !uiTestBinding.MatchString(binding) || !uiTestHash.MatchString(source) {
+	if port < 1024 || port > 65535 || !uiTestPreparationID.MatchString(binding) || !uiTestHash.MatchString(source) {
 		return uiTestBridgeIdentity{}, errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
 	method := http.MethodGet
@@ -167,7 +169,7 @@ func uiTestBridgeRequest(ctx context.Context, r contracts.PreparationRecord, ope
 	defer response.Body.Close()
 	var value uiTestBridgeIdentity
 	bytes, err := io.ReadAll(io.LimitReader(response.Body, 4097))
-	if err != nil || len(bytes) > 4096 || response.StatusCode != http.StatusOK || json.Unmarshal(bytes, &value) != nil || value.SourceHash != source || value.ControllerBinding != binding || value.PID < 1 || expectedPID != 0 && value.PID != expectedPID {
+	if err != nil || len(bytes) > 4096 || response.StatusCode != http.StatusOK || json.Unmarshal(bytes, &value) != nil || value.SourceHash != source || value.PreparationID != binding || value.PID < 1 || expectedPID != 0 && value.PID != expectedPID {
 		return uiTestBridgeIdentity{}, errors.New("HARMONY_UITEST_BRIDGE_IDENTITY_UNCONFIRMED")
 	}
 	return value, nil
@@ -177,13 +179,13 @@ func (p *Provider) startUiTestBridge(ctx context.Context, r contracts.Preparatio
 	if err != nil {
 		return providers.PreparationResult{}, err
 	}
-	if !uiTestBinding.MatchString(providers.BindingString(r, "controllerBinding")) || !uiTestHash.MatchString(providers.BindingString(r, "harmonyUiTestSourceHash")) || !uiTestHash.MatchString(providers.BindingString(r, "harmonyUiTestArtifactHash")) {
+	if !uiTestPreparationID.MatchString(r.PreparationID) || !uiTestHash.MatchString(providers.BindingString(r, "harmonyUiTestSourceHash")) || !uiTestHash.MatchString(providers.BindingString(r, "harmonyUiTestArtifactHash")) {
 		return providers.PreparationResult{}, errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
 	if err = p.verifyPreparationIdentity(ctx, r); err != nil {
 		return providers.PreparationResult{}, err
 	}
-	if _, err = p.shell(ctx, r.BaseDevice, []string{"uitest", "start-daemon", "singleness", "--extension-name", name, providers.BindingString(r, "controllerBinding"), "37192"}); err != nil {
+	if _, err = p.shell(ctx, r.BaseDevice, []string{"uitest", "start-daemon", "singleness", "--extension-name", name, r.PreparationID, "37192"}); err != nil {
 		return providers.PreparationResult{}, err
 	}
 	ready, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -222,7 +224,7 @@ func (p *Provider) uiTestBridgeProcess(ctx context.Context, r contracts.Preparat
 	if err != nil {
 		return uiTestProcess{}, err
 	}
-	if !uiTestBinding.MatchString(providers.BindingString(r, "controllerBinding")) {
+	if !uiTestPreparationID.MatchString(r.PreparationID) {
 		return uiTestProcess{}, errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
 	processes, err := p.uiTestProcesses(ctx, carrier)
@@ -236,7 +238,7 @@ func (p *Provider) uiTestBridgeProcess(ctx context.Context, r contracts.Preparat
 			if arg != name {
 				continue
 			}
-			expected := []string{"start-daemon", "singleness", "--extension-name", name, providers.BindingString(r, "controllerBinding"), "37192"}
+			expected := []string{"start-daemon", "singleness", "--extension-name", name, r.PreparationID, "37192"}
 			if len(args) != len(expected)+1 || strings.Join(args[1:], "\x00") != strings.Join(expected, "\x00") {
 				return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
 			}
@@ -294,12 +296,12 @@ func (p *Provider) closeUiTestBridgeResource(ctx context.Context, r contracts.Pr
 	if resource.Kind == "harmony_uitest_forward" {
 		return p.ClosePreparationForward(ctx, r, providers.BindingInt(r, "harmonyUiTestForwardPort"), "tcp:37192")
 	}
-	return p.closeUiTestBridgeResourceOn(ctx, r, resource, r.BaseDevice, false)
+	return p.closeUiTestBridgeResourceOn(ctx, r, resource, r.BaseDevice)
 }
 
 // The selected carrier transports reads and exact owned effects; it never
 // changes the preparation's original forwarding or local producer ownership.
-func (p *Provider) closeUiTestBridgeResourceOn(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device, replacement bool) (string, error) {
+func (p *Provider) closeUiTestBridgeResourceOn(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (string, error) {
 	name, err := uiTestBridgeName(r)
 	if err != nil {
 		return "", err
@@ -307,18 +309,12 @@ func (p *Provider) closeUiTestBridgeResourceOn(ctx context.Context, r contracts.
 	if !uiTestHash.MatchString(providers.BindingString(r, "harmonyUiTestSourceHash")) || !uiTestHash.MatchString(providers.BindingString(r, "harmonyUiTestArtifactHash")) {
 		return "", errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
-	boot, err := p.uiTestBridgeCarrierBoot(ctx, r, carrier, replacement)
-	if err != nil {
+	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
 		return "", err
 	}
 	process, err := p.uiTestBridgeProcess(ctx, r, carrier)
 	if err != nil {
 		return "", err
-	}
-	// A different trusted kernel can prove that the recorded source is gone,
-	// but never grants ownership to stop a process from that new kernel.
-	if oldBoot := providers.BindingString(r, "harmonyBootIdentity"); oldBoot != "" && boot != oldBoot && process.PID != 0 {
-		return "", errors.New("HARMONY_UITEST_PROCESS_PRESENT_AFTER_BOOT")
 	}
 	switch resource.Kind {
 	case "harmony_uitest_process":
@@ -334,27 +330,23 @@ func (p *Provider) closeUiTestBridgeResourceOn(ctx context.Context, r contracts.
 					return "", errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
 				}
 			}
-			if replacement {
-				err = p.signalUiTestBridgeProcess(ctx, r, carrier, process, boot)
-			} else {
+			_, err = uiTestBridgeRequest(ctx, r, "hello", process.PID)
+			if err != nil {
+				if restore := p.restoreUiTestBridgeForward(ctx, r, carrier); restore != nil {
+					return "", restore
+				}
 				_, err = uiTestBridgeRequest(ctx, r, "hello", process.PID)
-				if err == nil {
-					var current uiTestProcess
-					current, err = p.uiTestBridgeProcess(ctx, r, carrier)
-					if err == nil && current != process {
-						err = errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
-					}
+			}
+			if err == nil {
+				current, currentErr := p.uiTestBridgeProcess(ctx, r, carrier)
+				if currentErr != nil {
+					err = currentErr
+				} else if current != process {
+					err = errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
 				}
-				if err == nil {
-					var currentBoot string
-					currentBoot, err = p.uiTestBridgeCarrierBoot(ctx, r, carrier, false)
-					if err == nil && currentBoot != boot {
-						err = errors.New("HARMONY_UITEST_CLOSURE_BOOT_CHANGED")
-					}
-				}
-				if err == nil {
-					_, err = uiTestBridgeRequest(ctx, r, "close", process.PID)
-				}
+			}
+			if err == nil {
+				_, err = uiTestBridgeRequest(ctx, r, "close", process.PID)
 			}
 			if err != nil {
 				return "", err
@@ -395,61 +387,37 @@ func (p *Provider) closeUiTestBridgeResourceOn(ctx context.Context, r contracts.
 	default:
 		return "", errors.New("HARMONY_UITEST_RESOURCE_KIND_INVALID")
 	}
-	currentBoot, err := p.uiTestBridgeCarrierBoot(ctx, r, carrier, replacement)
-	if err != nil {
+	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
 		return "", err
-	}
-	if currentBoot != boot {
-		return "", errors.New("HARMONY_UITEST_CLOSURE_BOOT_CHANGED")
 	}
 	return "owned-uitest-bridge-closed:" + resource.Kind + ":" + r.PreparationID, nil
 }
 
-func (p *Provider) uiTestBridgeCarrierBoot(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, replacement bool) (string, error) {
-	expected := providers.BindingString(r, "harmonyUDID")
-	if !hardwareUDID.MatchString(expected) || carrier.PlatformIdentityRef != "harmony:"+expected {
-		return "", errors.New("HARMONY_PREPARATION_HARDWARE_BINDING_REQUIRED")
+// Restore only the forward declared before this preparation started its
+// extension. A new carrier is still the same hardware and preparation owner;
+// it does not require a phone boot or grant permission to signal other daemons.
+func (p *Provider) restoreUiTestBridgeForward(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) error {
+	var owned bool
+	for _, resource := range r.Resources {
+		if resource.Kind != "harmony_uitest_forward" {
+			continue
+		}
+		if owned || resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || resource.Status != "pending" {
+			return errors.New("HARMONY_UITEST_FORWARD_OWNER_INVALID")
+		}
+		for _, step := range r.Steps {
+			if step.Kind != "uitest_forward" || step.State != "completed" {
+				continue
+			}
+			for _, id := range step.ResourceIDs {
+				if id == resource.ResourceID {
+					owned = true
+				}
+			}
+		}
 	}
-	if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
-		return "", err
+	if !owned {
+		return errors.New("HARMONY_UITEST_FORWARD_OWNER_INVALID")
 	}
-	if !replacement && providers.BindingString(r, "harmonyBootIdentity") == "" {
-		return "", nil
-	}
-	boot, err := p.Boot(ctx, carrier)
-	if err != nil || !bootUUID.MatchString(boot) {
-		return "", errors.New("HARMONY_UITEST_BOOT_UNCONFIRMED")
-	}
-	if replacement && boot != r.CandidateDevice.BootIdentity {
-		return "", errors.New("HARMONY_PREPARATION_CARRIER_BOOT_CHANGED_OR_UNCONFIRMED")
-	}
-	return boot, nil
-}
-
-// The original loopback forward can be unavailable on a replacement carrier.
-// Use one normal TERM for the exact source process, guarded on the device by
-// the same kernel, birth tick, complete NUL-safe argv and frozen ELF digest.
-// A lost launch response does not require inventing a PID in the record.
-func (p *Provider) signalUiTestBridgeProcess(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, process uiTestProcess, boot string) error {
-	name, err := uiTestBridgeName(r)
-	if err != nil {
-		return err
-	}
-	if !bootUUID.MatchString(boot) || process.PID < 1 || process.Start == "" || process.Arguments == "" {
-		return errors.New("HARMONY_UITEST_PROCESS_SIGNAL_IDENTITY_REQUIRED")
-	}
-	pid := strconv.Itoa(process.PID)
-	remote := "/data/local/tmp/" + name
-	script := "set -eu; " +
-		"[ \"$(cat /proc/sys/kernel/random/boot_id)\" = " + word(boot) + " ] || exit 31; " +
-		"value=$(cat /proc/" + pid + "/stat) || exit 32; value=${value##*) }; set -- $value; " +
-		"[ \"$#\" -ge 20 ] && [ \"${20}\" = " + word(process.Start) + " ] || exit 33; " +
-		"[ \"$(od -An -tx1 -v /proc/" + pid + "/cmdline | tr -d ' \\n\\r\\t')\" = " + word(process.Arguments) + " ] || exit 34; " +
-		"set -- $(sha256sum " + word(remote) + "); [ \"$#\" -eq 2 ] && [ \"$1\" = " + word(providers.BindingString(r, "harmonyUiTestArtifactHash")) + " ] && [ \"$2\" = " + word(remote) + " ] || exit 35; " +
-		"kill -TERM " + pid + "; printf signal-sent"
-	raw, err := p.shell(ctx, carrier, []string{"sh", "-c", script})
-	if err != nil || string(raw) != "signal-sent" {
-		return errors.New("HARMONY_UITEST_PROCESS_SIGNAL_UNCONFIRMED")
-	}
-	return nil
+	return p.restoreForwardMapping(ctx, carrier, providers.BindingInt(r, "harmonyUiTestForwardPort"), "tcp:37192")
 }

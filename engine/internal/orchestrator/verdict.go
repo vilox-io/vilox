@@ -29,7 +29,7 @@ func Verdict(a contracts.Attempt) contracts.Verdict {
 	}
 	unknown, critical, cleanup := false, false, false
 	for _, i := range a.Inputs {
-		if i.Settlement == "unknown_maybe_dispatched" || i.Settlement == "unknown_in_flight" {
+		if i.Settlement == "interrupted" || i.Settlement == "running" {
 			unknown = true
 		}
 	}
@@ -46,7 +46,7 @@ func Verdict(a contracts.Attempt) contracts.Verdict {
 		}
 	}
 	if unknown {
-		v.Flags = append(v.Flags, "input_uncertain")
+		v.Flags = append(v.Flags, "interrupted")
 	}
 	if a.Lifecycle == "cancelled" {
 		v.Flags = append(v.Flags, "cancelled")
@@ -95,16 +95,22 @@ func FoldRetry(attempts []contracts.Attempt, allowFlaky bool) contracts.Verdict 
 	}
 	last := attempts[len(attempts)-1].Verdict
 	if last.Headline == "pass" {
-		for _, a := range attempts[:len(attempts)-1] {
-			if a.Verdict.Headline == "fail" {
-				last.Headline = "flaky"
-				last.ExitCode = 4
-				if allowFlaky {
-					last.ExitCode = 0
-				}
-				last.Flags = append(last.Flags, "historical_failure_retained")
-				break
+		last.Flags = append([]string{}, last.Flags...)
+		historicalFailure, recovered := false, false
+		for _, attempt := range attempts[:len(attempts)-1] {
+			historicalFailure = historicalFailure || attempt.Verdict.Headline == "fail"
+			recovered = recovered || interruptedAttempt(attempt)
+		}
+		if historicalFailure {
+			last.Headline = "flaky"
+			last.ExitCode = 4
+			if allowFlaky {
+				last.ExitCode = 0
 			}
+			last.Flags = append(last.Flags, "historical_failure_retained")
+		}
+		if recovered {
+			last.Flags = append(last.Flags, "recovered_after_interruption")
 		}
 	}
 	return last

@@ -16,14 +16,14 @@ import (
 func TestWebViewForegroundRequiresOnePinnedNativeContextRead(t *testing.T) {
 	for _, transport := range []string{"http", "tls"} {
 		for _, scenario := range []string{
-			"foreground", "wrong-device", "wrong-controller", "wrong-provider", "wrong-journal", "wrong-epoch", "wrong-app", "unknown-app",
-			"missing-device", "missing-controller", "missing-provider", "missing-journal", "missing-epoch", "missing-app",
+			"foreground", "wrong-device", "wrong-session", "wrong-app", "unknown-app",
+			"missing-device", "missing-session", "missing-app",
 			"empty-app", "null-app", "non-string-app", "unknown-field", "bad-status", "invalid-json",
 		} {
 			t.Run(transport+"/"+scenario, func(t *testing.T) {
-				d := contracts.Device{DeviceID: "device", ControllerBinding: "controller", ProviderInstance: "provider", JournalInstanceID: "journal", Epoch: "7", ConnectionGeneration: "3"}
-				response := map[string]any{"deviceId": d.DeviceID, "controllerBinding": d.ControllerBinding, "providerInstance": d.ProviderInstance, "journalInstanceId": d.JournalInstanceID, "epoch": d.Epoch, "appContext": "dev.vilox.demo"}
-				fields := map[string]string{"device": "deviceId", "controller": "controllerBinding", "provider": "providerInstance", "journal": "journalInstanceId", "epoch": "epoch", "app": "appContext"}
+				d := contracts.Device{DeviceID: "device", PreparationID: "preparation", SessionID: "session", ConnectionGeneration: "3"}
+				response := map[string]any{"deviceId": d.DeviceID, "sessionId": d.SessionID, "appContext": "dev.vilox.demo"}
+				fields := map[string]string{"device": "deviceId", "session": "sessionId", "app": "appContext"}
 				if suffix, ok := strings.CutPrefix(scenario, "wrong-"); ok {
 					response[fields[suffix]] = "different"
 				}
@@ -48,14 +48,14 @@ func TestWebViewForegroundRequiresOnePinnedNativeContextRead(t *testing.T) {
 					mu.Lock()
 					paths = append(paths, r.URL.Path)
 					mu.Unlock()
-					if r.Method != http.MethodPost || r.URL.Path != "/v1/app-context" || r.Header.Get("Content-Type") != "application/json" {
+					if r.Method != http.MethodPost || r.URL.Path != "/v2/app-context" || r.Header.Get("Content-Type") != "application/json" {
 						t.Errorf("unexpected native operation: %s %s", r.Method, r.URL.Path)
 						http.Error(w, "unexpected operation", http.StatusBadRequest)
 						return
 					}
 					var request map[string]any
-					if json.NewDecoder(r.Body).Decode(&request) != nil || len(request) != 2 || request["controllerBinding"] != d.ControllerBinding || request["epoch"] != d.Epoch {
-						t.Errorf("context request did not use the pinned controller and epoch: %#v", request)
+					if json.NewDecoder(r.Body).Decode(&request) != nil || len(request) != 1 || request["sessionId"] != d.SessionID {
+						t.Errorf("context request did not use the current execution session: %#v", request)
 					}
 					if scenario == "bad-status" {
 						http.Error(w, "private-native-error", http.StatusBadRequest)
@@ -85,6 +85,7 @@ func TestWebViewForegroundRequiresOnePinnedNativeContextRead(t *testing.T) {
 				if transport == "tls" {
 					agent.BaseURL = server.URL
 					agent.Control = server.Client()
+					agent.Read = server.Client()
 				}
 				registry := providers.NewRegistry()
 				if err := registry.Bind(d, agent); err != nil {
@@ -102,7 +103,7 @@ func TestWebViewForegroundRequiresOnePinnedNativeContextRead(t *testing.T) {
 				}
 				mu.Lock()
 				defer mu.Unlock()
-				if len(paths) != 1 || paths[0] != "/v1/app-context" {
+				if len(paths) != 1 || paths[0] != "/v2/app-context" {
 					t.Fatal("foreground proof performed extra capture, input, or retry", paths)
 				}
 			})
@@ -113,7 +114,7 @@ func TestWebViewForegroundRequiresOnePinnedNativeContextRead(t *testing.T) {
 func TestWebViewForegroundNeverFallsBackFromMissingOrStaleBinding(t *testing.T) {
 	registry := providers.NewRegistry()
 	adapter := &iosWebViewAdapter{provider: New("unused-platform-tool", registry)}
-	device := contracts.Device{DeviceID: "device", ControllerBinding: "controller", ProviderInstance: "provider", JournalInstanceID: "journal", Epoch: "7", ConnectionGeneration: "3"}
+	device := contracts.Device{DeviceID: "device", PreparationID: "preparation", SessionID: "session", ConnectionGeneration: "3"}
 	if err := adapter.foreground(context.Background(), device, "dev.vilox.demo"); err == nil || err.Error() != "IOS_WEBVIEW_FOREGROUND_UNCONFIRMED" {
 		t.Fatal("unprepared native context admitted", err)
 	}
@@ -134,22 +135,18 @@ func TestWebViewForegroundNeverFallsBackFromMissingOrStaleBinding(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer registry.CloseBinding(context.Background(), device)
-	for _, field := range []string{"controller", "provider", "journal", "generation", "empty-epoch", "cancelled"} {
+	for _, field := range []string{"device", "preparation", "empty-session", "cancelled"} {
 		t.Run(field, func(t *testing.T) {
 			changed := device
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			switch field {
-			case "controller":
-				changed.ControllerBinding = "different"
-			case "provider":
-				changed.ProviderInstance = "different"
-			case "journal":
-				changed.JournalInstanceID = "different"
-			case "generation":
-				changed.ConnectionGeneration = "different"
-			case "empty-epoch":
-				changed.Epoch = ""
+			case "device":
+				changed.DeviceID = "different"
+			case "preparation":
+				changed.PreparationID = "different"
+			case "empty-session":
+				changed.SessionID = ""
 			case "cancelled":
 				cancel()
 			}

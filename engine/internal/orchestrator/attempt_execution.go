@@ -19,9 +19,9 @@ func attemptCleanupResource(r contracts.Run, a contracts.Attempt, resource contr
 			resource.OwnerID == r.RunID && resource.DeviceID == a.DeviceID && resource.Metadata["attemptId"] == a.AttemptID
 }
 
-func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, networkSession string, index int) contracts.Attempt {
+func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def workersup.Definition, t workersup.ManifestTest, d contracts.Device, h contracts.Hold, networkSession string, index int, previous, retryReason string) contracts.Attempt {
 	obs, definitionErr := obligations(t)
-	a := contracts.Attempt{AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: t.TestID, DeviceID: d.DeviceID, Index: int64(index), HoldID: h.HoldID, EpochAtStart: h.Epoch, Lifecycle: "running", Checks: []contracts.CheckResult{}, Obligations: obs, Inputs: []contracts.NativeInput{}, Cleanup: []contracts.ResourceClosure{}, EvidenceRefs: []string{}, EvidenceComplete: true, StartedAt: store.Now(), DefinitionHash: def.DefinitionHash}
+	a := contracts.Attempt{AttemptID: store.ID("attempt"), RunID: r.RunID, TestID: t.TestID, DeviceID: d.DeviceID, Index: int64(index), HoldID: h.HoldID, EpochAtStart: h.Epoch, SessionIDAtStart: d.SessionID, PreviousAttemptID: previous, RetryReason: retryReason, Lifecycle: "running", Checks: []contracts.CheckResult{}, Obligations: obs, Inputs: []contracts.NativeInput{}, Cleanup: []contracts.ResourceClosure{}, EvidenceRefs: []string{}, EvidenceComplete: true, StartedAt: store.Now(), DefinitionHash: def.DefinitionHash}
 	for _, v := range obs {
 		strength := v.SourceStrength
 		if strength == "" {
@@ -44,15 +44,28 @@ func (o *Orchestrator) runAttempt(ctx context.Context, r contracts.Run, def work
 	if ctx.Err() != nil {
 		a.Lifecycle = "cancelled"
 	}
-	if a.Lifecycle == "running" && (requiresNetwork(t) || t.Options.Network.Scope != "") && networkSession == "" {
+	if a.Lifecycle == "running" && t.Options.Reset[d.Platform] != "" {
+		mode := t.Options.Reset[d.Platform]
+		resetCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		input, err := o.Authority.Input(resetCtx, r.WorkspaceID, h.HoldID, a.AttemptID, store.ID("baseline"), "reset", map[string]any{"mode": mode, "artifact": resetArtifact(o, def, d), "app": frozenApp(def, d.Platform)}, "")
+		cancel()
+		if err != nil || input.Settlement != "settled_ok" {
+			a.Lifecycle = "prepare_failed"
+		} else {
+			a.BaselineInputID = input.InputID
+		}
+	}
+
+	needsNetwork := requiresNetwork(t) || t.Options.Network.Scope != ""
+	if a.Lifecycle == "running" && needsNetwork && networkSession == "" {
 		a.Lifecycle = "prepare_failed"
 	}
-	if a.Lifecycle == "running" && networkSession != "" {
+	if a.Lifecycle == "running" && needsNetwork && networkSession != "" {
 		rules, err := networkRules(ctx, def, t)
 		if err != nil {
 			a.Lifecycle = "prepare_failed"
 		} else {
-			binding, activateErr := o.Net.ActivateRun(ctx, r.WorkspaceID, d.DeviceID, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.Epoch}, t.Options.Network.Scope, rules)
+			binding, activateErr := o.Net.ActivateRun(ctx, r.WorkspaceID, d.DeviceID, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{AppID: frozenApp(def, d.Platform), DefinitionHash: def.DefinitionHash, ClientGeneration: h.HoldID}, t.Options.Network.Scope, rules)
 			if activateErr != nil {
 				a.Lifecycle = "prepare_failed"
 			} else {
@@ -159,22 +172,9 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 			}
 		}
 	}
-	if mode := t.Options.Reset[d.Platform]; mode != "" && a.Lifecycle != "cancelled" && a.Lifecycle != "prepare_failed" && o.Store.DispatchError() == nil {
-		resetCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		inputID := store.ID("reset")
-		input, resetErr := o.Authority.Input(resetCtx, r.WorkspaceID, h.HoldID, a.AttemptID, inputID, "reset", map[string]any{"mode": mode, "artifact": resetArtifact(o, def, d), "app": frozenApp(def, d.Platform)}, "")
-		cancel()
-		if resetErr == nil && input.Settlement == "settled_ok" {
-			a.ResetReceipt = input.InputID
-		} else {
-			// The native input ledger owns any uncertain reset producer. This
-			// separate reset obligation must not invent another control owner.
-			a.Cleanup = append(a.Cleanup, contracts.ResourceClosure{ResourceID: inputID + ":reset", Kind: "device_reset", OwnerScope: "attempt", OwnerID: a.AttemptID, DeviceID: a.DeviceID, Critical: false, RequiredForVerdict: true, Status: "unresolved", Reason: "managed reset did not produce a settled successful receipt", Metadata: map[string]any{"inputId": inputID}})
-		}
-	}
-	// The reset belongs to this attempt even when its completion is uncertain.
-	// Snapshot after reset, so the sealed verdict and retry admission see the
-	// same actual native-input facts instead of dropping the final operation.
+	// Inputs are Engine step traces. A new attempt owns its own baseline;
+	// finishing this attempt never mutates the device to prepare its successor.
+
 	inputs, err := o.Authority.Inputs(context.Background(), r.RunID)
 	if err != nil {
 		a.EvidenceComplete = false
@@ -186,6 +186,10 @@ func (o *Orchestrator) finishAttempt(r contracts.Run, def workersup.Definition, 
 			}
 		}
 	}
+	if interruptedAttempt(a) {
+		a.Lifecycle = "interrupted"
+	}
+
 	a.FinishedAt = store.Now()
 	a.SealedAt = a.FinishedAt
 	a.Verdict = Verdict(a)

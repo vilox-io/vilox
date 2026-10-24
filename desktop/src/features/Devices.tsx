@@ -60,7 +60,7 @@ export function DeviceCard({
       ? manualHold : null;
   const nativeReady = canObserve(d);
   const ownerKey = [workspace, d.deviceId, hold?.holdId ?? "", hold?.epoch ?? "", d.epoch].join(":");
-  const sessionKey = [ownerKey, d.connectionGeneration ?? "", d.control?.providerInstance ?? "", d.control?.journalInstanceId ?? "", d.control?.controllerBinding ?? "", d.control?.status ?? "unprepared", nativeReady].join(":");
+  const sessionKey = [ownerKey, d.connectionGeneration ?? "", d.control?.sessionId ?? "", d.control?.status ?? "unprepared", nativeReady].join(":");
   const [frame, setFrame] = useState<{ key: string; observation: Observation; image: string } | null>(null);
   const [readyKey, setReadyKey] = useState("");
   const [controlHold, setControlHold] = useState("");
@@ -392,22 +392,23 @@ export function DeviceCard({
       const admission = recordingDraft.admit(inputId, operation, dispatchParams, prepared.tree ?? []);
       let receipt: { settlement: string };
       try {
-        receipt = await call<{ settlement: string }>("manual.input", workspace, {
-          holdId: h.holdId, inputId, operation, params: dispatchParams, observationId: prepared.obsId,
+        const response = await call<{ result: { settlement: string } }>("manual.input", workspace, {
+          holdId: h.holdId, operationId: inputId, operation, params: dispatchParams, observationId: prepared.obsId,
         });
-        if (typeof receipt?.settlement !== "string") throw new StudioError("INPUT_UNCERTAIN", "原生操作回执缺少有效结算结果。");
+        receipt = response.result;
+        if (typeof receipt?.settlement !== "string") throw new StudioError("NATIVE_EXECUTION_INTERRUPTED", "原生操作回执缺少有效结算结果。");
       } catch (error) {
         const facts = error instanceof StudioError && error.data && typeof error.data === "object" && !Array.isArray(error.data)
           ? error.data as Record<string, unknown> : undefined;
-        const notAdmitted = error instanceof StudioError && !["INPUT_UNCERTAIN", "STUDIO_UNREACHABLE", "INPUT_ID_CONFLICT"].includes(error.code) &&
-          facts?.notAdmitted === true && (facts.inputId === undefined || facts.inputId === "" || facts.inputId === inputId) &&
+        const notAdmitted = error instanceof StudioError && !["NATIVE_EXECUTION_INTERRUPTED", "STUDIO_UNREACHABLE", "INPUT_ID_CONFLICT"].includes(error.code) &&
+          facts?.notAdmitted === true && (facts.operationId === undefined || facts.operationId === "" || facts.operationId === inputId) &&
           (facts.settlement === undefined || facts.settlement === "" || facts.settlement === "not_sent");
         if (notAdmitted) await recordingDraft.notAdmitted(admission);
         else await recordingDraft.complete(admission, "unconfirmed");
         if (sameOwner(ownerKey)) {
           unavailable(key, error);
           if (notAdmitted) setRecordNotice("本次输入未准入，未写入录制；请核对新画面后操作，原操作不会自动重发。");
-          else if (!(error instanceof StudioError) || ["INPUT_UNCERTAIN", "INPUT_FENCED", "STUDIO_UNREACHABLE"].includes(error.code)) setUnknownKey(ownerKey);
+          else if (!(error instanceof StudioError) || ["NATIVE_EXECUTION_INTERRUPTED", "INPUT_FENCED", "STUDIO_UNREACHABLE"].includes(error.code)) setUnknownKey(ownerKey);
         }
         throw error;
       }
@@ -417,7 +418,7 @@ export function DeviceCard({
       if (!sameOwner(ownerKey)) return;
       if (receipt.settlement !== "settled_ok") {
         const uncertain = receipt.settlement.startsWith("unknown");
-        const error = new StudioError(uncertain ? "INPUT_UNCERTAIN" : "NATIVE_OPERATION_FAILED", "原生操作未成功完成：" + receipt.settlement);
+        const error = new StudioError(uncertain ? "NATIVE_EXECUTION_INTERRUPTED" : "NATIVE_OPERATION_FAILED", "原生操作未成功完成：" + receipt.settlement);
         unavailable(key, error);
         if (uncertain) setUnknownKey(ownerKey);
         throw error;

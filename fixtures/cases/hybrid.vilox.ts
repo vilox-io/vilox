@@ -17,7 +17,7 @@ async function hybrid(context: TestContext): Promise<WebPage> {
 }
 
 test('Hybrid 表单通过真实 DOM 输入并回读', {
-  requires: { input: dom, result: dom },
+  recovery: { max: 1, baseline: "beforeEach" }, requires: { input: dom, result: dom },
 }, async context => {
   const page = await hybrid(context);
   await page.getByTestId('web-name').fill('Vilox');
@@ -27,7 +27,7 @@ test('Hybrid 表单通过真实 DOM 输入并回读', {
 });
 
 test('Hybrid frame 与 shadow root 独立绑定', {
-  requires: { frame: dom, shadow: dom, parent: dom },
+  recovery: { max: 1, baseline: "beforeEach" }, requires: { frame: dom, shadow: dom, parent: dom },
 }, async context => {
   const page = await hybrid(context);
   const frame = await page.frame('#frame', 'about:srcdoc');
@@ -40,7 +40,7 @@ test('Hybrid frame 与 shadow root 独立绑定', {
 });
 
 test('Hybrid 禁用控件在发送输入前拒绝', {
-  requires: { disabled: dom, ariaDisabled: dom, refused: 'value' },
+  recovery: { max: 1, baseline: "beforeEach" }, requires: { disabled: dom, ariaDisabled: dom, refused: 'value' },
 }, async context => {
   const page = await hybrid(context);
   await expect(page.getByTestId('web-disabled'), 'disabled').toBeDisabled();

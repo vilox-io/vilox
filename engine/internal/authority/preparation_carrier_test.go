@@ -45,7 +45,7 @@ func TestPreparationClosesDependencyBeforeRetiringItsOnlyWirelessCarrier(t *test
 		{"android", "android", []string{"android_native_process"}},
 		{"harmony", "harmony", []string{"harmony_uitest_material", "harmony_uitest_forward", "harmony_uitest_process", "harmony_native_process"}},
 	} {
-		for _, mode := range []string{"closed", "remote-unresolved", "boot-changed"} {
+		for _, mode := range []string{"closed", "remote-unresolved", "session-changed"} {
 			t.Run(target.name+"/"+mode, func(t *testing.T) {
 				a, p, h := setup(t)
 				ctx := context.Background()
@@ -61,9 +61,7 @@ func TestPreparationClosesDependencyBeforeRetiringItsOnlyWirelessCarrier(t *test
 				device.DebugTarget = "192.0.2.3:5555"
 				device.BootIdentity = "real-boot-a"
 				device.PreparationID = "wireless"
-				device.ProviderInstance = "native-process"
-				device.JournalInstanceID = "native-journal"
-				device.ControllerBinding = "controller"
+				device.SessionID = "native-session"
 				original := device
 				original.PreparationID = "native"
 				original.DebugTarget = "original-usb"
@@ -83,9 +81,9 @@ func TestPreparationClosesDependencyBeforeRetiringItsOnlyWirelessCarrier(t *test
 				current.Dependencies = []string{parent.PreparationID}
 				current.Parameters["sourcePreparationId"] = parent.PreparationID
 				current.Parameters["address"] = device.DebugTarget
-				current.BindingProof["nativeIdentityVerified"] = true
-				if mode == "boot-changed" {
-					device.BootIdentity = "real-boot-b"
+				current.BindingProof["sessionId"] = device.SessionID
+				if mode == "session-changed" {
+					device.SessionID = "other-session"
 				}
 				if err = a.Store.Put(ctx, "device", device.DeviceID, "", device); err != nil {
 					t.Fatal(err)

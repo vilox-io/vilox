@@ -44,8 +44,14 @@ func nativeLifecycleOperation(op string, params map[string]any) bool {
 
 func lifecycleClosureID(input string) string { return "native-lifecycle:" + input }
 
+// A returned interruption is no longer a live call, but its original package
+// transaction still needs source retirement before the hold can be released.
+func lifecycleOutcomeUnresolved(input contracts.NativeInput) bool {
+	return input.Settlement == "running" || input.Settlement == "interrupted"
+}
+
 func (s nativeLifecycleSource) closure() contracts.ResourceClosure {
-	c := contracts.ResourceClosure{ResourceID: lifecycleClosureID(s.Spec.Command.InputID), Kind: "native_lifecycle_source", OwnerScope: s.OwnerScope, OwnerID: s.Spec.OwnerID, DeviceID: s.Spec.Device.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"sourceId": s.Spec.SourceID, "inputId": s.Spec.Command.InputID}}
+	c := contracts.ResourceClosure{ResourceID: lifecycleClosureID(s.Spec.Command.RequestID), Kind: "native_lifecycle_source", OwnerScope: s.OwnerScope, OwnerID: s.Spec.OwnerID, DeviceID: s.Spec.Device.DeviceID, Critical: true, RequiredForVerdict: true, Status: "pending", Metadata: map[string]any{"sourceId": s.Spec.SourceID, "inputId": s.Spec.Command.RequestID}}
 	if s.Phase == "closed" && s.Inspection != nil {
 		c.Status = "closed"
 		c.ProofRef = s.Inspection.RetirementProof
@@ -125,7 +131,7 @@ func (a *Authority) nativeLifecycleSource(ctx context.Context, workspace string,
 		return s, errors.New("NATIVE_LIFECYCLE_PARAMETERS_INVALID")
 	}
 
-	if s.Spec.WorkspaceID != workspace || s.Spec.SourceID == "" || s.Spec.HoldID == "" || s.Spec.OwnerID != i.OwnerID || s.Spec.AttemptID != i.AttemptID || d.DeviceID != i.DeviceID || c.InputID != i.InputID || c.PayloadHash != i.PayloadHash || c.Epoch != i.Epoch || c.ProviderInstance != i.ProviderInstance || c.JournalInstanceID != i.JournalInstanceID || c.Operation != i.Operation || c.ControllerBinding != d.ControllerBinding || c.Epoch != d.Epoch || c.ProviderInstance != d.ProviderInstance || i.CertaintyMode != "verified_tool_receipt" || !nativeLifecycleOperation(c.Operation, c.Params) {
+	if s.Spec.WorkspaceID != workspace || s.Spec.SourceID == "" || s.Spec.HoldID != i.HoldID || s.Spec.OwnerID != i.OwnerID || s.Spec.AttemptID != i.AttemptID || d.DeviceID != i.DeviceID || c.RequestID != i.InputID || s.Spec.RequestHash != i.PayloadHash || c.SessionID != i.SessionID || c.SessionID != d.SessionID || c.Operation != i.Operation || i.CertaintyMode != "verified_tool_receipt" || !nativeLifecycleOperation(c.Operation, c.Params) {
 		return s, errors.New("NATIVE_LIFECYCLE_SOURCE_MISMATCH")
 	}
 	var h contracts.Hold
@@ -145,7 +151,7 @@ func (a *Authority) nativeLifecycleSource(ctx context.Context, workspace string,
 	}
 	expectedParams := maps.Clone(payload)
 	expectedParams["artifact"] = s.Artifact.Path
-	if !reflect.DeepEqual(c.Params, expectedParams) || c.ProtocolVersion != contracts.ProtocolVersion || c.ProtectedInput || !reflect.DeepEqual(c.Observation, contracts.NativeCaptureRef{}) {
+	if !reflect.DeepEqual(c.Params, expectedParams) || c.ProtocolVersion != contracts.ProtocolVersion || !reflect.DeepEqual(c.Observation, contracts.NativeCaptureRef{}) {
 		return s, errors.New("NATIVE_LIFECYCLE_REQUEST_MISMATCH")
 	}
 
@@ -179,7 +185,11 @@ func (a *Authority) inputLifecycleSource(ctx context.Context, workspace string, 
 	command.Params = maps.Clone(command.Params)
 	original, _ := command.Params["artifact"].(string)
 	command.Params["artifact"] = destination
-	s := nativeLifecycleSource{Spec: providers.LifecycleSourceSpec{SourceID: sourceID, WorkspaceID: workspace, HoldID: h.HoldID, OwnerID: h.OwnerID, AttemptID: i.AttemptID, Deadline: time.Now().Add(budget).UTC().Format(time.RFC3339Nano), Device: d, Command: command}, OwnerScope: h.OwnerKind, WorkspaceRevision: scope.revision, Phase: "reserved", Artifact: nativeLifecycleArtifact{Path: destination, Original: original, State: "reserved"}}
+	operationDeadline := time.Now().Add(budget)
+	if outer, ok := ctx.Deadline(); ok && outer.Before(operationDeadline) {
+		operationDeadline = outer
+	}
+	s := nativeLifecycleSource{Spec: providers.LifecycleSourceSpec{SourceID: sourceID, RequestHash: i.PayloadHash, WorkspaceID: workspace, HoldID: h.HoldID, OwnerID: h.OwnerID, AttemptID: i.AttemptID, Deadline: operationDeadline.UTC().Format(time.RFC3339Nano), Device: d, Command: command}, OwnerScope: h.OwnerKind, WorkspaceRevision: scope.revision, Phase: "reserved", Artifact: nativeLifecycleArtifact{Path: destination, Original: original, State: "reserved"}}
 	s.Spec = copyLifecycleSpec(s.Spec)
 	s.Binding.Spec = copyLifecycleSpec(s.Spec)
 	if err = a.nativeLifecycleArtifactOrigin(ctx, &s, h); err != nil {
@@ -208,7 +218,7 @@ func (a *Authority) inputLifecycleSource(ctx context.Context, workspace string, 
 		return a.completeReservedLifecycle(i, s, err)
 	}
 	dispatch := i
-	dispatch.StudioState, dispatch.Settlement = "dispatching", "unknown_maybe_dispatched"
+	dispatch.StudioState, dispatch.Settlement = "dispatching", "running"
 	next := d
 	next.ActiveInputID = i.InputID
 	s.Phase = "preparing"
@@ -298,8 +308,8 @@ func (a *Authority) inputLifecycleSource(ctx context.Context, workspace string, 
 	if err != nil {
 		return result, err
 	}
-	if pending(result) {
-		return result, &Error{Code: "INPUT_UNCERTAIN", InputID: i.InputID, Settlement: result.Settlement}
+	if lifecycleOutcomeUnresolved(result) {
+		return result, &Error{Code: "NATIVE_EXECUTION_INTERRUPTED", InputID: i.InputID, Settlement: result.Settlement}
 	}
 	if settledState != nil {
 		state, readErr := a.Store.InputState(context.WithoutCancel(ctx), h.OwnerID, d.DeviceID)
@@ -335,7 +345,7 @@ func (a *Authority) checkpointLifecycle(s nativeLifecycleSource, event string) e
 	lane.Lock()
 	defer lane.Unlock()
 	var original nativeLifecycleSource
-	rev, err := a.Store.GetInWorkspace(context.Background(), "native_lifecycle_source", s.Spec.Command.InputID, s.Spec.WorkspaceID, &original)
+	rev, err := a.Store.GetInWorkspace(context.Background(), "native_lifecycle_source", s.Spec.Command.RequestID, s.Spec.WorkspaceID, &original)
 	if err != nil {
 		return err
 	}
@@ -349,7 +359,7 @@ func (a *Authority) checkpointLifecycle(s nativeLifecycleSource, event string) e
 		s.Inspection = original.Inspection
 	}
 
-	return a.Store.Batch(context.Background(), []store.Doc{{Kind: "native_lifecycle_source", ID: s.Spec.Command.InputID, Workspace: s.Spec.WorkspaceID, Value: s, Expected: &rev}}, event, s.Spec.Command.InputID, nil)
+	return a.Store.Batch(context.Background(), []store.Doc{{Kind: "native_lifecycle_source", ID: s.Spec.Command.RequestID, Workspace: s.Spec.WorkspaceID, Value: s, Expected: &rev}}, event, s.Spec.Command.RequestID, nil)
 }
 
 func (a *Authority) permitLifecycle(ctx context.Context, i contracts.NativeInput, s nativeLifecycleSource, expected contracts.Device) error {
@@ -419,10 +429,10 @@ func (a *Authority) failLifecycleSource(ctx context.Context, i contracts.NativeI
 			return result, cause
 		}
 	} else if result, err := a.retireLifecycleSource(ctx, i, s, p); err == nil {
-		if !pending(result) {
+		if !lifecycleOutcomeUnresolved(result) {
 			return result, nil
 		}
-		return result, &Error{Code: "INPUT_UNCERTAIN", InputID: i.InputID, Settlement: result.Settlement}
+		return result, &Error{Code: "NATIVE_EXECUTION_INTERRUPTED", InputID: i.InputID, Settlement: result.Settlement}
 	}
 
 	return a.lifecycleUncertain(s, i)
@@ -509,9 +519,6 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 	}
 	if inspection.Receipt != nil {
 		r := *inspection.Receipt
-		if pending(recorded) {
-			recorded.Reconciliations = append(recorded.Reconciliations, r)
-		}
 		recorded.Receipt, recorded.Partial = r, r.Partial
 		switch r.Outcome {
 		case "native_settled_ok":
@@ -522,7 +529,10 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 			recorded.Settlement = "rejected_before_effect"
 		}
 	}
-	if closed && pending(recorded) && inspection.RetirementProof != "" {
+	if closed && lifecycleOutcomeUnresolved(recorded) && inspection.RetirementProof != "" {
+		if recorded.Settlement == "running" {
+			recorded.Settlement, recorded.ErrorCode, recorded.FinishedAt = "interrupted", "NATIVE_EXECUTION_INTERRUPTED", store.Now()
+		}
 		recorded.ReleaseProofRef = lifecycleClosureID(i.InputID)
 	}
 	var d contracts.Device
@@ -530,16 +540,13 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 	if err != nil {
 		return i, err
 	}
-	if !closed || pending(recorded) {
+	// ActiveInputID owns the lane while the source drains, including after a
+	// terminal tool receipt. Its late cleanup cannot reopen explicit Stop.
+	if closed && lifecycleOutcomeUnresolved(recorded) {
 		d.Fenced = true
 	}
 	if closed && d.ActiveInputID == i.InputID {
 		d.ActiveInputID = ""
-		// A stop advances the epoch; only our still-current active call may lift
-		// the temporary material-closure fence from the preceding terminal read.
-		if !pending(recorded) && sameControlConnection(s.Spec.Device, d) && d.HoldID == s.Spec.HoldID {
-			d.Fenced = false
-		}
 	}
 	if err = contracts.Validate("ResourceClosure", current.closure()); err != nil {
 		return i, err
@@ -552,7 +559,7 @@ func (a *Authority) applyLifecycleInspection(ctx context.Context, i contracts.Na
 }
 
 func sameLifecycleInput(a, b contracts.NativeInput) bool {
-	return a.InputID == b.InputID && a.OwnerID == b.OwnerID && a.DeviceID == b.DeviceID && a.AttemptID == b.AttemptID && a.Epoch == b.Epoch && a.ProviderInstance == b.ProviderInstance && a.JournalInstanceID == b.JournalInstanceID && a.PayloadHash == b.PayloadHash && a.Operation == b.Operation && a.CertaintyMode == b.CertaintyMode
+	return a.InputID == b.InputID && a.OwnerID == b.OwnerID && a.DeviceID == b.DeviceID && a.AttemptID == b.AttemptID && a.Epoch == b.Epoch && a.SessionID == b.SessionID && a.PayloadHash == b.PayloadHash && a.Operation == b.Operation && a.CertaintyMode == b.CertaintyMode
 }
 
 func (a *Authority) lifecycleReleaseResolved(ctx context.Context, i contracts.NativeInput) bool {
@@ -575,11 +582,11 @@ func (a *Authority) lifecycleUncertain(s nativeLifecycleSource, i contracts.Nati
 	if _, err := a.Store.GetInWorkspace(context.Background(), "input", i.InputID, s.Spec.WorkspaceID, &recorded); err != nil {
 		return i, err
 	}
-	if !pending(recorded) {
+	if !lifecycleOutcomeUnresolved(recorded) {
 		return recorded, errors.New("NATIVE_LIFECYCLE_SOURCE_CLOSURE_UNCONFIRMED")
 	}
 	if recorded.ReleaseProofRef != "" {
-		return recorded, &Error{Code: "INPUT_UNCERTAIN", InputID: i.InputID, Settlement: recorded.Settlement}
+		return recorded, &Error{Code: "NATIVE_EXECUTION_INTERRUPTED", InputID: i.InputID, Settlement: recorded.Settlement}
 	}
 	return a.uncertainLocked(s.Spec.WorkspaceID, recorded)
 }

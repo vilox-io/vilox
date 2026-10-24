@@ -3,8 +3,10 @@ package ios
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"dev.vilox/engine/internal/contracts"
@@ -109,11 +111,6 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	if r.Action == "open-url" {
 		return "", providers.RejectApp(errors.New("IOS_APP_SCOPED_URL_UNSUPPORTED"))
 	}
-	// CoreDevice exposes termination only by a bare PID, without an atomic
-	// bundle/process handle. Never treat a persisted or reused PID as an App ID.
-	if r.Action == "terminate" && !simulator {
-		return "", providers.RejectApp(errors.New("IOS_PHYSICAL_BUNDLE_TERMINATE_UNSUPPORTED"))
-	}
 	core := ""
 	if simulator {
 		if err := providers.VerifyIOSSimulator(ctx, p.Tool, d); err != nil {
@@ -124,6 +121,9 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		if err != nil {
 			return "", providers.RejectApp(err)
 		}
+	}
+	if r.Action == "terminate" && !simulator {
+		return p.terminatePhysicalApp(ctx, d, r.AppID, commands)
 	}
 	if r.Action == "install" {
 		bundle, cleanup, err := unpackIPA(r.Artifact)
@@ -174,3 +174,51 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 }
 
 var _ providers.AppManager = (*Provider)(nil)
+
+func (p *Provider) terminatePhysicalApp(ctx context.Context, d contracts.Device, appID string, commands providers.AppCommands) (string, error) {
+	identity, simulator, err := iosTarget(d)
+	if err != nil || simulator {
+		return "", providers.RejectApp(errors.New("IOS_PHYSICAL_TARGET_REQUIRED"))
+	}
+	before, err := p.inspectPhysicalApp(ctx, d, appID)
+	if err != nil {
+		return "", providers.RejectApp(err)
+	}
+	if before.bundle == "" {
+		return "physical-app-not-installed:" + appID, nil
+	}
+	pid := int64(0)
+	childPresent := false
+	for _, process := range before.processes {
+		if !strings.HasPrefix(process.Executable, before.bundle+string(filepath.Separator)) {
+			continue
+		}
+		childPresent = true
+		if filepath.Dir(process.Executable) != before.bundle {
+			continue
+		}
+		if pid != 0 {
+			return "", providers.RejectApp(errors.New("IOS_PHYSICAL_APP_MAIN_PROCESS_AMBIGUOUS"))
+		}
+		pid = process.PID
+	}
+	if pid == 0 {
+		if childPresent {
+			return "", providers.RejectApp(errors.New("IOS_PHYSICAL_APP_MAIN_PROCESS_UNCONFIRMED"))
+		}
+		return "physical-app-process-absent:" + appID, nil
+	}
+	if err := p.terminatePhysicalProcess(ctx, identity, pid, commands.Run); err != nil {
+		return "", err
+	}
+	after, err := p.inspectPhysicalApp(ctx, d, appID)
+	if err != nil || after.coreID != before.coreID || after.bundle != before.bundle {
+		return "", errors.New("IOS_PHYSICAL_APP_CLOSURE_IDENTITY_CHANGED")
+	}
+	for _, process := range after.processes {
+		if strings.HasPrefix(process.Executable, before.bundle+string(filepath.Separator)) {
+			return "", errors.New("IOS_PHYSICAL_APP_PROCESS_STILL_PRESENT")
+		}
+	}
+	return "physical-app-process-closed:" + appID + ":" + before.coreID, nil
+}

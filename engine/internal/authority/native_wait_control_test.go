@@ -81,7 +81,7 @@ func TestNativeCandidateCannotOverwriteLaterControlFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	revision := setCandidateControl(t, a, h.DeviceID, func(c *contracts.DeviceControl) {
-		c.Status, c.CheckedAt, c.Basis = "offline", time.Now().Format(time.RFC3339Nano), "later actual probe failed"
+		c.Status, c.CheckedAt, c.Basis = "disconnected", time.Now().Format(time.RFC3339Nano), "later actual probe failed"
 	})
 	if _, err = scope.candidateState(ctx, received); err == nil {
 		t.Fatal("older response overrode the later failure")
@@ -92,7 +92,7 @@ func TestNativeCandidateCannotOverwriteLaterControlFailure(t *testing.T) {
 	}
 	var current contracts.Device
 	after, err := a.Store.Get(ctx, "device", h.DeviceID, &current)
-	if err != nil || after != revision || current.Control.Status != "offline" || current.Control.Basis != "later actual probe failed" {
+	if err != nil || after != revision || current.Control.Status != "disconnected" || current.Control.Basis != "later actual probe failed" {
 		t.Fatal("later failure was rewritten", current.Control, revision, after, err)
 	}
 }

@@ -33,11 +33,13 @@ class BootstrapProvider : ContentProvider() {
             Handler(Looper.getMainLooper())) { error ->
             try {
                 if (error != null) return@open
+                require(pending.length() in 1..65536) { "bootstrap configuration budget" }
+                BootstrapConfig.parse(org.json.JSONObject(pending.readText()))
                 FileOutputStream(pending, true).use { it.fd.sync() }
                 check(pending.renameTo(File(ctx.filesDir, "bootstrap.json")))
                 syncDirectory(ctx.filesDir)
             } catch (_: Exception) {
-                // A rejected write does not publish a new bootstrap. The caller verifies its exact hash.
+                // A rejected write does not publish a new bootstrap. The caller reads the actual published configuration.
             } finally { pending.delete() }
         }.also {
             pending.setReadable(false, false); pending.setWritable(false, false)
@@ -50,12 +52,18 @@ class BootstrapProvider : ContentProvider() {
         val ctx = requireNotNull(context)
         if (uri.path == "/diagnostics") {
             val diagnostic = RuntimeDiagnostics.read(ctx)
-            val fields = arrayOf("phase", "sourceHash", "bootstrapHash", "errorClass")
+            val fields = arrayOf("phase", "preparationId", "errorClass", "pid")
             return MatrixCursor(fields).apply { addRow(fields.map { diagnostic.optString(it) }.toTypedArray()) }
         }
-        if (uri.path == "/commit") {
+        if (uri.path == "/configuration") {
+            val fields = arrayOf("deviceId", "preparationId", "allowedApps", "listenHost", "port", "commandScript")
             val file = File(ctx.filesDir, "bootstrap.json")
-            return MatrixCursor(arrayOf("hash")).apply { if (file.exists()) addRow(arrayOf(Journal.sha256(file.readBytes()))) }
+            return MatrixCursor(fields).apply {
+                if (file.isFile) {
+                    val config = BootstrapConfig.parse(org.json.JSONObject(file.readText())).json()
+                    addRow(fields.map { config.get(it).toString() }.toTypedArray())
+                }
+            }
         }
         throw IllegalArgumentException("unknown native bootstrap path")
     }

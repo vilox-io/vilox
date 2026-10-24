@@ -88,7 +88,10 @@ func TestPreparationUsesAndClosesExistingAPKWithoutInstallerReceipt(t *testing.T
 	f.record = plan
 	for i, step := range f.record.Steps {
 		if step.Kind == "native_connect" {
-			f.record.BindingProof["endpoint"] = nativePreparationEndpoint(t, f.record, true).URL
+			server := nativePreparationEndpoint(t, f.record, true)
+			f.provider.DialAgent = func(context.Context, contracts.Device, string) (*providers.Agent, error) {
+				return providers.NewAgent(server.URL)
+			}
 		}
 		f.execute(t, i)
 	}

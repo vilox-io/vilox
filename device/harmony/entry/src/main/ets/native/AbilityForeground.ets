@@ -17,10 +17,9 @@ class SystemForegroundTime implements ForegroundTime {
 // dispatches input: a window can be absent/replaced while an ability starts.
 // The uptime budget gates each read and pause. An admitted synchronous UiTest
 // read can outlive it; await that read before cleanup or another native call.
-export async function awaitAbilityForeground(driver: UiTestBackend, app: string, epoch: string,
-  currentEpoch: () => string, time: ForegroundTime = new SystemForegroundTime()): Promise<string> {
+export async function awaitAbilityForeground(driver: UiTestBackend, app: string, current: () => void, time: ForegroundTime = new SystemForegroundTime()): Promise<string> {
   const success = 'aa_start_completed_target_foreground';
-  const changed = 'aa_start_completed_epoch_changed';
+  const changed = 'aa_start_completed_session_stopping';
   const failed = 'aa_start_completed_foreground_read_failed';
   let basis = 'aa_start_completed_target_not_foreground';
   let previous = time.now();
@@ -34,41 +33,44 @@ export async function awaitAbilityForeground(driver: UiTestBackend, app: string,
   };
   while (true) {
     try {
-      if (currentEpoch() !== epoch) { return changed; }
+      current();
       if (remaining() === 0) { return basis; }
       const window = await driver.findWindow({ bundleName: app, focused: true });
-      if (currentEpoch() !== epoch) { return changed; }
+      current();
       if (remaining() === 0) { return basis; }
       basis = 'aa_start_completed_target_not_foreground';
       if (window) {
         const actual = await window.getBundleName();
-        if (currentEpoch() !== epoch) { return changed; }
+        current();
         if (remaining() === 0) { return basis; }
         const focused = await window.isFocused();
-        if (currentEpoch() !== epoch) { return changed; }
+        current();
         const budget = remaining();
         if (budget === 0) { return basis; }
         if (actual === app && focused) {
           const idle = await driver.waitForIdle(400, budget);
-          if (currentEpoch() !== epoch) { return changed; }
+          current();
           if (remaining() === 0) { return basis; }
           if (idle) {
             // The same native window object must still belong to the target
             // and hold focus after idle. A lost window is a retryable read,
             // never permission to accept another window or re-launch aa.
             const finalApp = await window.getBundleName();
-            if (currentEpoch() !== epoch) { return changed; }
+            current();
             if (remaining() === 0) { return basis; }
             const finalFocus = await window.isFocused();
-            if (currentEpoch() !== epoch) { return changed; }
+            current();
             if (remaining() === 0) { return basis; }
             if (finalApp === app && finalFocus) { return success; }
           }
         }
       }
-    } catch (error) { basis = failed; }
+    } catch (error) {
+      try { current(); } catch (stopped) { return changed; }
+      basis = failed;
+    }
     try {
-      if (currentEpoch() !== epoch) { return changed; }
+      current();
       const budget = remaining();
       if (budget === 0) { return basis; }
       await time.wait(Math.min(50, budget));

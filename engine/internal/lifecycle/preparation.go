@@ -179,18 +179,9 @@ func Complete(r contracts.PreparationRecord, at string) (contracts.PreparationRe
 	return next, nil
 }
 
-// BootRecoveryAuthorization is resolved from the Authority's durable runtime
-// boundary; caller-supplied preparation parameters cannot create it.
-type BootRecoveryAuthorization struct {
-	IntentID        string
-	RoundID         string
-	PreparationID   string
-	BoundaryProofID string
-}
-
-// Claim defines the permitted predecessor for every setup mode. A second boot
-// recovery cannot supersede a preparing/completed replacement that has not been closed.
-func Claim(r contracts.PreparationRecord, d contracts.Device, prior *contracts.PreparationRecord, recovery *BootRecoveryAuthorization) (contracts.PreparationRecord, contracts.Device, error) {
+// Claim accepts one current execution owner. Executor replacement requires
+// actual closure of its previous resources, rather than a phone boot proof.
+func Claim(r contracts.PreparationRecord, d contracts.Device, prior *contracts.PreparationRecord) (contracts.PreparationRecord, contracts.Device, error) {
 	copied, copyErr := Copy(r)
 	if copyErr != nil {
 		return r, d, copyErr
@@ -200,6 +191,14 @@ func Claim(r contracts.PreparationRecord, d contracts.Device, prior *contracts.P
 		return r, d, errors.New("PREPARATION_OWNER_RECORD_REQUIRED")
 	}
 	closed := prior != nil && prior.State == "resources_closed"
+	if closed {
+		for _, resource := range prior.Resources {
+			if resource.Status != "closed" || resource.ProofRef == "" || resource.OwnerID != prior.PreparationID || resource.DeviceID != d.DeviceID {
+				closed = false
+				break
+			}
+		}
+	}
 	switch r.Kind {
 	case "native":
 		if d.HoldID != "" || d.ActiveInputID != "" || d.Fenced && !closed || prior != nil && !closed {
@@ -214,17 +213,14 @@ func Claim(r contracts.PreparationRecord, d contracts.Device, prior *contracts.P
 			return r, d, errors.New("EXISTING_BINDING_REQUIRED")
 		}
 		r.BindingProof["preparationId"] = r.PreparationID
-	case "boot":
-		if !closed || !d.Fenced || r.Parameters["oldProducerClosure"] != "preparation-resources-closed:"+prior.PreparationID {
-			return r, d, errors.New("CLOSED_OWNED_BOOT_RECOVERY_REQUIRED")
-		}
-		if d.HoldID == "" && (d.ActiveInputID != "" || recovery == nil || recovery.IntentID == "" || recovery.RoundID == "" || recovery.BoundaryProofID == "" || recovery.PreparationID != prior.PreparationID || r.Parameters["runtimeRecoveryIntentId"] != recovery.IntentID || r.Parameters["runtimeRecoveryRoundId"] != recovery.RoundID || r.Parameters["runtimeRecoveryBoundaryProofId"] != recovery.BoundaryProofID) {
-			return r, d, errors.New("CLOSED_OWNED_BOOT_RECOVERY_REQUIRED")
+	case "executor":
+		if !closed || !d.Fenced || d.ActiveInputID != "" || r.BaseDevice.SessionID == "" || d.SessionID != r.BaseDevice.SessionID {
+			return r, d, errors.New("CLOSED_EXECUTOR_SESSION_REQUIRED")
 		}
 	default:
 		return r, d, errors.New("UNKNOWN_PREPARATION_KIND")
 	}
-	if r.KeepFenced != (r.Kind == "boot") {
+	if r.KeepFenced != (r.Kind == "executor") {
 		return r, d, errors.New("INVALID_PREPARATION_FENCE_POLICY")
 	}
 	d.Fenced = true

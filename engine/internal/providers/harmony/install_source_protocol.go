@@ -51,14 +51,15 @@ type installSourceBinding struct {
 }
 
 type installSourcePhase struct {
-	Kind           string `json:"kind"`
-	IntentHash     string `json:"intentHash"`
-	Stdout         []byte `json:"stdout"`
-	Stderr         []byte `json:"stderr"`
-	ExitCode       int    `json:"exitCode"`
-	ReceiptHash    string `json:"receiptHash"`
-	Outcome        string `json:"outcome"`
-	OutputComplete bool   `json:"outputComplete"`
+	Kind                string `json:"kind"`
+	IntentHash          string `json:"intentHash"`
+	Stdout              []byte `json:"stdout"`
+	Stderr              []byte `json:"stderr"`
+	ExitCode            int    `json:"exitCode"`
+	ReceiptHash         string `json:"receiptHash"`
+	Outcome             string `json:"outcome"`
+	OutputComplete      bool   `json:"outputComplete"`
+	NotDispatchedReason string `json:"notDispatchedReason,omitempty"`
 }
 
 type installSourceSnapshot struct {
@@ -187,7 +188,7 @@ func parseInstallSourceRecords(raw []byte) (map[string][]byte, error) {
 	raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 	records := map[string][]byte{}
-	allowed := map[string]bool{"job": true, "prepared": true, "ready": true, "claim/owner": true, "claim/decision": true, "claim/retired": true, "phase0.intent": true, "phase0.result": true, "phase0.stdout": true, "phase0.stderr": true, "phase1.intent": true, "phase1.result": true, "phase1.stdout": true, "phase1.stderr": true, "done": true}
+	allowed := map[string]bool{"job": true, "prepared": true, "ready": true, "claim/owner": true, "claim/decision": true, "claim/retired": true, "phase0.intent": true, "phase0.not-dispatched": true, "phase0.result": true, "phase0.stdout": true, "phase0.stderr": true, "phase1.intent": true, "phase1.not-dispatched": true, "phase1.result": true, "phase1.stdout": true, "phase1.stderr": true, "done": true}
 	for index := 0; index < len(lines); index++ {
 		fields := strings.Fields(lines[index])
 		if len(fields) < 2 || !allowed[fields[1]] {
@@ -232,27 +233,6 @@ func parseInstallSourceRecords(raw []byte) (map[string][]byte, error) {
 		records[name] = body
 	}
 	return records, nil
-}
-
-func bmsSourceOutcome(kind string, exitCode int, stdout, stderr []byte) (string, string) {
-	if len(stderr) != 0 || bytes.IndexByte(stdout, 0) >= 0 {
-		return "unknown", "HARMONY_INSTALL_SOURCE_OUTPUT_UNCONFIRMED"
-	}
-	text := strings.ReplaceAll(string(stdout), "\r\n", "\n")
-	if strings.Contains(text, "\r") {
-		return "unknown", "HARMONY_INSTALL_SOURCE_OUTPUT_UNCONFIRMED"
-	}
-	expected := "install bundle successfully.\n"
-	if kind == "uninstall" {
-		expected = "uninstall bundle successfully.\n"
-	}
-	if exitCode == 0 && text == expected {
-		return "settled_ok", ""
-	}
-	if kind == "install" && text == installDowngradeRefusal+"\n" {
-		return "settled_error", "HARMONY_INSTALL_FAILED"
-	}
-	return "unknown", "HARMONY_BMS_TERMINAL_UNCONFIRMED"
 }
 
 func sourceRecordMismatch(name string) error {

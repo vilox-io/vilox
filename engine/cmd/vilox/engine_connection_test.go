@@ -98,8 +98,8 @@ func connectionPhase(t *testing.T, s *api.Server, phase string) {
 func connectionPayload(t *testing.T, l runtimecontrol.Launch, id string) {
 	t.Helper()
 	base := filepath.Join(filepath.Dir(l.State), "payload")
-	manifest := payload.Manifest{Version: "0.0.1", ProtocolVersion: contracts.ProtocolVersion, BuildID: "connection-test", InstallationID: id, Files: map[string]payload.Entry{}}
-	for _, name := range []string{"bin/viloxd", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json"} {
+	manifest := payload.Manifest{Version: "0.0.2", ProtocolVersion: contracts.ProtocolVersion, BuildID: "connection-test", InstallationID: id, Files: map[string]payload.Entry{}}
+	for _, name := range []string{"bin/vilox-engine", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json"} {
 		full := filepath.Join(base, name)
 		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
 			t.Fatal(err)
@@ -159,14 +159,14 @@ func TestEngineConnectionPreservesServerAdmissionOnRealUDS(t *testing.T) {
 					t.Fatal("official closure did not reach Authority", string(body), err)
 				}
 				retired, err := s.Authority.Device(ctx, device.DeviceID)
-				if err != nil || retired.PreparationID != "" || retired.Fenced || retired.Control.Status != "unprepared" {
+				if err != nil || retired.PreparationID != "" || retired.Fenced || retired.Control.Status != "needs_attention" {
 					t.Fatal("closed preparation retained its idle device publication", retired, err)
 				}
 				var failure *client.CallError
 				if _, err := c.Call(ctx, "device.closePreparationResources", workspace, map[string]any{"preparationId": "missing"}); !errors.As(err, &failure) || failure.APIError.Code != "NOT_FOUND" {
 					t.Fatal("closure bypassed durable record validation", err)
 				}
-				_, err = c.Call(ctx, "manual.input", workspace, map[string]any{"holdId": "missing", "inputId": "no-native-dispatch", "operation": "tap", "params": map[string]any{}})
+				_, err = c.Call(ctx, "manual.input", workspace, map[string]any{"holdId": "missing", "operationId": "no-native-dispatch", "operation": "tap", "params": map[string]any{}})
 				want := "ENGINE_CLOSING"
 				if phase == "ready" {
 					want = "NOT_FOUND"

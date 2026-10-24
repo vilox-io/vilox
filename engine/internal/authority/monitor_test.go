@@ -261,7 +261,7 @@ func TestControlMonitorDisconnectIsDeviceLocalAndPublishesProjectEvents(t *testi
 		t.Fatal(err)
 	}
 	current, _ := a.Device(ctx, first.DeviceID)
-	if current.Presence.Status != "absent" || current.Control.Status != "offline" || current.HoldID != hold.HoldID || current.Epoch != epoch || current.Fenced {
+	if current.Presence.Status != "absent" || current.Control.Status != "disconnected" || current.HoldID != hold.HoldID || current.Epoch != epoch || current.Fenced {
 		t.Fatal("disconnect rewrote ownership/native history", current)
 	}
 	if _, err = a.Input(ctx, "w", hold.HoldID, "", "not-dispatched", "launch", map[string]any{"app": "dev.vilox.fixture"}, ""); err == nil {
@@ -273,7 +273,7 @@ func TestControlMonitorDisconnectIsDeviceLocalAndPublishesProjectEvents(t *testi
 	}
 	for _, d := range devices[1:] {
 		current, _ := a.Device(ctx, d.DeviceID)
-		if current.Control.Status != "ready" {
+		if current.Control.Status != "connected" {
 			t.Fatal("other device interrupted", current)
 		}
 	}
@@ -308,7 +308,7 @@ func TestFailedEnumerationIsUnknownAndDoesNotOverrideHealthyPinnedControl(t *tes
 	}
 	for _, d := range devices {
 		current, _ := a.Device(ctx, d.DeviceID)
-		if current.Presence.Status != "unknown" || current.Control.Status != "ready" || current.Fenced {
+		if current.Presence.Status != "unknown" || current.Control.Status != "connected" || current.Fenced {
 			t.Fatal(current)
 		}
 	}
@@ -323,7 +323,7 @@ func TestFailedEnumerationIsUnknownAndDoesNotOverrideHealthyPinnedControl(t *tes
 		t.Fatal(err)
 	}
 	current, _ := a.Device(ctx, devices[0].DeviceID)
-	if current.Presence.Status != "absent" || current.Control.Status != "ready" {
+	if current.Presence.Status != "absent" || current.Control.Status != "connected" {
 		t.Fatal("missing debug carrier hid healthy control", current)
 	}
 }
@@ -340,8 +340,8 @@ func TestLateHealthResponseCannotReviveReplacementRuntime(t *testing.T) {
 	go func() { done <- a.probeControl(ctx, before, false) }()
 	<-entered
 	current, _ := a.Device(ctx, before.DeviceID)
-	current.ProviderInstance = "replacement"
-	current.Control = contracts.DeviceControl{Status: "unprepared", Basis: "replacement requires preparation"}
+	current.SessionID = "replacement"
+	current.Control = contracts.DeviceControl{Status: "needs_attention", Basis: "replacement requires preparation"}
 	if err := a.Store.Put(ctx, "device", current.DeviceID, "", current); err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +350,7 @@ func TestLateHealthResponseCannotReviveReplacementRuntime(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, _ := a.Device(ctx, current.DeviceID)
-	if after.ProviderInstance != "replacement" || after.Control.Status != "unprepared" {
+	if after.SessionID != "replacement" || after.Control.Status != "needs_attention" {
 		t.Fatal("old health response revived a new binding", after)
 	}
 }
@@ -365,7 +365,7 @@ func TestHealthRecoveryCannotEraseDispatchedUnknownOrReplayIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	input, err := a.Input(ctx, "w", hold.HoldID, "", "unknown-disconnect", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, obs.ObsID)
-	if err == nil || !pending(input) {
+	if err == nil || input.Settlement != "interrupted" {
 		t.Fatal(input, err)
 	}
 	if err = a.ProbeControls(ctx); err != nil {
@@ -376,7 +376,7 @@ func TestHealthRecoveryCannotEraseDispatchedUnknownOrReplayIt(t *testing.T) {
 		t.Fatal("healthy transport erased uncertain effect", current)
 	}
 	again, err := a.Input(ctx, "w", hold.HoldID, "", input.InputID, "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, obs.ObsID)
-	if err == nil || !pending(again) {
+	if err == nil || again.Settlement != "interrupted" {
 		t.Fatal(again, err)
 	}
 	rows, _ := a.Store.List(ctx, "input", "w")
@@ -436,7 +436,7 @@ func TestMonitorIsolatesBusyOwnerFromSlowOrFailedInventory(t *testing.T) {
 				t.Fatal(err)
 			}
 			input, err := a.Input(ctx, "w", hold.HoldID, "", "monitor-unknown", "tap", map[string]any{"app": "dev.vilox.fixture", "selector": map[string]any{"id": "login"}}, observation.ObsID)
-			if err == nil || !pending(input) {
+			if err == nil || input.Settlement != "interrupted" {
 				t.Fatal("missing real pending test input", input, err)
 			}
 			first, _ = a.Device(ctx, first.DeviceID)
@@ -592,8 +592,8 @@ func TestValidatedObservationRefreshesControlButCannotReviveReplacedConnection(t
 			go func() { _, err := a.Observe(ctx, "w", hold.HoldID); done <- err }()
 			<-slow.entered
 			if replaced {
-				before.ConnectionGeneration = "replacement"
-				before.Control = contracts.DeviceControl{Status: "unprepared"}
+				before.SessionID = "replacement"
+				before.Control = contracts.DeviceControl{Status: "needs_attention"}
 				if err := a.Store.Put(ctx, "device", before.DeviceID, "", before); err != nil {
 					t.Fatal(err)
 				}
@@ -614,49 +614,35 @@ func TestValidatedObservationRefreshesControlButCannotReviveReplacedConnection(t
 	}
 }
 
-type controlReceiptProvider struct {
-	providers.Provider
-	toolReceipt bool
-}
+type controlReceiptProvider struct{ providers.Provider }
 
-func (p controlReceiptProvider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
-	r, err := p.Provider.Input(ctx, d, c)
-	if p.toolReceipt {
-		r.Source, r.JournalInstanceID, r.Seq = "verified_tool_receipt", "", ""
-	}
-	return r, err
+func (p controlReceiptProvider) ExecuteTool(_ context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+	return contracts.Receipt{InputID: c.RequestID, Epoch: d.Epoch, SessionID: d.SessionID, Outcome: "native_settled_ok", Source: "verified_tool_receipt", TerminalBasis: "actual isolated tool completed", At: time.Now().UTC().Format(time.RFC3339Nano)}, nil
 }
-
-func TestOnlyDeviceJournalReceiptConfirmsNativeControl(t *testing.T) {
-	for _, toolReceipt := range []bool{false, true} {
-		t.Run(strconv.FormatBool(toolReceipt), func(t *testing.T) {
-			a, p, hold := setup(t)
+func TestOnlyNativeExecutionReplyConfirmsNativeControl(t *testing.T) {
+	for _, tool := range []bool{false, true} {
+		t.Run(strconv.FormatBool(tool), func(t *testing.T) {
+			a, p, h := setup(t)
 			ctx := context.Background()
-			before, _ := a.Device(ctx, hold.DeviceID)
-			if toolReceipt {
-				capability := before.Capabilities["launch"]
-				capability.CertaintyMode = "verified_tool_receipt"
-				before.Capabilities["launch"] = capability
-				if err := a.Store.Put(ctx, "device", before.DeviceID, "", before); err != nil {
-					t.Fatal(err)
-				}
+			before := capturedDevice(t, a, ctx, h.DeviceID)
+			if tool {
+				cap := before.Capabilities["launch"]
+				cap.CertaintyMode = "verified_tool_receipt"
+				before.Capabilities["launch"] = cap
+				a.Store.Put(ctx, "device", before.DeviceID, "", before)
 			}
-			a.providers["android"] = controlReceiptProvider{Provider: p, toolReceipt: toolReceipt}
-			input, err := a.Input(ctx, "w", hold.HoldID, "", "control-receipt", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
-			expected := "settled_ok"
-			if toolReceipt {
-				expected = "rejected_before_effect"
+			a.providers["android"] = controlReceiptProvider{p}
+			input, e := a.Input(ctx, "w", h.HoldID, "", "reply", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
+			if e != nil || input.Settlement != "settled_ok" {
+				t.Fatal(input, e)
 			}
-			if err != nil || input.Settlement != expected {
-				t.Fatal(input, err)
-			}
-			after, _ := a.Device(ctx, hold.DeviceID)
-			if toolReceipt {
+			after := capturedDevice(t, a, ctx, h.DeviceID)
+			if tool {
 				if !reflect.DeepEqual(before.Control, after.Control) {
-					t.Fatal("official tool receipt implied native control", before.Control, after.Control)
+					t.Fatal("tool response implied native control")
 				}
-			} else if !controlCheckedAfter(after.Control, before.Control.CheckedAt) || after.Control.CheckedAt == before.Control.CheckedAt {
-				t.Fatal("matching device journal receipt did not refresh control", before.Control, after.Control)
+			} else if after.Control.CheckedAt == before.Control.CheckedAt {
+				t.Fatal("matching native reply did not refresh control")
 			}
 		})
 	}

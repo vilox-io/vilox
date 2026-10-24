@@ -6,7 +6,7 @@ import tempfile
 
 source = (Path(__file__).resolve().parent.parent / 'Runner/NativeExecutor.swift').read_text()
 start = '// Physical pixel regions use exclusive right/bottom edges, without tolerance.'
-end = '/// Every substep belongs to one admission.'
+end = '/// Captures and SDK calls belong to one replaceable execution session.'
 if source.count(start) != 1 or source.count(end) != 1:
     raise SystemExit('Swift visual guard source boundary changed')
 guard = source.split(start, 1)[1].split(end, 1)[0]

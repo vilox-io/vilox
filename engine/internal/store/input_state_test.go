@@ -45,7 +45,7 @@ func TestInputStateTracksAtomicChangesWithoutABA(t *testing.T) {
 	if planned.Revision <= initial.Revision || planned.Pending || planned.AfterInput != "input" {
 		t.Fatal("planned state", initial, planned)
 	}
-	input.Settlement = "unknown_maybe_dispatched"
+	input.Settlement = "running"
 	put()
 	dispatched := read("owner", "device")
 	if dispatched.Revision <= planned.Revision || !dispatched.Pending {
@@ -60,7 +60,7 @@ func TestInputStateTracksAtomicChangesWithoutABA(t *testing.T) {
 	// The input trigger executes before the conflicting guard. A rollback must
 	// restore both the generation and the canonical input, not publish either.
 	missing := int64(50)
-	err = s.Batch(ctx, []Doc{{Kind: "input", ID: input.InputID, Workspace: "w", Value: contracts.NativeInput{InputID: "input", OwnerID: "owner", DeviceID: "device", Settlement: "unknown_in_flight"}}, {Kind: "guard", ID: "absent", Expected: &missing, ReadOnly: true}}, "", "", nil)
+	err = s.Batch(ctx, []Doc{{Kind: "input", ID: input.InputID, Workspace: "w", Value: contracts.NativeInput{InputID: "input", OwnerID: "owner", DeviceID: "device", Settlement: "interrupted"}}, {Kind: "guard", ID: "absent", Expected: &missing, ReadOnly: true}}, "", "", nil)
 	if !errors.Is(err, ErrConflict) || read("owner", "device") != restored {
 		t.Fatal("rolled-back input advanced the observed generation", err, read("owner", "device"), restored)
 	}

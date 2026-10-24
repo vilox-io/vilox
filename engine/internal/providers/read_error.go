@@ -78,7 +78,7 @@ func decodeReadFailure(response *http.Response, body []byte, method string) erro
 		return observationFailure(observationResponseInvalid, errors.New("invalid native read failure response"))
 	}
 	media, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" || response.StatusCode != http.StatusInternalServerError {
+	if err != nil || media != "application/json" {
 		return invalid()
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -105,5 +105,16 @@ func decodeReadFailure(response *http.Response, body []byte, method string) erro
 	if _, err = decoder.Token(); err != io.EOF || fields["method"] != method || contracts.Validate("NativeReadError", fields) != nil {
 		return invalid()
 	}
-	return observationFailure(observationFailureCode(fields["code"].(string)), nil)
+	code := fields["code"].(string)
+	status := http.StatusInternalServerError
+	switch code {
+	case "NATIVE_OBSERVATION_BUSY", "NATIVE_OBSERVATION_SESSION_CHANGED", "NATIVE_OBSERVATION_SESSION_STOPPING", "NATIVE_OBSERVATION_CAPTURE_CHANGED":
+		status = http.StatusConflict
+	case "NATIVE_OBSERVATION_REQUEST_INVALID":
+		status = http.StatusBadRequest
+	}
+	if response.StatusCode != status {
+		return invalid()
+	}
+	return observationFailure(observationFailureCode(code), nil)
 }

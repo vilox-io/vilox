@@ -31,7 +31,7 @@ async function withContext(run, { ambiguous = false, outcome = "settled_ok" } = 
       } else if (call.operation === "resolve") {
         result = await fixtureResolve(latest)(call.params);
       } else if (call.operation === "native.action") {
-        result = nativeOutcome(call, ambiguous ? {status:"failed",code:"LOCATOR_AMBIGUOUS"} : outcome !== "settled_ok" ? {status:"input_uncertain",code:"INPUT_UNCERTAIN"} : {});
+        result = nativeOutcome(call, ambiguous ? {status:"failed",code:"LOCATOR_AMBIGUOUS"} : outcome !== "settled_ok" ? {status:"interrupted",code:"NATIVE_EXECUTION_INTERRUPTED"} : {});
         if (!ambiguous && outcome === "settled_ok") value = call.params.replace ? call.params.text : value + call.params.text;
       }
       if (result.obsId) latest = result;
@@ -99,8 +99,8 @@ test("append rejects a nonunique locator before any native input", async () => {
 test("an uncertain appended input stops the Flow without dispatching or retrying the next step", async () => {
   await withContext(async ({ context, calls, runtime }) => {
     const source = JSON.stringify({ case: "unknown", requires: {}, steps: ["a", "b"].map((value) => ({ type: { id: "username", value, replace: false } })) });
-    await assert.rejects(executeFlow(parseFlow(source), context, {}), /INPUT_UNCERTAIN/);
+    await assert.rejects(executeFlow(parseFlow(source), context, {}), /NATIVE_EXECUTION_INTERRUPTED/);
     assert.equal(calls.filter((call) => call.operation === "native.action").length, 1);
     assert.equal(runtime.fenced, true);
-  }, { outcome: "unknown_in_flight" });
+  }, { outcome: "interrupted" });
 });

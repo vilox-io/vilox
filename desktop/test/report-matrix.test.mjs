@@ -63,7 +63,7 @@ test("applicable incomplete cell keeps its incomplete verdict", () => {
 function input(inputId, operation, extra = {}) {
   return {
     inputId, operation, deviceId: "device", ownerId: "run", epoch: "epoch",
-    providerInstance: "fake-provider", payloadHash: "hash", studioState: "dispatching",
+    sessionId: "native-session", payloadHash: "hash", studioState: "dispatching",
     settlement: "settled_ok", createdAt: "2026-10-18T00:00:00Z", ...extra,
   };
 }
@@ -89,38 +89,38 @@ test("run-level install remains visible without any attempt and exposes actual t
 test("native ledger and attempt inputs merge once and preserve the final unknown fact", () => {
   const html = render({}, {
     attempts: [attempt("attempt-1", 0, [input("shared-input", "tap", { attemptId: "attempt-1" })])],
-    nativeInputs: [input("shared-input", "tap", { attemptId: "attempt-1", settlement: "unknown_maybe_dispatched" })],
+    nativeInputs: [input("shared-input", "tap", { attemptId: "attempt-1", settlement: "interrupted" })],
   });
   assert.equal((html.match(/data-input-id="shared-input"/g) ?? []).length, 1);
-  assert.match(html, /\? 操作未确认/);
-  assert.match(html, /未记录终止依据/);
+  assert.match(html, /本次执行中断/);
+  assert.match(html, /平台工具：未返回/);
   assert.match(html, /timeline-dot undetermined/);
   assert.doesNotMatch(html, /原生终止回执/);
 });
 test("retry shows the frozen previous attempt, reset input and next attempt relation", () => {
   const reset = input("reset-before-retry", "reset", {
     attemptId: "attempt-first",
-    receipt: { outcome: "native_settled_ok", source: "native_journal", terminalBasis: "application_reset_completed" },
+    receipt: { outcome: "native_settled_ok", source: "verified_tool", terminalBasis: "application_reset_completed" },
   });
   const html = render({}, {
     attempts: [attempt("attempt-first", 0), attempt("attempt-retry", 1)],
     nativeInputs: [reset],
     nativeInputOrigins: [{ inputId: reset.inputId, runId: "run", deviceId: "device", holdId: "run-hold", attemptId: "attempt-first", purpose: "reset" }],
-    retryLinks: [{ attemptId: "attempt-retry", previousAttemptId: "attempt-first", resetInputId: reset.inputId, testId: "test", deviceId: "device" }],
+    retryLinks: [{ attemptId: "attempt-retry", previousAttemptId: "attempt-first", baselineInputId: reset.inputId, testId: "test", deviceId: "device" }],
   });
   assert.match(html, /重试因果/);
   assert.match(html, /data-retry-attempt="attempt-retry"/);
-  assert.match(html, /第 1 次尝试 · test → 重置/);
+  assert.match(html, /第 1 次尝试 · test → 断言失败后重试/);
   assert.match(html, /→ 第 2 次尝试 · test/);
   assert.match(html, /application_reset_completed/);
 });
 test("failed native settlement is red and missing retry input is stated without a fabricated receipt", () => {
   const html = render({}, {
     nativeInputs: [input("failed-install", "install", { settlement: "settled_error" })],
-    retryLinks: [{ attemptId: "retry", previousAttemptId: "previous", resetInputId: "missing-reset", testId: "test", deviceId: "device" }],
+    retryLinks: [{ attemptId: "retry", previousAttemptId: "previous", baselineInputId: "missing-reset", testId: "test", deviceId: "device" }],
   });
   assert.match(html, /timeline-dot fail/);
-  assert.match(html, /已结算失败/);
+  assert.match(html, /执行失败/);
   assert.match(html, /关联的重置记录不可用/);
   assert.doesNotMatch(html, /timeline-dot pass/);
 });

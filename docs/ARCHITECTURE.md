@@ -31,7 +31,7 @@
    - 人工观察和控制、自然语言探索、录制、显式检查项、冻结用例、程序化和数据矩阵执行、网络 Mock，最后都汇到同一份可复核的证据报告。
    - 无线是正式交付目标：通过平台无线准入的设备，首次准备后可拔线使用；未通过时明确显示仅 USB 或不可用，不能算三端无线目标已完成。不要求额外的手机状态配对；系统调试前提和实际执行能力分别验证。
 2. **底座**：
-   - 每个登录用户一个受管 Go 执行引擎进程 `viloxd`，网络面（netplane）在进程内，不拆分布式服务。
+   - 每个登录用户一个受管 Go 执行引擎进程 `vilox-engine`，网络面（netplane）在进程内，不拆分布式服务。
    - 三端各有一个自研的窄协议设备端程序：Android instrumentation helper、iOS XCTest Runner、Harmony 测试 HAP。
    - 每次 attempt 起一个 Node 作者 worker。
    - 桌面壳用 Tauri 加 React；同一份 React 构建也由 Engine 提供本机浏览器入口。CLI 和 MCP 是同一个二进制 `vilox`。
@@ -89,7 +89,7 @@
 | 用户看到 | 含义 | 内部名 |
 |---|---|---|
 | 工作区 | 一个被测产品及三端主 App 身份、允许的协作 App、用例、数据、Mock 和策略；跨 App 操作须显式列入范围 | Workspace |
-| 这台 Mac | 运行 viloxd 的执行引擎 | Engine |
+| 这台 Mac | 运行 vilox-engine 的执行引擎 | Engine |
 | 设备 / 设备准备 | 一台真机，以及它分层的准备状态 | Device / Readiness |
 | 手工控制 | 人通过画布操作设备 | ManualSession + Hold |
 | 用例（草稿 / 已冻结 vN） | 可编辑的草稿，以及不可变的版本 | Case / CaseVersion |
@@ -118,7 +118,7 @@
 
 ### 1.4 三种入口与同一事实源
 
-viloxd 是唯一的事实源。三种客户端通过 API 改变状态，不保存权威状态。桌面可以缓存已封存、校验且脱敏的报告版本，离线规则见 §5.5。
+vilox-engine 是唯一的事实源。三种客户端通过 API 改变状态，不保存权威状态。桌面可以缓存已封存、校验且脱敏的报告版本，离线规则见 §5.5。
 
 | | Studio（Mac App／本机浏览器） | CLI `vilox` | MCP（`vilox mcp`，stdio） |
 |---|---|---|---|
@@ -175,9 +175,9 @@ USB 拔除但同一设备已有验证过的 Wi‑Fi 控制链时，按各载体�
 
 | | A 直接复用框架 | **B 自有宿主 + 窄协议设备端（推荐）** | C 设备农场 / 远程优先 |
 |---|---|---|---|
-| 底座 | Appium 及 XCUITest/UIA2/Harmony driver（具体兼容版本在 G6 固定）+ mitmproxy + 现成 runner + Electron | Go `viloxd`；三端自研窄协议设备端，可选择性复用 BSD/Apache 许可的独立组件；Node worker；Tauri | 中心协调器、每台主机一个 agent、设备池 |
+| 底座 | Appium 及 XCUITest/UIA2/Harmony driver（具体兼容版本在 G6 固定）+ mitmproxy + 现成 runner + Electron | Go `vilox-engine`；三端自研窄协议设备端，可选择性复用 BSD/Apache 许可的独立组件；Node worker；Tauri | 中心协调器、每台主机一个 agent、设备池 |
 | 输入回执 | 外层 W3C 回执不含本方案要求的持久 inputId/epoch；WDA 的已读事件路径实际等待原生 completion（见 §9），不能概括为只有传输 ACK（B05，[FBTouchActionCommands.m#L20-L38](https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Commands/FBTouchActionCommands.m#L20-L38)）；要更强的语义得在上游加扩展，长期维护 fork | 协议里定义 inputId、两份日志、设备本地围栏 | 与 B 相同，再加跨主机的租约 |
-| 准入 | 可以在外层 broker 强制独占（Appium 的 claim 是尽力而为：C01，[session-claim-handler.ts#L63-L131](https://github.com/appium/appium-xcuitest-driver/blob/0aa0cccd36568e1bff65a62f68db9ce85fccd8db/lib/session-claim-handler.ts#L63-L131)，但外层可以弥补） | viloxd 是唯一受管入口 | 协调器 |
+| 准入 | 可以在外层 broker 强制独占（Appium 的 claim 是尽力而为：C01，[session-claim-handler.ts#L63-L131](https://github.com/appium/appium-xcuitest-driver/blob/0aa0cccd36568e1bff65a62f68db9ce85fccd8db/lib/session-claim-handler.ts#L63-L131)，但外层可以弥补） | vilox-engine 是唯一受管入口 | 协调器 |
 | Harmony | 核心在外部包 hypium-driver，本仓不可审（C15） | 官方 `@ohos.UiTest` 跑在测试 HAP 里 | 同 B |
 | 依赖规模 | Node、Python、各驱动子进程 | Go 单进程、Node、三个设备端工程 | 最大 |
 | 原型速度 | 最快（约 2–3 个月） | 中 | 最慢 |
@@ -225,10 +225,10 @@ privacy, store, events → (无内部依赖)
 ```
 
 **② OS 进程**：
-- `viloxd`：每个 UID 一份，launchd 用户级 agent，OS 级单例锁。
+- `vilox-engine`：每个 UID 一份，launchd 用户级 agent，OS 级单例锁。
 - `vilox`：CLI，以及 `vilox mcp` stdio 桥接。
 - `Vilox Studio.app`：Tauri 桌面壳。
-- 本机浏览器：访问 `viloxd` 显式启用的 loopback Web 入口，不启动第二个 Engine；页面、RPC 和事件共用精确 origin。
+- 本机浏览器：访问 `vilox-engine` 显式启用的 loopback Web 入口，不启动第二个 Engine；页面、RPC 和事件共用精确 origin。
 - `vilox-worker`（Node）：每个 attempt 一个，收集阶段另起一个。
 - 设备端：Android Vilox Mobile（辅助界面和 instrumentation）以及 scrcpy-server；iOS XCTest Runner；Harmony Vilox Mobile 与 ohosTest。仅保留执行、系统准备和已验证本地能力所必需的程序，不建立独立状态配对服务。
 
@@ -238,7 +238,7 @@ privacy, store, events → (无内部依赖)
 
 | 交付物 | 内容 | 签名 |
 |---|---|---|
-| `Vilox.dmg` | App，内含 viloxd、vilox、Node 运行时、worker bootstrap、匹配的 npm 安装包、`vilox-device.apk`、scrcpy-server、iOS 和 Harmony 设备端工程模板；adb/hdc/Xcode 由向导核对用户已安装的正式工具 | 当前本地候选使用显式选择的 Apple Development 签名；对外分发另需 Developer ID 和公证，尚未交付 |
+| `Vilox.dmg` | App，内含 vilox-engine、vilox、Node 运行时、worker bootstrap、匹配的 npm 安装包、`vilox-device.apk`、scrcpy-server、iOS 和 Harmony 设备端工程模板；adb/hdc/Xcode 由向导核对用户已安装的正式工具 | 当前本地候选使用显式选择的 Apple Development 签名；对外分发另需 Developer ID 和公证，尚未交付 |
 | `vilox-device.apk` | 随 App 分发，向导经 adb 安装 | 我们的 Android 签名 |
 | iOS XCTest Runner / 必要辅助模板 | 用户选自己的 Team 构建签名；不为手机状态配对强制增加 App | 用户的 Apple Team |
 | Harmony HAP 组 | ArkTS 工程模板；向导引导用户用自己的证书和 profile 签名 | 用户的签名【门 G3】 |
@@ -254,22 +254,22 @@ flowchart LR
     UI[React UI] -->|受限 command bridge| R[Tauri Rust]
     R -->|UDS + token| D
     CLI[vilox / vilox mcp] -->|UDS + token| D
-    WEB[本机浏览器 / 共享 React 构建] -->|same-origin RPC / SSE| B[viloxd 本机 Web 入口]
+    WEB[本机浏览器 / 共享 React 构建] -->|same-origin RPC / SSE| B[vilox-engine 本机 Web 入口]
     B -->|UDS + desktop token| D
-    D[viloxd<br/>api·orchestrator·authority·netplane·evidence·model·store]
+    D[vilox-engine<br/>api·orchestrator·authority·netplane·evidence·model·store]
     D -. 监管 .-> W[vilox-worker 每 attempt 一个]
     W -->|op 端口 UDS + attempt token| D
   end
   D -->|已授权 ADB 转发 / 设备 loopback| A[Android Vilox Mobile]
   D -->|官方 Xcode / sim loopback 或精确 CoreDevice tunnel| I[iOS XCTest Runner]
   D -->|已授权 HDC 转发 / 设备 loopback| H[Harmony Vilox Mobile / ohosTest]
-  A & I & H -->|仅按需启用的系统代理 HTTP/S| N[(viloxd netplane<br/>每设备一个端口)]
+  A & I & H -->|仅按需启用的系统代理 HTTP/S| N[(vilox-engine netplane<br/>每设备一个端口)]
   N --> UP[(上游服务，显式出站，默认校验 TLS)]
   D -->|模型网关，按外发策略| M[(模型端点)]
 ```
 
 **媒体路径**（预览不等于回执）：
-- Android：scrcpy server 固定为视频预览模式，`control=false`、`audio=false`，不启动控制通道/剪贴板同步或自动改屏幕设置；所有输入仍经有日志的设备执行器。其 H.264 经 adb forward 到 viloxd，再通过一次性票据 WebSocket 推到桌面，用 WebCodecs 解码。
+- Android：scrcpy server 固定为视频预览模式，`control=false`、`audio=false`，不启动控制通道/剪贴板同步或自动改屏幕设置；所有输入仍经有日志的设备执行器。其 H.264 经 adb forward 到 vilox-engine，再通过一次性票据 WebSocket 推到桌面，用 WebCodecs 解码。
 - iOS：Runner 截图流，帧率【门 G2】。
 - Harmony：测试 HAP 截屏流，帧率【门 G3】。
 
@@ -316,7 +316,7 @@ flowchart LR
 - **调度与锁**：每台设备只有一个变更执行 lane；控制/fence/日志查询/诊断 lane 独立，不能排在卡住的 native 调用后。准入、注册在途及写盘有明确串行点；不得跨 native I/O、模型调用或网络排空持有全局锁/SQLite 写事务。多资源准入按 deviceId 的稳定顺序预订；资源不能同时取得时撤回已确认可撤回的预订并返回忙，未决资源继续保留。
 
 - **事件**：宿主级单调 `seq`，持久化。SSE 支持 `Last-Event-ID` 续传，客户端重连时先取快照，再从 asOf 继续。
-- **管辖范围**：只覆盖经过 viloxd、并携带当前 epoch 的输入。其他电脑、其他工具、人手直接点屏幕，都不在保证范围内，也不承诺能检测到。
+- **管辖范围**：只覆盖经过 vilox-engine、并携带当前 epoch 的输入。其他电脑、其他工具、人手直接点屏幕，都不在保证范围内，也不承诺能检测到。
   - 准备阶段会把观察到的冲突报为准备失败，例如端口被占用、Harmony UiTest 的 singleness 已被占用、Runner 启动失败。
   - 安装向导里会写明："接管设备前，请停止其他自动化工具。"不会去识别旧系统。
 
@@ -566,7 +566,7 @@ steps:
 
 ### 4.3 op 端口
 
-- worker 和 viloxd 之间走 UDS，每条连接携带 attempt token。
+- worker 和 vilox-engine 之间走 UDS，每条连接携带 attempt token。
 - 输入类 op：`launch`、`terminate`、`tap`、`type`、`swipe`、`key`、`gesture`。
 - 观察类 op：`observe(screenshot|tree)`、`wait`（只反复观察，不反复输入，参考 B18）。
 - 检查类 op：`check.*`、`net.expectHit`。
@@ -720,7 +720,7 @@ T1 登录、T2 首页 Mock、T3 资料编辑，`retry.max=1`。以下是设计�
 **手工会话 M 的生命周期**：创建 → 活动 → 暂停（被借用）→ 恢复 → 结束。
 - 只有操作者显式结束才会结束。
 - 客户端退出、测试中止、设备释放，都不会结束它。
-- 状态完全由 viloxd 持有。viloxd 崩溃/升级后先恢复持久化的配置意图，核对端口归属、规则和准入后才恢复新连接；旧连接不能复活，中断与未确认请求显示为缺口，不宣称无损。端口被其他主体占用时停在待处理，不杀未知进程、不暗换端点。
+- 状态完全由 vilox-engine 持有。vilox-engine 崩溃/升级后先恢复持久化的配置意图，核对端口归属、规则和准入后才恢复新连接；旧连接不能复活，中断与未确认请求显示为缺口，不宣称无损。端口被其他主体占用时停在待处理，不杀未知进程、不暗换端点。
 - M 带一个 `generation g`。操作者每次修改规则都会生成新修订，g+1。
 
 **冲突策略**：
@@ -752,7 +752,7 @@ T1 登录、T2 首页 Mock、T3 资料编辑，`retry.max=1`。以下是设计�
   5. 只有 B1 已排空或明确终止、旧缓冲封存且关键资源可核对，才发布 activation receipt `{from,to,T,drained,terminated,ready}`。B2 预备期间不允许新 attempt 发送原生输入；早到连接保持待激活或明确拒绝，不偷偷用旧规则。旧 TCP/RST 不撤销已到上游的业务副作用，reset/fixture 前提另证。
 - 断言型运行里，L4 规则命中只统计钉在当前 attempt 绑定上的 flow。
 
-**进程形态**：netplane 放在 viloxd 进程里。
+**进程形态**：netplane 放在 vilox-engine 进程里。
 - 理由：归属的权威和数据面在同一进程，没有跨进程原子性缺口。
 - 风险：协议解析出错会影响设备权威。缓解：每个连接一个 goroutine 并 recover，内存、连接和捕获量设上限；recover 无法处理 OOM、致命 runtime 错误或整个进程退出。
 - 重新拆分的条件：故障注入验收（§8）发现网络面的异常会拖垮设备通道，就把它拆成受监管的 `vilox-net` 进程。
@@ -1025,7 +1025,7 @@ Vilox Mobile
 | 目录 | 内容 / 责任 | 允许依赖 | 交付物（§2.3④） |
 |---|---|---|---|
 | `contracts/` | 自有控制/API/op 的 JSON Schema、状态转换和版本（唯一定义）；生成 Go/TS 与原生绑定和校验。被测业务的 .proto/descriptor 另存 schema 资产，不混成自有控制协议 | 无 | 生成代码；不手改生成物 |
-| `engine/`（Go module `dev.vilox/engine`） | `cmd/viloxd`、`cmd/vilox`；`internal/` 下按 §2.3① 分包 | contracts；固定版本的第三方库 | dmg 内的 viloxd 和 vilox |
+| `engine/`（Go module `dev.vilox/engine`） | `cmd/vilox-engine`、`cmd/vilox`；`internal/` 下按 §2.3① 分包 | contracts；固定版本的第三方库 | dmg 内的 vilox-engine 和 vilox |
 | `device/android` | `vilox-device`：Kotlin helper 加 Compose 状态界面 | 设备协议 | `vilox-device.apk` |
 | `device/ios` | XCTest Runner 及必要本地辅助模板 | 设备协议；可 vendoring 的 WDA 组件（保留 BSD 声明） | 用户自行签名 |
 | `device/harmony` | Vilox Mobile 主/测试 HAP 模板 | 设备协议、@ohos.UiTest | 用户自行签名 |
@@ -1071,7 +1071,7 @@ Vilox Mobile
 | 类别 | 检查 |
 |---|---|
 | 状态机 / 性质 | F0–F5 在任意崩溃点的分类；未知项永远不变成 not_sent；不重发；迟到回执只追加；§4.7 真值表全量覆盖；退出码和 UI 标题一致 |
-| 故障注入 | 在 planned、dispatching、injecting、finished 之间分别杀掉 viloxd、worker、设备程序；断开 Wi‑Fi；磁盘写满；SQLite 锁竞争；日志达到 10,000 条上限 |
+| 故障注入 | 在 planned、dispatching、injecting、finished 之间分别杀掉 vilox-engine、worker、设备程序；断开 Wi‑Fi；磁盘写满；SQLite 锁竞争；日志达到 10,000 条上限 |
 | 并发 | 桌面、CLI、MCP 三个客户端同时操作同一设备、同一网络会话；请求 ID 去重；SSE 续传；宿主重启后恢复 |
 | 三平台 | USB → 无线 → 拔线 → 换 Wi‑Fi → 重启；不同 OS 版本、签名过期、开发者模式关闭；原生中途崩溃（Runner 被系统杀掉） |
 | 网络 | 真实 App 请求经端口；L2 和 L3 分开呈现；绑定切换时 keep-alive、H2、WebSocket 的处理；手工会话的借用和恢复（CAS 冲突）；Mock 未命中；截断；同一 MockSet revision 跨设备的逐会话回执 |
