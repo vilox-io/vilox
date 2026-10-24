@@ -24,17 +24,11 @@ type PreparationCarrierCloser interface {
 
 func ValidatePreparationCarrier(r contracts.PreparationRecord, carrier contracts.Device) error {
 	expected := r.CandidateDevice
-	if expected.DeviceID == "" || expected.PlatformIdentityRef == "" || expected.ProviderInstance == "" || expected.JournalInstanceID == "" || expected.ControllerBinding == "" || carrier.DebugTarget == "" || !addressValid(carrier.DebugTarget) {
+	if expected.DeviceID == "" || expected.PlatformIdentityRef == "" || expected.SessionID == "" || carrier.DebugTarget == "" || !addressValid(carrier.DebugTarget) {
 		return errors.New("PREPARATION_CARRIER_IDENTITY_REQUIRED")
 	}
-	if expected.DeviceID != r.DeviceID || expected.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || expected.Platform != r.BaseDevice.Platform || carrier.DeviceID != expected.DeviceID || carrier.Platform != expected.Platform || carrier.PlatformIdentityRef != expected.PlatformIdentityRef || carrier.ProviderInstance != expected.ProviderInstance || carrier.JournalInstanceID != expected.JournalInstanceID || carrier.ControllerBinding != expected.ControllerBinding {
+	if expected.DeviceID != r.DeviceID || expected.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || expected.Platform != r.BaseDevice.Platform || carrier.DeviceID != expected.DeviceID || carrier.Platform != expected.Platform || carrier.PlatformIdentityRef != expected.PlatformIdentityRef || carrier.SessionID != expected.SessionID {
 		return errors.New("PREPARATION_CARRIER_IDENTITY_MISMATCH")
-	}
-	if expected.BootIdentity == "" || carrier.BootIdentity == "" {
-		return errors.New("PREPARATION_CARRIER_BOOT_IDENTITY_REQUIRED")
-	}
-	if carrier.BootIdentity != expected.BootIdentity {
-		return errors.New("PREPARATION_CARRIER_BOOT_CHANGED")
 	}
 	return nil
 }

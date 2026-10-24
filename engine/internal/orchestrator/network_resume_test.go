@@ -117,7 +117,7 @@ func TestNetworkResumeRejectsUnsealedOrUnclosedBorrower(t *testing.T) {
 			}
 			var old contracts.NativeInput
 			if reason == "unknown" || reason == "unproven-reference" {
-				old = contracts.NativeInput{InputID: "historical-unknown", DeviceID: hold.DeviceID, OwnerID: run.RunID, Settlement: "unknown_in_flight"}
+				old = contracts.NativeInput{InputID: "historical-unknown", DeviceID: hold.DeviceID, OwnerID: run.RunID, Settlement: "interrupted"}
 				if reason == "unproven-reference" {
 					old.ReleaseProofRef = "nonempty-is-not-proof"
 				}
@@ -202,7 +202,7 @@ func TestAutomaticNetworkRestoreUsesTheSameOwnerClosureQueryBeforeSeal(t *testin
 			ctx := context.Background()
 			releaseBorrower(t, o, hold)
 			if uncertain {
-				input := contracts.NativeInput{InputID: "uncovered", DeviceID: hold.DeviceID, OwnerID: run.RunID, Settlement: "unknown_in_flight", ReleaseProofRef: "not-proof"}
+				input := contracts.NativeInput{InputID: "uncovered", DeviceID: hold.DeviceID, OwnerID: run.RunID, Settlement: "interrupted", ReleaseProofRef: "not-proof"}
 				if err := o.Store.Put(ctx, "input", input.InputID, "w", input); err != nil {
 					t.Fatal(err)
 				}

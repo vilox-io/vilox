@@ -1,5 +1,5 @@
 // Adapter for the official UiTest extension API. One framework connection
-// serves hierarchy, screenshots and the journal-owned executor's primitives.
+// serves hierarchy, screenshots and the session-owned executor's primitives.
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
@@ -22,12 +22,13 @@ constexpr size_t MaxLayout = 8 * 1024 * 1024;
 constexpr size_t MaxRequest = 1024 * 1024;
 constexpr size_t MaxScreenshot = 16 * 1024 * 1024;
 LowLevelFunctions functions{};
-std::string binding;
+std::string preparationId;
 std::string layout;
 bool captured = false;
 int listener = -1;
-bool HexBinding(const char *value) {
-    return value && std::strlen(value) == 32 && std::strspn(value, "0123456789abcdef") == 32;
+bool ValidPreparation(const char *value) {
+    return value && std::strlen(value) == 40 && std::strncmp(value, "prepare_", 8) == 0 &&
+        std::strspn(value + 8, "0123456789abcdef") == 32;
 }
 void ReceiveLayout(Text value) {
     captured = value.data && value.size > 1 && value.size <= MaxLayout;
@@ -50,7 +51,7 @@ bool Send(int client, const std::string &body, bool ok) {
 }
 std::string Identity() {
     return std::string("\"sourceHash\":\"") + VILOX_NATIVE_SOURCE_SHA256 +
-        "\",\"controllerBinding\":\"" + binding + "\",\"pid\":" + std::to_string(getpid());
+        "\",\"preparationId\":\"" + preparationId + "\",\"pid\":" + std::to_string(getpid());
 }
 bool Reference(const std::string &value, const std::string &kind) {
     const std::string prefix = kind + "#";
@@ -125,7 +126,7 @@ std::string Base64(const std::string &bytes) {
     return result;
 }
 bool ScreenshotFailure(const char *stage, int systemError = 0) {
-    // Stages are fixed call-site literals. Never log a reply, path, binding or
+    // Stages are fixed call-site literals. Never log a reply, path, preparationId or
     // screenshot bytes; the existing HTTP failure remains an empty 503 object.
     OH_LOG_Print(LOG_APP, LOG_ERROR, 0x3100, "ViloxUiTest",
         "Vilox UiTest screenshot stage=%{public}s errno=%{public}d\n", stage, systemError);
@@ -133,7 +134,7 @@ bool ScreenshotFailure(const char *stage, int systemError = 0) {
 }
 RetCode InitFailure(const char *stage, int systemError = 0) {
     // Only fixed call-site stages and syscall errors enter diagnostics.
-    // Arguments, bindings and SDK replies must remain outside the log.
+    // Arguments, preparationIds and SDK replies must remain outside the log.
     OH_LOG_Print(LOG_APP, LOG_ERROR, 0x3100, "ViloxUiTest",
         "Vilox UiTest lifecycle stage=%{public}s errno=%{public}d\n", stage, systemError);
     return RETCODE_FAIL;
@@ -227,12 +228,12 @@ bool Serve(int client) {
         setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) != 0) return false;
     Request request;
     if (!ReadRequest(client, request)) { Send(client, "{}", false); return false; }
-    const std::string route = "/" + binding + "/";
+    const std::string route = "/" + preparationId + "/";
     const bool hello = request.line == "GET " + route + "hello HTTP/1.1";
     const bool stop = request.line == "POST " + route + "close HTTP/1.1";
     if ((hello || stop) && request.body.empty()) { Send(client, "{" + Identity() + "}", true); return stop; }
     // A framework call is synchronous and never replayed. If it stalls, this
-    // owned process exits; the durable App journal remains the recovery source.
+    // owned process exits; the Engine replaces the interrupted execution session.
     alarm(25);
     bool ok = false;
     std::string body;
@@ -270,7 +271,7 @@ extern "C" RetCode UiTestExtension_OnInit(UiTestPort port, size_t argc, char **a
     if (listener >= 0) return InitFailure("listener_active");
     if (argc != 2) return InitFailure("argc");
     if (!argv) return InitFailure("argv");
-    if (!HexBinding(argv[0])) return InitFailure("binding");
+    if (!ValidPreparation(argv[0])) return InitFailure("preparationId");
     if (!argv[1] || !*argv[1] || std::strspn(argv[1], "0123456789") != std::strlen(argv[1])) return InitFailure("port");
     char *tail = nullptr;
     errno = 0;
@@ -304,7 +305,7 @@ extern "C" RetCode UiTestExtension_OnInit(UiTestPort port, size_t argc, char **a
         close(candidate);
         return InitFailure("listen", systemError);
     }
-    binding = argv[0];
+    preparationId = argv[0];
     functions = candidateFunctions;
     listener = candidate;
     return RETCODE_SUCCESS;

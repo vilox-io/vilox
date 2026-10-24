@@ -10,14 +10,50 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
+
+// TransportError reports observed request writes, not a guessed SDK result.
+// An interrupted write is never retried by the transport.
+type TransportError struct {
+	Written bool
+	Cause   error
+}
+
+// ProtocolError means the carrier returned a response that violates the native
+// contract. Reconnecting cannot turn that response into missing optional data.
+type ProtocolError struct {
+	Code  string
+	Cause error
+}
+
+func (e *ProtocolError) Error() string { return e.Code }
+func (e *ProtocolError) Unwrap() error { return e.Cause }
+
+func (e *TransportError) Error() string { return "NATIVE_TRANSPORT_FAILED" }
+func (e *TransportError) Unwrap() error { return e.Cause }
+
+type nativeWrite struct{ bytes atomic.Int64 }
+type trackedNativeConn struct {
+	net.Conn
+	current atomic.Pointer[nativeWrite]
+}
+
+func (c *trackedNativeConn) Write(data []byte) (int, error) {
+	n, err := c.Conn.Write(data)
+	if write := c.current.Load(); write != nil && n > 0 {
+		write.bytes.Add(int64(n))
+	}
+	return n, err
+}
 
 type Agent struct {
 	mu          sync.Mutex
@@ -35,6 +71,12 @@ type Agent struct {
 // The endpoint is derived by the platform adapter from an owned debug forward
 // or the paired CoreDevice tunnel. Arbitrary LAN endpoints are never accepted.
 func NewAgent(endpoint string) (*Agent, error) {
+	return NewAgentWithDialer(endpoint, nil)
+}
+
+// NewAgentWithDialer uses the platform's service stream. The logical HTTP
+// address is not a host listener when ADB supplies the underlying connection.
+func NewAgentWithDialer(endpoint string, dial func(context.Context, string, string) (net.Conn, error)) (*Agent, error) {
 	u, e := url.Parse(endpoint)
 	if e != nil || u.Scheme != "http" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Port() == "" {
 		return nil, errors.New("NATIVE_DEBUG_CARRIER_ENDPOINT_REQUIRED")
@@ -43,14 +85,25 @@ func NewAgent(endpoint string) (*Agent, error) {
 	if ip == nil || !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
 		return nil, errors.New("NATIVE_DEBUG_CARRIER_ENDPOINT_REQUIRED")
 	}
-	client := func(limit int) *http.Client {
-		return &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true, MaxConnsPerHost: limit}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := func(limit int, keepAlive bool) *http.Client {
+		dialer := dial
+		if dialer == nil {
+			dialer = (&net.Dialer{}).DialContext
+		}
+		trackedDial := func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := dialer(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			return &trackedNativeConn{Conn: conn}, nil
+		}
+		return &http.Client{Transport: &http.Transport{Proxy: nil, DialContext: trackedDial, DisableKeepAlives: !keepAlive, MaxConnsPerHost: limit, MaxIdleConns: limit, MaxIdleConnsPerHost: limit, IdleConnTimeout: 20 * time.Second}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	root, cancel := context.WithCancel(context.Background())
-	return &Agent{root: root, cancel: cancel, BaseURL: endpoint, Control: client(2), Read: client(2), InputClient: client(1)}, nil
+	return &Agent{root: root, cancel: cancel, BaseURL: endpoint, Control: client(2, true), Read: client(2, false), InputClient: client(1, true)}, nil
 }
 func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
-	read := method == "observe" || method == "candidate"
+	read := method == "observe" || method == "candidate" || method == "app-context"
 	fail := func(code observationFailureCode, err error) error {
 		if read {
 			return observationFailure(code, err)
@@ -58,12 +111,12 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return fail(observationTransportFailed, err)
+		return fail(observationTransportFailed, &TransportError{Cause: err})
 	}
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
-		return fail(observationTransportFailed, errors.New("NATIVE_BINDING_CLOSED"))
+		return fail(observationTransportFailed, &TransportError{Cause: errors.New("NATIVE_BINDING_CLOSED")})
 	}
 	a.calls.Add(1)
 	a.mu.Unlock()
@@ -74,21 +127,21 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	defer cancelBinding()
 	ctx = bound
 	budget := 10 * time.Second
-	if method == "fence" || method == "journal" {
+	if method == "session/status" || method == "session/stop" {
 		budget = 3 * time.Second
 	}
-	if method != "input" {
+	if method != "execute" {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, budget)
 		defer cancel()
 	}
 	b, e := json.Marshal(in)
 	if e != nil {
-		return fail(observationRequestInvalid, e)
+		return fail(observationRequestInvalid, &TransportError{Cause: e})
 	}
-	r, e := http.NewRequestWithContext(ctx, http.MethodPost, a.BaseURL+"/v1/"+method, bytes.NewReader(b))
+	r, e := http.NewRequestWithContext(ctx, http.MethodPost, a.BaseURL+"/v2/"+method, bytes.NewReader(b))
 	if e != nil {
-		return fail(observationRequestInvalid, e)
+		return fail(observationRequestInvalid, &TransportError{Cause: e})
 	}
 	r.GetBody = nil
 	r.Header.Set("Content-Type", "application/json")
@@ -98,15 +151,21 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		// being mistaken for a generic HTTP client's legitimate half-close.
 		r.Header.Set("X-Vilox-Read-Lifetime", "connection")
 	}
+	write := &nativeWrite{}
+	r = r.WithContext(httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+		if conn, ok := info.Conn.(*trackedNativeConn); ok {
+			conn.current.Store(write)
+		}
+	}}))
 	client := a.Control
-	if method == "input" {
+	if method == "execute" {
 		client = a.InputClient
 	} else if read {
 		client = a.Read
 	}
 	resp, e := client.Do(r)
 	if e != nil {
-		return fail(observationTransportFailed, e)
+		return fail(observationTransportFailed, &TransportError{Written: write.bytes.Load() > 0, Cause: e})
 	}
 	defer resp.Body.Close()
 	limit := int64(8 << 20)
@@ -115,35 +174,44 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	body, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if e != nil {
-		return fail(observationTransportFailed, e)
+		return fail(observationTransportFailed, &TransportError{Written: true, Cause: e})
 	}
 	if int64(len(body)) > limit {
-		return fail(observationResponseInvalid, errors.New("native response too large"))
+		return fail(observationResponseInvalid, &ProtocolError{Code: "NATIVE_RESPONSE_TOO_LARGE"})
 	}
 	if resp.StatusCode != 200 {
 		if read {
 			return decodeReadFailure(resp, body, method)
 		}
-		if method == "input" {
-			return decodeInputRejection(resp.StatusCode, body, in)
-		}
-		return fmt.Errorf("native %s: status %d", method, resp.StatusCode)
+		return &ProtocolError{Code: "NATIVE_HTTP_RESPONSE_INVALID", Cause: fmt.Errorf("native %s: status %d", method, resp.StatusCode)}
 	}
-	if method == "candidate" && contracts.Validate("NativeCandidate", json.RawMessage(body)) != nil {
-		return fail(observationValidationFailed, errors.New("NATIVE_CANDIDATE_SHAPE_INVALID"))
+	shape := map[string]string{
+		"hello": "NativeHello", "session/open": "NativeHello", "session/status": "NativeExecutionStatus",
+		"session/stop": "NativeSessionStopResult", "execute": "NativeExecutionReply",
+		"candidate": "NativeCandidate", "app-context": "NativeAppContext",
+	}[method]
+	if shape != "" && contracts.Validate(shape, json.RawMessage(body)) != nil {
+		return fail(observationValidationFailed, &ProtocolError{Code: "NATIVE_RESPONSE_SHAPE_INVALID"})
 	}
-	if e = json.Unmarshal(body, out); e != nil {
-		return fail(observationDecodeFailed, e)
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	decoder.UseNumber()
+	if e = decoder.Decode(out); e != nil {
+		return fail(observationDecodeFailed, &ProtocolError{Code: "NATIVE_RESPONSE_JSON_INVALID", Cause: e})
+	}
+	if decoder.Decode(new(any)) != io.EOF {
+		return fail(observationDecodeFailed, &ProtocolError{Code: "NATIVE_RESPONSE_TRAILING_DATA"})
 	}
 	return nil
 }
 
 type Command struct {
-	Tool        string
-	Args        []string
-	Stdin       []byte
-	Timeout     time.Duration
-	OutputLimit int // Default 4 MiB; explicit complete inventories may use up to 32 MiB.
+	RequireEmptyStderr bool // A successful exit with diagnostics remains an unaccepted protocol result.
+	Tool               string
+	Args               []string
+	Stdin              []byte
+	Timeout            time.Duration
+	OutputLimit        int // Default 4 MiB; explicit complete inventories may use up to 32 MiB.
 }
 
 var ErrCommandOutputLimit = errors.New("PLATFORM_COMMAND_OUTPUT_LIMIT_EXCEEDED")
@@ -242,7 +310,10 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 		return nil, failure
 	}
 	if out.overflow {
-		return nil, &CommandError{ExitCode: 0, cause: ErrCommandOutputLimit}
+		return nil, &CommandError{ExitCode: 0, Stdout: out.data.Bytes(), Stderr: diagnostic.data.Bytes(), OutputComplete: false, cause: ErrCommandOutputLimit}
+	}
+	if c.RequireEmptyStderr && diagnostic.data.Len() != 0 {
+		return nil, &CommandError{ExitCode: 0, Stdout: out.data.Bytes(), Stderr: diagnostic.data.Bytes(), OutputComplete: !diagnostic.overflow}
 	}
 	return out.data.Bytes(), nil
 }
@@ -260,19 +331,22 @@ func NewRegistry() *AgentRegistry {
 	return &AgentRegistry{InstanceID: randomID(), agents: map[string]*Agent{}, Processes: NewProcesses()}
 }
 func (r *AgentRegistry) Get(d contracts.Device) (*Agent, error) {
+	if r == nil {
+		return nil, errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
+	}
 	r.mu.RLock()
 	a := r.agents[bindingKey(d)]
 	r.mu.RUnlock()
 	if a == nil {
-		return nil, errors.New("native endpoint not prepared; no fallback transport")
+		return nil, errors.New("NATIVE_TRANSPORT_NOT_PREPARED")
 	}
 	return a, nil
 }
 func bindingKey(d contracts.Device) string {
-	return d.DeviceID + "/" + d.ControllerBinding + "/" + d.ProviderInstance + "/" + d.JournalInstanceID + "/" + d.ConnectionGeneration
+	return d.DeviceID + "/" + d.PreparationID
 }
 func (r *AgentRegistry) Bind(d contracts.Device, a *Agent) error {
-	if d.DeviceID == "" || d.ControllerBinding == "" || d.ProviderInstance == "" || d.JournalInstanceID == "" {
+	if d.DeviceID == "" || d.PreparationID == "" || d.SessionID == "" {
 		return errors.New("NATIVE_BINDING_IDENTITY_REQUIRED")
 	}
 	r.mu.Lock()
@@ -289,57 +363,108 @@ func (r *AgentRegistry) Bind(d contracts.Device, a *Agent) error {
 	}
 	return nil
 }
-func (r *AgentRegistry) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
-	a, e := r.Get(d)
-	if e != nil {
-		return contracts.Receipt{}, e
+
+// Replace publishes a newly verified connection to the same executor. Closing
+// the old host streams does not stop or reissue work in the native executor.
+func (r *AgentRegistry) Replace(ctx context.Context, d contracts.Device, agent *Agent) error {
+	if d.DeviceID == "" || d.PreparationID == "" || d.SessionID == "" || agent == nil {
+		return errors.New("NATIVE_BINDING_IDENTITY_REQUIRED")
 	}
-	var receipt contracts.Receipt
-	e = a.Call(ctx, "input", c, &receipt)
-	return receipt, e
+	key := bindingKey(d)
+	r.mu.RLock()
+	old := r.agents[key]
+	r.mu.RUnlock()
+	if old != nil && old != agent {
+		if err := old.Close(ctx); err != nil {
+			return err
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if r.agents[key] != old {
+		return errors.New("NATIVE_BINDING_CHANGED")
+	}
+	r.agents[key] = agent
+	return nil
+}
+func (r *AgentRegistry) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+	agent, err := r.Get(d)
+	if err != nil {
+		return contracts.NativeExecutionReply{}, &TransportError{Cause: err}
+	}
+	var result contracts.NativeExecutionReply
+	if err = agent.Call(ctx, "execute", command, &result); err != nil {
+		return result, err
+	}
+	if contracts.Validate("NativeExecutionReply", result) != nil || result.RequestID != command.RequestID || result.SessionID != command.SessionID {
+		return result, errors.New("NATIVE_EXECUTION_REPLY_INVALID")
+	}
+	return result, nil
+}
+func (r *AgentRegistry) SessionStatus(ctx context.Context, d contracts.Device) (contracts.NativeExecutionStatus, error) {
+	var result contracts.NativeExecutionStatus
+	err := r.sessionCall(ctx, d, "session/status", "NativeExecutionStatus", &result)
+	if err == nil && result.SessionID != d.SessionID {
+		err = ErrNativeControlIdentityChanged
+	}
+	return result, err
+}
+func (r *AgentRegistry) StopSession(ctx context.Context, d contracts.Device) (contracts.NativeSessionStopResult, error) {
+	var result contracts.NativeSessionStopResult
+	err := r.sessionCall(ctx, d, "session/stop", "NativeSessionStopResult", &result)
+	if err == nil && result.SessionID != d.SessionID {
+		err = ErrNativeControlIdentityChanged
+	}
+	return result, err
+}
+func (r *AgentRegistry) OpenSession(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
+	var result contracts.NativeHello
+	err := r.sessionCall(ctx, d, "session/open", "NativeHello", &result)
+	if err == nil {
+		err = ValidateHello(result, d)
+		if err == nil && result.Session.SessionID == d.SessionID {
+			err = errors.New("NATIVE_SESSION_NOT_REPLACED")
+		}
+	}
+	return result, err
+}
+func (r *AgentRegistry) sessionCall(ctx context.Context, d contracts.Device, method, shape string, out any) error {
+	agent, err := r.Get(d)
+	if err != nil {
+		return err
+	}
+	if err = agent.Call(ctx, method, contracts.NativeSessionRequest{SessionID: d.SessionID}, out); err != nil {
+		return err
+	}
+	if err = contracts.Validate(shape, out); err != nil {
+		return errors.New("NATIVE_SESSION_RESPONSE_INVALID")
+	}
+	return nil
 }
 func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device) (RawObservation, error) {
-	a, e := r.Get(d)
-	if e != nil {
-		return RawObservation{}, e
+	agent, err := r.Get(d)
+	if err != nil {
+		return RawObservation{}, err
 	}
-	var o RawObservation
-	e = a.Call(ctx, "observe", map[string]any{"epoch": d.Epoch, "controllerBinding": d.ControllerBinding}, &o)
-	return o, e
+	var result RawObservation
+	err = agent.Call(ctx, "observe", contracts.NativeSessionRequest{SessionID: d.SessionID}, &result)
+	return result, err
 }
-
 func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
-	a, err := r.Get(d)
+	agent, err := r.Get(d)
 	if err != nil {
 		return contracts.NativeCandidate{}, observationFailure(observationBindingFailed, err)
 	}
-	var candidate contracts.NativeCandidate
-	err = a.Call(ctx, "candidate", map[string]any{"epoch": d.Epoch, "controllerBinding": d.ControllerBinding}, &candidate)
-	if err == nil {
-		err = ValidateCandidate(candidate, d)
-		if err != nil {
+	var result contracts.NativeCandidate
+	if err = agent.Call(ctx, "candidate", contracts.NativeSessionRequest{SessionID: d.SessionID}, &result); err == nil {
+		if err = ValidateCandidate(result, d); err != nil {
 			err = observationFailure(observationValidationFailed, err)
 		}
 	}
-	return candidate, err
-}
-func (r *AgentRegistry) Fence(ctx context.Context, d contracts.Device, epoch string) (contracts.JournalProof, error) {
-	a, e := r.Get(d)
-	if e != nil {
-		return contracts.JournalProof{}, e
-	}
-	var p contracts.JournalProof
-	e = a.Call(ctx, "fence", map[string]any{"epoch": epoch, "controllerBinding": d.ControllerBinding}, &p)
-	return p, e
-}
-func (r *AgentRegistry) Journal(ctx context.Context, d contracts.Device) (contracts.JournalProof, error) {
-	a, e := r.Get(d)
-	if e != nil {
-		return contracts.JournalProof{}, e
-	}
-	var p contracts.JournalProof
-	e = a.Call(ctx, "journal", map[string]any{"controllerBinding": d.ControllerBinding}, &p)
-	return p, e
+	return result, err
 }
 
 func (a *Agent) Close(ctx context.Context) error {

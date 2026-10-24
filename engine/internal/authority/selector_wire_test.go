@@ -18,7 +18,7 @@ func TestInputNthSurvivesRPCDecodingAndNativeNarrowing(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := a.Input(ctx, "w", hold.HoldID, "", "wire-nth", "tap", params, observation.ObsID)
-	if err != nil || result.Receipt.Outcome != "native_settled_ok" {
+	if err != nil || result.Execution.Status != "completed" || result.Execution.RequestID != "wire-nth" {
 		t.Fatal("RPC integer did not reach the normal admitted native operation", result, err)
 	}
 }

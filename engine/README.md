@@ -4,9 +4,9 @@ Product behavior and public interfaces are defined by [the final architecture](.
 
 | Code | Responsibility |
 | --- | --- |
-| `cmd/viloxd/main.go`, `config.go` | Process entry, signals and configuration validation. Invalid transport configuration fails before opening state or recovering domains. |
-| `cmd/viloxd/engine.go` | Explicit dependency assembly and process resource lifetime. No service locator or interface layer around each concrete component. |
-| `cmd/viloxd/studio.go`, `maintenance.go` | Loopback Web transport and historical-data maintenance. The process joins owned background work before releasing its dependencies. |
+| `cmd/vilox-engine/main.go`, `config.go` | Process entry, signals and configuration validation. Invalid transport configuration fails before opening state or recovering domains. |
+| `cmd/vilox-engine/engine.go` | Explicit dependency assembly and process resource lifetime. No service locator or interface layer around each concrete component. |
+| `cmd/vilox-engine/studio.go`, `maintenance.go` | Loopback Web transport and historical-data maintenance. The process joins owned background work before releasing its dependencies. |
 | `cmd/vilox` | Terminal commands, MCP stdio transport and delegated program execution. MCP framing stays in `mcp.go`; terminal error presentation stays in `errors.go`. |
 | `internal/runtimecontrol` | Shared installed Runtime, per-user singleton locks, discovery/startup, idle settings, request admission and shutdown receipt. It does not execute device or network operations. |
 | `internal/api` | Transport, authorization, idempotency, response lifetime and domain routing. Domain handlers live together by responsibility; one namespace dispatcher routes to them without a second method catalogue or fallback aliases. |
@@ -35,3 +35,10 @@ go mod tidy -diff
 ```
 
 Device/native behavior, actual CPU/latency and packaged Mac/Web startup require their own runtime verification. Passing Go checks does not establish those results.
+
+The installed main process is displayed as **Vilox Engine**, launched from the
+real stable file `<runtime-root>/Vilox Engine`. Its source and payload binary are
+`cmd/vilox-engine` and `bin/vilox-engine`. Versioned resources and AppSource
+executables remain in their immutable payload directories. The bootstrap and
+engine locks exclude replacement during execution. A stable path does not grant
+macOS file permissions; initial consent and upgrade retention require host checks.

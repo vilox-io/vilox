@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"errors"
-	"log/slog"
 	"sync"
 )
 
@@ -89,80 +88,63 @@ func (o *Orchestrator) stopOwnedRunHold(ctx context.Context, workspace string, h
 	return o.Authority.StopOwned(ctx, workspace, hold)
 }
 
-type RunDeviceReconcileStage string
-
-const (
-	RunDeviceReattach RunDeviceReconcileStage = "reattach"
-	RunDeviceStop     RunDeviceReconcileStage = "stop"
-	RunDeviceJournal  RunDeviceReconcileStage = "journal"
-)
-
-// The API maps these internal stages to its public recovery diagnostics. The
-// native cause remains available without becoming a public transport message.
-type RunDeviceReconcileError struct {
-	Stage RunDeviceReconcileStage
-	Cause error
-}
-
-func (e *RunDeviceReconcileError) Error() string {
-	return "RUN_DEVICE_RECONCILE_" + string(e.Stage) + "_FAILED"
-}
-func (e *RunDeviceReconcileError) Unwrap() error { return e.Cause }
-
-// ReconcileRunDevice consumes the originally captured holder and native
-// identity. Cancellation does not first fence the device: the following
-// reattach, stop and journal reconciliation share one completion phase with
-// final cleanup, and issue only the fence needed for this recovery.
-func (o *Orchestrator) ReconcileRunDevice(ctx context.Context, workspace string, expected contracts.Device, hold contracts.Hold) error {
-	failure := func(stage RunDeviceReconcileStage, err error) error {
-		slog.Warn("run device reconciliation failed", "deviceId", expected.DeviceID, "stage", stage, "error", err)
-		return &RunDeviceReconcileError{Stage: stage, Cause: err}
-	}
-	if hold.OwnerKind != "run" || hold.WorkspaceID != workspace || hold.OwnerID == "" || hold.DeviceID != expected.DeviceID || hold.HoldID == "" || hold.HoldID != expected.HoldID {
-		return failure(RunDeviceReattach, errors.New("RUN_DEVICE_OWNER_REQUIRED"))
+// A user-requested reset first joins the current device loop. Automatic case
+// retry calls Authority.ResetExecution from inside its own loop instead.
+func (o *Orchestrator) ResetDeviceExecution(ctx context.Context, workspace string, expected contracts.Device, hold contracts.Hold) (contracts.Device, error) {
+	if hold.OwnerKind != "run" || hold.WorkspaceID != workspace || hold.DeviceID != expected.DeviceID || hold.HoldID != expected.HoldID {
+		return expected, errors.New("RUN_DEVICE_OWNER_REQUIRED")
 	}
 	if _, err := o.cancelDeviceExecution(ctx, workspace, hold.OwnerID, hold.DeviceID); err != nil {
-		return err
+		return expected, err
 	}
 	leave, err := o.enterDeviceFinalization(ctx, workspace, hold.OwnerID, hold.DeviceID)
 	if err != nil {
-		return failure(RunDeviceReattach, err)
+		return expected, err
 	}
 	defer leave()
-	currentHold, err := o.Authority.Hold(ctx, hold.HoldID, workspace)
-	if err != nil {
-		return failure(RunDeviceReattach, err)
-	}
+	// Native stop runs outside the SDK lane. Accepted author operations finish
+	// before admission reopens; the device finalizer waits on this same gate.
+
 	current, err := o.Authority.Device(ctx, expected.DeviceID)
 	if err != nil {
-		return failure(RunDeviceReattach, err)
+		return current, err
 	}
-	if current.HoldID != hold.HoldID || currentHold.HoldID != hold.HoldID || currentHold.DeviceID != hold.DeviceID || currentHold.WorkspaceID != hold.WorkspaceID || currentHold.OwnerID != hold.OwnerID || currentHold.OwnerKind != hold.OwnerKind || currentHold.PrincipalID != hold.PrincipalID || currentHold.Epoch != hold.Epoch || (currentHold.State != "active" && currentHold.State != "offline_hold" && currentHold.State != "needs_attention") {
-		return failure(RunDeviceReattach, errors.New("RUN_DEVICE_OWNER_CHANGED"))
+	if current.HoldID != "" && current.HoldID != hold.HoldID {
+		return current, errors.New("RUN_DEVICE_OWNER_CHANGED")
 	}
-	// An earlier admitted stop may change these fields for this same holder.
-	// Keep every native identity field from the request: Authority.Reattach
-	// validates that original generation before and after its native call.
-	expected.Epoch, expected.Fenced, expected.ActiveInputID = current.Epoch, current.Fenced, current.ActiveInputID
-	if expected, err = o.Authority.Reattach(ctx, workspace, expected); err != nil {
-		return failure(RunDeviceReattach, err)
+	stopped, err := o.Authority.DrainExecution(ctx, workspace, current)
+	if err != nil {
+		return stopped, err
 	}
-	if expected, err = o.Authority.Stop(ctx, workspace, expected); err != nil {
-		return failure(RunDeviceStop, err)
+	if err := o.waitDeviceExecution(ctx, hold.OwnerID, hold.DeviceID); err != nil {
+		return stopped, err
+	}
+	current, err = o.Authority.Device(ctx, expected.DeviceID)
+	if err != nil {
+		return current, err
+	}
+	if current.HoldID != "" && current.HoldID != hold.HoldID {
+		return current, errors.New("RUN_DEVICE_OWNER_CHANGED")
+	}
+	if current.Fenced {
+		current, err = o.Authority.ResumeExecution(ctx, workspace, current)
+		if err != nil {
+			return current, err
+		}
 	}
 	run, err := o.Status(ctx, workspace, hold.OwnerID)
 	if err != nil {
-		return failure(RunDeviceJournal, err)
+		return current, err
 	}
-	if resource := o.finalizeRunDevice(ctx, run, hold.DeviceID, currentHold); resource != nil {
-		return failure(RunDeviceJournal, errors.New(resource.Reason))
+	if resource := o.finalizeRunDevice(ctx, run, hold.DeviceID, hold); resource != nil {
+		return current, errors.New(resource.Reason)
 	}
-	currentHold, err = o.Authority.Hold(ctx, hold.HoldID, workspace)
+	released, err := o.Authority.Hold(ctx, hold.HoldID, workspace)
 	if err != nil {
-		return failure(RunDeviceJournal, err)
+		return current, err
 	}
-	if currentHold.State != "released" {
-		return failure(RunDeviceJournal, errors.New("CRITICAL_RESOURCE_UNRESOLVED"))
+	if released.State != "released" {
+		return current, errors.New("RUN_DEVICE_RESOURCES_UNRESOLVED")
 	}
-	return nil
+	return o.Authority.Device(ctx, hold.DeviceID)
 }

@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/providers"
 	"errors"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -91,37 +90,32 @@ func (p *Provider) runnerState(ctx context.Context, d contracts.Device) (string,
 	return parseRunnerInventory(raw)
 }
 
-var processLine = regexp.MustCompile(`^\s*([0-9]+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+[ 0-9][0-9]?\s+[0-9]{2}:[0-9]{2}:[0-9]{2}\s+[0-9]{4})\s+(.+?)\s*$`)
-
-func (p *Provider) runnerProof(ctx context.Context, r contracts.PreparationRecord) (map[string]any, error) {
+func (p *Provider) currentSimulatorRunner(ctx context.Context, r contracts.PreparationRecord) (string, error) {
 	pid, scheduled, err := p.runnerState(ctx, r.BaseDevice)
 	if err != nil || !scheduled || pid == "" {
-		return nil, errors.New("IOS_SIMULATOR_RUNNER_PROCESS_UNCONFIRMED")
+		return "", errors.New("IOS_SIMULATOR_RUNNER_PROCESS_UNCONFIRMED")
 	}
 	raw, err := p.simulator(ctx, r.BaseDevice, "get_app_container", runnerBundleID, "app")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	bundle := strings.TrimSpace(string(raw))
 	id, _, _ := iosTarget(r.BaseDevice)
 	if !filepath.IsAbs(bundle) || strings.ContainsAny(bundle, "\r\n\x00") || !strings.Contains(bundle, "/Devices/"+id+"/data/Containers/Bundle/Application/") {
-		return nil, errors.New("IOS_SIMULATOR_RUNNER_CONTAINER_UNCONFIRMED")
+		return "", errors.New("IOS_SIMULATOR_RUNNER_CONTAINER_UNCONFIRMED")
 	}
 	info, err := p.bundleInfo(ctx, bundle)
-	if err != nil || info.ID != runnerBundleID {
-		return nil, errors.New("IOS_SIMULATOR_RUNNER_BUNDLE_MISMATCH")
+	if err != nil || info.ID != runnerBundleID || info.Executable != providers.Parameter(r, "runnerExecutableName") {
+		return "", errors.New("IOS_SIMULATOR_RUNNER_BUNDLE_MISMATCH")
 	}
 	executable := filepath.Join(bundle, info.Executable)
-	raw, err = providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-p", pid, "-o", "pid=,lstart=,comm="}})
-	match := processLine.FindStringSubmatch(strings.TrimSpace(string(raw)))
-	if err != nil || len(match) != 4 || match[1] != pid || match[3] != executable {
-		return nil, errors.New("IOS_SIMULATOR_RUNNER_PROCESS_IDENTITY_CHANGED")
+	raw, err = providers.Run(ctx, providers.Command{Tool: p.processTool, Args: []string{"-p", pid, "-o", "pid=,comm="}})
+	line := strings.TrimSpace(string(raw))
+	fields := strings.Fields(line)
+	if err != nil || len(fields) < 2 || fields[0] != pid || strings.ContainsAny(line, "\r\n") || strings.TrimSpace(strings.TrimPrefix(line, fields[0])) != executable {
+		return "", errors.New("IOS_SIMULATOR_RUNNER_PROCESS_IDENTITY_CHANGED")
 	}
-	digest, err := providers.ArtifactHash(executable)
-	if err != nil || digest != providers.Parameter(r, "runnerExecutableHash") {
-		return nil, errors.New("IOS_SIMULATOR_RUNNER_EXECUTABLE_CHANGED")
-	}
-	return map[string]any{"simulatorRunnerPID": pid, "simulatorRunnerStart": match[2], "simulatorRunnerExecutable": executable, "simulatorRunnerHash": digest}, nil
+	return pid, nil
 }
 
 func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
@@ -131,17 +125,8 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 	if resource.Kind != "ios_simulator_process" {
 		return p.PlatformProvider.ClosePreparationResource(ctx, r, resource)
 	}
-	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
-		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
-	}
-	launcherClosed := false
-	for _, owned := range r.Resources {
-		if owned.Kind == "native_launcher" && owned.Status == "closed" {
-			launcherClosed = true
-		}
-	}
-	if !launcherClosed {
-		return "", errors.New("IOS_SIMULATOR_LAUNCHER_NOT_CLOSED")
+	if err := ownedRunnerResource(r, resource, "ios_simulator_process"); err != nil {
+		return "", err
 	}
 	pid, scheduled, err := p.runnerState(ctx, r.BaseDevice)
 	if err != nil {
@@ -153,14 +138,12 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 	if pid == "" {
 		return "", errors.New("IOS_SIMULATOR_RUNNER_JOB_STILL_SCHEDULED")
 	}
-	proof, err := p.runnerProof(ctx, r)
+	currentPID, err := p.currentSimulatorRunner(ctx, r)
 	if err != nil {
 		return "", err
 	}
-	for _, key := range []string{"simulatorRunnerPID", "simulatorRunnerStart", "simulatorRunnerExecutable", "simulatorRunnerHash"} {
-		if providers.BindingString(r, key) == "" || proof[key] != providers.BindingString(r, key) {
-			return "", errors.New("IOS_SIMULATOR_RUNNER_OWNER_UNCONFIRMED")
-		}
+	if currentPID != pid {
+		return "", errors.New("IOS_SIMULATOR_RUNNER_CHANGED_DURING_READ")
 	}
 	if _, err := p.simulator(ctx, r.BaseDevice, "terminate", runnerBundleID); err != nil {
 		return "", errors.New("IOS_SIMULATOR_RUNNER_TERMINATION_UNCONFIRMED")
@@ -183,8 +166,4 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-}
-
-func (p *Provider) Boot(context.Context, contracts.Device) (string, error) {
-	return "", errors.New("IOS_BOOT_IDENTITY_GATE_NOT_VERIFIED")
 }

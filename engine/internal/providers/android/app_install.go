@@ -23,19 +23,10 @@ func appShellCommand(t *lifecycleTransport, args []string, timeout time.Duration
 // Generic App installation keeps the platform's exact transaction instead of
 // hiding it inside adb install. The preparation path shares the same session
 // receipt parsers; neither path invents finality from an abandon acknowledgement.
-func (p *Provider) installApp(ctx context.Context, d contracts.Device, r providers.AppRequest, t *lifecycleTransport, commands providers.AppCommands) (string, error) {
+func (p *Provider) installApp(ctx context.Context, d contracts.Device, r providers.AppRequest, t *lifecycleTransport, commands providers.AppCommands, user string) (string, error) {
 	if err := p.ValidateInstallArtifact(ctx, d, r.AppID, r.Artifact); err != nil {
 		return "", providers.RejectApp(err)
 	}
-	user, err := p.currentUser(ctx, t)
-	if err != nil {
-		return "", providers.RejectApp(err)
-	}
-	boot, err := t.shell(ctx, []string{"cat", "/proc/sys/kernel/random/boot_id"})
-	if err != nil || !bootUUID.MatchString(strings.TrimSpace(string(boot))) {
-		return "", providers.RejectApp(errors.New("ANDROID_APP_BOOT_UNCONFIRMED"))
-	}
-	t.boot = strings.ToLower(strings.TrimSpace(string(boot)))
 	info, err := os.Stat(r.Artifact)
 	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > 2<<30 {
 		return "", providers.RejectApp(errors.New("APP_ARTIFACT_TYPE_OR_BUDGET"))

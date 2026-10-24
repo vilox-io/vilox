@@ -31,7 +31,7 @@ func parseApps(raw []byte) ([]contracts.InstalledApp, error) {
 }
 
 func (p *Provider) Apps(ctx context.Context, d contracts.Device) (contracts.AppInventory, error) {
-	t, err := p.pinLifecycleTransport(ctx, d)
+	t, err := p.pinTransport(ctx, d, "")
 	if err != nil {
 		return contracts.AppInventory{}, err
 	}
@@ -70,22 +70,34 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 	if err := providers.ValidateAppRequest(r); err != nil {
 		return "", providers.RejectApp(err)
 	}
-	t, err := p.pinLifecycleTransport(ctx, d)
+	t, err := p.pinTransport(ctx, d, "")
 	if err != nil {
 		return "", providers.RejectApp(err)
+	}
+	boot, err := transportBoot(ctx, t)
+	if err != nil {
+		return "", providers.RejectApp(err)
+	}
+	t.boot = boot
+	user, err := p.currentUser(ctx, t)
+	if err != nil {
+		return "", providers.RejectApp(err)
+	}
+	if err = commands.Transaction("android-device-context", map[string]string{"hardware": t.identity, "boot": boot, "userId": user, "transportId": t.id, "debugTarget": t.target}); err != nil {
+		return "", err
 	}
 	var args []string
 	switch r.Action {
 	case "install":
-		return p.installApp(ctx, d, r, t, commands)
+		return p.installApp(ctx, d, r, t, commands, user)
 	case "uninstall":
-		args = []string{"pm", "uninstall", "--user", "current", r.AppID}
+		args = []string{"pm", "uninstall", "--user", user, r.AppID}
 	case "terminate":
-		args = []string{"am", "force-stop", "--user", "current", r.AppID}
+		args = []string{"am", "force-stop", "--user", user, r.AppID}
 	case "open-url":
-		args = []string{"am", "start", "-W", "--user", "current", "-a", "android.intent.action.VIEW", "-d", r.URL, "-p", r.AppID}
+		args = []string{"am", "start", "-W", "--user", user, "-a", "android.intent.action.VIEW", "-d", r.URL, "-p", r.AppID}
 	case "launch":
-		raw, err := t.shell(ctx, []string{"cmd", "package", "resolve-activity", "--brief", "--user", "current", r.AppID})
+		raw, err := t.shell(ctx, []string{"cmd", "package", "resolve-activity", "--brief", "--user", user, r.AppID})
 		if err != nil {
 			return "", providers.RejectApp(err)
 		}
@@ -102,7 +114,7 @@ func (p *Provider) ExecuteApp(ctx context.Context, d contracts.Device, r provide
 		if component == "" {
 			return "", providers.RejectApp(errors.New("ANDROID_APP_NOT_LAUNCHABLE"))
 		}
-		args = []string{"am", "start", "-W", "--user", "current", "-n", component}
+		args = []string{"am", "start", "-W", "--user", user, "-n", component}
 	}
 	raw, err := commands.Run(ctx, appShellCommand(t, args, 30*time.Second))
 	if err != nil {

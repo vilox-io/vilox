@@ -14,16 +14,16 @@ func TestObservationRejectsUnusableEvidenceBeforeReadiness(t *testing.T) {
 	if err := png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 4, 8))); err != nil {
 		t.Fatal(err)
 	}
-	device := contracts.Device{Platform: "android", ProviderInstance: "p", Epoch: "1", JournalInstanceID: "journal", ControllerBinding: "controller"}
+	device := contracts.Device{Platform: "android", SessionID: "session"}
 	valid := func() RawObservation {
 		node := func() contracts.UINode {
 			return contracts.UINode{NodeID: "a", Visible: func() *bool { v := true; return &v }(), Bounds: []int64{0, 0, 4, 8}}
 		}
-		capture, err := json.Marshal(map[string]any{"method": "android-ax-bookends-v1", "source": map[string]any{"journalInstanceId": "journal", "controllerBinding": "controller"}, "peerTree": []contracts.UINode{node()}})
+		capture, err := json.Marshal(map[string]any{"method": "android-ax-bookends-v1", "source": map[string]any{"sessionId": "session"}, "peerTree": []contracts.UINode{node()}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return RawObservation{Capture: capture, TreeStructure: "hierarchical", Screenshot: pngData.Bytes(), ProviderInstance: "p", Epoch: "1", CaptureSeq: "1", AppContext: "app", Viewport: map[string]any{"physicalSize": []int{4, 8}, "logicalSize": []int{2, 4}, "orientation": "portrait", "transform": []int{2, 0, 0, 2, 0, 0}}, Tree: []contracts.UINode{node()}}
+		return RawObservation{Capture: capture, TreeStructure: "hierarchical", Screenshot: pngData.Bytes(), SessionID: "session", CaptureSeq: "1", AppContext: "app", Viewport: map[string]any{"physicalSize": []int{4, 8}, "logicalSize": []int{2, 4}, "orientation": "portrait", "transform": []int{2, 0, 0, 2, 0, 0}}, Tree: []contracts.UINode{node()}}
 	}
 	if err := ValidateObservation(valid(), device); err != nil {
 		t.Fatal(err)
@@ -47,8 +47,7 @@ func TestObservationRejectsUnusableEvidenceBeforeReadiness(t *testing.T) {
 		"null peer":              func(c map[string]any) { c["peerTree"] = nil },
 		"unknown fact":           func(c map[string]any) { c["stable"] = true },
 		"missing source":         func(c map[string]any) { delete(c, "source") },
-		"different journal":      func(c map[string]any) { c["source"].(map[string]any)["journalInstanceId"] = "other" },
-		"different binding":      func(c map[string]any) { c["source"].(map[string]any)["controllerBinding"] = "other" },
+		"different session":      func(c map[string]any) { c["source"].(map[string]any)["sessionId"] = "other" },
 		"unknown source fact":    func(c map[string]any) { c["source"].(map[string]any)["nonce"] = "invented" },
 		"peer text":              func(c map[string]any) { c["peerTree"].([]any)[0].(map[string]any)["text"] = "other" },
 		"peer sensitivity":       func(c map[string]any) { c["peerTree"].([]any)[0].(map[string]any)["sensitive"] = true },
@@ -93,7 +92,7 @@ func TestObservationRejectsUnusableEvidenceBeforeReadiness(t *testing.T) {
 		"singular transform": func(o *RawObservation) { o.Viewport["transform"] = []int{0, 0, 0, 0, 0, 0} },
 		"offscreen node":     func(o *RawObservation) { o.Tree[0].Bounds[2] = 5 },
 		"duplicate node":     func(o *RawObservation) { o.Tree = append(o.Tree, o.Tree[0]) },
-		"stale epoch":        func(o *RawObservation) { o.Epoch = "2" },
+		"stale session":      func(o *RawObservation) { o.SessionID = "other-session" },
 		"wrong orientation":  func(o *RawObservation) { o.Viewport["orientation"] = "landscape" },
 	} {
 		t.Run(name, func(t *testing.T) {

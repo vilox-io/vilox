@@ -227,7 +227,7 @@ test("pending SDK work settles before cleanup and its floated failure cannot pro
       if (payload.params.operation === "key") {
         await new Promise(resolve => setTimeout(resolve, 40));
         settled = true;
-        return { error: { code: "INPUT_UNCERTAIN", message: "private-input-secret" } };
+        return { error: { code: "NATIVE_EXECUTION_INTERRUPTED", message: "private-input-secret" } };
       }
       if (["after", "fixture-teardown"].includes(payload.params.params.body?.label)) assert.equal(settled, true);
       return { result: {} };
@@ -237,7 +237,7 @@ test("pending SDK work settles before cleanup and its floated failure cannot pro
     assert.equal(outcome.code, 1);
     assert.equal(outcome.result.fenced, true);
     assert.deepEqual(labels(p.calls), ["fixture-setup", "after", "fixture-teardown"]);
-    assert.ok(outcome.result.failures.some(failure => failure.stage === "operation" && failure.code === "INPUT_UNCERTAIN"));
+    assert.ok(outcome.result.failures.some(failure => failure.stage === "operation" && failure.code === "NATIVE_EXECUTION_INTERRUPTED"));
     assert.doesNotMatch(outcome.output, /private-input-secret/);
   } finally { await p.close(); }
 });
@@ -264,9 +264,9 @@ test("explicitly handled rejections support negative cases without poisoning the
 test("catching an uncertain input cannot clear its fence or dispatch another input", async () => {
   const p = await project({ "case.vilox.ts": `import {test,op} from '@vilox/test';
     test('caught-uncertain',{requires:{}},async()=>{
-      try{await op('key',{key:'Enter',inputId:'uncertain'})}catch(error){if(error.code!=='INPUT_UNCERTAIN')throw error}
+      try{await op('key',{key:'Enter',inputId:'uncertain'})}catch(error){if(error.code!=='NATIVE_EXECUTION_INTERRUPTED')throw error}
       try{await op('key',{key:'Enter',inputId:'blocked'})}catch(error){if(error.code!=='INPUT_FENCED')throw error}
-    });` }, () => ({ error: { code: "INPUT_UNCERTAIN" } }));
+    });` }, () => ({ error: { code: "NATIVE_EXECUTION_INTERRUPTED" } }));
   try {
     const outcome = await p.run(await p.freeze(), "caught-uncertain");
     // A handled author rejection is not the business verdict. Engine admission

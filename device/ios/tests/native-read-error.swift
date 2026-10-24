@@ -23,20 +23,25 @@ struct NativeReadErrorChecks {
             }
             let body = try JSONSerialization.jsonObject(with: response.body) as! [String: Any]
             check(calls == 1, "read retried")
-            check(response.status == 500, "failed read returned success")
+            let conflict = [.busy, .sessionChanged, .sessionStopping, .captureChanged].contains(failure)
+            let status = conflict ? 409 : 500
+            check(response.status == status, "failed read lost its controlled HTTP status")
             check(Set(body.keys) == ["code", "method"], "unexpected error field")
             check(body["method"] as? String == "observe", "wrong method")
             check(body["code"] as? String == failure.rawValue, "wrong controlled code")
             let bytes = response.httpBytes
             let separator = bytes.range(of: Data("\r\n\r\n".utf8))!
             let header = String(data: bytes[..<separator.lowerBound], encoding: .utf8)!
-            check(header.contains("HTTP/1.1 500 Internal Server Error"), "wrong HTTP status")
+            check(header.contains("HTTP/1.1 \(status) \(conflict ? "Conflict" : "Internal Server Error")"), "wrong HTTP status")
             check(header.contains("Content-Length: \(response.body.count)"), "wrong body length")
             check(bytes[separator.upperBound...] == response.body, "body changed in HTTP framing")
             let candidate = NativeObservationResponse.capture(method: .candidate) { throw failure }
             let candidateBody = try JSONSerialization.jsonObject(with: candidate.body) as! [String: Any]
-            check(candidate.status == 500 && candidateBody["method"] as? String == "candidate", "candidate error lost its method")
+            check(candidate.status == status && candidateBody["method"] as? String == "candidate", "candidate error lost its method")
             check(candidateBody["code"] as? String == failure.rawValue, "candidate error changed meaning")
+            let context = NativeObservationResponse.capture(method: .appContext) { throw failure }
+            let contextBody = try JSONSerialization.jsonObject(with: context.body) as! [String: Any]
+            check(context.status == status && contextBody["method"] as? String == "app-context", "App context lost typed error/status")
         }
         let secret = "must-never-escape-native-exception"
         let arbitrary = NativeObservationResponse.capture {

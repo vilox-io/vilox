@@ -44,9 +44,9 @@ const input=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));
 // even though they never execute an author test or native input.
 const assets={};const flowSelectors=[];
 if(input.flowSource){const source=input.flowSource;assets['case.flow.yaml']={path:'case.flow.yaml',hash:hash(source),base64:Buffer.from(source).toString('base64')};flowSelectors.push({kind:'asset',path:'case.flow.yaml',sourceHash:hash(source),selectors:[]});}
-const data={version:'1.0.0',protocolVersion:'1.0.0',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-only',title:'protocol fixture',hash:'fixture',options:{platforms:['ios']}}],assets,flowSelectors,config:input.config,sourceGraph:{}};
+const data={version:'1.0.0',protocolVersion:'PROTOCOL_VERSION',bundle:'',bundleHash:hash(''),manifest:[{testId:'ios-only',title:'protocol fixture',hash:'fixture',options:{platforms:['ios']}}],assets,flowSelectors,config:input.config,sourceGraph:{}};
 fs.writeFileSync(process.argv[4],JSON.stringify({...data,hash:hash(JSON.stringify(data))}));console.log('{}');`
-	bootstrap := testworker.Write(t, "export const collectionProtocolFixture=true;\n", script)
+	bootstrap := testworker.Write(t, "export const collectionProtocolFixture=true;\n", strings.ReplaceAll(script, "PROTOCOL_VERSION", contracts.ProtocolVersion))
 	s.Orchestrator = orchestrator.New(s.Store, s.Authority, s.Auth, ev, nil, &workersup.Supervisor{Store: s.Store, Node: node, Bootstrap: bootstrap})
 	if err = s.Store.Batch(context.Background(), []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: contracts.Workspace{WorkspaceID: "w", Root: root, Policy: map[string]any{}, Evidence: map[string]any{}}}, {Kind: "device", ID: "android", Value: contracts.Device{DeviceID: "android", Platform: "android", Kind: "simulator"}}}, "fixture", "mock-draft", nil); err != nil {
 		t.Fatal(err)

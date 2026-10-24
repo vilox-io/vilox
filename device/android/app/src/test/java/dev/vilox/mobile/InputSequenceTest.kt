@@ -3,218 +3,121 @@ package dev.vilox.mobile
 import org.junit.Assert.*
 import org.junit.Test
 
+/** Event ownership and SDK completion, independent of a UI test's business verdict. */
 class InputSequenceTest {
-    @Test fun failedReadbackAfterAcknowledgedKeyIsTerminalFailure() {
-        val sink = Sink(); val ledger = Ledger()
-        assertTrue(InputSequence(sink, ledger).run { sequence ->
-            sequence.send(NativeEvent("key", "down", code = 3)) &&
-            sequence.send(NativeEvent("key", "up", code = 3)) &&
-            sequence.verify { error("readback unavailable") }
-        })
-        assertEquals(listOf(false), ledger.outcomes)
-        assertEquals(listOf("down", "up"), sink.events.map { it.action })
-    }
-    private class Ledger(val failAt: Int = -1): SequenceLedger {
-        var calls = 0
-        val outcomes = mutableListOf<Boolean>()
-        override fun progress(events: Int, activeContact: Boolean) { if (calls++ == failAt) error("durable write failed") }
-        override fun settled(success: Boolean, events: Int) { outcomes.add(success) }
-    }
-    private class Sink(val behavior: (NativeEvent) -> Boolean = { true }): InputSink {
+    private class Sink(val behavior: (NativeEvent) -> Boolean = { true }) : InputSink {
         val events = mutableListOf<NativeEvent>()
         override fun inject(event: NativeEvent): Boolean { events.add(event); return behavior(event) }
     }
-    @Test fun noInjectionAfterFailedProgressWrite() {
-        val sink = Sink();val ledger = Ledger(0)
-        assertFalse(InputSequence(sink,ledger).run { it.send(NativeEvent("touch","down")) })
-        assertTrue(sink.events.isEmpty());assertTrue(ledger.outcomes.isEmpty())
-    }
-    @Test fun closesOriginalContactAfterAnUpFailureAndRecordsAnError() {
-        val sink = Sink { it.action != "up" };val ledger = Ledger()
-        assertTrue(InputSequence(sink,ledger).run { it.send(NativeEvent("touch","down")) && it.send(NativeEvent("touch","up")) })
-        assertEquals(listOf("down","up","cancel"),sink.events.map{it.action})
-        assertEquals(listOf(false),ledger.outcomes)
-    }
-    @Test fun closesContactsAfterPartialGestureButKeepsAnExceptionUnknown() {
-        val sink = Sink { if(it.action=="move") error("native exception");true };val ledger=Ledger()
-        assertFalse(InputSequence(sink,ledger).run { it.send(NativeEvent("touch","down")) && it.send(NativeEvent("touch","move")) })
-        assertEquals(listOf("down","move","cancel"),sink.events.map{it.action});assertTrue(ledger.outcomes.isEmpty())
-    }
-    @Test fun failedContactClosureCannotProduceATerminalReceipt() {
-        val sink=Sink { it.action=="down" };val ledger=Ledger()
-        assertFalse(InputSequence(sink,ledger).run { it.send(NativeEvent("touch","down")) && it.send(NativeEvent("touch","up")) })
-        assertTrue(ledger.outcomes.isEmpty())
-    }
-    @Test fun closesTheOwnedKeyAfterAKeyUpFailure() {
-        var up = 0;val sink=Sink { if(it.kind=="key" && it.action=="up") ++up>1 else true };val ledger=Ledger()
-        assertTrue(InputSequence(sink,ledger).run { it.send(NativeEvent("key","down",code=42)) && it.send(NativeEvent("key","up",code=42)) })
-        assertEquals(listOf("down","up","up"),sink.events.map{it.action});assertEquals(listOf(false),ledger.outcomes)
-    }
-    @Test fun successfulSequenceFinishesOnlyAfterTheLastClosingEvent() {
-        val sink=Sink();val ledger=Ledger()
-        assertTrue(InputSequence(sink,ledger).run { it.send(NativeEvent("touch","down")) && it.send(NativeEvent("touch","up")) })
-        assertEquals(listOf(true),ledger.outcomes);assertEquals(listOf("down","up"),sink.events.map{it.action})
-    }
-    @Test fun closingAKeyRetainsItsOriginalDeviceAndModifiers() {
-        val original=NativeEvent("key","down",code=59,metaState=1,deviceId=7,source=257,down=123)
-        val sink=Sink { it.action!="up" || it.metaState==1 && it.deviceId==7 && it.down==123L };val ledger=Ledger()
-        assertTrue(InputSequence(sink,ledger).run { it.send(original);false })
-        assertEquals(original.copy(action="up"),sink.events.last());assertEquals(listOf(false),ledger.outcomes)
-    }
-    @Test fun stopBeforeDispatchCannotEmitTheFirstEvent() {
+    private fun run(sink: Sink, check: () -> Unit = {}, body: (InputSequence) -> Boolean) = InputSequence(sink, check).run(body)
+
+    @Test fun successfulSequenceCompletesAfterItsClosingEvent() {
         val sink = Sink()
-        val ledger = object : SequenceLedger {
-            override fun progress(events: Int, activeContact: Boolean) {}
-            override fun settled(success: Boolean, events: Int) { assertFalse(success); assertEquals(0, events) }
-            override fun dispatch(events: Int, activeContact: Boolean, action: () -> Boolean): Boolean {
-                throw SequenceFenced()
-            }
-        }
-        assertTrue(InputSequence(sink, ledger).run { it.send(NativeEvent("touch", "down")) })
-        assertTrue(sink.events.isEmpty())
+        val result = run(sink) { it.send(NativeEvent("touch", "down")) && it.send(NativeEvent("touch", "up")) }
+        assertEquals("completed", result.status); assertFalse(result.partial)
+        assertEquals(listOf("down", "up"), sink.events.map { it.action })
     }
-    @Test fun stopAfterOwnedDownBlocksMovesButAllowsOnlyItsClosingCancel() {
-        var fenced = false
-        val sink = Sink { event -> if (event.action == "down") fenced = true; true }
-        val ledger = object : SequenceLedger {
-            override fun progress(events: Int, activeContact: Boolean) {}
-            override fun settled(success: Boolean, events: Int) { assertFalse(success); assertEquals(2, events) }
-            override fun dispatch(events: Int, activeContact: Boolean, action: () -> Boolean): Boolean {
-                if (fenced) throw SequenceFenced()
-                return action()
-            }
-        }
-        assertTrue(InputSequence(sink, ledger).run {
+    @Test fun failedReadbackAfterCompletedMutationIsFailureWithoutReplaying() {
+        val sink = Sink(); var actions = 0
+        val result = run(sink) { it.perform { actions++; true } && it.verify { error("readback unavailable") } }
+        assertEquals("failed", result.status); assertTrue(result.partial); assertEquals(1, actions)
+    }
+    @Test fun aFalseSdkResultIsKnownFailure() {
+        assertEquals("failed", run(Sink()) { it.perform { false } }.status)
+    }
+    @Test fun aThrownSdkMutationRequiresRestartEvenWhenContactsCanBeClosed() {
+        val sink = Sink { if (it.action == "move") error("native call did not return a result"); true }
+        val result = run(sink) { it.send(NativeEvent("touch", "down")) && it.send(NativeEvent("touch", "move")) }
+        assertEquals("interrupted", result.status); assertTrue(result.partial)
+        assertEquals(listOf("down", "move", "cancel"), sink.events.map { it.action })
+    }
+    @Test fun closesOriginalContactAfterRejectedUp() {
+        val sink = Sink { it.action != "up" }
+        val result = run(sink) { it.send(NativeEvent("touch", "down")) && it.send(NativeEvent("touch", "up")) }
+        assertEquals("failed", result.status)
+        assertEquals(listOf("down", "up", "cancel"), sink.events.map { it.action })
+    }
+    @Test fun failedContactClosureCannotClaimStoppedSdk() {
+        val result = run(Sink { it.action == "down" }) { it.send(NativeEvent("touch", "down")) && it.send(NativeEvent("touch", "up")) }
+        assertEquals("interrupted", result.status)
+    }
+    @Test fun closesOnlyTheOwnedKeyWithItsOriginalMetadata() {
+        val original = NativeEvent("key", "down", code = 59, metaState = 1, deviceId = 7, down = 123)
+        val sink = Sink()
+        assertEquals("failed", run(sink) { it.send(original); false }.status)
+        assertEquals(original.copy(action = "up"), sink.events.last())
+    }
+    @Test fun rejectedKeyUpIsClosedAgainWithoutPressingAnotherKey() {
+        var ups = 0
+        val sink = Sink { it.action != "up" || ++ups > 1 }
+        val result = run(sink) { it.send(NativeEvent("key", "down", code = 42)) && it.send(NativeEvent("key", "up", code = 42)) }
+        assertEquals("failed", result.status)
+        assertEquals(listOf("down", "up", "up"), sink.events.map { it.action })
+    }
+    @Test fun stopBeforeDispatchDoesNotEmitAnEvent() {
+        val sink = Sink()
+        val result = run(sink, { throw ExecutionSession.Stopped() }) { it.send(NativeEvent("touch", "down")) }
+        assertEquals("rejected", result.status); assertFalse(result.partial); assertTrue(sink.events.isEmpty())
+    }
+    @Test fun stopAfterDownBlocksMovesButClosesItsContact() {
+        var stopped = false
+        val sink = Sink { if (it.action == "down") stopped = true; true }
+        val result = run(sink, { if (stopped) throw ExecutionSession.Stopped() }) {
             it.send(NativeEvent("touch", "down")) && it.send(NativeEvent("touch", "move"))
-        })
+        }
+        assertEquals("failed", result.status); assertTrue(result.partial)
         assertEquals(listOf("down", "cancel"), sink.events.map { it.action })
     }
-    @Test fun stopAfterOwnedKeyDownClosesThatKeyWithoutDispatchingAnotherKey() {
-        var fenced = false
-        val sink = Sink { event -> if (event.action == "down") fenced = true; true }
-        val ledger = object : SequenceLedger {
-            override fun progress(events: Int, activeContact: Boolean) {}
-            override fun settled(success: Boolean, events: Int) { assertFalse(success); assertEquals(2, events) }
-            override fun dispatch(events: Int, activeContact: Boolean, action: () -> Boolean): Boolean {
-                if (fenced) throw SequenceFenced()
-                return action()
-            }
-        }
-        assertTrue(InputSequence(sink, ledger).run {
+    @Test fun stopAfterKeyDownClosesOnlyThatKey() {
+        var stopped = false
+        val sink = Sink { if (it.action == "down") stopped = true; true }
+        val result = run(sink, { if (stopped) throw ExecutionSession.Stopped() }) {
             it.send(NativeEvent("key", "down", code = 42)) && it.send(NativeEvent("key", "down", code = 43))
-        })
+        }
+        assertEquals("failed", result.status)
         assertEquals(listOf(42 to "down", 42 to "up"), sink.events.map { it.code to it.action })
     }
-    @Test fun knownFenceStillCannotSettleIfOwnedContactClosureFails() {
-        var fenced = false
-        val sink = Sink { event -> if (event.action == "down") { fenced = true; true } else false }
-        val ledger = object : SequenceLedger {
-            override fun progress(events: Int, activeContact: Boolean) {}
-            override fun settled(success: Boolean, events: Int) { fail("failed contact closure must remain unresolved") }
-            override fun dispatch(events: Int, activeContact: Boolean, action: () -> Boolean): Boolean {
-                if (fenced) throw SequenceFenced()
-                return action()
-            }
-        }
-        assertFalse(InputSequence(sink, ledger).run {
+    @Test fun stopCannotHideFailedContactCleanup() {
+        var stopped = false
+        val sink = Sink { if (it.action == "down") { stopped = true; true } else false }
+        val result = run(sink, { if (stopped) throw ExecutionSession.Stopped() }) {
             it.send(NativeEvent("touch", "down")) && it.send(NativeEvent("touch", "move"))
-        })
-        assertEquals(listOf("down", "cancel"), sink.events.map { it.action })
+        }
+        assertEquals("interrupted", result.status)
     }
-    @Test fun textActionCannotRunBeforeItsDurableDispatch() {
-        var called = false
-        val ledger = Ledger(0)
-        assertFalse(InputSequence(Sink(), ledger).run { it.perform { called = true; true } })
-        assertFalse(called)
-        assertTrue(ledger.outcomes.isEmpty())
-    }
-    @Test fun thrownTextActionStaysUnknownWithoutRetry() {
+    @Test fun aStoppedTextOperationDoesNotCallTheSdk() {
         var calls = 0
-        val ledger = Ledger()
-        assertFalse(InputSequence(Sink(), ledger).run { it.perform { calls++; error("native text completion unavailable") } })
-        assertEquals(1, calls)
-        assertTrue(ledger.outcomes.isEmpty())
+        val result = run(Sink(), { throw ExecutionSession.Stopped() }) { it.perform { calls++; true } }
+        assertEquals("rejected", result.status); assertEquals(0, calls)
     }
-    @Test fun nativeTextActionReturningFalseProducesTerminalError() {
-        val ledger = Ledger()
-        assertTrue(InputSequence(Sink(), ledger).run { it.perform { false } })
-        assertEquals(listOf(false), ledger.outcomes)
-    }
-    @Test fun failedFocusReadAfterCompletedTapSettlesErrorWithoutDispatchingText() {
-        val sink = Sink(); val ledger = Ledger()
-        var textCalls = 0
-        assertTrue(InputSequence(sink, ledger).run { sequence ->
-            sequence.send(NativeEvent("touch", "down")) &&
-                sequence.send(NativeEvent("touch", "up")) &&
-                sequence.verify { error("focus unavailable") } &&
-                sequence.perform { textCalls++; true }
-        })
-        assertEquals(0, textCalls)
-        assertEquals(listOf("down", "up"), sink.events.map { it.action })
-        assertEquals(listOf(false), ledger.outcomes)
-    }
-    @Test fun failedTextReadbackAfterCompletedMutationSettlesErrorWithoutReplay() {
-        val sink = Sink(); val ledger = Ledger()
-        var textCalls = 0
-        assertTrue(InputSequence(sink, ledger).run { sequence ->
-            sequence.send(NativeEvent("touch", "down")) &&
-                sequence.send(NativeEvent("touch", "up")) &&
-                sequence.verify { true } &&
-                sequence.perform { textCalls++; true } &&
-                sequence.verify { error("text readback unavailable") }
-        })
-        assertEquals(1, textCalls)
-        assertEquals(listOf("down", "up"), sink.events.map { it.action })
-        assertEquals(listOf(false), ledger.outcomes)
-    }
-    @Test fun thrownTextMutationAfterCompletedTapStillCannotProduceTerminalReceipt() {
-        val sink = Sink(); val ledger = Ledger()
-        var textCalls = 0
-        var readbackCalls = 0
-        assertFalse(InputSequence(sink, ledger).run { sequence ->
-            sequence.send(NativeEvent("touch", "down")) &&
-                sequence.send(NativeEvent("touch", "up")) &&
-                sequence.verify { true } &&
-                sequence.perform { textCalls++; error("native text completion unavailable") } &&
-                sequence.verify { readbackCalls++; true }
-        })
-        assertEquals(1, textCalls)
-        assertEquals(0, readbackCalls)
-        assertEquals(listOf("down", "up"), sink.events.map { it.action })
-        assertTrue(ledger.outcomes.isEmpty())
+    @Test fun aThrownTextMutationIsNotRepeatedOrReadBack() {
+        var calls = 0; var reads = 0
+        val result = run(Sink()) { it.perform { calls++; error("native completion unavailable") } && it.verify { reads++; true } }
+        assertEquals("interrupted", result.status); assertEquals(1, calls); assertEquals(0, reads)
     }
     @Test fun cancelledPinchClosesBothOriginalPointers() {
         val points = listOf(TouchPoint(0, 10f, 20f), TouchPoint(1, 30f, 20f))
-        val sink = Sink { event -> if (event.action == "move") error("native move completion unknown"); true }
-        val ledger = Ledger()
-        assertFalse(InputSequence(sink, ledger).run {
+        var stopped = false
+        val sink = Sink { if (it.action == "pointerDown") stopped = true; true }
+        val result = run(sink, { if (stopped) throw ExecutionSession.Stopped() }) {
             it.send(NativeEvent("touch", "down", pointers = points.take(1))) &&
                 it.send(NativeEvent("touch", "pointerDown", pointers = points, actionIndex = 1)) &&
                 it.send(NativeEvent("touch", "move", pointers = points))
-        })
-        assertEquals("cancel", sink.events.last().action)
-        assertEquals(points, sink.events.last().pointers)
-        assertTrue(ledger.outcomes.isEmpty())
-    }
-    @Test fun fenceAfterSecondFingerLiftClosesOnlyRemainingOriginalPointer() {
-        val points = listOf(TouchPoint(0, 10f, 20f), TouchPoint(1, 30f, 20f))
-        var fenced = false
-        val sink = Sink { event -> if (event.action == "pointerUp") fenced = true; true }
-        val ledger = object : SequenceLedger {
-            override fun progress(events: Int, activeContact: Boolean) {}
-            override fun settled(success: Boolean, events: Int) { assertFalse(success) }
-            override fun dispatch(events: Int, activeContact: Boolean, action: () -> Boolean): Boolean {
-                if (fenced) throw SequenceFenced()
-                return action()
-            }
         }
-        assertTrue(InputSequence(sink, ledger).run {
+        assertEquals("failed", result.status)
+        assertEquals("cancel", sink.events.last().action); assertEquals(points, sink.events.last().pointers)
+    }
+    @Test fun stopAfterSecondFingerLiftClosesOnlyRemainingPointer() {
+        val points = listOf(TouchPoint(0, 10f, 20f), TouchPoint(1, 30f, 20f))
+        var stopped = false
+        val sink = Sink { if (it.action == "pointerUp") stopped = true; true }
+        run(sink, { if (stopped) throw ExecutionSession.Stopped() }) {
             it.send(NativeEvent("touch", "down", pointers = points.take(1))) &&
                 it.send(NativeEvent("touch", "pointerDown", pointers = points, actionIndex = 1)) &&
                 it.send(NativeEvent("touch", "pointerUp", pointers = points, actionIndex = 1)) &&
                 it.send(NativeEvent("touch", "up", pointers = points.take(1)))
-        })
-        assertEquals("cancel", sink.events.last().action)
+        }
         assertEquals(points.take(1), sink.events.last().pointers)
+        assertEquals("cancel", sink.events.last().action)
     }
 }

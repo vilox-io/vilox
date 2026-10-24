@@ -144,11 +144,11 @@ func (p *Provider) resetBundle(ctx context.Context, d contracts.Device, app, bun
 	return proof + ":keychain-not-cleared", nil
 }
 
-func (p *Provider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *Provider) ExecuteTool(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
 	if c.Operation != "install" && c.Operation != "reset" {
-		return p.PlatformProvider.Input(ctx, d, c)
+		return contracts.Receipt{}, errors.New("IOS_TOOL_OPERATION_UNSUPPORTED")
 	}
-	r := contracts.Receipt{InputID: c.InputID, PayloadHash: c.PayloadHash, Epoch: c.Epoch, ProviderInstance: c.ProviderInstance, Source: "verified_tool_receipt", At: time.Now().UTC().Format(time.RFC3339Nano)}
+	r := contracts.Receipt{InputID: c.RequestID, Epoch: d.Epoch, SessionID: d.SessionID, Source: "verified_tool_receipt", At: time.Now().UTC().Format(time.RFC3339Nano)}
 	reject := func() (contracts.Receipt, error) {
 		r.Outcome = "rejected_before_effect"
 		r.TerminalBasis = "iOS target or frozen artifact rejected before platform mutation"
@@ -200,3 +200,5 @@ func (p *Provider) Reset(ctx context.Context, d contracts.Device, r providers.Re
 	}
 	return p.resetBundle(ctx, d, r.App, bundle)
 }
+
+var _ providers.ToolExecutor = (*Provider)(nil)

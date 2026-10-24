@@ -41,8 +41,8 @@ func TestNativeInputProjectsCaptureReferenceIndependentOfHostTree(t *testing.T) 
 			t.Fatal("invalid command JSON")
 		}
 		capture := object["observation"].(map[string]any)
-		if len(capture) != 5 || capture["captureSeq"] != observation.CaptureSeq || capture["epoch"] != observation.Epoch || capture["providerInstance"] != observation.ProviderInstance || capture["appContext"] != observation.AppContext {
-			t.Fatal("capture reference lost native identity", capture)
+		if len(capture) != 4 || capture["captureSeq"] != observation.CaptureSeq || capture["sessionId"] != observation.SessionID || capture["appContext"] != observation.AppContext {
+			t.Fatal("capture reference lost execution session", capture)
 		}
 		if err := contracts.Validate("NativeCommand", object); err != nil {
 			t.Fatal(err)

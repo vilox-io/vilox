@@ -13,7 +13,7 @@ func lifecycleInstallationPlan(spec providers.LifecycleSourceSpec) (installSourc
 	artifact, _ := spec.Command.Params["artifact"].(string)
 	app, _ := spec.Command.Params["app"].(string)
 	mode, _ := spec.Command.Params["mode"].(string)
-	if spec.SourceID == "" || spec.OwnerID == "" || spec.Command.InputID == "" || spec.HoldID == "" || spec.Deadline == "" || artifact == "" || !providers.ValidAppID(app) {
+	if spec.SourceID == "" || spec.OwnerID == "" || spec.Command.RequestID == "" || spec.HoldID == "" || spec.Deadline == "" || artifact == "" || !providers.ValidAppID(app) {
 		return installSourcePlan{}, errors.New("HARMONY_INSTALL_SOURCE_SPEC_INVALID")
 	}
 	operation := spec.Command.Operation
@@ -26,7 +26,7 @@ func lifecycleInstallationPlan(spec providers.LifecycleSourceSpec) (installSourc
 	if err != nil {
 		return installSourcePlan{}, err
 	}
-	return installSourcePlan{SourceID: spec.SourceID, OwnerKind: "native", OwnerID: spec.Command.InputID, RequestHash: hash, WorkspaceID: spec.WorkspaceID, Device: spec.Device, Operation: operation, AppID: app, Artifact: artifact, Deadline: spec.Deadline}, nil
+	return installSourcePlan{SourceID: spec.SourceID, OwnerKind: "native", OwnerID: spec.Command.RequestID, RequestHash: hash, WorkspaceID: spec.WorkspaceID, Device: spec.Device, Operation: operation, AppID: app, Artifact: artifact, Deadline: spec.Deadline}, nil
 }
 func lifecycleInstallationBinding(spec providers.LifecycleSourceSpec, b installSourceBinding) providers.LifecycleSourceBinding {
 	raw, _ := json.Marshal(b)
@@ -94,7 +94,7 @@ func lifecycleInspection(binding providers.LifecycleSourceBinding, s installSour
 	}
 	if s.Outcome == "settled_ok" || s.Outcome == "settled_error" {
 		c := binding.Spec.Command
-		result.Receipt = &contracts.Receipt{InputID: c.InputID, PayloadHash: c.PayloadHash, Epoch: c.Epoch, ProviderInstance: c.ProviderInstance, Source: "verified_tool_receipt", At: s.DoneAt, Outcome: "native_" + s.Outcome, TerminalBasis: s.Proof}
+		result.Receipt = &contracts.Receipt{InputID: c.RequestID, PayloadHash: binding.Spec.RequestHash, Epoch: binding.Spec.Device.Epoch, SessionID: binding.Spec.Device.SessionID, Source: "verified_tool_receipt", At: s.DoneAt, Outcome: "native_" + s.Outcome, TerminalBasis: s.Proof}
 	}
 	return result
 }

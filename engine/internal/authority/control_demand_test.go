@@ -148,7 +148,7 @@ func TestControlDemandRejectsUnavailableAndUnpreparedSources(t *testing.T) {
 			calls := p.probeCalls[d.DeviceID]
 			p.mu.Unlock()
 			if mode == "offline" {
-				if calls != 1 || current.Control.Status != "offline" {
+				if calls != 1 || current.Control.Status != "disconnected" {
 					t.Fatal("offline demand hid the actual failed probe", calls, current)
 				}
 			} else if calls != 0 {
@@ -178,8 +178,8 @@ func TestControlDemandDoesNotAdoptReplacementOrPublishAfterCancellation(t *testi
 			}
 			want := observed
 			if mode == "replacement" {
-				want.ProviderInstance = "replacement"
-				want.Control.Status = "unprepared"
+				want.SessionID = "replacement"
+				want.Control.Status = "needs_attention"
 				if err := a.Store.Put(ctx, "device", want.DeviceID, "", want); err != nil {
 					t.Fatal(err)
 				}

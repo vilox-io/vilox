@@ -16,6 +16,7 @@ class SchemaValidator(context: Context) {
             validateNode(schema.getJSONObject("\$defs").getJSONObject(def.getString("\$ref").substringAfterLast('/')), value, depth+1)
             return
         }
+        if (def.has("const")) require(value == def.get("const")) { "protocol constant mismatch" }
         def.optJSONArray("oneOf")?.let { choices ->
             var matches=0
             for(i in 0 until choices.length()) if(runCatching{validateNode(choices.getJSONObject(i),value,depth+1)}.isSuccess) matches++
@@ -46,6 +47,7 @@ class SchemaValidator(context: Context) {
                 val size=value.codePointCount(0,value.length)
                 if(def.has("minLength"))require(size>=def.getInt("minLength"))
                 if(def.has("maxLength"))require(size<=def.getInt("maxLength"))
+                if (def.has("pattern")) require(Regex(def.getString("pattern")).containsMatchIn(value)) { "protocol string pattern mismatch" }
                 def.optJSONArray("enum")?.let { require((0 until it.length()).any { i -> it.getString(i)==value }) }
             }
             "boolean" -> require(value is Boolean)

@@ -31,23 +31,42 @@ import (
 
 type nativeReportProvider struct {
 	*testdevice.Provider
-	mu           sync.Mutex
-	commands     []contracts.NativeCommand
-	resets       int
-	unknownReset bool
+	mu             sync.Mutex
+	commands       []contracts.NativeCommand
+	resets         int
+	unknownReset   bool
+	interruptTap   bool
+	tapInterrupted bool
 }
 
-func (p *nativeReportProvider) Input(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *nativeReportProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+	p.mu.Lock()
+	p.commands = append(p.commands, command)
+	unknown := false
+	if p.interruptTap && command.Operation == "tap" && !p.tapInterrupted {
+		unknown = true
+		p.tapInterrupted = true
+	}
+	p.mu.Unlock()
+	if unknown {
+		if err := p.Provider.SetInputFault(command.RequestID, "disconnect"); err != nil {
+			return contracts.NativeExecutionReply{}, err
+		}
+	}
+	return p.Provider.Execute(ctx, d, command)
+}
+
+func (p *nativeReportProvider) ExecuteTool(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
 	p.mu.Lock()
 	p.commands = append(p.commands, command)
 	unknown := p.unknownReset && command.Operation == "reset"
 	p.mu.Unlock()
 	if unknown {
-		if err := p.Provider.SetInputFault(command.InputID, "disconnect"); err != nil {
+		if err := p.Provider.SetInputFault(command.RequestID, "disconnect"); err != nil {
 			return contracts.Receipt{}, err
 		}
 	}
-	receipt, err := p.Provider.Input(ctx, d, command)
+	receipt, err := p.Provider.ExecuteTool(ctx, d, command)
 	if err == nil && command.Operation == "reset" && receipt.Outcome == "native_settled_ok" {
 		p.mu.Lock()
 		p.resets++
@@ -62,7 +81,7 @@ func (p *nativeReportProvider) Observe(ctx context.Context, d contracts.Device) 
 		return observation, err
 	}
 	p.mu.Lock()
-	reset := p.resets > 0
+	reset := p.resets > 1
 	p.mu.Unlock()
 	if !reset {
 		var capture contracts.NativeCaptureEvidence
@@ -88,7 +107,9 @@ func (p *nativeReportProvider) Observe(ctx context.Context, d contracts.Device) 
 
 // Runs the actual orchestration/supervisor/author-operation/authority path. The
 // fake provider is explicit isolated transport; none of this is device proof.
-func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeReportProvider, contracts.Run) {
+type nativeRunOptions struct{ unknownReset, interruptTap, recoverTap bool }
+
+func nativeReportRun(t *testing.T, options nativeRunOptions) (*Orchestrator, *nativeReportProvider, contracts.Run) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := store.Open(t.TempDir())
@@ -105,7 +126,7 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { fakeProvider.Close() })
-	provider := &nativeReportProvider{Provider: fakeProvider, unknownReset: unknownReset}
+	provider := &nativeReportProvider{Provider: fakeProvider, unknownReset: options.unknownReset, interruptTap: options.interruptTap}
 	auth := authz.New(db)
 	a := authority.New(db, ev, []providers.Provider{provider})
 	if _, err = a.List(ctx, true); err != nil {
@@ -121,6 +142,12 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 		t.Fatal(err)
 	}
 	script := `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);const response=await fetch(process.env.VILOX_SOCKET,{method:'POST',headers:{authorization:'Bearer '+process.env.VILOX_ATTEMPT_TOKEN,'content-type':'application/json'},body:JSON.stringify({attemptId:process.env.VILOX_ATTEMPT_ID,operation:'check.ui',params:{obligationId:'visible',matcher:'text',selector:{id:'login'},expected:'登录'}})});if(!response.ok)throw Error('host rejected operation');await response.json();console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false}));`
+	if options.interruptTap {
+		script = `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);const id=process.env.VILOX_ATTEMPT_ID;
+ const call=async(operation,params)=>{const response=await fetch(process.env.VILOX_SOCKET,{method:'POST',headers:{authorization:'Bearer '+process.env.VILOX_ATTEMPT_TOKEN,'content-type':'application/json'},body:JSON.stringify({attemptId:id,operation,params})});const body=await response.json();if(!response.ok)throw Error(body.error.code);return body};
+ const failures=[];try{await call('launch',{inputId:id+':launch'});await call('tap',{inputId:id+':tap',selector:{id:'login'}});await call('check.ui',{obligationId:'visible',matcher:'text',selector:{id:'login'},expected:'登录'})}catch(error){failures.push({stage:'body',index:0,code:error.message})}
+ console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false,failures}));`
+	}
 	bootstrap := testworker.Write(t, "export const isolated=true;\n", script)
 	sup := &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
 	test := workersup.ManifestTest{TestID: "login", Title: "login after reset", Hash: "native-report-fixture"}
@@ -128,6 +155,14 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	test.Options.TimeoutMs = 5000
 	test.Options.Retry = 1
 	test.Options.Reset = map[string]string{"android": "app-data"}
+	if options.interruptTap {
+		test.Options.Retry = 0
+	}
+	if options.recoverTap {
+		test.Options.Recovery.Max = 1
+		test.Options.Recovery.Baseline = "reset"
+		test.Options.Recovery.TimeoutMs = 2000
+	}
 	artifactBytes := []byte("isolated install artifact, not a real APK")
 	artifactHash := workersup.Hash(artifactBytes)
 	artifactDir := filepath.Join(db.Root, "install-assets")
@@ -139,7 +174,7 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	}
 	artifacts := []map[string]any{{"platform": "android", "runtimeKinds": []string{"physical", "simulator"}, "sha256": artifactHash, "extension": ".apk", "size": strconv.Itoa(len(artifactBytes))}}
 	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}, "frozenInstallArtifacts": artifacts}
-	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: "1.0.0", BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
+	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: contracts.ProtocolVersion, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
 	raw, _ := json.Marshal(snapshot)
 	suffix := `,"hash":""}`
 	if string(raw[len(raw)-len(suffix):]) != suffix {
@@ -157,6 +192,11 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	foreign := contracts.NativeInput{InputID: "another-run-input", OwnerID: "another-run", DeviceID: "fake-device", Operation: "install", Settlement: "settled_ok"}
 	if err = db.Batch(ctx, []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: w}, {Kind: "definition", ID: definition.DefinitionHash, Workspace: "w", Value: definition}, {Kind: "case_version", ID: "case:1", Workspace: "w", Value: contracts.CaseVersion{WorkspaceID: "w", CaseID: "case", Version: 1, DefinitionHash: definition.DefinitionHash}}, {Kind: "input", ID: foreign.InputID, Workspace: "w", Value: foreign}}, "fixture", "native-report", nil); err != nil {
 		t.Fatal(err)
+	}
+	if options.interruptTap {
+		if _, err := a.Prepare(ctx, "fake-device", providers.Preparation{WorkspaceID: "w"}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	o := New(db, a, auth, ev, net, sup)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -176,7 +216,8 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 		}
 		result, err := o.Op(request.Context(), principal, "w", call.AttemptID, call.Operation, call.Params)
 		if err != nil {
-			http.Error(writer, "operation failed", http.StatusBadRequest)
+			writer.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(writer).Encode(map[string]any{"error": map[string]any{"code": err.Error()}})
 			return
 		}
 		json.NewEncoder(writer).Encode(result)
@@ -205,7 +246,7 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 
 func TestRunReportFreezesInstallResetAndRetryProvenance(t *testing.T) {
 	ctx := context.Background()
-	o, provider, run := nativeReportRun(t, false)
+	o, provider, run := nativeReportRun(t, nativeRunOptions{})
 	if run.Verdict.Headline != "flaky" || run.Verdict.ExitCode != 4 || len(run.AttemptIDs) != 2 {
 		t.Fatal("failed first attempt did not reset and retry", run)
 	}
@@ -229,7 +270,7 @@ func TestRunReportFreezesInstallResetAndRetryProvenance(t *testing.T) {
 	}
 	byInput := map[string]contracts.NativeInput{}
 	for _, input := range view.NativeInputs {
-		if input.OwnerID != run.RunID || input.Settlement != "settled_ok" || input.Receipt.InputID != input.InputID || input.Receipt.TerminalBasis == "" {
+		if input.OwnerID != run.RunID || !contracts.CompletedInput(input) {
 			t.Fatalf("native receipt identity or terminal fact changed: %+v", input)
 		}
 		byInput[input.InputID] = input
@@ -257,7 +298,7 @@ func TestRunReportFreezesInstallResetAndRetryProvenance(t *testing.T) {
 		t.Fatal("install should run once; each sealed attempt must contain its reset", view)
 	}
 	link := view.RetryLinks[0]
-	if link.PreviousAttemptID != view.Attempts[0].AttemptID || link.AttemptID != view.Attempts[1].AttemptID || link.ResetInputID != view.Attempts[0].ResetReceipt || byInput[link.ResetInputID].AttemptID != link.PreviousAttemptID {
+	if link.PreviousAttemptID != view.Attempts[0].AttemptID || link.AttemptID != view.Attempts[1].AttemptID || link.BaselineInputID != view.Attempts[1].BaselineInputID || byInput[link.BaselineInputID].AttemptID != link.AttemptID {
 		t.Fatal("retry has no exact successful-reset cause", link, view.Attempts)
 	}
 	provider.mu.Lock()
@@ -322,7 +363,7 @@ func TestRunReportFreezesInstallResetAndRetryProvenance(t *testing.T) {
 	// Later reconciliation is a new ledger fact, never a rewrite of the sealed
 	// report snapshot and the attempts it contains.
 	input := view.NativeInputs[0]
-	input.Reconciliations = append(input.Reconciliations, input.Receipt)
+	input.ErrorCode = "later diagnostic"
 	if err = o.Store.Put(ctx, "input", input.InputID, "w", input); err != nil {
 		t.Fatal(err)
 	}
@@ -335,26 +376,25 @@ func TestRunReportFreezesInstallResetAndRetryProvenance(t *testing.T) {
 
 func TestUnknownResetKeepsInputIdentityAndStopsRetry(t *testing.T) {
 	ctx := context.Background()
-	o, _, run := nativeReportRun(t, true)
-	if len(run.AttemptIDs) != 1 || run.Verdict.Headline != "fail" || !contains(run.Verdict.Flags, "input_uncertain") {
+	o, _, run := nativeReportRun(t, nativeRunOptions{unknownReset: true})
+	if len(run.AttemptIDs) != 1 || run.Verdict.Headline != "undetermined" || !contains(run.Verdict.Flags, "interrupted") {
 		t.Fatal("unknown reset retried or erased an earlier valid failure", run)
 	}
 	var attempt contracts.Attempt
 	if _, err := o.Store.Get(ctx, "attempt", run.AttemptIDs[0], &attempt); err != nil {
 		t.Fatal(err)
 	}
-	if attempt.ResetReceipt != "" || len(attempt.Inputs) != 1 || attempt.Inputs[0].Operation != "reset" || attempt.Inputs[0].AttemptID != attempt.AttemptID || attempt.Inputs[0].Settlement != "unknown_maybe_dispatched" {
+	if attempt.BaselineInputID != "" || len(attempt.Inputs) != 1 || attempt.Inputs[0].Operation != "reset" || attempt.Inputs[0].AttemptID != attempt.AttemptID || attempt.Inputs[0].Settlement != "interrupted" {
 		t.Fatal("unknown reset lost its actual attempt/input identity", attempt)
 	}
 	input := attempt.Inputs[0]
-	found := false
-	for _, closure := range attempt.Cleanup {
-		if closure.Kind == "device_reset" && closure.Status == "unresolved" && closure.Metadata["inputId"] == input.InputID {
-			found = true
-		}
+	if attempt.Lifecycle != "interrupted" {
+		t.Fatal("baseline interruption did not end the attempt", attempt)
 	}
-	if !found {
-		t.Fatal("reset outcome gap has no native input cause", attempt.Cleanup)
+	for _, closure := range attempt.Cleanup {
+		if closure.Kind == "device_reset" {
+			t.Fatal("reset has a second synthetic owner", closure)
+		}
 	}
 	report, err := o.Report(ctx, "w", run.RunID)
 	if err != nil {

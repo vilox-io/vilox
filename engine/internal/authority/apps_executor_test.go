@@ -50,9 +50,7 @@ func TestExecutorAppManagementRejectsPublishedBinding(t *testing.T) {
 	}{
 		{name: "completed-preparation", preparationState: "completed"},
 		{name: "closed-preparation-still-published", preparationState: "resources_closed"},
-		{name: "orphan-controller", bind: func(d *contracts.Device) { d.ControllerBinding = "controller" }},
-		{name: "orphan-provider", bind: func(d *contracts.Device) { d.ProviderInstance = "provider" }},
-		{name: "orphan-journal", bind: func(d *contracts.Device) { d.JournalInstanceID = "journal" }},
+		{name: "orphan-session", bind: func(d *contracts.Device) { d.SessionID = "session" }},
 		{name: "orphan-generation", bind: func(d *contracts.Device) { d.ConnectionGeneration = "1" }},
 	}
 	for _, binding := range bindings {
@@ -60,7 +58,7 @@ func TestExecutorAppManagementRejectsPublishedBinding(t *testing.T) {
 			t.Run(binding.name+"/"+action, func(t *testing.T) {
 				a, p := appManagement(t)
 				ctx := context.Background()
-				d := capturedRecoveryDevice(t, a, ctx, "device")
+				d := capturedDevice(t, a, ctx, "device")
 				if binding.preparationState != "" {
 					d.PreparationID = "preparation"
 					prep := contracts.PreparationRecord{PreparationID: d.PreparationID, DeviceID: d.DeviceID, State: binding.preparationState}
@@ -81,7 +79,7 @@ func TestExecutorAppManagementRejectsPublishedBinding(t *testing.T) {
 				if _, err := os.Stat(p.sourceRoot); !os.IsNotExist(err) {
 					t.Fatal("bound executor created an execution source", err)
 				}
-				if after := capturedRecoveryDevice(t, a, ctx, d.DeviceID); !reflect.DeepEqual(d, after) {
+				if after := capturedDevice(t, a, ctx, d.DeviceID); !reflect.DeepEqual(d, after) {
 					t.Fatal("rejection changed the published binding", d, after)
 				}
 				if binding.preparationState != "" {
@@ -104,7 +102,7 @@ func TestIdleExecutorAppManagementPreservesBusyAdmission(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, p := appManagement(t)
 			ctx := context.Background()
-			d := capturedRecoveryDevice(t, a, ctx, "device")
+			d := capturedDevice(t, a, ctx, "device")
 			busy(&d)
 			if err := a.Store.Put(ctx, "device", d.DeviceID, "", d); err != nil {
 				t.Fatal(err)
@@ -112,7 +110,7 @@ func TestIdleExecutorAppManagementPreservesBusyAdmission(t *testing.T) {
 			if _, err := a.ManageApp(ctx, "", "principal", "operation", d.DeviceID, providers.AppRequest{Action: "uninstall", AppID: "dev.vilox.mobile"}); err == nil || err.Error() != "DEVICE_BUSY" || p.calls() != 0 {
 				t.Fatal("busy executor reached App execution", err, p.calls())
 			}
-			if after := capturedRecoveryDevice(t, a, ctx, d.DeviceID); !reflect.DeepEqual(d, after) {
+			if after := capturedDevice(t, a, ctx, d.DeviceID); !reflect.DeepEqual(d, after) {
 				t.Fatal("busy admission changed device", d, after)
 			}
 		})

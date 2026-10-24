@@ -20,18 +20,18 @@ func TestVerdictTruthTable(t *testing.T) {
 			a.Checks = append(a.Checks, contracts.CheckResult{Required: false, Status: "fail"})
 		}},
 		{"unknown", "undetermined", 2, func(a *contracts.Attempt) {
-			a.Inputs = []contracts.NativeInput{{Settlement: "unknown_maybe_dispatched"}}
+			a.Inputs = []contracts.NativeInput{{Settlement: "interrupted"}}
 		}},
 		{"fail before unknown", "fail", 1, func(a *contracts.Attempt) {
 			a.Checks[0].Status = "fail"
-			a.Inputs = []contracts.NativeInput{{Settlement: "unknown_in_flight"}}
+			a.Inputs = []contracts.NativeInput{{Settlement: "interrupted"}}
 		}},
 		{"fail after unknown", "undetermined", 2, func(a *contracts.Attempt) { a.Checks[0].Status = "fail"; a.Checks[0].AfterUnknownInput = true }},
 		{"cancel", "incomplete", 3, func(a *contracts.Attempt) { a.Lifecycle = "cancelled"; a.Checks[0].Status = "not_run" }},
 		{"cancel prior fail", "fail", 1, func(a *contracts.Attempt) { a.Lifecycle = "cancelled"; a.Checks[0].Status = "fail" }},
 		{"cancel unknown", "undetermined", 2, func(a *contracts.Attempt) {
 			a.Lifecycle = "cancelled"
-			a.Inputs = []contracts.NativeInput{{Settlement: "unknown_in_flight"}}
+			a.Inputs = []contracts.NativeInput{{Settlement: "interrupted"}}
 		}},
 		{"all skip", "incomplete", 3, func(a *contracts.Attempt) { a.Checks[0].Status = "skip" }},
 		{"missing evidence", "undetermined", 2, func(a *contracts.Attempt) { a.EvidenceComplete = false }},

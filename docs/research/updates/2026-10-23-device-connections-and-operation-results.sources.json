@@ -1,0 +1,2623 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-10-24T07:04:01.162614+00:00",
+  "researchStartedLocalDate": "2026-10-23",
+  "timeZone": "America/Los_Angeles",
+  "reviewOwner": "current Codex main thread",
+  "delegatedNotes": "Earlier notes were discovery leads only; final selected ranges and claims reviewed by main thread.",
+  "status": "research-and-design-only",
+  "productCodeChangedByThisResearch": false,
+  "upstreamCodeExecuted": false,
+  "deviceActionsPerformed": false,
+  "performanceReproducedByThisResearch": false,
+  "coverage": {
+    "remoteRepositoriesChecked": 134,
+    "remoteHeadsChangedAgainstComparablePreviousCheck": 49,
+    "remoteCheckFailures": 0,
+    "selectedRepositories": 30,
+    "filteredArchiveSources": 28,
+    "fixedCommitSelectedFileFallbackRepositories": 2,
+    "positioningOnlyRepositories": [
+      "bluechips-zhao/DITING"
+    ],
+    "sourceFilesSelectedWithinDeclaredRanges": 59
+  },
+  "remoteHeadChecks": [
+    {
+      "repository": "0xNatoshi/jev-codex-router",
+      "checkedAt": "2026-10-24T06:26:51.128524+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "8701ef788aa8cb0948f299538747fb01029d32b8",
+      "previousHead": "8701ef788aa8cb0948f299538747fb01029d32b8",
+      "changed": false
+    },
+    {
+      "repository": "AirtestProject/Airtest",
+      "checkedAt": "2026-10-24T06:26:51.129000+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "d729c631d2032521be1e2168a249a2a89d79af2a",
+      "previousHead": "d729c631d2032521be1e2168a249a2a89d79af2a",
+      "changed": false
+    },
+    {
+      "repository": "AirtestProject/Poco",
+      "checkedAt": "2026-10-24T06:26:51.132202+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "2481259f64c9f9fd4c78a611bd57880558144113",
+      "previousHead": "2481259f64c9f9fd4c78a611bd57880558144113",
+      "changed": false
+    },
+    {
+      "repository": "DeviceFarmer/stf",
+      "checkedAt": "2026-10-24T06:26:51.133532+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "e236d28fcd0a5bdac8a254875fc7a962a7ac95ea",
+      "previousHead": "be79c0c9546ceb2da761c9ff2ada29d68c1f5f23",
+      "changed": true
+    },
+    {
+      "repository": "Dimezis/BlurView",
+      "checkedAt": "2026-10-24T06:26:51.135149+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "16f4f05e417fe6a1838b7af4e0211906d0ea1510",
+      "previousHead": "16f4f05e417fe6a1838b7af4e0211906d0ea1510",
+      "changed": false
+    },
+    {
+      "repository": "FletchMcKee/liquid",
+      "checkedAt": "2026-10-24T06:26:51.138105+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/trunk",
+      "head": "efaa06e802046e54f6d99df33a84c95f93ffdf5a",
+      "previousHead": "efaa06e802046e54f6d99df33a84c95f93ffdf5a",
+      "changed": false
+    },
+    {
+      "repository": "Fox-Islam/android-agent",
+      "checkedAt": "2026-10-24T06:26:51.138549+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "178423903409b8310eeb2d8017526a3b74f363a5",
+      "previousHead": "178423903409b8310eeb2d8017526a3b74f363a5",
+      "changed": false
+    },
+    {
+      "repository": "Genymobile/scrcpy",
+      "checkedAt": "2026-10-24T06:26:51.143597+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+      "previousHead": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+      "changed": false
+    },
+    {
+      "repository": "HuolalaTech/hadice",
+      "checkedAt": "2026-10-24T06:26:53.733840+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "5b1cfdb2f6a7365f5ef118cf0d7d60d4f1c95b25",
+      "previousHead": "c81d1bfb59292c1fcc34ba06958db380c1ef2ea1",
+      "changed": true
+    },
+    {
+      "repository": "IPADS-SAI/MobiAgent",
+      "checkedAt": "2026-10-24T06:26:53.776303+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+      "previousHead": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+      "changed": false
+    },
+    {
+      "repository": "MadeAgents/mobile-use",
+      "checkedAt": "2026-10-24T06:26:53.779050+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "babec07fd0e5faa7e7bcc7d3d0ee2320f6b83347",
+      "previousHead": "babec07fd0e5faa7e7bcc7d3d0ee2320f6b83347",
+      "changed": false
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "checkedAt": "2026-10-24T06:26:53.789400+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "previousHead": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "changed": false
+    },
+    {
+      "repository": "QuantumNous/new-api",
+      "checkedAt": "2026-10-24T06:26:53.963801+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "33c61a24234aa20cb10e8a644304322c476361de",
+      "previousHead": "0c2af9780e45f6f9073528fb0fcbdcd64b5d9495",
+      "changed": true
+    },
+    {
+      "repository": "RedwindA/ictrl",
+      "checkedAt": "2026-10-24T06:26:53.968028+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+      "previousHead": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+      "changed": false
+    },
+    {
+      "repository": "ShawnPana/phone-harness",
+      "checkedAt": "2026-10-24T06:26:54.374191+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "a80f8845e125269545bbf462967fe7b620691422",
+      "previousHead": "840d2966c3b551710be6cb7fb6a060e84bb7554c",
+      "changed": true
+    },
+    {
+      "repository": "Tencent/GAutomator",
+      "checkedAt": "2026-10-24T06:26:54.457603+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "2d61ec1487e1790ea11634e2fd69de6631b16e2b",
+      "previousHead": "2d61ec1487e1790ea11634e2fd69de6631b16e2b",
+      "changed": false
+    },
+    {
+      "repository": "TencentQQGYLab/AppAgent",
+      "checkedAt": "2026-10-24T06:26:56.233912+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "2c1900422caf6f9e94e96d5dd984b530e5a5fbf8",
+      "previousHead": "2c1900422caf6f9e94e96d5dd984b530e5a5fbf8",
+      "changed": false
+    },
+    {
+      "repository": "TianyuCodings/JevHarness",
+      "checkedAt": "2026-10-24T06:26:56.235350+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "d7676033c34c0e5636829b769d3641a2e61580f1",
+      "previousHead": "d7676033c34c0e5636829b769d3641a2e61580f1",
+      "changed": false
+    },
+    {
+      "repository": "Visual-Regression-Tracker/Visual-Regression-Tracker",
+      "checkedAt": "2026-10-24T06:26:56.249032+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "e133d6b0fa704779ac4eb008ed697bc630c3dd02",
+      "previousHead": "e133d6b0fa704779ac4eb008ed697bc630c3dd02",
+      "changed": false
+    },
+    {
+      "repository": "Visual-Regression-Tracker/backend",
+      "checkedAt": "2026-10-24T06:26:56.293465+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "bd315fb8bf3a3a5223e5abda60456f53f353e689",
+      "previousHead": "73dc6af5fb3ff6abdd775a2955a8f7dbf0659b5e",
+      "changed": true
+    },
+    {
+      "repository": "WecomTeam/wecom-cli",
+      "checkedAt": "2026-10-24T06:26:56.499028+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "55785fa0a5c922279533a5b5a836b44b56f65ce7",
+      "previousHead": "55785fa0a5c922279533a5b5a836b44b56f65ce7",
+      "changed": false
+    },
+    {
+      "repository": "Wei-Shaw/sub2api",
+      "checkedAt": "2026-10-24T06:26:57.049601+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "37067e8e340e9440d173a92b4faa05e8ce58368f",
+      "previousHead": "dba770d56a0ee0ae5bad1b3dc5e11614d323163c",
+      "changed": true
+    },
+    {
+      "repository": "X-PLUG/MobileAgent",
+      "checkedAt": "2026-10-24T06:26:57.071415+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "11cea575561fb7800b5fb6b6cafa56f7a91de11f",
+      "previousHead": "11cea575561fb7800b5fb6b6cafa56f7a91de11f",
+      "changed": false
+    },
+    {
+      "repository": "alibaba/tidevice",
+      "checkedAt": "2026-10-24T06:26:57.470172+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "7bfd4d64da636500db688befbb64851078913589",
+      "previousHead": null,
+      "changed": null
+    },
+    {
+      "repository": "alipay/SoloPi",
+      "checkedAt": "2026-10-24T06:26:58.769073+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "47d12f4904488b9c4bab5db3b0d164a83df36519",
+      "previousHead": "47d12f4904488b9c4bab5db3b0d164a83df36519",
+      "changed": false
+    },
+    {
+      "repository": "android/android-test",
+      "checkedAt": "2026-10-24T06:26:58.789050+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "edea994e9ad118c4ac6869c7105dcd06d66da7df",
+      "previousHead": "edea994e9ad118c4ac6869c7105dcd06d66da7df",
+      "changed": false
+    },
+    {
+      "repository": "appium/WebDriverAgent",
+      "checkedAt": "2026-10-24T06:26:58.844124+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "changed": false
+    },
+    {
+      "repository": "appium/appium-adb",
+      "checkedAt": "2026-10-24T06:26:59.029007+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "ba7ad47f5e1187073d520fcec1ace112d5e6f826",
+      "previousHead": null,
+      "changed": null
+    },
+    {
+      "repository": "appium/appium-espresso-driver",
+      "checkedAt": "2026-10-24T06:26:59.111035+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "ad102f658b27504a4855c0ef760ef82eaccd0931",
+      "previousHead": "ab9cc482c60dded1b6554b9d3c0d50a08781cacf",
+      "changed": true
+    },
+    {
+      "repository": "appium/appium-ios",
+      "checkedAt": "2026-10-24T06:26:59.585564+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "d2e17e0891a6f7258fcb7ebaacdfecc7f410eacc",
+      "previousHead": "5aee653f4d140155a8cb833d41ad2becf2dc37b6",
+      "changed": true
+    },
+    {
+      "repository": "appium/appium-mcp",
+      "checkedAt": "2026-10-24T06:27:00.582343+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "16c78805837943eb0daaddc2164a9d7cf1c57127",
+      "previousHead": "85ae0c7702f4f752fa7eeb5f0f329326aee7ff1b",
+      "changed": true
+    },
+    {
+      "repository": "appium/appium-remote-debugger",
+      "checkedAt": "2026-10-24T06:27:00.875813+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+      "previousHead": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+      "changed": false
+    },
+    {
+      "repository": "appium/appium-uiautomator2-driver",
+      "checkedAt": "2026-10-24T06:27:01.395045+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "8d0128ac9d5782aa3e9f0cf1c773805280970a91",
+      "previousHead": null,
+      "changed": null
+    },
+    {
+      "repository": "appium/appium-uiautomator2-server",
+      "checkedAt": "2026-10-24T06:27:02.062781+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "previousHead": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+      "changed": false
+    },
+    {
+      "repository": "appium/appium-xcuitest-driver",
+      "checkedAt": "2026-10-24T06:27:02.166258+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "77dfb1390ed33914555bfeb37ace8c9ab2f57b28",
+      "previousHead": "71ab559399ef0a88a337cfe781af9e1a8ba4205b",
+      "changed": true
+    },
+    {
+      "repository": "autodevice/autodevice-js",
+      "checkedAt": "2026-10-24T06:27:02.206298+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "e7dc45dc5fe998e6e8191262beb9003d40720beb",
+      "previousHead": "e7dc45dc5fe998e6e8191262beb9003d40720beb",
+      "changed": false
+    },
+    {
+      "repository": "autodevice/swiftclicker",
+      "checkedAt": "2026-10-24T06:27:02.332045+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "bc38bfc4ce7610a6b9852b8758ca51edaa87fc2b",
+      "previousHead": "bc38bfc4ce7610a6b9852b8758ca51edaa87fc2b",
+      "changed": false
+    },
+    {
+      "repository": "babelcloud/android_world_benchmark",
+      "checkedAt": "2026-10-24T06:27:02.392623+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "f788f4eb3cb91213b532112c9874e7d1d7eb796a",
+      "previousHead": "f788f4eb3cb91213b532112c9874e7d1d7eb796a",
+      "changed": false
+    },
+    {
+      "repository": "babelcloud/gbox",
+      "checkedAt": "2026-10-24T06:27:03.218756+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "2e83ee895086c285ab4957ae8531bb6532935a85",
+      "previousHead": "2e83ee895086c285ab4957ae8531bb6532935a85",
+      "changed": false
+    },
+    {
+      "repository": "bazelbuild/apple_support",
+      "checkedAt": "2026-10-24T06:27:03.439879+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "24856d3a87033a58950bc9971382161964fb3cb9",
+      "previousHead": "d4595d8f66887617b084a57279544c9e6f2e9261",
+      "changed": true
+    },
+    {
+      "repository": "bazelbuild/buildtools",
+      "checkedAt": "2026-10-24T06:27:04.162044+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "f8f588752d5c23f5d288efa92b505082752eb9f7",
+      "previousHead": "f8f588752d5c23f5d288efa92b505082752eb9f7",
+      "changed": false
+    },
+    {
+      "repository": "bluechips-zhao/DITING",
+      "checkedAt": "2026-10-24T06:27:04.277448+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "9b72f39bf562fce49db2d869b5f3800795ff9e9d",
+      "previousHead": "f12b9c956005605ce2203c3dbe3670897d13d8c4",
+      "changed": true
+    },
+    {
+      "repository": "browserbase/stagehand",
+      "checkedAt": "2026-10-24T06:27:04.417816+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "8023f34161d650c196dc343d2c232fb5e129a826",
+      "previousHead": "6aec9d16a8f503d0e81f22b92ff15a01205c4db2",
+      "changed": true
+    },
+    {
+      "repository": "bufbuild/protocompile",
+      "checkedAt": "2026-10-24T06:27:04.501056+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "b3c25bb4887dd9881f865ffb9322f3707d055d1b",
+      "previousHead": "56248e843b5056e34c2665ee98515013b5165b45",
+      "changed": true
+    },
+    {
+      "repository": "bytedance/Fastbot_Android",
+      "checkedAt": "2026-10-24T06:27:04.608329+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "d057b99115caf0c315d2b3bd6950326f3a51045c",
+      "previousHead": "d057b99115caf0c315d2b3bd6950326f3a51045c",
+      "changed": false
+    },
+    {
+      "repository": "bytedance/UI-TARS",
+      "checkedAt": "2026-10-24T06:27:05.089414+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "582f3a7ea5d285ee8ed9e2e84048d1ab01453c49",
+      "previousHead": "582f3a7ea5d285ee8ed9e2e84048d1ab01453c49",
+      "changed": false
+    },
+    {
+      "repository": "bytedance/UI-TARS-desktop",
+      "checkedAt": "2026-10-24T06:27:05.586834+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "3ac2cb8d946d78d5ff92ad17b318eaafa18c178c",
+      "previousHead": "3ac2cb8d946d78d5ff92ad17b318eaafa18c178c",
+      "changed": false
+    },
+    {
+      "repository": "callstack/agent-device",
+      "checkedAt": "2026-10-24T06:27:05.931369+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "a9fc9a19f05a04b78771232a6d6574af7c4e8387",
+      "previousHead": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+      "changed": true
+    },
+    {
+      "repository": "chrisbanes/haze",
+      "checkedAt": "2026-10-24T06:27:06.344258+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "04b843c72f3786d483b4798597324b002fa4e7a2",
+      "previousHead": "03e1ab9efea5ab23dba3f8b93afbcc3cb732fe2f",
+      "changed": true
+    },
+    {
+      "repository": "codematrixer/hmdriver2",
+      "checkedAt": "2026-10-24T06:27:06.658349+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+      "previousHead": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+      "changed": false
+    },
+    {
+      "repository": "danielealbano/android-remote-control-mcp",
+      "checkedAt": "2026-10-24T06:27:06.712908+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "c2c2c6e09e945dc2cb64b0ea653574f81e46c007",
+      "previousHead": "379ba1870e8d004ab363b303e67f32319ada4f3a",
+      "changed": true
+    },
+    {
+      "repository": "danielpaulus/go-ios",
+      "checkedAt": "2026-10-24T06:27:06.968931+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+      "previousHead": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+      "changed": false
+    },
+    {
+      "repository": "devagrawal09/jev-review",
+      "checkedAt": "2026-10-24T06:27:07.178884+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "31f89602797fb7bea007f8a480bf368bf564954e",
+      "previousHead": "31f89602797fb7bea007f8a480bf368bf564954e",
+      "changed": false
+    },
+    {
+      "repository": "devicelab-dev/maestro-runner",
+      "checkedAt": "2026-10-24T06:27:07.375131+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "799b32a55714edc591c2dee0acb8890da13e520b",
+      "previousHead": "a83e0f7db62537bc90ea9daa22501d05f3177b2e",
+      "changed": true
+    },
+    {
+      "repository": "dmtrKovalenko/odiff",
+      "checkedAt": "2026-10-24T06:27:08.378300+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "6dd1e9629810042c03a81fc787f37b245772970a",
+      "previousHead": "6dd1e9629810042c03a81fc787f37b245772970a",
+      "changed": false
+    },
+    {
+      "repository": "doronz88/pymobiledevice3",
+      "checkedAt": "2026-10-24T06:27:08.837767+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "4b4e3c04b418d57f205924aae5e314979cc9ccb5",
+      "previousHead": "aa202727ca73834214d49824190771aca3b12a18",
+      "changed": true
+    },
+    {
+      "repository": "droid-ash/finalrun-agent",
+      "checkedAt": "2026-10-24T06:27:08.849284+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "6cdcae797833a953964c01d5a19ec7453f1d1c72",
+      "previousHead": "6cdcae797833a953964c01d5a19ec7453f1d1c72",
+      "changed": false
+    },
+    {
+      "repository": "droidrun/mobile-jev",
+      "checkedAt": "2026-10-24T06:27:08.856868+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "395fc222beac4f059f9a0beb337d114a2b066e99",
+      "previousHead": "395fc222beac4f059f9a0beb337d114a2b066e99",
+      "changed": false
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "checkedAt": "2026-10-24T06:27:08.946814+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "3b62bd767131db32bce2632d55f3372b62fff015",
+      "previousHead": "301856138c6edeb2ae692bfab85b279ace520e59",
+      "changed": true
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "checkedAt": "2026-10-24T06:27:09.241264+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+      "previousHead": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+      "changed": false
+    },
+    {
+      "repository": "ecnusse/Kea2",
+      "checkedAt": "2026-10-24T06:27:09.442052+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "a294f566527aacf629a0793c53e70fb020824d0e",
+      "previousHead": "a294f566527aacf629a0793c53e70fb020824d0e",
+      "changed": false
+    },
+    {
+      "repository": "edgecasehuman/droidsight",
+      "checkedAt": "2026-10-24T06:27:09.512708+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "acc44d942b4d679d8e5c49ea439b5c8c06868e99",
+      "previousHead": "acc44d942b4d679d8e5c49ea439b5c8c06868e99",
+      "changed": false
+    },
+    {
+      "repository": "elazarl/goproxy",
+      "checkedAt": "2026-10-24T06:27:10.570847+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "a05e9220be0b6fd84566bf0d5f5880be94f3db36",
+      "previousHead": "a05e9220be0b6fd84566bf0d5f5880be94f3db36",
+      "changed": false
+    },
+    {
+      "repository": "ellipsis-dev/blink",
+      "checkedAt": "2026-10-24T06:27:10.936367+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "a621ede75649303a933828c18c27ad800bb43ef0",
+      "previousHead": "a621ede75649303a933828c18c27ad800bb43ef0",
+      "changed": false
+    },
+    {
+      "repository": "envoyproxy/envoy",
+      "checkedAt": "2026-10-24T06:27:11.156558+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "5a6f9ca244c31365582913e35f056fecb181b6a6",
+      "previousHead": "36cfbfb5d1795326561aaee5a4796e83407fc494",
+      "changed": true
+    },
+    {
+      "repository": "facebook/idb",
+      "checkedAt": "2026-10-24T06:27:11.303778+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "6079df9f441313b20b476e084b5a8747a14571bf",
+      "previousHead": "2b55c11ed9e1ccd80de46a76f5b470b6c0d29321",
+      "changed": true
+    },
+    {
+      "repository": "firerpa/lamda",
+      "checkedAt": "2026-10-24T06:27:11.550112+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/10",
+      "head": "a980a38130ba00711311e509e3009301e8ff705a",
+      "previousHead": "a980a38130ba00711311e509e3009301e8ff705a",
+      "changed": false
+    },
+    {
+      "repository": "fscarmen/sing-box",
+      "checkedAt": "2026-10-24T06:27:11.571420+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "d7831dfb7731691103a83ff11b5529d2ef83c424",
+      "previousHead": "f44a437b55b9a2c97c1e1d45f253b9425a560d6c",
+      "changed": true
+    },
+    {
+      "repository": "fullstorydev/grpcurl",
+      "checkedAt": "2026-10-24T06:27:11.692997+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "1bac0f73832fa58af6af5c4c19a581886e1fe7a0",
+      "previousHead": "1bac0f73832fa58af6af5c4c19a581886e1fe7a0",
+      "changed": false
+    },
+    {
+      "repository": "gemini-testing/looks-same",
+      "checkedAt": "2026-10-24T06:27:11.750609+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "aa0be3758e68c4f7658cf609e3bf09b74e56884b",
+      "previousHead": "aa0be3758e68c4f7658cf609e3bf09b74e56884b",
+      "changed": false
+    },
+    {
+      "repository": "google-deepmind/android_env",
+      "checkedAt": "2026-10-24T06:27:13.373077+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "e0299c58e74e0648d3455e6c7ac06e7c5534f1eb",
+      "previousHead": null,
+      "changed": null
+    },
+    {
+      "repository": "google-research/android_world",
+      "checkedAt": "2026-10-24T06:27:13.513255+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+      "previousHead": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f",
+      "changed": true
+    },
+    {
+      "repository": "google/Accessibility-Test-Framework-for-Android",
+      "checkedAt": "2026-10-24T06:27:14.104038+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "c65cab02b2a845c29c3da100d6adefd345a144e3",
+      "previousHead": "c65cab02b2a845c29c3da100d6adefd345a144e3",
+      "changed": false
+    },
+    {
+      "repository": "google/artemis",
+      "checkedAt": "2026-10-24T06:27:14.122819+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "previousHead": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "changed": false
+    },
+    {
+      "repository": "grpc/grpc",
+      "checkedAt": "2026-10-24T06:27:14.356336+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "aa725a5afd3cea8ec29a86ec7611660943d01d2a",
+      "previousHead": "e2542a83cc3626c2dda4cc9426cb4e4d271dc0e5",
+      "changed": true
+    },
+    {
+      "repository": "grpc/proposal",
+      "checkedAt": "2026-10-24T06:27:14.372914+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "f7a142880a77a61269277f02564973b3481f28ba",
+      "previousHead": "f7a142880a77a61269277f02564973b3481f28ba",
+      "changed": false
+    },
+    {
+      "repository": "heyjunpenn/awesome-jev",
+      "checkedAt": "2026-10-24T06:27:14.470223+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "119d8cf59d7faf059b4e09c12db2039f1d84ad61",
+      "previousHead": "119d8cf59d7faf059b4e09c12db2039f1d84ad61",
+      "changed": false
+    },
+    {
+      "repository": "honeynet/droidbot",
+      "checkedAt": "2026-10-24T06:27:16.326901+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "cc4cc93cc53941ccc188c59ef45ab173e2347113",
+      "previousHead": "cc4cc93cc53941ccc188c59ef45ab173e2347113",
+      "changed": false
+    },
+    {
+      "repository": "httptoolkit/mockttp",
+      "checkedAt": "2026-10-24T06:27:16.364201+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "10be5854b2164bda550eadb6dd0a89ef83167a3e",
+      "previousHead": "7a5a46c0e35e21958e70e14f52c4717b35f365e3",
+      "changed": true
+    },
+    {
+      "repository": "hypothesisworks/hypothesis",
+      "checkedAt": "2026-10-24T06:27:16.806762+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "5057a16cd98bf2882848a031d3d50f1d25ba8b73",
+      "previousHead": "8735162943b3416f3dab37360a75961684b1e08a",
+      "changed": true
+    },
+    {
+      "repository": "imoonkey/closepaw",
+      "checkedAt": "2026-10-24T06:27:16.951182+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "75dae2653f5a6b25d5df51ee7008b0f830de1536",
+      "previousHead": "75dae2653f5a6b25d5df51ee7008b0f830de1536",
+      "changed": false
+    },
+    {
+      "repository": "itsmostafa/typesafe-mcp",
+      "checkedAt": "2026-10-24T06:27:17.043923+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "fa9e4d0c88a288eae6a501918b1c3ce2dd236624",
+      "previousHead": "993e068b0b9a0790f42a57b9f404bec4a7443aa2",
+      "changed": true
+    },
+    {
+      "repository": "jerryjliu/docjev",
+      "checkedAt": "2026-10-24T06:27:17.362801+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "c7abe276a970605feb9cb8b27513365b6c10726e",
+      "previousHead": "c7abe276a970605feb9cb8b27513365b6c10726e",
+      "changed": false
+    },
+    {
+      "repository": "jkudish/jev-mcp",
+      "checkedAt": "2026-10-24T06:27:18.952410+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "6faa53961ade29edd0a9a2381ce74f84d64540b0",
+      "previousHead": "6faa53961ade29edd0a9a2381ce74f84d64540b0",
+      "changed": false
+    },
+    {
+      "repository": "kachetong1314/ninja",
+      "checkedAt": "2026-10-24T06:27:19.188460+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "eebe9315308444ee4f4e42605f052c777ebbcb1e",
+      "previousHead": "eebe9315308444ee4f4e42605f052c777ebbcb1e",
+      "changed": false
+    },
+    {
+      "repository": "leancodepl/patrol",
+      "checkedAt": "2026-10-24T06:27:19.520471+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "c5defac580a619822a502836234c800697b153ff",
+      "previousHead": "13c176c53c3a3832361eb54842b03dbd30748eb9",
+      "changed": true
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "checkedAt": "2026-10-24T06:27:19.603912+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0",
+      "previousHead": "642f5255959e6050e288167ee15791efb87ace68",
+      "changed": true
+    },
+    {
+      "repository": "lqqyt2423/go-mitmproxy",
+      "checkedAt": "2026-10-24T06:27:19.906528+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "6efdf1b0d17258e5f437e04632676e16d4adaf84",
+      "previousHead": "6efdf1b0d17258e5f437e04632676e16d4adaf84",
+      "changed": false
+    },
+    {
+      "repository": "lycorp-jp/sim-use",
+      "checkedAt": "2026-10-24T06:27:20.318654+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "c02295edfd2f442249b869096dda3dc7bfcd308d",
+      "previousHead": "c02295edfd2f442249b869096dda3dc7bfcd308d",
+      "changed": false
+    },
+    {
+      "repository": "lynx-family/lynx",
+      "checkedAt": "2026-10-24T06:27:21.418441+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/develop",
+      "head": "47f8030181b436577d29ed2547ad17996fc4ec02",
+      "previousHead": "d3b4fa714127b17da40093c6bc3044eff242d76b",
+      "changed": true
+    },
+    {
+      "repository": "mao026/hon-cli",
+      "checkedAt": "2026-10-24T06:27:21.530734+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "ec8a1af074800b08eb35dda3aa8697b14cb75f81",
+      "previousHead": "ec8a1af074800b08eb35dda3aa8697b14cb75f81",
+      "changed": false
+    },
+    {
+      "repository": "microsoft/playwright",
+      "checkedAt": "2026-10-24T06:27:21.676189+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "b4695e3eb2e6736d1a7b1fd255c4e94f78553660",
+      "previousHead": "ca7ca36145b84183cf423c2a099bd7e9cd8b1cb3",
+      "changed": true
+    },
+    {
+      "repository": "microsoft/playwright-mcp",
+      "checkedAt": "2026-10-24T06:27:22.287082+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "0c4107acbecb75472b23c05c0e42471a0011874f",
+      "previousHead": "ab6d67cbf8b619338f096980806fdbe29432cc4d",
+      "changed": true
+    },
+    {
+      "repository": "minitap-ai/mobile-use",
+      "checkedAt": "2026-10-24T06:27:22.432725+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "88daffb20281e0f0a4bb5c5049005c078f63cad6",
+      "previousHead": "88daffb20281e0f0a4bb5c5049005c078f63cad6",
+      "changed": false
+    },
+    {
+      "repository": "mitmproxy/mitmproxy",
+      "checkedAt": "2026-10-24T06:27:22.711694+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "7cb38827580fa8a87af28c43441ab11132747e4a",
+      "previousHead": "f6c166c1e69638f55090bd59da27714c47edba1b",
+      "changed": true
+    },
+    {
+      "repository": "mobile-dev-inc/maestro",
+      "checkedAt": "2026-10-24T06:27:22.854393+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "436309bdbd0aca29450a3f0c7fcf8bbe9c3ab027",
+      "previousHead": "6468ea39a9930f3ceda2581470f6ea7af8dfe81e",
+      "changed": true
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "checkedAt": "2026-10-24T06:27:24.083226+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "c659f8ee34873a832adea7daca9c69172d887e70",
+      "previousHead": "c659f8ee34873a832adea7daca9c69172d887e70",
+      "changed": false
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "checkedAt": "2026-10-24T06:27:25.210846+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "previousHead": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "changed": false
+    },
+    {
+      "repository": "mobile-next/mobilewright",
+      "checkedAt": "2026-10-24T06:27:25.299321+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "c346c608b71c188beacd1f80e800a7288a74b53d",
+      "previousHead": "9f5db7b0a9a84b505b493d96c1d7d84fd0da1d3d",
+      "changed": true
+    },
+    {
+      "repository": "modstart-lib/linkandroid",
+      "checkedAt": "2026-10-24T06:27:26.143693+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "e5b710882493ea2f7a0e940fee9c8f839c6d6bd9",
+      "previousHead": "b57ffba4ed5a0e7d99b3b77594fa6ce0e4b24e06",
+      "changed": true
+    },
+    {
+      "repository": "mrx1203/hmdriver",
+      "checkedAt": "2026-10-24T06:27:26.170866+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "1736d48305995fa4acd1e6a9a31e42591cb80516",
+      "previousHead": "1736d48305995fa4acd1e6a9a31e42591cb80516",
+      "changed": false
+    },
+    {
+      "repository": "mwitkow/grpc-proxy",
+      "checkedAt": "2026-10-24T06:27:26.212486+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "2866842de9a5e5e7c4916394e68b30fab0b0c282",
+      "previousHead": "2866842de9a5e5e7c4916394e68b30fab0b0c282",
+      "changed": false
+    },
+    {
+      "repository": "nano-muse/nanoMuse",
+      "checkedAt": "2026-10-24T06:27:26.699772+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "65a95a965c0ce4682639551099b6b5b504b46912",
+      "previousHead": "d72659e702ef9bd4a3bf911e927615ab51632236",
+      "changed": true
+    },
+    {
+      "repository": "openatx/adbutils",
+      "checkedAt": "2026-10-24T06:27:26.887750+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "2382f08ba9394c6a3410ed25ffb89c02801850ec",
+      "previousHead": null,
+      "changed": null
+    },
+    {
+      "repository": "openatx/uiautomator2",
+      "checkedAt": "2026-10-24T06:27:27.617560+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+      "previousHead": "bad641e7a8614836833f11ee9a4e07fec1c151c3",
+      "changed": true
+    },
+    {
+      "repository": "openharmony/accessibility",
+      "checkedAt": "2026-10-24T06:27:28.145861+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "3ffbe3513f07cb1df2bd98d74089582dff5eb33a",
+      "previousHead": "3ffbe3513f07cb1df2bd98d74089582dff5eb33a",
+      "changed": false
+    },
+    {
+      "repository": "openharmony/developtools_hdc",
+      "checkedAt": "2026-10-24T06:27:28.193793+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+      "previousHead": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+      "changed": false
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "checkedAt": "2026-10-24T06:27:28.725229+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "previousHead": "2663426adad3c9c2cecdb75f0e5d23c852cf82d1",
+      "changed": true
+    },
+    {
+      "repository": "openharmony/window_window_manager",
+      "checkedAt": "2026-10-24T06:27:28.736446+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "8b0d8fe1b973d865904c942c286b3d2a3b9b08e7",
+      "previousHead": "8b0d8fe1b973d865904c942c286b3d2a3b9b08e7",
+      "changed": false
+    },
+    {
+      "repository": "protocolbuffers/protobuf-go",
+      "checkedAt": "2026-10-24T06:27:28.757324+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "df958731cf190b73dccd295b4ce4aeeaf989e345",
+      "previousHead": "df958731cf190b73dccd295b4ce4aeeaf989e345",
+      "changed": false
+    },
+    {
+      "repository": "qkal/Canny",
+      "checkedAt": "2026-10-24T06:27:29.544825+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "f2c5e53779445d60dc4a09d2dbced2308fccb820",
+      "previousHead": "f2c5e53779445d60dc4a09d2dbced2308fccb820",
+      "changed": false
+    },
+    {
+      "repository": "reg-viz/reg-suit",
+      "checkedAt": "2026-10-24T06:27:29.616522+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "5c09c8eb1e356d7e8145e5850e6de17b2b25a5a0",
+      "previousHead": "5c09c8eb1e356d7e8145e5850e6de17b2b25a5a0",
+      "changed": false
+    },
+    {
+      "repository": "router-for-me/CLIProxyAPI",
+      "checkedAt": "2026-10-24T06:27:30.411642+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "8289ec4c71ad914d0612c2776352b76ba3d355a6",
+      "previousHead": "0db19025571684b198a2ef508f99b41c717337e8",
+      "changed": true
+    },
+    {
+      "repository": "schemathesis/schemathesis",
+      "checkedAt": "2026-10-24T06:27:30.949722+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "24fb8ea613b28344c5ea80962292e252b334d525",
+      "previousHead": "f81ecb2762fb6f124ca5647a6744ccb44e0dc682",
+      "changed": true
+    },
+    {
+      "repository": "sheng1111/MobileAgent",
+      "checkedAt": "2026-10-24T06:27:30.977971+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "97505750f6f6b5547c172ff81c7e0ae97fc30154",
+      "previousHead": "97505750f6f6b5547c172ff81c7e0ae97fc30154",
+      "changed": false
+    },
+    {
+      "repository": "simular-ai/Agent-S",
+      "checkedAt": "2026-10-24T06:27:31.274044+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "0fff0e634869dab72027435b4586e62300185d41",
+      "previousHead": "0fff0e634869dab72027435b4586e62300185d41",
+      "changed": false
+    },
+    {
+      "repository": "sinyu1012/proxypin-mcp-workbench",
+      "checkedAt": "2026-10-24T06:27:31.488802+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "690db55bbf862bbebff66b9017273e515e6ef241",
+      "previousHead": "690db55bbf862bbebff66b9017273e515e6ef241",
+      "changed": false
+    },
+    {
+      "repository": "software-mansion/argent",
+      "checkedAt": "2026-10-24T06:27:31.505705+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "9565991fb18fc9bc1d04dd3c54ba49e697317f85",
+      "previousHead": "0b6d95f5fe4bad9cbc5a2abd1eb6a3590a424dbb",
+      "changed": true
+    },
+    {
+      "repository": "sudorandom/fauxrpc",
+      "checkedAt": "2026-10-24T06:27:32.075495+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "8e5367077b1db46e922bbd95510da5ceced14a0b",
+      "previousHead": "8e5367077b1db46e922bbd95510da5ceced14a0b",
+      "changed": false
+    },
+    {
+      "repository": "takahirom/arbigent",
+      "checkedAt": "2026-10-24T06:27:32.567259+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "f28f63d32bb5b1aa5482b26b7cc60e8f89cdd5c8",
+      "previousHead": "f28f63d32bb5b1aa5482b26b7cc60e8f89cdd5c8",
+      "changed": false
+    },
+    {
+      "repository": "tester-army/e2e",
+      "checkedAt": "2026-10-24T06:27:33.530040+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "69e123b17e04ed624df16d32f3b1ef95ce22c083",
+      "previousHead": "72abdddd961e2e3a7d24c973eeb2783bea43ee47",
+      "changed": true
+    },
+    {
+      "repository": "vostride/agent-qa",
+      "checkedAt": "2026-10-24T06:27:33.828577+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "312bd13be5a6969f8e680e026faa6aaf20a0ce8b",
+      "previousHead": "22636e183bb4ee4528bf90db676837369a498e8f",
+      "changed": true
+    },
+    {
+      "repository": "web-infra-dev/midscene",
+      "checkedAt": "2026-10-24T06:27:33.873305+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "5ba6f2382c1c8020c8538850900a88cb831cad13",
+      "previousHead": "049af95f2fc10c25a4ac404fe79c4715bd036451",
+      "changed": true
+    },
+    {
+      "repository": "wix-incubator/DetoxSync",
+      "checkedAt": "2026-10-24T06:27:34.270433+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "90f993520d8076ba42c089527d236f8cd86b123b",
+      "previousHead": "90f993520d8076ba42c089527d236f8cd86b123b",
+      "changed": false
+    },
+    {
+      "repository": "wix/Detox",
+      "checkedAt": "2026-10-24T06:27:34.400579+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/master",
+      "head": "d80a57405142839dfe47ae95de6a191c42c3a7be",
+      "previousHead": "d80a57405142839dfe47ae95de6a191c42c3a7be",
+      "changed": false
+    },
+    {
+      "repository": "wuyoscar/jev-skill",
+      "checkedAt": "2026-10-24T06:27:34.664948+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "86b19a2c9856cc908ad29b5cf02ff1c4e7323c09",
+      "previousHead": "86b19a2c9856cc908ad29b5cf02ff1c4e7323c09",
+      "changed": false
+    },
+    {
+      "repository": "xinwang-nwpu/jev-mobile",
+      "checkedAt": "2026-10-24T06:27:34.673972+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "679a90a955d72e6f11bbfcc2d17bb39185c536f4",
+      "previousHead": "679a90a955d72e6f11bbfcc2d17bb39185c536f4",
+      "changed": false
+    },
+    {
+      "repository": "yetone/magpie",
+      "checkedAt": "2026-10-24T06:27:35.539183+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "a9a001a7a60d42b59ffe4c3e51d0a2743598fb7e",
+      "previousHead": "ea6be1592706ea4a0dd6cd526acec0b5d1fb967e",
+      "changed": true
+    },
+    {
+      "repository": "zai-org/Open-AutoGLM",
+      "checkedAt": "2026-10-24T06:27:36.403719+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "86f55382982fb054e8fc98ca80609dff8a2cdc3c",
+      "previousHead": "86f55382982fb054e8fc98ca80609dff8a2cdc3c",
+      "changed": false
+    },
+    {
+      "repository": "zhihu/appium-harmonyos-driver",
+      "checkedAt": "2026-10-24T06:27:36.565590+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "025ddf92f040d40d300dd73a0febade5a833df68",
+      "previousHead": "025ddf92f040d40d300dd73a0febade5a833df68",
+      "changed": false
+    },
+    {
+      "repository": "zhongerxin/iPhone-use",
+      "checkedAt": "2026-10-24T06:27:36.947743+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "3ce9c080534e89fab91a237bf1c53a4a7e9d80a7",
+      "previousHead": "80006885df81531ce7a874b3b0df65980e25e59b",
+      "changed": true
+    },
+    {
+      "repository": "ziguiway/hmnextauto",
+      "checkedAt": "2026-10-24T06:27:37.213311+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "18f2cd59c4c8ea561c49f2c9f7e99f4cd58cc7e2",
+      "previousHead": "18f2cd59c4c8ea561c49f2c9f7e99f4cd58cc7e2",
+      "changed": false
+    },
+    {
+      "repository": "zyycn/codex-proxy-rs",
+      "checkedAt": "2026-10-24T06:27:37.234857+00:00",
+      "exitCode": 0,
+      "error": null,
+      "defaultRef": "refs/heads/main",
+      "head": "31974bc289b13e65856cbfefc082941a84dc3a88",
+      "previousHead": "28fa655c26815402652bc29242ac9e09c218300e",
+      "changed": true
+    },
+    {
+      "repository": "libimobiledevice/libusbmuxd",
+      "checkedAt": "2026-10-24T06:45:19.170059+00:00",
+      "exitCode": 0,
+      "error": null,
+      "previousHead": null,
+      "changed": null,
+      "defaultRef": "refs/heads/master",
+      "head": "93eb168bf6b07472d17781328c21df0c60300524"
+    }
+  ],
+  "projects": [
+    {
+      "repository": "AirtestProject/Airtest",
+      "head": "d729c631d2032521be1e2168a249a2a89d79af2a",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "airtest/core/android/adb.py",
+          "startLine": 265,
+          "endLine": 342,
+          "url": "https://github.com/AirtestProject/Airtest/blob/d729c631d2032521be1e2168a249a2a89d79af2a/airtest/core/android/adb.py#L265-L342",
+          "contentSha256": "4e84b97d4db18a19583ab28c790978168aea7effdf493cc42e26a9ecebb61234"
+        },
+        {
+          "path": "airtest/core/ios/ios.py",
+          "startLine": 38,
+          "endLine": 78,
+          "url": "https://github.com/AirtestProject/Airtest/blob/d729c631d2032521be1e2168a249a2a89d79af2a/airtest/core/ios/ios.py#L38-L78",
+          "contentSha256": "43b8b3ccf450e2222209fcf25881521329265ea33b79cedbf8a17c5e4a323601"
+        }
+      ],
+      "sourceFacts": "Android远程serial含冒号时按状态执行adb connect；wait_for_device有明确超时。iOS类方法统一套session重取装饰器：RuntimeError/WDAError后重新获取session并重试原方法，最多三次。",
+      "decisionForVilox": "借鉴重新获取会话的产品体验；不能把覆盖动作方法的通用重试当作原动作未执行或持久幂等证明。整包下载超时后，本次按相同HEAD直接取了选定源码。",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "AirtestProject/Poco",
+      "head": "2481259f64c9f9fd4c78a611bd57880558144113",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "poco/drivers/android/uiautomation.py",
+          "startLine": 35,
+          "endLine": 40,
+          "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/drivers/android/uiautomation.py#L35-L40",
+          "contentSha256": "1af8fdf4e224c0cce647a89a30691aba99d1fbaab06b426ae3ed1a161c018129"
+        },
+        {
+          "path": "poco/drivers/android/uiautomation.py",
+          "startLine": 82,
+          "endLine": 118,
+          "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/drivers/android/uiautomation.py#L82-L118",
+          "contentSha256": "1af8fdf4e224c0cce647a89a30691aba99d1fbaab06b426ae3ed1a161c018129"
+        },
+        {
+          "path": "poco/drivers/android/uiautomation.py",
+          "startLine": 160,
+          "endLine": 205,
+          "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/drivers/android/uiautomation.py#L160-L205",
+          "contentSha256": "1af8fdf4e224c0cce647a89a30691aba99d1fbaab06b426ae3ed1a161c018129"
+        },
+        {
+          "path": "poco/drivers/android/uiautomation.py",
+          "startLine": 228,
+          "endLine": 278,
+          "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/drivers/android/uiautomation.py#L228-L278",
+          "contentSha256": "1af8fdf4e224c0cce647a89a30691aba99d1fbaab06b426ae3ed1a161c018129"
+        },
+        {
+          "path": "poco/utils/simplerpc/rpcclient.py",
+          "startLine": 1,
+          "endLine": 76,
+          "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/utils/simplerpc/rpcclient.py#L1-L76",
+          "contentSha256": "f6d99c31ab4eb8198d701112e117a26b64acd27b65c5b204fb71f17c28fe6b8d"
+        }
+      ],
+      "sourceFacts": "Poco先建forward、检查connectionState，健康instrumentation可复用；后台thread每秒调用_start_instrument来保持运行。失败路径能停止UiAutomator进程；RPC client区分CONNECTING/CONNECTED/CLOSED，但选读代码没有持久op结果查询。",
+      "decisionForVilox": "采纳探活后复用和自动恢复驱动的体验；改成有界、单owner、事件驱动监督，不照搬永久轮询或清理其他工具进程。RPC request/callback不是持久回执。",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "alibaba/tidevice",
+      "head": "7bfd4d64da636500db688befbb64851078913589",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "tidevice/_wdaproxy.py",
+          "startLine": 83,
+          "endLine": 168,
+          "url": "https://github.com/alibaba/tidevice/blob/7bfd4d64da636500db688befbb64851078913589/tidevice/_wdaproxy.py#L83-L168",
+          "contentSha256": "bcfe8668db2b2eebbf03160f1d894e9ba5b95058a4cdd1b0e2755dc104cfeb83"
+        },
+        {
+          "path": "tidevice/_instruments.py",
+          "startLine": 689,
+          "endLine": 735,
+          "url": "https://github.com/alibaba/tidevice/blob/7bfd4d64da636500db688befbb64851078913589/tidevice/_instruments.py#L689-L735",
+          "contentSha256": "0ce632d5a556411129a75584f2871cc27287db5bc04462190add29ab7782f186"
+        }
+      ],
+      "sourceFacts": "WDA keeper and physical presence are separate; Instruments kill uses a no-reply call in the inspected path.",
+      "decisionForVilox": "Borrow supervision boundaries, not the claim that a returned PID proves process termination.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "appium/appium-adb",
+      "head": "ba7ad47f5e1187073d520fcec1ace112d5e6f826",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "lib/tools/system-calls.ts",
+          "startLine": 494,
+          "endLine": 540,
+          "url": "https://github.com/appium/appium-adb/blob/ba7ad47f5e1187073d520fcec1ace112d5e6f826/lib/tools/system-calls.ts#L494-L540",
+          "contentSha256": "87b8faf3bc7d6eed2290ca744ad1a6749a4dcde2b58588250708d9c912b12907"
+        }
+      ],
+      "sourceFacts": "Matching ADB errors trigger device reconnect and one repeat of the original command.",
+      "decisionForVilox": "Do not treat error-text matching as proof that a mutating command was not sent.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "appium/appium-uiautomator2-driver",
+      "head": "8d0128ac9d5782aa3e9f0cf1c773805280970a91",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "lib/uiautomator2-server/core.ts",
+          "startLine": 174,
+          "endLine": 242,
+          "url": "https://github.com/appium/appium-uiautomator2-driver/blob/8d0128ac9d5782aa3e9f0cf1c773805280970a91/lib/uiautomator2-server/core.ts#L174-L242",
+          "contentSha256": "df482f9b70af098372a883a10aa68d78c8c62ae244b516f26fcb3bfb86b4d6ce"
+        },
+        {
+          "path": "lib/uiautomator2-server/session.ts",
+          "startLine": 176,
+          "endLine": 218,
+          "url": "https://github.com/appium/appium-uiautomator2-driver/blob/8d0128ac9d5782aa3e9f0cf1c773805280970a91/lib/uiautomator2-server/session.ts#L176-L218",
+          "contentSha256": "c6c273b9fba39dbbf5c7ea3485a8dcc502febcf5edc383899f6c4b24e62901db"
+        }
+      ],
+      "sourceFacts": "Session setup allocates forwards; bounded instrumentation startup and status wait are separate from action proxying.",
+      "decisionForVilox": "Keep provisioning separate from operation result recovery; no claim of a complete base-driver retry audit.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "appium/appium-xcuitest-driver",
+      "head": "77dfb1390ed33914555bfeb37ace8c9ab2f57b28",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "lib/device/connected-devices-client.ts",
+          "startLine": 13,
+          "endLine": 89,
+          "url": "https://github.com/appium/appium-xcuitest-driver/blob/77dfb1390ed33914555bfeb37ace8c9ab2f57b28/lib/device/connected-devices-client.ts#L13-L89",
+          "contentSha256": "39d605d7e7da7832350de0bf93aa3d7a33a58691898b72f2265d2a44ae859c44"
+        },
+        {
+          "path": "lib/device/device-connections-factory.ts",
+          "startLine": 243,
+          "endLine": 337,
+          "url": "https://github.com/appium/appium-xcuitest-driver/blob/77dfb1390ed33914555bfeb37ace8c9ab2f57b28/lib/device/device-connections-factory.ts#L243-L337",
+          "contentSha256": "393e4703de788cab4a71a6d29eb35da1df2030b0b5fdab779c4734ab626e528d"
+        }
+      ],
+      "sourceFacts": "Connected-device union uses UDID; forwarding is separately cached by UDID/local port.",
+      "decisionForVilox": "Keep stable identity, connection route and XCTest execution separate.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "appium/WebDriverAgent",
+      "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "WebDriverAgentLib/Commands/FBElementCommands.m",
+          "startLine": 199,
+          "endLine": 254,
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Commands/FBElementCommands.m#L199-L254",
+          "contentSha256": "a306271e74a5bfe6a18ecac753ccef9e7c89403fbcde5e48148875f23d097971"
+        },
+        {
+          "path": "WebDriverAgentLib/Commands/FBSessionCommands.m",
+          "startLine": 129,
+          "endLine": 155,
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Commands/FBSessionCommands.m#L129-L155",
+          "contentSha256": "14a1b6e4772961414debc64f837b1f1a9ff267f26ebdfc5459d8fbee2381766f"
+        },
+        {
+          "path": "WebDriverAgentLib/Commands/FBSessionCommands.m",
+          "startLine": 200,
+          "endLine": 229,
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Commands/FBSessionCommands.m#L200-L229",
+          "contentSha256": "14a1b6e4772961414debc64f837b1f1a9ff267f26ebdfc5459d8fbee2381766f"
+        }
+      ],
+      "sourceFacts": "Click/type/lifecycle return the current XCTest call response; app-state and server-status are independent current-state queries.",
+      "decisionForVilox": "Do not treat status or current app state as a durable original action receipt.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "bluechips-zhao/DITING",
+      "head": "9b72f39bf562fce49db2d869b5f3800795ff9e9d",
+      "scope": "positioning-only",
+      "readRanges": [
+        {
+          "path": "README.md",
+          "startLine": 1,
+          "endLine": 46,
+          "url": "https://github.com/bluechips-zhao/DITING/blob/9b72f39bf562fce49db2d869b5f3800795ff9e9d/README.md#L1-L46",
+          "contentSha256": "ddd97894105b5cc5fd91808fd22984d1f94801d29261602eb3d2eac5d77a2976"
+        }
+      ],
+      "sourceFacts": "当前HEAD把项目定位为自主渗透测试工作台，侧重任务、探索、资产/证据和报告。此范围为README定位核对，不提供手机USB/WiFi连接恢复的实现依据。",
+      "decisionForVilox": "本轮连接底座不把DITING凑成独立设备驱动参考；它的探索/复测/报告机制另按对应主题研究。",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "callstack/agent-device",
+      "head": "a9fc9a19f05a04b78771232a6d6574af7c4e8387",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "src/daemon-client/daemon-client-transport.ts",
+          "startLine": 543,
+          "endLine": 564,
+          "url": "https://github.com/callstack/agent-device/blob/a9fc9a19f05a04b78771232a6d6574af7c4e8387/src/daemon-client/daemon-client-transport.ts#L543-L564",
+          "contentSha256": "8aab5120becfbc812d26df92cf5a52944455b8c0b7c13fdec4ebf88bad39a250"
+        },
+        {
+          "path": "src/daemon-client/daemon-client-transport.ts",
+          "startLine": 614,
+          "endLine": 687,
+          "url": "https://github.com/callstack/agent-device/blob/a9fc9a19f05a04b78771232a6d6574af7c4e8387/src/daemon-client/daemon-client-transport.ts#L614-L687",
+          "contentSha256": "8aab5120becfbc812d26df92cf5a52944455b8c0b7c13fdec4ebf88bad39a250"
+        },
+        {
+          "path": "packages/daemon/src/core/request-dispatch-ledger.ts",
+          "startLine": 1,
+          "endLine": 89,
+          "url": "https://github.com/callstack/agent-device/blob/a9fc9a19f05a04b78771232a6d6574af7c4e8387/packages/daemon/src/core/request-dispatch-ledger.ts#L1-L89",
+          "contentSha256": "a9ce8189b2b93d01320505a0600fe65089117e0f383eb13643c306a3531ff2af"
+        }
+      ],
+      "sourceFacts": "Transport fallback requires request-not-written; post-write cancel is unknown. Dispatch ledger is in-memory request mutation accounting.",
+      "decisionForVilox": "Adopt delivery-aware fallback; do not confuse a request ledger with durable result lookup.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "danielpaulus/go-ios",
+      "head": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "ios/connect.go",
+          "startLine": 18,
+          "endLine": 109,
+          "url": "https://github.com/danielpaulus/go-ios/blob/ca2c56d2c294ff702cadf4821edd30b069d3a264/ios/connect.go#L18-L109",
+          "contentSha256": "2375766a8b6e8e3d8efd5c1aeade9f69037cd6251578433983227112d5d5d3ae"
+        },
+        {
+          "path": "ios/tunnel/tunnel_api.go",
+          "startLine": 404,
+          "endLine": 517,
+          "url": "https://github.com/danielpaulus/go-ios/blob/ca2c56d2c294ff702cadf4821edd30b069d3a264/ios/tunnel/tunnel_api.go#L404-L517",
+          "contentSha256": "46e53a35a5ffe2b79d8f4f16576f2965a85f5487a51a72e4ff3d1c5c9a1a67d1"
+        },
+        {
+          "path": "ios/tunnel/tunnel_api.go",
+          "startLine": 592,
+          "endLine": 609,
+          "url": "https://github.com/danielpaulus/go-ios/blob/ca2c56d2c294ff702cadf4821edd30b069d3a264/ios/tunnel/tunnel_api.go#L592-L609",
+          "contentSha256": "46e53a35a5ffe2b79d8f4f16576f2965a85f5487a51a72e4ff3d1c5c9a1a67d1"
+        }
+      ],
+      "sourceFacts": "USBMux Connect releases a service stream; tunnel manager keys by UDID and has distinct version/path and retry policies.",
+      "decisionForVilox": "Direct-stream capability is useful; compare pinned APIs rather than upgrading to HEAD by assumption.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "DeviceFarmer/stf",
+      "head": "e236d28fcd0a5bdac8a254875fc7a962a7ac95ea",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "lib/units/provider/index.ts",
+          "startLine": 127,
+          "endLine": 175,
+          "url": "https://github.com/DeviceFarmer/stf/blob/e236d28fcd0a5bdac8a254875fc7a962a7ac95ea/lib/units/provider/index.ts#L127-L175",
+          "contentSha256": "fe557ce0bc851db2e563d6ba50be7cd107926bdce9399dd52c415b5c19637691"
+        },
+        {
+          "path": "lib/units/provider/index.ts",
+          "startLine": 320,
+          "endLine": 352,
+          "url": "https://github.com/DeviceFarmer/stf/blob/e236d28fcd0a5bdac8a254875fc7a962a7ac95ea/lib/units/provider/index.ts#L320-L352",
+          "contentSha256": "fe557ce0bc851db2e563d6ba50be7cd107926bdce9399dd52c415b5c19637691"
+        }
+      ],
+      "sourceFacts": "Device tracker drives per-device worker lifetime and restart.",
+      "decisionForVilox": "Event-driven inventory and device isolation are useful; worker restart does not recover an old action outcome.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "doronz88/pymobiledevice3",
+      "head": "4b4e3c04b418d57f205924aae5e314979cc9ccb5",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "pymobiledevice3/usbmux.py",
+          "startLine": 493,
+          "endLine": 544,
+          "url": "https://github.com/doronz88/pymobiledevice3/blob/4b4e3c04b418d57f205924aae5e314979cc9ccb5/pymobiledevice3/usbmux.py#L493-L544",
+          "contentSha256": "db282868dbbe1b32d94b60183fa68c187b2beeb15b649bbf271ef6733e3120f4"
+        }
+      ],
+      "sourceFacts": "Select-device filters connection type and prefers USB for a matching UDID; detach waits are separate.",
+      "decisionForVilox": "Resolve current path by stable identity; a current-state lookup is not an original operation result.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "droidrun/mobilerun",
+      "head": "3b62bd767131db32bce2632d55f3372b62fff015",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "mobilerun/agent/utils/android_device.py",
+          "startLine": 1,
+          "endLine": 36,
+          "url": "https://github.com/droidrun/mobilerun/blob/3b62bd767131db32bce2632d55f3372b62fff015/mobilerun/agent/utils/android_device.py#L1-L36",
+          "contentSha256": "a198f14d1cc9fb40dfd660b9d98eacdd1f480803e822a3dd212fbbb3dfe83cda"
+        },
+        {
+          "path": "mobilerun/agent/droid/droid_agent.py",
+          "startLine": 969,
+          "endLine": 975,
+          "url": "https://github.com/droidrun/mobilerun/blob/3b62bd767131db32bce2632d55f3372b62fff015/mobilerun/agent/droid/droid_agent.py#L969-L975",
+          "contentSha256": "3edc3e4e1b26b5b92fc96e20d787724dcfee8e85d3279ff780c31522eea7b4a6"
+        },
+        {
+          "path": "mobilerun/agent/droid/droid_agent.py",
+          "startLine": 1036,
+          "endLine": 1048,
+          "url": "https://github.com/droidrun/mobilerun/blob/3b62bd767131db32bce2632d55f3372b62fff015/mobilerun/agent/droid/droid_agent.py#L1036-L1048",
+          "contentSha256": "3edc3e4e1b26b5b92fc96e20d787724dcfee8e85d3279ff780c31522eea7b4a6"
+        }
+      ],
+      "sourceFacts": "Multiple devices require explicit serial; disconnect finalizes the agent with failure in the inspected handlers.",
+      "decisionForVilox": "Keep device choice explicit. The separate local-core dependency was not audited here.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "droidrun/mobilerun-portal",
+      "head": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt",
+          "startLine": 796,
+          "endLine": 831,
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L796-L831",
+          "contentSha256": "9894056480abbe6483b5d6140098d947f687144c7cab3c178c4360b9c7e5b56c"
+        },
+        {
+          "path": "app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt",
+          "startLine": 836,
+          "endLine": 907,
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L836-L907",
+          "contentSha256": "9894056480abbe6483b5d6140098d947f687144c7cab3c178c4360b9c7e5b56c"
+        }
+      ],
+      "sourceFacts": "Queued work can finish after a socket closes; sendResponse then skips sending the result.",
+      "decisionForVilox": "Reconnecting WebSocket is not enough; original operation results need independent storage/query.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "facebook/idb",
+      "head": "6079df9f441313b20b476e084b5a8747a14571bf",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "FBSimulatorAX/UIAutomation/UIAutomationRetry.swift",
+          "startLine": 11,
+          "endLine": 119,
+          "url": "https://github.com/facebook/idb/blob/6079df9f441313b20b476e084b5a8747a14571bf/FBSimulatorAX/UIAutomation/UIAutomationRetry.swift#L11-L119",
+          "contentSha256": "c66dfd804b37d5a4e23e86e954740695a1d337cd48bef815005143c1ec65bb3f"
+        }
+      ],
+      "sourceFacts": "SimulatorAX reports explicit retry verdicts for nothing-written, reread-first, idempotent and outcome-unknown.",
+      "decisionForVilox": "Adopt error semantics without claiming the inspected simulator path establishes physical-device behavior.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "Genymobile/scrcpy",
+      "head": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "app/src/adb/adb_tunnel.c",
+          "startLine": 15,
+          "endLine": 114,
+          "url": "https://github.com/Genymobile/scrcpy/blob/a60891aea193d92e7e5c3942700eca63f9d19a5f/app/src/adb/adb_tunnel.c#L15-L114",
+          "contentSha256": "bcf1d31de60736e5321b8e131602c61acaabb70b40e1c59454feacd1b873402b"
+        }
+      ],
+      "sourceFacts": "Explicit reverse/forward construction and bounded port selection own the stream route.",
+      "decisionForVilox": "Borrow owned connection cleanup, not automation continuation or per-input ACK guarantees.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "google-deepmind/android_env",
+      "head": "e0299c58e74e0648d3455e6c7ac06e7c5534f1eb",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "android_env/components/adb_controller.py",
+          "startLine": 40,
+          "endLine": 140,
+          "url": "https://github.com/google-deepmind/android_env/blob/e0299c58e74e0648d3455e6c7ac06e7c5534f1eb/android_env/components/adb_controller.py#L40-L140",
+          "contentSha256": "dcc843d2ee164a27c6ddcd4fb28c5a1e2907bb5d8b1288dd843a569dc228e616"
+        },
+        {
+          "path": "android_env/components/simulators/emulator/emulator_simulator.py",
+          "startLine": 65,
+          "endLine": 90,
+          "url": "https://github.com/google-deepmind/android_env/blob/e0299c58e74e0648d3455e6c7ac06e7c5534f1eb/android_env/components/simulators/emulator/emulator_simulator.py#L65-L90",
+          "contentSha256": "dfa349b4d5fea33612d67fcc90e96dfe7dbd525f007b963fc11792aef4d26227"
+        },
+        {
+          "path": "android_env/components/simulators/emulator/emulator_simulator.py",
+          "startLine": 337,
+          "endLine": 430,
+          "url": "https://github.com/google-deepmind/android_env/blob/e0299c58e74e0648d3455e6c7ac06e7c5534f1eb/android_env/components/simulators/emulator/emulator_simulator.py#L337-L430",
+          "contentSha256": "dfa349b4d5fea33612d67fcc90e96dfe7dbd525f007b963fc11792aef4d26227"
+        },
+        {
+          "path": "android_env/components/simulators/emulator/emulator_simulator.py",
+          "startLine": 455,
+          "endLine": 491,
+          "url": "https://github.com/google-deepmind/android_env/blob/e0299c58e74e0648d3455e6c7ac06e7c5534f1eb/android_env/components/simulators/emulator/emulator_simulator.py#L455-L491",
+          "contentSha256": "dfa349b4d5fea33612d67fcc90e96dfe7dbd525f007b963fc11792aef4d26227"
+        },
+        {
+          "path": "android_env/components/device_connection.py",
+          "startLine": 1,
+          "endLine": 117,
+          "url": "https://github.com/google-deepmind/android_env/blob/e0299c58e74e0648d3455e6c7ac06e7c5534f1eb/android_env/components/device_connection.py#L1-L117",
+          "contentSha256": "fa44ced3dfefb85a58ae76d0df28eb5766b76c33bc4a94473d0cf6c24d6998db"
+        }
+      ],
+      "sourceFacts": "ADB命令按device_name/serial选择，某些device-specific失败会重启ADB server后重发。gRPC decorator在RpcError后重连并再调用原函数，send_touch/send_key也使用它。新DeviceConnection流式缓存最近state；选读receive_loop遇连接错误只break，get_device_state可返回已有state，不能据此视为新鲜输入授权。",
+      "decisionForVilox": "采纳设备控制/传输分层与持续读状态的方向；拒绝把全局kill-server和任意有副作用RPC重试作为Vilox默认策略。流式快照必须另有当前连接代次与新鲜性检查。",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "google-research/android_world",
+      "head": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "android_world/env/android_world_controller.py",
+          "startLine": 175,
+          "endLine": 250,
+          "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/env/android_world_controller.py#L175-L250",
+          "contentSha256": "7027728b5088a9d907bb2c1b3ed65b8767e4d049c2827663c5eee5293823bd70"
+        },
+        {
+          "path": "android_world/env/adb_utils.py",
+          "startLine": 1735,
+          "endLine": 1770,
+          "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/env/adb_utils.py#L1735-L1770",
+          "contentSha256": "60af1da9432e5cb14103f44dfa9ec7cdc1d87d1d25b87db378856d335ca65b31"
+        }
+      ],
+      "sourceFacts": "get_a11y_forest在RuntimeError后重建AndroidEnv、恢复a11y forwarding并重读一次。retry装饰器针对AdbControllerError重试调用；它本身不证明旧动作未执行。refresh_env使用模拟器console/grpc端口。",
+      "decisionForVilox": "采纳读路径定向重连；不能把模拟器重建策略当作真机USB/WiFi会话管理，也不能把其任务成功率当作断线输入不重复的证明。",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "google/artemis",
+      "head": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "artemis/runtime/helper_manager.py",
+          "startLine": 837,
+          "endLine": 1001,
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/runtime/helper_manager.py#L837-L1001",
+          "contentSha256": "03cf41422b716397de8f2670ac4146434032fbf10ddaa69fdc369f3f7a6371af"
+        },
+        {
+          "path": "artemis/clients/accessibility_client.py",
+          "startLine": 172,
+          "endLine": 269,
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/clients/accessibility_client.py#L172-L269",
+          "contentSha256": "b9829b315f5f7b9ab37327cc17f817fa725cfebb13164b8ae1d41748c604799a"
+        },
+        {
+          "path": "artemis/core/diagnostics/engine.py",
+          "startLine": 275,
+          "endLine": 350,
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/core/diagnostics/engine.py#L275-L350",
+          "contentSha256": "92d833b48239660e41b66191b3f5df8fd087ad91d1b1badfea3f10d6640b355b"
+        },
+        {
+          "path": "mcp_server/tools/diagnose.py",
+          "startLine": 875,
+          "endLine": 968,
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/mcp_server/tools/diagnose.py#L875-L968",
+          "contentSha256": "cd5f71a99d710f053a3e66a6ae0f28b54e5d3b28f109a02a7fa54ca692ed09fd"
+        }
+      ],
+      "sourceFacts": "按serial保存HelperSession，transport变化时重建隧道；已有健康session复用；reattach不重装helper。HTTP读请求失败可重建后重读，payload非空的动作遇传输错误直接抛出而不重放。全局ADB重启前，diagnose会检查活动设备owner；远程ADB端点跳过kill-server。",
+      "decisionForVilox": "采纳稳定设备会话、按设备锁、健康复用、读/写不同的重试策略。借鉴忙时不动全局ADB；不照搬凭据重建、停止其他框架服务或额外token协议。",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "leeguooooo/iphone-use",
+      "head": "fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "crates/server/src/usbmux.rs",
+          "startLine": 95,
+          "endLine": 189,
+          "url": "https://github.com/leeguooooo/iphone-use/blob/fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0/crates/server/src/usbmux.rs#L95-L189",
+          "contentSha256": "103a2cc6436cb45609c146171d60d113e6a8175fce166291566e613455e31662"
+        },
+        {
+          "path": "crates/control/src/lib.rs",
+          "startLine": 57,
+          "endLine": 85,
+          "url": "https://github.com/leeguooooo/iphone-use/blob/fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0/crates/control/src/lib.rs#L57-L85",
+          "contentSha256": "0627f19c633444f7e8991e18e644743814e301202d2f64a00899fe96f9aa7647"
+        },
+        {
+          "path": "crates/control/src/lib.rs",
+          "startLine": 641,
+          "endLine": 685,
+          "url": "https://github.com/leeguooooo/iphone-use/blob/fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0/crates/control/src/lib.rs#L641-L685",
+          "contentSha256": "0627f19c633444f7e8991e18e644743814e301202d2f64a00899fe96f9aa7647"
+        }
+      ],
+      "sourceFacts": "UDID and transport path are distinct. USB-listed connect errors propagate directly; batch results retain applied steps and unknown delivery.",
+      "decisionForVilox": "Adopt typed delivery outcomes; do not claim same-call automatic Wi-Fi failover after USB connect fails.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "libimobiledevice/libusbmuxd",
+      "head": "93eb168bf6b07472d17781328c21df0c60300524",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "include/usbmuxd.h",
+          "startLine": 41,
+          "endLine": 66,
+          "url": "https://github.com/libimobiledevice/libusbmuxd/blob/93eb168bf6b07472d17781328c21df0c60300524/include/usbmuxd.h#L41-L66",
+          "contentSha256": "31d2924dde2069a6f3807d9f9bb88a0e18829b3b219c7b2826a73ef49e5670ce"
+        },
+        {
+          "path": "include/usbmuxd.h",
+          "startLine": 169,
+          "endLine": 229,
+          "url": "https://github.com/libimobiledevice/libusbmuxd/blob/93eb168bf6b07472d17781328c21df0c60300524/include/usbmuxd.h#L169-L229",
+          "contentSha256": "31d2924dde2069a6f3807d9f9bb88a0e18829b3b219c7b2826a73ef49e5670ce"
+        },
+        {
+          "path": "src/libusbmuxd.c",
+          "startLine": 1532,
+          "endLine": 1586,
+          "url": "https://github.com/libimobiledevice/libusbmuxd/blob/93eb168bf6b07472d17781328c21df0c60300524/src/libusbmuxd.c#L1532-L1586",
+          "contentSha256": "c1954384c81fed026afc91439a3c7e706026161bc44bdcffe7b37518ddb07911"
+        }
+      ],
+      "sourceFacts": "Opaque connection handle and UDID are distinct; connect(handle,port) returns a service socket without iproxy.",
+      "decisionForVilox": "Use a selected current connection; do not persist handle as device identity.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "mobile-dev-inc/maestro",
+      "head": "436309bdbd0aca29450a3f0c7fcf8bbe9c3ab027",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "maestro-client/src/main/java/maestro/android/AndroidDeviceConnection.kt",
+          "startLine": 50,
+          "endLine": 245,
+          "url": "https://github.com/mobile-dev-inc/maestro/blob/436309bdbd0aca29450a3f0c7fcf8bbe9c3ab027/maestro-client/src/main/java/maestro/android/AndroidDeviceConnection.kt#L50-L245",
+          "contentSha256": "13f18c6f2fcbe099056d6b8b89403eb0676e71d35aca25d41c14551d4127ff74"
+        }
+      ],
+      "sourceFacts": "One connection owns dadb and a lazy gRPC channel; custom socket factory opens the device service stream; operation failures differ from transport death.",
+      "decisionForVilox": "Adopt ownership and typed failures. Do not equate an ADB-server liveness probe with phone liveness.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "mobile-next/mobile-mcp",
+      "head": "c659f8ee34873a832adea7daca9c69172d887e70",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "src/mobilecli.ts",
+          "startLine": 84,
+          "endLine": 107,
+          "url": "https://github.com/mobile-next/mobile-mcp/blob/c659f8ee34873a832adea7daca9c69172d887e70/src/mobilecli.ts#L84-L107",
+          "contentSha256": "150806116a7ab3dae257c37ec0da0c5b06c7c6b891f4e59ffcdd6104881841b3"
+        }
+      ],
+      "sourceFacts": "MCP wrapper executes or spawns mobilecli.",
+      "decisionForVilox": "Compare entry-point packaging without treating it as the only daemon-based architecture.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "mobile-next/mobilecli",
+      "head": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "devices/android_device_server.go",
+          "startLine": 316,
+          "endLine": 340,
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/devices/android_device_server.go#L316-L340",
+          "contentSha256": "f21c2ebaedc182640a075639a6433d11a69233d99bec122a25e58a462ebf4d3f"
+        },
+        {
+          "path": "devices/android_rpc.go",
+          "startLine": 19,
+          "endLine": 77,
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/devices/android_rpc.go#L19-L77",
+          "contentSha256": "fb3b3552dea8db0f4ed3548c48fbf496d1b238d081932e51406fef3dd8ba4791"
+        }
+      ],
+      "sourceFacts": "Unreachable service repair can repeat a request; timeout is excluded, but other HTTP transport errors may occur after dispatch.",
+      "decisionForVilox": "Adopt warm service ownership; no blind repeat of mutating calls.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "openatx/adbutils",
+      "head": "2382f08ba9394c6a3410ed25ffb89c02801850ec",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "adbutils/_device_base.py",
+          "startLine": 574,
+          "endLine": 610,
+          "url": "https://github.com/openatx/adbutils/blob/2382f08ba9394c6a3410ed25ffb89c02801850ec/adbutils/_device_base.py#L574-L610",
+          "contentSha256": "43c77b2b9ec23f4db54dd10fef7fe0004b8d4bb6caf030f3c9456b74436cbc81"
+        }
+      ],
+      "sourceFacts": "ADB-selected transport opens a device TCP/localabstract stream directly.",
+      "decisionForVilox": "Use a current transport behind stable device identity; avoid an unnecessary host forward.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "openatx/uiautomator2",
+      "head": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "uiautomator2/core.py",
+          "startLine": 97,
+          "endLine": 120,
+          "url": "https://github.com/openatx/uiautomator2/blob/3adba4a59382bf64cf0eee515f9d9102b5acff99/uiautomator2/core.py#L97-L120",
+          "contentSha256": "9be432219b652cc44b4c32750aa0525976b3fd212dcd0237447fbe087b1508cc"
+        },
+        {
+          "path": "uiautomator2/core.py",
+          "startLine": 302,
+          "endLine": 336,
+          "url": "https://github.com/openatx/uiautomator2/blob/3adba4a59382bf64cf0eee515f9d9102b5acff99/uiautomator2/core.py#L302-L336",
+          "contentSha256": "9be432219b652cc44b4c32750aa0525976b3fd212dcd0237447fbe087b1508cc"
+        }
+      ],
+      "sourceFacts": "HTTP uses the device stream. jsonrpc_call restarts UIA and repeats the method after selected communication errors.",
+      "decisionForVilox": "Adopt the direct stream; do not copy ambiguous mutation replay.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "openharmony/developtools_hdc",
+      "head": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "BUILD.gn",
+          "startLine": 27,
+          "endLine": 52,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/BUILD.gn#L27-L52",
+          "contentSha256": "72e0d2399efaf90aa55e89bf656aa694171a533444fb91d30b0b5acce9a3c047"
+        },
+        {
+          "path": "BUILD.gn",
+          "startLine": 209,
+          "endLine": 274,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/BUILD.gn#L209-L274",
+          "contentSha256": "72e0d2399efaf90aa55e89bf656aa694171a533444fb91d30b0b5acce9a3c047"
+        },
+        {
+          "path": "BUILD.gn",
+          "startLine": 277,
+          "endLine": 370,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/BUILD.gn#L277-L370",
+          "contentSha256": "72e0d2399efaf90aa55e89bf656aa694171a533444fb91d30b0b5acce9a3c047"
+        },
+        {
+          "path": "BUILD.gn",
+          "startLine": 396,
+          "endLine": 454,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/BUILD.gn#L396-L454",
+          "contentSha256": "72e0d2399efaf90aa55e89bf656aa694171a533444fb91d30b0b5acce9a3c047"
+        },
+        {
+          "path": "README_zh.md",
+          "startLine": 173,
+          "endLine": 188,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/README_zh.md#L173-L188",
+          "contentSha256": "b6feb0fce5922f9da373acde40428bcf556543c5f3be8e88eccc3e7bb43566cf"
+        },
+        {
+          "path": "README_zh.md",
+          "startLine": 202,
+          "endLine": 222,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/README_zh.md#L202-L222",
+          "contentSha256": "b6feb0fce5922f9da373acde40428bcf556543c5f3be8e88eccc3e7bb43566cf"
+        },
+        {
+          "path": "src/host/server.cpp",
+          "startLine": 376,
+          "endLine": 418,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/server.cpp#L376-L418",
+          "contentSha256": "e07cd92731e670b3472a51f72ada1139be0d6273818fcb3a7512bf270c324253"
+        },
+        {
+          "path": "src/host/server.cpp",
+          "startLine": 483,
+          "endLine": 515,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/server.cpp#L483-L515",
+          "contentSha256": "e07cd92731e670b3472a51f72ada1139be0d6273818fcb3a7512bf270c324253"
+        },
+        {
+          "path": "src/host/server.cpp",
+          "startLine": 975,
+          "endLine": 996,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/server.cpp#L975-L996",
+          "contentSha256": "e07cd92731e670b3472a51f72ada1139be0d6273818fcb3a7512bf270c324253"
+        },
+        {
+          "path": "src/host/host_usb.cpp",
+          "startLine": 173,
+          "endLine": 245,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/host_usb.cpp#L173-L245",
+          "contentSha256": "50aa4c9dfbdb8e93143c2f2282b055951caf007eacb68ccc5326997657625f81"
+        },
+        {
+          "path": "src/host/host_usb.cpp",
+          "startLine": 273,
+          "endLine": 328,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/host_usb.cpp#L273-L328",
+          "contentSha256": "50aa4c9dfbdb8e93143c2f2282b055951caf007eacb68ccc5326997657625f81"
+        },
+        {
+          "path": "src/host/host_usb.cpp",
+          "startLine": 374,
+          "endLine": 438,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/host_usb.cpp#L374-L438",
+          "contentSha256": "50aa4c9dfbdb8e93143c2f2282b055951caf007eacb68ccc5326997657625f81"
+        },
+        {
+          "path": "src/host/host_tcp.cpp",
+          "startLine": 142,
+          "endLine": 173,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/host_tcp.cpp#L142-L173",
+          "contentSha256": "68355cc6322cb1c21d51cf42c98fb8396359682d3274be546a441855b8ef1045"
+        },
+        {
+          "path": "src/host/server_for_client.cpp",
+          "startLine": 689,
+          "endLine": 722,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/server_for_client.cpp#L689-L722",
+          "contentSha256": "743d29d3fcd7ce42dd0b71d67e0413bee086eef229bf4aaafa7b9e77abd13b7d"
+        },
+        {
+          "path": "src/common/forward.cpp",
+          "startLine": 209,
+          "endLine": 253,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/common/forward.cpp#L209-L253",
+          "contentSha256": "f8ddff29509f3af84c76d141569934d5381c91202944d700287d01a988513700"
+        },
+        {
+          "path": "src/common/forward.cpp",
+          "startLine": 489,
+          "endLine": 536,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/common/forward.cpp#L489-L536",
+          "contentSha256": "f8ddff29509f3af84c76d141569934d5381c91202944d700287d01a988513700"
+        },
+        {
+          "path": "src/common/forward.cpp",
+          "startLine": 702,
+          "endLine": 749,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/common/forward.cpp#L702-L749",
+          "contentSha256": "f8ddff29509f3af84c76d141569934d5381c91202944d700287d01a988513700"
+        }
+      ],
+      "sourceFacts": "Host target key, HDC session and task channel are distinct. USB can be rediscovered; session cleanup removes forwards. Public CLI exposes fport/rport. Build configuration includes C++ host and configuration-dependent daemon implementations.",
+      "decisionForVilox": "Use managed official endpoints, not an unverified portless public API or a private-protocol rewrite. C++ behavior is not proof of every vendor daemon image.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "openharmony/testfwk_arkxtest",
+      "head": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "uitest/core/ui_driver.cpp",
+          "startLine": 40,
+          "endLine": 92,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_driver.cpp#L40-L92",
+          "contentSha256": "26ba54c6eb31748628fa43d2d05ac010b458fb8bcdc9466291a92ed4c9e2a5db"
+        },
+        {
+          "path": "uitest/connection/ipc_transactor.cpp",
+          "startLine": 270,
+          "endLine": 360,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/connection/ipc_transactor.cpp#L270-L360",
+          "contentSha256": "80bb6aff65f1dfaa4011a43372d692577711b58e17dc08274f562cc5889359ab"
+        },
+        {
+          "path": "uitest/connection/ipc_transactor.cpp",
+          "startLine": 136,
+          "endLine": 163,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/connection/ipc_transactor.cpp#L136-L163",
+          "contentSha256": "80bb6aff65f1dfaa4011a43372d692577711b58e17dc08274f562cc5889359ab"
+        },
+        {
+          "path": "uitest/connection/ipc_transactor.cpp",
+          "startLine": 292,
+          "endLine": 364,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/connection/ipc_transactor.cpp#L292-L364",
+          "contentSha256": "80bb6aff65f1dfaa4011a43372d692577711b58e17dc08274f562cc5889359ab"
+        },
+        {
+          "path": "uitest/core/frontend_type_defines.h",
+          "startLine": 21,
+          "endLine": 36,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_type_defines.h#L21-L36",
+          "contentSha256": "69e966884a7ccadce492c3788306b93ab72c3d3eefde4775c26d9a5a65f6fcf5"
+        },
+        {
+          "path": "uitest/core/frontend_api_handler.cpp",
+          "startLine": 1146,
+          "endLine": 1172,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_api_handler.cpp#L1146-L1172",
+          "contentSha256": "e58f8439eea3f4d3f62124d9d1ece5e03e80308e59345fde3119a7225c166ce3"
+        },
+        {
+          "path": "uitest/core/frontend_api_handler.cpp",
+          "startLine": 1521,
+          "endLine": 1564,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_api_handler.cpp#L1521-L1564",
+          "contentSha256": "e58f8439eea3f4d3f62124d9d1ece5e03e80308e59345fde3119a7225c166ce3"
+        }
+      ],
+      "sourceFacts": "UiDriver检测AAMS不可用后尝试重新Initialize。ApiTransactor以peer death回调把IPC状态置DISCONNECTED，拒绝死连接上的调用，也拒绝API并发。IPC连接状态、SDK控制器和HDC USB通道不是同一层。 UiTest IPC is synchronous, has no durable operation id in ApiCallInfo, rejects concurrent APIs and separates current peer state from a lost action result.",
+      "decisionForVilox": "采纳层次化健康状态与单执行lane；HDC forward失效不应直接解释为UiTest IPC/手机已重启。该源码不建立Vilox操作的持久完成回执。",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "OpenMinis/iCTRL",
+      "head": "874f528759b1b977971a06cc4a3594d169eb77b9",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "iCTRLUITests/iCTRLUITests.swift",
+          "startLine": 1140,
+          "endLine": 1177,
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/iCTRLUITests.swift#L1140-L1177",
+          "contentSha256": "ec1eddaa1aa914287979326d6ac10aa5b350ca81bd394b09deed5d29d254109e"
+        },
+        {
+          "path": "iCTRLUITests/iCTRLUITests.swift",
+          "startLine": 1199,
+          "endLine": 1329,
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/iCTRLUITests.swift#L1199-L1329",
+          "contentSha256": "ec1eddaa1aa914287979326d6ac10aa5b350ca81bd394b09deed5d29d254109e"
+        },
+        {
+          "path": "iCTRLApp/Models/RunnerStatus.swift",
+          "startLine": 36,
+          "endLine": 80,
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLApp/Models/RunnerStatus.swift#L36-L80",
+          "contentSha256": "03f10d276668bddd9943278a9b50388f9242c45a283a108adae5e79f2cc69dec"
+        }
+      ],
+      "sourceFacts": "UI work is serialized; watchdog can respond while the queued/running XCTest work remains alive; non-UI diagnostics have a separate lane. Poll failure changes a UI status, not proof of process death.",
+      "decisionForVilox": "Adopt responsive diagnostics and real busy state, not timeout-as-cancel or logs-as-durable-receipts.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    },
+    {
+      "repository": "zhihu/appium-harmonyos-driver",
+      "head": "025ddf92f040d40d300dd73a0febade5a833df68",
+      "scope": "selected-source-call-chains",
+      "readRanges": [
+        {
+          "path": "lib/driver.ts",
+          "startLine": 143,
+          "endLine": 220,
+          "url": "https://github.com/zhihu/appium-harmonyos-driver/blob/025ddf92f040d40d300dd73a0febade5a833df68/lib/driver.ts#L143-L220",
+          "contentSha256": "4ee38ad97871210be0b45ede4bc1bcd5d637de670c98bcfe474bad13be12442e"
+        },
+        {
+          "path": "lib/commands/context/context.js",
+          "startLine": 260,
+          "endLine": 300,
+          "url": "https://github.com/zhihu/appium-harmonyos-driver/blob/025ddf92f040d40d300dd73a0febade5a833df68/lib/commands/context/context.js#L260-L300",
+          "contentSha256": "171c42c884e86f93eb3db6f7c1410fd50dc2b28c26e61b6aa54b8ec44be169bb"
+        },
+        {
+          "path": "lib/driver.ts",
+          "startLine": 209,
+          "endLine": 255,
+          "url": "https://github.com/zhihu/appium-harmonyos-driver/blob/025ddf92f040d40d300dd73a0febade5a833df68/lib/driver.ts#L209-L255",
+          "contentSha256": "4ee38ad97871210be0b45ede4bc1bcd5d637de670c98bcfe474bad13be12442e"
+        }
+      ],
+      "sourceFacts": "createSession委托外部hypium-driver的UiDriver.connect。WebView socket变化时有显式fport检查、删除/重建与Chromedriver健康检查/重启；这些是WebView连接处理，不等于所有HDC native断线都会自动恢复。",
+      "decisionForVilox": "WebView connection repair is useful but is not native-operation recovery. The previously missing hypium client was separately fetched from its published package; its binary agent internals remain unverified.",
+      "implementedByThisResearch": false,
+      "upstreamRuntimeExecuted": false
+    }
+  ],
+  "additionalDependencyReadings": [
+    {
+      "name": "go-ios",
+      "version": "v1.3.2",
+      "commit": "2fb34682ef12db97c9fafdf99f1dd1d3522604ad",
+      "scope": "Two selected API ranges; six files retrieved; not a full tag audit or dependency-upgrade validation.",
+      "readRanges": [
+        {
+          "path": "ios/connect.go",
+          "startLine": 40,
+          "endLine": 55,
+          "url": "https://github.com/danielpaulus/go-ios/blob/2fb34682ef12db97c9fafdf99f1dd1d3522604ad/ios/connect.go#L40-L55",
+          "contentSha256": "ed1f101138c94e77e3f900f1147fd41dbdf7fcd57dca22c8239b822e89369cdd"
+        },
+        {
+          "path": "ios/usbmuxconnection.go",
+          "startLine": 73,
+          "endLine": 85,
+          "url": "https://github.com/danielpaulus/go-ios/blob/2fb34682ef12db97c9fafdf99f1dd1d3522604ad/ios/usbmuxconnection.go#L73-L85",
+          "contentSha256": "0b6ae4b446586b95afb9743d4f5f87e54c973c8e7b82ca80337d1c8801ce4dd1"
+        }
+      ]
+    },
+    {
+      "name": "hypium-driver",
+      "registryVersion": "6.1.210",
+      "packageManifestVersion": "6.1.0210",
+      "url": "https://registry.npmjs.org/hypium-driver/-/hypium-driver-6.1.210.tgz",
+      "registry": "https://registry.npmjs.org/hypium-driver/latest",
+      "publishedIntegrity": "sha512-YWvIWwl3tedNUV9FI2ZMD28AER+OXRofdvOe/v7sneOQcfrh3RPmzbAz2BKXi+VOXf4lj8HBOc4lRER0TCKjAw==",
+      "readRanges": [
+        {
+          "path": "build/lib/device.js",
+          "startLine": 1,
+          "endLine": 1,
+          "contentSha256": "b2082ab4d5522d44fe5d9cdfb9b9a686b83e10d9d31d3496df158bdca497225f"
+        },
+        {
+          "path": "build/lib/rpc/rpc-client.js",
+          "startLine": 1,
+          "endLine": 1,
+          "contentSha256": "15e382be2d0a772bf3253c6c37236eab837c5ecae981c78312ef48bc675b6c44"
+        },
+        {
+          "path": "build/lib/rpc/remote-object.js",
+          "startLine": 1,
+          "endLine": 1,
+          "contentSha256": "56184ccdfa78fdf5ad8924ff0b11517a72acc2e0e050ecc07665e8c05fc324ed"
+        },
+        {
+          "path": "build/lib/api/app-manager.js",
+          "startLine": 1,
+          "endLine": 1,
+          "contentSha256": "7c6ab67846a292bb37843700768bc00ab2cc8de605e1aa4738e267716dc95724"
+        },
+        {
+          "path": "package.json",
+          "startLine": 1,
+          "endLine": 71,
+          "contentSha256": "2899a9d4698b662a17ffc13e253ba6056fe2b9e48c0d91c7feb6fabeacdd0c5e"
+        }
+      ],
+      "facts": [
+        "initAgent caches initialization and allocates HDC fport to TCP or localabstract service.",
+        "rpc resolves on the first socket data event; end/timeout handlers do not independently reject or resolve the pending promise in the inspected JS.",
+        "request_id is added per call; no durable query-by-original-id is exposed in the selected JS.",
+        "isRpcSuccess always returns true, so its normal false-result retry branch is unreachable here; RPCError resets and throws rather than proving safe replay.",
+        "resetRpc uses a broad killall for uitest; do not copy its process ownership policy."
+      ],
+      "limits": "Published/minified JavaScript inspected without execution. Binary .so agents were not decompiled or behaviorally audited; registry version and embedded package version differ."
+    }
+  ],
+  "currentVilox": {
+    "branch": "main",
+    "head": "10c23dac7f1f9a41fa3588143b15015d4d48fd0a",
+    "dirtyWorktree": true,
+    "headAloneDoesNotDescribeReviewedFiles": true,
+    "sourceRanges": [
+      {
+        "path": "engine/internal/providers/android/discovery.go",
+        "startLine": 31,
+        "endLine": 114,
+        "contentSha256": "ef096146e0c62b805fef10ef5daf9bf828f69173e3a3b6b8b01c5426d666a074"
+      },
+      {
+        "path": "engine/internal/authority/inventory.go",
+        "startLine": 100,
+        "endLine": 147,
+        "contentSha256": "ec04e454b2385545b2b334c5c7363e613d7c54466e52af658885ac3027c87d5c"
+      },
+      {
+        "path": "engine/internal/providers/android/preparation_transport.go",
+        "startLine": 13,
+        "endLine": 99,
+        "contentSha256": "770107ec84dfba95e3cefe69c61145fa2515b7ef7676640c31e7fef36a6465f0"
+      },
+      {
+        "path": "engine/internal/providers/android/lifecycle.go",
+        "startLine": 26,
+        "endLine": 117,
+        "contentSha256": "c8e7b2536abd80c778fecbf1dfb1b7ec38fc147ace085265f4ab3e0cdc7d9409"
+      },
+      {
+        "path": "engine/internal/providers/platform.go",
+        "startLine": 119,
+        "endLine": 147,
+        "contentSha256": "09e9c3e42f6ee4d79357f54e13e66542e894bbb98191b2e3abae8a4a39555f9a"
+      },
+      {
+        "path": "engine/internal/providers/platform.go",
+        "startLine": 168,
+        "endLine": 196,
+        "contentSha256": "09e9c3e42f6ee4d79357f54e13e66542e894bbb98191b2e3abae8a4a39555f9a"
+      },
+      {
+        "path": "engine/internal/providers/transport.go",
+        "startLine": 330,
+        "endLine": 346,
+        "contentSha256": "45d09554daa1c9370edb54569c23ebc89704bced46f210c1f9cb649093d87415"
+      },
+      {
+        "path": "engine/internal/providers/harmony/reattach.go",
+        "startLine": 16,
+        "endLine": 109,
+        "contentSha256": "2d4aa5e6b3d101cf3e4c41909574d943e4eaff57a3acd67bff342b2e05f68800"
+      },
+      {
+        "path": "engine/internal/providers/ios/provider.go",
+        "startLine": 51,
+        "endLine": 65,
+        "contentSha256": "36722b41af5f592a074c5eb6c47b532be34586a19732c81bd6e6b2509d0d268f"
+      },
+      {
+        "path": "engine/internal/providers/ios/provider.go",
+        "startLine": 241,
+        "endLine": 269,
+        "contentSha256": "36722b41af5f592a074c5eb6c47b532be34586a19732c81bd6e6b2509d0d268f"
+      },
+      {
+        "path": "engine/internal/providers/ios_inventory.go",
+        "startLine": 265,
+        "endLine": 284,
+        "contentSha256": "2daa683b32d224605f38a83721b384f8a27834db0baa3bc9f172bfbe2d71ba63"
+      },
+      {
+        "path": "engine/internal/authority/native_source.go",
+        "startLine": 41,
+        "endLine": 42,
+        "contentSha256": "6a7c13c9049e7d76294f82e6b0e0fafe352995559628e13f7fa1d2e5db8b398a"
+      },
+      {
+        "path": "engine/internal/authority/apps.go",
+        "startLine": 80,
+        "endLine": 170,
+        "contentSha256": "4e0fbf4259b8a428ca4bd022e06adb93f6811f1b2ed55ea83dfade174789518b"
+      },
+      {
+        "path": "engine/internal/authority/authority.go",
+        "startLine": 508,
+        "endLine": 521,
+        "contentSha256": "eb06ad5f7c9d877892de03fe35bfecd9e8f6ae7c47518bf830a80b8334acb614"
+      },
+      {
+        "path": "engine/internal/orchestrator/orchestrator.go",
+        "startLine": 616,
+        "endLine": 636,
+        "contentSha256": "c5c4270b54a8815c918e1c3e57d44625c99d3869606eb2a370bc1e1b86144dce"
+      },
+      {
+        "path": "device/android/app/src/main/java/dev/vilox/mobile/Journal.kt",
+        "startLine": 12,
+        "endLine": 115,
+        "contentSha256": "2abc6523c53418a273feac21f26e7f451cc6100ce7102881758fa7b1079db078"
+      },
+      {
+        "path": "device/ios/Shared/Journal.swift",
+        "startLine": 18,
+        "endLine": 32,
+        "contentSha256": "a96c7d81dc0e22c3d08c1082bb4b2618aebd9c267ca1012d9cab9cddef8cd873"
+      },
+      {
+        "path": "device/ios/Shared/Journal.swift",
+        "startLine": 94,
+        "endLine": 139,
+        "contentSha256": "a96c7d81dc0e22c3d08c1082bb4b2618aebd9c267ca1012d9cab9cddef8cd873"
+      },
+      {
+        "path": "device/ios/Shared/Journal.swift",
+        "startLine": 179,
+        "endLine": 199,
+        "contentSha256": "a96c7d81dc0e22c3d08c1082bb4b2618aebd9c267ca1012d9cab9cddef8cd873"
+      },
+      {
+        "path": "device/harmony/entry/src/main/ets/native/Journal.ets",
+        "startLine": 57,
+        "endLine": 146,
+        "contentSha256": "6b5c6d53792489328daf833112468e30fa48f665f5064f628cc3a11d3502c725"
+      },
+      {
+        "path": "device/harmony/entry/src/main/ets/native/Journal.ets",
+        "startLine": 169,
+        "endLine": 220,
+        "contentSha256": "6b5c6d53792489328daf833112468e30fa48f665f5064f628cc3a11d3502c725"
+      }
+    ]
+  },
+  "corrections": [
+    "Current ProbeControl uses lightweight hello, not full historical journal on every heartbeat.",
+    "Unknown-input fence already stops later same-device cases; distinguish current-attempt cleanup and capture failure before claiming missing scheduler fencing.",
+    "Standalone AppOperation already has durable IDs/query; Android test launch/terminate is outside nativeLifecycleOperation durable source selection.",
+    "HDC BUILD.gn was omitted by the initial extension filter; extracted from the same archive and personally read. Absence from a filtered cache is not upstream absence.",
+    "Current pinned go-ios basic Connect/release API was checked; no blanket dependency upgrade required by this report."
+  ],
+  "limits": [
+    "No complete repository audit or all-market coverage claim.",
+    "No upstream runtime, fresh five-device run, or controlled performance benchmark.",
+    "Official HDC selected host implementation is not proof of every vendor firmware implementation.",
+    "Existing acceptance evidence remains separate from this source-only report."
+  ],
+  "priorRuntimeEvidenceRechecked": {
+    "freshAcceptanceProducedByThisResearch": false,
+    "harmonyPhysicalType": {
+      "runId": "run_08b93eb8fa83a63de98d9f2305143b52",
+      "clock": "Engine store event timestamps only",
+      "scope": "Passing attempts, complete updated/dispatching/settled event triplets only. Dispatch-to-settle covers provider native/tool call plus receipt persistence; not isolated device SDK execution. SQLite opened read-only; no body or other workspaces read.",
+      "statistics": {
+        "count": 11,
+        "meanSeconds": 8.81215390909091,
+        "medianSeconds": 9.08122,
+        "p95Seconds": 10.727661,
+        "maxSeconds": 10.727661,
+        "sumSeconds": 96.933693
+      },
+      "artifact": ".checks/five-device-20261023/shared-matrix/first-pass-host-input-latency.json"
+    },
+    "latestFiveDeviceRun": {
+      "runId": "run_c5e9da4647eaa1de438fd70310aa236b",
+      "lifecycle": "finished",
+      "verdict": {
+        "headline": "undetermined",
+        "exitCode": 2,
+        "reasons": [
+          "author_execution_not_completed",
+          "unsettled_input_or_critical_resource",
+          "run_critical_cleanup_unresolved"
+        ],
+        "flags": [
+          "input_uncertain",
+          "cancelled"
+        ]
+      },
+      "artifact": ".checks/five-device-20261023/shared-matrix/rerun-progress-7.json"
+    }
+  },
+  "finalDesignDecision": {
+    "date": "2026-10-24",
+    "author": "current Codex main thread",
+    "document": "../../FINAL-VILOX-ARCHITECTURE.md",
+    "section": "4.1",
+    "status": "approved by user; implementation in progress",
+    "productCodeChangedByThisDecision": false,
+    "furtherCurrentSourceReadRanges": [
+      {
+        "path": "engine/internal/providers/transport.go",
+        "startLine": 25,
+        "endLine": 50,
+        "contentSha256": "45d09554daa1c9370edb54569c23ebc89704bced46f210c1f9cb649093d87415"
+      },
+      {
+        "path": "engine/internal/providers/ios/provider.go",
+        "startLine": 31,
+        "endLine": 65,
+        "contentSha256": "36722b41af5f592a074c5eb6c47b532be34586a19732c81bd6e6b2509d0d268f"
+      },
+      {
+        "path": "engine/internal/providers/ios_inventory.go",
+        "startLine": 265,
+        "endLine": 284,
+        "contentSha256": "2daa683b32d224605f38a83721b384f8a27834db0baa3bc9f172bfbe2d71ba63"
+      },
+      {
+        "path": "device/ios/Runner/NativeServer.swift",
+        "startLine": 95,
+        "endLine": 118,
+        "contentSha256": "50dcf18a923e721878bd102c86d33282c3ccfde487ddeb38e8264403c31936b9"
+      },
+      {
+        "path": "device/harmony/entry/src/main/ets/native/NativeServer.ets",
+        "startLine": 46,
+        "endLine": 134,
+        "contentSha256": "8332f27cc18d7859a402f2b01533fb38425a6024f81c80da9ac0d087d8f50e88"
+      },
+      {
+        "path": "device/harmony/entry/src/main/ets/native/Journal.ets",
+        "startLine": 57,
+        "endLine": 146,
+        "contentSha256": "6b5c6d53792489328daf833112468e30fa48f665f5064f628cc3a11d3502c725"
+      }
+    ],
+    "decisions": [
+      "Reuse existing CoreDevice route on supported physical iOS systems rather than switching it merely to match Android; USBMux remains a real platform-path option.",
+      "Keep native HTTP/JSON semantics; connection reuse requires paired client and server framing/lifetime changes.",
+      "Android/iOS indexed SQLite; Harmony bounded append records plus index/snapshot without extra native dependencies.",
+      "Native retention defaults are design choices: recent 256 acknowledged results plus unacknowledged, with 64 MiB bound and explicit admission failure instead of dropping unknowns.",
+      "One public OperationID, internal step sequencing, indexed result lookup, durable acknowledgement boundary; no daily full-history proof.",
+      "No new service, public SDK release, or unrelated package-wide rename."
+    ]
+  }
+}

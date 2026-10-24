@@ -113,7 +113,7 @@ export class WebPage {
     webActive(this.lifecycle);
     const result = await this.read<WebInspection>("web.inspect", { contextId: this.binding.contextId, selector: value });
     webActive(this.lifecycle);
-    if (result.binding.contextId !== this.binding.contextId || result.binding.documentId !== this.binding.documentId || result.binding.app !== this.binding.app || result.binding.deviceId !== this.binding.deviceId || result.binding.url !== this.binding.url || result.binding.epoch !== this.binding.epoch || result.binding.providerInstance !== this.binding.providerInstance || JSON.stringify(result.binding.rootPath) !== JSON.stringify(this.binding.rootPath) || !result.captureId || !result.evidenceRef || !Array.isArray(result.elements))
+    if (result.binding.contextId !== this.binding.contextId || result.binding.documentId !== this.binding.documentId || result.binding.app !== this.binding.app || result.binding.deviceId !== this.binding.deviceId || result.binding.url !== this.binding.url || result.binding.epoch !== this.binding.epoch || result.binding.sessionId !== this.binding.sessionId || JSON.stringify(result.binding.rootPath) !== JSON.stringify(this.binding.rootPath) || !result.captureId || !result.evidenceRef || !Array.isArray(result.elements))
       throw new WebOperationError("WEB_INSPECTION_CONTEXT_CHANGED");
     return result;
   }

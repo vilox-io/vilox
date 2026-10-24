@@ -6,6 +6,7 @@ import (
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/store"
 	"errors"
+	"sync"
 )
 
 func (o *Orchestrator) transitionRun(ctx context.Context, workspace, id string, event lifecycle.RunEvent) (contracts.Run, error) {
@@ -43,6 +44,11 @@ func failedAttempt(a contracts.Attempt, reason string) contracts.Attempt {
 	return a
 }
 
+type deviceExecution struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
 // Device cancellation is linked under the same lock as cancellation transitions;
 // a failed read cancels execution instead of manufacturing an empty run snapshot.
 func (o *Orchestrator) deviceExecutionContext(ctx context.Context, r contracts.Run, device string) (context.Context, func(), error) {
@@ -54,15 +60,50 @@ func (o *Orchestrator) deviceExecutionContext(ctx context.Context, r contracts.R
 		err = o.Store.DispatchError()
 	}
 	if err == nil {
-		o.deviceCancels[key] = cancel
+		if o.deviceExecutions == nil {
+			o.deviceExecutions = map[string]*deviceExecution{}
+		}
+		if o.deviceExecutions[key] != nil {
+			err = errors.New("DEVICE_EXECUTION_ALREADY_RUNNING")
+		}
 		if current.CancelRequested || contains(current.CancelledDeviceIDs, device) {
 			cancel()
 		}
+	}
+	execution := &deviceExecution{cancel: cancel, done: make(chan struct{})}
+	if err == nil {
+		o.deviceExecutions[key] = execution
 	}
 	o.mu.Unlock()
 	if err != nil {
 		cancel()
 		return bound, func() {}, err
 	}
-	return bound, func() { cancel(); o.mu.Lock(); delete(o.deviceCancels, key); o.mu.Unlock() }, nil
+	var once sync.Once
+	return bound, func() {
+		once.Do(func() {
+			cancel()
+			o.mu.Lock()
+			if o.deviceExecutions[key] == execution {
+				delete(o.deviceExecutions, key)
+			}
+			close(execution.done)
+			o.mu.Unlock()
+		})
+	}, nil
+}
+
+func (o *Orchestrator) waitDeviceExecution(ctx context.Context, run, device string) error {
+	o.mu.Lock()
+	execution := o.deviceExecutions[run+"/"+device]
+	o.mu.Unlock()
+	if execution == nil {
+		return nil
+	}
+	select {
+	case <-execution.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }

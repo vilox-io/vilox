@@ -17,7 +17,7 @@ class NativePreflightTest {
                 NativePreflight.require(mismatch == null, mismatch!!)
             }
         }
-        assertEquals("operation_preflight_rejected:target_bounds_changed", NativePreflight.terminalBasis(rejected))
+        assertEquals("NATIVE_TARGET_CHANGED", NativePreflight.terminalBasis(rejected))
         assertEquals("operation_preflight_rejected:text_action_unsupported",
             NativePreflight.terminalBasis(NativePreflight.Rejected(NativePreflight.Code.TEXT_ACTION_UNSUPPORTED)))
     }
@@ -44,7 +44,7 @@ class NativePreflightTest {
 
     @Test fun specificCaptureAndWindowRejectionsSurviveTheOuterGeometryBoundary() {
         for (code in listOf(NativePreflight.Code.CAPTURE_FRAME_INVALID, NativePreflight.Code.APP_CONTEXT_CHANGED,
-            NativePreflight.Code.VIEWPORT_CHANGED, NativePreflight.Code.EPOCH_CHANGED,
+            NativePreflight.Code.VIEWPORT_CHANGED, NativePreflight.Code.SESSION_CHANGED,
             NativePreflight.Code.TARGET_WINDOW_CHANGED, NativePreflight.Code.TOUCH_WINDOWS_CHANGED)) {
             val rejected = assertThrows(NativePreflight.Rejected::class.java) {
                 NativePreflight.stage(NativePreflight.Code.GEOMETRY) {
@@ -52,7 +52,17 @@ class NativePreflightTest {
                 }
             }
             assertEquals(code, rejected.code)
-            assertEquals("operation_preflight_rejected:${code.name.lowercase()}", NativePreflight.terminalBasis(rejected))
+            val stale = code in listOf(NativePreflight.Code.VIEWPORT_CHANGED, NativePreflight.Code.TARGET_WINDOW_CHANGED, NativePreflight.Code.TOUCH_WINDOWS_CHANGED)
+            assertEquals(if (stale) "NATIVE_TARGET_CHANGED" else "operation_preflight_rejected:${code.name.lowercase()}", NativePreflight.terminalBasis(rejected))
+        }
+    }
+
+    @Test fun textAssignmentSurvivesKeyboardGeometryButRejectsChangedEditableFacts() {
+        val live = captured + mapOf("bounds" to "[20,80,300,130]", "focused" to "true", "clickable" to "false")
+        assertNull(NativePreflight.editableMismatch(captured::get, live::get))
+        for ((field, value) in mapOf("id" to "other", "text" to "external edit", "class" to "other class",
+            "inputProtection" to "protected", "enabled" to "false", "visible" to "false", "editable" to "false")) {
+            assertNotNull(field, NativePreflight.editableMismatch(captured::get, (live + (field to value))::get))
         }
     }
 }

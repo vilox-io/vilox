@@ -2,7 +2,6 @@ package dev.vilox.mobile
 
 import android.app.UiAutomation
 import android.content.ContextWrapper
-import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.view.accessibility.AccessibilityNodeInfo
 import org.junit.After
@@ -16,18 +15,16 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
-import org.robolectric.annotation.SQLiteMode
 import org.robolectric.shadows.ShadowInstrumentation
 import org.robolectric.shadows.ShadowUiAutomation
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [24, 35], shadows = [NativeAppContextTest.Automation::class])
-@SQLiteMode(SQLiteMode.Mode.NATIVE)
 @Suppress("DEPRECATION")
 class NativeAppContextTest {
     private lateinit var directory: File
-    private lateinit var journal: Journal
+    private lateinit var session: ExecutionSession
     private lateinit var executor: NativeExecutor
     private lateinit var validator: SchemaValidator
 
@@ -36,9 +33,9 @@ class NativeAppContextTest {
         val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             override fun getFilesDir() = directory
         }
-        journal = Journal(context, "controller", "device") { "68b95eb4-f1ed-4f5a-93ea-bd340e15e0d5" }
+        session = ExecutionSession("device")
         executor = NativeExecutor(ShadowInstrumentation.getInstrumentation().uiAutomation,
-            journal, listOf("dev.vilox.demo"), context, 0)
+            session, listOf("dev.vilox.demo"), context, 0, "/data/local/tmp/vilox-app-command-prepare_test.sh")
         validator = SchemaValidator(context)
         Automation.root = AccessibilityNodeInfo.obtain().apply { packageName = "dev.vilox.demo" }
         shadowOf(Automation.root!!).setRefreshReturnValue(true)
@@ -46,44 +43,35 @@ class NativeAppContextTest {
     }
 
     @After fun close() {
-        Journal::class.java.getDeclaredField("db").apply { isAccessible = true }
-            .let { (it.get(journal) as SQLiteDatabase).close() }
+        executor.close()
         directory.deleteRecursively()
         Automation.root = null
     }
 
-    @Test fun foregroundReadReturnsIdentityWithoutPixelsOrJournalWrites() {
-        val before = journal.proof().toString()
-        val result = executor.appContext(journal.epoch())
+    @Test fun foregroundReadReturnsCurrentSessionWithoutCapturingPixels() {
+        val result = executor.appContext(session.id)
         validator.validate("NativeAppContext", result)
         assertEquals("dev.vilox.demo", result.getString("appContext"))
-        assertEquals(journal.providerInstance, result.getString("providerInstance"))
-        assertEquals(journal.journalInstance, result.getString("journalInstanceId"))
+        assertEquals(session.id, result.getString("sessionId"))
         assertEquals(1, Automation.reads)
-        assertEquals(before, journal.proof().toString())
     }
 
-    @Test fun staleEpochAndBusyLaneCannotQueryAnotherOperation() {
-        assertThrows(IllegalStateException::class.java) { executor.appContext("999") }
-        assertEquals(0, Automation.reads)
-        val busy = NativeExecutor::class.java.getDeclaredField("busy").apply { isAccessible = true }
-        busy.setBoolean(executor, true)
-        assertThrows(IllegalStateException::class.java) { executor.appContext(journal.epoch()) }
-        assertTrue(busy.getBoolean(executor))
+    @Test fun staleSessionCannotQueryAnotherSession() {
+        assertThrows(IllegalArgumentException::class.java) { executor.appContext("other-session") }
         assertEquals(0, Automation.reads)
     }
 
-    @Test fun failedRefreshCannotReturnTheCachedForegroundAndReleasesTheReadLane() {
+    @Test fun failedRefreshCannotReturnTheCachedForeground() {
         shadowOf(Automation.root!!).setRefreshReturnValue(false)
-        assertThrows(IllegalStateException::class.java) { executor.appContext(journal.epoch()) }
+        assertThrows(IllegalStateException::class.java) { executor.appContext(session.id) }
         Automation.root = AccessibilityNodeInfo.obtain().apply { packageName = "dev.vilox.demo" }
         shadowOf(Automation.root!!).setRefreshReturnValue(true)
-        assertEquals("dev.vilox.demo", executor.appContext(journal.epoch()).getString("appContext"))
+        assertEquals("dev.vilox.demo", executor.appContext(session.id).getString("appContext"))
     }
 
     @Test fun anotherForegroundAppCannotProvideTheRequestedContext() {
         Automation.root!!.packageName = "other.app"
-        assertThrows(IllegalStateException::class.java) { executor.appContext(journal.epoch()) }
+        assertThrows(IllegalStateException::class.java) { executor.appContext(session.id) }
     }
 
     @Implements(UiAutomation::class)

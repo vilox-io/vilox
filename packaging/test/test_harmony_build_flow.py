@@ -31,6 +31,7 @@ class HarmonyBuildFlowTests(unittest.TestCase):
                    json.dumps({'harmony': {'sourceHash': 'a' * 64}}).encode())
         self.write('contracts/generated/manifest.json', json.dumps({'schemaHash': 'b' * 64}).encode())
         self.write('device/harmony/uitest/uitest_bridge.cpp', b'controlled bridge input')
+        self.write('contracts/generated/schema.json', b'{"protocolVersion":"2.0.0"}')
 
     def write(self, name, data):
         path = self.root / name
@@ -155,7 +156,7 @@ class HarmonyBuildFlowTests(unittest.TestCase):
         self.assertTrue(report['sourceUnchanged'])
         self.assertFalse(any('scripts/build-harmony.py' in args for args in calls))
 
-    def build_command(self, calls, *, compiler_failure=None, stale_abc=False):
+    def build_command(self, calls, *, compiler_failure=None, stale_abc=False, stale_bridge=None):
         def command(args, **kwargs):
             calls.append(list(args))
             if str(args[0]).endswith('-clang++'):
@@ -172,13 +173,19 @@ class HarmonyBuildFlowTests(unittest.TestCase):
                 artifact = project / ('entry/build/default/outputs/' + target + '/entry-' + target + '-unsigned.hap')
                 artifact.parent.mkdir(parents=True, exist_ok=True)
                 with zipfile.ZipFile(artifact, 'w') as archive:
-                    archive.writestr('ets/modules.abc', b'stale identity' if stale_abc else ('a' * 64 + 'b' * 64).encode())
+                    archive.writestr('ets/modules.abc', b'compiled bytecode')
+                    archive.writestr('resources/rawfile/schema.json', b'stale contract' if stale_abc else (self.root / 'contracts/generated/schema.json').read_bytes())
+                    for abi in ['arm64', 'x86_64']:
+                        data = self.bridge_bytes(abi)
+                        if stale_bridge == abi:
+                            data += b'stale embedded copy'
+                        archive.writestr('resources/rawfile/vilox-uitest-bridge-' + abi + '.so', data)
             return SimpleNamespace(returncode=0)
         return command
 
     @staticmethod
     def bridge_bytes(abi):
-        return ('compiled bridge ' + abi + ' source ' + 'a' * 64).encode()
+        return ('compiled bridge ' + abi + ' source ' + 'a' * 64).encode() + b'\0'
 
     def test_bridge_only_generates_both_abis_without_hap_or_device_commands(self):
         calls = []
@@ -257,10 +264,16 @@ class HarmonyBuildFlowTests(unittest.TestCase):
         self.assertEqual(link.read_bytes(), self.bridge_bytes('arm64'))
         self.assertEqual(target.read_bytes(), self.bridge_bytes('arm64'))
 
-    def test_bytecode_identity_validation_is_still_required_after_build(self):
+    def test_packaged_execution_contract_is_required_after_build(self):
         calls = []
         code = self.execute('build-harmony.py', [], self.build_command(calls, stale_abc=True))
-        self.assertEqual(code, 'Built Harmony bytecode has stale native source/schema identity')
+        self.assertEqual(code, 'Built Harmony package has a different execution contract')
+
+    def test_matching_bytecode_cannot_hide_a_stale_packaged_bridge(self):
+        for abi in ['arm64', 'x86_64']:
+            with self.subTest(abi=abi):
+                code = self.execute('build-harmony.py', [], self.build_command([], stale_bridge=abi))
+                self.assertEqual(code, 'Built Harmony HAP contains a stale UiTest bridge: ' + abi)
 
     def test_bridge_modes_cannot_target_the_demo_project(self):
         for args in (['--project', 'fixtures/harmony', '--bridge-only'],

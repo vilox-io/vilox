@@ -19,7 +19,7 @@
 
 **已确认：** `install` / `install_test` 只解析当次 HDC 返回；回执丢失即保留未知。关闭安装资源一律返回 `HARMONY_INSTALL_EFFECT_COMPLETION_REQUIRED`，而运行环境恢复仅支持模拟器。无活动 Hold 或原生输入也可能永久挡住后续接入。安装已返回成功、随后身份读取失败时，也没有独立保存已经取得的安装终结事实。
 
-**依据：** [Harmony provider](../../engine/internal/providers/harmony/provider.go#L251)、[安装回执](../../engine/internal/providers/harmony/install_receipt.go)、[恢复准入](../../engine/internal/authority/runtime_recovery.go#L299)、[接入关闭](../../engine/internal/authority/preparation.go#L528)。
+**依据：** [Harmony provider](../../engine/internal/providers/harmony/provider.go#L251)、[安装回执](../../engine/internal/providers/harmony/install_receipt.go)、审查时的 `engine/internal/authority/runtime_recovery.go:299`（已由 v2 执行会话替代）、[接入关闭](../../engine/internal/authority/preparation.go#L528)。
 
 **需要重构：** 在同一 preparation/step 下管理安装任务。派发前固定任务身份及设备、包关联，终结回执能在连接恢复后按原任务读取；安装结果、执行源是否结束、设备是否可重新准备分别记录。后续身份读取失败不能抹掉独立成立的安装终结事实。不得新建第二套恢复 owner。
 

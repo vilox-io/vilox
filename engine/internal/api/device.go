@@ -9,38 +9,8 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/orchestrator"
 	"dev.vilox/engine/internal/providers"
 )
-
-type reconcileStage uint8
-
-const (
-	reconcileReattach reconcileStage = iota
-	reconcileStop
-	reconcileJournal
-)
-
-// Public recovery diagnostics identify only the failed boundary. Transport
-// errors may contain endpoints or input material; retain them only as causes.
-type reconcileError struct {
-	stage reconcileStage
-	cause error
-}
-
-func (e *reconcileError) Error() string {
-	switch e.stage {
-	case reconcileReattach:
-		return "INPUT_RECONCILE_REATTACH_FAILED"
-	case reconcileStop:
-		return "INPUT_RECONCILE_STOP_FAILED"
-	case reconcileJournal:
-		return "INPUT_RECONCILE_JOURNAL_FAILED"
-	default:
-		return "INPUT_RECONCILE_FAILED"
-	}
-}
-func (e *reconcileError) Unwrap() error { return e.cause }
 
 func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
 	if strings.HasPrefix(r.Method, "device.app.") {
@@ -137,7 +107,7 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 				}
 				outcome, err = s.Authority.CollectNative(ctx, ws, hold, "", request)
 			}
-			if outcome.Status == "input_uncertain" {
+			if outcome.Status == "interrupted" {
 				stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				_ = s.Authority.StopManual(stopCtx, ws, h.DeviceID, h.HoldID, p.ID)
 				cancel()
@@ -145,60 +115,26 @@ func (s *Server) deviceOperation(ctx context.Context, p authz.Principal, r contr
 			return outcome, err
 		}
 		return s.manualInput(ctx, p, ws, h, x)
-	case "input.reconcile":
-		device := str(x, "deviceId")
-		d, e := s.Authority.Device(ctx, device)
-		if e != nil {
-			return nil, e
+	case "device.resetExecution":
+		device, err := s.Authority.Device(ctx, str(x, "deviceId"))
+		if err != nil {
+			return nil, err
 		}
-		if d.HoldID != "" {
-			hold, holdErr := s.Authority.Hold(ctx, d.HoldID, ws)
-			if holdErr != nil {
-				return nil, holdErr
+		if device.HoldID != "" {
+			hold, err := s.Authority.Hold(ctx, device.HoldID, ws)
+			if err != nil {
+				return nil, err
 			}
 			if hold.OwnerKind == "run" {
-				e = s.Orchestrator.ReconcileRunDevice(ctx, ws, d, hold)
-				var recovery *orchestrator.RunDeviceReconcileError
-				if errors.As(e, &recovery) {
-					stage := reconcileReattach
-					switch recovery.Stage {
-					case orchestrator.RunDeviceStop:
-						stage = reconcileStop
-					case orchestrator.RunDeviceJournal:
-						stage = reconcileJournal
-					}
-					e = &reconcileError{stage: stage, cause: recovery}
-				}
-				return map[string]any{"reconciled": e == nil}, e
+				return s.Orchestrator.ResetDeviceExecution(ctx, ws, device, hold)
 			}
-			if _, e = s.Authority.Hold(ctx, d.HoldID, ws); e != nil {
-				return nil, e
+			if hold.OwnerKind == "manual" && hold.PrincipalID != p.ID {
+				return nil, errors.New("FORBIDDEN")
 			}
 		}
-		if d, e = s.Authority.Reattach(ctx, ws, d); e != nil {
-			return nil, &reconcileError{stage: reconcileReattach, cause: e}
-		}
-		if d, e = s.Authority.Stop(ctx, ws, d); e != nil {
-			return nil, &reconcileError{stage: reconcileStop, cause: e}
-		}
-		if e = s.Authority.Reconcile(ctx, ws, d); e != nil {
-			return nil, &reconcileError{stage: reconcileJournal, cause: e}
-		}
-		return map[string]any{"reconciled": true}, nil
-	case "input.status":
-		var input contracts.NativeInput
-		_, err := s.Store.GetInWorkspace(ctx, "input", str(x, "inputId"), ws, &input)
-		return input, err
-	case "input.recoverBoot":
-		return s.Authority.RecoverBoot(ctx, ws, str(x, "deviceId"), providers.Preparation{Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), TeamID: str(x, "teamId"), WorkspaceID: ws})
-	case "input.planRuntimeRecovery":
-		return s.Authority.PlanRuntimeRecovery(ctx, ws, str(x, "deviceId"), providers.Preparation{Artifact: str(x, "artifact"), TestArtifact: str(x, "testArtifact"), TeamID: str(x, "teamId"), WorkspaceID: ws}, authority.RuntimeRecoveryRequest{Subject: str(x, "subject"), PreparationID: str(x, "preparationId"), RoundID: str(x, "roundId"), RetryPreparationID: str(x, "retryPreparationId")})
-	case "input.recoverRuntime":
-		return s.Authority.RecoverRuntime(ctx, ws, str(x, "intentId"), str(x, "roundId"))
-	case "input.cancelRuntimeRecoveryPlan":
-		return s.Authority.CancelRuntimeRecoveryPlan(ctx, ws, str(x, "intentId"), str(x, "roundId"))
-	case "input.attest":
-		return s.Authority.Attest(ctx, ws, str(x, "deviceId"), p.ID, str(x, "note"), stringsParam(x, "choices"))
+		return s.Authority.ResetExecution(ctx, ws, device)
+	case "device.operation.get":
+		return s.Authority.Operation(ctx, ws, str(x, "operationId"))
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
@@ -226,14 +162,14 @@ func (s *Server) manualInput(ctx context.Context, p authz.Principal, ws string, 
 	op := str(x, "operation")
 	obsID := str(x, "observationId")
 
-	result, e := s.Authority.Input(ctx, ws, h.HoldID, "", str(x, "inputId"), op, params, obsID)
+	result, e := s.Authority.Input(ctx, ws, h.HoldID, "", str(x, "operationId"), op, params, obsID)
 	if e != nil {
 		var unknown *authority.Error
-		if errors.As(e, &unknown) && unknown.Code == "INPUT_UNCERTAIN" {
+		if errors.As(e, &unknown) && unknown.Code == "NATIVE_EXECUTION_INTERRUPTED" {
 			stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			s.Authority.StopOwned(stop, ws, h)
 			cancel()
 		}
 	}
-	return result, e
+	return authority.OperationInput(ws, result), e
 }

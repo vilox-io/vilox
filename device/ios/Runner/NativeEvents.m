@@ -1139,7 +1139,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         }];
         return YES;
     } @catch (NSException *exception) {
-        // The daemon may already have accepted the event. The caller retains its in-flight entry.
+        // The daemon may already have accepted the event. The session requires a Runner restart.
         if (error) *error = ViloxEventError(@"XCTest dispatch exception; effect unknown");
         return NO;
     }
@@ -1196,7 +1196,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
     @try {
         // XCUIApplication.state updates asynchronously after Home; unlike
         // launch/activate/terminate, pressButton has no state guarantee. This
-        // read-only wait must run after dispatch releases the journal fence.
+        // read-only wait must run after the synchronous Home call returns.
         NSPredicate *background = [NSPredicate predicateWithBlock:^BOOL(id observed, NSDictionary *bindings) {
             (void)bindings;
             XCUIApplicationState state = [(XCUIApplication *)observed state];

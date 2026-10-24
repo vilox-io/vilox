@@ -1,0 +1,112 @@
+package dev.vilox.mobile
+
+import android.app.UiAutomation
+import android.content.Context
+import dev.vilox.mobile.protocol.PROTOCOL_VERSION
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.json.JSONObject
+
+/** The current execution session owns the single UI slot, including observation reads. */
+internal class NativeRuntime(
+    ui: UiAutomation,
+    private val config: BootstrapConfig,
+    context: Context,
+    userId: Int,
+) {
+    private val lifecycle = Any()
+    private val validator = SchemaValidator(context)
+    private val createExecutor = { session: ExecutionSession ->
+        NativeExecutor(ui, session, config.allowedApps, context, userId, config.commandScript)
+    }
+    @Volatile private var session = ExecutionSession(config.deviceId)
+    private var executor = createExecutor(session)
+
+    fun stopLocal(): JSONObject = synchronized(lifecycle) { encoded(session.stop()) }
+
+    private inline fun <reified T> encoded(value: T): JSONObject = JSONObject(Json.encodeToString(value))
+
+    private fun hello(): JSONObject = JSONObject().put("protocolVersion", PROTOCOL_VERSION)
+        .put("deviceId", config.deviceId).put("platform", "android")
+        .put("session", encoded(session.status())).put("capabilities", executor.capabilities())
+
+    fun request(path: String, payload: JSONObject, readCurrent: () -> Unit = {}): JSONObject {
+        when (path) {
+            "/v2/hello" -> return synchronized(lifecycle) {
+                validator.validate("NativeHelloRequest", payload)
+                require(payload.getString("deviceId") == config.deviceId) { "EXECUTION_DEVICE_CHANGED" }
+                hello().also { validator.validate("NativeHello", it) }
+            }
+            "/v2/session/status", "/v2/session/stop", "/v2/session/open" -> return synchronized(lifecycle) {
+                validator.validate("NativeSessionRequest", payload)
+                require(payload.getString("sessionId") == session.id) { "EXECUTION_SESSION_CHANGED" }
+                when (path) {
+                    "/v2/session/status" -> encoded(session.status())
+                    "/v2/session/stop" -> encoded(session.stop())
+                    else -> {
+                        check(session.status().state == "stopped") { "EXECUTION_SESSION_NOT_STOPPED" }
+                        try { executor.close() }
+                        catch (error: Exception) { session.requireRestart(); throw error }
+                        val replacement = ExecutionSession(config.deviceId)
+                        val replacementExecutor = try { createExecutor(replacement) }
+                        catch (error: Exception) { session.requireRestart(); throw error }
+                        executor = replacementExecutor
+                        session = replacement
+                        hello()
+                    }
+                }
+            }
+            "/v2/execute" -> {
+                validator.validate("NativeCommand", payload)
+                validator.validate("input:" + payload.getString("operation"), payload.getJSONObject("params"))
+                val (native, admission) = synchronized(lifecycle) {
+                    Pair(executor, session.begin(payload.getString("requestId"),
+                        payload.getString("sessionId"), payload.getString("sequence")))
+                }
+                return when (admission) {
+                    is ExecutionSession.Admission.Rejected -> encoded(admission.reply)
+                    is ExecutionSession.Admission.Accepted -> encoded(native.execute(payload, admission.task))
+                }.also { validator.validate("NativeExecutionReply", it) }
+            }
+            "/v2/observe", "/v2/candidate", "/v2/app-context" -> {
+                validator.validate("NativeSessionRequest", payload)
+                val (current, native, task) = synchronized(lifecycle) {
+                    if (payload.getString("sessionId") != session.id) throw NativeReadFailure("NATIVE_OBSERVATION_SESSION_CHANGED")
+                    Triple(session, executor, try { session.beginRead() }
+                        catch (_: ExecutionSession.Stopped) { throw NativeReadFailure("NATIVE_OBSERVATION_SESSION_STOPPING") }
+                        catch (_: IllegalStateException) { throw NativeReadFailure("NATIVE_OBSERVATION_BUSY") })
+                }
+                val checkRead = { current.checkCurrent(task); readCurrent() }
+                try {
+                    checkRead()
+                    val result = when (path) {
+                        "/v2/observe" -> native.observe(checkRead)
+                        "/v2/candidate" -> native.candidate(checkRead)
+                        else -> native.appContext(current.id, checkRead)
+                    }
+                    checkRead()
+                    if (path == "/v2/candidate") validator.validate("NativeCandidate", result)
+                    if (path == "/v2/app-context") validator.validate("NativeAppContext", result)
+                    return result
+                } catch (error: NativeReadFailure) { throw error }
+                catch (_: ExecutionSession.Stopped) { throw NativeReadFailure("NATIVE_OBSERVATION_SESSION_STOPPING") }
+                catch (_: ReadAbandoned) { throw NativeReadFailure("NATIVE_OBSERVATION_TRANSPORT_FAILED") }
+                catch (_: StableCapture.Changed) { throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED") }
+                catch (_: StableCapture.Unavailable) { throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED") }
+                catch (error: Exception) {
+                    android.util.Log.e("ViloxNative", "native read failed: $path", error)
+                    throw NativeReadFailure("NATIVE_OBSERVATION_CAPTURE_FAILED")
+                } finally { current.finishRead(task) }
+            }
+            else -> throw IllegalArgumentException("NATIVE_METHOD_UNSUPPORTED")
+        }
+    }
+
+    /** Closing a running SDK call is never presented as completed cleanup. */
+    fun close() = synchronized(lifecycle) {
+        if (session.stop().state == "stopped") executor.close()
+    }
+}
+
+internal class NativeReadFailure(val code: String) : IllegalStateException(code)
+internal class ReadAbandoned : IllegalStateException("NATIVE_READ_ABANDONED")

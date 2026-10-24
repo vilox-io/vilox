@@ -61,9 +61,9 @@ func scopedObservationTree() []contracts.UINode {
 	}
 }
 
-func (p *scopedObservationProvider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *scopedObservationProvider) Execute(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	p.inputs.Add(1)
-	return p.Provider.Input(ctx, d, c)
+	return p.Provider.Execute(ctx, d, c)
 }
 
 func scopedAttempt(t *testing.T, structure string) (*Orchestrator, *scopedObservationProvider, contracts.Attempt) {

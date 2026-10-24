@@ -157,63 +157,28 @@ func (n *Netplane) ReclaimRunEndpoints(ctx context.Context, workspace, run, devi
 
 			var input contracts.NativeInput
 			ir, err := n.DB.GetInWorkspace(ctx, "input", inputID, workspace, &input)
-			if err != nil || input.OwnerID != run || input.DeviceID != device || input.Settlement != "settled_ok" || input.Receipt.InputID != input.InputID || input.Receipt.Outcome != "native_settled_ok" || input.Receipt.Epoch != input.Epoch || input.Receipt.ProviderInstance != input.ProviderInstance || input.Receipt.JournalInstanceID != input.JournalInstanceID || input.Receipt.PayloadHash != input.PayloadHash {
+			if err != nil || input.OwnerID != run || input.DeviceID != device || input.Operation != "terminate" || input.HoldID != e.ClientGeneration || !contracts.CompletedInput(input) {
 				return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
-			}
-			if input.Epoch != e.ClientGeneration {
-				// Cancellation advances the native fence, while the original hold
-				// still owns its endpoint clients. Accept its scoped termination
-				// only on that current fenced executor, before releasing the hold.
-				var current contracts.Device
-				dr, err := n.DB.Get(ctx, "device", device, &current)
-				if err != nil || !current.Fenced || current.HoldID == "" || current.ActiveInputID != "" || current.Epoch != input.Epoch || current.ProviderInstance != input.ProviderInstance {
-					return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
-				}
-				switch input.CertaintyMode {
-				case "device_journal":
-					if current.JournalInstanceID != input.JournalInstanceID {
-						return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
-					}
-				case "verified_tool_receipt":
-					if input.JournalInstanceID != "" {
-						return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
-					}
-				default:
-					return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
-				}
-				var hold contracts.Hold
-				hr, err := n.DB.GetInWorkspace(ctx, "hold", current.HoldID, workspace, &hold)
-				if err != nil || hold.HoldID != current.HoldID || hold.OwnerKind != "run" || hold.OwnerID != run || hold.DeviceID != device || hold.Epoch != e.ClientGeneration || (hold.State != "active" && hold.State != "offline_hold" && hold.State != "needs_attention") {
-					return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
-				}
-				docs = append(docs, store.Doc{Kind: "device", ID: device, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Expected: &hr, ReadOnly: true})
 			}
 			payload, ok := input.Payload.(map[string]any)
-			if !ok || payload["app"] != e.AppID || input.Operation != "terminate" && !(input.Operation == "reset" && payload["mode"] == "reinstall") {
+			if !ok || payload["app"] != e.AppID {
 				return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
 			}
-			// The finalizer has closed all run input gates before accepting this
-			// receipt. A later launch/unknown input invalidates its process boundary.
-			inputs, err := n.DB.ListOwned(ctx, "input", workspace, run)
-			if err != nil {
-				return err
+			state, err := n.DB.InputState(ctx, run, device)
+			if err != nil || state.Pending || state.AfterInput != input.InputID {
+				return errors.New("NETWORK_APP_RETIREMENT_UNCONFIRMED")
 			}
-			for _, raw := range inputs {
-				var other contracts.NativeInput
-				if contracts.DecodeJSON(raw, &other) != nil {
-					return errors.New("NETWORK_INPUT_HISTORY_INVALID")
-				}
-				if other.OwnerID == run && other.DeviceID == device && (other.Settlement == "unknown_in_flight" || other.Settlement == "unknown_maybe_dispatched") {
-					return errors.New("NETWORK_APP_INPUT_UNCERTAIN")
-				}
-				if other.OwnerID == run && other.DeviceID == device && other.CreatedAt > input.CreatedAt && other.Settlement != "not_sent" && other.Settlement != "rejected_before_effect" {
-					return errors.New("NETWORK_APP_RETIREMENT_STALE")
-				}
-			}
-			if e.RetirementInputID != input.InputID {
+			var current contracts.Device
+			dr, err := n.DB.Get(ctx, "device", device, &current)
+			if err != nil || current.HoldID != input.HoldID || current.ActiveInputID != "" {
 				return errors.New("NETWORK_APP_RETIREMENT_OWNER_CHANGED")
 			}
-			proof = "managed-app-retired:" + input.InputID + ":" + proof
+			var hold contracts.Hold
+			hr, err := n.DB.GetInWorkspace(ctx, "hold", input.HoldID, workspace, &hold)
+			if err != nil || hold.OwnerKind != "run" || hold.OwnerID != run || hold.DeviceID != device || hold.State == "released" {
+				return errors.New("NETWORK_APP_RETIREMENT_OWNER_CHANGED")
+			}
+			docs = append(docs, store.Doc{Kind: "device", ID: device, Expected: &dr, ReadOnly: true}, store.Doc{Kind: "hold", ID: hold.HoldID, Workspace: workspace, Expected: &hr, ReadOnly: true})
 			docs = append(docs, store.Doc{Kind: "closure", ID: worker.ResourceID, Workspace: workspace, Expected: &wr, ReadOnly: true}, store.Doc{Kind: "closure", ID: gate.ResourceID, Workspace: workspace, Expected: &gr, ReadOnly: true})
 			docs = append(docs, store.Doc{Kind: "input", ID: input.InputID, Workspace: workspace, Expected: &ir, ReadOnly: true})
 		}

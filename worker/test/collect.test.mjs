@@ -16,9 +16,9 @@ test("partial collection is returned explicitly and attachments contain the actu
 });
 test("interrupted collection retains partial rows and UNKNOWN fences further input",async()=>{
  await nativeHost(async(context,calls,state)=>{
-  await assert.rejects(context.ui.getByTestId("row").collect(options(context)),error=>error instanceof CollectError&&error.code==="INPUT_UNCERTAIN"&&error.partial.rows[0].key==="a");
+  await assert.rejects(context.ui.getByTestId("row").collect(options(context)),error=>error instanceof CollectError&&error.code==="NATIVE_EXECUTION_INTERRUPTED"&&error.partial.rows[0].key==="a");
   assert.equal(state.fenced,true);await assert.rejects(context.ui.getByTestId("next").click(),/INPUT_FENCED/);assert.equal(calls.length,1);
- },request=>nativeOutcome(request,{status:"input_uncertain",code:"INPUT_UNCERTAIN",collect:collection("partial")}));
+ },request=>nativeOutcome(request,{status:"interrupted",code:"NATIVE_EXECUTION_INTERRUPTED",collect:collection("partial")}));
 });
 test("collection rejects foreign boundary and container Locators before admission",async()=>{
  await nativeHost(async(context,calls)=>{for(const key of ["container","start","end"])await assert.rejects(context.ui.getByTestId("row").collect({...options(context),[key]:new Locator({...context},{id:"foreign"})}),/LOCATOR_CONTEXT_MISMATCH/);assert.equal(calls.length,0);});

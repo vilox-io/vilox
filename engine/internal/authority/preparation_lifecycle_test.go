@@ -106,7 +106,7 @@ func TestPreparationFailureMatrixOwnsEffectsAndNeverReplays(t *testing.T) {
 				t.Fatal("closed wrong resources/order", p.closed, want)
 			}
 			after, _ := a.Device(ctx, d.DeviceID)
-			if after.Fenced || after.PreparationID != "" || after.ProviderInstance != "" || after.ControllerBinding != "" || after.JournalInstanceID != "" || after.ConnectionGeneration != "" || after.Control.Status != "unprepared" || after.Readiness["program"].Status != "needs_setup" {
+			if after.Fenced || after.PreparationID != "" || after.SessionID != "" || after.ConnectionGeneration != "" || after.Control.Status != "needs_attention" || after.Readiness["program"].Status != "needs_setup" {
 				t.Fatal("fully closed preparation retained a published connection", after)
 			}
 			if closed.Steps[failure].State != "unknown" || !reflect.DeepEqual(closed.BaseDevice, r.BaseDevice) || !reflect.DeepEqual(closed.CandidateDevice, r.CandidateDevice) {
@@ -124,7 +124,7 @@ func TestLatePreparationReceiptSurvivesStopWithoutPublishing(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := a.Prepare(ctx, "fake-device", providers.Preparation{WorkspaceID: "w"}); done <- err }()
 	<-entered
-	if _, err := a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, "fake-device")); err != nil {
+	if _, err := a.Stop(ctx, "w", capturedDevice(t, a, ctx, "fake-device")); err != nil {
 		t.Fatal(err)
 	}
 	stopped, _ := a.Device(ctx, "fake-device")

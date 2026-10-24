@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-10-22T17:58:07.778207+00:00",
+  "updatedAt": "2026-10-24T17:29:48.459732+00:00",
   "purpose": "Vilox 长期上游研究、用户来源补录、提交跟踪和吸收登记；非功能完成或验收清单。",
   "canonicalAliasEvidence": "CLI-MCP-SDK-CONSISTENCY.sources.json#canonicalAliasChecks",
   "canonicalAliasRules": {
@@ -28,8 +28,8 @@
     ]
   },
   "counts": {
-    "repositoryReferences": 130,
-    "canonicalPublicProjects": 128,
+    "repositoryReferences": 137,
+    "canonicalPublicProjects": 135,
     "userExactRepositoryReferences": 49,
     "internalOrBusinessReferences": 5
   },
@@ -1225,6 +1225,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "0xNatoshi/jev-codex-router",
+          "checkedAt": "2026-10-24T06:26:51.128524+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "8701ef788aa8cb0948f299538747fb01029d32b8",
+          "previousHead": "8701ef788aa8cb0948f299538747fb01029d32b8",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -1248,7 +1258,8 @@
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
-        "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        "CLI-MCP-SDK-CONSISTENCY.sources.json",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -1260,6 +1271,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "AirtestProject/Airtest",
+          "checkedAt": "2026-10-24T06:26:51.129000+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "d729c631d2032521be1e2168a249a2a89d79af2a",
+          "previousHead": "d729c631d2032521be1e2168a249a2a89d79af2a",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -1276,6 +1297,26 @@
           "sha256": "e9f054bf6b51bb4e5c4c232355eed7dd1f367314d3709f4462d4c01dd8632a25",
           "url": "https://raw.githubusercontent.com/AirtestProject/Airtest/d729c631d2032521be1e2168a249a2a89d79af2a/airtest/core/api.py",
           "record": "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        },
+        {
+          "commit": "d729c631d2032521be1e2168a249a2a89d79af2a",
+          "path": "airtest/core/android/adb.py",
+          "startLine": 265,
+          "endLine": 342,
+          "url": "https://github.com/AirtestProject/Airtest/blob/d729c631d2032521be1e2168a249a2a89d79af2a/airtest/core/android/adb.py#L265-L342",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "d729c631d2032521be1e2168a249a2a89d79af2a",
+          "path": "airtest/core/ios/ios.py",
+          "startLine": 38,
+          "endLine": 78,
+          "url": "https://github.com/AirtestProject/Airtest/blob/d729c631d2032521be1e2168a249a2a89d79af2a/airtest/core/ios/ios.py#L38-L78",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -1306,7 +1347,8 @@
       ],
       "provenance": [
         "remote-head-check",
-        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -1316,6 +1358,16 @@
           "head": "2481259f64c9f9fd4c78a611bd57880558144113",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "AirtestProject/Poco",
+          "checkedAt": "2026-10-24T06:26:51.132202+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "2481259f64c9f9fd4c78a611bd57880558144113",
+          "previousHead": "2481259f64c9f9fd4c78a611bd57880558144113",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -1325,12 +1377,116 @@
           "sha256": "4188ca24c6814f142f536e13573496ec39d95d64879a36992f170c395a399c39",
           "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/pocofw.py",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "2481259f64c9f9fd4c78a611bd57880558144113",
+          "path": "poco/drivers/android/uiautomation.py",
+          "startLine": 35,
+          "endLine": 40,
+          "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/drivers/android/uiautomation.py#L35-L40",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "2481259f64c9f9fd4c78a611bd57880558144113",
+          "path": "poco/drivers/android/uiautomation.py",
+          "startLine": 82,
+          "endLine": 118,
+          "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/drivers/android/uiautomation.py#L82-L118",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "2481259f64c9f9fd4c78a611bd57880558144113",
+          "path": "poco/drivers/android/uiautomation.py",
+          "startLine": 160,
+          "endLine": 205,
+          "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/drivers/android/uiautomation.py#L160-L205",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "2481259f64c9f9fd4c78a611bd57880558144113",
+          "path": "poco/drivers/android/uiautomation.py",
+          "startLine": 228,
+          "endLine": 278,
+          "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/drivers/android/uiautomation.py#L228-L278",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "2481259f64c9f9fd4c78a611bd57880558144113",
+          "path": "poco/utils/simplerpc/rpcclient.py",
+          "startLine": 1,
+          "endLine": 76,
+          "url": "https://github.com/AirtestProject/Poco/blob/2481259f64c9f9fd4c78a611bd57880558144113/poco/utils/simplerpc/rpcclient.py#L1-L76",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [],
       "absorption": {
         "status": "needs-reconciliation",
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
+      },
+      "implementationEvidence": [],
+      "validationEvidence": []
+    },
+    {
+      "id": "alibaba/tidevice",
+      "repository": "alibaba/tidevice",
+      "url": "https://github.com/alibaba/tidevice",
+      "category": "native-platform",
+      "repositoryReferences": [
+        "alibaba/tidevice"
+      ],
+      "provenance": [
+        "connection-research-20261023"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "alibaba/tidevice",
+          "checkedAt": "2026-10-24T06:26:57.470172+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "7bfd4d64da636500db688befbb64851078913589",
+          "previousHead": null,
+          "changed": null
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "commit": "7bfd4d64da636500db688befbb64851078913589",
+          "path": "tidevice/_wdaproxy.py",
+          "startLine": 83,
+          "endLine": 168,
+          "url": "https://github.com/alibaba/tidevice/blob/7bfd4d64da636500db688befbb64851078913589/tidevice/_wdaproxy.py#L83-L168",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "7bfd4d64da636500db688befbb64851078913589",
+          "path": "tidevice/_instruments.py",
+          "startLine": 689,
+          "endLine": 735,
+          "url": "https://github.com/alibaba/tidevice/blob/7bfd4d64da636500db688befbb64851078913589/tidevice/_instruments.py#L689-L735",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "design-analysis-only",
+        "note": "三端连接与结果恢复选读；方案未由本轮实施。"
       },
       "implementationEvidence": [],
       "validationEvidence": []
@@ -1357,6 +1513,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "alipay/SoloPi",
+          "checkedAt": "2026-10-24T06:26:58.769073+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "47d12f4904488b9c4bab5db3b0d164a83df36519",
+          "previousHead": "47d12f4904488b9c4bab5db3b0d164a83df36519",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -1399,6 +1565,16 @@
           "head": "edea994e9ad118c4ac6869c7105dcd06d66da7df",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "android/android-test",
+          "checkedAt": "2026-10-24T06:26:58.789050+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "edea994e9ad118c4ac6869c7105dcd06d66da7df",
+          "previousHead": "edea994e9ad118c4ac6869c7105dcd06d66da7df",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -1426,6 +1602,50 @@
       "validationEvidence": []
     },
     {
+      "id": "appium/appium-adb",
+      "repository": "appium/appium-adb",
+      "url": "https://github.com/appium/appium-adb",
+      "category": "native-platform",
+      "repositoryReferences": [
+        "appium/appium-adb"
+      ],
+      "provenance": [
+        "connection-research-20261023"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "appium/appium-adb",
+          "checkedAt": "2026-10-24T06:26:59.029007+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "ba7ad47f5e1187073d520fcec1ace112d5e6f826",
+          "previousHead": null,
+          "changed": null
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "commit": "ba7ad47f5e1187073d520fcec1ace112d5e6f826",
+          "path": "lib/tools/system-calls.ts",
+          "startLine": 494,
+          "endLine": 540,
+          "url": "https://github.com/appium/appium-adb/blob/ba7ad47f5e1187073d520fcec1ace112d5e6f826/lib/tools/system-calls.ts#L494-L540",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "design-analysis-only",
+        "note": "三端连接与结果恢复选读；方案未由本轮实施。"
+      },
+      "implementationEvidence": [],
+      "validationEvidence": []
+    },
+    {
       "id": "appium/appium-espresso-driver",
       "repository": "appium/appium-espresso-driver",
       "url": "https://github.com/appium/appium-espresso-driver",
@@ -1445,6 +1665,16 @@
           "head": "ab9cc482c60dded1b6554b9d3c0d50a08781cacf",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "appium/appium-espresso-driver",
+          "checkedAt": "2026-10-24T06:26:59.111035+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "ad102f658b27504a4855c0ef760ef82eaccd0931",
+          "previousHead": "ab9cc482c60dded1b6554b9d3c0d50a08781cacf",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -1509,6 +1739,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "appium/appium-ios",
+          "checkedAt": "2026-10-24T06:26:59.585564+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "d2e17e0891a6f7258fcb7ebaacdfecc7f410eacc",
+          "previousHead": "5aee653f4d140155a8cb833d41ad2becf2dc37b6",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -1828,6 +2068,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "appium/appium-mcp",
+          "checkedAt": "2026-10-24T06:27:00.582343+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "16c78805837943eb0daaddc2164a9d7cf1c57127",
+          "previousHead": "85ae0c7702f4f752fa7eeb5f0f329326aee7ff1b",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -1897,6 +2147,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "appium/appium-remote-debugger",
+          "checkedAt": "2026-10-24T06:27:00.875813+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+          "previousHead": "cb98aa8766f71a9baed712ee21e6779d8a812b4e",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -1904,6 +2164,60 @@
       "absorption": {
         "status": "needs-reconciliation",
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
+      },
+      "implementationEvidence": [],
+      "validationEvidence": []
+    },
+    {
+      "id": "appium/appium-uiautomator2-driver",
+      "repository": "appium/appium-uiautomator2-driver",
+      "url": "https://github.com/appium/appium-uiautomator2-driver",
+      "category": "native-platform",
+      "repositoryReferences": [
+        "appium/appium-uiautomator2-driver"
+      ],
+      "provenance": [
+        "connection-research-20261023"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "appium/appium-uiautomator2-driver",
+          "checkedAt": "2026-10-24T06:27:01.395045+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "8d0128ac9d5782aa3e9f0cf1c773805280970a91",
+          "previousHead": null,
+          "changed": null
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "commit": "8d0128ac9d5782aa3e9f0cf1c773805280970a91",
+          "path": "lib/uiautomator2-server/core.ts",
+          "startLine": 174,
+          "endLine": 242,
+          "url": "https://github.com/appium/appium-uiautomator2-driver/blob/8d0128ac9d5782aa3e9f0cf1c773805280970a91/lib/uiautomator2-server/core.ts#L174-L242",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8d0128ac9d5782aa3e9f0cf1c773805280970a91",
+          "path": "lib/uiautomator2-server/session.ts",
+          "startLine": 176,
+          "endLine": 218,
+          "url": "https://github.com/appium/appium-uiautomator2-driver/blob/8d0128ac9d5782aa3e9f0cf1c773805280970a91/lib/uiautomator2-server/session.ts#L176-L218",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "design-analysis-only",
+        "note": "三端连接与结果恢复选读；方案未由本轮实施。"
       },
       "implementationEvidence": [],
       "validationEvidence": []
@@ -1946,6 +2260,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "appium/appium-uiautomator2-server",
+          "checkedAt": "2026-10-24T06:27:02.062781+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "previousHead": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -2074,7 +2398,8 @@
       ],
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
-        "remote-head-check"
+        "remote-head-check",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -2086,9 +2411,40 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "appium/appium-xcuitest-driver",
+          "checkedAt": "2026-10-24T06:27:02.166258+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "77dfb1390ed33914555bfeb37ace8c9ab2f57b28",
+          "previousHead": "71ab559399ef0a88a337cfe781af9e1a8ba4205b",
+          "changed": true
         }
       ],
-      "sourceEvidence": [],
+      "sourceEvidence": [
+        {
+          "commit": "77dfb1390ed33914555bfeb37ace8c9ab2f57b28",
+          "path": "lib/device/connected-devices-client.ts",
+          "startLine": 13,
+          "endLine": 89,
+          "url": "https://github.com/appium/appium-xcuitest-driver/blob/77dfb1390ed33914555bfeb37ace8c9ab2f57b28/lib/device/connected-devices-client.ts#L13-L89",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "77dfb1390ed33914555bfeb37ace8c9ab2f57b28",
+          "path": "lib/device/device-connections-factory.ts",
+          "startLine": 243,
+          "endLine": 337,
+          "url": "https://github.com/appium/appium-xcuitest-driver/blob/77dfb1390ed33914555bfeb37ace8c9ab2f57b28/lib/device/device-connections-factory.ts#L243-L337",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        }
+      ],
       "historicalSourceEvidence": [
         {
           "commit": "0aa0cccd36568e1bff65a62f68db9ce85fccd8db",
@@ -2118,7 +2474,8 @@
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
-        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -2130,6 +2487,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "appium/WebDriverAgent",
+          "checkedAt": "2026-10-24T06:26:58.844124+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "previousHead": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -2174,6 +2541,36 @@
           "sha256": "cdf8234f10c216679e2a0fcc8b4c57a71610676e3a79db99000413f2fad1c2cb",
           "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Utilities/FBXCAXClientProxy.m",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Commands/FBElementCommands.m",
+          "startLine": 199,
+          "endLine": 254,
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Commands/FBElementCommands.m#L199-L254",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Commands/FBSessionCommands.m",
+          "startLine": 129,
+          "endLine": 155,
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Commands/FBSessionCommands.m#L129-L155",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+          "path": "WebDriverAgentLib/Commands/FBSessionCommands.m",
+          "startLine": 200,
+          "endLine": 229,
+          "url": "https://github.com/appium/WebDriverAgent/blob/3d6a4e03cdd673e540289c610f7e189f8ffea434/WebDriverAgentLib/Commands/FBSessionCommands.m#L200-L229",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -2217,6 +2614,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "autodevice/autodevice-js",
+          "checkedAt": "2026-10-24T06:27:02.206298+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "e7dc45dc5fe998e6e8191262beb9003d40720beb",
+          "previousHead": "e7dc45dc5fe998e6e8191262beb9003d40720beb",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -2261,6 +2668,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "autodevice/swiftclicker",
+          "checkedAt": "2026-10-24T06:27:02.332045+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "bc38bfc4ce7610a6b9852b8758ca51edaa87fc2b",
+          "previousHead": "bc38bfc4ce7610a6b9852b8758ca51edaa87fc2b",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -2305,6 +2722,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "babelcloud/android_world_benchmark",
+          "checkedAt": "2026-10-24T06:27:02.392623+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "f788f4eb3cb91213b532112c9874e7d1d7eb796a",
+          "previousHead": "f788f4eb3cb91213b532112c9874e7d1d7eb796a",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -2349,6 +2776,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "babelcloud/gbox",
+          "checkedAt": "2026-10-24T06:27:03.218756+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "2e83ee895086c285ab4957ae8531bb6532935a85",
+          "previousHead": "2e83ee895086c285ab4957ae8531bb6532935a85",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -2397,6 +2834,16 @@
           "head": "d4595d8f66887617b084a57279544c9e6f2e9261",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "bazelbuild/apple_support",
+          "checkedAt": "2026-10-24T06:27:03.439879+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "24856d3a87033a58950bc9971382161964fb3cb9",
+          "previousHead": "d4595d8f66887617b084a57279544c9e6f2e9261",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -2441,6 +2888,16 @@
           "head": "f8f588752d5c23f5d288efa92b505082752eb9f7",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "bazelbuild/buildtools",
+          "checkedAt": "2026-10-24T06:27:04.162044+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "f8f588752d5c23f5d288efa92b505082752eb9f7",
+          "previousHead": "f8f588752d5c23f5d288efa92b505082752eb9f7",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -2464,7 +2921,8 @@
         "remote-head-check",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "user-message-reference",
-        "user-name-reference"
+        "user-name-reference",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [
         {
@@ -2483,6 +2941,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "bluechips-zhao/DITING",
+          "checkedAt": "2026-10-24T06:27:04.277448+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "9b72f39bf562fce49db2d869b5f3800795ff9e9d",
+          "previousHead": "f12b9c956005605ce2203c3dbe3670897d13d8c4",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -2625,6 +3093,16 @@
           "sha256": "68a8bb5401b778e2b827c28d80bf3646c459e40ce937c10502b82ac08ef6a91f",
           "url": "https://raw.githubusercontent.com/bluechips-zhao/DITING/f12b9c956005605ce2203c3dbe3670897d13d8c4/server/engine.go",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "9b72f39bf562fce49db2d869b5f3800795ff9e9d",
+          "path": "README.md",
+          "startLine": 1,
+          "endLine": 46,
+          "url": "https://github.com/bluechips-zhao/DITING/blob/9b72f39bf562fce49db2d869b5f3800795ff9e9d/README.md#L1-L46",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "positioning-only",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [],
@@ -2655,6 +3133,16 @@
           "head": "6aec9d16a8f503d0e81f22b92ff15a01205c4db2",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "browserbase/stagehand",
+          "checkedAt": "2026-10-24T06:27:04.417816+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "8023f34161d650c196dc343d2c232fb5e129a826",
+          "previousHead": "6aec9d16a8f503d0e81f22b92ff15a01205c4db2",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -2696,6 +3184,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "bufbuild/protocompile",
+          "checkedAt": "2026-10-24T06:27:04.501056+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "b3c25bb4887dd9881f865ffb9322f3707d055d1b",
+          "previousHead": "56248e843b5056e34c2665ee98515013b5165b45",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -2740,6 +3238,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "bytedance/Fastbot_Android",
+          "checkedAt": "2026-10-24T06:27:04.608329+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "d057b99115caf0c315d2b3bd6950326f3a51045c",
+          "previousHead": "d057b99115caf0c315d2b3bd6950326f3a51045c",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -2792,6 +3300,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "bytedance/UI-TARS",
+          "checkedAt": "2026-10-24T06:27:05.089414+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "582f3a7ea5d285ee8ed9e2e84048d1ab01453c49",
+          "previousHead": "582f3a7ea5d285ee8ed9e2e84048d1ab01453c49",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -2837,6 +3355,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "bytedance/UI-TARS-desktop",
+          "checkedAt": "2026-10-24T06:27:05.586834+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "3ac2cb8d946d78d5ff92ad17b318eaafa18c178c",
+          "previousHead": "3ac2cb8d946d78d5ff92ad17b318eaafa18c178c",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -2916,7 +3444,8 @@
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
         "user-name-reference",
         "EXECUTION-MECHANISMS-20261022.sources.json",
-        "remote-source-revalidation"
+        "remote-source-revalidation",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -2950,6 +3479,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "callstack/agent-device",
+          "checkedAt": "2026-10-24T06:27:05.931369+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "a9fc9a19f05a04b78771232a6d6574af7c4e8387",
+          "previousHead": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -3165,6 +3704,36 @@
           ],
           "reviewStatus": "selected-ranges-deep-read",
           "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "a9fc9a19f05a04b78771232a6d6574af7c4e8387",
+          "path": "src/daemon-client/daemon-client-transport.ts",
+          "startLine": 543,
+          "endLine": 564,
+          "url": "https://github.com/callstack/agent-device/blob/a9fc9a19f05a04b78771232a6d6574af7c4e8387/src/daemon-client/daemon-client-transport.ts#L543-L564",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "a9fc9a19f05a04b78771232a6d6574af7c4e8387",
+          "path": "src/daemon-client/daemon-client-transport.ts",
+          "startLine": 614,
+          "endLine": 687,
+          "url": "https://github.com/callstack/agent-device/blob/a9fc9a19f05a04b78771232a6d6574af7c4e8387/src/daemon-client/daemon-client-transport.ts#L614-L687",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "a9fc9a19f05a04b78771232a6d6574af7c4e8387",
+          "path": "packages/daemon/src/core/request-dispatch-ledger.ts",
+          "startLine": 1,
+          "endLine": 89,
+          "url": "https://github.com/callstack/agent-device/blob/a9fc9a19f05a04b78771232a6d6574af7c4e8387/packages/daemon/src/core/request-dispatch-ledger.ts#L1-L89",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -3259,6 +3828,16 @@
           "head": "03e1ab9efea5ab23dba3f8b93afbcc3cb732fe2f",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "chrisbanes/haze",
+          "checkedAt": "2026-10-24T06:27:06.344258+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "04b843c72f3786d483b4798597324b002fa4e7a2",
+          "previousHead": "03e1ab9efea5ab23dba3f8b93afbcc3cb732fe2f",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -3292,6 +3871,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "codematrixer/hmdriver2",
+          "checkedAt": "2026-10-24T06:27:06.658349+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+          "previousHead": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -3335,6 +3924,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "danielealbano/android-remote-control-mcp",
+          "checkedAt": "2026-10-24T06:27:06.712908+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "c2c2c6e09e945dc2cb64b0ea653574f81e46c007",
+          "previousHead": "379ba1870e8d004ab363b303e67f32319ada4f3a",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -3366,7 +3965,8 @@
       ],
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
-        "remote-head-check"
+        "remote-head-check",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -3378,9 +3978,50 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "danielpaulus/go-ios",
+          "checkedAt": "2026-10-24T06:27:06.968931+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+          "previousHead": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+          "changed": false
         }
       ],
-      "sourceEvidence": [],
+      "sourceEvidence": [
+        {
+          "commit": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+          "path": "ios/connect.go",
+          "startLine": 18,
+          "endLine": 109,
+          "url": "https://github.com/danielpaulus/go-ios/blob/ca2c56d2c294ff702cadf4821edd30b069d3a264/ios/connect.go#L18-L109",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+          "path": "ios/tunnel/tunnel_api.go",
+          "startLine": 404,
+          "endLine": 517,
+          "url": "https://github.com/danielpaulus/go-ios/blob/ca2c56d2c294ff702cadf4821edd30b069d3a264/ios/tunnel/tunnel_api.go#L404-L517",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+          "path": "ios/tunnel/tunnel_api.go",
+          "startLine": 592,
+          "endLine": 609,
+          "url": "https://github.com/danielpaulus/go-ios/blob/ca2c56d2c294ff702cadf4821edd30b069d3a264/ios/tunnel/tunnel_api.go#L592-L609",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        }
+      ],
       "historicalSourceEvidence": [
         {
           "commit": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
@@ -3428,6 +4069,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "devagrawal09/jev-review",
+          "checkedAt": "2026-10-24T06:27:07.178884+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "31f89602797fb7bea007f8a480bf368bf564954e",
+          "previousHead": "31f89602797fb7bea007f8a480bf368bf564954e",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -3450,7 +4101,8 @@
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
-        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -3462,6 +4114,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "DeviceFarmer/stf",
+          "checkedAt": "2026-10-24T06:26:51.133532+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "e236d28fcd0a5bdac8a254875fc7a962a7ac95ea",
+          "previousHead": "be79c0c9546ceb2da761c9ff2ada29d68c1f5f23",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -3485,6 +4147,26 @@
           "sha256": "8c4464d31a1f03e441515a7ffb14f319c7e3521f1dea191b8ee883924c4643d1",
           "url": "https://github.com/DeviceFarmer/stf/blob/be79c0c9546ceb2da761c9ff2ada29d68c1f5f23/lib/units/device/plugins/heartbeat.ts",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "e236d28fcd0a5bdac8a254875fc7a962a7ac95ea",
+          "path": "lib/units/provider/index.ts",
+          "startLine": 127,
+          "endLine": 175,
+          "url": "https://github.com/DeviceFarmer/stf/blob/e236d28fcd0a5bdac8a254875fc7a962a7ac95ea/lib/units/provider/index.ts#L127-L175",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "e236d28fcd0a5bdac8a254875fc7a962a7ac95ea",
+          "path": "lib/units/provider/index.ts",
+          "startLine": 320,
+          "endLine": 352,
+          "url": "https://github.com/DeviceFarmer/stf/blob/e236d28fcd0a5bdac8a254875fc7a962a7ac95ea/lib/units/provider/index.ts#L320-L352",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -3528,6 +4210,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "devicelab-dev/maestro-runner",
+          "checkedAt": "2026-10-24T06:27:07.375131+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "799b32a55714edc591c2dee0acb8890da13e520b",
+          "previousHead": "a83e0f7db62537bc90ea9daa22501d05f3177b2e",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -3576,6 +4268,16 @@
           "head": "16f4f05e417fe6a1838b7af4e0211906d0ea1510",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "Dimezis/BlurView",
+          "checkedAt": "2026-10-24T06:26:51.135149+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "16f4f05e417fe6a1838b7af4e0211906d0ea1510",
+          "previousHead": "16f4f05e417fe6a1838b7af4e0211906d0ea1510",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -3609,6 +4311,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "dmtrKovalenko/odiff",
+          "checkedAt": "2026-10-24T06:27:08.378300+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "6dd1e9629810042c03a81fc787f37b245772970a",
+          "previousHead": "6dd1e9629810042c03a81fc787f37b245772970a",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -3640,7 +4352,8 @@
       ],
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
-        "remote-head-check"
+        "remote-head-check",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -3652,9 +4365,30 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "doronz88/pymobiledevice3",
+          "checkedAt": "2026-10-24T06:27:08.837767+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "4b4e3c04b418d57f205924aae5e314979cc9ccb5",
+          "previousHead": "aa202727ca73834214d49824190771aca3b12a18",
+          "changed": true
         }
       ],
-      "sourceEvidence": [],
+      "sourceEvidence": [
+        {
+          "commit": "4b4e3c04b418d57f205924aae5e314979cc9ccb5",
+          "path": "pymobiledevice3/usbmux.py",
+          "startLine": 493,
+          "endLine": 544,
+          "url": "https://github.com/doronz88/pymobiledevice3/blob/4b4e3c04b418d57f205924aae5e314979cc9ccb5/pymobiledevice3/usbmux.py#L493-L544",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        }
+      ],
       "historicalSourceEvidence": [
         {
           "commit": "078428e0f72d4c494d974baea262d8931b42396c",
@@ -3695,6 +4429,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "droid-ash/finalrun-agent",
+          "checkedAt": "2026-10-24T06:27:08.849284+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "6cdcae797833a953964c01d5a19ec7453f1d1c72",
+          "previousHead": "6cdcae797833a953964c01d5a19ec7453f1d1c72",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -3752,6 +4496,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "droidrun/mobile-jev",
+          "checkedAt": "2026-10-24T06:27:08.856868+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "395fc222beac4f059f9a0beb337d114a2b066e99",
+          "previousHead": "395fc222beac4f059f9a0beb337d114a2b066e99",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -3791,7 +4545,8 @@
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "user-name-reference",
         "EXECUTION-MECHANISMS-20261022.sources.json",
-        "remote-source-revalidation"
+        "remote-source-revalidation",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [
         {
@@ -3832,6 +4587,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "droidrun/mobilerun",
+          "checkedAt": "2026-10-24T06:27:08.946814+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "3b62bd767131db32bce2632d55f3372b62fff015",
+          "previousHead": "301856138c6edeb2ae692bfab85b279ace520e59",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -4037,6 +4802,36 @@
           ],
           "reviewStatus": "selected-ranges-deep-read",
           "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "3b62bd767131db32bce2632d55f3372b62fff015",
+          "path": "mobilerun/agent/utils/android_device.py",
+          "startLine": 1,
+          "endLine": 36,
+          "url": "https://github.com/droidrun/mobilerun/blob/3b62bd767131db32bce2632d55f3372b62fff015/mobilerun/agent/utils/android_device.py#L1-L36",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "3b62bd767131db32bce2632d55f3372b62fff015",
+          "path": "mobilerun/agent/droid/droid_agent.py",
+          "startLine": 969,
+          "endLine": 975,
+          "url": "https://github.com/droidrun/mobilerun/blob/3b62bd767131db32bce2632d55f3372b62fff015/mobilerun/agent/droid/droid_agent.py#L969-L975",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "3b62bd767131db32bce2632d55f3372b62fff015",
+          "path": "mobilerun/agent/droid/droid_agent.py",
+          "startLine": 1036,
+          "endLine": 1048,
+          "url": "https://github.com/droidrun/mobilerun/blob/3b62bd767131db32bce2632d55f3372b62fff015/mobilerun/agent/droid/droid_agent.py#L1036-L1048",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -4116,7 +4911,8 @@
         "remote-head-check",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "EXECUTION-MECHANISMS-20261022.sources.json",
-        "remote-source-revalidation"
+        "remote-source-revalidation",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -4141,6 +4937,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "droidrun/mobilerun-portal",
+          "checkedAt": "2026-10-24T06:27:09.241264+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "previousHead": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -4271,6 +5077,26 @@
           ],
           "reviewStatus": "selected-ranges-deep-read",
           "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "path": "app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt",
+          "startLine": 796,
+          "endLine": 831,
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L796-L831",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "path": "app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt",
+          "startLine": 836,
+          "endLine": 907,
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/service/ReverseConnectionService.kt#L836-L907",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -4344,6 +5170,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "ecnusse/Kea2",
+          "checkedAt": "2026-10-24T06:27:09.442052+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "a294f566527aacf629a0793c53e70fb020824d0e",
+          "previousHead": "a294f566527aacf629a0793c53e70fb020824d0e",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -4388,6 +5224,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "edgecasehuman/droidsight",
+          "checkedAt": "2026-10-24T06:27:09.512708+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "acc44d942b4d679d8e5c49ea439b5c8c06868e99",
+          "previousHead": "acc44d942b4d679d8e5c49ea439b5c8c06868e99",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -4431,6 +5277,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "elazarl/goproxy",
+          "checkedAt": "2026-10-24T06:27:10.570847+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "a05e9220be0b6fd84566bf0d5f5880be94f3db36",
+          "previousHead": "a05e9220be0b6fd84566bf0d5f5880be94f3db36",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -4481,6 +5337,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "ellipsis-dev/blink",
+          "checkedAt": "2026-10-24T06:27:10.936367+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "a621ede75649303a933828c18c27ad800bb43ef0",
+          "previousHead": "a621ede75649303a933828c18c27ad800bb43ef0",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -4514,6 +5380,16 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "envoyproxy/envoy",
+          "checkedAt": "2026-10-24T06:27:11.156558+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "5a6f9ca244c31365582913e35f056fecb181b6a6",
+          "previousHead": "36cfbfb5d1795326561aaee5a4796e83407fc494",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -4546,7 +5422,8 @@
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
-        "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        "CLI-MCP-SDK-CONSISTENCY.sources.json",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -4558,6 +5435,16 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "facebook/idb",
+          "checkedAt": "2026-10-24T06:27:11.303778+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "6079df9f441313b20b476e084b5a8747a14571bf",
+          "previousHead": "2b55c11ed9e1ccd80de46a76f5b470b6c0d29321",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -4574,6 +5461,16 @@
           "sha256": "8bd6d6fc938c72f1fa3a3d7ce64d7b730694f2bc84dd75742aaa15aaef3fce0b",
           "url": "https://raw.githubusercontent.com/facebook/idb/2b55c11ed9e1ccd80de46a76f5b470b6c0d29321/idb/common/types.py",
           "record": "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        },
+        {
+          "commit": "6079df9f441313b20b476e084b5a8747a14571bf",
+          "path": "FBSimulatorAX/UIAutomation/UIAutomationRetry.swift",
+          "startLine": 11,
+          "endLine": 119,
+          "url": "https://github.com/facebook/idb/blob/6079df9f441313b20b476e084b5a8747a14571bf/FBSimulatorAX/UIAutomation/UIAutomationRetry.swift#L11-L119",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -4617,6 +5514,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "firerpa/lamda",
+          "checkedAt": "2026-10-24T06:27:11.550112+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/10",
+          "head": "a980a38130ba00711311e509e3009301e8ff705a",
+          "previousHead": "a980a38130ba00711311e509e3009301e8ff705a",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -4672,6 +5579,16 @@
           "head": "efaa06e802046e54f6d99df33a84c95f93ffdf5a",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "FletchMcKee/liquid",
+          "checkedAt": "2026-10-24T06:26:51.138105+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/trunk",
+          "head": "efaa06e802046e54f6d99df33a84c95f93ffdf5a",
+          "previousHead": "efaa06e802046e54f6d99df33a84c95f93ffdf5a",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -4709,6 +5626,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "Fox-Islam/android-agent",
+          "checkedAt": "2026-10-24T06:26:51.138549+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "178423903409b8310eeb2d8017526a3b74f363a5",
+          "previousHead": "178423903409b8310eeb2d8017526a3b74f363a5",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -4851,6 +5778,16 @@
           "head": "f44a437b55b9a2c97c1e1d45f253b9425a560d6c",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "fscarmen/sing-box",
+          "checkedAt": "2026-10-24T06:27:11.571420+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "d7831dfb7731691103a83ff11b5529d2ef83c424",
+          "previousHead": "f44a437b55b9a2c97c1e1d45f253b9425a560d6c",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -4884,6 +5821,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "fullstorydev/grpcurl",
+          "checkedAt": "2026-10-24T06:27:11.692997+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "1bac0f73832fa58af6af5c4c19a581886e1fe7a0",
+          "previousHead": "1bac0f73832fa58af6af5c4c19a581886e1fe7a0",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -4927,6 +5874,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "gemini-testing/looks-same",
+          "checkedAt": "2026-10-24T06:27:11.750609+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "aa0be3758e68c4f7658cf609e3bf09b74e56884b",
+          "previousHead": "aa0be3758e68c4f7658cf609e3bf09b74e56884b",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -4959,7 +5916,8 @@
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
-        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -4971,6 +5929,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "Genymobile/scrcpy",
+          "checkedAt": "2026-10-24T06:26:51.143597+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+          "previousHead": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -5015,6 +5983,16 @@
           "sha256": "15a922aac83a2476334c870c1b766d7e18fee60df346de4ac8bc7e5d81a40074",
           "url": "https://github.com/Genymobile/scrcpy/blob/a60891aea193d92e7e5c3942700eca63f9d19a5f/server/src/main/java/com/genymobile/scrcpy/CleanUp.java",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+          "path": "app/src/adb/adb_tunnel.c",
+          "startLine": 15,
+          "endLine": 114,
+          "url": "https://github.com/Genymobile/scrcpy/blob/a60891aea193d92e7e5c3942700eca63f9d19a5f/app/src/adb/adb_tunnel.c#L15-L114",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -5036,6 +6014,90 @@
       "validationEvidence": []
     },
     {
+      "id": "google-deepmind/android_env",
+      "repository": "google-deepmind/android_env",
+      "url": "https://github.com/google-deepmind/android_env",
+      "category": "test-framework",
+      "repositoryReferences": [
+        "google-deepmind/android_env"
+      ],
+      "provenance": [
+        "connection-research-20261023"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "google-deepmind/android_env",
+          "checkedAt": "2026-10-24T06:27:13.373077+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "e0299c58e74e0648d3455e6c7ac06e7c5534f1eb",
+          "previousHead": null,
+          "changed": null
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "commit": "e0299c58e74e0648d3455e6c7ac06e7c5534f1eb",
+          "path": "android_env/components/adb_controller.py",
+          "startLine": 40,
+          "endLine": 140,
+          "url": "https://github.com/google-deepmind/android_env/blob/e0299c58e74e0648d3455e6c7ac06e7c5534f1eb/android_env/components/adb_controller.py#L40-L140",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "e0299c58e74e0648d3455e6c7ac06e7c5534f1eb",
+          "path": "android_env/components/simulators/emulator/emulator_simulator.py",
+          "startLine": 65,
+          "endLine": 90,
+          "url": "https://github.com/google-deepmind/android_env/blob/e0299c58e74e0648d3455e6c7ac06e7c5534f1eb/android_env/components/simulators/emulator/emulator_simulator.py#L65-L90",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "e0299c58e74e0648d3455e6c7ac06e7c5534f1eb",
+          "path": "android_env/components/simulators/emulator/emulator_simulator.py",
+          "startLine": 337,
+          "endLine": 430,
+          "url": "https://github.com/google-deepmind/android_env/blob/e0299c58e74e0648d3455e6c7ac06e7c5534f1eb/android_env/components/simulators/emulator/emulator_simulator.py#L337-L430",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "e0299c58e74e0648d3455e6c7ac06e7c5534f1eb",
+          "path": "android_env/components/simulators/emulator/emulator_simulator.py",
+          "startLine": 455,
+          "endLine": 491,
+          "url": "https://github.com/google-deepmind/android_env/blob/e0299c58e74e0648d3455e6c7ac06e7c5534f1eb/android_env/components/simulators/emulator/emulator_simulator.py#L455-L491",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "e0299c58e74e0648d3455e6c7ac06e7c5534f1eb",
+          "path": "android_env/components/device_connection.py",
+          "startLine": 1,
+          "endLine": 117,
+          "url": "https://github.com/google-deepmind/android_env/blob/e0299c58e74e0648d3455e6c7ac06e7c5534f1eb/android_env/components/device_connection.py#L1-L117",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "design-analysis-only",
+        "note": "三端连接与结果恢复选读；方案未由本轮实施。"
+      },
+      "implementationEvidence": [],
+      "validationEvidence": []
+    },
+    {
       "id": "google-research/android_world",
       "repository": "google-research/android_world",
       "url": "https://github.com/google-research/android_world",
@@ -5048,7 +6110,8 @@
         "remote-head-check",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "EXECUTION-MECHANISMS-20261022.sources.json",
-        "remote-source-revalidation"
+        "remote-source-revalidation",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -5073,6 +6136,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "google-research/android_world",
+          "checkedAt": "2026-10-24T06:27:13.513255+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+          "previousHead": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -5166,6 +6239,26 @@
           ],
           "reviewStatus": "selected-ranges-deep-read",
           "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+          "path": "android_world/env/android_world_controller.py",
+          "startLine": 175,
+          "endLine": 250,
+          "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/env/android_world_controller.py#L175-L250",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "55ddaf5edc6f6c25673aed343907d5b9dca66f84",
+          "path": "android_world/env/adb_utils.py",
+          "startLine": 1735,
+          "endLine": 1770,
+          "url": "https://github.com/google-research/android_world/blob/55ddaf5edc6f6c25673aed343907d5b9dca66f84/android_world/env/adb_utils.py#L1735-L1770",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -5234,6 +6327,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "google/Accessibility-Test-Framework-for-Android",
+          "checkedAt": "2026-10-24T06:27:14.104038+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "c65cab02b2a845c29c3da100d6adefd345a144e3",
+          "previousHead": "c65cab02b2a845c29c3da100d6adefd345a144e3",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -5270,7 +6373,8 @@
         "user-message-reference",
         "user-name-reference",
         "EXECUTION-MECHANISMS-20261022.sources.json",
-        "remote-source-revalidation"
+        "remote-source-revalidation",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [
         {
@@ -5308,6 +6412,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "google/artemis",
+          "checkedAt": "2026-10-24T06:27:14.122819+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "previousHead": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -5519,6 +6633,46 @@
           ],
           "reviewStatus": "selected-ranges-deep-read",
           "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "artemis/runtime/helper_manager.py",
+          "startLine": 837,
+          "endLine": 1001,
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/runtime/helper_manager.py#L837-L1001",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "artemis/clients/accessibility_client.py",
+          "startLine": 172,
+          "endLine": 269,
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/clients/accessibility_client.py#L172-L269",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "artemis/core/diagnostics/engine.py",
+          "startLine": 275,
+          "endLine": 350,
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/core/diagnostics/engine.py#L275-L350",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "mcp_server/tools/diagnose.py",
+          "startLine": 875,
+          "endLine": 968,
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/mcp_server/tools/diagnose.py#L875-L968",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -5598,6 +6752,16 @@
           "head": "e2542a83cc3626c2dda4cc9426cb4e4d271dc0e5",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "grpc/grpc",
+          "checkedAt": "2026-10-24T06:27:14.356336+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "aa725a5afd3cea8ec29a86ec7611660943d01d2a",
+          "previousHead": "e2542a83cc3626c2dda4cc9426cb4e4d271dc0e5",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -5644,6 +6808,16 @@
           "head": "f7a142880a77a61269277f02564973b3481f28ba",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "grpc/proposal",
+          "checkedAt": "2026-10-24T06:27:14.372914+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "f7a142880a77a61269277f02564973b3481f28ba",
+          "previousHead": "f7a142880a77a61269277f02564973b3481f28ba",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -5684,6 +6858,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "heyjunpenn/awesome-jev",
+          "checkedAt": "2026-10-24T06:27:14.470223+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "119d8cf59d7faf059b4e09c12db2039f1d84ad61",
+          "previousHead": "119d8cf59d7faf059b4e09c12db2039f1d84ad61",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -5715,6 +6899,16 @@
           "head": "cc4cc93cc53941ccc188c59ef45ab173e2347113",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "honeynet/droidbot",
+          "checkedAt": "2026-10-24T06:27:16.326901+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "cc4cc93cc53941ccc188c59ef45ab173e2347113",
+          "previousHead": "cc4cc93cc53941ccc188c59ef45ab173e2347113",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -5771,6 +6965,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "httptoolkit/mockttp",
+          "checkedAt": "2026-10-24T06:27:16.364201+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "10be5854b2164bda550eadb6dd0a89ef83167a3e",
+          "previousHead": "7a5a46c0e35e21958e70e14f52c4717b35f365e3",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -5845,6 +7049,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "HuolalaTech/hadice",
+          "checkedAt": "2026-10-24T06:26:53.733840+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "5b1cfdb2f6a7365f5ef118cf0d7d60d4f1c95b25",
+          "previousHead": "c81d1bfb59292c1fcc34ba06958db380c1ef2ea1",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -5932,6 +7146,16 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "hypothesisworks/hypothesis",
+          "checkedAt": "2026-10-24T06:27:16.806762+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "5057a16cd98bf2882848a031d3d50f1d25ba8b73",
+          "previousHead": "8735162943b3416f3dab37360a75961684b1e08a",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -5979,6 +7203,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "imoonkey/closepaw",
+          "checkedAt": "2026-10-24T06:27:16.951182+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "75dae2653f5a6b25d5df51ee7008b0f830de1536",
+          "previousHead": "75dae2653f5a6b25d5df51ee7008b0f830de1536",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -6103,6 +7337,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "IPADS-SAI/MobiAgent",
+          "checkedAt": "2026-10-24T06:26:53.776303+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+          "previousHead": "4ee794021bb34a8de4d00c52ca8fa6f0065a45ff",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -6153,6 +7397,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "itsmostafa/typesafe-mcp",
+          "checkedAt": "2026-10-24T06:27:17.043923+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "fa9e4d0c88a288eae6a501918b1c3ce2dd236624",
+          "previousHead": "993e068b0b9a0790f42a57b9f404bec4a7443aa2",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -6193,6 +7447,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "jerryjliu/docjev",
+          "checkedAt": "2026-10-24T06:27:17.362801+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "c7abe276a970605feb9cb8b27513365b6c10726e",
+          "previousHead": "c7abe276a970605feb9cb8b27513365b6c10726e",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -6233,6 +7497,16 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "jkudish/jev-mcp",
+          "checkedAt": "2026-10-24T06:27:18.952410+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "6faa53961ade29edd0a9a2381ce74f84d64540b0",
+          "previousHead": "6faa53961ade29edd0a9a2381ce74f84d64540b0",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -6277,6 +7551,16 @@
           "head": "eebe9315308444ee4f4e42605f052c777ebbcb1e",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "kachetong1314/ninja",
+          "checkedAt": "2026-10-24T06:27:19.188460+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "eebe9315308444ee4f4e42605f052c777ebbcb1e",
+          "previousHead": "eebe9315308444ee4f4e42605f052c777ebbcb1e",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -6308,6 +7592,16 @@
           "head": "13c176c53c3a3832361eb54842b03dbd30748eb9",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "leancodepl/patrol",
+          "checkedAt": "2026-10-24T06:27:19.520471+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "c5defac580a619822a502836234c800697b153ff",
+          "previousHead": "13c176c53c3a3832361eb54842b03dbd30748eb9",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -6340,7 +7634,8 @@
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
         "user-message-reference",
-        "user-name-reference"
+        "user-name-reference",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [
         {
@@ -6359,6 +7654,16 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "leeguooooo/iphone-use",
+          "checkedAt": "2026-10-24T06:27:19.603912+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0",
+          "previousHead": "642f5255959e6050e288167ee15791efb87ace68",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -6564,12 +7869,106 @@
           "sha256": "3dc6983b8fe0c5283fa73b910ea99c7a5450fa47c43164fa0e740036cc43bfec",
           "url": "https://raw.githubusercontent.com/leeguooooo/iphone-use/642f5255959e6050e288167ee15791efb87ace68/crates/mcp/src/server.rs",
           "record": "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        },
+        {
+          "commit": "fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0",
+          "path": "crates/server/src/usbmux.rs",
+          "startLine": 95,
+          "endLine": 189,
+          "url": "https://github.com/leeguooooo/iphone-use/blob/fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0/crates/server/src/usbmux.rs#L95-L189",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0",
+          "path": "crates/control/src/lib.rs",
+          "startLine": 57,
+          "endLine": 85,
+          "url": "https://github.com/leeguooooo/iphone-use/blob/fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0/crates/control/src/lib.rs#L57-L85",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0",
+          "path": "crates/control/src/lib.rs",
+          "startLine": 641,
+          "endLine": 685,
+          "url": "https://github.com/leeguooooo/iphone-use/blob/fb1899e90bf8f26a6de6e9d9b96dbf2155fbe9d0/crates/control/src/lib.rs#L641-L685",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [],
       "absorption": {
         "status": "design-analysis-only",
         "note": "本轮接口对照见 CLI-MCP-SDK-CONSISTENCY.md；建议未在本轮实施。Playwright MCP 仅目录线索，不能算实现审查。"
+      },
+      "implementationEvidence": [],
+      "validationEvidence": []
+    },
+    {
+      "id": "libimobiledevice/libusbmuxd",
+      "repository": "libimobiledevice/libusbmuxd",
+      "url": "https://github.com/libimobiledevice/libusbmuxd",
+      "category": "native-platform",
+      "repositoryReferences": [
+        "libimobiledevice/libusbmuxd"
+      ],
+      "provenance": [
+        "connection-research-20261023"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "libimobiledevice/libusbmuxd",
+          "checkedAt": "2026-10-24T06:45:19.170059+00:00",
+          "exitCode": 0,
+          "error": null,
+          "previousHead": null,
+          "changed": null,
+          "defaultRef": "refs/heads/master",
+          "head": "93eb168bf6b07472d17781328c21df0c60300524"
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "commit": "93eb168bf6b07472d17781328c21df0c60300524",
+          "path": "include/usbmuxd.h",
+          "startLine": 41,
+          "endLine": 66,
+          "url": "https://github.com/libimobiledevice/libusbmuxd/blob/93eb168bf6b07472d17781328c21df0c60300524/include/usbmuxd.h#L41-L66",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "93eb168bf6b07472d17781328c21df0c60300524",
+          "path": "include/usbmuxd.h",
+          "startLine": 169,
+          "endLine": 229,
+          "url": "https://github.com/libimobiledevice/libusbmuxd/blob/93eb168bf6b07472d17781328c21df0c60300524/include/usbmuxd.h#L169-L229",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "93eb168bf6b07472d17781328c21df0c60300524",
+          "path": "src/libusbmuxd.c",
+          "startLine": 1532,
+          "endLine": 1586,
+          "url": "https://github.com/libimobiledevice/libusbmuxd/blob/93eb168bf6b07472d17781328c21df0c60300524/src/libusbmuxd.c#L1532-L1586",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "design-analysis-only",
+        "note": "三端连接与结果恢复选读；方案未由本轮实施。"
       },
       "implementationEvidence": [],
       "validationEvidence": []
@@ -6597,6 +7996,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "lqqyt2423/go-mitmproxy",
+          "checkedAt": "2026-10-24T06:27:19.906528+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "6efdf1b0d17258e5f437e04632676e16d4adaf84",
+          "previousHead": "6efdf1b0d17258e5f437e04632676e16d4adaf84",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -6669,6 +8078,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "lycorp-jp/sim-use",
+          "checkedAt": "2026-10-24T06:27:20.318654+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "c02295edfd2f442249b869096dda3dc7bfcd308d",
+          "previousHead": "c02295edfd2f442249b869096dda3dc7bfcd308d",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -6717,6 +8136,16 @@
           "head": "d3b4fa714127b17da40093c6bc3044eff242d76b",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "lynx-family/lynx",
+          "checkedAt": "2026-10-24T06:27:21.418441+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/develop",
+          "head": "47f8030181b436577d29ed2547ad17996fc4ec02",
+          "previousHead": "d3b4fa714127b17da40093c6bc3044eff242d76b",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -6748,6 +8177,16 @@
           "head": "babec07fd0e5faa7e7bcc7d3d0ee2320f6b83347",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "MadeAgents/mobile-use",
+          "checkedAt": "2026-10-24T06:26:53.779050+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "babec07fd0e5faa7e7bcc7d3d0ee2320f6b83347",
+          "previousHead": "babec07fd0e5faa7e7bcc7d3d0ee2320f6b83347",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -6831,6 +8270,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "mao026/hon-cli",
+          "checkedAt": "2026-10-24T06:27:21.530734+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "ec8a1af074800b08eb35dda3aa8697b14cb75f81",
+          "previousHead": "ec8a1af074800b08eb35dda3aa8697b14cb75f81",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -6876,6 +8325,16 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "microsoft/playwright",
+          "checkedAt": "2026-10-24T06:27:21.676189+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "b4695e3eb2e6736d1a7b1fd255c4e94f78553660",
+          "previousHead": "ca7ca36145b84183cf423c2a099bd7e9cd8b1cb3",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -6969,6 +8428,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "microsoft/playwright-mcp",
+          "checkedAt": "2026-10-24T06:27:22.287082+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "0c4107acbecb75472b23c05c0e42471a0011874f",
+          "previousHead": "ab6d67cbf8b619338f096980806fdbe29432cc4d",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -7025,6 +8494,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "minitap-ai/mobile-use",
+          "checkedAt": "2026-10-24T06:27:22.432725+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "88daffb20281e0f0a4bb5c5049005c078f63cad6",
+          "previousHead": "88daffb20281e0f0a4bb5c5049005c078f63cad6",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -7068,6 +8547,16 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "mitmproxy/mitmproxy",
+          "checkedAt": "2026-10-24T06:27:22.711694+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "7cb38827580fa8a87af28c43441ab11132747e4a",
+          "previousHead": "f6c166c1e69638f55090bd59da27714c47edba1b",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -7104,7 +8593,8 @@
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
         "user-message-reference",
         "EXECUTION-MECHANISMS-20261022.sources.json",
-        "remote-source-revalidation"
+        "remote-source-revalidation",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [
         {
@@ -7136,6 +8626,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "mobile-dev-inc/maestro",
+          "checkedAt": "2026-10-24T06:27:22.854393+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "436309bdbd0aca29450a3f0c7fcf8bbe9c3ab027",
+          "previousHead": "6468ea39a9930f3ceda2581470f6ea7af8dfe81e",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -7423,6 +8923,16 @@
           ],
           "reviewStatus": "selected-ranges-deep-read",
           "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "436309bdbd0aca29450a3f0c7fcf8bbe9c3ab027",
+          "path": "maestro-client/src/main/java/maestro/android/AndroidDeviceConnection.kt",
+          "startLine": 50,
+          "endLine": 245,
+          "url": "https://github.com/mobile-dev-inc/maestro/blob/436309bdbd0aca29450a3f0c7fcf8bbe9c3ab027/maestro-client/src/main/java/maestro/android/AndroidDeviceConnection.kt#L50-L245",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -7496,7 +9006,8 @@
         "user-message-reference",
         "user-name-reference",
         "EXECUTION-MECHANISMS-20261022.sources.json",
-        "remote-source-revalidation"
+        "remote-source-revalidation",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [
         {
@@ -7528,6 +9039,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "mobile-next/mobile-mcp",
+          "checkedAt": "2026-10-24T06:27:24.083226+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "c659f8ee34873a832adea7daca9c69172d887e70",
+          "previousHead": "c659f8ee34873a832adea7daca9c69172d887e70",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -7602,6 +9123,16 @@
           ],
           "reviewStatus": "selected-ranges-deep-read",
           "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "c659f8ee34873a832adea7daca9c69172d887e70",
+          "path": "src/mobilecli.ts",
+          "startLine": 84,
+          "endLine": 107,
+          "url": "https://github.com/mobile-next/mobile-mcp/blob/c659f8ee34873a832adea7daca9c69172d887e70/src/mobilecli.ts#L84-L107",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -7668,7 +9199,8 @@
         "user-message-reference",
         "user-name-reference",
         "EXECUTION-MECHANISMS-20261022.sources.json",
-        "remote-source-revalidation"
+        "remote-source-revalidation",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [
         {
@@ -7700,6 +9232,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "mobile-next/mobilecli",
+          "checkedAt": "2026-10-24T06:27:25.210846+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "previousHead": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -7786,6 +9328,26 @@
           ],
           "reviewStatus": "selected-ranges-deep-read",
           "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "path": "devices/android_device_server.go",
+          "startLine": 316,
+          "endLine": 340,
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/devices/android_device_server.go#L316-L340",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "path": "devices/android_rpc.go",
+          "startLine": 19,
+          "endLine": 77,
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/devices/android_rpc.go#L19-L77",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -7877,6 +9439,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "mobile-next/mobilewright",
+          "checkedAt": "2026-10-24T06:27:25.299321+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "c346c608b71c188beacd1f80e800a7288a74b53d",
+          "previousHead": "9f5db7b0a9a84b505b493d96c1d7d84fd0da1d3d",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -8006,6 +9578,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "modstart-lib/linkandroid",
+          "checkedAt": "2026-10-24T06:27:26.143693+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "e5b710882493ea2f7a0e940fee9c8f839c6d6bd9",
+          "previousHead": "b57ffba4ed5a0e7d99b3b77594fa6ce0e4b24e06",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -8068,6 +9650,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "mrx1203/hmdriver",
+          "checkedAt": "2026-10-24T06:27:26.170866+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "1736d48305995fa4acd1e6a9a31e42591cb80516",
+          "previousHead": "1736d48305995fa4acd1e6a9a31e42591cb80516",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -8112,6 +9704,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "mwitkow/grpc-proxy",
+          "checkedAt": "2026-10-24T06:27:26.212486+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "2866842de9a5e5e7c4916394e68b30fab0b0c282",
+          "previousHead": "2866842de9a5e5e7c4916394e68b30fab0b0c282",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -8163,6 +9765,16 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "nano-muse/nanoMuse",
+          "checkedAt": "2026-10-24T06:27:26.699772+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "65a95a965c0ce4682639551099b6b5b504b46912",
+          "previousHead": "d72659e702ef9bd4a3bf911e927615ab51632236",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -8232,6 +9844,87 @@
       "validationEvidence": []
     },
     {
+      "id": "openatx/adbutils",
+      "repository": "openatx/adbutils",
+      "url": "https://github.com/openatx/adbutils",
+      "category": "native-platform",
+      "repositoryReferences": [
+        "openatx/adbutils"
+      ],
+      "provenance": [
+        "connection-research-20261023"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "openatx/adbutils",
+          "checkedAt": "2026-10-24T06:27:26.887750+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "2382f08ba9394c6a3410ed25ffb89c02801850ec",
+          "previousHead": null,
+          "changed": null
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "commit": "2382f08ba9394c6a3410ed25ffb89c02801850ec",
+          "path": "adbutils/_device_base.py",
+          "startLine": 574,
+          "endLine": 610,
+          "url": "https://github.com/openatx/adbutils/blob/2382f08ba9394c6a3410ed25ffb89c02801850ec/adbutils/_device_base.py#L574-L610",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "design-analysis-only",
+        "note": "三端连接与结果恢复选读；方案未由本轮实施。"
+      },
+      "implementationEvidence": [],
+      "validationEvidence": []
+    },
+    {
+      "id": "openatx/android-uiautomator-server-jar",
+      "repository": "openatx/android-uiautomator-server-jar",
+      "url": "https://github.com/openatx/android-uiautomator-server-jar",
+      "category": "native-platform",
+      "repositoryReferences": [
+        "openatx/android-uiautomator-server-jar"
+      ],
+      "provenance": [
+        "parent-targeted-source-review"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "openatx/android-uiautomator-server-jar",
+          "checkedAt": "2026-10-24T17:29:48.459732+00:00",
+          "head": "1ebbe916835be9be298e619ffb859ddf157d09d1",
+          "exitCode": 0,
+          "error": null
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "report": "updates/2026-10-24-android-executor-host-probe.md",
+          "record": "updates/2026-10-24-android-executor-host-probe.sources.json",
+          "head": "1ebbe916835be9be298e619ffb859ddf157d09d1",
+          "status": "selected-source-read"
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "not-adopted",
+        "note": "Own read-only shell prototype failed; current product executor unchanged."
+      },
+      "implementationEvidence": [],
+      "validationEvidence": []
+    },
+    {
       "id": "openatx/uiautomator2",
       "repository": "openatx/uiautomator2",
       "url": "https://github.com/openatx/uiautomator2",
@@ -8243,7 +9936,8 @@
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
-        "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        "CLI-MCP-SDK-CONSISTENCY.sources.json",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -8255,6 +9949,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "openatx/uiautomator2",
+          "checkedAt": "2026-10-24T06:27:27.617560+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "previousHead": "bad641e7a8614836833f11ee9a4e07fec1c151c3",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -8299,6 +10003,26 @@
           "sha256": "03f72d9c8e278609a4a66da20b9a06489cb41f842801d42d859113786e608c88",
           "url": "https://raw.githubusercontent.com/openatx/uiautomator2/bad641e7a8614836833f11ee9a4e07fec1c151c3/uiautomator2/__init__.py",
           "record": "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        },
+        {
+          "commit": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "path": "uiautomator2/core.py",
+          "startLine": 97,
+          "endLine": 120,
+          "url": "https://github.com/openatx/uiautomator2/blob/3adba4a59382bf64cf0eee515f9d9102b5acff99/uiautomator2/core.py#L97-L120",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "3adba4a59382bf64cf0eee515f9d9102b5acff99",
+          "path": "uiautomator2/core.py",
+          "startLine": 302,
+          "endLine": 336,
+          "url": "https://github.com/openatx/uiautomator2/blob/3adba4a59382bf64cf0eee515f9d9102b5acff99/uiautomator2/core.py#L302-L336",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -8340,6 +10064,16 @@
           "head": "3ffbe3513f07cb1df2bd98d74089582dff5eb33a",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "openharmony/accessibility",
+          "checkedAt": "2026-10-24T06:27:28.145861+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "3ffbe3513f07cb1df2bd98d74089582dff5eb33a",
+          "previousHead": "3ffbe3513f07cb1df2bd98d74089582dff5eb33a",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -8376,7 +10110,8 @@
       ],
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
-        "remote-head-check"
+        "remote-head-check",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -8388,9 +10123,190 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "openharmony/developtools_hdc",
+          "checkedAt": "2026-10-24T06:27:28.193793+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "previousHead": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "changed": false
         }
       ],
-      "sourceEvidence": [],
+      "sourceEvidence": [
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "BUILD.gn",
+          "startLine": 27,
+          "endLine": 52,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/BUILD.gn#L27-L52",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "BUILD.gn",
+          "startLine": 209,
+          "endLine": 274,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/BUILD.gn#L209-L274",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "BUILD.gn",
+          "startLine": 277,
+          "endLine": 370,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/BUILD.gn#L277-L370",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "BUILD.gn",
+          "startLine": 396,
+          "endLine": 454,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/BUILD.gn#L396-L454",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "README_zh.md",
+          "startLine": 173,
+          "endLine": 188,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/README_zh.md#L173-L188",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "README_zh.md",
+          "startLine": 202,
+          "endLine": 222,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/README_zh.md#L202-L222",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "src/host/server.cpp",
+          "startLine": 376,
+          "endLine": 418,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/server.cpp#L376-L418",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "src/host/server.cpp",
+          "startLine": 483,
+          "endLine": 515,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/server.cpp#L483-L515",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "src/host/server.cpp",
+          "startLine": 975,
+          "endLine": 996,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/server.cpp#L975-L996",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "src/host/host_usb.cpp",
+          "startLine": 173,
+          "endLine": 245,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/host_usb.cpp#L173-L245",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "src/host/host_usb.cpp",
+          "startLine": 273,
+          "endLine": 328,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/host_usb.cpp#L273-L328",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "src/host/host_usb.cpp",
+          "startLine": 374,
+          "endLine": 438,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/host_usb.cpp#L374-L438",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "src/host/host_tcp.cpp",
+          "startLine": 142,
+          "endLine": 173,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/host_tcp.cpp#L142-L173",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "src/host/server_for_client.cpp",
+          "startLine": 689,
+          "endLine": 722,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/host/server_for_client.cpp#L689-L722",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "src/common/forward.cpp",
+          "startLine": 209,
+          "endLine": 253,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/common/forward.cpp#L209-L253",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "src/common/forward.cpp",
+          "startLine": 489,
+          "endLine": 536,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/common/forward.cpp#L489-L536",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
+          "path": "src/common/forward.cpp",
+          "startLine": 702,
+          "endLine": 749,
+          "url": "https://github.com/openharmony/developtools_hdc/blob/8efffcf2fa2f5d4f997f2de8eb287432959417c8/src/common/forward.cpp#L702-L749",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        }
+      ],
       "historicalSourceEvidence": [
         {
           "commit": "8efffcf2fa2f5d4f997f2de8eb287432959417c8",
@@ -8421,7 +10337,8 @@
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
-        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -8433,6 +10350,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "openharmony/testfwk_arkxtest",
+          "checkedAt": "2026-10-24T06:27:28.725229+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "previousHead": "2663426adad3c9c2cecdb75f0e5d23c852cf82d1",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -8477,6 +10404,76 @@
           "sha256": "7b85e8085d3fa7464df3bb903b795904f31a22ae6208460389cb21e824abde5f",
           "url": "https://github.com/openharmony/testfwk_arkxtest/blob/2663426adad3c9c2cecdb75f0e5d23c852cf82d1/uitest/addon/extension_executor.h",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/core/ui_driver.cpp",
+          "startLine": 40,
+          "endLine": 92,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/ui_driver.cpp#L40-L92",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/connection/ipc_transactor.cpp",
+          "startLine": 270,
+          "endLine": 360,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/connection/ipc_transactor.cpp#L270-L360",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/connection/ipc_transactor.cpp",
+          "startLine": 136,
+          "endLine": 163,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/connection/ipc_transactor.cpp#L136-L163",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/connection/ipc_transactor.cpp",
+          "startLine": 292,
+          "endLine": 364,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/connection/ipc_transactor.cpp#L292-L364",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/core/frontend_type_defines.h",
+          "startLine": 21,
+          "endLine": 36,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_type_defines.h#L21-L36",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/core/frontend_api_handler.cpp",
+          "startLine": 1146,
+          "endLine": 1172,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_api_handler.cpp#L1146-L1172",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "f59296c77aac5037a9335c317af58de3a0c22ecb",
+          "path": "uitest/core/frontend_api_handler.cpp",
+          "startLine": 1521,
+          "endLine": 1564,
+          "url": "https://github.com/openharmony/testfwk_arkxtest/blob/f59296c77aac5037a9335c317af58de3a0c22ecb/uitest/core/frontend_api_handler.cpp#L1521-L1564",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -8517,6 +10514,16 @@
           "head": "8b0d8fe1b973d865904c942c286b3d2a3b9b08e7",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "openharmony/window_window_manager",
+          "checkedAt": "2026-10-24T06:27:28.736446+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "8b0d8fe1b973d865904c942c286b3d2a3b9b08e7",
+          "previousHead": "8b0d8fe1b973d865904c942c286b3d2a3b9b08e7",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -8559,7 +10566,8 @@
         "user-message-reference",
         "user-name-reference",
         "EXECUTION-MECHANISMS-20261022.sources.json",
-        "remote-source-revalidation"
+        "remote-source-revalidation",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [
         {
@@ -8597,6 +10605,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "checkedAt": "2026-10-24T06:26:53.789400+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "previousHead": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -8732,6 +10750,36 @@
           ],
           "reviewStatus": "selected-ranges-deep-read",
           "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLUITests/iCTRLUITests.swift",
+          "startLine": 1140,
+          "endLine": 1177,
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/iCTRLUITests.swift#L1140-L1177",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLUITests/iCTRLUITests.swift",
+          "startLine": 1199,
+          "endLine": 1329,
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/iCTRLUITests.swift#L1199-L1329",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLApp/Models/RunnerStatus.swift",
+          "startLine": 36,
+          "endLine": 80,
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLApp/Models/RunnerStatus.swift#L36-L80",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
         }
       ],
       "historicalSourceEvidence": [
@@ -8817,6 +10865,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "protocolbuffers/protobuf-go",
+          "checkedAt": "2026-10-24T06:27:28.757324+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "df958731cf190b73dccd295b4ce4aeeaf989e345",
+          "previousHead": "df958731cf190b73dccd295b4ce4aeeaf989e345",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -8867,6 +10925,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "qkal/Canny",
+          "checkedAt": "2026-10-24T06:27:29.544825+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "f2c5e53779445d60dc4a09d2dbced2308fccb820",
+          "previousHead": "f2c5e53779445d60dc4a09d2dbced2308fccb820",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -8905,6 +10973,16 @@
           "head": "0c2af9780e45f6f9073528fb0fcbdcd64b5d9495",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "QuantumNous/new-api",
+          "checkedAt": "2026-10-24T06:26:53.963801+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "33c61a24234aa20cb10e8a644304322c476361de",
+          "previousHead": "0c2af9780e45f6f9073528fb0fcbdcd64b5d9495",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -8942,6 +11020,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "RedwindA/ictrl",
+          "checkedAt": "2026-10-24T06:26:53.968028+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+          "previousHead": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -9008,6 +11096,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "reg-viz/reg-suit",
+          "checkedAt": "2026-10-24T06:27:29.616522+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "5c09c8eb1e356d7e8145e5850e6de17b2b25a5a0",
+          "previousHead": "5c09c8eb1e356d7e8145e5850e6de17b2b25a5a0",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -9056,6 +11154,16 @@
           "head": "0db19025571684b198a2ef508f99b41c717337e8",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "router-for-me/CLIProxyAPI",
+          "checkedAt": "2026-10-24T06:27:30.411642+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "8289ec4c71ad914d0612c2776352b76ba3d355a6",
+          "previousHead": "0db19025571684b198a2ef508f99b41c717337e8",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -9089,6 +11197,16 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "schemathesis/schemathesis",
+          "checkedAt": "2026-10-24T06:27:30.949722+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "24fb8ea613b28344c5ea80962292e252b334d525",
+          "previousHead": "f81ecb2762fb6f124ca5647a6744ccb44e0dc682",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -9146,6 +11264,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "ShawnPana/phone-harness",
+          "checkedAt": "2026-10-24T06:26:54.374191+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "a80f8845e125269545bbf462967fe7b620691422",
+          "previousHead": "840d2966c3b551710be6cb7fb6a060e84bb7554c",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -9193,6 +11321,16 @@
           "error": null,
           "record": "EXECUTION-MECHANISMS-20261022.sources.json",
           "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        },
+        {
+          "repository": "sheng1111/MobileAgent",
+          "checkedAt": "2026-10-24T06:27:30.977971+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "97505750f6f6b5547c172ff81c7e0ae97fc30154",
+          "previousHead": "97505750f6f6b5547c172ff81c7e0ae97fc30154",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -9286,6 +11424,16 @@
           "head": "0fff0e634869dab72027435b4586e62300185d41",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "simular-ai/Agent-S",
+          "checkedAt": "2026-10-24T06:27:31.274044+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "0fff0e634869dab72027435b4586e62300185d41",
+          "previousHead": "0fff0e634869dab72027435b4586e62300185d41",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -9370,6 +11518,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "sinyu1012/proxypin-mcp-workbench",
+          "checkedAt": "2026-10-24T06:27:31.488802+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "690db55bbf862bbebff66b9017273e515e6ef241",
+          "previousHead": "690db55bbf862bbebff66b9017273e515e6ef241",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -9439,6 +11597,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "software-mansion/argent",
+          "checkedAt": "2026-10-24T06:27:31.505705+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "9565991fb18fc9bc1d04dd3c54ba49e697317f85",
+          "previousHead": "0b6d95f5fe4bad9cbc5a2abd1eb6a3590a424dbb",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -9483,6 +11651,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "sudorandom/fauxrpc",
+          "checkedAt": "2026-10-24T06:27:32.075495+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "8e5367077b1db46e922bbd95510da5ceced14a0b",
+          "previousHead": "8e5367077b1db46e922bbd95510da5ceced14a0b",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -9526,6 +11704,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "takahirom/arbigent",
+          "checkedAt": "2026-10-24T06:27:32.567259+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "f28f63d32bb5b1aa5482b26b7cc60e8f89cdd5c8",
+          "previousHead": "f28f63d32bb5b1aa5482b26b7cc60e8f89cdd5c8",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -9570,6 +11758,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "Tencent/GAutomator",
+          "checkedAt": "2026-10-24T06:26:54.457603+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "2d61ec1487e1790ea11634e2fd69de6631b16e2b",
+          "previousHead": "2d61ec1487e1790ea11634e2fd69de6631b16e2b",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -9623,6 +11821,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "TencentQQGYLab/AppAgent",
+          "checkedAt": "2026-10-24T06:26:56.233912+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "2c1900422caf6f9e94e96d5dd984b530e5a5fbf8",
+          "previousHead": "2c1900422caf6f9e94e96d5dd984b530e5a5fbf8",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -9697,6 +11905,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "tester-army/e2e",
+          "checkedAt": "2026-10-24T06:27:33.530040+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "69e123b17e04ed624df16d32f3b1ef95ce22c083",
+          "previousHead": "72abdddd961e2e3a7d24c973eeb2783bea43ee47",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -9749,6 +11967,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "TianyuCodings/JevHarness",
+          "checkedAt": "2026-10-24T06:26:56.235350+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "d7676033c34c0e5636829b769d3641a2e61580f1",
+          "previousHead": "d7676033c34c0e5636829b769d3641a2e61580f1",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -9782,6 +12010,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "Visual-Regression-Tracker/backend",
+          "checkedAt": "2026-10-24T06:26:56.293465+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "bd315fb8bf3a3a5223e5abda60456f53f353e689",
+          "previousHead": "73dc6af5fb3ff6abdd775a2955a8f7dbf0659b5e",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -9825,6 +12063,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "Visual-Regression-Tracker/Visual-Regression-Tracker",
+          "checkedAt": "2026-10-24T06:26:56.249032+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "e133d6b0fa704779ac4eb008ed697bc630c3dd02",
+          "previousHead": "e133d6b0fa704779ac4eb008ed697bc630c3dd02",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -9868,6 +12116,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "vostride/agent-qa",
+          "checkedAt": "2026-10-24T06:27:33.828577+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "312bd13be5a6969f8e680e026faa6aaf20a0ce8b",
+          "previousHead": "22636e183bb4ee4528bf90db676837369a498e8f",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -9914,6 +12172,16 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "web-infra-dev/midscene",
+          "checkedAt": "2026-10-24T06:27:33.873305+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "5ba6f2382c1c8020c8538850900a88cb831cad13",
+          "previousHead": "049af95f2fc10c25a4ac404fe79c4715bd036451",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -10122,6 +12390,16 @@
           "head": "55785fa0a5c922279533a5b5a836b44b56f65ce7",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "WecomTeam/wecom-cli",
+          "checkedAt": "2026-10-24T06:26:56.499028+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "55785fa0a5c922279533a5b5a836b44b56f65ce7",
+          "previousHead": "55785fa0a5c922279533a5b5a836b44b56f65ce7",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -10160,6 +12438,16 @@
           "head": "dba770d56a0ee0ae5bad1b3dc5e11614d323163c",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "Wei-Shaw/sub2api",
+          "checkedAt": "2026-10-24T06:26:57.049601+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "37067e8e340e9440d173a92b4faa05e8ce58368f",
+          "previousHead": "dba770d56a0ee0ae5bad1b3dc5e11614d323163c",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -10191,6 +12479,16 @@
           "head": "90f993520d8076ba42c089527d236f8cd86b123b",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "wix-incubator/DetoxSync",
+          "checkedAt": "2026-10-24T06:27:34.270433+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "90f993520d8076ba42c089527d236f8cd86b123b",
+          "previousHead": "90f993520d8076ba42c089527d236f8cd86b123b",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -10240,6 +12538,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "wix/Detox",
+          "checkedAt": "2026-10-24T06:27:34.400579+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/master",
+          "head": "d80a57405142839dfe47ae95de6a191c42c3a7be",
+          "previousHead": "d80a57405142839dfe47ae95de6a191c42c3a7be",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -10319,6 +12627,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "wuyoscar/jev-skill",
+          "checkedAt": "2026-10-24T06:27:34.664948+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "86b19a2c9856cc908ad29b5cf02ff1c4e7323c09",
+          "previousHead": "86b19a2c9856cc908ad29b5cf02ff1c4e7323c09",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -10361,6 +12679,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "X-PLUG/MobileAgent",
+          "checkedAt": "2026-10-24T06:26:57.071415+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "11cea575561fb7800b5fb6b6cafa56f7a91de11f",
+          "previousHead": "11cea575561fb7800b5fb6b6cafa56f7a91de11f",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -10441,6 +12769,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "xinwang-nwpu/jev-mobile",
+          "checkedAt": "2026-10-24T06:27:34.673972+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "679a90a955d72e6f11bbfcc2d17bb39185c536f4",
+          "previousHead": "679a90a955d72e6f11bbfcc2d17bb39185c536f4",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -10496,6 +12834,16 @@
           "head": "ea6be1592706ea4a0dd6cd526acec0b5d1fb967e",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "yetone/magpie",
+          "checkedAt": "2026-10-24T06:27:35.539183+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "a9a001a7a60d42b59ffe4c3e51d0a2743598fb7e",
+          "previousHead": "ea6be1592706ea4a0dd6cd526acec0b5d1fb967e",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -10530,6 +12878,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "zai-org/Open-AutoGLM",
+          "checkedAt": "2026-10-24T06:27:36.403719+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "86f55382982fb054e8fc98ca80609dff8a2cdc3c",
+          "previousHead": "86f55382982fb054e8fc98ca80609dff8a2cdc3c",
+          "changed": false
         }
       ],
       "sourceEvidence": [
@@ -10576,7 +12934,8 @@
       ],
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
-        "remote-head-check"
+        "remote-head-check",
+        "connection-research-20261023"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -10588,9 +12947,50 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "zhihu/appium-harmonyos-driver",
+          "checkedAt": "2026-10-24T06:27:36.565590+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "025ddf92f040d40d300dd73a0febade5a833df68",
+          "previousHead": "025ddf92f040d40d300dd73a0febade5a833df68",
+          "changed": false
         }
       ],
-      "sourceEvidence": [],
+      "sourceEvidence": [
+        {
+          "commit": "025ddf92f040d40d300dd73a0febade5a833df68",
+          "path": "lib/driver.ts",
+          "startLine": 143,
+          "endLine": 220,
+          "url": "https://github.com/zhihu/appium-harmonyos-driver/blob/025ddf92f040d40d300dd73a0febade5a833df68/lib/driver.ts#L143-L220",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "025ddf92f040d40d300dd73a0febade5a833df68",
+          "path": "lib/commands/context/context.js",
+          "startLine": 260,
+          "endLine": 300,
+          "url": "https://github.com/zhihu/appium-harmonyos-driver/blob/025ddf92f040d40d300dd73a0febade5a833df68/lib/commands/context/context.js#L260-L300",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        },
+        {
+          "commit": "025ddf92f040d40d300dd73a0febade5a833df68",
+          "path": "lib/driver.ts",
+          "startLine": 209,
+          "endLine": 255,
+          "url": "https://github.com/zhihu/appium-harmonyos-driver/blob/025ddf92f040d40d300dd73a0febade5a833df68/lib/driver.ts#L209-L255",
+          "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+          "scope": "selected-source-call-chains",
+          "reviewOwner": "current Codex main thread"
+        }
+      ],
       "historicalSourceEvidence": [
         {
           "commit": "025ddf92f040d40d300dd73a0febade5a833df68",
@@ -10647,6 +13047,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "zhongerxin/iPhone-use",
+          "checkedAt": "2026-10-24T06:27:36.947743+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "3ce9c080534e89fab91a237bf1c53a4a7e9d80a7",
+          "previousHead": "80006885df81531ce7a874b3b0df65980e25e59b",
+          "changed": true
         }
       ],
       "sourceEvidence": [
@@ -10716,6 +13126,16 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "ziguiway/hmnextauto",
+          "checkedAt": "2026-10-24T06:27:37.213311+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "18f2cd59c4c8ea561c49f2c9f7e99f4cd58cc7e2",
+          "previousHead": "18f2cd59c4c8ea561c49f2c9f7e99f4cd58cc7e2",
+          "changed": false
         }
       ],
       "sourceEvidence": [],
@@ -10777,6 +13197,16 @@
           "head": "28fa655c26815402652bc29242ac9e09c218300e",
           "error": null,
           "exitCode": 0
+        },
+        {
+          "repository": "zyycn/codex-proxy-rs",
+          "checkedAt": "2026-10-24T06:27:37.234857+00:00",
+          "exitCode": 0,
+          "error": null,
+          "defaultRef": "refs/heads/main",
+          "head": "31974bc289b13e65856cbfefc082941a84dc3a88",
+          "previousHead": "28fa655c26815402652bc29242ac9e09c218300e",
+          "changed": true
         }
       ],
       "sourceEvidence": [],
@@ -10802,6 +13232,35 @@
       "runtimeExecuted": false,
       "performanceReproduced": false,
       "limits": "未重跑上游／Vilox设备／性能；未重审总表全部项目；ARTEMIS99.1为自报；官方Sheet本次不可读。"
+    },
+    {
+      "id": "device-connections-and-operation-results-20261023",
+      "checkedAt": "2026-10-24T07:04:01.162614+00:00",
+      "report": "updates/2026-10-23-device-connections-and-operation-results.md",
+      "record": "updates/2026-10-23-device-connections-and-operation-results.sources.json",
+      "remoteRepositoriesChecked": 134,
+      "remoteHeadsChangedAgainstComparablePreviousCheck": 49,
+      "selectedSourceRepositories": 30,
+      "sourceFilesSelectedWithinDeclaredRanges": 59,
+      "extraPublishedPackage": "hypium-driver",
+      "status": "research-and-design-only",
+      "runtimeExecuted": false,
+      "performanceReproduced": false,
+      "reviewOwner": "current Codex main thread",
+      "limits": "Selected call chains only; DITING positioning only; package device binaries not audited; no new device or performance acceptance."
+    },
+    {
+      "id": "android-executor-host-probe-20261024",
+      "checkedAt": "2026-10-24T17:29:48.459732+00:00",
+      "report": "updates/2026-10-24-android-executor-host-probe.md",
+      "record": "updates/2026-10-24-android-executor-host-probe.sources.json",
+      "remoteRepositoriesChecked": 1,
+      "selectedSourceRepositories": 1,
+      "status": "targeted-research-own-prototype-not-adopted",
+      "upstreamExecuted": false,
+      "ownPrototypeExecuted": true,
+      "performanceReproduced": false,
+      "reviewOwner": "current Codex main thread"
     }
   ]
 }

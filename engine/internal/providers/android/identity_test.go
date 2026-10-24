@@ -106,8 +106,9 @@ func simulatorTool(t *testing.T) (*Provider, string, string, string, string) {
 	body := "printf '%s\\n' \"$*\" >> " + shellWord(log) + "\n" +
 		"if [ \"$1\" = devices ]; then printf 'List of devices attached\\nemulator-5582 device transport_id:42\\n'; exit; fi\n" +
 		"if [ \"$1\" = -t ]; then [ \"$2\" = 42 ] || exit 11; else [ \"$1\" = -s ] && [ \"$2\" = emulator-5582 ] || exit 12; fi\n" +
-		"case \"$3\" in emu) [ \"$4\" = avd ] && [ \"$5\" = path ] || exit 13; cat " + shellWord(path) + ";;\n" +
-		"shell) case \"$4\" in *\"'ro.kernel.qemu'\"*) printf '1\\n';; *\"'ro.serialno'\"*) printf 'EMULATOR37X2X12X0\\n';; *\"'/proc/sys/kernel/random/boot_id'\"*) cat " + shellWord(boot) + ";; *\"'get-current-user'\"*) printf '0\\n';; *\"'pm' 'path'\"*) printf 'package:" + testAPKPath + "\\n';; *\"'sha256sum'\"*) printf '" + strings.Repeat("b", 64) + "  " + testAPKPath + "\\n';; *\"'force-stop'\"*) printf 'stop\\n' >> " + shellWord(effects) + ";; *\"'ps' '-A'\"*) printf 'PID NAME\\n100 adbd\\n';; *) exit 14;; esac;;\n" +
+		"case \"$3\" in get-serialno) [ \"$1\" = -t ] || exit 13; printf 'emulator-5582\\n';;\n" +
+		"emu) [ \"$1\" = -s ] && [ \"$4\" = avd ] && [ \"$5\" = path ] || exit 13; cat " + shellWord(path) + ";;\n" +
+		"shell) case \"$4\" in *\"'ro.kernel.qemu'\"*) printf '1\\n';; *\"'ro.serialno'\"*) printf 'EMULATOR37X2X12X0\\n';; *\"'/proc/sys/kernel/random/boot_id'\"*) cat " + shellWord(boot) + ";; *\"'get-current-user'\"*) printf '0\\n';; *\"'pm' 'path'\"*) printf 'package:" + testAPKPath + "\\n';; *\"'sha256sum'\"*) printf '" + strings.Repeat("b", 64) + "  " + testAPKPath + "\\n';; *\"'content' 'query'\"*) printf 'Row: 0 deviceId=device_owned, preparationId=prepare_owned, allowedApps=[\"dev.vilox.demo\"], listenHost=127.0.0.1, port=37191, commandScript=/data/local/tmp/vilox-app-command-prepare_owned.sh\\n';; *\"'force-stop'\"*) printf 'stop\\n' >> " + shellWord(effects) + ";; *\"'ps' '-A'\"*) printf 'PID NAME\\n100 adbd\\n';; *) exit 14;; esac;;\n" +
 		"reverse) [ \"$4\" = --list ] || exit 15;;\n*) exit 16;; esac\n"
 	return New(androidFakeTool(t, body), nil), path, boot, log, effects
 }
@@ -136,11 +137,11 @@ func TestSimulatorPreparationBootAndCleanupStayOnTheRecordedAVD(t *testing.T) {
 				}
 			}
 			err := p.verifyPreparationIdentity(context.Background(), r)
-			if (err == nil) != (mode == "same AVD") {
+			if (err == nil) != (mode != "another AVD with same boot") {
 				t.Fatal("preparation crossed instance/boot", err)
 			}
 			proof, err := p.closeOwnedNativeProcess(context.Background(), r, d)
-			if mode == "same AVD" {
+			if mode != "another AVD with same boot" {
 				if err != nil || proof == "" {
 					t.Fatal(proof, err)
 				}
@@ -192,9 +193,8 @@ func TestSimulatorLifecycleAndProxyPinFullAVDIdentity(t *testing.T) {
 	if _, _, _, err := p.proxyTransport(context.Background(), route); err == nil {
 		t.Fatal("proxy crossed AVDs")
 	}
-	receipt, err := p.Input(context.Background(), d, lifecycleCommand("terminate"))
-	if err != nil || receipt.Outcome != "rejected_before_effect" {
-		t.Fatal(receipt, err)
+	if _, err := p.pinLifecycleTransport(context.Background(), d); err == nil {
+		t.Fatal("platform operation could select another AVD")
 	}
 	if raw, _ := os.ReadFile(effects); len(raw) > 0 {
 		t.Fatal("another AVD mutated", string(raw))

@@ -13,6 +13,17 @@ import (
 type PlatformProvider struct {
 	Name, Tool string
 	Registry   *AgentRegistry
+	DialAgent  func(context.Context, contracts.Device, string) (*Agent, error)
+}
+
+func (p *PlatformProvider) openAgent(ctx context.Context, d contracts.Device, endpoint string) (*Agent, error) {
+	if p.DialAgent != nil {
+		return p.DialAgent(ctx, d, endpoint)
+	}
+	if err := p.verifyNativeEndpoint(ctx, d, endpoint); err != nil {
+		return nil, err
+	}
+	return NewAgent(endpoint)
 }
 
 func (p *PlatformProvider) Platform() string       { return p.Name }
@@ -126,9 +137,13 @@ func (p *PlatformProvider) ProbeControl(ctx context.Context, d contracts.Device)
 	}
 	var hello contracts.NativeHello
 	if err = agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &hello); err != nil {
+		var protocol *ProtocolError
+		if errors.As(err, &protocol) {
+			return errors.Join(ErrNativeControlIdentityChanged, err)
+		}
 		return err
 	}
-	if hello.ProtocolVersion != contracts.ProtocolVersion || hello.SchemaHash != contracts.SchemaHash || hello.SourceHash != contracts.NativeSourceHashes[d.Platform] || hello.Device.DeviceID != d.DeviceID || hello.Device.ProviderInstance != d.ProviderInstance || hello.Device.JournalInstanceID != d.JournalInstanceID || hello.Device.ControllerBinding != d.ControllerBinding || hello.Device.Epoch != d.Epoch {
+	if ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
 		return ErrNativeControlIdentityChanged
 	}
 	// Liveness is a matching response from this prepared connection. Reading
@@ -137,14 +152,17 @@ func (p *PlatformProvider) ProbeControl(ctx context.Context, d contracts.Device)
 	// own journal proof; a healthy hello never settles or releases an input.
 	return nil
 }
-func (p *PlatformProvider) Input(c context.Context, d contracts.Device, n contracts.NativeCommand) (contracts.Receipt, error) {
-	return p.Registry.Input(c, d, n)
+func (p *PlatformProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+	return p.Registry.Execute(ctx, d, command)
 }
-func (p *PlatformProvider) Fence(c context.Context, d contracts.Device, e string) (contracts.JournalProof, error) {
-	return p.Registry.Fence(c, d, e)
+func (p *PlatformProvider) SessionStatus(ctx context.Context, d contracts.Device) (contracts.NativeExecutionStatus, error) {
+	return p.Registry.SessionStatus(ctx, d)
 }
-func (p *PlatformProvider) Journal(c context.Context, d contracts.Device) (contracts.JournalProof, error) {
-	return p.Registry.Journal(c, d)
+func (p *PlatformProvider) StopSession(ctx context.Context, d contracts.Device) (contracts.NativeSessionStopResult, error) {
+	return p.Registry.StopSession(ctx, d)
+}
+func (p *PlatformProvider) OpenSession(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
+	return p.Registry.OpenSession(ctx, d)
 }
 func (p *PlatformProvider) Reset(context.Context, contracts.Device, ResetRequest) (string, error) {
 	return "", errors.New("RESET_GATE_NOT_VERIFIED")
@@ -153,7 +171,7 @@ func (p *PlatformProvider) Boot(ctx context.Context, d contracts.Device) (string
 	if p.Name != "android" {
 		return "", errors.New("BOOT_IDENTITY_GATE_NOT_VERIFIED")
 	}
-	id := DebugTarget(d)
+	id := d.DebugTarget
 	b, e := Run(ctx, Command{Tool: p.Tool, Args: []string{"-s", id, "shell", "cat", "/proc/sys/kernel/random/boot_id"}})
 	if e != nil {
 		return "", e
@@ -167,31 +185,37 @@ func (p *PlatformProvider) Boot(ctx context.Context, d contracts.Device) (string
 
 func (p *PlatformProvider) Reattach(ctx context.Context, d contracts.Device, preparation contracts.PreparationRecord) (contracts.Device, error) {
 	endpoint, _ := preparation.BindingProof["endpoint"].(string)
+	if p.Name == "ios" && d.Kind == "physical" {
+		var err error
+		endpoint, err = IOSControlEndpoint(ctx, p.Tool, d.DebugTarget)
+		if err != nil {
+			return d, err
+		}
+	}
 	if endpoint == "" {
 		return d, errors.New("NATIVE_BINDING_RECORD_REQUIRED")
 	}
-	if err := p.verifyNativeEndpoint(ctx, d, endpoint); err != nil {
-		return d, err
-	}
-	agent, e := NewAgent(endpoint)
+	agent, e := p.openAgent(ctx, d, endpoint)
 	if e != nil {
 		return d, e
 	}
+	retained := false
+	defer func() {
+		if !retained {
+			_ = agent.Close(context.Background())
+		}
+	}()
 	var hello contracts.NativeHello
 	if e = agent.Call(ctx, "hello", map[string]any{"deviceId": d.DeviceID}, &hello); e != nil {
 		return d, e
 	}
-	if hello.ProtocolVersion != contracts.ProtocolVersion || hello.SchemaHash != contracts.SchemaHash || hello.SourceHash != contracts.NativeSourceHashes[p.Name] || hello.Device.DeviceID != d.DeviceID || hello.Device.ProviderInstance != d.ProviderInstance || hello.Device.JournalInstanceID != d.JournalInstanceID || hello.Device.ControllerBinding != d.ControllerBinding {
+	if ValidateHello(hello, d) != nil || hello.Session.SessionID != d.SessionID {
 		return d, errors.New("EXISTING_NATIVE_INSTANCE_NOT_VERIFIED")
 	}
-	if p.Name == "ios" {
-		if err := VerifyIOSNativeRuntime(d, hello.Device); err != nil {
-			return d, err
-		}
-	}
-	if e = p.Registry.Bind(d, agent); e != nil {
+	if e = p.Registry.Replace(ctx, d, agent); e != nil {
 		return d, e
 	}
+	retained = true
 	d.Readiness["program"] = contracts.Readiness{Status: "ready", Basis: "same native instance over the platform debug carrier reattached without restarting Runner", CheckedAt: store.Now()}
 	return d, nil
 }

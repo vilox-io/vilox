@@ -60,7 +60,7 @@ class MaterialTests(unittest.TestCase):
                 info['workspace'] == 'optional' and (name.startswith('device.') or name == 'request.status'))})
         native_hash = 'b' * 64
         identity = {'version': version, 'sourceTreeSha256': source_hash,
-                    'protocolVersion': '1.0.0', 'schemaHash': schema_hash}
+                    'protocolVersion': json.loads((ROOT / 'contracts/generated/manifest.json').read_text())['protocolVersion'], 'schemaHash': schema_hash}
         cli = '''#!/usr/bin/env python3
 import json,sys
 identity = %s
@@ -72,7 +72,7 @@ for line in sys.stdin:
  result={'serverInfo':{'name':'controlled-fixture','version':identity['version']}} if request['method']=='initialize' else {'tools':[{'name':x} for x in %s]}
  print(json.dumps({'jsonrpc':'2.0','id':request['id'],'result':result}),flush=True)
 ''' % (repr(identity), repr(bootstrap_tools))
-        values = {'bin/vilox': cli.encode(), 'bin/viloxd': b'controlled fixture, never executed',
+        values = {'bin/vilox': cli.encode(), 'bin/vilox-engine': b'controlled fixture, never executed',
                   'node/bin/node': b'controlled fixture, never executed',
                   'worker/dist/runner.js': b'// controlled fixture',
                   'worker/dist/index.js': b'// controlled fixture',
@@ -90,7 +90,7 @@ for line in sys.stdin:
             archive.writestr('classes.dex', (native_hash + schema_hash).encode())
             archive.writestr('assets/schema.json', schema)
         (runtime / 'native/vilox-demo.apk').write_bytes(b'controlled fixture APK, never installed')
-        manifest = {'version': version, 'protocolVersion': '1.0.0', 'buildId': uuid.uuid4().hex, 'development': True,
+        manifest = {'version': version, 'protocolVersion': json.loads((ROOT / 'contracts/generated/manifest.json').read_text())['protocolVersion'], 'buildId': uuid.uuid4().hex, 'development': True,
                     'sourceTreeSha256': source_hash, 'sourceAfterSha256': source_hash,
                     'sourceStable': True, 'missing': [], 'nodeVersion': 'controlled-fixture',
                     'androidBuildProof': {'sourceHash': native_hash, 'schemaHash': schema_hash,
@@ -162,7 +162,7 @@ for line in sys.stdin:
         def corrupted(source, target, *args, **kwargs):
             result = original(source, target, *args, **kwargs)
             if Path(source) == plugin / 'runtime':
-                (Path(target) / 'bin/viloxd').write_bytes(b'corrupted copy')
+                (Path(target) / 'bin/vilox-engine').write_bytes(b'corrupted copy')
             return result
         with patch.object(prepare.shutil, 'copytree', corrupted):
             with self.assertRaisesRegex(SystemExit, 'hash/size mismatch'):

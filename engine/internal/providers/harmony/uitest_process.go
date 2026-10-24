@@ -84,8 +84,8 @@ type publicUiTestSession struct {
 	Token     string `json:"token"`
 }
 
-// Called only after the current source/controller hello has matched. A failed
-// observation may still retain these OS facts solely to close the failed source.
+// Measure OS-owned SDK resources independently from native hello. Failed
+// protocol qualification retains only closure facts, never control admission.
 // The SDK token is taken from the real daemon argv, not a guessed storage area.
 func (p *Provider) publicUiTestSource(ctx context.Context, r contracts.PreparationRecord) (publicUiTestSession, error) {
 	failure := errors.New("HARMONY_PUBLIC_UITEST_SOURCE_UNCONFIRMED")

@@ -122,8 +122,8 @@ func TestRecoveryCandidateInstallationKeepsTheOldInstanceAndPayload(t *testing.T
 			} else if active != old {
 				t.Fatal("refused/incomplete recovery changed active payload", active, err)
 			}
-			data, err := os.ReadFile(filepath.Join(filepath.Dir(old.Manifest), "bin/viloxd"))
-			if err != nil || string(data) != "bin/viloxdold-build" {
+			data, err := os.ReadFile(filepath.Join(filepath.Dir(old.Manifest), "bin/vilox-engine"))
+			if err != nil || string(data) != "bin/vilox-engineold-build" {
 				t.Fatal("recovery replaced the original immutable payload", err)
 			}
 		})

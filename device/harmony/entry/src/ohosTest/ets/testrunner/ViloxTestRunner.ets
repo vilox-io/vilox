@@ -1,8 +1,8 @@
 import { abilityDelegatorRegistry, TestRunner } from '@kit.TestKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import application from '@ohos.app.ability.application';
-import fs from '@ohos.file.fs';
 import util from '@ohos.util';
+import deviceInfo from '@ohos.deviceInfo';
 import { UiTestBackend } from '../../../main/ets/native/UiTestBackend';
 import { NativeUiTest } from '../../../main/ets/native/NativeUiTest';
 import { Bootstrap } from '../../../main/ets/native/Connection';
@@ -15,7 +15,7 @@ export default class ViloxTestRunner implements TestRunner {
       const args = abilityDelegatorRegistry.getArguments();
       // aa test preserves the complete "-s <name>" key in the argument map.
       const preparation = args.parameters['-s vilox_preparation'];
-      if (typeof preparation !== 'string' || !/^prepare_[a-zA-Z0-9]+$/.test(preparation)) { throw new Error('preparation identity required'); }
+      if (typeof preparation !== 'string' || !/^prepare_[a-f0-9]{32}$/.test(preparation)) { throw new Error('preparation identity required'); }
       if (args.parameters['-m'] !== 'entry_test' || args.parameters['-s vilox_action'] !== 'serve') { throw new Error('explicit test module and action required'); }
       const report = async (value: string): Promise<void> => {
         stage = value;
@@ -34,23 +34,26 @@ export default class ViloxTestRunner implements TestRunner {
       if (typeof value !== 'string' || value.length > 65536) { throw new Error('public bootstrap missing'); }
       const bytes = new util.Base64Helper().decodeSync(value);
       const config = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(bytes)) as Bootstrap;
-      const bootstrapPath = context.filesDir + '/vilox-bootstrap.json';
-      const file = fs.openSync(bootstrapPath, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
-      try { fs.writeSync(file.fd, JSON.stringify(config)); fs.fsyncSync(file.fd); } finally { fs.closeSync(file); }
+      if (config.preparationId !== preparation || config.listenHost !== '127.0.0.1' ||
+          !config.deviceId || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535 ||
+          !Array.isArray(config.allowedApps) || config.allowedApps.length === 0 ||
+          Object.keys(config).some((key: string) => !['deviceId','preparationId','listenHost','port','allowedApps'].includes(key))) {
+        throw new Error('native bootstrap invalid');
+      }
       await report('schema');
       const schema = await testContext.resourceManager.getRawFileContent('schema.json');
       // The chosen platform backend uses one official UiTest session.
-      // This process owns admission, local stop and durable input receipts.
+      // This process owns admission, local stop and the current SDK task.
       const native = await import('../../../main/ets/native/NativeServer');
       let driver: UiTestBackend;
-      if (config.harmonyUiTestBackend === 'public-api26') {
+      if (deviceInfo.sdkApiVersion >= 26) {
         // Loading the UiTest exporter can start a native daemon. The extension
         // branch must never load this module and acquire a second controller.
         const direct = await import('../../../main/ets/native/DirectUiTest');
-        driver = new direct.DirectUiTest(context.cacheDir, config.controllerBinding);
-      } else if (config.harmonyUiTestBackend === 'extension') {
-        driver = new NativeUiTest(config.controllerBinding);
-      } else { throw new Error('explicit UiTest platform backend required'); }
+        driver = new direct.DirectUiTest(context.cacheDir, config.preparationId);
+      } else {
+        driver = new NativeUiTest(config.preparationId);
+      }
       const server = new native.NativeServer(config, context.filesDir, util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(schema), driver);
       await report('listen');
       await server.start();

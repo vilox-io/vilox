@@ -47,7 +47,7 @@ func TestInventoryBusyDeviceDoesNotBlockOtherFacts(t *testing.T) {
 		t.Fatal("busy device facts or owner changed", unchanged, err)
 	}
 	current, err := a.Device(ctx, neighbor.DeviceID)
-	if err != nil || current.Presence.Status != "absent" || current.Control.Status != "ready" || current.Fenced {
+	if err != nil || current.Presence.Status != "absent" || current.Control.Status != "connected" || current.Fenced {
 		t.Fatal("other inventory facts were not published independently", current, err)
 	}
 	for _, scope := range []string{"w", "other"} {

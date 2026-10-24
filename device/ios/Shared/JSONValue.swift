@@ -1,5 +1,5 @@
 import Foundation
-indirect enum JSONValue: Codable {
+indirect enum JSONValue: Codable, Equatable {
     case string(String), number(Double), bool(Bool), object([String: JSONValue]), array([JSONValue]), null
     init(from decoder: Decoder) throws { let c=try decoder.singleValueContainer();if c.decodeNil(){self = .null}else if let b=try? c.decode(Bool.self){self = .bool(b)}else if let s=try? c.decode(String.self){self = .string(s)}else if let n=try? c.decode(Double.self){self = .number(n)}else if let a=try? c.decode([JSONValue].self){self = .array(a)}else{self = .object(try c.decode([String: JSONValue].self))} }
     func encode(to encoder: Encoder) throws {var c=encoder.singleValueContainer();switch self{case .string(let x):try c.encode(x);case .number(let x):try c.encode(x);case .bool(let x):try c.encode(x);case .object(let x):try c.encode(x);case .array(let x):try c.encode(x);case .null:try c.encodeNil()} }
@@ -26,6 +26,9 @@ final class SchemaValidator {
         if let ref = schema["$ref"] as? String {
             guard let target = defs[String(ref.split(separator: "/").last!)] as? [String: Any] else { throw ViloxError.invalid("schema reference") }
             try node(target,value,depth+1);return
+        }
+        if let constant = schema["const"] as? NSObject, !constant.isEqual(value) {
+            throw ViloxError.invalid("constant")
         }
         if let variants = schema["oneOf"] as? [[String: Any]] {
             var matches = 0
@@ -55,6 +58,7 @@ final class SchemaValidator {
             if let min = schema["minLength"] as? Int, text.unicodeScalars.count < min { throw ViloxError.invalid("length") }
             if let max = schema["maxLength"] as? Int, text.unicodeScalars.count > max { throw ViloxError.invalid("length") }
             if let allowed = schema["enum"] as? [String], !allowed.contains(text) { throw ViloxError.invalid("enum") }
+            if let pattern = schema["pattern"] as? String, text.range(of: pattern, options: .regularExpression) == nil { throw ViloxError.invalid("pattern") }
         case "boolean":
             guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { throw ViloxError.invalid("boolean") }
         case "integer", "number":

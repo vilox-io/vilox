@@ -32,7 +32,7 @@ func TestDerivedCaptureReadDoesNotGrantFreshInputAuthority(t *testing.T) {
 	}
 	for _, mutate := range []func(*contracts.Observation){
 		func(o *contracts.Observation) { o.StudioInstanceID = "another-engine" },
-		func(o *contracts.Observation) { o.ProviderInstance = "another-provider" },
+		func(o *contracts.Observation) { o.SessionID = "another-provider" },
 		func(o *contracts.Observation) { o.InputStateHash = "another-input-state" },
 		func(o *contracts.Observation) { o.StudioMonotonicStart = "-1" },
 		func(o *contracts.Observation) { o.StudioMonotonicEnd = "not-a-time" },

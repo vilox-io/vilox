@@ -2,7 +2,6 @@ package dev.vilox.mobile
 
 import android.app.UiAutomation
 import android.content.ContextWrapper
-import android.database.sqlite.SQLiteDatabase
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import java.io.File
@@ -19,7 +18,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
-import org.robolectric.annotation.SQLiteMode
 import org.robolectric.shadows.ShadowAccessibilityNodeInfo
 import org.robolectric.shadows.ShadowInstrumentation
 import org.robolectric.shadows.ShadowUiAutomation
@@ -27,11 +25,10 @@ import org.robolectric.shadows.ShadowUiAutomation
 /** Real traversal/ownership code, with controlled platform handles and failures. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [24, 32, 35], shadows = [NativeTemporaryNodesTest.Node::class, NativeTemporaryNodesTest.Automation::class])
-@SQLiteMode(SQLiteMode.Mode.NATIVE)
 @Suppress("DEPRECATION")
 class NativeTemporaryNodesTest {
     private lateinit var directory: File
-    private lateinit var journal: Journal
+    private lateinit var session: ExecutionSession
     private lateinit var capture: NativeCapture
 
     @Before fun open() {
@@ -40,13 +37,12 @@ class NativeTemporaryNodesTest {
         val context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             override fun getFilesDir() = directory
         }
-        journal = Journal(context, "controller", "device") { "68b95eb4-f1ed-4f5a-93ea-bd340e15e0d5" }
-        capture = NativeCapture(ShadowInstrumentation.getInstrumentation().uiAutomation, journal)
+        session = ExecutionSession("device")
+        capture = NativeCapture(ShadowInstrumentation.getInstrumentation().uiAutomation, session)
     }
 
     @After fun close() {
-        Journal::class.java.getDeclaredField("db").apply { isAccessible = true }
-            .let { (it.get(journal) as SQLiteDatabase).close() }
+        capture.close()
         directory.deleteRecursively()
         Node.children.clear(); Node.failedText = null; Automation.root = null
     }

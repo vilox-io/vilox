@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, requestReference, StudioError, type StudioRequestReference } from "../bridge";
-import type { APIResponse, AppInventory, AppOperation, Device } from "../generated/protocol";
+import type { APIResponse, AppInventory, AppOperation, DeviceOperation, Device } from "../generated/protocol";
 import { Modal } from "../components/ui";
 
 type Action = AppOperation["action"];
@@ -142,8 +142,8 @@ export function createAppManagement(context: () => Context, notify: (view: AppMa
         if (!saved.operationId) throw new Error(`${result.error.code}: ${result.error.message}；原请求未返回可核查的 App 操作身份。`);
         persist(saved); update({ locator: saved });
       }
-      const value = await invoke<AppOperation>("device.app.operation", "", { operationId: saved.operationId });
-      if (current()) adopt(value, saved);
+      const value = await invoke<DeviceOperation>("device.operation.get", "", { operationId: saved.operationId });
+      if (current()) adopt(value.result as AppOperation, saved);
     } catch (error) { if (current()) update({ error: message(error) }); }
     finally { if (current()) update({ busy: false }); }
   }

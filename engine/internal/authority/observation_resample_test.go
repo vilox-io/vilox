@@ -19,7 +19,14 @@ func nativeReadError(t *testing.T, code string) error {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
+		status := http.StatusInternalServerError
+		if code == "NATIVE_OBSERVATION_BUSY" || code == "NATIVE_OBSERVATION_CAPTURE_CHANGED" || code == "NATIVE_OBSERVATION_SESSION_CHANGED" || code == "NATIVE_OBSERVATION_SESSION_STOPPING" {
+			status = http.StatusConflict
+		}
+		if code == "NATIVE_OBSERVATION_REQUEST_INVALID" {
+			status = http.StatusBadRequest
+		}
+		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(contracts.NativeReadError{Method: "observe", Code: code})
 	}))
 	defer server.Close()
@@ -54,9 +61,9 @@ func (p *changingCaptureProvider) Observe(ctx context.Context, d contracts.Devic
 	return o, err
 }
 
-func (p *changingCaptureProvider) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *changingCaptureProvider) Execute(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	p.inputs++
-	return p.Provider.Input(ctx, d, c)
+	return p.Provider.Execute(ctx, d, c)
 }
 
 func invalidatedCaptures(t *testing.T, a *Authority) []contracts.Event {
@@ -137,7 +144,7 @@ func TestChangingCaptureIsBoundedAndNeverPublishesPartialEvidence(t *testing.T) 
 }
 
 func TestCaptureResamplingDoesNotHideFailuresCancellationOrInputChanges(t *testing.T) {
-	for _, code := range []string{"NATIVE_OBSERVATION_CAPTURE_FAILED", "NATIVE_OBSERVATION_TRANSPORT_FAILED", "NATIVE_OBSERVATION_BINDING_FAILED", "NATIVE_OBSERVATION_EPOCH_UNAVAILABLE", "untyped-changed"} {
+	for _, code := range []string{"NATIVE_OBSERVATION_CAPTURE_FAILED", "NATIVE_OBSERVATION_TRANSPORT_FAILED", "NATIVE_OBSERVATION_BINDING_FAILED", "NATIVE_OBSERVATION_SESSION_CHANGED", "untyped-changed"} {
 		t.Run(code, func(t *testing.T) {
 			a, base, hold := setup(t)
 			failure := errors.New("NATIVE_OBSERVATION_CAPTURE_CHANGED")
@@ -147,7 +154,7 @@ func TestCaptureResamplingDoesNotHideFailuresCancellationOrInputChanges(t *testi
 			p := &changingCaptureProvider{Provider: base, read: func(int) error { return failure }}
 			a.providers[base.Platform()] = p
 			_, err := a.Observe(context.Background(), "w", hold.HoldID)
-			if !errors.Is(err, failure) || p.calls != 1 || p.inputs != 0 || len(invalidatedCaptures(t, a)) != 0 {
+			if (code != "NATIVE_OBSERVATION_TRANSPORT_FAILED" && !errors.Is(err, failure) || code == "NATIVE_OBSERVATION_TRANSPORT_FAILED" && ObservationFailureCode(err) != "OBSERVATION_CONNECTION_INTERRUPTED") || p.calls != 1 || p.inputs != 0 || len(invalidatedCaptures(t, a)) != 0 {
 				t.Fatal("unproven capture change was retried", err, p.calls, p.inputs)
 			}
 		})

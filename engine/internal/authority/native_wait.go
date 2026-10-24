@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -143,7 +144,7 @@ func (s *nativeScope) candidateState(ctx context.Context, received time.Time) (s
 		// A matching candidate proves this connection is live, without
 		// granting input admission or publishing a capture. Refresh only
 		// near the existing monitor boundary, not on every readiness poll.
-		if (current.Control.Status != "ready" || !factRefreshAt(current.Control.CheckedAt, received).After(received)) &&
+		if (current.Control.Status != "connected" || !factRefreshAt(current.Control.CheckedAt, received).After(received)) &&
 			confirmControl(&current, s.device, received.Format(time.RFC3339Nano), "validated candidate returned on the pinned native connection") {
 			if err = s.authority.saveDeviceFacts(ctx, current, &revision, "device.control_changed"); err != nil {
 				return state, err
@@ -175,12 +176,18 @@ func (s *nativeScope) candidateRead(ctx context.Context) (contracts.Observation,
 	if provider == nil {
 		return contracts.Observation{}, errors.New("PROVIDER_UNAVAILABLE")
 	}
-	candidate, err := provider.ObserveCandidate(ctx, s.device)
+	candidate, err := readConnected(ctx, s.authority, s.workspace, s.device, provider.ObserveCandidate)
 	received := time.Now()
 	if err != nil {
+		if ObservationFailureCode(err) == "OBSERVATION_CONNECTION_INTERRUPTED" {
+			return contracts.Observation{}, err
+		}
 		code := "OBSERVATION_NATIVE_CAPTURE_FAILED"
-		if providers.NativeReadFailureCode(err) == "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
+		nativeCode := providers.NativeReadFailureCode(err)
+		if nativeCode == "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
 			code = "OBSERVATION_CAPTURE_CHANGED"
+		} else {
+			slog.WarnContext(ctx, "Native observation read failed", "deviceId", s.device.DeviceID, "method", "candidate", "nativeCode", nativeCode, "error", err, "cause", errors.Unwrap(err))
 		}
 		return contracts.Observation{}, &observationError{code, err}
 	}
@@ -198,7 +205,7 @@ func (s *nativeScope) candidateRead(ctx context.Context) (contracts.Observation,
 		return contracts.Observation{}, errors.New("ACTIONABILITY_INPUT_CHANGED")
 	}
 	complete := candidate.TreeComplete
-	projected := contracts.Observation{DeviceID: s.device.DeviceID, Epoch: candidate.Epoch, ProviderInstance: candidate.ProviderInstance,
+	projected := contracts.Observation{DeviceID: s.device.DeviceID, Epoch: s.device.Epoch, SessionID: candidate.SessionID,
 		AppContext: candidate.AppContext, Viewport: candidate.Viewport, Tree: candidate.Tree, TreeStructure: candidate.TreeStructure,
 		TreeComplete: &complete, KeyboardVisible: candidate.KeyboardVisible, CaptureSeq: candidate.CaptureSeq,
 		StudioInstanceID: s.authority.studioInstance, AfterSettled: true, InputStateHash: observedInputHash(s.hold.OwnerID, s.device.DeviceID, after), Origin: observationOrigin(s.device, s.hold.HoldID)}

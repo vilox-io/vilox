@@ -22,14 +22,15 @@ export function abilityLaunchCommand(app: string, ability: string, parameters?: 
   return command;
 }
 
-export function abilityLaunchCompletion(result?: abilityDelegatorRegistry.ShellCmdResult): string {
+export function abilityCommandCompletion(result: abilityDelegatorRegistry.ShellCmdResult | undefined, operation: string): string {
   // The official shell executor returns pclose's wait status; -1 is also the
   // explicit timeout result and does not prove its command process has exited.
   if (!result || !Number.isInteger(result.exitCode) || result.exitCode < 0 || result.exitCode > 65535 || (result.exitCode & 127) !== 0 || typeof result.stdResult !== 'string') { return 'unconfirmed'; }
   if (result.exitCode !== 0) { return 'failed'; }
   // Exact official aa completion messages, not arbitrary substring matches.
   const lines = result.stdResult.split(/\r?\n/).filter((line: string) => line !== '');
-  if (lines.length === 1 && lines[0] === 'start ability successfully.') { return 'started'; }
-  if (lines.length > 0 && lines[0] === 'error: failed to start ability.') { return 'failed'; }
+  const success = operation === 'launch' ? 'start ability successfully.' : 'force stop process successfully.';
+  if (lines.length === 1 && lines[0] === success) { return 'completed'; }
+  if (operation === 'launch' && lines.length > 0 && lines[0] === 'error: failed to start ability.') { return 'failed'; }
   return 'unconfirmed';
 }

@@ -142,7 +142,7 @@ func (a *Authority) publishInventory(ctx context.Context, result discoveryResult
 		if device.Capabilities == nil {
 			device.Capabilities = map[string]contracts.Capability{}
 		}
-		device.Control = contracts.DeviceControl{Status: "unprepared", Basis: "native executor has not been prepared", CheckedAt: store.Now()}
+		device.Control = contracts.DeviceControl{Status: "needs_attention", Basis: "native executor has not been prepared", CheckedAt: store.Now()}
 		err = a.saveDeviceFacts(ctx, device, nil, "device.presence_changed")
 		lock.Unlock()
 		publishErr = errors.Join(publishErr, err)
@@ -203,7 +203,7 @@ func (a *Authority) updateInventoryDevice(ctx context.Context, id string, found 
 		if d.Kind != "" && d.Kind != "unknown" {
 			if current.Kind != "" && current.Kind != "unknown" && current.Kind != d.Kind {
 				current.Fenced = true
-				current.Control.Status = "unknown"
+				current.Control.Status = "needs_attention"
 				current.Control.Basis = "runtime kind changed; explicit preparation required"
 				current.Presence.Status = "unknown"
 				current.Presence.Basis = "conflicting runtime kind for the same stable identity"

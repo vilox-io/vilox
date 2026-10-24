@@ -23,7 +23,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.app.launch` | `vilox device app launch` | `vilox_device_app_launch` | device | optional | `device.manage` |
 | `device.app.list` | `vilox device app list` | `vilox_device_app_list` | view | optional | `view` |
 | `device.app.open-url` | `vilox device app open-url` | `vilox_device_app_open_url` | device | optional | `device.manage` |
-| `device.app.operation` | `vilox device app operation` | `vilox_device_app_operation` | view | optional | `view` |
 | `device.app.reconcile` | `vilox device app reconcile` | `vilox_device_app_reconcile` | device | optional | `device.manage` |
 | `device.app.recovery.execute` | `vilox device app recovery execute` | — | — | optional | `device.manage` |
 | `device.app.recovery.plan` | `vilox device app recovery plan` | `vilox_device_app_recovery_plan` | view | optional | `view` |
@@ -34,22 +33,17 @@ Source: `contracts/schema.json`. MCP names identify canonical tools; the declare
 | `device.connectWireless` | `vilox device connect-wireless` | — | — | required | `control.manual` |
 | `device.diagnostics` | `vilox device diagnostics` | `vilox_device_diagnostics` | view | optional | `view` |
 | `device.list` | `vilox device list` | `vilox_device_list` | view | optional | `view` |
+| `device.operation.get` | `vilox device operation get` | `vilox_device_operation_get` | view | optional | `view` |
 | `device.preparations` | `vilox device preparations` | `vilox_device_preparations` | view | required | `view` |
 | `device.prepare` | `vilox device prepare` | `vilox_device_prepare` | device | required | `control.manual` |
 | `device.readiness` | `vilox device readiness` | `vilox_device_readiness` | view | optional | `view` |
 | `device.reattach` | `vilox device reattach` | `vilox_device_reattach` | device | required | `control.manual` |
+| `device.resetExecution` | `vilox device reset-execution` | `vilox_device_reset_execution` | device | required | `control.manual` |
 | `engine.shutdownStatus` | — | `vilox_engine_shutdown_status` | view | optional | `view` |
 | `engine.status` | — | `vilox_engine_status` | view | optional | `view` |
 | `engine.stop` | — | — | — | optional | `engine.manage` |
 | `evidence.read` | `vilox evidence read` | `vilox_evidence_read` | view | required | `view` |
 | `explore.start` | `vilox explore start` | `vilox_explore_start` | run | required | `run` |
-| `input.attest` | `vilox input attest` | — | — | required | `control.manual` |
-| `input.cancelRuntimeRecoveryPlan` | `vilox input cancel-runtime-recovery-plan` | — | — | required | `control.manual` |
-| `input.planRuntimeRecovery` | `vilox input plan-runtime-recovery` | `vilox_input_plan_runtime_recovery` | device | required | `control.manual` |
-| `input.reconcile` | `vilox input reconcile` | `vilox_input_reconcile` | device | required | `control.manual` |
-| `input.recoverBoot` | `vilox input recover-boot` | — | — | required | `control.manual` |
-| `input.recoverRuntime` | `vilox input recover-runtime` | — | — | required | `control.manual` |
-| `input.status` | `vilox input status` | `vilox_input_status` | view | required | `view` |
 | `manual.action` | `vilox manual action` | `vilox_manual_action` | device | required | `control.manual` |
 | `manual.close` | `vilox manual close` | `vilox_manual_close` | device | required | `control.manual` |
 | `manual.collect` | `vilox manual collect` | `vilox_manual_collect` | device | required | `control.manual` |

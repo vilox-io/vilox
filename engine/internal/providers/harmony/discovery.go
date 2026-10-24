@@ -108,12 +108,6 @@ func (p *Provider) verifyPreparationIdentity(ctx context.Context, r contracts.Pr
 	if err != nil || observed != expected {
 		return errors.New("HARMONY_DEBUG_CARRIER_IDENTITY_CHANGED")
 	}
-	if expectedBoot := providers.BindingString(r, "harmonyBootIdentity"); expectedBoot != "" {
-		boot, err := p.Boot(ctx, r.BaseDevice)
-		if err != nil || boot != expectedBoot {
-			return errors.New("HARMONY_PREPARATION_BOOT_CHANGED_OR_UNCONFIRMED")
-		}
-	}
 	return nil
 }
 

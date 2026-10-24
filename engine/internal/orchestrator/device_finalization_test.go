@@ -43,10 +43,10 @@ func (b *completionBarrier) wait(ctx context.Context) error {
 
 type completionProvider struct {
 	providers.Provider
-	device                 string
-	fence, journal, attach atomic.Pointer[completionBarrier]
-	fences, journals       atomic.Int32
-	reattaches             atomic.Int32
+	device             string
+	stop, open, attach atomic.Pointer[completionBarrier]
+	stops, opens       atomic.Int32
+	reattaches         atomic.Int32
 }
 
 // The isolated provider has no separate connection transport. Its reattach
@@ -56,23 +56,23 @@ func (p *completionProvider) Reattach(ctx context.Context, d contracts.Device, _
 	return d, p.attach.Load().wait(ctx)
 }
 
-func (p *completionProvider) Fence(ctx context.Context, d contracts.Device, epoch string) (contracts.JournalProof, error) {
-	p.fences.Add(1)
+func (p *completionProvider) StopSession(ctx context.Context, d contracts.Device) (contracts.NativeSessionStopResult, error) {
+	p.stops.Add(1)
 	if p.device == "" || p.device == d.DeviceID {
-		if err := p.fence.Load().wait(ctx); err != nil {
-			return contracts.JournalProof{}, err
+		if err := p.stop.Load().wait(ctx); err != nil {
+			return contracts.NativeSessionStopResult{}, err
 		}
 	}
-	return p.Provider.Fence(ctx, d, epoch)
+	return p.Provider.StopSession(ctx, d)
 }
-func (p *completionProvider) Journal(ctx context.Context, d contracts.Device) (contracts.JournalProof, error) {
-	p.journals.Add(1)
+func (p *completionProvider) OpenSession(ctx context.Context, d contracts.Device) (contracts.NativeHello, error) {
+	p.opens.Add(1)
 	if p.device == "" || p.device == d.DeviceID {
-		if err := p.journal.Load().wait(ctx); err != nil {
-			return contracts.JournalProof{}, err
+		if err := p.open.Load().wait(ctx); err != nil {
+			return contracts.NativeHello{}, err
 		}
 	}
-	return p.Provider.Journal(ctx, d)
+	return p.Provider.OpenSession(ctx, d)
 }
 
 func completionSignal(t *testing.T, signal <-chan struct{}) {
@@ -174,7 +174,7 @@ func completionReleased(t *testing.T, o *Orchestrator, hold contracts.Hold, reso
 	}
 }
 
-func TestDeviceFinalizationWaitsForActualStopFenceBeforeRelease(t *testing.T) {
+func TestDeviceFinalizationWaitsForActualStopBeforeOpeningAndRelease(t *testing.T) {
 	var provider *completionProvider
 	o, _, _, _, _ := shutdownProviderFixture(t, func(p *testdevice.Provider) providers.Provider {
 		provider = &completionProvider{Provider: p}
@@ -183,7 +183,7 @@ func TestDeviceFinalizationWaitsForActualStopFenceBeforeRelease(t *testing.T) {
 	run, holds := completionRun(t, o, "fake-device")
 	hold := holds["fake-device"]
 	barrier := newCompletionBarrier(t)
-	provider.fence.Store(barrier)
+	provider.stop.Store(barrier)
 	stopped := make(chan error, 1)
 	go func() { stopped <- o.stopOwnedRunHold(context.Background(), "w", hold) }()
 	completionSignal(t, barrier.entered)
@@ -200,8 +200,8 @@ func TestDeviceFinalizationWaitsForActualStopFenceBeforeRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	completionReleased(t, o, hold, <-closed)
-	if provider.fences.Load() != 1 {
-		t.Fatal("cleanup issued a second stop instead of waiting", provider.fences.Load())
+	if provider.opens.Load() != 1 || provider.stops.Load() != 2 {
+		t.Fatal("cleanup did not join stop and open exactly one replacement session", provider.stops.Load(), provider.opens.Load())
 	}
 	completionGatesEmpty(t, o)
 }
@@ -219,7 +219,7 @@ func TestDeviceFinalizationReleasesBeforeRejectingQueuedOldStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	barrier := newCompletionBarrier(t)
-	provider.journal.Store(barrier)
+	provider.open.Store(barrier)
 	closed := make(chan []contracts.ResourceClosure, 1)
 	go func() { closed <- o.closeRunDevices(ctx, run, holds) }()
 	completionSignal(t, barrier.entered)
@@ -235,12 +235,12 @@ func TestDeviceFinalizationReleasesBeforeRejectingQueuedOldStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := o.Authority.Device(ctx, hold.DeviceID)
-	fences, journals := provider.fences.Load(), provider.journals.Load()
+	stops, opens := provider.stops.Load(), provider.opens.Load()
 	if err := o.stopOwnedRunHold(ctx, "w", hold); err == nil {
 		t.Fatal("retired gate granted access to a replacement owner")
 	}
 	after, _ := o.Authority.Device(ctx, hold.DeviceID)
-	if !reflect.DeepEqual(before, after) || provider.fences.Load() != fences || provider.journals.Load() != journals {
+	if !reflect.DeepEqual(before, after) || provider.stops.Load() != stops || provider.opens.Load() != opens {
 		t.Fatal("late original hold changed or queried the replacement owner")
 	}
 	completionGatesEmpty(t, o)
@@ -286,7 +286,7 @@ func TestDeviceFinalizationConcurrentCancellationDrainsAndRetiresGates(t *testin
 	})
 	run, holds := completionRun(t, o, "fake-device")
 	barrier := newCompletionBarrier(t)
-	provider.fence.Store(barrier)
+	provider.stop.Store(barrier)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var group sync.WaitGroup
@@ -338,7 +338,7 @@ func TestDeviceFinalizationBlockedNativeStopDoesNotBlockAnotherDevice(t *testing
 	})
 	run, holds := completionRun(t, o, "fake-device", "another-device")
 	barrier := newCompletionBarrier(t)
-	provider.fence.Store(barrier)
+	provider.stop.Store(barrier)
 	stopped := make(chan error, 1)
 	go func() { stopped <- o.stopOwnedRunHold(context.Background(), "w", holds["fake-device"]) }()
 	completionSignal(t, barrier.entered)
@@ -359,183 +359,5 @@ func TestDeviceFinalizationBlockedNativeStopDoesNotBlockAnotherDevice(t *testing
 	}
 	resources := o.closeRunDevices(context.Background(), run, holds)
 	completionReleased(t, o, holds["fake-device"], resources)
-	completionGatesEmpty(t, o)
-}
-
-func TestRunDeviceReconciliationRetiresExecutionBeforeQueuedCleanup(t *testing.T) {
-	var provider *completionProvider
-	o, _, _, _, _ := shutdownProviderFixture(t, func(p *testdevice.Provider) providers.Provider {
-		provider = &completionProvider{Provider: p}
-		return provider
-	})
-	ctx := context.Background()
-	run, holds := completionRunSource(t, o, false, "fake-device")
-	hold := holds["fake-device"]
-	d, err := o.Authority.Device(ctx, hold.DeviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	execution, finishExecution, err := o.deviceExecutionContext(ctx, run, hold.DeviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer finishExecution()
-	retire := newCompletionBarrier(t)
-	retired := make(chan error, 1)
-	closed := make(chan []contracts.ResourceClosure, 1)
-	go func() {
-		<-execution.Done()
-		if err := retire.wait(ctx); err != nil {
-			retired <- err
-			return
-		}
-		// This is the production ordering: a returned device execution retires
-		// its source before entering final cleanup's device completion gate.
-		err := o.retireDeviceExecution(ctx, "w", hold)
-		retired <- err
-		closed <- o.closeRunDevices(ctx, run, holds)
-	}()
-	attach := newCompletionBarrier(t)
-	provider.attach.Store(attach)
-	reconciled := make(chan error, 1)
-	go func() { reconciled <- o.ReconcileRunDevice(ctx, "w", d, hold) }()
-	completionSignal(t, retire.entered)
-	completionSignal(t, attach.entered)
-	retire.open()
-	if err = <-retired; err != nil {
-		t.Fatal(err)
-	}
-	completionUsers(t, o, run, hold.DeviceID, 2)
-	select {
-	case resources := <-closed:
-		t.Fatal("cleanup released the owner during its explicit reattach", resources)
-	default:
-	}
-	attach.open()
-	if err = <-reconciled; err != nil {
-		t.Fatal(err)
-	}
-	completionReleased(t, o, hold, <-closed)
-	if provider.fences.Load() != 1 || provider.reattaches.Load() != 1 {
-		t.Fatal("recovery repeated its stop or connection reattach", provider.fences.Load(), provider.reattaches.Load())
-	}
-	completionGatesEmpty(t, o)
-}
-
-func TestRunDeviceReconciliationRejectsAlreadyFinalizedOriginalOwner(t *testing.T) {
-	var provider *completionProvider
-	o, _, _, _, _ := shutdownProviderFixture(t, func(p *testdevice.Provider) providers.Provider {
-		provider = &completionProvider{Provider: p}
-		return provider
-	})
-	ctx := context.Background()
-	run, holds := completionRun(t, o, "fake-device")
-	hold := holds["fake-device"]
-	d, err := o.Authority.Device(ctx, hold.DeviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = o.stopOwnedRunHold(ctx, "w", hold); err != nil {
-		t.Fatal(err)
-	}
-	barrier := newCompletionBarrier(t)
-	provider.journal.Store(barrier)
-	closed := make(chan []contracts.ResourceClosure, 1)
-	go func() { closed <- o.closeRunDevices(ctx, run, holds) }()
-	completionSignal(t, barrier.entered)
-	reconciled := make(chan error, 1)
-	go func() { reconciled <- o.ReconcileRunDevice(ctx, "w", d, hold) }()
-	completionUsers(t, o, run, hold.DeviceID, 2)
-	barrier.open()
-	completionReleased(t, o, hold, <-closed)
-	var failure *RunDeviceReconcileError
-	if err = <-reconciled; !errors.As(err, &failure) || failure.Stage != RunDeviceReattach {
-		t.Fatal("late recovery did not reject its released original owner", err)
-	}
-	if _, err = o.Authority.Acquire(ctx, "w", hold.DeviceID, "replacement", "manual"); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := o.Authority.Device(ctx, hold.DeviceID)
-	fences, journals := provider.fences.Load(), provider.journals.Load()
-	if err = o.ReconcileRunDevice(ctx, "w", d, hold); !errors.As(err, &failure) || failure.Stage != RunDeviceReattach {
-		t.Fatal("late recovery adopted a replacement", err)
-	}
-	after, _ := o.Authority.Device(ctx, hold.DeviceID)
-	if !reflect.DeepEqual(before, after) || provider.fences.Load() != fences || provider.journals.Load() != journals || provider.reattaches.Load() != 0 {
-		t.Fatal("released recovery touched a new owner")
-	}
-	completionGatesEmpty(t, o)
-}
-
-func TestRunDeviceReconciliationCanceledWaitDoesNotTouchNativeOwner(t *testing.T) {
-	var provider *completionProvider
-	o, _, _, _, _ := shutdownProviderFixture(t, func(p *testdevice.Provider) providers.Provider {
-		provider = &completionProvider{Provider: p}
-		return provider
-	})
-	run, holds := completionRun(t, o, "fake-device")
-	hold := holds["fake-device"]
-	d, err := o.Authority.Device(context.Background(), hold.DeviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	leave, err := o.enterDeviceFinalization(context.Background(), "w", run.RunID, hold.DeviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer leave()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() { done <- o.ReconcileRunDevice(ctx, "w", d, hold) }()
-	completionUsers(t, o, run, hold.DeviceID, 2)
-	cancel()
-	var failure *RunDeviceReconcileError
-	if err = <-done; !errors.Is(err, context.Canceled) || !errors.As(err, &failure) || failure.Stage != RunDeviceReattach {
-		t.Fatal("cancelled wait did not retain its failed stage", err)
-	}
-	after, _ := o.Authority.Device(context.Background(), hold.DeviceID)
-	if !reflect.DeepEqual(d, after) || provider.fences.Load() != 0 || provider.journals.Load() != 0 || provider.reattaches.Load() != 0 {
-		t.Fatal("cancelled recovery claimed or touched its native owner")
-	}
-	leave()
-	completionGatesEmpty(t, o)
-}
-
-func TestRunDeviceReconciliationDoesNotRefreshCapturedNativeBinding(t *testing.T) {
-	var provider *completionProvider
-	o, _, _, _, _ := shutdownProviderFixture(t, func(p *testdevice.Provider) providers.Provider {
-		provider = &completionProvider{Provider: p}
-		return provider
-	})
-	ctx := context.Background()
-	run, holds := completionRun(t, o, "fake-device")
-	hold := holds["fake-device"]
-	original, err := o.Authority.Device(ctx, hold.DeviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	leave, err := o.enterDeviceFinalization(ctx, "w", run.RunID, hold.DeviceID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer leave()
-	done := make(chan error, 1)
-	go func() { done <- o.ReconcileRunDevice(ctx, "w", original, hold) }()
-	completionUsers(t, o, run, hold.DeviceID, 2)
-	changed := original
-	changed.ControllerBinding = "different-native-binding"
-	if err = o.Store.Put(ctx, "device", changed.DeviceID, "", changed); err != nil {
-		t.Fatal(err)
-	}
-	leave()
-	var failure *RunDeviceReconcileError
-	if err = <-done; !errors.As(err, &failure) || failure.Stage != RunDeviceReattach {
-		t.Fatal("recovery adopted the current binding instead of its captured identity", err)
-	}
-	after, _ := o.Authority.Device(ctx, hold.DeviceID)
-	if !reflect.DeepEqual(changed, after) || provider.reattaches.Load() != 0 || provider.journals.Load() != 0 || provider.fences.Load() != 0 {
-		t.Fatal("late original identity reached the replacement native binding")
-	}
 	completionGatesEmpty(t, o)
 }

@@ -166,22 +166,22 @@ std::string Exchange(int port, const std::string &controller, const std::string 
 }
 void ExpectResponse(const std::string &response, const std::string &controller, bool ok) {
     const std::string expected = ok ? "{\"sourceHash\":\"" + std::string(64, 'a') +
-        "\",\"controllerBinding\":\"" + controller + "\",\"pid\":" + std::to_string(getpid()) + "}" : "{}";
+        "\",\"preparationId\":\"" + controller + "\",\"pid\":" + std::to_string(getpid()) + "}" : "{}";
     Require(response.find(ok ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 503 Unavailable\r\n") == 0);
     const size_t split = response.find("\r\n\r\n"); Require(split != std::string::npos);
     Require(response.substr(split + 4) == expected);
     Require(response.find("Content-Length: " + std::to_string(expected.size()) + "\r\n") != std::string::npos);
 }
 void ArgumentsAndSDK() {
-    std::string controller(32, 'b'), number = std::to_string(FreePort());
+    std::string controller = std::string("prepare_") + std::string(32, 'b'), number = std::to_string(FreePort());
     const auto unchanged = functions;
-    const std::string oldBinding = binding;
-    for (const std::string stage : {"argc", "argv", "binding", "port"}) {
+    const std::string oldBinding = preparationId;
+    for (const std::string stage : {"argc", "argv", "preparationId", "port"}) {
         Reset(); char *arguments[]{controller.data(), number.data()};
         RetCode result;
         if (stage == "argc") result = UiTestExtension_OnInit(Port(), 0, nullptr);
         else if (stage == "argv") result = UiTestExtension_OnInit(Port(), 2, nullptr);
-        else if (stage == "binding") { arguments[0] = nullptr; result = UiTestExtension_OnInit(Port(), 2, arguments); }
+        else if (stage == "preparationId") { arguments[0] = nullptr; result = UiTestExtension_OnInit(Port(), 2, arguments); }
         else { arguments[1] = nullptr; result = UiTestExtension_OnInit(Port(), 2, arguments); }
         Require(result == RETCODE_FAIL && listener == -1 && sdkCalls == 0 && socketCalls == 0);
         ExpectDiagnostic(stage);
@@ -192,7 +192,7 @@ void ArgumentsAndSDK() {
     }
     for (std::string invalid : std::vector<std::string>{"PRIVATE_ARGUMENT_MUST_NOT_LOG", std::string(32, 'B'), std::string(31, 'b')}) {
         Reset(); Require(Initialize(Port(), invalid, number) == RETCODE_FAIL);
-        Require(listener == -1 && socketCalls == 0 && sdkCalls == 0); ExpectDiagnostic("binding");
+        Require(listener == -1 && socketCalls == 0 && sdkCalls == 0); ExpectDiagnostic("preparationId");
     }
     Reset(); Require(Initialize(UiTestPort{}, controller, number) == RETCODE_FAIL);
     Require(socketCalls == 0 && sdkCalls == 0 && listener == -1); ExpectDiagnostic("sdk");
@@ -200,18 +200,18 @@ void ArgumentsAndSDK() {
         Reset(); sdk = value;
         Require(Initialize(Port(), controller, number) == RETCODE_FAIL);
         Require(listener == -1 && sdkCalls == 1 && socketCalls == 0); ExpectDiagnostic("sdk");
-        Require(functions.callThroughMessage == unchanged.callThroughMessage && functions.startCapture == unchanged.startCapture && binding == oldBinding);
+        Require(functions.callThroughMessage == unchanged.callThroughMessage && functions.startCapture == unchanged.startCapture && preparationId == oldBinding);
     }
 }
 void SocketFailures() {
-    std::string controller(32, 'c'), number = std::to_string(FreePort());
+    std::string controller = std::string("prepare_") + std::string(32, 'c'), number = std::to_string(FreePort());
     const auto unchanged = functions;
-    const std::string oldBinding = binding;
+    const std::string oldBinding = preparationId;
     for (const auto value : {Failure::Socket, Failure::Reuse, Failure::Bind, Failure::Listen}) {
         Reset(); failure = value;
         Require(Initialize(Port(), controller, number) == RETCODE_FAIL);
         Require(listener == -1 && socketCalls == 1 && sdkCalls == 1);
-        Require(functions.callThroughMessage == unchanged.callThroughMessage && functions.startCapture == unchanged.startCapture && binding == oldBinding);
+        Require(functions.callThroughMessage == unchanged.callThroughMessage && functions.startCapture == unchanged.startCapture && preparationId == oldBinding);
         if (value == Failure::Socket) { ExpectDiagnostic("socket", EMFILE); Require(candidateCloses == 0); }
         else {
             Require(candidateCloses == 1 && ::fcntl(candidateFD, F_GETFD) == -1 && errno == EBADF);
@@ -238,7 +238,7 @@ void OccupiedPort(const char *executable, int port, int oldListener) {
 }
 void TCPReopen(const char *executable) {
     const int portNumber = FreePort();
-    std::string number = std::to_string(portNumber), controller(32, 'd'), nextController(32, 'e');
+    std::string number = std::to_string(portNumber), controller = std::string("prepare_") + std::string(32, 'd'), nextController = std::string("prepare_") + std::string(32, 'e');
     Reset(); Require(Initialize(Port(), controller, number) == RETCODE_SUCCESS);
     Require(listener == candidateFD && diagnostics.empty());
     int reuse = 0; socklen_t length = sizeof(reuse);
@@ -246,7 +246,7 @@ void TCPReopen(const char *executable) {
     const int original = listener; const auto originalFunctions = functions;
     Require(Initialize(Port(), nextController, number) == RETCODE_FAIL);
     ExpectDiagnostic("listener_active");
-    Require(listener == original && binding == controller && functions.callThroughMessage == originalFunctions.callThroughMessage && functions.startCapture == originalFunctions.startCapture);
+    Require(listener == original && preparationId == controller && functions.callThroughMessage == originalFunctions.callThroughMessage && functions.startCapture == originalFunctions.startCapture);
     Require(socketCalls == 1 && sdkCalls == 1 && candidateCloses == 0);
     OccupiedPort(executable, portNumber, original);
     diagnostics.clear();
@@ -258,10 +258,10 @@ void TCPReopen(const char *executable) {
     server.join();
     Require(result == RETCODE_SUCCESS && listener == -1 && candidateCloses == 1 && diagnostics.empty() && platformCalls == 0);
     Require(::fcntl(original, F_GETFD) == -1 && errno == EBADF);
-    // The requested port stays fixed and the replacement has a new binding.
+    // The requested port stays fixed and the replacement has a new preparationId.
     // There is no fallback port, extra framework owner, or raw HDC call.
     Reset(); Require(Initialize(Port(), nextController, number) == RETCODE_SUCCESS);
-    Require(binding == nextController && diagnostics.empty());
+    Require(preparationId == nextController && diagnostics.empty());
     std::thread replacement([&]() { result = UiTestExtension_OnRun(); });
     ExpectResponse(Exchange(portNumber, controller, "GET"), controller, false);
     ExpectResponse(Exchange(portNumber, nextController, "GET"), nextController, true);
@@ -277,7 +277,7 @@ extern "C" int OH_LOG_Print(LogType type, LogLevel level, unsigned int domain, c
     const char *stage = va_arg(arguments, const char *); const int systemError = va_arg(arguments, int);
     va_end(arguments);
     Require(stage);
-    const std::vector<std::string> allowed{"listener_active", "argc", "argv", "binding", "port", "sdk", "socket", "reuseaddr", "bind", "listen"};
+    const std::vector<std::string> allowed{"listener_active", "argc", "argv", "preparationId", "port", "sdk", "socket", "reuseaddr", "bind", "listen"};
     bool fixed = false; for (const auto &name : allowed) fixed = fixed || name == stage;
     Require(fixed && systemError >= 0);
     diagnostics.push_back({stage, systemError});
@@ -290,7 +290,7 @@ extern "C" int memfd_create(const char *, unsigned) noexcept {
 int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     if (argc == 3 && std::string(argv[1]) == "occupied") {
-        Reset(); std::string controller(32, 'f'), number = argv[2];
+        Reset(); std::string controller = std::string("prepare_") + std::string(32, 'f'), number = argv[2];
         Require(Initialize(Port(), controller, number) == RETCODE_FAIL);
         ExpectDiagnostic("bind", EADDRINUSE);
         Require(listener == -1 && candidateCloses == 1 && ::fcntl(candidateFD, F_GETFD) == -1 && errno == EBADF);

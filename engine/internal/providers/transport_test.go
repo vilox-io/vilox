@@ -2,24 +2,33 @@ package providers
 
 import (
 	"context"
+	"dev.vilox/engine/internal/contracts"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-func TestFenceTransportIndependentOfBlockedInputAndReads(t *testing.T) {
+func TestSessionStopTransportIndependentOfBlockedExecutionAndReads(t *testing.T) {
 	block := make(chan struct{})
 	started := make(chan string, 3)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v1/input" || r.URL.Path == "/v1/observe" {
+		if r.URL.Path == "/v2/execute" || r.URL.Path == "/v2/observe" {
 			started <- r.URL.Path
 			<-block
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{}`))
+		switch r.URL.Path {
+		case "/v2/execute":
+			json.NewEncoder(w).Encode(contracts.NativeExecutionReply{RequestID: "request", SessionID: "session", Status: "completed"})
+		case "/v2/session/stop":
+			json.NewEncoder(w).Encode(contracts.NativeSessionStopResult{SessionID: "session", State: "stopping"})
+		default:
+			w.Write([]byte(`{}`))
+		}
 	}))
 	defer server.Close()
 	agent, e := NewAgent(server.URL)
@@ -27,7 +36,7 @@ func TestFenceTransportIndependentOfBlockedInputAndReads(t *testing.T) {
 		t.Fatal(e)
 	}
 	var wg sync.WaitGroup
-	for _, operation := range []string{"input", "observe", "observe"} {
+	for _, operation := range []string{"execute", "observe", "observe"} {
 		wg.Add(1)
 		go func(op string) {
 			defer wg.Done()
@@ -43,12 +52,20 @@ func TestFenceTransportIndependentOfBlockedInputAndReads(t *testing.T) {
 			t.Fatal("blocked lanes did not start")
 		}
 	}
-	start := time.Now()
 	var result map[string]any
-	e = agent.Call(context.Background(), "fence", map[string]any{}, &result)
-	if e != nil || time.Since(start) > 500*time.Millisecond {
+	controlDone := make(chan error, 1)
+	go func() {
+		controlDone <- agent.Call(context.Background(), "session/stop", map[string]any{"sessionId": "session"}, &result)
+	}()
+	select {
+	case e = <-controlDone:
+		if e != nil {
+			close(block)
+			t.Fatal("session stop failed while SDK lanes blocked", e)
+		}
+	case <-time.After(2 * time.Second):
 		close(block)
-		t.Fatal("fence queued behind blocked IO", e)
+		t.Fatal("session stop queued behind blocked IO")
 	}
 	close(block)
 	wg.Wait()
@@ -57,7 +74,9 @@ func TestFenceTransportIndependentOfBlockedInputAndReads(t *testing.T) {
 	if e = agent.Close(ctx); e != nil {
 		t.Fatal(e)
 	}
-	if e = agent.Call(ctx, "journal", map[string]any{}, &result); e == nil || !strings.Contains(e.Error(), "CLOSED") {
-		t.Fatal(e)
+	e = agent.Call(ctx, "session/status", map[string]any{}, &result)
+	var failure *TransportError
+	if !errors.As(e, &failure) || failure.Written || failure.Cause == nil || failure.Cause.Error() != "NATIVE_BINDING_CLOSED" {
+		t.Fatal("closed binding lost its not-written fact", e)
 	}
 }

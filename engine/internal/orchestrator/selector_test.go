@@ -82,7 +82,7 @@ func TestResolveSelectorsRejectsCrossScopeAndStaleCaptures(t *testing.T) {
 			case "device":
 				attempt.DeviceID = "other"
 			case "provider":
-				observation.ProviderInstance = "other"
+				observation.SessionID = "other"
 				if err := o.Store.Put(ctx, "observation", observation.ObsID, "w", observation); err != nil {
 					t.Fatal(err)
 				}

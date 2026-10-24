@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// The monitor observes the actual native executor. It never installs, replays,
-// reconnects, changes the selected carrier or advances an input fence.
+// The monitor observes the actual executor and restores its debug carrier.
+// It never installs, replays an input or advances an input fence.
 func (a *Authority) Monitor(ctx context.Context) {
 	for ctx.Err() == nil {
 		wake := a.Store.Wake()
@@ -104,7 +104,7 @@ func (a *Authority) monitorFacts(ctx context.Context, inventory bool) {
 			live[device.DeviceID] = true
 			checked := device.Presence.CheckedAt
 			if !inventory {
-				if device.ProviderInstance == "" || device.JournalInstanceID == "" || device.ControllerBinding == "" || device.Readiness["program"].Status != "ready" {
+				if device.SessionID == "" || device.Readiness["program"].Status != "ready" {
 					continue
 				}
 				checked = device.Control.CheckedAt
@@ -166,7 +166,7 @@ func factRefreshAt(checked string, now time.Time) time.Time {
 	return at.Add(monitorRefreshInterval)
 }
 func readyControl(d contracts.Device, basis string) contracts.DeviceControl {
-	return contracts.DeviceControl{Status: "ready", CheckedAt: store.Now(), Basis: basis, ProviderInstance: d.ProviderInstance, JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding}
+	return contracts.DeviceControl{Status: "connected", CheckedAt: store.Now(), Basis: basis, SessionID: d.SessionID}
 }
 
 func controlCheckedAfter(control contracts.DeviceControl, at string) bool {
@@ -187,7 +187,7 @@ func confirmControl(current *contracts.Device, observed contracts.Device, at, ba
 }
 
 func RequireControl(d contracts.Device) error {
-	if d.Control.Status != "ready" || d.Control.ProviderInstance != d.ProviderInstance || d.Control.JournalInstanceID != d.JournalInstanceID || d.Control.ControllerBinding != d.ControllerBinding {
+	if d.Control.Status != "connected" || d.SessionID == "" || d.Control.SessionID != d.SessionID {
 		return &Error{Code: "DEVICE_CONTROL_UNAVAILABLE", NotAdmitted: true, Settlement: "not_sent"}
 	}
 	checked, err := time.Parse(time.RFC3339Nano, d.Control.CheckedAt)
@@ -208,7 +208,7 @@ func (a *Authority) ConfirmControl(ctx context.Context, observed contracts.Devic
 		return observed, &Error{Code: "INPUT_FENCED", NotAdmitted: true, Settlement: "not_sent"}
 	}
 	err := RequireControl(observed)
-	if err == nil || observed.Readiness["program"].Status != "ready" || observed.ProviderInstance == "" || observed.JournalInstanceID == "" || observed.ControllerBinding == "" {
+	if err == nil || observed.Readiness["program"].Status != "ready" || observed.SessionID == "" {
 		return observed, err
 	}
 	if err = a.probeControl(ctx, observed, true); err != nil {
@@ -251,8 +251,8 @@ func (a *Authority) probeControls(ctx context.Context, devices []contracts.Devic
 }
 func (a *Authority) probeControl(ctx context.Context, observed contracts.Device, wait bool) error {
 	started := store.Now()
-	next := contracts.DeviceControl{Status: "unprepared", CheckedAt: started, Basis: "native executor has not been prepared"}
-	if observed.ProviderInstance != "" && observed.JournalInstanceID != "" && observed.ControllerBinding != "" && observed.Readiness["program"].Status == "ready" {
+	next := contracts.DeviceControl{Status: "needs_attention", CheckedAt: started, Basis: "native executor has not been prepared"}
+	if observed.SessionID != "" && observed.Readiness["program"].Status == "ready" {
 		bounded, cancel := context.WithTimeout(ctx, controlProbeTimeout)
 		provider := a.providers[observed.Platform]
 		var err error
@@ -268,7 +268,18 @@ func (a *Authority) probeControl(ctx context.Context, observed contracts.Device,
 		if err == nil {
 			next = readyControl(observed, "matching native executor responded on its pinned control connection")
 		} else {
-			next = contracts.DeviceControl{Status: "offline", CheckedAt: store.Now(), Basis: "pinned native executor did not return a matching control response", ProviderInstance: observed.ProviderInstance, JournalInstanceID: observed.JournalInstanceID, ControllerBinding: observed.ControllerBinding}
+			workspace := ""
+			if observed.HoldID != "" {
+				var hold contracts.Hold
+				if _, readErr := a.Store.Get(ctx, "hold", observed.HoldID, &hold); readErr != nil {
+					return readErr
+				}
+				workspace = hold.WorkspaceID
+			}
+			if _, reconnectErr := a.Reattach(ctx, workspace, observed); reconnectErr == nil {
+				return nil
+			}
+			next = contracts.DeviceControl{Status: "disconnected", CheckedAt: store.Now(), Basis: "pinned native executor did not return a matching control response", SessionID: observed.SessionID}
 		}
 	}
 	lock := a.lane(observed.DeviceID)
@@ -289,7 +300,7 @@ func (a *Authority) probeControl(ctx context.Context, observed contracts.Device,
 		return nil
 	}
 	boundary := next.CheckedAt
-	if next.Status != "ready" {
+	if next.Status != "connected" {
 		// A timed-out probe cannot disprove a native response received while
 		// it was outstanding, even if this failure is published later.
 		boundary = started

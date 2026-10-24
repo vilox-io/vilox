@@ -25,9 +25,9 @@ test('same-frame conditions cannot combine facts from separate captures', async 
 test('OCR click uses only the selected capture and never retries uncertain input', async () => {
   const inputs = [];
   const screen = new Screen(async () => capture(['Search']), async (...input) => {
-    inputs.push(input); throw Object.assign(Error('INPUT_UNCERTAIN'), { code: 'INPUT_UNCERTAIN' });
+    inputs.push(input); throw Object.assign(Error('NATIVE_EXECUTION_INTERRUPTED'), { code: 'NATIVE_EXECUTION_INTERRUPTED' });
   }, run, new AbortController().signal);
-  await assert.rejects(screen.text('Search').click(), /INPUT_UNCERTAIN/);
+  await assert.rejects(screen.text('Search').click(), /NATIVE_EXECUTION_INTERRUPTED/);
   assert.deepEqual(inputs, [['tap', { x: 105, y: 25, observationId: 'obs-1' }]]);
 });
 

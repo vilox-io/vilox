@@ -11,24 +11,23 @@ import (
 )
 
 func readinessCandidate(d contracts.Device) contracts.NativeCandidate {
-	return contracts.NativeCandidate{CaptureSeq: "1", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance,
+	return contracts.NativeCandidate{CaptureSeq: "1", SessionID: d.SessionID,
 		AppContext: "dev.vilox.demo", TreeStructure: "hierarchical", TreeComplete: true, Tree: []contracts.UINode{},
-		Viewport: map[string]any{"physicalSize": []int{360, 640}, "logicalSize": []int{360, 640}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}},
-		Source:   contracts.NativeCaptureSource{JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding}}
+		Viewport: map[string]any{"physicalSize": []int{360, 640}, "logicalSize": []int{360, 640}, "orientation": "portrait", "transform": []int{1, 0, 0, 1, 0, 0}}}
 }
 
 func TestCandidateReadHasIndependentTypedBoundaryAndNoObservationFallback(t *testing.T) {
-	d := contracts.Device{DeviceID: "device", Epoch: "epoch", ControllerBinding: "controller", ProviderInstance: "provider", JournalInstanceID: "journal"}
+	d := contracts.Device{DeviceID: "device", PreparationID: "prepare", SessionID: "session"}
 	for _, scenario := range []string{"ready", "changed", "wrong-error-method", "foreign-source", "pixels", "missing-completeness"} {
 		t.Run(scenario, func(t *testing.T) {
 			calls := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				if r.URL.Path != "/v1/candidate" || r.Method != http.MethodPost || r.Header.Get("X-Vilox-Read-Lifetime") != "connection" {
+				if r.URL.Path != "/v2/candidate" || r.Method != http.MethodPost || r.Header.Get("X-Vilox-Read-Lifetime") != "connection" {
 					t.Error("candidate used another transport", r.URL.Path, r.Header)
 				}
 				var request map[string]string
-				if json.NewDecoder(r.Body).Decode(&request) != nil || request["epoch"] != d.Epoch || request["controllerBinding"] != d.ControllerBinding {
+				if json.NewDecoder(r.Body).Decode(&request) != nil || len(request) != 1 || request["sessionId"] != d.SessionID {
 					t.Error("candidate lost its connection binding", request)
 				}
 				w.Header().Set("Content-Type", "application/json")
@@ -37,13 +36,13 @@ func TestCandidateReadHasIndependentTypedBoundaryAndNoObservationFallback(t *tes
 					if scenario == "wrong-error-method" {
 						method = "observe"
 					}
-					w.WriteHeader(500)
+					w.WriteHeader(409)
 					json.NewEncoder(w).Encode(contracts.NativeReadError{Method: method, Code: "NATIVE_OBSERVATION_CAPTURE_CHANGED"})
 					return
 				}
 				candidate := readinessCandidate(d)
 				if scenario == "foreign-source" {
-					candidate.Source.JournalInstanceID = "other-journal"
+					candidate.SessionID = "other-session"
 				}
 				encoded, _ := json.Marshal(candidate)
 				var value map[string]any
@@ -91,7 +90,7 @@ func TestCandidateReadHasIndependentTypedBoundaryAndNoObservationFallback(t *tes
 }
 
 func TestCandidateGeometryAndTreeMustBeActualBoundedFacts(t *testing.T) {
-	d := contracts.Device{Epoch: "epoch", ProviderInstance: "provider", JournalInstanceID: "journal", ControllerBinding: "controller"}
+	d := contracts.Device{SessionID: "session"}
 	for _, change := range []func(*contracts.NativeCandidate){
 		func(c *contracts.NativeCandidate) { c.CaptureSeq = "0" },
 		func(c *contracts.NativeCandidate) { c.Viewport["physicalSize"] = []float64{360.5, 640} },
@@ -100,7 +99,7 @@ func TestCandidateGeometryAndTreeMustBeActualBoundedFacts(t *testing.T) {
 		func(c *contracts.NativeCandidate) {
 			c.Tree = []contracts.UINode{{NodeID: "unknown-visibility", Bounds: []int64{0, 0, 10, 10}}}
 		},
-		func(c *contracts.NativeCandidate) { c.Source.ControllerBinding = "different" },
+		func(c *contracts.NativeCandidate) { c.SessionID = "different" },
 	} {
 		candidate := readinessCandidate(d)
 		change(&candidate)

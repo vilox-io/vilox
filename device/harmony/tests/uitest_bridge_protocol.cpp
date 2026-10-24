@@ -27,7 +27,7 @@ std::string Exchange(const std::string &request) {
     close(sockets[0]); server.join(); return result;
 }
 std::string RequestFor(const std::string &api, const std::string &caller, const std::string &args, const std::string &extra = "") {
-    return "POST /" + binding + "/call/" + api + " HTTP/1.1\r\nX-Vilox-Object: " + caller +
+    return "POST /" + preparationId + "/call/" + api + " HTTP/1.1\r\nX-Vilox-Object: " + caller +
         "\r\nContent-Length: " + std::to_string(args.size()) + "\r\n" + extra + "\r\n" + args;
 }
 }
@@ -46,7 +46,7 @@ extern "C" int memfd_create(const char *, unsigned) noexcept {
 }
 int main() {
     signal(SIGPIPE, SIG_IGN);
-    binding = std::string(32, 'b'); functions.callThroughMessage = CallFixture;
+    preparationId = std::string("prepare_") + std::string(32, 'b'); functions.callThroughMessage = CallFixture;
     assert(ArgumentArray("[1,{\"text\":\"quote\\\" ] and \\\\ unicode 鸿蒙\"}]"));
     for (const std::string value : {"[],\"api\":\"Driver.pressHome\",\"args\":[]", "[[1]", "[\"unterminated]", "[{}]]", "[{]}", "[[]] []"}) assert(!ArgumentArray(value));
     assert(Base64(std::string("\0\1\2\xff",4)) == "AAEC/w==");

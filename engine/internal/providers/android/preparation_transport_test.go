@@ -6,6 +6,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/png"
 	"net/http"
@@ -40,6 +41,9 @@ func newPreparationFixture(t *testing.T) preparationFixture {
 	}
 	body := `root=ROOT
 printf '%s\n' "$*" >> "$root/commands"
+if [ "$1" = forward ] && [ "$2" = --list ]; then
+ if [ -f "$root/forward" ]; then cat "$root/forward"; fi; exit
+fi
 if [ "$1" = devices ]; then
  id=42; if [ -f "$root/reassigned" ]; then id=99; fi
  printf 'List of devices attached\n192.0.2.22:5555 device transport_id:%s\n' "$id"; exit
@@ -58,6 +62,8 @@ if [ "$3" = forward ]; then
 fi
 [ "$3" = shell ] || exit 14
 case "$4" in
+ *"app-command-ready"*) cat > "$root/app-command"; printf 'app_command\n' >> "$root/effects"; printf 'app-command-ready\n';;
+ *"'rm' '-f' '/data/local/tmp/vilox-app-command-"*) printf 'app_command_removed\n' >> "$root/effects";;
  *"'getprop' 'ro.kernel.qemu'"*) printf '0\n';;
  *"'getprop' 'ro.serialno'"*)
   if [ -f "$root/changed" ]; then printf 'OTHER_DEVICE\n'; else printf 'ANDROID123456\n'; fi;;
@@ -76,11 +82,15 @@ case "$4" in
  content)
   case "$5" in
    write) printf 'bootstrap\n' >> "$root/effects"; cat > "$root/bootstrap";;
-   query) shasum -a 256 "$root/bootstrap";;
+   query) python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("Row: 0 "+", ".join(k+"="+(json.dumps(d[k],separators=(",",":")) if isinstance(d[k],list) else str(d[k])) for k in ["deviceId","preparationId","allowedApps","listenHost","port","commandScript"]))' "$root/bootstrap";;
    *) exit 16;;
   esac;;
  am) printf 'launch\n' >> "$root/effects"; exec sleep 30;;
- *"'content' 'query'"*) printf 'SOURCE_HASH diagnostic\n';;
+ *"'content' 'query'"*)
+  case "$4" in
+   *"/configuration"*) python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("Row: 0 "+", ".join(k+"="+(json.dumps(d[k],separators=(",",":")) if isinstance(d[k],list) else str(d[k])) for k in ["deviceId","preparationId","allowedApps","listenHost","port","commandScript"]))' "$root/bootstrap";;
+   *) printf 'preparationId=prepare_owned diagnostic\n';;
+  esac;;
  *"'pm' 'path'"*)
   if [ -f "$root/path-error" ]; then printf 'package manager unavailable\n' >&2; exit 1; fi
   if [ -f "$root/path-output" ]; then cat "$root/path-output"; exit; fi
@@ -119,40 +129,6 @@ esac
 	return preparationFixture{p, r, artifact, root, filepath.Join(root, "commands")}
 }
 
-func TestFreshPreparationPinsCurrentBootWithoutRebindingOldOwner(t *testing.T) {
-	f := newPreparationFixture(t)
-	f.mark(t, "rebooted")
-	old := f.record
-	old.BaseDevice.BootIdentity = testBoot
-	if _, err := f.provider.verifiedPreparationTransport(context.Background(), old); err == nil {
-		t.Fatal("old preparation crossed a reboot")
-	}
-	request := contracts.PreparationRecord{PreparationID: "prepare_new_boot", WorkspaceID: old.WorkspaceID, DeviceID: old.DeviceID, Kind: "native", State: "preparing", BaseDevice: old.BaseDevice, StudioInstance: old.StudioInstance, Parameters: map[string]any{}, BindingProof: map[string]any{}}
-	planned, err := f.provider.PlanPreparation(context.Background(), request, providers.Preparation{Artifact: f.artifact, WorkspaceID: old.WorkspaceID})
-	if err != nil {
-		t.Fatal("new preparation inherited the retired boot", err)
-	}
-	if providers.BindingString(planned, "androidBootIdentity") != nextBoot || providers.BindingString(planned, "androidTransportId") != "42" || planned.BaseDevice.BootIdentity != testBoot || providers.BindingString(old, "androidBootIdentity") != testBoot {
-		t.Fatal("fresh observation rewrote historical ownership", planned.BindingProof, old.BindingProof)
-	}
-	if effects := f.read(t, "effects"); effects != "" {
-		t.Fatal("planning dispatched a device effect", effects)
-	}
-	if _, err := f.provider.verifiedPreparationTransport(context.Background(), planned); err != nil {
-		t.Fatal("new preparation did not retain the observed boot", err)
-	}
-	// A later reboot still invalidates the new plan before its first effect.
-	if err := os.Remove(filepath.Join(f.root, "rebooted")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.provider.ExecutePreparation(context.Background(), planned, 0); err == nil {
-		t.Fatal("new preparation crossed another reboot")
-	}
-	if effects := f.read(t, "effects"); effects != "" {
-		t.Fatal("changed-boot plan dispatched a device effect", effects)
-	}
-}
-
 func (f preparationFixture) mark(t *testing.T, name string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(f.root, name), nil, 0600); err != nil {
@@ -169,14 +145,16 @@ func (f preparationFixture) read(t *testing.T, name string) string {
 }
 func (f preparationFixture) assertPinned(t *testing.T) {
 	t.Helper()
-	commands := f.read(t, "commands")
-	if strings.Count(commands, "devices -l\n") != 1 {
-		t.Fatal("preparation resolved a reusable address again", commands)
-	}
-	for _, line := range strings.Split(strings.TrimSpace(commands), "\n") {
-		if line != "devices -l" && !strings.HasPrefix(line, "-t 42 ") {
-			t.Fatal("preparation command selected another transport", line)
+	for _, line := range strings.Split(strings.TrimSpace(f.read(t, "commands")), "\n") {
+		if line == "devices -l" || line == "forward --list" || strings.HasPrefix(line, "-t 42 ") {
+			continue
 		}
+		// Reconnection may inspect other current carriers. Only the selected
+		// hardware receives preparation effects; no reusable serial is used.
+		if strings.HasPrefix(line, "-t ") && strings.Contains(line, "shell 'getprop'") {
+			continue
+		}
+		t.Fatal("unbound preparation command", line)
 	}
 }
 func (f *preparationFixture) execute(t *testing.T, index int) providers.PreparationResult {
@@ -189,7 +167,7 @@ func (f *preparationFixture) execute(t *testing.T, index int) providers.Preparat
 		f.record.BindingProof[k] = v
 	}
 	f.record.Steps[index].State = "completed"
-	if result.Device.ProviderInstance != "" {
+	if result.Device.SessionID != "" {
 		f.record.CandidateDevice = result.Device
 		t.Cleanup(func() { _ = f.provider.Registry.CloseBinding(context.Background(), result.Device) })
 	}
@@ -199,26 +177,26 @@ func nativePreparationEndpoint(t *testing.T, r contracts.PreparationRecord, obse
 	t.Helper()
 	d := r.BaseDevice
 	if r.Kind != "wireless" {
-		d.ControllerBinding, d.ProviderInstance, d.JournalInstanceID, d.Epoch = providers.BindingString(r, "controllerBinding"), "native_fixture", "journal_fixture", "1"
+		d.SessionID = "native_fixture"
 	}
 	var screenshot bytes.Buffer
 	if err := png.Encode(&screenshot, image.NewRGBA(image.Rect(0, 0, 1, 2))); err != nil {
 		t.Fatal(err)
 	}
-	capture, err := json.Marshal(map[string]any{"method": "android-ax-bookends-v1", "source": contracts.NativeCaptureSource{JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding}, "peerTree": []contracts.UINode{}})
+	capture, err := json.Marshal(map[string]any{"method": "android-ax-bookends-v1", "source": contracts.NativeCaptureSource{SessionID: d.SessionID}, "peerTree": []contracts.UINode{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	observation := providers.RawObservation{ProviderInstance: d.ProviderInstance, Epoch: d.Epoch, AppContext: "dev.vilox.demo", CaptureSeq: "1", Tree: []contracts.UINode{}, TreeStructure: "hierarchical", Screenshot: screenshot.Bytes(), Viewport: map[string]any{"physicalSize": []int{1, 2}, "logicalSize": []int{1, 2}, "transform": []int{1, 0, 0, 1, 0, 0}, "orientation": "portrait"}, Capture: capture}
+	observation := providers.RawObservation{SessionID: d.SessionID, AppContext: "dev.vilox.demo", CaptureSeq: "1", Tree: []contracts.UINode{}, TreeStructure: "hierarchical", Screenshot: screenshot.Bytes(), Viewport: map[string]any{"physicalSize": []int{1, 2}, "logicalSize": []int{1, 2}, "transform": []int{1, 0, 0, 1, 0, 0}, "orientation": "portrait"}, Capture: capture}
 	if err := providers.ValidateObservation(observation, d); err != nil {
 		t.Fatal("invalid native transport fixture", err)
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
-		case "/v1/hello":
-			_ = json.NewEncoder(w).Encode(contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, SchemaHash: contracts.SchemaHash, SourceHash: contracts.NativeSourceHashes["android"], Device: d})
-		case "/v1/observe":
+		case "/v2/hello":
+			_ = json.NewEncoder(w).Encode(contracts.NativeHello{ProtocolVersion: contracts.ProtocolVersion, DeviceID: d.DeviceID, Platform: "android", Session: contracts.NativeExecutionStatus{SessionID: d.SessionID, State: "idle"}, Capabilities: map[string]contracts.Capability{}})
+		case "/v2/observe":
 			if !observationOK {
 				w.WriteHeader(http.StatusInternalServerError)
 				return
@@ -242,7 +220,9 @@ func TestPreparationRetainsOneTransportAcrossAllStepsAndClosures(t *testing.T) {
 	for i, step := range f.record.Steps {
 		if step.Kind == "native_connect" {
 			server := nativePreparationEndpoint(t, f.record, true)
-			f.record.BindingProof["endpoint"] = server.URL
+			f.provider.DialAgent = func(context.Context, contracts.Device, string) (*providers.Agent, error) {
+				return providers.NewAgent(server.URL)
+			}
 		}
 		f.execute(t, i)
 	}
@@ -252,14 +232,14 @@ func TestPreparationRetainsOneTransportAcrossAllStepsAndClosures(t *testing.T) {
 	if !strings.Contains(f.read(t, "commands"), "-t 42 shell am instrument --user 0 -e androidUserId 0 -w dev.vilox.mobile/.ViloxInstrumentation\n") {
 		t.Fatal("instrumentation did not retain its selected Android user", f.read(t, "commands"))
 	}
-	for _, kind := range []string{"native_forward", "android_native_process", "package_install_session", "native_launcher", "native_transport"} {
+	for _, kind := range []string{"android_native_process", "android_app_command", "package_install_session", "native_launcher", "native_transport"} {
 		resource := contracts.ResourceClosure{OwnerID: f.record.PreparationID, DeviceID: f.record.DeviceID, Kind: kind}
 		if proof, err := f.provider.ClosePreparationResource(context.Background(), f.record, resource); err != nil || proof == "" {
 			t.Fatal("owned closure failed", kind, proof, err)
 		}
 	}
 	f.assertPinned(t)
-	for _, effect := range []string{"create\n", "write\n", "commit\n", "bootstrap\n", "forward\n", "stop\n"} {
+	for _, effect := range []string{"create\n", "write\n", "commit\n", "bootstrap\n", "app_command\n", "stop\n"} {
 		if strings.Count(f.read(t, "effects"), effect) != 1 {
 			t.Fatal("missing or replayed preparation effect", effect, f.read(t, "effects"))
 		}
@@ -314,15 +294,16 @@ func TestPreparationDoesNotUpgradeMissingOrMalformedTransportBindings(t *testing
 	}
 }
 
-func TestPreparationFailedNativeObservationReadsDiagnosticsThroughOriginalTransport(t *testing.T) {
+func TestPreparationConnectionFailureReadsDiagnosticsThroughOriginalTransport(t *testing.T) {
 	f := newPreparationFixture(t)
 	f.execute(t, 0)
-	server := nativePreparationEndpoint(t, f.record, false)
-	f.record.BindingProof["endpoint"] = server.URL
+	f.provider.DialAgent = func(context.Context, contracts.Device, string) (*providers.Agent, error) {
+		return nil, errors.New("native transport unavailable")
+	}
 	f.mark(t, "reassigned")
 	result, err := f.provider.ExecutePreparation(context.Background(), f.record, len(f.record.Steps)-1)
-	if err == nil || !strings.Contains(providers.BindingString(contracts.PreparationRecord{BindingProof: result.Binding}, "nativeDiagnostic"), contracts.NativeSourceHashes["android"]) {
-		t.Fatal("native observation failure lost its pinned diagnostic", result, err)
+	if err == nil || !strings.Contains(providers.BindingString(contracts.PreparationRecord{BindingProof: result.Binding}, "nativeDiagnostic"), "preparationId="+f.record.PreparationID) {
+		t.Fatal("connection failure lost its pinned diagnostic", result, err)
 	}
 	f.assertPinned(t)
 }
@@ -332,6 +313,9 @@ func newWirelessPreparationFixture(t *testing.T) preparationFixture {
 	root := t.TempDir()
 	body := `root=ROOT
 printf '%s\n' "$*" >> "$root/commands"
+if [ "$1" = forward ] && [ "$2" = --list ]; then
+ if [ -f "$root/forward" ]; then cat "$root/forward"; fi; exit
+fi
 case "$1" in
  devices)
   if [ -f "$root/invalid-inventory" ]; then printf 'incomplete'; exit; fi
@@ -388,7 +372,7 @@ esac
 	return preparationFixture{provider: p, record: r, root: root, log: filepath.Join(root, "commands")}
 }
 
-func TestWirelessConnectPinsItsOwnTransportOnceForForwardNativeAndCleanup(t *testing.T) {
+func TestWirelessConnectUsesDirectNativeServiceWithoutHostForward(t *testing.T) {
 	f := newWirelessPreparationFixture(t)
 	if providers.BindingString(f.record, "androidTransportId") != "" {
 		t.Fatal("wireless plan claimed a not-yet-connected transport")
@@ -396,31 +380,26 @@ func TestWirelessConnectPinsItsOwnTransportOnceForForwardNativeAndCleanup(t *tes
 	for i, step := range f.record.Steps {
 		if step.Kind == "wireless_native" {
 			server := nativePreparationEndpoint(t, f.record, true)
-			f.record.BindingProof["endpoint"] = server.URL
-		}
-		if step.Kind == "wireless_forward" {
-			f.mark(t, "reassigned")
+			f.provider.DialAgent = func(context.Context, contracts.Device, string) (*providers.Agent, error) {
+				return providers.NewAgent(server.URL)
+			}
 		}
 		f.execute(t, i)
 	}
 	if f.record.BaseDevice.DebugTarget != "usb-original" || providers.BindingString(f.record, "debugTarget") != "192.0.2.22:5555" || providers.BindingString(f.record, "androidTransportId") != "42" || f.record.CandidateDevice.DebugTarget != "192.0.2.22:5555" {
 		t.Fatal("wireless transport rewrote original hardware/carrier or lost its own binding", f.record)
 	}
-	resource := contracts.ResourceClosure{OwnerID: f.record.PreparationID, DeviceID: f.record.DeviceID, Kind: "native_forward"}
-	if proof, err := f.provider.ClosePreparationResource(context.Background(), f.record, resource); err != nil || proof == "" {
-		t.Fatal(proof, err)
-	}
 	commands := f.read(t, "commands")
 	if strings.Contains(commands, "-s ") || strings.Count(commands, "devices -l\n") != 3 {
 		t.Fatal("wireless execution reselected its address after connection", commands)
 	}
-	if effects := f.read(t, "effects"); effects != "connect\nforward\nremove\n" {
+	if effects := f.read(t, "effects"); effects != "connect\n" {
 		t.Fatal("wireless effects were missing or replayed", effects)
 	}
 }
 
-func TestWirelessConnectRefusesAnotherHardwareBootOrUser(t *testing.T) {
-	for _, mode := range []string{"changed", "rebooted", "other-user"} {
+func TestWirelessConnectRefusesAnotherHardwareOrUser(t *testing.T) {
+	for _, mode := range []string{"changed", "other-user"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newWirelessPreparationFixture(t)
 			f.mark(t, mode)
@@ -439,14 +418,14 @@ func TestWirelessConnectRefusesAnotherHardwareBootOrUser(t *testing.T) {
 	}
 }
 
-func TestWirelessForwardCannotUseReassignedAddressAfterItsTransportRetires(t *testing.T) {
+func TestWirelessNativeCannotUseRetiredTransport(t *testing.T) {
 	f := newWirelessPreparationFixture(t)
 	for i, step := range f.record.Steps {
-		if step.Kind == "wireless_forward" {
+		if step.Kind == "wireless_native" {
 			f.mark(t, "reassigned")
 			f.mark(t, "retire-after-check")
 			if _, err := f.provider.ExecutePreparation(context.Background(), f.record, i); err == nil {
-				t.Fatal("retired wireless transport accepted a forward")
+				t.Fatal("retired wireless transport reached the native executor")
 			}
 			break
 		}
@@ -456,7 +435,7 @@ func TestWirelessForwardCannotUseReassignedAddressAfterItsTransportRetires(t *te
 		t.Fatal("reassigned address was mutated", effects)
 	}
 	if strings.Contains(f.read(t, "commands"), "-s ") {
-		t.Fatal("wireless forward fell back to the address")
+		t.Fatal("wireless attachment fell back to the address")
 	}
 }
 
@@ -465,7 +444,7 @@ func TestWirelessConnectionClosureOnlyProvesOriginalTransportAbsence(t *testing.
 		t.Run(mode, func(t *testing.T) {
 			f := newWirelessPreparationFixture(t)
 			for i, step := range f.record.Steps {
-				if step.Kind == "wireless_forward" {
+				if step.Kind == "wireless_native" {
 					break
 				}
 				f.execute(t, i)
@@ -496,37 +475,23 @@ func TestWirelessConnectionClosureOnlyProvesOriginalTransportAbsence(t *testing.
 	}
 }
 
-func TestRebootProofMayReadANewTransportButNeverMutatesOrRebindsIt(t *testing.T) {
-	for _, mode := range []string{"new-boot", "same-boot", "other-device"} {
-		t.Run(mode, func(t *testing.T) {
-			r, resource, _ := processPreparation()
-			root := t.TempDir()
-			log := filepath.Join(root, "commands")
-			serial, boot := testSerial, nextBoot
-			if mode == "same-boot" {
-				boot = testBoot
-			}
-			if mode == "other-device" {
-				serial = "OTHER_DEVICE"
-			}
-			body := "printf '%s\\n' \"$*\" >> " + shellWord(log) + "\n" +
-				"if [ \"$1\" = devices ]; then printf 'List of devices attached\\n192.0.2.22:5555 device transport_id:99\\n'; exit; fi\n" +
-				"[ \"$1\" = -t ] && [ \"$2\" = 99 ] || exit 11\ncase \"$4\" in\n" +
-				"*\"'ro.kernel.qemu'\"*) printf '0\\n';; *\"'ro.serialno'\"*) printf '" + serial + "\\n';; " +
-				"*\"'/proc/sys/kernel/random/boot_id'\"*) printf '" + boot + "\\n';; *\"'ps'\"*) printf 'PID NAME\\n100 adbd\\n';; *) exit 12;; esac\n"
-			proof, err := New(androidFakeTool(t, body), nil).ClosePreparationResource(context.Background(), r, resource)
-			if mode == "new-boot" && (err != nil || proof != "old-process-absent-after-boot:"+testBoot+":"+nextBoot) || mode != "new-boot" && (err == nil || proof != "") {
-				t.Fatal(mode, proof, err)
-			}
-			if providers.BindingString(r, "androidTransportId") != "42" {
-				t.Fatal("recovery rewrote original transport ownership")
-			}
-			raw, _ := os.ReadFile(log)
-			for _, forbidden := range []string{"-s ", "'force-stop'", "'pm'", "forward"} {
-				if strings.Contains(string(raw), forbidden) {
-					t.Fatal("read-only reboot proof mutated a new producer", string(raw))
-				}
-			}
-		})
+func TestNativePreparationDoesNotBindThePhoneBootCycle(t *testing.T) {
+	f := newPreparationFixture(t)
+	f.mark(t, "rebooted")
+	f.record.BaseDevice.BootIdentity = testBoot
+	f.record.BindingProof["androidInstallBootIdentity"] = testBoot
+	if _, err := f.provider.verifiedPreparationTransport(context.Background(), f.record); err != nil {
+		t.Fatal("normal native preparation depended on installer/old boot", err)
+	}
+	for i, step := range f.record.Steps {
+		if step.Kind == "configure" {
+			f.execute(t, i)
+		}
+	}
+	if strings.Contains(f.read(t, "commands"), "boot_id") {
+		t.Fatal("native configuration queried the phone boot cycle", f.read(t, "commands"))
+	}
+	if len(f.read(t, "effects")) != 0 {
+		t.Fatal("configuration preparation dispatched device input")
 	}
 }

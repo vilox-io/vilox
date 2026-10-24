@@ -17,6 +17,7 @@ type LifecycleSourceSpec struct {
 	OwnerID     string                  `json:"ownerId"`
 	AttemptID   string                  `json:"attemptId"`
 	Deadline    string                  `json:"deadline"`
+	RequestHash string                  `json:"requestHash"`
 	Device      contracts.Device        `json:"device"`
 	Command     contracts.NativeCommand `json:"command"`
 }

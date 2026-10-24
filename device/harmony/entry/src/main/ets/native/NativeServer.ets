@@ -1,33 +1,28 @@
-import { NativeIdentity } from "./NativeIdentity";
 import socket from '@ohos.net.socket';
-import deviceInfo from '@ohos.deviceInfo';
 import util from '@ohos.util';
 import { BusinessError } from '@ohos.base';
-import { NativeCommand, NativeInputRejection, Device, NativeAppContext } from '../protocol/Generated';
-import { Journal, JournalReadFailure } from './Journal';
+import { NativeCommand } from '../protocol/Generated';
+import { NativeRuntime } from './NativeRuntime';
+import { ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { LocalRuntime } from './LocalRuntime';
-import { NativeExecutor } from './NativeExecutor';
 import { SchemaValidator } from './SchemaValidator';
 import { Bootstrap } from './Connection';
 import { UiTestBackend } from './UiTestBackend';
 import { NativeObservationFailure } from './NativeReadError';
 import { NativeReadAbandoned } from './NativeUiTest';
-interface RequestFields { deviceId?: string; epoch?: string; controllerBinding?: string; }
-interface Hello { protocolVersion: string; schemaHash: string; sourceHash: string; device: Device; }
-enum RequestStage { Handle = 'HANDLE', JSON = 'RESPONSE_JSON', UTF8 = 'RESPONSE_UTF8', Send = 'RESPONSE_SEND', Close = 'RESPONSE_CLOSE' }
-class InputValidationFailure extends Error {
-  readonly rejection?: NativeInputRejection;
-  constructor(rejection?: NativeInputRejection) { super('native input validation failed'); this.rejection = rejection; }
-}
+interface ResponseError { code: string; method: string; }
+interface RequestFields { deviceId: string; sessionId: string; }
+enum RequestStage { Handle = 'HANDLE', Send = 'RESPONSE_SEND' }
 function requestMethod(path: string): string {
   switch (path) {
-    case '/v1/hello': return 'hello';
-    case '/v1/journal': return 'journal';
-    case '/v1/observe': return 'observe';
-    case '/v1/candidate': return 'candidate';
-    case '/v1/app-context': return 'app_context';
-    case '/v1/fence': return 'fence';
-    case '/v1/input': return 'input';
+    case '/v2/hello': return 'hello';
+    case '/v2/session/open': return 'session_open';
+    case '/v2/session/status': return 'session_status';
+    case '/v2/session/stop': return 'session_stop';
+    case '/v2/observe': return 'observe';
+    case '/v2/candidate': return 'candidate';
+    case '/v2/app-context': return 'app-context';
+    case '/v2/execute': return 'execute';
     default: return 'unknown';
   }
 }
@@ -35,8 +30,7 @@ export class NativeServer {
   private stopped?: () => void;
   async waitUntilClosed(): Promise<void> { await new Promise<void>((resolve) => { this.stopped = resolve; }); }
   private server: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
-  private journal: Journal;
-  private executor: NativeExecutor;
+  private runtime: NativeRuntime;
   private config: Bootstrap;
   private validator: SchemaValidator;
   private files: string;
@@ -44,8 +38,7 @@ export class NativeServer {
     this.config = config;
     this.files = files;
     this.validator = new SchemaValidator(schema);
-    this.journal = new Journal(files, config.controllerBinding);
-    this.executor = new NativeExecutor(this.journal, config.allowedApps, driver);
+    this.runtime = new NativeRuntime(config, driver);
     LocalRuntime.record(this.files, 'prepared');
   }
   async start(): Promise<void> {
@@ -61,155 +54,132 @@ export class NativeServer {
     let data = new Uint8Array(0);
     let handling = false;
     let unavailable = false;
-    const closed = (): void => { unavailable = true; };
-    const failed = (error: BusinessError): void => { unavailable = true; };
+    const closed = (): void => { unavailable = true; if (!handling) { close(); } };
+    const failed = (error: BusinessError): void => { unavailable = true; if (!handling) { close(); } };
     connection.on('close', closed);
     connection.on('error', failed);
-    connection.on('message', (event: socket.SocketMessageInfo) => {
-      if (handling) { return; }
-      const part = new Uint8Array(event.message);
-      if (data.length + part.length > 4 * 1024 * 1024) { connection.close(); return; }
-      const merged = new Uint8Array(data.length + part.length); merged.set(data); merged.set(part, data.length); data = merged;
-      let end = -1;
-      for (let i = 0; i + 3 < data.length; i++) { if (data[i] === 13 && data[i+1] === 10 && data[i+2] === 13 && data[i+3] === 10) { end = i; break; } }
-      if (end < 0) { if (data.length > 16384) { connection.close(); } return; }
-      const text = util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(data.slice(0, end));
-      const headers = text.split('\r\n');
-      const first = headers[0].split(' ');
-      if (first.length !== 3 || first[0] !== 'POST') { connection.close(); return; }
-      let size = 0;
-      let readLifetime: string | undefined;
-      let duplicateReadLifetime = false;
-      for (const header of headers) {
-        if (header.toLowerCase().startsWith('transfer-encoding:')) { connection.close(); return; }
-        if (header.toLowerCase().startsWith('content-length:')) { size = Number(header.substring(header.indexOf(':') + 1).trim()); }
-        if (header.toLowerCase().startsWith('x-vilox-read-lifetime:')) {
-          if (readLifetime !== undefined) { duplicateReadLifetime = true; }
-          readLifetime = header.substring(header.indexOf(':') + 1).trim();
+    const close = async (): Promise<void> => {
+      unavailable = true;
+      connection.off('close', closed); connection.off('error', failed);
+      try { await connection.close(); }
+      catch (error) { console.error('VILOX_NATIVE_RESPONSE_CLOSE_FAILED'); }
+    };
+    const respond = async (status: string, result: Object, keep: boolean): Promise<void> => {
+      const body = JSON.stringify(result);
+      const length = new util.TextEncoder().encodeInto(body).length;
+      await connection.send({ data: 'HTTP/1.1 ' + status + '\r\nContent-Type: application/json\r\nContent-Length: ' + String(length) +
+        '\r\nConnection: ' + (keep ? 'keep-alive' : 'close') + '\r\n\r\n' + body });
+    };
+    const pump = (): void => {
+      if (handling || unavailable || data.length === 0) { return; }
+      try {
+        let end = -1;
+        for (let i = 0; i + 3 < data.length; i++) {
+          if (data[i] === 13 && data[i+1] === 10 && data[i+2] === 13 && data[i+3] === 10) { end = i; break; }
         }
-      }
-      const pureRead = first[1] === '/v1/observe' || first[1] === '/v1/candidate';
-      if (pureRead && duplicateReadLifetime) { connection.close(); return; }
-      const offset = end + 4;
-      if (!Number.isInteger(size) || size < 2 || size > 4 * 1024 * 1024 || data.length > offset + size) { connection.close(); return; }
-      if (data.length < offset + size) { return; }
-      handling = true;
-      const body = util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(data.slice(offset));
-      const method = requestMethod(first[1]);
-      // The official close event includes FIN half-close. It means abandonment
-      // only for clients which explicitly bind this pure read to the connection.
-      const current = pureRead && readLifetime === 'connection' ? (): void => {
-        if (unavailable) { throw new NativeReadAbandoned(); }
-      } : undefined;
-      let stage: RequestStage = RequestStage.Handle;
-      this.handle(first[1], body, current).then(async (result: Object) => {
-        if (current) { current(); }
-        stage = RequestStage.JSON;
-        const encoded = JSON.stringify(result);
-        stage = RequestStage.UTF8;
-        const length = new util.TextEncoder().encodeInto(encoded).length;
-        stage = RequestStage.Send;
-        await connection.send({ data: 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ' + String(length) + '\r\nConnection: close\r\n\r\n' + encoded });
-        stage = RequestStage.Close;
-        await connection.close();
-      }).catch(async (error: Error) => {
-        if (error instanceof NativeReadAbandoned) {
-          try { await connection.close(); } catch (closeError) { /* The caller already abandoned this read. */ }
-          return;
-        }
-        const failedStage = stage === RequestStage.Handle && error instanceof JournalReadFailure ? error.stage : stage;
-        const checksumDiagnostic = stage === RequestStage.Handle && error instanceof JournalReadFailure && error.checksumStage !== undefined ?
-          ' checksumStage=' + error.checksumStage + (error.sdkCode === undefined ? '' : ' sdkCode=' + String(error.sdkCode)) : '';
-        const wireDiagnostic = stage === RequestStage.Handle && error instanceof JournalReadFailure && error.checksumWire !== undefined ?
-          ' wireField=' + error.checksumWire.field + ' wireStep=' + error.checksumWire.step +
-          ' valueType=' + error.checksumWire.valueType + ' encodedType=' + error.checksumWire.encodedType : '';
-        console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + failedStage + checksumDiagnostic + wireDiagnostic);
-        if (stage === RequestStage.Handle && method === 'input' && error instanceof InputValidationFailure) {
-          const body = JSON.stringify(error.rejection === undefined ? { code: 'NATIVE_REQUEST_INVALID', method: 'input' } : error.rejection);
-          const length = new util.TextEncoder().encodeInto(body).length;
-          try { await connection.send({ data: 'HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: ' + String(length) + '\r\nConnection: close\r\n\r\n' + body }); }
-          catch (sendError) { console.error('VILOX_NATIVE_REQUEST_FAILED method=input stage=' + RequestStage.Send); }
-        }
-        if (stage === RequestStage.Handle && (method === 'observe' || method === 'candidate') && error instanceof NativeObservationFailure) {
-          for (const diagnostic of error.diagnostics) {
-            console.error('VILOX_NATIVE_CAPTURE_FAILED stage=' + diagnostic.stage +
-              (diagnostic.sdkCode === undefined ? '' : ' sdkCode=' + String(diagnostic.sdkCode)));
+        if (end < 0) { if (data.length > 16384) { close(); } return; }
+        if (end >= 16384) { throw new Error('request header budget'); }
+        const headers = util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(data.slice(0, end)).split('\r\n');
+        const first = headers[0].split(' ');
+        if (first.length !== 3 || first[0] !== 'POST' || first[2] !== 'HTTP/1.1') { throw new Error('request method/version'); }
+        let size: number | undefined;
+        let readLifetime: string | undefined;
+        let connectionClose = false;
+        for (let i = 1; i < headers.length; i++) {
+          const colon = headers[i].indexOf(':');
+          if (colon <= 0) { throw new Error('request header malformed'); }
+          const key = headers[i].slice(0, colon).toLowerCase();
+          const value = headers[i].slice(colon + 1).trim();
+          if (key === 'transfer-encoding') { throw new Error('transfer encoding unsupported'); }
+          if (key === 'content-length') {
+            if (size !== undefined || !/^[0-9]+$/.test(value)) { throw new Error('request duplicate/invalid length'); }
+            size = Number(value);
           }
-          // Fixed canonical codes only; never serialize exception descriptions,
-          // native identities, or App content. Engine owns any bounded resample.
-          const body = JSON.stringify({ code: error.code, method: method });
-          const length = new util.TextEncoder().encodeInto(body).length;
-          try { if (!current || !unavailable) { await connection.send({ data: 'HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: ' + String(length) + '\r\nConnection: close\r\n\r\n' + body }); } }
-          catch (sendError) { console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + RequestStage.Send); }
+          if (key === 'x-vilox-read-lifetime') {
+            if (readLifetime !== undefined || value !== 'connection') { throw new Error('request read lifetime'); }
+            readLifetime = value;
+          }
+          if (key === 'connection' && value.toLowerCase().split(',').some((part: string): boolean => part.trim() === 'close')) { connectionClose = true; }
         }
-        try { await connection.close(); }
-        catch (closeError) { console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + RequestStage.Close); }
-      }).finally(() => {
-        connection.off('close', closed);
-        connection.off('error', failed);
-      });
+        if (size === undefined || !Number.isInteger(size) || size < 2 || size > 4 * 1024 * 1024) { throw new Error('request body budget'); }
+        const offset = end + 4;
+        if (data.length < offset + size) { return; }
+        const body = util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(data.slice(offset, offset + size));
+        data = data.slice(offset + size);
+        handling = true;
+        const method = requestMethod(first[1]);
+        const pureRead = method === 'observe' || method === 'candidate' || method === 'app-context';
+        const keep = !connectionClose && !pureRead;
+        const current = pureRead && readLifetime === 'connection' ? (): void => {
+          if (unavailable) { throw new NativeReadAbandoned(); }
+        } : undefined;
+        let stage: RequestStage = RequestStage.Handle;
+        this.handle(first[1], body, current).then(async (result: Object) => {
+          if (current) { current(); }
+          stage = RequestStage.Send;
+          await respond('200 OK', result, keep);
+          handling = false;
+          if (keep && !unavailable) { pump(); } else { await close(); }
+        }).catch(async (error: Error) => {
+          if (error instanceof NativeReadAbandoned) { await close(); return; }
+          const failedStage = stage;
+          console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + failedStage);
+          try {
+            if (stage === RequestStage.Handle && !(error instanceof NativeObservationFailure)) {
+              const failure: ResponseError = { code: error instanceof ExecutionAdmissionFailure ? error.code :
+                error instanceof ExecutionStopped ? 'NATIVE_SESSION_STOPPING' :
+                (method === 'observe' || method === 'candidate' || method === 'app-context') ? 'NATIVE_OBSERVATION_REQUEST_INVALID' : 'NATIVE_REQUEST_INVALID', method: method };
+              await respond('400 Bad Request', failure, false);
+            }
+            if (stage === RequestStage.Handle && (method === 'observe' || method === 'candidate' || method === 'app-context') && error instanceof NativeObservationFailure) {
+              for (const diagnostic of error.diagnostics) {
+                console.error('VILOX_NATIVE_CAPTURE_FAILED stage=' + diagnostic.stage + (diagnostic.sdkCode === undefined ? '' : ' sdkCode=' + String(diagnostic.sdkCode)));
+              }
+              const failure: ResponseError = { code: error.code, method: method };
+              const status = ['NATIVE_OBSERVATION_BUSY', 'NATIVE_OBSERVATION_SESSION_CHANGED', 'NATIVE_OBSERVATION_SESSION_STOPPING',
+                'NATIVE_OBSERVATION_CAPTURE_CHANGED'].includes(error.code) ? '409 Conflict' :
+                error.code === 'NATIVE_OBSERVATION_REQUEST_INVALID' ? '400 Bad Request' : '500 Internal Server Error';
+              if (!current || !unavailable) { await respond(status, failure, false); }
+            }
+          } catch (sendError) { console.error('VILOX_NATIVE_REQUEST_FAILED method=' + method + ' stage=' + RequestStage.Send); }
+          await close();
+        });
+      } catch (error) { close(); }
+    };
+    connection.on('message', (event: socket.SocketMessageInfo) => {
+      if (unavailable) { return; }
+      const part = new Uint8Array(event.message);
+      if (data.length + part.length > 4 * 1024 * 1024 + 16384) { close(); return; }
+      const merged = new Uint8Array(data.length + part.length);
+      merged.set(data); merged.set(part, data.length); data = merged;
+      pump();
     });
   }
   private async handle(path: string, body: string, current?: () => void): Promise<Object> {
-    if (path === '/v1/input') {
-      const command = this.validateInput(body);
-      const existing = this.journal.contains(command.inputId);
-      const receipt = this.journal.admit(command, body);
-      if (existing || receipt.outcome !== 'in_flight') { return receipt; }
-      return await this.executor.execute(command, receipt);
-    }
     const request = JSON.parse(body) as RequestFields;
-    if (path === '/v1/hello') {
-      if (request.deviceId !== this.config.deviceId) { throw new Error('device identity mismatch'); }
-      const device: Device = { deviceId: this.config.deviceId, platformIdentityRef: 'bootstrap-bound', platform: 'harmony', kind: 'unknown', model: deviceInfo.productModel, osVersion: deviceInfo.osFullName, epoch: this.journal.epoch, fenced: false, controllerBinding: this.config.controllerBinding, providerInstance: this.journal.providerInstance, journalInstanceId: this.journal.journalInstance, readiness: {}, capabilities: this.executor.capabilities() };
-      const result: Hello = { protocolVersion: '1.0.0', schemaHash: NativeIdentity.schemaHash, sourceHash: NativeIdentity.sourceHash, device: device }; return result;
+    if (path === '/v2/hello') {
+      this.validator.validate('NativeHelloRequest', request);
+      return this.runtime.hello(request.deviceId);
     }
-    if (request.controllerBinding !== this.config.controllerBinding) { throw new Error('binding rejected'); }
-    if (path === '/v1/app-context') {
-      this.validator.validate('NativeAppContextParams', request);
-      const app = await this.executor.appContext(request.epoch!);
-      const result: NativeAppContext = { deviceId: this.config.deviceId, controllerBinding: this.config.controllerBinding,
-        providerInstance: this.journal.providerInstance, journalInstanceId: this.journal.journalInstance,
-        epoch: request.epoch!, appContext: app };
-      this.validator.validate('NativeAppContext', result);
-      return result;
-    }
-    if (path === '/v1/fence') { if (!request.epoch) { throw new Error('epoch missing'); } return this.journal.fence(request.epoch); }
-    if (path === '/v1/journal') { return this.journal.proof(); }
-    if (path === '/v1/observe') { return await this.executor.observe(current); }
-    if (path === '/v1/candidate') { return await this.executor.candidate(current); }
-    throw new Error('native method unsupported');
-  }
-  private validateInput(body: string): NativeCommand {
-    let command: NativeCommand | undefined;
-    try {
-      command = JSON.parse(body) as NativeCommand;
+    if (path === '/v2/execute') {
+      const command = JSON.parse(body) as NativeCommand;
       this.validator.validate('NativeCommand', command);
       this.validator.validate('input:' + command.operation, command.params);
-      if (command.protocolVersion !== '1.0.0' || !command.inputId || !command.payloadHash || !command.operation || typeof command.params !== 'object') { throw new Error('protocol invalid'); }
-      return command;
-    } catch (error) {
-      // Synchronous and before journal.admit. A previously seen ID may already
-      // have effects, so malformed repeats never receive a refusal promise.
-      let rejection: NativeInputRejection | undefined;
-      if (command !== undefined && command !== null && command.protocolVersion === '1.0.0' &&
-          typeof command.inputId === 'string' && command.inputId.length > 0 && command.inputId.length <= 200 &&
-          typeof command.payloadHash === 'string' && /^[0-9a-f]{64}$/.test(command.payloadHash) &&
-          typeof command.operation === 'string' && command.operation.length > 0 &&
-          command.controllerBinding === this.journal.controller && command.providerInstance === this.journal.providerInstance &&
-          command.journalInstanceId === this.journal.journalInstance) {
-        try {
-          const proof = this.journal.proof();
-          if (proof.complete && command.epoch === proof.fenceEpoch && !this.journal.contains(command.inputId)) {
-            rejection = { code: 'NATIVE_INPUT_NOT_ADMITTED', method: 'input', inputId: command.inputId,
-              payloadHash: command.payloadHash, controllerBinding: this.journal.controller, epoch: proof.fenceEpoch,
-              providerInstance: this.journal.providerInstance, journalInstanceId: this.journal.journalInstance,
-              operation: command.operation };
-          }
-        } catch (journalError) { /* Unreadable state cannot prove a new, unadmitted ID. */ }
-      }
-      throw new InputValidationFailure(rejection);
+      return this.runtime.execute(command);
     }
+    this.validator.validate('NativeSessionRequest', request);
+    if (path === '/v2/session/status') { return this.runtime.status(request.sessionId); }
+    if (path === '/v2/session/stop') { return this.runtime.stop(request.sessionId); }
+    if (path === '/v2/session/open') { return this.runtime.open(request.sessionId); }
+    if (path === '/v2/app-context') { return this.runtime.appContext(request.sessionId, current); }
+    if (path === '/v2/observe') { return this.runtime.observe(request.sessionId, current); }
+    if (path === '/v2/candidate') { return this.runtime.candidate(request.sessionId, current); }
+    throw new ExecutionAdmissionFailure('NATIVE_METHOD_UNSUPPORTED');
   }
-  async close(): Promise<void> { await this.server.close(); LocalRuntime.record(this.files, 'closed'); if (this.stopped) { this.stopped(); } }
+  async close(): Promise<void> {
+    await this.server.close();
+    LocalRuntime.record(this.files, 'closed');
+    if (this.stopped) { this.stopped(); }
+  }
+
 }

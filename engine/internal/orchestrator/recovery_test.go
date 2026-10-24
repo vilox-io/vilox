@@ -46,8 +46,8 @@ func TestHostRecoveryRetainsValidFailureAndSealsOutstandingAttempt(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	attempt := contracts.Attempt{AttemptID: "a", RunID: "r", TestID: "t", DeviceID: h.DeviceID, HoldID: h.HoldID, EpochAtStart: h.Epoch, Lifecycle: "running", EvidenceComplete: true, Checks: []contracts.CheckResult{{ObligationID: "before-crash", Required: true, Status: "fail", Source: "ui", Method: "deterministic"}}}
-	input := contracts.NativeInput{InputID: "i", OwnerID: "r", DeviceID: h.DeviceID, AttemptID: "a", Epoch: h.Epoch, StudioState: "dispatching", Settlement: "unknown_maybe_dispatched"}
+	attempt := contracts.Attempt{AttemptID: "a", RunID: "r", TestID: "t", DeviceID: h.DeviceID, HoldID: h.HoldID, EpochAtStart: h.Epoch, SessionIDAtStart: h.SessionID, Lifecycle: "running", EvidenceComplete: true, Checks: []contracts.CheckResult{{ObligationID: "before-crash", Required: true, Status: "fail", Source: "ui", Method: "deterministic"}}}
+	input := contracts.NativeInput{InputID: "i", OwnerID: "r", DeviceID: h.DeviceID, AttemptID: "a", HoldID: h.HoldID, SessionID: h.SessionID, Epoch: h.Epoch, StudioState: "dispatching", Settlement: "running"}
 	run := contracts.Run{RunID: "r", WorkspaceID: "w", Lifecycle: "running", AttemptIDs: []string{"a"}, DeviceIDs: []string{h.DeviceID}}
 	plan, err := makeRunPlan(run, workersup.Definition{Manifest: []workersup.ManifestTest{{TestID: "t"}}}, map[string]contracts.Device{h.DeviceID: {Platform: "android", Kind: "unknown"}})
 	if err != nil {

@@ -35,7 +35,8 @@ type NativeInputOrigin struct {
 type NativeRetryLink struct {
 	AttemptID         string `json:"attemptId"`
 	PreviousAttemptID string `json:"previousAttemptId"`
-	ResetInputID      string `json:"resetInputId"`
+	BaselineInputID   string `json:"baselineInputId,omitempty"`
+	Reason            string `json:"reason"`
 	TestID            string `json:"testId"`
 	DeviceID          string `json:"deviceId"`
 }
@@ -108,7 +109,7 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 	byInput := map[string]contracts.NativeInput{}
 	for _, input := range inputs {
 		hold, exists := holders[input.DeviceID]
-		if !exists || input.OwnerID != run.RunID || input.InputID == "" || input.Epoch != hold.Epoch {
+		if !exists || input.OwnerID != run.RunID || input.InputID == "" || input.HoldID != hold.HoldID {
 			return scope, nil, nil, nil, errors.New("RUN_NATIVE_INPUT_SCOPE_MISMATCH")
 		}
 		purpose := "run"
@@ -117,7 +118,7 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 		}
 		if input.AttemptID != "" {
 			attempt, exists := byAttempt[input.AttemptID]
-			if !exists || attempt.RunID != run.RunID || attempt.DeviceID != input.DeviceID || attempt.HoldID != hold.HoldID || attempt.EpochAtStart != input.Epoch {
+			if !exists || attempt.RunID != run.RunID || attempt.DeviceID != input.DeviceID || attempt.HoldID != hold.HoldID || attempt.SessionIDAtStart != input.SessionID {
 				return scope, nil, nil, nil, errors.New("RUN_NATIVE_ATTEMPT_SCOPE_MISMATCH")
 			}
 			purpose = "attempt"
@@ -130,21 +131,27 @@ func (o *Orchestrator) nativeReport(ctx context.Context, run contracts.Run, atte
 	}
 	retries := []NativeRetryLink{}
 	for _, attempt := range attempts {
-		if attempt.Index == 0 {
+		if attempt.PreviousAttemptID == "" {
 			continue
 		}
-		var previous contracts.Attempt
-		for _, candidate := range attempts {
-			if candidate.DeviceID == attempt.DeviceID && candidate.TestID == attempt.TestID && candidate.Index == attempt.Index-1 {
-				previous = candidate
-				break
+		previous, exists := byAttempt[attempt.PreviousAttemptID]
+		if !exists || previous.RunID != run.RunID || previous.TestID != attempt.TestID || previous.DeviceID != attempt.DeviceID || previous.Index+1 != attempt.Index {
+			return scope, nil, nil, nil, errors.New("RETRY_ATTEMPT_LINK_INVALID")
+		}
+		if attempt.RetryReason == "connection" {
+			if !interruptedAttempt(previous) || previous.SessionIDAtStart == attempt.SessionIDAtStart {
+				return scope, nil, nil, nil, errors.New("RETRY_SESSION_BOUNDARY_MISSING")
+			}
+		} else if attempt.RetryReason != "assertion" || previous.Verdict.Headline != "fail" {
+			return scope, nil, nil, nil, errors.New("RETRY_REASON_INVALID")
+		}
+		if attempt.BaselineInputID != "" {
+			reset, exists := byInput[attempt.BaselineInputID]
+			if !exists || reset.Operation != "reset" || reset.AttemptID != attempt.AttemptID || reset.Settlement != "settled_ok" {
+				return scope, nil, nil, nil, errors.New("RETRY_BASELINE_INVALID")
 			}
 		}
-		reset, exists := byInput[previous.ResetReceipt]
-		if previous.AttemptID == "" || previous.Verdict.Headline != "fail" || !retryEligible(previous) || !exists || reset.Operation != "reset" || reset.AttemptID != previous.AttemptID || reset.Settlement != "settled_ok" {
-			return scope, nil, nil, nil, errors.New("RETRY_RESET_PROVENANCE_MISSING")
-		}
-		retries = append(retries, NativeRetryLink{AttemptID: attempt.AttemptID, PreviousAttemptID: previous.AttemptID, ResetInputID: reset.InputID, TestID: attempt.TestID, DeviceID: attempt.DeviceID})
+		retries = append(retries, NativeRetryLink{AttemptID: attempt.AttemptID, PreviousAttemptID: previous.AttemptID, BaselineInputID: attempt.BaselineInputID, Reason: attempt.RetryReason, TestID: attempt.TestID, DeviceID: attempt.DeviceID})
 	}
 	return scope, inputs, origins, retries, nil
 }

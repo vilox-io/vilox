@@ -5,7 +5,7 @@ import org.junit.Test
 
 class NativeCapabilitiesTest {
     @Test fun olderSupportedSystemsDoNotAdmitPointerOperationsWithoutExactOwnedTouchRegions() {
-        for (sdk in listOf(24, 25, 26, 29)) for (operation in listOf("tap", "type", "swipe", "gesture", "drag", "pinch")) {
+        for (sdk in listOf(24, 25, 26, 29)) for (operation in listOf("tap", "swipe", "gesture", "drag", "pinch")) {
             val support = nativeOperationSupport(operation, sdk)
             assertEquals("$sdk $operation", "unsupported", support.status)
             assertEquals("Android API $sdk does not expose the exact owned window touch region required for pointer input", support.basis)
@@ -13,15 +13,15 @@ class NativeCapabilitiesTest {
     }
 
     @Test fun api30AndNewerExposePointerOperationsWhoseGeometryCanBeValidated() {
-        for (sdk in listOf(30, 35, 36)) for (operation in listOf("tap", "type", "swipe", "gesture", "drag", "pinch")) {
+        for (sdk in listOf(30, 35, 36)) for (operation in listOf("tap", "swipe", "gesture", "drag", "pinch")) {
             val support = nativeOperationSupport(operation, sdk)
             assertEquals("$sdk $operation", "available", support.status)
-            assertEquals("UiAutomation executor exposes this operation; each input requires its own durable terminal receipt", support.basis)
+            assertEquals("UiAutomation exposes this operation; completion is returned by the current RPC", support.basis)
         }
     }
 
     @Test fun api29KeyAndBackgroundRetainTheirActualNonPointerCapability() {
-        for (operation in listOf("key", "background")) {
+        for (operation in listOf("key", "background", "type")) {
             val support = nativeOperationSupport(operation, 29)
             assertEquals("available", support.status)
             assertFalse(support.basis.contains("API 29"))

@@ -34,7 +34,7 @@ def observe(name,version,folder,kind,declared='unknown',documents=None):
   except Exception as error:missing.append({'name':name,'version':version,'reason':'pinned license supplement failed','errorType':type(error).__name__})
   if not files and not any(m.get('name')==name and m.get('version')==version for m in missing):missing.append({'name':name,'version':version,'reason':'no verified license text in artifact or pinned upstream'})
  components.append(entry)
-raw=subprocess.check_output(['go','list','-deps','-json','./cmd/viloxd','./cmd/vilox'],cwd=ROOT/'engine',text=True);decoder=json.JSONDecoder();offset=0;modules={}
+raw=subprocess.check_output(['go','list','-deps','-json','./cmd/vilox-engine','./cmd/vilox'],cwd=ROOT/'engine',text=True);decoder=json.JSONDecoder();offset=0;modules={}
 while offset<len(raw):
  while offset<len(raw) and raw[offset].isspace():offset+=1
  if offset==len(raw):break

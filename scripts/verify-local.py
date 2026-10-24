@@ -53,7 +53,7 @@ environment={**os.environ,'PATH':str(ROOT/'.toolchains/rust/bin')+os.pathsep+str
 # Rust bridge unit checks do not bundle or validate distribution payloads.
 environment['TAURI_CONFIG']=(ROOT/'desktop/src-tauri/tauri.unit.conf.json').read_text()
 jobs.append(('rust',['sh','-c','node packaging/build-icons.mjs && cargo fmt --check --manifest-path desktop/src-tauri/Cargo.toml && cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml'],ROOT,environment))
-jobs.append(('native-journals',['sh','-c','python3 scripts/check-journal-swift.py && python3 device/ios/tests/check-native-identity.py && python3 device/ios/tests/check-input-rejection.py && node --test device/harmony/tests/*.test.mjs'],ROOT,environment))
+jobs.append(('native-sessions',['sh','-c','python3 device/ios/tests/check-session.py && python3 device/ios/tests/check-native-identity.py && node --test device/harmony/tests/*.test.mjs'],ROOT,environment))
 jobs.append(('native-read-lifetime',['python3','device/ios/tests/check-read-lifetime.py'],ROOT,environment))
 # Engine integration tests execute the real built SDK. Never race a dist rewrite.
 results.append(run('worker',['npm','test'],ROOT/'worker'))
@@ -62,7 +62,7 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
 if all(x['exitCode']==0 for x in results):
  results.append(run('studio-binaries-idle',['python3','packaging/local_signing.py','--check-idle','--binaries',str(ROOT/'dist')]))
  if results[-1]['exitCode']==0:
-  results.append(run('studio-binaries',['sh','-c','mkdir -p ../dist && go build -o ../dist/viloxd ./cmd/viloxd && go build -o ../dist/vilox ./cmd/vilox && go build -o ../dist/vilox-dev-bridge ./cmd/vilox-dev-bridge'],ROOT/'engine'))
+  results.append(run('studio-binaries',['sh','-c','mkdir -p ../dist && go build -o ../dist/vilox-engine ./cmd/vilox-engine && go build -o ../dist/vilox ./cmd/vilox && go build -o ../dist/vilox-dev-bridge ./cmd/vilox-dev-bridge'],ROOT/'engine'))
  if results[-1]['exitCode']==0 and args.sign_identity:
   results.append(run('studio-signing',['python3','packaging/local_signing.py','--identity',args.sign_identity,'--binaries',str(ROOT/'dist')]))
  if results[-1]['exitCode']==0:

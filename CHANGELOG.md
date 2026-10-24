@@ -1,3 +1,7 @@
+# 0.0.2
+
+- Unified CLI, Engine runtime, Studio, MCP, Worker and native Mobile/Demo release versions; native build number 2.
+
 # 0.0.1 — reconstruction
 
 - Replaced the former implementation with the single root architecture defined

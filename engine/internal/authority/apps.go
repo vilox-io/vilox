@@ -221,7 +221,7 @@ func (a *Authority) executeAppOperation(op contracts.AppOperation, source appSou
 	// preparation/binding requires the dedicated lifecycle. For installs the
 	// package identity above comes from the frozen artifact, not the caller.
 	if (request.AppID == "dev.vilox.mobile" || request.AppID == "dev.vilox.automation.xctrunner") &&
-		(source.Binding.Spec.Device.PreparationID != "" || source.Binding.Spec.Device.ControllerBinding != "" || source.Binding.Spec.Device.ProviderInstance != "" || source.Binding.Spec.Device.JournalInstanceID != "" || source.Binding.Spec.Device.ConnectionGeneration != "") {
+		(source.Binding.Spec.Device.PreparationID != "" || source.Binding.Spec.Device.SessionID != "" || source.Binding.Spec.Device.ConnectionGeneration != "") {
 		_, settleErr := a.settleAppOperation(op, "", rejectAfterCleanup(errors.New("EXECUTOR_REQUIRES_PREPARATION_LIFECYCLE")))
 		return settleErr
 	}

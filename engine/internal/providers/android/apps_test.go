@@ -31,7 +31,7 @@ func TestAppManagementUsesVerifiedTransportWithoutNativeExecutor(t *testing.T) {
 				t.Fatal(proof, err)
 			}
 			raw, _ := os.ReadFile(commands)
-			if strings.Contains(string(raw), "-s ") || !strings.Contains(string(raw), "'--user' 'current'") {
+			if strings.Contains(string(raw), "-s ") || !strings.Contains(string(raw), "'--user' '0'") {
 				t.Fatal("unbound management", string(raw))
 			}
 			raw, _ = os.ReadFile(effects)

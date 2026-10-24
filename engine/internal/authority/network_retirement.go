@@ -29,18 +29,7 @@ func (a *Authority) networkRetirementPolicy(ctx context.Context, workspace, atte
 		}
 	}
 	if device.Fenced {
-		var proof contracts.JournalProof
-		id := fenceRecordID(workspace, device.DeviceID)
-		fr, err := a.Store.GetInWorkspace(ctx, "fence", id, workspace, &proof)
-		if err != nil || contracts.ValidateJournal(proof, device) != nil {
-			return inputScope{}, errors.New("NETWORK_CLIENT_FENCE_UNCONFIRMED")
-		}
-		for _, receipt := range proof.Entries {
-			if !terminal(receipt) && !a.historicalRuntimeInputReleased(ctx, workspace, device, receipt) {
-				return inputScope{}, errors.New("NATIVE_STILL_IN_FLIGHT")
-			}
-		}
-		guards = append(guards, store.Doc{Kind: "fence", ID: id, Workspace: workspace, Expected: &fr, ReadOnly: true})
+		return inputScope{}, errors.New("NETWORK_CLIENT_SESSION_NOT_READY")
 	}
 	current, err = a.restrictInputPolicy(ctx, workspace, "", hold, current, true)
 	return inputScope{workspace: current, revision: revision, guards: guards, retirement: true}, err
@@ -91,7 +80,7 @@ func (a *Authority) networkRetirementGuards(ctx context.Context, workspace, atte
 		}
 		var current contracts.NetworkAttemptEndpoint
 		er, err := a.Store.GetInWorkspace(ctx, "network_endpoint", endpoint.EndpointID, workspace, &current)
-		if err != nil || current.WorkspaceID != workspace || current.RunID != run.RunID || current.DeviceID != device.DeviceID || current.DefinitionHash != run.DefinitionHash || current.AppID != app || current.ClientGeneration != hold.Epoch || current.State != "closed" || current.RetirementInputID != inputID || current.AttemptID == "" || !current.Delivered || (current.RetirementStatus != "reserved" && current.RetirementStatus != "unresolved") {
+		if err != nil || current.WorkspaceID != workspace || current.RunID != run.RunID || current.DeviceID != device.DeviceID || current.DefinitionHash != run.DefinitionHash || current.AppID != app || current.ClientGeneration != hold.HoldID || current.State != "closed" || current.RetirementInputID != inputID || current.AttemptID == "" || !current.Delivered || (current.RetirementStatus != "reserved" && current.RetirementStatus != "unresolved") {
 			return nil, deny
 		}
 		guards = append(guards, store.Doc{Kind: "network_endpoint", ID: current.EndpointID, Workspace: workspace, Expected: &er, ReadOnly: true})

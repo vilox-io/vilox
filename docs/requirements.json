@@ -510,7 +510,7 @@
     {
       "id": "A02",
       "area": "authority",
-      "requirement": "single device lane, independent fence/query, no lock across native IO",
+      "requirement": "single native UI lane; independent session status/stop; no lock across native IO",
       "review": "pending_current_verification",
       "evidence": [],
       "history": {
@@ -522,7 +522,8 @@
             "currentAcceptance": false
           }
         ],
-        "note": "Previous ledger entry only; not verified against the current source."
+        "note": "Previous ledger entry only; not verified against the current source.",
+        "supersededRequirement": "single device lane, independent fence/query, no lock across native IO"
       },
       "implementationState": "source_mapped",
       "boundedAcceptance": {
@@ -543,12 +544,17 @@
         ],
         "fullRequirementAccepted": false,
         "laterWorkingTreeChangesCovered": false
-      }
+      },
+      "sources": [
+        "engine/internal/authority/session.go",
+        "engine/internal/providers/session.go"
+      ],
+      "checks": "Current v2 session implementation and local tests require final source checks and five-device acceptance; historical receipts do not accept this revision."
     },
     {
       "id": "A03",
       "area": "authority",
-      "requirement": "matching receipt identity/hash/epoch/instance and terminal basis",
+      "requirement": "native replies correlate requestId/sessionId; platform tool receipts stay separate",
       "review": "pending_current_verification",
       "evidence": [],
       "history": {
@@ -560,7 +566,8 @@
             "currentAcceptance": false
           }
         ],
-        "note": "Previous ledger entry only; not verified against the current source."
+        "note": "Previous ledger entry only; not verified against the current source.",
+        "supersededRequirement": "matching receipt identity/hash/epoch/instance and terminal basis"
       },
       "implementationState": "source_mapped",
       "boundedAcceptance": {
@@ -581,12 +588,17 @@
         ],
         "fullRequirementAccepted": false,
         "laterWorkingTreeChangesCovered": false
-      }
+      },
+      "sources": [
+        "engine/internal/contracts/input.go",
+        "engine/internal/authority/authority.go"
+      ],
+      "checks": "Current v2 session implementation and local tests require final source checks and five-device acceptance; historical receipts do not accept this revision."
     },
     {
       "id": "A04",
       "area": "authority",
-      "requirement": "INPUT_UNCERTAIN original, INPUT_FENCED later, no auto native retries",
+      "requirement": "lost mutation reply interrupts the attempt; no transport replay; declared whole-case recovery only",
       "review": "pending_current_verification",
       "evidence": [],
       "history": {
@@ -598,7 +610,8 @@
             "currentAcceptance": false
           }
         ],
-        "note": "Previous ledger entry only; not verified against the current source."
+        "note": "Previous ledger entry only; not verified against the current source.",
+        "supersededRequirement": "INPUT_UNCERTAIN original, INPUT_FENCED later, no auto native retries"
       },
       "implementationState": "source_mapped",
       "boundedAcceptance": {
@@ -619,7 +632,12 @@
         ],
         "fullRequirementAccepted": false,
         "laterWorkingTreeChangesCovered": false
-      }
+      },
+      "sources": [
+        "engine/internal/authority/authority.go",
+        "engine/internal/orchestrator/case_execution.go"
+      ],
+      "checks": "Current v2 session implementation and local tests require final source checks and five-device acceptance; historical receipts do not accept this revision."
     },
     {
       "id": "A05",
@@ -662,7 +680,7 @@
     {
       "id": "A06",
       "area": "authority",
-      "requirement": "P-a complete journal + fence, P-b changed boot + blocked old producer",
+      "requirement": "drain current SDK task then replace execution session; restart only owned executor when necessary, never require phone reboot",
       "review": "pending_current_verification",
       "evidence": [],
       "history": {
@@ -674,12 +692,13 @@
             "currentAcceptance": false
           }
         ],
-        "note": "Previous ledger entry only; not verified against the current source."
+        "note": "Previous ledger entry only; not verified against the current source.",
+        "supersededRequirement": "P-a complete journal + fence, P-b changed boot + blocked old producer"
       },
       "implementationState": "source_mapped",
       "sources": [
-        "engine/internal/authority/runtime_recovery.go",
-        "engine/internal/providers/ios/runtime_recovery.go"
+        "engine/internal/authority/session.go",
+        "engine/internal/providers/ios/runner.go"
       ],
       "boundedAcceptance": {
         "assessmentRef": "engine_authority",
@@ -699,12 +718,13 @@
         ],
         "fullRequirementAccepted": false,
         "laterWorkingTreeChangesCovered": false
-      }
+      },
+      "checks": "Current v2 session implementation and local tests require final source checks and five-device acceptance; historical receipts do not accept this revision."
     },
     {
       "id": "A07",
       "area": "authority",
-      "requirement": "P-c no unfence/green/manual override; late evidence immutable attempts",
+      "requirement": "preserve interrupted attempts and original effects; recovery starts a new attempt after declared baseline",
       "review": "pending_current_verification",
       "evidence": [],
       "history": {
@@ -716,7 +736,8 @@
             "currentAcceptance": false
           }
         ],
-        "note": "Previous ledger entry only; not verified against the current source."
+        "note": "Previous ledger entry only; not verified against the current source.",
+        "supersededRequirement": "P-c no unfence/green/manual override; late evidence immutable attempts"
       },
       "implementationState": "source_mapped",
       "boundedAcceptance": {
@@ -737,7 +758,12 @@
         ],
         "fullRequirementAccepted": false,
         "laterWorkingTreeChangesCovered": false
-      }
+      },
+      "sources": [
+        "engine/internal/orchestrator/case_execution.go",
+        "engine/internal/orchestrator/case_recovery_test.go"
+      ],
+      "checks": "Current v2 session implementation and local tests require final source checks and five-device acceptance; historical receipts do not accept this revision."
     },
     {
       "id": "A08",
@@ -780,8 +806,8 @@
     {
       "id": "D01",
       "area": "device/android",
-      "requirement": "fsync+fence admitted atomic core/10k cap/native terminal checks",
-      "review": "pending_physical",
+      "requirement": "Android single in-memory execution session; actual SDK completion, independent stop, no persistent per-action result store",
+      "review": "pending_current_verification",
       "evidence": [],
       "history": {
         "recordedReview": "built_simulator",
@@ -792,7 +818,8 @@
             "currentAcceptance": false
           }
         ],
-        "note": "Previous ledger entry only; not verified against the current source."
+        "note": "Previous ledger entry only; not verified against the current source.",
+        "supersededRequirement": "fsync+fence admitted atomic core/10k cap/native terminal checks"
       },
       "implementationState": "source_mapped",
       "boundedAcceptance": {
@@ -817,7 +844,12 @@
         ],
         "fullRequirementAccepted": false,
         "laterWorkingTreeChangesCovered": false
-      }
+      },
+      "sources": [
+        "device/android/app/src/main/java/dev/vilox/mobile/ExecutionSession.kt",
+        "device/android/app/src/main/java/dev/vilox/mobile/NativeRuntime.kt"
+      ],
+      "checks": "Current v2 session implementation and local tests require final source checks and five-device acceptance; historical receipts do not accept this revision."
     },
     {
       "id": "D02",
@@ -874,8 +906,8 @@
     {
       "id": "D03",
       "area": "device/ios",
-      "requirement": "XCTest Runner durable native fence and verified local stop when supported; no mandatory independent iOS status App",
-      "review": "pending_physical",
+      "requirement": "XCTest in-memory session with independent controls; retain active task until actual SDK callback; owned Runner replacement when required",
+      "review": "pending_current_verification",
       "evidence": [],
       "history": {
         "recordedReview": "built_simulator",
@@ -886,7 +918,8 @@
             "currentAcceptance": false
           }
         ],
-        "note": "Previous ledger entry only; not verified against the current source."
+        "note": "Previous ledger entry only; not verified against the current source.",
+        "supersededRequirement": "XCTest Runner durable native fence and verified local stop when supported; no mandatory independent iOS status App"
       },
       "implementationState": "source_mapped",
       "boundedAcceptance": {
@@ -911,7 +944,12 @@
         ],
         "fullRequirementAccepted": false,
         "laterWorkingTreeChangesCovered": false
-      }
+      },
+      "sources": [
+        "device/ios/Runner/ExecutionSession.swift",
+        "device/ios/Runner/NativeServer.swift"
+      ],
+      "checks": "Current v2 session implementation and local tests require final source checks and five-device acceptance; historical receipts do not accept this revision."
     },
     {
       "id": "D04",
@@ -2232,7 +2270,7 @@
     {
       "id": "U03",
       "area": "desktop",
-      "requirement": "device canvas manual/recording/recovery with clear readiness; no pairing tickets, approvals or status heartbeat",
+      "requirement": "device canvas manual/recording/session reset with clear readiness; no boot recovery, pairing tickets or persistent action journal",
       "review": "pending_current_verification",
       "evidence": [],
       "history": {
@@ -2244,12 +2282,13 @@
             "currentAcceptance": false
           }
         ],
-        "note": "Previous ledger entry only; not verified against the current source."
+        "note": "Previous ledger entry only; not verified against the current source.",
+        "supersededRequirement": "device canvas manual/recording/recovery with clear readiness; no pairing tickets, approvals or status heartbeat"
       },
       "implementationState": "source_mapped",
       "sources": [
-        "desktop/src/features/BootRecovery.tsx",
-        "desktop/src/recording.ts"
+        "desktop/src/features/Devices.tsx",
+        "desktop/src/native-selection.ts"
       ],
       "boundedAcceptance": {
         "assessmentRef": "studio",
@@ -2270,7 +2309,8 @@
         ],
         "fullRequirementAccepted": false,
         "laterWorkingTreeChangesCovered": false
-      }
+      },
+      "checks": "Current v2 session implementation and local tests require final source checks and five-device acceptance; historical receipts do not accept this revision."
     },
     {
       "id": "U04",
@@ -3157,7 +3197,7 @@
       "sources": [
         "engine/internal/authority/"
       ],
-      "checks": "race/failure/dedupe/uncertain/fence/attestation/owner tests; three isolated Go-test transports cancellation"
+      "checks": "session admission, interrupt, stop/drain/restart, immutable attempt history and owner isolation tests"
     },
     "device/android": {
       "sources": [
@@ -3186,7 +3226,7 @@
         "engine/internal/lifecycle/",
         "engine/internal/authority/preparation.go"
       ],
-      "checks": "durable preparation and pinned native identity; actual carrier and native health facts; no companion pairing"
+      "checks": "durable preparation ownership and current execution session; real carrier/read/stop facts without pairing or per-action journal"
     },
     "worker": {
       "sources": [
@@ -3218,7 +3258,7 @@
         "engine/internal/evidence/",
         "engine/internal/authority/observe.go"
       ],
-      "checks": "raw encryption/audit/tamper/lease/retention; export and offline checks"
+      "checks": "raw evidence storage, read reservations, retention, export and offline integrity checks"
     },
     "model": {
       "sources": [
@@ -3267,25 +3307,58 @@
     }
   },
   "currentAcceptance": {
-    "state": "confirmed17_source_remediation_reviewed_candidate_built_host_ocr_blocked",
-    "updatedAt": "2026-10-23T21:46:00.259624+00:00",
-    "sourceTreeSha256": "d825a5280b063501bd8dd89771be77eacee0f595d2ad14565657654d3c8d4939",
+    "state": "five_device_deterministic_matrix_and_installed_product_shell_verified",
+    "updatedAt": "2026-10-24T18:31:05.521716+00:00",
+    "sourceTreeSha256": "db109d0d9c3cfc83f630ca0bd23bf3a6dbf34b531a45c7fef705529963653911",
     "currentWholeProductAccepted": false,
-    "sourceReviewScope": "17 audit findings and scoped final follow-ups including recognition diagnostics; not exhaustive whole repository review",
-    "receipt": ".checks/parallel-final-audit-20261023/FINAL-REMEDIATION.md",
-    "parentSourceReviewReceipt": ".checks/parallel-final-audit-20261023/parent-final-source-review.json",
-    "parentArtifactReviewReceipt": ".checks/parallel-final-audit-20261023/parent-artifact-review.json",
-    "implementedConfirmedFindings": 17,
-    "notAccepted": [
-      "Actual Apple Vision OCR still fails; original model/quality/deadline unchanged, no full local acceptance claimed",
-      "Final-current six-environment/device matrix and API22/23 physical qualification not accepted",
-      "Original Harmony preparation without original source binding remains unknown, not migrated or replayed",
-      "Real AI model acceptance explicitly deferred by user",
-      "Current running App/Engine/MCP were not replaced by this candidate"
-    ],
-    "priorSourceAcceptanceLedger": ".checks/parallel-final-audit-20261023/prior-current-acceptance-ledger.json",
+    "sourceReviewScope": "Scoped parent source review of current session/reconnect/case boundaries, pre-effect resampling, demand-driven network activation and report/device UI. Not universal product correctness.",
+    "deviceMatrix": {
+      "runId": "run_3c682e17bc202647b66dc9c805b1e450",
+      "acceptedRuntimeSource": "557c9cc5e93891d888a7fb01280b91820ed31d1fcf44f681c734642f2d76eac6",
+      "applicablePass": 110,
+      "platformSkips": 10,
+      "attempts": 110,
+      "retries": 0,
+      "reportVerified": true,
+      "evidenceIssues": 0,
+      "allRunAndAttemptResourcesClosed": true,
+      "scope": "Android physical vivo + Android simulator + iOS simulator + Harmony simulator API23 + Harmony physical API26, original24 Demo cases,22 applicable per device, draft run",
+      "receipts": [
+        ".checks/device-execution-final-20261024/observe-repair/final-five-summary.json",
+        ".checks/device-execution-final-20261024/observe-repair/final-five-report.json",
+        ".checks/device-execution-final-20261024/observe-repair/final-native-engine-unchanged.json",
+        ".checks/device-execution-final-20261024/observe-repair/final-report-summary-source-delta.json"
+      ]
+    },
+    "installedRuntime": {
+      "version": "0.0.2",
+      "protocol": "2.0.0",
+      "sourceTreeSha256": "db109d0d9c3cfc83f630ca0bd23bf3a6dbf34b531a45c7fef705529963653911",
+      "runtimeId": "runtime_434159bb36262c454d37c29c8d691976",
+      "pid": 54849,
+      "stateRoot": "/Users/aeatho/Library/Application Support/dev.vilox.studio",
+      "MacCliPluginSourceReplaced": true,
+      "currentCodexPluginCacheRefreshed": false,
+      "MacAutomaticallyStartedEngine": true,
+      "webURL": "http://127.0.0.1:58888"
+    },
     "fullLocalVerificationPassed": false,
-    "retainedFailedFullVerification": ".checks/verification/run-vcwekd20/results.json"
+    "fullLocalVerificationReceipt": ".checks/verification/run-mvejvtuc/results.json",
+    "currentFullVerification": "Original frozen full run had one actual Apple Vision deadline; unchanged focused repeat2.460s and full Orchestrator repeat210.207s passed. Original failed receipt retained. Remaining binary/UDS smoke/cancel checks and final UI367 tests passed.",
+    "notAccepted": [
+      "Actual AI model loop and iOS physical are explicitly deferred by user.",
+      "Original full-run OCR deadline root cause remains unconfirmed despite successful focused and full-package repeats.",
+      "Formal high-load/long-duration performance and all-protocol phone gRPC coverage are not established by this Demo matrix.",
+      "Historical ANA route closure remains unresolved; user stopped ANA investigation."
+    ],
+    "priorSourceAcceptanceLedger": ".checks/device-execution-final-20261024/observe-repair/prior-current-acceptance-ledger.json",
+    "parentSourceReviewReceipt": ".checks/device-execution-final-20261024/observe-repair/parent-final-review.json",
+    "composedLocalChecksPassed": true,
+    "reportDisplay": {
+      "deviceLabelsUnified": true,
+      "timelineDefaultCollapsed": true,
+      "receipt": ".checks/device-execution-final-20261024/observe-repair/final-studio-ui-verification.json"
+    }
   },
   "historicalDeliveryRecords": {
     "lastLocalVerification": ".checks/verification/run-gajkg58m/results.json",
@@ -6026,32 +6099,31 @@
     "pendingScope": "Full existing worktree requirements/contracts/regression review. New documentation-only delta checked separately; earlier workers or historical scores do not constitute final parent review."
   },
   "releaseCandidate": {
-    "state": "candidate_built_signed_verified_not_accepted_host_ocr_failure",
-    "version": "0.0.1",
-    "sourceTreeSha256": "d825a5280b063501bd8dd89771be77eacee0f595d2ad14565657654d3c8d4939",
+    "state": "development_signed_installed_scoped_acceptance_complete",
+    "version": "0.0.2",
+    "sourceTreeSha256": "db109d0d9c3cfc83f630ca0bd23bf3a6dbf34b531a45c7fef705529963653911",
     "schemaHash": "da13f02e2857ce05764a547c48492b9ec07898f849e51855f6d87e95cdc66885",
-    "receipt": ".checks/final-unified-plugin-20261023-r3/build-receipt.json",
-    "studioBuildReceipt": ".checks/final-unified-studio-20261023-r3/build-receipt.json",
-    "parentArtifactReviewReceipt": ".checks/parallel-final-audit-20261023/parent-artifact-review.json",
+    "receipt": ".checks/device-execution-final-20261024/candidate-002-report-summary/build-receipt.json",
+    "studioBuildReceipt": ".checks/device-execution-final-20261024/candidate-002-report-summary-studio/build-receipt.json",
+    "parentArtifactReviewReceipt": ".checks/device-execution-final-20261024/observe-repair/final-studio-ui-verification.json",
     "developmentSigningPerformed": true,
     "productionSigned": false,
     "notarized": false,
     "currentWorkingTreeAccepted": false,
     "candidateSourceMatchesWorkingTree": true,
-    "installedRuntimeMatchesWorkingTree": false,
-    "installedServicesReplacedThisRound": false,
+    "installedRuntimeMatchesWorkingTree": true,
+    "installedServicesReplacedThisRound": true,
     "nativeQualificationAccepted": false,
     "simulatorMatrixAcceptedForCurrentWorkingTree": false,
     "modelAcceptanceDeferred": true,
-    "dmg": "dist/Vilox-0.0.1-macos-arm64-candidate.dmg",
-    "dmgSha256": "340bc5738d060523286790f13a26b6a5077771ad001083ef95cb9c407c9b533f",
-    "plugin": ".checks/final-unified-plugin-20261023-r3/plugin",
+    "dmg": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/dist/Vilox-0.0.2-macos-arm64-candidate.dmg",
+    "dmgSha256": "1d6dac9277a2f1711f84efebd197cc698bfc3e77699c5960e70e7a339b892f40",
+    "plugin": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/device-execution-final-20261024/candidate-002-report-summary/plugin",
     "pendingAcceptance": [
-      "Actual Apple Vision OCR still fails; original model/quality/deadline unchanged, no full local acceptance claimed",
-      "Final-current six-environment/device matrix and API22/23 physical qualification not accepted",
-      "Original Harmony preparation without original source binding remains unknown, not migrated or replayed",
-      "Real AI model acceptance explicitly deferred by user",
-      "Current running App/Engine/MCP were not replaced by this candidate"
+      "Actual AI model loop and iOS physical are explicitly deferred by user.",
+      "Original full-run OCR deadline root cause remains unconfirmed despite successful focused and full-package repeats.",
+      "Formal high-load/long-duration performance and all-protocol phone gRPC coverage are not established by this Demo matrix.",
+      "Historical ANA route closure remains unresolved; user stopped ANA investigation."
     ],
     "priorSourceAcceptanceLedger": ".checks/parallel-final-audit-20261023/prior-current-acceptance-ledger.json"
   },

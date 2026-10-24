@@ -34,6 +34,7 @@ type lifecycleFixture struct {
 	prepare                                 func(context.Context, providers.LifecycleSourceSpec) (providers.LifecycleSourceBinding, error)
 	dispatch                                func(context.Context, providers.LifecycleSourceBinding) error
 	inspect                                 func(context.Context, providers.LifecycleSourceBinding) (providers.LifecycleSourceInspection, error)
+	retire                                  func(context.Context, providers.LifecycleSourceBinding) error
 }
 
 func (p *lifecycleFixture) ValidateInstallArtifact(context.Context, contracts.Device, string, string) error {
@@ -51,7 +52,7 @@ func (p *lifecycleFixture) PrepareLifecycle(ctx context.Context, s providers.Lif
 }
 func (p *lifecycleFixture) prepared(ctx context.Context, s providers.LifecycleSourceSpec) (providers.LifecycleSourceBinding, error) {
 	var recorded nativeLifecycleSource
-	if _, err := p.a.Store.GetInWorkspace(ctx, "native_lifecycle_source", s.Command.InputID, s.WorkspaceID, &recorded); err != nil {
+	if _, err := p.a.Store.GetInWorkspace(ctx, "native_lifecycle_source", s.Command.RequestID, s.WorkspaceID, &recorded); err != nil {
 		return providers.LifecycleSourceBinding{}, err
 	}
 	if recorded.Phase != "preparing" || recorded.Artifact.State != "owned" || recorded.Artifact.Hash == "" || !reflect.DeepEqual(recorded.Spec, s) {
@@ -80,7 +81,7 @@ func (p *lifecycleFixture) DispatchLifecycle(ctx context.Context, b providers.Li
 		return err
 	}
 	var recorded nativeLifecycleSource
-	if _, err := p.a.Store.GetInWorkspace(ctx, "native_lifecycle_source", b.Spec.Command.InputID, b.Spec.WorkspaceID, &recorded); err != nil {
+	if _, err := p.a.Store.GetInWorkspace(ctx, "native_lifecycle_source", b.Spec.Command.RequestID, b.Spec.WorkspaceID, &recorded); err != nil {
 		return err
 	}
 	if recorded.Phase != "permitted" || !reflect.DeepEqual(recorded.Binding, b) {
@@ -96,7 +97,7 @@ func (p *lifecycleFixture) DispatchLifecycle(ctx context.Context, b providers.Li
 }
 func lifecycleFixtureReceipt(b providers.LifecycleSourceBinding) contracts.Receipt {
 	c := b.Spec.Command
-	return contracts.Receipt{InputID: c.InputID, PayloadHash: c.PayloadHash, Epoch: c.Epoch, ProviderInstance: c.ProviderInstance, JournalInstanceID: c.JournalInstanceID, Outcome: "native_settled_ok", Source: "verified_tool_receipt", TerminalBasis: "original task terminal callback and exact producer exit", At: "2026-10-23T12:00:00Z"}
+	return contracts.Receipt{InputID: c.RequestID, PayloadHash: b.Spec.RequestHash, Epoch: b.Spec.Device.Epoch, SessionID: b.Spec.Device.SessionID, Outcome: "native_settled_ok", Source: "verified_tool_receipt", TerminalBasis: "original tool callback and exact producer exit", At: "2026-10-23T12:00:00Z"}
 }
 func (p *lifecycleFixture) InspectLifecycle(ctx context.Context, b providers.LifecycleSourceBinding) (providers.LifecycleSourceInspection, error) {
 	p.mu.Lock()
@@ -117,12 +118,20 @@ func (p *lifecycleFixture) InspectLifecycle(ctx context.Context, b providers.Lif
 	return snapshot, nil
 }
 func (p *lifecycleFixture) RetireLifecycle(ctx context.Context, b providers.LifecycleSourceBinding) (providers.LifecycleSourceInspection, error) {
+	if p.retire != nil {
+		if err := p.retire(ctx, b); err != nil {
+			return providers.LifecycleSourceInspection{}, err
+		}
+		// This hook models an already-running platform cleanup that genuinely
+		// returns completion after caller cancellation, not synthetic stopping.
+		ctx = context.WithoutCancel(ctx)
+	}
 	if err := ctx.Err(); err != nil {
 		return providers.LifecycleSourceInspection{}, err
 	}
 	if p.evidence != nil {
 		var stored nativeLifecycleSource
-		if _, err := p.a.Store.GetInWorkspace(ctx, "native_lifecycle_source", b.Spec.Command.InputID, b.Spec.WorkspaceID, &stored); err != nil {
+		if _, err := p.a.Store.GetInWorkspace(ctx, "native_lifecycle_source", b.Spec.Command.RequestID, b.Spec.WorkspaceID, &stored); err != nil {
 			return providers.LifecycleSourceInspection{}, err
 		}
 		if stored.Inspection == nil || !reflect.DeepEqual(stored.Inspection.Evidence, p.evidence) {
@@ -144,6 +153,17 @@ func setupLifecycle(t *testing.T) (*Authority, *lifecycleFixture, contracts.Hold
 	t.Helper()
 	a, base, h := setup(t)
 	ctx := context.Background()
+	if err := a.Release(ctx, "w", h.HoldID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Prepare(ctx, h.DeviceID, providers.Preparation{WorkspaceID: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	var acquireErr error
+	h, acquireErr = a.Acquire(ctx, "w", h.DeviceID, "owner", "manual")
+	if acquireErr != nil {
+		t.Fatal(acquireErr)
+	}
 	root := t.TempDir()
 	path := filepath.Join(root, "source.apk")
 	if err := os.WriteFile(path, []byte("immutable package bytes"), 0600); err != nil {
@@ -208,7 +228,7 @@ func TestLifecycleSourcePrepareCheckpointFailureNeverPermits(t *testing.T) {
 		t.Fatal(err)
 	}
 	i, err := lifecycleInput(t, a, h, path, "failed-checkpoint")
-	if err == nil || !pending(i) || p.dispatches != 0 || p.retires != 1 {
+	if err == nil || !lifecycleOutcomeUnresolved(i) || p.dispatches != 0 || p.retires != 1 {
 		t.Fatal(i, err, p.dispatches, p.retires)
 	}
 	var saved nativeLifecycleSource
@@ -243,7 +263,7 @@ func TestLifecycleSourceRejectsChangedSpecAndFrozenMaterial(t *testing.T) {
 				return b, nil
 			}
 			i, err := lifecycleInput(t, a, h, path, "changed-"+changed)
-			if err == nil || p.dispatches != 0 || !pending(i) {
+			if err == nil || p.dispatches != 0 || !lifecycleOutcomeUnresolved(i) {
 				t.Fatal(i, err, p.dispatches)
 			}
 		})
@@ -283,7 +303,7 @@ func TestLifecycleSourceStopCancelsPreparingAndRetiresSameGate(t *testing.T) {
 	}
 	stopctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := a.Stop(stopctx, "w", capturedRecoveryDevice(t, a, stopctx, h.DeviceID)); err != nil {
+	if _, err := a.Stop(stopctx, "w", capturedDevice(t, a, stopctx, h.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
 	i := <-done
@@ -311,7 +331,7 @@ func TestLifecycleSourceOriginalDeadlineCannotRenew(t *testing.T) {
 		return b, ctx.Err()
 	}
 	i, err := lifecycleInput(t, a, h, path, "fixed-deadline")
-	if err == nil || !pending(i) || p.dispatches != 0 {
+	if err == nil || !lifecycleOutcomeUnresolved(i) || p.dispatches != 0 {
 		t.Fatal(i, err, p.dispatches)
 	}
 	if err = a.CheckShutdown(); err != nil {
@@ -417,7 +437,7 @@ func TestLifecycleSourcePermitPersistenceFailureHasNoEffect(t *testing.T) {
 		t.Fatal(err)
 	}
 	i, err := lifecycleInput(t, a, h, path, "failed-permit")
-	if err == nil || p.dispatches != 0 || !pending(i) {
+	if err == nil || p.dispatches != 0 || !lifecycleOutcomeUnresolved(i) {
 		t.Fatal(i, err, p.dispatches)
 	}
 	var source nativeLifecycleSource
@@ -435,7 +455,7 @@ func TestLifecycleSourceMaterialCheckpointFailureNeverPrepares(t *testing.T) {
 		t.Fatal(err)
 	}
 	i, err := lifecycleInput(t, a, h, path, "failed-artifact")
-	if err == nil || p.prepares != 0 || p.dispatches != 0 || !pending(i) {
+	if err == nil || p.prepares != 0 || p.dispatches != 0 || !lifecycleOutcomeUnresolved(i) {
 		t.Fatal(i, err, p.prepares, p.dispatches)
 	}
 	var source nativeLifecycleSource
@@ -475,14 +495,14 @@ func TestLifecycleSourcePolicyAndOwnerChangeBeforePermit(t *testing.T) {
 					d, readErr := a.Device(ctx, h.DeviceID)
 					err = readErr
 					if err == nil {
-						d.ProviderInstance = "another-provider"
+						d.SessionID = "another-provider"
 						err = a.Store.Put(ctx, "device", d.DeviceID, "", d)
 					}
 				}
 				return b, err
 			}
 			i, err := lifecycleInput(t, a, h, path, "invalidated-"+change)
-			if err == nil || p.dispatches != 0 || !pending(i) {
+			if err == nil || p.dispatches != 0 || !lifecycleOutcomeUnresolved(i) {
 				t.Fatal(i, err, p.dispatches)
 			}
 		})
@@ -496,21 +516,24 @@ func TestLifecycleSourceUnknownRetirementPreservesOutcomeAndReconciles(t *testin
 		return errors.New("unconfirmed original dispatch")
 	}
 	i, err := lifecycleInput(t, a, h, path, "unknown-effect")
-	if err == nil || !pending(i) || p.dispatches != 1 {
+	if err == nil || !lifecycleOutcomeUnresolved(i) || p.dispatches != 1 {
 		t.Fatal(i, err, p.dispatches)
 	}
 	stopctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err = a.Stop(stopctx, "w", capturedRecoveryDevice(t, a, stopctx, h.DeviceID)); err != nil {
+	if _, err = a.Stop(stopctx, "w", capturedDevice(t, a, stopctx, h.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = a.Store.Get(context.Background(), "input", i.InputID, &i); err != nil {
 		t.Fatal(err)
 	}
-	if !pending(i) || i.Receipt.InputID != "" || i.ReleaseProofRef == "" || !a.releaseResolved(context.Background(), i) {
+	if !lifecycleOutcomeUnresolved(i) || i.Receipt.InputID != "" || i.ReleaseProofRef == "" || !a.releaseResolved(context.Background(), i) {
 		t.Fatal("retirement fabricated an effect outcome", i)
 	}
-	if err = a.Reconcile(stopctx, "w", capturedRecoveryDevice(t, a, stopctx, h.DeviceID)); err != nil {
+	if _, err = a.ResumeExecution(stopctx, "w", capturedDevice(t, a, stopctx, h.DeviceID)); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Release(stopctx, "w", h.HoldID); err != nil {
 		t.Fatal(err)
 	}
 	var final contracts.NativeInput
@@ -646,14 +669,20 @@ func TestLifecycleSourceTerminalKnowledgeSurvivesUnclosedProducer(t *testing.T) 
 		t.Fatal(source, err)
 	}
 	d, _ := a.Device(context.Background(), h.DeviceID)
-	if !d.Fenced || d.ActiveInputID != i.InputID {
+	if d.ActiveInputID != i.InputID || d.HoldID != h.HoldID {
 		t.Fatal("terminal receipt alone released source ownership", d)
+	}
+	if _, err := a.Input(context.Background(), "w", h.HoldID, "", "while-source-open", "launch", map[string]any{"app": "dev.vilox.fixture"}, ""); err == nil {
+		t.Fatal("unfinished tool cleanup admitted another native input")
+	}
+	if err := a.Release(context.Background(), "w", h.HoldID); err == nil {
+		t.Fatal("unfinished tool cleanup released its owner")
 	}
 }
 
 func TestLifecycleSourceClosureContractAndStopInventory(t *testing.T) {
 	a, _, h, path := setupLifecycle(t)
-	initial := nativeLifecycleSource{Spec: providers.LifecycleSourceSpec{SourceID: "contract-source", OwnerID: h.OwnerID, Device: contracts.Device{DeviceID: h.DeviceID}, Command: contracts.NativeCommand{InputID: "contract-input"}}, OwnerScope: h.OwnerKind, Phase: "reserved"}
+	initial := nativeLifecycleSource{Spec: providers.LifecycleSourceSpec{SourceID: "contract-source", OwnerID: h.OwnerID, Device: contracts.Device{DeviceID: h.DeviceID}, Command: contracts.NativeCommand{RequestID: "contract-input"}}, OwnerScope: h.OwnerKind, Phase: "reserved"}
 	if err := contracts.Validate("ResourceClosure", initial.closure()); err != nil {
 		t.Fatal("invalid initial critical closure", err, initial.closure())
 	}
@@ -711,7 +740,7 @@ func TestLifecycleSourceRetirementRequiresDurableOriginalEvidence(t *testing.T) 
 		t.Fatal(err)
 	}
 	i, err := lifecycleInput(t, a, h, path, "failed-raw-checkpoint")
-	if err == nil || !pending(i) || p.retires != 0 {
+	if err == nil || !lifecycleOutcomeUnresolved(i) || p.retires != 0 {
 		t.Fatal("material cleanup ran before durable original evidence", i, err, p.retires)
 	}
 }
@@ -748,5 +777,45 @@ func TestLifecycleSourceEvidenceBudgetIsLossless(t *testing.T) {
 	}
 	if err := validateLifecycleEvidence(map[string][]byte{"stdout": {}, "stderr": []byte{0, 1, 255}}); err != nil {
 		t.Fatal("lossless binary evidence rejected", err)
+	}
+}
+
+func TestLateToolMaterialClosureCannotReopenExplicitStop(t *testing.T) {
+	a, p, h, path := setupLifecycle(t)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+	p.retire = func(context.Context, providers.LifecycleSourceBinding) error {
+		close(entered)
+		<-release
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() { _, err := lifecycleInput(t, a, h, path, "late-tool-close"); done <- err }()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tool material cleanup did not start")
+	}
+	lane := a.lane(h.DeviceID)
+	lane.Lock()
+	d, err := a.Device(context.Background(), h.DeviceID)
+	if err == nil {
+		_, err = a.beginStopLocked(context.Background(), d)
+	}
+	lane.Unlock()
+	once.Do(func() { close(release) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	current := capturedDevice(t, a, context.Background(), h.DeviceID)
+	if !current.Fenced || current.ActiveInputID != "" {
+		t.Fatal("late material closure reopened Stop", current)
+	}
+	if _, err := a.Input(context.Background(), "w", h.HoldID, "", "after-stop", "launch", map[string]any{"app": "dev.vilox.fixture"}, ""); err == nil {
+		t.Fatal("input admitted after explicit Stop")
 	}
 }

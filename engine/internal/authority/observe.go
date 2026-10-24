@@ -9,6 +9,7 @@ import (
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
 )
@@ -51,7 +52,7 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string) (contra
 		}
 		start = store.Now()
 		mono = strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10)
-		native, e = p.Observe(ctx, d)
+		native, e = readConnected(ctx, a, workspace, d, p.Observe)
 		if e == nil {
 			e = ctx.Err()
 		}
@@ -62,8 +63,12 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string) (contra
 		// A native capture may prove that the UI changed across its screenshot.
 		// Discard the entire capture. Only this typed, canonical fact permits
 		// another read; transport, binding and invalid-data failures never do.
+		if ObservationFailureCode(e) == "OBSERVATION_CONNECTION_INTERRUPTED" {
+			return contracts.Observation{}, e
+		}
 		code := providers.NativeReadFailureCode(e)
 		if code != "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
+			slog.WarnContext(ctx, "Native observation read failed", "deviceId", d.DeviceID, "method", "observe", "nativeCode", code, "error", e, "cause", errors.Unwrap(e))
 			return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_CAPTURE_FAILED", e}
 		}
 		if err := a.Store.BatchEvents(ctx, nil, "observation.capture_invalidated", hold, map[string]any{
@@ -118,10 +123,10 @@ func (a *Authority) Observe(ctx context.Context, workspace, hold string) (contra
 	if e != nil {
 		return contracts.Observation{}, e
 	}
-	settled := native.ProviderInstance == d.ProviderInstance && native.Epoch == d.Epoch &&
+	settled := native.SessionID == d.SessionID &&
 		sameControlConnection(current, d) && current.HoldID == hold && d.ActiveInputID == "" && current.ActiveInputID == "" &&
 		before == inputs && !inputs.Pending
-	o := contracts.Observation{StudioInstanceID: a.studioInstance, ObsID: store.ID("obs"), CaptureSeq: native.CaptureSeq, DeviceID: d.DeviceID, Epoch: d.Epoch, ProviderInstance: native.ProviderInstance, AppContext: native.AppContext, Viewport: native.Viewport, StudioStart: start, StudioEnd: store.Now(), StudioMonotonicStart: mono, StudioMonotonicEnd: strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10), AfterInput: inputs.AfterInput, AfterSettled: settled, ContentHash: digest.Hash(raw), Tree: native.Tree, TreeStructure: native.TreeStructure, TreeRef: tree.EvidenceID, ScreenshotRef: shot.EvidenceID}
+	o := contracts.Observation{StudioInstanceID: a.studioInstance, ObsID: store.ID("obs"), CaptureSeq: native.CaptureSeq, DeviceID: d.DeviceID, Epoch: d.Epoch, SessionID: native.SessionID, AppContext: native.AppContext, Viewport: native.Viewport, StudioStart: start, StudioEnd: store.Now(), StudioMonotonicStart: mono, StudioMonotonicEnd: strconv.FormatInt(time.Since(a.start).Nanoseconds(), 10), AfterInput: inputs.AfterInput, AfterSettled: settled, ContentHash: digest.Hash(raw), Tree: native.Tree, TreeStructure: native.TreeStructure, TreeRef: tree.EvidenceID, ScreenshotRef: shot.EvidenceID}
 	o.InputStateHash = observedInputHash(h.OwnerID, d.DeviceID, inputs)
 	o.Origin = observationOrigin(d, hold)
 	o.TreeComplete = native.TreeComplete
@@ -185,7 +190,7 @@ func (a *Authority) validateCapture(ctx context.Context, workspace, hold string,
 	end, err := strconv.ParseInt(observation.StudioMonotonicEnd, 10, 64)
 	start, startErr := strconv.ParseInt(observation.StudioMonotonicStart, 10, 64)
 	age := time.Since(a.start) - time.Duration(end)
-	if err != nil || startErr != nil || start < 0 || end < start || age < 0 || maxAge > 0 && age > maxAge || observation.StudioInstanceID != a.studioInstance || observation.DeviceID != d.DeviceID || observation.ProviderInstance != d.ProviderInstance || observation.Epoch != d.Epoch || !matchesObservationOrigin(observation, d, hold) || !observation.AfterSettled || d.ActiveInputID != "" || d.Fenced || d.HoldID != h.HoldID || h.State != "active" {
+	if err != nil || startErr != nil || start < 0 || end < start || age < 0 || maxAge > 0 && age > maxAge || observation.StudioInstanceID != a.studioInstance || observation.DeviceID != d.DeviceID || observation.SessionID != d.SessionID || observation.Epoch != d.Epoch || !matchesObservationOrigin(observation, d, hold) || !observation.AfterSettled || d.ActiveInputID != "" || d.Fenced || d.HoldID != h.HoldID || h.State != "active" {
 		return errors.New("STALE_OBSERVATION")
 	}
 	inputs, err := a.Store.InputState(ctx, h.OwnerID, d.DeviceID)

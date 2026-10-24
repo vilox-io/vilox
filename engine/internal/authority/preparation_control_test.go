@@ -54,14 +54,14 @@ func TestPreparationClosureRetiresControlBeforeLateResponses(t *testing.T) {
 				t.Fatal(closed, err)
 			}
 			retired, err := a.Device(ctx, id)
-			if err != nil || retired.Control.Status != "unprepared" || retired.Readiness["program"].Status != "needs_setup" {
+			if err != nil || retired.Control.Status != "needs_attention" || retired.Readiness["program"].Status != "needs_setup" {
 				t.Fatal("closure retained usability or lost its source identity", retired, err)
 			}
 			if fail {
 				if !retired.Fenced || !sameControlConnection(before, retired) {
 					t.Fatal("unconfirmed closure lost its recovery binding", retired)
 				}
-			} else if retired.Fenced || retired.PreparationID != "" || retired.ProviderInstance != "" || retired.ControllerBinding != "" || retired.JournalInstanceID != "" || retired.ConnectionGeneration != "" || !sameControlConnection(before, closed.CandidateDevice) {
+			} else if retired.Fenced || retired.PreparationID != "" || retired.SessionID != "" || retired.ConnectionGeneration != "" || !sameControlConnection(before, closed.CandidateDevice) {
 				t.Fatal("closed connection remained published or its historical binding was lost", retired, closed)
 			}
 			copy := retired

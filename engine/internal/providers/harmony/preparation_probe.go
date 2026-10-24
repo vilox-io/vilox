@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
-	"strconv"
 	"strings"
 )
 
@@ -13,29 +12,19 @@ import (
 // runner. No target App, global UiTest daemon, or unrelated process is stopped.
 // Force-stop acknowledgement and exact process inventory are separate facts.
 func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.PreparationRecord) (string, error) {
-	return p.closeOwnedNativeProcessOn(ctx, r, r.BaseDevice, false)
+	return p.closeOwnedNativeProcessOn(ctx, r, r.BaseDevice)
 }
 
-func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device, replacement bool) (string, error) {
+func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (string, error) {
 	if providers.BindingString(r, "harmonyRunnerBundle") != "dev.vilox.mobile" {
 		return "", errors.New("HARMONY_CURRENT_MOBILE_INSTALLATION_BINDING_REQUIRED")
 	}
 	verify := func() error {
-		if !replacement {
-			return p.verifyPreparationIdentity(ctx, r)
-		}
 		expected := providers.BindingString(r, "harmonyUDID")
 		if !hardwareUDID.MatchString(expected) || carrier.PlatformIdentityRef != "harmony:"+expected {
 			return errors.New("HARMONY_PREPARATION_HARDWARE_BINDING_REQUIRED")
 		}
-		if err := p.verifyDeviceIdentity(ctx, carrier); err != nil {
-			return err
-		}
-		boot, err := p.Boot(ctx, carrier)
-		if err != nil || boot != r.CandidateDevice.BootIdentity {
-			return errors.New("HARMONY_PREPARATION_CARRIER_BOOT_CHANGED_OR_UNCONFIRMED")
-		}
-		return nil
+		return p.verifyDeviceIdentity(ctx, carrier)
 	}
 	if err := verify(); err != nil {
 		return "", err
@@ -60,19 +49,12 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 	if err != nil {
 		return "", errors.New("HARMONY_OWNED_RUNNER_PROCESS_INVENTORY_UNAVAILABLE")
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	if len(lines) == 0 || strings.Join(strings.Fields(lines[0]), " ") != "PID NAME" {
-		return "", errors.New("HARMONY_OWNED_RUNNER_PROCESS_INVENTORY_INVALID")
+	rows, err := completeProcessTable(out)
+	if err != nil {
+		return "", err
 	}
-	for _, line := range lines[1:] {
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			return "", errors.New("HARMONY_OWNED_RUNNER_PROCESS_INVENTORY_INVALID")
-		}
-		if _, err := strconv.ParseUint(fields[0], 10, 32); err != nil {
-			return "", errors.New("HARMONY_OWNED_RUNNER_PROCESS_INVENTORY_INVALID")
-		}
-		if fields[1] == "dev.vilox.mobile" || strings.HasPrefix(fields[1], "dev.vilox.mobile:") {
+	for _, name := range rows {
+		if name == "dev.vilox.mobile" || strings.HasPrefix(name, "dev.vilox.mobile:") {
 			return "", errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT")
 		}
 	}

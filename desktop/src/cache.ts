@@ -17,7 +17,8 @@ export interface NativeInputOrigin {
 export interface NativeRetryLink {
   attemptId: string;
   previousAttemptId: string;
-  resetInputId: string;
+  baselineInputId?: string;
+  reason: "assertion" | "connection";
   testId: string;
   deviceId: string;
 }

@@ -78,22 +78,22 @@ test('author input remains original and type is one Engine composite input', asy
 
 test('unknown visual input fences subsequent actions and is never replayed', async () => {
   const f = await fixture(call => call.operation === 'agent.locate' ? { result: target() } :
-    { error: { code: 'INPUT_UNCERTAIN', data: { inputId: call.params.inputId } } });
+    { error: { code: 'NATIVE_EXECUTION_INTERRUPTED', data: { inputId: call.params.inputId } } });
   try {
     const visual = await f.agent.locate('the search field', { precision: 'direct' });
-    await assert.rejects(visual.click(), /INPUT_UNCERTAIN/);
+    await assert.rejects(visual.click(), /NATIVE_EXECUTION_INTERRUPTED/);
     await assert.rejects(visual.type('must not send'), /INPUT_FENCED/);
     assert.equal(runtime().fenced, true); assert.equal(f.calls.length, 2);
   } finally { await f.close(); }
 });
 
 test('malformed or unsettled visual facts cannot be reported as success', async () => {
-  for (const state of ['settled_error', 'unknown_in_flight', 'wrong-id']) {
+  for (const state of ['settled_error', 'interrupted', 'wrong-id']) {
     const f = await fixture(call => ({ result: call.operation === 'agent.locate' ? target() :
       { ...settled(call.params), ...(state === 'wrong-id' ? { inputId: 'different' } : { settlement: state }) } }));
     try {
       const visual = await f.agent.locate('the search field', { precision: 'direct' });
-      await assert.rejects(visual.click(), state === 'settled_error' ? /NATIVE_INPUT_FAILED/ : /INPUT_UNCERTAIN/);
+      await assert.rejects(visual.click(), state === 'settled_error' ? /NATIVE_INPUT_FAILED/ : /NATIVE_EXECUTION_INTERRUPTED/);
       assert.equal(runtime().fenced, state !== 'settled_error'); assert.equal(f.calls.length, 2);
     } finally { await f.close(); }
   }

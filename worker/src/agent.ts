@@ -17,7 +17,7 @@ function settledInput(value: unknown, inputId: string, operation?: string): Nati
   if (!input || input.inputId !== inputId || operation && input.operation !== operation ||
       !["settled_ok", "settled_error", "not_sent", "rejected_before_effect"].includes(input.settlement)) {
     runtime().fenced = true;
-    throw new OpError("INPUT_UNCERTAIN", { inputId });
+    throw new OpError("NATIVE_EXECUTION_INTERRUPTED", { inputId });
   }
   if (input.settlement !== "settled_ok") throw new OpError("NATIVE_INPUT_FAILED", input);
   return input;

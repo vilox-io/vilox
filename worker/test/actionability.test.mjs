@@ -23,9 +23,9 @@ test("failed readiness and persisted running outcomes are surfaced once with no 
 });
 test("uncertain compound result fences every subsequent native operation without replay",async()=>{
  await nativeHost(async(context,calls,state)=>{
-  await assert.rejects(context.ui.getByTestId("one").click(),error=>error.code==="INPUT_UNCERTAIN"&&error.details.inputRefs[0]==="actual-child");
+  await assert.rejects(context.ui.getByTestId("one").click(),error=>error.code==="NATIVE_EXECUTION_INTERRUPTED"&&error.details.inputRefs[0]==="actual-child");
   assert.equal(state.fenced,true);await assert.rejects(context.ui.getByTestId("two").fill("next"),/INPUT_FENCED/);assert.equal(calls.length,1);
- },request=>nativeOutcome(request,{status:"input_uncertain",code:"INPUT_UNCERTAIN",inputRefs:["actual-child"]}));
+ },request=>nativeOutcome(request,{status:"interrupted",code:"NATIVE_EXECUTION_INTERRUPTED",inputRefs:["actual-child"]}));
 });
 test("compound transport loss fences later input rather than rerunning the operation",async()=>{
  await nativeHost(async(context,calls,state)=>{await assert.rejects(context.ui.getByTestId("one").click(),/socket hang up|ECONNRESET/);assert.equal(state.fenced,true);await assert.rejects(context.ui.getByTestId("two").click(),/INPUT_FENCED/);assert.equal(calls.length,1);},(_request,req)=>{req.socket.destroy();});

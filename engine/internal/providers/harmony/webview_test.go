@@ -12,21 +12,21 @@ import (
 )
 
 func TestArkWebOwnershipReadsPinnedAppContextWithoutBuildingAnObservation(t *testing.T) {
-	d := contracts.Device{DeviceID: "device", Platform: "harmony", PlatformIdentityRef: "harmony:" + testUDID, DebugTarget: "selected", ProviderInstance: "provider", JournalInstanceID: "journal", ControllerBinding: "controller", Epoch: "1"}
+	d := contracts.Device{DeviceID: "device", Platform: "harmony", PlatformIdentityRef: "harmony:" + testUDID, DebugTarget: "selected", PreparationID: "prepare_webview", SessionID: "session", Epoch: "1"}
 	var contextReads, observations atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/app-context" {
+		if r.URL.Path != "/v2/app-context" {
 			observations.Add(1)
 			http.Error(w, "unexpected capture", 500)
 			return
 		}
-		var params contracts.NativeAppContextParams
-		if err := json.NewDecoder(r.Body).Decode(&params); err != nil || params.ControllerBinding != d.ControllerBinding || params.Epoch != d.Epoch {
+		var params contracts.NativeSessionRequest
+		if err := json.NewDecoder(r.Body).Decode(&params); err != nil || params.SessionID != d.SessionID {
 			http.Error(w, "identity changed", 400)
 			return
 		}
 		contextReads.Add(1)
-		_ = json.NewEncoder(w).Encode(contracts.NativeAppContext{DeviceID: d.DeviceID, ControllerBinding: d.ControllerBinding, ProviderInstance: d.ProviderInstance, JournalInstanceID: d.JournalInstanceID, Epoch: d.Epoch, AppContext: "dev.vilox.demo"})
+		_ = json.NewEncoder(w).Encode(contracts.NativeAppContext{DeviceID: d.DeviceID, SessionID: d.SessionID, AppContext: "dev.vilox.demo"})
 	}))
 	defer server.Close()
 	registry := providers.NewRegistry()

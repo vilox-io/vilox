@@ -12,6 +12,7 @@ dist/
 .toolchains/
 target/
 .gradle/
+.kotlin/
 build/
 local.properties
 .hvigor/

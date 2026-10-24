@@ -35,7 +35,7 @@ func runtimeMethod(method string) bool {
 }
 func closureMethod(method string) bool {
 	switch method {
-	case "run.cancel", "run.cancelDevice", "network.close", "manual.close", "manual.stop", "device.closePreparationResources", "input.reconcile", "input.recoverBoot", "input.planRuntimeRecovery", "input.recoverRuntime", "input.cancelRuntimeRecoveryPlan":
+	case "run.cancel", "run.cancelDevice", "network.close", "manual.close", "manual.stop", "device.closePreparationResources":
 		return true
 	}
 	return false

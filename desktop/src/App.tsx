@@ -13,7 +13,6 @@ import { RunTable, ReportView } from "./features/Runs";
 import { NetworkPage } from "./features/Network";
 import { Settings } from "./features/Settings";
 import { LiveRun } from "./features/LiveRun";
-import { BootRecovery } from "./features/BootRecovery";
 import { downloadMessage, retainDownloadFeedback, subscribeNativeDownloads, type DownloadFeedback } from "./native-download";
 import { createSnapshotRefreshCoordinator, snapshotCollectionsForEvent, STUDIO_COLLECTIONS, type SnapshotRefreshCoordinator, type StudioCollection } from "./snapshot-refresh";
 type Page = "工作台" | "设备" | "用例" | "运行" | "网络" | "设置";
@@ -97,9 +96,7 @@ export function App() {
   const [exploreDevices, setExploreDevices] = useState<string[]>([]);
   const [selectedRun, setSelectedRun] = useState<Run | null>(null);
   const [attention, setAttention] = useState<Device | null>(null);
-  const recoveryDevice = attention
-    ? devices.find((device) => device.deviceId === attention.deviceId)
-    : undefined;
+
   useEffect(() => {
     if (!attention) return;
     const current = devices.find((device) => device.deviceId === attention.deviceId);
@@ -846,63 +843,18 @@ export function App() {
           title={attention.alias ?? attention.model ?? "设备需要处理"}
           close={() => setAttention(null)}
         >
-          <p>后续输入已拦截。画面和人工核对记录都不能代替原生终止证明。</p>
-          <div className="recovery-option">
-            <b>1　重新连接并核对</b>
-            <p>读取可信设备日志，核对同一实例和已持久化的围栏。</p>
-            <button
-              disabled={!online}
-              onClick={() =>
-                void perform(
-                  () =>
-                    call("input.reconcile", workspace, {
-                      deviceId: attention.deviceId,
-                    }),
-                  "核对结果已登记。",
-                )
-              }
-            >
-              重新连接并核对
-            </button>
-          </div>
-          {recoveryDevice ? (
-            <BootRecovery device={recoveryDevice} workspace={workspace} online={online} perform={perform} />
-          ) : (
-            <p role="status">所选设备当前不可用，请重新选择设备后恢复。</p>
-          )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const note = new FormData(e.currentTarget).get("note");
-              void perform(
-                () =>
-                  call("input.attest", workspace, {
-                    deviceId: attention.deviceId,
-                    choices: ["人工查看设备"],
-                    note,
-                  }),
-                "人工核对已记录；设备仍隔离。",
-              );
-            }}
-          >
-            <label>
-              3　记录人工核对
-              <textarea
-                name="note"
-                required
-                placeholder="记录看到的情况；这不会解除隔离。"
-              />
-            </label>
-            <button disabled={!online}>保存记录</button>
-          </form>
+          <p>当前执行已中断。恢复连接后会建立新的执行会话，不重放最后一次操作，也不重启手机。</p>
+          <button disabled={!online} onClick={() => void perform(
+            () => call("device.resetExecution", workspace, { deviceId: attention.deviceId }),
+            "设备连接已恢复，可以重新运行用例。",
+          )}>恢复设备连接</button>
           <details>
             <summary>诊断详情</summary>
             <pre>
               {json({
                 deviceId: attention.deviceId,
-                epoch: attention.epoch,
-                providerInstance: attention.providerInstance,
-                journalInstanceId: attention.journalInstanceId,
+                sessionId: attention.sessionId,
+                control: attention.control,
               })}
             </pre>
           </details>

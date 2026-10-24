@@ -23,12 +23,12 @@ func (e *PrepareError) Error() string { return e.Code }
 func (e *PrepareError) Unwrap() error { return e.Cause }
 
 type NativeBootstrap struct {
-	DeviceID             string   `json:"deviceId"`
-	ControllerBinding    string   `json:"controllerBinding"`
-	Port                 int      `json:"port"`
-	ListenHost           string   `json:"listenHost"`
-	AllowedApps          []string `json:"allowedApps"`
-	HarmonyUiTestBackend string   `json:"harmonyUiTestBackend,omitempty"`
+	DeviceID      string   `json:"deviceId"`
+	PreparationID string   `json:"preparationId"`
+	Port          int      `json:"port"`
+	ListenHost    string   `json:"listenHost"`
+	AllowedApps   []string `json:"allowedApps"`
+	CommandScript string   `json:"commandScript,omitempty"`
 }
 
 func randomID() string {
@@ -40,9 +40,8 @@ func randomID() string {
 }
 
 // NewBootstrap configures one native executor over its platform debug carrier.
-// ControllerBinding identifies the journal owner; it is not a credential.
-func NewBootstrap(device, listen string, port int, apps []string) NativeBootstrap {
-	return NativeBootstrap{DeviceID: device, ControllerBinding: randomID(), Port: port, ListenHost: listen, AllowedApps: apps}
+func NewBootstrap(device, preparation, listen string, port int, apps []string) NativeBootstrap {
+	return NativeBootstrap{DeviceID: device, PreparationID: preparation, Port: port, ListenHost: listen, AllowedApps: apps}
 }
 
 type managedChild struct {
@@ -138,8 +137,8 @@ func (m *ManagedProcesses) StopAndWait(ctx context.Context, key string) error {
 func RuntimeCapabilities(platform string, native map[string]contracts.Capability) map[string]contracts.Capability {
 	out := map[string]contracts.Capability{}
 	for _, op := range []string{"observe", "tap", "type", "key", "swipe", "gesture", "drag", "pinch", "background", "launch", "terminate"} {
-		cap := contracts.Capability{Operation: op, Status: "unsupported", Basis: "operation is not exposed by the current native SDK runtime", CertaintyMode: "device_journal", ProtocolVersion: contracts.ProtocolVersion}
-		if reported, ok := native[op]; ok && reported.Operation == op && reported.ProtocolVersion == contracts.ProtocolVersion && reported.CertaintyMode == "device_journal" && (reported.Status == "available" || reported.Status == "needs_setup" || reported.Status == "unsupported") {
+		cap := contracts.Capability{Operation: op, Status: "unsupported", Basis: "operation is not exposed by the current native SDK runtime", CertaintyMode: "native_rpc", ProtocolVersion: contracts.ProtocolVersion}
+		if reported, ok := native[op]; ok && reported.Operation == op && reported.ProtocolVersion == contracts.ProtocolVersion && reported.CertaintyMode == "native_rpc" && (reported.Status == "available" || reported.Status == "needs_setup" || reported.Status == "unsupported") {
 			cap = reported
 		}
 		cap.ProbedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -147,10 +146,7 @@ func RuntimeCapabilities(platform string, native map[string]contracts.Capability
 	}
 	toolOps := []string{"install", "reset.reinstall"}
 	if platform == "android" {
-		toolOps = append(toolOps, "launch", "terminate", "reset.app-data")
-	}
-	if platform == "harmony" {
-		toolOps = append(toolOps, "terminate")
+		toolOps = append(toolOps, "reset.app-data")
 	}
 	for _, op := range toolOps {
 		out[op] = contracts.Capability{Operation: op, Status: "available", Basis: "official platform adapter is prepared; each dispatch must return its own matching completion receipt", CertaintyMode: "verified_tool_receipt", ProtocolVersion: contracts.ProtocolVersion, ProbedAt: time.Now().UTC().Format(time.RFC3339Nano)}

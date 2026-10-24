@@ -27,7 +27,7 @@ func cancelledNetworkFixture(t *testing.T) (*Authority, *appScopeProvider, contr
 	if err := a.Store.Put(ctx, "run", r.RunID, "w", r); err != nil {
 		t.Fatal(err)
 	}
-	e := contracts.NetworkAttemptEndpoint{EndpointID: "endpoint", WorkspaceID: "w", SessionID: "session", DeviceID: h.DeviceID, RunID: r.RunID, AttemptID: "attempt", PlatformIdentityRef: "test-native", Kind: "reverse", HostAddress: "127.0.0.1:49152", ProxyAddress: "127.0.0.1:49152", State: "closed", AppID: inputScopePrimary, DefinitionHash: r.DefinitionHash, ClientGeneration: h.Epoch, Delivered: true, RetirementStatus: "reserved", RetirementInputID: "retire", CreatedAt: store.Now(), ClosedAt: store.Now()}
+	e := contracts.NetworkAttemptEndpoint{EndpointID: "endpoint", WorkspaceID: "w", SessionID: "session", DeviceID: h.DeviceID, RunID: r.RunID, AttemptID: "attempt", PlatformIdentityRef: "test-native", Kind: "reverse", HostAddress: "127.0.0.1:49152", ProxyAddress: "127.0.0.1:49152", State: "closed", AppID: inputScopePrimary, DefinitionHash: r.DefinitionHash, ClientGeneration: h.HoldID, Delivered: true, RetirementStatus: "reserved", RetirementInputID: "retire", CreatedAt: store.Now(), ClosedAt: store.Now()}
 	if err := a.Store.Put(ctx, "network_endpoint", e.EndpointID, "w", e); err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +141,10 @@ func TestPublicInputCannotUseInternalNetworkRetirementScope(t *testing.T) {
 	}
 }
 
-func TestFencedNetworkRetirementKeepsOwnerAndUsesCurrentJournal(t *testing.T) {
+func TestStoppedNetworkRetirementRequiresFreshSessionAndKeepsOwner(t *testing.T) {
 	a, p, h, _ := cancelledNetworkFixture(t)
 	ctx := context.Background()
+	completedBindingFixture(t, a, h.DeviceID, "w")
 	d, err := a.Device(ctx, h.DeviceID)
 	if err != nil {
 		t.Fatal(err)
@@ -152,12 +153,19 @@ func TestFencedNetworkRetirementKeepsOwnerAndUsesCurrentJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := a.RetireNetworkClient(ctx, "w", h.HoldID, "retire", inputScopePrimary); err == nil || err.Error() != "NETWORK_CLIENT_SESSION_NOT_READY" || len(p.commands) != 0 {
+		t.Fatal("stopped session admitted network cleanup input", err, p.commands)
+	}
+	d, err = a.ResumeExecution(ctx, "w", d)
+	if err != nil {
+		t.Fatal(err)
+	}
 	input, err := a.RetireNetworkClient(ctx, "w", h.HoldID, "retire", inputScopePrimary)
-	if err != nil || input.Settlement != "settled_ok" || input.Epoch != d.Epoch || input.Epoch == h.Epoch || len(p.commands) != 1 {
+	if err != nil || input.Settlement != "settled_ok" || input.Epoch != d.Epoch || len(p.commands) != 1 {
 		t.Fatal(input, err, p.commands)
 	}
 	after, err := a.Device(ctx, h.DeviceID)
-	if err != nil || !after.Fenced || after.HoldID != h.HoldID {
+	if err != nil || after.Fenced || after.HoldID != h.HoldID {
 		t.Fatal(after, err)
 	}
 	if _, err := a.RetireNetworkClient(ctx, "w", h.HoldID, "retire", inputScopePrimary); err != nil || len(p.commands) != 1 {

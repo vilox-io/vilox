@@ -9,11 +9,11 @@ import (
 
 type captureRequiredProvider struct{ *testdevice.Provider }
 
-func (p captureRequiredProvider) Input(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
-	if command.Operation == "background" && (command.Observation.CaptureSeq == "" || command.Observation.Epoch != command.Epoch || command.Observation.ProviderInstance != command.ProviderInstance) {
-		return contracts.Receipt{}, &Error{Code: "NATIVE_CAPTURE_REQUIRED"}
+func (p captureRequiredProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
+	if command.Operation == "background" && (command.Observation.CaptureSeq == "" || command.Observation.SessionID != command.SessionID) {
+		return contracts.NativeExecutionReply{}, &Error{Code: "NATIVE_CAPTURE_REQUIRED"}
 	}
-	return p.Provider.Input(ctx, d, command)
+	return p.Provider.Execute(ctx, d, command)
 }
 
 func TestBackgroundUsesTheSameObservationAdmissionAsScreenInputs(t *testing.T) {
@@ -23,7 +23,7 @@ func TestBackgroundUsesTheSameObservationAdmissionAsScreenInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	device.Capabilities["background"] = contracts.Capability{Operation: "background", Status: "available", CertaintyMode: "device_journal"}
+	device.Capabilities["background"] = contracts.Capability{Operation: "background", Status: "available", CertaintyMode: "native_rpc"}
 	if err = a.Store.Put(ctx, "device", device.DeviceID, "", device); err != nil {
 		t.Fatal(err)
 	}

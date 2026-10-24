@@ -16,6 +16,7 @@ import (
 )
 
 const runnerBundleID = "dev.vilox.automation.xctrunner"
+const runnerAppName = "ViloxAutomation-Runner.app"
 
 type bundleInfo struct {
 	ID         string   `json:"CFBundleIdentifier"`
@@ -300,4 +301,27 @@ func (p *Provider) ValidateInstallArtifact(ctx context.Context, d contracts.Devi
 	}
 	defer cleanup()
 	return p.validateBundle(ctx, d, bundle, app)
+}
+
+func (p *Provider) runnerProductExecutable(ctx context.Context, descriptor string, entries []providers.ProductEntry, digest string) (string, error) {
+	executable := ""
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Path, "/"+runnerAppName+"/Info.plist") {
+			continue
+		}
+		bundle := filepath.Join(filepath.Dir(descriptor), filepath.Dir(entry.Path))
+		info, err := p.bundleInfo(ctx, bundle)
+		if err != nil || info.ID != runnerBundleID || executable != "" {
+			return "", errors.New("IOS_RUNNER_PRODUCT_UNCONFIRMED")
+		}
+		hash, err := providers.ArtifactHash(filepath.Join(bundle, info.Executable))
+		if err != nil || hash != digest {
+			return "", errors.New("IOS_RUNNER_PRODUCT_CHANGED")
+		}
+		executable = info.Executable
+	}
+	if executable == "" {
+		return "", errors.New("IOS_RUNNER_PRODUCT_UNCONFIRMED")
+	}
+	return executable, nil
 }

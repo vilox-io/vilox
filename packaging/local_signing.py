@@ -152,7 +152,7 @@ def _sign(path, identity):
 
 def sign_binaries(directory, identity):
     directory = Path(directory)
-    paths = [directory / name for name in ('viloxd', 'vilox')]
+    paths = [directory / name for name in ('vilox-engine', 'vilox')]
     if (directory / 'vilox-dev-bridge').exists():
         paths.append(directory / 'vilox-dev-bridge')
     if not all(path.is_file() and not path.is_symlink() for path in paths):
@@ -175,7 +175,7 @@ def sign_app(app, identity):
     # Only seal the outer application here; do not rewrite the selected runtime.
     require_idle(directories=[app])
     result = _sign(app, identity)
-    for name in ('viloxd', 'vilox'):
+    for name in ('vilox-engine', 'vilox'):
         binary = app / 'Contents/Resources/runtime/bin' / name
         subprocess.run(['codesign', '--verify', '--strict', '-R',
                         '=' + result['designatedRequirement'].removeprefix('designated => '), str(binary)], check=True)
@@ -193,7 +193,7 @@ if __name__ == '__main__':
     if args.check_idle:
         if args.identity:
             parser.error('--check-idle does not sign or accept --identity')
-        require_idle([args.binaries / name for name in ('viloxd', 'vilox', 'vilox-dev-bridge')])
+        require_idle([args.binaries / name for name in ('vilox-engine', 'vilox', 'vilox-dev-bridge')])
     else:
         if not args.identity:
             parser.error('--identity is required for signing')

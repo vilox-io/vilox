@@ -7,7 +7,7 @@ const node = (nodeId, id, text = "", extra = {}) => ({
   bounds: [0, 0, 100, 100], ...extra,
 });
 const capture = (obsId, ...tree) => ({ obsId, appContext: "dev.vilox.demo", treeComplete: true, tree,
-  deviceId: "device", epoch: "1", providerInstance: "provider", studioInstanceId: "studio", inputStateHash: "inputs",
+  deviceId: "device", epoch: "1", sessionId: "native-session", studioInstanceId: "studio", inputStateHash: "inputs",
   origin: { holdId: "hold", connectionHash: "connection" }, afterSettled: true });
 
 test("portable locators cannot use unavailable facts or ignore unknown competing matches", () => {
@@ -149,7 +149,7 @@ test("semantic preparation rejects changed source, input history or native targe
   const before = capture("before", node("before:field", "username"));
   const intent = captureNativeSelection("session", before, "before:field");
   const after = capture("after", node("after:field", "username"));
-  for (const field of ["deviceId", "epoch", "providerInstance", "studioInstanceId", "inputStateHash", "appContext"])
+  for (const field of ["deviceId", "epoch", "sessionId", "studioInstanceId", "inputStateHash", "appContext"])
     assert.equal(prepareNativeSelection(intent, "session", before, { ...after, [field]: "changed" }), null, field);
   for (const patch of [{ origin: { ...after.origin, holdId: "other" } }, { origin: { ...after.origin, connectionHash: "other" } },
     { origin: undefined }, { afterSettled: false },

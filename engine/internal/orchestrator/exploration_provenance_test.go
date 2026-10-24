@@ -248,7 +248,7 @@ func TestExplorationProvenanceNeverOverridesIncompleteOrUnknownFacts(t *testing.
 					t.Fatal(err)
 				}
 			case "unknown-input":
-				a.Inputs = []contracts.NativeInput{{InputID: "uncertain", OwnerID: r.RunID, AttemptID: a.AttemptID, DeviceID: a.DeviceID, StudioState: "dispatching", Settlement: "unknown_in_flight"}}
+				a.Inputs = []contracts.NativeInput{{InputID: "uncertain", OwnerID: r.RunID, AttemptID: a.AttemptID, DeviceID: a.DeviceID, StudioState: "dispatching", Settlement: "interrupted"}}
 			case "unresolved-cleanup":
 				a.Cleanup = []contracts.ResourceClosure{{ResourceID: "unresolved", OwnerScope: "attempt", OwnerID: a.AttemptID, Kind: "attempt_operations", Critical: true, RequiredForVerdict: true, Status: "unresolved"}}
 			}

@@ -87,12 +87,12 @@ func visualEditableTree(sample []contracts.UINode) []contracts.UINode {
 	return projected
 }
 
-func (p *visualProvider) Input(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *visualProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	p.inputs.Add(1)
 	p.mu.Lock()
 	p.commands = append(p.commands, command)
 	p.mu.Unlock()
-	return p.Provider.Input(ctx, d, command)
+	return p.Provider.Execute(ctx, d, command)
 }
 
 func visualFixture(t *testing.T, answer func(int, string) map[string]any) (*Orchestrator, *visualProvider, contracts.Attempt, *atomic.Int32) {
@@ -222,7 +222,7 @@ func TestVisualTargetInputRegroundsAndDuplicateReturnsBeforeCaptureOrModel(t *te
 		t.Fatal(err)
 	}
 	if x, _ := contracts.JSONInteger(command.Params["x"]); x != 180 || command.Observation.CaptureSeq == initial.CaptureSeq ||
-		command.Observation.Epoch != command.Epoch || command.Observation.ProviderInstance != command.ProviderInstance ||
+		command.Observation.SessionID != command.SessionID ||
 		!reflect.DeepEqual(guard, []int64{144, 256, 216, 384}) {
 		t.Fatal("historical bounds reused or guard missing", command)
 	}
@@ -256,16 +256,16 @@ func TestVisualUncertainInputReturnsOriginalUnknownWithoutAnotherModelCall(t *te
 	params := map[string]any{"targetId": result.TargetID, "inputId": "visual-unknown", "operation": "tap"}
 	_, err = o.inputVisualTarget(context.Background(), visualPrincipal(a), "w", a, params)
 	var uncertain *authority.Error
-	if !errors.As(err, &uncertain) || uncertain.Code != "INPUT_UNCERTAIN" {
+	if !errors.As(err, &uncertain) || uncertain.Code != "NATIVE_EXECUTION_INTERRUPTED" {
 		t.Fatal(err)
 	}
 	after, err := o.Authority.Device(context.Background(), a.DeviceID)
-	if err != nil || !after.Fenced || after.Epoch == before.Epoch {
+	if err != nil || !after.Fenced || after.SessionID != before.SessionID {
 		t.Fatal("uncertain visual input did not stop its original owner", after, err)
 	}
 	reads := p.reads.Load()
 	again, err := o.inputVisualTarget(context.Background(), visualPrincipal(a), "w", a, params)
-	if !errors.As(err, &uncertain) || uncertain.Code != "INPUT_UNCERTAIN" || again.InputID != "visual-unknown" || calls.Load() != 2 || p.reads.Load() != reads || p.inputs.Load() != 1 {
+	if !errors.As(err, &uncertain) || uncertain.Code != "NATIVE_EXECUTION_INTERRUPTED" || again.InputID != "visual-unknown" || calls.Load() != 2 || p.reads.Load() != reads || p.inputs.Load() != 1 {
 		t.Fatal("unknown repeated inference or input", again, err, calls.Load(), p.reads.Load(), reads)
 	}
 }

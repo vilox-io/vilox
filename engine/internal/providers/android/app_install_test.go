@@ -20,6 +20,12 @@ type appInstallRecorder struct {
 }
 
 func (r *appInstallRecorder) Transaction(kind string, transaction map[string]string) error {
+	if kind == "android-device-context" {
+		if transaction["hardware"] != "android:"+testSerial || transaction["userId"] != "0" || transaction["boot"] != testBoot {
+			return errors.New("APP_CONTEXT_UNCONFIRMED")
+		}
+		return nil
+	}
 	if r.err != nil {
 		return r.err
 	}

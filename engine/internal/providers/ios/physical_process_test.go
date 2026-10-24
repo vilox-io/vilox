@@ -30,12 +30,11 @@ const physicalBundle = "/private/var/containers/Bundle/Application/owned-install
 const physicalExecutable = physicalBundle + "/ViloxAutomation-Runner"
 
 type physicalProcessFixture struct {
-	p     *Provider
-	r     contracts.PreparationRecord
-	prep  providers.Preparation
-	root  string
-	docs  map[string]map[string]any
-	proof map[string]any
+	p    *Provider
+	r    contracts.PreparationRecord
+	prep providers.Preparation
+	root string
+	docs map[string]map[string]any
 }
 
 func physicalProcessTestDevice() contracts.Device {
@@ -68,6 +67,13 @@ func physicalProcessTestFixture(t *testing.T) *physicalProcessFixture {
 	script := `#!/bin/sh
 cd -- "$(dirname -- "$0")" || exit 1
 printf '%s\n' "$*" >> physical-commands
+if [ "$1 $2 $3 $4" = 'devicectl device process terminate' ]; then
+ [ "$#" = 11 ] && [ "$5 $6 $7" = '--device ` + physicalUDID + ` --pid' ] && [ "$9 ${10} ${11}" = '--json-output /dev/stdout --omit-deprecated-fields-in-json' ] || exit 4
+ [ -f terminate-pid ] && [ "$8" = "$(cat terminate-pid)" ] || exit 5
+ if [ -f processes-after-terminate.json ]; then cp processes-after-terminate.json processes.json; fi
+ cat termination.json
+ exit 0
+fi
 [ "$1 $2 $3" = 'devicectl device info' ] && [ "$5" = --device ] && [ "$6" = '` + physicalUDID + `' ] && [ "$7 $8 $9" = '--json-output /dev/stdout --omit-deprecated-fields-in-json' ] || exit 2
 case "$4" in
  apps) [ "$#" = 10 ] && [ "${10}" = --include-all-apps ] || exit 3 ;;
@@ -116,14 +122,15 @@ esac
 	if err = os.WriteFile(p.signTool, []byte(signScript), 0700); err != nil {
 		t.Fatal(err)
 	}
+	// A plan must not claim an already-running XCTest source. The process
+	// appears only after this fixture's own simulated launch.
+	f.write(t, "processes", map[string]any{"info": map[string]any{"outcome": "success"}, "result": map[string]any{"deviceIdentifier": physicalCoreID, "runningProcesses": []physicalProcess{{PID: 1, Executable: "file:///sbin/launchd"}}}})
 	f.r, err = p.PlanPreparation(context.Background(), r, prep)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.proof, err = p.physicalRunnerProof(context.Background(), f.r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f.write(t, "processes", f.docs["processes"])
+
 	return f
 }
 
@@ -139,13 +146,9 @@ func (f *physicalProcessFixture) completed(t *testing.T) contracts.PreparationRe
 		binding := map[string]any{}
 		candidate := contracts.Device{}
 		if r.Steps[index].Kind == "native_connect" {
-			for key, value := range f.proof {
-				binding[key] = value
-			}
-			binding["nativeIdentityVerified"] = true
-			binding["sourceHash"] = contracts.NativeSourceHashes["ios"]
-			binding["schemaHash"] = contracts.SchemaHash
+			binding["sessionId"] = "fixture-session"
 			candidate = r.BaseDevice
+			candidate.SessionID = "fixture-session"
 		}
 		r, err = lifecycle.Receipt(r, index, providers.FinishedResources(r, index, "fixture-step-receipt", true), candidate, binding, nil, store.Now())
 		if err != nil {
@@ -187,6 +190,36 @@ func closeFixtureLauncher(r *contracts.PreparationRecord) {
 	}
 }
 
+func (f *physicalProcessFixture) allowTermination(t *testing.T, pid int64) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.root, "terminate-pid"), []byte(fmt.Sprint(pid)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, "termination", map[string]any{"info": map[string]any{"outcome": "success"}})
+}
+
+func assertPhysicalTermination(t *testing.T, f *physicalProcessFixture, pid int64, count int) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(f.root, "physical-commands"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := fmt.Sprintf("devicectl device process terminate --device %s --pid %d --json-output /dev/stdout --omit-deprecated-fields-in-json", physicalUDID, pid)
+	got := 0
+	for _, call := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if call == expected {
+			got++
+			continue
+		}
+		if !strings.HasPrefix(call, "devicectl device info ") || !strings.Contains(call, " --device "+physicalUDID+" ") {
+			t.Fatal("foreign mutation", call)
+		}
+	}
+	if got != count {
+		t.Fatal("wrong current Runner termination count", got, count)
+	}
+}
+
 func assertPhysicalInspectionOnly(t *testing.T, f *physicalProcessFixture) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(f.root, "physical-commands"))
@@ -200,7 +233,7 @@ func assertPhysicalInspectionOnly(t *testing.T, f *physicalProcessFixture) {
 	}
 }
 
-func TestPhysicalRunnerIsDurablyOwnedAndHostClosureDoesNotCloseDeviceProcess(t *testing.T) {
+func TestPhysicalRunnerClosureRequiresActualExitAndPreservesInterruptedTrace(t *testing.T) {
 	f := physicalProcessTestFixture(t)
 	kinds := []string{}
 	for _, resource := range f.r.Resources {
@@ -215,13 +248,8 @@ func TestPhysicalRunnerIsDurablyOwnedAndHostClosureDoesNotCloseDeviceProcess(t *
 	if providers.Parameter(f.r, "runnerExecutableName") != "ViloxAutomation-Runner" || providers.Parameter(f.r, "destination") != "platform=iOS,id="+physicalUDID {
 		t.Fatal(f.r.Parameters)
 	}
-	if f.proof["physicalRunnerCoreDeviceID"] != physicalCoreID || f.proof["physicalRunnerUDID"] != physicalUDID || f.proof["physicalRunnerPID"] != "77" || f.proof["physicalRunnerExecutable"] != physicalExecutable {
-		t.Fatal("CoreDevice UUID was confused with the hardware UDID", f.proof)
-	}
-	for key := range f.proof {
-		if strings.Contains(strings.ToLower(key), "start") || strings.Contains(strings.ToLower(key), "birth") {
-			t.Fatal("physical inventory fabricated process birth", key)
-		}
+	if providers.Parameter(f.r, "runnerBundleId") != runnerBundleID {
+		t.Fatal("runner role was not planned before launch", f.r.Parameters)
 	}
 	db, err := store.Open(t.TempDir())
 	if err != nil {
@@ -242,7 +270,7 @@ func TestPhysicalRunnerIsDurablyOwnedAndHostClosureDoesNotCloseDeviceProcess(t *
 	if err = db.Put(ctx, "device", d.DeviceID, "", d); err != nil {
 		t.Fatal(err)
 	}
-	unknown := contracts.NativeInput{InputID: "historic-unknown", OwnerID: "old-owner", DeviceID: r.DeviceID, Epoch: "1", ProviderInstance: "old-provider", JournalInstanceID: "old-journal", PayloadHash: strings.Repeat("a", 64), Operation: "tap", Settlement: "unknown_in_flight", StudioState: "dispatching", CreatedAt: store.Now()}
+	unknown := contracts.NativeInput{InputID: "historic-unknown", OwnerID: "old-owner", DeviceID: r.DeviceID, Epoch: "1", SessionID: "interrupted-session", PayloadHash: strings.Repeat("a", 64), Operation: "tap", Settlement: "interrupted", StudioState: "dispatching", CreatedAt: store.Now()}
 	if err = db.Put(ctx, "input", "historic-unknown", r.WorkspaceID, unknown); err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +279,7 @@ func TestPhysicalRunnerIsDurablyOwnedAndHostClosureDoesNotCloseDeviceProcess(t *
 		t.Fatal(err)
 	}
 	a := authority.New(db, nil, []providers.Provider{f.p})
+	f.allowTermination(t, 77)
 	closed, err := a.ClosePreparationResources(ctx, r.WorkspaceID, r.PreparationID)
 	if err == nil || err.Error() != "IOS_PHYSICAL_RUNNER_PROCESS_STILL_PRESENT" || closed.State != "needs_attention" {
 		t.Fatal("host closure falsely retired the phone Runner", closed, err)
@@ -279,21 +308,17 @@ func TestPhysicalRunnerIsDurablyOwnedAndHostClosureDoesNotCloseDeviceProcess(t *
 	if !strings.HasPrefix(physicalResource(t, closed).ProofRef, "physical-runner-bundle-process-absent:") {
 		t.Fatal(closed.Resources)
 	}
-	current, err := a.Device(ctx, r.DeviceID)
-	if err != nil || !current.Fenced {
-		t.Fatal("resource closure released the input fence", current, err)
-	}
 	var preserved contracts.NativeInput
 	if _, err = db.Get(ctx, "input", "historic-unknown", &preserved); err != nil || !reflect.DeepEqual(preserved, unknown) {
 		t.Fatal("resource closure changed historical input outcome", preserved, err)
 	}
-	assertPhysicalInspectionOnly(t, f)
+	assertPhysicalTermination(t, f, 77, 1)
 }
 
 func TestPhysicalRunnerClosureRejectsMissingIdentityAndForeignOwner(t *testing.T) {
 	f := physicalProcessTestFixture(t)
 	f.absent(t)
-	for _, which := range []string{"resource-owner", "resource-device", "resource-scope", "resource-id", "base-device", "launcher", "native-hello", "udid", "core-id", "bundle-id", "bundle-path", "executable", "pid", "target"} {
+	for _, which := range []string{"resource-owner", "resource-device", "resource-scope", "resource-id", "base-device", "launcher", "launch", "bundle-id", "executable", "target"} {
 		t.Run(which, func(t *testing.T) {
 			r := f.completed(t)
 			closeFixtureLauncher(&r)
@@ -313,20 +338,17 @@ func TestPhysicalRunnerClosureRejectsMissingIdentityAndForeignOwner(t *testing.T
 				for index := range r.Resources {
 					r.Resources[index].ProofRef = ""
 				}
-			case "native-hello":
-				delete(r.BindingProof, "nativeIdentityVerified")
-			case "udid":
-				r.BindingProof["physicalRunnerUDID"] = "other"
-			case "core-id":
-				r.BindingProof["physicalRunnerCoreDeviceID"] = physicalUDID
+			case "launch":
+				for index := range r.Steps {
+					if r.Steps[index].Kind == "launch" {
+						r.Steps[index].State = "planned"
+					}
+				}
 			case "bundle-id":
-				r.BindingProof["physicalRunnerBundleID"] = "dev.vilox.demo"
-			case "bundle-path":
-				r.BindingProof["physicalRunnerBundlePath"] = ""
+				r.Parameters["runnerBundleId"] = "dev.vilox.demo"
 			case "executable":
-				r.BindingProof["physicalRunnerExecutable"] = "/other/App"
-			case "pid":
-				delete(r.BindingProof, "physicalRunnerPID")
+				r.Parameters["runnerExecutableName"] = "../other"
+
 			case "target":
 				r.BaseDevice.DebugTarget = "another-device"
 			}
@@ -406,16 +428,11 @@ func TestPhysicalRunnerClosureRequiresCompleteSameDeviceInventory(t *testing.T) 
 	}
 }
 
-func TestPhysicalRunnerProofRejectsUnobservedOrAmbiguousMainProcess(t *testing.T) {
-	for _, which := range []string{"not-installed", "absent", "wrong-executable", "ambiguous-main"} {
+func TestPhysicalRunnerPlanningRefusesExistingOrAmbiguousSource(t *testing.T) {
+	for _, which := range []string{"existing-main", "wrong-executable", "ambiguous-main"} {
 		t.Run(which, func(t *testing.T) {
 			f := physicalProcessTestFixture(t)
 			switch which {
-			case "not-installed":
-				f.docs["apps"]["result"].(map[string]any)["apps"] = []physicalApp{}
-				f.write(t, "apps", f.docs["apps"])
-			case "absent":
-				f.absent(t)
 			case "wrong-executable":
 				f.docs["processes"]["result"].(map[string]any)["runningProcesses"] = []physicalProcess{{PID: 1, Executable: "file:///sbin/launchd"}, {PID: 77, Executable: "file://" + physicalBundle + "/Another"}}
 				f.write(t, "processes", f.docs["processes"])
@@ -423,9 +440,9 @@ func TestPhysicalRunnerProofRejectsUnobservedOrAmbiguousMainProcess(t *testing.T
 				f.docs["processes"]["result"].(map[string]any)["runningProcesses"] = []physicalProcess{{PID: 77, Executable: "file://" + physicalExecutable}, {PID: 88, Executable: "file://" + physicalExecutable}}
 				f.write(t, "processes", f.docs["processes"])
 			}
-			proof, err := f.p.physicalRunnerProof(context.Background(), f.r)
-			if err == nil || proof != nil {
-				t.Fatal("unobserved main process became durable owner", proof, err)
+			err := f.p.requirePhysicalRunnerAbsent(context.Background(), f.r)
+			if err == nil {
+				t.Fatal("existing source was claimed by a new launch", err)
 			}
 			assertPhysicalInspectionOnly(t, f)
 		})
@@ -448,4 +465,50 @@ func TestPhysicalRunnerUninstalledAppStillRequiresSavedProcessAbsence(t *testing
 		t.Fatal(proof, err)
 	}
 	assertPhysicalInspectionOnly(t, f)
+}
+
+func TestPhysicalRunnerClosureUsesCurrentSameBundlePIDAndConfirmsExit(t *testing.T) {
+	for _, scenario := range []string{"same-pid", "changed-pid", "bad-receipt", "no-exit", "absent", "foreign-main"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := physicalProcessTestFixture(t)
+			r := f.completed(t)
+			closeFixtureLauncher(&r)
+			pid := int64(77)
+			if scenario == "changed-pid" {
+				pid = 99
+			}
+			f.docs["processes"]["result"].(map[string]any)["runningProcesses"] = []physicalProcess{
+				{PID: 1, Executable: "file:///sbin/launchd"},
+				{PID: 55, Executable: "file:///unrelated/app/Unrelated"},
+				{PID: pid, Executable: "file://" + physicalExecutable},
+			}
+			if scenario == "foreign-main" {
+				f.docs["processes"]["result"].(map[string]any)["runningProcesses"] = []physicalProcess{{PID: 1, Executable: "file:///sbin/launchd"}, {PID: 99, Executable: "file://" + physicalBundle + "/Foreign"}}
+			}
+			f.write(t, "processes", f.docs["processes"])
+			if scenario == "absent" {
+				f.absent(t)
+			}
+			f.allowTermination(t, pid)
+			if scenario == "bad-receipt" {
+				f.write(t, "termination", map[string]any{"info": map[string]any{"outcome": "failed"}})
+			}
+			if scenario != "no-exit" {
+				f.write(t, "processes-after-terminate", map[string]any{"info": map[string]any{"outcome": "success"}, "result": map[string]any{"deviceIdentifier": physicalCoreID, "runningProcesses": []physicalProcess{{PID: 1, Executable: "file:///sbin/launchd"}, {PID: 55, Executable: "file:///unrelated/app/Unrelated"}}}})
+			}
+			proof, err := f.p.ClosePreparationResource(context.Background(), r, physicalResource(t, r))
+			if scenario == "bad-receipt" || scenario == "no-exit" || scenario == "foreign-main" {
+				if err == nil || proof != "" {
+					t.Fatal("unconfirmed closure accepted", proof, err)
+				}
+			} else if err != nil || proof == "" {
+				t.Fatal("verified Runner closure rejected", proof, err)
+			}
+			if scenario == "absent" || scenario == "foreign-main" {
+				assertPhysicalInspectionOnly(t, f)
+			} else {
+				assertPhysicalTermination(t, f, pid, 1)
+			}
+		})
+	}
 }

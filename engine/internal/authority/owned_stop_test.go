@@ -28,7 +28,7 @@ func TestDelayedOwnedStopCannotFenceReplacementHolder(t *testing.T) {
 				t.Fatal("delayed producer stopped the replacement holder")
 			}
 			after, _ := a.Device(ctx, old.DeviceID)
-			if !reflect.DeepEqual(before, after) || spy.journals.Load() != 0 || spy.fences.Load() != 0 {
+			if !reflect.DeepEqual(before, after) || spy.statuses.Load() != 0 || spy.stops.Load() != 0 {
 				t.Fatal("rejected old owner changed the device or made a native call")
 			}
 		})
@@ -67,25 +67,22 @@ func TestOwnedStopValidatesEveryHolderIdentityField(t *testing.T) {
 				t.Fatal("altered holder admitted")
 			}
 			after, _ := a.Device(context.Background(), current.DeviceID)
-			if !reflect.DeepEqual(before, after) || spy.journals.Load() != 0 || spy.fences.Load() != 0 {
+			if !reflect.DeepEqual(before, after) || spy.statuses.Load() != 0 || spy.stops.Load() != 0 {
 				t.Fatal("invalid owner affected the native lane")
 			}
 		})
 	}
 }
 
-func TestLateOwnedStopResponseCannotRefenceRecoveredHolder(t *testing.T) {
-	a, provider, old := setup(t)
+func TestLateOwnedStopResponseCannotStopReplacementSession(t *testing.T) {
+	a, p, h := setup(t)
 	ctx := context.Background()
-	spy := &manualStopSpy{Provider: provider, entered: make(chan struct{}), release: make(chan struct{})}
+	completedBindingFixture(t, a, h.DeviceID, "w")
+	spy := &manualStopSpy{Provider: p, entered: make(chan struct{}), release: make(chan struct{})}
 	a.providers["android"] = spy
 	done := make(chan error, 1)
-	go func() { done <- a.StopOwned(ctx, "w", old) }()
-	select {
-	case <-spy.entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("stop never reached native query")
-	}
+	go func() { done <- a.StopOwned(ctx, "w", h) }()
+	waitRecoveryBoundary(t, spy.entered)
 	defer func() {
 		select {
 		case <-spy.release:
@@ -93,27 +90,27 @@ func TestLateOwnedStopResponseCannotRefenceRecoveredHolder(t *testing.T) {
 			close(spy.release)
 		}
 	}()
-	if _, err := a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, old.DeviceID)); err != nil {
-		t.Fatal(err)
+	if _, e := a.ResetExecution(ctx, "w", capturedDevice(t, a, ctx, h.DeviceID)); e != nil {
+		t.Fatal(e)
 	}
-	if err := a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, old.DeviceID)); err != nil {
-		t.Fatal(err)
+	if e := a.Release(ctx, "w", h.HoldID); e != nil {
+		t.Fatal(e)
 	}
-	if _, err := a.Acquire(ctx, "w", old.DeviceID, "replacement", "manual"); err != nil {
-		t.Fatal(err)
+	if _, e := a.Acquire(ctx, "w", h.DeviceID, "replacement", "manual"); e != nil {
+		t.Fatal(e)
 	}
-	before, _ := a.Device(ctx, old.DeviceID)
+	before := capturedDevice(t, a, ctx, h.DeviceID)
+	calls := spy.stops.Load()
 	close(spy.release)
 	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("late original stop ignored replacement")
+	case e := <-done:
+		if e == nil {
+			t.Fatal("late old stop accepted replacement")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("late stop did not return")
 	}
-	after, _ := a.Device(ctx, old.DeviceID)
-	if !reflect.DeepEqual(before, after) || spy.fences.Load() != 1 {
-		t.Fatal("late native query changed the replacement holder")
+	if after := capturedDevice(t, a, ctx, h.DeviceID); !reflect.DeepEqual(before, after) || spy.stops.Load() != calls {
+		t.Fatal("late stop changed replacement session")
 	}
 }

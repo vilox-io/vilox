@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -29,14 +28,14 @@ func androidFakeTool(t *testing.T, body string) string {
 func processPreparation() (contracts.PreparationRecord, contracts.ResourceClosure, contracts.Device) {
 	base := contracts.Device{DeviceID: "device_owned", Platform: "android", Kind: "physical", PlatformIdentityRef: "android:" + testSerial, DebugTarget: "192.0.2.22:5555"}
 	prepared := base
-	prepared.ProviderInstance, prepared.JournalInstanceID, prepared.ControllerBinding = "provider_owned", "journal_owned", "controller_owned"
+	prepared.SessionID = "session_owned"
 	prepared.BootIdentity, prepared.PreparationID = testBoot, "prepare_owned"
 	carrier := prepared
 	carrier.DebugTarget, carrier.PreparationID, carrier.ConnectionGeneration = "192.0.2.22:5555", "prepare_wireless", "2"
 	r := contracts.PreparationRecord{
 		PreparationID: "prepare_owned", DeviceID: base.DeviceID, BaseDevice: base, CandidateDevice: prepared,
-		Parameters:   map[string]any{"artifactHash": strings.Repeat("b", 64), "artifactSignerSha256": strings.Repeat("c", 64)},
-		BindingProof: map[string]any{"platformIdentityRef": "android:" + testSerial, "androidBootIdentity": testBoot, "androidTransportId": "42", "debugTarget": base.DebugTarget, "androidUserId": "0", "installSessionId": "42", "installCommitReceipt": "package-session-commit:42:fixture-receipt"},
+		Parameters:   map[string]any{"artifactHash": strings.Repeat("b", 64), "artifactSignerSha256": strings.Repeat("c", 64), "allowedApps": []string{"dev.vilox.demo"}},
+		BindingProof: map[string]any{"platformIdentityRef": "android:" + testSerial, "androidInstallBootIdentity": testBoot, "androidTransportId": "42", "debugTarget": base.DebugTarget, "androidUserId": "0", "installSessionId": "42", "installCommitReceipt": "package-session-commit:42:fixture-receipt"},
 		Steps:        []contracts.PreparationStep{{Kind: "install_commit", State: "completed"}},
 	}
 	resource := contracts.ResourceClosure{ResourceID: "prepare_owned:android_native_process", OwnerID: r.PreparationID, DeviceID: r.DeviceID, Kind: "android_native_process", Critical: true, Status: "pending"}
@@ -58,6 +57,7 @@ func processTool(t *testing.T, serial, boot, processes, installedHash string, ch
 		" *\"'getprop' 'ro.serialno'\"*) printf '" + serial + "\\n';;\n" +
 		" *\"'cat' '/proc/sys/kernel/random/boot_id'\"*) " + change + "printf '" + boot + "\\n';;\n" +
 		" *\"'am' 'get-current-user'\"*) printf '0\\n';;\n" +
+		" *\"'content' 'query'\"*) printf 'Row: 0 deviceId=device_owned, preparationId=prepare_owned, allowedApps=[\"dev.vilox.demo\"], listenHost=127.0.0.1, port=37191, commandScript=/data/local/tmp/vilox-app-command-prepare_owned.sh\\n';;\n" +
 		" *\"'pm' 'path' '--user' '0' 'dev.vilox.mobile'\"*) printf 'package:" + testAPKPath + "\\n';;\n" +
 		" *\"'sha256sum'\"*) printf '" + installedHash + "  " + testAPKPath + "\\n';;\n" +
 		" *\"'am' 'force-stop' '--user' '0' 'dev.vilox.mobile'\"*) touch " + shellWord(stopped) + ";;\n" +
@@ -68,7 +68,7 @@ func processTool(t *testing.T, serial, boot, processes, installedHash string, ch
 
 func TestAndroidNativeProcessClosureUsesPinnedCarrierWithoutRewritingOwners(t *testing.T) {
 	r, resource, carrier := processPreparation()
-	tool, log := processTool(t, testSerial, testBoot, "100 adbd\\n", strings.Repeat("b", 64), false)
+	tool, log := processTool(t, testSerial, testBoot, "100 adbd\\n258 [virtual_voice p]\\n328 [RDR ISP]\\n", strings.Repeat("b", 64), false)
 	before, _ := json.Marshal(r)
 	proof, err := New(tool, nil).ClosePreparationResourceVia(context.Background(), r, resource, carrier)
 	if err != nil || proof != "owned-android-mobile-process-closed:prepare_owned" {
@@ -84,88 +84,11 @@ func TestAndroidNativeProcessClosureUsesPinnedCarrierWithoutRewritingOwners(t *t
 	}
 }
 
-func TestAndroidProcessClosureRefusesChangedIdentityBeforeStop(t *testing.T) {
-	for _, which := range []string{"hardware", "boot", "installed APK", "unknown install", "other controller", "missing boot", "other carrier", "resource owner"} {
-		t.Run(which, func(t *testing.T) {
-			r, resource, carrier := processPreparation()
-			serial, boot, hash := testSerial, testBoot, strings.Repeat("b", 64)
-			switch which {
-			case "hardware":
-				serial = "ANOTHER_DEVICE"
-			case "boot":
-				boot = nextBoot
-			case "installed APK":
-				hash = strings.Repeat("d", 64)
-			case "unknown install":
-				r.Steps[0].State = "unknown"
-			case "other controller":
-				carrier.ControllerBinding = "new-owner"
-			case "missing boot":
-				carrier.BootIdentity = ""
-			case "other carrier":
-				carrier.DebugTarget = "192.0.2.33:5555"
-			case "resource owner":
-				resource.OwnerID = "another-preparation"
-			}
-			tool, log := processTool(t, serial, boot, "100 adbd\\n", hash, false)
-			if proof, err := New(tool, nil).ClosePreparationResourceVia(context.Background(), r, resource, carrier); err == nil || proof != "" {
-				t.Fatal("unproved closure", proof, err)
-			}
-			raw, _ := os.ReadFile(log)
-			if strings.Contains(string(raw), "'force-stop'") {
-				t.Fatal("stop dispatched after identity rejection")
-			}
-		})
-	}
-}
-
-func TestAndroidProcessClosureRequiresAbsenceAndUnchangedBootAfterStop(t *testing.T) {
-	for _, which := range []string{"still present", "boot changed"} {
-		t.Run(which, func(t *testing.T) {
-			r, resource, carrier := processPreparation()
-			processes := "100 adbd\\n"
-			if which == "still present" {
-				processes += "200 dev.vilox.mobile:instrumentation\\n"
-			}
-			tool, log := processTool(t, testSerial, testBoot, processes, strings.Repeat("b", 64), which == "boot changed")
-			if proof, err := New(tool, nil).ClosePreparationResourceVia(context.Background(), r, resource, carrier); err == nil || proof != "" {
-				t.Fatal("ACK replaced actual process/boot proof", proof, err)
-			}
-			raw, _ := os.ReadFile(log)
-			if strings.Count(string(raw), "'force-stop'") != 1 {
-				t.Fatal("closure replayed the remote stop")
-			}
-		})
-	}
-}
-
 func TestAndroidCarrierCannotRetireLocalLauncher(t *testing.T) {
 	r, resource, carrier := processPreparation()
 	resource.Kind = "native_launcher"
 	if _, err := New("not-invoked", nil).ClosePreparationResourceVia(context.Background(), r, resource, carrier); err == nil || err.Error() != "PREPARATION_RESOURCE_CARRIER_UNSUPPORTED" {
 		t.Fatal("remote closure retired a local producer", err)
-	}
-}
-
-func TestAndroidRebootClosesOnlyAbsentOldProcessWithoutForceStop(t *testing.T) {
-	for _, present := range []bool{false, true} {
-		t.Run(strconv.FormatBool(present), func(t *testing.T) {
-			r, resource, carrier := processPreparation()
-			r.BaseDevice.DebugTarget = carrier.DebugTarget
-			processes := "100 adbd\\n"
-			if present {
-				processes += "200 dev.vilox.mobile\\n"
-			}
-			tool, log := processTool(t, testSerial, nextBoot, processes, strings.Repeat("d", 64), false)
-			proof, err := New(tool, nil).ClosePreparationResource(context.Background(), r, resource)
-			if !present && (err != nil || !strings.HasPrefix(proof, "old-process-absent-after-boot:"+testBoot+":"+nextBoot)) || present && (err == nil || proof != "") {
-				t.Fatal("incorrect boot closure", proof, err)
-			}
-			raw, _ := os.ReadFile(log)
-			if strings.Contains(string(raw), "'force-stop'") || strings.Contains(string(raw), "'pm'") {
-				t.Fatal("old ownership mutated an installation or process in the new boot", string(raw))
-			}
-		})
 	}
 }
 
@@ -240,8 +163,8 @@ func TestAndroidPreparationDeclaresRemoteProducerAndRequiresVerifiedAPKSigner(t 
 					}
 				}
 			}
-			if found != 1 || providers.BindingString(plan, "androidBootIdentity") != testBoot || providers.Parameter(plan, "artifactSignerSha256") != strings.Repeat("c", 64) {
-				t.Fatal("signed hardware/boot producer plan incomplete")
+			if found != 1 || providers.Parameter(plan, "artifactSignerSha256") != strings.Repeat("c", 64) {
+				t.Fatal("signed hardware producer plan incomplete")
 			}
 		})
 	}

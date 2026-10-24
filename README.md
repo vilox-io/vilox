@@ -1,5 +1,7 @@
 # Vilox
 
+当前重构进度、已通过检查、未完成项和续接顺序见 [重构交接清单](docs/REFACTOR-STATUS.md)。该清单区分源码实现、构建、换包与设备验收，不以目标架构代替完成状态。
+
 Android、iOS 与 HarmonyOS 真机和模拟器的智能测试工作台。最终产品采用 Vilox Studio Mac App、Web、CLI、MCP，共用一个 Go Engine 和同一 React UI。macOS 仍是首版运行宿主，设备执行、抓包和数据都在本机。原生执行器承担平台窄协议，测试可用 TypeScript 或 Flow 固化。
 
 Mac App 与 Web 共用 React 界面，CLI/MCP 和 Mac 启动桥共用 Go Runtime 的启动与连接逻辑。Engine 按需启动或复用，保持运行直到明确停止。支持范围、构建和实际运行验收分别记录。

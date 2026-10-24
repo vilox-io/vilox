@@ -128,7 +128,7 @@ int main(void) {
             app.nextState = state.unsignedIntegerValue;
             NSDictionary *result = [ViloxNativeEvents lifecycle:@"background" application:app error:nil];
             require([result[@"dispatched"] boolValue] && ![result[@"confirmed"] boolValue] && waits == homeCalls - 1,
-                    @"Home dispatch must return without waiting while the journal fence is held");
+                    @"Home dispatch must return before its separate read-only confirmation");
             require([ViloxNativeEvents confirmBackgroundForApplication:app],
                     @"Home must await an actual background or suspended state update");
         }

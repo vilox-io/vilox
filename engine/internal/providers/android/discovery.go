@@ -59,7 +59,12 @@ func (p *Provider) runtimeIdentity(ctx context.Context, selector, target string)
 	}
 	switch strings.TrimSpace(string(qemu)) {
 	case "1":
-		raw, err := run("emu", "avd", "path")
+		var raw []byte
+		if selector == "-t" {
+			raw, err = p.pinnedAVDPath(ctx, target)
+		} else {
+			raw, err = run("emu", "avd", "path")
+		}
 		if err != nil {
 			return "", "", errors.New("ANDROID_AVD_INSTANCE_PATH_UNCONFIRMED")
 		}

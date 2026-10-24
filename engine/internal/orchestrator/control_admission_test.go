@@ -49,7 +49,7 @@ func TestIdleDeviceAdmissionConfirmsOnlyApplicableSelection(t *testing.T) {
 		t.Fatal(devices, err)
 	}
 	for _, d := range devices {
-		d.Control = contracts.DeviceControl{Status: "ready", ProviderInstance: d.ProviderInstance, JournalInstanceID: d.JournalInstanceID, ControllerBinding: d.ControllerBinding, CheckedAt: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)}
+		d.Control = contracts.DeviceControl{Status: "connected", SessionID: d.SessionID, CheckedAt: time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)}
 		if err = db.Put(ctx, "device", d.DeviceID, "", d); err != nil {
 			t.Fatal(err)
 		}

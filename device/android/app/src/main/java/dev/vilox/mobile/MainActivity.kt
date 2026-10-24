@@ -99,10 +99,10 @@ class MainActivity : ComponentActivity() {
                                     if (!confirmed) Toast.makeText(this@MainActivity, "停止未确认，请在电脑核对设备", Toast.LENGTH_LONG).show()
                                 }
                             }.start()
-                        }, enabled = !stopping && RuntimeState.journal != null,
+                        }, enabled = !stopping && RuntimeState.runtime != null,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) {
-                            Text(if (stopping) "正在登记停止" else "拦截后续操作")
+                            Text(if (stopping) "正在停止" else "停止设备执行")
                         }
                         Text("正在执行的操作仍需在电脑核对实际结果。", style = MaterialTheme.typography.bodySmall)
                         TextButton(onClick = { diagnostics = !diagnostics }) { Text("本机诊断") }

@@ -39,7 +39,7 @@ func (p *Provider) verifyOwnedInstallation(ctx context.Context, r contracts.Prep
 }
 
 func (p *Provider) verifyProcessCarrier(ctx context.Context, r contracts.PreparationRecord, carrier contracts.Device) (*lifecycleTransport, error) {
-	if carrier.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || carrier.Platform != "android" || carrier.Kind != r.BaseDevice.Kind || carrier.DebugTarget != r.BaseDevice.DebugTarget {
+	if carrier.PlatformIdentityRef != r.BaseDevice.PlatformIdentityRef || carrier.Platform != "android" || carrier.Kind != r.BaseDevice.Kind {
 		return nil, errors.New("PREPARATION_CARRIER_IDENTITY_MISMATCH")
 	}
 	transport, err := p.cleanupPreparationTransport(ctx, r)
@@ -57,28 +57,21 @@ func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.Prep
 	if err != nil {
 		return "", err
 	}
-	if transport.id != providers.BindingString(r, "androidTransportId") {
-		// The same APK may have been configured by another controller. A
-		// replacement carrier may stop only the recorded bootstrap owner.
-		// Query before stopping: resolving its ContentProvider can start Mobile.
-		owned := false
-		for _, step := range r.Steps {
-			owned = owned || step.Kind == "bootstrap" && step.State == "completed"
-		}
-		expected := providers.BindingString(r, "bootstrapHash")
-		if !owned || !hashSHA256.MatchString(expected) {
-			return "", errors.New("ANDROID_OWNED_MOBILE_BOOTSTRAP_REQUIRED")
-		}
-		out, err := transport.shell(ctx, []string{"content", "query", "--uri", "content://dev.vilox.mobile.bootstrap/commit"})
-		if err != nil || strings.TrimSpace(string(out)) != "Row: 0 hash="+expected {
-			return "", errors.New("ANDROID_OWNED_MOBILE_BOOTSTRAP_CHANGED_OR_UNCONFIRMED")
-		}
-		if err := transport.verify(ctx); err != nil {
-			return "", err
-		}
-		if user, err := p.currentUser(ctx, transport); err != nil || user != providers.BindingString(r, "androidUserId") {
-			return "", errors.New("ANDROID_PREPARATION_USER_CHANGED_OR_UNCONFIRMED")
-		}
+	// The preparation ID, not a retired ADB handle or a bootstrap hash,
+	// identifies the configured tool runtime being closed.
+	bootstrap := providers.NewBootstrap(r.DeviceID, r.PreparationID, "127.0.0.1", 37191, providers.AllowedApps(r))
+	bootstrap.CommandScript, err = appCommandPath(r)
+	if err != nil {
+		return "", err
+	}
+	if err = p.verifyConfiguration(ctx, transport, bootstrap); err != nil {
+		return "", err
+	}
+	if err = transport.verify(ctx); err != nil {
+		return "", err
+	}
+	if current, err := p.currentUser(ctx, transport); err != nil || current != providers.BindingString(r, "androidUserId") {
+		return "", errors.New("ANDROID_PREPARATION_USER_CHANGED_OR_UNCONFIRMED")
 	}
 	user := providers.BindingString(r, "androidUserId")
 	out, err := transport.shell(ctx, []string{"am", "force-stop", "--user", user, "dev.vilox.mobile"})
@@ -95,13 +88,14 @@ func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.Prep
 	}
 	for _, line := range lines[1:] {
 		fields := strings.Fields(line)
-		if len(fields) != 2 {
+		if len(fields) < 2 {
 			return "", errors.New("ANDROID_OWNED_MOBILE_PROCESS_INVENTORY_INVALID")
 		}
 		if _, err := strconv.ParseUint(fields[0], 10, 32); err != nil {
 			return "", errors.New("ANDROID_OWNED_MOBILE_PROCESS_INVENTORY_INVALID")
 		}
-		if fields[1] == "dev.vilox.mobile" || strings.HasPrefix(fields[1], "dev.vilox.mobile:") {
+		name := strings.Join(fields[1:], " ")
+		if name == "dev.vilox.mobile" || strings.HasPrefix(name, "dev.vilox.mobile:") {
 			return "", errors.New("ANDROID_OWNED_MOBILE_PROCESS_STILL_PRESENT")
 		}
 	}
@@ -117,38 +111,6 @@ func (p *Provider) closeOwnedNativeProcess(ctx context.Context, r contracts.Prep
 		return "", err
 	}
 	return "owned-android-mobile-process-closed:" + r.PreparationID, nil
-}
-
-// Reboot recovery is observation only. If the old transport is gone, a newly
-// pinned carrier may prove the same hardware has a different boot and no Mobile
-// process. It never becomes the carrier for normal cleanup or further steps.
-func (p *Provider) processClosedAfterBoot(ctx context.Context, r contracts.PreparationRecord) (string, bool, error) {
-	if providers.BindingString(r, "platformIdentityRef") != r.BaseDevice.PlatformIdentityRef {
-		return "", false, errors.New("ANDROID_PREPARATION_HARDWARE_BINDING_REQUIRED")
-	}
-	transport, err := p.preparationTransport(r)
-	if err == nil {
-		transport.boot = ""
-		err = transport.verify(ctx)
-	}
-	if err != nil {
-		observed := r.BaseDevice
-		observed.BootIdentity = ""
-		transport, err = p.pinLifecycleTransport(ctx, observed)
-		if err != nil {
-			return "", false, err
-		}
-	}
-	return providers.VerifyProcessClosedAfterBoot(ctx, providers.BindingString(r, "androidBootIdentity"),
-		func(ctx context.Context) (string, error) {
-			if err := transport.verify(ctx); err != nil {
-				return "", err
-			}
-			return transportBoot(ctx, transport)
-		},
-		func(ctx context.Context) ([]byte, error) {
-			return transport.shell(ctx, []string{"ps", "-A", "-o", "PID,NAME"})
-		})
 }
 
 func (p *Provider) ClosePreparationResourceVia(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure, carrier contracts.Device) (string, error) {

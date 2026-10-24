@@ -76,12 +76,12 @@ private enum NativeTargetGuard {
     }
 }
 
-/// Every substep belongs to one admission. A fence prevents later substeps.
+/// Captures and SDK calls belong to one replaceable execution session.
 final class NativeExecutor {
     private static let inputLog = Logger(subsystem: "dev.vilox.mobile.native", category: "input")
     private struct Capture {
         let sequence: String
-        let epoch: String
+        let sessionId: String
         let app: String
         let orientation: Int
         let viewport: [String: Any]
@@ -96,19 +96,19 @@ final class NativeExecutor {
     }
     private struct Step {
         let record: Any
-        let contact: Bool
         var before: (() throws -> Void)? = nil
         var after: (() throws -> Void)? = nil
     }
-    private let journal: NativeJournal
+    private let session: ExecutionSession
+    private let deviceId: String
     private let allowed: [String]
     private var current: String
     private var sequence: UInt64 = 0
     private var captures: [Capture] = []
-    private var busy = false
 
-    init(journal: NativeJournal, config: [String: Any]) throws {
-        self.journal = journal
+    init(session: ExecutionSession, config: [String: Any]) throws {
+        self.session = session
+        deviceId = try required(config, "deviceId")
         allowed = config["allowedApps"] as? [String] ?? []
         guard let first = allowed.first else { throw ViloxError.invalid("explicit allowed Apps required") }
         current = first
@@ -123,15 +123,15 @@ final class NativeExecutor {
         let touch = canPrepare("tap"), text = canPrepare("text"), swipe = canPrepare("swipe")
         let selection = canPrepare("replaceSelection") && canPrepare("caretEnd")
         let pinch = (try? ViloxNativeEvents.pinchRecord(atCenter: CGPoint(x: 10, y: 10), radius: 2, scale: 2, duration: 0.1, orientation: 1)) != nil
-        let exposed = ["tap": touch, "type": touch && text && selection, "key": text,
+        let exposed = ["observe": true, "tap": touch, "type": touch && text && selection, "key": text,
                        "swipe": swipe, "gesture": swipe, "drag": canPrepare("drag"), "pinch": pinch,
                        "background": true, "launch": true, "terminate": true]
         var result: [String: Any] = [:]
         for (operation, available) in exposed {
             var capability: [String: Any] = ["operation": operation,
-                "status": available ? "available" : "unsupported", "protocolVersion": "1.0.0",
-                "certaintyMode": "device_journal", "basis": available
-                    ? "XCTest primitives available; each input requires its own durable terminal receipt"
+                "status": available ? "available" : "unsupported", "protocolVersion": "2.0.0",
+                "certaintyMode": "native_rpc", "basis": available
+                    ? "XCTest primitives available; calls complete through native SDK returns and callbacks"
                     : "Required XCTest input primitive unavailable"]
             if operation == "key" && available { capability["supportedKeys"] = ["Enter", "Backspace"] }
             result[operation] = capability
@@ -140,9 +140,8 @@ final class NativeExecutor {
     }
 
     private func capture(_ app: String) throws -> (Capture, Data, [[String: Any]]?) {
-        let epoch: String
-        do { epoch = try journal.epoch() }
-        catch { throw NativeObservationFailure.epochUnavailable }
+        try checkReadable()
+        let sessionId = session.id
         let value: [AnyHashable: Any]
         do { value = try ViloxNativeEvents.capture(for: XCUIApplication(bundleIdentifier: app)) }
         catch let failure as NSError where failure.domain == ViloxNativeErrorDomain &&
@@ -180,10 +179,7 @@ final class NativeExecutor {
               width <= 40_000_000 / height else {
             throw NativeObservationFailure.geometryInvalid
         }
-        let afterEpoch: String
-        do { afterEpoch = try journal.epoch() }
-        catch { throw NativeObservationFailure.epochUnavailable }
-        guard epoch == afterEpoch else { throw NativeObservationFailure.epochUnavailable }
+        try checkReadable()
         let scaleX = Double(width) / logicalWidth
         let scaleY = Double(height) / logicalHeight
         guard abs(scaleX - scaleY) < 0.01 else { throw NativeObservationFailure.geometryInvalid }
@@ -209,7 +205,7 @@ final class NativeExecutor {
                 throw NativeObservationFailure.nodeInvalid
             }
         }
-        return (Capture(sequence: seq, epoch: epoch,
+        return (Capture(sequence: seq, sessionId: sessionId,
                         app: foreground ? app : "unknown",
                         orientation: orientation, viewport: viewport, nodes: nodes, tree: tree, treeComplete: foreground, targets: targets,
                         nativeIdentities: nativeIdentities, hitPoints: hitPoints,
@@ -218,24 +214,30 @@ final class NativeExecutor {
 
     // This read proves only App context. It neither creates a UI observation
     // nor supplies capture-local targets that could authorize native input.
-    func appContext(expectedEpoch: String) throws -> [String: Any] {
+    func appContext() throws -> [String: Any] {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard !busy, try journal.epoch() == expectedEpoch else {
-            throw ViloxError.invalid("App context unavailable")
-        }
+        try checkReadable()
         let foreground = try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: current))
-        guard try journal.epoch() == expectedEpoch else {
-            throw ViloxError.invalid("App context changed")
-        }
-        return ["deviceId": journal.deviceId, "controllerBinding": journal.controller,
-                "providerInstance": journal.providerInstance, "journalInstanceId": journal.journalInstance,
-                "epoch": expectedEpoch, "appContext": foreground.boolValue ? current : "unknown"]
+        try checkReadable()
+        return ["deviceId": deviceId, "sessionId": session.id,
+                "appContext": foreground.boolValue ? current : "unknown"]
+    }
+
+    private func checkReadable() throws {
+        do { try session.checkReadable() }
+        catch { throw NativeObservationFailure.sessionStopping }
+    }
+
+    func close() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        precondition(session.status().state == "stopped")
+        captures.removeAll()
     }
 
     func candidate() throws -> [String: Any] {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard !busy else { throw NativeObservationFailure.busy }
-        let epoch = try journal.epoch()
+        try checkReadable()
+        let sessionId = session.id
         let value: [AnyHashable: Any]
         do { value = try ViloxNativeEvents.candidate(for: XCUIApplication(bundleIdentifier: current)) }
         catch let error as NSError where error.domain == ViloxNativeErrorDomain &&
@@ -248,14 +250,15 @@ final class NativeExecutor {
               let nodes = value["nodes"] as? [[String: Any]],
               let keyboard = value["keyboardVisible"] as? Bool,
               logicalWidth > 0, logicalHeight > 0, width > 0, height > 0, width <= 40_000_000 / height,
-              sequence < UInt64.max, epoch == (try journal.epoch()) else { throw NativeObservationFailure.captureShapeInvalid }
+              sequence < UInt64.max else { throw NativeObservationFailure.captureShapeInvalid }
         let scaleX = Double(width) / logicalWidth, scaleY = Double(height) / logicalHeight
         guard abs(scaleX - scaleY) < 0.01 else { throw NativeObservationFailure.geometryInvalid }
         sequence += 1
         let projected = try NativeCaptureTree.project(nodes, sequence: String(sequence), app: current,
             width: width, height: height, scaleX: scaleX, scaleY: scaleY)
-        var result: [String: Any] = ["source": ["journalInstanceId": journal.journalInstance, "controllerBinding": journal.controller],
-            "captureSeq": String(sequence), "epoch": epoch, "providerInstance": journal.providerInstance,
+        try checkReadable()
+        var result: [String: Any] = ["sessionId": sessionId,
+            "captureSeq": String(sequence),
             "appContext": foreground ? current : "unknown", "treeStructure": "hierarchical", "treeComplete": foreground,
             "tree": projected.tree, "viewport": ["physicalSize": [width, height],
                 "logicalSize": [Int(logicalWidth), Int(logicalHeight)],
@@ -266,17 +269,17 @@ final class NativeExecutor {
 
     func observe() throws -> [String: Any] {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard !busy else { throw NativeObservationFailure.busy }
+        try checkReadable()
         let (frame, png, peerTree) = try capture(current)
         captures.append(frame)
         while captures.count > 8 || captures.reduce(0, { $0 + $1.png.count }) > 64 * 1024 * 1024 { captures.removeFirst() }
         var evidence: [String: Any] = ["method": frame.treeComplete ? "ios-xctest-bookends-v1" : "screen-only-v1",
-                                        "source": ["journalInstanceId": journal.journalInstance, "controllerBinding": journal.controller]]
+                                        "source": ["sessionId": session.id]]
         if let peerTree { evidence["peerTree"] = peerTree }
         var observation: [String: Any] = ["capture": evidence, "treeStructure": "hierarchical", "treeComplete": frame.treeComplete,
                 "tree": frame.tree, "screenshot": png.base64EncodedString(),
                 "appContext": frame.app, "viewport": frame.viewport,
-                "captureSeq": frame.sequence, "providerInstance": journal.providerInstance, "epoch": frame.epoch]
+                "captureSeq": frame.sequence, "sessionId": frame.sessionId]
         // A screenshot without the configured App's AX hierarchy cannot prove
         // that the actual screen keyboard is absent. Preserve that unknown.
         if let keyboardVisible = frame.keyboardVisible { observation["keyboardVisible"] = keyboardVisible }
@@ -293,7 +296,7 @@ final class NativeExecutor {
         return CGPoint(x: values[0] / transform[0], y: values[1] / transform[3])
     }
 
-    private func selectedPoint(_ params: [String: Any], _ source: Capture, inputId: String) throws -> CGPoint {
+    private func selectedPoint(_ params: [String: Any], _ source: Capture, requestId: String) throws -> CGPoint {
         if let x = params["x"] as? Double, let y = params["y"] as? Double {
             return try logicalPoint([x, y], source)
         }
@@ -324,7 +327,7 @@ final class NativeExecutor {
         guard let logical = source.viewport["logicalSize"] as? [Int], logical.count == 2,
               geometry["foreground"] as? Bool == true, geometry["orientation"] as? Int == source.orientation,
               geometry["width"] as? Double == Double(logical[0]), geometry["height"] as? Double == Double(logical[1]),
-              source.epoch == (try journal.epoch()) else { throw ViloxError.invalid("application_or_geometry_changed") }
+              source.sessionId == session.id else { throw ViloxError.invalid("application_or_geometry_changed") }
         let point = try NativeTargetGuard.point(source: node, live: live,
                                                 sourceIdentity: source.nativeIdentities[index], liveIdentity: identity,
                                                 sourcePoint: source.hitPoints[index], livePoint: value["hitPoint"] as? [Double],
@@ -333,12 +336,12 @@ final class NativeExecutor {
         let nativeType = Int(node["class"] as? String ?? "") ?? 0
         let diagnosticBounds = (node["bounds"] as? [Int] ?? []).map(String.init).joined(separator: ",")
         let diagnosticTransform = (source.viewport["transform"] as? [Double] ?? []).map { String($0) }.joined(separator: ",")
-        Self.inputLog.notice("event=selector_resolved input=\(inputId, privacy: .public) source=\(source.sequence, privacy: .public) type=\(nativeType) logical_point=(\(point.x),\(point.y)) bounds=\(diagnosticBounds, privacy: .public) transform=\(diagnosticTransform, privacy: .public)")
+        Self.inputLog.notice("event=selector_resolved input=\(requestId, privacy: .public) source=\(source.sequence, privacy: .public) type=\(nativeType) logical_point=(\(point.x),\(point.y)) bounds=\(diagnosticBounds, privacy: .public) transform=\(diagnosticTransform, privacy: .public)")
         return point
     }
 
     private func validateVisualPixels(_ source: Capture, bounds: [Int]) throws {
-        guard source.epoch == (try journal.epoch()),
+        guard source.sessionId == session.id,
               let size = source.viewport["physicalSize"] as? [Int],
               let logical = source.viewport["logicalSize"] as? [Int] else { throw NativeVisualGuard.Failure.invalid }
         let value = try ViloxNativeEvents.screenshot(for: XCUIApplication(bundleIdentifier: source.app))
@@ -349,20 +352,19 @@ final class NativeExecutor {
               geometry["height"] as? Double == Double(logical[1]),
               value["width"] as? Int == size[0], value["height"] as? Int == size[1],
               let png = value["png"] as? Data,
-              source.epoch == (try journal.epoch()) else { throw NativeVisualGuard.Failure.invalid }
+              source.sessionId == session.id else { throw NativeVisualGuard.Failure.invalid }
         guard try NativeVisualGuard.unchanged(source.png, png, width: size[0], height: size[1], bounds: bounds) else { throw NativeVisualGuard.Failure.changed }
     }
 
-    private func prepare(_ operation: String, _ params: [String: Any], _ source: Capture, inputId: String) throws -> [Step] {
+    private func prepare(_ operation: String, _ params: [String: Any], _ source: Capture, requestId: String) throws -> [Step] {
         func record(_ kind: String, point: CGPoint = .zero, end: CGPoint = .zero,
                     duration: Double = 0.025, text: String = "") throws -> Step {
             Step(record: try ViloxNativeEvents.record(forOperation: kind, point: point, end: end,
-                                                     duration: duration, text: text, orientation: source.orientation),
-                 contact: !["text", "replaceSelection", "caretEnd"].contains(kind))
+                                                     duration: duration, text: text, orientation: source.orientation))
         }
         switch operation {
         case "tap":
-            let point = try selectedPoint(params, source, inputId: inputId)
+            let point = try selectedPoint(params, source, requestId: requestId)
             var tap = try record("tap", point: point)
             if let guardValue = params["visualGuard"] {
                 guard let size = source.viewport["physicalSize"] as? [Int], let x = params["x"] as? Double, let y = params["y"] as? Double else { throw NativeVisualGuard.Failure.invalid }
@@ -375,7 +377,7 @@ final class NativeExecutor {
             return [tap]
         case "type":
             guard let text = params["text"] as? String else { throw ViloxError.invalid("resolved text required") }
-            let point = try selectedPoint(params, source, inputId: inputId)
+            let point = try selectedPoint(params, source, requestId: requestId)
             guard let selector = params["selector"] as? [String: String],
                   let index = source.nodes.firstIndex(where: { node in selector.allSatisfy { node[$0.key] as? String == $0.value } }) else {
                 throw ViloxError.invalid("captured editable target required")
@@ -438,7 +440,7 @@ final class NativeExecutor {
             var bounds = [0.0, 0.0, Double(size[0]), Double(size[1])]
             let center: [Double]
             if let selector = params["selector"] as? [String: String] {
-                _ = try selectedPoint(params, source, inputId: inputId)
+                _ = try selectedPoint(params, source, requestId: requestId)
                 guard let node = source.nodes.first(where: { node in selector.allSatisfy { node[$0.key] as? String == $0.value } }),
                       let box = node["bounds"] as? [Int], box.count == 4 else { throw ViloxError.invalid("pinch target bounds unavailable") }
                 bounds = box.map(Double.init)
@@ -450,47 +452,42 @@ final class NativeExecutor {
             let duration = (params["durationMs"] as? Double ?? 400) / 1000
             guard radius >= 2, (0.1...2).contains(duration) else { throw ViloxError.invalid("pinch span or duration outside budget") }
             return [Step(record: try ViloxNativeEvents.pinchRecord(atCenter: point, radius: radius / transform[0], scale: scale,
-                                                                 duration: duration, orientation: source.orientation), contact: true)]
+                                                                 duration: duration, orientation: source.orientation))]
         default: throw ViloxError.invalid("operation unsupported")
         }
     }
 
-    func execute(_ command: [String: Any], admitted: [String: Any], completion: @escaping ([String: Any]) -> Void) {
+    func execute(_ command: [String: Any], task: ExecutionSession.Task,
+                 completion: @escaping (NativeExecutionReply) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
-        let inputId = admitted["inputId"] as? String ?? ""
-        func unknown() { var result = admitted; result["outcome"] = "unknown"; completion(result) }
-        func reject(_ basis: String, releaseLane: Bool = false) {
-            do {
-                let result = try journal.finish(admitted, outcome: "rejected_before_effect", basis: basis)
-                if releaseLane { busy = false }
-                completion(result)
-            }
-            catch { unknown() }
+        let requestId = task.requestId ?? ""
+        func terminal(_ status: String, _ code: String? = nil, partial: Bool = false) {
+            if let reply = session.finish(task, status: status, code: code, partial: partial) { completion(reply) }
         }
-        guard !busy else { reject("native_lane_busy"); return }
+        do { try session.checkActive(task) }
+        catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
         guard let operation = command["operation"] as? String, let params = command["params"] as? [String: Any],
-              let target = params["app"] as? String, allowed.contains(target) else { reject("App outside explicit bootstrap scope"); return }
-        if params["visualGuard"] != nil && (operation != "tap" || params["selector"] != nil) { reject("visual_guard_invalid"); return }
+              let target = params["app"] as? String, allowed.contains(target) else {
+            terminal("rejected", "NATIVE_APP_OUTSIDE_SCOPE"); return
+        }
+        if params["visualGuard"] != nil && (operation != "tap" || params["selector"] != nil) {
+            terminal("rejected", "NATIVE_VISUAL_GUARD_INVALID"); return
+        }
         let app = XCUIApplication(bundleIdentifier: target)
         if operation == "launch" || operation == "terminate" {
-            busy = true
             do {
                 if let arguments = params["arguments"] as? [String: String] { app.launchEnvironment = arguments }
-                var lifecycle: [AnyHashable: Any] = [:]
-                let dispatched = try journal.dispatch(admitted, activeContact: false) {
-                    lifecycle = try ViloxNativeEvents.lifecycle(operation, application: app)
+                try session.checkActive(task)
+            } catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
+            do {
+                let lifecycle = try ViloxNativeEvents.lifecycle(operation, application: app)
+                guard lifecycle["dispatched"] as? Bool == true else {
+                    terminal("rejected", "NATIVE_LIFECYCLE_REJECTED"); return
                 }
-                if !dispatched { reject("epoch_changed_before_lifecycle", releaseLane: true); return }
-                guard lifecycle["dispatched"] as? Bool == true else { reject("lifecycle_precondition_rejected", releaseLane: true); return }
-                try journal.progress(admitted, activeContact: false)
                 if operation == "launch" { current = target }
                 let confirmed = lifecycle["confirmed"] as? Bool == true
-                let result = try journal.finish(admitted, outcome: confirmed ? "native_settled_ok" : "native_settled_error",
-                                                basis: confirmed ? "xctest_lifecycle_return_and_final_process_state" : "xctest_lifecycle_completed_but_final_process_state_unconfirmed",
-                                                partial: !confirmed)
-                busy = false
-                completion(result)
-            } catch { unknown() }
+                terminal(confirmed ? "completed" : "failed", confirmed ? nil : "NATIVE_LIFECYCLE_STATE_UNCONFIRMED", partial: !confirmed)
+            } catch { terminal("interrupted", "NATIVE_LIFECYCLE_INTERRUPTED") }
             return
         }
         let steps: [Step]
@@ -498,140 +495,109 @@ final class NativeExecutor {
             guard let observation = command["observation"] as? [String: Any],
                   let seq = observation["captureSeq"] as? String,
                   let source = captures.first(where: { $0.sequence == seq }),
-                  source.epoch == (try journal.epoch()), source.app == target,
-                  observation["providerInstance"] as? String == journal.providerInstance,
+                  source.sessionId == session.id, source.app == target,
                   observation["appContext"] as? String == source.app,
-                  observation["epoch"] as? String == source.epoch,
+                  observation["sessionId"] as? String == source.sessionId,
                   try jsonBytes(observation["viewport"] ?? [:]) == jsonBytes(source.viewport) else {
-                reject("capture_identity_or_epoch_changed"); return
+                terminal("rejected", "NATIVE_CAPTURE_SESSION_CHANGED"); return
             }
-            // Coordinate gestures and lifecycle actions have no native target
-            // to resolve. Validate their actual foreground/geometry directly;
-            // a full screenshot/tree capture is reserved for selector binding.
             let geometry = try ViloxNativeEvents.geometry(for: app)
             guard geometry["foreground"] as? Bool == true,
                   geometry["orientation"] as? Int == source.orientation,
                   let logical = source.viewport["logicalSize"] as? [Int], logical.count == 2,
                   geometry["width"] as? Double == Double(logical[0]),
-                  geometry["height"] as? Double == Double(logical[1]),
-                  source.epoch == (try journal.epoch()) else { reject("application_or_geometry_changed"); return }
+                  geometry["height"] as? Double == Double(logical[1]) else {
+                terminal("rejected", "NATIVE_APP_OR_GEOMETRY_CHANGED"); return
+            }
             if operation == "background" {
-                if let duration = params["durationMs"] as? Double, !duration.isFinite || duration < 0 || duration > 10000 || duration.rounded() != duration {
-                    reject("background_duration_outside_budget"); return
+                if let duration = params["durationMs"] as? Double,
+                   !duration.isFinite || duration < 0 || duration > 10000 || duration.rounded() != duration {
+                    terminal("rejected", "NATIVE_BACKGROUND_DURATION_INVALID"); return
                 }
-                background(app, params: params, admitted: admitted, completion: completion)
+                background(app, params: params, task: task, completion: completion)
                 return
             }
-            steps = try prepare(operation, params, source, inputId: inputId)
-        } catch { reject("native_preflight_rejected"); return }
-        busy = true
+            steps = try prepare(operation, params, source, requestId: requestId)
+        } catch { terminal("rejected", "NATIVE_PREFLIGHT_REJECTED"); return }
         var completed = 0
         var finished = false
-        func finishUnknown() {
+        func finish(_ status: String, _ code: String? = nil) {
             guard !finished else { return }
             finished = true
-            // An unknown dispatch has no trustworthy completion. Keep the lane and journal open.
-            unknown()
-        }
-        func finishKnownError(_ basis: String) {
-            guard !finished else { return }
-            do {
-                let result = try journal.finish(admitted, outcome: completed == 0 ? "rejected_before_effect" : "native_settled_error",
-                                                basis: basis, partial: completed > 0)
-                finished = true; busy = false; completion(result)
-            } catch { finishUnknown() }
+            terminal(status, code, partial: completed > 0)
         }
         func next() {
             guard !finished else { return }
-            guard completed < steps.count else {
-                do {
-                    let result = try journal.finish(admitted, outcome: "native_settled_ok", basis: "all_xctest_event_completions_success_with_closed_paths")
-                    finished = true; busy = false; completion(result)
-                } catch { finishUnknown() }
-                return
-            }
+            guard completed < steps.count else { finish("completed"); return }
             let step = steps[completed]
             let stepIndex = completed
             do { try step.before?() }
-            catch { finishKnownError("captured_target_precondition_failed_between_completed_native_steps"); return }
+            catch { finish(completed == 0 ? "rejected" : "failed", "NATIVE_TARGET_PRECONDITION_CHANGED"); return }
+            do { try session.checkActive(task) }
+            catch { finish(completed == 0 ? "rejected" : "failed", "NATIVE_SESSION_STOPPING"); return }
             do {
-                let dispatched = try journal.dispatch(admitted, activeContact: step.contact) {
-                    Self.inputLog.notice("event=record_submit input=\(inputId, privacy: .public) step=\(stepIndex)")
-                    _ = try ViloxNativeEvents.submitRecord(step.record, completion: { success, _ in
-                        DispatchQueue.main.async {
-                            Self.inputLog.notice("event=record_complete input=\(inputId, privacy: .public) step=\(stepIndex) success=\(success)")
-                            guard !finished else { return }
-                            guard success else { finishUnknown(); return }
-                            completed += 1
-                            do { try self.journal.progress(admitted, activeContact: false) }
-                            catch { finishUnknown(); return }
-                            do { try step.after?() }
-                            catch { finishKnownError("completed_native_step_failed_focus_or_text_readback"); return }
-                            next()
-                        }
-                    })
-                }
-                if !dispatched {
-                    let result = try journal.finish(admitted, outcome: completed == 0 ? "rejected_before_effect" : "native_settled_error",
-                                                    basis: "epoch_changed_between_completed_native_steps", partial: completed > 0)
-                    finished = true; busy = false; completion(result)
-                }
-            } catch { finishUnknown() }
+                Self.inputLog.notice("event=record_submit request=\(requestId, privacy: .public) step=\(stepIndex)")
+                try ViloxNativeEvents.submitRecord(step.record, completion: { success, _ in
+                    DispatchQueue.main.async {
+                        Self.inputLog.notice("event=record_complete request=\(requestId, privacy: .public) step=\(stepIndex) success=\(success)")
+                        guard !finished else { return }
+                        // The callback reports failure without proving every
+                        // contact closed. Only a local Runner restart is safe.
+                        guard success else { finish("interrupted", "NATIVE_EVENT_COMPLETION_UNCONFIRMED"); return }
+                        completed += 1
+                        do { try step.after?() }
+                        catch { finish("failed", "NATIVE_READBACK_FAILED"); return }
+                        next()
+                    }
+                })
+            } catch { finish("interrupted", "NATIVE_EVENT_DISPATCH_INTERRUPTED") }
         }
         next()
     }
 
-    private func background(_ app: XCUIApplication, params: [String: Any], admitted: [String: Any], completion: @escaping ([String: Any]) -> Void) {
-        busy = true
-        func unknown() { var result = admitted; result["outcome"] = "unknown"; completion(result) }
-        func terminal(_ outcome: String, _ basis: String, partial: Bool = false) {
-            do {
-                let result = try journal.finish(admitted, outcome: outcome, basis: basis, partial: partial)
-                busy = false; completion(result)
-            } catch { unknown() }
+    private func background(_ app: XCUIApplication, params: [String: Any], task: ExecutionSession.Task,
+                            completion: @escaping (NativeExecutionReply) -> Void) {
+        var finished = false
+        func terminal(_ status: String, _ code: String? = nil, partial: Bool = false) {
+            guard !finished else { return }
+            finished = true
+            if let reply = session.finish(task, status: status, code: code, partial: partial) { completion(reply) }
         }
+        do { try session.checkActive(task) }
+        catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
         do {
-            var lifecycle: [AnyHashable: Any] = [:]
-            guard try journal.dispatch(admitted, activeContact: false, body: { lifecycle = try ViloxNativeEvents.lifecycle("background", application: app) }) else {
-                terminal("rejected_before_effect", "epoch_changed_before_home"); return
-            }
+            let lifecycle = try ViloxNativeEvents.lifecycle("background", application: app)
             guard lifecycle["dispatched"] as? Bool == true else {
-                terminal("rejected_before_effect", "home_precondition_rejected"); return
+                terminal("rejected", "NATIVE_BACKGROUND_NOT_DISPATCHED"); return
             }
-            try journal.progress(admitted, activeContact: false)
             guard ViloxNativeEvents.confirmBackground(for: app) else {
-                terminal("native_settled_error", "home_call_completed_but_background_state_unconfirmed; activation_not_dispatched", partial: true); return
+                terminal("failed", "NATIVE_BACKGROUND_STATE_UNCONFIRMED", partial: true); return
             }
-        } catch { unknown(); return }
-        guard let duration = params["durationMs"] as? Double else {
-            terminal("native_settled_ok", "home_call_completed_and_original_process_confirmed_background"); return
-        }
-        let deadline = ProcessInfo.processInfo.systemUptime + duration / 1000
-        func resumeWhenDue() {
+        } catch { terminal("interrupted", "NATIVE_BACKGROUND_INTERRUPTED"); return }
+        guard let duration = params["durationMs"] as? Double else { terminal("completed"); return }
+        let resume = DispatchWorkItem {
+            self.session.onStop(task, nil)
+            guard !finished else { return }
+            do { try self.session.checkActive(task) }
+            catch { terminal("failed", "NATIVE_SESSION_STOPPING", partial: true); return }
             do {
-                guard admitted["epoch"] as? String == (try journal.epoch()) else {
-                    terminal("native_settled_error", "epoch_changed_after_confirmed_background; activation_not_dispatched", partial: true); return
-                }
-                let remaining = deadline - ProcessInfo.processInfo.systemUptime
-                if remaining > 0 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + min(0.05, remaining), execute: resumeWhenDue)
-                    return
-                }
-                var lifecycle: [AnyHashable: Any] = [:]
-                guard try journal.dispatch(admitted, activeContact: false, body: { lifecycle = try ViloxNativeEvents.lifecycle("activate", application: app) }) else {
-                    terminal("native_settled_error", "epoch_changed_after_confirmed_background; activation_not_dispatched", partial: true); return
-                }
+                let lifecycle = try ViloxNativeEvents.lifecycle("activate", application: app)
                 guard lifecycle["dispatched"] as? Bool == true else {
-                    terminal("native_settled_error", "original_background_process_unavailable; activation_not_dispatched", partial: true); return
+                    terminal("failed", "NATIVE_BACKGROUND_PROCESS_UNAVAILABLE", partial: true); return
                 }
-                try journal.progress(admitted, activeContact: false)
                 guard lifecycle["confirmed"] as? Bool == true else {
-                    terminal("native_settled_error", "activation_call_completed_but_foreground_state_unconfirmed", partial: true); return
+                    terminal("failed", "NATIVE_FOREGROUND_STATE_UNCONFIRMED", partial: true); return
                 }
-                terminal("native_settled_ok", "home_and_activate_calls_completed_with_original_process_background_then_foreground")
-            } catch { unknown() }
+                terminal("completed")
+            } catch { terminal("interrupted", "NATIVE_ACTIVATION_INTERRUPTED", partial: true) }
         }
-        resumeWhenDue()
+        session.onStop(task) {
+            // Home has already returned and this task is only waiting. There
+            // is no outstanding SDK callback to fake or touch to abandon.
+            resume.cancel()
+            DispatchQueue.main.async { terminal("failed", "NATIVE_SESSION_STOPPING", partial: true) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration / 1000, execute: resume)
     }
 }
 

@@ -170,7 +170,12 @@ func storeRetirementFacts(t *testing.T, n *Netplane, run, device, attempt, input
 		}
 	}
 	if inputID != "" {
-		input := contracts.NativeInput{InputID: inputID, OwnerID: run, DeviceID: device, Epoch: "1", ProviderInstance: "test", PayloadHash: "hash", Operation: "terminate", Payload: map[string]any{"app": "app"}, StudioState: "dispatching", Settlement: "settled_ok", CreatedAt: store.Now(), Receipt: contracts.Receipt{InputID: inputID, PayloadHash: "hash", Epoch: "1", ProviderInstance: "test", Outcome: "native_settled_ok", Source: "test-receipt", At: store.Now()}}
+		input := contracts.NativeInput{InputID: inputID, OwnerID: run, DeviceID: device, Epoch: "1", SessionID: "session", PayloadHash: "hash", HoldID: "1", CertaintyMode: "native_rpc", Execution: contracts.NativeExecutionReply{RequestID: inputID, SessionID: "session", Status: "completed"}, Operation: "terminate", Payload: map[string]any{"app": "app"}, StudioState: "dispatching", Settlement: "settled_ok", CreatedAt: store.Now(), Receipt: contracts.Receipt{InputID: inputID, PayloadHash: "hash", Epoch: "1", SessionID: "session", Outcome: "native_settled_ok", Source: "test-receipt", At: store.Now()}}
+		for _, row := range []store.Doc{{Kind: "device", ID: device, Value: contracts.Device{DeviceID: device, HoldID: "1", SessionID: "session"}}, {Kind: "hold", ID: "1", Workspace: "w", Value: contracts.Hold{HoldID: "1", DeviceID: device, WorkspaceID: "w", OwnerKind: "run", OwnerID: run, SessionID: "session", State: "active"}}} {
+			if err := n.DB.Put(ctx, row.Kind, row.ID, row.Workspace, row.Value); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if err := n.DB.Put(ctx, "input", inputID, "w", input); err != nil {
 			t.Fatal(err)
 		}

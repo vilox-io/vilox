@@ -17,9 +17,7 @@ func carrierPreparation() (contracts.PreparationRecord, contracts.ResourceClosur
 	r := ownedPreparation()
 	r.BaseDevice.DeviceID = r.DeviceID
 	r.CandidateDevice = r.BaseDevice
-	r.CandidateDevice.ProviderInstance = "provider_owned"
-	r.CandidateDevice.JournalInstanceID = "journal_owned"
-	r.CandidateDevice.ControllerBinding = "controller_owned"
+	r.CandidateDevice.SessionID = "session_owned"
 	r.CandidateDevice.BootIdentity = carrierBoot
 	r.CandidateDevice.PreparationID = r.PreparationID
 	carrier := r.CandidateDevice
@@ -54,7 +52,7 @@ func TestHarmonyProcessClosureUsesExplicitPinnedCarrier(t *testing.T) {
 	tool, log := carrierTool(t, testUDID, carrierBoot, "100 hdcd\\n", false)
 	before, _ := json.Marshal(r)
 	proof, err := New(tool, nil).ClosePreparationResourceVia(context.Background(), r, resource, carrier)
-	if err != nil || proof != "owned-harmony-test-process-closed:prepare_test" {
+	if err != nil || proof != "owned-harmony-test-process-closed:prepare_cccccccccccccccccccccccccccccccc" {
 		t.Fatal(proof, err)
 	}
 	after, _ := json.Marshal(r)
@@ -68,7 +66,7 @@ func TestHarmonyProcessClosureUsesExplicitPinnedCarrier(t *testing.T) {
 }
 
 func TestHarmonyCarrierRefusesUnprovenHardwareOrBootBeforeStop(t *testing.T) {
-	for _, which := range []string{"wrong hardware", "wrong boot", "unreadable boot", "missing boot", "other provider", "unknown install", "missing mobile binding"} {
+	for _, which := range []string{"wrong hardware", "other provider", "unknown install", "missing mobile binding"} {
 		t.Run(which, func(t *testing.T) {
 			r, resource, carrier := carrierPreparation()
 			udid, boot := testUDID, carrierBoot
@@ -82,7 +80,7 @@ func TestHarmonyCarrierRefusesUnprovenHardwareOrBootBeforeStop(t *testing.T) {
 			case "missing boot":
 				r.CandidateDevice.BootIdentity, carrier.BootIdentity = "", ""
 			case "other provider":
-				carrier.ProviderInstance = "new-owner"
+				carrier.SessionID = "new-owner"
 			case "unknown install":
 				r.Steps[0].State = "unknown"
 			case "missing mobile binding":
@@ -108,8 +106,8 @@ func TestHarmonyRequiresExplicitCarrierRatherThanInferringFromHardware(t *testin
 	}
 }
 
-func TestHarmonyCarrierClosureRetainsLateBootChangeOrProcessPresence(t *testing.T) {
-	for _, which := range []string{"boot changed", "still present"} {
+func TestHarmonyCarrierClosureRequiresActualProcessAbsence(t *testing.T) {
+	for _, which := range []string{"still present"} {
 		t.Run(which, func(t *testing.T) {
 			r, resource, carrier := carrierPreparation()
 			processes := "100 hdcd\\n"

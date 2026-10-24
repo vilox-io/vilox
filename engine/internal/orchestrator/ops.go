@@ -246,17 +246,6 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		} else {
 			i, e = o.Authority.Input(ctx, workspace, a.HoldID, attemptID, id, operation, actual, obsID)
 		}
-		if e != nil {
-			var uncertain *authority.Error
-			if errors.As(e, &uncertain) && uncertain.Code == "INPUT_UNCERTAIN" {
-				stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				hold, readErr := o.Authority.Hold(stopCtx, a.HoldID, workspace)
-				if readErr == nil && hold.OwnerKind == "run" && hold.OwnerID == a.RunID && hold.DeviceID == a.DeviceID {
-					_ = o.stopOwnedRunHold(stopCtx, workspace, hold)
-				}
-				cancel()
-			}
-		}
 		if e == nil && i.Settlement == "settled_ok" && (operation == "web.click" || operation == "web.fill" || operation == "web.scroll") && o.Authority.WebViews != nil {
 			ref, readErr := o.Authority.WebViews.EvidenceForInput(ctx, workspace, i.InputID)
 			if readErr != nil {
@@ -299,14 +288,6 @@ func (o *Orchestrator) op(ctx context.Context, principal authz.Principal, worksp
 		evidenceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		evidenceErr := o.addAttemptEvidence(evidenceCtx, workspace, a.AttemptID, outcome.EvidenceRefs)
 		cancel()
-		if outcome.Status == "input_uncertain" {
-			stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			hold, readErr := o.Authority.Hold(stopCtx, a.HoldID, workspace)
-			if readErr == nil && hold.OwnerKind == "run" && hold.OwnerID == a.RunID && hold.DeviceID == a.DeviceID {
-				_ = o.stopOwnedRunHold(stopCtx, workspace, hold)
-			}
-			stopCancel()
-		}
 		if operationErr != nil {
 			return outcome, operationErr
 		}
@@ -460,7 +441,7 @@ func (o *Orchestrator) refreshModelAction(ctx context.Context, workspace string,
 		right, _ := json.Marshal(b)
 		return bytes.Equal(left, right)
 	}
-	if current.DeviceID != original.DeviceID || current.Epoch != original.Epoch || current.ProviderInstance != original.ProviderInstance || current.StudioInstanceID != original.StudioInstanceID || current.AppContext != original.AppContext || current.InputStateHash != original.InputStateHash || !sameJSON(current.Viewport, original.Viewport) {
+	if current.DeviceID != original.DeviceID || current.Epoch != original.Epoch || current.SessionID != original.SessionID || current.StudioInstanceID != original.StudioInstanceID || current.AppContext != original.AppContext || current.InputStateHash != original.InputStateHash || !sameJSON(current.Viewport, original.Viewport) {
 		return current, nil, errors.New("MODEL_CONTEXT_CHANGED")
 	}
 	actual := make(map[string]any, len(params))
@@ -878,7 +859,7 @@ func (o *Orchestrator) recordCheckMethod(ctx context.Context, w contracts.Worksp
 		return c, e
 	}
 	for _, i := range inputs {
-		if i.AttemptID == a.AttemptID && (i.Settlement == "unknown_maybe_dispatched" || i.Settlement == "unknown_in_flight") {
+		if i.AttemptID == a.AttemptID && (i.Settlement == "interrupted" || i.Settlement == "running") {
 			c.AfterUnknownInput = true
 		}
 	}

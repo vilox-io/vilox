@@ -1,5 +1,7 @@
 interface Schema {
   $ref?: string;
+  const?: string;
+  pattern?: string;
   type?: string;
   properties?: Record<string, Schema>;
   required?: Array<string>;
@@ -17,7 +19,7 @@ interface Schema {
 }
 interface SchemaDocument { $defs: Record<string, Schema>; }
 
-/** Reads the canonical generated schema asset. Unknown receiver fields fail before journal admission. */
+/** Reads the canonical generated schema asset. Unknown receiver fields fail before execution admission. */
 export class SchemaValidator {
   private definitions: Record<string, Schema>;
   private operations: Record<string, Schema>;
@@ -73,6 +75,7 @@ export class SchemaValidator {
       const text = value as string;
       if (schema.minLength !== undefined && Array.from(text).length < schema.minLength) { throw new Error('protocol string required'); }
       if (schema.maxLength !== undefined && Array.from(text).length > schema.maxLength) { throw new Error('protocol string budget'); }
+      if (schema.const !== undefined && text !== schema.const || schema.pattern !== undefined && !new RegExp(schema.pattern).test(text)) { throw new Error('protocol string value invalid'); }
       if (schema.enum && !schema.enum.includes(text)) { throw new Error('unknown protocol enum'); }
     } else if (schema.type === 'boolean') {
       if (typeof value !== 'boolean') { throw new Error('protocol boolean required'); }

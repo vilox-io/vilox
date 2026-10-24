@@ -240,7 +240,7 @@ func (o *Orchestrator) groundVisualTarget(ctx context.Context, workspace string,
 }
 
 func sameVisualOwner(a, b contracts.Observation) bool {
-	return a.DeviceID == b.DeviceID && a.Epoch == b.Epoch && a.ProviderInstance == b.ProviderInstance && a.AppContext == b.AppContext && a.StudioInstanceID == b.StudioInstanceID
+	return a.DeviceID == b.DeviceID && a.Epoch == b.Epoch && a.SessionID == b.SessionID && a.AppContext == b.AppContext && a.StudioInstanceID == b.StudioInstanceID
 }
 
 func (o *Orchestrator) verifyVisualRegion(ctx context.Context, workspace string, a contracts.Attempt, source, current contracts.Observation, bounds []int64) error {

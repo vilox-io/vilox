@@ -13,7 +13,7 @@ import (
 func captureReadBinding(observation contracts.Observation) contracts.WebBinding {
 	return contracts.WebBinding{ContextID: "context", DeviceID: observation.DeviceID, App: observation.AppContext,
 		TargetID: "target", URL: "https://fixture.invalid/", DocumentID: "document", RootPath: []contracts.WebRoot{},
-		Epoch: observation.Epoch, ProviderInstance: observation.ProviderInstance, NativeObservationID: observation.ObsID}
+		Epoch: observation.Epoch, SessionID: observation.SessionID, NativeObservationID: observation.ObsID}
 }
 
 func TestWebBindingReadDoesNotRefreshCaptureOrGrantInput(t *testing.T) {

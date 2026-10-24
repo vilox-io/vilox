@@ -16,7 +16,7 @@ class TouchGeometryTest {
             NativePreflight.stage(NativePreflight.Code.GEOMETRY, work)
         }
         assertEquals(code, rejected.code)
-        assertEquals("operation_preflight_rejected:${code.name.lowercase()}", NativePreflight.terminalBasis(rejected))
+        assertEquals(if (code == NativePreflight.Code.TOUCH_WINDOWS_CHANGED) "NATIVE_TARGET_CHANGED" else "operation_preflight_rejected:${code.name.lowercase()}", NativePreflight.terminalBasis(rejected))
     }
 
     @Test fun partiallyCoveredSubmitUsesTheSameNodesReachablePart() {
@@ -113,6 +113,29 @@ class TouchGeometryTest {
             owner.copy(touchRegion = listOf(TouchRect(0, 0, 320, 394))), owner.copy(exactTouchRegion = false)))
             rejects(NativePreflight.Code.TOUCH_WINDOWS_CHANGED) { geometry.requireUnchanged(listOf(changed)) }
         rejects(NativePreflight.Code.TOUCH_WINDOWS_CHANGED) { geometry.requireUnchanged(listOf(owner, window(9, 131))) }
+    }
+
+    @Test fun unrelatedWindowMetadataDoesNotChangeTouchRouting() {
+        val owner = window()
+        val keyboard = window(9, 131, region = listOf(TouchRect(0, 394, 320, 640)))
+        val lower = window(10, 20)
+        val otherDisplay = window(11, 200, display = 1)
+        val geometry = geometry(keyboard, lower, otherDisplay)
+        geometry.requireUnchanged(listOf(
+            keyboard.copy(title = "Keyboard", focused = false, accessibilityFocused = true),
+            owner.copy(title = "Updated title", active = false, focused = false,
+                accessibilityFocused = true, parentId = 10, childIds = listOf(9)),
+            lower.copy(layer = 19, bounds = listOf(0, 0, 100, 100)),
+        ))
+        geometry.requireUnchanged(listOf(owner, keyboard))
+        // A formerly lower or other-display window becoming an interceptor is
+        // still a real routing change, even if its title/focus did not change.
+        rejects(NativePreflight.Code.TOUCH_WINDOWS_CHANGED) {
+            geometry.requireUnchanged(listOf(owner, keyboard, lower.copy(layer = 22)))
+        }
+        rejects(NativePreflight.Code.TOUCH_WINDOWS_CHANGED) {
+            geometry.requireUnchanged(listOf(owner, keyboard, otherDisplay.copy(displayId = 0)))
+        }
     }
 
     @Test fun gestureChecksTheActualEmittedPositionsAndFloatRounding() {

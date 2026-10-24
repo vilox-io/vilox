@@ -12,8 +12,7 @@ import (
 // ValidateCandidate accepts readiness facts only. A candidate has no pixels,
 // retained input target, observation ID, or permission to dispatch an input.
 func ValidateCandidate(c contracts.NativeCandidate, d contracts.Device) error {
-	if c.ProviderInstance != d.ProviderInstance || c.Epoch != d.Epoch || c.AppContext == "" ||
-		c.Source.JournalInstanceID != d.JournalInstanceID || c.Source.ControllerBinding != d.ControllerBinding {
+	if c.SessionID == "" || c.SessionID != d.SessionID || c.AppContext == "" {
 		return errors.New("NATIVE_CANDIDATE_IDENTITY_MISMATCH")
 	}
 	if seq, err := strconv.ParseUint(c.CaptureSeq, 10, 64); err != nil || seq == 0 {

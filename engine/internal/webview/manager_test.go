@@ -128,8 +128,8 @@ func managerFixture(t *testing.T) (*Manager, *store.Store, Scope, contracts.Devi
 		t.Fatal(err)
 	}
 	scope := Scope{WorkspaceID: "w", HoldID: "h", OwnerID: "owner", OwnerScope: "manual", App: "dev.vilox.demo"}
-	d := contracts.Device{DeviceID: "device", Platform: "android", HoldID: "h", Epoch: "1", ProviderInstance: "native"}
-	obs := contracts.Observation{ObsID: "obs", DeviceID: d.DeviceID, AppContext: scope.App, Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, AfterSettled: true, InputStateHash: "initial"}
+	d := contracts.Device{DeviceID: "device", Platform: "android", HoldID: "h", Epoch: "1", SessionID: "native"}
+	obs := contracts.Observation{ObsID: "obs", DeviceID: d.DeviceID, AppContext: scope.App, Epoch: d.Epoch, SessionID: d.SessionID, AfterSettled: true, InputStateHash: "initial"}
 	for _, doc := range []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": scope.App}, Policy: map[string]any{"secretRefs": []string{}}, Evidence: map[string]any{}}}, {Kind: "hold", ID: "h", Workspace: "w", Value: contracts.Hold{HoldID: "h", DeviceID: d.DeviceID, OwnerID: "owner", State: "active"}}, {Kind: "device", ID: d.DeviceID, Value: d}} {
 		if err := db.Put(ctx, doc.Kind, doc.ID, doc.Workspace, doc.Value); err != nil {
 			t.Fatal(err)
@@ -157,8 +157,8 @@ func admittedWebCommand(t *testing.T, db *store.Store, s Scope, d contracts.Devi
 	ctx := context.Background()
 	id := store.ID("input")
 	d.ActiveInputID = id
-	command := contracts.NativeCommand{InputID: id, PayloadHash: "payload", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, Operation: "web.click", Params: map[string]any{"app": s.App, "contextId": inspection.Binding.ContextID, "captureId": inspection.CaptureID, "selector": Selector{Steps: []SelectorStep{{Kind: "testId", Value: "web-name"}}}}}
-	input := contracts.NativeInput{InputID: id, PayloadHash: command.PayloadHash, OwnerID: s.OwnerID, AttemptID: s.AttemptID, DeviceID: d.DeviceID, Operation: command.Operation, CertaintyMode: "verified_tool_receipt", StudioState: "dispatching", Settlement: "unknown_maybe_dispatched"}
+	command := contracts.NativeCommand{RequestID: id, SessionID: d.SessionID, Operation: "web.click", Params: map[string]any{"app": s.App, "contextId": inspection.Binding.ContextID, "captureId": inspection.CaptureID, "selector": Selector{Steps: []SelectorStep{{Kind: "testId", Value: "web-name"}}}}}
+	input := contracts.NativeInput{InputID: id, PayloadHash: "payload", OwnerID: s.OwnerID, AttemptID: s.AttemptID, DeviceID: d.DeviceID, Operation: command.Operation, CertaintyMode: "verified_tool_receipt", StudioState: "dispatching", Settlement: "unknown_maybe_dispatched"}
 	if err := db.Put(ctx, "device", d.DeviceID, "", d); err != nil {
 		t.Fatal(err)
 	}
@@ -188,12 +188,12 @@ func TestManagerRequiresAuthorityAdmissionAndRecordsRealDOMEvidence(t *testing.T
 	if err != nil || receipt.Outcome != "rejected_before_effect" || browser.page.mutations != 0 {
 		t.Fatal(receipt, err)
 	}
-	d.ActiveInputID = command.InputID
+	d.ActiveInputID = command.RequestID
 	receipt, err = m.Execute(context.Background(), d, command, obs)
-	if err != nil || receipt.Outcome != "native_settled_ok" || receipt.Source != "verified_tool_receipt" || receipt.JournalInstanceID != "" || receipt.Seq != "" || browser.page.mutations != 1 {
+	if err != nil || receipt.Outcome != "native_settled_ok" || receipt.Source != "verified_tool_receipt" || receipt.Seq != "" || browser.page.mutations != 1 {
 		t.Fatal(receipt, err)
 	}
-	ref, err := m.EvidenceForInput(context.Background(), scope.WorkspaceID, command.InputID)
+	ref, err := m.EvidenceForInput(context.Background(), scope.WorkspaceID, command.RequestID)
 	if err != nil || ref == "" {
 		t.Fatal(ref, err)
 	}
@@ -222,7 +222,7 @@ func TestUnknownDOMToolResultCannotBecomeDeviceJournalSettlement(t *testing.T) {
 	d, command := admittedWebCommand(t, db, scope, d, obs, inspection)
 	browser.page.unknown = true
 	receipt, err := m.Execute(context.Background(), d, command, obs)
-	if err == nil || !WasSent(err) || receipt.Outcome != "" || receipt.JournalInstanceID != "" || receipt.Seq != "" || browser.page.mutations != 1 {
+	if err == nil || !WasSent(err) || receipt.Outcome != "" || receipt.Seq != "" || browser.page.mutations != 1 {
 		t.Fatal(receipt, err)
 	}
 }

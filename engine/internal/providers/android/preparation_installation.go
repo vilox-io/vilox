@@ -21,7 +21,10 @@ func verifiedMobileAPKSigner(ctx context.Context, artifact string) (string, erro
 		return "", err
 	}
 	badging, err := providers.Run(ctx, providers.Command{Tool: aapt, Args: []string{"dump", "badging", artifact}})
-	if err != nil || !strings.HasPrefix(string(badging), "package: name='dev.vilox.mobile'") {
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(string(badging), "package: name='dev.vilox.mobile'") {
 		return "", errors.New("ANDROID_HELPER_PACKAGE_MISMATCH")
 	}
 	tool, err := androidTool("apksigner")

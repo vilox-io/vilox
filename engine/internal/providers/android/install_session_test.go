@@ -55,6 +55,11 @@ func TestAbandonAcknowledgementRequiresActualSessionRetirement(t *testing.T) {
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			f := newPreparationFixture(t)
+			for i, step := range f.record.Steps {
+				if step.Kind == "configure" || step.Kind == "install_create" {
+					f.execute(t, i)
+				}
+			}
 			f.record.BindingProof["installSessionId"] = "73"
 			for name, value := range map[string]string{"session-history": sample.before, "abandoned-history": sample.after} {
 				if err := os.WriteFile(filepath.Join(f.root, name), []byte(value), 0600); err != nil {

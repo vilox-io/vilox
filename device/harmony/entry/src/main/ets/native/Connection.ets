@@ -1,8 +1,7 @@
 export interface Bootstrap {
   deviceId: string;
-  controllerBinding: string;
+  preparationId: string;
   port: number;
   listenHost: string;
   allowedApps: Array<string>;
-  harmonyUiTestBackend: string;
 }

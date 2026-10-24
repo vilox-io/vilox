@@ -1,6 +1,6 @@
 # Vilox CLI：当前命令与目标目录
 
-修订：2026-10-22。本轮源码已切换正式领域命令与带 `vilox_` 前缀的 MCP 名称；未保留裸命令、任意 `rpc METHOD` 或旧 MCP 工具名。第 1 节描述当前实现，第 2～5 节仍是完整产品的目标目录，不能仅凭命令存在就认定平台验收通过。
+修订：2026-10-24。本轮源码已切换正式领域命令与带 `vilox_` 前缀的 MCP 名称；未保留裸命令、任意 `rpc METHOD` 或旧 MCP 工具名。第 1 节描述当前实现，第 2～5 节仍是完整产品的目标目录，不能仅凭命令存在就认定平台验收通过。
 
 CLI 给 Terminal 用户、脚本、CI 和 Agent 使用。Mac、Web、CLI、MCP 使用同一 Engine；`vilox mcp` 运行持续 stdio 服务，工具调用直接访问 Engine，不为每次操作再启动 CLI。
 
@@ -19,7 +19,7 @@ CLI 给 Terminal 用户、脚本、CI 和 Agent 使用。Mac、Web、CLI、MCP �
 | `vilox engine start [--runtime DIR]` | 启动/复用同一用户实例；终端命令随后结束 |
 | `vilox engine recover --runtime-id ID [--runtime DIR]` | 仅在指定旧引擎已退出、独占锁可取得时，从同一状态目录启动恢复；可原子安装指定候选运行包，保留未知输入与资源记录，不重放操作 |
 | `vilox engine status` | 只读实际登记与实例，不自动启动 |
-| `vilox engine stop [--drain] [--wait]` | 固定实例正常关闭；忙时拒绝或明确 drain，不强杀。当前来源关闭后，历史未决义务保存在停止收据的 pendingResources；stopped 不等于这些义务已结算 |
+| `vilox engine stop [--drain] [--wait]` | 固定实例正常关闭；忙时拒绝或明确 drain，不强杀。drain 统一关闭本实例持有的空闲设备执行器，不逐条索要内部准备 ID。当前来源关闭后，历史未决义务保存在停止收据的 pendingResources；stopped 不等于这些义务已结算 |
 | `vilox web open` | 启动/复用并打开实际登记的回环 Web URL |
 | `vilox mcp [--runtime DIR]` | 初始化/列表不安装不启动；首次实际调用才连接/按需启动 |
 | `vilox exec [--scopes JSON] [--cwd DIR] COMMAND [ARG...]` | 单工作区本地程序；默认只读，显式申请 device/network/run，结束撤销；不是 MCP shell |
@@ -36,7 +36,7 @@ vilox workspace list
 vilox device app list --device DEVICE_ID
 vilox device app install --device DEVICE_ID --file ./app.apk
 vilox device app launch --device DEVICE_ID --app-id example.app
-vilox device app operation --operation-id APP_OPERATION_ID
+vilox device operation get --operation-id OPERATION_ID
 vilox --workspace WORKSPACE_ID run start --definition-hash HASH --device-ids '["DEVICE_ID"]' --kind regression
 vilox --workspace WORKSPACE_ID --wait run start --definition-hash HASH --device-ids '["DEVICE_ID"]' --kind regression
 vilox --workspace WORKSPACE_ID report get --run-id RUN_ID
@@ -52,6 +52,12 @@ App 管理经独立 `device.app.*` 管理端口调用官方平台工具，不转
 当前静态实现边界：Android 支持清单、安装、卸载、启动、终止和指定 App URL；iOS 模拟器支持前五项，真机清单/安装/卸载/启动已接官方工具，独立真机按 App ID 终止尚不支持；iOS/Harmony 的指定 App URL 不以系统默认打开冒充成功。Harmony 启动必须明确 `--ability` 和 `--module`。这不是六类设备的实际验收结果；设备检查仍按用户要求暂缓。
 
 `--wait` 目前只用于 `run start`，等待同一 run 封存后返回 verdict；普通提交立即返回资源 ID。报告导出校验分块/完整哈希并落入新文件，不覆盖现有路径。导出直接使用与界面/MCP 相同的原始证据，不再使用 profile、raw-evidence 参数或独立原文审批。
+
+### 当前执行会话恢复
+
+`vilox --workspace WORKSPACE device reset-execution --device-id DEVICE` 对应 `device.resetExecution` / `vilox_device_reset_execution`。它停止并等待当前 SDK 工作，再开放新会话，必要时只替换本项目执行器；不重启手机，不重放原动作，不把中断尝试改成通过。参数的准确拼写以 `vilox help device reset-execution` 为准。
+
+自动化连接恢复只对声明 recovery/baseline 的 case 创建新 attempt，重新运行 fixtures/beforeEach/reset；手工操作和录制不自动补发。操作查询读取 Engine 已存记录，不向手机查询持久动作结果。旧 boot/runtime-proof/reconcile/attest 入口不保留别名。
 
 ### 1.3 当前持久 Mock 状态
 
@@ -82,9 +88,9 @@ MCP 名称直接取操作目录：`vilox_device_app_install`、`vilox_device_app
 
 项目工具按 schema 的 `mcpPolicy` 开放；工具发现与 Engine 每次请求共用同一权限判断，不再要求全部经 `verification.submit`。`mcp.device` 开放原生控制会话、定位/操作和准备；`mcp.network` 开放独立抓包、规则应用、快照与关闭；`mcp.run` 开放草稿保存/收集/试跑、回归启动/取消和智能验证。`mcp.freeze` 单独允许接受版本，不由 run 隐式取得。上述变更权限默认关闭，读取默认允许；撤回策略立即约束旧委托，新授权需新连接。内部 `auth.*`、worker `attempt.op`、引擎关闭和需要交互确认的恢复不作为 MCP 工具暴露；版本接受沿用显式 freeze 策略。准确的当前工具名和权限见生成操作总表。
 
-App 变更 stdout 返回操作记录：实际成功（含原 unknown 经真实 receipt 核对为 terminal_ok）=0，明确派发前拒绝或终态失败=1，仍未知、进行中或仅退役而结果未明=2。测试 verdict 为 pass=0、fail=1、undetermined=2、incomplete=3、flaky=4。CLI 自身另有 64 参数错误、69 连接/请求错误、70 内部/响应错误、74 文件或 MCP 流错误、77 当前非交互但需要人工确认；exec 可透传子程序退出码。读取 `device app operation` 命令成功只表示记录读取成功，必须核对其中 state。
+App 变更 stdout 返回操作记录：实际成功（含原 unknown 经真实 receipt 核对为 terminal_ok）=0，明确派发前拒绝或终态失败=1，仍未知、进行中或仅退役而结果未明=2。测试 verdict 为 pass=0、fail=1、undetermined=2、incomplete=3、flaky=4。CLI 自身另有 64 参数错误、69 连接/请求错误、70 内部/响应错误、74 文件或 MCP 流错误、77 当前非交互但需要人工确认；exec 可透传子程序退出码。读取 `device operation get` 命令成功只表示记录读取成功。该入口统一查询 App 管理、原生复合动作和直接操作；返回原 `operationId`、`deviceId`、`state` 与 `result`。公共状态为 `not_sent / running / succeeded / failed / rejected / partial / unknown`，`result` 保留执行源明细。它只读已保存结果，不重新执行原动作。手工操作使用 `--operation-id`，MCP 查询名为 `vilox_device_operation_get`。
 
-客户端错误保留原 requestId、工作区与派发状态；有管理意图时还保留 operationId。结果不明使用 `request status` 和 `device app operation` 查原记录，不能另发同一动作冒充重试。变更成功仅表示动作结算，不能当作需求测试通过。
+客户端错误保留原 requestId、工作区与派发状态；有管理意图时还保留 operationId。结果不明使用 `request status` 和 `device operation get` 查原记录，不能另发同一动作冒充重试。变更成功仅表示动作结算，不能当作需求测试通过。
 
 ## 2. 目标命令目录
 
@@ -134,7 +140,7 @@ App 变更 stdout 返回操作记录：实际成功（含原 unknown 经真实 r
 | `vilox device preview open / close` | sessionId、预览选项或 previewId | 有界预览资源与关闭结果 |
 | `vilox device record start / stop` | sessionId、录制范围 | 录制事实及可编辑草稿；停止录制不等于测试通过 |
 | `vilox device diagnostics` | deviceId、接入或操作引用 | 来源明确的诊断和阻塞原因 |
-| `vilox device recovery plan / execute / get` | 原未知/接入引用、准确恢复计划 | 恢复范围、真实证明与状态；执行须满足该恢复的授权，不重放未知输入 |
+| `vilox device reset-execution` | deviceId、当前工作区 | 停止旧任务并创建新执行会话；不要求手机重启，不重放原动作 |
 
 已实现的安装入口：`vilox device app install --device DEVICE_ID --file ./app.apk`。一条命令自动连接/按需启动 Engine；MCP/Mac App 同样不要求用户先 start、手工开 hold 或准备 UI 执行器。CLI/MCP 文件输入须在实际授权可读范围内，流式固定 artifact；Mac 原生 picker/CLI 文件仍经 Engine 校验，不让渲染内容指定任意主机路径。包身份来自实际包，不要求预声明测试 App。没有工作区时在受限的 store 级设备管理上下文归档，不要求先选/建项目，不扩大 MCP 权限；活动手工 hold 也返回 busy，先关闭空闲控制会话，不插队。安装要求精确 --device，拒绝非包内容且不回传原文。
 

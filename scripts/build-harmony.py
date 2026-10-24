@@ -41,6 +41,11 @@ if result.returncode == 0 and args.project == 'device/harmony':
  artifact=project/('entry/build/default/outputs/'+args.target+'/entry-'+args.target+'-unsigned.hap')
  with zipfile.ZipFile(artifact) as archive:
   code=archive.read('ets/modules.abc')
-  schema=json.loads((ROOT/'contracts/generated/manifest.json').read_text())['schemaHash']
-  if source.encode() not in code or schema.encode() not in code: raise SystemExit('Built Harmony bytecode has stale native source/schema identity')
+  if not code: raise SystemExit('Built Harmony bytecode is empty')
+  if archive.read('resources/rawfile/schema.json') != (ROOT/'contracts/generated/schema.json').read_bytes(): raise SystemExit('Built Harmony package has a different execution contract')
+  for architecture in ['arm64','x86_64']:
+   name='vilox-uitest-bridge-'+architecture+'.so'
+   packaged=archive.read('resources/rawfile/'+name)
+   expected=(project/('entry/src/main/resources/rawfile/'+name)).read_bytes()
+   if packaged!=expected or source.encode()+b'\0' not in packaged: raise SystemExit('Built Harmony HAP contains a stale UiTest bridge: '+architecture)
 print(str(log));raise SystemExit(result.returncode)

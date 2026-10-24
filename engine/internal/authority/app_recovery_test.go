@@ -449,7 +449,7 @@ func TestAppReceiptOwnerGenerationMismatchCannotRelease(t *testing.T) {
 		t.Fatal("source never completed")
 	}
 	d, _ := a.Device(context.Background(), "device")
-	d.Epoch = "changed-generation"
+	d.SessionID = "changed-generation"
 	if err := a.Store.Put(context.Background(), "device", d.DeviceID, "", d); err != nil {
 		t.Fatal(err)
 	}

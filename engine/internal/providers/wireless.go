@@ -16,12 +16,6 @@ type pairCodeKey struct{}
 func WithPairCode(ctx context.Context, code string) context.Context {
 	return context.WithValue(ctx, pairCodeKey{}, code)
 }
-func DebugTarget(d contracts.Device) string {
-	if d.DebugTarget != "" {
-		return d.DebugTarget
-	}
-	return strings.TrimPrefix(d.PlatformIdentityRef, d.Platform+":")
-}
 func addressValid(address string) bool {
 	host, port, err := net.SplitHostPort(address)
 	number, e := strconv.Atoi(port)
@@ -41,22 +35,32 @@ func (p *PlatformProvider) planWireless(ctx context.Context, r contracts.Prepara
 		}
 		AddStep(&r, "wireless_pair")
 	}
-	if r.BaseDevice.ControllerBinding == "" || r.BaseDevice.ProviderInstance == "" {
+	if r.BaseDevice.SessionID == "" {
 		return r, errors.New("PREPARED_NATIVE_INSTANCE_REQUIRED")
 	}
-	// Port choice is durably recorded before the forwarding step can execute.
 	present, e := p.debugTargetPresent(ctx, Parameter(r, "address"))
 	if e != nil {
 		return r, e
 	}
 	r.Parameters["reuseDebugConnection"] = present
-	AddStep(&r, "wireless_port")
+	if p.Name == "harmony" {
+		// HDC's public endpoint forward is owned and recorded explicitly.
+		AddStep(&r, "wireless_port")
+	} else {
+		if r.BindingProof == nil {
+			r.BindingProof = map[string]any{}
+		}
+		r.BindingProof["endpoint"] = "http://127.0.0.1:37191"
+		r.BindingProof["debugTarget"] = Parameter(r, "address")
+	}
 	if present {
 		AddStep(&r, "wireless_connect")
 	} else {
 		AddStep(&r, "wireless_connect", "wireless_connection")
 	}
-	AddStep(&r, "wireless_forward", "native_forward")
+	if p.Name == "harmony" {
+		AddStep(&r, "wireless_forward", "native_forward")
+	}
 	AddStep(&r, "wireless_native", "native_transport")
 	return r, nil
 }
@@ -105,16 +109,16 @@ func (p *PlatformProvider) executeWireless(ctx context.Context, r contracts.Prep
 
 	case "wireless_forward":
 		port := BindingInt(r, "forwardPort")
-		args := []string{"-s", address, "forward", "--no-rebind", "tcp:" + strconv.Itoa(port), "tcp:37191"}
-		if p.Name == "harmony" {
-			args = []string{"-t", address, "fport", "tcp:" + strconv.Itoa(port), "tcp:37191"}
+		if p.Name != "harmony" {
+			return PreparationResult{}, errors.New("FORWARD_PLATFORM_UNSUPPORTED")
 		}
+		args := []string{"-t", address, "fport", "tcp:" + strconv.Itoa(port), "tcp:37191"}
 		if _, err := Run(ctx, Command{Tool: p.Tool, Args: args}); err != nil {
 			return PreparationResult{}, err
 		}
 		return PreparationResult{Resources: FinishedResources(r, index, "network-native-forward:"+strconv.Itoa(port), true)}, nil
 	case "wireless_native":
-		return p.ConnectPrepared(ctx, r, index, BindingString(r, "endpoint"), r.BaseDevice.ControllerBinding)
+		return p.ConnectPrepared(ctx, r, index, BindingString(r, "endpoint"))
 	default:
 		return PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
 	}

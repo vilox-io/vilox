@@ -32,7 +32,7 @@ function device(extra = {}) {
   return {
     deviceId: "device-one", platform: "android", model: "设备一", platformIdentityRef: "serial-one", epoch: "1", fenced: false,
     presence: { status: "present", checkedAt: "2026-10-19T08:00:00Z", basis: "successful device enumeration", carriers: [{ debugTarget: "serial-one", kind: "usb", state: "available" }] },
-    control: { status: "ready", checkedAt: "2026-10-19T08:00:00Z", basis: "native journal matched", providerInstance: "provider", journalInstanceId: "journal", controllerBinding: "controller" },
+    control: { status: "connected", checkedAt: "2026-10-19T08:00:00Z", basis: "native journal matched", providerInstance: "provider", journalInstanceId: "journal", controllerBinding: "controller" },
     readiness: { program: { status: "ready", basis: "verified native build" }, proxy: { status: "needs_setup", basis: "optional" } },
     capabilities: Object.fromEntries(["observe", "tap", "type", "key", "swipe", "gesture"].map(operation => [operation, { operation, status: "available" }])),
     ...extra,
@@ -55,7 +55,7 @@ test("USB UI automation is ready without Mobile pairing or optional proxy setup"
   assert.match(html, /<button class="primary">手工控制<\/button>/);
 });
 test("confirmed disconnect disables only the disconnected device", () => {
-  const one = device({ control: { status: "offline", basis: "native connection closed" }, presence: { status: "absent", basis: "successful enumeration omitted device", carriers: [] } });
+  const one = device({ control: { status: "disconnected", basis: "native connection closed" }, presence: { status: "absent", basis: "successful enumeration omitted device", carriers: [] } });
   const two = device({ deviceId: "device-two", model: "设备二" });
   assert.equal(deviceState(one).status, "offline");
   assert.equal(canObserve(one), false);
@@ -66,7 +66,7 @@ test("confirmed disconnect disables only the disconnected device", () => {
   assert.match(render(two), /<button class="primary">手工控制<\/button>/);
 });
 test("enumeration or driver uncertainty is shown as unknown, never fabricated offline", () => {
-  const d = device({ presence: { status: "unknown", basis: "enumeration failed", carriers: [] }, control: { status: "unknown", basis: "journal check unavailable" } });
+  const d = device({ presence: { status: "unknown", basis: "enumeration failed", carriers: [] }, control: { status: "needs_attention", basis: "journal check unavailable" } });
   const html = render(d);
   assert.equal(deviceState(d).status, "unknown");
   assert.match(html, /状态待确认/);
@@ -97,7 +97,7 @@ test("partial native qualification permits only verified operations and reports 
   assert.equal(canInput(d, "type"), false);
 });
 test("closed execution resources are unprepared while genuine uncertainty remains visible", () => {
-  const d = device({ fenced: true, control: { status: "unprepared" }, readiness: { program: { status: "needs_setup" } } });
+  const d = device({ fenced: true, control: { status: "needs_attention" }, readiness: { program: { status: "needs_setup" } } });
   const preparation = { state: "resources_closed" };
   assert.equal(deviceState(d, preparation).status, "unprepared");
   assert.equal(canObserve(d), false);
@@ -122,8 +122,8 @@ test("old ready flags and status heartbeat cannot replace the new control fact",
 
 test("run device selection blocks disconnected, uncertain and occupied devices without blocking free devices", () => {
   const html = renderToStaticMarkup(createElement(DeviceChoices, { devices: [
-    device({ deviceId: "offline", control: { status: "offline" } }),
-    device({ deviceId: "unknown", control: { status: "unknown" } }),
+    device({ deviceId: "offline", control: { status: "disconnected" } }),
+    device({ deviceId: "unknown", control: { status: "needs_attention" } }),
     device({ deviceId: "manual", holdId: "manual-hold" }),
     device({ deviceId: "running", holdId: "run-hold", activeInputId: "current-input" }),
     device({ deviceId: "input", activeInputId: "retained-input" }),

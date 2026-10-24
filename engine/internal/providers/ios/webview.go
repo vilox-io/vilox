@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,8 @@ import (
 )
 
 type iosWebViewAdapter struct{ provider *Provider }
+
+var webViewProcessLine = regexp.MustCompile(`^\s*([0-9]+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+[ 0-9][0-9]?\s+[0-9]{2}:[0-9]{2}:[0-9]{2}\s+[0-9]{4})\s+(.+?)\s*$`)
 
 func (p *Provider) WebViewAdapter() webview.Adapter { return &iosWebViewAdapter{provider: p} }
 
@@ -51,7 +54,7 @@ func (a *iosWebViewAdapter) simulatorOwner(ctx context.Context, d contracts.Devi
 	owner := webview.Owner{}
 	count := 0
 	for _, line := range strings.Split(string(raw), "\n") {
-		match := processLine.FindStringSubmatch(line)
+		match := webViewProcessLine.FindStringSubmatch(line)
 		if len(match) == 4 && match[3] == executable {
 			count++
 			owner = webview.Owner{App: app, ProcessID: match[1], ProcessStart: match[2], Proof: webview.Proof([]any{d.PlatformIdentityRef, match[1], match[2], executable})}

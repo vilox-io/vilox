@@ -122,7 +122,7 @@ func TestIOSCompleteReadsNeverTreatUnavailableClickabilityAsAbsenceOrRetryAReadF
 					value.Tree[0].Clickable = false
 					value.Tree[0].UnavailableFields = []string{"clickable"}
 				} else {
-					value.ProviderInstance = "changed"
+					value.SessionID = "changed"
 				}
 			}
 			_, err := a.WaitNative(context.Background(), "w", h.HoldID, "", contracts.NativeWaitRequest{Selector: map[string]any{"id": "login", "clickable": false}, Condition: "visible", TimeoutMs: 2000})

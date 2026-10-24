@@ -36,41 +36,52 @@ func TestPerDeviceCancellationKeepsOtherDeviceAdmissible(t *testing.T) {
 	}
 }
 
-func TestBootRecoveryCannotSupersedeAnUnclosedReplacement(t *testing.T) {
+func TestExecutorReplacementCannotSupersedeUnclosedResources(t *testing.T) {
 	for _, state := range []string{"preparing", "completed", "interrupted", "closing", "needs_attention"} {
-		d := contracts.Device{DeviceID: "device", Fenced: true, HoldID: "hold", PreparationID: "prior"}
-		r := contracts.PreparationRecord{PreparationID: "new", DeviceID: d.DeviceID, Kind: "boot", KeepFenced: true, Parameters: map[string]any{"oldProducerClosure": "preparation-resources-closed:prior"}}
+		d := contracts.Device{DeviceID: "device", Fenced: true, HoldID: "hold", PreparationID: "prior", SessionID: "session"}
+		r := contracts.PreparationRecord{PreparationID: "new", DeviceID: d.DeviceID, BaseDevice: d, Kind: "executor", KeepFenced: true}
 		prior := contracts.PreparationRecord{PreparationID: "prior", DeviceID: d.DeviceID, State: state}
-		if _, _, err := Claim(r, d, &prior, nil); err == nil {
-			t.Fatalf("boot recovered over %s", state)
+		if _, _, err := Claim(r, d, &prior); err == nil {
+			t.Fatalf("executor replacement superseded %s resources", state)
 		}
 	}
 }
-
-func TestHoldFreeBootClaimRequiresValidatedPreparationBoundary(t *testing.T) {
-	d := contracts.Device{DeviceID: "device", Fenced: true, PreparationID: "prior"}
+func TestExecutorClaimRequiresSameSessionAndClosedPriorSource(t *testing.T) {
+	d := contracts.Device{DeviceID: "device", Fenced: true, HoldID: "hold", PreparationID: "prior", SessionID: "session"}
 	prior := contracts.PreparationRecord{PreparationID: "prior", DeviceID: d.DeviceID, State: "resources_closed"}
-	r := contracts.PreparationRecord{PreparationID: "new", DeviceID: d.DeviceID, Kind: "boot", KeepFenced: true, Parameters: map[string]any{"oldProducerClosure": "preparation-resources-closed:prior", "runtimeRecoveryIntentId": "intent", "runtimeRecoveryRoundId": "round", "runtimeRecoveryBoundaryProofId": "boundary"}}
-	if _, _, err := Claim(r, d, &prior, nil); err == nil {
-		t.Fatal("untrusted parameters admitted hold-free boot")
-	}
-	auth := &BootRecoveryAuthorization{IntentID: "intent", RoundID: "round", PreparationID: "prior", BoundaryProofID: "boundary"}
-	if _, _, err := Claim(r, d, &prior, auth); err != nil {
+	r := contracts.PreparationRecord{PreparationID: "new", DeviceID: d.DeviceID, BaseDevice: d, Kind: "executor", KeepFenced: true}
+	if _, _, err := Claim(r, d, &prior); err != nil {
 		t.Fatal(err)
 	}
-	for _, which := range []string{"input", "round", "boundary"} {
-		changed := d
-		bad := *auth
-		switch which {
-		case "input":
-			changed.ActiveInputID = "active"
-		case "round":
-			bad.RoundID = "foreign"
-		case "boundary":
-			bad.BoundaryProofID = "foreign"
+	for _, resource := range []contracts.ResourceClosure{
+		{ResourceID: "prior:runner", Critical: true, Status: "unresolved"},
+		{ResourceID: "prior:runner", Critical: true, Status: "closed"},
+		{ResourceID: "prior:runner", RequiredForVerdict: true, Status: "pending"},
+	} {
+		contradictory := prior
+		contradictory.Resources = []contracts.ResourceClosure{resource}
+		if _, _, err := Claim(r, d, &contradictory); err == nil {
+			t.Fatal("state string concealed an unclosed source", resource)
 		}
-		if _, _, err := Claim(r, changed, &prior, &bad); err == nil {
-			t.Fatal("invalid boundary admitted", which)
+	}
+	for _, kind := range []string{"active-input", "different-session", "missing-session", "unfenced", "foreign-owner", "fence-policy"} {
+		changed, plan, previous := d, r, prior
+		switch kind {
+		case "active-input":
+			changed.ActiveInputID = "active"
+		case "different-session":
+			changed.SessionID = "other"
+		case "missing-session":
+			plan.BaseDevice.SessionID = ""
+		case "unfenced":
+			changed.Fenced = false
+		case "foreign-owner":
+			previous.DeviceID = "other"
+		case "fence-policy":
+			plan.KeepFenced = false
+		}
+		if _, _, err := Claim(plan, changed, &previous); err == nil {
+			t.Fatal("invalid replacement accepted", kind)
 		}
 	}
 }

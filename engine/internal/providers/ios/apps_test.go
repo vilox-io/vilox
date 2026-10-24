@@ -32,7 +32,6 @@ func TestAppPhysicalInventoryPinsCoreDeviceWithoutRunner(t *testing.T) {
 func TestAppUnsupportedScopedActionsRejectBeforeAnyTool(t *testing.T) {
 	p := New("/missing-tool", nil)
 	for _, r := range []providers.AppRequest{
-		{Action: "terminate", AppID: "example.app"},
 		{Action: "open-url", AppID: "example.app", URL: "example://route"},
 	} {
 		_, err := p.ExecuteApp(context.Background(), physicalProcessTestDevice(), r, appCommandsTest{})
@@ -93,3 +92,44 @@ func (appCommandsTest) RunFile(ctx context.Context, c providers.Command, path st
 	return providers.Run(ctx, c)
 }
 func (appCommandsTest) Transaction(string, map[string]string) error { return nil }
+
+func TestAppPhysicalTerminateUsesCurrentInventoryAndConfirmsExit(t *testing.T) {
+	for _, scenario := range []string{"running", "absent", "bad-receipt", "still-running", "different-app", "ambiguous-main"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := physicalProcessTestFixture(t)
+			f.docs["apps"]["result"].(map[string]any)["apps"] = []physicalApp{{ID: "example.app", URL: "file://" + physicalBundle}}
+			f.write(t, "apps", f.docs["apps"])
+			f.allowTermination(t, 77)
+			if scenario == "absent" {
+				f.absent(t)
+			}
+			if scenario == "different-app" {
+				f.docs["apps"]["result"].(map[string]any)["apps"] = []physicalApp{{ID: "example.app", URL: "file:///other/App.app"}}
+				f.write(t, "apps", f.docs["apps"])
+			}
+			if scenario == "ambiguous-main" {
+				f.docs["processes"]["result"].(map[string]any)["runningProcesses"] = []physicalProcess{{PID: 77, Executable: "file://" + physicalExecutable}, {PID: 88, Executable: "file://" + physicalBundle + "/Another"}}
+				f.write(t, "processes", f.docs["processes"])
+			}
+			if scenario == "bad-receipt" {
+				f.write(t, "termination", map[string]any{"info": map[string]any{"outcome": "failed"}})
+			}
+			if scenario != "still-running" {
+				f.write(t, "processes-after-terminate", map[string]any{"info": map[string]any{"outcome": "success"}, "result": map[string]any{"deviceIdentifier": physicalCoreID, "runningProcesses": []physicalProcess{{PID: 1, Executable: "file:///sbin/launchd"}}}})
+			}
+			proof, err := f.p.ExecuteApp(context.Background(), physicalProcessTestDevice(), providers.AppRequest{Action: "terminate", AppID: "example.app"}, appCommandsTest{})
+			if scenario == "bad-receipt" || scenario == "still-running" || scenario == "ambiguous-main" {
+				if err == nil || proof != "" {
+					t.Fatal("unconfirmed app closure accepted", proof, err)
+				}
+			} else if err != nil || proof == "" {
+				t.Fatal(proof, err)
+			}
+			if scenario == "absent" || scenario == "different-app" || scenario == "ambiguous-main" {
+				assertPhysicalInspectionOnly(t, f)
+			} else {
+				assertPhysicalTermination(t, f, 77, 1)
+			}
+		})
+	}
+}

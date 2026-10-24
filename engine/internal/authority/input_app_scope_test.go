@@ -28,12 +28,12 @@ func (p *appScopeProvider) Observe(ctx context.Context, d contracts.Device) (pro
 	return observation, err
 }
 
-func (p *appScopeProvider) Input(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
+func (p *appScopeProvider) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
 	p.commands = append(p.commands, command)
 	if RequiresObservation(command.Operation) && command.Params["app"] != command.Observation.AppContext {
-		return contracts.Receipt{}, errors.New("test native capture and target disagree")
+		return contracts.NativeExecutionReply{}, errors.New("test native capture and target disagree")
 	}
-	return p.Provider.Input(ctx, d, command)
+	return p.Provider.Execute(ctx, d, command)
 }
 
 func inputScopeFixture(t *testing.T, live, frozen []string, captured string, useFrozen bool) (*Authority, *appScopeProvider, contracts.Hold, contracts.Observation) {
@@ -95,13 +95,13 @@ func TestObservedInputUsesItsAuthorizedAppWithoutChangingRequestIdentity(t *test
 			}
 			if unknown {
 				var failure *Error
-				if !errors.As(err, &failure) || failure.Code != "INPUT_UNCERTAIN" {
+				if !errors.As(err, &failure) || failure.Code != "NATIVE_EXECUTION_INTERRUPTED" {
 					t.Fatal(first, err)
 				}
 			} else if err != nil || first.Settlement != "settled_ok" {
 				t.Fatal(first, err)
 			}
-			if len(p.commands) != 1 || p.commands[0].Params["app"] != inputScopeSecondary || p.commands[0].Observation.AppContext != inputScopeSecondary || p.commands[0].PayloadHash != first.PayloadHash {
+			if len(p.commands) != 1 || p.commands[0].Params["app"] != inputScopeSecondary || p.commands[0].Observation.AppContext != inputScopeSecondary || p.commands[0].RequestID != first.InputID {
 				t.Fatal("native command lost its actual captured App", p.commands)
 			}
 			if first.PayloadHash != requestDigest {
@@ -128,7 +128,7 @@ func TestObservedInputUsesItsAuthorizedAppWithoutChangingRequestIdentity(t *test
 			}
 			if unknown {
 				var failure *Error
-				if !errors.As(err, &failure) || failure.Code != "INPUT_UNCERTAIN" {
+				if !errors.As(err, &failure) || failure.Code != "NATIVE_EXECUTION_INTERRUPTED" {
 					t.Fatal(again, err)
 				}
 			} else if err != nil {
@@ -180,9 +180,10 @@ func TestObservedInputRequiresBothLiveAndFrozenAppScopeBeforeAdmission(t *testin
 			if _, err := a.Store.Get(ctx, "input", "frozen-app", &input); !errors.Is(err, store.ErrNotFound) {
 				t.Fatal("unauthorized captured App acquired an input record", input, err)
 			}
-			proof, err := p.Journal(ctx, contracts.Device{})
-			if err != nil || len(proof.Entries) != 0 {
-				t.Fatal("unauthorized captured App reached its journal", proof, err)
+			if commands := p.Commands(); len(commands) != 0 {
+
+				t.Fatal("unexpected native dispatch count", commands)
+
 			}
 		})
 	}
@@ -200,7 +201,7 @@ func TestLifecycleAppStaysPrimaryAndBackgroundCannotRetargetItsLaunchMetadata(t 
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.Capabilities["background"] = contracts.Capability{Operation: "background", Status: "available", CertaintyMode: "device_journal"}
+	d.Capabilities["background"] = contracts.Capability{Operation: "background", Status: "available", CertaintyMode: "native_rpc"}
 	if err = a.Store.Put(context.Background(), "device", d.DeviceID, "", d); err != nil {
 		t.Fatal(err)
 	}

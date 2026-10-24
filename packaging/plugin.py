@@ -27,7 +27,7 @@ SPEC.loader.exec_module(SOURCES)
 IGNORED = shutil.ignore_patterns('node_modules', 'dist', 'build', 'target', '.gradle',
                                 '.hvigor', 'oh_modules', '__pycache__', '*.log',
                                 'local.properties', 'DerivedData', '*.xcuserstate')
-REQUIRED = ('bin/viloxd', 'bin/vilox', 'node/bin/node', 'worker/dist/runner.js',
+REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runner.js',
             'worker/dist/index.js', 'native/vilox-device.apk',
             'native/vilox-demo.apk', 'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
 PLUGIN_DYNAMIC_FILES = frozenset({'.mcp.json', '.codex-plugin/installation.json'})
@@ -144,7 +144,7 @@ def inventory(runtime, host_source):
         components.append({'name': name, 'version': version, 'kind': kind,
                            'declaredLicense': declared, 'observedLicenseFiles': texts})
 
-    raw = subprocess.check_output(['go', 'list', '-deps', '-json', './cmd/viloxd', './cmd/vilox'], cwd=host_source, text=True)
+    raw = subprocess.check_output(['go', 'list', '-deps', '-json', './cmd/vilox-engine', './cmd/vilox'], cwd=host_source, text=True)
     decoder, offset, modules = json.JSONDecoder(), 0, {}
     while offset < len(raw):
         while offset < len(raw) and raw[offset].isspace():
@@ -204,7 +204,7 @@ def build(output, sign_identity=None):
     host = work / 'studio'
     shutil.copytree(ROOT / 'engine', host, ignore=IGNORED)
     (runtime / 'bin').mkdir(parents=True)
-    for name in ['viloxd', 'vilox']:
+    for name in ['vilox-engine', 'vilox']:
         command = ['go', 'build', '-trimpath']
         if name == 'vilox':
             command += ['-ldflags', '-X main.buildVersion=' + version + ' -X main.buildSourceHash=' + source_hash]
@@ -289,7 +289,7 @@ def build(output, sign_identity=None):
     stable = before == after
     files = {p.relative_to(runtime).as_posix(): {'sha256': digest(p), 'size': p.stat().st_size}
              for p in sorted(runtime.rglob('*')) if p.is_file()}
-    write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': '1.0.0', 'buildId': build_id,
+    write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': read_json(ROOT / 'contracts/generated/manifest.json')['protocolVersion'], 'buildId': build_id,
                'sourceTreeSha256': source_hash, 'sourceStable': stable,
                'sourceAfterSha256': after['sourceTreeSha256'], 'development': True,
                'nodeVersion': node_version, 'androidBuildProof': android_proof,
@@ -383,7 +383,7 @@ def verify(plugin):
         raise SystemExit('Invalid immutable runtime identity')
     if not manifest.get('sourceStable') or manifest.get('sourceTreeSha256') != manifest.get('sourceAfterSha256'):
         raise SystemExit('Build source changed; rebuild before installation')
-    if metadata['version'] != manifest['version'] or manifest['protocolVersion'] != '1.0.0' or manifest['missing']:
+    if metadata['version'] != manifest['version'] or manifest['protocolVersion'] != read_json(ROOT / 'contracts/generated/manifest.json')['protocolVersion'] or manifest['missing']:
         raise SystemExit('Plugin/runtime metadata mismatch')
     bundled_runtime = plugin / 'runtime'
     verify_runtime(bundled_runtime, manifest)
@@ -410,7 +410,9 @@ def verify(plugin):
     if read_json(plugin / '.mcp.json') != {'mcpServers': {'vilox-rune': command}}:
         raise SystemExit('MCP command does not select its own runtime')
     identity = json.loads(subprocess.check_output([str(runtime / 'bin/vilox'), 'version'], text=True))
-    if identity['version'] != manifest['version'] or identity['sourceTreeSha256'] != manifest['sourceTreeSha256']:
+    if (identity.get('version') != manifest['version'] or identity.get('sourceTreeSha256') != manifest['sourceTreeSha256']
+            or identity.get('protocolVersion') != manifest['protocolVersion']
+            or identity.get('schemaHash') != digest(ROOT / 'contracts/schema.json')):
         raise SystemExit('CLI compiled identity differs from runtime manifest')
     messages = '\n'.join(json.dumps({'jsonrpc': '2.0', 'id': i, 'method': method, 'params': {}})
                          for i, method in [(1, 'initialize'), (2, 'tools/list')]) + '\n'

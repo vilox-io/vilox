@@ -154,6 +154,14 @@ func linesRecord(raw []byte, count int) ([]string, bool) {
 func sourceLinesMatch(raw []byte, fields ...string) bool {
 	return bytes.Equal(raw, []byte(strings.Join(fields, "\n")+"\n"))
 }
+func validInstallationNotDispatchedReason(reason string) bool {
+	switch reason {
+	case "deadline_elapsed_before_dispatch", "source_preflight_failed":
+		return true
+	default:
+		return false
+	}
+}
 func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte) (installSourceSnapshot, error) {
 	s := installSourceSnapshot{Binding: b, Outcome: "unknown", Decision: "unclaimed"}
 	job, ok := linesRecord(records["job"], 9)
@@ -232,7 +240,12 @@ func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte
 	for index := 0; index < 2; index++ {
 		prefix := "phase" + strconv.Itoa(index)
 		intent, result := records[prefix+".intent"], records[prefix+".result"]
-		if intent == nil && result == nil {
+		notDispatched := records[prefix+".not-dispatched"]
+		stdout, stderr := records[prefix+".stdout"], records[prefix+".stderr"]
+		if intent == nil {
+			if result != nil || notDispatched != nil || stdout != nil || stderr != nil {
+				return s, sourceRecordMismatch("phase_without_intent")
+			}
 			continue
 		}
 		if s.Decision != "dispatch" {
@@ -248,11 +261,29 @@ func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte
 		if !sourceLinesMatch(intent, "intent-v1", sourceNonce(b), b.ReadyHash, s.DecisionHash, strconv.Itoa(index), kind) {
 			return s, sourceRecordMismatch("intent")
 		}
+		if notDispatched != nil {
+			if result != nil || stdout != nil || stderr != nil {
+				return s, sourceRecordMismatch("phase_receipt_conflict")
+			}
+			fields, ok := linesRecord(notDispatched, 7)
+			if !ok || fields[0] != "not-dispatched-v1" || fields[1] != sourceNonce(b) || fields[2] != sourceHash(intent) || fields[3] != strconv.Itoa(index) || fields[4] != kind || !validInstallationNotDispatchedReason(fields[5]) || !sourceDecimal(fields[6], true) {
+				return s, sourceRecordMismatch("not_dispatched")
+			}
+			s.Phases = append(s.Phases, installSourcePhase{
+				Kind:                kind,
+				IntentHash:          sourceHash(intent),
+				ExitCode:            -1,
+				ReceiptHash:         sourceHash(notDispatched),
+				Outcome:             "settled_error",
+				OutputComplete:      false,
+				NotDispatchedReason: fields[5],
+			})
+			continue
+		}
 		if result == nil {
 			return s, nil
 		}
 		fields, ok := linesRecord(result, 7)
-		stdout, stderr := records[prefix+".stdout"], records[prefix+".stderr"]
 		if !ok || fields[0] != "result-v1" || fields[1] != sourceNonce(b) || fields[2] != sourceHash(intent) || !sourceDecimal(fields[3], false) || fields[4] != sourceHash(stdout) || fields[5] != sourceHash(stderr) || fields[6] != kind || stdout == nil || stderr == nil {
 			return s, sourceRecordMismatch("result")
 		}
@@ -260,7 +291,7 @@ func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte
 		if err != nil || code > 255 {
 			return s, sourceRecordMismatch("exit")
 		}
-		outcome, _ := bmsSourceOutcome(kind, code, stdout, stderr)
+		outcome, _ := installationCommandOutcome(b.Plan, kind, code, stdout, stderr)
 		s.Phases = append(s.Phases, installSourcePhase{Kind: kind, IntentHash: sourceHash(intent), Stdout: stdout, Stderr: stderr, ExitCode: code, ReceiptHash: sourceHash(result), Outcome: outcome, OutputComplete: true})
 	}
 	if records["done"] == nil {
@@ -444,8 +475,34 @@ func (p *Provider) dispatchInstallation(ctx context.Context, b installSourceBind
 	if err := p.verifyDeviceIdentity(ctx, b.Plan.Device); err != nil {
 		return err
 	}
-	_, err := p.sourceCommandVia(ctx, b, "claim", run, "dispatch", b.ReadyHash)
-	return err
+	if _, err := p.sourceCommandVia(ctx, b, "claim", run, "dispatch", b.ReadyHash); err != nil {
+		return err
+	}
+	if b.Plan.Operation == "reinstall" {
+		if err := p.executeInstallationCommand(ctx, b, 0, "uninstall", run); err != nil {
+			return err
+		}
+		// Inspect the actual first receipt before admitting a second effect.
+		for {
+			snapshot, err := p.inspectInstallation(ctx, b)
+			if err != nil {
+				return err
+			}
+			if len(snapshot.Phases) > 0 {
+				if snapshot.Phases[0].Outcome != "settled_ok" {
+					return nil
+				}
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+		return p.executeInstallationCommand(ctx, b, 1, "install", run)
+	}
+	return p.executeInstallationCommand(ctx, b, 0, "install", run)
 }
 func (p *Provider) awaitInstallation(ctx context.Context, b installSourceBinding) (installSourceSnapshot, error) {
 	for {

@@ -1,6 +1,6 @@
 {
   "name": "@vilox/test",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "type": "module",
   "description": "Vilox built-in test author API and attempt runtime",
   "license": "Apache-2.0",
