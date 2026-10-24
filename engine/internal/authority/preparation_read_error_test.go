@@ -18,9 +18,10 @@ import (
 
 type preparationReadErrorProvider struct {
 	*testdevice.Provider
-	platform *providers.PlatformProvider
-	endpoint string
-	spoof    bool
+	platform       *providers.PlatformProvider
+	endpoint       string
+	spoof          bool
+	prepareFailure bool
 }
 
 func (p *preparationReadErrorProvider) PlanPreparation(_ context.Context, record contracts.PreparationRecord, _ providers.Preparation) (contracts.PreparationRecord, error) {
@@ -29,6 +30,9 @@ func (p *preparationReadErrorProvider) PlanPreparation(_ context.Context, record
 }
 
 func (p *preparationReadErrorProvider) ExecutePreparation(ctx context.Context, record contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
+	if p.prepareFailure {
+		return providers.PreparationResult{Binding: map[string]any{"installCommitFailure": "INSTALL_FAILED_VERSION_DOWNGRADE"}}, &providers.PrepareError{Code: "ANDROID_INSTALL_FAILED_VERSION_DOWNGRADE"}
+	}
 	if p.spoof {
 		return providers.PreparationResult{}, errors.New("NATIVE_OBSERVATION_CAPTURE_FAILED")
 	}
@@ -37,7 +41,7 @@ func (p *preparationReadErrorProvider) ExecutePreparation(ctx context.Context, r
 
 // This is a real HTTP protocol/authority fixture, not native device acceptance.
 func TestPreparationPersistsOnlyTypedCanonicalReadFailuresWithoutReplay(t *testing.T) {
-	for _, mode := range []string{"native-error", "decode-error", "invalid-observation", "untyped-text"} {
+	for _, mode := range []string{"native-error", "decode-error", "invalid-observation", "untyped-text", "platform-refusal"} {
 		t.Run(mode, func(t *testing.T) {
 			a, testProvider, hold := setup(t)
 			ctx := context.Background()
@@ -90,7 +94,7 @@ func TestPreparationPersistsOnlyTypedCanonicalReadFailuresWithoutReplay(t *testi
 			defer server.Close()
 			registry := providers.NewRegistry()
 			registry.Root = t.TempDir()
-			adapter := &preparationReadErrorProvider{Provider: testProvider, platform: &providers.PlatformProvider{Name: "android", Registry: registry}, endpoint: server.URL, spoof: mode == "untyped-text"}
+			adapter := &preparationReadErrorProvider{Provider: testProvider, platform: &providers.PlatformProvider{Name: "android", Registry: registry}, endpoint: server.URL, spoof: mode == "untyped-text", prepareFailure: mode == "platform-refusal"}
 			a.providers["android"] = adapter
 			_, err = a.Prepare(ctx, base.DeviceID, providers.Preparation{WorkspaceID: "w"})
 			want := "NATIVE_OBSERVATION_CAPTURE_SHAPE_INVALID"
@@ -103,10 +107,13 @@ func TestPreparationPersistsOnlyTypedCanonicalReadFailuresWithoutReplay(t *testi
 			if mode == "untyped-text" {
 				want = "PREPARATION_EFFECT_UNCONFIRMED"
 			}
+			if mode == "platform-refusal" {
+				want = "ANDROID_INSTALL_FAILED_VERSION_DOWNGRADE"
+			}
 			if err == nil {
 				t.Fatal("read failure hidden")
 			}
-			if mode != "untyped-text" && (err.Error() != want || providers.NativeReadFailureCode(err) != want) {
+			if mode != "untyped-text" && mode != "platform-refusal" && (err.Error() != want || providers.NativeReadFailureCode(err) != want) {
 				t.Fatal("canonical return code lost", err)
 			}
 			records, err := a.Preparations(ctx, "w", base.DeviceID)
@@ -114,24 +121,44 @@ func TestPreparationPersistsOnlyTypedCanonicalReadFailuresWithoutReplay(t *testi
 				t.Fatal(records, err)
 			}
 			record := records[0]
+			if mode == "platform-refusal" && record.BindingProof["installCommitFailure"] != "INSTALL_FAILED_VERSION_DOWNGRADE" {
+				t.Fatal("system refusal was lost", record)
+			}
 			if record.ErrorCode != want || record.Steps[0].ErrorCode != want || record.Steps[0].State != "unknown" || record.State != "needs_attention" {
 				t.Fatal("durable failure code/state changed", record)
 			}
-			if record.CandidateDevice.DeviceID != "" || record.BindingProof["nativeIdentityVerified"] != nil || len(record.Resources) != 1 || record.Resources[0].Status != "pending" {
+			if record.CandidateDevice.DeviceID != "" || len(record.Resources) != 1 || record.Resources[0].Status != "pending" {
 				t.Fatal("failed read published readiness or fabricated resource closure", record)
+			}
+			if mode == "untyped-text" || mode == "platform-refusal" {
+				if record.BindingProof["nativeIdentityVerified"] != nil {
+					t.Fatal("unverified source gained a cleanup identity", record.BindingProof)
+				}
+			} else {
+				// A matching hello is retained solely for exact-source cleanup.
+				// It is not a valid observation, Registry binding or ready device.
+				wantBinding := map[string]any{"nativeIdentityVerified": true, "endpoint": server.URL, "controllerBinding": native.ControllerBinding, "schemaHash": contracts.SchemaHash, "sourceHash": contracts.NativeSourceHashes["android"]}
+				if len(record.BindingProof) != len(wantBinding) {
+					t.Fatal("failed read lost or expanded its cleanup-only binding", record.BindingProof)
+				}
+				for key, value := range wantBinding {
+					if record.BindingProof[key] != value {
+						t.Fatal("failed read changed its verified cleanup identity", key, record.BindingProof)
+					}
+				}
 			}
 			if _, err = registry.Get(native); err == nil {
 				t.Fatal("failed transport bound")
 			}
 			device, err := a.Device(ctx, base.DeviceID)
-			if err != nil || !device.Fenced || device.ActiveInputID != "" {
+			if err != nil || !device.Fenced || device.ActiveInputID != "" || device.ProviderInstance != base.ProviderInstance || device.JournalInstanceID != base.JournalInstanceID {
 				t.Fatal(device, err)
 			}
 			if _, err = a.Prepare(ctx, base.DeviceID, providers.Preparation{WorkspaceID: "w"}); err == nil {
 				t.Fatal("unknown preparation replayed")
 			}
 			wantReads := int32(1)
-			if mode == "untyped-text" {
+			if mode == "untyped-text" || mode == "platform-refusal" {
 				wantReads = 0
 			}
 			if observations.Load() != wantReads || inputs.Load() != 0 {

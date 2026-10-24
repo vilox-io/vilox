@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-10-22T06:06:40.406731+00:00",
+  "updatedAt": "2026-10-22T17:58:07.778207+00:00",
   "purpose": "Vilox 长期上游研究、用户来源补录、提交跟踪和吸收登记；非功能完成或验收清单。",
   "canonicalAliasEvidence": "CLI-MCP-SDK-CONSISTENCY.sources.json#canonicalAliasChecks",
   "canonicalAliasRules": {
@@ -28,8 +28,8 @@
     ]
   },
   "counts": {
-    "repositoryReferences": 126,
-    "canonicalPublicProjects": 124,
+    "repositoryReferences": 130,
+    "canonicalPublicProjects": 128,
     "userExactRepositoryReferences": 49,
     "internalOrBusinessReferences": 5
   },
@@ -1475,7 +1475,9 @@
       "provenance": [
         "remote-head-check",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
-        "user-message-reference"
+        "user-message-reference",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "remote-source-revalidation"
       ],
       "userMessageReferences": [
         {
@@ -1494,6 +1496,19 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "appium/appium-ios",
+          "checkedAt": "2026-10-22T17:26:09.190748+00:00",
+          "head": "5aee653f4d140155a8cb833d41ad2becf2dc37b6",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-10-22T09:40:34Z",
+          "previousHead": "9dd1aa639f56e3b89c8011d7dd4cf5bb7e7fa2c6",
+          "changed": true,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
         }
       ],
       "sourceEvidence": [
@@ -1720,6 +1735,36 @@
           "sha256": "40c3fab50e2d66aea0e0463927728754f03cf35fc7f16a7e239cc74af88ff6ea",
           "url": "https://github.com/appium/appium-ios/blob/9dd1aa639f56e3b89c8011d7dd4cf5bb7e7fa2c6/packages/webdriveragent/WebDriverAgentLib/Categories/XCUIApplicationProcess+FBQuiescence.m",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "5aee653f4d140155a8cb833d41ad2becf2dc37b6",
+          "path": "packages/webdriveragent/WebDriverAgentLib/Categories/XCUIElement+FBTyping.m",
+          "sha256": "1515e05ef05d7a0eaee2c7380ec4aa20d979ae55f4c5d13775c8650eebc8dc5f",
+          "url": "https://github.com/appium/appium-ios/blob/5aee653f4d140155a8cb833d41ad2becf2dc37b6/packages/webdriveragent/WebDriverAgentLib/Categories/XCUIElement+FBTyping.m",
+          "fetchedAt": "2026-10-22T17:29:40.612563+00:00",
+          "readRanges": [
+            [
+              80,
+              145
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "5aee653f4d140155a8cb833d41ad2becf2dc37b6",
+          "path": "packages/webdriveragent/WebDriverAgentLib/Routing/FBElementCache.m",
+          "sha256": "8a1e503781432dd07552e8938327a9d4abb32eec26e7311d09a2b4f410b3ca43",
+          "url": "https://github.com/appium/appium-ios/blob/5aee653f4d140155a8cb833d41ad2becf2dc37b6/packages/webdriveragent/WebDriverAgentLib/Routing/FBElementCache.m",
+          "fetchedAt": "2026-10-22T17:29:40.628103+00:00",
+          "readRanges": [
+            [
+              1,
+              100
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
         }
       ],
       "historicalSourceEvidence": [],
@@ -1728,7 +1773,38 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:26:09.190748+00:00",
+          "commit": "5aee653f4d140155a8cb833d41ad2becf2dc37b6",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 2,
+          "retrievedSourceCount": 3,
+          "independentNativeImplementation": true,
+          "implementationFamily": "Appium",
+          "mechanisms": [
+            {
+              "name": "snapshot-aware exact target focus preparation",
+              "decision": "recommend",
+              "reason": "Avoid extra tap/read only within same exact current target transaction.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "LRU cache stale checks",
+              "decision": "research-only",
+              "reason": "Existence in cache never proves current actionable identity.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "appium/appium-mcp",
@@ -1843,7 +1919,9 @@
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
-        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "remote-source-revalidation"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -1855,6 +1933,19 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "appium/appium-uiautomator2-server",
+          "checkedAt": "2026-10-22T17:26:07.664033+00:00",
+          "head": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "defaultBranch": "refs/remotes/origin/master",
+          "commitDate": "2026-10-06T18:52:44+02:00",
+          "previousHead": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
         }
       ],
       "sourceEvidence": [
@@ -1892,6 +1983,36 @@
           "sha256": "542a306e5e3c0152dd479e6c37730fae2948347a9ae717cbee1a414d1d874bdf",
           "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/model/internal/CustomUiDevice.java",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "path": "app/src/main/java/io/appium/uiautomator2/handler/SendKeysToElement.java",
+          "sha256": "d40309b62d5c8d71ceb240a273a36d8f1ed33f764e2606eef07a790c7b0c9fc3",
+          "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/handler/SendKeysToElement.java",
+          "fetchedAt": "2026-10-22T17:29:40.562469+00:00",
+          "readRanges": [
+            [
+              1,
+              120
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "path": "app/src/main/java/io/appium/uiautomator2/model/ElementsCache.java",
+          "sha256": "59a0078f6a6dd82e81995406c9b7ef0c3538e55e3f72eb9f5b07b866e40f7389",
+          "url": "https://github.com/appium/appium-uiautomator2-server/blob/56bf27a222b9aa242e6a40cf87825b78b443b7be/app/src/main/java/io/appium/uiautomator2/model/ElementsCache.java",
+          "fetchedAt": "2026-10-22T17:30:48.514689+00:00",
+          "readRanges": [
+            [
+              1,
+              165
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
         }
       ],
       "historicalSourceEvidence": [
@@ -1910,7 +2031,38 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:26:07.664033+00:00",
+          "commit": "56bf27a222b9aa242e6a40cf87825b78b443b7be",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 2,
+          "retrievedSourceCount": 4,
+          "independentNativeImplementation": true,
+          "implementationFamily": "Appium",
+          "mechanisms": [
+            {
+              "name": "stale single-match requery with AX UUID check",
+              "decision": "recommend",
+              "reason": "No ordinal-only retarget; reads may retry, dispatched input may not.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "hint text inference in clear/append",
+              "decision": "reject",
+              "reason": "Cannot silently destroy or reinterpret actual target value.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "appium/appium-xcuitest-driver",
@@ -2762,7 +2914,9 @@
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
-        "user-name-reference"
+        "user-name-reference",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "remote-source-revalidation"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -2783,6 +2937,19 @@
           "changed": true,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "callstack/agent-device",
+          "checkedAt": "2026-10-22T17:26:12.288939+00:00",
+          "head": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-10-22T19:05:30+02:00",
+          "previousHead": "9935ef51c2e9c06c15b009bbd1cf66ba35afee5c",
+          "changed": true,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
         }
       ],
       "sourceEvidence": [
@@ -2848,6 +3015,156 @@
           "sha256": "39a82600a9add498e88f3df1dbe0564c4d030b682ae84d10356caba99892c4c5",
           "url": "https://raw.githubusercontent.com/callstack/agent-device/9935ef51c2e9c06c15b009bbd1cf66ba35afee5c/src/commands/management/app.ts",
           "record": "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        },
+        {
+          "commit": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "path": "android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityCaptureStabilizer.java",
+          "sha256": "111610946f5246cb6ab8849c2c51f3e367ae600a53a474e2ad1ae1917dc61975",
+          "url": "https://github.com/callstack/agent-device/blob/483a130bd2f006c6c98fafd6ab6241c5fb0fbefd/android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityCaptureStabilizer.java",
+          "fetchedAt": "2026-10-22T17:29:40.432512+00:00",
+          "readRanges": [
+            [
+              1,
+              80
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "path": "android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityReadBatch.java",
+          "sha256": "cac7cbc1918908009ae0272616bc3925bf34aef6bbef259d746ac20ac44c8e58",
+          "url": "https://github.com/callstack/agent-device/blob/483a130bd2f006c6c98fafd6ab6241c5fb0fbefd/android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityReadBatch.java",
+          "fetchedAt": "2026-10-22T17:29:40.431904+00:00",
+          "readRanges": [
+            [
+              1,
+              99
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "path": "android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityTreeCapture.java",
+          "sha256": "eeaaee54c9b1429448bf4d67dc3f5416f40eab69818bd9d04f3baa7fca002972",
+          "url": "https://github.com/callstack/agent-device/blob/483a130bd2f006c6c98fafd6ab6241c5fb0fbefd/android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityTreeCapture.java",
+          "fetchedAt": "2026-10-22T17:29:40.432321+00:00",
+          "readRanges": [
+            [
+              180,
+              305
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "path": "src/commands/interaction/runtime/selector-wait.ts",
+          "sha256": "3a77d8038e318c9fa073b4b3fec564c39280b9161b0a978028bebc695ab4947e",
+          "url": "https://github.com/callstack/agent-device/blob/483a130bd2f006c6c98fafd6ab6241c5fb0fbefd/src/commands/interaction/runtime/selector-wait.ts",
+          "fetchedAt": "2026-10-22T17:29:40.432178+00:00",
+          "readRanges": [
+            [
+              1,
+              220
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "path": "src/commands/interaction/runtime/stable-capture.ts",
+          "sha256": "fae29d4b6542fd2fade4bc44dcaefdd8d8a41aed44ccfb7f0073bc06a2a8effb",
+          "url": "https://github.com/callstack/agent-device/blob/483a130bd2f006c6c98fafd6ab6241c5fb0fbefd/src/commands/interaction/runtime/stable-capture.ts",
+          "fetchedAt": "2026-10-22T17:29:40.457880+00:00",
+          "readRanges": [
+            [
+              1,
+              220
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TextEntryFocus.swift",
+          "sha256": "eabc79dc605b74537b683e766c8605e5dc552c589fede1ef564a369040693c23",
+          "url": "https://github.com/callstack/agent-device/blob/483a130bd2f006c6c98fafd6ab6241c5fb0fbefd/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TextEntryFocus.swift",
+          "fetchedAt": "2026-10-22T17:29:40.457831+00:00",
+          "readRanges": [
+            [
+              1,
+              216
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandJournal.swift",
+          "sha256": "269e042ebf59576b19c96f1592891d61dbab1446a2fe48ad406a6a7845a92d09",
+          "url": "https://github.com/callstack/agent-device/blob/483a130bd2f006c6c98fafd6ab6241c5fb0fbefd/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandJournal.swift",
+          "fetchedAt": "2026-10-22T17:29:40.457539+00:00",
+          "readRanges": [
+            [
+              1,
+              133
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "path": "apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TextEntryConfirmation.swift",
+          "sha256": "9b3f50fe44359025598b79e951a29b6e4e2442111d404b6ad85f51e75f187c11",
+          "url": "https://github.com/callstack/agent-device/blob/483a130bd2f006c6c98fafd6ab6241c5fb0fbefd/apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+TextEntryConfirmation.swift",
+          "fetchedAt": "2026-10-22T17:29:40.477237+00:00",
+          "readRanges": [
+            [
+              1,
+              165
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "path": "android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityTreeXml.java",
+          "sha256": "467040f6863ba86a4ddc7b2dc5a990644a2862badde9e8803450c646e09828a3",
+          "url": "https://github.com/callstack/agent-device/blob/483a130bd2f006c6c98fafd6ab6241c5fb0fbefd/android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityTreeXml.java",
+          "fetchedAt": "2026-10-22T17:30:48.495344+00:00",
+          "readRanges": [
+            [
+              1,
+              250
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "path": "android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityNodeReads.java",
+          "sha256": "cfbf7f42613e890be8fadc6126c5bd5b8ae4dec296d54fa40852df51ed35b05f",
+          "url": "https://github.com/callstack/agent-device/blob/483a130bd2f006c6c98fafd6ab6241c5fb0fbefd/android/snapshot-helper/src/main/java/com/callstack/agentdevice/snapshothelper/AccessibilityNodeReads.java",
+          "fetchedAt": "2026-10-22T17:30:48.495210+00:00",
+          "readRanges": [
+            [
+              1,
+              61
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
         }
       ],
       "historicalSourceEvidence": [
@@ -2876,7 +3193,44 @@
         "note": "本轮接口对照见 CLI-MCP-SDK-CONSISTENCY.md；建议未在本轮实施。Playwright MCP 仅目录线索，不能算实现审查。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:26:12.288939+00:00",
+          "commit": "483a130bd2f006c6c98fafd6ab6241c5fb0fbefd",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 10,
+          "retrievedSourceCount": 12,
+          "independentNativeImplementation": true,
+          "implementationFamily": "callstack/agent-device",
+          "mechanisms": [
+            {
+              "name": "bounded ordered sibling retrieval and drain",
+              "decision": "recommend",
+              "reason": "Schema-neutral experiment; measure 1/2/4/8, preserve bookkeeping and release lifetime.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "same-transaction post-focus read reuse",
+              "decision": "recommend",
+              "reason": "Exact target and current focus required; no cross-input TTL cache.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "memory 64-entry command journal",
+              "decision": "research-only",
+              "reason": "Cannot replace durable Vilox input history or unknown-outcome recovery.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "chrisbanes/haze",
@@ -3435,7 +3789,9 @@
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
         "user-message-reference",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
-        "user-name-reference"
+        "user-name-reference",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "remote-source-revalidation"
       ],
       "userMessageReferences": [
         {
@@ -3463,6 +3819,19 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "droidrun/mobilerun",
+          "checkedAt": "2026-10-22T17:26:02.755000+00:00",
+          "head": "301856138c6edeb2ae692bfab85b279ace520e59",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-10-14T23:22:22+04:00",
+          "previousHead": "301856138c6edeb2ae692bfab85b279ace520e59",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
         }
       ],
       "sourceEvidence": [
@@ -3619,6 +3988,55 @@
           "sha256": "44b089e9ce98a674070a19365038d66ad213732aa7daa2f1f7819014b8a980d5",
           "url": "https://github.com/droidrun/mobilerun/blob/301856138c6edeb2ae692bfab85b279ace520e59/mobilerun/agent/trajectory/writer.py",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "301856138c6edeb2ae692bfab85b279ace520e59",
+          "path": "mobilerun/macro/replay.py",
+          "sha256": "6082b38d0a31ed1f18c1135c0bf57f55b18caf5f220d4516f49f71e68c3f6e90",
+          "url": "https://github.com/droidrun/mobilerun/blob/301856138c6edeb2ae692bfab85b279ace520e59/mobilerun/macro/replay.py",
+          "fetchedAt": "2026-10-22T17:27:11.621131+00:00",
+          "readRanges": [
+            [
+              157,
+              185
+            ],
+            [
+              357,
+              405
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "301856138c6edeb2ae692bfab85b279ace520e59",
+          "path": "mobilerun/agent/fast_agent/fast_agent.py",
+          "sha256": "e5dd6f48f699ad35d77144abe15c0ceb5746dd284b8bbb722d32ebcab67bb7b6",
+          "url": "https://github.com/droidrun/mobilerun/blob/301856138c6edeb2ae692bfab85b279ace520e59/mobilerun/agent/fast_agent/fast_agent.py",
+          "fetchedAt": "2026-10-22T17:29:40.528953+00:00",
+          "readRanges": [
+            [
+              555,
+              665
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "301856138c6edeb2ae692bfab85b279ace520e59",
+          "path": "mobilerun/agent/tool_registry.py",
+          "sha256": "204d92bca5d2c7799a2871ddc90c6969ef16744f7366e385a13a51303d7731b2",
+          "url": "https://github.com/droidrun/mobilerun/blob/301856138c6edeb2ae692bfab85b279ace520e59/mobilerun/agent/tool_registry.py",
+          "fetchedAt": "2026-10-22T17:32:07.939156+00:00",
+          "readRanges": [
+            [
+              1,
+              165
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
         }
       ],
       "historicalSourceEvidence": [
@@ -3646,7 +4064,44 @@
         "note": "本轮接口对照见 CLI-MCP-SDK-CONSISTENCY.md；建议未在本轮实施。Playwright MCP 仅目录线索，不能算实现审查。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:26:02.755000+00:00",
+          "commit": "301856138c6edeb2ae692bfab85b279ace520e59",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 3,
+          "retrievedSourceCount": 7,
+          "independentNativeImplementation": false,
+          "implementationFamily": "Mobilerun",
+          "mechanisms": [
+            {
+              "name": "capability filtered tool sequence",
+              "decision": "recommend",
+              "reason": "Reuse ordinary admission and stop on failure.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "model success as output",
+              "decision": "reject",
+              "reason": "Requires independent test oracle.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "macro continue after action false",
+              "decision": "reject",
+              "reason": "No failed-case continuation without explicit semantics.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "droidrun/mobilerun-portal",
@@ -3659,7 +4114,9 @@
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
-        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "remote-source-revalidation"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -3671,6 +4128,19 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "droidrun/mobilerun-portal",
+          "checkedAt": "2026-10-22T17:26:02.936206+00:00",
+          "head": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-10-20T23:36:46+04:00",
+          "previousHead": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
         }
       ],
       "sourceEvidence": [
@@ -3771,6 +4241,36 @@
           "sha256": "8864ac5aa31e8e3219b7e764acadb1a98ac07e64d410cdf0548289a5e3a88e2a",
           "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "path": "app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
+          "sha256": "8864ac5aa31e8e3219b7e764acadb1a98ac07e64d410cdf0548289a5e3a88e2a",
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/input/InputConnectionTextEditor.kt",
+          "fetchedAt": "2026-10-22T17:29:40.730438+00:00",
+          "readRanges": [
+            [
+              1,
+              296
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "path": "app/src/main/java/com/mobilerun/portal/api/A11yReadGate.kt",
+          "sha256": "9945235d1c6d5b83a0d48ff447180ce461e590d4a9b4df810211a309ac393ff8",
+          "url": "https://github.com/droidrun/mobilerun-portal/blob/da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf/app/src/main/java/com/mobilerun/portal/api/A11yReadGate.kt",
+          "fetchedAt": "2026-10-22T17:30:48.517100+00:00",
+          "readRanges": [
+            [
+              1,
+              142
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
         }
       ],
       "historicalSourceEvidence": [
@@ -3789,7 +4289,38 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:26:02.936206+00:00",
+          "commit": "da4e384d10f9d6bfa26f8f0c7b653f7eae34caaf",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 2,
+          "retrievedSourceCount": 4,
+          "independentNativeImplementation": true,
+          "implementationFamily": "Mobilerun",
+          "mechanisms": [
+            {
+              "name": "single-flight bounded readonly gate",
+              "decision": "recommend",
+              "reason": "Diagnostic cache only; stale degraded data cannot authorize input.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "IME input-session generation and typed commit outcome",
+              "decision": "recommend",
+              "reason": "Do not replay accepted commit on failed readback; not the same API as ACTION_SET_TEXT.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "ecnusse/kea2",
@@ -4153,6 +4684,141 @@
       "validationEvidence": []
     },
     {
+      "id": "fox-islam/android-agent",
+      "repository": "Fox-Islam/android-agent",
+      "url": "https://github.com/Fox-Islam/android-agent",
+      "category": "agent-workflow",
+      "repositoryReferences": [
+        "Fox-Islam/android-agent"
+      ],
+      "provenance": [
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "independent-search"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "Fox-Islam/android-agent",
+          "checkedAt": "2026-10-22T17:28:15.227561+00:00",
+          "head": "178423903409b8310eeb2d8017526a3b74f363a5",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-09-13T18:10:54+01:00",
+          "previousHead": null,
+          "changed": null,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "commit": "178423903409b8310eeb2d8017526a3b74f363a5",
+          "path": "README.md",
+          "sha256": "d9687eff7d961a6c7cca19c69cd1b7c3bacbeeeb7a77fc0297874d51c4baefb3",
+          "url": "https://github.com/Fox-Islam/android-agent/blob/178423903409b8310eeb2d8017526a3b74f363a5/README.md",
+          "fetchedAt": "2026-10-22T17:29:40.701545+00:00",
+          "readRanges": [
+            [
+              1,
+              180
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "178423903409b8310eeb2d8017526a3b74f363a5",
+          "path": "app/src/main/java/com/foxislam/androidagent/control/ControlService.kt",
+          "sha256": "a50f0db90acc117f948b2de9beb0edb282c62b1a368b5a41778d4bd40598b96e",
+          "url": "https://github.com/Fox-Islam/android-agent/blob/178423903409b8310eeb2d8017526a3b74f363a5/app/src/main/java/com/foxislam/androidagent/control/ControlService.kt",
+          "fetchedAt": "2026-10-22T17:29:40.706007+00:00",
+          "readRanges": [
+            [
+              1,
+              210
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "178423903409b8310eeb2d8017526a3b74f363a5",
+          "path": "app/src/main/java/com/foxislam/androidagent/agent/Scripts.kt",
+          "sha256": "8dcf08d3ed84ad6ef9bac05358e27f6683427aef0ea3cb0c1637e670ad2be6a7",
+          "url": "https://github.com/Fox-Islam/android-agent/blob/178423903409b8310eeb2d8017526a3b74f363a5/app/src/main/java/com/foxislam/androidagent/agent/Scripts.kt",
+          "fetchedAt": "2026-10-22T17:30:48.559945+00:00",
+          "readRanges": [
+            [
+              1,
+              215
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "178423903409b8310eeb2d8017526a3b74f363a5",
+          "path": "app/src/main/java/com/foxislam/androidagent/agent/ToolPipeline.kt",
+          "sha256": "23e24f0b74131f499824fff31dc2cc98df1d417226179a3cda0cf9d6c8dd0156",
+          "url": "https://github.com/Fox-Islam/android-agent/blob/178423903409b8310eeb2d8017526a3b74f363a5/app/src/main/java/com/foxislam/androidagent/agent/ToolPipeline.kt",
+          "fetchedAt": "2026-10-22T17:30:48.560004+00:00",
+          "readRanges": [
+            [
+              1,
+              230
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "source-analysis-only",
+        "note": "本轮执行机制选读与采用判断；建议尚未由本研究实施，不构成设备／性能验收。"
+      },
+      "implementationEvidence": [],
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:28:15.227561+00:00",
+          "commit": "178423903409b8310eeb2d8017526a3b74f363a5",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 4,
+          "retrievedSourceCount": 6,
+          "independentNativeImplementation": true,
+          "implementationFamily": "Fox-Islam/android-agent",
+          "mechanisms": [
+            {
+              "name": "mechanical scripts use ordinary tool pipeline",
+              "decision": "recommend",
+              "reason": "Use existing Node author runtime, not a second Lua owner.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "blank screenshot fallback and string-guessed failure",
+              "decision": "reject",
+              "reason": "Unavailable data must remain unavailable.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "bounded tool/action/script budgets",
+              "decision": "recommend",
+              "reason": "Shared budgets, not a loophole around admission or frozen case semantics.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
+    },
+    {
       "id": "fscarmen/sing-box",
       "repository": "fscarmen/sing-box",
       "url": "https://github.com/fscarmen/sing-box",
@@ -4380,7 +5046,9 @@
       "provenance": [
         "OPEN-SOURCE-INVENTORY.json",
         "remote-head-check",
-        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "remote-source-revalidation"
       ],
       "userMessageReferences": [],
       "lastRemoteChecks": [
@@ -4392,6 +5060,19 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "google-research/android_world",
+          "checkedAt": "2026-10-22T17:25:58.141532+00:00",
+          "head": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-10-19T11:42:57-07:00",
+          "previousHead": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
         }
       ],
       "sourceEvidence": [
@@ -4443,6 +5124,48 @@
           "sha256": "9c656f1274d66877d4587cce668cb1b7c7ebd374a5fcea4e67268ed9bd8ca565",
           "url": "https://github.com/google-research/android_world/blob/f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f/android_world/suite_utils.py",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f",
+          "path": "README.md",
+          "sha256": "93201de5e21f2b12283a75b1e2c357781b2e6cc27eab20cc7dd7aa0f5919d839",
+          "url": "https://github.com/google-research/android_world/blob/f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f/README.md",
+          "fetchedAt": "2026-10-22T17:27:11.420469+00:00",
+          "readRanges": [
+            [
+              1,
+              43
+            ],
+            [
+              95,
+              110
+            ],
+            [
+              188,
+              189
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f",
+          "path": "android_world/suite_utils.py",
+          "sha256": "9c656f1274d66877d4587cce668cb1b7c7ebd374a5fcea4e67268ed9bd8ca565",
+          "url": "https://github.com/google-research/android_world/blob/f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f/android_world/suite_utils.py",
+          "fetchedAt": "2026-10-22T17:27:11.432822+00:00",
+          "readRanges": [
+            [
+              80,
+              167
+            ],
+            [
+              232,
+              288
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
         }
       ],
       "historicalSourceEvidence": [
@@ -4462,7 +5185,32 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:25:58.141532+00:00",
+          "commit": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 2,
+          "retrievedSourceCount": 4,
+          "independentNativeImplementation": false,
+          "implementationFamily": "google-research/android_world",
+          "mechanisms": [
+            {
+              "name": "independent task success oracle",
+              "decision": "recommend",
+              "reason": "Model done and transport success remain separate from test verdict.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "google/accessibility-test-framework-for-android",
@@ -4520,7 +5268,9 @@
         "remote-head-check",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "user-message-reference",
-        "user-name-reference"
+        "user-name-reference",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "remote-source-revalidation"
       ],
       "userMessageReferences": [
         {
@@ -4545,6 +5295,19 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "google/artemis",
+          "checkedAt": "2026-10-22T17:25:58.842484+00:00",
+          "head": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-09-28T17:29:02-07:00",
+          "previousHead": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
         }
       ],
       "sourceEvidence": [
@@ -4617,6 +5380,145 @@
           "sha256": "918aa454dc12d95105ba556dab003eceee7d4feba20b8176352b900d842eef3c",
           "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/sdk/run_outcome.py",
           "record": "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "README.md",
+          "sha256": "81f270ad4930dd28b5a7280f1a66afd70114fcbbbf268743c2ce31954691533a",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/README.md",
+          "fetchedAt": "2026-10-22T17:27:08.185246+00:00",
+          "readRanges": [
+            [
+              1,
+              75
+            ],
+            [
+              274,
+              305
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "artemis/graph/perception.py",
+          "sha256": "9f68a8930fe5647f70fce03e8f5583feca9f721541755dd5cc086c286e9c7265",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/graph/perception.py",
+          "fetchedAt": "2026-10-22T17:27:08.209293+00:00",
+          "readRanges": [
+            [
+              119,
+              225
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "artemis/agents/flash/runner.py",
+          "sha256": "013b380916a3ae55379ff00dab5f6a5c06c1ccc9b23658cfda3b82a24ce71eb0",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/agents/flash/runner.py",
+          "fetchedAt": "2026-10-22T17:27:08.229741+00:00",
+          "readRanges": [
+            [
+              760,
+              1008
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "artemis/agents/validator/action_execution.py",
+          "sha256": "bb127dbf0b600da0b4022b1fb9ee4ca63a54f33bc3abff48e784bf94e5f5a788",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/agents/validator/action_execution.py",
+          "fetchedAt": "2026-10-22T17:27:08.243681+00:00",
+          "readRanges": [
+            [
+              67,
+              98
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "artemis/agents/validator/execution_loop.py",
+          "sha256": "47c8a58486aed59859403158e1a41fad325681bdef70ace78fabdfb59ae4c232",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/agents/validator/execution_loop.py",
+          "fetchedAt": "2026-10-22T17:30:48.540419+00:00",
+          "readRanges": [
+            [
+              1,
+              215
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java",
+          "sha256": "bac64080d683677e446e52330f320575bc4f19239f9c0238167032785a73c3e9",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/packages/artemis-accessibility-helper/app/src/main/java/com/artemis/helper/GestureController.java",
+          "fetchedAt": "2026-10-22T17:27:08.308634+00:00",
+          "readRanges": [
+            [
+              1,
+              215
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "artemis/mcp/action_session.py",
+          "sha256": "22a56e9c3eeac8c6420f4b8e652f8939fed311dab297a10996a783d686ccdeab",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/mcp/action_session.py",
+          "fetchedAt": "2026-10-22T17:30:48.540597+00:00",
+          "readRanges": [
+            [
+              1,
+              225
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "artemis/graph/graph.py",
+          "sha256": "959061d6ab87716192615cae4d04a7d0d834c266ba4908477cd0699c9b87260d",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/graph/graph.py",
+          "fetchedAt": "2026-10-22T17:32:07.932510+00:00",
+          "readRanges": [
+            [
+              550,
+              705
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "path": "artemis/graph/checkpoints.py",
+          "sha256": "491fd656de8a28bdc8dd83da0c2f6b3c7c28a1d6ea075edbb254a9d7747fdfda",
+          "url": "https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/graph/checkpoints.py",
+          "fetchedAt": "2026-10-22T17:32:07.936064+00:00",
+          "readRanges": [
+            [
+              430,
+              475
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
         }
       ],
       "historicalSourceEvidence": [
@@ -4637,7 +5539,44 @@
         "note": "既有研究与实现需逐项关联；本登记不推断尚未核实的落地或验收状态。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:25:58.842484+00:00",
+          "commit": "351ca8422f7b5b54e80a9c1ce03a222e02415b6b",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 9,
+          "retrievedSourceCount": 18,
+          "independentNativeImplementation": true,
+          "implementationFamily": "google/artemis",
+          "mechanisms": [
+            {
+              "name": "single-owner MCP action session",
+              "decision": "recommend",
+              "reason": "Preserve actual command settlement; caller cancellation is not native cancellation.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "Flash/Pro and burst",
+              "decision": "research-only",
+              "reason": "Model-call cost choices; bursts skip checks and are not Vilox input safety policy.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "plan snapshot rollback",
+              "decision": "reject",
+              "reason": "Only plan text/checkbox rollback; does not undo physical input.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "grpc/grpc",
@@ -5013,6 +5952,126 @@
       },
       "implementationEvidence": [],
       "validationEvidence": []
+    },
+    {
+      "id": "imoonkey/closepaw",
+      "repository": "imoonkey/closepaw",
+      "url": "https://github.com/imoonkey/closepaw",
+      "category": "native-platform",
+      "repositoryReferences": [
+        "imoonkey/closepaw"
+      ],
+      "provenance": [
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "independent-search"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "imoonkey/closepaw",
+          "checkedAt": "2026-10-22T17:28:17.140019+00:00",
+          "head": "75dae2653f5a6b25d5df51ee7008b0f830de1536",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-06-04T21:16:49-07:00",
+          "previousHead": null,
+          "changed": null,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "commit": "75dae2653f5a6b25d5df51ee7008b0f830de1536",
+          "path": "app/src/main/kotlin/ai/closepaw/tool/action/PointActionExecutorCore.kt",
+          "sha256": "0523acdcead9dd1e59992aff0fc7f63b30cdafe5864d699bb6dc01de3d5c318e",
+          "url": "https://github.com/imoonkey/closepaw/blob/75dae2653f5a6b25d5df51ee7008b0f830de1536/app/src/main/kotlin/ai/closepaw/tool/action/PointActionExecutorCore.kt",
+          "fetchedAt": "2026-10-22T17:29:40.653719+00:00",
+          "readRanges": [
+            [
+              1,
+              220
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "75dae2653f5a6b25d5df51ee7008b0f830de1536",
+          "path": "app/src/main/kotlin/ai/closepaw/platform/AccessibilityGestureInjector.kt",
+          "sha256": "12bdfa64d0cf3760e81ba1a2a1d760d7e2d413931233b1bb44b223deb9fb959c",
+          "url": "https://github.com/imoonkey/closepaw/blob/75dae2653f5a6b25d5df51ee7008b0f830de1536/app/src/main/kotlin/ai/closepaw/platform/AccessibilityGestureInjector.kt",
+          "fetchedAt": "2026-10-22T17:29:40.690183+00:00",
+          "readRanges": [
+            [
+              1,
+              175
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "75dae2653f5a6b25d5df51ee7008b0f830de1536",
+          "path": "app/src/main/kotlin/ai/closepaw/tool/action/PostActionAnalysis.kt",
+          "sha256": "73e66815f4babf163f9a463c746780e3e38b1498b55f91abd9c3254c3602670d",
+          "url": "https://github.com/imoonkey/closepaw/blob/75dae2653f5a6b25d5df51ee7008b0f830de1536/app/src/main/kotlin/ai/closepaw/tool/action/PostActionAnalysis.kt",
+          "fetchedAt": "2026-10-22T17:29:40.701080+00:00",
+          "readRanges": [
+            [
+              1,
+              93
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "source-analysis-only",
+        "note": "本轮执行机制选读与采用判断；建议尚未由本研究实施，不构成设备／性能验收。"
+      },
+      "implementationEvidence": [],
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:28:17.140019+00:00",
+          "commit": "75dae2653f5a6b25d5df51ee7008b0f830de1536",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 3,
+          "retrievedSourceCount": 7,
+          "independentNativeImplementation": true,
+          "implementationFamily": "imoonkey/closepaw",
+          "mechanisms": [
+            {
+              "name": "post-action read-only analysis",
+              "decision": "recommend",
+              "reason": "UI change is observation, not expected business outcome.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "gesture timeout classified as failure",
+              "decision": "reject",
+              "reason": "Preserve potentially partial/unknown effects.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "overlay passthrough finally restoration",
+              "decision": "research-only",
+              "reason": "Useful lifecycle pattern; not applicable if Vilox has no overlay.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "ipads-sai/mobiagent",
@@ -6043,7 +7102,9 @@
         "remote-head-check",
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
-        "user-message-reference"
+        "user-message-reference",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "remote-source-revalidation"
       ],
       "userMessageReferences": [
         {
@@ -6062,6 +7123,19 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "mobile-dev-inc/maestro",
+          "checkedAt": "2026-10-22T17:26:06.598629+00:00",
+          "head": "6468ea39a9930f3ceda2581470f6ea7af8dfe81e",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-10-22T17:24:18+01:00",
+          "previousHead": "028c18b9ce7441c117f161da4dfe8007e46fa61d",
+          "changed": true,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
         }
       ],
       "sourceEvidence": [
@@ -6274,6 +7348,81 @@
           "sha256": "18e1242aa1bd8c3c798f5fa7f21b394c6d35195931232d46cb56544aae8a86be",
           "url": "https://raw.githubusercontent.com/mobile-dev-inc/Maestro/028c18b9ce7441c117f161da4dfe8007e46fa61d/maestro-cli/src/main/java/maestro/cli/mcp/tools/InspectScreenTool.kt",
           "record": "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        },
+        {
+          "commit": "6468ea39a9930f3ceda2581470f6ea7af8dfe81e",
+          "path": "maestro-client/src/main/java/maestro/Maestro.kt",
+          "sha256": "62cd9ec20ec68295caa24ce29d57f3ef96ff5bccd0d19bad2d83f5dc2539b82d",
+          "url": "https://github.com/mobile-dev-inc/maestro/blob/6468ea39a9930f3ceda2581470f6ea7af8dfe81e/maestro-client/src/main/java/maestro/Maestro.kt",
+          "fetchedAt": "2026-10-22T17:29:40.532081+00:00",
+          "readRanges": [
+            [
+              221,
+              282
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "6468ea39a9930f3ceda2581470f6ea7af8dfe81e",
+          "path": "maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt",
+          "sha256": "9f6477cf4727a19b680156c70770aa6101977ba9fe83bfed410a147342397434",
+          "url": "https://github.com/mobile-dev-inc/maestro/blob/6468ea39a9930f3ceda2581470f6ea7af8dfe81e/maestro-client/src/main/java/maestro/drivers/AndroidDriver.kt",
+          "fetchedAt": "2026-10-22T17:29:40.543265+00:00",
+          "readRanges": [
+            [
+              700,
+              752
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "6468ea39a9930f3ceda2581470f6ea7af8dfe81e",
+          "path": "maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/InputTextRouteHandler.swift",
+          "sha256": "24ac3d04a02512234a80f5ff1c452506379b3ee91f4b52626302a858e3118628",
+          "url": "https://github.com/mobile-dev-inc/maestro/blob/6468ea39a9930f3ceda2581470f6ea7af8dfe81e/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Handlers/InputTextRouteHandler.swift",
+          "fetchedAt": "2026-10-22T17:29:40.561449+00:00",
+          "readRanges": [
+            [
+              1,
+              32
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "6468ea39a9930f3ceda2581470f6ea7af8dfe81e",
+          "path": "maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Helpers/TextInputHelper.swift",
+          "sha256": "d455c00fadcb7adea3df0a2e2486e0b51c210e2ed432130b45574c6c818f831a",
+          "url": "https://github.com/mobile-dev-inc/maestro/blob/6468ea39a9930f3ceda2581470f6ea7af8dfe81e/maestro-ios-xctest-runner/maestro-driver-iosUITests/Routes/Helpers/TextInputHelper.swift",
+          "fetchedAt": "2026-10-22T17:32:07.935804+00:00",
+          "readRanges": [
+            [
+              1,
+              50
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "6468ea39a9930f3ceda2581470f6ea7af8dfe81e",
+          "path": "maestro-client/src/main/java/maestro/utils/ScreenshotUtils.kt",
+          "sha256": "5f9381fa52134a6ed08c6e45db2c58e1fcfdf936a24d7a640cd300a653a1d22e",
+          "url": "https://github.com/mobile-dev-inc/maestro/blob/6468ea39a9930f3ceda2581470f6ea7af8dfe81e/maestro-client/src/main/java/maestro/utils/ScreenshotUtils.kt",
+          "fetchedAt": "2026-10-22T17:33:06.430292+00:00",
+          "readRanges": [
+            [
+              1,
+              102
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
         }
       ],
       "historicalSourceEvidence": [
@@ -6292,7 +7441,44 @@
         "note": "本轮接口对照见 CLI-MCP-SDK-CONSISTENCY.md；建议未在本轮实施。Playwright MCP 仅目录线索，不能算实现审查。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:26:06.598629+00:00",
+          "commit": "6468ea39a9930f3ceda2581470f6ea7af8dfe81e",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 5,
+          "retrievedSourceCount": 6,
+          "independentNativeImplementation": true,
+          "implementationFamily": "mobile-dev-inc/maestro",
+          "mechanisms": [
+            {
+              "name": "per-operation native settle criteria",
+              "decision": "recommend",
+              "reason": "Only preserve explicit semantic conditions; fixed waits are not general cure.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "stale original hierarchy fallback",
+              "decision": "reject",
+              "reason": "Cannot re-authorize obsolete captured target.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "fixed typing delays and optional re-taps",
+              "decision": "research-only",
+              "reason": "Not copied as universal Vilox defaults.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "mobile-next/mobile-mcp",
@@ -6308,7 +7494,9 @@
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
         "user-message-reference",
-        "user-name-reference"
+        "user-name-reference",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "remote-source-revalidation"
       ],
       "userMessageReferences": [
         {
@@ -6327,6 +7515,19 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "mobile-next/mobile-mcp",
+          "checkedAt": "2026-10-22T17:25:57.029370+00:00",
+          "head": "c659f8ee34873a832adea7daca9c69172d887e70",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-10-18T20:48:04+02:00",
+          "previousHead": "c659f8ee34873a832adea7daca9c69172d887e70",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
         }
       ],
       "sourceEvidence": [
@@ -6371,6 +7572,36 @@
           "sha256": "0a82ccf58c8dc410ef962f3d6b3d0bad1125d88ce0d800483a2044d9f8f303d6",
           "url": "https://raw.githubusercontent.com/mobile-next/mobile-mcp/c659f8ee34873a832adea7daca9c69172d887e70/src/mobile-device.ts",
           "record": "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        },
+        {
+          "commit": "c659f8ee34873a832adea7daca9c69172d887e70",
+          "path": "src/android.ts",
+          "sha256": "65f409b7acafcb887ed7cac06d15e169398c2c2cdbf4584f01b8a6e67d76ea91",
+          "url": "https://github.com/mobile-next/mobile-mcp/blob/c659f8ee34873a832adea7daca9c69172d887e70/src/android.ts",
+          "fetchedAt": "2026-10-22T17:27:11.496162+00:00",
+          "readRanges": [
+            [
+              1,
+              200
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "c659f8ee34873a832adea7daca9c69172d887e70",
+          "path": "src/mobilecli.ts",
+          "sha256": "150806116a7ab3dae257c37ec0da0c5b06c7c6b891f4e59ffcdd6104881841b3",
+          "url": "https://github.com/mobile-next/mobile-mcp/blob/c659f8ee34873a832adea7daca9c69172d887e70/src/mobilecli.ts",
+          "fetchedAt": "2026-10-22T17:29:40.479497+00:00",
+          "readRanges": [
+            [
+              1,
+              180
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
         }
       ],
       "historicalSourceEvidence": [
@@ -6389,7 +7620,38 @@
         "note": "本轮接口对照见 CLI-MCP-SDK-CONSISTENCY.md；建议未在本轮实施。Playwright MCP 仅目录线索，不能算实现审查。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:25:57.029370+00:00",
+          "commit": "c659f8ee34873a832adea7daca9c69172d887e70",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 2,
+          "retrievedSourceCount": 6,
+          "independentNativeImplementation": false,
+          "implementationFamily": "MobileNext",
+          "mechanisms": [
+            {
+              "name": "thin capability transport",
+              "decision": "already-in-vilox",
+              "reason": "Do not duplicate device semantics across CLI/MCP.",
+              "viloxImplementationStatus": "existing-mechanism-revalidated"
+            },
+            {
+              "name": "synchronous binary wrapper on every call",
+              "decision": "research-only",
+              "reason": "Not a performance prescription for Vilox Engine API.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "mobile-next/mobilecli",
@@ -6404,7 +7666,9 @@
         "remote-head-check",
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
         "user-message-reference",
-        "user-name-reference"
+        "user-name-reference",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "remote-source-revalidation"
       ],
       "userMessageReferences": [
         {
@@ -6423,6 +7687,19 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "mobile-next/mobilecli",
+          "checkedAt": "2026-10-22T17:26:01.467274+00:00",
+          "head": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-10-19T10:13:44+02:00",
+          "previousHead": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
         }
       ],
       "sourceEvidence": [
@@ -6460,6 +7737,55 @@
           "sha256": "ca7ae64b2742362dd2d6fb88d7f02d7b64d7f40426142fae3b3eeb4ed02828a1",
           "url": "https://raw.githubusercontent.com/mobile-next/mobilecli/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/cli/apps.go",
           "record": "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        },
+        {
+          "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "path": "devices/android_device_server.go",
+          "sha256": "f21c2ebaedc182640a075639a6433d11a69233d99bec122a25e58a462ebf4d3f",
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/devices/android_device_server.go",
+          "fetchedAt": "2026-10-22T17:29:40.483109+00:00",
+          "readRanges": [
+            [
+              1,
+              165
+            ],
+            [
+              295,
+              362
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "path": "devices/devicekit/send-keys.go",
+          "sha256": "aeee12003b5128640f7098f31c1ee20127922fde7f54bded64517408f6c4f80d",
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/devices/devicekit/send-keys.go",
+          "fetchedAt": "2026-10-22T17:29:40.502109+00:00",
+          "readRanges": [
+            [
+              1,
+              10
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "path": "daemon/server.go",
+          "sha256": "94d0acc146f16ed7e0f19ba98022fbacc8bd927fc2c78b19c278b3fdbb539be2",
+          "url": "https://github.com/mobile-next/mobilecli/blob/31e0f7d1ba4d088d945c35aabc90ea8d2a34345c/daemon/server.go",
+          "fetchedAt": "2026-10-22T17:29:40.514435+00:00",
+          "readRanges": [
+            [
+              1,
+              180
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
         }
       ],
       "historicalSourceEvidence": [
@@ -6479,7 +7805,44 @@
         "note": "本轮接口对照见 CLI-MCP-SDK-CONSISTENCY.md；建议未在本轮实施。Playwright MCP 仅目录线索，不能算实现审查。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:26:01.467274+00:00",
+          "commit": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 3,
+          "retrievedSourceCount": 8,
+          "independentNativeImplementation": true,
+          "implementationFamily": "MobileNext",
+          "mechanisms": [
+            {
+              "name": "warm persistent native server",
+              "decision": "already-in-vilox",
+              "reason": "Vilox already has persistent Engine/native sources; remove repeated work rather than another daemon.",
+              "viloxImplementationStatus": "existing-mechanism-revalidated"
+            },
+            {
+              "name": "no resend after timeout",
+              "decision": "already-in-vilox",
+              "reason": "Preserve operation correctness.",
+              "viloxImplementationStatus": "existing-mechanism-revalidated"
+            },
+            {
+              "name": "broad legacy-name pkill",
+              "decision": "reject",
+              "reason": "Retire only resources actually owned by the operation.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "mobile-next/mobilewright",
@@ -7194,7 +8557,9 @@
         "CURRENT-SOURCE-REASSESSMENT-20261021.sources.json",
         "CLI-MCP-SDK-CONSISTENCY.sources.json",
         "user-message-reference",
-        "user-name-reference"
+        "user-name-reference",
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "remote-source-revalidation"
       ],
       "userMessageReferences": [
         {
@@ -7219,6 +8584,19 @@
           "changed": false,
           "exitCode": 0,
           "error": null
+        },
+        {
+          "repository": "OpenMinis/iCTRL",
+          "checkedAt": "2026-10-22T17:25:57.487759+00:00",
+          "head": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-10-19T16:28:30+08:00",
+          "previousHead": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "changed": false,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
         }
       ],
       "sourceEvidence": [
@@ -7256,6 +8634,104 @@
           "sha256": "250aad86fc9760c8791bceee5e7e130ecca6a14dc1aa17da4c7c0d6471dc7cb1",
           "url": "https://raw.githubusercontent.com/OpenMinis/iCTRL/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLKit/RPCMethod.swift",
           "record": "CLI-MCP-SDK-CONSISTENCY.sources.json"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "README.md",
+          "sha256": "74a4f017fe7eafec858a943267ce5828c7a6199ba72fb3c30415f0ab04529067",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/README.md",
+          "fetchedAt": "2026-10-22T17:27:08.339179+00:00",
+          "readRanges": [
+            [
+              125,
+              205
+            ],
+            [
+              573,
+              709
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLUITests/FastActionHandler.swift",
+          "sha256": "ad6511e8fef4bf8f34c3c9b1f10be4ddfa4968b961a0ca8b42ac9a864ee4c245",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/FastActionHandler.swift",
+          "fetchedAt": "2026-10-22T17:27:08.347958+00:00",
+          "readRanges": [
+            [
+              1,
+              145
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLUITests/ActionHandler.swift",
+          "sha256": "c6e6a806393e21a164e0b0676df7f50c8ca1f581581a6516e5e3cb9e18530a61",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/ActionHandler.swift",
+          "fetchedAt": "2026-10-22T17:27:11.336932+00:00",
+          "readRanges": [
+            [
+              90,
+              170
+            ],
+            [
+              469,
+              695
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLUITests/ScreenSettle.swift",
+          "sha256": "019c47a9b21e6908bbe4c589f794aa1ebddf2f82008caa3aa83ec52120312918",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/ScreenSettle.swift",
+          "fetchedAt": "2026-10-22T17:27:11.348260+00:00",
+          "readRanges": [
+            [
+              1,
+              240
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLUITests/QuiescenceDisabler.m",
+          "sha256": "d84038eb073cb778971e996a66f08499a38cef217ba77bb4caaeeb55d32be7fc",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/QuiescenceDisabler.m",
+          "fetchedAt": "2026-10-22T17:27:11.358392+00:00",
+          "readRanges": [
+            [
+              1,
+              89
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "path": "iCTRLUITests/iCTRLUITests.swift",
+          "sha256": "ec1eddaa1aa914287979326d6ac10aa5b350ca81bd394b09deed5d29d254109e",
+          "url": "https://github.com/OpenMinis/iCTRL/blob/874f528759b1b977971a06cc4a3594d169eb77b9/iCTRLUITests/iCTRLUITests.swift",
+          "fetchedAt": "2026-10-22T17:27:11.367745+00:00",
+          "readRanges": [
+            [
+              990,
+              1335
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
         }
       ],
       "historicalSourceEvidence": [
@@ -7274,7 +8750,50 @@
         "note": "本轮接口对照见 CLI-MCP-SDK-CONSISTENCY.md；建议未在本轮实施。Playwright MCP 仅目录线索，不能算实现审查。"
       },
       "implementationEvidence": [],
-      "validationEvidence": []
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:25:57.487759+00:00",
+          "commit": "874f528759b1b977971a06cc4a3594d169eb77b9",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 6,
+          "retrievedSourceCount": 10,
+          "independentNativeImplementation": true,
+          "implementationFamily": "iCTRL",
+          "mechanisms": [
+            {
+              "name": "synthesized native events",
+              "decision": "already-in-vilox",
+              "reason": "Vilox already has native event execution; do not add another owner.",
+              "viloxImplementationStatus": "existing-mechanism-revalidated"
+            },
+            {
+              "name": "local readonly visual settle",
+              "decision": "recommend",
+              "reason": "Readiness only, never identity or business verdict.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "UI/non-UI queues",
+              "decision": "recommend",
+              "reason": "Preserve single input lane; watchdog cannot cancel running XCTest.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            },
+            {
+              "name": "timed-out queued UI continues later",
+              "decision": "reject",
+              "reason": "No abandonment that permits stale queued input.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ]
     },
     {
       "id": "protocolbuffers/protobuf-go",
@@ -7396,6 +8915,76 @@
       },
       "implementationEvidence": [],
       "validationEvidence": []
+    },
+    {
+      "id": "redwinda/ictrl",
+      "repository": "RedwindA/ictrl",
+      "url": "https://github.com/RedwindA/ictrl",
+      "category": "native-platform",
+      "repositoryReferences": [
+        "RedwindA/ictrl"
+      ],
+      "provenance": [
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "fork-check"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "RedwindA/ictrl",
+          "checkedAt": "2026-10-22T17:28:15.097514+00:00",
+          "head": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-10-11T23:40:22+08:00",
+          "previousHead": null,
+          "changed": null,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        }
+      ],
+      "sourceEvidence": [],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "source-analysis-only",
+        "note": "本轮执行机制选读与采用判断；建议尚未由本研究实施，不构成设备／性能验收。"
+      },
+      "implementationEvidence": [],
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:28:15.097514+00:00",
+          "commit": "9fd0a7cc20819a1612f7d62ffbec5989d23f018e",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 0,
+          "retrievedSourceCount": 0,
+          "independentNativeImplementation": false,
+          "implementationFamily": "iCTRL",
+          "mechanisms": [
+            {
+              "name": "repository identity",
+              "decision": "research-only",
+              "reason": "Fork of OpenMinis/iCTRL, not independent implementation; product code not deeply read.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ],
+      "repositoryRelationship": {
+        "kind": "fork",
+        "parentRepository": "OpenMinis/iCTRL",
+        "sourceRepository": "OpenMinis/iCTRL",
+        "checkedAt": "2026-10-22T17:28:15.097514+00:00",
+        "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+        "note": "与OpenMinis/iCTRL同源，单列仓库但不算另一个独立执行实现；不是迁移或重命名别名。"
+      }
     },
     {
       "id": "reg-viz/reg-suit",
@@ -7577,6 +9166,105 @@
       },
       "implementationEvidence": [],
       "validationEvidence": []
+    },
+    {
+      "id": "sheng1111/mobileagent",
+      "repository": "sheng1111/MobileAgent",
+      "url": "https://github.com/sheng1111/MobileAgent",
+      "category": "agent-workflow",
+      "repositoryReferences": [
+        "sheng1111/MobileAgent"
+      ],
+      "provenance": [
+        "EXECUTION-MECHANISMS-20261022.sources.json",
+        "supplemental-search"
+      ],
+      "userMessageReferences": [],
+      "lastRemoteChecks": [
+        {
+          "repository": "sheng1111/MobileAgent",
+          "checkedAt": "2026-10-22T17:28:15.127503+00:00",
+          "head": "97505750f6f6b5547c172ff81c7e0ae97fc30154",
+          "defaultBranch": "refs/remotes/origin/main",
+          "commitDate": "2026-02-05T08:47:40+08:00",
+          "previousHead": null,
+          "changed": null,
+          "exitCode": 0,
+          "error": null,
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "scope": "远程默认分支取回；不等于实现审查或采纳。"
+        }
+      ],
+      "sourceEvidence": [
+        {
+          "commit": "97505750f6f6b5547c172ff81c7e0ae97fc30154",
+          "path": "README.md",
+          "sha256": "b8af1c7e8de2fd204f165434137efa74568b4c2ff70e941fd674ea8c645d6fb9",
+          "url": "https://github.com/sheng1111/MobileAgent/blob/97505750f6f6b5547c172ff81c7e0ae97fc30154/README.md",
+          "fetchedAt": "2026-10-22T17:29:40.727937+00:00",
+          "readRanges": [
+            [
+              1,
+              170
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        },
+        {
+          "commit": "97505750f6f6b5547c172ff81c7e0ae97fc30154",
+          "path": "src/executor.py",
+          "sha256": "6e59c3a6f993a8cf2a0f28d1665dd735a6dda7d67a1209298369dda440a42331",
+          "url": "https://github.com/sheng1111/MobileAgent/blob/97505750f6f6b5547c172ff81c7e0ae97fc30154/src/executor.py",
+          "fetchedAt": "2026-10-22T17:33:06.430069+00:00",
+          "readRanges": [
+            [
+              538,
+              635
+            ]
+          ],
+          "reviewStatus": "selected-ranges-deep-read",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json"
+        }
+      ],
+      "historicalSourceEvidence": [],
+      "absorption": {
+        "status": "source-analysis-only",
+        "note": "本轮执行机制选读与采用判断；建议尚未由本研究实施，不构成设备／性能验收。"
+      },
+      "implementationEvidence": [],
+      "validationEvidence": [],
+      "executionMechanismReviews": [
+        {
+          "id": "execution-mechanisms-20261022",
+          "checkedAt": "2026-10-22T17:28:15.127503+00:00",
+          "commit": "97505750f6f6b5547c172ff81c7e0ae97fc30154",
+          "report": "EXECUTION-MECHANISMS-20261022.md",
+          "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+          "readSourceCount": 2,
+          "retrievedSourceCount": 3,
+          "independentNativeImplementation": false,
+          "implementationFamily": "sheng1111/MobileAgent",
+          "mechanisms": [
+            {
+              "name": "one click then repeated reads",
+              "decision": "research-only",
+              "reason": "Read verification loop, not repeated clicks; backend reuses UIA2.",
+              "viloxImplementationStatus": "not-implemented-by-this-research"
+            }
+          ],
+          "status": "source-analysis-only",
+          "runtimeExecuted": false,
+          "performanceReproduced": false,
+          "note": "仅所列路径与readRanges深读；retrieved-only不算深读；既有相同机制的重核不记新落地。"
+        }
+      ],
+      "implementationRelationship": {
+        "kind": "upstream-backend-reuse",
+        "backend": "uiautomator2",
+        "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+        "note": "本轮选读不算新增独立原生执行引擎。"
+      }
     },
     {
       "id": "simular-ai/agent-s",
@@ -9099,6 +10787,21 @@
       },
       "implementationEvidence": [],
       "validationEvidence": []
+    }
+  ],
+  "researchUpdates": [
+    {
+      "id": "execution-mechanisms-20261022",
+      "checkedAt": "2026-10-22T17:48:18.813145+00:00",
+      "report": "EXECUTION-MECHANISMS-20261022.md",
+      "record": "EXECUTION-MECHANISMS-20261022.sources.json",
+      "remoteRepositoriesChecked": 15,
+      "sourceFilesDeepReadWithinDeclaredRanges": 55,
+      "retrievedSources": 98,
+      "status": "source-analysis-only",
+      "runtimeExecuted": false,
+      "performanceReproduced": false,
+      "limits": "未重跑上游／Vilox设备／性能；未重审总表全部项目；ARTEMIS99.1为自报；官方Sheet本次不可读。"
     }
   ]
 }

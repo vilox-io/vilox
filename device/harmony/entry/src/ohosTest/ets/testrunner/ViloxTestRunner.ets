@@ -3,6 +3,8 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import application from '@ohos.app.ability.application';
 import fs from '@ohos.file.fs';
 import util from '@ohos.util';
+import { UiTestBackend } from '../../../main/ets/native/UiTestBackend';
+import { NativeUiTest } from '../../../main/ets/native/NativeUiTest';
 import { Bootstrap } from '../../../main/ets/native/Connection';
 export default class ViloxTestRunner implements TestRunner {
   onPrepare(): void {}
@@ -37,10 +39,19 @@ export default class ViloxTestRunner implements TestRunner {
       try { fs.writeSync(file.fd, JSON.stringify(config)); fs.fsyncSync(file.fd); } finally { fs.closeSync(file); }
       await report('schema');
       const schema = await testContext.resourceManager.getRawFileContent('schema.json');
-      // The preparation-owned native bridge is the only UiTest connection.
+      // The chosen platform backend uses one official UiTest session.
       // This process owns admission, local stop and durable input receipts.
       const native = await import('../../../main/ets/native/NativeServer');
-      const server = new native.NativeServer(config, context.filesDir, context.cacheDir, util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(schema));
+      let driver: UiTestBackend;
+      if (config.harmonyUiTestBackend === 'public-api26') {
+        // Loading the UiTest exporter can start a native daemon. The extension
+        // branch must never load this module and acquire a second controller.
+        const direct = await import('../../../main/ets/native/DirectUiTest');
+        driver = new direct.DirectUiTest(context.cacheDir, config.controllerBinding);
+      } else if (config.harmonyUiTestBackend === 'extension') {
+        driver = new NativeUiTest(config.controllerBinding);
+      } else { throw new Error('explicit UiTest platform backend required'); }
+      const server = new native.NativeServer(config, context.filesDir, util.TextDecoder.create('utf-8', { fatal: true }).decodeWithStream(schema), driver);
       await report('listen');
       await server.start();
       await report('serving');

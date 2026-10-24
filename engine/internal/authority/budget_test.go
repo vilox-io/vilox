@@ -9,7 +9,7 @@ import (
 )
 
 func TestInputBudgetDefaultsSeparateManualAndQualificationLifecycle(t *testing.T) {
-	a := New(nil, nil, nil, nil)
+	a := New(nil, nil, nil)
 	for _, kind := range []string{"manual", "studio"} {
 		for _, operation := range []string{"install", "reset", "tap", "type", "swipe", "gesture", "key", "launch", "terminate"} {
 			t.Run(kind+"/"+operation, func(t *testing.T) {
@@ -104,7 +104,7 @@ func TestFrozenBudgetsRejectInvalidValuesAndKeepFiveMinuteCeiling(t *testing.T) 
 }
 
 func TestSettleTimeoutTestOverrideCoversBothDefaultCategories(t *testing.T) {
-	a := New(nil, nil, nil, nil)
+	a := New(nil, nil, nil)
 	a.SetSettleTimeoutForTest(25 * time.Millisecond)
 	for _, kind := range []string{"manual", "studio"} {
 		for _, operation := range []string{"install", "reset", "tap", "launch"} {

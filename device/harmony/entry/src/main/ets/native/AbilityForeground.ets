@@ -1,4 +1,4 @@
-import { NativeUiTest } from './NativeUiTest';
+import { UiTestBackend } from './UiTestBackend';
 import systemDateTime from '@ohos.systemDateTime';
 
 export interface ForegroundTime {
@@ -17,7 +17,7 @@ class SystemForegroundTime implements ForegroundTime {
 // dispatches input: a window can be absent/replaced while an ability starts.
 // The uptime budget gates each read and pause. An admitted synchronous UiTest
 // read can outlive it; await that read before cleanup or another native call.
-export async function awaitAbilityForeground(driver: NativeUiTest, app: string, epoch: string,
+export async function awaitAbilityForeground(driver: UiTestBackend, app: string, epoch: string,
   currentEpoch: () => string, time: ForegroundTime = new SystemForegroundTime()): Promise<string> {
   const success = 'aa_start_completed_target_foreground';
   const changed = 'aa_start_completed_epoch_changed';

@@ -16,9 +16,9 @@ func TestIndexedAuthenticationReadsCurrentRevocationRotationAndParent(t *testing
 		t.Fatal(err)
 	}
 	defer s.Close()
-	a := New(s, nil)
-	parent := Principal{ID: "parent", Kind: "cli", Scopes: []string{"view"}, Workspaces: []string{"w"}, TokenHash: Hash("parent-token")}
-	child := Principal{ID: "child", ParentID: parent.ID, Kind: "wright", Scopes: []string{"run"}, Workspaces: []string{"w"}, TokenHash: Hash("child-token"), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)}
+	a := New(s)
+	parent := Principal{ID: "parent", Kind: "cli", Scopes: []string{"view", "run"}, Workspaces: []string{"w"}, TokenHash: Hash("parent-token")}
+	child := Principal{ID: "child", ParentID: parent.ID, Kind: "program", Scopes: []string{"run"}, Workspaces: []string{"w"}, TokenHash: Hash("child-token"), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)}
 	put := func(p Principal) {
 		t.Helper()
 		if err := s.Put(ctx, "principal", p.ID, "w", p); err != nil {
@@ -47,6 +47,12 @@ func TestIndexedAuthenticationReadsCurrentRevocationRotationAndParent(t *testing
 	if _, err := a.Authenticate(ctx, "Bearer rotated-token"); err != nil {
 		t.Fatal("rotation did not activate the current token", err)
 	}
+	parent.Scopes = []string{"view"}
+	put(parent)
+	if p, err := a.Authenticate(ctx, "Bearer rotated-token"); err != nil || p.Has("run", "w") || p.Has("view", "w") {
+		t.Fatal("program retained a capability withdrawn from its parent", p, err)
+	}
+	parent.Scopes = []string{"view", "run"}
 	parent.Revoked = true
 	put(parent)
 	if _, err := a.Authenticate(ctx, "Bearer rotated-token"); err == nil || err.Error() != "CREDENTIAL_REVOKED" {

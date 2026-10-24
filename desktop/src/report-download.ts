@@ -1,94 +1,106 @@
 import { call } from "./bridge";
-import type { ReportArchive, ReportArchiveChunk } from "./generated/protocol";
+import type { ReportArchive } from "./generated/protocol";
 
 export type ReportDownloadProgress = {
-  phase: "preparing" | "reading" | "started";
-  received: number;
-  byteLength?: number;
-  fileName?: string;
-  sha256?: string;
+  phase: "preparing" | "reading" | "started" | "completed" | "cancelled";
+  received: number; byteLength?: number; fileName?: string; sha256?: string; path?: string;
 };
 type Invoke = <T>(method: string, workspace: string, params: Record<string, unknown>) => Promise<T>;
-const CHUNK_BYTES = 524288;
-const MAX_BYTES = 1073741824;
+export type NativeReportSave = { downloadId: string; path: string; fileName: string; byteLength: number };
+type Save = (request: { workspace: string; runId: string; downloadId: string; archive: ReportArchive },
+  progress: (value: { downloadId: string; received: number; byteLength: number; fileName: string }) => void,
+  signal: AbortSignal | undefined, ownership: (transferred: boolean) => void) => Promise<NativeReportSave | null>;
+type IO = { invoke: Invoke; native: () => boolean; save: Save; start: (workspace: string, archive: ReportArchive, ownership: (transferred: boolean) => void) => void };
+const id = (value: unknown): value is string => typeof value === "string" && /^archive_[a-f0-9]{32}$/.test(value);
 const hash = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
-const archiveID = (value: unknown): value is string => typeof value === "string" && !!value && value.length <= 200 && !/[\x00-\x1f\x7f/\\]/.test(value);
-
-export async function saveReportBlob(blob: Blob, fileName: string) {
-  const anchor = document.createElement("a");
-  const url = URL.createObjectURL(blob);
-  try {
-    anchor.href = url;
-    anchor.download = fileName;
-    document.body.appendChild(anchor);
-    anchor.click();
-  } finally {
-    anchor.remove();
-    await new Promise<void>((resolve) => setTimeout(() => { URL.revokeObjectURL(url); resolve(); }, 0));
-  }
+function validate(archive: ReportArchive, runId: string) {
+  if (!archive || !id(archive.archiveId) || archive.runId !== runId || archive.fileName !== `vilox-report-${archive.archiveId}.zip` ||
+      !Number.isSafeInteger(archive.byteLength) || archive.byteLength < 4 || archive.byteLength > 1073741824 || archive.chunkBytes !== 524288 ||
+      !hash(archive.sha256) || !Number.isFinite(Date.parse(archive.expiresAt)) || Date.parse(archive.expiresAt) <= Date.now())
+    throw new Error("报告归档身份、长度或有效期无效；没有开始下载。");
 }
 
-// Engine owns the archive and its frozen chunk hashes. The client verifies
-// each bounded chunk, then creates a Blob from parts without a second full-size
-// ArrayBuffer. A browser click starts a download; only native feedback proves
-// that macOS actually saved its destination file.
+export function startReportDownload(workspace: string, archive: ReportArchive, ownership: (transferred: boolean) => void) {
+  const anchor = document.createElement("a");
+  // Engine's same-origin attachment response owns streaming, backpressure and
+  // final archive cleanup. No report bytes are retained by React or a Blob URL.
+  anchor.href = "/__vilox/report-download?" + new URLSearchParams({ workspace, archive: archive.archiveId });
+  anchor.download = archive.fileName;
+  try { document.body.appendChild(anchor); ownership(true); anchor.click(); }
+  catch (error) { ownership(false); throw error; }
+  finally { anchor.remove(); }
+}
+async function saveNative(request: Parameters<Save>[0], progress: Parameters<Save>[1], signal: AbortSignal | undefined, ownership: Parameters<Save>[3]): Promise<NativeReportSave | null> {
+  const [{ invoke }, { listen }] = await Promise.all([import("@tauri-apps/api/core"), import("@tauri-apps/api/event")]);
+  const stop = await listen<{ downloadId: string; received: number; byteLength: number; fileName: string }>("vilox:report-save", event => {
+    if (event.payload.downloadId === request.downloadId) progress(event.payload);
+  });
+  let aborting: Promise<unknown> | undefined;
+  const abort = () => { aborting ??= invoke("report_cancel", { downloadId: request.downloadId }).catch(() => {}); };
+  signal?.addEventListener("abort", abort, { once: true });
+  try {
+    // report_save registers its owner before awaiting the native picker. A
+    // progress event or abort cancels that exact transfer, never another save.
+    ownership(true);
+    const result = invoke<NativeReportSave | null>("report_save", { request });
+    if (signal?.aborted) abort();
+    try { return await result; }
+    catch (error) {
+      if (error && typeof error === "object" && (error as { archiveOwned?: unknown }).archiveOwned === false) ownership(false);
+      const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+      if (code === "REPORT_SAVE_CANCELLED") throw new Error("REPORT_SAVE_CANCELLED");
+      throw new Error(code === "REPORT_ARCHIVE_CLOSE_UNCONFIRMED" ? "报告归档清理未确认，没有发布文件。" :
+        "报告保存未完成或响应未确认；请核查本机文件，未自动重新保存。");
+    }
+  } finally { signal?.removeEventListener("abort", abort); await aborting; stop(); }
+}
+const defaultIO: IO = { invoke: call, native: () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window, save: saveNative, start: startReportDownload };
+
 export async function downloadReport(workspace: string, runId: string,
   current: () => boolean, changed: (progress: ReportDownloadProgress) => void,
-  io: { invoke: Invoke; save: (blob: Blob, fileName: string) => Promise<void> } = { invoke: call, save: saveReportBlob },
+  io: IO = defaultIO, signal?: AbortSignal,
 ) {
-  if (!current()) return;
+  const active = () => current() && !signal?.aborted;
+  if (!active()) return;
   changed({ phase: "preparing", received: 0 });
-  let ownedArchive = "", archive: ReportArchive | undefined, blob: Blob | undefined;
-  let failure: unknown;
+  let archive: ReportArchive | undefined, ownedArchive = "", transferred = false;
   try {
-    archive = await io.invoke<ReportArchive>("report.export", workspace, { runId, profile: "share" });
-    if (archiveID(archive?.archiveId) && archive.runId === runId) ownedArchive = archive.archiveId;
-    if (!current()) return;
-    if (!archive || !ownedArchive || !/^vilox-report-[a-zA-Z0-9_-]+\.zip$/.test(archive.fileName) || archive.fileName.length > 200 ||
-        !Number.isSafeInteger(archive.byteLength) || archive.byteLength < 4 || archive.byteLength > MAX_BYTES || archive.chunkBytes !== CHUNK_BYTES ||
-        !hash(archive.sha256) || !Number.isFinite(Date.parse(archive.expiresAt)) || Date.parse(archive.expiresAt) <= Date.now())
-      throw new Error("报告归档身份、长度或有效期无效；没有开始下载。");
-    const parts: BlobPart[] = [];
-    for (let offset = 0; offset < archive.byteLength;) {
-      if (!current()) return;
-      const chunk = await io.invoke<ReportArchiveChunk>("report.exportRead", workspace, { archiveId: archive.archiveId, offset });
-      if (!current()) return;
-      const count = Math.min(CHUNK_BYTES, archive.byteLength - offset);
-      if (!chunk || chunk.archiveId !== archive.archiveId || chunk.offset !== offset || chunk.byteLength !== archive.byteLength ||
-          chunk.eof !== (offset + count === archive.byteLength) || !hash(chunk.sha256) || typeof chunk.base64 !== "string" ||
-          chunk.base64.length !== 4 * Math.ceil(count / 3))
-        throw new Error("报告分块身份、偏移或结束标记不一致；没有开始下载。");
-      let bytes: Uint8Array;
-      try {
-        const raw = atob(chunk.base64);
-        if (raw.length !== count || btoa(raw) !== chunk.base64) throw new Error("base64");
-        bytes = Uint8Array.from(raw, (character) => character.charCodeAt(0));
-      } catch { throw new Error("报告分块字节编码或长度无效；没有开始下载。"); }
-      const digest = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes.buffer as ArrayBuffer))]
-        .map((byte) => byte.toString(16).padStart(2, "0")).join("");
-      if (!current()) return;
-      if (digest !== chunk.sha256) throw new Error("报告分块 SHA-256 校验失败；没有开始下载。");
-      if (offset === 0 && !(bytes[0] === 0x50 && bytes[1] === 0x4b &&
-          (bytes[2] === 3 && bytes[3] === 4 || bytes[2] === 5 && bytes[3] === 6)))
-        throw new Error("报告归档不是 ZIP；没有开始下载。");
-      parts.push(bytes as BlobPart);
-      offset += count;
-      changed({ phase: "reading", received: offset, byteLength: archive.byteLength, fileName: archive.fileName, sha256: archive.sha256 });
-    }
-    blob = new Blob(parts, { type: "application/zip" });
-    if (blob.size !== archive.byteLength) throw new Error("报告归档总长度不一致；没有开始下载。");
-  } catch (error) { failure = error; throw error; }
-  finally {
-    if (ownedArchive) {
-      try { await io.invoke("report.exportClose", workspace, { archiveId: ownedArchive }); }
-      catch {
-        throw new Error(`${failure instanceof Error ? failure.message + " " : ""}报告暂存归档清理未确认；没有开始下载，不会自动重试。`);
+    archive = await io.invoke<ReportArchive>("report.export", workspace, { runId });
+    if (id(archive?.archiveId) && archive.runId === runId) ownedArchive = archive.archiveId;
+    if (!active()) { if (current() && signal?.aborted) changed({ phase: "cancelled", received: 0 }); return; }
+    validate(archive, runId);
+    if (io.native()) {
+      const downloadId = "save-" + crypto.randomUUID();
+      // Once accepted by the host command, Rust owns both cancellation and
+      // archive close on every terminal path. The UI never races its cleanup.
+      let result: NativeReportSave | null;
+      try { result = await io.save({ workspace, runId, downloadId, archive }, value => {
+        if (value.downloadId !== downloadId || value.byteLength !== archive!.byteLength || !Number.isSafeInteger(value.received) || value.received < 0 || value.received > archive!.byteLength) return;
+        if (active()) changed({ phase: "reading", received: value.received, byteLength: archive!.byteLength, fileName: archive!.fileName });
+      }, signal, value => { transferred = value; }); }
+      catch (error) {
+        if (signal?.aborted && error instanceof Error && error.message === "REPORT_SAVE_CANCELLED") {
+          if (current()) changed({ phase: "cancelled", received: 0 });
+          return;
+        }
+        throw error;
       }
+      // Cancellation can race final file publication. A verified completed
+      // host receipt is still a saved file; never relabel it as cancelled.
+      if (!current()) return;
+      if (result === null) { changed({ phase: "cancelled", received: 0 }); return; }
+      if (result.downloadId !== downloadId || result.byteLength !== archive.byteLength || !result.path.startsWith("/") || !result.fileName)
+        throw new Error("报告保存结果身份未确认；请核查本机保存状态。");
+      changed({ phase: "completed", received: archive.byteLength, byteLength: archive.byteLength, fileName: result.fileName, path: result.path, sha256: archive.sha256 });
+    } else {
+      io.start(workspace, archive, value => { transferred = value; });
+      if (active()) changed({ phase: "started", received: 0, byteLength: archive.byteLength, fileName: archive.fileName });
+    }
+    return archive;
+  } finally {
+    if (ownedArchive && !transferred) {
+      const closed = await io.invoke<{ closed: boolean }>("report.exportClose", workspace, { archiveId: ownedArchive });
+      if (!closed?.closed) throw new Error("报告暂存归档清理未确认；没有开始下载。");
     }
   }
-  if (!current() || !archive || !blob) return;
-  await io.save(blob, archive.fileName);
-  if (!current()) return;
-  changed({ phase: "started", received: archive.byteLength, byteLength: archive.byteLength, fileName: archive.fileName, sha256: archive.sha256 });
-  return archive;
 }

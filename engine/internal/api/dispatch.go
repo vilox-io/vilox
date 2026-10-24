@@ -1,0 +1,32 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"strings"
+
+	"dev.vilox/engine/internal/authz"
+	"dev.vilox/engine/internal/contracts"
+)
+
+func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
+	domain, _, _ := strings.Cut(r.Method, ".")
+	switch domain {
+	case "engine":
+		return s.runtimeOperation(ctx, r)
+	case "request", "auth", "studio":
+		return s.systemOperation(ctx, p, r)
+	case "workspace", "policy":
+		return s.workspaceOperation(ctx, p, r)
+	case "device", "media", "manual", "input":
+		return s.deviceOperation(ctx, p, r)
+	case "case", "verification", "run", "attempt", "model", "explore":
+		return s.testOperation(ctx, p, r)
+	case "network":
+		return s.networkOperation(ctx, p, r)
+	case "report", "evidence", "baseline":
+		return s.evidenceOperation(ctx, p, r)
+	default:
+		return nil, errors.New("UNKNOWN_METHOD")
+	}
+}

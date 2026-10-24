@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
 	"io"
@@ -24,16 +23,15 @@ func TestNetworkCheckRegistersActualCapturedPayloadRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Privacy: map[string]any{}}
+	w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Evidence: map[string]any{}}
 	if err = db.Put(ctx, "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(db, priv)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := netplane.New(db, ev, priv)
+	n := netplane.New(db, ev)
 	defer n.Close()
 	s, err := n.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "device", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{{ID: "mock-hit", Action: "mock", Path: "/result", Status: 200, Body: `{"items":[]}`}}})
 	if err != nil {
@@ -78,7 +76,7 @@ func TestNetworkCheckRegistersActualCapturedPayloadRoots(t *testing.T) {
 	if err = db.Put(ctx, "attempt", "a", "w", a); err != nil {
 		t.Fatal(err)
 	}
-	o := &Orchestrator{Store: db, Net: n, Evidence: ev, Privacy: priv, Authority: authority.New(db, ev, priv, nil)}
+	o := &Orchestrator{Store: db, Net: n, Evidence: ev, Authority: authority.New(db, ev, nil)}
 	check, err := o.checkNetwork(ctx, w, a, map[string]any{"obligationId": "observed", "rule": "mock-hit"})
 	if err != nil || check.Status != "pass" {
 		t.Fatal(check, err)
@@ -102,25 +100,24 @@ func TestNetworkCheckDependenciesReachSealedManifestAndMissingChunkFailsSeal(t *
 				t.Fatal(err)
 			}
 			defer db.Close()
-			w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Privacy: map[string]any{}}
+			w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Evidence: map[string]any{}}
 			if err = db.Put(ctx, "workspace", "w", "w", w); err != nil {
 				t.Fatal(err)
 			}
-			priv := privacy.New(privacy.NewMemoryKeys())
-			ev, err := evidence.New(db, priv)
+			ev, err := evidence.New(db)
 			if err != nil {
 				t.Fatal(err)
 			}
 			ids := []string{}
 			for _, kind := range []string{"network_exchange", "request", "response", "decoded_request", "decoded_response", "forwarded_request", "delivered_response", "network_stream_chunk"} {
-				item, e := ev.Put(ctx, "w", kind, []byte(kind), true, "raw")
+				item, e := ev.Put(ctx, "w", kind, []byte(kind))
 				if e != nil {
 					t.Fatal(e)
 				}
 				ids = append(ids, item.EvidenceID)
 			}
 			flow := contracts.Flow{ExchangeRef: ids[0], RequestBodyRef: ids[1], ResponseBodyRef: ids[2], RequestDecodedBodyRef: ids[3], ResponseDecodedBodyRef: ids[4], ForwardedRequestBodyRef: ids[5], DeliveredResponseBodyRef: ids[6], StreamEvidenceRefs: []string{ids[7], ids[2]}}
-			envelope, err := ev.Put(ctx, "w", "network_flow", evidenceJSON(flow), false, "masked")
+			envelope, err := ev.Put(ctx, "w", "network_flow", evidenceJSON(flow))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -132,7 +129,7 @@ func TestNetworkCheckDependenciesReachSealedManifestAndMissingChunkFailsSeal(t *
 			if err = db.Put(ctx, "attempt", "a", "w", a); err != nil {
 				t.Fatal(err)
 			}
-			o := &Orchestrator{Store: db, Evidence: ev, Privacy: priv, Authority: authority.New(db, ev, priv, nil)}
+			o := &Orchestrator{Store: db, Evidence: ev, Authority: authority.New(db, ev, nil)}
 			if _, err = o.recordCheck(ctx, w, a, "mock-hit", "network", "route-only", "pass", refs, ""); err != nil {
 				t.Fatal(err)
 			}

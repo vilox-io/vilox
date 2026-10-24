@@ -61,9 +61,19 @@ func observationFailure(code observationFailureCode, cause error) error {
 	return &NativeReadFailure{code: code, cause: cause}
 }
 
+// ObservationCaptureChanged invalidates a read when a platform adapter proves
+// that its capture bookends changed. It never authorizes replaying an input.
+func ObservationCaptureChanged(cause error) error {
+	return observationFailure("NATIVE_OBSERVATION_CAPTURE_CHANGED", cause)
+}
+
 // A native read error is a small, exact object. Reject duplicate keys, unknown
 // keys, non-string values and trailing JSON before trusting its canonical code.
 func decodeObservationFailure(response *http.Response, body []byte) error {
+	return decodeReadFailure(response, body, "observe")
+}
+
+func decodeReadFailure(response *http.Response, body []byte, method string) error {
 	invalid := func() error {
 		return observationFailure(observationResponseInvalid, errors.New("invalid native read failure response"))
 	}
@@ -92,7 +102,7 @@ func decodeObservationFailure(response *http.Response, body []byte) error {
 	if token, err = decoder.Token(); err != nil || token != json.Delim('}') {
 		return invalid()
 	}
-	if _, err = decoder.Token(); err != io.EOF || contracts.Validate("NativeReadError", fields) != nil {
+	if _, err = decoder.Token(); err != io.EOF || fields["method"] != method || contracts.Validate("NativeReadError", fields) != nil {
 		return invalid()
 	}
 	return observationFailure(observationFailureCode(fields["code"].(string)), nil)

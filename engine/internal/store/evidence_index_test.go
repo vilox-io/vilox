@@ -11,7 +11,7 @@ import (
 )
 
 func indexedItem(id, workspace, hash string, size int64) contracts.EvidenceItem {
-	return contracts.EvidenceItem{EvidenceID: id, WorkspaceID: workspace, Kind: "response_body", Hash: hash, Size: strconv.FormatInt(size, 10), Availability: "available", Sensitive: true, CreatedAt: Now(), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)}
+	return contracts.EvidenceItem{EvidenceID: id, WorkspaceID: workspace, Kind: "response_body", Hash: hash, Size: strconv.FormatInt(size, 10), Availability: "available", CreatedAt: Now(), ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)}
 }
 func seedIndexedObject(t *testing.T, s *Store, seed string, size int64) string {
 	t.Helper()

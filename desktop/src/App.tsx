@@ -7,6 +7,7 @@ import type { Draft, Session } from "./types";
 import { Badge, Empty, Modal, DeviceChoices, json } from "./components/ui";
 import { WorkspaceForm, RunForm } from "./features/Forms";
 import { DeviceCard } from "./features/Devices";
+import { AppManagement } from "./features/AppManagement";
 import { CaseEditor, type CaseDraftOpenRequest } from "./features/Cases";
 import { RunTable, ReportView } from "./features/Runs";
 import { NetworkPage } from "./features/Network";
@@ -14,14 +15,15 @@ import { Settings } from "./features/Settings";
 import { LiveRun } from "./features/LiveRun";
 import { BootRecovery } from "./features/BootRecovery";
 import { downloadMessage, retainDownloadFeedback, subscribeNativeDownloads, type DownloadFeedback } from "./native-download";
-import { createSnapshotRefreshCoordinator, snapshotViewForEvent, type SnapshotRefreshCoordinator, type SnapshotView } from "./snapshot-refresh";
+import { createSnapshotRefreshCoordinator, snapshotCollectionsForEvent, STUDIO_COLLECTIONS, type SnapshotRefreshCoordinator, type StudioCollection } from "./snapshot-refresh";
 type Page = "工作台" | "设备" | "用例" | "运行" | "网络" | "设置";
 type StudioLiveSnapshot = {
   schemaHash: string; asOf: string; preparations: PreparationSummary[];
   workspaces: Workspace[]; devices: Device[]; candidates: DiscoveryCandidate[]; manualHolds: Hold[];
 };
-type StudioHistorySnapshot = { runs: Run[]; drafts: Draft[]; versions: CaseVersion[]; sessions: Session[] };
-type StudioSnapshot = StudioLiveSnapshot & Partial<StudioHistorySnapshot>;
+type StudioHistoryPage = { collection: StudioCollection; revision: string; asOf: string; unchanged: boolean; items?: unknown[]; nextCursor?: string };
+type StudioSnapshot = StudioLiveSnapshot & { revisions: Partial<Record<StudioCollection, string>>; pages: Partial<Record<StudioCollection, StudioHistoryPage>> };
+type HistoryState = Partial<Record<StudioCollection, { revision: string; nextCursor?: string; count: number }>>;
 export async function openCurrentReport({ workspace, runId, online, current, opened, unavailable, cacheUnavailable }: {
   workspace: string; runId: string; online: boolean; current: () => boolean;
   opened: (report: Report) => void; unavailable: (message: string) => void; cacheUnavailable: (message: string) => void;
@@ -71,6 +73,10 @@ export function App() {
   const draftOpenSequence = useRef(0);
   const [versions, setVersions] = useState<CaseVersion[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [history, setHistory] = useState<HistoryState>({});
+  const historyCurrent = useRef<HistoryState>({});
+  const [loadingPages, setLoadingPages] = useState<StudioCollection[]>([]);
+  const [historyError, setHistoryError] = useState("");
   const [online, setOnline] = useState(false);
   const connectionOnline = useRef(online);
   connectionOnline.current = online;
@@ -88,6 +94,7 @@ export function App() {
   );
   const [report, setReport] = useState<Report | null>(null);
 
+  const [exploreDevices, setExploreDevices] = useState<string[]>([]);
   const [selectedRun, setSelectedRun] = useState<Run | null>(null);
   const [attention, setAttention] = useState<Device | null>(null);
   const recoveryDevice = attention
@@ -100,6 +107,15 @@ export function App() {
   }, [devices, attention]);
   const [search, setSearch] = useState(false);
   const [connectionRevision, setConnectionRevision] = useState(0);
+  const [startupComplete, setStartupComplete] = useState(!("__TAURI_INTERNALS__" in window));
+  useEffect(() => {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    let disposed = false;
+    void startEngine().catch((reason) => {
+      if (!disposed) setError(reason instanceof Error ? reason.message : "执行引擎启动结果未确认");
+    }).finally(() => { if (!disposed) setStartupComplete(true); });
+    return () => { disposed = true; };
+  }, []);
   const selectedWorkspace = useRef(workspace);
   selectedWorkspace.current = workspace;
   const mounted = useRef(true);
@@ -141,72 +157,131 @@ export function App() {
     setManualHolds([]); setDevices([]); setPreparations([]); setCandidates([]);
     setReport(null); setSelectedRun(null); setAttention(null);
     setDraftOpenRequest(undefined);
+    historyCurrent.current = {}; setHistory({}); setLoadingPages([]); setHistoryError("");
+    setRuns([]); setDrafts([]); setVersions([]); setSessions([]);
     setSnapshotAsOf("0");
     setError(""); setNotice(""); setReportCacheWarning("");
     setBusy((operations.current.get(workspaceVisit.current) ?? 0) > 0);
     if (next) localStorage.setItem("vilox:selected-workspace", next);
     else localStorage.removeItem("vilox:selected-workspace");
   }, []);
-  const refresh = useCallback((view: SnapshotView = "full"): Promise<boolean> => {
+  const refresh = useCallback((collections: StudioCollection[] = [...STUDIO_COLLECTIONS]): Promise<boolean> => {
     const current = () => mounted.current && selectedWorkspace.current === workspace && workspaceVisit.current === visit;
     if (!current()) return Promise.resolve(false);
     const key = visit + ":" + workspace;
     if (refreshOwner.current?.key !== key) {
       refreshOwner.current?.coordinator.dispose();
-      const coordinator = createSnapshotRefreshCoordinator<StudioSnapshot>({
+      historyCurrent.current = {}; setHistory({});
+      function publishPage(value: StudioHistoryPage, append: boolean, cursor?: string) {
+        if (!value || !STUDIO_COLLECTIONS.includes(value.collection) || !/^(0|[1-9][0-9]*)$/.test(value.revision) ||
+            typeof value.asOf !== "string" || typeof value.unchanged !== "boolean")
+          throw new StudioError("STUDIO_SNAPSHOT_INVALID", "历史列表响应无效。");
+        const previous = historyCurrent.current[value.collection];
+        if (value.unchanged) {
+          if (append || !previous || previous.revision !== value.revision)
+            throw new StudioError("STUDIO_SNAPSHOT_INVALID", "历史列表缺少可核对的版本。");
+          return;
+        }
+        if (!Array.isArray(value.items) || value.nextCursor !== undefined && (typeof value.nextCursor !== "string" || !value.nextCursor))
+          throw new StudioError("STUDIO_SNAPSHOT_INVALID", "历史列表分页响应不完整。");
+        if (append && (!previous || previous.revision !== value.revision || previous.nextCursor !== cursor))
+          throw new StudioError("STUDIO_PAGE_STALE", "列表已变化，请重新读取该列表。");
+        const items = value.items;
+        switch (value.collection) {
+          case "runs": setRuns(before => append ? [...before, ...items as Run[]] : items as Run[]); break;
+          case "drafts": setDrafts(before => append ? [...before, ...items as Draft[]] : items as Draft[]); break;
+          case "versions": setVersions(before => append ? [...before, ...items as CaseVersion[]] : items as CaseVersion[]); break;
+          case "sessions": setSessions(before => append ? [...before, ...items as Session[]] : items as Session[]); break;
+        }
+        historyCurrent.current = { ...historyCurrent.current, [value.collection]: {
+          revision: value.revision, nextCursor: value.nextCursor, count: (append ? previous!.count : 0) + value.items.length,
+        } };
+        setHistory(historyCurrent.current);
+      }
+      const coordinator = createSnapshotRefreshCoordinator<StudioSnapshot | StudioHistoryPage>({
         current,
-        read: (requested) => call<StudioSnapshot>("studio.snapshot", workspace, requested === "live" ? { view: "live" } : {}),
-        publish(snapshot, requested) {
+        read: (job) => {
+          if (job.kind === "page") {
+            if (historyCurrent.current[job.collection]?.nextCursor !== job.cursor)
+              return Promise.reject(new StudioError("STUDIO_PAGE_SUPERSEDED", "该列表已被较新的读取替换。"));
+            return call<StudioHistoryPage>("studio.page", workspace, { collection: job.collection, cursor: job.cursor });
+          }
+          return call<StudioSnapshot>("studio.snapshot", workspace, { collections: job.collections,
+            knownRevisions: Object.fromEntries(Object.entries(historyCurrent.current).map(([name, state]) => [name, state!.revision])) });
+        },
+        publish(value, job) {
+          if (job.kind === "page") { publishPage(value as StudioHistoryPage, true, job.cursor); setHistoryError(""); return true; }
+          const snapshot = value as StudioSnapshot;
           if(snapshot.schemaHash!==SCHEMA_HASH)throw new StudioError("PROTOCOL_SCHEMA_MISMATCH","执行引擎与客户端版本不一致，请启动与当前客户端匹配的执行引擎。");
-          const fields = requested === "live"
-            ? [snapshot.workspaces, snapshot.devices, snapshot.candidates, snapshot.manualHolds, snapshot.preparations]
-            : [snapshot.workspaces, snapshot.devices, snapshot.candidates, snapshot.manualHolds, snapshot.preparations, snapshot.runs, snapshot.drafts, snapshot.versions, snapshot.sessions];
-          if (typeof snapshot.asOf !== "string" || fields.some((value) => !Array.isArray(value)))
+          if (typeof snapshot.asOf !== "string" || !snapshot.pages || !snapshot.revisions ||
+              [snapshot.workspaces, snapshot.devices, snapshot.candidates, snapshot.manualHolds, snapshot.preparations].some(value => !Array.isArray(value)))
             throw new StudioError("STUDIO_SNAPSHOT_INVALID", "执行引擎的工作区事实不完整，请启动当前版本执行引擎。");
-          setOnline(true);
-          setWorkspaces(snapshot.workspaces);
-          if (!workspace && snapshot.workspaces.length) {
-            chooseWorkspace(snapshot.workspaces[0].workspaceId);
-            return false;
+          if (!workspace && snapshot.workspaces.length) { chooseWorkspace(snapshot.workspaces[0].workspaceId); return false; }
+          // Validate every prerequisite before advancing the editor/verification boundary.
+          for (const collection of job.collections) {
+            const page = snapshot.pages[collection];
+            if (workspace && (!page || page.collection !== collection || page.asOf !== snapshot.asOf || page.revision !== snapshot.revisions[collection]))
+              throw new StudioError("STUDIO_SNAPSHOT_INVALID", "执行引擎缺少请求的历史集合版本。");
+            if (page && (!/^(0|[1-9][0-9]*)$/.test(page.revision) || typeof page.unchanged !== "boolean" ||
+                (page.unchanged ? historyCurrent.current[collection]?.revision !== page.revision : !Array.isArray(page.items)) ||
+                page.nextCursor !== undefined && (typeof page.nextCursor !== "string" || !page.nextCursor)))
+              throw new StudioError("STUDIO_SNAPSHOT_INVALID", "执行引擎的历史集合内容不完整。");
           }
-          setDevices(snapshot.devices);
-          setCandidates(snapshot.candidates);
-          setManualHolds(snapshot.manualHolds);
-          setPreparations(snapshot.preparations);
-          if (requested === "full") {
-            const complete = snapshot as StudioLiveSnapshot & StudioHistorySnapshot;
-            setRuns([...complete.runs].reverse());
-            setDrafts(complete.drafts);
-            setVersions(complete.versions);
-            setSessions(complete.sessions);
-            // A live cursor covers only live facts, never CaseEditor/Verification
-            // prerequisites or their full snapshot revision.
-            setSnapshotAsOf(snapshot.asOf);
-          }
+          for (const collection of job.collections) if (snapshot.pages[collection]) publishPage(snapshot.pages[collection]!, false);
+          setOnline(true); setWorkspaces(snapshot.workspaces); setDevices(snapshot.devices); setCandidates(snapshot.candidates);
+          setManualHolds(snapshot.manualHolds); setPreparations(snapshot.preparations); setHistoryError("");
+          if (job.collections.includes("drafts") && job.collections.includes("versions")) setSnapshotAsOf(snapshot.asOf);
           return true;
         },
-        async failed(e, requested) {
-          if (e instanceof StudioError && ["PROTOCOL_SCHEMA_MISMATCH", "STUDIO_SNAPSHOT_INVALID"].includes(e.code)) setError(e.message);
-          if (e instanceof StudioError && e.code === "NOT_FOUND" && workspace) {
-            chooseWorkspace("");
-            setOnline(true);
+        async failed(e, job) {
+          if (job.kind === "page") {
+            const code = e instanceof StudioError ? e.code : "";
+            if (code === "STUDIO_PAGE_SUPERSEDED") return;
+            setHistoryError(code === "STUDIO_PAGE_ITEM_TOO_LARGE" ? "单条历史记录无法放入 8 MiB 页面预算（含必要元数据），请缩小该用例或记录后重新载入；内容未截断。" : e instanceof Error ? e.message : "加载更多失败。");
+            if (code === "STUDIO_PAGE_STALE") {
+              const next = { ...historyCurrent.current }; delete next[job.collection]; historyCurrent.current = next; setHistory(next);
+              // This collection changed; do not discard other page chains.
+              coordinator.invalidate([job.collection]);
+            }
             return;
           }
-          setOnline(false);
-          setDevices([]);setManualHolds([]);setPreparations([]);setCandidates([]);
-          if (requested === "live") return;
-          const saved = await cachedReports(workspace || undefined).catch(
-            () => [],
-          );
-          if (current() && refreshOwner.current?.coordinator === coordinator)
-            setRuns(saved.map((r) => r.run).reverse());
+          if (e instanceof StudioError && ["PROTOCOL_SCHEMA_MISMATCH", "STUDIO_SNAPSHOT_INVALID"].includes(e.code)) setError(e.message);
+          if (e instanceof StudioError && e.code === "STUDIO_SNAPSHOT_LIVE_TOO_LARGE")
+            setError("当前设备与工作区事实超过 8 MiB 预算，请缩小当前设备清单或工作区配置后重新连接；内容未截断。");
+          if (e instanceof StudioError && e.code === "NOT_FOUND" && workspace) { chooseWorkspace(""); setOnline(true); return; }
+          if (e instanceof StudioError && e.code === "STUDIO_PAGE_ITEM_TOO_LARGE") {
+            setHistoryError("单条历史记录无法放入 8 MiB 页面预算（含必要元数据），请缩小该用例或记录后重新载入；内容未截断。"); return;
+          }
+          setOnline(false); setDevices([]);setManualHolds([]);setPreparations([]);setCandidates([]);
+          if (!job.collections.length) return;
+          const saved = await cachedReports(workspace || undefined).catch(() => []);
+          if (current() && refreshOwner.current?.coordinator === coordinator) setRuns(saved.map(r => r.run).reverse());
         },
       });
       refreshOwner.current = { key, coordinator };
     }
-    return refreshOwner.current.coordinator.request(view);
+    return refreshOwner.current.coordinator.request(collections);
   }, [workspace, visit, chooseWorkspace]);
+  async function loadMore(collection: StudioCollection) {
+    const cursor = historyCurrent.current[collection]?.nextCursor;
+    const owner = refreshOwner.current;
+    if (!cursor || !owner || !connectionOnline.current || loadingPages.includes(collection)) return;
+    const ownVisit = workspaceVisit.current;
+    setLoadingPages(before => [...before, collection]);
+    try { await owner.coordinator.page(collection, cursor); }
+    finally { if (ownVisit === workspaceVisit.current) setLoadingPages(before => before.filter(value => value !== collection)); }
+  }
+  function historyControls(collection: StudioCollection, label: string) {
+    const state = history[collection];
+    return <div className="actions" aria-label={label + "分页"}>
+      <span className="muted">{label}：已加载 {state?.count ?? 0} 条{state && !state.nextCursor ? " · 已全部加载" : ""}</span>
+      {state?.nextCursor && <button type="button" disabled={!online || loadingPages.includes(collection)} onClick={() => void loadMore(collection)}>
+        {loadingPages.includes(collection) ? "正在加载…" : "加载更多" + label}
+      </button>}
+    </div>;
+  }
   useEffect(() => {
+    if (!startupComplete) return;
     let disposed = false;
     let disconnected = false;
     let stop: (() => void) | undefined;
@@ -227,14 +302,14 @@ export function App() {
       }).catch(() => {});
     }
     void (async () => {
-      const ready = await refresh("full");
+      const ready = await refresh();
       if (disposed || !ready) return;
       const dispose = await subscribe(
         workspace,
         (event) => {
           if (!current() || disconnected) return;
-          // Every subscription starts after a full read establishes this owner.
-          void refreshOwner.current?.coordinator.invalidate(snapshotViewForEvent(event?.kind));
+          // Every subscription starts after a bounded read establishes this owner.
+          void refreshOwner.current?.coordinator.invalidate(snapshotCollectionsForEvent(event?.kind));
         },
         offline,
       );
@@ -245,7 +320,7 @@ export function App() {
       disposed = true;
       stop?.();
     };
-  }, [refresh, workspace, visit, connectionRevision]);
+  }, [refresh, workspace, visit, connectionRevision, startupComplete]);
   const perform = useCallback(
     async <T,>(fn: () => Promise<T>, message?: string): Promise<T | undefined> => {
       const current = () => mounted.current && selectedWorkspace.current === workspace && workspaceVisit.current === visit;
@@ -427,6 +502,7 @@ export function App() {
             </button>
           </div>
         )}
+        {historyError && <div className="error-banner" role="alert">{historyError}</div>}
         {notice && (
           <div className="notice" role="status">
             {notice}
@@ -471,7 +547,7 @@ export function App() {
                 <>
                   <button
                     disabled={!online || !workspace}
-                    onClick={() => setDialog("explore")}
+                    onClick={() => { setExploreDevices([]); setDialog("explore"); }}
                   >
                     ◇ 自然语言探索
                   </button>
@@ -495,7 +571,7 @@ export function App() {
               )}
             </div>
           </div>
-          {!workspace && online && (
+          {!workspace && online && page !== "设备" && page !== "设置" && (
             <Empty
               title="建立第一个工作区"
               detail="为同一个被测产品声明三端 App、用例和证据策略。"
@@ -508,6 +584,7 @@ export function App() {
               </button>
             </Empty>
           )}
+          {page === "设备" && <AppManagement devices={devices} online={online} />}
           {page === "设备" && workspace && (
             <>
               <p className="page-description">
@@ -550,14 +627,14 @@ export function App() {
                   <small>连接后即可准备测试</small>
                 </div>
                 <div className="summary-card">
-                  <span>最近运行</span>
+                  <span>已加载运行</span>
                   <strong>{runs.length}</strong>
                   <small>
                     {online ? "执行引擎持有的记录" : "本机已保存的封存版本"}
                   </small>
                 </div>
                 <div className="summary-card">
-                  <span>待补检查项</span>
+                  <span>已加载草稿</span>
                   <strong>{drafts.length}</strong>
                   <small>录制与探索只生成草稿</small>
                 </div>
@@ -584,7 +661,8 @@ export function App() {
               </div>
             </>
           )}
-          {page === "用例" && workspace && (
+          {page === "用例" && workspace && (<>
+            {historyControls("drafts", "草稿")}{historyControls("versions", "冻结版本")}
             <CaseEditor
               key={workspace}
               workspace={workspace}
@@ -599,7 +677,7 @@ export function App() {
               openReport={(runId) => void openReport(runId)}
               openRequest={draftOpenRequest}
             />
-          )}
+          </>)}
           {page === "运行" &&
             workspace &&
             (report ? (
@@ -628,6 +706,7 @@ export function App() {
                     openReport={(id) => void openReport(id)}
                   />
                 )}
+                {historyControls("runs", "运行")}
                 <RunTable
                   runs={runs}
                   open={(r) => {
@@ -637,7 +716,8 @@ export function App() {
                 />
               </>
             ))}
-          {page === "网络" && workspace && (
+          {page === "网络" && workspace && (<>
+            {historyControls("sessions", "网络会话")}
             <NetworkPage
               key={workspace}
               workspace={workspace}
@@ -646,8 +726,8 @@ export function App() {
               online={online}
               perform={perform}
             />
-          )}
-          {page === "设置" && workspace && (
+          </>)}
+          {page === "设置" && (
             <Settings
               key={workspace}
               workspace={workspace}
@@ -687,7 +767,8 @@ export function App() {
                 }
               }}
             />
-          ) : dialog === "run" ? (
+          ) : dialog === "run" ? (<>
+            {historyControls("versions", "冻结版本")}{historyControls("sessions", "网络会话")}
             <RunForm
               devices={devices}
               versions={versions}
@@ -704,15 +785,23 @@ export function App() {
                 }
               }}
             />
-          ) : (
+          </>) : (<>
+            {historyControls("sessions", "网络会话")}
             <form
+              onChange={(event) => setExploreDevices(new FormData(event.currentTarget).getAll("devices").map(String))}
               onSubmit={(e) => {
                 e.preventDefault();
                 const form = new FormData(e.currentTarget);
+                const deviceIds = form.getAll("devices").map(String);
+                const networkSessions = Object.fromEntries(deviceIds.flatMap(deviceId => {
+                  const sessionId = String(form.get("network:" + deviceId) ?? "");
+                  return sessionId ? [[deviceId, sessionId]] : [];
+                }));
                 void perform(() =>
                   call("explore.start", workspace, {
                     goal: form.get("goal"),
-                    deviceIds: form.getAll("devices"),
+                    deviceIds,
+                    networkSessions,
                     budget: {},
                   }),
                 ).then((value) => {
@@ -732,6 +821,16 @@ export function App() {
                 />
               </label>
               <DeviceChoices devices={devices} />
+              {devices.filter(device => exploreDevices.includes(device.deviceId)).map(device => {
+                const available = sessions.filter(session => session.deviceId === device.deviceId && session.state === "active" && !session.borrowedBy);
+                return <label key={device.deviceId}>{device.alias ?? device.model ?? device.deviceId} 的网络会话
+                  <select name={"network:" + device.deviceId} defaultValue="">
+                    <option value="">不借用手工会话</option>
+                    {available.map(session => <option key={session.sessionId} value={session.sessionId}>{session.address} · {session.sessionId}</option>)}
+                  </select>
+                </label>;
+              })}
+              <p className="muted">仅借用明确选择的会话；未选择时使用本次探索自己的网络环境。</p>
               <p className="muted">
                 模型必须已配置。所有动作经过相同输入准入；只生成草稿与发现。
               </p>
@@ -739,7 +838,7 @@ export function App() {
                 开始探索
               </button>
             </form>
-          )}
+          </>)}
         </Modal>
       )}
       {attention && (

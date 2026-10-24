@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import http from "node:http";
 import { flowToTS } from "../dist/index.js";
+import { nativeOutcome } from "./native-host.mjs";
 import { collect } from "../dist/runner.js";
 
 const sdk = fileURLToPath(new URL("../", import.meta.url));
@@ -18,7 +19,7 @@ network: {scope: original-scope}
 steps:
   - launch
   - type: {id: username, valueFrom: username}
-  - type: {id: password, secret: password}
+  - type: {id: password, value: original-password}
   - check: {id: greeting, ui: {id: greeting, text: {equalsFrom: expected}}}
 `;
 const values = { username: 'a quoted "name"\nsecond line', expected: "你好，林同学" };
@@ -26,13 +27,13 @@ const values = { username: 'a quoted "name"\nsecond line', expected: "你好，�
 async function author() {
   const root = await mkdtemp("/tmp/vilox-flow-export-");
   await mkdir(join(root, "node_modules/@vilox"), { recursive: true });
-  await symlink(sdk, join(root, "node_modules/@vilox/wright"));
+  await symlink(sdk, join(root, "node_modules/@vilox/test"));
   return root;
 }
 async function freeze(root, parameters) {
   const input = join(root, "input-" + randomUUID() + ".json");
   const output = join(root, "snapshot-" + randomUUID() + ".json");
-  await writeFile(input, JSON.stringify({ root, config: { secrets: { password: { ref: "keychain:vilox/flow-test" } } }, ...parameters }));
+  await writeFile(input, JSON.stringify({ root, config: {}, ...parameters }));
   await collect(input, output);
   return { path: output, value: JSON.parse(await readFile(output, "utf8")) };
 }
@@ -47,9 +48,9 @@ async function execute(root, snapshot) {
       const call = JSON.parse(body);
       calls.push(call.params);
       response.setHeader("content-type", "application/json");
-      const result = call.params.operation === "resolve" ? await fixtureResolve(latestCapture)(call.params.params) : ["wait", "observe"].includes(call.params.operation) ? {
-        obsId: `flow-observation-${++captureSeq}`, treeStructure: "hierarchical", captureSeq: String(captureSeq), deviceId:"device", appContext:"example.app", epoch:"epoch", providerInstance:"provider", studioInstanceId:"studio", origin: { holdId: "hold", connectionHash: "a".repeat(64) }, privacyFingerprint: "b".repeat(64), inputStateHash:"state", afterSettled:true, viewport: { physicalSize: [400, 800] },
-        tree: ["username", "password"].map(id => ({ nodeId: `node-${id}`, id, text: "", sensitive: id === "password", visible: true, enabled: true, bounds: [0, 100, 300, 150] })),
+      const result = call.params.operation === "native.action" ? nativeOutcome(call.params) : call.params.operation === "resolve" ? await fixtureResolve(latestCapture)(call.params.params) : ["wait", "observe"].includes(call.params.operation) ? {
+        obsId: `flow-observation-${++captureSeq}`, treeStructure: "hierarchical", captureSeq: String(captureSeq), deviceId:"device", appContext:"example.app", epoch:"epoch", providerInstance:"provider", studioInstanceId:"studio", origin: { holdId: "hold", connectionHash: "a".repeat(64) }, inputStateHash:"state", afterSettled:true, viewport: { physicalSize: [400, 800] },
+        tree: ["username", "password"].map(id => ({ nodeId: `node-${id}`, id, text: "", visible: true, enabled: true, bounds: [0, 100, 300, 150] })),
       } : { settlement: "settled_ok", status: "pass" };
       if (result.obsId) latestCapture = result;
       response.end(JSON.stringify({ result }));
@@ -68,7 +69,7 @@ async function execute(root, snapshot) {
     assert.equal(status, 0, output + errors);
     assert.equal(JSON.parse(output.trim()).status, "completed");
     return calls.map(({ operation, params }) => {
-      const { inputId, ...value } = params;
+      const { inputId, operationId, ...value } = params;
       return { operation, params: value };
     });
   } finally {
@@ -92,12 +93,12 @@ test("UI Flow export is self-contained in a clean project and executes the same 
     await writeFile(join(root, "exported.vilox.ts"), "throw new Error('changed author cwd must not execute');");
     const expected = await execute(root, original);
     assert.deepEqual(await execute(root, generated), expected);
-    assert.deepEqual(expected.map((call) => call.operation), ["launch", "observe", "resolve", "observe", "resolve", "type", "observe", "resolve", "observe", "resolve", "type", "check.ui"]);
-    assert.equal(expected[5].params.text, values.username);
-    assert.equal(expected[5].params.replace, true);
-    assert.equal(expected[5].params.observationId, "flow-observation-2");
-    assert.deepEqual(expected[10].params.text, { $secret: "keychain:vilox/flow-test" });
-    assert.equal(expected[11].params.expected, values.expected);
+    assert.deepEqual(expected.map((call) => call.operation), ["launch", "native.action", "native.action", "check.ui"]);
+    assert.equal(expected[1].params.text, values.username);
+    assert.equal(expected[1].params.replace, true);
+    assert.deepEqual(expected[1].params.selector, {id:"username"});
+    assert.equal(expected[2].params.text, "original-password");
+    assert.equal(expected[3].params.expected, values.expected);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

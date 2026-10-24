@@ -30,7 +30,7 @@ export function uniqueNativeTarget(nodes: UINode[], selector: PortableSelector):
   for (const item of nodes) {
     let unknown = false, excluded = false;
     for (const [key, value] of predicates) {
-      if (item.unavailableFields?.includes(key) || (key === "text" && item.sensitive !== false)) unknown = true;
+      if (item.unavailableFields?.includes(key)) unknown = true;
       else if (item[key as "id" | "text"] !== value) { excluded = true; break; }
     }
     // A known mismatch excludes a node even if another predicate is unknown.
@@ -45,7 +45,7 @@ export function uniqueNativeTarget(nodes: UINode[], selector: PortableSelector):
 export function portableNativeSelector(node: UINode, nodes: UINode[]): PortableSelector | null {
   const candidates: PortableSelector[] = [];
   if (node.id) candidates.push({ id: node.id });
-  if (node.text && node.sensitive === false) {
+  if (node.text) {
     candidates.push({ text: node.text });
     if (node.id) candidates.push({ id: node.id, text: node.text });
   }
@@ -66,7 +66,7 @@ export function captureNativeSelection(sessionKey: string, observation: Capture,
 export function selectedNativeNode(selection: NativeSelection | null, sessionKey: string, observation: Capture | null): UINode | null {
   if (!selection || !observation || selection.sessionKey !== sessionKey || selection.observationId !== observation.obsId || selection.appContext !== observation.appContext) return null;
   const targets = nativeNodes(observation.tree ?? []).filter((node) => node.nodeId === selection.nodeId);
-  if (targets.length !== 1 || (selection.selector?.text !== undefined && targets[0].sensitive !== false)) return null;
+  if (targets.length !== 1) return null;
   return targets[0];
 }
 
@@ -88,8 +88,8 @@ export function rebindNativeSelection(selection: NativeSelection | null, session
 export function prepareNativeSelection(selection: NativeSelection, sessionKey: string, before: Observation, after: Observation): NativeSelection | null {
   const original = selectedNativeNode(selection, sessionKey, before);
   if (!original || before.obsId === after.obsId || before.treeComplete !== true || after.treeComplete !== true ||
-      before.mask !== "masked" || after.mask !== "masked" || !before.afterSettled || !after.afterSettled) return null;
-  for (const field of ["deviceId", "epoch", "providerInstance", "studioInstanceId", "inputStateHash", "privacyFingerprint"] as const) {
+      !before.afterSettled || !after.afterSettled) return null;
+  for (const field of ["deviceId", "epoch", "providerInstance", "studioInstanceId", "inputStateHash"] as const) {
     if (typeof before[field] !== "string" || !before[field] || before[field] !== after[field]) return null;
   }
   if (!before.origin?.holdId || !before.origin.connectionHash ||
@@ -101,7 +101,7 @@ export function prepareNativeSelection(selection: NativeSelection, sessionKey: s
   // native actionability checks remain authoritative for unknown facts.
   for (const field of ["enabled", "visible"] as const)
     if (target[field] === false && !target.unavailableFields?.includes(field)) return null;
-  for (const field of ["class", "role", "sensitive"] as const) {
+  for (const field of ["class", "role", "inputProtection"] as const) {
     if (original.unavailableFields?.includes(field) || target.unavailableFields?.includes(field) || original[field] !== target[field]) return null;
   }
   return rebound;

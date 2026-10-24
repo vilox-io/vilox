@@ -3,10 +3,15 @@ package store
 import (
 	"context"
 	"database/sql"
+	"dev.vilox/engine/internal/contracts"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
+
+// Fixed precision makes the persisted creation key sort chronologically.
+const documentTimeFormat = "2006-01-02T15:04:05.000000000Z"
 
 // EventData is a new event within the same transaction as its documents.
 // Sequence/time are assigned by Store after all per-job guards pass.
@@ -14,11 +19,16 @@ type EventData struct {
 	Workspace, Kind, Subject string
 	Data                     any
 }
+type EvidenceCommitResult struct {
+	Err  error
+	Flow *contracts.Flow
+}
 type EvidenceCommit struct {
-	Docs    []Doc
-	Events  []EventData
-	Guard   EvidenceGuard
-	Objects []EvidenceObject
+	InitialFlow *InitialNetworkFlow
+	Docs        []Doc
+	Events      []EventData
+	Guard       EvidenceGuard
+	Objects     []EvidenceObject
 }
 
 func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (string, error) {
@@ -70,7 +80,7 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (str
 			if d.Expected != nil {
 				return "", errors.New("document cannot require creation and an existing revision")
 			}
-			res, e := tx.ExecContext(ctx, "INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO NOTHING", d.Kind, d.ID, d.Workspace, b, Now())
+			res, e := tx.ExecContext(ctx, "INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO NOTHING", d.Kind, d.ID, d.Workspace, b, time.Now().UTC().Format(documentTimeFormat))
 			if e != nil {
 				return "", e
 			}
@@ -94,7 +104,7 @@ func (s *Store) writeDocuments(ctx context.Context, tx *sql.Tx, docs []Doc) (str
 				return "", ErrConflict
 			}
 		} else {
-			result, e := tx.ExecContext(ctx, "INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body,revision=docs.revision+1 WHERE docs.workspace=excluded.workspace", d.Kind, d.ID, d.Workspace, b, Now())
+			result, e := tx.ExecContext(ctx, "INSERT INTO docs(kind,id,workspace,body,created) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body,revision=docs.revision+1 WHERE docs.workspace=excluded.workspace", d.Kind, d.ID, d.Workspace, b, time.Now().UTC().Format(documentTimeFormat))
 			if e != nil {
 				return "", e
 			}
@@ -141,8 +151,8 @@ func writeEvents(ctx context.Context, tx *sql.Tx, events []EventData) error {
 // owns the whole transaction; only shared transactions need inner savepoints.
 // No job is acknowledged before the FULL WAL commit. A storage failure aborts
 // the whole group and fences future effects; there is no optimistic success path.
-func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommit) ([]error, error) {
-	results := make([]error, len(groups))
+func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommit) ([]EvidenceCommitResult, error) {
+	results := make([]EvidenceCommitResult, len(groups))
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		s.recordWriteError(err)
@@ -177,6 +187,13 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 			if _, err := s.writeDocuments(ctx, tx, group.Docs); err != nil {
 				return err
 			}
+			if group.InitialFlow != nil {
+				flow, e := s.writeInitialNetworkFlow(ctx, tx, group.Guard.Workspace, *group.InitialFlow)
+				if e != nil {
+					return e
+				}
+				results[index].Flow = &flow
+			}
 			if group.Guard.QuotaBytes != nil {
 				var usage int64
 				if err := tx.QueryRowContext(ctx, "SELECT coalesce((SELECT bytes FROM evidence_workspace_usage WHERE workspace=?),0)", group.Guard.Workspace).Scan(&usage); err != nil {
@@ -199,7 +216,7 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 					s.recordWriteError(err)
 					return nil, err
 				}
-				results[index] = jobErr
+				results[index] = EvidenceCommitResult{Err: jobErr}
 				s.notify()
 				return results, nil
 			}
@@ -207,7 +224,7 @@ func (s *Store) CommitEvidenceGroups(ctx context.Context, groups []EvidenceCommi
 				s.recordWriteError(err)
 				return nil, err
 			}
-			results[index] = jobErr
+			results[index] = EvidenceCommitResult{Err: jobErr}
 		}
 		if isolate {
 			if _, err = tx.ExecContext(ctx, "RELEASE "+name); err != nil {

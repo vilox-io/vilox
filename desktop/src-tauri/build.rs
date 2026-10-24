@@ -5,6 +5,9 @@ fn main() {
             "events_start",
             "events_stop",
             "engine_start",
+            "engine_status",
+            "report_save",
+            "report_cancel",
             "studio_pick",
         ]),
     ))

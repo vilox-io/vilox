@@ -13,14 +13,15 @@ type sessionClose struct {
 	err  error
 }
 
-func (n *Netplane) Configured(device string) bool {
+func (n *Netplane) Configured(workspace, sessionID, device string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return !n.shuttingDown && listenerLive(n.listeners[device])
+	l := n.listeners[sessionID]
+	return !n.shuttingDown && listenerLive(l) && l.session.WorkspaceID == workspace && l.session.DeviceID == device && l.session.State == "active" && l.session.BorrowedBy == ""
 }
 
-// Keep the retiring listener registered until its producers and exact route
-// have been reconciled. A concurrent open cannot replace its ownership fence.
+// Keep the retiring session registered until its producers and exact route
+// have been reconciled. Other sessions retain their independent listeners.
 func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutdown bool) error {
 	n.mu.Lock()
 	var session Session
@@ -33,7 +34,7 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 		n.mu.Unlock()
 		return errors.New("SESSION_BORROWED")
 	}
-	l := n.listeners[session.DeviceID]
+	l := n.listeners[session.SessionID]
 	if l != nil && l.session.SessionID != id {
 		l = nil
 	}
@@ -82,7 +83,7 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 		}
 		n.mu.Unlock()
 		for _, e := range endpoints {
-			closeErr = errors.Join(closeErr, n.CloseAttempt(ctx, e.WorkspaceID, e.DeviceID, e.RunID, e.AttemptID))
+			closeErr = errors.Join(closeErr, n.CloseAttempt(ctx, e.WorkspaceID, e.SessionID, e.DeviceID, e.RunID, e.AttemptID))
 		}
 		_, producerErr := n.closeBindings(ctx, l, "")
 		closeErr = errors.Join(closeErr, producerErr)
@@ -115,8 +116,8 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 		closeErr = errors.Join(closeErr, n.DB.Batch(persist, []store.Doc{{Kind: "network_session", ID: id, Workspace: workspace, Value: final, Expected: &latestRevision}}, "network.closed", id, map[string]any{"closed": closeErr == nil}))
 	}
 	if l != nil {
-		if closeErr == nil && n.listeners[session.DeviceID] == l {
-			delete(n.listeners, session.DeviceID)
+		if closeErr == nil && n.listeners[session.SessionID] == l {
+			delete(n.listeners, session.SessionID)
 		}
 		l.closing = false
 		completion.err = closeErr
@@ -128,9 +129,13 @@ func (n *Netplane) closeSession(ctx context.Context, workspace, id string, shutd
 
 // CloseRun retires every binding of this run, including an earlier activation
 // that failed to drain. Listener ownership remains available for later restore.
-func (n *Netplane) CloseRun(ctx context.Context, device, owner string) (contracts.Binding, error) {
+func (n *Netplane) CloseRun(ctx context.Context, workspace, sessionID, device, owner string) (contracts.Binding, error) {
 	n.mu.Lock()
-	listener := n.listeners[device]
+	listener := n.listeners[sessionID]
+	if listener != nil && (listener.session.WorkspaceID != workspace || listener.session.DeviceID != device) {
+		n.mu.Unlock()
+		return contracts.Binding{}, errors.New("NETWORK_SESSION_OWNER_CHANGED")
+	}
 	n.mu.Unlock()
 	if listener == nil {
 		return contracts.Binding{}, nil
@@ -145,7 +150,7 @@ func (n *Netplane) CloseRun(ctx context.Context, device, owner string) (contract
 	n.mu.Unlock()
 	var closeErr error
 	for _, e := range endpoints {
-		closeErr = errors.Join(closeErr, n.CloseAttempt(ctx, e.WorkspaceID, device, owner, e.AttemptID))
+		closeErr = errors.Join(closeErr, n.CloseAttempt(ctx, e.WorkspaceID, e.SessionID, device, owner, e.AttemptID))
 	}
 	b, err := n.closeBindings(ctx, listener, owner)
 	return b, errors.Join(closeErr, err)

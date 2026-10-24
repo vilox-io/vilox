@@ -73,17 +73,17 @@ func TestProxyEndpointRequiresCurrentRunBinding(t *testing.T) {
 	n, s, d, p := routeNet(t)
 	route := prepareDirect(t, n, s, d)
 	ctx := context.Background()
-	if _, err := n.ProxyEndpoint(ctx, "w", "device", "run", s.BindingID); err == nil {
+	if _, err := n.ProxyEndpoint(ctx, "w", s.SessionID, "device", "run", s.BindingID); err == nil {
 		t.Fatal("manual binding granted run endpoint")
 	}
-	if _, err := n.Borrow(ctx, "w", "device", "run", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", s.SessionID, "device", "run"); err != nil {
 		t.Fatal(err)
 	}
-	b, err := n.ActivateRun(ctx, "w", "device", "run", s.SessionID, "attempt", endpointTestClient(), nil)
+	b, err := n.ActivateRun(ctx, "w", "device", "run", s.SessionID, "attempt", endpointTestClient(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint, err := n.ProxyEndpoint(ctx, "w", "device", "run", b.BindingID)
+	endpoint, err := n.ProxyEndpoint(ctx, "w", s.SessionID, "device", "run", b.BindingID)
 	if err != nil || endpoint.RouteID == route.RouteID || endpoint.ProxyAddress == s.Address || endpoint.EndpointID != b.EndpointID || endpoint.AttemptID != "attempt" {
 		t.Fatal(endpoint, err)
 	}
@@ -91,11 +91,11 @@ func TestProxyEndpointRequiresCurrentRunBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, args := range [][4]string{{"other", "device", "run", b.BindingID}, {"w", "other-device", "run", b.BindingID}, {"w", "device", "other-run", b.BindingID}, {"w", "device", "run", s.BindingID}} {
-		if _, err := n.ProxyEndpoint(ctx, args[0], args[1], args[2], args[3]); err == nil {
+		if _, err := n.ProxyEndpoint(ctx, args[0], s.SessionID, args[1], args[2], args[3]); err == nil {
 			t.Fatal("foreign endpoint admitted", args)
 		}
 	}
-	if _, err := n.CloseRun(ctx, "device", "run"); err != nil {
+	if _, err := n.CloseRun(ctx, "w", s.SessionID, "device", "run"); err != nil {
 		t.Fatal(err)
 	}
 	if p.closes.Load() != 1 {
@@ -107,7 +107,7 @@ func TestProxyEndpointRequiresCurrentRunBinding(t *testing.T) {
 	if _, err := n.Resume(ctx, "w", capturedSession(t, n, s.SessionID)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.ProxyEndpoint(ctx, "w", "device", "run", b.BindingID); err == nil {
+	if _, err := n.ProxyEndpoint(ctx, "w", s.SessionID, "device", "run", b.BindingID); err == nil {
 		t.Fatal("restored manual session retained run endpoint")
 	}
 }
@@ -116,7 +116,7 @@ func TestProxyRouteReadyCannotHideActualListenerExit(t *testing.T) {
 	n, s, d, _ := routeNet(t)
 	route := prepareDirect(t, n, s, d)
 	n.mu.Lock()
-	l := n.listeners["device"]
+	l := n.listeners[s.SessionID]
 	n.mu.Unlock()
 	_ = l.net.Close()
 	select {
@@ -124,7 +124,7 @@ func TestProxyRouteReadyCannotHideActualListenerExit(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Serve did not exit")
 	}
-	if n.Configured("device") {
+	if n.Configured("w", s.SessionID, "device") {
 		t.Fatal("dead listener remains configured")
 	}
 	if err := n.VerifyProxyListener(context.Background(), "w", s.SessionID, "device", s.Address); err == nil {
@@ -148,7 +148,7 @@ func TestRoutePreparationCannotRaceBorrowOrSessionClosure(t *testing.T) {
 		prepared <- err
 	}()
 	<-entered
-	if _, err := n.Borrow(context.Background(), "w", "device", "run", true); err == nil {
+	if _, err := n.Borrow(context.Background(), "w", s.SessionID, "device", "run"); err == nil {
 		t.Fatal("borrow raced a planned carrier effect")
 	}
 	closed := make(chan error, 1)
@@ -157,7 +157,7 @@ func TestRoutePreparationCannotRaceBorrowOrSessionClosure(t *testing.T) {
 	for {
 		wake := n.DB.Wake()
 		n.mu.Lock()
-		closing := n.listeners["device"].closing
+		closing := n.listeners[s.SessionID].closing
 		n.mu.Unlock()
 		if closing {
 			break
@@ -195,14 +195,14 @@ func TestReadOnlyPlanningDoesNotReserveBorrowedSession(t *testing.T) {
 		finished <- err
 	}()
 	<-entered
-	if _, err := n.Borrow(context.Background(), "w", "device", "run", true); err != nil {
+	if _, err := n.Borrow(context.Background(), "w", s.SessionID, "device", "run"); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
 	if err := <-finished; err == nil || p.opens.Load() != 0 {
 		t.Fatal("stale plan changed a borrowed session", err, p.opens.Load())
 	}
-	if _, err := n.CloseRun(context.Background(), "device", "run"); err != nil {
+	if _, err := n.CloseRun(context.Background(), "w", s.SessionID, "device", "run"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := n.Resume(context.Background(), "w", capturedSession(t, n, s.SessionID)); err != nil {
@@ -249,16 +249,20 @@ func TestUnconfirmedRouteCleanupDoesNotSettleSessionOrNeighbor(t *testing.T) {
 		t.Fatal(stored, err)
 	}
 	route, err := n.Routes.Get(context.Background(), "w", first.RouteID)
-	if err != nil || route.State != "unresolved" || !n.Configured(neighbor.DeviceID) {
+	if err != nil || route.State != "unresolved" || !n.Configured("w", neighbor.SessionID, neighbor.DeviceID) {
 		t.Fatal(route, err)
 	}
-	if n.Configured(s.DeviceID) {
+	if n.Configured("w", s.SessionID, s.DeviceID) {
 		t.Fatal("retiring listener advertised live")
 	}
-	if _, err := n.Open(context.Background(), Session{WorkspaceID: "w", DeviceID: s.DeviceID, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{}}); err == nil {
-		t.Fatal("new owner inherited unresolved cleanup")
+	next, err := n.Open(context.Background(), Session{WorkspaceID: "w", DeviceID: s.DeviceID, Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []Rule{}})
+	if err != nil || next.SessionID == s.SessionID || next.Address == s.Address {
+		t.Fatal("unresolved device route blocked an independent listener", next, err)
 	}
 	p.closing = nil
+	if !n.Configured("w", next.SessionID, next.DeviceID) {
+		t.Fatal("independent listener retired with unresolved neighbor")
+	}
 	if err := n.CloseSession(context.Background(), "w", s.SessionID); err != nil {
 		t.Fatal("explicit closure could not reconcile original owner", err)
 	}

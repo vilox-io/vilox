@@ -16,16 +16,19 @@ import (
 type PrepareError struct {
 	Code         string
 	BeforeEffect bool
+	Cause        error
 }
 
 func (e *PrepareError) Error() string { return e.Code }
+func (e *PrepareError) Unwrap() error { return e.Cause }
 
 type NativeBootstrap struct {
-	DeviceID          string   `json:"deviceId"`
-	ControllerBinding string   `json:"controllerBinding"`
-	Port              int      `json:"port"`
-	ListenHost        string   `json:"listenHost"`
-	AllowedApps       []string `json:"allowedApps"`
+	DeviceID             string   `json:"deviceId"`
+	ControllerBinding    string   `json:"controllerBinding"`
+	Port                 int      `json:"port"`
+	ListenHost           string   `json:"listenHost"`
+	AllowedApps          []string `json:"allowedApps"`
+	HarmonyUiTestBackend string   `json:"harmonyUiTestBackend,omitempty"`
 }
 
 func randomID() string {
@@ -86,6 +89,17 @@ func (m *ManagedProcesses) Stop(key string) error {
 		return nil
 	}
 	return child.Command.Process.Signal(os.Interrupt)
+}
+
+// CheckShutdown never signals a child. A still-owned launcher is a live host
+// producer even when its preparation has already returned to the client.
+func (m *ManagedProcesses) CheckShutdown() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.children) != 0 {
+		return errors.New("OWNED_PREPARATION_PROCESS_STILL_ACTIVE")
+	}
+	return nil
 }
 
 // This proves only closure of the owned host process; native termination requires a separate proof.

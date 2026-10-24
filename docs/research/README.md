@@ -7,10 +7,20 @@
 | 全部项目、分类、上游版本、来源与吸收状态 | [项目跟踪总表](UPSTREAM-TRACKING.md) · [机器可读登记](UPSTREAM-TRACKING.json) |
 | 这次回查会话的范围、补录与未确认项 | [历史会话补录](USER-PROJECT-HISTORY.md) |
 | CLI / MCP / SDK 应怎样统一，当前到底缺什么 | [接口一致性分析](CLI-MCP-SDK-CONSISTENCY.md) |
-| 最新底层源码研究、产品差距和验收边界 | [最新源码复核与实施差距](CURRENT-SOURCE-REASSESSMENT-20261021.md) |
+| Opus 从需求独立设计、再对照与争论的原稿和结论 | [独立设计与父级复核](independent-design-20261022/README.md) |
+| 调研转成的改造顺序、性能负载与完成标准 | [最终架构 §9.1](../FINAL-VILOX-ARCHITECTURE.md#91-最新上游研究转成的改造顺序) |
+| 最新三路审查、17 项发现、整改顺序与逐项验收标准（当前仅文档） | [整体复核与整改清单](FOUNDATION-AUDIT-20261023.md) |
+| 前次 Go 包边界、历史增长热点、定向修复与未完成项 | [Go 底座审计](FOUNDATION-AUDIT-20261022.md) |
+| 最新执行底层：15 仓远程 HEAD、55 份明确选读范围、99.1 归属与快路径设计 | [执行机制深读](EXECUTION-MECHANISMS-20261022.md) · [逐仓来源与采用判断](EXECUTION-MECHANISMS-20261022.sources.json) |
+| 前次底层源码研究、产品差距和验收边界 | [源码复核与实施差距](CURRENT-SOURCE-REASSESSMENT-20261021.md) |
 | 原 79 条引用、77 个项目的历史基线 | [历史清单](OPEN-SOURCE-INVENTORY.md) · [原始登记](OPEN-SOURCE-INVENTORY.json) |
 | 旧报告纠错及来源边界 | [来源更正](SOURCE-ERRATA.md) |
-| 当前产品总体架构 | [最终架构](../FINAL-VILOX-ARCHITECTURE.md) |
+| 历史：网页唯一 GUI 的 Opus 续审（已被 Mac 决定替代，不代表当前方案通过） | [网页产品与底座续审](WEB-PRODUCT-AUDIT-20261022.md) · [来源/覆盖](WEB-PRODUCT-AUDIT-20261022.sources.json) |
+| 历史：Mac App＋CLI＋MCP 共同运行时讨论；其中五分钟空闲退出已取消，当前以最终架构为准 | [当时修订](updates/2026-10-22-mac-runtime-lifecycle.md) · [当时来源/检查](updates/2026-10-22-mac-runtime-lifecycle.sources.json) |
+| 当前产品总体架构与实施流程 | [最终架构](../FINAL-VILOX-ARCHITECTURE.md) · [产品与实施合同](../PRODUCT-AND-IMPLEMENTATION.md) |
+| CLI 实际已有命令、完整目标目录、参数/输出与 MCP 对应 | [CLI 参考](../CLI-REFERENCE.md)（现有与目标分列，目标未计为实现） |
+| 原收敛版 v3 的 Opus 复核与未验证边界（不覆盖后续安装修订） | [收敛版复核](OVERALL-PLAN-REVIEW-20261022.md) · [内容与读取指纹](OVERALL-PLAN-REVIEW-20261022.sources.json) |
+| CLI/MCP/Mac 调用与共同底座安装的后续修订 | [入口与安装对比](updates/2026-10-22-entry-and-installation.md) · [本次固定来源](updates/2026-10-22-entry-and-installation.sources.json) |
 
 ## 后续怎样跟踪和吸收
 

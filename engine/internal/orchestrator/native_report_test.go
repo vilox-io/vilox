@@ -7,9 +7,9 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
@@ -96,9 +96,7 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	keys := privacy.NewMemoryKeys()
-	priv := privacy.New(keys)
-	ev, err := evidence.New(db, priv)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,15 +106,15 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	}
 	t.Cleanup(func() { fakeProvider.Close() })
 	provider := &nativeReportProvider{Provider: fakeProvider, unknownReset: unknownReset}
-	auth := authz.New(db, keys)
-	a := authority.New(db, ev, priv, []providers.Provider{provider})
+	auth := authz.New(db)
+	a := authority.New(db, ev, []providers.Provider{provider})
 	if _, err = a.List(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	if err = a.ProbeControls(ctx); err != nil {
 		t.Fatal(err)
 	}
-	net := netplane.New(db, ev, priv)
+	net := netplane.New(db, ev)
 	t.Cleanup(func() { net.Close() })
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -125,10 +123,6 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	script := `import fs from 'node:fs';const s=JSON.parse(fs.readFileSync(process.argv[3],'utf8'));const t=s.manifest.find(t=>t.testId===process.argv[4]);const response=await fetch(process.env.VILOX_SOCKET,{method:'POST',headers:{authorization:'Bearer '+process.env.VILOX_ATTEMPT_TOKEN,'content-type':'application/json'},body:JSON.stringify({attemptId:process.env.VILOX_ATTEMPT_ID,operation:'check.ui',params:{obligationId:'visible',matcher:'text',selector:{id:'login'},expected:'登录'}})});if(!response.ok)throw Error('host rejected operation');await response.json();console.log(JSON.stringify({testId:t.testId,hash:t.hash,status:'completed',error:'',fenced:false}));`
 	bootstrap := testworker.Write(t, "export const isolated=true;\n", script)
 	sup := &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
-	identity, err := sup.Identity(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
 	test := workersup.ManifestTest{TestID: "login", Title: "login after reset", Hash: "native-report-fixture"}
 	test.Options.Requires = map[string]json.RawMessage{"visible": json.RawMessage(`"ui"`)}
 	test.Options.TimeoutMs = 5000
@@ -145,7 +139,7 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	}
 	artifacts := []map[string]any{{"platform": "android", "runtimeKinds": []string{"physical", "simulator"}, "sha256": artifactHash, "extension": ".apk", "size": strconv.Itoa(len(artifactBytes))}}
 	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}, "frozenInstallArtifacts": artifacts}
-	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: "1.0.0", RuntimeHash: identity.SDKHash, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
+	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: "1.0.0", BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
 	raw, _ := json.Marshal(snapshot)
 	suffix := `,"hash":""}`
 	if string(raw[len(raw)-len(suffix):]) != suffix {
@@ -157,14 +151,14 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	if err = os.WriteFile(path, raw, 0400); err != nil {
 		t.Fatal(err)
 	}
-	definition := workersup.Definition{WorkspaceID: "w", SnapshotPath: path, SnapshotHash: workersup.Hash(raw), Runtime: identity, Manifest: snapshot.Manifest, Config: config}
-	definition.DefinitionHash = workersup.DefinitionIdentity("w", definition.SnapshotHash, identity, artifacts)
-	w := contracts.Workspace{WorkspaceID: "w", Root: t.TempDir(), Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Privacy: map[string]any{}}
+	definition := workersup.Definition{WorkspaceID: "w", SnapshotPath: path, SnapshotHash: workersup.Hash(raw), Manifest: snapshot.Manifest, Config: config}
+	definition.DefinitionHash = workersup.DefinitionIdentity("w", definition.SnapshotHash, artifacts)
+	w := contracts.Workspace{WorkspaceID: "w", Root: t.TempDir(), Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Evidence: map[string]any{}}
 	foreign := contracts.NativeInput{InputID: "another-run-input", OwnerID: "another-run", DeviceID: "fake-device", Operation: "install", Settlement: "settled_ok"}
 	if err = db.Batch(ctx, []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: w}, {Kind: "definition", ID: definition.DefinitionHash, Workspace: "w", Value: definition}, {Kind: "case_version", ID: "case:1", Workspace: "w", Value: contracts.CaseVersion{WorkspaceID: "w", CaseID: "case", Version: 1, DefinitionHash: definition.DefinitionHash}}, {Kind: "input", ID: foreign.InputID, Workspace: "w", Value: foreign}}, "fixture", "native-report", nil); err != nil {
 		t.Fatal(err)
 	}
-	o := New(db, a, auth, ev, net, sup, priv)
+	o := New(db, a, auth, ev, net, sup)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		principal, err := auth.Authenticate(request.Context(), request.Header.Get("Authorization"))
 		if err != nil {
@@ -189,7 +183,7 @@ func nativeReportRun(t *testing.T, unknownReset bool) (*Orchestrator, *nativeRep
 	}))
 	t.Cleanup(server.Close)
 	sup.Socket = server.URL
-	run, err := o.Start(ctx, "w", definition.DefinitionHash, []string{"fake-device"}, "regression", false, false)
+	run, err := o.Start(ctx, "w", definition.DefinitionHash, []string{"fake-device"}, "regression", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +266,7 @@ func TestRunReportFreezesInstallResetAndRetryProvenance(t *testing.T) {
 	if len(commands) != 3 || commands[0].Operation != "install" || commands[1].Operation != "reset" || commands[2].Operation != "reset" {
 		t.Fatal("unexpected native request replay", commands)
 	}
-	archive, err := o.Evidence.ExportDownload(ctx, "w", run.RunID, "isolated-human", "share", report, "")
+	archive, err := o.Evidence.ExportDownload(ctx, "w", run.RunID, "isolated-human", report)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,13 +278,13 @@ func TestRunReportFreezesInstallResetAndRetryProvenance(t *testing.T) {
 		}
 		data, err := base64.StdEncoding.DecodeString(chunk.Base64)
 		releaseRead()
-		if err != nil || len(data) == 0 || privacy.Hash(data) != chunk.Sha256 {
+		if err != nil || len(data) == 0 || digest.Hash(data) != chunk.Sha256 {
 			t.Fatal("invalid report archive chunk", err)
 		}
 		archiveBody.Write(data)
 		offset += int64(len(data))
 	}
-	if privacy.Hash(archiveBody.Bytes()) != archive.Sha256 {
+	if digest.Hash(archiveBody.Bytes()) != archive.Sha256 {
 		t.Fatal("report archive hash differs")
 	}
 	z, err := zip.NewReader(bytes.NewReader(archiveBody.Bytes()), int64(archiveBody.Len()))
@@ -317,7 +311,7 @@ func TestRunReportFreezesInstallResetAndRetryProvenance(t *testing.T) {
 			t.Fatal(err)
 		}
 		payload, err := base64.StdEncoding.DecodeString(exported["sealedPayloadBase64"].(string))
-		if err != nil || privacy.Hash(payload) != exported["manifestHash"] || len(exported["nativeInputs"].([]any)) != 3 || len(exported["retryLinks"].([]any)) != 1 {
+		if err != nil || digest.Hash(payload) != exported["manifestHash"] || len(exported["nativeInputs"].([]any)) != 3 || len(exported["retryLinks"].([]any)) != 1 {
 			t.Fatal("export lost native provenance or matching manifest", exported, err)
 		}
 		found = true

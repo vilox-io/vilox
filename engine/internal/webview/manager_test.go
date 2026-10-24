@@ -4,7 +4,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
@@ -51,7 +50,7 @@ func (p *protocolDouble) Call(_ context.Context, method string, params map[strin
 	if function == inspectFunction {
 		return json.RawMessage(`{"result":{"objectId":"capture-object"}}`), nil
 	}
-	return json.RawMessage(`{"result":{"value":{"complete":true,"total":1,"elements":[{"nodeId":"","tag":"INPUT","id":"name","text":"","textComplete":true,"value":"Vilox","valueAvailable":true,"sensitive":false,"enabled":true,"visible":true,"editable":true,"focused":true,"bounds":{"x":2,"y":3,"width":100,"height":40}}]}}}`), nil
+	return json.RawMessage(`{"result":{"value":{"complete":true,"total":1,"elements":[{"nodeId":"","tag":"INPUT","id":"name","text":"","textComplete":true,"value":"Vilox","valueAvailable":true,"enabled":true,"visible":true,"editable":true,"focused":true,"bounds":{"x":2,"y":3,"width":100,"height":40}}]}}}`), nil
 }
 func (p *protocolDouble) Close() error {
 	p.mu.Lock()
@@ -79,8 +78,19 @@ func (b *browserDouble) Verify(context.Context) (Owner, error) {
 	}
 	return b.owner, nil
 }
-func (b *browserDouble) Targets(context.Context) ([]Target, error) {
-	return []Target{{TargetID: "page", App: b.owner.App, URL: "https://fixture.invalid/", Title: "fixture"}}, nil
+func (b *browserDouble) Targets(ctx context.Context) (Inventory, error) {
+	before, err := b.Verify(ctx)
+	if err != nil {
+		return Inventory{}, err
+	}
+	after, err := b.Verify(ctx)
+	if err != nil {
+		return Inventory{}, err
+	}
+	if before != after {
+		return Inventory{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
+	}
+	return Inventory{Owner: after, Targets: []Target{{TargetID: "page", App: b.owner.App, URL: "https://fixture.invalid/", Title: "fixture"}}}, nil
 }
 func (b *browserDouble) Attach(context.Context, string) (Page, error) {
 	if b.attachPage != nil {
@@ -113,15 +123,14 @@ func managerFixture(t *testing.T) (*Manager, *store.Store, Scope, contracts.Devi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(db, priv)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	scope := Scope{WorkspaceID: "w", HoldID: "h", OwnerID: "owner", OwnerScope: "manual", App: "dev.vilox.demo"}
 	d := contracts.Device{DeviceID: "device", Platform: "android", HoldID: "h", Epoch: "1", ProviderInstance: "native"}
 	obs := contracts.Observation{ObsID: "obs", DeviceID: d.DeviceID, AppContext: scope.App, Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, AfterSettled: true, InputStateHash: "initial"}
-	for _, doc := range []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": scope.App}, Policy: map[string]any{"secretRefs": []string{}}, Privacy: map[string]any{}}}, {Kind: "hold", ID: "h", Workspace: "w", Value: contracts.Hold{HoldID: "h", DeviceID: d.DeviceID, OwnerID: "owner", State: "active"}}, {Kind: "device", ID: d.DeviceID, Value: d}} {
+	for _, doc := range []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: contracts.Workspace{WorkspaceID: "w", Apps: map[string]string{"android": scope.App}, Policy: map[string]any{"secretRefs": []string{}}, Evidence: map[string]any{}}}, {Kind: "hold", ID: "h", Workspace: "w", Value: contracts.Hold{HoldID: "h", DeviceID: d.DeviceID, OwnerID: "owner", State: "active"}}, {Kind: "device", ID: d.DeviceID, Value: d}} {
 		if err := db.Put(ctx, doc.Kind, doc.ID, doc.Workspace, doc.Value); err != nil {
 			t.Fatal(err)
 		}
@@ -148,7 +157,7 @@ func admittedWebCommand(t *testing.T, db *store.Store, s Scope, d contracts.Devi
 	ctx := context.Background()
 	id := store.ID("input")
 	d.ActiveInputID = id
-	command := contracts.NativeCommand{InputID: id, PayloadHash: "payload", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, Operation: "web.click", Observation: obs, Params: map[string]any{"app": s.App, "contextId": inspection.Binding.ContextID, "captureId": inspection.CaptureID, "selector": Selector{Steps: []SelectorStep{{Kind: "testId", Value: "web-name"}}}}}
+	command := contracts.NativeCommand{InputID: id, PayloadHash: "payload", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, Operation: "web.click", Params: map[string]any{"app": s.App, "contextId": inspection.Binding.ContextID, "captureId": inspection.CaptureID, "selector": Selector{Steps: []SelectorStep{{Kind: "testId", Value: "web-name"}}}}}
 	input := contracts.NativeInput{InputID: id, PayloadHash: command.PayloadHash, OwnerID: s.OwnerID, AttemptID: s.AttemptID, DeviceID: d.DeviceID, Operation: command.Operation, CertaintyMode: "verified_tool_receipt", StudioState: "dispatching", Settlement: "unknown_maybe_dispatched"}
 	if err := db.Put(ctx, "device", d.DeviceID, "", d); err != nil {
 		t.Fatal(err)
@@ -175,12 +184,12 @@ func TestManagerRequiresAuthorityAdmissionAndRecordsRealDOMEvidence(t *testing.T
 	}
 	_, command := admittedWebCommand(t, db, scope, d, obs, inspection)
 	// A direct call with the unadmitted Device snapshot has no ActiveInputID.
-	receipt, err := m.Execute(context.Background(), d, command)
+	receipt, err := m.Execute(context.Background(), d, command, obs)
 	if err != nil || receipt.Outcome != "rejected_before_effect" || browser.page.mutations != 0 {
 		t.Fatal(receipt, err)
 	}
 	d.ActiveInputID = command.InputID
-	receipt, err = m.Execute(context.Background(), d, command)
+	receipt, err = m.Execute(context.Background(), d, command, obs)
 	if err != nil || receipt.Outcome != "native_settled_ok" || receipt.Source != "verified_tool_receipt" || receipt.JournalInstanceID != "" || receipt.Seq != "" || browser.page.mutations != 1 {
 		t.Fatal(receipt, err)
 	}
@@ -212,7 +221,7 @@ func TestUnknownDOMToolResultCannotBecomeDeviceJournalSettlement(t *testing.T) {
 	_, inspection := bindAndInspect(t, m, scope, d, obs)
 	d, command := admittedWebCommand(t, db, scope, d, obs, inspection)
 	browser.page.unknown = true
-	receipt, err := m.Execute(context.Background(), d, command)
+	receipt, err := m.Execute(context.Background(), d, command, obs)
 	if err == nil || !WasSent(err) || receipt.Outcome != "" || receipt.JournalInstanceID != "" || receipt.Seq != "" || browser.page.mutations != 1 {
 		t.Fatal(receipt, err)
 	}

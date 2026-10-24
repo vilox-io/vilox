@@ -249,6 +249,129 @@
       ],
       "toolErrors": 0,
       "reportSHA256": "2558cbec97313ebc5a6104627ce96bc205a3b048489419a795f1087a1886731c"
+    },
+    {
+      "round": 6,
+      "role": "reviewer",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "status": "failed",
+      "reviewVerdict": null,
+      "durationSeconds": 35.31,
+      "toolCalls": 8,
+      "readPaths": [
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/candidate-doc-final-hashes.json",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/candidate-doc-v2-hashes.json",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/round5-report.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/FINAL-VILOX-ARCHITECTURE.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/research/ARCHITECTURE-REVIEW-20261022.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/research/ARCHITECTURE-REVIEW-20261022.sources.json"
+      ],
+      "toolErrors": 0,
+      "reason": "missing_or_ambiguous_review_verdict",
+      "resultSHA256": "af9e907aac5a018aee5f978b2258fc5a5836cb7698c53a36c258eec05bfb5736",
+      "note": "Verdict protocol failed; no accepted review or pass is inferred."
+    },
+    {
+      "round": 7,
+      "role": "reviewer",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "status": "completed_pending_review",
+      "reviewVerdict": "pass",
+      "durationSeconds": 25.0,
+      "toolCalls": 9,
+      "readPaths": [
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/candidate-doc-final-hashes.json",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/candidate-doc-v2-hashes.json",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/round5-report.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/round6/result.json",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/FINAL-VILOX-ARCHITECTURE.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/research/ARCHITECTURE-REVIEW-20261022.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/research/ARCHITECTURE-REVIEW-20261022.sources.json"
+      ],
+      "toolErrors": 0,
+      "reportSHA256": "c3dfd630fb8ade7e57d0b839de8eae1f98359f4f8749b250aabe2745ae9aa1d6"
+    },
+    {
+      "round": 8,
+      "role": "planner",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "status": "completed_pending_review",
+      "durationSeconds": 468.08,
+      "toolCalls": 28,
+      "readPaths": [
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/user-requirements.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/FINAL-VILOX-ARCHITECTURE.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/EXECUTION-CONTRACTS.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/research/ARCHITECTURE-REVIEW-20261022.md",
+        "desktop/src/App.tsx",
+        "engine/cmd/viloxd/main.go",
+        "contracts/schema.json",
+        "engine/cmd/vilox/main.go"
+      ],
+      "toolErrors": 0,
+      "reportSHA256": "49a70ec290ad01c57e71f0ffe5405bab531d7b4debe195127325a809b4a01d90"
+    },
+    {
+      "round": 9,
+      "role": "planner",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "status": "completed_pending_review",
+      "durationSeconds": 99.54,
+      "toolCalls": 5,
+      "readPaths": [
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/round8-report.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/parent-product-gaps-before-round8.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/architecture-dialog-20261022/product-implementation-draft.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/engine/internal/netplane/attempt_endpoint.go",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/engine/internal/orchestrator/network_endpoint.go"
+      ],
+      "toolErrors": 0,
+      "reportSHA256": "68063281e2636473571e78d44d0b9c45cc1de2b0e5c364cf553a9a957faf461e"
+    },
+    {
+      "round": 10,
+      "role": "reviewer",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "status": "completed_pending_review",
+      "reviewVerdict": "changes_requested",
+      "durationSeconds": 217.92,
+      "toolCalls": 13,
+      "readPaths": [
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/CAPABILITY-MAPPING.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/EXECUTION-CONTRACTS.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/FINAL-VILOX-ARCHITECTURE.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/PRODUCT-AND-IMPLEMENTATION.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/research/ARCHITECTURE-REVIEW-20261022.md",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/research/ARCHITECTURE-REVIEW-20261022.sources.json",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/engine/internal/netplane/attempt_endpoint.go",
+        "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/engine/internal/orchestrator/network_endpoint.go"
+      ],
+      "toolErrors": 0,
+      "reportSHA256": "f4da6ed14c9723ee5251a0f591b41bb0a524295fe8985e756997ed3c73ef0deb",
+      "scope": "Static candidate review; shared-scope closure and cancellation boundary require correction. Final repaired candidate reviewed separately."
     }
-  ]
+  ],
+  "continuation": {
+    "baselineHead": "865edb7868df7c0dbb2a5597dada148e4cc8b23b",
+    "initialWorkingTreeClean": true,
+    "scope": "Product/implementation design only; current source selected paths, no new upstream full audit or product runtime validation.",
+    "sourceSnapshotSHA256": {
+      "desktop/src/App.tsx": "02432ba070be74bf2abe5e04dfb1c35d779307b1d05142115b2c1d681be801e1",
+      "desktop/src/features/Forms.tsx": "e4994a38302eba187ddfee256cb7222210871da583723547fd0e34ad2976f91c",
+      "engine/internal/netplane/attempt_endpoint.go": "51d8916f7c595b36e5362ff11ef4799bd3cdb5cef765404548b73d1898f42542",
+      "engine/internal/orchestrator/network_endpoint.go": "89771ab2c10cc659de560d2b51380faae649a6a2e6146a9879a73f570813c5f3",
+      "engine/internal/orchestrator/run_plan.go": "30b74603cf7425075bf2bd7b1adb1a956a1a7c4324c04ef1573283ed35ed9a84",
+      "engine/internal/netplane/review.go": "2450eefae18fc28f8fc48730205691894a559ba4f0d7a8669f0110aab27e88b7",
+      "engine/cmd/vilox/main.go": "6de16d7b9f3c61106dba9f5cea8d9924a96544a0b7bb730f22674e4f0684ea26",
+      "engine/cmd/viloxd/main.go": "fc9a1252023e14ebddeeae5df68be4b4b56c5be4ef319dc59f41fe33a92e2a5c",
+      "contracts/schema.json": "cfffe7153e922e64355fa80190e756a9f8322ffbe9918cf0e7bb1bd3c844967d",
+      "worker/src/index.ts": "687fb3a9324322705cbc27bcc28af98f1a1164ee7a563ff932af0b28f53a9d0e"
+    },
+    "snapshotNote": "Selected current files at baseline865edb7; selected reads and hashes are not whole-file or whole-repository audits. Original top-level snapshot remains the earlier baseline."
+  }
 }

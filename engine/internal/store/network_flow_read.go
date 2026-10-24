@@ -59,7 +59,7 @@ func (s *Store) ReadNetworkFlow(ctx context.Context, workspace, flowID, snapshot
 	source := "SELECT revision,body AS payload,0 AS base_offset,length(body) AS source_total,1 AS member_count FROM docs WHERE kind='flow' AND workspace=? AND id=?"
 	args := []any{workspace, flowID}
 	if snapshotID != "" {
-		source = "SELECT d.revision,CAST(j.value AS BLOB) AS payload,instr(CAST(d.body AS BLOB),CAST(j.value AS BLOB))-1 AS base_offset,length(d.body) AS source_total,(SELECT COUNT(*) FROM json_each(d.body,'$.flows') m WHERE json_extract(m.value,'$.flowId')=?) AS member_count FROM docs d,json_each(d.body,'$.flows') j WHERE d.kind='manual_network_snapshot' AND d.workspace=? AND d.id=? AND json_extract(j.value,'$.flowId')=? AND json_extract(j.value,'$.sessionId')=json_extract(d.body,'$.sessionId') AND json_extract(j.value,'$.bindingId')=json_extract(d.body,'$.bindingId') AND json_extract(j.value,'$.deviceId')=json_extract(d.body,'$.deviceId')"
+		source = "SELECT d.revision,CAST(j.value AS BLOB) AS payload,instr(CAST(d.body AS BLOB),CAST(j.value AS BLOB))-1 AS base_offset,length(d.body) AS source_total,(SELECT COUNT(*) FROM json_each(d.body,'$.flows') m WHERE json_extract(m.value,'$.flowId')=?) AS member_count FROM docs d,json_each(d.body,'$.flows') j WHERE d.kind='manual_network_snapshot' AND d.workspace=? AND d.id=? AND json_extract(j.value,'$.flowId')=? AND json_extract(j.value,'$.sessionId')=json_extract(d.body,'$.sessionId') AND json_extract(j.value,'$.bindingId')=json_extract(d.body,'$.bindingId') AND json_extract(j.value,'$.deviceId') IS json_extract(d.body,'$.deviceId')"
 		args = []any{flowID, workspace, snapshotID, flowID}
 	}
 	chunk := "NULL"
@@ -94,7 +94,7 @@ func (s *Store) ReadNetworkFlow(ctx context.Context, workspace, flowID, snapshot
 	if err = json.Unmarshal(refs, &result.StreamEvidenceRefs); err != nil {
 		return result, err
 	}
-	if result.Summary.FlowID != flowID || result.Summary.SessionID == "" || result.Summary.BindingID == "" || result.Summary.DeviceID == "" || result.Summary.Generation == "" || len(result.StreamEvidenceRefs) > contracts.MaxNetworkStreamChunks {
+	if result.Summary.FlowID != flowID || result.Summary.SessionID == "" || result.Summary.BindingID == "" || result.Summary.Generation == "" || len(result.StreamEvidenceRefs) > contracts.MaxNetworkStreamChunks {
 		return result, errors.New("NETWORK_FLOW_LINEAGE_INVALID")
 	}
 	if payload && len(result.Bytes) != int(min(int64(contracts.NetworkMetadataChunkBytes), result.Total-offset)) {

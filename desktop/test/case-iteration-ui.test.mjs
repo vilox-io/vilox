@@ -93,24 +93,24 @@ test("trial CAS conflict stays explicit without automatically re-saving or retry
  try{await select(ui);ui.button("在设备上试跑草稿").props.onClick();await ui.settle();await confirm(ui);assert.deepEqual(ui.requests.map(item=>item[0]),["case.save","case.tryDraft"]);assert.match(ui.errors[0].message,/REVISION_CONFLICT/);assert.ok(reviewForm(ui));}finally{ui.close();}
 });
 test("exploration opens exact ID among equal titles without saving",async()=>{
- const ui=harness(async()=>{await tick();return{drafts:[{...ui.draft,caseId:"device-a-draft",title:"Shared title",revision:1},{...ui.draft,caseId:"device-b-draft",title:"Shared title",source:"case: B exact",revision:1}]};},{}, {openRequest:{workspaceId:"w",caseId:"device-b-draft",revision:1,request:1}});
- try{await ui.settle();assert.equal(input(ui,"Flow 源码").props.value,"case: B exact");assert.equal(difference(ui).draft.caseId,"device-b-draft");assert.deepEqual(ui.requests.map(item=>item[0]),["case.list"]);}finally{ui.close();}
+ const ui=harness(async()=>{await tick();return{...ui.draft,caseId:"device-b-draft",title:"Shared title",source:"case: B exact",revision:1};},{}, {openRequest:{workspaceId:"w",caseId:"device-b-draft",revision:1,request:1}});
+ try{await ui.settle();assert.equal(input(ui,"Flow 源码").props.value,"case: B exact");assert.equal(difference(ui).draft.caseId,"device-b-draft");assert.deepEqual(ui.requests.map(item=>item[0]),["case.get"]);}finally{ui.close();}
 });
 test("changed exploration revision requires explicit opening of current version and re-read",async()=>{
- const ui=harness(async()=>{await tick();return{drafts:[{...ui.draft,revision:3,source:"case: latest r3"}]};},{}, {openRequest:{workspaceId:"w",caseId:"search",revision:1,request:1}});
- try{await ui.settle();assert.equal(difference(ui).draft,undefined);assert.ok(ui.button("明确打开当前 r"));assert.equal(input(ui,"Flow 源码").props.value.includes("latest"),false);ui.button("明确打开当前 r").props.onClick();await ui.settle();assert.equal(difference(ui).draft.revision,3);assert.equal(input(ui,"Flow 源码").props.value,"case: latest r3");assert.deepEqual(ui.requests.map(item=>item[0]),["case.list","case.list"]);}finally{ui.close();}
+ const ui=harness(async()=>{await tick();return{...ui.draft,revision:3,source:"case: latest r3"};},{}, {openRequest:{workspaceId:"w",caseId:"search",revision:1,request:1}});
+ try{await ui.settle();assert.equal(difference(ui).draft,undefined);assert.ok(ui.button("明确打开当前 r"));assert.equal(input(ui,"Flow 源码").props.value.includes("latest"),false);ui.button("明确打开当前 r").props.onClick();await ui.settle();assert.equal(difference(ui).draft.revision,3);assert.equal(input(ui,"Flow 源码").props.value,"case: latest r3");assert.deepEqual(ui.requests.map(item=>item[0]),["case.get","case.get"]);}finally{ui.close();}
 });
 for(const condition of ["missing","offline","wrong-workspace"]){test(`exploration ${condition} never selects a different or cached draft`,async()=>{
- const ui=harness(async()=>({drafts:[]}),{}, {online:condition!=="offline",openRequest:{workspaceId:condition==="wrong-workspace"?"other":"w",caseId:"search",revision:1,request:1}});
+ const ui=harness(async()=>{throw Object.assign(new Error("missing"),{code:"NOT_FOUND"});},{}, {online:condition!=="offline",openRequest:{workspaceId:condition==="wrong-workspace"?"other":"w",caseId:"search",revision:1,request:1}});
  try{await ui.settle();assert.equal(difference(ui).draft,undefined);assert.equal(ui.requests.length,condition==="missing"?1:0);}finally{ui.close();}
 });}
 test("workspace changes and local typing discard a late source draft read",async()=>{
  for(const change of ["workspace","typing"]){const waiting=deferred(),ui=harness(async()=>waiting.promise,{}, {openRequest:{workspaceId:"w",caseId:"search",revision:4,request:1}});
-  try{await tick();ui.render();if(change==="workspace"){ui.props.workspace="other";ui.props.openRequest=undefined;}else input(ui,"Flow 源码").props.onChange({target:{value:"case: keep typing"}});ui.render();waiting.resolve({drafts:[ui.draft]});await ui.settle();assert.equal(difference(ui).draft,undefined);if(change==="typing")assert.equal(input(ui,"Flow 源码").props.value,"case: keep typing");}finally{ui.close();}
+  try{await tick();ui.render();if(change==="workspace"){ui.props.workspace="other";ui.props.openRequest=undefined;}else input(ui,"Flow 源码").props.onChange({target:{value:"case: keep typing"}});ui.render();waiting.resolve(ui.draft);await ui.settle();assert.equal(difference(ui).draft,undefined);if(change==="typing")assert.equal(input(ui,"Flow 源码").props.value,"case: keep typing");}finally{ui.close();}
  }
 });
 test("verification snapshot loading checks latest revision instead of exposing old content as current",async()=>{
- const ui=harness(async()=>({drafts:[{...ui.draft,revision:6,source:"case: Current six"}]}));
+ const ui=harness(async()=>({...ui.draft,revision:6,source:"case: Current six"}));
  try{await select(ui);ui.verification().props.loadDraft({...ui.draft,revision:3,source:"case: Old three"});await ui.settle();assert.equal(input(ui,"Flow 源码").props.value,ui.draft.source);assert.ok(ui.button("明确打开当前 r"));assert.equal(difference(ui).draft.revision,4);ui.button("明确打开当前 r").props.onClick();await ui.settle();assert.equal(difference(ui).draft.revision,6);}finally{ui.close();}
 });
 
@@ -156,9 +156,12 @@ test("selected exploration Attempt sends its exact distinct draft reference thro
  }finally{ui.close();}
 });
 
-test("reference reader rejects foreign or duplicate draft identities rather than guessing",async()=>{
- for(const drafts of [[{caseId:"target",workspaceId:"other",revision:1}],[{caseId:"target",workspaceId:"w",revision:1},{caseId:"target",workspaceId:"w",revision:2}]])
-  await assert.rejects(readDraftReference("w",{caseId:"target",revision:1},async()=>({drafts})),/身份/);
+test("reference reader requires the exact workspace, ID and current revision",async()=>{
+ for(const draft of [{caseId:"target",workspaceId:"other",revision:1},{caseId:"other",workspaceId:"w",revision:1},{caseId:"target",workspaceId:"w",revision:0},{}])
+  await assert.rejects(readDraftReference("w",{caseId:"target",revision:1},async()=>draft),/身份/);
+ let calls=0;
+ const draft=await readDraftReference("w",{caseId:"target",revision:1},async(method,workspace,params)=>{calls++;assert.equal(method,"case.get");assert.equal(workspace,"w");assert.deepEqual(params,{caseId:"target"});return{caseId:"target",workspaceId:"w",revision:9};});
+ assert.equal(draft.revision,9);assert.equal(calls,1);
 });
 
 for(const field of ["inputs","mock","title"]){test(`a late save cannot overwrite later ${field} edits`,async()=>{

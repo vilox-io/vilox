@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"errors"
+	"log/slog"
 	"sync"
 )
 
@@ -114,6 +115,7 @@ func (e *RunDeviceReconcileError) Unwrap() error { return e.Cause }
 // final cleanup, and issue only the fence needed for this recovery.
 func (o *Orchestrator) ReconcileRunDevice(ctx context.Context, workspace string, expected contracts.Device, hold contracts.Hold) error {
 	failure := func(stage RunDeviceReconcileStage, err error) error {
+		slog.Warn("run device reconciliation failed", "deviceId", expected.DeviceID, "stage", stage, "error", err)
 		return &RunDeviceReconcileError{Stage: stage, Cause: err}
 	}
 	if hold.OwnerKind != "run" || hold.WorkspaceID != workspace || hold.OwnerID == "" || hold.DeviceID != expected.DeviceID || hold.HoldID == "" || hold.HoldID != expected.HoldID {
@@ -148,8 +150,19 @@ func (o *Orchestrator) ReconcileRunDevice(ctx context.Context, workspace string,
 	if expected, err = o.Authority.Stop(ctx, workspace, expected); err != nil {
 		return failure(RunDeviceStop, err)
 	}
-	if err = o.Authority.Reconcile(ctx, workspace, expected); err != nil {
+	run, err := o.Status(ctx, workspace, hold.OwnerID)
+	if err != nil {
 		return failure(RunDeviceJournal, err)
+	}
+	if resource := o.finalizeRunDevice(ctx, run, hold.DeviceID, currentHold); resource != nil {
+		return failure(RunDeviceJournal, errors.New(resource.Reason))
+	}
+	currentHold, err = o.Authority.Hold(ctx, hold.HoldID, workspace)
+	if err != nil {
+		return failure(RunDeviceJournal, err)
+	}
+	if currentHold.State != "released" {
+		return failure(RunDeviceJournal, errors.New("CRITICAL_RESOURCE_UNRESOLVED"))
 	}
 	return nil
 }

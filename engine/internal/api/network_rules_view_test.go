@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-func TestReadOnlyStatusAndSnapshotOmitRawMockRulesWithoutChangingExecution(t *testing.T) {
+func TestReadOnlyStatusAndSnapshotPreserveOriginalMockRulesWithoutChangingExecution(t *testing.T) {
 	s, _ := testAPI(t)
 	ctx := context.Background()
-	workspace := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Privacy: map[string]any{}}
+	workspace := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Evidence: map[string]any{}}
 	if err := s.Store.Put(ctx, "workspace", "w", "w", workspace); err != nil {
 		t.Fatal(err)
 	}
@@ -22,10 +22,10 @@ func TestReadOnlyStatusAndSnapshotOmitRawMockRulesWithoutChangingExecution(t *te
 	if err := s.Store.Put(ctx, "network_session", session.SessionID, "w", session); err != nil {
 		t.Fatal(err)
 	}
-	s.Net = netplane.New(s.Store, nil, s.Privacy)
+	s.Net = netplane.New(s.Store, nil)
 	for _, principal := range []authz.Principal{
 		{ID: "ai", Kind: "mcp", Scopes: []string{"view"}, Workspaces: []string{"w"}},
-		{ID: "author", Kind: "wright", Scopes: []string{"view"}, Workspaces: []string{"w"}},
+		{ID: "author", Kind: "program", Scopes: []string{"view"}, Workspaces: []string{"w"}},
 	} {
 		for _, method := range []string{"network.status", "studio.snapshot"} {
 			value, err := s.dispatch(ctx, principal, contracts.APIRequest{WorkspaceID: "w", Method: method, Params: map[string]any{}})
@@ -33,12 +33,12 @@ func TestReadOnlyStatusAndSnapshotOmitRawMockRulesWithoutChangingExecution(t *te
 				t.Fatal(err)
 			}
 			raw, _ := json.Marshal(value)
-			if bytes.Contains(raw, []byte(secret)) || bytes.Contains(raw, []byte("raw-base64-body")) || !bytes.Contains(raw, []byte(`"rulesOmitted":true`)) {
-				t.Fatal("raw rule entered a read-only response", method, string(raw))
+			if !bytes.Contains(raw, []byte(secret)) || !bytes.Contains(raw, []byte("raw-base64-body")) || bytes.Contains(raw, []byte(`"rulesOmitted":true`)) {
+				t.Fatal("original rule was changed in a read-only response", method, string(raw))
 			}
 		}
 	}
-	human := authz.Principal{ID: "desktop", Kind: "desktop", Scopes: []string{"view", "evidence.raw"}, Workspaces: []string{"w"}}
+	human := authz.Principal{ID: "desktop", Kind: "desktop", Scopes: []string{"view"}, Workspaces: []string{"w"}}
 	value, err := s.dispatch(ctx, human, contracts.APIRequest{WorkspaceID: "w", Method: "network.status", Params: map[string]any{}})
 	if err != nil {
 		t.Fatal(err)

@@ -47,7 +47,6 @@ export interface Report {
   sealedAt: string;
   manifestHash: string;
   sealedPayloadBase64: string;
-  notice: string;
 }
 function bytes(base64: string) {
   return Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
@@ -171,7 +170,7 @@ export interface EvidenceValue {
   item: EvidenceItem;
   base64: string;
 }
-// This error is only produced after the evidence policy and digest checks.
+// This error is only produced after the evidence availability and digest checks.
 export class EvidenceCacheWriteError extends Error {
   readonly evidence: EvidenceValue;
   constructor(evidence: EvidenceValue, cause: unknown) {
@@ -182,12 +181,9 @@ export class EvidenceCacheWriteError extends Error {
 }
 export async function cacheEvidence(value: EvidenceValue) {
   if (
-    value.item.sensitive ||
-    value.item.encrypted ||
-    value.item.mask !== "masked" ||
     value.item.availability !== "available"
   )
-    throw new Error("仅保存已脱敏证据");
+    throw new Error("证据不可用");
   if ((await digest(bytes(value.base64))) !== value.item.hash)
     throw new Error("证据校验失败");
   try {
@@ -201,9 +197,6 @@ export async function cachedEvidence(id: string) {
   const v = await get<{ item: EvidenceItem; base64: string }>("evidence", id);
   if (
     !v ||
-    v.item.sensitive ||
-    v.item.encrypted ||
-    v.item.mask !== "masked" ||
     v.item.availability !== "available" ||
     (await digest(bytes(v.base64))) !== v.item.hash
   )

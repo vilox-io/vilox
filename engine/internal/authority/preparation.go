@@ -152,14 +152,22 @@ func (a *Authority) runPreparation(ctx context.Context, id string, p providers.P
 		lock.Lock()
 		revision, loadErr = a.Store.Get(persist, "preparation", record.PreparationID, &record)
 		if loadErr == nil {
-			code := ""
+			var failure *lifecycle.StepFailure
 			if effectErr != nil {
-				code = "PREPARATION_EFFECT_UNCONFIRMED"
+				failure = &lifecycle.StepFailure{Code: "PREPARATION_EFFECT_UNCONFIRMED"}
+				var preparationError *providers.PrepareError
+				if errors.As(effectErr, &preparationError) {
+					failure.Code = preparationError.Code
+				}
 				if readCode := providers.NativeReadFailureCode(effectErr); readCode != "" {
-					code = readCode
+					failure.Code = readCode
+				}
+				var terminal *providers.AppTerminalError
+				if errors.As(effectErr, &terminal) && terminal.Code != "" && terminal.Proof != "" {
+					failure.Code, failure.Proof = terminal.Code, terminal.Proof
 				}
 			}
-			record, loadErr = lifecycle.Receipt(record, index, result.Resources, result.Device, result.Binding, code, store.Now())
+			record, loadErr = lifecycle.Receipt(record, index, result.Resources, result.Device, result.Binding, failure, store.Now())
 		}
 		if loadErr == nil {
 			loadErr = a.commitPreparation(persist, record, revision, nil, "device.preparation_receipt")
@@ -330,9 +338,6 @@ func (a *Authority) closePreparationMode(ctx context.Context, workspace, id, boo
 	if r.WorkspaceID != workspace {
 		return r, errors.New("FORBIDDEN")
 	}
-	if r.State == "resources_closed" {
-		return r, nil
-	}
 	a.mu.Lock()
 	call := a.preparations[id]
 	if call != nil && !call.closing {
@@ -357,8 +362,16 @@ func (a *Authority) closePreparationMode(ctx context.Context, workspace, id, boo
 		return r, err
 	}
 	if r.State == "resources_closed" {
-		lock.Unlock()
-		return r, nil
+		defer lock.Unlock()
+		d, loadErr := a.Device(ctx, r.DeviceID)
+		if loadErr != nil {
+			return r, loadErr
+		}
+		retired, retireErr := a.retirePreparationBinding(ctx, r, d, bootHold != "" || retirement != nil)
+		if retireErr != nil || retired == nil {
+			return r, retireErr
+		}
+		return r, a.commitPreparation(ctx, r, revision, retired, "device.preparation_binding_retired")
 	}
 	d, err := a.Device(ctx, r.DeviceID)
 	if err != nil {
@@ -386,6 +399,14 @@ func (a *Authority) closePreparationMode(ctx context.Context, workspace, id, boo
 	a.mu.Unlock()
 	defer a.finishPreparation(id, call)
 	d.Fenced = true
+	// Retire the published connection before closing any of its producers.
+	// Keep the native identity for closure proofs, but late replies must not
+	// advertise this draining connection as usable again.
+	if d.Readiness == nil {
+		d.Readiness = map[string]contracts.Readiness{}
+	}
+	d.Readiness["program"] = contracts.Readiness{Status: "needs_setup", Basis: "native preparation resources are closing; prepare a new execution connection"}
+	d.Control = contracts.DeviceControl{Status: "unprepared", CheckedAt: store.Now(), Basis: "native preparation connection has been retired"}
 	r.State = "closing"
 	r.UpdatedAt = store.Now()
 	err = a.commitPreparation(ctx, r, revision, &d, "device.preparation_closing")
@@ -505,6 +526,17 @@ func (a *Authority) closePreparationMode(ctx context.Context, workspace, id, boo
 				continue
 			}
 		} else if dispatched {
+			if inspector, ok := adapter.(providers.PreparationInstallationInspector); ok {
+				inspected, inspectErr := inspector.InspectPreparationInstallation(bound, r, resource)
+				if inspectErr != nil {
+					return r, inspectErr
+				}
+				var checkpointErr error
+				r, checkpointErr = a.checkpointPreparationInstallation(bound, r, resource, inspected)
+				if checkpointErr != nil {
+					return r, checkpointErr
+				}
+			}
 			remote := resource.Kind == "android_native_process" || resource.Kind == "harmony_key_probe" || resource.Kind == "harmony_native_process" || resource.Kind == "harmony_uitest_process" || resource.Kind == "harmony_uitest_material"
 			if carrier != nil && remote {
 				closer, ok := adapter.(providers.PreparationCarrierCloser)
@@ -566,7 +598,55 @@ func (a *Authority) closePreparationMode(ctx context.Context, workspace, id, boo
 		event = "device.preparation_host_resources_closed"
 	}
 	r.UpdatedAt = store.Now()
-	return r, a.commitPreparation(ctx, r, revision, nil, event)
+	d, err = a.Device(ctx, r.DeviceID)
+	if err != nil {
+		return r, err
+	}
+	retired, err := a.retirePreparationBinding(ctx, r, d, bootHold != "" || retirement != nil)
+	if err != nil {
+		return r, err
+	}
+	return r, a.commitPreparation(ctx, r, revision, retired, event)
+}
+
+// Called with the device lane held, or during isolated startup recovery.
+// Closing producers does not itself release
+// an input or recovery owner; only an idle, fully closed current publication
+// may become an unprepared device available to independent App management.
+func (a *Authority) retirePreparationBinding(ctx context.Context, r contracts.PreparationRecord, d contracts.Device, recovering bool) (*contracts.Device, error) {
+	if recovering || r.KeepFenced || r.State != "resources_closed" || d.PreparationID != r.PreparationID || d.DeviceID != r.DeviceID {
+		return nil, nil
+	}
+	for _, resource := range r.Resources {
+		if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID || resource.Status != "closed" || resource.ProofRef == "" {
+			return nil, nil
+		}
+	}
+	if !sameNativeBindingIdentity(r.BaseDevice, d) && !sameNativeBindingIdentity(r.CandidateDevice, d) {
+		return nil, nil
+	}
+	if err := a.runtimeNoInputOwner(ctx, d); err != nil {
+		if err.Error() == "RUNTIME_RECOVERY_PREPARATION_DEVICE_BUSY" {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var owner runtimeRecoveryOwner
+	if _, err := a.Store.Get(ctx, "runtime_recovery_owner", d.DeviceID, &owner); err == nil {
+		return nil, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	next := d
+	next.PreparationID, next.ProviderInstance, next.ControllerBinding, next.JournalInstanceID, next.ConnectionGeneration = "", "", "", "", ""
+	next.Fenced = false
+	next.Readiness = make(map[string]contracts.Readiness, len(d.Readiness)+1)
+	for key, value := range d.Readiness {
+		next.Readiness[key] = value
+	}
+	next.Readiness["program"] = contracts.Readiness{Status: "needs_setup", Basis: "native preparation resources are closed; prepare a new execution connection"}
+	next.Control = contracts.DeviceControl{Status: "unprepared", CheckedAt: store.Now(), Basis: "native preparation resources are closed"}
+	return &next, nil
 }
 func (a *Authority) endPreparationExecution(id, device string, call *preparationCall) {
 	persist, cancel := context.WithTimeout(context.Background(), 5*time.Second)

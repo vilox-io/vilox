@@ -44,17 +44,24 @@ int main(void) {
         require([main[@"bounds"] isEqual:@[@1, @2, @31, @14]] && [peer[@"bounds"] isEqual:@[@5, @6, @45, @26]], @"each sample supplies its own geometry");
         require([main[@"childIndices"] isEqual:@[@1]] && [peer[@"childIndices"] isEqual:@[@2]], @"each sample supplies its own captured child edges");
         requireBoolean(main, @"focused", NO); requireBoolean(peer, @"focused", YES);
-        for (NSString *key in @[@"enabled", @"selected", @"clickable", @"visible", @"editable", @"sensitive"]) requireBoolean(main, key, NO);
+        for (NSString *key in @[@"enabled", @"selected", @"clickable", @"visible", @"editable"]) requireBoolean(main, key, NO);
         require(main[@"checked"] == nil && main[@"hint"] == nil && main[@"inputProtection"] == nil, @"serializer does not invent optional facts");
         require([main[@"role"] isEqualToString:@"button"], @"existing role mapping remains present");
         require([before[@"label"] isEqualToString:@"before label"] && before[@"children"] == nil, @"serialization does not mutate frozen source facts");
+
+        NSMutableDictionary *readiness = facts(XCUIElementTypeButton, @"readiness");
+        [readiness removeObjectForKey:@"hittable"]; [readiness removeObjectForKey:@"hitPoint"];
+        NSDictionary *readyNode = ViloxSerializeCaptureNode(readiness, @[], nil);
+        require(readyNode[@"clickable"] == nil && [readyNode[@"unavailableFields"] isEqual:@[@"clickable"]],
+                @"readiness wire omits clickability and explicitly marks its unknown state");
+        requireBoolean(readyNode, @"visible", NO);
 
         NSDictionary *empty = ViloxSerializeCaptureNode(facts(XCUIElementTypeTextField, @"field name"), @[], @"");
         require([empty[@"text"] isEqualToString:@""] && [empty[@"label"] isEqualToString:@"field name"], @"known empty content remains distinct from its label");
         requireBoolean(empty, @"editable", YES); require([empty[@"placeholder"] isEqualToString:@""], @"known empty placeholder stays present");
         NSDictionary *secure = ViloxSerializeCaptureNode(facts(XCUIElementTypeSecureTextField, @"password"), @[], @"private content");
-        require([secure[@"text"] isEqualToString:@""], @"complete secure content never becomes raw public text");
-        requireBoolean(secure, @"sensitive", YES);
+        require([secure[@"text"] isEqualToString:@"private content"], @"complete native secure content remains unmodified");
+        require([secure[@"inputProtection"] isEqualToString:@"protected"], @"native secure input limitation is explicit");
         for (NSString *state in @[@"0", @"1"]) {
             NSMutableDictionary *toggle = facts(XCUIElementTypeSwitch, @"switch name"); toggle[@"value"] = state;
             NSDictionary *node = ViloxSerializeCaptureNode(toggle, @[], nil);

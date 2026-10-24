@@ -56,7 +56,7 @@ func TestSingleEvidenceCommitKeepsAtomicRollbackAndReservation(t *testing.T) {
 					t.Fatal("storage failure did not fence publication", results, commitErr, s.DispatchError())
 				}
 			} else {
-				if commitErr != nil || len(results) != 1 || !errors.Is(results[0], rejection) || s.DispatchError() != nil {
+				if commitErr != nil || len(results) != 1 || !errors.Is(results[0].Err, rejection) || s.DispatchError() != nil {
 					t.Fatal("single job changed expected outcome or poisoned writes", results, commitErr, s.DispatchError())
 				}
 				select {

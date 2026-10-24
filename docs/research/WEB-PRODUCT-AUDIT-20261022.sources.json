@@ -1,0 +1,600 @@
+{
+  "baseline": {
+    "head": "865edb7868df7c0dbb2a5597dada148e4cc8b23b",
+    "branch": "main",
+    "sourceTreeSha256": "4555e6f2d43a6990a0b1fe2dbd6478ee670b95bb216ca3f759e9e7163c11ecd9",
+    "sourceFiles": 1089
+  },
+  "scope": "design/source research/docs only; no product code/build/device/model/performance/runtime/credential/git mutation",
+  "reviewRounds": {
+    "opus-round1": {
+      "model": "claude-opus-5-5",
+      "provider": "b-cc",
+      "thinking": "xhigh",
+      "exit_code": 0,
+      "verdict": "changes_requested",
+      "duration_seconds": 336.56,
+      "toolErrors": 0,
+      "toolCalls": {
+        "read": 27,
+        "ls": 7,
+        "find": 2,
+        "grep": 24
+      },
+      "readScope": [
+        {
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/BACKGROUND.md"
+        },
+        {
+          "path": "snapshot-manifest.json"
+        },
+        {
+          "path": "engine/cmd/viloxd/main.go"
+        },
+        {
+          "path": ".mcp.json"
+        },
+        {
+          "path": "packaging/install-service.py"
+        },
+        {
+          "path": "engine/internal/client/client.go"
+        },
+        {
+          "path": "engine/internal/webui/server.go"
+        },
+        {
+          "limit": 360,
+          "path": "engine/cmd/vilox/main.go"
+        },
+        {
+          "path": "engine/internal/store/lock_unix.go"
+        },
+        {
+          "path": "desktop/src-tauri/src/engine_start.rs"
+        },
+        {
+          "limit": 120,
+          "offset": 40,
+          "path": "engine/internal/api/server.go"
+        },
+        {
+          "limit": 80,
+          "offset": 330,
+          "path": "engine/internal/workersup/supervisor.go"
+        },
+        {
+          "limit": 60,
+          "offset": 97,
+          "path": "docs/FINAL-VILOX-ARCHITECTURE.md"
+        },
+        {
+          "limit": 175,
+          "offset": 194,
+          "path": "docs/FINAL-VILOX-ARCHITECTURE.md"
+        },
+        {
+          "offset": 369,
+          "path": "docs/FINAL-VILOX-ARCHITECTURE.md"
+        },
+        {
+          "limit": 40,
+          "offset": 140,
+          "path": "engine/internal/authz/authz.go"
+        },
+        {
+          "limit": 70,
+          "offset": 180,
+          "path": "engine/internal/netplane/netplane.go"
+        },
+        {
+          "limit": 90,
+          "offset": 40,
+          "path": "engine/internal/netplane/attempt_endpoint.go"
+        },
+        {
+          "limit": 60,
+          "offset": 460,
+          "path": "engine/internal/netplane/proxy.go"
+        },
+        {
+          "path": ".codex-plugin/plugin.json"
+        },
+        {
+          "limit": 60,
+          "offset": 1,
+          "path": "engine/internal/privacy/keychain_darwin.go"
+        },
+        {
+          "limit": 80,
+          "offset": 200,
+          "path": "desktop/src-tauri/src/main.rs"
+        },
+        {
+          "limit": 40,
+          "offset": 190,
+          "path": "engine/internal/store/store.go"
+        },
+        {
+          "path": "worker/package.json"
+        },
+        {
+          "limit": 150,
+          "offset": 450,
+          "path": "engine/internal/orchestrator/orchestrator.go"
+        },
+        {
+          "limit": 60,
+          "offset": 600,
+          "path": "engine/internal/orchestrator/orchestrator.go"
+        },
+        {
+          "limit": 90,
+          "offset": 1,
+          "path": "engine/internal/orchestrator/shutdown.go"
+        }
+      ],
+      "errors": [],
+      "resultSha256": "233e7649b4394c441c2d0a1bc38d6f1c8e79db10eaca9b8b5eb941f2f1c72aa7",
+      "effortSha256": "ffedceaf706418a124222001b2ebad85c6e91d172c6f56a2e656a27a629d5e35",
+      "parentDisposition": "changes_requested"
+    },
+    "opus-round2": {
+      "model": "claude-opus-5-5",
+      "provider": "b-cc",
+      "thinking": "xhigh",
+      "exit_code": 0,
+      "verdict": "changes_requested",
+      "duration_seconds": 448.66,
+      "toolErrors": 1,
+      "toolCalls": {
+        "read": 26,
+        "ls": 1,
+        "grep": 19
+      },
+      "readScope": [
+        {
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/BACKGROUND.md"
+        },
+        {
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/opus-round1/final.md"
+        },
+        {
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/parent-initial-findings.md"
+        },
+        {
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/parent-round1-review.md"
+        },
+        {
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/upstream/sources.json"
+        },
+        {
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/upstream/agent-device/src/daemon.ts"
+        },
+        {
+          "limit": 80,
+          "offset": 80,
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/upstream/agent-device/website/docs/docs/client-api.md"
+        },
+        {
+          "limit": 460,
+          "offset": 95,
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/upstream/agent-device/src/daemon-client/daemon-client-startup.ts"
+        },
+        {
+          "limit": 80,
+          "offset": 224,
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/upstream/mitmproxy/mitmproxy/tools/web/app.py"
+        },
+        {
+          "path": "engine/internal/authority/observe.go"
+        },
+        {
+          "limit": 140,
+          "offset": 130,
+          "path": "engine/internal/authority/authority.go"
+        },
+        {
+          "path": "desktop/src/snapshot-refresh.ts"
+        },
+        {
+          "path": "engine/internal/authz/authz.go"
+        },
+        {
+          "path": "engine/internal/authz/delegate.go"
+        },
+        {
+          "limit": 100,
+          "offset": 100,
+          "path": "engine/internal/api/server.go"
+        },
+        {
+          "limit": 170,
+          "offset": 60,
+          "path": "engine/cmd/viloxd/main.go"
+        },
+        {
+          "limit": 60,
+          "offset": 1,
+          "path": "engine/internal/providers/android/lifecycle.go"
+        },
+        {
+          "limit": 120,
+          "offset": 100,
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/upstream/agent-device/src/daemon-client/daemon-client-ensure.ts"
+        },
+        {
+          "limit": 90,
+          "offset": 30,
+          "path": "engine/internal/netplane/recovery.go"
+        },
+        {
+          "limit": 80,
+          "offset": 1,
+          "path": "engine/internal/netplane/routes.go"
+        },
+        {
+          "limit": 40,
+          "offset": 360,
+          "path": "engine/internal/workersup/supervisor.go"
+        },
+        {
+          "limit": 110,
+          "offset": 190,
+          "path": "engine/internal/providers/transport.go"
+        },
+        {
+          "limit": 60,
+          "offset": 100,
+          "path": "engine/internal/providers/platform.go"
+        },
+        {
+          "limit": 40,
+          "offset": 260,
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/upstream/android-world/android_world/env/interface.py"
+        },
+        {
+          "limit": 30,
+          "offset": 400,
+          "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/upstream/scrcpy/app/src/server.c"
+        },
+        {
+          "path": "engine/internal/authority/monitor.go"
+        }
+      ],
+      "errors": [
+        {
+          "tool": "grep",
+          "result": {
+            "content": [
+              {
+                "type": "text",
+                "text": "Path not found: /Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/web-product-audit-20261022/source-v1/engine/internal/api/authz.go"
+              }
+            ],
+            "details": {}
+          }
+        }
+      ],
+      "resultSha256": "43f50ff140fabf4546205b06f95cb2bff6cbb37bb78d2d11a6aa80e8fd51ddaf",
+      "effortSha256": "ffedceaf706418a124222001b2ebad85c6e91d172c6f56a2e656a27a629d5e35",
+      "parentDisposition": "changes_requested"
+    },
+    "opus-round3": {
+      "model": "claude-opus-5-5",
+      "provider": "b-cc",
+      "thinking": "xhigh",
+      "verdict": "changes_requested",
+      "exit_code": 0,
+      "toolErrors": 0,
+      "duration_seconds": 281.11,
+      "toolCalls": {
+        "read": 21,
+        "find": 2,
+        "ls": 1,
+        "grep": 9
+      },
+      "readScope": [
+        {
+          "path": "snapshot-manifest.json"
+        },
+        {
+          "path": "../BACKGROUND.md"
+        },
+        {
+          "path": "docs/FINAL-VILOX-ARCHITECTURE.md"
+        },
+        {
+          "offset": 306,
+          "path": "docs/FINAL-VILOX-ARCHITECTURE.md"
+        },
+        {
+          "path": "docs/PRODUCT-AND-IMPLEMENTATION.md"
+        },
+        {
+          "path": "docs/EXECUTION-CONTRACTS.md"
+        },
+        {
+          "path": "docs/CLI-REFERENCE.md"
+        },
+        {
+          "path": "docs/CAPABILITY-MAPPING.md"
+        },
+        {
+          "path": "../parent-round2-review.md"
+        },
+        {
+          "path": "../opus-round2/final.md"
+        },
+        {
+          "path": "../parent-round1-review.md"
+        },
+        {
+          "path": "docs/research/WEB-PRODUCT-AUDIT-20261022.md"
+        },
+        {
+          "limit": 120,
+          "path": "../opus-round1/final.md"
+        },
+        {
+          "offset": 121,
+          "path": "../opus-round1/final.md"
+        },
+        {
+          "limit": 80,
+          "path": "docs/research/README.md"
+        },
+        {
+          "path": "docs/research/WEB-PRODUCT-AUDIT-20261022.sources.json"
+        },
+        {
+          "path": "README.md"
+        },
+        {
+          "path": "engine/internal/authority/monitor.go"
+        },
+        {
+          "path": "engine/internal/authz/delegate.go"
+        },
+        {
+          "path": "engine/internal/netplane/routes.go"
+        },
+        {
+          "limit": 40,
+          "path": "engine/internal/client/client.go"
+        }
+      ],
+      "resultSha256": "52da87a847726ca4556f20a4d442e643b4cb0df0578cd2bb0a38d06775fc5c3b",
+      "effortSha256": "aa78a87437ebd9ecc40eabe0c9b52ac63d74c560fb6432ec88fd9f283e0df0eb",
+      "parentDisposition": "changes_requested",
+      "snapshotTreeSha256": "441300ed03083f361b489b76ffa9c4f834b043b00bb1a23f66b52f191dcae736",
+      "parentCorrections": [
+        "missing intent row alone is not never-dispatched proof",
+        "new installation flow received while immutable R3 ran; reviewed separately"
+      ]
+    }
+  },
+  "upstream": {
+    "verifiedUTC": "2026-10-22T10:55:25.081120+00:00",
+    "method": "GitHub default HEAD then immutable raw file fetch; scope limited to listed files",
+    "heads": [
+      {
+        "name": "agent-device",
+        "repo": "callstack/agent-device",
+        "commit": "4d5c38498c39439de69108d6df8383fcd655d0a0"
+      },
+      {
+        "name": "mobile-mcp",
+        "repo": "mobile-next/mobile-mcp",
+        "commit": "c659f8ee34873a832adea7daca9c69172d887e70"
+      },
+      {
+        "name": "mitmproxy",
+        "repo": "mitmproxy/mitmproxy",
+        "commit": "121030332aec790983bb8f3265cbfd32e6d7ba3f"
+      },
+      {
+        "name": "goproxy",
+        "repo": "elazarl/goproxy",
+        "commit": "a05e9220be0b6fd84566bf0d5f5880be94f3db36"
+      },
+      {
+        "name": "scrcpy",
+        "repo": "Genymobile/scrcpy",
+        "commit": "a60891aea193d92e7e5c3942700eca63f9d19a5f"
+      },
+      {
+        "name": "android-world",
+        "repo": "google-research/android_world",
+        "commit": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f"
+      }
+    ],
+    "files": [
+      {
+        "project": "agent-device",
+        "repo": "callstack/agent-device",
+        "commit": "4d5c38498c39439de69108d6df8383fcd655d0a0",
+        "path": "src/daemon-client/daemon-client-startup.ts",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/4d5c38498c39439de69108d6df8383fcd655d0a0/src/daemon-client/daemon-client-startup.ts",
+        "sha256": "75f2e0152f415984f140863a48a0087e822eab5e0104e15d651a909be677cf34",
+        "bytes": 26561
+      },
+      {
+        "project": "agent-device",
+        "repo": "callstack/agent-device",
+        "commit": "4d5c38498c39439de69108d6df8383fcd655d0a0",
+        "path": "src/daemon-client/daemon-client-ensure.ts",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/4d5c38498c39439de69108d6df8383fcd655d0a0/src/daemon-client/daemon-client-ensure.ts",
+        "sha256": "ca4537286f83fe1e46fef0dc059bef43b5f83b972a48893522379d397a8a17c7",
+        "bytes": 9916
+      },
+      {
+        "project": "agent-device",
+        "repo": "callstack/agent-device",
+        "commit": "4d5c38498c39439de69108d6df8383fcd655d0a0",
+        "path": "src/daemon-client/daemon-launch-spec.ts",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/4d5c38498c39439de69108d6df8383fcd655d0a0/src/daemon-client/daemon-launch-spec.ts",
+        "sha256": "5d7da58a4717019fb8cd79268fb56e0a85a9dbbc61e732777f4ad33337833f50",
+        "bytes": 9021
+      },
+      {
+        "project": "agent-device",
+        "repo": "callstack/agent-device",
+        "commit": "4d5c38498c39439de69108d6df8383fcd655d0a0",
+        "path": "src/daemon.ts",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/4d5c38498c39439de69108d6df8383fcd655d0a0/src/daemon.ts",
+        "sha256": "ad149ab990a888811cceda31ebf0f56598beeafbf5af91fc92607886b1080246",
+        "bytes": 3472
+      },
+      {
+        "project": "agent-device",
+        "repo": "callstack/agent-device",
+        "commit": "4d5c38498c39439de69108d6df8383fcd655d0a0",
+        "path": "src/mcp/command-tools.ts",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/4d5c38498c39439de69108d6df8383fcd655d0a0/src/mcp/command-tools.ts",
+        "sha256": "000a84843110363f026eccadcda96fac5f405943d761269988532a5983a14bd3",
+        "bytes": 22765
+      },
+      {
+        "project": "agent-device",
+        "repo": "callstack/agent-device",
+        "commit": "4d5c38498c39439de69108d6df8383fcd655d0a0",
+        "path": "website/docs/docs/client-api.md",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/4d5c38498c39439de69108d6df8383fcd655d0a0/website/docs/docs/client-api.md",
+        "sha256": "03f7ec0a4a4e7ff4f4738d5da1e5eabd546d2d983ef251a46db8a1b5b4f07e87",
+        "bytes": 31585
+      },
+      {
+        "project": "mobile-mcp",
+        "repo": "mobile-next/mobile-mcp",
+        "commit": "c659f8ee34873a832adea7daca9c69172d887e70",
+        "path": "src/mobilecli.ts",
+        "url": "https://raw.githubusercontent.com/mobile-next/mobile-mcp/c659f8ee34873a832adea7daca9c69172d887e70/src/mobilecli.ts",
+        "sha256": "150806116a7ab3dae257c37ec0da0c5b06c7c6b891f4e59ffcdd6104881841b3",
+        "bytes": 7566
+      },
+      {
+        "project": "mobile-mcp",
+        "repo": "mobile-next/mobile-mcp",
+        "commit": "c659f8ee34873a832adea7daca9c69172d887e70",
+        "path": "src/server.ts",
+        "url": "https://raw.githubusercontent.com/mobile-next/mobile-mcp/c659f8ee34873a832adea7daca9c69172d887e70/src/server.ts",
+        "sha256": "ef96a6ed3203db70c1e4b8aa3226ac044e57aebb3f8e7db8739d837eb9dac781",
+        "bytes": 56407
+      },
+      {
+        "project": "mitmproxy",
+        "repo": "mitmproxy/mitmproxy",
+        "commit": "121030332aec790983bb8f3265cbfd32e6d7ba3f",
+        "path": "mitmproxy/tools/web/app.py",
+        "url": "https://raw.githubusercontent.com/mitmproxy/mitmproxy/121030332aec790983bb8f3265cbfd32e6d7ba3f/mitmproxy/tools/web/app.py",
+        "sha256": "e9306aa81a2c2c022b0cba6e12a3321d93294baef78db5cc58b3ae973a8579ae",
+        "bytes": 33078
+      },
+      {
+        "project": "mitmproxy",
+        "repo": "mitmproxy/mitmproxy",
+        "commit": "121030332aec790983bb8f3265cbfd32e6d7ba3f",
+        "path": "mitmproxy/tools/web/master.py",
+        "url": "https://raw.githubusercontent.com/mitmproxy/mitmproxy/121030332aec790983bb8f3265cbfd32e6d7ba3f/mitmproxy/tools/web/master.py",
+        "sha256": "1487351c3103b881f42de66a66b112cbaed462e01128632b06dee5cf10c1eed9",
+        "bytes": 4274
+      },
+      {
+        "project": "mitmproxy",
+        "repo": "mitmproxy/mitmproxy",
+        "commit": "121030332aec790983bb8f3265cbfd32e6d7ba3f",
+        "path": "mitmproxy/tools/main.py",
+        "url": "https://raw.githubusercontent.com/mitmproxy/mitmproxy/121030332aec790983bb8f3265cbfd32e6d7ba3f/mitmproxy/tools/main.py",
+        "sha256": "014339be3f863460097f502d16c4931a807d9d640c2a0b7cb88a8a995d63ad2d",
+        "bytes": 5505
+      },
+      {
+        "project": "goproxy",
+        "repo": "elazarl/goproxy",
+        "commit": "a05e9220be0b6fd84566bf0d5f5880be94f3db36",
+        "path": "proxy.go",
+        "url": "https://raw.githubusercontent.com/elazarl/goproxy/a05e9220be0b6fd84566bf0d5f5880be94f3db36/proxy.go",
+        "sha256": "65cbbe3a2e0ac2db62e1c80f95d8c31462f0094ef34620b324bb24a450ad1c73",
+        "bytes": 7082
+      },
+      {
+        "project": "goproxy",
+        "repo": "elazarl/goproxy",
+        "commit": "a05e9220be0b6fd84566bf0d5f5880be94f3db36",
+        "path": "https.go",
+        "url": "https://raw.githubusercontent.com/elazarl/goproxy/a05e9220be0b6fd84566bf0d5f5880be94f3db36/https.go",
+        "sha256": "c12ff3b040cb659d5400f8e1ec663f3d1323cf89a0a73b6746110cbdbd858829",
+        "bytes": 28440
+      },
+      {
+        "project": "goproxy",
+        "repo": "elazarl/goproxy",
+        "commit": "a05e9220be0b6fd84566bf0d5f5880be94f3db36",
+        "path": "README.md",
+        "url": "https://raw.githubusercontent.com/elazarl/goproxy/a05e9220be0b6fd84566bf0d5f5880be94f3db36/README.md",
+        "sha256": "7939f1f89926d57c4d3cd76e26a0d6521b2d84021c8820f45ae1f82dddd76e0e",
+        "bytes": 14457
+      },
+      {
+        "project": "scrcpy",
+        "repo": "Genymobile/scrcpy",
+        "commit": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+        "path": "app/src/server.c",
+        "url": "https://raw.githubusercontent.com/Genymobile/scrcpy/a60891aea193d92e7e5c3942700eca63f9d19a5f/app/src/server.c",
+        "sha256": "830ee4e6c7c340e5c8db245f7649773318b9088e6501e1758fed2373f471439f",
+        "bytes": 37720
+      },
+      {
+        "project": "scrcpy",
+        "repo": "Genymobile/scrcpy",
+        "commit": "a60891aea193d92e7e5c3942700eca63f9d19a5f",
+        "path": "doc/video.md",
+        "url": "https://raw.githubusercontent.com/Genymobile/scrcpy/a60891aea193d92e7e5c3942700eca63f9d19a5f/doc/video.md",
+        "sha256": "981cfd0dcd37c19d421fea059c2afb6db8e5034834166dba78c014cb2d6d85cb",
+        "bytes": 9722
+      },
+      {
+        "project": "android-world",
+        "repo": "google-research/android_world",
+        "commit": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f",
+        "path": "android_world/env/interface.py",
+        "url": "https://raw.githubusercontent.com/google-research/android_world/f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f/android_world/env/interface.py",
+        "sha256": "2fcc432bcba742ac5d9d360de7b418eb9d23078cea2b856fc4ce1eff03bd79a2",
+        "bytes": 11943
+      },
+      {
+        "project": "android-world",
+        "repo": "google-research/android_world",
+        "commit": "f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f",
+        "path": "android_world/agents/m3a.py",
+        "url": "https://raw.githubusercontent.com/google-research/android_world/f8e78c0ab0bb8b5daa681afd0296ed0193a98f1f/android_world/agents/m3a.py",
+        "sha256": "672f96be7073c7fc35e0e7810d1ba7d0e277e639c4abc16e572480f95daa564d",
+        "bytes": 25454
+      }
+    ]
+  },
+  "finalDocumentHashes": {
+    "README.md": "56434fa33b6aafff0f8664d3e9fb6cfcb4369d06077028d5b0f6b9aaa0b10e25",
+    "docs/FINAL-VILOX-ARCHITECTURE.md": "53fd9675631a672179b6ae629c5ee6a05370290b8922914b6fdde7fa10cef073",
+    "docs/PRODUCT-AND-IMPLEMENTATION.md": "b1c89f31c58778eb256dbc445b3e91616b8bfeb3dedf1f09db0de807b7709ca3",
+    "docs/CLI-REFERENCE.md": "213cce6b0315562aa7ccae78e009a96c9e09be87367d82276e31c0f4052ee3a8",
+    "docs/EXECUTION-CONTRACTS.md": "180859913c4b69b2055a22921246f8fe7983d5c886853cf616b0aca6a8ab6531",
+    "docs/CAPABILITY-MAPPING.md": "32c2f6e511f09061cc1daacd7eddcd4b2cf89bb422373ea323434f8080a722a3",
+    "docs/research/WEB-PRODUCT-AUDIT-20261022.md": "4100719c66ab435a8ea0716e188cb84d37b168bfb6c6a3e6bc62b023f2f3c279"
+  },
+  "finalReview": {
+    "status": "superseded_before_acceptance",
+    "coverage": "Original web design only; no approval for current Mac/lifecycle revision."
+  },
+  "limitations": [
+    "Not all 124 projects re-audited",
+    "No product/device/model/performance/install acceptance",
+    "Local journal durability mechanisms read statically; crash/upgrade/reinstall not executed",
+    "MCP host startup restrictions not established by a universal detector"
+  ],
+  "supersededBy": {
+    "document": "updates/2026-10-22-mac-runtime-lifecycle.md",
+    "reason": "User confirmed Mac App/CLI/MCP and conditional five-minute idle exit after web-only audit. Existing hashes and verdicts remain historical."
+  }
+}

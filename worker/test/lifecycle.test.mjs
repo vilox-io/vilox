@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
+import { nativeOutcome } from "./native-host.mjs";
 import { collect } from "../dist/runner.js";
 import { installRuntime, finalizeRegistrations, test as authorTest, executeRegistration, fixture } from "../dist/index.js";
 
@@ -19,7 +20,7 @@ const sdk = fileURLToPath(new URL("../", import.meta.url));
 async function project(files, handler = () => ({ result: {} })) {
   const root = await mkdtemp(join(tmpdir(), "vilox-lifecycle-"));
   await mkdir(join(root, "node_modules/@vilox"), { recursive: true });
-  await symlink(sdk, join(root, "node_modules/@vilox/wright"));
+  await symlink(sdk, join(root, "node_modules/@vilox/test"));
   for (const [name, source] of Object.entries(files)) await writeFile(join(root, name), source);
   const socket = join(root, "engine.sock"), calls = [];
   const server = http.createServer((request, response) => {
@@ -79,7 +80,7 @@ const resources = `const resource = fixture('resource',async(ctx,use)=>{
 });`;
 
 test("author module initialization cannot dispatch before the selected execution owns operations", async () => {
-  const p = await project({ "case.vilox.ts": `import {test,op} from '@vilox/wright';
+  const p = await project({ "case.vilox.ts": `import {test,op} from '@vilox/test';
     let refused=0;
     if(process.env.VILOX_ATTEMPT_ID){
       for(const dispatch of [()=>op('observe',{}),()=>op('key',{key:'Enter',inputId:'startup'})]){
@@ -97,7 +98,7 @@ test("author module initialization cannot dispatch before the selected execution
 });
 
 test("dependent fixtures close before their dependencies and cannot create fixtures during teardown", async () => {
-  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/wright';
+  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/test';
     const dependency=fixture('dependency',async(ctx,use)=>{await ctx.backend.post('/events',{label:'dependency-setup'});await use(1);await ctx.backend.post('/events',{label:'dependency-close'})});
     const dependent=fixture('dependent',async(ctx,use)=>{await ctx.use(dependency);await use(2);await ctx.backend.post('/events',{label:'dependent-close'})});
     test('dependency-order',{requires:{}},async ctx=>{await ctx.use(dependent)});
@@ -117,7 +118,7 @@ test("dependent fixtures close before their dependencies and cannot create fixtu
 });
 
 test("cyclic fixture dependencies reject promptly and preserve unresolved teardown evidence", async () => {
-  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/wright';
+  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/test';
     const a=fixture('a',async(ctx,use)=>{await ctx.use(b);await use(1)});
     const b=fixture('b',async(ctx,use)=>{await ctx.use(a);await use(2)});
     test('cycle',{requires:{},timeoutMs:3000},async ctx=>{await Promise.all([ctx.use(a),ctx.use(b)])});` });
@@ -131,11 +132,11 @@ test("cyclic fixture dependencies reject promptly and preserve unresolved teardo
 
 test("file hooks apply before/after declarations, share only one attempt fixture, and do not cross author files", async () => {
   const p = await project({
-    "case.vilox.ts": `import {test,fixture,beforeEach,afterEach} from '@vilox/wright';${resources}
+    "case.vilox.ts": `import {test,fixture,beforeEach,afterEach} from '@vilox/test';${resources}
       test('selected',{requires:{}},async ctx=>{const value=await ctx.use(resource);value.count++;await ctx.backend.post('/events',{label:'body',count:value.count})});
       beforeEach(async ctx=>{const value=await ctx.use(resource);value.count++;await ctx.backend.post('/events',{label:'before',count:value.count})});
       afterEach(async ctx=>{const value=await ctx.use(resource);await ctx.backend.post('/events',{label:'after',count:value.count})});`,
-    "other.vilox.ts": `import {test} from '@vilox/wright';test.beforeEach(()=>{throw new Error('wrong-file-hook')});test('other',{requires:{}},async()=>{});`,
+    "other.vilox.ts": `import {test} from '@vilox/test';test.beforeEach(()=>{throw new Error('wrong-file-hook')});test('other',{requires:{}},async()=>{});`,
   });
   try {
     const snapshot = await p.freeze();
@@ -150,11 +151,11 @@ test("file hooks apply before/after declarations, share only one attempt fixture
 
 test("config and plain-helper hooks cannot inherit the last test file", async () => {
   for (const extra of [
-    { "vilox.config.ts": `import {test} from '@vilox/wright';test.beforeEach(()=>{});export default {};` },
-    { "helper.ts": `import {test} from '@vilox/wright';test.beforeEach(()=>{});` },
+    { "vilox.config.ts": `import {test} from '@vilox/test';test.beforeEach(()=>{});export default {};` },
+    { "helper.ts": `import {test} from '@vilox/test';test.beforeEach(()=>{});` },
   ]) {
     const p = await project({
-      "case.vilox.ts": `${extra["helper.ts"] ? "import './helper';" : ""}import {test} from '@vilox/wright';test('scope',{requires:{}},async()=>{});`,
+      "case.vilox.ts": `${extra["helper.ts"] ? "import './helper';" : ""}import {test} from '@vilox/test';test('scope',{requires:{}},async()=>{});`,
       ...extra,
     });
     try { await assert.rejects(p.freeze(), /AUTHOR_HOOK_REQUIRES_TEST_FILE/); }
@@ -163,7 +164,7 @@ test("config and plain-helper hooks cannot inherit the last test file", async ()
 });
 
 test("a failed before hook skips body, attempts every after hook, and preserves sanitised failures and fixture cleanup", async () => {
-  const p = await project({ "case.vilox.ts": `import {test,fixture,OpError} from '@vilox/wright';${resources}
+  const p = await project({ "case.vilox.ts": `import {test,fixture,OpError} from '@vilox/test';${resources}
     test.beforeEach(async ctx=>{await ctx.use(resource);await ctx.backend.post('/events',{label:'before'});throw new Error('private-setup-secret')});
     test.beforeEach(async ctx=>{await ctx.backend.post('/events',{label:'unreached-before'})});
     test('broken',{requires:{}},async ctx=>{await ctx.backend.post('/events',{label:'unreached-body'})});
@@ -182,7 +183,7 @@ test("a failed before hook skips body, attempts every after hook, and preserves 
 });
 
 test("every fixture is cleaned in reverse order even if an earlier fixture teardown fails", async () => {
-  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/wright';
+  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/test';
     const first=fixture('first',async(ctx,use)=>{try{await use(1)}finally{await ctx.backend.post('/events',{label:'first-clean'})}});
     const second=fixture('second',async(ctx,use)=>{try{await use(2)}finally{await ctx.backend.post('/events',{label:'second-clean'});throw new Error('private-fixture-secret')}});
     test('cleanup',{requires:{}},async ctx=>{await ctx.use(first);await ctx.use(second)});` });
@@ -201,7 +202,7 @@ test("every fixture is cleaned in reverse order even if an earlier fixture teard
 test("cancellation skips body but retains after hooks and fixture cleanup without admitting new native input", async () => {
   let started;
   const ready = new Promise(resolve => started = resolve);
-  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/wright';${resources}
+  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/test';${resources}
     test.beforeEach(async ctx=>{await ctx.use(resource);await ctx.backend.post('/events',{label:'waiting'});await new Promise(resolve=>ctx.signal.addEventListener('abort',resolve,{once:true}))});
     test('cancel',{requires:{}},async ctx=>{await ctx.backend.post('/events',{label:'unreached-body'})});
     test.afterEach(async ctx=>{await ctx.ui.key('Enter')});
@@ -220,7 +221,7 @@ test("cancellation skips body but retains after hooks and fixture cleanup withou
 
 test("pending SDK work settles before cleanup and its floated failure cannot produce a completed attempt", async () => {
   let settled = false;
-  const p = await project({ "case.vilox.ts": `import {test,fixture,op} from '@vilox/wright';${resources}
+  const p = await project({ "case.vilox.ts": `import {test,fixture,op} from '@vilox/test';${resources}
     test('pending',{requires:{}},async ctx=>{await ctx.use(resource);void op('key',{key:'Enter',inputId:'input'})});
     test.afterEach(async ctx=>{await ctx.backend.post('/events',{label:'after'})});` }, async payload => {
       if (payload.params.operation === "key") {
@@ -242,7 +243,7 @@ test("pending SDK work settles before cleanup and its floated failure cannot pro
 });
 
 test("explicitly handled rejections support negative cases without poisoning the attempt", async () => {
-  const p = await project({ "case.vilox.ts": `import {test,op} from '@vilox/wright';
+  const p = await project({ "case.vilox.ts": `import {test,op} from '@vilox/test';
     test('handled',{requires:{}},async ctx=>{
       let caught=0;
       try { await op('observe',{}); } catch(error) { if(error.code!=='READ_EXPECTED')throw error;caught++; }
@@ -261,7 +262,7 @@ test("explicitly handled rejections support negative cases without poisoning the
 });
 
 test("catching an uncertain input cannot clear its fence or dispatch another input", async () => {
-  const p = await project({ "case.vilox.ts": `import {test,op} from '@vilox/wright';
+  const p = await project({ "case.vilox.ts": `import {test,op} from '@vilox/test';
     test('caught-uncertain',{requires:{}},async()=>{
       try{await op('key',{key:'Enter',inputId:'uncertain'})}catch(error){if(error.code!=='INPUT_UNCERTAIN')throw error}
       try{await op('key',{key:'Enter',inputId:'blocked'})}catch(error){if(error.code!=='INPUT_FENCED')throw error}
@@ -278,7 +279,7 @@ test("catching an uncertain input cannot clear its fence or dispatch another inp
 });
 
 test("a failed chained operation still fails the body unless its rejection is handled", async () => {
-  const p = await project({ "case.vilox.ts": `import {test,op} from '@vilox/wright';
+  const p = await project({ "case.vilox.ts": `import {test,op} from '@vilox/test';
     test('propagated',{requires:{}},async()=>{await op('observe',{}).then(()=>{})});
     test('handled-chain',{requires:{}},async()=>{await op('observe',{}).then(()=>{}).catch(error=>{if(error.code!=='READ_EXPECTED')throw error})});`
   }, () => ({ error: { code: "READ_EXPECTED" } }));
@@ -294,7 +295,7 @@ test("a failed chained operation still fails the body unless its rejection is ha
 });
 
 test("fixed WebView validation failures retain their code without exposing arbitrary error messages", async () => {
-  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/wright';
+  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/test';
     test('web-local',{requires:{}},async ctx=>{await ctx.web.page({url:'https://example.test/'})});
     test('web-caught',{requires:{}},async ctx=>{try{await ctx.web.page({url:'https://example.test/'})}catch(error){if(error.message!=='WEB_BINDING_INVALID')throw error}});`
   });
@@ -310,7 +311,7 @@ test("fixed WebView validation failures retain their code without exposing arbit
 });
 
 test("parallel attempt processes never share mutable file fixture state", async () => {
-  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/wright';
+  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/test';
     const resource=fixture('resource',async(ctx,use)=>{await use({count:0})});
     test.beforeEach(async ctx=>{(await ctx.use(resource)).count++});
     for(const title of ['a','b'])test(title,{requires:{}},async ctx=>{await ctx.backend.post('/events',{label:title,count:(await ctx.use(resource)).count})});` });
@@ -324,7 +325,7 @@ test("parallel attempt processes never share mutable file fixture state", async 
 });
 
 test("a floated async native facade failure is attributed before afterEach without terminating cleanup", async () => {
-  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/wright';${resources}
+  const p = await project({ "case.vilox.ts": `import {test,fixture} from '@vilox/test';${resources}
     test('unawaited-facade',{requires:{}},async ctx=>{await ctx.use(resource);void ctx.app.launch()});
     test.afterEach(async ctx=>{await ctx.backend.post('/events',{label:'after'})});` }, payload => ({
       result: payload.params.operation === "launch" ? { settlement: "settled_error" } : {},
@@ -339,48 +340,49 @@ test("a floated async native facade failure is attributed before afterEach witho
 
 const actionableCapture = sequence => ({
   obsId: `obs-${sequence}`, treeStructure: "hierarchical", captureSeq: String(sequence), deviceId: "device", appContext: "example.app",
-  epoch: "epoch", providerInstance: "provider", studioInstanceId: "studio", origin: { holdId: "hold", connectionHash: "a".repeat(64) }, privacyFingerprint: "b".repeat(64), inputStateHash: "state", afterSettled: true,
+  epoch: "epoch", providerInstance: "provider", studioInstanceId: "studio", origin: { holdId: "hold", connectionHash: "a".repeat(64) }, inputStateHash: "state", afterSettled: true,
   viewport: { physicalSize: [400, 800] },
-  tree: [{ nodeId: `node-${sequence}`, id: "button", enabled: true, visible: true, sensitive: false, bounds: [0, 100, 200, 160] }],
+  tree: [{ nodeId: `node-${sequence}`, id: "button", enabled: true, visible: true, bounds: [0, 100, 200, 160] }],
 });
 
-test("an unawaited Locator owns the entire sampling interval and input before afterEach starts", async () => {
-  let sequence = 0;
-  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/wright';
+test("an unawaited Locator owns its Engine compound result before afterEach starts", async () => {
+  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/test';
     test('pending-locator',{requires:{}},async ctx=>{void ctx.ui.locator({id:'button'}).click()});
-    test.afterEach(async ctx=>{await ctx.backend.post('/events',{label:'after'})});` }, async payload => ({
-      result: payload.params.operation === "resolve" ? await fixtureResolve(actionableCapture(sequence))(payload.params.params) : payload.params.operation === "observe" ? actionableCapture(++sequence) : { settlement: "settled_ok" },
-    }));
-  try {
-    const outcome = await p.run(await p.freeze(), "pending-locator");
-    assert.equal(outcome.code, 0, outcome.output);
-    assert.deepEqual(p.calls.map(call => call.params.operation), ["observe", "resolve", "observe", "resolve", "tap", "backend"]);
-    assert.equal(p.calls[4].params.params.observationId, "obs-2");
-    assert.deepEqual(outcome.result.failures, []);
-  } finally { await p.close(); }
-});
-
-test("cancelling a floated Locator between captures admits no input and still runs cleanup", async () => {
-  let captured;
-  const ready = new Promise(resolve => captured = resolve);
-  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/wright';
-    test('cancel-locator',{requires:{}},async ctx=>{void ctx.ui.locator({id:'button'}).click()});
     test.afterEach(async ctx=>{await ctx.backend.post('/events',{label:'after'})});` }, async payload => {
-      if (payload.params.operation === "observe") { captured(); return { result: actionableCapture(1) }; }
-      if (payload.params.operation === "resolve") return { result: await fixtureResolve(actionableCapture(1))(payload.params.params) };
-      return { result: {} };
+      if(payload.params.operation==="native.action") {
+        await new Promise(resolve=>setTimeout(resolve,30));
+        return {result:nativeOutcome(payload.params,{observationRefs:["actual-full"],inputRefs:["actual-child"]})};
+      }
+      return {result:{}};
     });
   try {
-    const outcome = await p.run(await p.freeze(), "cancel-locator", "cancelled-locator", child => void ready.then(() => setTimeout(() => child.kill("SIGTERM"), 20)));
-    assert.equal(outcome.code, 1);
-    assert.deepEqual(p.calls.map(call => call.params.operation).filter(operation => operation !== "resolve"), ["observe", "backend"]);
-    assert.ok(outcome.result.failures.some(failure => failure.code === "CANCELLED"));
-  } finally { await p.close(); }
+    const outcome=await p.run(await p.freeze(),"pending-locator");
+    assert.equal(outcome.code,0,outcome.output);
+    assert.deepEqual(p.calls.map(call=>call.params.operation),["native.action","backend"]);
+    assert.deepEqual(outcome.result.failures,[]);
+  } finally {await p.close();}
+});
+
+test("cancelled floated Locator drains the Engine result before cleanup and never retries", async () => {
+  let entered,release;
+  const ready=new Promise(resolve=>entered=resolve),settled=new Promise(resolve=>release=resolve);
+  const p=await project({"case.vilox.ts":`import {test} from '@vilox/test';
+    test('cancel-locator',{requires:{}},async ctx=>{void ctx.ui.locator({id:'button'}).click()});
+    test.afterEach(async ctx=>{await ctx.backend.post('/events',{label:'after'})});`},async payload=>{
+      if(payload.params.operation==="native.action") {entered();await settled;return {result:nativeOutcome(payload.params,{status:"failed",code:"NATIVE_OPERATION_CANCELLED"})};}
+      return {result:{}};
+    });
+  try {
+    const outcome=await p.run(await p.freeze(),"cancel-locator","cancelled-locator",child=>void ready.then(()=>{child.kill("SIGTERM");setTimeout(release,30)}));
+    assert.equal(outcome.code,1);
+    assert.deepEqual(p.calls.map(call=>call.params.operation),["native.action","backend"]);
+    assert.ok(outcome.result.failures.some(failure=>["CANCELLED","NATIVE_OPERATION_CANCELLED"].includes(failure.code)));
+  } finally {release();await p.close();}
 });
 
 test("a floated Agent wait and its input continuation drain before afterEach", async () => {
   let sequence = 0;
-  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/wright';
+  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/test';
     test('pending-agent',{requires:{}},async ctx=>{void ctx.agent.waitFor(observation=>observation.captureSeq==='2',{intervalMs:25}).then(()=>ctx.ui.key('Enter'))});
     test.afterEach(async ctx=>{await ctx.backend.post('/events',{label:'after'})});` }, async payload => {
       if (payload.params.operation === "observe") return { result: actionableCapture(++sequence) };
@@ -395,10 +397,10 @@ test("a floated Agent wait and its input continuation drain before afterEach", a
 });
 
 test("hooks participate in the frozen registration identity and late registrations are rejected", async () => {
-  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/wright';test('identity',{requires:{}},async()=>{});test.beforeEach(()=>{const version='one'});` });
+  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/test';test('identity',{requires:{}},async()=>{});test.beforeEach(()=>{const version='one'});` });
   try {
     const before = await p.freeze();
-    await writeFile(join(p.root, "case.vilox.ts"), `import {test} from '@vilox/wright';test('identity',{requires:{}},async()=>{});test.beforeEach(()=>{const version='two'});`);
+    await writeFile(join(p.root, "case.vilox.ts"), `import {test} from '@vilox/test';test('identity',{requires:{}},async()=>{});test.beforeEach(()=>{const version='two'});`);
     const after = await p.freeze();
     assert.notEqual(before.manifest[0].hash, after.manifest[0].hash);
     assert.throws(() => authorTest.beforeEach(() => {}), /AUTHOR_REGISTRATION_CLOSED/);
@@ -406,7 +408,7 @@ test("hooks participate in the frozen registration identity and late registratio
 });
 
 test("concurrent requests for one fixture are deduplicated and a finished context cannot issue late operations", async () => {
-  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/wright';test('placeholder',{requires:{}},async()=>{});` });
+  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/test';test('placeholder',{requires:{}},async()=>{});` });
   try {
     let captured, setups = 0;
     const value = fixture("shared", async (_, use) => { setups++; await use({ count: 0 }); });
@@ -418,7 +420,7 @@ test("concurrent requests for one fixture are deduplicated and a finished contex
       assert.equal(first, second);
     });
     finalizeRegistrations({});
-    assert.deepEqual(await executeRegistration(r.tests[0], {}), []);
+    assert.deepEqual(await executeRegistration(r.tests[0]), []);
     assert.equal(setups, 1);
     const count = p.calls.length;
     await assert.rejects(captured.backend.get("/late"), /ATTEMPT_LIFECYCLE_CLOSED/);
@@ -427,7 +429,7 @@ test("concurrent requests for one fixture are deduplicated and a finished contex
 });
 
 test("a floated direct selector input owns Engine resolution through settlement before cleanup", async () => {
-  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/wright';
+  const p = await project({ "case.vilox.ts": `import {test} from '@vilox/test';
     test('direct-resolve',{requires:{}},async ctx=>{const capture=await ctx.ui.observe();void ctx.ui.tap({id:'button'},{observationId:capture.obsId})});
     test.afterEach(async ctx=>{await ctx.backend.post('/events',{label:'after'})});` }, async payload => {
     if (payload.params.operation === "observe") return { result: actionableCapture(1) };

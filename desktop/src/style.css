@@ -1073,12 +1073,6 @@ code {
 .settings-content .code-editor {
   min-height: 220px;
 }
-.pair-ticket {
-  background: var(--surface);
-  padding: 20px;
-  border-radius: 10px;
-  margin-top: 24px;
-}
 .form-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1485,22 +1479,6 @@ footer {
     min-height: 260px;
     max-height: 520px;
   }
-}
-.pair-qr {
-  display: block;
-  width: 280px;
-  max-width: 100%;
-  margin: 16px auto;
-  background: #fff;
-  border-radius: 8px;
-}
-.pair-ticket .mono {
-  display: block;
-  overflow-wrap: anywhere;
-  margin-bottom: 16px;
-}
-.pair-ticket .actions {
-  margin-top: 16px;
 }
 .matrix-preview {
   padding: 16px;

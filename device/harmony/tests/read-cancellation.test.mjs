@@ -19,7 +19,7 @@ const require = createRequire(path.resolve(here, '../../../worker/package.json')
 const { build } = require('esbuild');
 const native = path.resolve(here, '../entry/src/main/ets/native');
 const bundle = await build({
-  stdin: { contents: "export {NativeServer} from './NativeServer'; export {NativeIdentity} from './NativeIdentity';", resolveDir: native, loader: 'ts' },
+  stdin: { contents: "export {NativeServer} from './NativeServer'; export {NativeUiTest} from './NativeUiTest'; export {NativeIdentity} from './NativeIdentity';", resolveDir: native, loader: 'ts' },
   bundle: true, platform: 'node', format: 'cjs', write: false,
   loader: { '.ets': 'ts' }, resolveExtensions: ['.ets', '.ts', '.js'],
   plugins: [{ name: 'sdk-read-lifetime-boundary', setup(builder) {
@@ -131,8 +131,8 @@ async function harness({ pauseAt, beforeMessage, cleanupFailure = false, lostFir
   const module = { exports: {} };
   vm.runInNewContext(bundle.outputFiles[0].text, { fixture, module, exports: module.exports, Uint8Array, ArrayBuffer,
     setTimeout, console: { error: value => logs.push(value) } });
-  const { NativeServer, NativeIdentity } = module.exports; nativeIdentity = NativeIdentity;
-  const server = new NativeServer({ deviceId: 'test-device', controllerBinding: binding, port: 0, listenHost: '127.0.0.1', allowedApps: [app] }, '/files', '/cache', '{}');
+  const { NativeServer, NativeIdentity, NativeUiTest } = module.exports; nativeIdentity = NativeIdentity;
+  const server = new NativeServer({ deviceId: 'test-device', controllerBinding: binding, port: 0, listenHost: '127.0.0.1', allowedApps: [app], harmonyUiTestBackend: 'extension' }, '/files', '{}', new NativeUiTest(binding));
   await server.start();
   async function request(route = '/v1/observe', { lifetime = true, body = { controllerBinding: binding }, headers = '' } = {}) {
     const client = net.createConnection({ host: '127.0.0.1', port: tcp.address().port, allowHalfOpen: true });
@@ -275,6 +275,66 @@ test('duplicate lifetime declarations cannot choose an ambiguous read contract',
     await until(() => r.client.readableEnded); r.client.destroy();
     assert.equal(h.calls.length, 0); assert.equal(h.executor.seq, 0);
     assert.deepEqual(r.connection.sends, []);
+  } finally { await h.close(); }
+});
+
+for (const kind of ['close', 'error']) {
+  test('queued candidate abandoned by ' + kind + ' starts no native read', async () => {
+    const h = await harness({ beforeMessage: kind });
+    try {
+      const r = await h.request('/v1/candidate'); await r.done();
+      assert.equal(h.calls.length, 0); assert.equal(h.executor.busy, false); assert.equal(h.executor.seq, 0);
+      assert.equal(h.executor.frames.length, 0); assert.deepEqual(r.connection.sends, []);
+    } finally { await h.close(); }
+  });
+  for (let pauseAt = 1; pauseAt <= 10; pauseAt++) {
+    test('candidate ' + kind + ' during RPC ' + pauseAt + ' drains and never publishes an input frame', async () => {
+      const h = await harness({ pauseAt });
+      try {
+        const r = await h.request('/v1/candidate'); await h.reached.promise; await r.abandon(kind);
+        assert.equal(h.active(), 1); assert.equal(h.executor.busy, true); assert.equal(h.calls.length, pauseAt);
+        const busy = await h.request(); await busy.done();
+        assert.equal(JSON.parse(busy.connection.sends[0].split('\r\n\r\n')[1]).code, 'NATIVE_OBSERVATION_BUSY');
+        assert.equal(h.calls.length, pauseAt, 'observe must share the candidate native lane');
+        h.pause.resolve(); await r.done();
+        assert.equal(h.active(), 0); assert.equal(h.executor.busy, false);
+        assert.equal(h.executor.seq, 0); assert.equal(h.executor.frames.length, 0); assert.equal(h.handles.size, 0);
+        assert.equal(h.calls.filter(call => call.route !== 'call/BackendObjectsCleaner').length, pauseAt);
+        assert.equal(h.calls.at(-1).route, 'call/BackendObjectsCleaner'); assert.equal(h.destroyed(), h.calls.length);
+        assert.equal(h.calls.some(call => call.route === 'screenshot'), false); assert.deepEqual(r.connection.sends, []);
+        h.fixture.pauseAt = undefined;
+        const next = await h.request('/v1/candidate'); await next.done();
+        assert.match(next.connection.sends[0], /^HTTP\/1.1 200 OK/);
+        const candidate = JSON.parse(next.connection.sends[0].split('\r\n\r\n')[1]);
+        assert.equal(candidate.captureSeq, '1'); assert.equal(Object.hasOwn(candidate, 'keyboardVisible'), false);
+        assert.equal(h.executor.frames.length, 0); assert.equal(h.executor.seq, 1);
+        assert.equal(h.calls.filter(call => call.route === 'call/Driver.create').length, 1); assert.equal(h.handles.size, 0);
+      } finally { await h.close(); }
+    });
+  }
+}
+
+for (const cleanupFailure of [false, true]) {
+  test('candidate cancellation during cleanup ' + (cleanupFailure ? 'failure keeps the lane closed' : 'waits for actual drain'), async () => {
+    const h = await harness({ pauseAt: 'call/BackendObjectsCleaner', cleanupFailure });
+    try {
+      const r = await h.request('/v1/candidate'); await h.reached.promise; await r.abandon('close');
+      assert.equal(h.active(), 1); assert.equal(h.executor.busy, true); assert.equal(h.handles.size, 2);
+      h.pause.resolve(); await r.done();
+      assert.equal(h.executor.busy, cleanupFailure); assert.equal(h.executor.seq, 0); assert.equal(h.executor.frames.length, 0);
+      assert.deepEqual(r.connection.sends, []); assert.equal(h.handles.size, cleanupFailure ? 2 : 0);
+      assert.equal(h.calls.some(call => call.route === 'screenshot'), false);
+      if (cleanupFailure) assert.ok(h.logs.some(line => line.includes('method=candidate')));
+    } finally { await h.close(); }
+  });
+}
+
+test('candidate rejects duplicate read lifetimes before any native access', async () => {
+  const h = await harness();
+  try {
+    const r = await h.request('/v1/candidate', { headers: 'X-Vilox-Read-Lifetime: unrelated\r\n' });
+    await until(() => r.client.readableEnded); r.client.destroy();
+    assert.equal(h.calls.length, 0); assert.equal(h.executor.seq, 0); assert.deepEqual(r.connection.sends, []);
   } finally { await h.close(); }
 });
 

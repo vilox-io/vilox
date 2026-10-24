@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/base64"
 	"encoding/hex"
@@ -24,7 +23,6 @@ type archiveRecord struct {
 	Archive     contracts.ReportArchive `json:"archive"`
 	Workspace   string                  `json:"workspaceId"`
 	Principal   string                  `json:"principalId"`
-	Policy      string                  `json:"policy"`
 	State       string                  `json:"state"`
 	ChunkHashes []string                `json:"chunkHashes"`
 }
@@ -32,7 +30,7 @@ type archiveRecord struct {
 // ExportDownload publishes a bounded, immutable download owned by the caller.
 // Filesystem paths stay internal. Reservations, reads and expiry collection
 // share one gate across every evidence facade over this database.
-func (s *Store) ExportDownload(ctx context.Context, workspace, runID, actor, profile string, report any, rawPlanID string) (contracts.ReportArchive, error) {
+func (s *Store) ExportDownload(ctx context.Context, workspace, runID, actor string, report any) (contracts.ReportArchive, error) {
 	gate := &s.DB.EvidenceState().ArchiveGate
 	gate.Lock()
 	rows, err := s.collectArchivesLocked(ctx, workspace, time.Now())
@@ -44,7 +42,7 @@ func (s *Store) ExportDownload(ctx context.Context, workspace, runID, actor, pro
 		gate.Unlock()
 		return contracts.ReportArchive{}, errors.New("REPORT_EXPORT_BUDGET")
 	}
-	pc, err := s.PrivacyContext(ctx, workspace)
+	_, err = s.workspaceRevision(ctx, workspace)
 	if err != nil {
 		gate.Unlock()
 		return contracts.ReportArchive{}, err
@@ -53,7 +51,7 @@ func (s *Store) ExportDownload(ctx context.Context, workspace, runID, actor, pro
 	record := archiveRecord{Archive: contracts.ReportArchive{ArchiveID: id, RunID: runID,
 		FileName: "vilox-report-" + id + ".zip", ChunkBytes: archiveChunkBytes,
 		ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)},
-		Workspace: workspace, Principal: actor, Policy: pc.Fingerprint(), State: "creating"}
+		Workspace: workspace, Principal: actor, State: "creating"}
 	err = s.DB.Batch(ctx, []store.Doc{{Kind: "report_archive", ID: id, Workspace: workspace, CreateOnly: true, Value: record}}, "", "", nil)
 	gate.Unlock()
 	if err != nil {
@@ -84,7 +82,7 @@ func (s *Store) ExportDownload(ctx context.Context, workspace, runID, actor, pro
 	if err := file.Chmod(0600); err != nil {
 		return contracts.ReportArchive{}, err
 	}
-	if err := s.writeExport(ctx, workspace, runID, actor, profile, report, rawPlanID, file); err != nil {
+	if err := s.writeExport(ctx, workspace, runID, actor, report, file); err != nil {
 		return contracts.ReportArchive{}, err
 	}
 	info, err := file.Stat()
@@ -105,20 +103,13 @@ func (s *Store) ExportDownload(ctx context.Context, workspace, runID, actor, pro
 			return contracts.ReportArchive{}, err
 		}
 		_, _ = digest.Write(data)
-		record.ChunkHashes = append(record.ChunkHashes, privacy.Hash(data))
+		record.ChunkHashes = append(record.ChunkHashes, contentHash(data))
 	}
 	record.Archive.Sha256 = hex.EncodeToString(digest.Sum(nil))
 	gate.Lock()
 	defer gate.Unlock()
 	if err := ctx.Err(); err != nil {
 		return contracts.ReportArchive{}, err
-	}
-	current, err := s.PrivacyContext(ctx, workspace)
-	if err != nil {
-		return contracts.ReportArchive{}, err
-	}
-	if current.Fingerprint() != record.Policy {
-		return contracts.ReportArchive{}, errors.New("EXPORT_PRIVACY_POLICY_CHANGED")
 	}
 	var reservation archiveRecord
 	revision, err := s.DB.GetScoped(ctx, "report_archive", id, workspace, &reservation)
@@ -140,41 +131,51 @@ func (s *Store) ExportDownload(ctx context.Context, workspace, runID, actor, pro
 // ReadArchive retains the chunk's file/base64/encoded-response memory until
 // its consumer finishes writing. Every caller owns and releases that lease.
 func (s *Store) ReadArchive(ctx context.Context, workspace, actor, id string, offset int64) (contracts.ReportArchiveChunk, func(), error) {
+	chunk, data, release, err := s.ReadArchiveBytes(ctx, workspace, actor, id, offset)
+	if err != nil {
+		return chunk, nil, err
+	}
+	chunk.Base64 = base64.StdEncoding.EncodeToString(data)
+	return chunk, release, nil
+}
+
+func (s *Store) ArchiveInfo(ctx context.Context, workspace, actor, id string) (contracts.ReportArchive, error) {
+	gate := &s.DB.EvidenceState().ArchiveGate
+	gate.Lock()
+	defer gate.Unlock()
+	record, err := s.archiveOwned(ctx, workspace, actor, id)
+	return record.Archive, err
+}
+
+func (s *Store) ReadArchiveBytes(ctx context.Context, workspace, actor, id string, offset int64) (contracts.ReportArchiveChunk, []byte, func(), error) {
 	gate := &s.DB.EvidenceState().ArchiveGate
 	gate.Lock()
 	defer gate.Unlock()
 	record, err := s.archiveOwned(ctx, workspace, actor, id)
 	if err != nil {
-		return contracts.ReportArchiveChunk{}, nil, err
+		return contracts.ReportArchiveChunk{}, nil, nil, err
 	}
 	if offset < 0 || offset >= record.Archive.ByteLength || offset%archiveChunkBytes != 0 {
-		return contracts.ReportArchiveChunk{}, nil, errors.New("REPORT_EXPORT_OFFSET_INVALID")
-	}
-	pc, err := s.PrivacyContext(ctx, workspace)
-	if err != nil {
-		return contracts.ReportArchiveChunk{}, nil, err
-	}
-	if pc.Fingerprint() != record.Policy {
-		return contracts.ReportArchiveChunk{}, nil, errors.New("EXPORT_PRIVACY_POLICY_CHANGED")
+		return contracts.ReportArchiveChunk{}, nil, nil, errors.New("REPORT_EXPORT_OFFSET_INVALID")
 	}
 	path := s.archivePath(id)
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() != record.Archive.ByteLength {
-		return contracts.ReportArchiveChunk{}, nil, errors.New("REPORT_EXPORT_CONTENT_CHANGED")
+		return contracts.ReportArchiveChunk{}, nil, nil, errors.New("REPORT_EXPORT_CONTENT_CHANGED")
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return contracts.ReportArchiveChunk{}, nil, err
+		return contracts.ReportArchiveChunk{}, nil, nil, err
 	}
 	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil || !os.SameFile(info, opened) || opened.Size() != info.Size() {
-		return contracts.ReportArchiveChunk{}, nil, errors.New("REPORT_EXPORT_CONTENT_CHANGED")
+		return contracts.ReportArchiveChunk{}, nil, nil, errors.New("REPORT_EXPORT_CONTENT_CHANGED")
 	}
 	size := min(int64(archiveChunkBytes), record.Archive.ByteLength-offset)
 	release, err := s.reserveRead(workspace, size, 5)
 	if err != nil {
-		return contracts.ReportArchiveChunk{}, nil, err
+		return contracts.ReportArchiveChunk{}, nil, nil, err
 	}
 	owned := false
 	defer func() {
@@ -184,16 +185,16 @@ func (s *Store) ReadArchive(ctx context.Context, workspace, actor, id string, of
 	}()
 	data := make([]byte, size)
 	if _, err := file.ReadAt(data, offset); err != nil {
-		return contracts.ReportArchiveChunk{}, nil, err
+		return contracts.ReportArchiveChunk{}, nil, nil, err
 	}
 	index := int(offset / archiveChunkBytes)
-	digest := privacy.Hash(data)
+	digest := contentHash(data)
 	if index >= len(record.ChunkHashes) || digest != record.ChunkHashes[index] {
-		return contracts.ReportArchiveChunk{}, nil, errors.New("REPORT_EXPORT_CONTENT_CHANGED")
+		return contracts.ReportArchiveChunk{}, nil, nil, errors.New("REPORT_EXPORT_CONTENT_CHANGED")
 	}
 	owned = true
 	return contracts.ReportArchiveChunk{ArchiveID: id, Offset: offset, ByteLength: record.Archive.ByteLength,
-		Base64: base64.StdEncoding.EncodeToString(data), Sha256: digest, Eof: offset+int64(len(data)) == record.Archive.ByteLength}, release, nil
+		Sha256: digest, Eof: offset+int64(len(data)) == record.Archive.ByteLength}, data, release, nil
 }
 
 func (s *Store) CloseArchive(ctx context.Context, workspace, actor, id string) error {

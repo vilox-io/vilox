@@ -4,10 +4,17 @@ from pathlib import Path
 import argparse,hashlib,json,os,subprocess,tempfile,zipfile
 ROOT=Path(__file__).resolve().parent.parent
 parser=argparse.ArgumentParser();parser.add_argument('--project',default='device/harmony',choices=['device/harmony','fixtures/harmony']);parser.add_argument('--target',default='default',choices=['default','ohosTest']);parser.add_argument('--deveco',default='/Applications/DevEco-Studio.app/Contents')
-bridge=parser.add_mutually_exclusive_group();bridge.add_argument('--bridge-only',action='store_true',help='generate both official UiTest bridge ABIs without building a HAP');bridge.add_argument('--check-bridge',action='store_true',help='require byte-identical existing bridge ABIs without changing source before building a HAP');args=parser.parse_args()
+parser.add_argument('--sdk',help='OpenHarmony SDK root containing 26.0.0; defaults to OHOS_BASE_SDK_HOME for Mobile/runner')
+parser.add_argument('--bridge-only',action='store_true',help='compile or check both official UiTest bridge ABIs without building a HAP');parser.add_argument('--check-bridge',action='store_true',help='require byte-identical existing bridge ABIs without changing source');args=parser.parse_args()
 if args.project!='device/harmony' and (args.bridge_only or args.check_bridge):parser.error('UiTest bridge options require device/harmony')
 devecoRoot=Path(args.deveco);project=ROOT/args.project
 node=devecoRoot/'tools/node';environment={**os.environ,'NODE_HOME':str(node),'DEVECO_SDK_HOME':str(devecoRoot/'sdk'),'PATH':str(node/'bin')+os.pathsep+os.environ.get('PATH','')}
+if args.sdk:
+ sdk=Path(args.sdk).expanduser().resolve()
+ if not (sdk/'26.0.0/ets/oh-uni-package.json').exists() and not (sdk/'26.0.0/ets/oh-uni-package.json5').exists():
+  if not (sdk/'26.0.0/ets/api/@ohos.UiTest.d.ts').is_file(): raise SystemExit('OpenHarmony SDK26 ETS component required')
+ environment['OHOS_BASE_SDK_HOME']=str(sdk)
+ environment.pop('DEVECO_SDK_HOME',None)
 (ROOT/'.checks').mkdir(exist_ok=True);log=ROOT/'.checks'/('harmony-'+args.project.replace('/','-')+'-'+args.target+'.log')
 if args.project == 'device/harmony':
  manifest=json.loads((ROOT/'contracts/generated/native-source-manifest.json').read_text())
@@ -27,7 +34,7 @@ if args.project == 'device/harmony':
    elif not matches:os.replace(candidate,destination)
   finally:
    Path(temporary).unlink(missing_ok=True)
-if args.bridge_only:print('Harmony UiTest bridge material generated');raise SystemExit(0)
+if args.bridge_only:print('Harmony UiTest bridge material '+('verified' if args.check_bridge else 'generated'));raise SystemExit(0)
 with log.open('wb') as out:
  result=subprocess.run([str(devecoRoot/'tools/hvigor/bin/hvigorw'),'--mode','module','-p','product=default','-p','module=entry@'+args.target,'assembleHap','--no-incremental','--no-daemon'],cwd=project,env=environment,stdout=out,stderr=subprocess.STDOUT)
 if result.returncode == 0 and args.project == 'device/harmony':

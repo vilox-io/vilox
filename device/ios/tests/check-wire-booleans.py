@@ -19,6 +19,7 @@ requirements = section('static BOOL ViloxRequires', '// This is a finite mapping
 capture = section('static BOOL ViloxHasTypedGetter', '// Only a change between bookends')
 capture += section('static NSString *ViloxCanonicalValue', 'static NSString *ViloxProjectedText')
 capture += section('static NSArray<NSNumber *> *ViloxCapturedHitPoint', 'static NSDictionary<NSString *, NSNumber *> *ViloxIdentityCounts')
+capture += section('static NSDictionary<NSString *, NSNumber *> *ViloxIdentityCounts', '// requestSnapshot sanitizes its transport attributes itself')
 geometry = section('+ (NSDictionary *)geometryForApplication:', '+ (NSDictionary *)screenshotForApplication:')
 text_state = section('+ (NSDictionary *)textStateForElement:', '+ (id)recordForOperation:')
 

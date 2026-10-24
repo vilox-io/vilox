@@ -12,7 +12,7 @@ const sdk = fileURLToPath(new URL("../", import.meta.url));
 async function author(files) {
   const root = await mkdtemp(join(tmpdir(), "vilox-asset-closure-"));
   await mkdir(join(root, "node_modules/@vilox"), { recursive: true });
-  await symlink(sdk, join(root, "node_modules/@vilox/wright"));
+  await symlink(sdk, join(root, "node_modules/@vilox/test"));
   for (const [path, text] of Object.entries(files)) {
     await mkdir(resolve(root, path, ".."), { recursive: true });
     await writeFile(join(root, path), text);
@@ -35,9 +35,9 @@ function attempt(root, snapshot) {
 
 test("shared helper and reexport aliases freeze assets before execution and never reread changed cwd bytes", async () => {
   const root = await author({
-    "barrel.ts": "export { data as rows, asset as bytes, flow as runFlow } from '@vilox/wright';\n",
+    "barrel.ts": "export { data as rows, asset as bytes, flow as runFlow } from '@vilox/test';\n",
     "helper.ts": "import * as Author from './barrel'; const { rows } = Author; const read = rows.json; const file = 'payload' + '.json'; export function value() { return read(file); } export async function unusedFlow() { await Author.runFlow('login.flow.yaml'); }\n",
-    "case.vilox.ts": "import { test } from '@vilox/wright'; import { value } from './helper'; test('helper', {requires:{}}, async()=> { if(value().frozen!=='expected') throw new Error('cwd data escaped snapshot'); });\n",
+    "case.vilox.ts": "import { test } from '@vilox/test'; import { value } from './helper'; test('helper', {requires:{}}, async()=> { if(value().frozen!=='expected') throw new Error('cwd data escaped snapshot'); });\n",
     "payload.json": '{"frozen":"expected"}',
     "login.flow.yaml": "case: reusable\nrequires: {}\nsteps: []\n",
   });
@@ -59,14 +59,14 @@ test("shared helper and reexport aliases freeze assets before execution and neve
 
 test("ordinary same-name helpers and lexical shadows do not invent asset dependencies", async () => {
   const root = await author({
-    "helper.ts": `import { data, asset, flow } from '@vilox/wright';
+    "helper.ts": `import { data, asset, flow } from '@vilox/test';
       export function ordinary() { const data={json:(x)=>x}; const asset=(x)=>x; const flow=(x)=>x; return data.json('missing-data.json')+asset('missing-asset')+flow('missing-flow'); }
       export function parameter(data) { return data.json('missing-parameter.json'); }
       export function hoisted() { if(false) data.json('missing-hoisted.json'); var data={json:(x)=>x}; }
       export function caught() { try{throw {json:(x)=>x}}catch(data){data.json('missing-catch.json')} }
       export function className() { return class asset { method(){return asset('missing-class.json')} }; }
     `,
-    "case.vilox.ts": "import { test } from '@vilox/wright'; import {ordinary} from './helper'; test('ordinary',{requires:{}},async()=>{ordinary()});\n",
+    "case.vilox.ts": "import { test } from '@vilox/test'; import {ordinary} from './helper'; test('ordinary',{requires:{}},async()=>{ordinary()});\n",
   });
   try { const snapshot = await freeze(root); assert.deepEqual(snapshot.assets, {}); attempt(root, snapshot); }
   finally { await rm(root, { recursive: true, force: true }); }
@@ -74,8 +74,8 @@ test("ordinary same-name helpers and lexical shadows do not invent asset depende
 
 test("dynamic SDK asset paths require an explicit validated closure during collection", async () => {
   const root = await author({
-    "helper.ts": "import {data as rows} from '@vilox/wright'; export function value(path:string){return rows.json(path)}\n",
-    "case.vilox.ts": "import {test} from '@vilox/wright';import {value} from './helper';test('dynamic',{requires:{}},async()=>{if(value('payload.json').ok!==true)throw new Error('asset absent')});\n",
+    "helper.ts": "import {data as rows} from '@vilox/test'; export function value(path:string){return rows.json(path)}\n",
+    "case.vilox.ts": "import {test} from '@vilox/test';import {value} from './helper';test('dynamic',{requires:{}},async()=>{if(value('payload.json').ok!==true)throw new Error('asset absent')});\n",
     "payload.json": '{"ok":true}',
   });
   try {
@@ -93,8 +93,8 @@ test("dynamic SDK asset paths require an explicit validated closure during colle
 test("reusable author packages in the local module graph also freeze their SDK assets", async () => {
   const root = await author({
     "node_modules/shared-author/package.json": '{"type":"module","exports":"./index.js"}',
-    "node_modules/shared-author/index.js": "import {data} from '@vilox/wright';export function value(){class Scope {static{var data={};}} return data.json('payload.json')}\n",
-    "case.vilox.ts": "import {test} from '@vilox/wright';import {value} from 'shared-author';test('package helper',{requires:{}},async()=>{value()});\n",
+    "node_modules/shared-author/index.js": "import {data} from '@vilox/test';export function value(){class Scope {static{var data={};}} return data.json('payload.json')}\n",
+    "case.vilox.ts": "import {test} from '@vilox/test';import {value} from 'shared-author';test('package helper',{requires:{}},async()=>{value()});\n",
     "payload.json": '{}',
   });
   try { const snapshot = await freeze(root); assert.ok(snapshot.assets["payload.json"]); attempt(root, snapshot); }
@@ -103,10 +103,10 @@ test("reusable author packages in the local module graph also freeze their SDK a
 
 test("local reexport cycles terminate and still resolve the SDK binding", async () => {
   const root = await author({
-    "a.ts": "export * from './b'; export {data} from '@vilox/wright';\n",
+    "a.ts": "export * from './b'; export {data} from '@vilox/test';\n",
     "b.ts": "export * from './a';\n",
     "helper.ts": "import {data} from './b';export function value(){return data.json('payload.json')}\n",
-    "case.vilox.ts": "import {test} from '@vilox/wright';import {value} from './helper';test('cycle',{requires:{}},async()=>{value()});\n",
+    "case.vilox.ts": "import {test} from '@vilox/test';import {value} from './helper';test('cycle',{requires:{}},async()=>{value()});\n",
     "payload.json": '{}',
   });
   try { const snapshot = await freeze(root); assert.ok(snapshot.assets["payload.json"]); attempt(root, snapshot); }
@@ -115,8 +115,8 @@ test("local reexport cycles terminate and still resolve the SDK binding", async 
 
 test("passing an SDK reader into ordinary user code requires an explicit asset closure", async () => {
   const root = await author({
-    "helper.ts": "import {asset} from '@vilox/wright';function run(read){return JSON.parse(read('payload.json').toString())}export function value(){return run(asset)}\n",
-    "case.vilox.ts": "import {test} from '@vilox/wright';import {value} from './helper';test('escaped reader',{requires:{}},async()=>{value()});\n",
+    "helper.ts": "import {asset} from '@vilox/test';function run(read){return JSON.parse(read('payload.json').toString())}export function value(){return run(asset)}\n",
+    "case.vilox.ts": "import {test} from '@vilox/test';import {value} from './helper';test('escaped reader',{requires:{}},async()=>{value()});\n",
     "payload.json": '{}',
   });
   try {

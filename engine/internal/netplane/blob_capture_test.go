@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/digest"
 	"fmt"
 	"io"
 	"net/http"
@@ -110,10 +110,10 @@ func TestProxyMaximumBodyWithSmallTrafficRecordsByteAndReceiptTimings(t *testing
 		}
 	}
 	receiptObserved := time.Now()
-	if large.ResponseSize != strconv.Itoa(len(body)) || large.ResponseHash != privacy.Hash(body) || large.ResponseBodyRef == "" {
+	if large.ResponseSize != strconv.Itoa(len(body)) || large.ResponseHash != digest.Hash(body) || large.ResponseBodyRef == "" {
 		t.Fatal("maximum forwarded bytes did not have exact complete evidence", large)
 	}
-	data, _, release, err := n.Evidence.ReadOwned(ctx, large.ResponseBodyRef, "w", "test-reader", true)
+	data, _, release, err := n.Evidence.ReadOwned(ctx, large.ResponseBodyRef, "w")
 	if err != nil {
 		t.Fatal(err)
 	}

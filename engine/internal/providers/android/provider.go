@@ -20,10 +20,25 @@ func New(tool string, r *providers.AgentRegistry) *Provider {
 }
 func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationRecord, prep providers.Preparation) (contracts.PreparationRecord, error) {
 	if r.Kind == "wireless" {
-		if e := p.verifyDeviceIdentity(ctx, r.BaseDevice); e != nil {
-			return r, &providers.PrepareError{Code: "ANDROID_HARDWARE_IDENTITY_UNCONFIRMED", BeforeEffect: true}
+		transport, err := p.pinLifecycleTransport(ctx, r.BaseDevice)
+		if err != nil || !bootUUID.MatchString(r.BaseDevice.BootIdentity) {
+			return r, &providers.PrepareError{Code: "ANDROID_WIRELESS_SOURCE_UNCONFIRMED", BeforeEffect: true, Cause: err}
 		}
-		return p.PlatformProvider.PlanPreparation(ctx, r, prep)
+		user, err := p.currentUser(ctx, transport)
+		if err != nil {
+			return r, err
+		}
+		r, err = p.PlatformProvider.PlanPreparation(ctx, r, prep)
+		if err != nil {
+			return r, err
+		}
+		if r.BindingProof == nil {
+			r.BindingProof = map[string]any{}
+		}
+		r.BindingProof["platformIdentityRef"] = r.BaseDevice.PlatformIdentityRef
+		r.BindingProof["androidBootIdentity"] = r.BaseDevice.BootIdentity
+		r.BindingProof["androidUserId"] = user
+		return r, nil
 	}
 	artifact, e := filepath.Abs(prep.Artifact)
 	if e != nil {
@@ -33,42 +48,36 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	if e != nil || !info.Mode().IsRegular() || !strings.HasSuffix(artifact, ".apk") {
 		return r, &providers.PrepareError{Code: "ANDROID_HELPER_APK_REQUIRED", BeforeEffect: true}
 	}
-	serial := providers.DebugTarget(r.BaseDevice)
-	if serial == r.BaseDevice.PlatformIdentityRef || strings.ContainsAny(serial, " \r\n") {
-		return r, errors.New("ANDROID_DEBUG_IDENTITY_INVALID")
+	transport, e := p.pinTransport(ctx, r.BaseDevice, "")
+	if e != nil {
+		return r, &providers.PrepareError{Code: "ANDROID_PREPARATION_TRANSPORT_UNCONFIRMED", BeforeEffect: true, Cause: e}
 	}
 	if e = p.SetupParameters(ctx, &r, prep, artifact); e != nil {
 		return r, e
 	}
+	r.BindingProof["androidTransportId"] = transport.id
 	if !packageID.MatchString(providers.Parameter(r, "app")) {
 		return r, errors.New("ANDROID_APP_ID_REQUIRED")
 	}
-	aapt, e := androidTool("aapt2")
+	signer, e := verifiedMobileAPKSigner(ctx, artifact)
 	if e != nil {
 		return r, e
 	}
-	badging, e := providers.Run(ctx, providers.Command{Tool: aapt, Args: []string{"dump", "badging", artifact}})
-	if e != nil || !strings.Contains(string(badging), "package: name='dev.vilox.mobile'") {
-		return r, errors.New("ANDROID_HELPER_PACKAGE_MISMATCH")
+	boot, e := transportBoot(ctx, transport)
+	if e != nil {
+		return r, &providers.PrepareError{Code: "ANDROID_BOOT_IDENTITY_UNCONFIRMED", BeforeEffect: true, Cause: e}
 	}
-	signer, e := verifiedAPKSigner(ctx, artifact)
+	transport.boot = boot
+	user, e := p.currentUser(ctx, transport)
 	if e != nil {
 		return r, e
 	}
-	if e = p.verifyDeviceIdentity(ctx, r.BaseDevice); e != nil {
-		return r, &providers.PrepareError{Code: "ANDROID_HARDWARE_IDENTITY_UNCONFIRMED", BeforeEffect: true}
-	}
-	boot, e := p.Boot(ctx, r.BaseDevice)
-	if e != nil {
-		return r, &providers.PrepareError{Code: "ANDROID_BOOT_IDENTITY_UNCONFIRMED", BeforeEffect: true}
-	}
-	user, e := p.currentUser(ctx, r.BaseDevice)
-	if e != nil {
-		return r, e
-	}
-	state, e := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", serial, "get-state"}})
+	state, e := transport.run(ctx, []string{"get-state"}, 5*time.Second)
 	if e != nil || strings.TrimSpace(string(state)) != "device" {
 		return r, errors.New("ANDROID_DEBUG_TRUST_REQUIRED")
+	}
+	if e = transport.verify(ctx); e != nil {
+		return r, &providers.PrepareError{Code: "ANDROID_PREPARATION_TRANSPORT_UNCONFIRMED", BeforeEffect: true, Cause: e}
 	}
 	hash, e := providers.ArtifactHash(artifact)
 	if e != nil {
@@ -76,13 +85,26 @@ func (p *Provider) PlanPreparation(ctx context.Context, r contracts.PreparationR
 	}
 	r.Parameters["artifactHash"] = hash
 	r.Parameters["artifactSignerSha256"] = signer
-	r.BindingProof["androidSerial"] = strings.TrimPrefix(r.BaseDevice.PlatformIdentityRef, "android:")
 	r.BindingProof["androidBootIdentity"] = boot
 	r.BindingProof["androidUserId"] = user
+	installedHash, e := installedMobileHash(ctx, transport, user)
+	if e != nil {
+		return r, e
+	}
+	if e = transport.verify(ctx); e != nil {
+		return r, e
+	}
+	if observedUser, err := p.currentUser(ctx, transport); err != nil || observedUser != user {
+		return r, errors.New("ANDROID_PREPARATION_USER_CHANGED")
+	}
 	providers.AddStep(&r, "configure", "private_material")
-	providers.AddStep(&r, "install_create", "package_install_session")
-	providers.AddStep(&r, "install_write")
-	providers.AddStep(&r, "install_commit")
+	if installedHash == hash {
+		providers.AddStep(&r, "verify_installation")
+	} else {
+		providers.AddStep(&r, "install_create", "package_install_session")
+		providers.AddStep(&r, "install_write")
+		providers.AddStep(&r, "install_commit")
+	}
 	providers.AddStep(&r, "bootstrap")
 	providers.AddStep(&r, "forward", "native_forward")
 	providers.AddStep(&r, "launch", "native_launcher", "android_native_process")
@@ -93,23 +115,30 @@ func (p *Provider) ExecutePreparation(ctx context.Context, r contracts.Preparati
 	if r.Kind == "wireless" {
 		return p.executeCarrierPreparation(ctx, r, index)
 	}
-	if e := p.verifyPreparationIdentity(ctx, r); e != nil {
+	transport, e := p.verifiedPreparationTransport(ctx, r)
+	if e != nil {
 		return providers.PreparationResult{}, e
 	}
-	result, e := p.executeNativePreparation(ctx, r, index)
+	result, e := p.executeNativePreparation(ctx, r, index, transport)
 	if e == nil {
 		e = p.verifyPreparationIdentity(ctx, r)
 	}
 	return result, e
 }
-func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
-	serial := providers.DebugTarget(r.BaseDevice)
+func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.PreparationRecord, index int, transport *lifecycleTransport) (providers.PreparationResult, error) {
 	var e error
 	switch r.Steps[index].Kind {
 	case "configure":
 		snapshot, e := providers.FreezeFile(p.Registry, r)
 		if e != nil {
 			return providers.PreparationResult{}, e
+		}
+		signer, e := verifiedMobileAPKSigner(ctx, snapshot)
+		if e != nil {
+			return providers.PreparationResult{}, e
+		}
+		if signer != providers.Parameter(r, "artifactSignerSha256") {
+			return providers.PreparationResult{}, errors.New("ANDROID_PREPARATION_SNAPSHOT_SIGNER_CHANGED")
 		}
 		dir := providers.PreparationDir(p.Registry, r)
 		if e = os.MkdirAll(dir, 0700); e != nil {
@@ -125,20 +154,25 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		}
 		return providers.PreparationResult{Binding: map[string]any{"artifactSnapshot": snapshot, "controllerBinding": bootstrap.ControllerBinding, "forwardPort": port, "forwardTarget": "tcp:37191", "endpoint": "http://127.0.0.1:" + strconv.Itoa(port)}, Resources: providers.FinishedResources(r, index, "connection-settings:"+r.PreparationID, true)}, nil
 	case "install_create", "install_write", "install_commit":
-		return p.preparationInstall(ctx, r, index)
+		return p.preparationInstall(ctx, r, index, transport)
+	case "verify_installation":
+		if err := verifyMobileArtifact(ctx, r, transport); err != nil {
+			return providers.PreparationResult{}, err
+		}
+		return providers.PreparationResult{Binding: map[string]any{"installedArtifactHash": providers.Parameter(r, "artifactHash")}}, nil
 	case "bootstrap":
 		_, raw, e := p.LoadBootstrap(r)
 		if e != nil {
 			return providers.PreparationResult{}, e
 		}
-		if _, e = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", serial, "shell", "content", "write", "--uri", "content://dev.vilox.mobile.bootstrap/config"}, Stdin: raw}); e != nil {
+		if _, e = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", transport.id, "shell", "content", "write", "--uri", "content://dev.vilox.mobile.bootstrap/config"}, Stdin: raw}); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		expected := sha(raw)
 		committed := false
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			reply, queryErr := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", serial, "shell", "content", "query", "--uri", "content://dev.vilox.mobile.bootstrap/commit"}, Timeout: 2 * time.Second})
+			reply, queryErr := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", transport.id, "shell", "content", "query", "--uri", "content://dev.vilox.mobile.bootstrap/commit"}, Timeout: 2 * time.Second})
 			if queryErr == nil && strings.Contains(string(reply), expected) {
 				committed = true
 				break
@@ -155,12 +189,13 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		return providers.PreparationResult{Binding: map[string]any{"bootstrapHash": expected}}, nil
 	case "forward":
 		port := providers.BindingInt(r, "forwardPort")
-		if _, e = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-s", serial, "forward", "--no-rebind", "tcp:" + strconv.Itoa(port), "tcp:37191"}}); e != nil {
+		if _, e = providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", transport.id, "forward", "--no-rebind", "tcp:" + strconv.Itoa(port), "tcp:37191"}}); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-adb-forward:"+strconv.Itoa(port), true)}, nil
 	case "launch":
-		if e = p.Registry.Processes.Start(providers.ProcessKey(r), p.Tool, []string{"-s", serial, "shell", "am", "instrument", "--user", providers.BindingString(r, "androidUserId"), "-w", "dev.vilox.mobile/.ViloxInstrumentation"}); e != nil {
+		user := providers.BindingString(r, "androidUserId")
+		if e = p.Registry.Processes.Start(providers.ProcessKey(r), p.Tool, []string{"-t", transport.id, "shell", "am", "instrument", "--user", user, "-e", "androidUserId", user, "-w", "dev.vilox.mobile/.ViloxInstrumentation"}); e != nil {
 			return providers.PreparationResult{}, e
 		}
 		return providers.PreparationResult{Resources: providers.FinishedResources(r, index, "owned-instrumentation:"+r.PreparationID, true)}, nil
@@ -168,18 +203,17 @@ func (p *Provider) executeNativePreparation(ctx context.Context, r contracts.Pre
 		result, e := p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"), providers.BindingString(r, "controllerBinding"))
 		if e != nil {
 			// Read only the exact signed App's safe diagnostic phases, never its private bootstrap.
-			raw, queryErr := p.shell(ctx, r.BaseDevice, []string{"content", "query", "--uri", "content://dev.vilox.mobile.bootstrap/diagnostics"})
+			raw, queryErr := transport.shell(ctx, []string{"content", "query", "--uri", "content://dev.vilox.mobile.bootstrap/diagnostics"})
 			if queryErr == nil && strings.Contains(string(raw), contracts.NativeSourceHashes["android"]) {
 				result.Binding = map[string]any{"nativeDiagnostic": string(raw)}
 			}
 			return result, e
 		}
-		if boot, err := p.Boot(ctx, result.Device); err == nil {
-			result.Device.BootIdentity = boot
-			result.Device.Capabilities["boot.identity"] = contracts.Capability{Operation: "boot.identity", Status: "available", Basis: "canonical hardware kernel boot nonce read; recovery separately requires a changed nonce and closure of old producers", CertaintyMode: "verified_tool_receipt", ProtocolVersion: contracts.ProtocolVersion}
-		} else {
-			result.Device.Capabilities["boot.identity"] = contracts.Capability{Operation: "boot.identity", Status: "unsupported", Basis: "platform kernel boot nonce unavailable", CertaintyMode: "verified_tool_receipt", ProtocolVersion: contracts.ProtocolVersion}
+		if err := transport.verify(ctx); err != nil {
+			return result, err
 		}
+		result.Device.BootIdentity = transport.boot
+		result.Device.Capabilities["boot.identity"] = contracts.Capability{Operation: "boot.identity", Status: "available", Basis: "canonical hardware kernel boot nonce read; recovery separately requires a changed nonce and closure of old producers", CertaintyMode: "verified_tool_receipt", ProtocolVersion: contracts.ProtocolVersion}
 		return result, nil
 	default:
 		return providers.PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
@@ -213,15 +247,17 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {
 		return "", errors.New("PREPARATION_RESOURCE_OWNER_MISMATCH")
 	}
+	if resource.Kind == "native_forward" {
+		return p.closePreparationForward(ctx, r)
+	}
+	if resource.Kind == "wireless_connection" {
+		return p.closeWirelessConnection(ctx, r)
+	}
 	if resource.Kind == "package_install_session" {
 		return p.closeInstallSession(ctx, r)
 	}
 	if resource.Kind == "android_native_process" {
-		proof, changed, err := providers.VerifyProcessClosedAfterBoot(ctx, providers.BindingString(r, "androidBootIdentity"),
-			func(ctx context.Context) (string, error) { return p.Boot(ctx, r.BaseDevice) },
-			func(ctx context.Context) ([]byte, error) {
-				return p.shell(ctx, r.BaseDevice, []string{"ps", "-A", "-o", "PID,NAME"})
-			})
+		proof, changed, err := p.processClosedAfterBoot(ctx, r)
 		if changed || err != nil {
 			return proof, err
 		}
@@ -231,44 +267,54 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 }
 
 func (p *Provider) executeCarrierPreparation(ctx context.Context, r contracts.PreparationRecord, index int) (providers.PreparationResult, error) {
-	d := r.BaseDevice
 	step := r.Steps[index].Kind
-	if r.Kind == "wireless" {
-		d.DebugTarget = providers.Parameter(r, "address")
-	}
-	verify := func() error {
-		if err := p.verifyDeviceIdentity(ctx, d); err != nil {
-			return err
-		}
-		if r.Kind == "wireless" {
-			boot, err := p.Boot(ctx, d)
-			if err != nil || r.BaseDevice.BootIdentity == "" || boot != r.BaseDevice.BootIdentity {
-				return errors.New("PREPARATION_CARRIER_BOOT_CHANGED_OR_UNCONFIRMED")
-			}
-		}
-		return nil
-	}
-	if step != "wireless_pair" && step != "wireless_port" && step != "wireless_connect" {
-		if err := verify(); err != nil {
-			return providers.PreparationResult{}, err
-		}
-	}
-	result, err := p.PlatformProvider.ExecutePreparation(ctx, r, index)
-	if err != nil || step == "wireless_pair" || step == "wireless_port" {
-		return result, err
-	}
-	if err = verify(); err != nil {
-		return result, err
-	}
-	if result.Device.DeviceID != "" {
-		boot, err := p.Boot(ctx, d)
+	switch step {
+	case "wireless_pair", "wireless_port":
+		return p.PlatformProvider.ExecutePreparation(ctx, r, index)
+	case "wireless_connect":
+		result, err := p.PlatformProvider.ExecutePreparation(ctx, r, index)
 		if err != nil {
 			return result, err
 		}
-		if r.Kind == "wireless" && boot != r.BaseDevice.BootIdentity {
-			return result, errors.New("PREPARATION_CARRIER_BOOT_CHANGED_OR_UNCONFIRMED")
+		carrier := r.BaseDevice
+		carrier.DebugTarget = providers.Parameter(r, "address")
+		carrier.BootIdentity = providers.BindingString(r, "androidBootIdentity")
+		transport, err := p.pinLifecycleTransport(ctx, carrier)
+		if err != nil {
+			return result, err
 		}
-		result.Device.BootIdentity = boot
+		user, err := p.currentUser(ctx, transport)
+		if err != nil || user != providers.BindingString(r, "androidUserId") {
+			return result, errors.New("ANDROID_PREPARATION_USER_CHANGED_OR_UNCONFIRMED")
+		}
+		if err := transport.verify(ctx); err != nil {
+			return result, err
+		}
+		result.Binding = map[string]any{"androidTransportId": transport.id, "debugTarget": carrier.DebugTarget}
+		return result, nil
+	case "wireless_forward", "wireless_native":
+		transport, err := p.verifiedPreparationTransport(ctx, r)
+		if err != nil {
+			return providers.PreparationResult{}, err
+		}
+		var result providers.PreparationResult
+		if step == "wireless_forward" {
+			port := providers.BindingInt(r, "forwardPort")
+			_, err = transport.run(ctx, []string{"forward", "--no-rebind", "tcp:" + strconv.Itoa(port), "tcp:37191"}, 30*time.Second)
+			if err == nil {
+				result.Resources = providers.FinishedResources(r, index, "network-native-forward:"+strconv.Itoa(port), true)
+			}
+		} else {
+			result, err = p.ConnectPrepared(ctx, r, index, providers.BindingString(r, "endpoint"), r.BaseDevice.ControllerBinding)
+			if result.Device.DeviceID != "" {
+				result.Device.BootIdentity = transport.boot
+			}
+		}
+		if err == nil {
+			err = p.verifyPreparationIdentity(ctx, r)
+		}
+		return result, err
+	default:
+		return providers.PreparationResult{}, errors.New("UNKNOWN_PREPARATION_STEP")
 	}
-	return result, nil
 }

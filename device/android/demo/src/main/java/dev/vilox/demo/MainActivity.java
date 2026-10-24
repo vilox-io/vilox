@@ -51,16 +51,6 @@ public final class MainActivity extends Activity {
         android.webkit.WebView.setWebContentsDebuggingEnabled(true);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setOnApplyWindowInsetsListener((view, insets) -> {
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars());
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            } else {
-                view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            }
-            return insets;
-        });
         TextView title = add(page, new TextView(this), 8);
         title.setText("Native hybrid host");
         title.setContentDescription("vilox-hybrid-host");
@@ -80,6 +70,19 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // Target 35 enforces edge-to-edge on Android 15+. Apply insets once at
+        // the Activity content root so every page, including replacements, fits.
+        // Earlier Android versions retain the framework's fitted decor.
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            android.view.View root = findViewById(android.R.id.content);
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                android.graphics.Insets occupied = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                        | android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.ime());
+                view.setPadding(occupied.left, occupied.top, occupied.right, occupied.bottom);
+                return android.view.WindowInsets.CONSUMED;
+            });
+            root.requestApplyInsets();
+        }
         if (getIntent().getData() != null && "vilox-demo".equals(getIntent().getData().getScheme()) && "crash".equals(getIntent().getData().getHost())) { throw new IllegalStateException("Vilox native crash diagnostic fixture"); }
         if (getIntent().getData() != null && "vilox-demo".equals(getIntent().getData().getScheme()) && "hybrid".equals(getIntent().getData().getHost())) { showHybrid(null); return; }
         Window window = getWindow();
@@ -231,7 +234,14 @@ public final class MainActivity extends Activity {
         for(int i=0;i<4;i++){TextView page=new TextView(this);page.setText("Horizontal page "+i);page.setContentDescription("vilox-page-"+i);page.setGravity(android.view.Gravity.CENTER);pages.addView(page,new LinearLayout.LayoutParams(dp(240),dp(80)));}
         TextView pinchResult=add(content,new TextView(this),14);pinchResult.setText("Pinch count: 0");pinchResult.setContentDescription("vilox-pinch-result");
         TextView pad=add(content,new TextView(this),8);pad.setText("Gesture pad");pad.setGravity(android.view.Gravity.CENTER);pad.setMinHeight(dp(180));pad.setContentDescription("vilox-gesture-pad");pad.setBackground(background(Color.rgb(219,234,254),12,Color.TRANSPARENT));
-        int[] pinches={0};android.view.ScaleGestureDetector detector=new android.view.ScaleGestureDetector(this,new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(android.view.ScaleGestureDetector d){return true;}@Override public void onScaleEnd(android.view.ScaleGestureDetector d){pinchResult.setText("Pinch count: "+(++pinches[0]));}});pad.setOnTouchListener((view,event)->{view.getParent().requestDisallowInterceptTouchEvent(true);detector.onTouchEvent(event);return true;});
+        int[] pinches={0};android.view.ScaleGestureDetector detector=new android.view.ScaleGestureDetector(this,new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener(){@Override public boolean onScale(android.view.ScaleGestureDetector d){return true;}@Override public void onScaleEnd(android.view.ScaleGestureDetector d){pinchResult.setText("Pinch count: "+(++pinches[0]));}});
+        pad.setOnTouchListener((view,event)->{
+            // A single-finger swipe still belongs to the surrounding ScrollView.
+            // Keep the stream until a second pointer can start a real pinch.
+            view.getParent().requestDisallowInterceptTouchEvent(event.getPointerCount()>1 || detector.isInProgress());
+            detector.onTouchEvent(event);
+            return true;
+        });
         TextView dropResult=add(content,new TextView(this),14);dropResult.setText("Drop count: 0");dropResult.setContentDescription("vilox-drag-result");
         LinearLayout dragRow=add(content,new LinearLayout(this),8);TextView source=new TextView(this),target=new TextView(this);source.setText("Drag source");target.setText("Drop target");source.setContentDescription("vilox-drag-source");target.setContentDescription("vilox-drag-target");source.setGravity(android.view.Gravity.CENTER);target.setGravity(android.view.Gravity.CENTER);dragRow.addView(source,new LinearLayout.LayoutParams(0,dp(70),1));dragRow.addView(target,new LinearLayout.LayoutParams(0,dp(70),1));
         int[] drops={0};source.setOnTouchListener((view,event)->{view.getParent().requestDisallowInterceptTouchEvent(true);if(event.getActionMasked()==android.view.MotionEvent.ACTION_UP){android.graphics.Rect destination=new android.graphics.Rect();target.getGlobalVisibleRect(destination);if(destination.contains((int)event.getRawX(),(int)event.getRawY()))dropResult.setText("Drop count: "+(++drops[0]));}return true;});

@@ -225,11 +225,23 @@
         "policy": {
           "type": "object"
         },
-        "privacy": {
-          "type": "object"
-        },
         "createdAt": {
           "type": "string"
+        },
+        "evidence": {
+          "type": "object",
+          "properties": {
+            "retentionDays": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3650
+            },
+            "maxBytes": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": [
@@ -238,8 +250,8 @@
         "root",
         "apps",
         "policy",
-        "privacy",
-        "createdAt"
+        "createdAt",
+        "evidence"
       ],
       "additionalProperties": false
     },
@@ -263,7 +275,8 @@
           "enum": [
             "run",
             "manual",
-            "studio"
+            "studio",
+            "management"
           ]
         },
         "epoch": {
@@ -360,6 +373,9 @@
         },
         "receipt": {
           "$ref": "#/$defs/Receipt"
+        },
+        "requestRejection": {
+          "$ref": "#/$defs/NativeInputRejection"
         },
         "reconciliations": {
           "type": "array",
@@ -469,7 +485,8 @@
             "attempt",
             "run",
             "manual",
-            "studio"
+            "studio",
+            "management"
           ]
         },
         "ownerId": {
@@ -755,9 +772,6 @@
         "resetReceipt": {
           "type": "string"
         },
-        "workerHash": {
-          "type": "string"
-        },
         "definitionHash": {
           "type": "string"
         },
@@ -854,6 +868,18 @@
           "items": {
             "type": "string"
           }
+        },
+        "networkSessions": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
         }
       },
       "required": [
@@ -872,10 +898,19 @@
       "type": "object",
       "description": "Actual native journal and controller read by the pinned producer, not copied from the observation request.",
       "properties": {
-        "journalInstanceId": {"type": "string", "minLength": 1},
-        "controllerBinding": {"type": "string", "minLength": 1}
+        "journalInstanceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "controllerBinding": {
+          "type": "string",
+          "minLength": 1
+        }
       },
-      "required": ["journalInstanceId", "controllerBinding"],
+      "required": [
+        "journalInstanceId",
+        "controllerBinding"
+      ],
       "additionalProperties": false
     },
     "NativeCaptureEvidence": {
@@ -884,25 +919,55 @@
       "properties": {
         "method": {
           "type": "string",
-          "enum": ["android-ax-bookends-v1", "ios-xctest-bookends-v1", "harmony-uitest-bookends-v1", "screen-only-v1"]
+          "enum": [
+            "android-ax-bookends-v1",
+            "ios-xctest-bookends-v1",
+            "harmony-uitest-bookends-v1",
+            "screen-only-v1"
+          ]
         },
-        "source": {"$ref": "#/$defs/NativeCaptureSource"},
+        "source": {
+          "$ref": "#/$defs/NativeCaptureSource"
+        },
         "peerTree": {
           "type": "array",
           "maxItems": 10000,
-          "items": {"$ref": "#/$defs/UINode"}
+          "items": {
+            "$ref": "#/$defs/UINode"
+          }
         }
       },
-      "required": ["method", "source"],
+      "required": [
+        "method",
+        "source"
+      ],
       "additionalProperties": false,
       "oneOf": [
         {
-          "properties": {"method": {"enum": ["android-ax-bookends-v1", "ios-xctest-bookends-v1", "harmony-uitest-bookends-v1"]}},
-          "required": ["peerTree"]
+          "properties": {
+            "method": {
+              "enum": [
+                "android-ax-bookends-v1",
+                "ios-xctest-bookends-v1",
+                "harmony-uitest-bookends-v1"
+              ]
+            }
+          },
+          "required": [
+            "peerTree"
+          ]
         },
         {
-          "properties": {"method": {"const": "screen-only-v1"}},
-          "not": {"required": ["peerTree"]}
+          "properties": {
+            "method": {
+              "const": "screen-only-v1"
+            }
+          },
+          "not": {
+            "required": [
+              "peerTree"
+            ]
+          }
         }
       ]
     },
@@ -976,14 +1041,6 @@
         "contentHash": {
           "type": "string"
         },
-        "mask": {
-          "type": "string",
-          "enum": [
-            "masked",
-            "unmasked",
-            "mask_unreliable"
-          ]
-        },
         "tree": {
           "type": "array",
           "items": {
@@ -1016,10 +1073,6 @@
           "type": "boolean",
           "x-preserve-presence": true
         },
-        "privacyFingerprint": {
-          "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
-        },
         "treeComplete": {
           "type": "boolean",
           "x-preserve-presence": true
@@ -1038,10 +1091,8 @@
         "studioEnd",
         "afterSettled",
         "contentHash",
-        "mask",
         "studioInstanceId",
         "inputStateHash",
-        "privacyFingerprint",
         "treeStructure"
       ],
       "additionalProperties": false
@@ -1071,9 +1122,6 @@
             "minimum": 0,
             "maximum": 9007199254740991
           }
-        },
-        "sensitive": {
-          "type": "boolean"
         },
         "enabled": {
           "type": "boolean"
@@ -1165,7 +1213,6 @@
       "required": [
         "nodeId",
         "bounds",
-        "sensitive",
         "enabled",
         "text"
       ],
@@ -1178,7 +1225,8 @@
           "type": "string"
         },
         "deviceId": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "ownerId": {
           "type": "string"
@@ -1241,11 +1289,22 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 200
+        },
+        "ruleRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "mockStates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NetworkMockStatePin"
+          },
+          "maxItems": 1000
         }
       },
       "required": [
         "bindingId",
-        "deviceId",
         "ownerId",
         "ownerScope",
         "scopeHash",
@@ -1266,7 +1325,8 @@
           "type": "string"
         },
         "deviceId": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "method": {
           "type": "string"
@@ -1453,12 +1513,20 @@
           },
           "maxItems": 4096,
           "description": "Durable evidence dependency closure, committed atomically with immutable chunk metadata; includes pending and completed flows. At most 4096; excess capture is explicitly truncated while forwarding continues."
+        },
+        "ruleRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "mockState": {
+          "$ref": "#/$defs/NetworkMockDecision",
+          "x-preserve-presence": true
         }
       },
       "required": [
         "flowId",
         "bindingId",
-        "deviceId",
         "method",
         "url",
         "sourceLevel",
@@ -1484,15 +1552,6 @@
           "type": "string"
         },
         "size": {
-          "type": "string"
-        },
-        "sensitive": {
-          "type": "boolean"
-        },
-        "encrypted": {
-          "type": "boolean"
-        },
-        "mask": {
           "type": "string"
         },
         "truncated": {
@@ -1533,14 +1592,8 @@
             "missing"
           ]
         },
-        "redactedFrom": {
-          "type": "string"
-        },
         "appContext": {
           "type": "string"
-        },
-        "modelAllowed": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1549,9 +1602,6 @@
         "kind",
         "hash",
         "size",
-        "sensitive",
-        "encrypted",
-        "mask",
         "truncated",
         "createdAt",
         "availability"
@@ -1725,6 +1775,99 @@
       ],
       "additionalProperties": false
     },
+    "NativeInputRejection": {
+      "type": "object",
+      "description": "A synchronous native request validation refusal for a new input ID. This is not a device journal receipt and never claims dispatch completion.",
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "NATIVE_INPUT_NOT_ADMITTED"
+          ]
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "input"
+          ]
+        },
+        "inputId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "payloadHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "controllerBinding": {
+          "type": "string",
+          "minLength": 1
+        },
+        "epoch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "providerInstance": {
+          "type": "string",
+          "minLength": 1
+        },
+        "journalInstanceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code",
+        "method",
+        "inputId",
+        "payloadHash",
+        "controllerBinding",
+        "epoch",
+        "providerInstance",
+        "journalInstanceId",
+        "operation"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCaptureRef": {
+      "type": "object",
+      "description": "Reference to a capture retained by the native executor. Host trees, evidence references and hashes never cross the input boundary.",
+      "properties": {
+        "captureSeq": {
+          "type": "string",
+          "minLength": 1
+        },
+        "epoch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "providerInstance": {
+          "type": "string",
+          "minLength": 1
+        },
+        "appContext": {
+          "type": "string",
+          "minLength": 1
+        },
+        "viewport": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "captureSeq",
+        "epoch",
+        "providerInstance",
+        "appContext",
+        "viewport"
+      ],
+      "additionalProperties": false
+    },
     "NativeCommand": {
       "type": "object",
       "properties": {
@@ -1759,9 +1902,9 @@
           "type": "object"
         },
         "observation": {
-          "$ref": "#/$defs/Observation"
+          "$ref": "#/$defs/NativeCaptureRef"
         },
-        "secretText": {
+        "protectedInput": {
           "type": "boolean"
         }
       },
@@ -2041,6 +2184,10 @@
         "grpcTrailersOnly": {
           "type": "boolean",
           "x-preserve-presence": true
+        },
+        "state": {
+          "$ref": "#/$defs/NetworkMockStateSpec",
+          "x-preserve-presence": true
         }
       },
       "required": [
@@ -2143,6 +2290,74 @@
           "else": {
             "not": {
               "anyOf": [
+                {
+                  "required": [
+                    "trailers"
+                  ]
+                },
+                {
+                  "required": [
+                    "grpcTrailersOnly"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "action": {
+                "const": "mock"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "status"
+                  ]
+                },
+                {
+                  "required": [
+                    "headers"
+                  ]
+                },
+                {
+                  "required": [
+                    "body"
+                  ]
+                },
+                {
+                  "required": [
+                    "bodyBase64"
+                  ]
+                },
+                {
+                  "required": [
+                    "messageType"
+                  ]
+                },
+                {
+                  "required": [
+                    "schemaSources"
+                  ]
+                },
+                {
+                  "required": [
+                    "schemaRoots"
+                  ]
+                },
+                {
+                  "required": [
+                    "grpc"
+                  ]
+                },
                 {
                   "required": [
                     "trailers"
@@ -2311,6 +2526,7 @@
             "planned",
             "dispatching",
             "completed",
+            "failed",
             "unknown"
           ]
         },
@@ -2344,7 +2560,8 @@
         "method": {
           "type": "string",
           "enum": [
-            "observe"
+            "observe",
+            "candidate"
           ]
         },
         "code": {
@@ -2696,7 +2913,8 @@
           "type": "string"
         },
         "deviceId": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "generation": {
           "type": "string"
@@ -2738,12 +2956,23 @@
           "type": "string",
           "maxLength": 200,
           "minLength": 1
+        },
+        "ruleRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "mockStates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NetworkMockStatePin"
+          },
+          "maxItems": 1000
         }
       },
       "required": [
         "sessionId",
         "workspaceId",
-        "deviceId",
         "generation",
         "state",
         "address",
@@ -2867,6 +3096,15 @@
         },
         {
           "$ref": "#/$defs/AttemptWebScroll"
+        },
+        {
+          "$ref": "#/$defs/AttemptNativeAction"
+        },
+        {
+          "$ref": "#/$defs/AttemptNativeScroll"
+        },
+        {
+          "$ref": "#/$defs/AttemptNativeCollect"
         }
       ]
     },
@@ -3034,29 +3272,8 @@
           "$ref": "#/$defs/Selector"
         },
         "text": {
-          "oneOf": [
-            {
-              "type": "string",
-              "maxLength": 16384
-            },
-            {
-              "type": "object",
-              "properties": {
-                "$secret": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "$version": {
-                  "type": "string",
-                  "maxLength": 64
-                }
-              },
-              "required": [
-                "$secret"
-              ],
-              "additionalProperties": false
-            }
-          ]
+          "type": "string",
+          "maxLength": 16384
         },
         "replace": {
           "type": "boolean"
@@ -3576,16 +3793,80 @@
         "selector": {
           "$ref": "#/$defs/Selector"
         },
+        "condition": {
+          "type": "string",
+          "enum": [
+            "visible",
+            "text",
+            "checked"
+          ]
+        },
+        "expected": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
         "timeoutMs": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 60000
+          "maximum": 120000
         }
       },
       "required": [
         "selector"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "condition": {
+                "const": "text"
+              }
+            },
+            "required": [
+              "condition"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "expected"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "condition": {
+                "const": "checked"
+              }
+            },
+            "required": [
+              "condition"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "expected"
+            ]
+          }
+        }
+      ]
     },
     "AttemptWait": {
       "type": "object",
@@ -5004,9 +5285,6 @@
         "valueAvailable": {
           "type": "boolean"
         },
-        "sensitive": {
-          "type": "boolean"
-        },
         "enabled": {
           "type": "boolean"
         },
@@ -5034,7 +5312,6 @@
         "text",
         "textComplete",
         "valueAvailable",
-        "sensitive",
         "enabled",
         "visible",
         "editable",
@@ -5994,7 +6271,8 @@
           "type": "string"
         },
         "deviceId": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "bindingId": {
           "type": "string"
@@ -6039,13 +6317,21 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 9007199254740991
+        },
+        "ruleRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "mockState": {
+          "$ref": "#/$defs/NetworkMockSnapshot",
+          "x-preserve-presence": true
         }
       },
       "required": [
         "snapshotId",
         "workspaceId",
         "sessionId",
-        "deviceId",
         "bindingId",
         "generation",
         "reason",
@@ -6117,7 +6403,7 @@
         "hash": {
           "type": "string",
           "minLength": 1,
-          "description": "SHA-256 of returned plaintext chunk bytes; evidence metadata independently hashes its encrypted stored object."
+          "description": "Content identity of the original captured chunk bytes."
         },
         "sequence": {
           "type": "string",
@@ -6162,7 +6448,6 @@
         "flowId",
         "sessionId",
         "bindingId",
-        "deviceId",
         "evidenceId",
         "at",
         "hash",
@@ -6215,7 +6500,7 @@
     },
     "NetworkFlowSummary": {
       "type": "object",
-      "description": "List-only summary. urlPreview (2048 Unicode characters), methodPreview (128), and ruleIdPreview (200) have explicit truncation flags and never serve as exact matchers. Complete saved metadata requires an explicit evidence.raw network.flowRead action; wire originals remain in saved exchange/body evidence.",
+      "description": "List-only summary. urlPreview (2048 Unicode characters), methodPreview (128), and ruleIdPreview (200) have explicit truncation flags and never serve as exact matchers. Complete saved metadata requires an ordinary workspace-scoped network.flowRead action; wire originals remain in saved exchange/body evidence.",
       "properties": {
         "flowId": {
           "type": "string"
@@ -6229,7 +6514,8 @@
           "type": "string"
         },
         "deviceId": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "generation": {
           "type": "string",
@@ -6302,7 +6588,6 @@
         "flowId",
         "sessionId",
         "bindingId",
-        "deviceId",
         "generation",
         "sourceLevel",
         "at",
@@ -6317,7 +6602,7 @@
     },
     "NetworkFlowRead": {
       "type": "object",
-      "description": "Explicit evidence.raw read of complete saved canonical metadata JSON bytes. Flow metadata may already have been redacted at capture; this read never reconstructs removed wire values. Original URL, headers and bodies use the separately saved exchange/body evidence. Fixed 256KiB chunks; source/revision/total are pinned by a process-local authenticated cursor; source changes and Engine restarts reject it instead of splicing versions. Snapshot source always reads its frozen member.",
+      "description": "Workspace-scoped read of complete saved canonical metadata JSON bytes. Original URL, headers and bodies use the separately saved exchange/body evidence. Fixed 256KiB chunks; source/revision/total are pinned by a process-local authenticated cursor; source changes and Engine restarts reject it instead of splicing versions. Snapshot source always reads its frozen member.",
       "properties": {
         "flowId": {
           "type": "string"
@@ -6331,7 +6616,8 @@
           "type": "string"
         },
         "deviceId": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "generation": {
           "type": "string",
@@ -6376,7 +6662,6 @@
         "flowId",
         "sessionId",
         "bindingId",
-        "deviceId",
         "generation",
         "workspaceId",
         "sourceKind",
@@ -7690,29 +7975,8 @@
           ]
         },
         "text": {
-          "oneOf": [
-            {
-              "type": "string",
-              "maxLength": 16384
-            },
-            {
-              "type": "object",
-              "properties": {
-                "$secret": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "$version": {
-                  "type": "string",
-                  "maxLength": 64
-                }
-              },
-              "required": [
-                "$secret"
-              ],
-              "additionalProperties": false
-            }
-          ]
+          "type": "string",
+          "maxLength": 16384
         },
         "replace": {
           "type": "boolean"
@@ -7933,11 +8197,11 @@
         "model": {
           "type": "string"
         },
-        "credentialRef": {
-          "type": "string"
-        },
         "budget": {
           "$ref": "#/$defs/ModelBudget"
+        },
+        "apiKey": {
+          "type": "string"
         }
       },
       "required": [
@@ -7946,7 +8210,7 @@
         "provider",
         "endpoint",
         "model",
-        "credentialRef",
+        "apiKey",
         "budget"
       ],
       "additionalProperties": false
@@ -8198,15 +8462,10 @@
           ],
           "type": "string"
         },
-        "privacyFingerprint": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        },
         "reason": {
           "enum": [
             "request_unavailable",
-            "expectation_missing",
-            "privacy_redacted"
+            "expectation_missing"
           ],
           "type": "string"
         },
@@ -8257,7 +8516,6 @@
             "agent": false
           },
           "required": [
-            "privacyFingerprint",
             "ui"
           ]
         },
@@ -8275,7 +8533,6 @@
             "agent": false
           },
           "required": [
-            "privacyFingerprint",
             "network"
           ]
         },
@@ -8293,7 +8550,6 @@
             "agent": false
           },
           "required": [
-            "privacyFingerprint",
             "backend"
           ]
         },
@@ -8311,7 +8567,6 @@
             "agent": false
           },
           "required": [
-            "privacyFingerprint",
             "value"
           ]
         },
@@ -8329,7 +8584,6 @@
             "agent": false
           },
           "required": [
-            "privacyFingerprint",
             "visual"
           ]
         },
@@ -8347,7 +8601,6 @@
             "agent": false
           },
           "required": [
-            "privacyFingerprint",
             "web"
           ]
         },
@@ -8365,7 +8618,6 @@
             "web": false
           },
           "required": [
-            "privacyFingerprint",
             "agent"
           ]
         },
@@ -8374,7 +8626,6 @@
             "state": {
               "const": "unavailable"
             },
-            "privacyFingerprint": false,
             "ui": false,
             "network": false,
             "backend": false,
@@ -8556,6 +8807,1709 @@
         "clientGeneration"
       ],
       "additionalProperties": false
+    },
+    "InstalledApp": {
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "appId"
+      ],
+      "additionalProperties": false
+    },
+    "AppInventory": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "apps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InstalledApp"
+          }
+        },
+        "scope": {
+          "type": "string"
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "observedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "deviceId",
+        "apps",
+        "scope",
+        "complete",
+        "source",
+        "observedAt"
+      ],
+      "additionalProperties": false
+    },
+    "AppOperation": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "workspaceId": {
+          "type": "string"
+        },
+        "principalId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "install",
+            "uninstall",
+            "launch",
+            "terminate",
+            "open-url"
+          ]
+        },
+        "appId": {
+          "type": "string"
+        },
+        "artifactHash": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "preparing",
+            "dispatching",
+            "settled_ok",
+            "settled_error",
+            "rejected_before_effect",
+            "unknown"
+          ]
+        },
+        "holdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "engineInstance": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "updatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "proof": {
+          "type": "string"
+        },
+        "errorCode": {
+          "type": "string"
+        },
+        "requestHash": {
+          "type": "string"
+        },
+        "sourceId": {
+          "type": "string"
+        },
+        "deadline": {
+          "type": "string"
+        },
+        "receiptId": {
+          "type": "string"
+        },
+        "resolution": {
+          "type": "string",
+          "enum": [
+            "terminal_ok",
+            "terminal_error",
+            "not_dispatched",
+            "unresolved",
+            "retired_effects_unknown"
+          ]
+        }
+      },
+      "required": [
+        "operationId",
+        "deviceId",
+        "workspaceId",
+        "principalId",
+        "action",
+        "state",
+        "holdId",
+        "engineInstance",
+        "createdAt",
+        "updatedAt",
+        "requestHash"
+      ],
+      "additionalProperties": false
+    },
+    "StudioCollection": {
+      "type": "string",
+      "enum": [
+        "runs",
+        "drafts",
+        "versions",
+        "sessions"
+      ]
+    },
+    "StudioRevisions": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 19
+        },
+        "drafts": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 19
+        },
+        "versions": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 19
+        },
+        "sessions": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 19
+        }
+      },
+      "additionalProperties": false
+    },
+    "StudioHistoryPage": {
+      "type": "object",
+      "description": "Newest-first keyset page at one collection revision and SQLite asOf. Unchanged explicitly revalidates existing pages without reloading document bodies; a changed revision replaces the entire previous chain. Items retain complete canonical document content.",
+      "properties": {
+        "collection": {
+          "$ref": "#/$defs/StudioCollection"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 19
+        },
+        "asOf": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 19
+        },
+        "unchanged": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object"
+          }
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        }
+      },
+      "required": [
+        "collection",
+        "revision",
+        "asOf",
+        "unchanged"
+      ],
+      "additionalProperties": false
+    },
+    "NativeWaitRequest": {
+      "type": "object",
+      "properties": {
+        "selector": {
+          "$ref": "#/$defs/Selector"
+        },
+        "condition": {
+          "type": "string",
+          "enum": [
+            "visible",
+            "text",
+            "checked"
+          ]
+        },
+        "expected": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            }
+          ]
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120000
+        }
+      },
+      "required": [
+        "selector"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "condition": {
+                "const": "text"
+              }
+            },
+            "required": [
+              "condition"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "expected"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "condition": {
+                "const": "checked"
+              }
+            },
+            "required": [
+              "condition"
+            ]
+          },
+          "then": {
+            "properties": {
+              "expected": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "expected"
+            ]
+          }
+        }
+      ]
+    },
+    "NativeWaitResult": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "matched",
+            "timed_out",
+            "unavailable"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "observation": {
+          "$ref": "#/$defs/Observation",
+          "x-preserve-presence": true
+        },
+        "observationRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "maxItems": 10000
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "maxItems": 10000
+        }
+      },
+      "required": [
+        "status",
+        "observationRefs",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "NativeActionRequest": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "tap",
+            "type",
+            "setChecked",
+            "drag",
+            "pinch"
+          ]
+        },
+        "selector": {
+          "$ref": "#/$defs/Selector"
+        },
+        "targetSelector": {
+          "$ref": "#/$defs/Selector"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 16384
+        },
+        "replace": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        },
+        "checked": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 5
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 3000
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120000
+        }
+      },
+      "required": [
+        "operationId",
+        "action",
+        "selector"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "action": {
+              "const": "tap"
+            }
+          },
+          "required": [],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "targetSelector"
+                ]
+              },
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "replace"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              },
+              {
+                "required": [
+                  "durationMs"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "action": {
+              "const": "type"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "targetSelector"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              },
+              {
+                "required": [
+                  "durationMs"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "action": {
+              "const": "setChecked"
+            }
+          },
+          "required": [
+            "checked"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "targetSelector"
+                ]
+              },
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "replace"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              },
+              {
+                "required": [
+                  "durationMs"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "action": {
+              "const": "drag"
+            }
+          },
+          "required": [
+            "targetSelector"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "replace"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              },
+              {
+                "required": [
+                  "scale"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "properties": {
+            "action": {
+              "const": "pinch"
+            }
+          },
+          "required": [
+            "scale"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "targetSelector"
+                ]
+              },
+              {
+                "required": [
+                  "text"
+                ]
+              },
+              {
+                "required": [
+                  "replace"
+                ]
+              },
+              {
+                "required": [
+                  "checked"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "NativeScrollRequest": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "selector": {
+          "$ref": "#/$defs/Selector"
+        },
+        "container": {
+          "$ref": "#/$defs/Selector"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "up",
+            "down",
+            "left",
+            "right"
+          ]
+        },
+        "maxSwipes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "x-preserve-presence": true
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120000
+        }
+      },
+      "required": [
+        "operationId",
+        "selector"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCollectField": {
+      "type": "object",
+      "properties": {
+        "selector": {
+          "$ref": "#/$defs/Selector"
+        },
+        "attribute": {
+          "type": "string",
+          "enum": [
+            "text",
+            "id",
+            "label",
+            "placeholder",
+            "hint",
+            "class",
+            "package",
+            "role",
+            "checked",
+            "selected",
+            "enabled",
+            "editable"
+          ]
+        }
+      },
+      "required": [
+        "attribute"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCollectRequest": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "rowSelector": {
+          "$ref": "#/$defs/Selector"
+        },
+        "container": {
+          "$ref": "#/$defs/Selector"
+        },
+        "start": {
+          "$ref": "#/$defs/Selector"
+        },
+        "end": {
+          "$ref": "#/$defs/Selector"
+        },
+        "fields": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "additionalProperties": {
+            "$ref": "#/$defs/NativeCollectField"
+          }
+        },
+        "stableKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "up",
+            "down",
+            "left",
+            "right"
+          ]
+        },
+        "maxPages": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "maxItems": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120000
+        }
+      },
+      "required": [
+        "operationId",
+        "rowSelector",
+        "container",
+        "start",
+        "end",
+        "fields",
+        "stableKey"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCollectedRow": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "values": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        },
+        "observationIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "maxItems": 10000
+        }
+      },
+      "required": [
+        "key",
+        "values",
+        "observationIds"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCollectRange": {
+      "type": "object",
+      "properties": {
+        "startObserved": {
+          "type": "boolean"
+        },
+        "endObserved": {
+          "type": "boolean"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "up",
+            "down",
+            "left",
+            "right"
+          ]
+        }
+      },
+      "required": [
+        "startObserved",
+        "endObserved",
+        "direction"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCollectResult": {
+      "type": "object",
+      "properties": {
+        "coverage": {
+          "type": "string",
+          "enum": [
+            "complete",
+            "partial"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "range": {
+          "$ref": "#/$defs/NativeCollectRange"
+        },
+        "pages": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NativeCollectedRow"
+          },
+          "maxItems": 10000
+        },
+        "observationIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "maxItems": 10000
+        }
+      },
+      "required": [
+        "coverage",
+        "reason",
+        "range",
+        "pages",
+        "rows",
+        "observationIds"
+      ],
+      "additionalProperties": false
+    },
+    "NativeOperationOutcome": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "running",
+            "succeeded",
+            "noop",
+            "partial",
+            "failed",
+            "input_uncertain"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "observationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "observationRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "maxItems": 10000
+        },
+        "inputRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "maxItems": 10000
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "maxItems": 10000
+        },
+        "collect": {
+          "$ref": "#/$defs/NativeCollectResult"
+        }
+      },
+      "required": [
+        "operationId",
+        "status",
+        "observationRefs",
+        "inputRefs",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "NativeOperationRequest": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/NativeActionRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeScrollRequest"
+        },
+        {
+          "$ref": "#/$defs/NativeCollectRequest"
+        }
+      ]
+    },
+    "NativeOperationJournal": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "holdId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "attemptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "action",
+            "scroll",
+            "collect"
+          ]
+        },
+        "requestHash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "request": {
+          "$ref": "#/$defs/NativeOperationRequest",
+          "x-go-raw-json": true
+        },
+        "outcome": {
+          "$ref": "#/$defs/NativeOperationOutcome"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "finishedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operationId",
+        "workspaceId",
+        "holdId",
+        "deviceId",
+        "kind",
+        "requestHash",
+        "request",
+        "outcome",
+        "startedAt"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "action"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "request": {
+                "$ref": "#/$defs/NativeActionRequest"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "scroll"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "request": {
+                "$ref": "#/$defs/NativeScrollRequest"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "collect"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "request": {
+                "$ref": "#/$defs/NativeCollectRequest"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AttemptNativeAction": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "operation": {
+          "const": "native.action"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeActionRequest"
+        }
+      },
+      "required": [
+        "attemptId",
+        "operation",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "AttemptNativeScroll": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "operation": {
+          "const": "native.scroll"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeScrollRequest"
+        }
+      },
+      "required": [
+        "attemptId",
+        "operation",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "AttemptNativeCollect": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "operation": {
+          "const": "native.collect"
+        },
+        "params": {
+          "$ref": "#/$defs/NativeCollectRequest"
+        }
+      },
+      "required": [
+        "attemptId",
+        "operation",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "NativeCandidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "captureSeq": {
+          "type": "string"
+        },
+        "epoch": {
+          "type": "string"
+        },
+        "providerInstance": {
+          "type": "string"
+        },
+        "appContext": {
+          "type": "string"
+        },
+        "viewport": {
+          "type": "object"
+        },
+        "tree": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UINode"
+          },
+          "maxItems": 10000
+        },
+        "treeStructure": {
+          "type": "string",
+          "enum": [
+            "hierarchical",
+            "flat"
+          ],
+          "description": "Native producer-declared structure. Hierarchical children are actual captured descendants, including empty child lists. Flat nodes provide no ancestry; geometry never establishes descendant membership."
+        },
+        "treeComplete": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        },
+        "keyboardVisible": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        },
+        "source": {
+          "$ref": "#/$defs/NativeCaptureSource"
+        }
+      },
+      "required": [
+        "source",
+        "captureSeq",
+        "epoch",
+        "providerInstance",
+        "appContext",
+        "viewport",
+        "tree",
+        "treeStructure",
+        "treeComplete"
+      ]
+    },
+    "AppRecoveryPlan": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "operationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "operationRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "reconcilable",
+            "closable_before_dispatch",
+            "unresolved",
+            "already_closed",
+            "retirable_transaction"
+          ]
+        },
+        "sourceId": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "planId",
+        "operationId",
+        "deviceId",
+        "workspaceId",
+        "operationRevision",
+        "status",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMockResponse": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 599
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "body": {
+          "type": "string"
+        },
+        "bodyBase64": {
+          "type": "string"
+        },
+        "messageType": {
+          "type": "string"
+        },
+        "schemaSources": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "schemaRoots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "grpc": {
+          "type": "boolean"
+        },
+        "trailers": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "grpcTrailersOnly": {
+          "type": "boolean",
+          "x-preserve-presence": true
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMockStep": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000000
+        },
+        "response": {
+          "$ref": "#/$defs/NetworkMockResponse"
+        }
+      },
+      "required": [
+        "count",
+        "response"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMockStateSpec": {
+      "type": "object",
+      "properties": {
+        "stateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sequence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NetworkMockStep"
+          },
+          "maxItems": 128,
+          "minItems": 1
+        },
+        "exhaustion": {
+          "type": "string",
+          "enum": [
+            "failClosed",
+            "passThrough",
+            "repeatLast"
+          ]
+        }
+      },
+      "required": [
+        "sequence",
+        "exhaustion"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMockStatePin": {
+      "type": "object",
+      "properties": {
+        "ruleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "stateRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 20
+        },
+        "programHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "ruleId",
+        "stateRef",
+        "generation",
+        "programHash"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMockStateSelection": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "ruleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "stateRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 20
+        }
+      },
+      "required": [
+        "sessionId",
+        "ruleId",
+        "stateRef",
+        "generation"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMockState": {
+      "type": "object",
+      "properties": {
+        "stateRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "binding",
+            "shared"
+          ]
+        },
+        "ruleRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "stateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "originBindingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "originSessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "ruleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "programHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "headGeneration": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "stateRef",
+        "workspaceId",
+        "scope",
+        "ruleRevision",
+        "programHash",
+        "headGeneration",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMockStateGeneration": {
+      "type": "object",
+      "properties": {
+        "stateRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 20
+        },
+        "allocated": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "stateRef",
+        "generation",
+        "allocated",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMockStateView": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/NetworkMockState"
+        },
+        "generation": {
+          "$ref": "#/$defs/NetworkMockStateGeneration"
+        }
+      },
+      "required": [
+        "state",
+        "generation"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMockDecision": {
+      "type": "object",
+      "properties": {
+        "stateRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 20
+        },
+        "ordinal": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 20
+        },
+        "responseIndex": {
+          "type": "integer",
+          "minimum": -1,
+          "maximum": 127
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "mock",
+            "failClosed",
+            "passThrough"
+          ]
+        },
+        "exhausted": {
+          "type": "boolean"
+        },
+        "programHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "ruleRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "ruleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "bindingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "stateRef",
+        "generation",
+        "ordinal",
+        "responseIndex",
+        "outcome",
+        "exhausted",
+        "programHash",
+        "ruleRevision",
+        "ruleId",
+        "bindingId"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMockCounterSnapshot": {
+      "type": "object",
+      "properties": {
+        "ruleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "stateRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 20
+        },
+        "programHash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "binding",
+            "shared"
+          ]
+        },
+        "globalAllocated": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 20
+        },
+        "bindingAllocated": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 20
+        }
+      },
+      "required": [
+        "ruleId",
+        "stateRef",
+        "generation",
+        "programHash",
+        "scope",
+        "globalAllocated",
+        "bindingAllocated"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkMockSnapshot": {
+      "type": "object",
+      "properties": {
+        "bindingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "ruleRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "asOf": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$",
+          "maxLength": 20
+        },
+        "states": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NetworkMockCounterSnapshot"
+          }
+        }
+      },
+      "required": [
+        "bindingId",
+        "ruleRevision",
+        "asOf",
+        "states"
+      ],
+      "additionalProperties": false
     }
   },
   "x-methods": {
@@ -8568,7 +10522,12 @@
         "properties": {},
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "optional",
+      "cli": "studio status",
+      "mcp": "vilox_studio_status",
+      "description": "studio.status through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "workspace.list": {
       "scope": "view",
@@ -8579,7 +10538,12 @@
         "properties": {},
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "optional",
+      "cli": "workspace list",
+      "mcp": "vilox_workspace_list",
+      "description": "workspace.list through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "workspace.create": {
       "scope": "policy.admin",
@@ -8606,7 +10570,7 @@
               "type": "string"
             }
           },
-          "privacy": {
+          "evidence": {
             "type": "object",
             "properties": {
               "publicInputs": {
@@ -8654,7 +10618,12 @@
           "apps"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "optional",
+      "cli": "workspace create",
+      "mcp": "",
+      "description": "workspace.create through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "workspace.update": {
       "scope": "policy.admin",
@@ -8696,7 +10665,12 @@
         },
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "workspace update",
+      "mcp": "",
+      "description": "workspace.update through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "device.list": {
       "scope": "view",
@@ -8711,7 +10685,12 @@
         },
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "optional",
+      "cli": "device list",
+      "mcp": "vilox_device_list",
+      "description": "device.list through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "device.readiness": {
       "scope": "view",
@@ -8728,10 +10707,15 @@
           "deviceId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "optional",
+      "cli": "device readiness",
+      "mcp": "vilox_device_readiness",
+      "description": "device.readiness through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "device.prepare": {
-      "scope": "run",
+      "scope": "control.manual",
       "mutates": true,
       "human": false,
       "params": {
@@ -8757,7 +10741,12 @@
           "deviceId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "device prepare",
+      "mcp": "vilox_device_prepare",
+      "description": "device.prepare through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "device.alias": {
       "scope": "policy.admin",
@@ -8778,7 +10767,12 @@
           "alias"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "device alias",
+      "mcp": "",
+      "description": "device.alias through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "manual.open": {
       "scope": "control.manual",
@@ -8795,7 +10789,12 @@
           "deviceId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "manual open",
+      "mcp": "vilox_manual_open",
+      "description": "manual.open through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "manual.renew": {
       "scope": "control.manual",
@@ -8812,7 +10811,12 @@
           "holdId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "manual renew",
+      "mcp": "vilox_manual_renew",
+      "description": "manual.renew through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "manual.close": {
       "scope": "control.manual",
@@ -8829,7 +10833,12 @@
           "holdId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "manual close",
+      "mcp": "vilox_manual_close",
+      "description": "manual.close through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "manual.stop": {
       "scope": "control.manual",
@@ -8851,7 +10860,12 @@
           "holdId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "manual stop",
+      "mcp": "vilox_manual_stop",
+      "description": "manual.stop through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "manual.observe": {
       "scope": "control.manual",
@@ -8868,7 +10882,12 @@
           "holdId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "manual observe",
+      "mcp": "vilox_manual_observe",
+      "description": "manual.observe through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "manual.input": {
       "scope": "control.manual",
@@ -8900,7 +10919,12 @@
           "params"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "manual input",
+      "mcp": "vilox_manual_input",
+      "description": "manual.input through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "input.reconcile": {
       "scope": "control.manual",
@@ -8917,7 +10941,12 @@
           "deviceId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "input reconcile",
+      "mcp": "vilox_input_reconcile",
+      "description": "input.reconcile through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "input.attest": {
       "scope": "control.manual",
@@ -8945,7 +10974,12 @@
           "note"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "input attest",
+      "mcp": "",
+      "description": "input.attest through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "device.diagnostics": {
       "scope": "view",
@@ -8962,7 +10996,12 @@
           "deviceId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "optional",
+      "cli": "device diagnostics",
+      "mcp": "vilox_device_diagnostics",
+      "description": "device.diagnostics through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "case.list": {
       "scope": "view",
@@ -8973,7 +11012,12 @@
         "properties": {},
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "case list",
+      "mcp": "vilox_case_list",
+      "description": "case.list through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "case.save": {
       "scope": "run",
@@ -9052,7 +11096,12 @@
             }
           }
         ]
-      }
+      },
+      "workspace": "required",
+      "cli": "case save",
+      "mcp": "vilox_case_save",
+      "description": "case.save through the authoritative Vilox Engine.",
+      "mcpPolicy": "run"
     },
     "case.collect": {
       "scope": "run",
@@ -9075,7 +11124,12 @@
           "entryPoints"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "case collect",
+      "mcp": "vilox_case_collect",
+      "description": "case.collect through the authoritative Vilox Engine.",
+      "mcpPolicy": "run"
     },
     "case.freeze": {
       "scope": "run",
@@ -9127,7 +11181,12 @@
             }
           }
         ]
-      }
+      },
+      "workspace": "required",
+      "cli": "case freeze",
+      "mcp": "vilox_case_freeze",
+      "description": "case.freeze through the authoritative Vilox Engine.",
+      "mcpPolicy": "freeze"
     },
     "verification.submit": {
       "scope": "run",
@@ -9185,14 +11244,23 @@
           "execute": {
             "type": "boolean"
           },
-          "borrowManualNetwork": {
-            "type": "boolean"
-          },
           "allowFlaky": {
             "type": "boolean"
           },
           "baseCase": {
             "$ref": "#/$defs/CaseDraftBase"
+          },
+          "networkSessions": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
           }
         },
         "allOf": [
@@ -9348,7 +11416,12 @@
           }
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "verification submit",
+      "mcp": "vilox_verification_submit",
+      "description": "verification.submit through the authoritative Vilox Engine.",
+      "mcpPolicy": "run"
     },
     "verification.status": {
       "scope": "view",
@@ -9365,7 +11438,12 @@
           "verificationId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "verification status",
+      "mcp": "vilox_verification_status",
+      "description": "verification.status through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "verification.report": {
       "scope": "view",
@@ -9382,7 +11460,12 @@
           "verificationId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "verification report",
+      "mcp": "vilox_verification_report",
+      "description": "verification.report through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "case.exportTS": {
       "scope": "view",
@@ -9406,7 +11489,12 @@
           "expectedRevision"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "case export-ts",
+      "mcp": "vilox_case_export_ts",
+      "description": "case.exportTS through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "run.start": {
       "scope": "run",
@@ -9434,8 +11522,17 @@
           "allowFlaky": {
             "type": "boolean"
           },
-          "borrowManualNetwork": {
-            "type": "boolean"
+          "networkSessions": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
           }
         },
         "required": [
@@ -9443,7 +11540,12 @@
           "deviceIds"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "run start",
+      "mcp": "vilox_run_start",
+      "description": "run.start through the authoritative Vilox Engine.",
+      "mcpPolicy": "run"
     },
     "run.list": {
       "scope": "view",
@@ -9454,7 +11556,12 @@
         "properties": {},
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "run list",
+      "mcp": "vilox_run_list",
+      "description": "run.list through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "run.status": {
       "scope": "view",
@@ -9471,7 +11578,12 @@
           "runId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "run status",
+      "mcp": "vilox_run_status",
+      "description": "run.status through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "run.cancel": {
       "scope": "run",
@@ -9488,7 +11600,12 @@
           "runId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "run cancel",
+      "mcp": "vilox_run_cancel",
+      "description": "run.cancel through the authoritative Vilox Engine.",
+      "mcpPolicy": "run"
     },
     "attempt.op": {
       "scope": "attempt",
@@ -9496,7 +11613,12 @@
       "human": false,
       "params": {
         "$ref": "#/$defs/AttemptOperationRequest"
-      }
+      },
+      "workspace": "required",
+      "cli": "attempt op",
+      "mcp": "",
+      "description": "attempt.op through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "report.get": {
       "scope": "view",
@@ -9513,7 +11635,12 @@
           "runId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "report get",
+      "mcp": "vilox_report_get",
+      "description": "report.get through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "report.export": {
       "scope": "view",
@@ -9524,24 +11651,18 @@
         "properties": {
           "runId": {
             "type": "string"
-          },
-          "profile": {
-            "type": "string",
-            "enum": [
-              "share",
-              "full"
-            ]
-          },
-          "rawExportPlanId": {
-            "type": "string"
           }
         },
         "required": [
-          "runId",
-          "profile"
+          "runId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "report export",
+      "mcp": "vilox_report_export",
+      "description": "report.export through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "report.brief": {
       "scope": "view",
@@ -9561,7 +11682,12 @@
           "runId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "report brief",
+      "mcp": "vilox_report_brief",
+      "description": "report.brief through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "evidence.read": {
       "scope": "view",
@@ -9572,16 +11698,18 @@
         "properties": {
           "evidenceId": {
             "type": "string"
-          },
-          "raw": {
-            "type": "boolean"
           }
         },
         "required": [
           "evidenceId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "evidence read",
+      "mcp": "vilox_evidence_read",
+      "description": "evidence.read through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "network.status": {
       "scope": "view",
@@ -9592,7 +11720,12 @@
         "properties": {},
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network status",
+      "mcp": "vilox_network_status",
+      "description": "network.status through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "network.flows": {
       "scope": "view",
@@ -9625,7 +11758,12 @@
           "sessionId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network flows",
+      "mcp": "vilox_network_flows",
+      "description": "network.flows through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "network.open": {
       "scope": "network.manual",
@@ -9635,7 +11773,8 @@
         "type": "object",
         "properties": {
           "deviceId": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "listenAddress": {
             "type": "string"
@@ -9654,12 +11793,30 @@
           }
         },
         "required": [
-          "deviceId",
           "listenAddress",
           "sourceAddress"
         ],
-        "additionalProperties": false
-      }
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "route"
+              ]
+            },
+            "then": {
+              "required": [
+                "deviceId"
+              ]
+            }
+          }
+        ]
+      },
+      "workspace": "required",
+      "cli": "network open",
+      "mcp": "vilox_network_open",
+      "description": "Open one independent capture/Mock listener. Device association is optional; an explicit device is required for a prepared device route.",
+      "mcpPolicy": "network"
     },
     "network.apply": {
       "scope": "network.manual",
@@ -9681,18 +11838,30 @@
               "type": "string"
             }
           },
-          "reviewId": {
+          "revision": {
             "type": "string",
             "minLength": 1
+          },
+          "stateSelections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/NetworkMockStateSelection"
+            },
+            "maxItems": 1000
           }
         },
         "required": [
           "sessionIds",
           "expectedGenerations",
-          "reviewId"
+          "revision"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network apply",
+      "mcp": "vilox_network_apply",
+      "description": "network.apply through the authoritative Vilox Engine.",
+      "mcpPolicy": "network"
     },
     "network.close": {
       "scope": "network.manual",
@@ -9709,7 +11878,12 @@
           "sessionId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network close",
+      "mcp": "vilox_network_close",
+      "description": "network.close through the authoritative Vilox Engine.",
+      "mcpPolicy": "network"
     },
     "network.resume": {
       "scope": "network.manual",
@@ -9730,7 +11904,12 @@
           "expectedGeneration"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network resume",
+      "mcp": "vilox_network_resume",
+      "description": "network.resume through the authoritative Vilox Engine.",
+      "mcpPolicy": "network"
     },
     "network.ca": {
       "scope": "network.manual",
@@ -9741,7 +11920,12 @@
         "properties": {},
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network ca",
+      "mcp": "vilox_network_ca",
+      "description": "network.ca through the authoritative Vilox Engine.",
+      "mcpPolicy": "network"
     },
     "network.snapshot": {
       "scope": "network.manual",
@@ -9758,7 +11942,12 @@
           "sessionId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network snapshot",
+      "mcp": "vilox_network_snapshot",
+      "description": "network.snapshot through the authoritative Vilox Engine.",
+      "mcpPolicy": "network"
     },
     "policy.get": {
       "scope": "view",
@@ -9769,7 +11958,12 @@
         "properties": {},
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "policy get",
+      "mcp": "vilox_policy_get",
+      "description": "policy.get through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "policy.update": {
       "scope": "policy.admin",
@@ -9781,13 +11975,18 @@
           "policy": {
             "type": "object"
           },
-          "privacy": {
+          "evidence": {
             "type": "object"
           }
         },
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "policy update",
+      "mcp": "",
+      "description": "policy.update through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "baseline.accept": {
       "scope": "policy.admin",
@@ -9808,7 +12007,12 @@
           "name"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "baseline accept",
+      "mcp": "",
+      "description": "baseline.accept through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "model.get": {
       "scope": "view",
@@ -9830,7 +12034,12 @@
           "role"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "model get",
+      "mcp": "vilox_model_get",
+      "description": "model.get through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "model.configure": {
       "scope": "policy.admin",
@@ -9861,11 +12070,11 @@
           "model": {
             "type": "string"
           },
-          "credentialRef": {
-            "type": "string"
-          },
           "budget": {
             "type": "object"
+          },
+          "apiKey": {
+            "type": "string"
           }
         },
         "required": [
@@ -9875,7 +12084,12 @@
           "model"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "model configure",
+      "mcp": "",
+      "description": "model.configure through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "explore.start": {
       "scope": "run",
@@ -9895,6 +12109,18 @@
           },
           "budget": {
             "type": "object"
+          },
+          "networkSessions": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
           }
         },
         "required": [
@@ -9902,7 +12128,12 @@
           "goal"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "explore start",
+      "mcp": "vilox_explore_start",
+      "description": "explore.start through the authoritative Vilox Engine.",
+      "mcpPolicy": "run"
     },
     "model.review": {
       "scope": "run",
@@ -9923,7 +12154,12 @@
           "obligationId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "model review",
+      "mcp": "vilox_model_review",
+      "description": "model.review through the authoritative Vilox Engine.",
+      "mcpPolicy": "run"
     },
     "studio.snapshot": {
       "scope": "view",
@@ -9932,17 +12168,31 @@
       "params": {
         "type": "object",
         "properties": {
-          "view": {
-            "type": "string",
-            "enum": [
-              "full",
-              "live"
-            ]
+          "collections": {
+            "type": "array",
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/StudioCollection"
+            }
+          },
+          "knownRevisions": {
+            "$ref": "#/$defs/StudioRevisions"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           }
         },
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "optional",
+      "cli": "studio snapshot",
+      "mcp": "vilox_studio_snapshot",
+      "description": "Read current device ownership and requested history collections in one SQLite snapshot. Defaults to first 50 items per collection; knownRevisions suppresses unchanged body reads. Empty collections requests only current facts and revision metadata. History is never implicitly unbounded.",
+      "mcpPolicy": "view"
     },
     "run.cancelDevice": {
       "scope": "run",
@@ -9963,7 +12213,12 @@
           "deviceId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "run cancel-device",
+      "mcp": "vilox_run_cancel_device",
+      "description": "run.cancelDevice through the authoritative Vilox Engine.",
+      "mcpPolicy": "run"
     },
     "media.open": {
       "scope": "control.manual",
@@ -9988,7 +12243,12 @@
           "mode"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "media open",
+      "mcp": "vilox_media_open",
+      "description": "media.open through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "media.close": {
       "scope": "control.manual",
@@ -10005,7 +12265,12 @@
           "sessionId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "media close",
+      "mcp": "vilox_media_close",
+      "description": "media.close through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "input.recoverBoot": {
       "scope": "control.manual",
@@ -10031,7 +12296,12 @@
           "deviceId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "input recover-boot",
+      "mcp": "",
+      "description": "input.recoverBoot through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "input.planRuntimeRecovery": {
       "scope": "control.manual",
@@ -10081,7 +12351,12 @@
           "subject"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "input plan-runtime-recovery",
+      "mcp": "vilox_input_plan_runtime_recovery",
+      "description": "input.planRuntimeRecovery through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "input.recoverRuntime": {
       "scope": "control.manual",
@@ -10104,7 +12379,12 @@
           "roundId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "input recover-runtime",
+      "mcp": "",
+      "description": "input.recoverRuntime through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "input.cancelRuntimeRecoveryPlan": {
       "scope": "control.manual",
@@ -10127,7 +12407,12 @@
           "roundId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "input cancel-runtime-recovery-plan",
+      "mcp": "",
+      "description": "input.cancelRuntimeRecoveryPlan through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "device.connectWireless": {
       "scope": "control.manual",
@@ -10154,7 +12439,12 @@
           "address"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "device connect-wireless",
+      "mcp": "",
+      "description": "device.connectWireless through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "report.open": {
       "scope": "view",
@@ -10171,7 +12461,12 @@
           "runId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "report open",
+      "mcp": "vilox_report_open",
+      "description": "report.open through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "report.renew": {
       "scope": "view",
@@ -10188,7 +12483,12 @@
           "leaseId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "report renew",
+      "mcp": "vilox_report_renew",
+      "description": "report.renew through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "report.close": {
       "scope": "view",
@@ -10205,7 +12505,12 @@
           "leaseId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "report close",
+      "mcp": "vilox_report_close",
+      "description": "report.close through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "case.tryDraft": {
       "scope": "run",
@@ -10228,6 +12533,18 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "networkSessions": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Explicit deviceId to NetworkSession sessionId selection. Omitted or empty means no manual network session is borrowed."
           }
         },
         "required": [
@@ -10236,7 +12553,12 @@
           "expectedRevision"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "case try-draft",
+      "mcp": "vilox_case_try_draft",
+      "description": "case.tryDraft through the authoritative Vilox Engine.",
+      "mcpPolicy": "run"
     },
     "case.planDraft": {
       "scope": "run",
@@ -10254,7 +12576,12 @@
           "goal"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "case plan-draft",
+      "mcp": "vilox_case_plan_draft",
+      "description": "case.planDraft through the authoritative Vilox Engine.",
+      "mcpPolicy": "run"
     },
     "run.details": {
       "scope": "view",
@@ -10271,7 +12598,12 @@
           "runId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "run details",
+      "mcp": "vilox_run_details",
+      "description": "run.details through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "request.status": {
       "scope": "view",
@@ -10292,7 +12624,12 @@
           "requestId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "optional",
+      "cli": "request status",
+      "mcp": "vilox_request_status",
+      "description": "request.status through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "auth.delegateMcp": {
       "scope": "bootstrap.mcp",
@@ -10303,7 +12640,12 @@
         "properties": {},
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "",
+      "mcp": "",
+      "description": "auth.delegateMcp through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "device.reattach": {
       "scope": "control.manual",
@@ -10320,7 +12662,12 @@
           "deviceId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "device reattach",
+      "mcp": "vilox_device_reattach",
+      "description": "device.reattach through the authoritative Vilox Engine.",
+      "mcpPolicy": "device"
     },
     "input.status": {
       "scope": "view",
@@ -10337,7 +12684,12 @@
           "inputId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "input status",
+      "mcp": "vilox_input_status",
+      "description": "input.status through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "device.preparations": {
       "scope": "view",
@@ -10354,7 +12706,12 @@
           "deviceId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "device preparations",
+      "mcp": "vilox_device_preparations",
+      "description": "device.preparations through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "device.closePreparationResources": {
       "scope": "policy.admin",
@@ -10371,34 +12728,12 @@
           "preparationId"
         ],
         "additionalProperties": false
-      }
-    },
-    "report.rawExportPlan": {
-      "scope": "evidence.raw",
-      "mutates": true,
-      "human": true,
-      "params": {
-        "type": "object",
-        "properties": {
-          "runId": {
-            "type": "string"
-          },
-          "evidenceIds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "minItems": 1,
-            "maxItems": 64,
-            "uniqueItems": true
-          }
-        },
-        "required": [
-          "runId",
-          "evidenceIds"
-        ],
-        "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "device close-preparation-resources",
+      "mcp": "",
+      "description": "device.closePreparationResources through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "network.snapshots": {
       "scope": "view",
@@ -10424,21 +12759,46 @@
         },
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network snapshots",
+      "mcp": "vilox_network_snapshots",
+      "description": "network.snapshots through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
-    "auth.delegateWright": {
-      "scope": "run",
+    "auth.delegateProgram": {
+      "scope": "view",
       "mutates": true,
       "human": false,
       "params": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "view",
+                "device",
+                "network",
+                "run"
+              ]
+            },
+            "maxItems": 4,
+            "uniqueItems": true
+          }
+        },
         "required": [],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "",
+      "mcp": "",
+      "description": "Delegate explicitly requested device, network or run domains to a local program in one workspace; read-only by default.",
+      "mcpPolicy": ""
     },
-    "auth.revokeWright": {
-      "scope": "run",
+    "auth.revokeProgram": {
+      "scope": "view",
       "mutates": true,
       "human": false,
       "params": {
@@ -10453,15 +12813,25 @@
           "principalId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "",
+      "mcp": "",
+      "description": "auth.revokeProgram through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "network.decodeProto": {
-      "scope": "evidence.raw",
+      "scope": "view",
       "mutates": false,
       "human": true,
       "params": {
         "$ref": "#/$defs/ProtoDecodeParams"
-      }
+      },
+      "workspace": "required",
+      "cli": "network decode-proto",
+      "mcp": "",
+      "description": "network.decodeProto through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
     },
     "device.candidates": {
       "scope": "view",
@@ -10471,7 +12841,12 @@
         "type": "object",
         "properties": {},
         "additionalProperties": false
-      }
+      },
+      "workspace": "optional",
+      "cli": "device candidates",
+      "mcp": "vilox_device_candidates",
+      "description": "device.candidates through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "network.prepareRoute": {
       "scope": "network.manual",
@@ -10493,7 +12868,12 @@
           "route"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network prepare-route",
+      "mcp": "vilox_network_prepare_route",
+      "description": "network.prepareRoute through the authoritative Vilox Engine.",
+      "mcpPolicy": "network"
     },
     "network.route": {
       "scope": "view",
@@ -10511,7 +12891,12 @@
           "routeId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network route",
+      "mcp": "vilox_network_route",
+      "description": "network.route through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "report.exportRead": {
       "scope": "view",
@@ -10535,7 +12920,12 @@
           "offset"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "report export-read",
+      "mcp": "vilox_report_export_read",
+      "description": "report.exportRead through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "report.exportClose": {
       "scope": "view",
@@ -10553,7 +12943,12 @@
           "archiveId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "report export-close",
+      "mcp": "vilox_report_export_close",
+      "description": "report.exportClose through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "network.review": {
       "scope": "network.manual",
@@ -10583,7 +12978,12 @@
           "rules"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network review",
+      "mcp": "vilox_network_review",
+      "description": "network.review through the authoritative Vilox Engine.",
+      "mcpPolicy": "network"
     },
     "network.snapshotFlows": {
       "scope": "view",
@@ -10611,7 +13011,12 @@
           "snapshotId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network snapshot-flows",
+      "mcp": "vilox_network_snapshot_flows",
+      "description": "network.snapshotFlows through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "network.streamChunks": {
       "scope": "view",
@@ -10644,7 +13049,12 @@
           "flowId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network stream-chunks",
+      "mcp": "vilox_network_stream_chunks",
+      "description": "network.streamChunks through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "network.snapshotInfo": {
       "scope": "view",
@@ -10663,10 +13073,15 @@
           "snapshotId"
         ],
         "additionalProperties": false
-      }
+      },
+      "workspace": "required",
+      "cli": "network snapshot-info",
+      "mcp": "vilox_network_snapshot_info",
+      "description": "network.snapshotInfo through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
     },
     "network.flowRead": {
-      "scope": "evidence.raw",
+      "scope": "view",
       "mutates": false,
       "human": false,
       "params": {
@@ -10691,7 +13106,640 @@
           "flowId"
         ],
         "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "network flow-read",
+      "mcp": "vilox_network_flow_read",
+      "description": "network.flowRead through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
+    },
+    "engine.status": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "",
+      "mcp": "vilox_engine_status",
+      "description": "engine.status through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
+    },
+    "engine.stop": {
+      "scope": "engine.manage",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "expectedRuntimeId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "drain": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "expectedRuntimeId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "",
+      "mcp": "",
+      "description": "engine.stop through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
+    },
+    "engine.shutdownStatus": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "shutdownId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "shutdownId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "",
+      "mcp": "vilox_engine_shutdown_status",
+      "description": "engine.shutdownStatus through the authoritative Vilox Engine.",
+      "mcpPolicy": "view"
+    },
+    "device.app.list": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "x-cli-flag": "device"
+          }
+        },
+        "required": [
+          "deviceId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device app list",
+      "mcp": "vilox_device_app_list",
+      "description": "List apps from the selected platform tool without preparing a UI executor.",
+      "mcpPolicy": "view"
+    },
+    "device.app.install": {
+      "scope": "device.manage",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "x-cli-flag": "device"
+          },
+          "file": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "deviceId",
+          "file"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device app install",
+      "mcp": "vilox_device_app_install",
+      "description": "Install the exact APK, IPA or HAP on one selected device. Parse the package identity and freeze its bytes before dispatch. No test workspace or UI executor is required.",
+      "mcpPolicy": "device"
+    },
+    "device.app.uninstall": {
+      "scope": "device.manage",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "x-cli-flag": "device"
+          },
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "deviceId",
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device app uninstall",
+      "mcp": "vilox_device_app_uninstall",
+      "description": "Uninstall an exact app, deleting its local data. Requires device management permission.",
+      "mcpPolicy": "device"
+    },
+    "device.app.launch": {
+      "scope": "device.manage",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "x-cli-flag": "device"
+          },
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "ability": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "module": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "deviceId",
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device app launch",
+      "mcp": "vilox_device_app_launch",
+      "description": "Launch an exact app without a test session. Harmony requires an explicit ability and module.",
+      "mcpPolicy": "device"
+    },
+    "device.app.terminate": {
+      "scope": "device.manage",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "x-cli-flag": "device"
+          },
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "deviceId",
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device app terminate",
+      "mcp": "vilox_device_app_terminate",
+      "description": "Terminate the exact app using the selected platform management tool.",
+      "mcpPolicy": "device"
+    },
+    "device.app.open-url": {
+      "scope": "device.manage",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "x-cli-flag": "device"
+          },
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          }
+        },
+        "required": [
+          "deviceId",
+          "appId",
+          "url"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device app open-url",
+      "mcp": "vilox_device_app_open_url",
+      "description": "Open a URL in an explicitly selected app, subject to platform support.",
+      "mcpPolicy": "device"
+    },
+    "device.app.operation": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "operationId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device app operation",
+      "mcp": "vilox_device_app_operation",
+      "description": "Read a durable App-management result without dispatching the operation again.",
+      "mcpPolicy": "view"
+    },
+    "auth.delegateDevice": {
+      "scope": "bootstrap.mcp",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "",
+      "mcp": "",
+      "description": "auth.delegateDevice through the authoritative Vilox Engine.",
+      "mcpPolicy": ""
+    },
+    "studio.page": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "collection": {
+            "$ref": "#/$defs/StudioCollection"
+          },
+          "cursor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "collection",
+          "cursor"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "studio page",
+      "mcp": "vilox_studio_page",
+      "description": "Read the next history keyset page; a changed collection revision returns STUDIO_PAGE_STALE rather than splicing versions. Single-page bodies are bounded to 8 MiB; oversized individual documents return STUDIO_PAGE_ITEM_TOO_LARGE without truncation.",
+      "mcpPolicy": "view"
+    },
+    "case.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "caseId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "case get",
+      "mcp": "vilox_case_get",
+      "description": "Read one current draft by exact workspace and case identity, including its actual CAS revision. A missing draft is NOT_FOUND; no other drafts or versions are scanned.",
+      "mcpPolicy": "view"
+    },
+    "manual.wait": {
+      "scope": "control.manual",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "holdId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "request": {
+            "$ref": "#/$defs/NativeWaitRequest"
+          }
+        },
+        "required": [
+          "holdId",
+          "request"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "manual wait",
+      "mcp": "vilox_manual_wait",
+      "description": "Native wait through the shared Vilox Device execution path.",
+      "mcpPolicy": "device"
+    },
+    "manual.action": {
+      "scope": "control.manual",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "holdId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "request": {
+            "$ref": "#/$defs/NativeActionRequest"
+          }
+        },
+        "required": [
+          "holdId",
+          "request"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "manual action",
+      "mcp": "vilox_manual_action",
+      "description": "Native action through the shared Vilox Device execution path.",
+      "mcpPolicy": "device"
+    },
+    "manual.scroll": {
+      "scope": "control.manual",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "holdId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "request": {
+            "$ref": "#/$defs/NativeScrollRequest"
+          }
+        },
+        "required": [
+          "holdId",
+          "request"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "manual scroll",
+      "mcp": "vilox_manual_scroll",
+      "description": "Native scroll through the shared Vilox Device execution path.",
+      "mcpPolicy": "device"
+    },
+    "manual.collect": {
+      "scope": "control.manual",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "holdId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "request": {
+            "$ref": "#/$defs/NativeCollectRequest"
+          }
+        },
+        "required": [
+          "holdId",
+          "request"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "manual collect",
+      "mcp": "vilox_manual_collect",
+      "description": "Native collect through the shared Vilox Device execution path.",
+      "mcpPolicy": "device"
+    },
+    "device.app.recovery.plan": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "operationId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device app recovery plan",
+      "mcp": "vilox_device_app_recovery_plan",
+      "description": "Inspect recovery of the exact original App operation without dispatching a new action.",
+      "mcpPolicy": "view"
+    },
+    "device.app.reconcile": {
+      "scope": "device.manage",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "operationId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device app reconcile",
+      "mcp": "vilox_device_app_reconcile",
+      "description": "Import an original App operation result without repeating its action.",
+      "mcpPolicy": "device"
+    },
+    "device.app.recovery.execute": {
+      "scope": "device.manage",
+      "mutates": true,
+      "human": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "planId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "planId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "device app recovery execute",
+      "mcp": "",
+      "description": "Retire only the original execution source or its exact platform transaction under the measured recovery plan.",
+      "mcpPolicy": ""
+    },
+    "network.rules.save": {
+      "scope": "network.manual",
+      "mutates": true,
+      "human": false,
+      "workspace": "required",
+      "cli": "network rules save",
+      "mcp": "vilox_network_rules_save",
+      "description": "Save an immutable workspace rule revision without requiring a traffic preview.",
+      "mcpPolicy": "network",
+      "params": {
+        "type": "object",
+        "properties": {
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/NetworkRule"
+            },
+            "maxItems": 1000
+          }
+        },
+        "required": [
+          "rules"
+        ],
+        "additionalProperties": false
       }
+    },
+    "network.mockState.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "stateRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "generation": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "maxLength": 20
+          }
+        },
+        "required": [
+          "stateRef"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "network state get",
+      "mcp": "vilox_network_state_get",
+      "description": "Read a pinned Mock state generation.",
+      "mcpPolicy": "view"
+    },
+    "network.mockState.reset": {
+      "scope": "network.manual",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "stateRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "expectedGeneration": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "maxLength": 20
+          }
+        },
+        "required": [
+          "stateRef",
+          "expectedGeneration"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "network state reset",
+      "mcp": "vilox_network_state_reset",
+      "description": "Create a new Mock state generation; existing bindings keep their pins until explicit apply.",
+      "mcpPolicy": "network"
     }
   },
   "x-state-transitions": {
@@ -10893,29 +13941,8 @@
           "$ref": "#/$defs/Selector"
         },
         "text": {
-          "oneOf": [
-            {
-              "type": "string",
-              "maxLength": 16384
-            },
-            {
-              "type": "object",
-              "properties": {
-                "$secret": {
-                  "type": "string",
-                  "maxLength": 300
-                },
-                "$version": {
-                  "type": "string",
-                  "maxLength": 64
-                }
-              },
-              "required": [
-                "$secret"
-              ],
-              "additionalProperties": false
-            }
-          ]
+          "type": "string",
+          "maxLength": 16384
         },
         "replace": {
           "type": "boolean"

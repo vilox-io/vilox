@@ -25,14 +25,14 @@ func TestLiveSnapshotReadsCurrentOwnerWithoutHistoricalPayloads(t *testing.T) {
 		{"case_draft", "old-case", map[string]any{"caseId": "old-case"}},
 		{"case_version", "old-version", map[string]any{"caseId": "old-case", "version": "old-version"}},
 		// Historical network payload decoding must not be on a device update's
-		// path. A full snapshot must still surface this invalid stored payload.
+		// path. Requesting its page must still surface this invalid payload.
 		{"network_session", "broken", map[string]any{"sessionId": "broken", "rules": "invalid rules"}},
 	} {
 		if err := server.Store.Put(ctx, record.kind, record.id, "one", record.value); err != nil {
 			t.Fatal(err)
 		}
 	}
-	value, err := server.snapshot(ctx, principal, "one", "live")
+	value, err := server.snapshot(ctx, principal, "one", studioSnapshotRequest{Collections: []string{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,28 +51,28 @@ func TestLiveSnapshotReadsCurrentOwnerWithoutHistoricalPayloads(t *testing.T) {
 	if len(devices) != 1 || json.Unmarshal(devices[0], &device) != nil || len(holds) != 1 || device.HoldID != holds[0].HoldID || holds[0].PrincipalID != principal.ID {
 		t.Fatal("live ownership projection differs from its device", devices, holds)
 	}
-	if _, err := server.snapshot(ctx, principal, "one", "full"); err == nil {
-		t.Fatal("full snapshot silently ignored invalid historical data")
+	if _, err := server.snapshot(ctx, principal, "one", studioSnapshotRequest{}); err == nil {
+		t.Fatal("requested page silently ignored invalid historical data")
 	}
 }
 
-func TestSnapshotViewIsExplicitAndFullByDefault(t *testing.T) {
+func TestSnapshotCollectionsAreExplicitAndDefaultToFirstPages(t *testing.T) {
 	server, token := testAPI(t)
 	ctx := context.Background()
 	principal, err := server.Auth.Authenticate(ctx, "Bearer "+token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, err := server.snapshot(ctx, principal, "", "")
+	value, err := server.snapshot(ctx, principal, "one", studioSnapshotRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, field := range []string{"runs", "drafts", "versions", "sessions"} {
-		if _, exists := value.(map[string]any)[field]; !exists {
+		if _, exists := value.(map[string]any)["pages"].(map[string]any)[field]; !exists {
 			t.Fatal("default snapshot omitted a requested section", field)
 		}
 	}
-	if _, err := server.snapshot(ctx, principal, "", "unknown"); err == nil || err.Error() != "STUDIO_SNAPSHOT_VIEW_INVALID" {
-		t.Fatal("unsupported snapshot view accepted", err)
+	if _, err := server.snapshot(ctx, principal, "", studioSnapshotRequest{Collections: []string{"unknown"}}); err == nil || err.Error() != "STUDIO_COLLECTION_INVALID" {
+		t.Fatal("unsupported snapshot collection accepted", err)
 	}
 }

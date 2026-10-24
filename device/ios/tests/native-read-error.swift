@@ -33,6 +33,10 @@ struct NativeReadErrorChecks {
             check(header.contains("HTTP/1.1 500 Internal Server Error"), "wrong HTTP status")
             check(header.contains("Content-Length: \(response.body.count)"), "wrong body length")
             check(bytes[separator.upperBound...] == response.body, "body changed in HTTP framing")
+            let candidate = NativeObservationResponse.capture(method: .candidate) { throw failure }
+            let candidateBody = try JSONSerialization.jsonObject(with: candidate.body) as! [String: Any]
+            check(candidate.status == 500 && candidateBody["method"] as? String == "candidate", "candidate error lost its method")
+            check(candidateBody["code"] as? String == failure.rawValue, "candidate error changed meaning")
         }
         let secret = "must-never-escape-native-exception"
         let arbitrary = NativeObservationResponse.capture {

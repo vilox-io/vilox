@@ -1,4 +1,4 @@
-import { expect, test, type TestContext } from '@vilox/wright';
+import { expect, test, type TestContext } from '@vilox/test';
 import { account, accountState, loginDemo } from './demo-account';
 
 async function search(context: TestContext) {

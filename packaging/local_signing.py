@@ -136,8 +136,7 @@ def _sign(path, identity):
     path = Path(path).absolute()
     if not identity or path.is_symlink() or not path.exists():
         raise ValueError('An explicit signing identity and an owned, real candidate are required')
-    # Studio and its local clients deliberately share one designated identity,
-    # so a rebuild does not change the identity authorized for their Keychain items.
+    # Keep the product's explicit Apple identity stable across local rebuilds.
     subprocess.run(['codesign', '--force', '--sign', identity, '--identifier', PRODUCT_ID,
                     '--timestamp=none', str(path)], check=True)
     subprocess.run(['codesign', '--verify', '--strict', str(path)], check=True)

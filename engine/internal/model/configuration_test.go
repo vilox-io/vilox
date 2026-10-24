@@ -10,7 +10,7 @@ import (
 )
 
 func storedConfiguration(workspace, role string) Config {
-	return Config{WorkspaceID: workspace, Role: role, Provider: "openai", Endpoint: "https://example.invalid/v1/chat/completions", Model: "configured-model", CredentialRef: "keychain:vilox/model-key",
+	return Config{WorkspaceID: workspace, Role: role, Provider: "openai", Endpoint: "https://example.invalid/v1/chat/completions", Model: "configured-model", APIKey: "keychain:vilox/model-key",
 		Budget: Budget{MaxSteps: 17, MaxTokens: 456789, MaxWallMs: 180001, MaxOutputTokens: 2047, MaxCostMicros: 76543, InputMicrosPerMillion: 123, OutputMicrosPerMillion: 456}}
 }
 

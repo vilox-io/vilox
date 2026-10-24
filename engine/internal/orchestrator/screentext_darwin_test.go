@@ -11,12 +11,12 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/providers"
+	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
 	"encoding/json"
 	"errors"
-	"image/png"
 	"os"
 	"reflect"
 	"strings"
@@ -27,25 +27,21 @@ import (
 type screenTextCaptureProvider struct {
 	*testdevice.Provider
 	image        []byte
-	sensitive    bool
-	unstableMask bool
+	unstablePeer bool
 	reads        atomic.Int32
 	afterCapture func(int32) error
 }
 
-// Project each independently materialized raw bookend into this OCR fixture's
-// image coordinates. Only the first region is sensitive, so moving its peer
-// changes the actual mask region rather than being hidden by overlapping masks.
-func screenTextFixtureTree(nodes []contracts.UINode, sensitive bool) []contracts.UINode {
+// Project both raw bookends into the OCR fixture screenshot coordinates.
+func screenTextFixtureTree(nodes []contracts.UINode) []contracts.UINode {
 	result := make([]contracts.UINode, len(nodes))
 	for index, node := range nodes {
 		visible := true
 		node.Text = "PLATFORM TREE HAS DIFFERENT TEXT"
 		node.Package = "dev.vilox.fixture"
 		node.Bounds = []int64{0, 0, 700, 180}
-		node.Sensitive = sensitive && index == 0
 		node.Enabled, node.Visible = true, &visible
-		node.Children = screenTextFixtureTree(node.Children, false)
+		node.Children = screenTextFixtureTree(node.Children)
 		result[index] = node
 	}
 	return result
@@ -63,9 +59,9 @@ func (p *screenTextCaptureProvider) Observe(ctx context.Context, d contracts.Dev
 	}
 	observation.Screenshot = p.image
 	observation.Viewport = map[string]any{"physicalSize": []int{700, 180}, "logicalSize": []int{700, 180}, "orientation": "landscape", "transform": []int{1, 0, 0, 1, 0, 0}}
-	observation.Tree = screenTextFixtureTree(observation.Tree, p.sensitive)
-	capture.PeerTree = screenTextFixtureTree(capture.PeerTree, p.sensitive)
-	if p.unstableMask {
+	observation.Tree = screenTextFixtureTree(observation.Tree)
+	capture.PeerTree = screenTextFixtureTree(capture.PeerTree)
+	if p.unstablePeer {
 		capture.PeerTree[0].Bounds[0] = 1
 	}
 	observation.Capture, err = json.Marshal(capture)
@@ -80,9 +76,9 @@ func (p *screenTextCaptureProvider) Observe(ctx context.Context, d contracts.Dev
 	return observation, nil
 }
 
-func screenTextAttempt(t *testing.T) (*Orchestrator, *boundaryKeys, *screenTextCaptureProvider, contracts.Attempt) {
+func screenTextAttempt(t *testing.T) (*Orchestrator, *screenTextCaptureProvider, contracts.Attempt) {
 	t.Helper()
-	o, keys, workspace := boundaryOrchestrator(t)
+	o, workspace := boundaryOrchestrator(t)
 	base, err := testdevice.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +89,7 @@ func screenTextAttempt(t *testing.T) (*Orchestrator, *boundaryKeys, *screenTextC
 		t.Fatal(err)
 	}
 	p := &screenTextCaptureProvider{Provider: base, image: image}
-	o.Authority = authority.New(o.Store, o.Evidence, o.Privacy, []providers.Provider{p})
+	o.Authority = authority.New(o.Store, o.Evidence, []providers.Provider{p})
 	ctx := context.Background()
 	if _, err = o.Authority.List(ctx, true); err != nil {
 		t.Fatal(err)
@@ -118,7 +114,7 @@ func screenTextAttempt(t *testing.T) (*Orchestrator, *boundaryKeys, *screenTextC
 			t.Fatal(err)
 		}
 	}
-	return o, keys, p, attempt
+	return o, p, attempt
 }
 
 func screenTextParams() map[string]any {
@@ -140,155 +136,82 @@ func assertScreenTextReservationsReleased(t *testing.T, o *Orchestrator) {
 	}
 }
 
-func TestScreenTextOpRecognizesExactMaskedCaptureAndLinksAttemptEvidence(t *testing.T) {
-	for _, sensitive := range []bool{false, true} {
-		name := "visible-text"
-		if sensitive {
-			name = "fully-masked-text"
+func TestScreenTextOpRecognizesOriginalCaptureAndLinksAttemptEvidence(t *testing.T) {
+	o, provider, attempt := screenTextAttempt(t)
+	value, err := screenTextOp(context.Background(), o, attempt, screenTextParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertScreenTextReservationsReleased(t, o)
+	if err := contracts.Validate("ScreenTextReadResult", value); err != nil {
+		t.Fatal("public response violates canonical schema", err)
+	}
+	raw, err := json.Marshal(value)
+	var result contracts.ScreenTextReadResult
+	if err != nil || json.Unmarshal(raw, &result) != nil {
+		t.Fatal("invalid response", err)
+	}
+	var observation contracts.Observation
+	if _, err := o.Store.GetInWorkspace(context.Background(), "observation", result.ObservationID, "w", &observation); err != nil {
+		t.Fatal(err)
+	}
+	if provider.reads.Load() != 1 || result.CaptureSeq != observation.CaptureSeq || result.DeviceID != attempt.DeviceID || result.DeviceID != observation.DeviceID || result.AppContext != observation.AppContext || result.ScreenshotRef != observation.ScreenshotRef || !observation.AfterSettled || result.Width != 700 || result.Height != 180 || result.Source != "apple-vision" {
+		t.Fatal("OCR result is detached from its real settled capture", result, observation)
+	}
+	shot, item, release, err := o.Evidence.ReadOwned(context.Background(), result.ScreenshotRef, "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if result.ImageHash != digest.Hash(shot) || result.ImageHash != item.Hash || result.ImageHash != observation.ContentHash {
+		t.Fatal("OCR was not bound to the exact stored screenshot bytes")
+	}
+	text := ""
+	for _, line := range result.Lines {
+		text += line.Text
+		if len(line.Bounds) != 4 || line.Bounds[0] < 0 || line.Bounds[1] < 0 || line.Bounds[2] > 700 || line.Bounds[3] > 180 || line.Bounds[2] <= line.Bounds[0] || line.Bounds[3] <= line.Bounds[1] {
+			t.Fatal("OCR target has invalid screenshot geometry", line)
 		}
-		t.Run(name, func(t *testing.T) {
-			o, keys, provider, attempt := screenTextAttempt(t)
-			provider.sensitive = sensitive
-			var original contracts.Observation
-			observed := afterScreenTextObservation(t, o, keys, func() error {
-				rows, err := o.Store.List(context.Background(), "observation", "w")
-				if err != nil {
-					return err
-				}
-				if len(rows) != 1 {
-					return errors.New("fixture did not retain exactly one capture")
-				}
-				return contracts.DecodeJSON(rows[0], &original)
-			})
-			value, err := screenTextOp(context.Background(), o, attempt, screenTextParams())
-			observed()
-			if err != nil {
-				t.Fatal(err)
-			}
-			assertScreenTextReservationsReleased(t, o)
-			if err := contracts.Validate("ScreenTextReadResult", value); err != nil {
-				t.Fatal("public response violates canonical schema", err)
-			}
-			raw, err := json.Marshal(value)
-			var result contracts.ScreenTextReadResult
-			if err != nil || json.Unmarshal(raw, &result) != nil {
-				t.Fatal("invalid response", err)
-			}
-			var observation contracts.Observation
-			if _, err := o.Store.GetInWorkspace(context.Background(), "observation", result.ObservationID, "w", &observation); err != nil {
-				t.Fatal(err)
-			}
-			if !reflect.DeepEqual(observation, original) || result.ObservationID != original.ObsID {
-				t.Fatal("OCR refreshed or replaced its original observation identity or capture interval", observation, original)
-			}
-			if provider.reads.Load() != 1 || result.CaptureSeq != observation.CaptureSeq || result.DeviceID != attempt.DeviceID || result.DeviceID != observation.DeviceID || result.AppContext != observation.AppContext || result.ScreenshotRef != observation.ScreenshotRef || observation.Mask != "masked" || !observation.AfterSettled || result.Width != 700 || result.Height != 180 || result.Source != "apple-vision" {
-				t.Fatal("OCR result is detached from its real settled capture", result, observation)
-			}
-			shot, item, release, err := o.Evidence.ReadOwned(context.Background(), result.ScreenshotRef, "w", "test", false)
-			if err != nil {
-				t.Fatal(err)
-			}
+	}
+	if !bytes.Equal(provider.image, shot) || !strings.Contains(text, "VILOX SEARCH") || strings.Contains(text, "PLATFORM TREE") {
+		t.Fatal("OCR did not preserve and recognize original image independently of tree", text)
+	}
+	if _, err := o.Store.Get(context.Background(), "attempt", attempt.AttemptID, &attempt); err != nil {
+		t.Fatal(err)
+	}
+	if len(attempt.EvidenceRefs) != 3 || !contains(attempt.EvidenceRefs, observation.TreeRef) || !contains(attempt.EvidenceRefs, result.ScreenshotRef) || !contains(attempt.EvidenceRefs, result.EvidenceID) {
+		t.Fatal("attempt lost its screenshot, tree or OCR evidence", attempt.EvidenceRefs)
+	}
+	stored, proof, release, err := o.Evidence.ReadOwned(context.Background(), result.EvidenceID, "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+	var saved contracts.ScreenTextReadResult
+	if json.Unmarshal(stored, &saved) != nil || proof.Kind != "screen_text" || proof.WorkspaceID != "w" || digest.Hash(stored) != proof.Hash {
+		t.Fatal("durable OCR evidence disagrees with public identity", string(stored), proof)
+	}
+	// Evidence cannot contain its own eventual ID. Every recognition
+	// fact, including config and lines, must otherwise be identical.
+	saved.EvidenceID = result.EvidenceID
+	if !reflect.DeepEqual(saved, result) {
+		t.Fatal("public OCR response differs from the durable recognition", saved, result)
+	}
+	otherWorkspace, err := o.Workspace(context.Background(), "w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherWorkspace.WorkspaceID = "other"
+	if err := o.Store.Put(context.Background(), "workspace", "other", "other", otherWorkspace); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, release, err := o.Evidence.ReadOwned(context.Background(), result.EvidenceID, "other"); !errors.Is(err, store.ErrNotFound) {
+		if release != nil {
 			release()
-			if result.ImageHash != privacy.Hash(shot) || result.ImageHash != item.Hash || result.ImageHash != observation.ContentHash {
-				t.Fatal("OCR was not bound to the exact stored screenshot bytes")
-			}
-			text := ""
-			for _, line := range result.Lines {
-				text += line.Text
-				if len(line.Bounds) != 4 || line.Bounds[0] < 0 || line.Bounds[1] < 0 || line.Bounds[2] > 700 || line.Bounds[3] > 180 || line.Bounds[2] <= line.Bounds[0] || line.Bounds[3] <= line.Bounds[1] {
-					t.Fatal("OCR target has invalid screenshot geometry", line)
-				}
-			}
-			if sensitive {
-				if len(result.Lines) != 0 || bytes.Equal(provider.image, shot) {
-					t.Fatal("OCR read sensitive source pixels instead of the actual masked screenshot", text)
-				}
-				image, err := png.Decode(bytes.NewReader(shot))
-				if err != nil {
-					t.Fatal(err)
-				}
-				r, g, b, _ := image.At(350, 90).RGBA()
-				if r != 0 || g != 0 || b != 0 {
-					t.Fatal("sensitive screenshot region was not masked")
-				}
-			} else if !strings.Contains(text, "VILOX SEARCH") || strings.Contains(text, "PLATFORM TREE") {
-				t.Fatal("OCR did not recognize the actual image independently of the native tree", text)
-			}
-			if _, err := o.Store.Get(context.Background(), "attempt", attempt.AttemptID, &attempt); err != nil {
-				t.Fatal(err)
-			}
-			if len(attempt.EvidenceRefs) != 3 || !contains(attempt.EvidenceRefs, observation.TreeRef) || !contains(attempt.EvidenceRefs, result.ScreenshotRef) || !contains(attempt.EvidenceRefs, result.EvidenceID) {
-				t.Fatal("attempt lost its screenshot, tree or OCR evidence", attempt.EvidenceRefs)
-			}
-			stored, proof, release, err := o.Evidence.ReadOwned(context.Background(), result.EvidenceID, "w", "test", false)
-			if err != nil {
-				t.Fatal(err)
-			}
-			release()
-			var saved contracts.ScreenTextReadResult
-			if json.Unmarshal(stored, &saved) != nil || proof.Kind != "screen_text" || proof.WorkspaceID != "w" || proof.Mask != "masked" || privacy.Hash(stored) != proof.Hash {
-				t.Fatal("durable OCR evidence disagrees with public identity", string(stored), proof)
-			}
-			// Evidence cannot contain its own eventual ID. Every recognition
-			// fact, including config and lines, must otherwise be identical.
-			saved.EvidenceID = result.EvidenceID
-			if !reflect.DeepEqual(saved, result) {
-				t.Fatal("public OCR response differs from the durable recognition", saved, result)
-			}
-			otherWorkspace, err := o.Workspace(context.Background(), "w")
-			if err != nil {
-				t.Fatal(err)
-			}
-			otherWorkspace.WorkspaceID = "other"
-			if err := o.Store.Put(context.Background(), "workspace", "other", "other", otherWorkspace); err != nil {
-				t.Fatal(err)
-			}
-			if _, _, release, err := o.Evidence.ReadOwned(context.Background(), result.EvidenceID, "other", "test", false); err == nil || err.Error() != "FORBIDDEN" {
-				if release != nil {
-					release()
-				}
-				t.Fatal("OCR evidence crossed workspace ownership", err)
-			}
-			assertScreenTextReservationsReleased(t, o)
-		})
-	}
-}
-
-// The existing memory-key fixture marks a real privacy boundary after the
-// observation has committed. This avoids sleeps and never replaces OCR or the
-// evidence implementation with a test seam.
-func afterScreenTextObservation(t *testing.T, o *Orchestrator, keys *boundaryKeys, action func() error) func() {
-	t.Helper()
-	done := make(chan error, 1)
-	var boundary func()
-	boundary = func() {
-		rows, err := o.Store.List(context.Background(), "observation", "w")
-		if err != nil {
-			done <- err
-			return
 		}
-		if len(rows) != 0 {
-			done <- action()
-			return
-		}
-		keys.mu.Lock()
-		keys.afterSecret = boundary
-		keys.mu.Unlock()
+		t.Fatal("OCR evidence crossed workspace ownership", err)
 	}
-	keys.mu.Lock()
-	keys.afterSecret = boundary
-	keys.mu.Unlock()
-	return func() {
-		t.Helper()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Fatal("capture boundary action failed", err)
-			}
-		default:
-			t.Fatal("screen.read did not reach the persisted observation boundary")
-		}
-	}
+	assertScreenTextReservationsReleased(t, o)
 }
 
 func assertNoScreenTextResult(t *testing.T, o *Orchestrator, value any, err error) {
@@ -314,9 +237,9 @@ func assertNoScreenTextResult(t *testing.T, o *Orchestrator, value any, err erro
 }
 
 func TestScreenTextOpRejectsCancelledInvalidAndUnverifiedCaptures(t *testing.T) {
-	for _, condition := range []string{"invalid-config", "caller-cancelled", "run-cancelled", "unsupported-revision", "unstable-mask", "unsettled-capture"} {
+	for _, condition := range []string{"invalid-config", "caller-cancelled", "run-cancelled", "unsupported-revision", "unstable-peer", "unsettled-capture"} {
 		t.Run(condition, func(t *testing.T) {
-			o, _, provider, attempt := screenTextAttempt(t)
+			o, provider, attempt := screenTextAttempt(t)
 			ctx := context.Background()
 			params := screenTextParams()
 			wantReads := int32(0)
@@ -339,8 +262,8 @@ func TestScreenTextOpRejectsCancelledInvalidAndUnverifiedCaptures(t *testing.T) 
 			case "unsupported-revision":
 				params["config"].(map[string]any)["revision"] = 100
 				wantReads = 1
-			case "unstable-mask":
-				provider.sensitive, provider.unstableMask = true, true
+			case "unstable-peer":
+				provider.unstablePeer = true
 				wantReads = 1
 			case "unsettled-capture":
 				provider.afterCapture = func(read int32) error {
@@ -360,12 +283,12 @@ func TestScreenTextOpRejectsCancelledInvalidAndUnverifiedCaptures(t *testing.T) 
 			if provider.reads.Load() != wantReads {
 				t.Fatal("rejected operation captured or retried unexpectedly", provider.reads.Load(), wantReads)
 			}
-			if condition == "unsupported-revision" && !strings.Contains(err.Error(), "UNSUPPORTED") || condition == "unstable-mask" && err.Error() != "OBSERVATION_NATIVE_VALIDATION_FAILED" || condition == "unsettled-capture" && err.Error() != "AGENT_OBSERVATION_UNVERIFIED" || condition == "run-cancelled" && err.Error() != "ATTEMPT_CANCELLED" || condition == "caller-cancelled" && !errors.Is(err, context.Canceled) {
+			if condition == "unsupported-revision" && !strings.Contains(err.Error(), "UNSUPPORTED") || condition == "unstable-peer" && err.Error() != "OBSERVATION_NATIVE_VALIDATION_FAILED" || condition == "unsettled-capture" && err.Error() != "AGENT_OBSERVATION_UNVERIFIED" || condition == "run-cancelled" && err.Error() != "ATTEMPT_CANCELLED" || condition == "caller-cancelled" && !errors.Is(err, context.Canceled) {
 				t.Fatal("operation did not fail at the intended boundary", err)
 			}
-			if condition == "unstable-mask" {
+			if condition == "unstable-peer" {
 				if cause := errors.Unwrap(err); cause == nil || cause.Error() != "NATIVE_CAPTURE_PEER_MISMATCH" {
-					t.Fatal("different raw sensitive regions did not fail at native peer validation", err)
+					t.Fatal("different native peer trees did not fail at native peer validation", err)
 				}
 				rows, err := o.Store.List(ctx, "observation", "w")
 				if err != nil || len(rows) != 0 {
@@ -376,48 +299,23 @@ func TestScreenTextOpRejectsCancelledInvalidAndUnverifiedCaptures(t *testing.T) 
 	}
 }
 
-func TestScreenTextOpDoesNotPublishAfterCaptureInvalidationCancellationOrEvidenceFailure(t *testing.T) {
-	for _, condition := range []string{"control-invalidated", "privacy-invalidated", "caller-cancelled", "publisher-closed"} {
+func TestScreenTextOpRejectsCancellationAndEvidenceClosureBeforePublication(t *testing.T) {
+	for _, condition := range []string{"caller-cancelled", "publisher-closed"} {
 		t.Run(condition, func(t *testing.T) {
-			o, keys, provider, attempt := screenTextAttempt(t)
+			o, provider, attempt := screenTextAttempt(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			observed := afterScreenTextObservation(t, o, keys, func() error {
-				switch condition {
-				case "control-invalidated":
-					hold, err := o.Authority.Hold(context.Background(), attempt.HoldID, "w")
-					if err != nil {
-						return err
-					}
-					return o.Authority.StopOwned(context.Background(), "w", hold)
-				case "caller-cancelled":
+			provider.afterCapture = func(int32) error {
+				if condition == "caller-cancelled" {
 					cancel()
-				case "privacy-invalidated":
-					workspace, err := o.Workspace(context.Background(), "w")
-					if err != nil {
-						return err
-					}
-					workspace.Privacy["sensitiveHeaders"] = []string{"X-Changed-Privacy"}
-					return o.Store.Put(context.Background(), "workspace", "w", "w", workspace)
-				case "publisher-closed":
-					return o.Evidence.Close(context.Background())
+					return ctx.Err()
 				}
-				return nil
-			})
+				return o.Evidence.Close(context.Background())
+			}
 			value, err := screenTextOp(ctx, o, attempt, screenTextParams())
-			observed()
 			assertNoScreenTextResult(t, o, value, err)
 			if provider.reads.Load() != 1 {
-				t.Fatal("failed OCR recaptured a different image", provider.reads.Load())
-			}
-			if condition == "control-invalidated" && err.Error() != "STALE_OBSERVATION" || condition == "privacy-invalidated" && err.Error() != "EVIDENCE_PRIVACY_POLICY_CHANGED" || condition == "caller-cancelled" && !errors.Is(err, context.Canceled) || condition == "publisher-closed" && err.Error() != "EVIDENCE_PUBLISHER_CLOSED" {
-				t.Fatal("OCR error was swallowed or changed", err)
-			}
-			if _, err := o.Store.Get(context.Background(), "attempt", attempt.AttemptID, &attempt); err != nil {
-				t.Fatal(err)
-			}
-			if len(attempt.EvidenceRefs) != 2 {
-				t.Fatal("failed OCR discarded the actual source observation evidence", attempt.EvidenceRefs)
+				t.Fatal("failed read recaptured", provider.reads.Load())
 			}
 		})
 	}

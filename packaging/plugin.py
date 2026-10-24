@@ -2,7 +2,6 @@
 """Build, verify and explicitly install the self-contained local Codex plugin.
 
 No command starts/stops an Engine, edits old Vilox state or rewrites Codex caches.
-The service-plan command writes a reviewable LaunchAgent to the selected output.
 """
 from pathlib import Path, PurePosixPath
 import argparse
@@ -11,13 +10,13 @@ import hashlib
 import importlib.util
 import json
 import os
-import plistlib
 import re
 import shlex
 import shutil
 import subprocess
 import tempfile
 import zipfile
+import uuid
 from plugin_licenses import supplement_license
 from local_signing import sign_binaries
 
@@ -29,7 +28,7 @@ IGNORED = shutil.ignore_patterns('node_modules', 'dist', 'build', 'target', '.gr
                                 '.hvigor', 'oh_modules', '__pycache__', '*.log',
                                 'local.properties', 'DerivedData', '*.xcuserstate')
 REQUIRED = ('bin/viloxd', 'bin/vilox', 'node/bin/node', 'worker/dist/runner.js',
-            'worker/dist/index.js', 'worker/dist/runtime.json', 'native/vilox-device.apk',
+            'worker/dist/index.js', 'native/vilox-device.apk',
             'native/vilox-demo.apk', 'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
 PLUGIN_DYNAMIC_FILES = frozenset({'.mcp.json', '.codex-plugin/installation.json'})
 
@@ -182,9 +181,14 @@ def build(output, sign_identity=None):
     if output.exists():
         raise SystemExit('Refusing to overwrite an earlier build/evidence directory: ' + str(output))
     output.mkdir(parents=True)
+    build_id = uuid.uuid4().hex
     before = SOURCES.manifest()
     write_json(output / 'source-before.json', before)
     run(['python3', ROOT / 'contracts/generate.py', '--check'], cwd=ROOT)
+    # Templates include precompiled UiTest bridges. Copying their manifest
+    # identity alone cannot prove they were built from the current C++ source.
+    # Verify both ABIs without changing the frozen inputs or building a HAP.
+    run(['python3', ROOT / 'scripts/build-harmony.py', '--bridge-only', '--check-bridge'], cwd=ROOT)
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     work = output / 'build'
@@ -285,14 +289,14 @@ def build(output, sign_identity=None):
     stable = before == after
     files = {p.relative_to(runtime).as_posix(): {'sha256': digest(p), 'size': p.stat().st_size}
              for p in sorted(runtime.rglob('*')) if p.is_file()}
-    write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': '1.0.0',
+    write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': '1.0.0', 'buildId': build_id,
                'sourceTreeSha256': source_hash, 'sourceStable': stable,
                'sourceAfterSha256': after['sourceTreeSha256'], 'development': True,
                'nodeVersion': node_version, 'androidBuildProof': android_proof,
                'missing': [], 'files': files, 'pluginFiles': plugin_inventory(plugin)})
     configure_entry(plugin, runtime)
     receipt = {'status': 'built' if stable else 'source_changed_rebuild_required',
-               'plugin': str(plugin), 'version': version, 'sourceTreeSha256': source_hash,
+               'plugin': str(plugin), 'version': version, 'buildId': build_id, 'sourceTreeSha256': source_hash,
                'sourceAfterSha256': after['sourceTreeSha256'], 'sourceStable': stable,
                'nativeQualificationAccepted': False, 'productionSigned': False,
                'developmentSigningPerformed': bool(sign_identity)}
@@ -304,12 +308,28 @@ def build(output, sign_identity=None):
     print(json.dumps(receipt))
 
 
+def runtime_identity(manifest):
+    if not isinstance(manifest, dict):
+        raise SystemExit('Invalid runtime installation identity')
+    version = manifest.get('version')
+    build_id = manifest.get('buildId')
+    installation_id = manifest.get('installationId', '')
+    identifier = r'[0-9A-Za-z][0-9A-Za-z._-]{0,127}'
+    if (not isinstance(version, str) or not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?', version)
+            or not isinstance(build_id, str) or not re.fullmatch(identifier, build_id)
+            or not isinstance(installation_id, str)
+            or installation_id and not re.fullmatch(identifier, installation_id)):
+        raise SystemExit('Invalid runtime installation identity')
+    return version, build_id, installation_id
+
+
 def configure_entry(plugin, runtime):
     runtime = runtime.resolve()
+    _, build_id, installation_id = runtime_identity(read_json(runtime / 'manifest.json'))
     write_json(plugin / '.mcp.json', {'mcpServers': {'vilox-rune': {
-        'command': str(runtime / 'bin/vilox'), 'args': ['mcp']}}})
+        'command': str(runtime / 'bin/vilox'), 'args': ['mcp', '--runtime', str(runtime)]}}})
     write_json(plugin / '.codex-plugin/installation.json', {
-        'runtime': str(runtime), 'manifestSha256': digest(runtime / 'manifest.json')})
+        'runtime': str(runtime), 'buildId': build_id, 'installationId': installation_id})
 
 
 def verify_runtime(runtime, manifest):
@@ -358,7 +378,8 @@ def verify(plugin):
     manifest = read_json(plugin / 'runtime/manifest.json')
     verify_plugin_files(plugin, manifest)
     metadata = read_json(plugin / '.codex-plugin/plugin.json')
-    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', manifest.get('version', '')) or not re.fullmatch(r'[a-f0-9]{64}', manifest.get('sourceTreeSha256', '')):
+    _, build_id, _ = runtime_identity(manifest)
+    if not re.fullmatch(r'[a-f0-9]{64}', manifest.get('sourceTreeSha256', '')):
         raise SystemExit('Invalid immutable runtime identity')
     if not manifest.get('sourceStable') or manifest.get('sourceTreeSha256') != manifest.get('sourceAfterSha256'):
         raise SystemExit('Build source changed; rebuild before installation')
@@ -367,13 +388,25 @@ def verify(plugin):
     bundled_runtime = plugin / 'runtime'
     verify_runtime(bundled_runtime, manifest)
     installation = read_json(plugin / '.codex-plugin/installation.json')
-    if not isinstance(installation, dict) or set(installation) != {'runtime', 'manifestSha256'} or not isinstance(installation['runtime'], str) or not isinstance(installation['manifestSha256'], str):
+    if (not isinstance(installation, dict) or set(installation) != {'runtime', 'buildId', 'installationId'}
+            or not all(isinstance(value, str) for value in installation.values())):
         raise SystemExit('Invalid plugin runtime routing configuration')
     runtime = Path(installation['runtime'])
-    if not runtime.is_absolute() or runtime != runtime.resolve() or digest(runtime / 'manifest.json') != installation['manifestSha256'] or digest(runtime / 'manifest.json') != digest(bundled_runtime / 'manifest.json'):
+    if not runtime.is_absolute() or runtime != runtime.resolve():
         raise SystemExit('Installed runtime identity differs from its bundled copy')
-    verify_runtime(runtime, manifest)
-    command = {'command': str(runtime / 'bin/vilox'), 'args': ['mcp']}
+    installed_manifest = read_json(runtime / 'manifest.json')
+    version, selected_build, installation_id = runtime_identity(installed_manifest)
+    if (version != manifest['version'] or selected_build != build_id or installation['buildId'] != build_id
+            or installation['installationId'] != installation_id
+            or runtime != bundled_runtime and not installation_id):
+        raise SystemExit('Installed runtime identity differs from its bundled copy')
+    if runtime != bundled_runtime:
+        expected_files = {name: {'size': entry['size']} for name, entry in manifest['files'].items()}
+        if (installed_manifest.get('protocolVersion') != manifest['protocolVersion']
+                or installed_manifest.get('files') != expected_files or installed_manifest.get('missing')):
+            raise SystemExit('Installed runtime identity differs from its bundled copy')
+        verify_runtime(runtime, manifest)
+    command = {'command': str(runtime / 'bin/vilox'), 'args': ['mcp', '--runtime', str(runtime)]}
     if read_json(plugin / '.mcp.json') != {'mcpServers': {'vilox-rune': command}}:
         raise SystemExit('MCP command does not select its own runtime')
     identity = json.loads(subprocess.check_output([str(runtime / 'bin/vilox'), 'version'], text=True))
@@ -391,100 +424,89 @@ def verify(plugin):
     if len(responses) != 2 or responses[0]['result']['serverInfo']['version'] != manifest['version']:
         raise SystemExit('MCP response does not match installed product version')
     tools = {item['name'] for item in responses[1]['result']['tools']}
-    if tools != {'workspace_select', 'workspace_list', 'studio_status'}:
-        raise SystemExit('Unbound MCP exposed project tools')
+    catalog = read_json(runtime / 'worker/dist/generated/schema.json')['x-methods']
+    expected = {'vilox_workspace_select'} | {info['mcp'] for name, info in catalog.items()
+        if info['mcp'] and (name in {'studio.status', 'workspace.list'} or
+            info['workspace'] == 'optional' and (name.startswith('device.') or name == 'request.status'))}
+    if tools != expected:
+        raise SystemExit('Unbound MCP differs from the bundled device/bootstrap catalog')
     receipt = {'status': 'verified', 'plugin': str(plugin), 'version': metadata['version'],
-               'sourceTreeSha256': manifest['sourceTreeSha256'], 'runtimeFiles': len(manifest['files']),
+               'sourceTreeSha256': manifest['sourceTreeSha256'], 'buildId': build_id, 'installationId': installation_id,
+               'runtimeFiles': len(manifest['files']),
                'pluginFiles': len(manifest['pluginFiles']),
                'mcp': command, 'bootstrapTools': sorted(tools), 'studioStarted': False}
     print(json.dumps(receipt))
     return receipt
 
 
-def install(plugin, destination, runtime_root):
+def install_runtime(runtime):
+    """The Go installer is the only publisher of the per-user active payload."""
+    runtime = runtime.resolve(strict=True)
+    manifest = read_json(runtime / 'manifest.json')
+    version, build_id, _ = runtime_identity(manifest)
+    installed = json.loads(subprocess.check_output(
+        [str(runtime / 'bin/vilox'), 'engine', 'install', '--runtime', str(runtime)],
+        cwd='/tmp', text=True))
+    if (not isinstance(installed, dict) or set(installed) != {'manifest', 'version', 'buildId', 'installationId'}
+            or not all(isinstance(value, str) for value in installed.values())):
+        raise SystemExit('Invalid shared runtime installation receipt')
+    selected = Path(installed['manifest'])
+    if (not selected.is_absolute() or selected != selected.resolve() or selected.name != 'manifest.json'
+            or installed['version'] != version or installed['buildId'] != build_id
+            or not installed['installationId']):
+        raise SystemExit('Shared runtime installation identity differs')
+    selected_manifest = read_json(selected)
+    if runtime_identity(selected_manifest) != (version, build_id, installed['installationId']):
+        raise SystemExit('Shared runtime installation identity differs')
+    expected_files = {name: {'size': entry['size']} for name, entry in manifest['files'].items()}
+    if (selected_manifest.get('protocolVersion') != manifest['protocolVersion']
+            or selected_manifest.get('files') != expected_files or selected_manifest.get('missing')):
+        raise SystemExit('Shared runtime installation identity differs')
+    # Go serializes its own small installation manifest. Full material checks
+    # here use the original build inventory, not manifest byte equality.
+    verify_runtime(selected.parent, manifest)
+    return selected.parent
+
+
+def install(plugin, destination):
     verify(plugin)
     plugin, destination = plugin.resolve(), destination.expanduser().absolute()
     if destination.is_symlink():
         raise SystemExit('Refusing to replace an unreviewed plugin source symlink')
     if destination.exists():
-        old = json.loads((destination / '.codex-plugin/plugin.json').read_text())
+        old = read_json(destination / '.codex-plugin/plugin.json')
         if old.get('name') != 'vilox':
             raise SystemExit('Destination is not the Vilox plugin')
+    immutable = install_runtime(plugin / 'runtime')
     destination.parent.mkdir(parents=True, exist_ok=True)
-    stage = Path(tempfile.mkdtemp(prefix='.vilox-install-', dir=destination.parent))
-    shutil.copytree(plugin, stage / 'plugin')
-    manifest = json.loads((plugin / 'runtime/manifest.json').read_text())
-    immutable = runtime_root.expanduser().resolve() / manifest['version'] / manifest['sourceTreeSha256']
-    immutable.parent.mkdir(parents=True, exist_ok=True)
-    if immutable.exists():
-        if digest(immutable / 'manifest.json') != digest(plugin / 'runtime/manifest.json'):
-            raise SystemExit('Existing content-addressed runtime differs; refusing to overwrite')
-        verify_runtime(immutable, manifest)
-    else:
-        temporary = Path(tempfile.mkdtemp(prefix='.runtime-', dir=immutable.parent))
-        try:
-            shutil.copytree(plugin / 'runtime', temporary / 'payload')
-            verify_runtime(temporary / 'payload', manifest)
-            (temporary / 'payload').rename(immutable)
-            for path in immutable.rglob('*'):
-                if path.is_file(): path.chmod(0o444 | (path.stat().st_mode & 0o111))
-            for path in sorted(immutable.rglob('*'), key=lambda path: len(path.parts), reverse=True):
-                if path.is_dir(): path.chmod(0o555)
-            immutable.chmod(0o555)
-        finally:
-            shutil.rmtree(temporary)
-    configure_entry(stage / 'plugin', immutable)
-    verify(stage / 'plugin')
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     backup = destination.with_name(destination.name + '.before-' + stamp)
-    try:
+    with tempfile.TemporaryDirectory(prefix='.vilox-install-', dir=destination.parent) as temporary:
+        stage = Path(temporary) / 'plugin'
+        shutil.copytree(plugin, stage)
+        configure_entry(stage, immutable)
+        verify(stage)
         if destination.exists():
             destination.rename(backup)
         try:
-            (stage / 'plugin').rename(destination)
+            stage.rename(destination)
         except BaseException:
             if backup.exists():
                 backup.rename(destination)
             raise
-    finally:
-        shutil.rmtree(stage)
     receipt = verify(destination)
     receipt.update({'sourcePromoted': True, 'runtime': str(immutable), 'backup': str(backup) if backup.exists() else None,
                     'codexCacheRefreshed': False, 'studioStarted': False})
     print(json.dumps(receipt))
-
-
-def service_plan(plugin, output):
-    verify(plugin)
-    plugin = plugin.resolve()
-    runtime = Path(json.loads((plugin / '.codex-plugin/installation.json').read_text())['runtime'])
-    state = Path.home() / 'Library/Application Support/dev.vilox.studio'
-    agent = {'Label': 'dev.vilox.studio', 'ProgramArguments': [str(runtime / 'bin/viloxd'),
-             '--state', str(state), '--node', str(runtime / 'node/bin/node'), '--worker',
-             str(runtime / 'worker/dist/runner.js'), '--web-listen', '127.0.0.1:5123',
-             '--web-assets', str(runtime / 'web'), '--scrcpy', str(runtime / 'native/scrcpy-server'),
-             '--payload-manifest', str(runtime / 'manifest.json')],
-             'RunAtLoad': True, 'KeepAlive': {'SuccessfulExit': False},
-             'ProcessType': 'Interactive', 'Umask': 63,
-             'StandardOutPath': str(state / 'host.stdout.log'),
-             'StandardErrorPath': str(state / 'host.stderr.log')}
-    output = output.resolve()
-    if output.exists():
-        raise SystemExit('Refusing to overwrite an existing service plan')
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open('wb') as stream:
-        plistlib.dump(agent, stream)
-    output.chmod(0o600)
-    print(json.dumps({'plan': str(output), 'sha256': digest(output), 'studioStarted': False,
-                      'state': str(state), 'requiresSingletonOwnerResolved': True}))
+    return receipt
 
 
 def install_cli(plugin, destination):
     identity = verify(plugin)
-    runtime = Path(json.loads((plugin / '.codex-plugin/installation.json').read_text())['runtime'])
     destination = destination.expanduser().absolute()
     if destination.is_symlink() or destination.exists() and not destination.is_file():
         raise SystemExit('Refusing to replace an unreviewed CLI symlink or non-file')
+    runtime = install_runtime(plugin / 'runtime')
     destination.parent.mkdir(parents=True, exist_ok=True)
     previous = digest(destination) if destination.exists() else None
     backup = None
@@ -517,15 +539,12 @@ def main():
     sub = parser.add_subparsers(dest='action', required=True)
     item = sub.add_parser('build'); item.add_argument('--output', type=Path, required=True)
     item.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
-    for name in ['verify', 'install', 'install-cli', 'service-plan']:
+    for name in ['verify', 'install', 'install-cli']:
         item = sub.add_parser(name); item.add_argument('--plugin', type=Path, required=True)
         if name == 'install':
             item.add_argument('--destination', type=Path, required=True)
-            item.add_argument('--runtime-root', type=Path, default=Path.home() / '.local/share/vilox/runtime')
         if name == 'install-cli':
             item.add_argument('--destination', type=Path, required=True)
-        if name == 'service-plan':
-            item.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     if args.action == 'build':
         output_existed = args.output.exists()
@@ -542,9 +561,8 @@ def main():
                            'sourceAfterSha256': after['sourceTreeSha256'], 'installable': False})
             raise
     elif args.action == 'verify': verify(args.plugin)
-    elif args.action == 'install': install(args.plugin, args.destination, args.runtime_root)
+    elif args.action == 'install': install(args.plugin, args.destination)
     elif args.action == 'install-cli': install_cli(args.plugin, args.destination)
-    else: service_plan(args.plugin, args.output)
 
 if __name__ == '__main__':
     main()

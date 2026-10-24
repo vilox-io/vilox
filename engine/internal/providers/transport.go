@@ -50,8 +50,9 @@ func NewAgent(endpoint string) (*Agent, error) {
 	return &Agent{root: root, cancel: cancel, BaseURL: endpoint, Control: client(2), Read: client(2), InputClient: client(1)}, nil
 }
 func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
+	read := method == "observe" || method == "candidate"
 	fail := func(code observationFailureCode, err error) error {
-		if method == "observe" {
+		if read {
 			return observationFailure(code, err)
 		}
 		return err
@@ -91,7 +92,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	r.GetBody = nil
 	r.Header.Set("Content-Type", "application/json")
-	if method == "observe" || method == "app-context" {
+	if read || method == "app-context" {
 		// This internal read contract keeps the request stream open until the
 		// response. A peer FIN then explicitly abandons the read, rather than
 		// being mistaken for a generic HTTP client's legitimate half-close.
@@ -100,7 +101,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	client := a.Control
 	if method == "input" {
 		client = a.InputClient
-	} else if method == "observe" {
+	} else if read {
 		client = a.Read
 	}
 	resp, e := client.Do(r)
@@ -109,7 +110,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	}
 	defer resp.Body.Close()
 	limit := int64(8 << 20)
-	if method == "observe" && resp.StatusCode != http.StatusOK {
+	if read && resp.StatusCode != http.StatusOK {
 		limit = 4096
 	}
 	body, e := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -120,10 +121,16 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		return fail(observationResponseInvalid, errors.New("native response too large"))
 	}
 	if resp.StatusCode != 200 {
-		if method == "observe" {
-			return decodeObservationFailure(resp, body)
+		if read {
+			return decodeReadFailure(resp, body, method)
+		}
+		if method == "input" {
+			return decodeInputRejection(resp.StatusCode, body, in)
 		}
 		return fmt.Errorf("native %s: status %d", method, resp.StatusCode)
+	}
+	if method == "candidate" && contracts.Validate("NativeCandidate", json.RawMessage(body)) != nil {
+		return fail(observationValidationFailed, errors.New("NATIVE_CANDIDATE_SHAPE_INVALID"))
 	}
 	if e = json.Unmarshal(body, out); e != nil {
 		return fail(observationDecodeFailed, e)
@@ -147,7 +154,12 @@ type CommandError struct {
 	ExitCode   int
 	Signal     os.Signal
 	ContextErr error
-	cause      error
+	// Platform adapters may inspect bounded diagnostics to distinguish an
+	// explicit system refusal from a lost result. Error() never prints them.
+	Stdout         []byte
+	Stderr         []byte
+	OutputComplete bool
+	cause          error
 }
 
 func (e *CommandError) Error() string {
@@ -190,7 +202,8 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// Tool stderr is not returned: SDKs may echo provisioning secrets or signed settings.
+// Successful calls return stdout. Failed calls retain bounded diagnostics in
+// CommandError for platform-specific receipt parsing, outside public error text.
 func Run(ctx context.Context, c Command) ([]byte, error) {
 	if c.OutputLimit == 0 {
 		c.OutputLimit = 4 << 20
@@ -208,7 +221,9 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 	var out limitedBuffer
 	out.limit = c.OutputLimit
 	cmd.Stdout = &out
-	cmd.Stderr = io.Discard
+	var diagnostic limitedBuffer
+	diagnostic.limit = 64 << 10
+	cmd.Stderr = &diagnostic
 	for _, v := range os.Environ() {
 		n := strings.ToLower(strings.SplitN(v, "=", 2)[0])
 		if n == "http_proxy" || n == "https_proxy" || n == "all_proxy" || n == "no_proxy" {
@@ -217,7 +232,7 @@ func Run(ctx context.Context, c Command) ([]byte, error) {
 		cmd.Env = append(cmd.Env, v)
 	}
 	if e := cmd.Run(); e != nil {
-		failure := &CommandError{ExitCode: -1, ContextErr: ctx.Err(), cause: e}
+		failure := &CommandError{ExitCode: -1, ContextErr: ctx.Err(), Stdout: out.data.Bytes(), Stderr: diagnostic.data.Bytes(), OutputComplete: !out.overflow && !diagnostic.overflow, cause: e}
 		if cmd.ProcessState != nil {
 			failure.ExitCode = cmd.ProcessState.ExitCode()
 			if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
@@ -291,6 +306,22 @@ func (r *AgentRegistry) Observe(ctx context.Context, d contracts.Device) (RawObs
 	var o RawObservation
 	e = a.Call(ctx, "observe", map[string]any{"epoch": d.Epoch, "controllerBinding": d.ControllerBinding}, &o)
 	return o, e
+}
+
+func (r *AgentRegistry) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+	a, err := r.Get(d)
+	if err != nil {
+		return contracts.NativeCandidate{}, observationFailure(observationBindingFailed, err)
+	}
+	var candidate contracts.NativeCandidate
+	err = a.Call(ctx, "candidate", map[string]any{"epoch": d.Epoch, "controllerBinding": d.ControllerBinding}, &candidate)
+	if err == nil {
+		err = ValidateCandidate(candidate, d)
+		if err != nil {
+			err = observationFailure(observationValidationFailed, err)
+		}
+	}
+	return candidate, err
 }
 func (r *AgentRegistry) Fence(ctx context.Context, d contracts.Device, epoch string) (contracts.JournalProof, error) {
 	a, e := r.Get(d)

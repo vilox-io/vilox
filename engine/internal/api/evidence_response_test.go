@@ -32,19 +32,19 @@ func TestEvidenceReadRetainsReservationUntilHTTPWriterFinishes(t *testing.T) {
 	if err := s.Store.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	token, err := s.Auth.Client(ctx, "raw-reader", "desktop", []string{"view", "evidence.raw"})
+	token, err := s.Auth.Client(ctx, "raw-reader", "desktop", []string{"view"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Evidence, err = evidence.New(s.Store, s.Privacy)
+	s.Evidence, err = evidence.New(s.Store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	item, err := s.Evidence.Put(ctx, "w", "response_body", bytes.Repeat([]byte("r"), 4<<20), true, "unverified")
+	item, err := s.Evidence.Put(ctx, "w", "response_body", bytes.Repeat([]byte("r"), 4<<20))
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := json.Marshal(contracts.APIRequest{WorkspaceID: "w", Method: "evidence.read", Params: map[string]any{"evidenceId": item.EvidenceID, "raw": true}})
+	body, err := json.Marshal(contracts.APIRequest{WorkspaceID: "w", Method: "evidence.read", Params: map[string]any{"evidenceId": item.EvidenceID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestEvidenceReadRetainsReservationUntilHTTPWriterFinishes(t *testing.T) {
 		}
 	}()
 	for {
-		_, _, release, readErr := s.Evidence.ReadOwned(ctx, item.EvidenceID, "w", "concurrent-reader", true)
+		_, _, release, readErr := s.Evidence.ReadOwned(ctx, item.EvidenceID, "w")
 		if readErr != nil {
 			break
 		}
@@ -69,7 +69,7 @@ func TestEvidenceReadRetainsReservationUntilHTTPWriterFinishes(t *testing.T) {
 	}
 	close(writer.unblock)
 	<-done
-	_, _, release, err := s.Evidence.ReadOwned(ctx, item.EvidenceID, "w", "after-disconnect", true)
+	_, _, release, err := s.Evidence.ReadOwned(ctx, item.EvidenceID, "w")
 	if err != nil {
 		t.Fatal("HTTP writer failure leaked the retained response reservation", err)
 	}

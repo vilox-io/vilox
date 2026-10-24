@@ -29,10 +29,10 @@ func TestAPKQualificationReadsSelectedSDKAndABI(t *testing.T) {
 			case "wrong identity":
 				serial = "OTHER_DEVICE"
 			}
-			body := "case \"$4\" in *\"'ro.serialno'\"*) printf '" + serial + "\\n';; *\"'ro.build.version.sdk'\"*) printf '" + version + "\\n';; *\"'ro.product.cpu.abilist'\"*) printf '" + abi + "\\n';; *) exit 9;; esac\n"
+			body := "case \"$4\" in *\"'ro.kernel.qemu'\"*) printf '0\\n';; *\"'ro.serialno'\"*) printf '" + serial + "\\n';; *\"'ro.build.version.sdk'\"*) printf '" + version + "\\n';; *\"'ro.product.cpu.abilist'\"*) printf '" + abi + "\\n';; *) exit 9;; esac\n"
 			tool := androidFakeTool(t, body)
 			p := New(tool, nil)
-			err := p.ValidateInstallArtifact(context.Background(), contracts.Device{Platform: "android", DebugTarget: "emulator-5580", PlatformIdentityRef: "android:" + testSerial}, "dev.vilox.demo", "frozen.apk")
+			err := p.ValidateInstallArtifact(context.Background(), contracts.Device{Platform: "android", Kind: "physical", DebugTarget: "emulator-5580", PlatformIdentityRef: "android:" + testSerial}, "dev.vilox.demo", "frozen.apk")
 			if which == "compatible" && err != nil {
 				t.Fatal(err)
 			}

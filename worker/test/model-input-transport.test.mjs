@@ -33,7 +33,7 @@ for (const operation of ["agent.act", "agent.targetInput"]) {
           await assert.rejects(op("key", { inputId: "later", key: "Enter" }), error => error.code === "INPUT_FENCED");
         });
         finalizeRegistrations({});
-        await executeRegistration(runtime.tests[0], {});
+        await executeRegistration(runtime.tests[0]);
         assert.equal(runtime.fenced, true);
         assert.equal(calls.length, 1);
         assert.equal(calls[0].params.operation, operation);

@@ -58,14 +58,14 @@ function regionDescription(bounds: readonly number[]) {
   return `左 ${bounds[0]}、上 ${bounds[1]}、右 ${bounds[2]}、下 ${bounds[3]}（${bounds[2] - bounds[0]} × ${bounds[3] - bounds[1]} 像素）`;
 }
 
-// Bounds refer to the original masked screenshot. A viewBox clips that same
+// Bounds refer to the original screenshot. A viewBox clips that same
 // evidence without inventing another screenshot or changing its content hash.
 export function ScreenshotRegion({ source, bounds, width, height, name }: {
   source: string; bounds: readonly number[]; width: number; height: number; name: string;
 }) {
   if (!validRegion(bounds) || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0 || bounds[2] > width || bounds[3] > height)
     return <p className="warning-text">附件范围超出原截图，裁剪预览不可用。</p>;
-  return <svg className="report-screenshot-region" role="img" aria-label={`${name} · 已脱敏原截图的附件区域`}
+  return <svg className="report-screenshot-region" role="img" aria-label={`${name} · 原截图的附件区域`}
     viewBox={`${bounds[0]} ${bounds[1]} ${bounds[2] - bounds[0]} ${bounds[3] - bounds[1]}`}
     width={bounds[2] - bounds[0]} height={bounds[3] - bounds[1]} overflow="hidden">
     <title>{`${name} · 附件区域 ${regionDescription(bounds)}`}</title>
@@ -82,15 +82,15 @@ function ScreenshotEvidence({ base64, attachment }: { base64: string; attachment
   return <figure className="report-screenshot">
     {bounds && <figcaption>
       {region ? `附件区域（原截图像素）：${regionDescription(region)}。` : "附件区域元数据无效。"}
-      {canCrop ? "下方显示该区域预览；证据引用和 SHA-256 仍属于已脱敏原截图。" : "当前显示已脱敏原截图，不是单独裁剪图。"}
+      {canCrop ? "下方显示该区域预览；证据引用和 SHA-256 仍属于原截图。" : "当前显示原截图，不是单独裁剪图。"}
     </figcaption>}
     {canCrop && size && region && <ScreenshotRegion source={source} bounds={region} width={size.width} height={size.height} name={attachment?.name ?? "附件"} />}
     {region && size && !canCrop && !imageError && <p className="warning-text">附件范围超出原截图，未生成裁剪预览。</p>}
     {imageError && <p className="warning-text">原截图无法显示，附件区域预览不可用。</p>}
-    <img hidden={canCrop} src={source} alt="封存的已脱敏原截图（不是单独裁剪图）"
+    <img hidden={canCrop} src={source} alt="封存的原截图（不是单独裁剪图）"
       onLoad={(event) => setSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
       onError={() => setImageError(true)} />
-    {canCrop && <details><summary>查看已脱敏原截图</summary><img src={source} alt="附件所引用的已脱敏完整原截图" /></details>}
+    {canCrop && <details><summary>查看原截图</summary><img src={source} alt="附件所引用的完整原截图" /></details>}
   </figure>;
 }
 
@@ -307,7 +307,7 @@ export async function openCurrentEvidence({ workspace, evidenceId, online, curre
   workspace: string; evidenceId: string; online: boolean; current: () => boolean;
   opened: (value: EvidenceValue) => void; unavailable: (message: string) => void; cacheUnavailable: (message: string) => void;
 }, io = {
-  read: (workspace: string, evidenceId: string) => call<EvidenceValue>("evidence.read", workspace, { evidenceId, raw: false }),
+  read: (workspace: string, evidenceId: string) => call<EvidenceValue>("evidence.read", workspace, { evidenceId }),
   remember: cacheEvidence,
   cached: cachedEvidence,
 }) {
@@ -387,6 +387,7 @@ export function ReportView({
   const [download, setDownload] = useState<ReportDownloadProgress | null>(null);
   const [downloading, setDownloading] = useState(false);
   const downloadBusy = useRef(false);
+  const downloadAbort = useRef<AbortController | null>(null);
   const downloadScope = useRef({ key: "", revision: 0, mounted: true });
   const downloadKey = [workspace, report.run.runId, online].join("\n");
   if (downloadScope.current.key !== downloadKey) downloadScope.current = {
@@ -394,9 +395,10 @@ export function ReportView({
   };
   useEffect(() => {
     downloadScope.current.mounted = true;
-    return () => { downloadScope.current.mounted = false; downloadScope.current.revision++; };
+    return () => { downloadScope.current.mounted = false; downloadScope.current.revision++; downloadAbort.current?.abort(); };
   }, []);
   useEffect(() => {
+    downloadAbort.current?.abort(); downloadAbort.current = null;
     downloadBusy.current = false;
     setDownloading(false);
     setDownload(null);
@@ -406,12 +408,14 @@ export function ReportView({
     const revision = downloadScope.current.revision;
     const current = () => downloadScope.current.mounted && downloadScope.current.revision === revision;
     downloadBusy.current = true;
+    const abort = new AbortController(); downloadAbort.current = abort;
     setDownloading(true);
     setDownload(null);
     void perform(async () => {
-      try { return await downloadReport(workspace, report.run.runId, current, (progress) => { if (current()) setDownload(progress); }); }
+      try { return await downloadReport(workspace, report.run.runId, current, (progress) => { if (current()) setDownload(progress); }, undefined, abort.signal); }
       catch (error) { if (current()) { setDownload(null); throw error; } }
     }).finally(() => {
+      if (downloadAbort.current === abort) downloadAbort.current = null;
       if (current()) { downloadBusy.current = false; setDownloading(false); }
     });
   }
@@ -468,19 +472,22 @@ export function ReportView({
             disabled={!online || downloading}
             onClick={exportReport}
           >
-            {downloading ? "正在准备报告下载…" : "导出脱敏报告"}
+            {downloading ? "正在准备报告下载…" : "导出报告"}
           </button>
+          {downloading && <button onClick={() => downloadAbort.current?.abort()}>取消报告保存</button>}
         </div>
       </div>
       {download && <p className="muted" role="status" data-report-download={download.phase}>
-        {download.phase === "preparing" ? "正在生成受限报告归档…" : download.phase === "reading"
+        {download.phase === "preparing" ? "正在生成报告归档…" : download.phase === "reading"
           ? `正在校验报告分块：${download.received} / ${download.byteLength} bytes。`
-          : `报告下载已开始：${download.fileName}；这不代表文件已落盘，请查看浏览器下载结果或 Mac 保存反馈。`}
+          : download.phase === "completed" ? `报告已保存：${download.path}`
+          : download.phase === "cancelled" ? "已取消报告保存。"
+          : `报告下载已开始：${download.fileName}；请查看浏览器下载结果确认是否保存完成。`}
         {download.sha256 && <> 归档 SHA-256：<code>{download.sha256}</code></>}
       </p>}
       <p className="muted">
         封存于 {date(report.sealedAt)} ·{" "}
-        {online ? "已校验清单" : "本机保存的封存版本，仅只读"} · {report.notice}
+        {online ? "已校验清单" : "本机保存的封存版本，仅只读"}
       </p>
       <ReportNativeTimeline report={report} inputs={nativeInputs} />
       {report.matrix && report.devices && (
@@ -629,7 +636,7 @@ export function ReportView({
                     <button
                       className="subtle"
                       disabled={!online || !c.evidenceRefs?.length || c.status === "not_run" || c.status === "skip" || c.assertion?.state !== "available" || !!c.assertion.value || !!c.assertion.web}
-                      title={c.assertion?.state !== "available" ? "此检查没有可复核的已执行断言。" : c.assertion.value || c.assertion.web ? "此检查的证据类型尚不支持模型复核。" : "仅复核固定断言与当前隐私策略允许的证据；不改变封存结论。"}
+                      title={c.assertion?.state !== "available" ? "此检查没有可复核的已执行断言。" : c.assertion.value || c.assertion.web ? "此检查的证据类型尚不支持模型复核。" : "仅复核固定断言与对应证据；不改变封存结论。"}
                       onClick={() =>
                         void perform(async () => {
                           setReview(await reviewRecordedCheck(workspace, selected.attemptId, c));
@@ -663,7 +670,7 @@ export function ReportView({
                   {attachment.bounds && <p>{validRegion(attachment.bounds) ? `原截图附件区域：${regionDescription(attachment.bounds)}` : "附件区域元数据无效；不能作为裁剪图展示。"}</p>}
                   <button className="subtle" onClick={() => void openEvidence(attachment.evidenceId, attachment)}>查看附件：{attachment.name}</button>
                 </div>)}
-                {!online && <p className="muted">离线仅可查看本机已保存且校验通过的脱敏证据；原始或不安全附件不可离线读取。</p>}
+                {!online && <p className="muted">离线可查看本机已保存且校验通过的证据。</p>}
               </section>}
             </section>
             <section className="panel">
@@ -693,7 +700,6 @@ export function ReportView({
               {evidence ? (
                 <>
                   <p>
-                    <Badge state="pass">{evidence.item.mask}</Badge>{" "}
                     {evidence.item.kind}
                   </p>
                   {evidence.item.kind === "screenshot" ? (

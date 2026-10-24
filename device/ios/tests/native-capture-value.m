@@ -33,8 +33,8 @@ typedef NS_ENUM(NSUInteger, XCUIElementType) {
 
 // The test controls only the XCTest snapshot boundary. Value selection,
 // identity checks and canonical empty/placeholder handling are production code.
-static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, NSError **error) {
-    (void)visibility; (void)error;
+static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, BOOL captureHitPoints, NSError **error) {
+    (void)visibility; (void)captureHitPoints; (void)error;
     return ((ValueSnapshot *)snapshot).facts;
 }
 #include "NativeCaptureValue.inc"
@@ -162,8 +162,8 @@ int main(void) {
         require([ViloxProjectedText(placeholder, ViloxCanonicalValue(placeholder, placeholder, placeholder, placeholder)) isEqualToString:@"Enter text"],
                 @"confirmed content equal to a placeholder remains editable text");
         NSMutableDictionary *secure = [complete mutableCopy]; secure[@"type"] = @(XCUIElementTypeSecureTextField);
-        require([ViloxProjectedText(secure, ViloxCanonicalValue(secure, secure, secure, secure)) isEqualToString:@""],
-                @"a confirmed secure value never becomes public text");
+        require([ViloxProjectedText(secure, ViloxCanonicalValue(secure, secure, secure, secure)) isEqualToString:secure[@"value"]],
+                @"preserve the exact native secure-field value without product redaction");
         require(ViloxProjectedText(complete, nil) == nil,
                 @"missing canonical editable content cannot fall back to a label or value");
         require([ViloxCanonicalValue(prefix, complete, complete, prefix) isEqualToString:complete[@"value"]],

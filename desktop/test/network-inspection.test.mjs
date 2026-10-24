@@ -13,7 +13,7 @@ test("all complete raw and decoded bodies remain inspectable; websocket payloads
   assert.deepEqual(savedFlowBodies(flow).map((body) => body.reference), ["request-wire", "request-http-decoded", "response-wire", "response-http-decoded"]);
   const body = savedFlowBodies(flow)[0];
   const bytes = Buffer.from([0, 255, 1, 2]);
-  const payload = { item: { workspaceId: "project", evidenceId: "request-wire", kind: "request_body", availability: "available", encrypted: true, hash: "ciphertext-hash", size: "32" }, base64: bytes.toString("base64") };
+  const payload = { item: { workspaceId: "project", evidenceId: "request-wire", kind: "request_body", availability: "available", size: String(bytes.length) }, base64: bytes.toString("base64") };
   assert.deepEqual(Buffer.from(savedEvidenceBytes(payload, "project", body)), bytes);
   assert.throws(() => savedEvidenceBytes(payload, "other-project", body), /工作区/);
   assert.throws(() => savedEvidenceBytes({ ...payload, item: { ...payload.item, availability: "expired" } }, "project", body), /不可用/);
@@ -60,12 +60,12 @@ test("WebSocket records preserve individual direction/opcode/payload and truncat
   assert.throws(() => savedWebSocketFrames(Buffer.from(JSON.stringify({ ...value, frames: [{ ...value.frames[0], seq: 1e30 }] }))), /当前协议/);
 });
 
-test("stream chunks verify plaintext bytes and explicit lineage rather than encrypted object's metadata hash", async () => {
+test("stream chunks verify original bytes and explicit lineage", async () => {
  const { createHash } = await import("node:crypto");
  const bytes=Buffer.from("live payload");const hash=createHash("sha256").update(bytes).digest("hex");
  const flow={flowId:"f",bindingId:"b",sessionId:"s",deviceId:"d",lifecycle:"open"};
  const chunk={chunkId:"c",flowId:"f",bindingId:"b",sessionId:"s",deviceId:"d",evidenceId:"ev_chunk",kind:"body",hash,size:String(bytes.length)};
- const payload={item:{workspaceId:"w",evidenceId:"ev_chunk",kind:"network_stream_body",availability:"available",encrypted:true,hash:"ciphertext-hash",size:String(bytes.length+28)},base64:bytes.toString("base64")};
+ const payload={item:{workspaceId:"w",evidenceId:"ev_chunk",kind:"network_stream_body",availability:"available",hash,size:String(bytes.length)},base64:bytes.toString("base64")};
  assert.deepEqual(Buffer.from(await savedStreamBytes(payload,"w",flow,chunk)),bytes);
  for(const field of ["flowId","bindingId","sessionId","deviceId"]) await assert.rejects(savedStreamBytes(payload,"w",flow,{...chunk,[field]:"foreign"}),/归属/);
  await assert.rejects(savedStreamBytes(payload,"w",flow,{...chunk,hash:"0".repeat(64)}),/哈希/);

@@ -1,53 +1,84 @@
 package payload
 
 import (
-	"crypto/sha256"
 	"dev.vilox/engine/internal/contracts"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 )
 
-func TestBundledRuntimeRejectsTamperAndEscapingManifestEntries(t *testing.T) {
+func payloadFixture(t *testing.T) (string, Manifest) {
+	t.Helper()
 	root := t.TempDir()
-	m := Manifest{ProtocolVersion: contracts.ProtocolVersion, Files: map[string]Entry{}}
-	for _, name := range []string{"bin/viloxd", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "worker/dist/runtime.json", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json"} {
-		file := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+	manifest := Manifest{Version: "0.0.1", ProtocolVersion: contracts.ProtocolVersion, BuildID: "build-current", Files: map[string]Entry{}}
+	for _, name := range []string{"bin/viloxd", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "native/vilox-device.apk", "native/scrcpy-server", "compliance/NOTICE.txt", "compliance/sbom.json"} {
+		full := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(full), 0700); err != nil {
 			t.Fatal(err)
 		}
-		data := []byte(name)
-		hash := sha256.Sum256(data)
-		if err := os.WriteFile(file, data, 0600); err != nil {
+		if err := os.WriteFile(full, []byte(name), 0700); err != nil {
 			t.Fatal(err)
 		}
-		m.Files[name] = Entry{SHA256: hex.EncodeToString(hash[:]), Size: int64(len(data))}
+		manifest.Files[name] = Entry{Size: int64(len(name))}
 	}
-	manifest := filepath.Join(root, "manifest.json")
-	write := func() {
-		raw, _ := json.Marshal(m)
-		if err := os.WriteFile(manifest, raw, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write()
-	if err := Verify(manifest); err != nil {
+	return filepath.Join(root, "manifest.json"), manifest
+}
+func writePayloadFixture(t *testing.T, path string, manifest Manifest) {
+	t.Helper()
+	raw, err := json.Marshal(manifest)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "node/bin/node"), []byte("wrong runtime"), 0600); err != nil {
+	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Verify(manifest); err == nil {
-		t.Fatal("tampered runtime accepted")
-	}
-	if err := os.WriteFile(filepath.Join(root, "node/bin/node"), []byte("node/bin/node"), 0600); err != nil {
+}
+
+func TestLoadChecksLaunchPathsAndProtocolWithoutReadingPayloadFiles(t *testing.T) {
+	path, manifest := payloadFixture(t)
+	// Non-launch contents are used only when their owning operation opens them.
+	manifest.Files["optional/not-installed-yet"] = Entry{Size: 1024}
+	writePayloadFixture(t, path, manifest)
+	if _, err := Load(path); err != nil {
 		t.Fatal(err)
 	}
-	m.Files["../outside"] = Entry{Size: 0}
-	write()
-	if err := Verify(manifest); err == nil {
-		t.Fatal("manifest escaped its bundle")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "node/bin/node"), []byte("new contents without a digest contract"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err != nil {
+		t.Fatal("manifest open read full payload bytes", err)
+	}
+	if err := os.Remove(filepath.Join(filepath.Dir(path), "worker/dist/runner.js")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("missing launch path accepted")
+	}
+}
+
+func TestLoadRejectsInvalidVersionBuildProtocolAndEscapingEntries(t *testing.T) {
+	for _, mode := range []string{"version", "build", "protocol", "entry", "executable"} {
+		t.Run(mode, func(t *testing.T) {
+			path, manifest := payloadFixture(t)
+			switch mode {
+			case "version":
+				manifest.Version = "../bad"
+			case "build":
+				manifest.BuildID = ""
+			case "protocol":
+				manifest.ProtocolVersion = "different"
+			case "entry":
+				manifest.Files["../outside"] = Entry{}
+			case "executable":
+				if err := os.Chmod(filepath.Join(filepath.Dir(path), "node/bin/node"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writePayloadFixture(t, path, manifest)
+			if _, err := Load(path); err == nil {
+				t.Fatal("invalid packaged runtime accepted", mode)
+			}
+		})
 	}
 }

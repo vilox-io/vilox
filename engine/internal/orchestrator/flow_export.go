@@ -20,11 +20,12 @@ const flowExportReadme = `# Vilox Flow export
 This archive contains case.vilox.ts and its validated mock-scopes.json.
 The TypeScript embeds the saved Flow and its input values. The JSON file
 preserves the draft's complete Mock scopes; {} explicitly means this draft
-contains no Mock scopes. No workspace or Keychain configuration is exported.
+contains no Mock scopes. Project configuration is supplied by the importing workspace.
 
 Extract both files into your existing Vilox author project, retaining their
-relative paths. Use the matching @vilox/wright version. The project still owns
-its App identities, install/reset artifacts, secrets and other dependencies;
+relative paths. Collect and run them with the matching Vilox runtime, which
+provides the built-in @vilox/test module; bare Node does not resolve it. The project still owns
+its App identities, install/reset artifacts and other dependencies;
 this archive does not create an independently configured App environment.
 
 Merge the JSON into your existing vilox.config.ts. Preserve every existing
@@ -35,7 +36,7 @@ Move the current default configuration object into existingConfig, retaining
 its full contents. The following is a complete minimal example; keep your
 actual app, assets, run and other fields in existingConfig:
 
-    import { defineConfig } from '@vilox/wright';
+    import { defineConfig } from '@vilox/test';
     import exportedMockScopes from './mock-scopes.json';
 
     const existingConfig: Record<string, unknown> & {

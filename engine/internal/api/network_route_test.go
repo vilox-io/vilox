@@ -21,12 +21,12 @@ func TestCaptureDoesNotRequireAppNativeOrProxyRoute(t *testing.T) {
 	if err := s.Store.Put(ctx, "device", device.DeviceID, "", device); err != nil {
 		t.Fatal(err)
 	}
-	ev, err := evidence.New(s.Store, s.Privacy)
+	ev, err := evidence.New(s.Store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Authority = authority.New(s.Store, ev, s.Privacy, nil)
-	s.Net = netplane.New(s.Store, ev, s.Privacy)
+	s.Authority = authority.New(s.Store, ev, nil)
+	s.Net = netplane.New(s.Store, ev)
 	t.Cleanup(func() { _ = s.Net.Close() })
 	value, err := s.dispatch(ctx, authz.Principal{ID: "desktop"}, contracts.APIRequest{WorkspaceID: "w", Method: "network.open", Params: map[string]any{
 		"deviceId": device.DeviceID, "listenAddress": "127.0.0.1:0", "sourceAddress": "127.0.0.1",
@@ -35,7 +35,7 @@ func TestCaptureDoesNotRequireAppNativeOrProxyRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := value.(netplane.Session)
-	if session.RouteID != "" || session.State != "active" || !s.Net.Configured(device.DeviceID) {
+	if session.RouteID != "" || session.State != "active" || !s.Net.Configured("w", session.SessionID, device.DeviceID) {
 		t.Fatal("capture gained an App/native/route prerequisite", session)
 	}
 	// Explicit route creation fails before another listener is established.

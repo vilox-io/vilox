@@ -1,0 +1,133 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"dev.vilox/engine/internal/authz"
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
+)
+
+func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
+	x := r.Params
+	ws := r.WorkspaceID
+	switch r.Method {
+	case "workspace.list":
+		return s.allowedWorkspaces(ctx, p)
+	case "workspace.create":
+		root, e := filepath.EvalSymlinks(str(x, "root"))
+		if e != nil {
+			return nil, e
+		}
+		info, e := os.Stat(root)
+		if e != nil || !info.IsDir() {
+			return nil, errors.New("WORKSPACE_ROOT_REQUIRED")
+		}
+		apps, e := decodeParams[map[string]string](x["apps"])
+		if e != nil {
+			return nil, e
+		}
+		w := contracts.Workspace{WorkspaceID: store.ID("workspace"), Name: str(x, "name"), Root: root, Apps: apps, AllowedApps: map[string][]string{}, BackendOrigins: stringsParam(x, "backendOrigins"), Policy: map[string]any{"flaky": "strict", "unattendedBorrowManualNet": false, "mcp": map[string]any{"view": true, "device": false, "network": false, "run": false, "freeze": false}, "program": map[string]any{"view": true, "device": false, "network": false, "run": false}}, Evidence: map[string]any{"retentionDays": 90, "maxBytes": "21474836480"}, CreatedAt: store.Now()}
+		for key, value := range object(x, "evidence") {
+			w.Evidence[key] = value
+		}
+		if err := validateWorkspace(w); err != nil {
+			return nil, err
+		}
+		return w, s.Store.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w)
+	case "workspace.update":
+		s.mutation.Lock()
+		defer s.mutation.Unlock()
+		w, e := s.workspace(ctx, ws)
+		if e != nil {
+			return nil, e
+		}
+		if x["name"] != nil {
+			w.Name = str(x, "name")
+		}
+		if x["apps"] != nil {
+			w.Apps, e = decodeParams[map[string]string](x["apps"])
+			if e != nil {
+				return nil, e
+			}
+		}
+		if x["allowedApps"] != nil {
+			w.AllowedApps, e = decodeParams[map[string][]string](x["allowedApps"])
+			if e != nil {
+				return nil, e
+			}
+		}
+		if x["devices"] != nil {
+			w.Devices, e = decodeParams[map[string]string](x["devices"])
+			if e != nil {
+				return nil, e
+			}
+		}
+		if x["backendOrigins"] != nil {
+			w.BackendOrigins = stringsParam(x, "backendOrigins")
+		}
+		if err := validateWorkspace(w); err != nil {
+			return nil, err
+		}
+		return w, s.Store.Put(ctx, "workspace", ws, ws, w)
+	case "policy.get":
+		w, e := s.workspace(ctx, ws)
+		return map[string]any{"policy": w.Policy, "evidence": w.Evidence}, e
+	case "policy.update":
+		s.mutation.Lock()
+		defer s.mutation.Unlock()
+		w, e := s.workspace(ctx, ws)
+		if e != nil {
+			return nil, e
+		}
+		if x["policy"] != nil {
+			w.Policy = object(x, "policy")
+		}
+		if x["evidence"] != nil {
+			w.Evidence = object(x, "evidence")
+		}
+		if w.Policy["manualMaintenance"] == true {
+			return nil, errors.New("UNSUPPORTED_INPUT_OVERRIDE")
+		}
+		if err := validateWorkspace(w); err != nil {
+			return nil, err
+		}
+		return w, s.Store.Put(ctx, "workspace", ws, ws, w)
+	default:
+		return nil, errors.New("UNKNOWN_METHOD")
+	}
+}
+
+func (s *Server) workspace(ctx context.Context, id string) (contracts.Workspace, error) {
+	var workspace contracts.Workspace
+	_, err := s.Store.Get(ctx, "workspace", id, &workspace)
+	return workspace, err
+}
+
+func validateWorkspace(w contracts.Workspace) error {
+	if w.WorkspaceID == "" {
+		return errors.New("WORKSPACE_REQUIRED")
+	}
+	for key, value := range w.Evidence {
+		switch key {
+		case "retentionDays":
+			n, ok := contracts.JSONInteger(value)
+			if !ok || n < 1 || n > 3650 {
+				return errors.New("INVALID_RETENTION_DAYS")
+			}
+		case "maxBytes":
+			n, err := strconv.ParseInt(fmt.Sprint(value), 10, 64)
+			if err != nil || n < 1 {
+				return errors.New("INVALID_RETENTION_MAX_BYTES")
+			}
+		default:
+			return errors.New("EVIDENCE_CONFIG_FIELD_UNKNOWN")
+		}
+	}
+	return nil
+}

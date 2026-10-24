@@ -1,0 +1,112 @@
+{
+  "retrievalWindowUtc": { "start": "2026-10-22T08:32:47Z", "end": "2026-10-22T08:42:26Z" },
+  "method": "git clone --depth 1 --filter=blob:none --no-checkout of public GitHub repos (no auth); SHA = HEAD of default branch at clone time; files read via `git show HEAD:<path>` (grep/sed line ranges). Mid-session, lazy blob fetches over git stalled (timeouts, exit 143). For the five remaining files I fell back to raw.githubusercontent.com at the same pinned SHA. No upstream code was installed, built, or executed.",
+  "coverageStatement": "17 repos pinned. Implementation files were read in targeted ranges for roughly 12 of them. Full call chains were NOT traced end to end. The remaining ~107 seed projects were not opened. This is a capability-oriented sample, not an audit.",
+  "networkIssues": [
+    "git lazy blob fetch hung on: mitmproxy grep, go-mitmproxy attacker.go, mockttp http-combo-server.ts, maestro Orchestra.kt, uiautomator2 core.py. All were re-fetched via https://raw.githubusercontent.com/<repo>/<sha>/<path> (same pinned SHA).",
+    "mitmproxy `_view_grpc.py` was not found in the listed contentviews at this SHA. The listing shows _view_http3.py and contrib/kaitaistruct/google_protobuf.py. Where mitmproxy's gRPC view lives at this SHA is unverified."
+  ],
+  "sources": [
+    {
+      "repo": "callstack/agent-device", "url": "https://github.com/callstack/agent-device",
+      "sha": "e3ed027a1d8b59435992d951aa18d8d5bf1f87fb",
+      "read": ["apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerTests+CommandJournal.swift lines 1-120", "src/commands/capture/diff.ts lines 1-40", "file tree: src/**, packages/* (incl. platform-harmonyos/src/*, daemon-contracts/src/*, session-journal, replay-port)"],
+      "facts": ["The iOS runner keeps a command journal with states notAccepted/accepted/started/completed/failed, maxEntries 64, a 16KB response cap, and status(commandId) lookup.", "Command definitions are projected to MCP outputSchema through a command-registry (DIFF_COMMAND_OUTPUT_SCHEMAS, defineCommandFacet).", "The monorepo has platform-harmonyos (hdc.ts, interactor.ts, input-actions.ts), daemon-contracts (owner cleanup, shutdown report), and a snapshot diff command."],
+      "inference": "An idempotent per-command journal on the device side is a proven pattern for answering 'unknown after disconnect'. A single command catalog feeding CLI and MCP is practical.",
+      "unverified": "How the daemon reconciles journal state after a runner restart. Harmony interactor internals and gesture reliability. The full daemon lifecycle policy."
+    },
+    {
+      "repo": "mobile-next/mobilecli", "url": "https://github.com/mobile-next/mobilecli",
+      "sha": "31e0f7d1ba4d088d945c35aabc90ea8d2a34345c",
+      "read": ["cli/daemon.go lines 1-70", "commands/fill.go lines 1-30", "file tree cli/, commands/, devices/"],
+      "facts": ["The daemon 'keeps discovered devices, iOS tunnels and on-device agents alive between commands'. Device commands auto-start it. It has a daemonIdleTimeout flag and start/status/stop commands. It imports zalando/go-keyring.", "FillCommand replaces the focused field's text, and an empty string clears it. There is no read-back verification in the command layer."],
+      "inference": "An on-demand daemon with idle exit fits iOS cold-start costs. Keychain use is a plausible source of the repeated prompts the user reported in other tools, so the design keeps the CA key in a 0600 file.",
+      "unverified": "Idle timeout default value. Whether keyring is used for device credentials or auth tokens (only the import was seen). devices/* implementation."
+    },
+    {
+      "repo": "mobile-next/mobile-mcp", "url": "https://github.com/mobile-next/mobile-mcp",
+      "sha": "c659f8ee34873a832adea7daca9c69172d887e70", "read": ["clone only"], "facts": [], "inference": "", "unverified": "Not read."
+    },
+    {
+      "repo": "httptoolkit/mockttp", "url": "https://github.com/httptoolkit/mockttp",
+      "sha": "7a5a46c0e35e21958e70e14f52c4717b35f365e3",
+      "read": ["src/rules/completion-checkers.ts (grep for class/isComplete)", "src/server/mockttp-server.ts lines ~99-311 and 755-852 (grep)", "src/server/http-combo-server.ts lines 1-190 (raw)", "file tree src/rules/websockets/*"],
+      "facts": ["Rules are grouped by priority (requestRuleSets / webSocketRuleSets) and chosen with findMatchingRule.", "Completion checkers Always/Once/Twice/Thrice implement isComplete(seenRequestCount).", "HTTP/2 ALPN preference is configurable: true -> ['h2','http/1.1'], 'fallback' -> h1 first.", "A separate WebSocket rule builder exists."],
+      "inference": "Priority plus completion-count semantics are a good, explainable Mock model. Counts must live on an instance, which became the Attachment in this design.",
+      "unverified": "gRPC-specific handling (none found by grep in passthrough-handling.ts). Behaviour of counts across rule-set replacement."
+    },
+    {
+      "repo": "lqqyt2423/go-mitmproxy", "url": "https://github.com/lqqyt2423/go-mitmproxy",
+      "sha": "6efdf1b0d17258e5f437e04632676e16d4adaf84",
+      "read": ["proxy/addon.go lines 1-60", "proxy/flow.go (grep type/Body/Stream)", "proxy/attacker.go lines 100-130 + grep (raw)"],
+      "facts": ["The Addon interface has hooks for client/server connect/disconnect, TLS, Requestheaders, Request, Responseheaders, Response, Stream{Request,Response}Modifier, WebSocket{Start,Message,End}, and SSE{Start,Message,End}.", "When Flow.Stream is true, bodies are not buffered and the Request/Response hooks are skipped.", "If the client negotiates h2, the proxy serves it with http2.Server.ServeConn and reaches upstream with http2.Transport over the existing upstream TLS conn. Upstream NextProtos mirror the client hello's protocols."],
+      "inference": "Go stdlib x/net/http2 is enough for h2/gRPC MITM. Stream-without-buffering and full-body editing are mutually exclusive, so the rule layer must make that choice explicit.",
+      "unverified": "gRPC trailers handling, memory profile, throughput (no benchmarks run)."
+    },
+    {
+      "repo": "mitmproxy/mitmproxy", "url": "https://github.com/mitmproxy/mitmproxy",
+      "sha": "f6c166c1e69638f55090bd59da27714c47edba1b",
+      "read": ["file tree: mitmproxy/proxy/layers/quic/*, http/_http3.py, contentviews/_view_*.py, contrib/kaitaistruct/google_protobuf.py", "contentviews/_view_http3.py (downloaded, grep found no grpc/protobuf)"],
+      "facts": ["It has QUIC and HTTP/3 proxy layers.", "It has a kaitai-based schema-less protobuf parser."],
+      "inference": "Schema-less protobuf display is established practice. HTTP/3 interception is possible in a full proxy, but the design defers it and declares it unsupported in 0.0.1.",
+      "unverified": "Location and behaviour of the gRPC content view at this SHA. The real-world success rate of mitmproxy's QUIC interception against mobile apps."
+    },
+    {
+      "repo": "appium/WebDriverAgent", "url": "https://github.com/appium/WebDriverAgent",
+      "sha": "3d6a4e03cdd673e540289c610f7e189f8ffea434",
+      "read": ["WebDriverAgentLib/Categories/XCUIElement+FBTyping.m (grep lines 34-167)"],
+      "facts": ["fb_typeText takes shouldClear and a frequency (default FBConfiguration maxTypingFrequency). It clears via fb_clearTextWithSnapshot, then calls FBTypeText(text, frequency). watchOS falls back to -typeText:.", "Clearing reads snapshot.value."],
+      "inference": "iOS text reliability depends on typing frequency and the clear strategy, which supports read-back verification and one documented lower-frequency retry.",
+      "unverified": "FBKeyboard.m internals. The behaviour of the clear-retry loop."
+    },
+    {
+      "repo": "openatx/uiautomator2", "url": "https://github.com/openatx/uiautomator2",
+      "sha": "bad641e7a8614836833f11ee9a4e07fec1c151c3",
+      "read": ["uiautomator2/core.py lines 31, 169-190, 328-330 (raw)"],
+      "facts": ["The on-device server listens on DEFAULT_SERVER_PORT 9008. Calls are JSON-RPC 2.0 POSTs to /jsonrpc/0 through adb (_jsonrpc_call)."],
+      "inference": "A persistent on-device instrumentation server with JSON-RPC is a proven Android path that avoids per-call uiautomator dump.",
+      "unverified": "Server APK source (separate repo appium-uiautomator2-server / u2 server not read). Latency numbers."
+    },
+    {
+      "repo": "codematrixer/hmdriver2", "url": "https://github.com/codematrixer/hmdriver2",
+      "sha": "3a7d6c43016274c607975bcc9f92a31d0c3248f8",
+      "read": ["hmdriver2/_client.py lines 1-61", "hmdriver2/_gesture.py (grep def/inject)"],
+      "facts": ["It forwards to the device uitest service with `hdc fport` and sends JSON messages over a TCP socket.", "Gestures are built as a pointer matrix sampled every sampling_ms (default 50) and injected."],
+      "inference": "Harmony control can reuse the system uitest service without a custom app. Gesture stability depends on sampling and must be verified per OS version.",
+      "unverified": "How the uitest agent .so is deployed. Protocol stability across HarmonyOS NEXT versions. The official doc for this protocol."
+    },
+    {
+      "repo": "openharmony/testfwk_arkxtest", "url": "https://github.com/openharmony/testfwk_arkxtest",
+      "sha": "2663426adad3c9c2cecdb75f0e5d23c852cf82d1", "read": ["clone only; tree grep attempt timed out"], "facts": [], "inference": "", "unverified": "Official uitest server source not read."
+    },
+    {
+      "repo": "danielpaulus/go-ios", "url": "https://github.com/danielpaulus/go-ios",
+      "sha": "ca2c56d2c294ff702cadf4821edd30b069d3a264",
+      "read": ["file tree: ios/tunnel/{codec,framing,pairrecord,srp,tlspsk,tlv}.go, ios/accessibility/*, ios/afc/*, debugproxy/*"],
+      "facts": ["It is a pure-Go implementation of the iOS 17+ tunnel (SRP pairing, TLS-PSK) plus AFC, accessibility, and debugserver modules."],
+      "inference": "A Go host can talk to iOS real devices natively without Python (pymobiledevice3) or idb_companion.",
+      "unverified": "Stability against current iOS/Xcode releases. Tunnel privilege requirements (root or not)."
+    },
+    {
+      "repo": "mobile-dev-inc/maestro", "url": "https://github.com/mobile-dev-inc/maestro",
+      "sha": "028c18b9ce7441c117f161da4dfe8007e46fa61d",
+      "read": ["maestro-orchestra/src/main/java/maestro/orchestra/Orchestra.kt lines 1305-1320 + grep (raw)"],
+      "facts": ["Commands such as eraseText call maestro.waitForAppToSettle() after acting. Orchestra imports io.grpc.Status."],
+      "inference": "Post-action settle waits are part of the command contract, not of user code.",
+      "unverified": "The settle algorithm (screenshot diff vs hierarchy). Timeouts."
+    },
+    {
+      "repo": "modelcontextprotocol/modelcontextprotocol", "url": "https://github.com/modelcontextprotocol/modelcontextprotocol",
+      "sha": "80041ab0a139a8f4fb3adbc99f7ae9113ea59671",
+      "read": ["docs/specification/2025-11-25/basic/utilities/tasks.mdx (grep lines 44-292)", "docs/specification/2025-11-25/basic/utilities/cancellation.mdx (grep)"],
+      "facts": ["Task-augmented requests return a CreateTaskResult. Results come through tasks/result and polling through tasks/get. Statuses include working, input_required, completed, failed, and cancelled. Optional ttl. notifications/tasks/status.", "Task-augmented requests must be cancelled with tasks/cancel, not notifications/cancelled."],
+      "inference": "Long Runs map onto MCP tasks. A runId + run.wait fallback is still needed for clients without task support.",
+      "unverified": "Whether the Codex MCP client supports tasks today (not checked)."
+    },
+    { "repo": "microsoft/playwright", "url": "https://github.com/microsoft/playwright", "sha": "ca7ca36145b84183cf423c2a099bd7e9cd8b1cb3", "read": ["grep attempt timed out (lazy fetch)"], "facts": [], "inference": "The actionability/auto-wait concept was cited from prior knowledge only.", "unverified": "No file read at this SHA." },
+    { "repo": "facebook/idb", "url": "https://github.com/facebook/idb", "sha": "2b55c11ed9e1ccd80de46a76f5b470b6c0d29321", "read": ["clone only"], "facts": [], "inference": "", "unverified": "Not read; idb was considered as an alternative only." },
+    { "repo": "Genymobile/scrcpy", "url": "https://github.com/Genymobile/scrcpy", "sha": "a60891aea193d92e7e5c3942700eca63f9d19a5f", "read": ["clone only"], "facts": [], "inference": "", "unverified": "Not read; the screen-mirroring path is unassessed." },
+    { "repo": "web-infra-dev/midscene", "url": "https://github.com/web-infra-dev/midscene", "sha": "72020c10e291e3c727943c9849d86a2a7b615131", "read": ["file tree count: 60 harmony-related paths"], "facts": ["Contains HarmonyOS-related files."], "inference": "", "unverified": "AI-explore loop not read." }
+  ],
+  "notCovered": ["The remaining seed projects (Airtest, Poco, SoloPi, Detox, Patrol, STF, Fastbot, AppAgent, MobileAgent, UI-TARS, stagehand, grpcurl, protocompile, fauxrpc, envoy, etc.) were not opened.", "Internal: gradation_air, OOPS, GoblinX, bmitmproxy, Hassan. No public source exists; nothing was read.", "No performance experiments were run."]
+}

@@ -209,9 +209,10 @@ class SigningPipelineTests(unittest.TestCase):
 
     def test_plugin_signing_failure_precedes_manifest_and_build_success(self):
         root = self.folder / 'source'
-        for name in ['.codex-plugin', 'skills', 'engine', 'contracts']:
+        for name in ['.codex-plugin', 'skills', 'engine', 'contracts', 'scripts']:
             (root / name).mkdir(parents=True)
         (root / 'contracts/generate.py').write_text("import pathlib,sys\nassert sys.argv[1:]==['--check']\npathlib.Path('freshness-checked').write_text('checked')\n")
+        (root / 'scripts/build-harmony.py').write_text("import sys\nassert sys.argv[1:]==['--bridge-only','--check-bridge']\n")
         (root / '.codex-plugin/plugin.json').write_text('{"version":"controlled"}')
         for name in ['.mcp.json', 'LICENSE', 'NOTICE']:
             (root / name).write_text('controlled fixture')
@@ -230,8 +231,9 @@ class SigningPipelineTests(unittest.TestCase):
                 patch.object(plugin, 'sign_binaries', side_effect=RuntimeError('controlled signing failure')):
             with self.assertRaisesRegex(RuntimeError, 'controlled signing failure'):
                 plugin.build(output, 'explicit-test-identity')
-        self.assertEqual(len(commands), 3)
+        self.assertEqual(len(commands), 4)
         self.assertEqual(commands[0], ['python3', root / 'contracts/generate.py', '--check'])
+        self.assertEqual(commands[1], ['python3', root / 'scripts/build-harmony.py', '--bridge-only', '--check-bridge'])
         self.assertFalse((output / 'plugin/runtime/manifest.json').exists())
         self.assertFalse((output / 'build-receipt.json').exists())
         # This pipeline invariant also prevents signed bytes being excluded from

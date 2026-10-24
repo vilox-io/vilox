@@ -23,7 +23,7 @@ func (p *Provider) physicalRunnerExecutable(ctx context.Context, descriptor stri
 		}
 		bundle := filepath.Join(filepath.Dir(descriptor), filepath.Dir(entry.Path))
 		info, err := p.bundleInfo(ctx, bundle)
-		if err != nil || info.ID != simulatorRunnerID || executable != "" {
+		if err != nil || info.ID != runnerBundleID || executable != "" {
 			return "", errors.New("IOS_PHYSICAL_RUNNER_PRODUCT_UNCONFIRMED")
 		}
 		hash, err := providers.ArtifactHash(filepath.Join(bundle, info.Executable))
@@ -99,7 +99,7 @@ func (p *Provider) physicalRunnerBundle(ctx context.Context, udid, coreID string
 		if app.ID == "" {
 			return "", errors.New("IOS_PHYSICAL_APP_INVENTORY_UNCONFIRMED")
 		}
-		if app.ID != simulatorRunnerID {
+		if app.ID != runnerBundleID {
 			continue
 		}
 		if bundle != "" {
@@ -195,7 +195,7 @@ func (p *Provider) physicalRunnerProof(ctx context.Context, r contracts.Preparat
 	udid, _, _ := iosTarget(r.BaseDevice)
 	// The official physical inventory has no process birth or atomic handle.
 	// Persist the observed PID for diagnosis, never as authority to terminate it.
-	return map[string]any{"physicalRunnerUDID": udid, "physicalRunnerCoreDeviceID": inventory.coreID, "physicalRunnerBundleID": simulatorRunnerID, "physicalRunnerBundlePath": inventory.bundle, "physicalRunnerExecutable": executable, "physicalRunnerPID": pid}, nil
+	return map[string]any{"physicalRunnerUDID": udid, "physicalRunnerCoreDeviceID": inventory.coreID, "physicalRunnerBundleID": runnerBundleID, "physicalRunnerBundlePath": inventory.bundle, "physicalRunnerExecutable": executable, "physicalRunnerPID": pid}, nil
 }
 
 func (p *Provider) closePhysicalRunner(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
@@ -217,7 +217,7 @@ func (p *Provider) closePhysicalRunner(ctx context.Context, r contracts.Preparat
 	pid, pidErr := strconv.ParseInt(providers.BindingString(r, "physicalRunnerPID"), 10, 32)
 	if err != nil || simulator || r.BaseDevice.DebugTarget != udid || r.BindingProof["nativeIdentityVerified"] != true ||
 		providers.BindingString(r, "physicalRunnerUDID") != udid || !coreDeviceUUID.MatchString(providers.BindingString(r, "physicalRunnerCoreDeviceID")) ||
-		providers.BindingString(r, "physicalRunnerBundleID") != simulatorRunnerID || pidErr != nil || pid <= 0 {
+		providers.BindingString(r, "physicalRunnerBundleID") != runnerBundleID || pidErr != nil || pid <= 0 {
 		return "", errors.New("IOS_PHYSICAL_RUNNER_OWNER_UNCONFIRMED")
 	}
 	if !filepath.IsAbs(bundle) || filepath.Clean(bundle) != bundle || !strings.HasSuffix(bundle, ".app") || strings.ContainsAny(bundle, "\\\x00\r\n") ||

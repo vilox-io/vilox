@@ -52,12 +52,12 @@ export type CaseDraftOpenRequest = CaseDraftBase & { workspaceId: string; reques
 export async function readDraftReference(workspace: string, reference: CaseDraftBase, invoke: CaseInvoke = call): Promise<Draft | undefined> {
   if (!reference.caseId || !Number.isSafeInteger(reference.revision) || reference.revision < 1)
     throw new Error("来源草稿缺少精确身份与版本。");
-  const result = await invoke<{ drafts: Draft[] }>("case.list", workspace, {});
-  if (!Array.isArray(result?.drafts)) throw new Error("草稿列表响应无效，未载入任何用例。");
-  const matches = result.drafts.filter((draft) => draft.caseId === reference.caseId);
-  if (matches.length > 1 || matches.some((draft) => draft.workspaceId !== workspace || !Number.isSafeInteger(draft.revision) || draft.revision < 1))
+  let draft: Draft;
+  try { draft = await invoke<Draft>("case.get", workspace, { caseId: reference.caseId }); }
+  catch (error) { if (error && typeof error === "object" && "code" in error && error.code === "NOT_FOUND") return undefined; throw error; }
+  if (!draft || draft.caseId !== reference.caseId || draft.workspaceId !== workspace || !Number.isSafeInteger(draft.revision) || draft.revision < 1)
     throw new Error("草稿身份与当前工作区不一致，未载入任何用例。");
-  return matches[0];
+  return draft;
 }
 export function caseSaveParams(edited: { caseId: string; revision?: number; title: string; source: string; sourceKind: "flow" | "typescript" }, values: Record<string, unknown> = {}) {
   const { caseId, revision, ...content } = edited;

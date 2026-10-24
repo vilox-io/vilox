@@ -48,12 +48,12 @@ if before is None:before=source.manifest()
 (OUT/'source-before.json').write_text(json.dumps(before,indent=2)+'\n')
 # Real Vision/process integration checks share this Mac with SDKs and simulators.
 # Bound package concurrency instead of changing their production deadlines.
-jobs=[('requirements',['python3','scripts/coverage-matrix.py','--check','--check-links','--self-test'],ROOT,None),('layout',['python3','scripts/check-layout.py'],ROOT,None),('contracts',['python3','contracts/generate.py','--check'],ROOT,None),('harmony-build-flow',['python3','-m','unittest','discover','-s','packaging/test','-p','test_harmony_build_flow.py'],ROOT,None),('go',['sh','-c','go mod tidy -diff && go mod verify && go vet -p=2 ./... && go test -race -p=2 ./...'],ROOT/'engine',None),('desktop',['sh','-c','npm run build && npm test'],ROOT/'desktop',None)]
+jobs=[('requirements',['python3','scripts/coverage-matrix.py','--check','--check-links','--self-test'],ROOT,None),('layout',['python3','scripts/check-layout.py'],ROOT,None),('contracts',['python3','contracts/generate.py','--check'],ROOT,None),('packaging',['python3','-m','unittest','discover','-s','packaging/test','-p','test_*.py'],ROOT,None),('go',['sh','-c','go mod tidy -diff && go mod verify && go vet -p=2 ./... && go test -race -p=2 ./...'],ROOT/'engine',None),('desktop',['sh','-c','npm run build && npm test'],ROOT/'desktop',None)]
 environment={**os.environ,'PATH':str(ROOT/'.toolchains/rust/bin')+os.pathsep+str(ROOT/'.toolchains/node/bin')+os.pathsep+os.environ.get('PATH','')}
 # Rust bridge unit checks do not bundle or validate distribution payloads.
 environment['TAURI_CONFIG']=(ROOT/'desktop/src-tauri/tauri.unit.conf.json').read_text()
 jobs.append(('rust',['sh','-c','node packaging/build-icons.mjs && cargo fmt --check --manifest-path desktop/src-tauri/Cargo.toml && cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml'],ROOT,environment))
-jobs.append(('native-journals',['sh','-c','python3 scripts/check-journal-swift.py && python3 device/ios/tests/check-native-identity.py && node --test device/harmony/tests/*.test.mjs'],ROOT,environment))
+jobs.append(('native-journals',['sh','-c','python3 scripts/check-journal-swift.py && python3 device/ios/tests/check-native-identity.py && python3 device/ios/tests/check-input-rejection.py && node --test device/harmony/tests/*.test.mjs'],ROOT,environment))
 jobs.append(('native-read-lifetime',['python3','device/ios/tests/check-read-lifetime.py'],ROOT,environment))
 # Engine integration tests execute the real built SDK. Never race a dist rewrite.
 results.append(run('worker',['npm','test'],ROOT/'worker'))

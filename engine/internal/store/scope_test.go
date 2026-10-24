@@ -66,7 +66,7 @@ func TestEvidenceGroupScopeCollisionRollsBackOnlyItsOwnStage(t *testing.T) {
 	s.evidence.Gate.Lock()
 	results, err := s.CommitEvidenceGroups(ctx, groups)
 	s.evidence.Gate.Unlock()
-	if err != nil || len(results) != 2 || !errors.Is(results[0], ErrConflict) || results[1] != nil || s.DispatchError() != nil {
+	if err != nil || len(results) != 2 || !errors.Is(results[0].Err, ErrConflict) || results[1].Err != nil || s.DispatchError() != nil {
 		t.Fatal(results, err, s.DispatchError())
 	}
 	var owner, neighbor map[string]any

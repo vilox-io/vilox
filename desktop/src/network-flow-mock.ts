@@ -40,9 +40,7 @@ async function evidenceBytes(payload: FlowEvidence, reference: string, workspace
   if (item.expiresAt && (!Number.isFinite(Date.parse(item.expiresAt)) || Date.parse(item.expiresAt) <= Date.now()))
     throw new Error("原文证据已过期，不能生成规则。");
   const bytes = Uint8Array.from(atob(payload.base64), (value) => value.charCodeAt(0));
-  // Encrypted item hash/size identify stored ciphertext. Engine authenticates
-  // that ciphertext with AES-GCM; the browser does not invent a plaintext hash.
-  if (!item.encrypted && (item.size !== String(bytes.byteLength) || item.hash !== await hash(bytes)))
+  if (item.size !== String(bytes.byteLength) || item.hash !== await hash(bytes))
     throw new Error("原文证据长度或哈希校验失败。");
   return bytes;
 }
@@ -50,7 +48,7 @@ async function evidenceBytes(payload: FlowEvidence, reference: string, workspace
 export async function readFlowExchange(flow: Flow, workspace: string, read: ReadFlowEvidence): Promise<NetworkExchange> {
   if (flow.lifecycle !== "closed") throw new Error("只有已结束（closed）的完整流量才能自动生成规则；进行中或中断的消息不能当作完整消息。");
   if (flow.incomplete || flow.truncated) throw new Error("此流量未完成或已截断，不能从片段自动生成规则。");
-  if (!flow.exchangeRef) throw new Error("此流量缺少原始请求／响应元数据，不能从脱敏摘要生成规则。");
+  if (!flow.exchangeRef) throw new Error("此流量缺少原始请求／响应元数据，不能从不完整摘要生成规则。");
   const bytes = await evidenceBytes(await read(flow.exchangeRef), flow.exchangeRef, workspace, "network_exchange");
   let value: NetworkExchange;
   try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as NetworkExchange; }

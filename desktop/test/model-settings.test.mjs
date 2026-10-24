@@ -27,7 +27,7 @@ const budget = { maxSteps: 17, maxTokens: 456789, maxWallMs: 180001, maxOutputTo
 function configured(workspace = "one", role = "planner", patch = {}) {
   return { workspaceId: workspace, role, configured: true, config: { workspaceId: workspace, role,
     provider: "anthropic", endpoint: "https://example.invalid/v1/messages", model: "saved-model",
-    credentialRef: "keychain:vilox/model-key", budget: { ...budget }, ...patch } };
+    apiKey: "external-model-key", budget: { ...budget }, ...patch } };
 }
 function harness(invoke) {
   let context = { workspace: "one", role: "planner", online: true };
@@ -45,7 +45,7 @@ function deferred() {
 function form(config = configured().config) {
   const value = new FormData();
   for (const [name, item] of Object.entries({ provider: config.provider, endpoint: config.endpoint, model: config.model,
-    credential: config.credentialRef, ...config.budget })) value.set(name, String(item));
+    apiKey: config.apiKey, ...config.budget })) value.set(name, String(item));
   return value;
 }
 
@@ -57,7 +57,7 @@ test("model settings load the selected Engine configuration and preserve every b
   assert.deepEqual(ui.view().result, result);
   assert.equal(ui.view().loading, false); assert.equal(ui.view().saving, false); assert.equal(ui.view().error, "");
   assert.deepEqual(modelConfigurationParams(form(), result), { role: "planner", provider: "anthropic",
-    endpoint: "https://example.invalid/v1/messages", model: "saved-model", credentialRef: "keychain:vilox/model-key", budget });
+    endpoint: "https://example.invalid/v1/messages", model: "saved-model", apiKey: "external-model-key", budget });
 });
 
 test("current persisted facts appear in all seven actual form inputs with millisecond precision", () => {
@@ -68,7 +68,7 @@ test("current persisted facts appear in all seven actual form inputs with millis
   }
   assert.match(html, /时间预算（毫秒）/);
   assert.match(html, /value="anthropic" selected=""/);
-  assert.match(html, /value="keychain:vilox\/model-key"/);
+  assert.match(html, /value="external-model-key"/);
   assert.doesNotMatch(html, /name="seconds"|name="steps"|name="tokens"/);
 });
 
@@ -148,7 +148,7 @@ test("save dispatches once with all loaded budgets and then reads the same Engin
   await ui.controller.save(value);
   assert.deepEqual(ui.requests.map(([method]) => method), ["model.get", "model.configure", "model.get"]);
   assert.deepEqual(ui.requests[1], ["model.configure", "one", { role: "planner", provider: "anthropic",
-    endpoint: "https://example.invalid/v1/messages", model: "edited-model", credentialRef: "keychain:vilox/model-key", budget }]);
+    endpoint: "https://example.invalid/v1/messages", model: "edited-model", apiKey: "external-model-key", budget }]);
   assert.deepEqual(ui.requests[2], ["model.get", "one", { role: "planner" }]);
   assert.deepEqual(ui.view().result, refreshed); assert.equal(ui.view().saving, false);
 });

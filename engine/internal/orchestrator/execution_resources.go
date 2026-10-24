@@ -79,14 +79,15 @@ func (o *Orchestrator) retireDeviceExecution(ctx context.Context, workspace stri
 // Previous Go handlers are gone; revocation rejects surviving author children.
 // This closes local sources only, never remote effects or native input facts.
 func (o *Orchestrator) recoverExecutionResources(ctx context.Context, run contracts.Run) error {
+	if err := o.Auth.RevokeAttempts(ctx, run.AttemptIDs, run.WorkspaceID); err != nil {
+		return err
+	}
 	attempts := map[string]bool{}
 	for _, id := range run.AttemptIDs {
-		if err := o.Auth.RevokeAttempt(ctx, id, run.WorkspaceID); err != nil {
-			return err
-		}
 		attempts[id] = true
 	}
-	rows, err := o.Store.List(ctx, "closure", run.WorkspaceID)
+	owners := append([]string{run.RunID}, run.AttemptIDs...)
+	rows, err := o.Store.PendingRecoveryClosures(ctx, run.WorkspaceID, owners...)
 	if err != nil {
 		return err
 	}
@@ -113,6 +114,9 @@ func (o *Orchestrator) recoverExecutionResources(ctx context.Context, run contra
 			resource.Status = "unresolved"
 			resource.Reason = "host interruption does not establish remote effect or fixture teardown"
 		case "backend_result":
+			if resource.Status == "unresolved" && resource.Reason == "host interruption did not complete a protected author response" {
+				continue
+			}
 			resource.Status = "unresolved"
 			resource.Reason = "host interruption did not complete a protected author response"
 		default:

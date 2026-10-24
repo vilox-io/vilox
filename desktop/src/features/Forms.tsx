@@ -1,3 +1,4 @@
+import { deviceLabel } from "../device-state";
 import { useEffect, useState } from "react";
 import { call } from "../bridge";
 import { APP_PLATFORMS, workspaceApps } from "../workspace-apps";
@@ -85,20 +86,20 @@ export function RunForm({
       onSubmit={(e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
-        const borrowed = f.get("borrow") === "on";
-        if (
-          borrowed &&
-          !window.confirm(
-            "借用手工网络会话；结束后只在相关关键资源闭合时恢复最新规则。",
-          )
-        )
-          return;
+        const deviceIds = f.getAll("devices").map(String);
+        const networkSessions = Object.fromEntries(deviceIds.flatMap((deviceId) => {
+          const sessionId = String(f.get(`network:${deviceId}`) ?? "");
+          return sessionId ? [[deviceId, sessionId]] : [];
+        }));
+        if (Object.keys(networkSessions).length && !window.confirm(
+          "借用明确选定的手工网络会话；结束后只在相关关键资源闭合时恢复。未选择的会话保持开启。",
+        )) return;
         void submit({
           definitionHash: f.get("definition"),
-          deviceIds: f.getAll("devices"),
+          deviceIds,
           kind: "regression",
           allowFlaky: f.get("flaky") === "on",
-          borrowManualNetwork: borrowed,
+          networkSessions,
         });
       }}
     >
@@ -116,12 +117,18 @@ export function RunForm({
         <p className="muted">先在用例页保存、校验并冻结一个版本。</p>
       )}
       <DeviceChoices devices={devices} />
-      {sessions.some((s) => s.state === "active") && (
-        <label className="check-label">
-          <input name="borrow" type="checkbox" />
-          明确借用占用中的手工网络会话
-        </label>
-      )}
+      {devices.map((device) => {
+        const available = sessions.filter((session) => session.deviceId === device.deviceId && session.state === "active" && !session.borrowedBy);
+        return available.length > 0 && <label key={device.deviceId}>
+          {deviceLabel(device)} 的网络会话（仅对勾选的设备生效）
+          <select name={`network:${device.deviceId}`} defaultValue="">
+            <option value="">不借用手工会话</option>
+            {available.map((session) => <option key={session.sessionId} value={session.sessionId}>
+              {session.address} · {session.sessionId}
+            </option>)}
+          </select>
+        </label>;
+      })}
       <label className="check-label">
         <input name="flaky" type="checkbox" />
         允许不稳定结果使用退出码 0（仍标为不稳定）

@@ -7,8 +7,8 @@ import { flowJSONPatchRule } from "../src/network-rules.ts";
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 function evidence(id, kind, bytes, changes = {}) {
   const data = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
-  return { item: { evidenceId: id, workspaceId: "project", kind, availability: "available", encrypted: true,
-    sensitive: true, size: String(data.length + 28), hash: digest("stored authenticated ciphertext"), ...changes }, base64: data.toString("base64") };
+  return { item: { evidenceId: id, workspaceId: "project", kind, availability: "available",
+    size: String(data.length), hash: digest(data), ...changes }, base64: data.toString("base64") };
 }
 function captured(bytes = Buffer.from('{"results":["Vilox"]}')) {
   const exchange = { version: 1, flowId: "flow-search", request: { method: "GET", url: "https://api.example/search?q=real%20value&limit=20", headers: { Authorization: ["Bearer actual-token"] } },
@@ -17,7 +17,7 @@ function captured(bytes = Buffer.from('{"results":["Vilox"]}')) {
       "Proxy-Connection": ["keep-alive"], "Set-Cookie": ["a=one; Path=/", "b=two; Expires=Wed, 21 Oct 2037 07:28:00 GMT"] } } };
   const flow = { flowId: exchange.flowId, lifecycle: "closed", method: "GET", url: "not an original URL", status: 200,
     exchangeRef: "exchange", responseBodyRef: "response", responseSize: String(bytes.length), responseHash: digest(bytes),
-    responseHeaders: { "Set-Cookie": "[redacted]", "Content-Type": "wrong-summary" } };
+    responseHeaders: { "Set-Cookie": "summary-cookie=one", "Content-Type": "wrong-summary" } };
   const reads = [];
   const payloads = { exchange: evidence("exchange", "network_exchange", JSON.stringify(exchange)), response: evidence("response", "response_body", bytes) };
   return { flow, exchange, payloads, bytes, reads, read: async (id) => { reads.push(id); if (!payloads[id]) throw new Error("missing raw object: " + id); return payloads[id]; },
@@ -133,14 +133,14 @@ test("complete body identity is checked for both original and delivered evidence
       capture.payloads.delivered = evidence(reference, "delivered_response_body", capture.bytes);
     }
     capture.payloads[reference].base64 = Buffer.from("tampered body").toString("base64");
-    await assert.rejects(flowMockRule(capture.flow, "project", capture.read), /完整实际交付响应/);
+    await assert.rejects(flowMockRule(capture.flow, "project", capture.read), /完整实际交付响应|哈希校验失败/);
   }
   const capture = captured();
   capture.payloads.response.item.kind = "decoded_response_body";
   await assert.rejects(flowMockRule(capture.flow, "project", capture.read), /原文证据/);
-  const unencrypted = captured();
-  Object.assign(unencrypted.payloads.exchange.item, { encrypted: false, size: "incorrect", hash: digest("wrong") });
-  await assert.rejects(flowMockRule(unencrypted.flow, "project", unencrypted.read), /哈希校验失败/);
+  const corruptMetadata = captured();
+  Object.assign(corruptMetadata.payloads.exchange.item, { size: "incorrect", hash: digest("wrong") });
+  await assert.rejects(flowMockRule(corruptMetadata.flow, "project", corruptMetadata.read), /哈希校验失败/);
 });
 
 test("exact matcher preserves escaped paths, dot segments and IPv6 while refusing lossy queries", async () => {

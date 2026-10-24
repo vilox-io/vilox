@@ -67,7 +67,7 @@ func localMockPlanner(t *testing.T, o *Orchestrator, output map[string]any) (*mo
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": string(content)}}}})
 	}))
 	t.Cleanup(server.Close)
-	gateway := model.New(o.Store, o.Privacy, o.Evidence)
+	gateway := model.New(o.Store, o.Evidence)
 	_, err := gateway.Configure(context.Background(), "w", map[string]any{"role": "planner", "provider": "local", "endpoint": server.URL + "/v1/chat/completions", "model": "protocol-fixture", "budget": map[string]any{"maxSteps": 5, "maxTokens": 200000, "maxWallMs": 10000, "maxOutputTokens": 4096}})
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +134,7 @@ func TestGeneratedMockFlowPersistsAndEntersTryAndFreezeSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"})
+	run, err := o.TryDraft(ctx, "w", caseID, *draftRevision(t, o, "w", caseID), []string{"android"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestPlannerAllowsUIOnlyAndDoesNotInventMissingModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	unconfigured, _ := verificationFixture(t)
-	if _, err = unconfigured.PlanDraft(context.Background(), "w", "Open screen", model.New(unconfigured.Store, unconfigured.Privacy, unconfigured.Evidence)); err == nil || err.Error() != "MODEL_ROLE_NOT_CONFIGURED" {
+	if _, err = unconfigured.PlanDraft(context.Background(), "w", "Open screen", model.New(unconfigured.Store, unconfigured.Evidence)); err == nil || err.Error() != "MODEL_ROLE_NOT_CONFIGURED" {
 		t.Fatal(err)
 	}
 }

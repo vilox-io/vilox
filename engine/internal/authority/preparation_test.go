@@ -4,9 +4,11 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
-	"dev.vilox/engine/internal/testsupport/device"
+	testdevice "dev.vilox/engine/internal/testsupport/device"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 )
 
 type slowPreparation struct {
@@ -96,33 +98,69 @@ func (p *slowObservation) Observe(ctx context.Context, d contracts.Device) (prov
 	if !p.first {
 		p.first = true
 		close(p.entered)
-		<-p.resume
+		select {
+		case <-p.resume:
+		case <-ctx.Done():
+			return providers.RawObservation{}, ctx.Err()
+		}
 	}
 	return observation, err
 }
 
-func TestInputSettlingDuringCaptureCannotMakeObservationAfterSettled(t *testing.T) {
+type lostInputResponse struct{ *testdevice.Provider }
+
+func (p lostInputResponse) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
+	if _, err := p.Provider.Input(ctx, d, c); err != nil {
+		return contracts.Receipt{}, err
+	}
+	return contracts.Receipt{}, errors.New("test transport lost the terminal response")
+}
+
+func TestInputReconciliationDuringCaptureCannotMakeObservationAfterSettled(t *testing.T) {
 	a, p, h := setup(t)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// UI work cannot interleave with a native capture. Journal reconciliation
+	// still uses the independent control path and may settle a prior input.
+	a.providers["android"] = lostInputResponse{p}
+	input, err := a.Input(ctx, "w", h.HoldID, "", "overlap", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
+	if err == nil || input.Settlement != "unknown_maybe_dispatched" {
+		t.Fatal("fixture did not lose the input response", input, err)
+	}
+	if _, err = a.Stop(ctx, "w", capturedRecoveryDevice(t, a, ctx, h.DeviceID)); err != nil {
+		t.Fatal(err)
+	}
 	slow := &slowObservation{Provider: p, entered: make(chan struct{}), resume: make(chan struct{})}
 	a.providers["android"] = slow
 	done := make(chan contracts.Observation, 1)
 	failure := make(chan error, 1)
+	finished := make(chan struct{})
+	var release sync.Once
 	go func() {
+		defer close(finished)
 		observation, err := a.Observe(ctx, "w", h.HoldID)
 		done <- observation
 		failure <- err
 	}()
-	<-slow.entered
-	if _, err := a.Input(ctx, "w", h.HoldID, "", "overlap", "launch", map[string]any{"app": "dev.vilox.fixture"}, ""); err != nil {
+	defer func() { release.Do(func() { close(slow.resume) }); cancel(); <-finished }()
+	select {
+	case <-slow.entered:
+	case <-ctx.Done():
+		t.Fatal("capture did not enter", ctx.Err())
+	}
+	if err := a.Reconcile(ctx, "w", capturedRecoveryDevice(t, a, ctx, h.DeviceID)); err != nil {
 		t.Fatal(err)
 	}
-	close(slow.resume)
+	var settled contracts.NativeInput
+	if _, err = a.Store.Get(ctx, "input", "overlap", &settled); err != nil || settled.Settlement != "settled_ok" || len(settled.Reconciliations) != 1 {
+		t.Fatal("independent journal reconciliation failed", settled, err)
+	}
+	release.Do(func() { close(slow.resume) })
 	observation := <-done
 	if err := <-failure; err != nil {
 		t.Fatal(err)
 	}
 	if observation.AfterSettled {
-		t.Fatal("screenshot captured before input was called proof after settlement")
+		t.Fatal("capture preceding reconciliation became proof after settlement")
 	}
 }

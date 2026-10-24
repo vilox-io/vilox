@@ -100,7 +100,7 @@ class HarmonyBuildFlowTests(unittest.TestCase):
         for args in haps:
             self.assertEqual('--check-bridge' in args, 'fixtures/harmony' not in args)
         self.assertIn(['python3', '-m', 'unittest', 'discover', '-s', 'packaging/test',
-                       '-p', 'test_harmony_build_flow.py'], calls)
+                       '-p', 'test_*.py'], calls)
 
     def test_busy_runtime_stops_before_generation_and_all_builds(self):
         code, report, calls, output = self.verification(idle_exit=23)
@@ -204,6 +204,21 @@ class HarmonyBuildFlowTests(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertEqual(identities, [(self.root / name).stat().st_ino for name in BRIDGES])
 
+    def test_bridge_only_check_verifies_both_abis_without_writing_or_building_a_hap(self):
+        for name, abi in zip(BRIDGES, ('arm64', 'x86_64')):
+            self.write(name, self.bridge_bytes(abi))
+        identities = [(self.root / name).stat().st_ino for name in BRIDGES]
+        calls = []
+        self.assertEqual(self.execute('build-harmony.py', ['--bridge-only', '--check-bridge'], self.build_command(calls)), 0)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(identities, [(self.root / name).stat().st_ino for name in BRIDGES])
+        self.write(BRIDGES[1], b'stale x86_64 bridge')
+        calls = []
+        self.assertEqual(self.execute('build-harmony.py', ['--bridge-only', '--check-bridge'], self.build_command(calls)),
+                         'Frozen Harmony UiTest bridge differs: x86_64')
+        self.assertEqual(len(calls), 2)
+        self.assertEqual((self.root / BRIDGES[1]).read_bytes(), b'stale x86_64 bridge')
+
     def test_missing_or_stale_frozen_bridge_fails_before_hap_without_repairing_source(self):
         for present in (False, True):
             with self.subTest(present=present):
@@ -247,9 +262,10 @@ class HarmonyBuildFlowTests(unittest.TestCase):
         code = self.execute('build-harmony.py', [], self.build_command(calls, stale_abc=True))
         self.assertEqual(code, 'Built Harmony bytecode has stale native source/schema identity')
 
-    def test_bridge_modes_are_mutually_exclusive_and_cannot_target_the_demo_project(self):
-        for args in (['--bridge-only', '--check-bridge'], ['--project', 'fixtures/harmony', '--bridge-only'],
-                     ['--project', 'fixtures/harmony', '--check-bridge']):
+    def test_bridge_modes_cannot_target_the_demo_project(self):
+        for args in (['--project', 'fixtures/harmony', '--bridge-only'],
+                     ['--project', 'fixtures/harmony', '--check-bridge'],
+                     ['--project', 'fixtures/harmony', '--bridge-only', '--check-bridge']):
             calls = []
             self.assertEqual(self.execute('build-harmony.py', args, self.build_command(calls)), 2)
             self.assertEqual(calls, [])

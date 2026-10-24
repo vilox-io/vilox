@@ -63,7 +63,7 @@ func TestLiveFlowCheckpointIsAtomicallyPinnedAndIdentityBodyIsNotDuplicated(t *t
 	deadline := time.Now().Add(time.Second)
 	for {
 		n.mu.Lock()
-		active := n.listeners["device"].current.Active.Load()
+		active := n.listeners[session.SessionID].current.Active.Load()
 		n.mu.Unlock()
 		if active == 0 {
 			break

@@ -58,7 +58,7 @@ test("JSON editor produces six RFC operations including escaped/root pointers wi
 test("JSON draft reads actual raw request matchers, preserves operation order and has no application side effect", async () => {
   const exchange = { version: 1, flowId: "flow", request: { method: "POST", url: "https://api.example/search?q=actual", headers: { "Content-Type": ["application/json"] } } };
   const bytes = Buffer.from(JSON.stringify(exchange));
-  const payload = { item: { evidenceId: "raw", workspaceId: "project", kind: "network_exchange", availability: "available", encrypted: false, size: String(bytes.length), hash: createHash("sha256").update(bytes).digest("hex") }, base64: bytes.toString("base64") };
+  const payload = { item: { evidenceId: "raw", workspaceId: "project", kind: "network_exchange", availability: "available", size: String(bytes.length), hash: createHash("sha256").update(bytes).digest("hex") }, base64: bytes.toString("base64") };
   const calls = [];
   const read = async (id) => { calls.push(id); return payload; };
   const flow = { flowId: "flow", lifecycle: "closed", method: "POST", url: "summary-not-used", exchangeRef: "raw" };
@@ -82,19 +82,19 @@ test("JSON draft reads actual raw request matchers, preserves operation order an
   }, "response", operations), /原始流量为 WebSocket/);
 });
 
-test("raw-exchange Mock draft uses canonical review while application accepts only its immutable review ID", async () => {
+test("raw-exchange Mock draft uses canonical review while application accepts an immutable saved revision", async () => {
   const body = Buffer.from('{"ok":true}');
   const exchange = { version: 1, flowId: "mock-flow", request: { method: "GET", url: "https://api.example/items?kind=all", headers: {} },
     response: { status: 200, headers: { "Content-Type": ["application/json"], "Set-Cookie": ["a=1", "b=2"] } } };
   const data = { exchange: Buffer.from(JSON.stringify(exchange)), response: body };
   const flow = { flowId: exchange.flowId, lifecycle: "closed", method: "GET", url: "safe-summary", status: 200, exchangeRef: "exchange", responseBodyRef: "response", responseHash: createHash("sha256").update(body).digest("hex"), responseSize: String(body.length) };
-  const rule = await flowMockRule(flow, "project", async (id) => ({ item: { evidenceId: id, workspaceId: "project", kind: id === "exchange" ? "network_exchange" : "response_body", encrypted: true, availability: "available" }, base64: data[id].toString("base64") }));
+  const rule = await flowMockRule(flow, "project", async (id) => ({ item: { evidenceId: id, workspaceId: "project", kind: id === "exchange" ? "network_exchange" : "response_body", availability: "available", size: String(data[id].length), hash: createHash("sha256").update(data[id]).digest("hex") }, base64: data[id].toString("base64") }));
   assert.equal(validateRule(rule), true, JSON.stringify(validateRule.errors));
   assert.equal(validateReview({ rules: [rule], flowIds: [flow.flowId] }), true, JSON.stringify(validateReview.errors));
   const targets = { sessionIds: ["session"], expectedGenerations: { session: "3" } };
-  assert.equal(validateApply({ ...targets, reviewId: "review-frozen" }), true, JSON.stringify(validateApply.errors));
+  assert.equal(validateApply({ ...targets, revision: "review-frozen" }), true, JSON.stringify(validateApply.errors));
   assert.equal(validateApply({ ...targets, rules: [rule] }), false);
-  assert.equal(validateApply({ ...targets, reviewId: "review-frozen", rules: [rule] }), false);
+  assert.equal(validateApply({ ...targets, revision: "review-frozen", rules: [rule] }), false);
 });
 
 test("project home/search Mock assets use the same array-header NetworkRule contract", () => {

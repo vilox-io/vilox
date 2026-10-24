@@ -20,11 +20,7 @@ func main() {
 	origin := flag.String("origin", "http://127.0.0.1:5123", "exact development UI origin")
 	listen := flag.String("listen", "127.0.0.1:0", "loopback endpoint")
 	flag.Parse()
-	token, e := client.Credentials(*root, "desktop")
-	if e != nil {
-		panic("Engine desktop credentials unavailable")
-	}
-	c := client.New(client.Socket(*root), token)
+	c := client.New(client.OperatorSocket(client.Socket(*root)), "")
 	status, e := c.Call(context.Background(), "studio.status", "", map[string]any{})
 	var info map[string]any
 	if e != nil || json.Unmarshal(status, &info) != nil || info["protocolVersion"] != contracts.ProtocolVersion || info["schemaHash"] != contracts.SchemaHash {

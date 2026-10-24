@@ -15,6 +15,8 @@ import (
 	"time"
 )
 
+const runnerBundleID = "dev.vilox.automation.xctrunner"
+
 type bundleInfo struct {
 	ID         string   `json:"CFBundleIdentifier"`
 	Executable string   `json:"CFBundleExecutable"`
@@ -185,9 +187,11 @@ func (p *Provider) validateTestProducts(ctx context.Context, d contracts.Device,
 		expected := ""
 		switch name {
 		case "ViloxAutomation-Runner.app":
-			expected = simulatorRunnerID
-		case "ViloxMobile.app", "ViloxAutomation.xctest":
+			expected = runnerBundleID
+		case "ViloxMobile.app":
 			expected = "dev.vilox.mobile"
+		case "ViloxAutomation.xctest":
+			expected = "dev.vilox.automation"
 		default:
 			continue
 		}

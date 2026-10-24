@@ -76,6 +76,11 @@ func (p *Provider) closeOwnedNativeProcessOn(ctx context.Context, r contracts.Pr
 			return "", errors.New("HARMONY_OWNED_RUNNER_PROCESS_STILL_PRESENT")
 		}
 	}
+	if providers.BindingString(r, "harmonyUiTestBackend") == "public-api26" {
+		if err := p.confirmPublicUiTestClosed(ctx, r, carrier); err != nil {
+			return "", err
+		}
+	}
 	if err = verify(); err != nil {
 		return "", err
 	}

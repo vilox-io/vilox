@@ -92,7 +92,7 @@ export function recordStep(operation: string, params: Record<string, unknown>, n
     : portableNativeSelector(node, flat);
   if (!selector) return null;
   if (operation === "tap") return { tap: selector };
-  if (node.sensitive !== false || typeof params.text !== "string" ||
+  if (typeof params.text !== "string" ||
       (params.replace !== undefined && typeof params.replace !== "boolean")) return null;
   return { type: { selector, value: params.text, replace: params.replace ?? false } };
 }

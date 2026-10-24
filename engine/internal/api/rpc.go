@@ -1,0 +1,147 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"dev.vilox/engine/internal/digest"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+
+	"dev.vilox/engine/internal/authz"
+	"dev.vilox/engine/internal/contracts"
+)
+
+func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
+	principal, e := s.authenticate(r)
+	if e != nil {
+		s.write(w, nil, e, 401)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, contracts.RPCRequestBytes)
+	body, e := io.ReadAll(r.Body)
+	if e != nil {
+		s.write(w, nil, errors.New("REQUEST_TOO_LARGE"), 413)
+		return
+	}
+	var request contracts.APIRequest
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if e = decoder.Decode(&request); e != nil || decoder.Decode(new(any)) != io.EOF {
+		s.write(w, nil, errors.New("INVALID_JSON"), 400)
+		return
+	}
+	if e = contracts.Validate("APIRequest", request); e != nil {
+		s.write(w, nil, errors.New("INVALID_REQUEST"), 400)
+		return
+	}
+	if e = contracts.Validate("method:"+request.Method, request.Params); e != nil {
+		s.write(w, nil, errors.New("INVALID_METHOD_PARAMETERS"), 400)
+		return
+	}
+	info, ok := contracts.Methods[request.Method]
+	if !ok {
+		s.write(w, nil, errors.New("UNKNOWN_METHOD"), 404)
+		return
+	}
+	if principal.Kind == "mcp-bootstrap" && request.Method != "auth.delegateMcp" && request.Method != "auth.delegateDevice" && request.Method != "studio.status" && request.Method != "workspace.list" {
+		s.write(w, nil, errors.New("MCP_PROJECT_DELEGATION_REQUIRED"), 403)
+		return
+	}
+	if (principal.Kind == "mcp" || principal.Kind == "program") && request.WorkspaceID == "" && request.Method != "studio.status" && request.Method != "workspace.list" {
+		s.write(w, nil, errors.New("WORKSPACE_REQUIRED"), 403)
+		return
+	}
+	if principal.Kind == "mcp-device" && (request.WorkspaceID != "" || !contracts.DeviceManagementMethod(request.Method)) {
+		s.write(w, nil, errors.New("MCP_DEVICE_SCOPE_REQUIRED"), 403)
+		return
+	}
+	if request.WorkspaceID == "" && info.Workspace == "required" {
+		s.write(w, nil, errors.New("WORKSPACE_REQUIRED"), 400)
+		return
+	}
+	humanRequired := info.Human
+	if principal.Kind == "mcp" && request.WorkspaceID != "" {
+		var ws contracts.Workspace
+		if _, err := s.Store.Get(r.Context(), "workspace", request.WorkspaceID, &ws); err != nil {
+			s.write(w, nil, err, 403)
+			return
+		}
+		mcp, _ := ws.Policy["mcp"].(map[string]any)
+		if mcp["view"] == false {
+			s.write(w, nil, errors.New("MCP_PROJECT_VIEW_DENIED"), 403)
+			return
+		}
+		if !authz.MCPAllowed(info, principal.Scopes, mcp) {
+			s.write(w, nil, errors.New("MCP_ACTION_POLICY_DENIED"), 403)
+			return
+		}
+		humanRequired = info.Human && info.MCPPolicy != "freeze"
+	}
+	if e = principal.Require(info.Scope, request.WorkspaceID, humanRequired); e != nil {
+		s.write(w, nil, e, 403)
+		return
+	}
+	if request.WorkspaceID != "" {
+		var ws contracts.Workspace
+		if _, e = s.Store.Get(r.Context(), "workspace", request.WorkspaceID, &ws); e != nil {
+			s.write(w, nil, e, 404)
+			return
+		}
+		if principal.Kind == "program" {
+			policy, _ := ws.Policy["program"].(map[string]any)
+			if !authz.ProgramAllowed(request.Method, info, principal.Scopes, policy) {
+				s.write(w, nil, errors.New("PROGRAM_ACTION_POLICY_DENIED"), 403)
+				return
+			}
+		}
+	}
+	// Lifecycle commands serialize their own state. Status stays available while
+	// domain services drain, without admitting another domain operation.
+	if s.Runtime != nil && !runtimeMethod(request.Method) {
+		finish, err := s.Runtime.Begin(closureMethod(request.Method) || !info.Mutates)
+		if err != nil {
+			s.write(w, nil, err, 409)
+			return
+		}
+		defer finish()
+	}
+	if info.Mutates {
+		payload, _ := json.Marshal(request.Params)
+		digest := digest.Hash(payload)
+		cached, fresh, err := s.Store.BeginRequest(r.Context(), principal.ID, request.WorkspaceID, request.Method, request.RequestID, digest)
+		if err != nil {
+			status := 409
+			if err.Error() == "REQUEST_EXPIRED" {
+				status = 410
+			}
+			s.write(w, nil, err, status)
+			return
+		}
+		if !fresh {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write(cached)
+			return
+		}
+	}
+	result, e := s.dispatch(r.Context(), principal, request)
+	if owned, ok := result.(ownedResponse); ok {
+		defer owned.release()
+		result = owned.value
+	}
+	response := s.response(result, e)
+	if info.Mutates {
+		encoded, encodeErr := json.Marshal(response)
+		if encodeErr != nil {
+			s.writeMutationFailure(w, response, "MUTATION_RESULT_ENCODING_FAILED")
+			return
+		}
+		if err := s.Store.FinishRequest(context.Background(), principal.ID, request.WorkspaceID, request.Method, request.RequestID, json.RawMessage(encoded)); err != nil {
+			s.writeMutationFailure(w, response, "MUTATION_RESULT_NOT_DURABLE")
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(response)
+}

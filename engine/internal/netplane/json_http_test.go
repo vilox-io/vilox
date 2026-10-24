@@ -5,7 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/digest"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -99,10 +99,10 @@ func TestJSONRequestRewriteRetainsRawTrafficAndActualPrivateHeaderFacts(t *testi
 		t.Fatal(upstream.headers)
 	}
 	flow := savedFlow(t, n, "w")
-	if flow.Incomplete || flow.Truncated || flow.RequestHeaders["Authorization"] != "[redacted]" || flow.ForwardedRequestHeaders["Authorization"] != "[redacted]" {
+	if flow.Incomplete || flow.Truncated || flow.RequestHeaders["Authorization"] != "Bearer isolated-private-token" || flow.ForwardedRequestHeaders["Authorization"] != "Bearer isolated-private-token" {
 		t.Fatal(flow)
 	}
-	if !bytes.Equal(rawEvidence(t, n, flow.RequestBodyRef), original) || !bytes.Equal(rawEvidence(t, n, flow.ForwardedRequestBodyRef), upstream.body) || flow.ForwardedRequestHash != privacy.Hash(upstream.body) {
+	if !bytes.Equal(rawEvidence(t, n, flow.RequestBodyRef), original) || !bytes.Equal(rawEvidence(t, n, flow.ForwardedRequestBodyRef), upstream.body) || flow.ForwardedRequestHash != digest.Hash(upstream.body) {
 		t.Fatal("original/actual request ownership was lost")
 	}
 	exchange := decodedExchange(t, n, flow)
@@ -115,16 +115,15 @@ func TestJSONRequestRewriteRetainsRawTrafficAndActualPrivateHeaderFacts(t *testi
 	if len(exchange.Response.Headers["Set-Cookie"]) != 2 {
 		t.Fatal("raw repeated Set-Cookie was lost", exchange.Response)
 	}
-	if _, _, err := evidenceRead(t, n.Evidence, context.Background(), flow.ExchangeRef, "w", "reader", false); err == nil {
-		t.Fatal("private exchange readable without raw authority")
+	ordinary, _, err := evidenceRead(t, n.Evidence, context.Background(), flow.ExchangeRef, "w", "reader", false)
+	if err != nil || !bytes.Equal(ordinary, rawEvidence(t, n, flow.ExchangeRef)) {
+		t.Fatal("ordinary reads changed original exchange", err)
 	}
-	pc, err := n.Evidence.PrivacyContext(context.Background(), "w")
-	if err != nil {
-		t.Fatal(err)
+	modelBytes, _, err := evidenceReadModel(t, n.Evidence, context.Background(), flow.ExchangeRef, "w", nil)
+	if err != nil || !bytes.Equal(modelBytes, ordinary) {
+		t.Fatal("model read changed original exchange", err)
 	}
-	if _, _, err := evidenceReadModel(t, n.Evidence, context.Background(), flow.ExchangeRef, "w", pc); err == nil {
-		t.Fatal("private exchange promoted to AI evidence")
-	}
+
 }
 
 func TestJSONResponseRewriteRetainsCompressedOriginAndActualDeliveredBody(t *testing.T) {
@@ -161,7 +160,7 @@ func TestJSONResponseRewriteRetainsCompressedOriginAndActualDeliveredBody(t *tes
 		t.Fatal(string(actual), err)
 	}
 	flow := savedFlow(t, n, "w")
-	if flow.Incomplete || flow.ResponseContentEncoding != "gzip" || flow.ResponseHash != privacy.Hash(original) || flow.DeliveredResponseHash != privacy.Hash(actual) {
+	if flow.Incomplete || flow.ResponseContentEncoding != "gzip" || flow.ResponseHash != digest.Hash(original) || flow.DeliveredResponseHash != digest.Hash(actual) {
 		t.Fatal(flow)
 	}
 	if !bytes.Equal(rawEvidence(t, n, flow.ResponseBodyRef), original) || !bytes.Equal(rawEvidence(t, n, flow.DeliveredResponseBodyRef), actual) {

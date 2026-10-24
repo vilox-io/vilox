@@ -32,10 +32,10 @@ func TestActualCollectionPreservesOptionalConfigPresence(t *testing.T) {
 			if err = os.MkdirAll(filepath.Join(root, "node_modules", "@vilox"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err = os.Symlink(workerRoot, filepath.Join(root, "node_modules", "@vilox", "wright")); err != nil {
+			if err = os.Symlink(workerRoot, filepath.Join(root, "node_modules", "@vilox", "test")); err != nil {
 				t.Fatal(err)
 			}
-			runtimeTestFile(t, root, "case.vilox.ts", "import {test} from '@vilox/wright';test('optional config',{requires:{}},async()=>{});")
+			runtimeTestFile(t, root, "case.vilox.ts", "import {test} from '@vilox/test';test('optional config',{requires:{}},async()=>{});")
 			s := &Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
 			definition, err := s.Collect(context.Background(), "workspace", root, []string{"case.vilox.ts"}, tc.config, "", nil)
 			if err != nil || len(definition.Manifest) != 1 {
@@ -78,10 +78,10 @@ func TestActualCollectionStillRejectsExplicitNullConfig(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "node_modules", "@vilox"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(workerRoot, filepath.Join(root, "node_modules", "@vilox", "wright")); err != nil {
+	if err := os.Symlink(workerRoot, filepath.Join(root, "node_modules", "@vilox", "test")); err != nil {
 		t.Fatal(err)
 	}
-	runtimeTestFile(t, root, "case.vilox.ts", "import {test} from '@vilox/wright';test('null config',{requires:{}},async()=>{});")
+	runtimeTestFile(t, root, "case.vilox.ts", "import {test} from '@vilox/test';test('null config',{requires:{}},async()=>{});")
 	input, output := filepath.Join(root, "input.json"), filepath.Join(root, "snapshot.json")
 	runtimeTestFile(t, root, "input.json", map[string]any{"root": root, "entryPoints": []string{"case.vilox.ts"}, "config": nil})
 	_, err := (&Supervisor{Node: node, Bootstrap: bootstrap}).execute(context.Background(), []string{"collect", input, output}, nil, time.Minute)

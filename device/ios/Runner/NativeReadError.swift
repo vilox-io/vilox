@@ -14,29 +14,31 @@ enum NativeObservationFailure: String, Error, CaseIterable {
     case encodingFailed = "NATIVE_OBSERVATION_ENCODING_FAILED"
 }
 
+enum NativeReadMethod: String { case observe, candidate }
+
 struct NativeObservationResponse {
     let status: Int
     let body: Data
 
-    static func capture(_ observe: () throws -> [String: Any]) -> NativeObservationResponse {
+    static func capture(method: NativeReadMethod = .observe, _ observe: () throws -> [String: Any]) -> NativeObservationResponse {
         let value: [String: Any]
         do { value = try observe() }
-        catch let failure as NativeObservationFailure { return failed(failure) }
-        catch { return failed(.captureFailed) }
+        catch let failure as NativeObservationFailure { return failed(failure, method: method) }
+        catch { return failed(.captureFailed, method: method) }
         // Foundation raises an Objective-C exception for some invalid objects;
         // Swift's catch cannot intercept it. Reject those before serialization.
-        guard JSONSerialization.isValidJSONObject(value) else { return failed(.encodingFailed) }
+        guard JSONSerialization.isValidJSONObject(value) else { return failed(.encodingFailed, method: method) }
         do {
             return NativeObservationResponse(status: 200,
                 body: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]))
-        } catch { return failed(.encodingFailed) }
+        } catch { return failed(.encodingFailed, method: method) }
     }
 
-    private static func failed(_ failure: NativeObservationFailure) -> NativeObservationResponse {
+    private static func failed(_ failure: NativeObservationFailure, method: NativeReadMethod) -> NativeObservationResponse {
         // The enum contains only fixed ASCII codes, so this error response does
         // not need the encoder whose failure it may be reporting.
         NativeObservationResponse(status: 500,
-            body: Data("{\"code\":\"\(failure.rawValue)\",\"method\":\"observe\"}".utf8))
+            body: Data("{\"code\":\"\(failure.rawValue)\",\"method\":\"\(method.rawValue)\"}".utf8))
     }
 
     var httpBytes: Data {

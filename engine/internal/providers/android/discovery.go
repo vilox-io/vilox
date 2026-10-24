@@ -5,24 +5,83 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var hardwareSerial = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 var bootUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-func (p *Provider) hardwareIdentity(ctx context.Context, d contracts.Device) (string, error) {
-	out, err := p.shell(ctx, d, []string{"getprop", "ro.serialno"})
-	serial := strings.TrimSpace(string(out))
-	if err != nil || !hardwareSerial.MatchString(serial) || strings.EqualFold(serial, "unknown") || strings.EqualFold(serial, "null") || strings.EqualFold(serial, "none") {
-		return "", errors.New("ANDROID_HARDWARE_SERIAL_UNCONFIRMED")
-	}
-	return serial, nil
+const simulatorIdentityPrefix = "android:simulator:"
+
+func validAVDPath(path string) bool {
+	return filepath.IsAbs(path) && path != string(filepath.Separator) && filepath.Clean(path) == path && strings.TrimSpace(path) == path && !strings.ContainsAny(path, "\x00\t\r\n")
 }
 
-// ADB USB serials and IP endpoints are carriers. ro.serialno anchors both to
-// one hardware row; an unavailable property is not replaced by the endpoint.
+func parseAVDPath(raw []byte) (string, error) {
+	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n"), "\n")
+	if len(lines) != 2 || lines[1] != "OK" || !validAVDPath(lines[0]) {
+		return "", errors.New("ANDROID_AVD_INSTANCE_PATH_UNCONFIRMED")
+	}
+	return lines[0], nil
+}
+
+func identityKind(identity string) (string, error) {
+	if path, simulator := strings.CutPrefix(identity, simulatorIdentityPrefix); simulator {
+		if validAVDPath(path) {
+			return "simulator", nil
+		}
+	} else if serial, android := strings.CutPrefix(identity, "android:"); android && hardwareSerial.MatchString(serial) && !unknownSerial(serial) {
+		return "physical", nil
+	}
+	return "", errors.New("ANDROID_PLATFORM_IDENTITY_INVALID")
+}
+
+func unknownSerial(serial string) bool {
+	return strings.EqualFold(serial, "unknown") || strings.EqualFold(serial, "null") || strings.EqualFold(serial, "none")
+}
+
+// Probe the selected carrier or pinned ADB transport. Emulator image serials
+// are shared across AVDs; only the official instance path identifies an AVD.
+func (p *Provider) runtimeIdentity(ctx context.Context, selector, target string) (string, string, error) {
+	if (selector != "-s" && selector != "-t") || target == "" || strings.ContainsAny(target, " \t\r\n") {
+		return "", "", errors.New("ANDROID_EXPLICIT_DEBUG_TARGET_REQUIRED")
+	}
+	run := func(args ...string) ([]byte, error) {
+		return providers.Run(ctx, providers.Command{Tool: p.Tool, Args: append([]string{selector, target}, args...), Timeout: 5 * time.Second})
+	}
+	property := func(key string) ([]byte, error) { return run("shell", shellWord("getprop")+" "+shellWord(key)) }
+	qemu, err := property("ro.kernel.qemu")
+	if err != nil {
+		return "", "", errors.New("ANDROID_RUNTIME_KIND_UNCONFIRMED")
+	}
+	switch strings.TrimSpace(string(qemu)) {
+	case "1":
+		raw, err := run("emu", "avd", "path")
+		if err != nil {
+			return "", "", errors.New("ANDROID_AVD_INSTANCE_PATH_UNCONFIRMED")
+		}
+		path, err := parseAVDPath(raw)
+		if err != nil {
+			return "", "", err
+		}
+		return simulatorIdentityPrefix + path, "simulator", nil
+	case "0", "":
+		raw, err := property("ro.serialno")
+		serial := strings.TrimSpace(string(raw))
+		if err != nil || !hardwareSerial.MatchString(serial) || unknownSerial(serial) {
+			return "", "", errors.New("ANDROID_HARDWARE_SERIAL_UNCONFIRMED")
+		}
+		return "android:" + serial, "physical", nil
+	default:
+		return "", "", errors.New("ANDROID_RUNTIME_KIND_UNCONFIRMED")
+	}
+}
+
+// Discovery separates physical hardware from simulator instances. An endpoint
+// is only a carrier and never substitutes for either stable identity.
 func (p *Provider) Discover(ctx context.Context) (providers.Discovery, error) {
 	report, err := p.PlatformProvider.Discover(ctx)
 	if err != nil {
@@ -34,26 +93,12 @@ func (p *Provider) Discover(ctx context.Context) (providers.Discovery, error) {
 			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: "ANDROID_DEBUG_TARGET_NOT_READY"})
 			continue
 		}
-		serial, err := p.hardwareIdentity(ctx, d)
+		identity, kind, err := p.runtimeIdentity(ctx, "-s", d.DebugTarget)
 		if err != nil {
 			report.Failures = append(report.Failures, providers.DiscoveryFailure{Kind: d.Kind, DebugTarget: d.DebugTarget, Code: "ANDROID_IDENTITY_UNCONFIRMED"})
 			continue
 		}
-		d.PlatformIdentityRef = "android:" + serial
-		// Runtime is an OS fact, independent of the carrier address.
-		qemu, qerr := p.shell(ctx, d, []string{"getprop", "ro.kernel.qemu"})
-		if qerr == nil {
-			switch strings.TrimSpace(string(qemu)) {
-			case "1":
-				d.Kind = "simulator"
-			case "0", "":
-				d.Kind = "physical"
-			default:
-				d.Kind = "unknown"
-			}
-		} else {
-			d.Kind = "unknown"
-		}
+		d.PlatformIdentityRef, d.Kind = identity, kind
 		abis, aerr := p.shell(ctx, d, []string{"getprop", "ro.product.cpu.abilist"})
 		if aerr == nil {
 			d.Architectures = androidABIs(string(abis))
@@ -65,8 +110,12 @@ func (p *Provider) Discover(ctx context.Context) (providers.Discovery, error) {
 }
 
 func (p *Provider) verifyDeviceIdentity(ctx context.Context, d contracts.Device) error {
-	serial, err := p.hardwareIdentity(ctx, d)
-	if err != nil || d.Platform != "android" || d.PlatformIdentityRef != "android:"+serial {
+	kind, err := identityKind(d.PlatformIdentityRef)
+	if err != nil || d.Platform != "android" || d.Kind != kind {
+		return errors.New("ANDROID_DEBUG_CARRIER_IDENTITY_CHANGED")
+	}
+	identity, observedKind, err := p.runtimeIdentity(ctx, "-s", d.DebugTarget)
+	if err != nil || identity != d.PlatformIdentityRef || observedKind != kind {
 		return errors.New("ANDROID_DEBUG_CARRIER_IDENTITY_CHANGED")
 	}
 	return nil
@@ -85,23 +134,8 @@ func (p *Provider) Boot(ctx context.Context, d contracts.Device) (string, error)
 }
 
 func (p *Provider) verifyPreparationIdentity(ctx context.Context, r contracts.PreparationRecord) error {
-	serial := providers.BindingString(r, "androidSerial")
-	if !hardwareSerial.MatchString(serial) || r.BaseDevice.PlatformIdentityRef != "android:"+serial {
-		return errors.New("ANDROID_PREPARATION_HARDWARE_BINDING_REQUIRED")
-	}
-	if err := p.verifyDeviceIdentity(ctx, r.BaseDevice); err != nil {
-		return err
-	}
-	boot := providers.BindingString(r, "androidBootIdentity")
-	observed, err := p.Boot(ctx, r.BaseDevice)
-	if err != nil || boot == "" || observed != boot {
-		return errors.New("ANDROID_PREPARATION_BOOT_CHANGED_OR_UNCONFIRMED")
-	}
-	user, err := p.currentUser(ctx, r.BaseDevice)
-	if err != nil || user != providers.BindingString(r, "androidUserId") {
-		return errors.New("ANDROID_PREPARATION_USER_CHANGED_OR_UNCONFIRMED")
-	}
-	return nil
+	_, err := p.verifiedPreparationTransport(ctx, r)
+	return err
 }
 
 func androidABIs(raw string) []string {

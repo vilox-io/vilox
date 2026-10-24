@@ -1,3 +1,4 @@
+import { NativePointers, UiTestBackend, NativeWindowHandle, NativeComponentHandle, AccessibilityScope } from './UiTestBackend';
 import http from '@ohos.net.http';
 import util from '@ohos.util';
 import { NativeIdentity } from './NativeIdentity';
@@ -20,7 +21,7 @@ export class NativeReadAbandoned extends Error {
 // One preparation-owned UiTest process owns every platform handle. The App
 // process keeps admission and durable receipts; it never opens a second AAMS
 // connection. No call is retried, including a lost response after native input.
-export class NativeUiTest {
+export class NativeUiTest implements UiTestBackend {
   private binding: string;
   private objects: UiTestObjects;
   private readCurrent?: () => void;
@@ -32,6 +33,7 @@ export class NativeUiTest {
   }
   // Observation gets a local facade, not a second native driver or AAMS
   // connection. Input and cleanup always use the preparation-owned instance.
+  accessibilityScope(): AccessibilityScope { return AccessibilityScope.App; }
   forObservation(current: () => void): NativeUiTest {
     return new NativeUiTest(this.binding, this.objects, current);
   }
@@ -134,25 +136,25 @@ export class NativeUiTest {
   async swipe(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void> { await this.call<Object>('Driver.swipe', await this.driverRef(), [x1, y1, x2, y2, speed]); }
   async drag(x1: number, y1: number, x2: number, y2: number, speed: number): Promise<void> { await this.call<Object>('Driver.drag', await this.driverRef(), [x1, y1, x2, y2, speed]); }
   async waitForIdle(idle: number, timeout: number): Promise<boolean> { return this.call<boolean>('Driver.waitForIdle', await this.driverRef(), [idle, timeout]); }
-  async createPointers(points: Array<Array<Point>>): Promise<string> {
+  async createPointers(points: Array<Array<Point>>): Promise<NativePointers> {
     const ref = this.handle(await this.call<string>('PointerMatrix.create', '', [points.length, points[0].length]), 'PointerMatrix');
     for (let finger = 0; finger < points.length; finger++) {
       for (let step = 0; step < points[finger].length; step++) {
         await this.call<Object>('PointerMatrix.setPoint', ref, [finger, step, points[finger][step]]);
       }
     }
-    return ref;
+    return new BridgePointers(this, ref);
   }
   async injectMultiPointerAction(ref: string, speed: number): Promise<boolean> { return this.call<boolean>('Driver.injectMultiPointerAction', await this.driverRef(), [ref, speed]); }
 }
-export class NativeWindow {
+export class NativeWindow implements NativeWindowHandle {
   private bridge: NativeUiTest;
   private ref: string;
   constructor(bridge: NativeUiTest, ref: string) { this.bridge = bridge; this.ref = ref; }
   async getBundleName(): Promise<string> { return this.bridge.call<string>('UiWindow.getBundleName', this.ref, []); }
   async isFocused(): Promise<boolean> { return this.bridge.call<boolean>('UiWindow.isFocused', this.ref, []); }
 }
-export class NativeComponent {
+export class NativeComponent implements NativeComponentHandle {
   private bridge: NativeUiTest;
   private ref: string;
   constructor(bridge: NativeUiTest, ref: string) { this.bridge = bridge; this.ref = ref; }
@@ -166,4 +168,11 @@ export class NativeComponent {
   async isSelected(): Promise<boolean> { return this.bridge.call<boolean>('Component.isSelected', this.ref, []); }
   async isFocused(): Promise<boolean> { return this.bridge.call<boolean>('Component.isFocused', this.ref, []); }
   async click(): Promise<void> { await this.bridge.call<Object>('Component.click', this.ref, []); }
+}
+
+class BridgePointers implements NativePointers {
+  private driver: NativeUiTest;
+  private ref: string;
+  constructor(driver: NativeUiTest, ref: string) { this.driver = driver; this.ref = ref; }
+  async inject(speed: number): Promise<boolean> { return this.driver.injectMultiPointerAction(this.ref, speed); }
 }

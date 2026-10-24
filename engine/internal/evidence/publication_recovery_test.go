@@ -6,7 +6,6 @@ import (
 	"context"
 	"database/sql/driver"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"fmt"
 	sqlite "modernc.org/sqlite"
@@ -27,19 +26,18 @@ func TestEvidencePublisherProcessRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = db.Put(context.Background(), "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Privacy: map[string]any{}}); err != nil {
+		if err = db.Put(context.Background(), "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Evidence: map[string]any{}}); err != nil {
 			t.Fatal(err)
 		}
-		keys := privacy.NewMemoryKeys()
-		ev, err := New(db, privacy.New(keys))
+		ev, err := New(db)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = ev.Put(context.Background(), "w", "author_note", []byte("published-before-crash"), false, "masked"); err != nil {
+		if _, err = ev.Put(context.Background(), "w", "author_note", []byte("published-before-crash")); err != nil {
 			t.Fatal(err)
 		}
 		if os.Getenv("VILOX_EVIDENCE_CRASH_PHASE") == "after" {
-			if _, err := ev.Put(context.Background(), "w", "author_note", []byte("published-after-completion"), false, "masked"); err != nil {
+			if _, err := ev.Put(context.Background(), "w", "author_note", []byte("published-after-completion")); err != nil {
 				t.Fatal(err)
 			}
 			fmt.Fprintln(os.Stdout, "VILOX_TEST_BLOB_TX_AFTER_COMMIT")
@@ -48,7 +46,7 @@ func TestEvidencePublisherProcessRecovery(t *testing.T) {
 		if _, err := db.DB.Exec("CREATE TRIGGER crash_before_commit AFTER INSERT ON events WHEN NEW.kind='evidence.updated' BEGIN SELECT vilox_test_crash_gate(); END;"); err != nil {
 			t.Fatal(err)
 		}
-		_, _, _ = ev.PutPinned(context.Background(), "w", "response_body", bytes.Repeat([]byte("uncommitted-blob"), 512<<10), true, "unmasked")
+		_, _, _ = ev.PutPinned(context.Background(), "w", "response_body", bytes.Repeat([]byte("uncommitted-blob"), 512<<10))
 		t.Fatal("crash barrier unexpectedly returned")
 	}
 	for _, phase := range []string{"before", "after"} {
@@ -111,7 +109,7 @@ func checkCrashPhase(t *testing.T, phase string) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	ev, err := New(db, privacy.New(privacy.NewMemoryKeys()))
+	ev, err := New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +121,7 @@ func checkCrashPhase(t *testing.T, phase string) {
 	if err = contracts.DecodeJSON(rows[0], &item); err != nil {
 		t.Fatal(err)
 	}
-	data, _, err := readTest(t, ev, context.Background(), item.EvidenceID, "w", "reader", false)
+	data, _, err := readTest(t, ev, context.Background(), item.EvidenceID, "w")
 	if err != nil || string(data) != "published-before-crash" {
 		t.Fatal("recovery lost prior durable evidence", string(data), err)
 	}
@@ -137,7 +135,7 @@ func checkCrashPhase(t *testing.T, phase string) {
 		if err := contracts.DecodeJSON(rows[1], &after); err != nil {
 			t.Fatal(err)
 		}
-		body, _, err := readTest(t, ev, context.Background(), after.EvidenceID, "w", "reader", false)
+		body, _, err := readTest(t, ev, context.Background(), after.EvidenceID, "w")
 		if err != nil || string(body) != "published-after-completion" {
 			t.Fatal("a real completed commit did not survive", string(body), err)
 		}

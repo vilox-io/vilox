@@ -256,7 +256,6 @@ static NSString *ViloxCanonicalValue(NSDictionary *before, NSDictionary *full, N
 
 static NSString *ViloxProjectedText(NSDictionary *facts, NSString *canonicalValue) {
     XCUIElementType type = [facts[@"type"] unsignedIntegerValue];
-    if (type == XCUIElementTypeSecureTextField) return @"";
     // Only an editable's confirmed content is text. Other native values (for
     // example a switch's state) must not replace its captured display label.
     return ViloxEditableType(type) ? canonicalValue : facts[@"label"];
@@ -283,7 +282,7 @@ static NSArray<NSNumber *> *ViloxCapturedHitPoint(id result, CGRect frame, NSErr
     return @[@(point.x), @(point.y)];
 }
 
-static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, NSError **error) {
+static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, BOOL captureHitPoints, NSError **error) {
     NSString *stage = @"XCTest snapshot facts exception";
     @try {
         if (!snapshot || !ViloxRequires(snapshot, @[@"hasKeyboardFocus", @"isTruncatedValue"])) {
@@ -313,7 +312,8 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
             @"enabled": @(enabled), @"selected": @(snapshot.selected), @"focused": @([(id)snapshot hasKeyboardFocus]),
             @"frame": @[@(frame.origin.x), @(frame.origin.y), @(frame.size.width), @(frame.size.height)]} mutableCopy];
         if (visibility) {
-            if (!ViloxRequires(snapshot, @[@"hitPoint:", @"additionalAttributes"])) {
+            if (!ViloxRequires(snapshot, @[@"additionalAttributes"]) ||
+                (captureHitPoints && !ViloxRequires(snapshot, @[@"hitPoint:"]))) {
                 ViloxCaptureReject(error, @"XCTest visibility actionability primitive unavailable"); return nil;
             }
             stage = @"XCTest visibility cached attribute exception";
@@ -321,16 +321,18 @@ static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> snapshot, NSDict
             if (![visible isKindOfClass:NSNumber.class] || (![visible isEqualToNumber:@NO] && ![visible isEqualToNumber:@YES])) {
                 ViloxCaptureReject(error, @"XCTest visibility cached attribute missing or nonboolean"); return nil;
             }
-            stage = @"XCTest visibility hit-point read exception";
-            id hit = enabled && [visible boolValue] ? [(id)snapshot hitPoint:nil] : nil;
-            NSError *hitError = nil;
-            NSArray *point = ViloxCapturedHitPoint(hit, frame, &hitError);
-            if (hitError) { ViloxCaptureReject(error, @"XCTest captured hit-point unavailable"); return nil; }
-            // A boxed C comparison is an integer; the wire contract requires BOOL.
-            BOOL hittable = point != nil;
             facts[@"visible"] = @([visible boolValue]);
-            facts[@"hittable"] = @(hittable);
-            facts[@"hitPoint"] = point ?: NSNull.null;
+            if (captureHitPoints) {
+                stage = @"XCTest visibility hit-point read exception";
+                id hit = enabled && [visible boolValue] ? [(id)snapshot hitPoint:nil] : nil;
+                NSError *hitError = nil;
+                NSArray *point = ViloxCapturedHitPoint(hit, frame, &hitError);
+                if (hitError) { ViloxCaptureReject(error, @"XCTest captured hit-point unavailable"); return nil; }
+                // A boxed C comparison is an integer; the wire contract requires BOOL.
+                BOOL hittable = point != nil;
+                facts[@"hittable"] = @(hittable);
+                facts[@"hitPoint"] = point ?: NSNull.null;
+            }
         }
         return [facts copy];
     } @catch (NSException *exception) {
@@ -355,7 +357,7 @@ static NSDictionary *ViloxCompleteEditableFacts(XCUIElement *target, NSDictionar
     }
     NSError *nativeError = nil;
     id<XCUIElementSnapshot> snapshot = [query uniqueMatchingSnapshotWithError:&nativeError];
-    NSDictionary *facts = snapshot ? ViloxSnapshotFacts(snapshot, nil, error) : nil;
+    NSDictionary *facts = snapshot ? ViloxSnapshotFacts(snapshot, nil, YES, error) : nil;
     if (!facts || !ViloxSameCapturedElement(facts, expected) || [facts[@"truncated"] boolValue]) {
         if (error && !*error) *error = ViloxEventError(@"XCTest complete editable identity or value unavailable");
         return nil;
@@ -377,6 +379,7 @@ static NSDictionary<NSString *, NSNumber *> *ViloxIdentityCounts(NSArray<NSDicti
 // Preserve them all, while rejecting actual object cycles on the current path.
 typedef NS_ENUM(NSUInteger, ViloxHierarchyProjection) {
     ViloxHierarchyComplete,
+    ViloxHierarchyReadiness,
     ViloxHierarchyEditableBookend,
 };
 
@@ -393,7 +396,7 @@ static NSDictionary *ViloxHierarchyFacts(id<XCUIElementSnapshot> snapshot, NSDic
             return @{@"identity": identity, @"type": @(type)};
         }
     }
-    return ViloxSnapshotFacts(snapshot, visibility, error);
+    return ViloxSnapshotFacts(snapshot, visibility, projection != ViloxHierarchyReadiness, error);
 }
 
 static BOOL ViloxMaterializeHierarchy(id<XCUIElementSnapshot> snapshot, NSDictionary *visibility, NSUInteger depth,
@@ -573,7 +576,7 @@ static BOOL ViloxAttachSnapshotAttributeDataSource(id snapshot, id rootElement, 
         ViloxCaptureReject(error, @"XCTest snapshot attribute-source attachment unavailable");
 }
 
-static id<XCUIElementSnapshot> ViloxVisibleSnapshot(id rootElement, NSDictionary *attributes, id source, id app, NSError **error) {
+static id<XCUIElementSnapshot> ViloxVisibleSnapshot(id rootElement, NSDictionary *attributes, id source, id app, NSUInteger maxDepth, NSError **error) {
     NSString *stage = @"XCTest visibility snapshot client resolution exception";
     @try {
     id client = [(id)XCUIDevice.sharedDevice accessibilityInterface];
@@ -586,7 +589,7 @@ static id<XCUIElementSnapshot> ViloxVisibleSnapshot(id rootElement, NSDictionary
     NSDictionary *defaults = [client defaultParameters];
     if (![defaults isKindOfClass:NSDictionary.class]) { ViloxCaptureReject(error, @"XCTest visibility snapshot default parameters invalid"); return nil; }
     NSMutableDictionary *parameters = [defaults mutableCopy];
-    parameters[@"maxDepth"] = @100; parameters[@"maxChildren"] = @10000; parameters[@"maxArrayCount"] = @10000;
+    parameters[@"maxDepth"] = @(maxDepth); parameters[@"maxChildren"] = @10000; parameters[@"maxArrayCount"] = @10000;
     stage = @"XCTest visibility snapshot request exception";
     NSError *nativeError = nil;
     id result = [client requestSnapshotForElement:rootElement attributes:attributes[@"names"] parameters:parameters error:&nativeError];
@@ -637,7 +640,6 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
     NSArray *frame = facts[@"frame"];
     CGRect rect = CGRectMake([frame[0] doubleValue], [frame[1] doubleValue], [frame[2] doubleValue], [frame[3] doubleValue]);
     XCUIElementType type = [facts[@"type"] unsignedIntegerValue];
-    BOOL sensitive = type == XCUIElementTypeSecureTextField;
     id value = facts[@"value"];
     NSString *text = ViloxProjectedText(facts, confirmed);
     NSMutableDictionary *node = [@{@"id": facts[@"id"], @"class": [facts[@"type"] stringValue],
@@ -646,9 +648,13 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
                        // editable value and identifier never replace it.
                        @"label": facts[@"label"], @"placeholder": facts[@"placeholder"],
                        @"selected": facts[@"selected"], @"editable": @(ViloxEditableType(type)),
-                       @"sensitive": @(sensitive), @"enabled": facts[@"enabled"],
-                       @"clickable": facts[@"hittable"], @"visible": facts[@"visible"], @"childIndices": children,
+                       @"enabled": facts[@"enabled"],
+                       @"visible": facts[@"visible"], @"childIndices": children,
                        @"bounds": @[@(rect.origin.x), @(rect.origin.y), @(CGRectGetMaxX(rect)), @(CGRectGetMaxY(rect))]} mutableCopy];
+    // Readiness deliberately has no hit-point facts. Keep its clickability
+    // unknown on the wire, rather than claiming enabled/visible means hittable.
+    if (facts[@"hittable"] != nil) node[@"clickable"] = facts[@"hittable"];
+    else node[@"unavailableFields"] = @[@"clickable"];
     // Frozen XCTest container type identifies a scroll surface, not whether
     // this direction has more content. Custom/unknown types stay unclaimed.
     if (type == XCUIElementTypeScrollView || type == XCUIElementTypeTable || type == XCUIElementTypeCollectionView)
@@ -657,6 +663,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         ([(NSString *)value isEqualToString:@"0"] || [(NSString *)value isEqualToString:@"1"])) {
         node[@"checked"] = @([(NSString *)value isEqualToString:@"1"]);
     }
+    if (ViloxEditableType(type)) node[@"inputProtection"] = type == XCUIElementTypeSecureTextField ? @"protected" : @"public";
     node[@"focused"] = facts[@"focused"];
     NSString *role = ViloxRole(type);
     if (role) node[@"role"] = role;
@@ -727,6 +734,66 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         return nil;
     }
 }
++ (NSDictionary *)candidateForApplication:(XCUIApplication *)app error:(NSError **)error {
+    @try {
+        NSDictionary *geometry = [self geometryForApplication:app error:error];
+        if (!geometry) return nil;
+        BOOL foreground = [geometry[@"foreground"] boolValue];
+        NSMutableArray *nodes = [NSMutableArray new];
+        BOOL keyboardVisible = NO;
+        if (foreground) {
+            XCUIElementQuery *query = [app query];
+            id<XCUIElementSnapshot> standard = [app snapshotWithError:error];
+            id rootElement = standard ? [(id)standard accessibilityElement] : nil;
+            id source = rootElement ? ViloxSnapshotAttributeDataSource(query, rootElement, error) : nil;
+            NSDictionary *visibility = source ? ViloxVisibilityAttributes(error) : nil;
+            id<XCUIElementSnapshot> root = visibility ? ViloxVisibleSnapshot(rootElement, visibility, source, app, 64, error) : nil;
+            NSMutableArray *snapshots = [NSMutableArray new], *children = [NSMutableArray new];
+            NSArray *facts = root ? ViloxCaptureFacts(root, visibility, ViloxHierarchyReadiness,
+                snapshots, children, [NSMutableDictionary new], error) : nil;
+            if (!facts) return nil;
+            XCUIElementQuery *descendants = [app descendantsMatchingType:XCUIElementTypeAny];
+            for (NSUInteger index = 0; index < facts.count; index++) {
+                NSDictionary *node = facts[index];
+                XCUIElementType type = [node[@"type"] unsignedIntegerValue];
+                NSString *text = nil;
+                if (ViloxEditableType(type)) {
+                    // Only a truncated cached value needs an AX-bound full read.
+                    // These are readiness facts, never screenshot bookend proof.
+                    XCUIElement *target = nil;
+                    if ([node[@"truncated"] boolValue]) {
+                        XCUIElementQuery *scope = index == 0 ? query : descendants;
+                        if (!ViloxRequires(scope, @[@"_elementMatchingAccessibilityElementOfSnapshot:"])) {
+                            ViloxCaptureReject(error, @"XCTest candidate value binding unavailable"); return nil;
+                        }
+                        target = [scope _elementMatchingAccessibilityElementOfSnapshot:snapshots[index]];
+                    }
+                    NSDictionary *full = ViloxCompleteEditableFacts(target, node, error);
+                    text = full ? ViloxCanonicalValue(node, full, full, node) : nil;
+                    if (!text) { ViloxCaptureReject(error, @"XCTest candidate complete value unavailable"); return nil; }
+                }
+                if (type == XCUIElementTypeKeyboard && [node[@"visible"] boolValue]) keyboardVisible = YES;
+                [nodes addObject:ViloxSerializeCaptureNode(node, children[index], text)];
+            }
+        }
+        if (![geometry isEqualToDictionary:[self geometryForApplication:app error:error]]) {
+            if (error) *error = ViloxNativeError(@"XCTest candidate geometry changed", ViloxNativeErrorCodeCaptureChanged);
+            return nil;
+        }
+        // Screenshot coordinates use the rendered surface, which can differ
+        // from a downsampled panel's nativeBounds. Read its actual UIKit scale.
+        UIScreen *screen = UIScreen.mainScreen;
+        CGSize pixels = CGSizeMake(screen.bounds.size.width * screen.scale, screen.bounds.size.height * screen.scale);
+        double shorter = MIN(pixels.width, pixels.height), longer = MAX(pixels.width, pixels.height);
+        BOOL landscape = [geometry[@"width"] doubleValue] > [geometry[@"height"] doubleValue];
+        return @{@"geometry": geometry, @"nodes": nodes, @"keyboardVisible": @(keyboardVisible),
+                 @"width": @(landscape ? longer : shorter), @"height": @(landscape ? shorter : longer)};
+    } @catch (NSException *exception) {
+        if (error) *error = ViloxEventError(@"XCTest candidate read exception");
+        return nil;
+    }
+}
+
 + (NSDictionary *)captureForApplication:(XCUIApplication *)app error:(NSError **)error {
     ViloxCaptureTiming timing = {.started = mach_absolute_time()};
     @try {
@@ -761,7 +828,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
             ViloxCapturePhase(&timing, "visible-before");
             id rootElement = beforeFacts ? [(id)before accessibilityElement] : nil;
             __attribute__((objc_precise_lifetime)) id attributeSource = rootElement ? ViloxSnapshotAttributeDataSource(rootQuery, rootElement, &visibilityError) : nil;
-            id<XCUIElementSnapshot> root = attributeSource && visibility ? ViloxVisibleSnapshot(rootElement, visibility, attributeSource, app, &visibilityError) : nil;
+            id<XCUIElementSnapshot> root = attributeSource && visibility ? ViloxVisibleSnapshot(rootElement, visibility, attributeSource, app, 100, &visibilityError) : nil;
             ViloxCapturePhase(&timing, "facts-before/hitpoint");
             captureFacts = root ? ViloxCaptureFacts(root, visibility, ViloxHierarchyComplete, snapshots, children, editables, &visibilityError) : nil;
             if (!captureFacts || !ViloxSameCapturedElement(beforeFacts.firstObject, captureFacts.firstObject)) {
@@ -801,7 +868,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
             ViloxCapturePhase(&timing, "screenshot");
             shot = XCUIScreen.mainScreen.screenshot;
             ViloxCapturePhase(&timing, "visible-after");
-            id<XCUIElementSnapshot> visibleAfter = ViloxVisibleSnapshot(rootElement, visibility, attributeSource, app, &visibilityError);
+            id<XCUIElementSnapshot> visibleAfter = ViloxVisibleSnapshot(rootElement, visibility, attributeSource, app, 100, &visibilityError);
             ViloxCapturePhase(&timing, "facts-after/hitpoint");
             afterFacts = visibleAfter ? ViloxCaptureFacts(visibleAfter, visibility, ViloxHierarchyComplete,
                 [NSMutableArray new], visibleAfterChildren, visibleAfterFields, &visibilityError) : nil;
@@ -897,6 +964,44 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
         ViloxCaptureComplete(&timing);
     }
 }
++ (NSDictionary *)targetStateForElement:(XCUIElement *)element application:(XCUIApplication *)app error:(NSError **)error {
+    @try {
+        if (app.state != XCUIApplicationStateRunningForeground) {
+            if (error) *error = ViloxEventError(@"Captured target application is no longer foreground");
+            return nil;
+        }
+        // snapshotWithError resolves the retained AX query. A removed or
+        // ambiguous target fails here instead of matching an index in a new tree.
+        id<XCUIElementSnapshot> before = [element snapshotWithError:error];
+        NSString *identity = before ? ViloxSnapshotIdentity(before) : nil;
+        id nativeElement = identity ? [(id)before accessibilityElement] : nil;
+        id source = nativeElement ? ViloxSnapshotAttributeDataSource([element query], nativeElement, error) : nil;
+        NSDictionary *visibility = source ? ViloxVisibilityAttributes(error) : nil;
+        // Input needs this element's current attributes, not its descendants,
+        // other controls, a screenshot, or a second whole-application capture.
+        id<XCUIElementSnapshot> snapshot = visibility ? ViloxVisibleSnapshot(nativeElement, visibility, source, app, 0, error) : nil;
+        NSDictionary *facts = snapshot ? ViloxSnapshotFacts(snapshot, visibility, YES, error) : nil;
+        if (!facts || ![identity isEqual:facts[@"identity"]] || app.state != XCUIApplicationStateRunningForeground) {
+            if (error && !*error) *error = ViloxEventError(@"Captured native target identity changed");
+            return nil;
+        }
+        NSString *text = nil;
+        if (ViloxEditableType([facts[@"type"] unsignedIntegerValue])) {
+            NSDictionary *full = ViloxCompleteEditableFacts(element, facts, error);
+            if (!full || !ViloxSameCapturedElement(facts, full)) return nil;
+            text = ViloxCanonicalValue(facts, full, full, facts);
+            if (!text || !ViloxValueProjectionMatches(facts, text)) {
+                if (error && !*error) *error = ViloxEventError(@"Captured target complete value unavailable");
+                return nil;
+            }
+        }
+        return @{@"node": ViloxSerializeCaptureNode(facts, @[], text),
+                 @"nativeIdentity": identity, @"hitPoint": facts[@"hitPoint"]};
+    } @catch (NSException *exception) {
+        if (error) *error = ViloxEventError(@"Captured target state unavailable");
+        return nil;
+    }
+}
 + (NSDictionary *)textStateForElement:(XCUIElement *)element application:(XCUIApplication *)app error:(NSError **)error {
     @try {
         if (app.state != XCUIApplicationStateRunningForeground) {
@@ -904,10 +1009,10 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
             return nil;
         }
         id<XCUIElementSnapshot> beforeSnapshot = [element snapshotWithError:error];
-        NSDictionary *before = beforeSnapshot ? ViloxSnapshotFacts(beforeSnapshot, nil, error) : nil;
+        NSDictionary *before = beforeSnapshot ? ViloxSnapshotFacts(beforeSnapshot, nil, YES, error) : nil;
         NSDictionary *full = before ? ViloxCompleteEditableFacts(element, before, error) : nil;
         id<XCUIElementSnapshot> afterSnapshot = full ? [element snapshotWithError:error] : nil;
-        NSDictionary *after = afterSnapshot ? ViloxSnapshotFacts(afterSnapshot, nil, error) : nil;
+        NSDictionary *after = afterSnapshot ? ViloxSnapshotFacts(afterSnapshot, nil, YES, error) : nil;
         // A complete, untruncated value reuses its own side's frozen facts.
         // Reusing before here would hide a focus change in the final snapshot.
         NSDictionary *fullAfter = after ? ViloxCompleteEditableFacts(element, after, error) : nil;
@@ -956,7 +1061,7 @@ static NSDictionary *ViloxSerializeCaptureNode(NSDictionary *facts, NSArray *chi
                 return nil;
             }
             path = [allocated initForTextInput];
-            if ([operation isEqualToString:@"text"]) [path typeText:text atOffset:0 typingSpeed:60 shouldRedact:YES];
+            if ([operation isEqualToString:@"text"]) [path typeText:text atOffset:0 typingSpeed:60 shouldRedact:NO];
             else {
                 if (!ViloxRequires(path, @[@"typeKey:modifiers:atOffset:", @"setModifiers:mergeWithCurrentModifierFlags:atOffset:"])) {
                     if (error) *error = ViloxEventError(@"XCTest text selection primitive unavailable");

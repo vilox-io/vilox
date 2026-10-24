@@ -1,7 +1,6 @@
 import XCTest
 import UIKit
 import ImageIO
-import CryptoKit
 import os
 
 // Physical pixel regions use exclusive right/bottom edges, without tolerance.
@@ -57,6 +56,23 @@ private enum NativeHitPointGuard {
         guard x.isFinite, y.isFinite, x >= 0, y >= 0, x < Double(size[0]), y < Double(size[1]),
               x >= Double(bounds[0]), x < Double(bounds[2]), y >= Double(bounds[1]), y < Double(bounds[3]) else { throw Failure.invalid }
         return CGPoint(x: live[0], y: live[1])
+    }
+}
+
+// Input revalidates the one retained native target, independently of the
+// observation's whole-screen bookends. Node IDs never select a new tree index.
+private enum NativeTargetGuard {
+    enum Failure: Error { case changed }
+    static func point(source: [String: Any], live: [String: Any], sourceIdentity: String, liveIdentity: String,
+                      sourcePoint: [Double]?, livePoint: [Double]?, viewport: [String: Any]) throws -> CGPoint {
+        guard !sourceIdentity.isEmpty, sourceIdentity == liveIdentity,
+              live["enabled"] as? Bool == true, live["visible"] as? Bool == true,
+              live["clickable"] as? Bool == true else { throw Failure.changed }
+        let keys: Set<String> = ["id", "text", "class", "bounds", "inputProtection", "enabled", "clickable", "visible", "checked",
+                                 "focused", "label", "placeholder", "role", "selected", "editable"]
+        let before = source.filter { keys.contains($0.key) }, after = live.filter { keys.contains($0.key) }
+        guard NSDictionary(dictionary: before).isEqual(to: after), let bounds = source["bounds"] as? [Int] else { throw Failure.changed }
+        return try NativeHitPointGuard.point(source: sourcePoint, live: livePoint, bounds: bounds, viewport: viewport)
     }
 }
 
@@ -216,6 +232,38 @@ final class NativeExecutor {
                 "epoch": expectedEpoch, "appContext": foreground.boolValue ? current : "unknown"]
     }
 
+    func candidate() throws -> [String: Any] {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard !busy else { throw NativeObservationFailure.busy }
+        let epoch = try journal.epoch()
+        let value: [AnyHashable: Any]
+        do { value = try ViloxNativeEvents.candidate(for: XCUIApplication(bundleIdentifier: current)) }
+        catch let error as NSError where error.domain == ViloxNativeErrorDomain &&
+            error.code == ViloxNativeErrorCode.captureChanged.rawValue { throw NativeObservationFailure.captureChanged }
+        catch { throw NativeObservationFailure.captureFailed }
+        guard let geometry = value["geometry"] as? [String: Any],
+              let foreground = geometry["foreground"] as? Bool,
+              let logicalWidth = geometry["width"] as? Double, let logicalHeight = geometry["height"] as? Double,
+              let width = value["width"] as? Int, let height = value["height"] as? Int,
+              let nodes = value["nodes"] as? [[String: Any]],
+              let keyboard = value["keyboardVisible"] as? Bool,
+              logicalWidth > 0, logicalHeight > 0, width > 0, height > 0, width <= 40_000_000 / height,
+              sequence < UInt64.max, epoch == (try journal.epoch()) else { throw NativeObservationFailure.captureShapeInvalid }
+        let scaleX = Double(width) / logicalWidth, scaleY = Double(height) / logicalHeight
+        guard abs(scaleX - scaleY) < 0.01 else { throw NativeObservationFailure.geometryInvalid }
+        sequence += 1
+        let projected = try NativeCaptureTree.project(nodes, sequence: String(sequence), app: current,
+            width: width, height: height, scaleX: scaleX, scaleY: scaleY)
+        var result: [String: Any] = ["source": ["journalInstanceId": journal.journalInstance, "controllerBinding": journal.controller],
+            "captureSeq": String(sequence), "epoch": epoch, "providerInstance": journal.providerInstance,
+            "appContext": foreground ? current : "unknown", "treeStructure": "hierarchical", "treeComplete": foreground,
+            "tree": projected.tree, "viewport": ["physicalSize": [width, height],
+                "logicalSize": [Int(logicalWidth), Int(logicalHeight)],
+                "orientation": width > height ? "landscape" : "portrait", "transform": [scaleX, 0, 0, scaleY, 0, 0]]]
+        if foreground { result["keyboardVisible"] = keyboard }
+        return result
+    }
+
     func observe() throws -> [String: Any] {
         dispatchPrecondition(condition: .onQueue(.main))
         guard !busy else { throw NativeObservationFailure.busy }
@@ -245,7 +293,7 @@ final class NativeExecutor {
         return CGPoint(x: values[0] / transform[0], y: values[1] / transform[3])
     }
 
-    private func selectedPoint(_ params: [String: Any], _ source: Capture, _ live: Capture?, inputId: String) throws -> CGPoint {
+    private func selectedPoint(_ params: [String: Any], _ source: Capture, inputId: String) throws -> CGPoint {
         if let x = params["x"] as? Double, let y = params["y"] as? Double {
             return try logicalPoint([x, y], source)
         }
@@ -257,36 +305,35 @@ final class NativeExecutor {
         guard matches.count == 1, matches[0]["enabled"] as? Bool == true,
               matches[0]["clickable"] as? Bool == true,
               matches[0]["visible"] as? Bool == true else { throw ViloxError.invalid("selector must match one hittable element") }
-        guard let live else { throw ViloxError.invalid("fresh captured target required") }
         let node = matches[0]
         guard let nodeID = node["nodeId"] as? String,
               let index = source.nodes.firstIndex(where: { $0["nodeId"] as? String == nodeID }),
               let target = source.targets[index] else {
             throw ViloxError.invalid("captured accessibility identity has no unique native binding")
         }
-        guard target.exists, target.isEnabled, target.isHittable else {
-            throw ViloxError.invalid("original captured accessibility element is no longer actionable")
+        let value = try ViloxNativeEvents.targetState(for: target, application: XCUIApplication(bundleIdentifier: source.app))
+        guard let raw = value["node"] as? [String: Any],
+              let identity = value["nativeIdentity"] as? String,
+              let size = source.viewport["physicalSize"] as? [Int], size.count == 2,
+              let transform = source.viewport["transform"] as? [Double], transform.count == 6 else {
+            throw ViloxError.invalid("captured native target state unavailable")
         }
-        // A capture-local node ID never becomes an index in a fresh tree.
-        let keys = ["id", "text", "class", "bounds", "sensitive", "enabled", "clickable", "visible", "checked",
-                    "focused", "label", "placeholder", "role", "selected", "editable"]
-        let identity = try jsonBytes(node.filter { keys.contains($0.key) })
-        let liveIndices = live.nodes.indices.filter { live.nativeIdentities[$0] == source.nativeIdentities[index] }
-        guard liveIndices.count == 1, let liveIndex = liveIndices.first, live.targets[liveIndex] != nil else {
-            throw ViloxError.invalid("captured accessibility identity changed or became ambiguous")
-        }
-        let liveIdentity = try jsonBytes(live.nodes[liveIndex].filter { keys.contains($0.key) })
-        let liveMatches = liveIdentity == identity
-        guard liveMatches, let bounds = node["bounds"] as? [Int], bounds.count == 4,
-              bounds[2] > bounds[0], bounds[3] > bounds[1] else { throw ViloxError.invalid("selected element changed since capture") }
-        let point = try NativeHitPointGuard.point(source: source.hitPoints[index], live: live.hitPoints[liveIndex],
-                                                  bounds: bounds, viewport: source.viewport)
+        let live = try NativeCaptureTree.project([raw], sequence: source.sequence, app: source.app,
+                                                width: size[0], height: size[1], scaleX: transform[0], scaleY: transform[3]).nodes[0]
+        let geometry = try ViloxNativeEvents.geometry(for: XCUIApplication(bundleIdentifier: source.app))
+        guard let logical = source.viewport["logicalSize"] as? [Int], logical.count == 2,
+              geometry["foreground"] as? Bool == true, geometry["orientation"] as? Int == source.orientation,
+              geometry["width"] as? Double == Double(logical[0]), geometry["height"] as? Double == Double(logical[1]),
+              source.epoch == (try journal.epoch()) else { throw ViloxError.invalid("application_or_geometry_changed") }
+        let point = try NativeTargetGuard.point(source: node, live: live,
+                                                sourceIdentity: source.nativeIdentities[index], liveIdentity: identity,
+                                                sourcePoint: source.hitPoints[index], livePoint: value["hitPoint"] as? [Double],
+                                                viewport: source.viewport)
         // Fixed geometric facts only: never log AX objects, labels or values.
-        let identityDigest = SHA256.hash(data: Data(source.nativeIdentities[index].utf8)).map { String(format: "%02x", $0) }.joined()
         let nativeType = Int(node["class"] as? String ?? "") ?? 0
-        let diagnosticBounds = bounds.map(String.init).joined(separator: ",")
+        let diagnosticBounds = (node["bounds"] as? [Int] ?? []).map(String.init).joined(separator: ",")
         let diagnosticTransform = (source.viewport["transform"] as? [Double] ?? []).map { String($0) }.joined(separator: ",")
-        Self.inputLog.notice("event=selector_resolved input=\(inputId, privacy: .public) source=\(source.sequence, privacy: .public) live=\(live.sequence, privacy: .public) type=\(nativeType) identity=\(identityDigest, privacy: .public) logical_point=(\(point.x),\(point.y)) bounds=\(diagnosticBounds, privacy: .public) transform=\(diagnosticTransform, privacy: .public)")
+        Self.inputLog.notice("event=selector_resolved input=\(inputId, privacy: .public) source=\(source.sequence, privacy: .public) type=\(nativeType) logical_point=(\(point.x),\(point.y)) bounds=\(diagnosticBounds, privacy: .public) transform=\(diagnosticTransform, privacy: .public)")
         return point
     }
 
@@ -306,7 +353,7 @@ final class NativeExecutor {
         guard try NativeVisualGuard.unchanged(source.png, png, width: size[0], height: size[1], bounds: bounds) else { throw NativeVisualGuard.Failure.changed }
     }
 
-    private func prepare(_ operation: String, _ params: [String: Any], _ source: Capture, _ live: Capture?, inputId: String) throws -> [Step] {
+    private func prepare(_ operation: String, _ params: [String: Any], _ source: Capture, inputId: String) throws -> [Step] {
         func record(_ kind: String, point: CGPoint = .zero, end: CGPoint = .zero,
                     duration: Double = 0.025, text: String = "") throws -> Step {
             Step(record: try ViloxNativeEvents.record(forOperation: kind, point: point, end: end,
@@ -315,7 +362,7 @@ final class NativeExecutor {
         }
         switch operation {
         case "tap":
-            let point = try selectedPoint(params, source, live, inputId: inputId)
+            let point = try selectedPoint(params, source, inputId: inputId)
             var tap = try record("tap", point: point)
             if let guardValue = params["visualGuard"] {
                 guard let size = source.viewport["physicalSize"] as? [Int], let x = params["x"] as? Double, let y = params["y"] as? Double else { throw NativeVisualGuard.Failure.invalid }
@@ -328,7 +375,7 @@ final class NativeExecutor {
             return [tap]
         case "type":
             guard let text = params["text"] as? String else { throw ViloxError.invalid("resolved text required") }
-            let point = try selectedPoint(params, source, live, inputId: inputId)
+            let point = try selectedPoint(params, source, inputId: inputId)
             guard let selector = params["selector"] as? [String: String],
                   let index = source.nodes.firstIndex(where: { node in selector.allSatisfy { node[$0.key] as? String == $0.value } }) else {
                 throw ViloxError.invalid("captured editable target required")
@@ -391,7 +438,7 @@ final class NativeExecutor {
             var bounds = [0.0, 0.0, Double(size[0]), Double(size[1])]
             let center: [Double]
             if let selector = params["selector"] as? [String: String] {
-                _ = try selectedPoint(params, source, live, inputId: inputId)
+                _ = try selectedPoint(params, source, inputId: inputId)
                 guard let node = source.nodes.first(where: { node in selector.allSatisfy { node[$0.key] as? String == $0.value } }),
                       let box = node["bounds"] as? [Int], box.count == 4 else { throw ViloxError.invalid("pinch target bounds unavailable") }
                 bounds = box.map(Double.init)
@@ -468,13 +515,6 @@ final class NativeExecutor {
                   geometry["width"] as? Double == Double(logical[0]),
                   geometry["height"] as? Double == Double(logical[1]),
                   source.epoch == (try journal.epoch()) else { reject("application_or_geometry_changed"); return }
-            var live: Capture? = nil
-            if params["selector"] != nil {
-                let (fresh, _, _) = try capture(target)
-                guard fresh.app == target, fresh.orientation == source.orientation,
-                      try jsonBytes(fresh.viewport) == jsonBytes(source.viewport) else { reject("application_or_geometry_changed"); return }
-                live = fresh
-            }
             if operation == "background" {
                 if let duration = params["durationMs"] as? Double, !duration.isFinite || duration < 0 || duration > 10000 || duration.rounded() != duration {
                     reject("background_duration_outside_budget"); return
@@ -482,7 +522,7 @@ final class NativeExecutor {
                 background(app, params: params, admitted: admitted, completion: completion)
                 return
             }
-            steps = try prepare(operation, params, source, live, inputId: inputId)
+            steps = try prepare(operation, params, source, inputId: inputId)
         } catch { reject("native_preflight_rejected"); return }
         busy = true
         var completed = 0

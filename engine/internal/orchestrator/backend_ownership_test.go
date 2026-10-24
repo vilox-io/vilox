@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
@@ -28,9 +27,7 @@ func TestUnknownBackendEffectRetainsVerdictWithoutRetainingRetiredDeviceControl(
 	if err = s.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	keys := privacy.NewMemoryKeys()
-	priv := privacy.New(keys)
-	ev, err := evidence.New(s, priv)
+	ev, err := evidence.New(s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +36,7 @@ func TestUnknownBackendEffectRetainsVerdictWithoutRetainingRetiredDeviceControl(
 		t.Fatal(err)
 	}
 	defer provider.Close()
-	authority := authority.New(s, ev, priv, []providers.Provider{provider})
+	authority := authority.New(s, ev, []providers.Provider{provider})
 	if _, err = authority.List(ctx, true); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +47,7 @@ func TestUnknownBackendEffectRetainsVerdictWithoutRetainingRetiredDeviceControl(
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := New(s, authority, authz.New(s, keys), ev, nil, nil, priv)
+	o := New(s, authority, authz.New(s), ev, nil, nil)
 	run := contracts.Run{RunID: "run", WorkspaceID: "w", DefinitionHash: "d", DeviceIDs: []string{owner.DeviceID}, Lifecycle: "running"}
 	if err = s.Put(ctx, "run", run.RunID, "w", run); err != nil {
 		t.Fatal(err)

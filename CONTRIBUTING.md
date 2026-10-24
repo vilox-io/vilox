@@ -2,8 +2,8 @@
 
 Use the repository root as the sole build root. `contracts/` owns schemas and
 method scopes; `engine/` owns durable state and effects; `device/` owns native
-execution; `worker/` publishes `@vilox/wright`; `desktop/` consumes the same API.
-The complete responsibility and dependency map is in `docs/ARCHITECTURE.md`.
+execution; `worker/` supplies the private built-in `@vilox/test` author runtime; `desktop/` consumes the same API.
+The complete responsibility and dependency map is in `docs/FINAL-VILOX-ARCHITECTURE.md`.
 
 Trace producers, consumers, state transitions and terminal evidence before a
 change. Do not add legacy readers, compatibility shims, a parallel runner,

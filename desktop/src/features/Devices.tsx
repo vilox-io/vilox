@@ -63,6 +63,7 @@ export function DeviceCard({
   const sessionKey = [ownerKey, d.connectionGeneration ?? "", d.control?.providerInstance ?? "", d.control?.journalInstanceId ?? "", d.control?.controllerBinding ?? "", d.control?.status ?? "unprepared", nativeReady].join(":");
   const [frame, setFrame] = useState<{ key: string; observation: Observation; image: string } | null>(null);
   const [readyKey, setReadyKey] = useState("");
+  const [controlHold, setControlHold] = useState("");
   const [unknownKey, setUnknownKey] = useState("");
   const [pendingKey, setPendingKey] = useState("");
   const [recoveringKey, setRecoveringKey] = useState("");
@@ -267,7 +268,7 @@ export function DeviceCard({
     if (!alive() || !latest.current.controllable || version !== capture.current) return false;
     let nextImage = "";
     if (obs.screenshotRef) {
-      const ev = await call<{ item: EvidenceItem; base64: string }>("evidence.read", workspace, { evidenceId: obs.screenshotRef, raw: false });
+      const ev = await call<{ item: EvidenceItem; base64: string }>("evidence.read", workspace, { evidenceId: obs.screenshotRef });
       if (!alive() || !latest.current.controllable || version !== capture.current) return false;
       nextImage = "data:image/png;base64," + ev.base64;
     }
@@ -283,10 +284,10 @@ export function DeviceCard({
     setReadyKey(""); setFrame(null); setSelection(null);
     setSessionError({ key, message: error instanceof Error ? error.message : "会话不可用，请核对执行引擎状态" });
   }
-  // Reloading a card never acquires another hold. Renew the exact surviving
-  // owner first, then capture a fresh frame before enabling any input.
+  // Merely viewing devices must not join or renew a CLI-owned session. Only
+  // an explicit control/update action in this view enables its native reads.
   useEffect(() => {
-    if (!online || !hold || !eligible || pending.current === ownerKey || (readyKey === sessionKey && frame?.key === sessionKey)) return;
+    if (!online || !hold || controlHold !== hold.holdId || !eligible || pending.current === ownerKey || (readyKey === sessionKey && frame?.key === sessionKey)) return;
     const h = hold; const key = sessionKey; let disposed = false;
     const alive = () => !disposed && current(key);
     setRecoveringKey(key);
@@ -297,9 +298,9 @@ export function DeviceCard({
     })().catch((error) => { if (alive()) unavailable(key, error); })
       .finally(() => { if (alive()) setRecoveringKey(""); });
     return () => { disposed = true; if (current(key)) setRecoveringKey(""); };
-  }, [sessionKey, online, d.fenced, d.activeInputId, hold?.state, unknownKey, pendingKey]);
+  }, [sessionKey, online, d.fenced, d.activeInputId, hold?.state, unknownKey, pendingKey, controlHold]);
   useEffect(() => {
-    if (!online || !nativeReady || !hold || d.fenced || hasUnknown || !["active", "offline_hold"].includes(hold.state)) return;
+    if (!online || !nativeReady || !hold || controlHold !== hold.holdId || d.fenced || hasUnknown || !["active", "offline_hold"].includes(hold.state)) return;
     const key = sessionKey; const h = hold; let disposed = false;
     const timer = setInterval(() => {
       if (disposed || !current(key)) return;
@@ -309,7 +310,7 @@ export function DeviceCard({
       });
     }, 10000);
     return () => { disposed = true; clearInterval(timer); };
-  }, [sessionKey, online, nativeReady, d.fenced, hasUnknown, hold?.state]);
+  }, [sessionKey, online, nativeReady, d.fenced, hasUnknown, hold?.state, controlHold]);
   async function action(fn: (key: string) => Promise<unknown>) {
     const key = sessionKey;
     if (!current(key) || pending.current === ownerKey) return;
@@ -321,6 +322,7 @@ export function DeviceCard({
     if (!hold || !eligible || acting) return;
     const h = hold;
     await action(async (key) => {
+      setControlHold(h.holdId);
       capture.current++;
       setReadyKey(""); setFrame(null);
       try {
@@ -609,13 +611,14 @@ export function DeviceCard({
             className="primary"
             disabled={!online || !nativeReady || d.fenced || !!d.holdId || acting}
             onClick={() => void action(async () => {
-              await call<Hold>("manual.open", workspace, { deviceId: d.deviceId });
+              const opened = await call<Hold>("manual.open", workspace, { deviceId: d.deviceId });
+              if (latest.current.mounted) setControlHold(opened.holdId);
             })}
           >
             手工控制
           </button>
         )}
-        {(d.fenced || hold?.state === "needs_attention" || hasUnknown) && (
+        {state.status === "attention" && (
           <button className="attention-button" onClick={attention}>
             处理未确认操作
           </button>
@@ -679,7 +682,7 @@ export function DeviceCard({
                   }}
                 >
                   {n.id || n.class || n.nodeId}{" "}
-                  {n.sensitive ? "[敏感控件]" : n.text}
+                  {n.text}
                 </button>
               </li>
             ))}

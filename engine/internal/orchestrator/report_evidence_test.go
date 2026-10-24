@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
 	"testing"
@@ -21,12 +20,11 @@ func TestSealingMissingRequiredEvidenceRecordsGapAndRetainsOriginalAttempt(t *te
 	if err = db.Put(ctx, "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w"}); err != nil {
 		t.Fatal(err)
 	}
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(db, priv)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	item, err := ev.Put(ctx, "w", "tree", []byte(`{"observed":true}`), false, "masked")
+	item, err := ev.Put(ctx, "w", "tree", []byte(`{"observed":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +51,7 @@ func TestSealingMissingRequiredEvidenceRecordsGapAndRetainsOriginalAttempt(t *te
 	if err = db.Batch(ctx, []store.Doc{{Kind: "run_plan", ID: run.RunID, Workspace: "w", Value: plan}, {Kind: "run_native_scope", ID: run.RunID, Workspace: "w", Value: emptyNativeScope(run)}, {Kind: "device", ID: "device", Value: contracts.Device{DeviceID: "device", Platform: "android"}}}, "fixture.plan", run.RunID, nil); err != nil {
 		t.Fatal(err)
 	}
-	o := &Orchestrator{Store: db, Evidence: ev, Privacy: priv, Authority: authority.New(db, ev, priv, nil)}
+	o := &Orchestrator{Store: db, Evidence: ev, Authority: authority.New(db, ev, nil)}
 	if err = o.sealReport(ctx, run); err != nil {
 		t.Fatal(err)
 	}

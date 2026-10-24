@@ -199,3 +199,91 @@ func TestProxyCurrentOwnerRemovalPreservesNeighbor(t *testing.T) {
 		t.Fatal("neighbor mapping changed", string(remaining), err)
 	}
 }
+
+func simulatorProxyRoute(t *testing.T) (*recoveryHostFixture, string, proxyroute.Route) {
+	t.Helper()
+	p, _, log, boot := proxyHDC(t, "")
+	f := newRecoveryHost(t)
+	f.hardware = testUDID
+	f.d.PlatformIdentityRef = "harmony:" + testUDID
+	f.p.Tool = p.Tool
+	r := f.reader()
+	f.p.runtimeReader = &r
+	body, err := os.ReadFile(p.Tool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Tool, []byte(strings.ReplaceAll(string(body), "selected", f.d.DebugTarget)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(boot, []byte("permission denied"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := f.p.PlanProxyRoute(context.Background(), f.d, "127.0.0.1:28999", 18899)
+	if err != nil || metadata["runtime"] == "" || metadata["boot"] != "" {
+		t.Fatal("simulator route did not pin its official VM", metadata, err)
+	}
+	return f, log, proxyroute.Route{RouteID: "simulator-route", DeviceID: f.d.DeviceID, Platform: f.d.Platform,
+		RuntimeKind: f.d.Kind, PlatformIdentityRef: f.d.PlatformIdentityRef, DebugTarget: f.d.DebugTarget,
+		Kind: "reverse", HostAddress: "127.0.0.1:28999", ProxyAddress: "127.0.0.1:18899", Metadata: metadata}
+}
+
+func TestSimulatorProxyRouteUsesOfficialRuntimeWithoutGuestBootOrNativeControl(t *testing.T) {
+	f, log, route := simulatorProxyRoute(t)
+	ctx := context.Background()
+	if proof, err := f.p.OpenProxyRoute(ctx, route); err != nil || proof == "" {
+		t.Fatal(proof, err)
+	}
+	if err := f.p.VerifyProxyRoute(ctx, route); err != nil {
+		t.Fatal(err)
+	}
+	if proof, err := f.p.CloseProxyRoute(ctx, route); err != nil || proof == "" {
+		t.Fatal(proof, err)
+	}
+	if proof, err := f.p.ConfirmProxyRouteAbsent(ctx, route); err != nil || proof == "" {
+		t.Fatal(proof, err)
+	}
+	commands, err := os.ReadFile(log)
+	if err != nil || strings.Contains(string(commands), "boot_id") || strings.Count(string(commands), "rport tcp:18899 tcp:28999") != 1 || strings.Count(string(commands), "fport rm tcp:18899 tcp:28999") != 1 {
+		t.Fatal("unexpected carrier mutation or guest boot dependency", string(commands), err)
+	}
+}
+
+func TestSimulatorProxyRouteRejectsReplacedOrUnconfirmedRuntime(t *testing.T) {
+	for _, which := range []string{"process birth", "host boot", "hardware", "inventory missing", "invalid recorded runtime", "physical kind"} {
+		t.Run(which, func(t *testing.T) {
+			f, log, route := simulatorProxyRoute(t)
+			if _, err := f.p.OpenProxyRoute(context.Background(), route); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(log, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			switch which {
+			case "process birth":
+				f.process.Seconds++
+				f.processes[f.process.PID] = f.process
+			case "host boot":
+				f.host = "00000000-0000-4000-8000-000000000001"
+			case "hardware":
+				f.hardware = strings.Repeat("B", 64)
+			case "inventory missing":
+				f.failTool = f.p.socketTool
+			case "invalid recorded runtime":
+				route.Metadata["runtime"] = "{}"
+			case "physical kind":
+				route.RuntimeKind = "physical"
+			}
+			if proof, err := f.p.CloseProxyRoute(context.Background(), route); err == nil || proof != "" {
+				t.Fatal("unconfirmed carrier was changed or claimed closed", proof, err)
+			}
+			if proof, err := f.p.ConfirmProxyRouteAbsent(context.Background(), route); err == nil || proof != "" {
+				t.Fatal("unconfirmed carrier established absence", proof, err)
+			}
+			commands, err := os.ReadFile(log)
+			if err != nil || strings.Contains(string(commands), "fport rm") || strings.Contains(string(commands), "rport") {
+				t.Fatal("changed runtime dispatched a mutation", string(commands), err)
+			}
+		})
+	}
+}

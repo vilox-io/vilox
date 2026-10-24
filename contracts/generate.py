@@ -88,9 +88,22 @@ for n,d in defs.items():
     kt.append(')');sw.append('}');ets.append('}')
 ts.append('export const INPUT_OPERATIONS = ' + json.dumps(list(schema['x-input-operations']), separators=(',',':')) + ' as const;')
 g.append('var InputRequiresObservation = map[string]bool{'+','.join(json.dumps(k)+':'+str(v['x-requires-observation']).lower() for k,v in schema['x-input-operations'].items())+'}')
-methodmeta={k:{x:v[x] for x in ['scope','mutates','human']} for k,v in schema['x-methods'].items()}
-g += ['type MethodInfo struct { Scope string; Mutates bool; Human bool }','var Methods = map[string]MethodInfo{']
-for k,v in methodmeta.items():g.append(f'{json.dumps(k)}: {{{json.dumps(v["scope"])}, {str(v["mutates"]).lower()}, {str(v["human"]).lower()}}},')
+methodmeta={k:{x:v[x] for x in ['scope','mutates','human','workspace','cli','mcp','mcpPolicy','description']} for k,v in schema['x-methods'].items()}
+for field in ['cli','mcp']:
+    values=[v[field] for v in methodmeta.values() if v[field]]
+    if len(values)!=len(set(values)):sys.exit('Duplicate public operation '+field)
+if any(v['workspace'] not in ['required','optional'] or v['mcp'] and not re.fullmatch(r'vilox_[a-z0-9_]+',v['mcp']) for v in methodmeta.values()):
+    sys.exit('Invalid public operation metadata')
+policy_scopes={'view':{'view'}, 'device':{'device.manage','control.manual'}, 'network':{'network.manual'}, 'run':{'run'}, 'freeze':{'run'}}
+for method,info in methodmeta.items():
+    if bool(info['mcp']) != bool(info['mcpPolicy']) or info['mcp'] and (info['scope'] not in policy_scopes.get(info['mcpPolicy'],set()) or info['human'] and info['mcpPolicy']!='freeze'):
+        sys.exit('Invalid MCP policy metadata: '+method)
+operation_lines = ['# Generated Vilox operation catalog', '', 'Source: `contracts/schema.json`. MCP names identify canonical tools; the declared project policy and delegated scope determine exposure. Empty entries are internal, require interactive approval, or are served by a local lifecycle command.', '', '| Engine method | CLI | MCP | MCP policy | Workspace | Scope |', '|---|---|---|---|---|---|']
+for method, info in sorted(methodmeta.items()):
+    operation_lines.append('| `' + method + '` | ' + ('`vilox ' + info['cli'] + '`' if info['cli'] else '—') + ' | ' + ('`' + info['mcp'] + '`' if info['mcp'] else '—') + ' | ' + (info['mcpPolicy'] or '—') + ' | ' + info['workspace'] + ' | `' + info['scope'] + '` |')
+out['contracts/generated/operations.md'] = ('\n'.join(operation_lines) + '\n').encode()
+g += ['type MethodInfo struct { Scope string; Mutates bool; Human bool; Workspace string; CLI string; MCP string; MCPPolicy string; Description string }','var Methods = map[string]MethodInfo{']
+for k,v in methodmeta.items():g.append(f'{json.dumps(k)}: {{{json.dumps(v["scope"])}, {str(v["mutates"]).lower()}, {str(v["human"]).lower()}, '+', '.join(json.dumps(v[x]) for x in ['workspace','cli','mcp','mcpPolicy','description'])+'},')
 g.append('}')
 gofmt=subprocess.run(['gofmt'],input='\n'.join(g).encode(),stdout=subprocess.PIPE,check=True).stdout
 out['engine/internal/contracts/generated.go']=gofmt

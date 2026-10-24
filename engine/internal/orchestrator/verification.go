@@ -25,7 +25,7 @@ func (e *VerificationError) Unwrap() error { return e.Cause }
 // definition or asks the planner for a draft and (by default) runs that draft.
 // The low-level case.* and run.* methods remain available to Studio, but they
 // are implementation steps rather than a second public authoring contract.
-func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string, goal string, expected map[string]any, caseID string, definitionHash string, devices []string, budget map[string]any, userPath string, mock map[string]any, sourceRefs []string, knowledgeRoots []string, execute bool, borrowManualNetwork bool, allowFlaky bool, base *contracts.CaseDraftBase, gateway *model.Gateway) (map[string]any, error) {
+func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string, goal string, expected map[string]any, caseID string, definitionHash string, devices []string, budget map[string]any, userPath string, mock map[string]any, sourceRefs []string, knowledgeRoots []string, execute bool, networkSessions map[string]string, allowFlaky bool, base *contracts.CaseDraftBase, gateway *model.Gateway) (map[string]any, error) {
 	if base != nil && (goal == "" || caseID != "" || definitionHash != "" || base.CaseID == "" || base.Revision < 1) {
 		return nil, errors.New("VERIFICATION_BASE_CASE_INVALID")
 	}
@@ -51,20 +51,21 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 	}
 	requestID := store.ID("verification")
 	request := map[string]any{
-		"verificationId": requestID,
-		"workspaceId":    workspace,
-		"goal":           goal,
-		"expected":       expected,
-		"caseId":         caseID,
-		"definitionHash": definitionHash,
-		"deviceIds":      devices,
-		"budget":         budget,
-		"userPath":       userPath,
-		"mock":           mock,
-		"sourceRefs":     sourceRefs,
-		"knowledgeRoots": knowledgeRoots,
-		"execute":        execute,
-		"createdAt":      store.Now(),
+		"verificationId":  requestID,
+		"workspaceId":     workspace,
+		"goal":            goal,
+		"expected":        expected,
+		"caseId":          caseID,
+		"definitionHash":  definitionHash,
+		"deviceIds":       devices,
+		"budget":          budget,
+		"userPath":        userPath,
+		"mock":            mock,
+		"sourceRefs":      sourceRefs,
+		"knowledgeRoots":  knowledgeRoots,
+		"execute":         execute,
+		"networkSessions": networkSessions,
+		"createdAt":       store.Now(),
 	}
 	if base != nil {
 		request["baseCase"] = *base
@@ -133,7 +134,7 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 			}
 			return map[string]any{"verificationId": requestID, "state": "planned", "plan": plan}, nil
 		}
-		run, err := o.startRun(ctx, workspace, definitionHash, devices, "regression", allowFlaky, borrowManualNetwork, &runAdmission{request: request})
+		run, err := o.startRun(ctx, workspace, definitionHash, devices, "regression", allowFlaky, networkSessions, &runAdmission{request: request})
 		if err != nil {
 			return fail(err)
 		}
@@ -187,7 +188,7 @@ func (o *Orchestrator) SubmitVerification(ctx context.Context, workspace string,
 	if err != nil {
 		return fail(err)
 	}
-	run, err := o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", allowFlaky, borrowManualNetwork, &runAdmission{request: request, draft: &collected})
+	run, err := o.startRun(ctx, workspace, collected.definition.DefinitionHash, devices, "draft", allowFlaky, networkSessions, &runAdmission{request: request, draft: &collected})
 	if err != nil {
 		return fail(err)
 	}
@@ -245,24 +246,12 @@ func (o *Orchestrator) VerificationStatus(ctx context.Context, workspace, verifi
 	if request["workspaceId"] != workspace {
 		return nil, errors.New("FORBIDDEN")
 	}
-	protected, err := o.protectedValue(ctx, workspace, request)
-	if err != nil {
-		return nil, err
-	}
-	request, ok := protected.(map[string]any)
-	if !ok {
-		return nil, errors.New("VERIFICATION_REQUEST_CORRUPT")
-	}
 	if runID, _ := request["runId"].(string); runID != "" {
 		run, err := o.Status(ctx, workspace, runID)
 		if err != nil {
 			return nil, err
 		}
-		protectedRun, err := o.protectedValue(ctx, workspace, run)
-		if err != nil {
-			return nil, err
-		}
-		request["run"] = protectedRun
+		request["run"] = run
 		request["state"] = run.Lifecycle
 	}
 	return request, nil

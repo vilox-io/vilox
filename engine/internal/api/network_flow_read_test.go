@@ -13,10 +13,10 @@ import (
 	"dev.vilox/engine/internal/netplane"
 )
 
-func TestNetworkOriginalMetadataRequiresRawScopeAndOrdinaryViewsUseCurrentPrivacy(t *testing.T) {
+func TestNetworkViewsAndFlowReadPreserveOriginalMetadata(t *testing.T) {
 	s, view := testAPI(t)
 	ctx := context.Background()
-	workspace := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Privacy: map[string]any{}}
+	workspace := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Evidence: map[string]any{}}
 	if err := s.Store.Put(ctx, "workspace", "w", "w", workspace); err != nil {
 		t.Fatal(err)
 	}
@@ -30,20 +30,12 @@ func TestNetworkOriginalMetadataRequiresRawScopeAndOrdinaryViewsUseCurrentPrivac
 		t.Fatal(err)
 	}
 	var err error
-	s.Evidence, err = evidence.New(s.Store, s.Privacy)
+	s.Evidence, err = evidence.New(s.Store)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Net = netplane.New(s.Store, s.Evidence, s.Privacy)
+	s.Net = netplane.New(s.Store, s.Evidence)
 	status, reply := request(t, s, view, "network.flowRead", "w", client.RequestID(), map[string]any{"flowId": flow.FlowID})
-	if status != 403 || reply.Error.Code == "" {
-		t.Fatal("view auto-upgraded to raw", status, reply.Error)
-	}
-	reader, err := s.Auth.Client(ctx, "metadata-reader", "desktop", []string{"view", "evidence.raw"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	status, reply = request(t, s, reader, "network.flowRead", "w", client.RequestID(), map[string]any{"flowId": flow.FlowID})
 	if status != 200 || reply.Error.Code != "" {
 		t.Fatal(status, reply.Error)
 	}
@@ -56,23 +48,13 @@ func TestNetworkOriginalMetadataRequiresRawScopeAndOrdinaryViewsUseCurrentPrivac
 	if err != nil || !strings.Contains(string(data), secret) {
 		t.Fatal("raw bytes changed", err)
 	}
-	// Adding a secret after capture affects current ordinary views, never the
-	// saved metadata or exact raw-scope read.
-	if err = s.Privacy.Keys.Set("secret/metadata", []byte(secret)); err != nil {
-		t.Fatal(err)
-	}
-	// Register in the production privacy source via the workspace declaration.
-	workspace.Policy["secretRefs"] = []string{"keychain:vilox/metadata"}
-	if err = s.Store.Put(ctx, "workspace", "w", "w", workspace); err != nil {
-		t.Fatal(err)
-	}
 	status, reply = request(t, s, view, "network.flows", "w", client.RequestID(), map[string]any{"sessionId": session.SessionID})
 	if status != 200 || reply.Error.Code != "" {
 		t.Fatal(status, reply.Error)
 	}
 	encoded, _ = json.Marshal(reply.Result)
-	if strings.Contains(string(encoded), secret) {
-		t.Fatal("ordinary summary leaked current-policy secret", string(encoded))
+	if !strings.Contains(string(encoded), secret) {
+		t.Fatal("ordinary summary lost original data", string(encoded))
 	}
 	chunk := contracts.NetworkStreamChunk{ChunkID: "metadata-chunk", FlowID: flow.FlowID, SessionID: flow.SessionID, BindingID: flow.BindingID, DeviceID: flow.DeviceID, EvidenceID: "ev-metadata-chunk", Kind: "body", Direction: "response", Sequence: "1", Offset: "0", Size: "1", Hash: strings.Repeat("a", 64), At: flow.At}
 	if err = s.Store.Put(ctx, "network_stream_chunk", chunk.ChunkID, "w", chunk); err != nil {
@@ -84,14 +66,14 @@ func TestNetworkOriginalMetadataRequiresRawScopeAndOrdinaryViewsUseCurrentPrivac
 	}
 	encoded, _ = json.Marshal(reply.Result)
 	if strings.Contains(string(encoded), secret) || !strings.Contains(string(encoded), chunk.EvidenceID) {
-		t.Fatal("stream metadata leaked current secret or changed controls", string(encoded))
+		t.Fatal("stream chunk metadata changed or included unrelated flow data", string(encoded))
 	}
-	mcp, err := s.Auth.Client(ctx, "metadata-mcp", "mcp", []string{"view", "evidence.raw"})
+	mcp, err := s.Auth.Client(ctx, "metadata-mcp", "mcp", []string{"view"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	status, reply = request(t, s, mcp, "network.flowRead", "w", client.RequestID(), map[string]any{"flowId": flow.FlowID})
-	if status != 403 || reply.Error.Code != "MCP_ACTION_POLICY_DENIED" {
-		t.Fatal("MCP view auto-upgraded", status, reply.Error)
+	if status != 200 || reply.Error.Code != "" {
+		t.Fatal("MCP view could not read original metadata", status, reply.Error)
 	}
 }

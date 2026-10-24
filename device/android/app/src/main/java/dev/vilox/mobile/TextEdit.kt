@@ -7,11 +7,11 @@ internal object TextEdit {
     fun exposedValue(text: String?, editable: Boolean, showingHint: Boolean): String =
         if (editable && showingHint) "" else text.orEmpty()
 
-    fun value(replace: Boolean, original: String, text: String, sensitive: Boolean): String =
+    fun value(replace: Boolean, original: String, text: String, protectedInput: Boolean): String =
         if (replace) text else {
             // Password accessibility text can be bullets, empty or plaintext depending on
             // the App. It cannot establish the original value for an atomic append.
-            require(!sensitive) { "sensitive field append unsupported; use replace" }
+            require(!protectedInput) { "protected field append unsupported; use replace" }
             original + text
         }
 }

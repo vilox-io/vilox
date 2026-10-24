@@ -64,14 +64,14 @@ test('visual target read is historical and deeply immutable; delayed actions sen
   } finally { await f.close(); }
 });
 
-test('author secret stays opaque and type is one Engine composite input', async () => {
+test('author input remains original and type is one Engine composite input', async () => {
   const f = await fixture(call => ({ result: call.operation === 'agent.locate' ? target() : settled(call.params) }));
   try {
     const visual = await f.agent.locate('the search field', { precision: 'direct' });
-    await visual.type(Object.freeze({ $secret: 'keychain:vilox/password' }));
+    await visual.type('original-password');
     const action = f.calls[1];
     assert.equal(action.operation, 'agent.targetInput'); assert.equal(action.params.operation, 'type');
-    assert.deepEqual(action.params.text, { $secret: 'keychain:vilox/password' });
+    assert.equal(action.params.text, 'original-password');
     assert.equal(action.params.replace, false); assert.equal(f.calls.length, 2);
   } finally { await f.close(); }
 });

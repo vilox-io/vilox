@@ -11,12 +11,12 @@ import (
 )
 
 type limits struct {
-	Quota                 int64
-	RawDays, RedactedDays int
+	Quota int64
+	Days  int
 }
 
 func (s *Store) limits(ctx context.Context, workspace string) (limits, error) {
-	l := limits{Quota: 20 << 30, RawDays: 7, RedactedDays: 90}
+	l := limits{Quota: 20 << 30, Days: 7}
 	var w contracts.Workspace
 	if _, e := s.DB.Get(ctx, "workspace", workspace, &w); e != nil {
 		if errors.Is(e, store.ErrNotFound) {
@@ -24,22 +24,21 @@ func (s *Store) limits(ctx context.Context, workspace string) (limits, error) {
 		}
 		return l, e
 	}
-	if value, ok := w.Privacy["maxBytes"].(string); ok {
+	if value, ok := w.Evidence["maxBytes"].(string); ok {
 		n, e := strconv.ParseInt(value, 10, 64)
 		if e != nil || n < 1<<20 {
 			return l, errors.New("INVALID_EVIDENCE_QUOTA")
 		}
 		l.Quota = n
 	}
-	for key, target := range map[string]*int{"rawRetentionDays": &l.RawDays, "redactedRetentionDays": &l.RedactedDays} {
-		if declared, exists := w.Privacy[key]; exists {
-			value, ok := contracts.JSONInteger(declared)
-			if !ok || value < 1 || value > 3650 {
-				return l, errors.New("INVALID_EVIDENCE_RETENTION")
-			}
-			*target = int(value)
+	if declared, exists := w.Evidence["retentionDays"]; exists {
+		value, ok := contracts.JSONInteger(declared)
+		if !ok || value < 1 || value > 3650 {
+			return l, errors.New("INVALID_EVIDENCE_RETENTION")
 		}
+		l.Days = int(value)
 	}
+
 	return l, nil
 }
 
@@ -133,6 +132,16 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 			findRefs(attempt, protected)
 		}
 	}
+	// All captures belong to their existing hold, including read-only waits
+	// and the final result-to-attempt handoff. No per-operation retention owner
+	// or separate lease is needed.
+	observationRefs, err := s.DB.LiveObservationEvidenceRefs(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range observationRefs {
+		protected[id] = true
+	}
 	for _, kind := range []string{"baseline", "view_lease"} {
 		rows, e := s.DB.List(ctx, kind, workspace)
 		if e != nil {
@@ -157,7 +166,7 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 		}
 	}
 	// A manual traffic snapshot keeps its referenced evidence reachable after
-	// the live session advances to another binding. Raw retention still applies.
+	// the live session advances to another binding. Retention still applies.
 	snapshots, err := s.DB.List(ctx, "manual_network_snapshot", workspace)
 	if err != nil {
 		return nil, err
@@ -193,14 +202,12 @@ func (s *Store) protected(ctx context.Context, workspace string, now time.Time) 
 			if item.WorkspaceID != workspace {
 				return nil, errors.New("NETWORK_SNAPSHOT_EVIDENCE_SCOPE_MISMATCH")
 			}
-			if item.Sensitive {
-				expired, err := time.Parse(time.RFC3339Nano, item.ExpiresAt)
-				if err != nil {
-					return nil, err
-				}
-				if !expired.After(now) {
-					continue
-				}
+			expires, err := time.Parse(time.RFC3339Nano, item.ExpiresAt)
+			if err != nil {
+				return nil, err
+			}
+			if !expires.After(now) {
+				continue
 			}
 			protected[id] = true
 		}

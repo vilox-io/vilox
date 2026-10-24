@@ -113,7 +113,7 @@ func TestAcceptedBaselineRequiresExplicitFreezeAndPreservesUnacceptedChain(t *te
 		t.Fatal(initial)
 	}
 	// The successful protocol-fixture draft run is not acceptance of its oracle.
-	run, err := o.TryDraft(ctx, "w", r2["caseId"].(string), 2, []string{"android"})
+	run, err := o.TryDraft(ctx, "w", r2["caseId"].(string), 2, []string{"android"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestAcceptedBaselineFreezeDuringPlanningUsesFinalLockedSave(t *testing.T) {
 		releaseOnce.Do(func() { close(release) })
 		server.Close()
 	})
-	gateway := model.New(o.Store, o.Privacy, o.Evidence)
+	gateway := model.New(o.Store, o.Evidence)
 	if _, err := gateway.Configure(ctx, "w", map[string]any{"role": "planner", "provider": "local", "endpoint": server.URL, "model": "accepted-baseline-fixture", "budget": map[string]any{"maxSteps": 2, "maxTokens": 200000, "maxWallMs": 10000, "maxOutputTokens": 4096}}); err != nil {
 		t.Fatal(err)
 	}

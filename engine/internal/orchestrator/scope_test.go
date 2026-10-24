@@ -7,6 +7,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/netplane"
 	"dev.vilox/engine/internal/providers"
+	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/testsupport/device"
 	"encoding/json"
 	"sync/atomic"
@@ -41,6 +42,17 @@ func (p *scopedObservationProvider) Observe(ctx context.Context, d contracts.Dev
 	return observation, err
 }
 
+func (p *scopedObservationProvider) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+	candidate, err := p.Provider.ObserveCandidate(ctx, d)
+	if err != nil {
+		return candidate, err
+	}
+	p.reads.Add(1)
+	candidate.TreeStructure = p.structure
+	candidate.Tree = scopedObservationTree()
+	return candidate, nil
+}
+
 func scopedObservationTree() []contracts.UINode {
 	visible := true
 	return []contracts.UINode{
@@ -56,8 +68,8 @@ func (p *scopedObservationProvider) Input(ctx context.Context, d contracts.Devic
 
 func scopedAttempt(t *testing.T, structure string) (*Orchestrator, *scopedObservationProvider, contracts.Attempt) {
 	t.Helper()
-	o, _, workspace := boundaryOrchestrator(t)
-	o.Net = netplane.New(o.Store, o.Evidence, o.Privacy)
+	o, workspace := boundaryOrchestrator(t)
+	o.Net = netplane.New(o.Store, o.Evidence)
 	t.Cleanup(func() { o.Net.Close() })
 	provider, err := testdevice.New(t.TempDir())
 	if err != nil {
@@ -65,7 +77,7 @@ func scopedAttempt(t *testing.T, structure string) (*Orchestrator, *scopedObserv
 	}
 	t.Cleanup(func() { provider.Close() })
 	p := &scopedObservationProvider{Provider: provider, structure: structure}
-	o.Authority = authority.New(o.Store, o.Evidence, o.Privacy, []providers.Provider{p})
+	o.Authority = authority.New(o.Store, o.Evidence, []providers.Provider{p})
 	ctx := context.Background()
 	if _, err := o.Authority.List(ctx, true); err != nil {
 		t.Fatal(err)
@@ -116,7 +128,7 @@ func TestFlatScopedOperationsCannotBecomeAbsenceOrPass(t *testing.T) {
 					t.Fatal("unknown ancestry became a UI verdict", check)
 				}
 				for _, ref := range check.EvidenceRefs {
-					if _, _, err := evidenceRead(t, o.Evidence, context.Background(), ref, "w", "viewer", false); err != nil {
+					if _, _, err := evidenceRead(t, o.Evidence, context.Background(), ref, "w"); err != nil {
 						t.Fatal("unsupported scope lost its real observation evidence", err)
 					}
 				}
@@ -178,11 +190,11 @@ func TestResolveCapturedSelectorDoesNotTreatUnknownAsEmpty(t *testing.T) {
 	if nodes, err := resolveCapturedSelector(observation, map[string]any{"id": "outside"}); err != nil || len(nodes) != 1 || nodes[0].NodeID != "actual" {
 		t.Fatal(nodes, err)
 	}
-	if nodes, err := resolveCapturedSelector(observation, map[string]any{"role": "button"}); err != authority.ErrSelectorFactsUnavailable || nodes != nil {
+	if nodes, err := resolveCapturedSelector(observation, map[string]any{"role": "button"}); err != uiselect.ErrFactsUnavailable || nodes != nil {
 		t.Fatal("unknown native fact became an empty set", nodes, err)
 	}
 	observation.TreeComplete = nil
-	if nodes, err := resolveCapturedSelector(observation, map[string]any{"id": "outside"}); err != authority.ErrSelectorFactsUnavailable || nodes != nil {
+	if nodes, err := resolveCapturedSelector(observation, map[string]any{"id": "outside"}); err != uiselect.ErrFactsUnavailable || nodes != nil {
 		t.Fatal("partial enumeration became a complete set", nodes, err)
 	}
 }

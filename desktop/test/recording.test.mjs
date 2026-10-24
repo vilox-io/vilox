@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { recordStep, recordingTap } from "../src/recording.ts";
 import { captureNativeSelection, rebindNativeSelection, selectedNativeNode } from "../src/native-selection.ts";
 
-const node = (nodeId, id, text, extra = {}) => ({ nodeId, id, text, sensitive: false, enabled: true, visible: true, clickable: true, bounds: [0, 0, 100, 100], ...extra });
+const node = (nodeId, id, text, extra = {}) => ({ nodeId, id, text, enabled: true, visible: true, clickable: true, bounds: [0, 0, 100, 100], ...extra });
 
 test("recording canvas selects a control before dispatch through XCTest's overlapping layout wrappers", () => {
   const counter = node("8:20", "vilox-counter", "Tap count: 0", { role: "button", bounds: [425, 1343, 781, 1446] });
@@ -26,7 +26,7 @@ test("recording control selection rejects ambiguous, nonportable or unrecognized
     [{ ...target, id: "" }], [{ ...target, role: "generic" }], [{ ...target, role: undefined }],
     [{ ...target, role: "slider" }], [{ ...target, role: "cell" }],
     [{ ...target, unavailableFields: ["role"] }], [{ ...target, unavailableFields: ["id"] }],
-    [target, node("unknown", "[masked]", "", { role: "generic", unavailableFields: ["id"] })],
+    [target, node("unknown", "unavailable-value", "", { role: "generic", unavailableFields: ["id"] })],
     [{ ...target, visible: false }], [{ ...target, enabled: false }], [{ ...target, clickable: false }]])
     assert.equal(recordingTap(tree, 30, 30), null);
   for (const [x, y] of [[100, 30], [30, 100], [-1, 30], [NaN, 30], [30, Infinity]])
@@ -113,10 +113,9 @@ test("a deepest coordinate target without a unique portable selector stops recor
   const counter = node("counter", "vilox-counter", "Tap count: 0");
   assert.equal(recordStep("tap", { x: 30, y: 30 }, [parent(counter),
     node("duplicate", "vilox-counter", "Tap count: 0", { bounds: [200, 200, 300, 300] })]), null);
-  const sensitive = node("sensitive", "", "private-value", { sensitive: true });
-  assert.equal(recordStep("tap", { x: 30, y: 30 }, [parent(sensitive)]), null);
-  assert.equal(recordStep("type", { x: 30, y: 30, text: "private-input" }, [parent({ ...sensitive, id: "field" })]), null);
-  assert.equal(recordStep("type", { x: 30, y: 30, text: "private-input" }, [parent({ ...sensitive, sensitive: undefined, id: "field" })]), null);
+  const input = node("input", "field", "original-value");
+  assert.deepEqual(recordStep("type", { x: 30, y: 30, text: "password=unaltered" }, [parent(input)]),
+    { type: { selector: { id: "field" }, value: "password=unaltered", replace: false } });
   assert.deepEqual(recordStep("type", { x: 30, y: 30, text: "safe-input", replace: true }, [parent(node("field", "field", ""))]),
     { type: { selector: { id: "field" }, value: "safe-input", replace: true } });
 });
@@ -137,14 +136,14 @@ test("coordinate recording keeps half-open boundaries and rejects missing, nonfi
     assert.equal(recordStep("tap", { selector, x: 30, y: 30 }, [target]), null, "invalid selectors must not fall back to coordinates");
 });
 
-test("recorded typing explicitly retains append and fill without serializing protected values", () => {
+test("recorded typing explicitly retains original values, append and fill", () => {
   const field = node("capture-field", "username", "");
   const params = { selector: { nodeId: field.nodeId }, text: "a" };
   assert.deepEqual(recordStep("type", params, [field]), { type: { selector: { id: "username" }, value: "a", replace: false } });
   assert.deepEqual(recordStep("type", { ...params, text: "", replace: true }, [field]), { type: { selector: { id: "username" }, value: "", replace: true } });
   assert.equal(recordStep("type", { ...params, replace: "false" }, [field]), null);
-  assert.equal(recordStep("type", params, [{ ...field, sensitive: true }]), null);
-  assert.equal(recordStep("tap", params, [{ ...field, id: "", sensitive: true, text: "secret" }]), null);
+  assert.deepEqual(recordStep("type", { ...params, text: "Token=original" }, [field]), { type: { selector: { id: "username" }, value: "Token=original", replace: false } });
+  assert.deepEqual(recordStep("tap", params, [{ ...field, id: "", text: "original" }]), { tap: { text: "original" } });
 });
 
 test("continuous recorded typing uses each current capture while preserving every append and replacement", () => {

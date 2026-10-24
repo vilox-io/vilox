@@ -7,8 +7,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/proxyroute"
 	"dev.vilox/engine/internal/store"
 	"encoding/base64"
@@ -34,15 +34,14 @@ func setupNet(t *testing.T) *Netplane {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { s.Close() })
-	if err := s.Put(context.Background(), "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Privacy: map[string]any{}}); err != nil {
+	if err := s.Put(context.Background(), "workspace", "w", "w", contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Evidence: map[string]any{}}); err != nil {
 		t.Fatal(err)
 	}
-	p := privacy.New(privacy.NewMemoryKeys())
-	ev, e := evidence.New(s, p)
+	ev, e := evidence.New(s)
 	if e != nil {
 		t.Fatal(e)
 	}
-	n := New(s, ev, p)
+	n := New(s, ev)
 	n.Routes = proxyroute.New(n.DB, map[string]proxyroute.Adapter{"ios": &directRouteProbe{}}, "test-studio", n.ClaimProxyRoute, n.VerifyProxyListener)
 	n.drain = 50 * time.Millisecond
 	t.Cleanup(func() { n.Close() })
@@ -99,11 +98,11 @@ func TestConnectionPinnedAndSwitchSealsOld(t *testing.T) {
 	if got := readResponse(t, reader); got != "old" {
 		t.Fatal(got)
 	}
-	admitted, e := n.Borrow(context.Background(), "w", "device", "run", true)
+	admitted, e := n.Borrow(context.Background(), "w", s.SessionID, "device", "run")
 	if e != nil {
 		t.Fatal(e)
 	}
-	binding, e := n.ActivateRun(context.Background(), "w", "device", "run", admitted, "v2", endpointTestClient(), []Rule{{ID: "new", Path: "/home", Action: "mock", Status: 200, Body: "new"}})
+	binding, e := n.ActivateRun(context.Background(), "w", "device", "run", admitted, "v2", endpointTestClient(), "", []Rule{{ID: "new", Path: "/home", Action: "mock", Status: 200, Body: "new"}})
 	if e != nil || !binding.Ready {
 		t.Fatal(binding, e)
 	}
@@ -136,10 +135,10 @@ func TestConnectionPinnedAndSwitchSealsOld(t *testing.T) {
 func TestManualBorrowAndLatestRevisionCAS(t *testing.T) {
 	n := setupNet(t)
 	s := openMock(t, n, "old")
-	if _, e := n.Borrow(context.Background(), "w", "device", "run", false); e == nil {
+	if _, e := n.Borrow(context.Background(), "w", "", "device", "run"); e == nil {
 		t.Fatal("silent manual borrow")
 	}
-	id, e := n.Borrow(context.Background(), "w", "device", "run", true)
+	id, e := n.Borrow(context.Background(), "w", s.SessionID, "device", "run")
 	if e != nil || id != s.SessionID {
 		t.Fatal(e)
 	}
@@ -239,8 +238,8 @@ func TestHTTPSMITMAndH2(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(origin.Certificate())
 	n.mu.Lock()
-	n.listeners["device"].current.Transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
-	ca := n.listeners["device"].CA
+	n.listeners[s.SessionID].current.Transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	ca := n.listeners[s.SessionID].CA
 	n.mu.Unlock()
 	clientRoots := x509.NewCertPool()
 	clientRoots.AppendCertsFromPEM(ca.PEM)
@@ -258,11 +257,11 @@ func TestHTTPSMITMAndH2(t *testing.T) {
 		t.Fatal(string(body), response.Proto, response.Header, e)
 	}
 	prepareTestRoute(t, n, s)
-	admitted, e := n.Borrow(context.Background(), "w", "device", "run", true)
+	admitted, e := n.Borrow(context.Background(), "w", s.SessionID, "device", "run")
 	if e != nil {
 		t.Fatal(e)
 	}
-	next, e := n.ActivateRun(context.Background(), "w", "device", "run", admitted, "v2", endpointTestClient(), []Rule{{ID: "override", Action: "mock", Status: 200, Body: "next"}})
+	next, e := n.ActivateRun(context.Background(), "w", "device", "run", admitted, "v2", endpointTestClient(), "", []Rule{{ID: "override", Action: "mock", Status: 200, Body: "next"}})
 	if e != nil || !next.Ready {
 		t.Fatal(next, e)
 	}
@@ -337,7 +336,7 @@ func TestUnaryCompressionAndBoundedCapture(t *testing.T) {
 	c := newCapture(strings.NewReader(body), nMemoryForTest(), "w")
 	defer c.prefix.close()
 	io.Copy(io.Discard, c)
-	if c.total != int64(len(body)) || c.prefix.Len() != maxCapturedBody || !c.truncated || c.digest() != privacy.Hash([]byte(body)) {
+	if c.total != int64(len(body)) || c.prefix.Len() != maxCapturedBody || !c.truncated || c.digest() != digest.Hash([]byte(body)) {
 		t.Fatal("capture did not hash full body")
 	}
 }
@@ -362,11 +361,11 @@ func workspaceRevision(t *testing.T, n *Netplane) int64 {
 }
 func applyRules(t *testing.T, n *Netplane, ctx context.Context, workspace string, sessions []string, expected map[string]string, rules []Rule) (map[string]any, error) {
 	t.Helper()
-	review, err := n.Review(ctx, workspace, "test-actor", rules, nil)
+	review, err := n.SaveRules(ctx, workspace, rules)
 	if err != nil {
 		return nil, err
 	}
-	return n.ApplyReview(ctx, workspace, "test-actor", review.ReviewID, sessions, expected)
+	return n.ApplyRevision(ctx, workspace, review.Revision, sessions, expected)
 }
 
 func sessionFlows(t *testing.T, n *Netplane, session string) ([]contracts.Flow, error) {
@@ -407,7 +406,7 @@ func runAddress(t *testing.T, n *Netplane, b contracts.Binding) string {
 	t.Helper()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	l := n.listeners[b.DeviceID]
+	l := n.listeners[b.SessionID]
 	if l == nil {
 		t.Fatal("missing parent listener")
 	}

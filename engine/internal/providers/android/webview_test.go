@@ -2,6 +2,7 @@ package android
 
 import (
 	"context"
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/webview"
 	"encoding/json"
@@ -29,6 +30,7 @@ func TestAndroidWebViewOwnerProofRetainsListenerWhenAcceptedConnectionsAppear(t 
 	}
 	tool := androidFakeTool(t, "[ \"$1\" = '-t' ] && [ \"$2\" = '42' ] && [ \"$3\" = 'shell' ] || exit 11\n"+
 		"case \"$4\" in\n"+
+		" *\"'getprop' 'ro.kernel.qemu'\"*) printf '0\\n';;\n"+
 		" *\"'getprop' 'ro.serialno'\"*) printf '"+testSerial+"\\n';;\n"+
 		" *\"'cat' '/proc/sys/kernel/random/boot_id'\"*) printf '"+testBoot+"\\n';;\n"+
 		" *\"'ps' '-A' '-o' 'PID,UID,NAME'\"*) printf 'PID UID NAME\\n10 1001 dev.vilox.demo\\n';;\n"+
@@ -42,12 +44,12 @@ func TestAndroidWebViewOwnerProofRetainsListenerWhenAcceptedConnectionsAppear(t 
 	d := lifecycleDevice()
 	d.ControllerBinding, d.ProviderInstance, d.JournalInstanceID, d.Epoch = "controller", "native", "journal", "1"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/observe" {
+		if r.URL.Path != "/v1/app-context" {
 			t.Error("unexpected native operation", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(providers.RawObservation{AppContext: "dev.vilox.demo", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, TreeStructure: "hierarchical"})
+		_ = json.NewEncoder(w).Encode(contracts.NativeAppContext{DeviceID: d.DeviceID, ControllerBinding: d.ControllerBinding, JournalInstanceID: d.JournalInstanceID, AppContext: "dev.vilox.demo", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance})
 	}))
 	defer server.Close()
 	agent, err := providers.NewAgent(server.URL)
@@ -59,7 +61,7 @@ func TestAndroidWebViewOwnerProofRetainsListenerWhenAcceptedConnectionsAppear(t 
 		t.Fatal(err)
 	}
 	adapter := &androidWebViewAdapter{provider: p}
-	transport := &lifecycleTransport{provider: p, id: "42", serial: testSerial, boot: testBoot}
+	transport := &lifecycleTransport{provider: p, id: "42", identity: "android:" + testSerial, boot: testBoot}
 	socket := webview.UnixSocket{Name: "webview_devtools_remote_10", PID: "10", Inode: "900"}
 	before, err := adapter.process(ctx, d, transport, "dev.vilox.demo", socket)
 	if err != nil || before.ProcessID != "10" || before.ProcessStart != "9999" || before.Proof == "" {
@@ -84,8 +86,8 @@ func TestAndroidWebViewOwnerProofRetainsListenerWhenAcceptedConnectionsAppear(t 
 
 // Real HTTP transport plus an isolated official-command boundary fixture. No
 // connected device, native input, browser debugger or forwarding rule is used.
-func TestAndroidWebViewObserveFailureRetainsCauseWithoutClaimingOwnerChanged(t *testing.T) {
-	for _, mode := range []string{"observe-error", "invalid-observe-error", "wrong-app", "wrong-epoch", "wrong-provider"} {
+func TestAndroidWebViewContextFailureCannotPublishAnOwnerOrReadAScreenshot(t *testing.T) {
+	for _, mode := range []string{"context-error", "invalid-context-error", "wrong-app", "wrong-epoch", "wrong-provider"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()
 			tool, commands, effects := lifecycleTool(t, "healthy")
@@ -93,33 +95,33 @@ func TestAndroidWebViewObserveFailureRetainsCauseWithoutClaimingOwnerChanged(t *
 			p := New(tool, registry)
 			d := lifecycleDevice()
 			d.ControllerBinding, d.ProviderInstance, d.JournalInstanceID, d.Epoch = "controller", "native", "journal", "1"
-			observation := providers.RawObservation{AppContext: "dev.vilox.demo", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance}
+			current := contracts.NativeAppContext{DeviceID: d.DeviceID, ControllerBinding: d.ControllerBinding, JournalInstanceID: d.JournalInstanceID, AppContext: "dev.vilox.demo", Epoch: d.Epoch, ProviderInstance: d.ProviderInstance}
 			switch mode {
 			case "wrong-app":
-				observation.AppContext = "other.app"
+				current.AppContext = "other.app"
 			case "wrong-epoch":
-				observation.Epoch = "2"
+				current.Epoch = "2"
 			case "wrong-provider":
-				observation.ProviderInstance = "other-native"
+				current.ProviderInstance = "other-native"
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/v1/observe" {
+				if r.URL.Path != "/v1/app-context" {
 					t.Error("unexpected native operation", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
 					return
 				}
-				if mode == "observe-error" {
+				if mode == "context-error" {
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusInternalServerError)
-					_ = json.NewEncoder(w).Encode(map[string]string{"method": "observe", "code": "NATIVE_OBSERVATION_TRANSPORT_FAILED"})
+					_ = json.NewEncoder(w).Encode(map[string]string{"method": "app-context", "code": "NATIVE_OBSERVATION_TRANSPORT_FAILED"})
 					return
 				}
-				if mode == "invalid-observe-error" {
+				if mode == "invalid-context-error" {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					_, _ = w.Write([]byte("private observation detail must not enter public diagnosis"))
 					return
 				}
-				_ = json.NewEncoder(w).Encode(observation)
+				_ = json.NewEncoder(w).Encode(current)
 			}))
 			defer server.Close()
 			agent, err := providers.NewAgent(server.URL)
@@ -130,28 +132,24 @@ func TestAndroidWebViewObserveFailureRetainsCauseWithoutClaimingOwnerChanged(t *
 			if err := registry.Bind(d, agent); err != nil {
 				t.Fatal(err)
 			}
-			transport := &lifecycleTransport{provider: p, id: "42", serial: testSerial, boot: testBoot}
+			transport := &lifecycleTransport{provider: p, id: "42", identity: "android:" + testSerial, boot: testBoot}
 			owner, err := (&androidWebViewAdapter{provider: p}).process(ctx, d, transport, "dev.vilox.demo", webview.UnixSocket{Name: "webview_devtools_remote_10", PID: "10", Inode: "100"})
 			if owner != (webview.Owner{}) || err == nil {
 				t.Fatal("failed native observation published WebView ownership", owner, err)
 			}
-			var observationError *androidWebViewObservationError
-			if mode == "observe-error" || mode == "invalid-observe-error" {
-				code := "NATIVE_OBSERVATION_TRANSPORT_FAILED"
-				if mode == "invalid-observe-error" {
-					code = "NATIVE_OBSERVATION_RESPONSE_INVALID"
+			var contextError *androidWebViewContextError
+			if mode == "wrong-app" {
+				if err.Error() != "ANDROID_WEBVIEW_FOREGROUND_UNCONFIRMED" || errors.As(err, &contextError) {
+					t.Fatal("known foreground mismatch was weakened or misclassified", err)
 				}
-				if err.Error() != "ANDROID_WEBVIEW_OBSERVATION_UNCONFIRMED" || !errors.As(err, &observationError) || providers.NativeReadFailureCode(err) != code {
-					t.Fatal("native read cause lost or exposed as owner change", err)
-				}
-			} else if err.Error() != "ANDROID_WEBVIEW_FOREGROUND_UNCONFIRMED" || errors.As(err, &observationError) {
-				t.Fatal("identity mismatch was weakened or misclassified", err)
+			} else if err.Error() != "ANDROID_WEBVIEW_CONTEXT_UNCONFIRMED" || !errors.As(err, &contextError) || errors.Unwrap(contextError) == nil {
+				t.Fatal("unconfirmed context lost its cause or published ownership", err)
 			}
 			if raw, _ := os.ReadFile(effects); len(raw) != 0 {
 				t.Fatal("failed read dispatched a native effect")
 			}
 			raw, err := os.ReadFile(commands)
-			if err != nil || strings.Count(string(raw), "\n") != 2 || strings.Contains(string(raw), "'ps'") {
+			if err != nil || strings.Count(string(raw), "\n") != 3 || strings.Contains(string(raw), "'ps'") {
 				t.Fatal("unconfirmed observation continued to socket discovery", err)
 			}
 		})

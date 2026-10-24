@@ -26,7 +26,7 @@ type recoveryGenerationProvider struct {
 	attachRelease chan struct{}
 }
 
-func (p *recoveryGenerationProvider) Reattach(ctx context.Context, d contracts.Device, _ map[string]any) (contracts.Device, error) {
+func (p *recoveryGenerationProvider) Reattach(ctx context.Context, d contracts.Device, _ contracts.PreparationRecord) (contracts.Device, error) {
 	p.reattaches.Add(1)
 	if p.attachEntered != nil {
 		close(p.attachEntered)

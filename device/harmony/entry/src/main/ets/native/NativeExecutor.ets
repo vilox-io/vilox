@@ -1,9 +1,10 @@
-import { NativeUiTest, NativeComponent, NativeReadAbandoned } from './NativeUiTest';
+import { NativeReadAbandoned } from './NativeUiTest';
+import { UiTestBackend, NativeComponentHandle, AccessibilityScope } from './UiTestBackend';
 import keyCode from '@ohos.multimodalInput.keyCode';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import util from '@ohos.util';
 import image from '@ohos.multimedia.image';
-import { Capability, NativeCaptureEvidence, NativeCommand, Receipt, UINode } from '../protocol/Generated';
+import { Capability, NativeCandidate, NativeCaptureEvidence, NativeCommand, Receipt, UINode } from '../protocol/Generated';
 import { Journal } from './Journal';
 import { abilityLaunchCommand, abilityLaunchCompletion } from './AbilityLaunch';
 import { awaitAbilityForeground } from './AbilityForeground';
@@ -11,17 +12,17 @@ import { VisualGuardValue, visualGuardBounds } from './VisualGuard';
 import { LayoutCapture, LayoutIdentity, parseNativeLayout, sameLayoutIdentity } from './NativeLayout';
 import { CaptureStage, NativeAPIFailure, NativeObservationFailure, ObservationFailureCode } from './NativeReadError';
 import { TextInputGuard, TextInputStep, TextInputCheck, TextInputReadAPI, TextInputFailureBasis } from './TextInputGuard';
-import { SecretKeyStroke, secretKeyPlan } from './SecretKeyPlan';
+import { ProtectedKeyStroke, protectedKeyPlan } from './ProtectedInputPlan';
 interface Selector { nodeId: string; }
 interface Params { app: string; abilityName?: string; launchType?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; visualGuard?: VisualGuardValue; }
 interface Viewport { physicalSize: Array<number>; logicalSize: Array<number>; orientation: string; transform: Array<number>; }
 interface NodeFrame { sequence: string; app: string; epoch: string; rotation: number; width: number; height: number; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer; }
 interface Capture { treeStructure: string; treeComplete: boolean; tree: Array<UINode>; screenshot: string; appContext: string; viewport: Viewport; captureSeq: string; providerInstance: string; epoch: string; capture: NativeCaptureEvidence; }
 interface PendingCapture { frame: NodeFrame; capture: Capture; }
-interface TextInputState { component: NativeComponent; text: string; bounds: Array<number>; }
+interface TextInputState { component: NativeComponentHandle; text: string; bounds: Array<number>; }
 interface TextInputProgress { completed: boolean; lastCompletedStep: TextInputStep; }
 export class NativeExecutor {
-  private driver: NativeUiTest;
+  private driver: UiTestBackend;
   private seq: number = 0;
   private width: number = 0;
   private height: number = 0;
@@ -30,7 +31,32 @@ export class NativeExecutor {
   private frameBytes: number = 0;
   private journal: Journal;
   private allowed: Array<string>;
-  constructor(journal: Journal, allowed: Array<string>, controllerBinding: string) { this.journal = journal; this.allowed = allowed; this.driver = new NativeUiTest(controllerBinding); }
+  private observedApp?: string;
+  constructor(journal: Journal, allowed: Array<string>, driver: UiTestBackend) {
+    this.journal = journal; this.allowed = allowed; this.driver = driver;
+  }
+  // Foreground identity is a read fact, not an actionable capture. WebView
+  // ownership verification must not repeatedly rebuild trees and PNG frames.
+  async appContext(expectedEpoch: string): Promise<string> {
+    if (this.busy) { throw new Error('native lane busy'); }
+    this.busy = true;
+    try {
+      if (expectedEpoch !== this.journal.epoch) { throw new Error('native epoch changed'); }
+      const app = this.observedApp;
+      if (app === undefined || !this.allowed.includes(app)) { throw new Error('observed App context required'); }
+      // Both constraints are matched against one fresh platform window
+      // inventory. The last published App is only the query subject: a stale
+      // observation cannot become a positive foreground fact by itself.
+      const window = await this.driver.findWindow({ focused: true, bundleName: app });
+      if (expectedEpoch !== this.journal.epoch) { throw new Error('native App context changed'); }
+      return window === null ? 'unknown' : app;
+    } finally {
+      // Lower-version HTTP reads still need the real cleaner barrier; direct
+      // public reads have already awaited their issued SDK call to completion.
+      await this.driver.cleanup(true);
+      this.busy = false;
+    }
+  }
   capabilities(): Record<string, Capability> {
     const result: Record<string, Capability> = {};
     for (const operation of ['tap', 'type', 'key', 'swipe', 'gesture', 'drag', 'pinch', 'background', 'launch']) {
@@ -39,6 +65,80 @@ export class NativeExecutor {
       result[operation] = capability;
     }
     return result;
+  }
+  // Candidate facts guide a later full observation. They grant no input
+  // authority and never enter the retained capture/frame ledger.
+  async candidate(current?: () => void): Promise<NativeCandidate> {
+    if (current) { current(); }
+    if (this.busy) { throw new NativeObservationFailure(ObservationFailureCode.Busy); }
+    this.busy = true;
+    const driver = current === undefined ? this.driver : this.driver.forObservation(current);
+    let stage: CaptureStage = CaptureStage.Window;
+    let failure: NativeObservationFailure | undefined;
+    let candidate: NativeCandidate | undefined;
+    try {
+      const epoch = this.journal.epoch;
+      const window = await driver.findWindow({ focused: true });
+      if (current) { current(); }
+      if (!window) { throw new Error('focused native window unavailable'); }
+      const app = await window.getBundleName();
+      if (current) { current(); }
+      if (typeof app !== 'string' || app.length === 0) { throw new Error('foreground application unavailable'); }
+      stage = CaptureStage.Geometry;
+      const size = await driver.getDisplaySize();
+      if (current) { current(); }
+      const rotation = await driver.getDisplayRotation();
+      if (current) { current(); }
+      if (!Number.isSafeInteger(size.x) || !Number.isSafeInteger(size.y) || size.x < 1 || size.y < 1 ||
+          !Number.isInteger(rotation) || rotation < 0 || rotation > 3) { throw new Error('display geometry unavailable'); }
+      const sequence = String(this.seq + 1);
+      stage = CaptureStage.Layout;
+      const layout = await this.layout(app, sequence, size.x, size.y, driver);
+      if (current) { current(); }
+      stage = CaptureStage.FinalRead;
+      const after = await driver.findWindow({ focused: true });
+      if (current) { current(); }
+      if (!after) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead); }
+      const finalSize = await driver.getDisplaySize();
+      if (current) { current(); }
+      const finalApp = await after.getBundleName();
+      if (current) { current(); }
+      const finalRotation = await driver.getDisplayRotation();
+      if (current) { current(); }
+      if (!Number.isSafeInteger(finalSize.x) || !Number.isSafeInteger(finalSize.y) || finalSize.x < 1 || finalSize.y < 1 ||
+          typeof finalApp !== 'string' || finalApp.length === 0 || !Number.isInteger(finalRotation) || finalRotation < 0 || finalRotation > 3) { throw new Error('display context unavailable'); }
+      if (finalApp !== app || epoch !== this.journal.epoch || rotation !== finalRotation || finalSize.x !== size.x || finalSize.y !== size.y) {
+        throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead);
+      }
+      const viewport: Viewport = { physicalSize: [size.x, size.y], logicalSize: [size.x, size.y], orientation: size.x > size.y ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
+      candidate = { captureSeq: sequence, epoch: epoch, providerInstance: this.journal.providerInstance,
+        appContext: app, viewport: viewport, tree: layout.tree, treeStructure: 'hierarchical', treeComplete: true,
+        source: { journalInstanceId: this.journal.journalInstance, controllerBinding: this.journal.controller } };
+    } catch (error) {
+      if (error instanceof NativeReadAbandoned) { throw error; }
+      failure = error instanceof NativeObservationFailure ? error : new NativeObservationFailure(ObservationFailureCode.CaptureFailed, stage, error);
+      if (failure.diagnostics.length === 0) { failure.recordStage(stage); }
+      throw failure;
+    } finally {
+      try { await this.driver.cleanup(true); }
+      catch (error) {
+        if (failure) { failure.recordStage(CaptureStage.Cleanup, error); throw failure; }
+        else { throw new NativeObservationFailure(ObservationFailureCode.CaptureFailed, CaptureStage.Cleanup, error); }
+      }
+      // A cleaner rejection cannot prove that the shared native lane drained.
+      this.busy = false;
+    }
+    if (current) { current(); }
+    if (candidate === undefined) { throw new NativeObservationFailure(ObservationFailureCode.CaptureFailed, CaptureStage.FinalRead); }
+    try {
+      if (candidate.epoch !== this.journal.epoch) { throw new NativeObservationFailure(ObservationFailureCode.CaptureChanged, CaptureStage.FinalRead); }
+    } catch (error) {
+      if (error instanceof NativeObservationFailure) { throw error; }
+      throw new NativeObservationFailure(ObservationFailureCode.CaptureFailed, CaptureStage.FinalRead, error);
+    }
+    this.seq++;
+    this.observedApp = candidate.appContext;
+    return candidate;
   }
   async observe(current?: () => void): Promise<Capture> {
     if (current) { current(); }
@@ -110,16 +210,17 @@ export class NativeExecutor {
     if (current) { current(); }
     if (pending === undefined) { throw new Error('native capture unavailable'); }
     this.seq++;
+    this.observedApp = pending.frame.app;
     this.width = pending.frame.width; this.height = pending.frame.height;
     this.frames.push(pending.frame);
     this.frameBytes += pending.frame.png.byteLength;
     while (this.frames.length > 8 || this.frameBytes > 64 * 1024 * 1024) { this.frameBytes -= this.frames.shift()!.png.byteLength; }
     return pending.capture;
   }
-  private async layout(app: string, sequence: string, width: number, height: number, driver?: NativeUiTest): Promise<LayoutCapture> {
-    return parseNativeLayout(await (driver === undefined ? this.driver : driver).layout(), app, sequence, width, height);
+  private async layout(app: string, sequence: string, width: number, height: number, driver?: UiTestBackend): Promise<LayoutCapture> {
+    return parseNativeLayout(await (driver === undefined ? this.driver : driver).layout(), app, sequence, width, height, this.driver.accessibilityScope() === AccessibilityScope.AllWindows);
   }
-  private async screenshot(driver?: NativeUiTest): Promise<ArrayBuffer> { return (driver === undefined ? this.driver : driver).screenshot(); }
+  private async screenshot(driver?: UiTestBackend): Promise<ArrayBuffer> { return (driver === undefined ? this.driver : driver).screenshot(); }
   private async guardPixels(png: ArrayBuffer, frame: NodeFrame, bounds: Array<number>): Promise<Uint8Array> {
     const source = image.createImageSource(png);
     let pixels: image.PixelMap | undefined;
@@ -149,7 +250,7 @@ export class NativeExecutor {
     const after = await this.guardPixels(live, frame, bounds);
     if (before.length !== after.length || !before.every((value: number, index: number) => value === after[index])) { throw new Error('visual guard pixels changed'); }
   }
-  private async find(selector: Selector | undefined, command: NativeCommand): Promise<NativeComponent> {
+  private async find(selector: Selector | undefined, command: NativeCommand): Promise<NativeComponentHandle> {
     const source = this.frames.find((frame: NodeFrame) => frame.sequence === command.observation?.captureSeq && frame.app === command.observation?.appContext && frame.epoch === command.epoch);
     if (!source || !selector || !selector.nodeId || Object.keys(selector).length !== 1) { throw new Error('capture-local selector required'); }
     const matches = source.nodes.filter((node: UINode) => node.nodeId === selector.nodeId);
@@ -176,12 +277,16 @@ export class NativeExecutor {
     this.currentTarget(after, identity, expected);
     return target;
   }
+  private accessibilityCount(layout: LayoutCapture, id: string): number {
+    return this.driver.accessibilityScope() === AccessibilityScope.AllWindows ? layout.accessibilityCounts[id] :
+      layout.identities.filter((value: LayoutIdentity) => value.accessibilityId === id).length;
+  }
   private currentTarget(layout: LayoutCapture, identity: LayoutIdentity, expected: UINode): void {
     const indices: Array<number> = [];
     for (let index = 0; index < layout.identities.length; index++) {
       if (sameLayoutIdentity(identity, layout.identities[index])) { indices.push(index); }
     }
-    if (indices.length !== 1) { throw new Error('captured native identity disappeared or became ambiguous'); }
+    if (indices.length !== 1 || this.accessibilityCount(layout, identity.accessibilityId) !== 1) { throw new Error('captured native identity disappeared or became ambiguous'); }
     const actual = layout.nodes[indices[0]];
     // The public node ID is a capture position and can change when siblings
     // appear. Only this comparison copy gets the old position; identity is
@@ -240,13 +345,13 @@ export class NativeExecutor {
     guard.expect(targets.length === 1, TextInputCheck.ComponentUnique);
     const component = targets[0];
     guard.reading(TextInputCheck.Layout, TextInputReadAPI.Layout);
-    const layout = parseNativeLayout(await this.textInputRead(driver.layout(), command.epoch, guard), frame.app, frame.sequence, frame.width, frame.height);
+    const layout = parseNativeLayout(await this.textInputRead(driver.layout(), command.epoch, guard), frame.app, frame.sequence, frame.width, frame.height, driver.accessibilityScope() === AccessibilityScope.AllWindows);
     const indices: Array<number> = [];
     for (let offset = 0; offset < layout.identities.length; offset++) {
       if (sameLayoutIdentity(identity, layout.identities[offset])) { indices.push(offset); }
     }
     guard.expect(indices.length === 1, TextInputCheck.Identity);
-    guard.expect(layout.identities.filter((value: LayoutIdentity) => value.accessibilityId === identity.accessibilityId).length === 1, TextInputCheck.AccessibilityUnique);
+    guard.expect(this.accessibilityCount(layout, identity.accessibilityId) === 1, TextInputCheck.AccessibilityUnique);
     const current = layout.nodes[indices[0]];
     // Only the captured tuple identifies the target. Each stage gets a fresh
     // SDK handle instead of reusing one after a completed UI mutation.
@@ -273,13 +378,13 @@ export class NativeExecutor {
     // lookup and handle reads to reject ID reuse, reparenting or concurrent
     // edits visible across those reads.
     guard.reading(TextInputCheck.BindingLayout, TextInputReadAPI.Layout);
-    const after = parseNativeLayout(await this.textInputRead(driver.layout(), command.epoch, guard), frame.app, frame.sequence, frame.width, frame.height);
+    const after = parseNativeLayout(await this.textInputRead(driver.layout(), command.epoch, guard), frame.app, frame.sequence, frame.width, frame.height, driver.accessibilityScope() === AccessibilityScope.AllWindows);
     const bound: Array<number> = [];
     for (let offset = 0; offset < after.identities.length; offset++) {
       if (sameLayoutIdentity(identity, after.identities[offset])) { bound.push(offset); }
     }
     guard.expect(bound.length === 1, TextInputCheck.BindingIdentity);
-    guard.expect(after.identities.filter((value: LayoutIdentity) => value.accessibilityId === identity.accessibilityId).length === 1, TextInputCheck.BindingAccessibilityUnique);
+    guard.expect(this.accessibilityCount(after, identity.accessibilityId) === 1, TextInputCheck.BindingAccessibilityUnique);
     const verified = after.nodes[bound[0]];
     guard.expect(verified.id === expected.id, TextInputCheck.TreeID);
     guard.expect(verified.class === expected.class, TextInputCheck.TreeType);
@@ -359,13 +464,12 @@ export class NativeExecutor {
     return undefined;
   }
   private async inputText(command: NativeCommand, admitted: Receipt, frame: NodeFrame, started: () => void,
-    secretPlan?: Array<SecretKeyStroke>): Promise<Receipt> {
+    protectedPlan?: Array<ProtectedKeyStroke>): Promise<Receipt> {
     const params = command.params as Params;
     const text = params.text!;
     const progress: TextInputProgress = { completed: false, lastCompletedStep: TextInputStep.None };
     let failure = await this.textInputStep(command, admitted, frame, progress, started, TextInputStep.Focus, false, true, undefined, (state: TextInputState) => state.component.click());
     if (failure) { return failure; }
-    let expected = text;
     if (params.replace) {
       // UiTest Component.clearText/inputText delete once per old UTF-8 byte.
       // Use a constant number of official key actions, with verified focus and
@@ -380,8 +484,8 @@ export class NativeExecutor {
       failure = await this.textInputReadback(command, admitted, frame, progress, TextInputStep.VerifyEmpty, '');
       if (failure) { return failure; }
     }
-    if (secretPlan !== undefined) {
-      if (!params.replace && secretPlan.length > 0) {
+    if (protectedPlan !== undefined) {
+      if (!params.replace && protectedPlan.length > 0) {
         // The ordinary Driver.inputText(addition) path moves to the end too.
         // Keep this key independently fenced rather than inserting at a click's
         // potentially arbitrary cursor position or bypassing the append mode.
@@ -389,8 +493,8 @@ export class NativeExecutor {
           () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_MOVE_END));
         if (failure) { return failure; }
       }
-      for (let index = 0; index < secretPlan.length; index++) {
-        const key = secretPlan[index];
+      for (let index = 0; index < protectedPlan.length; index++) {
+        const key = protectedPlan[index];
         failure = await this.textInputStep(command, admitted, frame, progress, started, TextInputStep.Insert, true, false,
           params.replace && index === 0 ? '' : undefined,
           () => key.shift ? this.driver.triggerCombineKeys(keyCode.KeyCode.KEYCODE_SHIFT_LEFT, key.code) : this.driver.triggerKey(key.code));
@@ -399,19 +503,19 @@ export class NativeExecutor {
     } else if (text.length > 0 || !params.replace) {
       failure = await this.textInputStep(command, admitted, frame, progress, started, TextInputStep.Insert, true, true, params.replace ? '' : undefined,
         (state: TextInputState) => {
-          if (!params.replace) { expected = state.text + text; }
           return this.driver.inputText({ x: Math.round((state.bounds[0] + state.bounds[2]) / 2),
             y: Math.round((state.bounds[1] + state.bounds[3]) / 2) }, text, { addition: true });
         });
       if (failure) { return failure; }
     }
-    // A protected field may expose only a mask. The secret path confirms the
-    // platform key calls and a final target guard, never a plaintext readback.
-    failure = await this.textInputReadback(command, admitted, frame, progress, TextInputStep.VerifyFinal,
-      secretPlan === undefined ? expected : undefined);
+    // UiTest does not expose whether TextInput.getText is the entered value or
+    // a system password mask. A completed input therefore proves native API
+    // completion and the unchanged target, not plaintext equality. Actual
+    // values and business effects belong to the author's explicit assertions.
+    failure = await this.textInputReadback(command, admitted, frame, progress, TextInputStep.VerifyFinal, undefined);
     if (failure) { return failure; }
-    return this.journal.finish(admitted, 'native_settled_ok', secretPlan === undefined ?
-      'text_input_completed_value_verified' : 'secret_key_input_completed_target_verified');
+    return this.journal.finish(admitted, 'native_settled_ok', protectedPlan === undefined ?
+      'text_input_completed_target_verified' : 'protected_key_input_completed_target_verified');
   }
   private speed(distance: number, durationMs?: number): number {
     if (durationMs === undefined) { return 600; }
@@ -452,13 +556,13 @@ export class NativeExecutor {
     if (command.epoch !== this.journal.epoch) { return this.journal.finish(admitted, 'rejected_before_effect', 'epoch changed before execution'); }
     if (this.allowed.indexOf(p.app) < 0) { return this.journal.finish(admitted, 'rejected_before_effect', 'App outside explicit bootstrap scope'); }
     // This Engine-owned marker never comes from public type params. Preflight
-    // the complete bounded key plan before any native request. Never send a
-    // known secret to either UiTest inputText API, which may use the clipboard.
-    let secretPlan: Array<SecretKeyStroke> | undefined;
-    if (command.operation === 'type' && command.secretText === true) {
+    // the complete bounded key plan before any native request. A protected
+    // native field uses key dispatch because UiTest inputText may use the clipboard.
+    let protectedPlan: Array<ProtectedKeyStroke> | undefined;
+    if (command.operation === 'type' && command.protectedInput === true) {
       if (p.text === undefined) { return this.journal.finish(admitted, 'rejected_before_effect', 'text missing'); }
-      secretPlan = secretKeyPlan(p.text);
-      if (secretPlan === undefined) { return this.journal.finish(admitted, 'rejected_before_effect', 'secret_text_native_key_plan_unsupported'); }
+      protectedPlan = protectedKeyPlan(p.text);
+      if (protectedPlan === undefined) { return this.journal.finish(admitted, 'rejected_before_effect', 'protected_input_native_key_plan_unsupported'); }
     }
     if (command.operation === 'terminate') { return this.journal.finish(admitted, 'rejected_before_effect', 'host tool receipt required'); }
     if (command.operation === 'launch') {
@@ -483,9 +587,9 @@ export class NativeExecutor {
           const selected = frame.nodes.filter((node: UINode) => node.nodeId === p.selector?.nodeId);
           if (selected.length !== 1 || selected[0].editable !== true) { return this.journal.finish(admitted, 'rejected_before_effect', 'native_editable_target_unverified'); }
           await this.find(p.selector, command);
-          return this.inputText(command, admitted, frame, started, secretPlan);
+          return this.inputText(command, admitted, frame, started, protectedPlan);
         }
-        case 'key': if (p.key === 'Back' || p.key === 'Escape') { await this.dispatchCurrent(command, admitted, frame, started, () => this.driver.pressBack()); } else if (p.key === 'Enter') { await this.dispatchCurrent(command, admitted, frame, started, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_ENTER)); } else if (p.key === 'Backspace') { await this.dispatchCurrent(command, admitted, frame, started, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL)); } else { return this.journal.finish(admitted, 'rejected_before_effect', 'key unsupported'); } break;
+        case 'key': if (p.key === 'Back') { await this.dispatchCurrent(command, admitted, frame, started, () => this.driver.pressBack()); } else if (p.key === 'Escape') { await this.dispatchCurrent(command, admitted, frame, started, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_ESCAPE)); } else if (p.key === 'Enter') { await this.dispatchCurrent(command, admitted, frame, started, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_ENTER)); } else if (p.key === 'Backspace') { await this.dispatchCurrent(command, admitted, frame, started, () => this.driver.triggerKey(keyCode.KeyCode.KEYCODE_DEL)); } else { return this.journal.finish(admitted, 'rejected_before_effect', 'key unsupported'); } break;
         case 'swipe': case 'gesture': case 'drag': {
           if (!p.from || !p.to || p.from.length !== 2 || p.to.length !== 2 || !p.from.concat(p.to).every((n: number) => Number.isFinite(n)) || p.from[0] < 0 || p.from[0] >= currentSize.x || p.to[0] < 0 || p.to[0] >= currentSize.x || p.from[1] < 0 || p.from[1] >= currentSize.y || p.to[1] < 0 || p.to[1] >= currentSize.y) { return this.journal.finish(admitted, 'rejected_before_effect', 'gesture malformed'); }
           // UiTest's message API requires nonnegative integer pixels. Use the
@@ -521,7 +625,7 @@ export class NativeExecutor {
             [{ x: Math.round(cx + radius), y: Math.round(cy) }, { x: Math.round(cx + endRadius), y: Math.round(cy) }]
           ]);
           await this.dispatchCurrent(command, admitted, frame, started, async () => {
-            if (!(await this.driver.injectMultiPointerAction(pointers, speed))) { throw new Error('multi-pointer completion unconfirmed'); }
+            if (!(await pointers.inject(speed))) { throw new Error('multi-pointer completion unconfirmed'); }
           });
           break;
         }

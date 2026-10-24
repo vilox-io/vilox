@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-const simulatorRunnerID = "dev.vilox.mobile.xctrunner"
-
 func iosTarget(d contracts.Device) (string, bool, error) {
 	if d.Platform != "ios" {
 		return "", false, errors.New("IOS_TARGET_REQUIRED")
@@ -71,7 +69,7 @@ func parseRunnerInventory(raw []byte) (string, bool, error) {
 			}
 		}
 		label := fields[2]
-		if label != "UIKitApplication:"+simulatorRunnerID && !strings.HasPrefix(label, "UIKitApplication:"+simulatorRunnerID+"[") {
+		if label != "UIKitApplication:"+runnerBundleID && !strings.HasPrefix(label, "UIKitApplication:"+runnerBundleID+"[") {
 			continue
 		}
 		if scheduled {
@@ -100,7 +98,7 @@ func (p *Provider) runnerProof(ctx context.Context, r contracts.PreparationRecor
 	if err != nil || !scheduled || pid == "" {
 		return nil, errors.New("IOS_SIMULATOR_RUNNER_PROCESS_UNCONFIRMED")
 	}
-	raw, err := p.simulator(ctx, r.BaseDevice, "get_app_container", simulatorRunnerID, "app")
+	raw, err := p.simulator(ctx, r.BaseDevice, "get_app_container", runnerBundleID, "app")
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +108,7 @@ func (p *Provider) runnerProof(ctx context.Context, r contracts.PreparationRecor
 		return nil, errors.New("IOS_SIMULATOR_RUNNER_CONTAINER_UNCONFIRMED")
 	}
 	info, err := p.bundleInfo(ctx, bundle)
-	if err != nil || info.ID != simulatorRunnerID {
+	if err != nil || info.ID != runnerBundleID {
 		return nil, errors.New("IOS_SIMULATOR_RUNNER_BUNDLE_MISMATCH")
 	}
 	executable := filepath.Join(bundle, info.Executable)
@@ -164,7 +162,7 @@ func (p *Provider) ClosePreparationResource(ctx context.Context, r contracts.Pre
 			return "", errors.New("IOS_SIMULATOR_RUNNER_OWNER_UNCONFIRMED")
 		}
 	}
-	if _, err := p.simulator(ctx, r.BaseDevice, "terminate", simulatorRunnerID); err != nil {
+	if _, err := p.simulator(ctx, r.BaseDevice, "terminate", runnerBundleID); err != nil {
 		return "", errors.New("IOS_SIMULATOR_RUNNER_TERMINATION_UNCONFIRMED")
 	}
 	deadline := time.NewTimer(5 * time.Second)

@@ -3,7 +3,7 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/testsupport/device"
+	testdevice "dev.vilox/engine/internal/testsupport/device"
 	"errors"
 	"testing"
 )

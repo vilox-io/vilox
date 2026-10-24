@@ -3,7 +3,6 @@ package evidence
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"sync"
 	"testing"
@@ -11,20 +10,20 @@ import (
 )
 
 func TestAcceptedStageHonorsAnIndependentStoreDurabilityFailure(t *testing.T) {
-	ev, _, _ := policyStore(t)
+	ev, _ := evidenceFixture(t)
 	ctx := context.Background()
 	entered, resume := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(resume) }) }
 	defer unblock()
-	build := func([]contracts.EvidenceItem, *privacy.Context) ([]store.Doc, []store.EventData, error) {
+	build := func([]contracts.EvidenceItem) ([]store.Doc, []store.EventData, error) {
 		close(entered)
 		<-resume
 		return nil, nil, nil
 	}
 	result := make(chan error, 1)
 	go func() {
-		_, release, err := ev.PutStagePinned(ctx, "w", []StageWrite{{Kind: "response_body", Body: []byte("accepted before unrelated DB failure"), Sensitive: true, Mask: "unmasked"}}, build)
+		_, release, err := ev.PutStagePinned(ctx, "w", []StageWrite{{Kind: "response_body", Body: []byte("accepted before unrelated DB failure")}}, build)
 		if release != nil {
 			release()
 		}

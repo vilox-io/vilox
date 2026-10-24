@@ -52,8 +52,8 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `backendOrigins`: List<String>? = null,
   val `devices`: Map<String, String>? = null,
   val `policy`: JsonElement,
-  val `privacy`: JsonElement,
   val `createdAt`: String,
+  val `evidence`: JsonElement,
 )
 @Serializable data class Hold(
   val `holdId`: String,
@@ -84,6 +84,7 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `partial`: Boolean? = null,
   val `createdAt`: String,
   val `receipt`: Receipt? = null,
+  val `requestRejection`: NativeInputRejection? = null,
   val `reconciliations`: List<Receipt>? = null,
   val `certaintyMode`: String? = null,
   val `releaseProofRef`: String? = null,
@@ -162,7 +163,6 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `startedAt`: String? = null,
   val `finishedAt`: String? = null,
   val `resetReceipt`: String? = null,
-  val `workerHash`: String? = null,
   val `definitionHash`: String? = null,
   val `attachments`: List<AttemptAttachment>? = null,
   val `authorFailures`: List<AuthorFailure>? = null,
@@ -183,6 +183,7 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `cancelRequested`: Boolean? = null,
   val `allowFlaky`: Boolean? = null,
   val `cancelledDeviceIds`: List<String>? = null,
+  val `networkSessions`: Map<String, String>? = null,
 )
 @Serializable data class NativeCaptureSource(
   val `journalInstanceId`: String,
@@ -214,7 +215,6 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `afterInput`: String? = null,
   val `afterSettled`: Boolean,
   val `contentHash`: String,
-  val `mask`: String,
   val `tree`: List<UINode>? = null,
   val `treeStructure`: String,
   val `screenshotRef`: String? = null,
@@ -222,7 +222,6 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `studioInstanceId`: String,
   val `inputStateHash`: String,
   val `keyboardVisible`: Boolean? = null,
-  val `privacyFingerprint`: String,
   val `treeComplete`: Boolean? = null,
 )
 @Serializable data class UINode(
@@ -232,7 +231,6 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `class`: String? = null,
   val `package`: String? = null,
   val `bounds`: List<Long>,
-  val `sensitive`: Boolean,
   val `enabled`: Boolean,
   val `clickable`: Boolean? = null,
   val `children`: List<UINode>? = null,
@@ -251,7 +249,7 @@ const val PROTOCOL_VERSION = "1.0.0"
 )
 @Serializable data class Binding(
   val `bindingId`: String,
-  val `deviceId`: String,
+  val `deviceId`: String? = null,
   val `ownerId`: String,
   val `ownerScope`: String,
   val `scopeHash`: String,
@@ -267,11 +265,13 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `sessionId`: String,
   val `attemptId`: String? = null,
   val `endpointId`: String? = null,
+  val `ruleRevision`: String? = null,
+  val `mockStates`: List<NetworkMockStatePin>? = null,
 )
 @Serializable data class Flow(
   val `flowId`: String,
   val `bindingId`: String,
-  val `deviceId`: String,
+  val `deviceId`: String? = null,
   val `method`: String,
   val `url`: String,
   val `status`: Long? = null,
@@ -320,6 +320,8 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `generation`: String,
   val `streamChunkCount`: Long? = null,
   val `streamEvidenceRefs`: List<String>? = null,
+  val `ruleRevision`: String? = null,
+  val `mockState`: NetworkMockDecision? = null,
 )
 @Serializable data class EvidenceItem(
   val `evidenceId`: String,
@@ -327,9 +329,6 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `kind`: String,
   val `hash`: String,
   val `size`: String,
-  val `sensitive`: Boolean,
-  val `encrypted`: Boolean,
-  val `mask`: String,
   val `truncated`: Boolean,
   val `captureSeq`: String? = null,
   val `afterInput`: String? = null,
@@ -341,9 +340,7 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `createdAt`: String,
   val `expiresAt`: String? = null,
   val `availability`: String,
-  val `redactedFrom`: String? = null,
   val `appContext`: String? = null,
-  val `modelAllowed`: Boolean? = null,
 )
 @Serializable data class CaseVersion(
   val `caseId`: String,
@@ -388,6 +385,24 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `message`: String,
   val `data`: JsonElement? = null,
 )
+@Serializable data class NativeInputRejection(
+  val `code`: String,
+  val `method`: String,
+  val `inputId`: String,
+  val `payloadHash`: String,
+  val `controllerBinding`: String,
+  val `epoch`: String,
+  val `providerInstance`: String,
+  val `journalInstanceId`: String,
+  val `operation`: String,
+)
+@Serializable data class NativeCaptureRef(
+  val `captureSeq`: String,
+  val `epoch`: String,
+  val `providerInstance`: String,
+  val `appContext`: String,
+  val `viewport`: JsonElement,
+)
 @Serializable data class NativeCommand(
   val `protocolVersion`: String,
   val `inputId`: String,
@@ -398,8 +413,8 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `journalInstanceId`: String,
   val `operation`: String,
   val `params`: JsonElement,
-  val `observation`: Observation? = null,
-  val `secretText`: Boolean? = null,
+  val `observation`: NativeCaptureRef? = null,
+  val `protectedInput`: Boolean? = null,
 )
 @Serializable data class JournalProof(
   val `journalInstanceId`: String,
@@ -451,6 +466,7 @@ const val PROTOCOL_VERSION = "1.0.0"
   val `jsonPatches`: List<JSONPatchOperation>? = null,
   val `trailers`: Map<String, List<String>>? = null,
   val `grpcTrailersOnly`: Boolean? = null,
+  val `state`: NetworkMockStateSpec? = null,
 )
 @Serializable data class PlannedCase(
   val `title`: String,
@@ -552,7 +568,7 @@ typealias Selector = JsonElement
 @Serializable data class NetworkSession(
   val `sessionId`: String,
   val `workspaceId`: String,
-  val `deviceId`: String,
+  val `deviceId`: String? = null,
   val `generation`: String,
   val `state`: String,
   val `address`: String,
@@ -565,6 +581,8 @@ typealias Selector = JsonElement
   val `rulesHash`: String? = null,
   val `rulesOmitted`: Boolean? = null,
   val `routeId`: String? = null,
+  val `ruleRevision`: String? = null,
+  val `mockStates`: List<NetworkMockStatePin>? = null,
 )
 typealias AttemptOperationRequest = JsonElement
 @Serializable data class AttemptLaunchParams(
@@ -601,7 +619,7 @@ typealias AttemptOperationRequest = JsonElement
 )
 @Serializable data class AttemptTypeParams(
   val `selector`: Selector,
-  val `text`: JsonElement,
+  val `text`: String,
   val `replace`: Boolean? = null,
   val `inputId`: String,
   val `observationId`: String? = null,
@@ -716,6 +734,8 @@ typealias AttemptObserveParams = JsonElement
 )
 @Serializable data class AttemptWaitParams(
   val `selector`: Selector,
+  val `condition`: String? = null,
+  val `expected`: JsonElement? = null,
   val `timeoutMs`: Long? = null,
 )
 @Serializable data class AttemptWait(
@@ -975,7 +995,6 @@ typealias AttemptObserveParams = JsonElement
   val `textComplete`: Boolean,
   val `value`: String? = null,
   val `valueAvailable`: Boolean,
-  val `sensitive`: Boolean,
   val `enabled`: Boolean,
   val `visible`: Boolean,
   val `editable`: Boolean,
@@ -1168,7 +1187,7 @@ typealias AttemptObserveParams = JsonElement
   val `snapshotId`: String,
   val `workspaceId`: String,
   val `sessionId`: String,
-  val `deviceId`: String,
+  val `deviceId`: String? = null,
   val `bindingId`: String,
   val `generation`: String,
   val `reason`: String,
@@ -1179,6 +1198,8 @@ typealias AttemptObserveParams = JsonElement
   val `revision`: String,
   val `inFlight`: Long,
   val `flowCount`: Long,
+  val `ruleRevision`: String? = null,
+  val `mockState`: NetworkMockSnapshot? = null,
 )
 @Serializable data class NetworkSnapshotPage(
   val `snapshots`: List<NetworkSnapshotSummary>,
@@ -1190,7 +1211,7 @@ typealias AttemptObserveParams = JsonElement
   val `flowId`: String,
   val `sessionId`: String,
   val `bindingId`: String,
-  val `deviceId`: String,
+  val `deviceId`: String? = null,
   val `evidenceId`: String,
   val `at`: String,
   val `hash`: String,
@@ -1213,7 +1234,7 @@ typealias AttemptObserveParams = JsonElement
   val `flowId`: String,
   val `sessionId`: String,
   val `bindingId`: String,
-  val `deviceId`: String,
+  val `deviceId`: String? = null,
   val `generation`: String,
   val `status`: Long? = null,
   val `sourceLevel`: String,
@@ -1236,7 +1257,7 @@ typealias AttemptObserveParams = JsonElement
   val `flowId`: String,
   val `sessionId`: String,
   val `bindingId`: String,
-  val `deviceId`: String,
+  val `deviceId`: String? = null,
   val `generation`: String,
   val `workspaceId`: String,
   val `sourceKind`: String,
@@ -1472,7 +1493,7 @@ typealias TextMatch = JsonElement
   val `targetId`: String,
   val `inputId`: String,
   val `operation`: String,
-  val `text`: JsonElement? = null,
+  val `text`: String? = null,
   val `replace`: Boolean? = null,
 )
 @Serializable data class AttemptAgentLocate(
@@ -1512,8 +1533,8 @@ typealias TextMatch = JsonElement
   val `provider`: String,
   val `endpoint`: String,
   val `model`: String,
-  val `credentialRef`: String,
   val `budget`: ModelBudget,
+  val `apiKey`: String,
 )
 @Serializable data class ModelConfigurationResult(
   val `workspaceId`: String,
@@ -1558,7 +1579,6 @@ typealias TextMatch = JsonElement
 )
 @Serializable data class ExecutedCheckAssertion(
   val `state`: String,
-  val `privacyFingerprint`: String? = null,
   val `reason`: String? = null,
   val `ui`: ExecutedUIAssertion? = null,
   val `network`: ExecutedNetworkAssertion? = null,
@@ -1596,4 +1616,266 @@ typealias TextMatch = JsonElement
   val `appId`: String? = null,
   val `definitionHash`: String,
   val `clientGeneration`: String,
+)
+@Serializable data class InstalledApp(
+  val `appId`: String,
+  val `name`: String? = null,
+  val `version`: String? = null,
+)
+@Serializable data class AppInventory(
+  val `deviceId`: String,
+  val `apps`: List<InstalledApp>,
+  val `scope`: String,
+  val `complete`: Boolean,
+  val `source`: String,
+  val `observedAt`: String,
+)
+@Serializable data class AppOperation(
+  val `operationId`: String,
+  val `deviceId`: String,
+  val `workspaceId`: String,
+  val `principalId`: String,
+  val `action`: String,
+  val `appId`: String? = null,
+  val `artifactHash`: String? = null,
+  val `state`: String,
+  val `holdId`: String,
+  val `engineInstance`: String,
+  val `createdAt`: String,
+  val `updatedAt`: String,
+  val `proof`: String? = null,
+  val `errorCode`: String? = null,
+  val `requestHash`: String,
+  val `sourceId`: String? = null,
+  val `deadline`: String? = null,
+  val `receiptId`: String? = null,
+  val `resolution`: String? = null,
+)
+typealias StudioCollection = String
+@Serializable data class StudioRevisions(
+  val `runs`: String? = null,
+  val `drafts`: String? = null,
+  val `versions`: String? = null,
+  val `sessions`: String? = null,
+)
+@Serializable data class StudioHistoryPage(
+  val `collection`: StudioCollection,
+  val `revision`: String,
+  val `asOf`: String,
+  val `unchanged`: Boolean,
+  val `items`: List<JsonElement>? = null,
+  val `nextCursor`: String? = null,
+)
+@Serializable data class NativeWaitRequest(
+  val `selector`: Selector,
+  val `condition`: String? = null,
+  val `expected`: JsonElement? = null,
+  val `timeoutMs`: Long? = null,
+)
+@Serializable data class NativeWaitResult(
+  val `status`: String,
+  val `code`: String? = null,
+  val `observation`: Observation? = null,
+  val `observationRefs`: List<String>,
+  val `evidenceRefs`: List<String>,
+)
+@Serializable data class NativeActionRequest(
+  val `operationId`: String,
+  val `action`: String,
+  val `selector`: Selector,
+  val `targetSelector`: Selector? = null,
+  val `text`: String? = null,
+  val `replace`: Boolean? = null,
+  val `checked`: Boolean? = null,
+  val `scale`: Double? = null,
+  val `durationMs`: Long? = null,
+  val `timeoutMs`: Long? = null,
+)
+@Serializable data class NativeScrollRequest(
+  val `operationId`: String,
+  val `selector`: Selector,
+  val `container`: Selector? = null,
+  val `direction`: String? = null,
+  val `maxSwipes`: Long? = null,
+  val `timeoutMs`: Long? = null,
+)
+@Serializable data class NativeCollectField(
+  val `selector`: Selector? = null,
+  val `attribute`: String,
+)
+@Serializable data class NativeCollectRequest(
+  val `operationId`: String,
+  val `rowSelector`: Selector,
+  val `container`: Selector,
+  val `start`: Selector,
+  val `end`: Selector,
+  val `fields`: Map<String, NativeCollectField>,
+  val `stableKey`: String,
+  val `direction`: String? = null,
+  val `maxPages`: Long? = null,
+  val `maxItems`: Long? = null,
+  val `timeoutMs`: Long? = null,
+)
+@Serializable data class NativeCollectedRow(
+  val `key`: String,
+  val `values`: Map<String, JsonElement>,
+  val `observationIds`: List<String>,
+)
+@Serializable data class NativeCollectRange(
+  val `startObserved`: Boolean,
+  val `endObserved`: Boolean,
+  val `direction`: String,
+)
+@Serializable data class NativeCollectResult(
+  val `coverage`: String,
+  val `reason`: String,
+  val `range`: NativeCollectRange,
+  val `pages`: Long,
+  val `rows`: List<NativeCollectedRow>,
+  val `observationIds`: List<String>,
+)
+@Serializable data class NativeOperationOutcome(
+  val `operationId`: String,
+  val `status`: String,
+  val `code`: String? = null,
+  val `observationId`: String? = null,
+  val `observationRefs`: List<String>,
+  val `inputRefs`: List<String>,
+  val `evidenceRefs`: List<String>,
+  val `collect`: NativeCollectResult? = null,
+)
+typealias NativeOperationRequest = JsonElement
+@Serializable data class NativeOperationJournal(
+  val `operationId`: String,
+  val `workspaceId`: String,
+  val `holdId`: String,
+  val `attemptId`: String? = null,
+  val `deviceId`: String,
+  val `kind`: String,
+  val `requestHash`: String,
+  val `request`: NativeOperationRequest,
+  val `outcome`: NativeOperationOutcome,
+  val `startedAt`: String,
+  val `finishedAt`: String? = null,
+)
+@Serializable data class AttemptNativeAction(
+  val `attemptId`: String,
+  val `operation`: JsonElement,
+  val `params`: NativeActionRequest,
+)
+@Serializable data class AttemptNativeScroll(
+  val `attemptId`: String,
+  val `operation`: JsonElement,
+  val `params`: NativeScrollRequest,
+)
+@Serializable data class AttemptNativeCollect(
+  val `attemptId`: String,
+  val `operation`: JsonElement,
+  val `params`: NativeCollectRequest,
+)
+@Serializable data class NativeCandidate(
+  val `captureSeq`: String,
+  val `epoch`: String,
+  val `providerInstance`: String,
+  val `appContext`: String,
+  val `viewport`: JsonElement,
+  val `tree`: List<UINode>,
+  val `treeStructure`: String,
+  val `treeComplete`: Boolean,
+  val `keyboardVisible`: Boolean? = null,
+  val `source`: NativeCaptureSource,
+)
+@Serializable data class AppRecoveryPlan(
+  val `planId`: String,
+  val `operationId`: String,
+  val `deviceId`: String,
+  val `workspaceId`: String,
+  val `createdAt`: String,
+  val `operationRevision`: Long,
+  val `status`: String,
+  val `sourceId`: String? = null,
+  val `reason`: String? = null,
+)
+@Serializable data class NetworkMockResponse(
+  val `status`: Long,
+  val `headers`: Map<String, List<String>>? = null,
+  val `body`: String? = null,
+  val `bodyBase64`: String? = null,
+  val `messageType`: String? = null,
+  val `schemaSources`: Map<String, String>? = null,
+  val `schemaRoots`: List<String>? = null,
+  val `grpc`: Boolean? = null,
+  val `trailers`: Map<String, List<String>>? = null,
+  val `grpcTrailersOnly`: Boolean? = null,
+)
+@Serializable data class NetworkMockStep(
+  val `count`: Long,
+  val `response`: NetworkMockResponse,
+)
+@Serializable data class NetworkMockStateSpec(
+  val `stateId`: String? = null,
+  val `sequence`: List<NetworkMockStep>,
+  val `exhaustion`: String,
+)
+@Serializable data class NetworkMockStatePin(
+  val `ruleId`: String,
+  val `stateRef`: String,
+  val `generation`: String,
+  val `programHash`: String,
+)
+@Serializable data class NetworkMockStateSelection(
+  val `sessionId`: String,
+  val `ruleId`: String,
+  val `stateRef`: String,
+  val `generation`: String,
+)
+@Serializable data class NetworkMockState(
+  val `stateRef`: String,
+  val `workspaceId`: String,
+  val `scope`: String,
+  val `ruleRevision`: String,
+  val `stateId`: String? = null,
+  val `originBindingId`: String? = null,
+  val `originSessionId`: String? = null,
+  val `ruleId`: String? = null,
+  val `programHash`: String,
+  val `headGeneration`: String,
+  val `createdAt`: String,
+)
+@Serializable data class NetworkMockStateGeneration(
+  val `stateRef`: String,
+  val `generation`: String,
+  val `allocated`: String,
+  val `createdAt`: String,
+)
+@Serializable data class NetworkMockStateView(
+  val `state`: NetworkMockState,
+  val `generation`: NetworkMockStateGeneration,
+)
+@Serializable data class NetworkMockDecision(
+  val `stateRef`: String,
+  val `generation`: String,
+  val `ordinal`: String,
+  val `responseIndex`: Long,
+  val `outcome`: String,
+  val `exhausted`: Boolean,
+  val `programHash`: String,
+  val `ruleRevision`: String,
+  val `ruleId`: String,
+  val `bindingId`: String,
+)
+@Serializable data class NetworkMockCounterSnapshot(
+  val `ruleId`: String,
+  val `stateRef`: String,
+  val `generation`: String,
+  val `programHash`: String,
+  val `scope`: String,
+  val `globalAllocated`: String,
+  val `bindingAllocated`: String,
+)
+@Serializable data class NetworkMockSnapshot(
+  val `bindingId`: String,
+  val `ruleRevision`: String,
+  val `asOf`: String,
+  val `states`: List<NetworkMockCounterSnapshot>,
 )

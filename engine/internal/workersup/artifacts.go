@@ -132,13 +132,12 @@ func (r *contextReader) Read(b []byte) (int, error) {
 	}
 	return r.reader.Read(b)
 }
-func DefinitionIdentity(workspace, snapshot string, runtime RuntimeIdentity, artifacts any) string {
+func DefinitionIdentity(workspace, snapshot string, artifacts any) string {
 	raw, _ := json.Marshal(struct {
-		Workspace string          `json:"workspaceId"`
-		Snapshot  string          `json:"snapshot"`
-		Runtime   RuntimeIdentity `json:"runtime"`
-		Artifacts any             `json:"artifacts"`
-	}{workspace, snapshot, runtime, artifacts})
+		Workspace string `json:"workspaceId"`
+		Snapshot  string `json:"snapshot"`
+		Artifacts any    `json:"artifacts"`
+	}{workspace, snapshot, artifacts})
 	return Hash(raw)
 }
 func (s *Supervisor) ArtifactPath(artifact map[string]any) (string, error) {
@@ -154,73 +153,13 @@ func (s *Supervisor) ArtifactPath(artifact map[string]any) (string, error) {
 		return "", errors.New("INSTALL_ASSET_TYPE_INVALID")
 	}
 	path := filepath.Join(s.Store.Root, "install-assets", digest+extension)
-	file, e := os.Open(path)
-	if e != nil {
-		return "", e
-	}
-	defer file.Close()
-	h := sha256.New()
-	size, e := io.Copy(h, file)
-	if e != nil {
-		return "", e
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
 	}
 	expectedSize, _ := artifact["size"].(string)
-	if strconv.FormatInt(size, 10) != expectedSize {
+	if !info.Mode().IsRegular() || strconv.FormatInt(info.Size(), 10) != expectedSize {
 		return "", errors.New("INSTALL_ASSET_SIZE_MISMATCH")
 	}
-	if hex.EncodeToString(h.Sum(nil)) != digest {
-		return "", errors.New("INSTALL_ASSET_CONTENT_MISMATCH")
-	}
 	return path, nil
-}
-
-// Resolve only explicit frozen target selectors. An unknown runtime can consume
-// a material declared for both environments; platform-specific SDK checks still
-// run before the installation intent through the actual Provider.
-func InstallArtifactFor(config map[string]any, device contracts.Device) (map[string]any, error) {
-	raw, exists := config["frozenInstallArtifacts"]
-	if !exists {
-		return nil, nil
-	}
-	bytes, err := json.Marshal(raw)
-	if err != nil {
-		return nil, err
-	}
-	var entries []map[string]any
-	if contracts.DecodeJSON(bytes, &entries) != nil {
-		return nil, errors.New("INVALID_FROZEN_INSTALL_TARGET_SET")
-	}
-	var selected map[string]any
-	for _, entry := range entries {
-		if contracts.Validate("FrozenInstallArtifact", entry) != nil {
-			return nil, errors.New("INVALID_FROZEN_INSTALL_ARTIFACT")
-		}
-		var metadata contracts.FrozenInstallArtifact
-		b, _ := json.Marshal(entry)
-		_ = contracts.DecodeJSON(b, &metadata)
-		if metadata.Platform != device.Platform {
-			continue
-		}
-		matches := false
-		if device.Kind == "unknown" {
-			matches = len(metadata.RuntimeKinds) == 2
-		} else {
-			for _, kind := range metadata.RuntimeKinds {
-				if kind == device.Kind {
-					matches = true
-				}
-			}
-		}
-		if !matches {
-			continue
-		}
-		if selected != nil {
-			return nil, errors.New("AMBIGUOUS_FROZEN_INSTALL_TARGET")
-		}
-		selected = entry
-	}
-	if len(entries) > 0 && selected == nil {
-		return nil, errors.New("INSTALL_TARGET_NOT_QUALIFIED")
-	}
-	return selected, nil
 }

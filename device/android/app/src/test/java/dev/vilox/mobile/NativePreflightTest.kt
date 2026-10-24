@@ -5,7 +5,7 @@ import org.junit.Test
 
 class NativePreflightTest {
     private val captured = mapOf("id" to "vilox-input", "text" to "", "class" to "android.widget.EditText",
-        "bounds" to "[20,100,300,150]", "sensitive" to "false", "enabled" to "true",
+        "bounds" to "[20,100,300,150]", "inputProtection" to "public", "enabled" to "true",
         "clickable" to "true", "visible" to "true")
 
     @Test fun startupLayoutMovementIsDistinguishedFromUnsupportedTextReplacement() {

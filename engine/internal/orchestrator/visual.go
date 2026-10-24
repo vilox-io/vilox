@@ -36,10 +36,10 @@ func (o *Orchestrator) checkVisual(ctx context.Context, w contracts.Workspace, a
 	// from the new observation. Preserve its role and identity in the assertion.
 	assertionParams := map[string]any{"obligationId": id, "baseline": p["baseline"], "evidenceId": baseline.EvidenceID, "hash": baseline.Hash}
 	observation, e := o.Authority.Observe(ctx, w.WorkspaceID, a.HoldID)
-	if e != nil || observation.Mask != "masked" || !observation.AfterSettled {
+	if e != nil || !observation.AfterSettled {
 		return o.recordCheck(ctx, w, a, id, "visual", "odiff", "unverified", []string{}, "masked settled observation unavailable", executedCheckRequest{"check.visual", assertionParams})
 	}
-	expected, _, releaseExpected, e := o.Evidence.ReadOwned(ctx, baseline.EvidenceID, w.WorkspaceID, "comparator", false)
+	expected, _, releaseExpected, e := o.Evidence.ReadOwned(ctx, baseline.EvidenceID, w.WorkspaceID)
 	if e != nil {
 		return contracts.CheckResult{}, e
 	}
@@ -47,7 +47,7 @@ func (o *Orchestrator) checkVisual(ctx context.Context, w contracts.Workspace, a
 	if workersup.Hash(expected) != baseline.Hash {
 		return contracts.CheckResult{}, errors.New("BASELINE_HASH_MISMATCH")
 	}
-	actual, _, releaseActual, e := o.Evidence.ReadOwned(ctx, observation.ScreenshotRef, w.WorkspaceID, "comparator", false)
+	actual, _, releaseActual, e := o.Evidence.ReadOwned(ctx, observation.ScreenshotRef, w.WorkspaceID)
 	if e != nil {
 		return contracts.CheckResult{}, e
 	}

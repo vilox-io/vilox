@@ -1,0 +1,278 @@
+{
+  "baseline": {
+    "branch": "main",
+    "head": "865edb7868df7c0dbb2a5597dada148e4cc8b23b"
+  },
+  "scope": "Static consolidated product and architecture plan, not implementation/runtime acceptance",
+  "proposal": "v3",
+  "files": {
+    "docs/FINAL-VILOX-ARCHITECTURE.md": "011e76318eb0c4e7235741849d99cbf390410a5cb1e20acec780096316999e2d",
+    "docs/PRODUCT-AND-IMPLEMENTATION.md": "0e33d46a54912eab02f9b36403899d0022a3aa4f73a7d85bff1870fd1ccc6e2d",
+    "docs/EXECUTION-CONTRACTS.md": "59e2d86d77715b9db72d0f908ce3ae020cdede0825f11b27afdc9a8bd1a730e9",
+    "docs/CAPABILITY-MAPPING.md": "39808708f1b3ab07c109e2b95ae00a1378a20e4e016a22ea2f56f7609797f186"
+  },
+  "reviews": [
+    {
+      "run": "review-v1",
+      "provider": "b-cc",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "verdict": "changes_requested",
+      "exitCode": 0,
+      "toolErrors": 0,
+      "toolCalls": [
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v1/manifest.json"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v1/docs/FINAL-VILOX-ARCHITECTURE.md"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "offset": 331,
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v1/docs/FINAL-VILOX-ARCHITECTURE.md"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v1/docs/PRODUCT-AND-IMPLEMENTATION.md"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v1/docs/EXECUTION-CONTRACTS.md"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v1/docs/CAPABILITY-MAPPING.md"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/docs/research/independent-design-20261022/BACKGROUND.md"
+          }
+        },
+        {
+          "name": "grep",
+          "args": {
+            "limit": 30,
+            "path": "contracts/schema.json",
+            "pattern": "\"(verification\\.submit|case\\.draft[a-zA-Z.]*|draft\\.[a-zA-Z.]+)\""
+          }
+        },
+        {
+          "name": "grep",
+          "args": {
+            "limit": 60,
+            "path": "contracts/schema.json",
+            "pattern": "\"(case|draft|run)\\.[a-zA-Z_.]+\":\\s*\\{"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "limit": 80,
+            "offset": 9132,
+            "path": "contracts/schema.json"
+          }
+        },
+        {
+          "name": "grep",
+          "args": {
+            "limit": 30,
+            "path": "engine/internal/webui",
+            "pattern": "(?i)(cookie|bootstrap|sessionToken|Origin)"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "engine/internal/webui/server.go"
+          }
+        },
+        {
+          "name": "grep",
+          "args": {
+            "limit": 20,
+            "path": "engine/internal/orchestrator",
+            "pattern": "(?i)(runtimeHash|runtimeIdentity|workerHash|engineBuild|sourceIdentity)"
+          }
+        },
+        {
+          "name": "grep",
+          "args": {
+            "limit": 20,
+            "path": "engine/internal/orchestrator/network_endpoint.go",
+            "pattern": "(?i)(proxyHost|VILOX_PROXY|launchArg|reverse)"
+          }
+        }
+      ],
+      "finalTextSha256": "3f32dc063f5c8a121c1bf9730f13019134c20637c177519d2d5be4dd04a6b2ff",
+      "requestEffortAudits": 11
+    },
+    {
+      "run": "review-v2",
+      "provider": "b-cc",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "verdict": "changes_requested",
+      "exitCode": 0,
+      "toolErrors": 0,
+      "toolCalls": [
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v2/manifest.json"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/v1-to-v2.diff"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/parent-review-v1.md"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/review-v1-report.md"
+          }
+        },
+        {
+          "name": "grep",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v2/docs",
+            "pattern": "owner 引用|独立恢复|inherited_unknown|CAS|unsupported|六|视觉|Node ≥24|case.freeze|storeId|boot"
+          }
+        },
+        {
+          "name": "grep",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v2/docs",
+            "pattern": "原库|原 store|本版不承诺|放弃记录|原匹配版本|旧版本"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "limit": 30,
+            "offset": 250,
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v2/docs/FINAL-VILOX-ARCHITECTURE.md"
+          }
+        }
+      ],
+      "finalTextSha256": "8bc42021b6fc6fc64136cc0ac9a3c4f91b854b996e0d139eafa5b1ac49a023ac",
+      "requestEffortAudits": 4
+    },
+    {
+      "run": "review-v3",
+      "provider": "b-cc",
+      "model": "claude-opus-5-5",
+      "effort": "xhigh",
+      "verdict": "pass",
+      "exitCode": 0,
+      "toolErrors": 0,
+      "toolCalls": [
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/parent-review-v2.md"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v3/manifest.json"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/v2-to-v3.diff"
+          }
+        },
+        {
+          "name": "grep",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v3/docs/FINAL-VILOX-ARCHITECTURE.md",
+            "pattern": "^#{2,3} "
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/review-v2-report.md"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "limit": 50,
+            "offset": 251,
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v3/docs/FINAL-VILOX-ARCHITECTURE.md"
+          }
+        },
+        {
+          "name": "grep",
+          "args": {
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v3/docs",
+            "pattern": "claim|reverse|系统代理|退役|recovering|inherited_unknown"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "limit": 40,
+            "offset": 100,
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v3/docs/EXECUTION-CONTRACTS.md"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "limit": 35,
+            "offset": 172,
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v3/docs/FINAL-VILOX-ARCHITECTURE.md"
+          }
+        },
+        {
+          "name": "read",
+          "args": {
+            "limit": 22,
+            "offset": 109,
+            "path": "/Users/aeatho/Documents/Codex/2026-09-21/https-github-com-tianyucodings-jevharness-https/vilox/.checks/overall-plan-20261022/proposal-v3/docs/PRODUCT-AND-IMPLEMENTATION.md"
+          }
+        }
+      ],
+      "finalTextSha256": "0217fc4938787ce0b1b4209122f23ef30ef6d7e8f6151d886acbca68c24c69ec",
+      "requestEffortAudits": 5
+    }
+  ],
+  "parentDecision": "accepted for static design only",
+  "unperformed": [
+    "product implementation",
+    "builds",
+    "devices",
+    "product model execution",
+    "benchmark",
+    "Git delivery"
+  ],
+  "uiSelection": "Preview-tool selection is not user approval; layout remains proposed"
+}

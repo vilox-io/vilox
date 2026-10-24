@@ -111,7 +111,7 @@ func liveAction(t *testing.T, m *Manager, db *store.Store, s Scope, d *contracts
 	if value != nil {
 		params["text"] = *value
 	}
-	command := contracts.NativeCommand{InputID: id, PayloadHash: id, Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, Operation: operation, Observation: *obs, Params: params}
+	command := contracts.NativeCommand{InputID: id, PayloadHash: id, Epoch: d.Epoch, ProviderInstance: d.ProviderInstance, Operation: operation, Params: params}
 	input := contracts.NativeInput{InputID: id, PayloadHash: id, OwnerID: s.OwnerID, DeviceID: d.DeviceID, Operation: operation, CertaintyMode: "verified_tool_receipt", StudioState: "dispatching", Settlement: "unknown_maybe_dispatched"}
 	if err := db.Put(ctx, "device", d.DeviceID, "", *d); err != nil {
 		t.Fatal(err)
@@ -119,7 +119,7 @@ func liveAction(t *testing.T, m *Manager, db *store.Store, s Scope, d *contracts
 	if err := db.Put(ctx, "input", id, s.WorkspaceID, input); err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := m.Execute(ctx, *d, command)
+	receipt, err := m.Execute(ctx, *d, command, *obs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,20 +184,31 @@ document.querySelector('[data-testid="web-navigate"]').onclick=()=>location.hash
 	if len(name.Elements) != 1 || name.Elements[0].Value == nil || *name.Elements[0].Value != "Vilox" {
 		t.Fatal(name)
 	}
-	for _, id := range []string{"web-disabled", "web-aria-disabled", "web-password"} {
+	for _, id := range []string{"web-disabled", "web-aria-disabled"} {
 		selector := testID(id)
 		inspection := currentInspection(t, m, s, d, obs, binding, selector)
-		if id == "web-password" {
-			if inspection.Elements[0].Value != nil || inspection.Elements[0].ValueAvailable || !inspection.Elements[0].Sensitive {
-				t.Fatal("password escaped", inspection)
-			}
-		} else if inspection.Elements[0].Enabled {
+		if inspection.Elements[0].Enabled {
 			t.Fatal("disabled target reported enabled", inspection)
 		}
 		if receipt := liveAction(t, m, db, s, &d, &obs, inspection, selector, "web.click", nil); receipt.Outcome != "rejected_before_effect" {
 			t.Fatal("protected target accepted", receipt)
 		}
 	}
+
+	passwordSelector := testID("web-password")
+	password := currentInspection(t, m, s, d, obs, binding, passwordSelector)
+	if len(password.Elements) != 1 || password.Elements[0].Value == nil || *password.Elements[0].Value != "fixture-password" || !password.Elements[0].ValueAvailable || !password.Elements[0].Editable {
+		t.Fatal("DOM password value was altered", password)
+	}
+	passwordValue := "original-password"
+	if receipt := liveAction(t, m, db, s, &d, &obs, password, passwordSelector, "web.fill", &passwordValue); receipt.Outcome != "native_settled_ok" {
+		t.Fatal(receipt)
+	}
+	password = currentInspection(t, m, s, d, obs, binding, passwordSelector)
+	if password.Elements[0].Value == nil || *password.Elements[0].Value != passwordValue {
+		t.Fatal("DOM password input was altered", password)
+	}
+
 	submit := testID("web-submit")
 	if receipt := liveAction(t, m, db, s, &d, &obs, currentInspection(t, m, s, d, obs, binding, submit), submit, "web.click", nil); receipt.Outcome != "native_settled_ok" {
 		t.Fatal(receipt)

@@ -8,7 +8,6 @@ import (
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/model"
 	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/providers"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/testsupport/device"
@@ -43,9 +42,7 @@ func shutdownProviderFixture(t *testing.T, wrap func(*testdevice.Provider) provi
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	keys := privacy.NewMemoryKeys()
-	priv := privacy.New(keys)
-	ev, err := evidence.New(db, priv)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,14 +55,14 @@ func shutdownProviderFixture(t *testing.T, wrap func(*testdevice.Provider) provi
 	if wrap != nil {
 		provider = wrap(p)
 	}
-	a := authority.New(db, ev, priv, []providers.Provider{provider})
+	a := authority.New(db, ev, []providers.Provider{provider})
 	if _, err = a.List(ctx, true); err != nil {
 		t.Fatal(err)
 	}
 	if err = a.ProbeControls(ctx); err != nil {
 		t.Fatal(err)
 	}
-	net := netplane.New(db, ev, priv)
+	net := netplane.New(db, ev)
 	t.Cleanup(func() { net.Close() })
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -76,15 +73,11 @@ func shutdownProviderFixture(t *testing.T, wrap func(*testdevice.Provider) provi
 	script := fmt.Sprintf(`import fs from 'node:fs';process.on('SIGTERM',()=>{fs.writeFileSync(%q,'stopped');process.exit(0)});fs.writeFileSync(%q,String(process.pid));setInterval(()=>{},1000);`, stopped, started)
 	bootstrap := testworker.Write(t, "export const isolatedShutdown=true;\n", script)
 	sup := &workersup.Supervisor{Store: db, Node: node, Bootstrap: bootstrap}
-	identity, err := sup.Identity(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
 	test := workersup.ManifestTest{TestID: "shutdown", Title: "shutdown", Hash: "isolated-shutdown"}
 	test.Options.Requires = map[string]json.RawMessage{"visible": json.RawMessage(`"ui"`)}
 	test.Options.TimeoutMs = 20000
 	config := map[string]any{"workspaceSnapshot": map[string]any{"apps": map[string]any{"android": "dev.vilox.fixture"}}}
-	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: "1.0.0", RuntimeHash: identity.SDKHash, BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
+	snapshot := workersup.Snapshot{FlowSelectors: json.RawMessage(`[]`), Version: "1.0.0", ProtocolVersion: "1.0.0", BundleHash: workersup.Hash(nil), Manifest: []workersup.ManifestTest{test}, Config: config}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
 		t.Fatal(err)
@@ -99,13 +92,13 @@ func shutdownProviderFixture(t *testing.T, wrap func(*testdevice.Provider) provi
 	if err = os.WriteFile(path, raw, 0400); err != nil {
 		t.Fatal(err)
 	}
-	def := workersup.Definition{WorkspaceID: "w", SnapshotPath: path, SnapshotHash: workersup.Hash(raw), Runtime: identity, Manifest: snapshot.Manifest, Config: config}
-	def.DefinitionHash = workersup.DefinitionIdentity("w", def.SnapshotHash, identity, nil)
-	w := contracts.Workspace{WorkspaceID: "w", Root: dir, Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{"modelEgress": "local-only"}, Privacy: map[string]any{}}
+	def := workersup.Definition{WorkspaceID: "w", SnapshotPath: path, SnapshotHash: workersup.Hash(raw), Manifest: snapshot.Manifest, Config: config}
+	def.DefinitionHash = workersup.DefinitionIdentity("w", def.SnapshotHash, nil)
+	w := contracts.Workspace{WorkspaceID: "w", Root: dir, Apps: map[string]string{"android": "dev.vilox.fixture"}, Policy: map[string]any{}, Evidence: map[string]any{}}
 	if err = db.Batch(ctx, []store.Doc{{Kind: "workspace", ID: "w", Workspace: "w", Value: w}, {Kind: "definition", ID: def.DefinitionHash, Workspace: "w", Value: def}, {Kind: "case_version", ID: "case:1", Workspace: "w", Value: contracts.CaseVersion{WorkspaceID: "w", CaseID: "case", Version: 1, DefinitionHash: def.DefinitionHash}}}, "fixture", "shutdown", nil); err != nil {
 		t.Fatal(err)
 	}
-	o := New(db, a, authz.New(db, keys), ev, net, sup, priv)
+	o := New(db, a, authz.New(db), ev, net, sup)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -146,7 +139,7 @@ func shutdownAttempt(t *testing.T, o *Orchestrator, run contracts.Run) contracts
 
 func TestCloseCancelsRealWorkerAndWaitsForAcceptedOperations(t *testing.T) {
 	o, _, definition, started, stopped := shutdownFixture(t)
-	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, false)
+	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,14 +184,14 @@ func TestCloseCancelsRealWorkerAndWaitsForAcceptedOperations(t *testing.T) {
 	if err != nil || run.SealedAt == "" || run.Verdict.ExitCode == 0 {
 		t.Fatal("cancelled run was not honestly sealed", run, err)
 	}
-	if _, err = o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, false); !errors.Is(err, ErrStopping) {
+	if _, err = o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, nil); !errors.Is(err, ErrStopping) {
 		t.Fatal("shutdown reopened admission", err)
 	}
 }
 
 func TestCloseTimeoutPreservesUnknownInputAndLiveSource(t *testing.T) {
 	o, provider, definition, started, stopped := shutdownFixture(t)
-	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, false)
+	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,12 +261,12 @@ func TestCloseCancelsExplorationModelAndSealsRun(t *testing.T) {
 		close(retired)
 	}))
 	defer server.Close()
-	gateway := model.New(o.Store, o.Privacy, o.Evidence)
+	gateway := model.New(o.Store, o.Evidence)
 	config := model.Config{WorkspaceID: "w", Role: "planner", Provider: "local", Endpoint: server.URL, Model: "shutdown-fixture", Budget: model.Budget{MaxSteps: 2, MaxTokens: 10000, MaxWallMs: 20000, MaxOutputTokens: 100}}
 	if err := o.Store.Put(context.Background(), "model_config", "w:planner", "w", config); err != nil {
 		t.Fatal(err)
 	}
-	run, err := o.Explore(context.Background(), "w", []string{"fake-device"}, "wait for managed cancellation", nil, gateway)
+	run, err := o.Explore(context.Background(), "w", []string{"fake-device"}, "wait for managed cancellation", nil, nil, gateway)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +315,7 @@ func TestCloseCancelsExplorationModelAndSealsRun(t *testing.T) {
 	if err != nil || run.SealedAt == "" || run.Verdict.ExitCode == 0 {
 		t.Fatal(run, err)
 	}
-	if _, err = o.Explore(context.Background(), "w", []string{"fake-device"}, "another exploration", nil, gateway); !errors.Is(err, ErrStopping) {
+	if _, err = o.Explore(context.Background(), "w", []string{"fake-device"}, "another exploration", nil, nil, gateway); !errors.Is(err, ErrStopping) {
 		t.Fatal(err)
 	}
 	completionGatesEmpty(t, o)
@@ -359,37 +352,32 @@ func TestStopAdmissionAtomicallyExcludesNewRuns(t *testing.T) {
 	if err := o.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := o.Start(ctx, "w", "unread", []string{"unread"}, "draft", false, false); !errors.Is(err, ErrStopping) {
+	if _, err := o.Start(ctx, "w", "unread", []string{"unread"}, "draft", false, nil); !errors.Is(err, ErrStopping) {
 		t.Fatal(err)
 	}
-	if _, err := o.Explore(ctx, "w", []string{"unread"}, "unread", nil, nil); !errors.Is(err, ErrStopping) {
+	if _, err := o.Explore(ctx, "w", []string{"unread"}, "unread", nil, nil, nil); !errors.Is(err, ErrStopping) {
 		t.Fatal(err)
 	}
 }
 
-func TestCloseCancelsInFlightStartPreflightWithoutQueuedSideEffects(t *testing.T) {
-	o, _, definition, _, _ := shutdownFixture(t)
-	dir := t.TempDir()
-	marker, node := filepath.Join(dir, "preflight-entered"), filepath.Join(dir, "node")
-	// Identity has a real child process to cancel; no Worker attempt or native
-	// effect may be admitted while this version probe is still pending.
-	if err := os.WriteFile(node, []byte(fmt.Sprintf("#!/bin/sh\nprintf started > %q\nexec /bin/sleep 60\n", marker)), 0700); err != nil {
+func TestCloseCancelsInFlightAdmissionWithoutQueuedSideEffects(t *testing.T) {
+	o, _, _, _, _ := shutdownFixture(t)
+	admission, _, finish, err := o.admitRun(context.Background(), "w", "pending-admission")
+	if err != nil {
 		t.Fatal(err)
 	}
-	o.Workers.Node = node
-	startDone := make(chan error, 1)
-	go func() {
-		_, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, false)
-		startDone <- err
-	}()
-	shutdownFile(t, marker)
+	defer finish()
+	retired := make(chan struct{})
+	go func() { <-admission.Done(); finish(); close(retired) }()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if err := o.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-startDone; err == nil {
-		t.Fatal("interrupted admission created a run")
+	select {
+	case <-retired:
+	case <-ctx.Done():
+		t.Fatal("admission context outlived close")
 	}
 	assertNoVerificationRunDispatch(t, o)
 }
@@ -448,5 +436,148 @@ func TestCloseDistinguishesSealedCriticalProducerFromUncertainRemoteResult(t *te
 				t.Fatal("shutdown rewrote the unresolved receipt", retained, err)
 			}
 		})
+	}
+}
+
+func TestCloseCallerTimeoutAllowsConcurrentWaitersToObserveCompletion(t *testing.T) {
+	o, _, definition, started, stopped := shutdownFixture(t)
+	run, err := o.Start(context.Background(), "w", definition, []string{"fake-device"}, "regression", false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shutdownFile(t, started)
+	attempt := shutdownAttempt(t, o, run)
+	release, err := o.enterAttemptOp(attempt.AttemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	leave := func() { once.Do(release) }
+	defer leave()
+	first, cancelFirst := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	err = o.Close(first)
+	cancelFirst()
+	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrShutdownUnresolved) {
+		t.Fatal("first wait did not time out while an accepted handler remained", err)
+	}
+	shutdownFile(t, stopped)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	results := make(chan error, 8)
+	for range cap(results) {
+		go func() { results <- o.Close(ctx) }()
+	}
+	leave()
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Fatal("later waiter inherited the first caller's timeout", err)
+		}
+	}
+	current, err := o.Status(ctx, "w", run.RunID)
+	if err != nil || current.SealedAt == "" || !current.CancelRequested {
+		t.Fatal("shutdown did not observe actual cancellation and sealing", current, err)
+	}
+	var cancellations int
+	if err := o.Store.DB.QueryRowContext(ctx, "SELECT count(*) FROM events WHERE kind='run.cancel' AND subject=?", run.RunID).Scan(&cancellations); err != nil || cancellations != 1 {
+		t.Fatal("concurrent close replayed cancellation", cancellations, err)
+	}
+}
+
+func TestCloseRetryUsesExactCurrentResourceWithoutRewritingHistory(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	o := &Orchestrator{Store: db}
+	_, _, finish, err := o.admitRun(ctx, "w", "recoverable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	resource := contracts.ResourceClosure{ResourceID: "owned-source", Kind: "device_execution", OwnerScope: "run", OwnerID: "recoverable", DeviceID: "device", Critical: true, Status: "unresolved"}
+	run := contracts.Run{RunID: "recoverable", WorkspaceID: "w", Lifecycle: "finished", SealedAt: store.Now(), Cleanup: []contracts.ResourceClosure{resource}}
+	if err := db.Batch(ctx, []store.Doc{{Kind: "run", ID: run.RunID, Workspace: "w", Value: run}, {Kind: "closure", ID: resource.ResourceID, Workspace: "w", Value: resource}}, "fixture", run.RunID, nil); err != nil {
+		t.Fatal(err)
+	}
+	o.StopAdmission()
+	finish()
+	if err := o.Close(ctx); !errors.Is(err, ErrShutdownUnresolved) {
+		t.Fatal("unresolved producer was accepted", err)
+	}
+	resource.Status, resource.ProofRef, resource.DeviceID = "closed", "terminal-proof", "different-device"
+	if err := db.Put(ctx, "closure", resource.ResourceID, "w", resource); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Close(ctx); !errors.Is(err, ErrShutdownUnresolved) {
+		t.Fatal("a different device's closure retired the historical owner", err)
+	}
+	resource.DeviceID = "device"
+	if err := db.Put(ctx, "closure", resource.ResourceID, "w", resource); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Close(ctx); err != nil {
+		t.Fatal("current exact-owner closure remained hidden by the first failure", err)
+	}
+	var retained contracts.Run
+	if _, err := db.Get(ctx, "run", run.RunID, &retained); err != nil || retained.Cleanup[0].Status != "unresolved" {
+		t.Fatal("successful later shutdown rewrote historical uncertainty", retained, err)
+	}
+	var cancellations int
+	if err := db.DB.QueryRowContext(ctx, "SELECT count(*) FROM events WHERE kind='run.cancel' AND subject=?", run.RunID).Scan(&cancellations); err != nil || cancellations != 1 {
+		t.Fatal("resource reconciliation replayed cancellation", cancellations, err)
+	}
+}
+
+func TestCloseWaitCancellationDoesNotCancelOwnedTransition(t *testing.T) {
+	ctx := context.Background()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	o := &Orchestrator{Store: db}
+	_, _, finish, err := o.admitRun(ctx, "w", "waiting-transition")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	run := contracts.Run{RunID: "waiting-transition", WorkspaceID: "w", Lifecycle: "queued"}
+	if err := db.Put(ctx, "run", run.RunID, "w", run); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the real lifecycle transition behind another state writer until the
+	// first observer has timed out. The owner must still persist cancellation.
+	o.mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			o.mu.Unlock()
+		}
+	}()
+	first, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	err = o.Close(first)
+	cancel()
+	o.mu.Unlock()
+	locked = false
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	select {
+	case <-o.shutdownDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("owned cancellation did not resume after the first caller left")
+	}
+	if run, err = o.Status(ctx, "w", run.RunID); err != nil || !run.CancelRequested || run.Lifecycle != "stopping" {
+		t.Fatal("caller timeout cancelled the actual owner transition", run, err)
+	}
+	run.SealedAt, run.Lifecycle = store.Now(), "finished"
+	if err := db.Put(ctx, "run", run.RunID, "w", run); err != nil {
+		t.Fatal(err)
+	}
+	finish()
+	if err := o.Close(ctx); err != nil {
+		t.Fatal("later observer did not see actual completion", err)
 	}
 }

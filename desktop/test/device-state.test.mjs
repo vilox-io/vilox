@@ -96,6 +96,20 @@ test("partial native qualification permits only verified operations and reports 
   assert.equal(canInput(d, "tap"), true);
   assert.equal(canInput(d, "type"), false);
 });
+test("closed execution resources are unprepared while genuine uncertainty remains visible", () => {
+  const d = device({ fenced: true, control: { status: "unprepared" }, readiness: { program: { status: "needs_setup" } } });
+  const preparation = { state: "resources_closed" };
+  assert.equal(deviceState(d, preparation).status, "unprepared");
+  assert.equal(canObserve(d), false);
+  const html = render(d, { preparation });
+  assert.match(html, /data-device-state="unprepared"/);
+  assert.match(html, /执行连接已关闭/);
+  assert.doesNotMatch(html, /处理未确认操作/);
+  assert.equal(deviceState(d, preparation, undefined, true).status, "attention");
+  assert.equal(deviceState({ ...d, holdId: "retained" }, preparation).status, "attention");
+  assert.equal(deviceState(d, { state: "closing" }).status, "preparing");
+  assert.equal(deviceState(d, { state: "needs_attention" }).status, "attention");
+});
 test("old ready flags and status heartbeat cannot replace the new control fact", () => {
   const d = device({ control: undefined, presence: undefined });
   d.readiness.native = { status: "ready", basis: "old record" };

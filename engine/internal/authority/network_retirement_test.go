@@ -3,6 +3,7 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/store"
 	"testing"
 )
@@ -13,6 +14,11 @@ func cancelledNetworkFixture(t *testing.T) (*Authority, *appScopeProvider, contr
 	t.Helper()
 	a, p, h, _ := inputScopeFixture(t, nil, nil, inputScopePrimary, true)
 	ctx := context.Background()
+	execution := lifecycle.DeviceExecutionResource(h)
+	execution.Status, execution.ProofRef = "closed", "fixture:execution-returned"
+	if err := a.Store.Put(ctx, "closure", execution.ResourceID, "w", execution); err != nil {
+		t.Fatal(err)
+	}
 	var r contracts.Run
 	if _, err := a.Store.Get(ctx, "run", h.OwnerID, &r); err != nil {
 		t.Fatal(err)
@@ -48,7 +54,7 @@ func TestCancelledNetworkRetirementUsesOriginalInputLedgerOnce(t *testing.T) {
 				}
 			}
 			for i := 0; i < 2; i++ {
-				input, err := a.Input(ctx, "w", h.HoldID, "", "retire", "terminate", map[string]any{"app": inputScopePrimary}, "")
+				input, err := a.RetireNetworkClient(ctx, "w", h.HoldID, "retire", inputScopePrimary)
 				if err != nil || input.Settlement != "settled_ok" || input.OwnerID != h.OwnerID || input.Epoch != h.Epoch {
 					t.Fatal(input, err)
 				}
@@ -61,7 +67,7 @@ func TestCancelledNetworkRetirementUsesOriginalInputLedgerOnce(t *testing.T) {
 }
 
 func TestCancelledNetworkRetirementRejectsOrdinaryAndUnprovenInputs(t *testing.T) {
-	for _, bad := range []string{"id", "operation", "app", "attempt", "epoch", "hold-epoch", "definition", "endpoint-state", "not-delivered", "worker-pending", "gate-owner", "gate-kind", "gate-device"} {
+	for _, bad := range []string{"id", "operation", "app", "attempt", "epoch", "hold-epoch", "definition", "endpoint-state", "not-delivered", "execution-pending", "worker-pending", "gate-owner", "gate-kind", "gate-device"} {
 		t.Run(bad, func(t *testing.T) {
 			a, p, h, endpoint := cancelledNetworkFixture(t)
 			ctx := context.Background()
@@ -92,10 +98,13 @@ func TestCancelledNetworkRetirementRejectsOrdinaryAndUnprovenInputs(t *testing.T
 				if bad == "worker-pending" {
 					resource = "attempt:worker"
 				}
+				if bad == "execution-pending" {
+					resource = h.HoldID + ":execution"
+				}
 				var c contracts.ResourceClosure
 				a.Store.Get(ctx, "closure", resource, &c)
 				switch bad {
-				case "worker-pending":
+				case "worker-pending", "execution-pending":
 					c.Status = "pending"
 				case "gate-owner":
 					c.OwnerScope = "run"
@@ -111,7 +120,7 @@ func TestCancelledNetworkRetirementRejectsOrdinaryAndUnprovenInputs(t *testing.T
 			if err := a.Store.Put(ctx, "network_endpoint", endpoint.EndpointID, "w", endpoint); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := a.Input(ctx, "w", h.HoldID, attempt, id, op, map[string]any{"app": app}, ""); err == nil {
+			if _, err := a.input(ctx, "w", h.HoldID, attempt, id, op, map[string]any{"app": app}, "", "", nil, true); err == nil {
 				t.Fatal("cancelled input admitted without retirement proof")
 			}
 			if len(p.commands) != 0 {
@@ -122,5 +131,36 @@ func TestCancelledNetworkRetirementRejectsOrdinaryAndUnprovenInputs(t *testing.T
 				t.Fatal(inputs, err)
 			}
 		})
+	}
+}
+
+func TestPublicInputCannotUseInternalNetworkRetirementScope(t *testing.T) {
+	a, p, h, _ := cancelledNetworkFixture(t)
+	if _, err := a.Input(context.Background(), "w", h.HoldID, "", "retire", "terminate", map[string]any{"app": inputScopePrimary}, ""); err == nil || len(p.commands) != 0 {
+		t.Fatal("public cancellation bypass", err, p.commands)
+	}
+}
+
+func TestFencedNetworkRetirementKeepsOwnerAndUsesCurrentJournal(t *testing.T) {
+	a, p, h, _ := cancelledNetworkFixture(t)
+	ctx := context.Background()
+	d, err := a.Device(ctx, h.DeviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err = a.Stop(ctx, "w", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, err := a.RetireNetworkClient(ctx, "w", h.HoldID, "retire", inputScopePrimary)
+	if err != nil || input.Settlement != "settled_ok" || input.Epoch != d.Epoch || input.Epoch == h.Epoch || len(p.commands) != 1 {
+		t.Fatal(input, err, p.commands)
+	}
+	after, err := a.Device(ctx, h.DeviceID)
+	if err != nil || !after.Fenced || after.HoldID != h.HoldID {
+		t.Fatal(after, err)
+	}
+	if _, err := a.RetireNetworkClient(ctx, "w", h.HoldID, "retire", inputScopePrimary); err != nil || len(p.commands) != 1 {
+		t.Fatal("termination repeated", err)
 	}
 }

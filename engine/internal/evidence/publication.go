@@ -1,11 +1,12 @@
 package evidence
 
 import (
+	bytecopy "bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"errors"
+	"maps"
 	"sync"
 	"time"
 )
@@ -13,42 +14,38 @@ import (
 // StageBuilder is trusted, host-authored construction only. It must not perform
 // IO, mutate external state, or run author/model callbacks. It receives future
 // immutable identities; none is available until the returned real receipt.
-type StageBuilder func([]contracts.EvidenceItem, *privacy.Context) ([]store.Doc, []store.EventData, error)
+type StageBuilder func([]contracts.EvidenceItem) ([]store.Doc, []store.EventData, error)
+
+// ErrPublicationCapacity is bounded overload, not a durability failure.
+var ErrPublicationCapacity = errors.New("EVIDENCE_PUBLISH_CAPACITY")
+
 type StageWrite struct {
-	Kind      string
-	Body      []byte
-	Sensitive bool
-	Mask      string
+	Kind string
+	Body []byte
 }
 type publicationWrite struct {
 	StageWrite
-	capture        *privacy.Capture
-	flow           bool
-	protocol       bool
-	derivedCapture *policyProof
+	capture        *Capture
+	derivedCapture *captureProof
 }
 
-// PutStagePinned atomically publishes its evidence, policy proofs and trusted
-// parent documents/events. Build/policy/quota conflicts publish no part of that
+// PutStagePinned atomically publishes its evidence, capture provenance and trusted
+// parent documents/events. Build/workspace/quota conflicts publish no part of that
 // stage. File/database failures fence future admissions. After acceptance the
 // caller waits for actual preparation/commit completion: cancellation cannot
 // drop a live producer or turn an uncertain commit into success. A commit that
 // already started may return its proven success despite caller cancellation.
 // The successful, idempotent release owns every stage evidence pin.
 func (s *Store) PutStagePinned(ctx context.Context, workspace string, writes []StageWrite, build StageBuilder) ([]contracts.EvidenceItem, func(), error) {
-	pc, revision, err := s.preparePrivacy(ctx, workspace)
+	revision, err := s.workspaceRevision(ctx, workspace)
 	if err != nil {
 		return nil, nil, err
 	}
 	requests := make([]publicationWrite, len(writes))
 	for i, w := range writes {
-		if w.Kind == "screenshot" {
-			w.Sensitive = true
-			w.Mask = "mask_unreliable"
-		}
 		requests[i] = publicationWrite{StageWrite: w}
 	}
-	return s.publisher.publish(ctx, s, workspace, requests, pc, revision, true, build)
+	return s.publisher.publish(ctx, s, workspace, requests, revision, true, build)
 }
 
 // Close rejects new admissions and waits for every accepted producer/commit.
@@ -67,44 +64,48 @@ func (p *publisher) Drained() bool {
 
 type preparedEvidence struct {
 	item  contracts.EvidenceItem
-	proof policyProof
+	proof *captureProof
 	data  []byte
 }
 type publicationJob struct {
-	owner     *Store
-	workspace string
-	writes    []publicationWrite
-	pc        *privacy.Context
-	revision  int64
-	pinned    bool
-	build     StageBuilder
-	ctx       context.Context
-	bytes     int64
-	slots     int
-	done      chan struct{}
-	prepared  []preparedEvidence
-	commit    store.EvidenceCommit
-	reserved  int
-	result    []contracts.EvidenceItem
-	release   func()
-	err       error
+	owner        *Store
+	workspace    string
+	writes       []publicationWrite
+	revision     int64
+	pinned       bool
+	build        StageBuilder
+	initialFlow  *store.InitialNetworkFlow
+	initialBytes int64
+	resultFlow   *contracts.Flow
+	ctx          context.Context
+	bytes        int64
+	slots        int
+	done         chan struct{}
+	prepared     []preparedEvidence
+	commit       store.EvidenceCommit
+	reserved     int
+	result       []contracts.EvidenceItem
+	release      func()
+	err          error
 }
 type publisher struct {
-	db             *store.Store
-	mu             sync.Mutex
-	closed         bool
-	fatal          error
-	active         int
-	bytes          int64
-	workspaceBytes map[string]int64
-	input          chan *publicationJob
-	ready          chan *publicationJob
-	done           chan struct{}
-	workers        sync.WaitGroup
+	db              *store.Store
+	mu              sync.Mutex
+	closed          bool
+	fatal           error
+	active          int
+	waiting         int
+	bytes           int64
+	workspaceBytes  map[string]int64
+	capacityChanged chan struct{}
+	input           chan *publicationJob
+	ready           chan *publicationJob
+	done            chan struct{}
+	workers         sync.WaitGroup
 }
 
 func newPublisher(db *store.Store) *publisher {
-	p := &publisher{db: db, workspaceBytes: map[string]int64{}, input: make(chan *publicationJob, contracts.MaxEvidencePublishJobs), ready: make(chan *publicationJob, contracts.MaxEvidencePublishJobs), done: make(chan struct{})}
+	p := &publisher{db: db, workspaceBytes: map[string]int64{}, capacityChanged: make(chan struct{}), input: make(chan *publicationJob, contracts.MaxEvidencePublishJobs), ready: make(chan *publicationJob, contracts.MaxEvidencePublishJobs), done: make(chan struct{})}
 	for i := 0; i < contracts.EvidencePrepareConcurrency; i++ {
 		p.workers.Add(1)
 		go p.prepareLoop()
@@ -132,6 +133,7 @@ func (p *publisher) fail(err error) {
 	p.mu.Lock()
 	if p.fatal == nil {
 		p.fatal = err
+		p.notifyAdmissionsLocked()
 	}
 	p.mu.Unlock()
 }
@@ -150,6 +152,7 @@ func (p *publisher) StopAdmission() {
 	if !p.closed {
 		p.closed = true
 		close(p.input)
+		p.notifyAdmissionsLocked()
 	}
 	p.mu.Unlock()
 }
@@ -165,7 +168,7 @@ func (p *publisher) grow(job *publicationJob, needed int64) error {
 	}
 	additional := needed - job.bytes
 	if additional > contracts.MaxEvidencePublishMemoryBytes-p.bytes || additional > contracts.MaxWorkspaceEvidencePublishMemoryBytes-p.workspaceBytes[job.workspace] {
-		return errors.New("EVIDENCE_PUBLISH_MEMORY_BUDGET")
+		return ErrPublicationCapacity
 	}
 	p.bytes += additional
 	p.workspaceBytes[job.workspace] += additional
@@ -179,60 +182,146 @@ func publicationBudget(writes []publicationWrite) (int64, error) {
 	for _, write := range writes {
 		original := int64(len(write.Body))
 		if original > contracts.MaxWorkspaceEvidencePublishMemoryBytes {
-			return 0, errors.New("EVIDENCE_PUBLISH_MEMORY_BUDGET")
+			return 0, ErrPublicationCapacity
 		}
 		bound := original
-		if write.Sensitive {
-			bound += 28
-		}
-		if !write.Sensitive && write.Kind != "screenshot" && write.capture == nil && !write.flow {
-			bound *= int64(len(`"[redacted]"`))
-		}
 		// Accepted stages retain input until their real terminal receipt,
-		// including while the encrypted/redacted output is also prepared.
+		// including while the immutable output is also prepared.
 		bytes += original + bound + (64 << 10)
 		driverBytes = max(driverBytes, bound)
 		if bytes+driverBytes > contracts.MaxWorkspaceEvidencePublishMemoryBytes {
-			return 0, errors.New("EVIDENCE_PUBLISH_MEMORY_BUDGET")
+			return 0, ErrPublicationCapacity
 		}
 	}
 	return max(bytes+driverBytes, 64<<10), nil
 }
-func (p *publisher) publish(ctx context.Context, owner *Store, workspace string, writes []publicationWrite, pc *privacy.Context, revision int64, pinned bool, build StageBuilder) ([]contracts.EvidenceItem, func(), error) {
-	if err := ctx.Err(); err != nil {
-		return nil, nil, err
-	}
-	if err := p.db.DispatchError(); err != nil {
-		return nil, nil, err
-	}
-	slots := 1
-	if len(writes) > contracts.MaxEvidenceStageWrites || len(writes) == 0 && build == nil {
-		return nil, nil, errors.New("EVIDENCE_STAGE_BUDGET")
-	}
-	bytes, err := publicationBudget(writes)
+func (p *publisher) publish(ctx context.Context, owner *Store, workspace string, writes []publicationWrite, revision int64, pinned bool, build StageBuilder) ([]contracts.EvidenceItem, func(), error) {
+	job, err := p.submit(ctx, owner, workspace, writes, revision, pinned, build, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	job := &publicationJob{owner: owner, workspace: workspace, writes: writes, pc: pc, revision: revision, pinned: pinned, build: build, ctx: ctx, bytes: bytes, slots: slots, done: make(chan struct{})}
+	return job.result, job.release, nil
+}
+
+func (p *publisher) submit(ctx context.Context, owner *Store, workspace string, writes []publicationWrite, revision int64, pinned bool, build StageBuilder, initial *store.InitialNetworkFlow) (*publicationJob, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := p.db.DispatchError(); err != nil {
+		return nil, err
+	}
+	slots := 1
+	if len(writes) > contracts.MaxEvidenceStageWrites || len(writes) == 0 && build == nil && initial == nil {
+		return nil, errors.New("EVIDENCE_STAGE_BUDGET")
+	}
+	bytes, err := publicationBudget(writes)
+	if err != nil {
+		return nil, err
+	}
+	initialBytes, err := initialNetworkFlowBudget(initial)
+	if err != nil {
+		return nil, err
+	}
+	bytes += initialBytes
+	if initial != nil {
+		// Snapshot every mutable field before admission. From this point the
+		// job alone owns its initial Flow, pin/counts and exchange bytes, so
+		// preparation can reuse this bound rather than walk caller maps again.
+		copied := *initial
+		copied.Flow.RequestHeaders = maps.Clone(initial.Flow.RequestHeaders)
+		copied.Flow.ResponseHeaders = maps.Clone(initial.Flow.ResponseHeaders)
+		copied.Flow.RequestTrailers = maps.Clone(initial.Flow.RequestTrailers)
+		copied.Flow.ResponseTrailers = maps.Clone(initial.Flow.ResponseTrailers)
+		copied.Flow.ForwardedRequestHeaders = maps.Clone(initial.Flow.ForwardedRequestHeaders)
+		copied.Flow.DeliveredResponseHeaders = maps.Clone(initial.Flow.DeliveredResponseHeaders)
+		copied.Flow.StreamEvidenceRefs = append([]string(nil), initial.Flow.StreamEvidenceRefs...)
+		if initial.Mock != nil {
+			request := *initial.Mock
+			request.Counts = append([]int64(nil), request.Counts...)
+			copied.Mock = &request
+		}
+		initial = &copied
+		ownedWrites := make([]publicationWrite, len(writes))
+		for i, write := range writes {
+			ownedWrites[i] = write
+			ownedWrites[i].Body = bytecopy.Clone(write.Body)
+		}
+		writes = ownedWrites
+	}
+	job := &publicationJob{owner: owner, workspace: workspace, writes: writes, revision: revision, pinned: pinned, build: build, initialFlow: initial, initialBytes: initialBytes, ctx: ctx, bytes: bytes, slots: slots, done: make(chan struct{})}
 	p.mu.Lock()
 	if p.closed || p.fatal != nil {
 		p.mu.Unlock()
-		return nil, nil, errors.New("EVIDENCE_PUBLISHER_CLOSED")
+		return nil, errors.New("EVIDENCE_PUBLISHER_CLOSED")
 	}
-	if p.active+slots > contracts.MaxEvidencePublishJobs || bytes > contracts.MaxEvidencePublishMemoryBytes-p.bytes || bytes > contracts.MaxWorkspaceEvidencePublishMemoryBytes-p.workspaceBytes[workspace] {
+	if err := p.db.DispatchError(); err != nil {
 		p.mu.Unlock()
-		return nil, nil, errors.New("EVIDENCE_PUBLISH_MEMORY_BUDGET")
+		return nil, err
 	}
-	p.active += slots
+	if bytes > contracts.MaxEvidencePublishMemoryBytes-p.bytes || bytes > contracts.MaxWorkspaceEvidencePublishMemoryBytes-p.workspaceBytes[workspace] || p.active == contracts.MaxEvidencePublishJobs && p.waiting == contracts.MaxEvidencePublishJobs {
+		p.mu.Unlock()
+		return nil, ErrPublicationCapacity
+	}
+	// Waiting callers retain their input too. Reserve their full publication
+	// budget before waiting, and allow at most one bounded queue of waiters.
+	// Memory that cannot be reserved is refused, never hidden outside the cap.
 	p.bytes += bytes
 	p.workspaceBytes[workspace] += bytes
+	if p.active == contracts.MaxEvidencePublishJobs {
+		p.waiting++
+		for {
+			err := ctx.Err()
+			if err == nil && (p.closed || p.fatal != nil) {
+				err = errors.New("EVIDENCE_PUBLISHER_CLOSED")
+			}
+			if err == nil {
+				err = p.db.DispatchError()
+			}
+			if err != nil {
+				p.waiting--
+				p.releaseMemoryLocked(workspace, bytes)
+				p.notifyAdmissionsLocked()
+				p.mu.Unlock()
+				return nil, err
+			}
+			if p.active < contracts.MaxEvidencePublishJobs {
+				p.waiting--
+				break
+			}
+			changed := p.capacityChanged
+			p.mu.Unlock()
+			select {
+			case <-ctx.Done():
+			case <-changed:
+			case <-p.db.DurabilityDone():
+			}
+			p.mu.Lock()
+		}
+	}
+	p.active += slots
 	p.input <- job
 	p.mu.Unlock()
 	// Once admitted, cancellation cannot release ownership early. Preparation
 	// may reject it before publication; an executing commit yields its actual
 	// success/failure receipt even if the original caller has since cancelled.
 	<-job.done
-	return job.result, job.release, job.err
+	return job, job.err
+}
+
+func (p *publisher) notifyAdmissionsLocked() {
+	if p.waiting == 0 {
+		return
+	}
+	close(p.capacityChanged)
+	p.capacityChanged = make(chan struct{})
+}
+
+func (p *publisher) releaseMemoryLocked(workspace string, bytes int64) {
+	p.bytes -= bytes
+	p.workspaceBytes[workspace] -= bytes
+	if p.workspaceBytes[workspace] == 0 {
+		delete(p.workspaceBytes, workspace)
+	}
 }
 func (p *publisher) prepareLoop() {
 	defer p.workers.Done()
@@ -303,14 +392,12 @@ func (p *publisher) finishLocked(job *publicationJob, err error) {
 	job.prepared = nil
 	job.writes = nil
 	job.build = nil
+	job.initialFlow = nil
 	job.commit = store.EvidenceCommit{}
 	p.mu.Lock()
 	p.active -= job.slots
-	p.bytes -= job.bytes
-	p.workspaceBytes[job.workspace] -= job.bytes
-	if p.workspaceBytes[job.workspace] == 0 {
-		delete(p.workspaceBytes, job.workspace)
-	}
+	p.releaseMemoryLocked(job.workspace, job.bytes)
+	p.notifyAdmissionsLocked()
 	p.mu.Unlock()
 	close(job.done)
 }

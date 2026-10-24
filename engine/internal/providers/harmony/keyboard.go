@@ -5,6 +5,7 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
 	"errors"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -26,7 +27,13 @@ var errKeyboardSourceChanged = errors.New("HARMONY_KEYBOARD_SOURCE_CHANGED")
 
 var windowTableHeader = regexp.MustCompile(`^WindowName\s+DisplayId\s+Pid\s+WinId\s+Type\s+Mode\s+Flag\s+ZOrd\s+Orientation\s+\[\s*x\s+y\s+w\s+h\s*\](?:\s+\[\s*OffsetX\s+OffsetY\s*\]\s+\[\s*ScaleX\s+ScaleY\s+PivotX\s+PivotY\s*\])?$`)
 var windowNumber = `[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?`
-var windowTransforms = `\s+\[\s*` + windowNumber + `\s+` + windowNumber + `\s*\]\s+\[\s*` + windowNumber + `\s+` + windowNumber + `\s+` + windowNumber + `\s+` + windowNumber + `\s*\]`
+
+// WMS emits each transform as a left-aligned, exactly eight-byte field.
+// GetFloatWidth truncates longer values to that width. Adjacent full-width
+// values therefore have no separating whitespace (for example 0.6253970.624632).
+// Decode the actual columns instead of guessing a numeric split.
+var windowTransforms = `\s+\[ ([^\[\]\r\n]{16})\]\s+\[ ([^\[\]\r\n]{32})\]`
+var windowFloatField = regexp.MustCompile(`^` + windowNumber + `$`)
 var windowTableRow = regexp.MustCompile(`^.+?\s+([0-9]+)\s+([0-9]+)\s+([0-9]+)\s+([0-9]+)\s+([0-9]+)\s+([0-9]+)\s+(-?[0-9]+)\s+([0-9]+)\s+\[\s*(-?[0-9]+)\s+(-?[0-9]+)\s+([0-9]+)\s+([0-9]+)\s*\](` + windowTransforms + `)?$`)
 var windowFocus = regexp.MustCompile(`^Focus window:\s*(-?[0-9]+)\s*$`)
 var windowTotal = regexp.MustCompile(`^Total window num:\s*([0-9]+)\s*$`)
@@ -89,6 +96,9 @@ func keyboardStateFromWindowDump(output []byte) (bool, error) {
 		if row == nil || (row[13] != "") != withTransforms {
 			return invalid()
 		}
+		if withTransforms && (!windowFloatColumns(row[14], 2) || !windowFloatColumns(row[15], 4)) {
+			return invalid()
+		}
 		values := make([]uint64, 12)
 		for _, column := range []int{1, 2, 3, 4, 5, 6, 8, 11, 12} {
 			bits := 32
@@ -112,7 +122,9 @@ func keyboardStateFromWindowDump(output []byte) (bool, error) {
 		}
 		ids[values[2]] = true
 		rowCount++
-		if values[3] == inputMethodFloatWindowType && zOrder >= 0 && values[10] > 0 && values[11] > 0 {
+		// Native captures and input address display 0. An IME on another
+		// display cannot establish this capture's keyboard state.
+		if values[0] == 0 && values[3] == inputMethodFloatWindowType && zOrder >= 0 && values[10] > 0 && values[11] > 0 {
 			visible = true
 		}
 	}
@@ -215,15 +227,47 @@ func (p *Provider) readKeyboardInventory(ctx context.Context, d contracts.Device
 // existing supported WM scope; equality does not establish cross-display or
 // atomic screenshot ownership. Missing metadata stays unknown, but positively
 // observed source changes invalidate the capture rather than becoming unknown.
-func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
-	before, beforeErr := func() (*keyboardInventory, error) {
+func (p *Provider) keyboardCaptureStart(ctx context.Context, d contracts.Device) (*keyboardInventory, error) {
+	probe, cancel := context.WithTimeout(ctx, keyboardMetadataProbeBudget)
+	defer cancel()
+	if err := p.verifyKeyboardIdentity(probe, d); err != nil {
+		return nil, err
+	}
+	return p.readKeyboardInventory(probe, d)
+}
+
+func (p *Provider) keyboardCaptureEnd(ctx context.Context, d contracts.Device, before *keyboardInventory, beforeErr error) (*bool, error) {
+	after, afterErr := func() (*keyboardInventory, error) {
 		probe, cancel := context.WithTimeout(ctx, keyboardMetadataProbeBudget)
 		defer cancel()
+		inventory, readErr := p.readKeyboardInventory(probe, d)
+		if err := probe.Err(); err != nil {
+			return nil, err
+		}
 		if err := p.verifyKeyboardIdentity(probe, d); err != nil {
 			return nil, err
 		}
-		return p.readKeyboardInventory(probe, d)
+		return inventory, readErr
 	}()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if errors.Is(afterErr, errKeyboardSourceChanged) {
+		return nil, afterErr
+	}
+	if beforeErr == nil && afterErr == nil {
+		if before.complete != after.complete {
+			return nil, providers.ObservationCaptureChanged(errors.New("HARMONY_KEYBOARD_WINDOW_CHANGED"))
+		}
+		visible := before.visible
+		return &visible, nil
+	}
+	slog.Warn("Harmony keyboard metadata unavailable", "deviceId", d.DeviceID, "beforeError", beforeErr, "afterError", afterErr)
+	return nil, nil
+}
+
+func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.RawObservation, error) {
+	before, beforeErr := p.keyboardCaptureStart(ctx, d)
 	if err := ctx.Err(); err != nil {
 		return providers.RawObservation{}, err
 	}
@@ -248,27 +292,38 @@ func (p *Provider) Observe(ctx context.Context, d contracts.Device) (providers.R
 	if capture.Source.JournalInstanceID != d.JournalInstanceID || capture.Source.ControllerBinding != d.ControllerBinding {
 		return observation, errKeyboardSourceChanged
 	}
-	after, afterErr := func() (*keyboardInventory, error) {
-		probe, cancel := context.WithTimeout(ctx, keyboardMetadataProbeBudget)
-		defer cancel()
-		inventory, readErr := p.readKeyboardInventory(probe, d)
-		if err := probe.Err(); err != nil {
-			return nil, err
-		}
-		if err := p.verifyKeyboardIdentity(probe, d); err != nil {
-			return nil, err
-		}
-		return inventory, readErr
-	}()
+	observation.KeyboardVisible, err = p.keyboardCaptureEnd(ctx, d, before, beforeErr)
+	return observation, err
+}
+
+// Candidates need the same window facts as complete captures. They remain
+// pixel-free, retain no input frame, and never borrow another capture's state.
+func (p *Provider) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+	before, beforeErr := p.keyboardCaptureStart(ctx, d)
 	if err := ctx.Err(); err != nil {
-		return observation, err
+		return contracts.NativeCandidate{}, err
 	}
-	if errors.Is(afterErr, errKeyboardSourceChanged) {
-		return observation, afterErr
+	if errors.Is(beforeErr, errKeyboardSourceChanged) {
+		return contracts.NativeCandidate{}, beforeErr
 	}
-	if beforeErr == nil && afterErr == nil && before.complete == after.complete {
-		visible := before.visible
-		observation.KeyboardVisible = &visible
+	candidate, err := p.PlatformProvider.ObserveCandidate(ctx, d)
+	candidate.KeyboardVisible = nil
+	if err != nil {
+		return candidate, err
 	}
-	return observation, nil
+	candidate.KeyboardVisible, err = p.keyboardCaptureEnd(ctx, d, before, beforeErr)
+	return candidate, err
+}
+
+func windowFloatColumns(value string, count int) bool {
+	const width = 8
+	if len(value) != count*width {
+		return false
+	}
+	for column := 0; column < count; column++ {
+		if !windowFloatField.MatchString(strings.TrimSpace(value[column*width : (column+1)*width])) {
+			return false
+		}
+	}
+	return true
 }

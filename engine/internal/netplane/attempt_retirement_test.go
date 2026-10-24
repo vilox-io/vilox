@@ -12,15 +12,15 @@ func TestAttemptEndpointFailedClosureBlocksNextAttempt(t *testing.T) {
 	n, s, d, probe := routeNet(t)
 	prepareDirect(t, n, s, d)
 	ctx := context.Background()
-	if _, err := n.Borrow(ctx, "w", s.DeviceID, "run", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "run"); err != nil {
 		t.Fatal(err)
 	}
 	b, endpoint := startEndpoint(t, n, s, "run", "first", "first")
 	probe.closing = func() error { return errors.New("fixture-unconfirmed-carrier-close") }
-	if err := n.CloseAttempt(ctx, "w", s.DeviceID, "run", "first"); err == nil {
+	if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "run", "first"); err == nil {
 		t.Fatal("failed route closure was accepted")
 	}
-	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "second", endpointTestClient(), nil); err == nil {
+	if _, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "second", endpointTestClient(), "", nil); err == nil {
 		t.Fatal("replacement admitted after unresolved closure")
 	}
 	var stored contracts.NetworkAttemptEndpoint
@@ -32,7 +32,7 @@ func TestAttemptEndpointFailedClosureBlocksNextAttempt(t *testing.T) {
 		t.Fatal("failed closure left listener accepting traffic")
 	}
 	probe.closing = nil
-	if err := n.CloseAttempt(ctx, "w", s.DeviceID, "run", "first"); err != nil {
+	if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "run", "first"); err != nil {
 		t.Fatal("same owner could not reconcile its closure", err)
 	}
 }
@@ -41,11 +41,11 @@ func TestAttemptEndpointReclaimRequiresExactProducerAndInputProofs(t *testing.T)
 	n := setupNet(t)
 	s := openMock(t, n, "manual")
 	ctx := context.Background()
-	if _, err := n.Borrow(ctx, "w", s.DeviceID, "run", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "run"); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := startEndpoint(t, n, s, "run", "attempt", "body")
-	if err := n.CloseAttempt(ctx, "w", s.DeviceID, "run", "attempt"); err != nil {
+	if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "run", "attempt"); err != nil {
 		t.Fatal(err)
 	}
 	storeRetirementFacts(t, n, "run", s.DeviceID, "attempt", "retire")
@@ -129,12 +129,12 @@ func TestAttemptEndpointRestartPreservesReservationAndUnresolvedClosure(t *testi
 	n := setupNet(t)
 	s := openMock(t, n, "manual")
 	ctx := context.Background()
-	if _, err := n.Borrow(ctx, "w", s.DeviceID, "run", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "run"); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := startEndpoint(t, n, s, "run", "attempt", "body")
 	n.mu.Lock()
-	l := n.listeners[s.DeviceID]
+	l := n.listeners[s.SessionID]
 	e := l.endpoints["attempt"]
 	l.closing, e.closing = true, true
 	n.mu.Unlock()
@@ -148,7 +148,7 @@ func TestAttemptEndpointRestartPreservesReservationAndUnresolvedClosure(t *testi
 		t.Fatal(err)
 	}
 	n.mu.Lock()
-	delete(n.listeners, s.DeviceID)
+	delete(n.listeners, s.SessionID)
 	n.mu.Unlock()
 	if err := n.Recover(ctx); err != nil {
 		t.Fatal(err)
@@ -171,23 +171,85 @@ func TestAttemptEndpointRestartPreservesReservationAndUnresolvedClosure(t *testi
 	}
 }
 
+func TestAttemptEndpointFencedRetirementRequiresOriginalHolderOnCurrentExecutor(t *testing.T) {
+	for _, changed := range []string{"", "tool-receipt", "holder", "generation", "executor", "journal", "fence", "active-input"} {
+		t.Run(changed, func(t *testing.T) {
+			n := setupNet(t)
+			s := openMock(t, n, "manual")
+			ctx := context.Background()
+			if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "run"); err != nil {
+				t.Fatal(err)
+			}
+			startEndpoint(t, n, s, "run", "attempt", "body")
+			if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "run", "attempt"); err != nil {
+				t.Fatal(err)
+			}
+			storeRetirementFacts(t, n, "run", s.DeviceID, "attempt", "retire")
+			if _, err := n.ClaimRetirementInput(ctx, "w", "run", s.DeviceID, "retire"); err != nil {
+				t.Fatal(err)
+			}
+			var input contracts.NativeInput
+			if _, err := n.DB.Get(ctx, "input", "retire", &input); err != nil {
+				t.Fatal(err)
+			}
+			input.Epoch, input.Receipt.Epoch = "2", "2"
+			input.CertaintyMode = "device_journal"
+			input.JournalInstanceID, input.Receipt.JournalInstanceID = "journal", "journal"
+			d := contracts.Device{DeviceID: s.DeviceID, HoldID: "original-hold", Epoch: "2", ProviderInstance: input.ProviderInstance, JournalInstanceID: "journal", Fenced: true}
+			h := contracts.Hold{HoldID: d.HoldID, WorkspaceID: "w", DeviceID: d.DeviceID, OwnerKind: "run", OwnerID: "run", Epoch: "1", State: "needs_attention"}
+			switch changed {
+			case "tool-receipt":
+				input.CertaintyMode, input.JournalInstanceID, input.Receipt.JournalInstanceID = "verified_tool_receipt", "", ""
+			case "holder":
+				h.OwnerID = "replacement-run"
+			case "generation":
+				h.Epoch = "replacement-generation"
+			case "executor":
+				d.ProviderInstance = "replacement-executor"
+			case "journal":
+				d.JournalInstanceID = "replacement-journal"
+			case "fence":
+				d.Fenced = false
+			case "active-input":
+				d.ActiveInputID = "in-flight"
+			}
+			for _, row := range []struct {
+				kind, id, workspace string
+				value               any
+			}{{"input", input.InputID, "w", input}, {"device", d.DeviceID, "", d}, {"hold", h.HoldID, "w", h}} {
+				if err := n.DB.Put(ctx, row.kind, row.id, row.workspace, row.value); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err := n.ReclaimRunEndpoints(ctx, "w", "run", s.DeviceID, "retire")
+			valid := changed == "" || changed == "tool-receipt"
+			if valid && err != nil {
+				t.Fatal(err)
+			}
+			if !valid && err == nil {
+				t.Fatal("replacement/in-flight owner reclaimed original endpoint")
+			}
+		})
+	}
+}
+
 func TestAttemptEndpointRequiresManagedAppDeclaration(t *testing.T) {
 	n := setupNet(t)
 	s := openMock(t, n, "manual")
 	ctx := context.Background()
-	if _, err := n.Borrow(ctx, "w", s.DeviceID, "run", true); err != nil {
+	if _, err := n.Borrow(ctx, "w", s.SessionID, s.DeviceID, "run"); err != nil {
 		t.Fatal(err)
 	}
 	client := endpointTestClient()
 	client.AppID = ""
-	b, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "attempt", client, nil)
+	b, err := n.ActivateRun(ctx, "w", s.DeviceID, "run", s.SessionID, "attempt", client, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.ProxyEndpoint(ctx, "w", s.DeviceID, "run", b.BindingID); err == nil || err.Error() != "NETWORK_MANAGED_APP_DECLARATION_REQUIRED" {
+	if _, err := n.ProxyEndpoint(ctx, "w", s.SessionID, s.DeviceID, "run", b.BindingID); err == nil || err.Error() != "NETWORK_MANAGED_APP_DECLARATION_REQUIRED" {
 		t.Fatal(err)
 	}
-	if err := n.CloseAttempt(ctx, "w", s.DeviceID, "run", "attempt"); err != nil {
+	if err := n.CloseAttempt(ctx, "w", s.SessionID, s.DeviceID, "run", "attempt"); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"io"
 	"net/http"
@@ -20,12 +19,11 @@ func TestBackendCheckRecordsActualAllowedOriginObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(s, priv)
+	ev, err := evidence.New(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := &Orchestrator{Store: s, Authority: authority.New(s, ev, priv, nil), Privacy: priv, Evidence: ev}
+	o := &Orchestrator{Store: s, Authority: authority.New(s, ev, nil), Evidence: ev}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"tier":"basic"}`) }))
 	defer server.Close()
 	w := contracts.Workspace{WorkspaceID: "w", BackendOrigins: []string{server.URL}}
@@ -40,7 +38,7 @@ func TestBackendCheckRecordsActualAllowedOriginObservation(t *testing.T) {
 	if err != nil || c.Status != "pass" || len(c.EvidenceRefs) != 2 {
 		t.Fatal(c, err)
 	}
-	_, item, err := evidenceRead(t, ev, ctx, c.EvidenceRefs[0], "w", "test", false)
+	_, item, err := evidenceRead(t, ev, ctx, c.EvidenceRefs[0], "w")
 	if err != nil || item.Kind != "backend_response" {
 		t.Fatal(item, err)
 	}

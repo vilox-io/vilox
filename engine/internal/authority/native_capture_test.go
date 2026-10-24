@@ -100,14 +100,11 @@ func TestObserveConsumesOneNativeCaptureAndRejectsInvalidBookends(t *testing.T) 
 				t.Fatal(err)
 			}
 			if mode == "screen only" {
-				if observation.Mask != "mask_unreliable" || observation.TreeComplete == nil || *observation.TreeComplete || observation.KeyboardVisible != nil {
+				if observation.TreeComplete == nil || *observation.TreeComplete || observation.KeyboardVisible != nil {
 					t.Fatal("screen-only capture invented certified facts", observation)
 				}
-				if err := a.CurrentObservation(ctx, "w", hold.HoldID, observation); err == nil {
-					t.Fatal("screen-only capture admitted input")
-				}
-			} else if !observation.AfterSettled || observation.Mask != "masked" {
-				t.Fatal("valid bookended capture lost settlement or masking", observation)
+			} else if !observation.AfterSettled {
+				t.Fatal("valid bookended capture lost settlement", observation)
 			}
 		})
 	}

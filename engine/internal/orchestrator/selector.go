@@ -2,8 +2,8 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
+	uiselect "dev.vilox/engine/internal/selector"
 	"encoding/json"
 	"errors"
 )
@@ -11,12 +11,12 @@ import (
 // Read consumers need a complete answer. Unknown native facts must not become
 // an empty match set, a passing negative assertion, or permission to crop.
 func resolveCapturedSelector(observation contracts.Observation, selector any) ([]contracts.UINode, error) {
-	resolved, err := authority.ResolveSelector(observation, selector)
+	resolved, err := uiselect.Resolve(observation, selector)
 	if err != nil {
 		return nil, err
 	}
 	if !resolved.Complete {
-		return nil, authority.ErrSelectorFactsUnavailable
+		return nil, uiselect.ErrFactsUnavailable
 	}
 	return resolved.Nodes, nil
 }
@@ -47,7 +47,7 @@ func (o *Orchestrator) resolveSelectors(ctx context.Context, workspace string, a
 			return contracts.AttemptResolveResult{}, errors.New("SELECTOR_QUERY_ID_DUPLICATE")
 		}
 		seen[query.QueryID] = true
-		resolved, err := authority.ResolveSelector(observation, query.Selector)
+		resolved, err := uiselect.Resolve(observation, query.Selector)
 		if err != nil {
 			return contracts.AttemptResolveResult{}, err
 		}

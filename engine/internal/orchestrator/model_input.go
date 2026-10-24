@@ -4,7 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/digest"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
@@ -21,7 +21,7 @@ type agentDecisionArtifact struct {
 }
 
 func (o *Orchestrator) beginAgentDecision(ctx context.Context, workspace string, attempt contracts.Attempt, inputID string, authored map[string]any) (string, map[string]any, error) {
-	id := privacy.Hash([]byte(workspace + "\x00" + attempt.AttemptID + "\x00" + inputID))
+	id := digest.Hash([]byte(workspace + "\x00" + attempt.AttemptID + "\x00" + inputID))
 	hash, err := o.Authority.InputRequestHash(workspace, authored)
 	if err != nil {
 		return "", nil, err
@@ -35,12 +35,15 @@ func (o *Orchestrator) beginAgentDecision(ctx context.Context, workspace string,
 		if artifact.Decision == nil {
 			return "", nil, errors.New("MODEL_ACTION_RESULT_INCOMPLETE")
 		}
-		pc, guard, err := o.privacyBoundary(ctx, workspace)
+		_, guard, err := o.workspaceBoundary(ctx, workspace)
 		if err != nil {
 			return "", nil, err
 		}
-		result := pc.RedactValue(*artifact.Decision).(map[string]any)
-		if err := o.checkPrivacyRevision(ctx, guard); err != nil {
+		result, err := jsonObject(*artifact.Decision)
+		if err != nil {
+			return "", nil, err
+		}
+		if err := o.checkWorkspaceRevision(ctx, guard); err != nil {
 			return "", nil, err
 		}
 		return id, result, nil
@@ -108,7 +111,7 @@ func (o *Orchestrator) requireSameModelImage(ctx context.Context, workspace stri
 	if _, err := o.Store.GetInWorkspace(ctx, "evidence", fresh.ScreenshotRef, workspace, &after); err != nil {
 		return err
 	}
-	if before.Hash == "" || before.Kind != "screenshot" || after.Kind != "screenshot" || before.Mask != "masked" || after.Mask != "masked" || before.Hash != after.Hash {
+	if before.Hash == "" || before.Kind != "screenshot" || after.Kind != "screenshot" || before.Hash != after.Hash {
 		return errors.New("MODEL_IMAGE_CHANGED")
 	}
 	return nil

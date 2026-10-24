@@ -79,8 +79,8 @@ static NSString *identity(id ax) { return ViloxSnapshotIdentity(snapshot(ax, @[]
 
 // Hierarchy fixtures supply only already-captured facts. Identity extraction and
 // occurrence grouping both execute the actual production functions.
-static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> value, NSDictionary *visibility, NSError **error) {
-    (void)visibility; (void)error;
+static NSDictionary *ViloxSnapshotFacts(id<XCUIElementSnapshot> value, NSDictionary *visibility, BOOL captureHitPoints, NSError **error) {
+    (void)visibility; (void)captureHitPoints; (void)error;
     SnapshotFixture *fixture = (SnapshotFixture *)value;
     fixture.fullFactsReads++;
     if (fixture.forbidFullFacts) [NSException raise:@"UnusedAXAttribute" format:@"unused full-facts getter was called"];

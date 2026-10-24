@@ -36,6 +36,9 @@ func TestCommandProcessHelper(t *testing.T) {
 		fmt.Fprint(os.Stdout, "stdout-secret ", string(input), " ", strings.Join(arguments[1:], " "))
 		fmt.Fprint(os.Stderr, "stderr-secret ", string(input), " ", strings.Join(arguments[1:], " "))
 		os.Exit(7)
+	case "diagnostic-overflow":
+		fmt.Fprint(os.Stderr, strings.Repeat("x", 65537))
+		os.Exit(7)
 	case "wait":
 		if len(arguments) != 2 || os.WriteFile(arguments[1], []byte("ready"), 0600) != nil {
 			os.Exit(81)
@@ -226,5 +229,20 @@ func TestCommandOutputBudgetsNeverPublishTruncatedSuccess(t *testing.T) {
 		if out != nil || err == nil || err.Error() != "PLATFORM_COMMAND_OUTPUT_LIMIT_INVALID" {
 			t.Fatal("unbounded or invalid output budget admitted", limit)
 		}
+	}
+}
+
+func TestCommandFailureRetainsBoundedPlatformDiagnostics(t *testing.T) {
+	command := commandFixture(t, "exit", "argument-value")
+	command.Stdin = []byte("input-value")
+	_, err := Run(context.Background(), command)
+	failure := commandFailure(t, err)
+	if !failure.OutputComplete || string(failure.Stdout) != "stdout-secret input-value argument-value" || string(failure.Stderr) != "stderr-secret input-value argument-value" {
+		t.Fatal("complete system refusal diagnostics were lost")
+	}
+	_, err = Run(context.Background(), commandFixture(t, "diagnostic-overflow"))
+	failure = commandFailure(t, err)
+	if failure.ExitCode != 7 || failure.OutputComplete || len(failure.Stderr) != 64<<10 || strings.Contains(failure.Error(), "xxx") {
+		t.Fatal("truncated diagnostics became a complete receipt or escaped the public error")
 	}
 }

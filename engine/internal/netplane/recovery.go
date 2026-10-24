@@ -71,7 +71,7 @@ func (n *Netplane) Recover(ctx context.Context) error {
 			if err = json.Unmarshal(raw, &binding); err != nil {
 				return err
 			}
-			if binding.DeviceID != session.DeviceID || binding.State == "sealed" {
+			if binding.SessionID != session.SessionID || binding.State == "sealed" {
 				continue
 			}
 			binding.State = "sealed"

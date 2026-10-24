@@ -5,7 +5,6 @@ import (
 	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
@@ -27,12 +26,11 @@ func explorationProvenanceFixture(t *testing.T, devices ...string) (*Orchestrato
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	p := privacy.New(privacy.NewMemoryKeys())
-	e, err := evidence.New(s, p)
+	e, err := evidence.New(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o := New(s, authority.New(s, e, p, nil), nil, e, nil, nil, p)
+	o := New(s, authority.New(s, e, nil), nil, e, nil, nil)
 	r := contracts.Run{RunID: "explore-provenance", WorkspaceID: "w", Kind: "exploration", DefinitionHash: strings.Repeat("a", 64), DeviceIDs: devices, AttemptIDs: []string{}, Lifecycle: "running", CreatedAt: store.Now()}
 	docs := []store.Doc{
 		{Kind: "workspace", ID: "w", Workspace: "w", Value: contracts.Workspace{WorkspaceID: "w", Root: t.TempDir()}},
@@ -51,7 +49,7 @@ func explorationProvenanceFixture(t *testing.T, devices ...string) (*Orchestrato
 func completedProvenanceAttempt(t *testing.T, o *Orchestrator, r contracts.Run, device string) contracts.Attempt {
 	t.Helper()
 	ctx := context.Background()
-	item, err := o.Evidence.Put(ctx, r.WorkspaceID, "tree", []byte(`{"observed":true}`), false, "masked")
+	item, err := o.Evidence.Put(ctx, r.WorkspaceID, "tree", []byte(`{"observed":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +65,7 @@ func TestExplorationProvenanceParallelSameTitleKeepsDistinctOrigins(t *testing.T
 	ctx := context.Background()
 	o, r := explorationProvenanceFixture(t, "android-a", "android-b")
 	attempts := []contracts.Attempt{completedProvenanceAttempt(t, o, r, "android-a"), completedProvenanceAttempt(t, o, r, "android-b")}
-	extra, err := o.Evidence.Put(ctx, "w", "tree", []byte(`{"drained":true}`), false, "masked")
+	extra, err := o.Evidence.Put(ctx, "w", "tree", []byte(`{"drained":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,8 +149,8 @@ func TestExplorationProvenanceKeepsCommittedAttachmentThroughSealedReport(t *tes
 	for _, item := range view.EvidenceManifest {
 		found = found || item.EvidenceID == attachment.EvidenceID
 	}
-	data, item, err := evidenceRead(t, o.Evidence, ctx, attachment.EvidenceID, "w", "viewer", false)
-	if err != nil || !found || string(data) != text || item.Kind != "author_attachment" || item.Mask != "masked" {
+	data, item, err := evidenceRead(t, o.Evidence, ctx, attachment.EvidenceID, "w")
+	if err != nil || !found || string(data) != text || item.Kind != "author_attachment" {
 		t.Fatal("sealed attachment became unreadable or left the manifest", item, string(data), found, err)
 	}
 }

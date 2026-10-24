@@ -15,11 +15,11 @@ import (
 
 func TestWorkerRetirementDoesNotTreatWaitFailureAsProcessExit(t *testing.T) {
 	pending := contracts.ResourceClosure{ResourceID: "attempt:worker", OwnerScope: "attempt", OwnerID: "attempt", Status: "pending"}
-	unresolved, err := workerRetirementClosure(pending, nil, nil)
+	unresolved, err := workerRetirementClosure(pending, nil, nil, nil)
 	if err == nil || unresolved.Status != "unresolved" || unresolved.ProofRef != "" {
 		t.Fatal(unresolved, err)
 	}
-	unstarted, err := workerRetirementClosure(pending, errors.New("fixture-start-failed"), nil)
+	unstarted, err := workerRetirementClosure(pending, errors.New("fixture-start-failed"), nil, nil)
 	if err != nil || unstarted.Status != "closed" || unstarted.ProofRef != "worker-not-started:attempt" {
 		t.Fatal(unstarted, err)
 	}
@@ -27,8 +27,12 @@ func TestWorkerRetirementDoesNotTreatWaitFailureAsProcessExit(t *testing.T) {
 	if err := cmd.Run(); err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 7 {
 		t.Fatal("nonzero exit fixture failed", err)
 	}
-	closed, err := workerRetirementClosure(pending, nil, cmd.ProcessState)
-	if err != nil || closed.Status != "closed" || closed.ProofRef != "worker-waited:attempt" {
+	blocked, err := workerRetirementClosure(pending, nil, cmd.ProcessState, ErrWorkerGroupUnconfirmed)
+	if !errors.Is(err, ErrWorkerGroupUnconfirmed) || blocked.Status != "unresolved" || blocked.ProofRef != "" {
+		t.Fatal("parent exit was mistaken for group retirement", blocked, err)
+	}
+	closed, err := workerRetirementClosure(pending, nil, cmd.ProcessState, nil)
+	if err != nil || closed.Status != "closed" || closed.ProofRef != "worker-group-retired:attempt" {
 		t.Fatal(closed, err)
 	}
 }
@@ -100,7 +104,7 @@ func TestWorkerRetirementRequiresActualWaitAfterCancellation(t *testing.T) {
 		t.Fatal("Wait did not finish")
 	}
 	var closed contracts.ResourceClosure
-	if _, err := db.Get(ctx, "closure", "attempt:worker", &closed); err != nil || closed.Status != "closed" || closed.ProofRef != "worker-waited:attempt" {
+	if _, err := db.Get(ctx, "closure", "attempt:worker", &closed); err != nil || closed.Status != "closed" || closed.ProofRef != "worker-group-retired:attempt" {
 		t.Fatal(closed, err)
 	}
 }

@@ -4,7 +4,7 @@ The target App remains **Vilox Demo / `dev.vilox.demo`**. Its original source is
 restored in `device/android/demo`, `device/ios/Demo`, and `fixtures/harmony`.
 `fixtures/cases/demo.vilox.ts` migrates the original
 `examples/wright/tests/demo.vilox.ts` inventory from `47ef9d4^` to the current
-`@vilox/wright` contract. It does not introduce another validation App or retain
+`@vilox/test` contract. It does not introduce another validation App or retain
 an old device runtime. All native work is admitted and journaled by Engine.
 
 The native definition explicitly selects `demo.vilox.ts`. The same App also

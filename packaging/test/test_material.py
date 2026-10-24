@@ -3,7 +3,6 @@ from pathlib import Path
 import contextlib
 import hashlib
 import io
-import importlib.util
 import json
 import os
 import plistlib
@@ -14,15 +13,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'packaging'))
 import prepare
 import build
-
-INSTALL_SPEC = importlib.util.spec_from_file_location('vilox_install_service', ROOT / 'packaging/install-service.py')
-install_service = importlib.util.module_from_spec(INSTALL_SPEC)
-INSTALL_SPEC.loader.exec_module(install_service)
 
 CHECKS = ROOT / '.checks/package-material-tests'
 
@@ -32,6 +28,17 @@ def remove_writable(path):
         p = Path(directory)
         p.chmod(stat.S_IMODE(p.stat().st_mode) | stat.S_IWUSR)
     shutil.rmtree(path)
+
+
+def installed_runtime(selected, runtime):
+    """Reproduce the manifest shape written by the Go installer, not a bundle copy."""
+    shutil.copytree(selected / 'runtime', runtime)
+    source = prepare.plugin_bundle.read_json(runtime / 'manifest.json')
+    installed = {key: source[key] for key in ['version', 'protocolVersion', 'buildId', 'missing']}
+    installed['installationId'] = 'install-controlled-fixture'
+    installed['files'] = {name: {'size': entry['size']} for name, entry in source['files'].items()}
+    prepare.plugin_bundle.write_json(runtime / 'manifest.json', installed)
+    return runtime
 
 
 class MaterialTests(unittest.TestCase):
@@ -47,6 +54,10 @@ class MaterialTests(unittest.TestCase):
         version = json.loads((ROOT / 'desktop/package.json').read_text())['version']
         schema = (ROOT / 'contracts/schema.json').read_bytes()
         schema_hash = hashlib.sha256(schema).hexdigest()
+        catalog = json.loads(schema)['x-methods']
+        bootstrap_tools = sorted({'vilox_workspace_select'} | {info['mcp'] for name, info in catalog.items()
+            if info['mcp'] and (name in {'studio.status', 'workspace.list'} or
+                info['workspace'] == 'optional' and (name.startswith('device.') or name == 'request.status'))})
         native_hash = 'b' * 64
         identity = {'version': version, 'sourceTreeSha256': source_hash,
                     'protocolVersion': '1.0.0', 'schemaHash': schema_hash}
@@ -55,17 +66,17 @@ import json,sys
 identity = %s
 if sys.argv[1:]==['version']:
  print(json.dumps(identity));raise SystemExit()
-assert sys.argv[1:]==['mcp']
+assert sys.argv[1:3]==['mcp','--runtime'] and len(sys.argv)==4
 for line in sys.stdin:
  request=json.loads(line)
- result={'serverInfo':{'name':'controlled-fixture','version':identity['version']}} if request['method']=='initialize' else {'tools':[{'name':x} for x in ['workspace_select','workspace_list','studio_status']]}
+ result={'serverInfo':{'name':'controlled-fixture','version':identity['version']}} if request['method']=='initialize' else {'tools':[{'name':x} for x in %s]}
  print(json.dumps({'jsonrpc':'2.0','id':request['id'],'result':result}),flush=True)
-''' % repr(identity)
+''' % (repr(identity), repr(bootstrap_tools))
         values = {'bin/vilox': cli.encode(), 'bin/viloxd': b'controlled fixture, never executed',
                   'node/bin/node': b'controlled fixture, never executed',
                   'worker/dist/runner.js': b'// controlled fixture',
                   'worker/dist/index.js': b'// controlled fixture',
-                  'worker/dist/runtime.json': b'{}', 'native/scrcpy-server': b'controlled fixture',
+                  'worker/dist/generated/schema.json': schema, 'native/scrcpy-server': b'controlled fixture',
                   'web/index.html': b'<!doctype html><main>Controlled Studio fixture</main>',
                   'web/assets/app.js': b'// controlled browser fixture',
                   'compliance/NOTICE.txt': b'Controlled fixture only',
@@ -79,7 +90,7 @@ for line in sys.stdin:
             archive.writestr('classes.dex', (native_hash + schema_hash).encode())
             archive.writestr('assets/schema.json', schema)
         (runtime / 'native/vilox-demo.apk').write_bytes(b'controlled fixture APK, never installed')
-        manifest = {'version': version, 'protocolVersion': '1.0.0', 'development': True,
+        manifest = {'version': version, 'protocolVersion': '1.0.0', 'buildId': uuid.uuid4().hex, 'development': True,
                     'sourceTreeSha256': source_hash, 'sourceAfterSha256': source_hash,
                     'sourceStable': True, 'missing': [], 'nodeVersion': 'controlled-fixture',
                     'androidBuildProof': {'sourceHash': native_hash, 'schemaHash': schema_hash,
@@ -113,16 +124,6 @@ for line in sys.stdin:
             with self.assertRaisesRegex(RuntimeError, 'without a second frontend build'):
                 build.verify_frontend_config(config)
 
-    def application(self, plugin):
-        app = self.folder / 'Vilox Studio.app'
-        runtime = app / 'Contents/Resources/runtime'
-        shutil.copytree(plugin / 'runtime', runtime)
-        version = json.loads((runtime / 'manifest.json').read_text())['version']
-        with (app / 'Contents/Info.plist').open('wb') as stream:
-            plistlib.dump({'CFBundleIdentifier': 'dev.vilox.studio',
-                          'CFBundleShortVersionString': version}, stream)
-        return app
-
     def test_copy_is_byte_identical_and_complete(self):
         plugin = self.plugin()
         destination = self.folder / 'prepared-runtime'
@@ -142,93 +143,6 @@ for line in sys.stdin:
         manifest['files'].pop('manifest.json', None)
         with self.assertRaisesRegex(SystemExit, 'Required payload missing: web/index.html'):
             prepare.plugin_bundle.verify_runtime(runtime, manifest)
-
-    def test_service_plan_starts_browser_with_exact_verified_runtime(self):
-        plugin = self.plugin()
-        output = self.folder / 'service.plist'
-        with contextlib.redirect_stdout(io.StringIO()):
-            prepare.plugin_bundle.service_plan(plugin, output)
-        agent = plistlib.loads(output.read_bytes())
-        args = agent['ProgramArguments']
-        runtime = plugin / 'runtime'
-        self.assertEqual(args[0], str(runtime / 'bin/viloxd'))
-        self.assertEqual(args[args.index('--web-listen') + 1], '127.0.0.1:5123')
-        self.assertEqual(args[args.index('--web-assets') + 1], str(runtime / 'web'))
-        self.assertEqual(args[args.index('--payload-manifest') + 1], str(runtime / 'manifest.json'))
-
-    def test_app_service_uses_same_browser_and_runtime_options_as_plugin_plan(self):
-        plugin = self.plugin()
-        app = self.application(plugin)
-        home = self.folder / 'isolated-home'
-        output = self.folder / 'service.plist'
-        with patch.object(Path, 'home', return_value=home), contextlib.redirect_stdout(io.StringIO()):
-            prepare.plugin_bundle.service_plan(plugin, output)
-        plugin_args = plistlib.loads(output.read_bytes())['ProgramArguments']
-        runtime = app / 'Contents/Resources/runtime'
-        expected = [item.replace(str(plugin / 'runtime'), str(runtime)) for item in plugin_args]
-        self.assertEqual(install_service.service_arguments(app, home / 'Library/Application Support/dev.vilox.studio'), expected)
-
-    def test_app_service_rejects_missing_or_changed_browser_before_installing(self):
-        app = self.application(self.plugin())
-        runtime = app / 'Contents/Resources/runtime'
-        home = self.folder / 'isolated-home'
-        manifest_path = runtime / 'manifest.json'
-        manifest = json.loads(manifest_path.read_text())
-        (runtime / 'web/index.html').unlink()
-        manifest['files'].pop('web/index.html')
-        manifest_path.write_text(json.dumps(manifest))
-        with patch.object(Path, 'home', return_value=home), patch.object(install_service.subprocess, 'run') as run:
-            with self.assertRaisesRegex(SystemExit, 'Required payload missing: web/index.html'):
-                install_service.install(app)
-            run.assert_not_called()
-        self.assertFalse(home.exists())
-        (runtime / 'web/index.html').write_bytes(b'changed browser build')
-        manifest['files']['web/index.html'] = {'size': 1, 'sha256': '0' * 64}
-        manifest_path.write_text(json.dumps(manifest))
-        with self.assertRaisesRegex(SystemExit, 'hash/size mismatch: web/index.html'):
-            install_service.service_arguments(app, home)
-
-    def test_app_service_rejects_unstable_source_and_mismatched_bundle(self):
-        app = self.application(self.plugin())
-        path = app / 'Contents/Resources/runtime/manifest.json'
-        manifest = json.loads(path.read_text())
-        manifest['sourceAfterSha256'] = '0' * 64
-        path.write_text(json.dumps(manifest))
-        with self.assertRaisesRegex(ValueError, 'unstable bundled runtime source'):
-            install_service.service_arguments(app, self.folder / 'state')
-        manifest['sourceAfterSha256'] = manifest['sourceTreeSha256']
-        path.write_text(json.dumps(manifest))
-        with (app / 'Contents/Info.plist').open('wb') as stream:
-            plistlib.dump({'CFBundleIdentifier': 'dev.other.app', 'CFBundleShortVersionString': manifest['version']}, stream)
-        with self.assertRaisesRegex(ValueError, 'App identity/version differs'):
-            install_service.service_arguments(app, self.folder / 'state')
-
-    def test_app_service_does_not_overwrite_existing_agent_or_dangling_link(self):
-        home = self.folder / 'isolated-home'
-        path = home / 'Library/LaunchAgents/dev.vilox.studio.plist'
-        path.parent.mkdir(parents=True)
-        path.write_text('user-owned existing agent')
-        with patch.object(Path, 'home', return_value=home), patch.object(install_service.subprocess, 'run') as run:
-            with self.assertRaisesRegex(SystemExit, 'Existing LaunchAgent'):
-                install_service.install(self.folder / 'does-not-need-to-exist.app')
-            self.assertEqual(path.read_text(), 'user-owned existing agent')
-            path.unlink()
-            path.symlink_to(self.folder / 'absent-agent')
-            with self.assertRaisesRegex(SystemExit, 'Existing LaunchAgent'):
-                install_service.install(self.folder / 'does-not-need-to-exist.app')
-            self.assertTrue(path.is_symlink())
-            run.assert_not_called()
-
-    def test_app_service_installation_is_explicit_and_uses_verified_bundle(self):
-        app = self.application(self.plugin())
-        home = self.folder / 'isolated-home'
-        with patch.object(Path, 'home', return_value=home), patch.object(install_service.subprocess, 'run') as run, contextlib.redirect_stdout(io.StringIO()):
-            install_service.install(app)
-        path = home / 'Library/LaunchAgents/dev.vilox.studio.plist'
-        agent = plistlib.loads(path.read_bytes())
-        self.assertEqual(agent['ProgramArguments'], install_service.service_arguments(app, home / 'Library/Application Support/dev.vilox.studio'))
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        run.assert_called_once_with(['launchctl', 'bootstrap', 'gui/' + str(os.getuid()), str(path)], check=True)
 
     def test_stale_source_is_rejected_without_replacing_previous_runtime(self):
         plugin = self.plugin('0' * 64)

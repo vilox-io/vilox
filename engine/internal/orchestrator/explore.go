@@ -2,27 +2,29 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/authority"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/lifecycle"
 	"dev.vilox/engine/internal/model"
+	uiselect "dev.vilox/engine/internal/selector"
 	"dev.vilox/engine/internal/store"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"errors"
+	"maps"
 	"sync"
 	"time"
 )
 
 type ExplorationDefinition struct {
-	Goal      string              `json:"goal"`
-	Model     model.Config        `json:"model"`
-	Workspace contracts.Workspace `json:"workspaceSnapshot"`
-	DeviceIDs []string            `json:"deviceIds"`
-	At        string              `json:"at"`
+	Goal            string              `json:"goal"`
+	Model           model.Config        `json:"model"`
+	Workspace       contracts.Workspace `json:"workspaceSnapshot"`
+	DeviceIDs       []string            `json:"deviceIds"`
+	NetworkSessions map[string]string   `json:"networkSessions,omitempty"`
+	At              string              `json:"at"`
 }
 
-func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []string, goal string, budget map[string]any, gateway *model.Gateway) (contracts.Run, error) {
+func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []string, goal string, budget map[string]any, networkSessions map[string]string, gateway *model.Gateway) (contracts.Run, error) {
 	runID := store.ID("explore")
 	ctx, runCtx, finishRun, err := o.admitRun(ctx, workspace, runID)
 	if err != nil {
@@ -47,6 +49,10 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []
 		}
 		seen[id] = true
 	}
+	networkSessions = maps.Clone(networkSessions)
+	if err := o.validateNetworkSelection(workspace, devices, networkSessions); err != nil {
+		return contracts.Run{}, err
+	}
 	config, _, e := gateway.Start(ctx, workspace, "planner")
 	if e != nil {
 		return contracts.Run{}, e
@@ -58,18 +64,17 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []
 	if e != nil {
 		return contracts.Run{}, e
 	}
-	pc, guard, e := o.privacyBoundary(ctx, workspace)
+	_, guard, e := o.workspaceBoundary(ctx, workspace)
 	if e != nil {
 		return contracts.Run{}, e
 	}
-	goal = pc.RedactValue(goal).(string)
-	definition := ExplorationDefinition{Goal: goal, Model: config, Workspace: w, DeviceIDs: devices, At: store.Now()}
+	definition := ExplorationDefinition{Goal: goal, Model: config, Workspace: w, DeviceIDs: append([]string(nil), devices...), NetworkSessions: maps.Clone(networkSessions), At: store.Now()}
 	raw, _ := json.Marshal(definition)
 	hash := workersup.Hash(raw)
 	if e = o.Store.Batch(ctx, []store.Doc{guard, {Kind: "exploration_definition", ID: hash, Workspace: workspace, Value: definition, CreateOnly: true}}, "exploration.definition_frozen", hash, nil); e != nil {
 		return contracts.Run{}, e
 	}
-	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: hash, DeviceIDs: devices, Kind: "exploration", Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), Cleanup: []contracts.ResourceClosure{}}
+	r := contracts.Run{RunID: runID, WorkspaceID: workspace, DefinitionHash: hash, DeviceIDs: append([]string(nil), devices...), Kind: "exploration", Lifecycle: "queued", AttemptIDs: []string{}, CreatedAt: store.Now(), NetworkSessions: networkSessions, Cleanup: []contracts.ResourceClosure{}}
 	if e = o.Store.Batch(ctx, []store.Doc{{Kind: "run", ID: r.RunID, Workspace: workspace, Value: r, CreateOnly: true}, {Kind: "run_native_scope", ID: r.RunID, Workspace: workspace, Value: emptyNativeScope(r), CreateOnly: true}}, "run.queued", r.RunID, nil); e != nil {
 		return r, e
 	}
@@ -78,7 +83,10 @@ func (o *Orchestrator) Explore(ctx context.Context, workspace string, devices []
 		defer finishRun()
 		o.explore(runCtx, r, definition, gateway)
 	}()
-	return r, nil
+	returned := r
+	returned.DeviceIDs = append([]string(nil), r.DeviceIDs...)
+	returned.NetworkSessions = maps.Clone(r.NetworkSessions)
+	return returned, nil
 }
 func restrictBudget(b *model.Budget, values map[string]any) error {
 	for name, target := range map[string]*int{"maxSteps": &b.MaxSteps, "maxTokens": &b.MaxTokens, "maxWallMs": &b.MaxWallMs} {
@@ -188,14 +196,14 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 			a.EvidenceComplete = false
 		}
 		networkSession := ""
-		if a.Lifecycle == "running" {
-			networkSession, e = o.Net.Borrow(ctx, r.WorkspaceID, device, r.RunID, false)
+		if sessionID := r.NetworkSessions[device]; a.Lifecycle == "running" && sessionID != "" {
+			networkSession, e = o.Net.Borrow(ctx, r.WorkspaceID, sessionID, device, r.RunID)
 		}
 		if e != nil {
 			a.Lifecycle = "prepare_failed"
 		}
 		if a.Lifecycle == "running" && networkSession != "" {
-			binding, err := o.Net.ActivateRun(ctx, r.WorkspaceID, device, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{DefinitionHash: r.DefinitionHash, ClientGeneration: hold.Epoch}, nil)
+			binding, err := o.Net.ActivateRun(ctx, r.WorkspaceID, device, r.RunID, networkSession, a.AttemptID, contracts.NetworkEndpointClient{DefinitionHash: r.DefinitionHash, ClientGeneration: hold.Epoch}, "", nil)
 			if err != nil {
 				a.Lifecycle = "prepare_failed"
 			} else {
@@ -212,17 +220,12 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 				break
 			}
 			observation, err := o.Authority.Observe(ctx, r.WorkspaceID, hold.HoldID)
-			if err != nil || observation.Mask != "masked" {
+			if err != nil {
 				a.Lifecycle = "observation_failed"
 				break
 			}
 			a.EvidenceRefs = append(a.EvidenceRefs, observation.TreeRef, observation.ScreenshotRef)
-			pc, _, err := o.privacyBoundary(ctx, r.WorkspaceID)
-			if err != nil {
-				a.Lifecycle = "model_unverified"
-				break
-			}
-			action, err := gateway.Decide(ctx, r.WorkspaceID, a.AttemptID, definition.Model, session, "ModelAction", []string{observation.TreeRef, observation.ScreenshotRef}, history.Goal(definition.Goal, pc))
+			action, err := gateway.Decide(ctx, r.WorkspaceID, a.AttemptID, definition.Model, session, "ModelAction", []string{observation.TreeRef, observation.ScreenshotRef}, history.Goal(definition.Goal))
 			if err != nil {
 				if ctx.Err() != nil {
 					a.Lifecycle = "cancelled"
@@ -308,7 +311,7 @@ func (o *Orchestrator) exploreDevice(ctx context.Context, r contracts.Run, devic
 	if err := o.retireAttemptOperations(context.Background(), r.WorkspaceID, a); err != nil {
 		a.EvidenceComplete = false
 	}
-	if err := o.Net.CloseAttempt(context.Background(), r.WorkspaceID, a.DeviceID, r.RunID, a.AttemptID); err != nil {
+	if err := o.Net.CloseAttempt(context.Background(), r.WorkspaceID, r.NetworkSessions[a.DeviceID], a.DeviceID, r.RunID, a.AttemptID); err != nil {
 		a.EvidenceComplete = false
 	}
 	rows, readErr := o.Store.ListOwned(context.Background(), "closure", r.WorkspaceID, a.AttemptID, r.RunID)
@@ -416,15 +419,15 @@ func stableExplorationParams(kind string, value any, observation, current contra
 	if kind != "tap" && kind != "type" {
 		return result
 	}
-	resolved, err := authority.ResolveSelector(observation, object(params, "selector"))
-	if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 || kind == "type" && resolved.Nodes[0].Sensitive {
+	resolved, err := uiselect.Resolve(observation, object(params, "selector"))
+	if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 {
 		return nil
 	}
 	// The portable source must select the successful input's actual target.
 	// An older model capture alone cannot prove that a relation or filtered row
 	// kept its meaning while inference was running.
-	target, err := authority.ResolveSelector(current, admitted["selector"])
-	if err != nil || !target.Complete || len(target.Nodes) != 1 || kind == "type" && target.Nodes[0].Sensitive {
+	target, err := uiselect.Resolve(current, admitted["selector"])
+	if err != nil || !target.Complete || len(target.Nodes) != 1 {
 		return nil
 	}
 	node := resolved.Nodes[0]
@@ -435,7 +438,7 @@ func stableExplorationParams(kind string, value any, observation, current contra
 	// Prefer a unique declared ID. Otherwise preserve the already-verified
 	// portable expression before replacing its relation/filter with mutable text.
 	original := object(params, "selector")
-	if authority.ValidatePortableSelector(original) == nil {
+	if uiselect.ValidatePortable(original) == nil {
 		raw, err := json.Marshal(original)
 		var portable map[string]any
 		if err != nil || json.Unmarshal(raw, &portable) != nil {
@@ -443,18 +446,18 @@ func stableExplorationParams(kind string, value any, observation, current contra
 		}
 		candidates = append(candidates, portable)
 	}
-	if node.Text != "" && !node.Sensitive {
+	if node.Text != "" {
 		candidates = append(candidates, map[string]any{"text": node.Text})
 		if node.ID != "" {
 			candidates = append(candidates, map[string]any{"id": node.ID, "text": node.Text})
 		}
 	}
 	for _, candidate := range candidates {
-		resolved, err := authority.ResolveSelector(observation, candidate)
+		resolved, err := uiselect.Resolve(observation, candidate)
 		if err != nil || !resolved.Complete || len(resolved.Nodes) != 1 {
 			continue
 		}
-		replay, err := authority.ResolveSelector(current, candidate)
+		replay, err := uiselect.Resolve(current, candidate)
 		if err == nil && replay.Complete && len(replay.Nodes) == 1 && replay.Nodes[0].NodeID == target.Nodes[0].NodeID {
 			result["selector"] = candidate
 			return result
@@ -511,13 +514,11 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 	if assertion.Value != nil || assertion.Web != nil {
 		return nil, errors.New("REVIEW_SOURCE_UNSUPPORTED")
 	}
-	pc, guard, e := o.privacyBoundary(ctx, workspace)
+	_, guard, e := o.workspaceBoundary(ctx, workspace)
 	if e != nil {
 		return nil, e
 	}
-	if assertion.PrivacyFingerprint != pc.Fingerprint() || !equalAssertionJSON(assertion, pc.RedactValue(assertion)) {
-		return nil, errors.New("REVIEW_ASSERTION_PRIVACY_CHANGED")
-	}
+
 	// Report roots retain all raw dependencies. Only this server-selected,
 	// current-policy-approved subset may cross the model egress boundary.
 	refs := []string{}
@@ -529,11 +530,11 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 		}
 		seen[id] = true
 		kind, err := func() (string, error) {
-			body, item, release, err := o.Evidence.ReadModelOwned(ctx, id, workspace, pc)
+			body, item, release, err := o.Evidence.ReadModelOwned(ctx, id, workspace)
 			if release != nil {
 				defer release()
 			}
-			if err != nil || item.Sensitive || item.Mask != "masked" || !model.ReviewEvidenceKind(item.Kind) {
+			if err != nil || !model.ReviewEvidenceKind(item.Kind) {
 				return "", nil
 			}
 			if assertion.Network != nil && item.Kind == "network_flow" {
@@ -566,7 +567,7 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 	if !adequate {
 		return nil, errors.New("REVIEW_CONTEXT_UNAVAILABLE")
 	}
-	if e = o.checkPrivacyRevision(ctx, guard); e != nil {
+	if e = o.checkWorkspaceRevision(ctx, guard); e != nil {
 		return nil, e
 	}
 	if gateway == nil {
@@ -578,7 +579,7 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 	}
 	rawAssertion, _ := json.Marshal(assertion)
 	goal := "Read-only review of this exact executed author assertion, not an inferred or collection-time static expectation. Judge only its declared semantics against the supplied evidence. A visual assertion identifies the expected frozen screenshot by evidenceId/hash; other screenshots are actual observations. A network assertion requires a completed non-incomplete flow matching its rule and required sourceStrength (target-app requires verified App identity). Do not replace an expected value with observations or a prior verdict. If the evidence cannot establish the assertion, return unverified. Executed assertion: " + string(rawAssertion)
-	result, e := gateway.Review(ctx, workspace, attemptID, config, session, refs, goal, pc.Fingerprint())
+	result, e := gateway.Review(ctx, workspace, attemptID, config, session, refs, goal)
 	if e != nil {
 		return nil, e
 	}
@@ -587,17 +588,14 @@ func (o *Orchestrator) ModelReview(ctx context.Context, workspace, attemptID, ob
 	if err != nil || contracts.DecodeJSON(raw, &review) != nil || len(review.EvidenceRefs) == 0 {
 		return nil, errors.New("MODEL_REVIEW_OUTPUT_UNVERIFIED")
 	}
-	current, currentGuard, e := o.privacyBoundary(ctx, workspace)
+	_, currentGuard, e := o.workspaceBoundary(ctx, workspace)
 	if e != nil {
 		return nil, e
 	}
-	if current.Fingerprint() != pc.Fingerprint() {
-		return nil, errors.New("MODEL_PRIVACY_POLICY_CHANGED")
-	}
-	result = current.RedactValue(review).(map[string]any)
+
 	annotation := map[string]any{"obligationId": obligationID, "method": "model_review", "result": result, "changesSealedVerdict": false}
-	if e = o.Store.Batch(ctx, []store.Doc{currentGuard, privacyAudit(workspace, "model.readonly_review", attemptID, annotation)}, "model.readonly_review", attemptID, annotation); e != nil {
+	if e = o.Store.Batch(ctx, []store.Doc{currentGuard}, "model.readonly_review", attemptID, annotation); e != nil {
 		return nil, e
 	}
-	return o.protectedValue(ctx, workspace, review)
+	return result, nil
 }

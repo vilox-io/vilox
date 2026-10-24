@@ -1,5 +1,11 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android { namespace="dev.vilox.demo"; compileSdk=36
- defaultConfig { applicationId="dev.vilox.demo"; minSdk=29; targetSdk=36; versionCode = 1; versionName="0.0.1" }
- compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }; kotlinOptions { jvmTarget="17" }
+ buildToolsVersion="36.0.0"
+ defaultConfig { applicationId="dev.vilox.demo"; minSdk=24; targetSdk=35; versionCode = 1; versionName="0.0.1" }
+ testOptions { unitTests.isIncludeAndroidResources = true }
+ compileOptions { sourceCompatibility=JavaVersion.VERSION_11; targetCompatibility=JavaVersion.VERSION_11 }; kotlinOptions { jvmTarget="11" }
+}
+dependencies {
+ testImplementation("junit:junit:4.13.2")
+ testImplementation("org.robolectric:robolectric:4.16.1")
 }

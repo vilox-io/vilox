@@ -3,18 +3,15 @@ package authority
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
 	"time"
 )
 
-// An input's functional grant and redaction context share one workspace revision.
-// Loading Keychain values happens here, before the device lane is held.
+// Input grants and workspace configuration share one revision before admission.
 type inputScope struct {
 	workspace        contracts.Workspace
-	privacy          *privacy.Context
 	revision         int64
 	guards           []store.Doc
 	run              *contracts.Run
@@ -23,21 +20,20 @@ type inputScope struct {
 	retirement       bool
 }
 
-func (a *Authority) currentPrivacy(ctx context.Context, workspace string) (contracts.Workspace, *privacy.Context, int64, error) {
+func (a *Authority) workspaceSnapshot(ctx context.Context, workspace string) (contracts.Workspace, int64, error) {
 	var current contracts.Workspace
 	revision, err := a.Store.Get(ctx, "workspace", workspace, &current)
 	if err != nil {
-		return current, nil, 0, err
+		return current, 0, err
 	}
 	if current.WorkspaceID != workspace {
-		return current, nil, 0, errors.New("WORKSPACE_SCOPE_MISMATCH")
+		return current, 0, errors.New("WORKSPACE_SCOPE_MISMATCH")
 	}
-	pc, err := a.Privacy.ForWorkspace(current)
-	return current, pc, revision, err
+	return current, revision, nil
 }
 
 func (a *Authority) inputPolicy(ctx context.Context, workspace, attempt string, holder contracts.Hold) (inputScope, error) {
-	current, pc, revision, err := a.currentPrivacy(ctx, workspace)
+	current, revision, err := a.workspaceSnapshot(ctx, workspace)
 	if err != nil {
 		return inputScope{}, err
 	}
@@ -63,7 +59,7 @@ func (a *Authority) inputPolicy(ctx context.Context, workspace, attempt string, 
 		}
 	}
 	narrowed, err := a.restrictInputPolicy(ctx, workspace, attempt, holder, current, false)
-	return inputScope{workspace: narrowed, privacy: pc, revision: revision, guards: guards, run: runOwner, attempt: attemptOwner}, err
+	return inputScope{workspace: narrowed, revision: revision, guards: guards, run: runOwner, attempt: attemptOwner}, err
 }
 
 // Only the native effect-free admission transactions use this helper. One
@@ -82,7 +78,7 @@ func (a *Authority) commitInputAdmission(ctx context.Context, scope *inputScope,
 	}
 	refreshed := append([]store.Doc{}, scope.guards...)
 	changed := false
-	// A simultaneous privacy/holder/device change is never refreshed, even if
+	// A simultaneous workspace/holder/device change is never refreshed, even if
 	// an unrelated run update also happened in the same interval.
 	var current contracts.Workspace
 	wr, readErr := a.Store.GetInWorkspace(ctx, "workspace", scope.workspace.WorkspaceID, scope.workspace.WorkspaceID, &current)
@@ -172,14 +168,6 @@ func (a *Authority) restrictInputPolicy(ctx context.Context, workspace, attempt 
 			return current, e
 		}
 		current = intersectApps(current, frozen.Workspace.Apps, frozen.Workspace.AllowedApps)
-		frozenRefs, _ := frozen.Workspace.Policy["secretRefs"].([]any)
-		refs := []string{}
-		for _, raw := range frozenRefs {
-			if ref, ok := raw.(string); ok {
-				refs = append(refs, ref)
-			}
-		}
-		current.Policy = intersectSecrets(current.Policy, refs)
 		return current, nil
 	}
 	var definition struct {
@@ -196,77 +184,12 @@ func (a *Authority) restrictInputPolicy(ctx context.Context, workspace, attempt 
 	var frozen struct {
 		Apps        map[string]string   `json:"apps"`
 		AllowedApps map[string][]string `json:"allowedApps"`
-		SecretRefs  []string            `json:"secretRefs"`
 	}
 	if json.Unmarshal(raw, &frozen) != nil || frozen.Apps == nil {
 		return current, errors.New("DEFINITION_SCOPE_MISSING")
 	}
 	current = intersectApps(current, frozen.Apps, frozen.AllowedApps)
-	current.Policy = intersectSecrets(current.Policy, frozen.SecretRefs)
 	return current, nil
-}
-
-// Cancellation still denies every ordinary input. The sole exception is the
-// preclaimed run-finalization terminate, after all its author producers retired.
-// These read guards participate in both native-ledger commits; none of these
-// facts can change between admission and dispatch without rejecting the input.
-func (a *Authority) cancelledNetworkRetirement(ctx context.Context, workspace, attempt, inputID, operation, obsID string, params map[string]any, hold contracts.Hold, device contracts.Device) ([]store.Doc, error) {
-	deny := errors.New("ATTEMPT_CANCELLED")
-	app, ok := params["app"].(string)
-	if attempt != "" || operation != "terminate" || obsID != "" || !ok || app == "" || len(params) != 1 || inputID == "" || hold.OwnerKind != "run" || hold.State != "active" || hold.Epoch != device.Epoch || hold.HoldID != device.HoldID || hold.DeviceID != device.DeviceID {
-		return nil, deny
-	}
-	var run contracts.Run
-	rr, err := a.Store.GetInWorkspace(ctx, "run", hold.OwnerID, workspace, &run)
-	if err != nil || run.RunID != hold.OwnerID || run.WorkspaceID != workspace || run.DefinitionHash == "" || run.Kind == "exploration" || run.SealedAt != "" || (!run.CancelRequested && !containsString(run.CancelledDeviceIDs, device.DeviceID)) {
-		return nil, deny
-	}
-	var definition struct {
-		WorkspaceID string         `json:"workspaceId"`
-		Config      map[string]any `json:"config"`
-	}
-	dr, err := a.Store.GetInWorkspace(ctx, "definition", run.DefinitionHash, workspace, &definition)
-	var frozen struct {
-		Apps map[string]string `json:"apps"`
-	}
-	raw, _ := json.Marshal(definition.Config["workspaceSnapshot"])
-	if err != nil || definition.WorkspaceID != workspace || json.Unmarshal(raw, &frozen) != nil || frozen.Apps[device.Platform] != app {
-		return nil, deny
-	}
-	guards := []store.Doc{{Kind: "run", ID: run.RunID, Workspace: workspace, Expected: &rr, ReadOnly: true}, {Kind: "definition", ID: run.DefinitionHash, Workspace: workspace, Expected: &dr, ReadOnly: true}}
-	rows, err := a.Store.List(ctx, "network_endpoint", workspace)
-	if err != nil {
-		return nil, err
-	}
-	matched := false
-	for _, raw := range rows {
-		var endpoint contracts.NetworkAttemptEndpoint
-		if contracts.DecodeJSON(raw, &endpoint) != nil {
-			return nil, deny
-		}
-		if endpoint.RunID != run.RunID || endpoint.DeviceID != device.DeviceID || !endpoint.Delivered || endpoint.RetirementStatus == "reclaimable" {
-			continue
-		}
-		var current contracts.NetworkAttemptEndpoint
-		er, err := a.Store.GetInWorkspace(ctx, "network_endpoint", endpoint.EndpointID, workspace, &current)
-		if err != nil || current.WorkspaceID != workspace || current.RunID != run.RunID || current.DeviceID != device.DeviceID || current.DefinitionHash != run.DefinitionHash || current.AppID != app || current.ClientGeneration != hold.Epoch || current.State != "closed" || current.RetirementInputID != inputID || current.AttemptID == "" || !current.Delivered || current.RetirementStatus != "reserved" {
-			return nil, deny
-		}
-		guards = append(guards, store.Doc{Kind: "network_endpoint", ID: current.EndpointID, Workspace: workspace, Expected: &er, ReadOnly: true})
-		for _, proof := range []struct{ id, kind string }{{current.EndpointID, "network_endpoint"}, {current.AttemptID + ":worker", "worker_process"}, {current.AttemptID + ":operations", "attempt_operations"}} {
-			var closure contracts.ResourceClosure
-			cr, err := a.Store.GetInWorkspace(ctx, "closure", proof.id, workspace, &closure)
-			if err != nil || closure.ResourceID != proof.id || closure.OwnerScope != "attempt" || closure.OwnerID != current.AttemptID || closure.DeviceID != device.DeviceID || closure.Kind != proof.kind || !closure.Critical || closure.Status != "closed" || closure.ProofRef == "" {
-				return nil, deny
-			}
-			guards = append(guards, store.Doc{Kind: "closure", ID: closure.ResourceID, Workspace: workspace, Expected: &cr, ReadOnly: true})
-		}
-		matched = true
-	}
-	if !matched {
-		return nil, deny
-	}
-	return guards, nil
 }
 
 func intersectApps(current contracts.Workspace, apps map[string]string, allowed map[string][]string) contracts.Workspace {
@@ -289,33 +212,9 @@ func intersectApps(current contracts.Workspace, apps map[string]string, allowed 
 	return result
 }
 
-func intersectSecrets(current map[string]any, frozen []string) map[string]any {
-	allowed := []any{}
-	refs, _ := current["secretRefs"].([]any)
-	for _, raw := range refs {
-		if ref, ok := raw.(string); ok && containsString(frozen, ref) {
-			allowed = append(allowed, ref)
-		}
-	}
-	policy := map[string]any{}
-	for key, value := range current {
-		policy[key] = value
-	}
-	policy["secretRefs"] = allowed
-	return policy
-}
 func containsString(values []string, v string) bool {
 	for _, value := range values {
 		if value == v {
-			return true
-		}
-	}
-	return false
-}
-func allowsSecret(w contracts.Workspace, ref string) bool {
-	values, _ := w.Policy["secretRefs"].([]any)
-	for _, value := range values {
-		if value == ref {
 			return true
 		}
 	}

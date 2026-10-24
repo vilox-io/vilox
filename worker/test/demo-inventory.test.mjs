@@ -6,12 +6,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { collect } from "../dist/runner.js";
 
-test("the original 14 Demo scenarios plus input integrity collect through the current Wright SDK", async () => {
+test("the original 14 Demo scenarios plus input integrity collect through the built-in test author API", async () => {
   const temp = await mkdtemp(join(tmpdir(), "vilox-demo-inventory-"));
   try {
     const root = join(temp, "project");
     await mkdir(join(root, "node_modules/@vilox"), { recursive: true });
-    await symlink(fileURLToPath(new URL("../", import.meta.url)), join(root, "node_modules/@vilox/wright"));
+    await symlink(fileURLToPath(new URL("../", import.meta.url)), join(root, "node_modules/@vilox/test"));
     for (const file of ["demo.vilox.ts", "vilox.config.ts", "data/tiers.csv", "flows/login.flow.yaml", "mocks/demo.mockset.yaml"]) {
       await mkdir(dirname(join(root, file)), { recursive: true });
       await writeFile(join(root, file), await readFile(new URL(`../../fixtures/cases/${file}`, import.meta.url)));
@@ -50,7 +50,7 @@ test("native, business and Hybrid Demo suites freeze together with explicit evid
   try {
     const root = join(temp, "project");
     await mkdir(join(root, "node_modules/@vilox"), { recursive: true });
-    await symlink(fileURLToPath(new URL("../", import.meta.url)), join(root, "node_modules/@vilox/wright"));
+    await symlink(fileURLToPath(new URL("../", import.meta.url)), join(root, "node_modules/@vilox/test"));
     for (const file of ["demo.vilox.ts", "home.vilox.ts", "search.vilox.ts", "hybrid.vilox.ts", "demo-account.ts", "vilox.config.ts", "data/tiers.csv", "flows/login.flow.yaml", "mocks/demo.mockset.yaml"]) {
       await mkdir(dirname(join(root, file)), { recursive: true });
       await writeFile(join(root, file), await readFile(new URL(`../../fixtures/cases/${file}`, import.meta.url)));

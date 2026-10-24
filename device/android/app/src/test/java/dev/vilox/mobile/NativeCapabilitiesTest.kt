@@ -4,11 +4,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeCapabilitiesTest {
-    @Test fun api29DoesNotAdmitPointerOperationsWithoutExactOwnedTouchRegions() {
-        for (operation in listOf("tap", "type", "swipe", "gesture", "drag", "pinch")) {
-            val support = nativeOperationSupport(operation, 29)
-            assertEquals(operation, "unsupported", support.status)
-            assertEquals("Android API 29 does not expose the exact owned window touch region required for pointer input", support.basis)
+    @Test fun olderSupportedSystemsDoNotAdmitPointerOperationsWithoutExactOwnedTouchRegions() {
+        for (sdk in listOf(24, 25, 26, 29)) for (operation in listOf("tap", "type", "swipe", "gesture", "drag", "pinch")) {
+            val support = nativeOperationSupport(operation, sdk)
+            assertEquals("$sdk $operation", "unsupported", support.status)
+            assertEquals("Android API $sdk does not expose the exact owned window touch region required for pointer input", support.basis)
         }
     }
 

@@ -9,7 +9,7 @@ import (
 	"strconv"
 )
 
-// Verify checks stored bytes without exposing or decrypting raw content.
+// Verify checks stored bytes without returning content.
 func (s *Store) Verify(ctx context.Context, id, workspace string) (contracts.EvidenceItem, error) {
 	release := s.Lease(id)
 	defer release()

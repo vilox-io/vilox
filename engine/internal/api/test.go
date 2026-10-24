@@ -1,0 +1,168 @@
+package api
+
+import (
+	"context"
+	"errors"
+
+	"dev.vilox/engine/internal/authz"
+	"dev.vilox/engine/internal/contracts"
+)
+
+func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
+	x := r.Params
+	ws := r.WorkspaceID
+	switch r.Method {
+	case "case.tryDraft":
+		revision, err := decodeParams[int64](x["expectedRevision"])
+		if err != nil {
+			return nil, err
+		}
+		networkSessions, err := s.selectedNetworkSessions(ctx, p, r)
+		if err != nil {
+			return nil, err
+		}
+		return s.Orchestrator.TryDraft(ctx, ws, str(x, "caseId"), revision, stringsParam(x, "deviceIds"), networkSessions)
+	case "case.planDraft":
+		return s.Orchestrator.PlanDraft(ctx, ws, str(x, "goal"), s.Model)
+	case "case.get":
+		var draft map[string]any
+		revision, err := s.Store.GetScoped(ctx, "case_draft", str(x, "caseId"), ws, &draft)
+		if err != nil {
+			return nil, err
+		}
+		actual, valid := contracts.JSONInteger(draft["revision"])
+		if draft["caseId"] != str(x, "caseId") || draft["workspaceId"] != ws || !valid || actual != revision {
+			return nil, errors.New("DRAFT_SNAPSHOT_IDENTITY_MISMATCH")
+		}
+		return draft, nil
+	case "case.list":
+		drafts, e := s.Orchestrator.Drafts(ctx, ws)
+		if e != nil {
+			return nil, e
+		}
+		versions, e := s.Store.List(ctx, "case_version", ws)
+		return map[string]any{"drafts": drafts, "versions": versions}, e
+	case "case.save":
+		inputs, e := decodeParams[map[string]string](x["inputs"])
+		if e != nil {
+			return nil, e
+		}
+		var expected *int64
+		if value, exists := x["expectedRevision"]; exists {
+			var revision int64
+			if revision, e = decodeParams[int64](value); e != nil {
+				return nil, e
+			}
+			expected = &revision
+		}
+		return s.Orchestrator.SaveDraft(ctx, ws, str(x, "caseId"), str(x, "title"), str(x, "source"), str(x, "sourceKind"), inputs, object(x, "mockScopes"), expected)
+	case "case.collect":
+		return s.Orchestrator.Collect(ctx, ws, stringsParam(x, "entryPoints"), object(x, "config"), "", nil)
+	case "case.freeze":
+		var expected *int64
+		if value, exists := x["expectedRevision"]; exists {
+			revision, err := decodeParams[int64](value)
+			if err != nil {
+				return nil, err
+			}
+			expected = &revision
+		}
+		return s.Orchestrator.Freeze(ctx, ws, str(x, "caseId"), str(x, "collectionId"), expected)
+	case "verification.submit":
+		var sourceRefs, knowledgeRoots []string
+		if value, exists := x["sourceRefs"]; exists {
+			decoded, err := decodeParams[[]string](value)
+			if err != nil {
+				return nil, err
+			}
+			sourceRefs = decoded
+		}
+		if value, exists := x["knowledgeRoots"]; exists {
+			decoded, err := decodeParams[[]string](value)
+			if err != nil {
+				return nil, err
+			}
+			knowledgeRoots = decoded
+		}
+		var base *contracts.CaseDraftBase
+		if value, exists := x["baseCase"]; exists {
+			decoded, err := decodeParams[contracts.CaseDraftBase](value)
+			if err != nil {
+				return nil, err
+			}
+			base = &decoded
+		}
+		execute := true
+		if _, exists := x["execute"]; exists {
+			execute = boolean(x, "execute")
+		}
+		networkSessions, selectionErr := s.selectedNetworkSessions(ctx, p, r)
+		if selectionErr != nil {
+			return nil, selectionErr
+		}
+		return s.Orchestrator.SubmitVerification(ctx, ws, str(x, "goal"), object(x, "expected"), str(x, "caseId"), str(x, "definitionHash"), stringsParam(x, "deviceIds"), object(x, "budget"), str(x, "userPath"), object(x, "mock"), sourceRefs, knowledgeRoots, execute, networkSessions, boolean(x, "allowFlaky"), base, s.Model)
+	case "verification.status":
+		return s.Orchestrator.VerificationStatus(ctx, ws, str(x, "verificationId"))
+	case "verification.report":
+		return s.Orchestrator.VerificationReport(ctx, ws, str(x, "verificationId"))
+	case "case.exportTS":
+		revision, err := decodeParams[int64](x["expectedRevision"])
+		if err != nil {
+			return nil, err
+		}
+		return s.Orchestrator.ExportDraft(ctx, ws, str(x, "caseId"), revision)
+	case "run.start":
+		networkSessions, selectionErr := s.selectedNetworkSessions(ctx, p, r)
+		if selectionErr != nil {
+			return nil, selectionErr
+		}
+		kind := str(x, "kind")
+		if kind == "" {
+			kind = "regression"
+		}
+		return s.Orchestrator.Start(ctx, ws, str(x, "definitionHash"), stringsParam(x, "deviceIds"), kind, boolean(x, "allowFlaky"), networkSessions)
+	case "run.list":
+		return s.Store.List(ctx, "run", ws)
+	case "run.details":
+		return s.Orchestrator.Details(ctx, ws, str(x, "runId"))
+	case "run.status":
+		return s.Orchestrator.Status(ctx, ws, str(x, "runId"))
+	case "run.cancelDevice":
+		return s.Orchestrator.CancelDevice(ctx, ws, str(x, "runId"), str(x, "deviceId"))
+	case "run.cancel":
+		return s.Orchestrator.Cancel(ctx, ws, str(x, "runId"))
+	case "attempt.op":
+		return s.Orchestrator.Op(ctx, p, ws, str(x, "attemptId"), str(x, "operation"), object(x, "params"))
+	case "model.get":
+		return s.Model.Configuration(ctx, ws, str(x, "role"))
+	case "model.configure":
+		return s.Model.Configure(ctx, ws, x)
+	case "explore.start":
+		networkSessions, selectionErr := s.selectedNetworkSessions(ctx, p, r)
+		if selectionErr != nil {
+			return nil, selectionErr
+		}
+		return s.Orchestrator.Explore(ctx, ws, stringsParam(x, "deviceIds"), str(x, "goal"), object(x, "budget"), networkSessions, s.Model)
+	case "model.review":
+		return s.Orchestrator.ModelReview(ctx, ws, str(x, "attemptId"), str(x, "obligationId"), s.Model)
+	default:
+		return nil, errors.New("UNKNOWN_METHOD")
+	}
+}
+
+func (s *Server) selectedNetworkSessions(ctx context.Context, p authz.Principal, r contracts.APIRequest) (map[string]string, error) {
+	selected, err := decodeParams[map[string]string](r.Params["networkSessions"])
+	if err != nil {
+		return nil, err
+	}
+	if len(selected) > 0 && !p.IsOperator() && p.Kind != "desktop" && p.Kind != "cli" {
+		w, err := s.workspace(ctx, r.WorkspaceID)
+		if err != nil {
+			return nil, err
+		}
+		if w.Policy["unattendedBorrowManualNet"] != true {
+			return nil, errors.New("NETWORK_BORROW_POLICY_DENIED")
+		}
+	}
+	return selected, nil
+}

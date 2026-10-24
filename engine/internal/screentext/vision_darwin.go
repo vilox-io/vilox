@@ -46,18 +46,5 @@ func recognize(ctx context.Context, image []byte, config Config) ([]Line, error)
 		return nil, errors.New("SCREEN_TEXT_ALLOCATION_FAILED")
 	}
 	defer C.free(unsafe.Pointer(output))
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	var result struct {
-		Lines []Line `json:"lines"`
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal([]byte(C.GoString(output)), &result); err != nil {
-		return nil, errors.New("SCREEN_TEXT_RESULT_INVALID")
-	}
-	if result.Error != "" {
-		return nil, errors.New(result.Error)
-	}
-	return result.Lines, nil
+	return decodeRecognition(ctx, []byte(C.GoString(output)))
 }

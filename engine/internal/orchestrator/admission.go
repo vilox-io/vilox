@@ -2,14 +2,17 @@ package orchestrator
 
 import (
 	"context"
-	"dev.vilox/engine/internal/authority"
+	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/workersup"
 	"errors"
 )
 
-func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition workersup.Definition, devices []string) error {
+func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition workersup.Definition, devices []string, networkSessions map[string]string) error {
 	tests, err := selectedTests(definition)
 	if err != nil {
+		return err
+	}
+	if err := o.validateNetworkSelection(definition.WorkspaceID, devices, networkSessions); err != nil {
 		return err
 	}
 	for _, id := range devices {
@@ -44,18 +47,18 @@ func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition w
 					}
 				}
 			}
-			if (test.Options.Network.Scope != "" || requiresNetwork(test)) && !o.Net.Configured(id) {
+			if (test.Options.Network.Scope != "" || requiresNetwork(test)) && !o.Net.Configured(definition.WorkspaceID, networkSessions[id], id) {
 				return errors.New("REQUIRED_NETWORK_BINDING_NOT_CONFIGURED")
 			}
 		}
 		if selected {
-			if err := authority.RequireControl(d); err != nil {
-				return err
+			if d, e = o.Authority.ConfirmControl(ctx, d); e != nil {
+				return e
 			}
 			if d.Readiness["program"].Status != "ready" {
 				return errors.New("NATIVE_TRANSPORT_NOT_REATTACHED")
 			}
-			artifact, err := workersup.InstallArtifactFor(definition.Config, d)
+			artifact, err := contracts.InstallArtifactFor(definition.Config, d)
 			if err != nil {
 				return err
 			}
@@ -66,6 +69,21 @@ func (o *Orchestrator) validateDeviceAdmission(ctx context.Context, definition w
 				}
 			}
 		}
+	}
+	return nil
+}
+
+func (o *Orchestrator) validateNetworkSelection(workspace string, devices []string, selected map[string]string) error {
+	targets := make(map[string]bool, len(devices))
+	for _, id := range devices {
+		targets[id] = true
+	}
+	sessions := make(map[string]bool, len(selected))
+	for device, sessionID := range selected {
+		if !targets[device] || sessionID == "" || sessions[sessionID] || !o.Net.Configured(workspace, sessionID, device) {
+			return errors.New("NETWORK_SESSION_SELECTION_INVALID")
+		}
+		sessions[sessionID] = true
 	}
 	return nil
 }

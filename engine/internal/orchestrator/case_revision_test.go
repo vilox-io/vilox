@@ -45,7 +45,7 @@ func TestCaseDraftRevisionCreateAndEdit(t *testing.T) {
 	if _, err = o.SaveDraft(ctx, "w", caseID, "lost edit", "case: lost\nsteps: []\n", "flow", nil, nil, revision); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("stale writer overwrote draft", err)
 	}
-	if _, err = o.TryDraft(ctx, "w", caseID, *revision, []string{"android"}); !errors.Is(err, store.ErrConflict) {
+	if _, err = o.TryDraft(ctx, "w", caseID, *revision, []string{"android"}, nil); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("stale trial collected new content", err)
 	}
 	if _, err = o.Freeze(ctx, "w", caseID, "", revision); !errors.Is(err, store.ErrConflict) {
@@ -229,7 +229,7 @@ func TestCollectedDefinitionComparisonPreservesUnknownFieldsAndExactNumbers(t *t
 		definition := base
 		definition.SnapshotPath = filepath.Join(t.TempDir(), "snapshot.json")
 		definition.SnapshotHash = workersup.Hash(complete)
-		definition.DefinitionHash = workersup.DefinitionIdentity(definition.WorkspaceID, definition.SnapshotHash, definition.Runtime, definition.Config["frozenInstallArtifacts"])
+		definition.DefinitionHash = workersup.DefinitionIdentity(definition.WorkspaceID, definition.SnapshotHash, definition.Config["frozenInstallArtifacts"])
 		if err = os.WriteFile(definition.SnapshotPath, complete, 0600); err != nil {
 			t.Fatal(err)
 		}

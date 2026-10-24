@@ -11,25 +11,56 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import org.json.JSONObject
 
 internal data class NativeOperationSupport(val status: String, val basis: String)
 
 internal fun nativeOperationSupport(operation: String, sdk: Int): NativeOperationSupport {
     if (sdk < 30 && operation in listOf("tap", "type", "swipe", "gesture", "drag", "pinch"))
-        return NativeOperationSupport("unsupported", "Android API 29 does not expose the exact owned window touch region required for pointer input")
+        return NativeOperationSupport("unsupported", "Android API $sdk does not expose the exact owned window touch region required for pointer input")
     return NativeOperationSupport("available", "UiAutomation executor exposes this operation; each input requires its own durable terminal receipt")
 }
 
 /** Operation selection is separate from capture and from the owned event sequence. */
-class NativeExecutor(private val ui: UiAutomation, private val journal: Journal, private val allowed: List<String>, private val context: Context) {
+class NativeExecutor(private val ui: UiAutomation, private val journal: Journal, private val allowed: List<String>, private val context: Context, private val userId: Int) {
     private val capture = NativeCapture(ui, journal)
     private val lane = Any()
     private var busy = false
-    init { require(allowed.isNotEmpty()) { "explicit native App scope required" } }
+    init {
+        require(allowed.isNotEmpty()) { "explicit native App scope required" }
+        require(userId >= 0) { "explicit Android user required" }
+    }
     fun observe(): JSONObject {
         synchronized(lane) { check(!busy) { "native operation active; settled capture unavailable" }; busy = true }
         return try { capture.observe() } finally { synchronized(lane) { busy = false } }
+    }
+    fun candidate(): JSONObject {
+        synchronized(lane) { check(!busy) { "native operation active; readiness unavailable" }; busy = true }
+        return try {
+            capture.candidate {
+                android.graphics.Point().also {
+                    @Suppress("DEPRECATION")
+                    (context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.getRealSize(it)
+                }
+            }
+        } finally { synchronized(lane) { busy = false } }
+    }
+    @Suppress("DEPRECATION")
+    fun appContext(epoch: String): JSONObject {
+        synchronized(lane) { check(!busy) { "native operation active; App context unavailable" }; busy = true }
+        return try {
+            check(epoch == journal.epoch()) { "epoch changed" }
+            val root = ui.rootInActiveWindow ?: error("active App unavailable")
+            val app = try {
+                check(root.refresh()) { "active App unavailable" }
+                root.packageName?.toString() ?: error("active App unavailable")
+            } finally { root.recycle() }
+            check(app in allowed && epoch == journal.epoch()) { "App context changed" }
+            JSONObject().put("deviceId", journal.deviceId).put("controllerBinding", journal.controller)
+                .put("providerInstance", journal.providerInstance).put("journalInstanceId", journal.journalInstance)
+                .put("epoch", epoch).put("appContext", app)
+        } finally { synchronized(lane) { busy = false } }
     }
     fun capabilities(): JSONObject {
         val result = JSONObject()
@@ -104,9 +135,10 @@ class NativeExecutor(private val ui: UiAutomation, private val journal: Journal,
                 }
                 "type" -> {
                     val target = NativePreflight.stage(NativePreflight.Code.EDITABLE_TARGET) { capture.editableTarget(params, command) }
+                    val semantics = AccessibilityNodeInfoCompat.wrap(target)
                     val point = NativePreflight.stage(NativePreflight.Code.TARGET_POINT) { capture.point(params, command) }
                     val replace = params.optBoolean("replace", false)
-                    val original = TextEdit.exposedValue(target.text?.toString(), target.isEditable, target.isShowingHintText)
+                    val original = TextEdit.exposedValue(target.text?.toString(), target.isEditable, semantics.isShowingHintText)
                     val text = NativePreflight.stage(NativePreflight.Code.TEXT_VALUE) { TextEdit.value(replace, original, params.getString("text"), target.isPassword) }
                     val execute: (InputSequence) -> Boolean = { sequence ->
                         val down = SystemClock.uptimeMillis()
@@ -116,15 +148,15 @@ class NativeExecutor(private val ui: UiAutomation, private val journal: Journal,
                             // AccessibilityNodeInfo remains bound to the original native node;
                             // keyboard-driven layout changes never become a fresh selector lookup.
                             target.refresh() && target.isFocused && target.isEditable && target.isEnabled &&
-                                target.isVisibleToUser && ui.rootInActiveWindow?.packageName?.toString() == params.getString("app") &&
-                                (target.isPassword || TextEdit.exposedValue(target.text?.toString(), target.isEditable, target.isShowingHintText) == original)
+                                target.isVisibleToUser && ui.withActiveAccessibilityRoot { it?.packageName?.toString() == params.getString("app") } &&
+                                (target.isPassword || TextEdit.exposedValue(target.text?.toString(), target.isEditable, semantics.isShowingHintText) == original)
                         } && sequence.perform {
                             target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,
                                 Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
                         } && sequence.verify {
                             // Native ACTION_SET_TEXT supports Unicode and empty strings independently
                             // of keyboard focus/caret. Password values remain entirely on the wire.
-                            target.isPassword || target.refresh() && TextEdit.exposedValue(target.text?.toString(), target.isEditable, target.isShowingHintText) == text
+                            target.isPassword || target.refresh() && TextEdit.exposedValue(target.text?.toString(), target.isEditable, semantics.isShowingHintText) == text
                         }
                     }
                     execute
@@ -133,7 +165,8 @@ class NativeExecutor(private val ui: UiAutomation, private val journal: Journal,
                     val code = when (params.getString("key")) {
                         "Enter" -> KeyEvent.KEYCODE_ENTER
                         "Backspace" -> KeyEvent.KEYCODE_DEL
-                        "Escape", "Back" -> KeyEvent.KEYCODE_BACK
+                        "Escape" -> KeyEvent.KEYCODE_ESCAPE
+                        "Back" -> KeyEvent.KEYCODE_BACK
                         else -> return journal.finish(admitted, "rejected_before_effect", "key_unsupported")
                     }
                     val execute: (InputSequence) -> Boolean = { sequence -> sequence.send(NativeEvent("key", "down", code = code)) && sequence.send(NativeEvent("key", "up", code = code)) }
@@ -159,8 +192,8 @@ class NativeExecutor(private val ui: UiAutomation, private val journal: Journal,
                                 if (command.getString("epoch") != journal.epoch()) throw SequenceFenced()
                                 SystemClock.sleep(minOf(50, deadline - SystemClock.uptimeMillis()).coerceAtLeast(1))
                             }
-                            sequence.verify { ui.rootInActiveWindow?.packageName?.toString() == background } && sequence.perform {
-                                context.startActivity(intent!!)
+                            sequence.verify { ui.withActiveAccessibilityRoot { it?.packageName?.toString() == background } } && sequence.perform {
+                                activateApp(ui, intent!!, userId)
                                 true
                             } && sequence.verify { awaitForeground(command) { it == params.getString("app") } != null }
                         }
@@ -242,7 +275,7 @@ class NativeExecutor(private val ui: UiAutomation, private val journal: Journal,
         val deadline = SystemClock.uptimeMillis() + 3000
         do {
             if (command.getString("epoch") != journal.epoch()) throw SequenceFenced()
-            val app = ui.rootInActiveWindow?.packageName?.toString()
+            val app = ui.withActiveAccessibilityRoot { it?.packageName?.toString() }
             if (app != null && accepts(app)) return app
             val remaining = deadline - SystemClock.uptimeMillis()
             if (remaining <= 0) return null

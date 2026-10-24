@@ -105,6 +105,7 @@ final class NativeJournal {
     func epoch() throws -> String { "epoch" }
     func fence(_ epoch: String) throws -> [String: Any] { ["epoch": epoch] }
     func proof() throws -> [String: Any] { [:] }
+    func provesNotAdmitted(_ params: [String: Any], validate: (String, Any) throws -> Void) throws -> Bool { false }
     func admit(_ params: [String: Any], wire: String) throws -> ([String: Any], Bool) {
         Harness.emit("input-admitted")
         return (["inputId": "input", "state": "admitted"], true)
@@ -120,6 +121,10 @@ final class NativeExecutor {
     func capabilities() -> [String: Any] { [:] }
     func observe() throws -> [String: Any] {
         Harness.read("observe")
+        return ["tree": [], "captureSeq": "1"]
+    }
+    func candidate() throws -> [String: Any] {
+        Harness.read("candidate")
         return ["tree": [], "captureSeq": "1"]
     }
     func appContext(expectedEpoch: String) throws -> [String: Any] {

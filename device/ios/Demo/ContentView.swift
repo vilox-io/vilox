@@ -1,5 +1,12 @@
 import SwiftUI
+import UIKit
 import WebKit
+
+enum DemoKeyboard {
+    static func dismiss() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
 
 private struct HybridView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
@@ -27,8 +34,6 @@ struct ContentView: View {
     @State private var confirmations = 0
     @State private var pinches = 0
     @State private var drops = 0
-    @FocusState private var inputFocused: Bool
-    @FocusState private var proxyFocused: Bool
     private let viloxPink = Color(red: 251 / 255, green: 114 / 255, blue: 153 / 255)
     private let viloxNavy = Color(red: 24 / 255, green: 32 / 255, blue: 52 / 255)
 
@@ -77,36 +82,35 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Vilox Demo")
                     .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(viloxNavy)
+                    .foregroundColor(viloxNavy)
                     .accessibilityIdentifier("vilox-title")
                 Text("Cross-platform provider contract")
                     .font(.system(size: 15))
-                    .foregroundStyle(.secondary)
+                    .foregroundColor(.secondary)
                     .accessibilityIdentifier("vilox-subtitle")
-                Button("Nested lists") { inputFocused = false; listsVisible = true }
+                Button("Nested lists") { DemoKeyboard.dismiss(); listsVisible = true }
                     .accessibilityIdentifier("vilox-open-lists")
-                Button("Hybrid form") { inputFocused = false; hybridVisible = true }
+                Button("Hybrid form") { DemoKeyboard.dismiss(); hybridVisible = true }
                     .accessibilityIdentifier("vilox-open-hybrid")
-                Button("Business network") { inputFocused = false; businessVisible = true }
+                Button("Business network") { DemoKeyboard.dismiss(); businessVisible = true }
                     .accessibilityIdentifier("vilox-open-business")
-                TextField("Enter test text", text: $value)
-                    .textFieldStyle(.roundedBorder)
+                TextField("Enter test text", text: $value, onCommit: DemoKeyboard.dismiss)
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
                     .font(.system(size: 17))
-                    .focused($inputFocused)
                     .accessibilityIdentifier("vilox-input")
                 Text("Value: \(value)")
-                    .foregroundStyle(Color(red: 64 / 255, green: 80 / 255, blue: 106 / 255))
+                    .foregroundColor(Color(red: 64 / 255, green: 80 / 255, blue: 106 / 255))
                     .accessibilityIdentifier("vilox-echo")
                 Button("Submit") {
                     submitted = value
-                    inputFocused = false
+                    DemoKeyboard.dismiss()
                 }
                     .frame(maxWidth: .infinity)
                     .buttonStyle(.borderedProminent)
                     .tint(viloxPink)
                     .accessibilityIdentifier("vilox-submit")
                 Text("Submitted: \(submitted)")
-                    .foregroundStyle(Color(red: 64 / 255, green: 80 / 255, blue: 106 / 255))
+                    .foregroundColor(Color(red: 64 / 255, green: 80 / 255, blue: 106 / 255))
                     .accessibilityIdentifier("vilox-submitted")
                 Button("Tap count: \(taps)") { taps += 1 }
                     .frame(maxWidth: .infinity)
@@ -114,25 +118,27 @@ struct ContentView: View {
                     .tint(Color(red: 36 / 255, green: 89 / 255, blue: 166 / 255))
                     .accessibilityIdentifier("vilox-counter")
                 Text("Dialog confirmations: \(confirmations)").accessibilityIdentifier("vilox-dialog-result")
-                Button("Open dialog") { inputFocused = false; dialogVisible = true }
+                Button("Open dialog") { DemoKeyboard.dismiss(); dialogVisible = true }
                     .accessibilityIdentifier("vilox-open-dialog")
-                    .alert("Confirm action", isPresented: $dialogVisible) {
-                        Button("Cancel", role: .cancel) {}
-                        Button("Confirm") { confirmations += 1 }
-                    } message: { Text("The page stays unchanged until confirmation.") }
+                    .alert(isPresented: $dialogVisible) {
+                        Alert(title: Text("Confirm action"),
+                              message: Text("The page stays unchanged until confirmation."),
+                              primaryButton: .cancel(Text("Cancel")),
+                              secondaryButton: .default(Text("Confirm")) { confirmations += 1 })
+                    }
                 Text("Scrollable fixtures")
                     .font(.headline)
-                    .foregroundStyle(viloxNavy)
+                    .foregroundColor(viloxNavy)
                     .padding(.top, 8)
                 ForEach(0..<12, id: \.self) { index in
                     Text("Fixture row \(index)")
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 12))
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white))
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(red: 222 / 255, green: 227 / 255, blue: 236 / 255)))
                         .accessibilityIdentifier("vilox-row-\(index)")
                 }
-                TextField("Proxy host:port", text: $proxy).textFieldStyle(.roundedBorder).focused($proxyFocused).onSubmit { proxyFocused = false }.accessibilityIdentifier("vilox-proxy")
+                TextField("Proxy host:port", text: $proxy, onCommit: DemoKeyboard.dismiss).textFieldStyle(RoundedBorderTextFieldStyle()).accessibilityIdentifier("vilox-proxy")
                 Text(networkResult).accessibilityIdentifier("vilox-network-result")
                 Button("Send request") { Task { await sendRequest() } }.accessibilityIdentifier("vilox-network-send")
                 Toggle("Enabled", isOn: $checked).accessibilityIdentifier("vilox-toggle")
@@ -180,7 +186,7 @@ struct ContentView: View {
                         .font(.system(size: 14))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, 18).padding(.horizontal, 8)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 8))
+                        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white))
                         .accessibilityIdentifier("vilox-\(side)-row-\(index)")
                 }
             }

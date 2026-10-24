@@ -2,7 +2,10 @@ use serde::Deserialize;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
 use tauri::{Url, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -14,6 +17,7 @@ enum Mode {
     Source,
     Knowledge,
     Author,
+    Package,
 }
 
 #[derive(Deserialize)]
@@ -24,20 +28,32 @@ pub struct PickerRequest {
 }
 
 #[derive(Default)]
-pub struct Pickers(AtomicBool);
+pub struct Pickers(Arc<AtomicBool>);
 
-struct Reservation<'a>(&'a AtomicBool);
-impl Drop for Reservation<'_> {
+pub(crate) struct Reservation(Arc<AtomicBool>);
+impl Drop for Reservation {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
 }
 impl Pickers {
-    fn reserve(&self) -> Result<Reservation<'_>, String> {
+    pub(crate) fn reserve(&self) -> Result<Reservation, String> {
         self.0
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| "PICKER_ALREADY_OPEN".to_string())?;
-        Ok(Reservation(&self.0))
+        Ok(Reservation(self.0.clone()))
+    }
+}
+
+// The real dialog callback owns the slot, independently of the receiving UI
+// future. Cancellation may drop the receiver while the system panel stays open.
+pub(crate) fn completion<T: Send + 'static>(
+    reservation: Reservation,
+    send: tokio::sync::oneshot::Sender<T>,
+) -> impl FnOnce(T) + Send + 'static {
+    move |value| {
+        let _reservation = reservation;
+        let _ = send.send(value);
     }
 }
 
@@ -49,8 +65,10 @@ struct Selection {
 impl Selection {
     fn new(request: PickerRequest) -> Result<Self, String> {
         let root = match (request.mode, request.root) {
-            (Mode::Workspace, None) => None,
-            (Mode::Workspace, Some(_)) => return Err("PICKER_REQUEST_INVALID".into()),
+            (Mode::Workspace | Mode::Package, None) => None,
+            (Mode::Workspace | Mode::Package, Some(_)) => {
+                return Err("PICKER_REQUEST_INVALID".into())
+            }
             (_, Some(root)) if valid_path_text(&root) && Path::new(&root).is_absolute() => {
                 let root = Path::new(&root)
                     .canonicalize()
@@ -74,7 +92,8 @@ impl Selection {
         };
         if paths.is_empty()
             || paths.len() > 256
-            || matches!(self.mode, Mode::Workspace | Mode::Knowledge) && paths.len() != 1
+            || matches!(self.mode, Mode::Workspace | Mode::Knowledge | Mode::Package)
+                && paths.len() != 1
         {
             return Err("PICKER_SELECTION_INVALID".into());
         }
@@ -92,6 +111,18 @@ impl Selection {
                 .map_err(|_| "PICKER_SELECTION_UNAVAILABLE".to_string())?;
             let directory = matches!(self.mode, Mode::Workspace | Mode::Knowledge);
             if directory && !metadata.is_dir() || !directory && !metadata.is_file() {
+                return Err("PICKER_SELECTION_TYPE_INVALID".into());
+            }
+            if self.mode == Mode::Package
+                && !path
+                    .extension()
+                    .and_then(|value| value.to_str())
+                    .is_some_and(|value| {
+                        ["apk", "ipa", "hap"]
+                            .iter()
+                            .any(|extension| value.eq_ignore_ascii_case(extension))
+                    })
+            {
                 return Err("PICKER_SELECTION_TYPE_INVALID".into());
             }
             let selected = if let Some(root) = &self.root {
@@ -126,7 +157,7 @@ fn valid_path_text(value: &str) -> bool {
     !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_control)
 }
 
-fn trusted_page(label: &str, page: &Url) -> bool {
+pub(crate) fn trusted_page(label: &str, page: &Url) -> bool {
     label == "main"
         && page.username().is_empty()
         && page.password().is_none()
@@ -151,7 +182,7 @@ pub async fn studio_pick(
         return Err("PICKER_CALLER_REJECTED".into());
     }
     let selection = Selection::new(request)?;
-    let _reservation = state.reserve()?;
+    let reservation = state.reserve()?;
     let mut dialog = window
         .dialog()
         .file()
@@ -161,6 +192,7 @@ pub async fn studio_pick(
         dialog = dialog.set_directory(root);
     }
     let (send, receive) = tokio::sync::oneshot::channel();
+    let complete = completion(reservation, send);
     match selection.mode {
         Mode::Workspace | Mode::Knowledge => {
             dialog
@@ -170,7 +202,7 @@ pub async fn studio_pick(
                     "选择工作区内的知识目录"
                 })
                 .pick_folder(move |value| {
-                    let _ = send.send(value.map(|value| vec![value]));
+                    complete(value.map(|value| vec![value]));
                 });
         }
         Mode::Source | Mode::Author => {
@@ -182,9 +214,15 @@ pub async fn studio_pick(
             } else {
                 dialog.set_title("选择工作区内的需求或源码文件")
             };
-            dialog.pick_files(move |value| {
-                let _ = send.send(value);
-            });
+            dialog.pick_files(complete);
+        }
+        Mode::Package => {
+            dialog
+                .set_title("选择 App 安装包")
+                .add_filter("APK / IPA / HAP", &["apk", "ipa", "hap"])
+                .pick_file(move |value| {
+                    complete(value.map(|path| vec![path]));
+                });
         }
     }
     let selected = receive
@@ -375,6 +413,39 @@ mod tests {
     }
 
     #[test]
+    fn package_mode_selects_one_absolute_package_without_a_workspace() {
+        let fixture = Fixture::new();
+        let package = fixture.0.join("Demo 汉字.APK");
+        std::fs::write(&package, b"package fixture").unwrap();
+        let selection = Selection::new(PickerRequest {
+            mode: Mode::Package,
+            root: None,
+        })
+        .unwrap();
+        assert_eq!(
+            selection.finish(Some(vec![package.clone()])).unwrap(),
+            Some(vec![package
+                .canonicalize()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .into()])
+        );
+        assert!(selection
+            .finish(Some(vec![package.clone(), package]))
+            .is_err());
+        let other = fixture.0.join("notes.txt");
+        std::fs::write(&other, b"notes").unwrap();
+        assert!(selection.finish(Some(vec![other])).is_err());
+        assert!(selection.finish(Some(vec![fixture.0.clone()])).is_err());
+        assert!(Selection::new(PickerRequest {
+            mode: Mode::Package,
+            root: Some(fixture.0.to_str().unwrap().into())
+        })
+        .is_err());
+    }
+
+    #[test]
     fn only_main_local_page_may_pick_and_pending_dialogs_cannot_overlap() {
         assert!(trusted_page(
             "main",
@@ -393,6 +464,37 @@ mod tests {
         let first = state.reserve().unwrap();
         assert!(state.reserve().is_err());
         drop(first);
+        assert!(state.reserve().is_ok());
+    }
+
+    #[test]
+    fn cancelled_receiver_cannot_release_a_slot_while_the_native_callback_is_pending() {
+        let state = Pickers::default();
+        let reservation = state.reserve().unwrap();
+        let (send, receive) = tokio::sync::oneshot::channel::<Option<PathBuf>>();
+        let callback = completion(reservation, send);
+        drop(receive);
+        assert!(
+            state.reserve().is_err(),
+            "cancelled UI still has an open native dialog"
+        );
+        // The real dialog completion also releases after send fails because the
+        // receiving future has already gone away.
+        callback(None);
+        assert!(state.reserve().is_ok());
+    }
+
+    #[test]
+    fn destroyed_native_callback_and_unopened_request_release_only_their_own_slot() {
+        let state = Pickers::default();
+        let reservation = state.reserve().unwrap();
+        let (send, _receive) = tokio::sync::oneshot::channel::<Option<PathBuf>>();
+        let callback = completion(reservation, send);
+        assert!(state.reserve().is_err());
+        drop(callback);
+        let unopened = state.reserve().unwrap();
+        assert!(state.reserve().is_err());
+        drop(unopened);
         assert!(state.reserve().is_ok());
     }
 }

@@ -102,6 +102,14 @@ func (m *Multi) Observe(ctx context.Context, d contracts.Device) (providers.RawO
 	}
 	return p.Observe(ctx, d)
 }
+
+func (m *Multi) ObserveCandidate(ctx context.Context, d contracts.Device) (contracts.NativeCandidate, error) {
+	p, err := m.p(d)
+	if err != nil {
+		return contracts.NativeCandidate{}, err
+	}
+	return p.ObserveCandidate(ctx, d)
+}
 func (m *Multi) Input(ctx context.Context, d contracts.Device, c contracts.NativeCommand) (contracts.Receipt, error) {
 	p, e := m.p(d)
 	if e != nil {

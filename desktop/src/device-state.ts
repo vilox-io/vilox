@@ -22,12 +22,18 @@ export function deviceState(
   manualHold?: Hold | null,
   unknownInput = false,
 ) {
-  if (device.fenced || manualHold?.state === "needs_attention" || unknownInput ||
+  if (manualHold?.state === "needs_attention" || unknownInput ||
     preparation?.state === "needs_attention" || preparation?.state === "interrupted") {
     return { status: "attention", badge: "undetermined", label: "需处理", detail: "已有操作或接入结果未确认，请先核对原记录。" };
   }
   if (preparation?.state === "preparing" || preparation?.state === "closing") {
     return { status: "preparing", badge: "running", label: "准备中", detail: "正在准备此设备的执行连接。" };
+  }
+  if (preparation?.state === "resources_closed" && !device.holdId && !device.activeInputId) {
+    return { status: "unprepared", badge: "needs_setup", label: "未接入", detail: "执行连接已关闭，重新准备后即可使用。" };
+  }
+  if (device.fenced) {
+    return { status: "attention", badge: "undetermined", label: "需处理", detail: "后续输入已阻断，请先核对原记录。" };
   }
   if (device.control?.status === "offline" ||
     (device.presence?.status === "absent" && device.control?.status !== "ready")) {

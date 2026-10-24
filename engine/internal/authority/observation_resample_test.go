@@ -175,25 +175,43 @@ func TestCaptureResamplingDoesNotHideFailuresCancellationOrInputChanges(t *testi
 			t.Fatal("capture published after cancellation", err, p.calls, p.inputs)
 		}
 	})
-	t.Run("input-during-invalidated-capture", func(t *testing.T) {
+	t.Run("input-waits-for-invalidated-capture", func(t *testing.T) {
 		a, base, hold := setup(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		start, finished := make(chan struct{}), make(chan struct{})
+		inputResult := make(chan error, 1)
+		go func() {
+			defer close(finished)
+			select {
+			case <-start:
+				_, err := a.Input(ctx, "w", hold.HoldID, "", "during-capture", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
+				inputResult <- err
+			case <-ctx.Done():
+			}
+		}()
+		defer func() { cancel(); <-finished }()
 		p := &changingCaptureProvider{Provider: base, read: func(call int) error {
 			if call == 1 {
-				_, err := a.Input(context.Background(), "w", hold.HoldID, "", "during-capture", "launch", map[string]any{"app": "dev.vilox.fixture"}, "")
-				if err != nil {
-					t.Fatal(err)
-				}
+				close(start)
 				return changed
 			}
 			return nil
 		}}
 		a.providers[base.Platform()] = p
-		o, err := a.Observe(context.Background(), "w", hold.HoldID)
-		if err != nil || o.AfterSettled || p.inputs != 1 {
-			t.Fatal("resampling concealed input change or repeated input", err, o.AfterSettled, p.inputs)
+		o, err := a.Observe(ctx, "w", hold.HoldID)
+		if err != nil || !o.AfterSettled {
+			t.Fatal("queued input interleaved with capture resampling", err, o.AfterSettled)
 		}
-		if err = a.CurrentObservation(context.Background(), "w", hold.HoldID, o); err == nil {
-			t.Fatal("capture spanning native input admitted")
+		select {
+		case err = <-inputResult:
+			if err != nil || p.inputs != 1 || p.calls != 2 {
+				t.Fatal("queued input failed or capture/input repeated", err, p.inputs, p.calls)
+			}
+		case <-ctx.Done():
+			t.Fatal("queued input did not finish", ctx.Err())
+		}
+		if err = a.CurrentObservation(ctx, "w", hold.HoldID, o); err == nil {
+			t.Fatal("capture preceding a settled input remained admissible")
 		}
 	})
 }

@@ -225,60 +225,29 @@ func (p *Provider) uiTestBridgeProcess(ctx context.Context, r contracts.Preparat
 	if !uiTestBinding.MatchString(providers.BindingString(r, "controllerBinding")) {
 		return uiTestProcess{}, errors.New("HARMONY_UITEST_BRIDGE_BINDING_REQUIRED")
 	}
-	raw, err := p.shell(ctx, carrier, []string{"ps", "-A", "-o", "PID,NAME"})
+	processes, err := p.uiTestProcesses(ctx, carrier)
 	if err != nil {
 		return uiTestProcess{}, err
 	}
-	if len(raw) == 0 || len(raw) >= 4<<20 || raw[len(raw)-1] != '\n' {
-		return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_INVENTORY_INVALID")
-	}
-	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) == 0 || strings.Join(strings.Fields(lines[0]), " ") != "PID NAME" {
-		return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_INVENTORY_INVALID")
-	}
 	var owned uiTestProcess
-	seen := map[uint64]bool{}
-	for _, line := range lines[1:] {
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
-			return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_INVENTORY_INVALID")
-		}
-		pid, err := strconv.ParseUint(fields[0], 10, 32)
-		if err != nil || pid < 1 || strconv.FormatUint(pid, 10) != fields[0] || seen[pid] {
-			return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_INVENTORY_INVALID")
-		}
-		seen[pid] = true
-		if fields[1] != "uitest" {
-			continue
-		}
-		// HDC's text reply truncates embedded NUL bytes. Encode cmdline on
-		// the device; a one-word text reply must never prove process absence.
-		raw, err := p.shell(ctx, carrier, []string{"od", "-An", "-tx1", "-v", "/proc/" + fields[0] + "/cmdline"})
-		if err != nil {
-			return uiTestProcess{}, err
-		}
-		args, err := uiTestProcessArguments(raw)
-		if err != nil {
-			return uiTestProcess{}, err
-		}
-		if len(args) < 2 || filepath.Base(args[0]) != "uitest" {
-			return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_IDENTITY_UNCONFIRMED")
-		}
+	for _, process := range processes {
+		args := process.Args
 		for _, arg := range args {
-			if arg == name {
-				expected := []string{"start-daemon", "singleness", "--extension-name", name, providers.BindingString(r, "controllerBinding"), "37192"}
-				if len(args) != len(expected)+1 || strings.Join(args[1:], "\x00") != strings.Join(expected, "\x00") {
-					return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
-				}
-				if owned.PID != 0 {
-					return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_AMBIGUOUS")
-				}
-				start, err := p.uiTestProcessStart(ctx, carrier, int(pid))
-				if err != nil {
-					return uiTestProcess{}, err
-				}
-				owned = uiTestProcess{PID: int(pid), Start: start, Arguments: hex.EncodeToString([]byte(strings.Join(args, "\x00") + "\x00"))}
+			if arg != name {
+				continue
 			}
+			expected := []string{"start-daemon", "singleness", "--extension-name", name, providers.BindingString(r, "controllerBinding"), "37192"}
+			if len(args) != len(expected)+1 || strings.Join(args[1:], "\x00") != strings.Join(expected, "\x00") {
+				return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_CHANGED")
+			}
+			if owned.PID != 0 {
+				return uiTestProcess{}, errors.New("HARMONY_UITEST_PROCESS_OWNER_AMBIGUOUS")
+			}
+			start, err := p.uiTestProcessStart(ctx, carrier, process.PID)
+			if err != nil {
+				return uiTestProcess{}, err
+			}
+			owned = uiTestProcess{PID: process.PID, Start: start, Arguments: hex.EncodeToString([]byte(strings.Join(args, "\x00") + "\x00"))}
 		}
 	}
 	return owned, nil

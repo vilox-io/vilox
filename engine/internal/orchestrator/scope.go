@@ -134,7 +134,7 @@ func frozenApp(d workersup.Definition, platform string) string {
 	return app
 }
 func resetArtifact(o *Orchestrator, definition workersup.Definition, device contracts.Device) string {
-	asset, err := workersup.InstallArtifactFor(definition.Config, device)
+	asset, err := contracts.InstallArtifactFor(definition.Config, device)
 	if err != nil || asset == nil {
 		return ""
 	}

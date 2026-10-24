@@ -14,7 +14,7 @@ import (
 
 func snapshotManualFacts(t *testing.T, server *Server, principal authz.Principal, workspace string) (map[string]any, []contracts.Hold) {
 	t.Helper()
-	value, err := server.snapshot(context.Background(), principal, workspace, "full")
+	value, err := server.snapshot(context.Background(), principal, workspace, studioSnapshotRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +54,10 @@ func TestManualSnapshotReturnsOnlyMatchingPrincipalWorkspaceAndCurrentOwner(t *t
 		current := entry.current
 		if current == "" {
 			current = id
+		} else {
+			if err = server.Store.Put(ctx, "hold", current, entry.workspace, contracts.Hold{HoldID: current, DeviceID: device, WorkspaceID: entry.workspace, OwnerKind: "run", State: "active"}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		h := contracts.Hold{HoldID: id, DeviceID: device, WorkspaceID: entry.workspace, OwnerID: "owner-" + id, OwnerKind: entry.kind, PrincipalID: entry.owner, State: entry.state, ExpiresAt: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)}
 		if err = server.Store.Batch(ctx, []store.Doc{{Kind: "hold", ID: id, Workspace: entry.workspace, Value: h}, {Kind: "device", ID: device, Value: contracts.Device{DeviceID: device, HoldID: current, Fenced: entry.state == "needs_attention"}}}, "test.owner", id, nil); err != nil {

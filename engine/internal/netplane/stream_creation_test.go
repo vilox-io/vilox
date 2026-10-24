@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/digest"
 	"fmt"
 	"io"
 	"net"
@@ -183,7 +183,7 @@ func TestStreamCreationFixedLengthGRPCUploadStartsRequestPublisher(t *testing.T)
 		t.Fatal(flows, err)
 	}
 	page := awaitStream(t, n, flows[0].FlowID, 1)
-	if page.Lifecycle != "open" || page.Truncated || page.Chunks[0].Direction != "request" || page.Chunks[0].Hash != privacy.Hash(frame) || !bytes.Equal(rawEvidence(t, n, page.Chunks[0].EvidenceID), frame) {
+	if page.Lifecycle != "open" || page.Truncated || page.Chunks[0].Direction != "request" || page.Chunks[0].Hash != digest.Hash(frame) || !bytes.Equal(rawEvidence(t, n, page.Chunks[0].EvidenceID), frame) {
 		t.Fatal("known-length request gRPC eligibility was lost", page)
 	}
 	requireStreamPublishers(t, 1)
@@ -265,7 +265,7 @@ func testStreamCreationLateUpload(t *testing.T, chunked bool) {
 	}
 	requireStreamPublishers(t, 1)
 	n.mu.Lock()
-	active := n.listeners[s.DeviceID].current.Active.Load()
+	active := n.listeners[s.SessionID].current.Active.Load()
 	n.mu.Unlock()
 	if active < 2 {
 		t.Fatal("response incorrectly settled still-active upload", active)
@@ -288,7 +288,7 @@ func testStreamCreationLateUpload(t *testing.T, chunked bool) {
 	joined := map[string][]byte{}
 	for _, chunk := range page.Chunks {
 		raw := rawEvidence(t, n, chunk.EvidenceID)
-		if chunk.Hash != privacy.Hash(raw) || chunk.Offset != fmt.Sprint(len(joined[chunk.Direction])) {
+		if chunk.Hash != digest.Hash(raw) || chunk.Offset != fmt.Sprint(len(joined[chunk.Direction])) {
 			t.Fatal("chunk offset/hash changed", chunk)
 		}
 		joined[chunk.Direction] = append(joined[chunk.Direction], raw...)
@@ -319,7 +319,7 @@ func TestStreamCreationClosedPublisherCallbackCannotReopen(t *testing.T) {
 	}
 	writers.Wait()
 	page, err := n.StreamPage(t.Context(), "w", "closed-callback", "", "", 100)
-	if err != nil || len(page.Chunks) != 1 || page.Chunks[0].Offset != "0" || page.Chunks[0].Hash != privacy.Hash([]byte("before")) || string(rawEvidence(t, n, page.Chunks[0].EvidenceID)) != "before" {
+	if err != nil || len(page.Chunks) != 1 || page.Chunks[0].Offset != "0" || page.Chunks[0].Hash != digest.Hash([]byte("before")) || string(rawEvidence(t, n, page.Chunks[0].EvidenceID)) != "before" {
 		t.Fatal("late callback reopened or changed closed capture", page, err)
 	}
 	if err = capture.stream.close(); err != nil {
@@ -372,7 +372,7 @@ func TestStreamCreationResponseFirstChunkIsVisibleBeforeEOF(t *testing.T) {
 			}
 			page := awaitStream(t, n, flows[0].FlowID, 1)
 			chunk := page.Chunks[0]
-			if page.Lifecycle != "open" || page.Truncated || chunk.Offset != "0" || chunk.Hash != privacy.Hash(first) || !bytes.Equal(rawEvidence(t, n, chunk.EvidenceID), first) {
+			if page.Lifecycle != "open" || page.Truncated || chunk.Offset != "0" || chunk.Hash != digest.Hash(first) || !bytes.Equal(rawEvidence(t, n, chunk.EvidenceID), first) {
 				t.Fatal("first chunk was deferred or changed", page)
 			}
 			requireStreamPublishers(t, 1)
@@ -453,35 +453,8 @@ func TestStreamCreationWebsocketDirectionsSharePublisher(t *testing.T) {
 	closeCreationSession(t, n, s)
 }
 
-type creationPausedKeys struct {
-	privacy.KeyStore
-	mu               sync.Mutex
-	armed            bool
-	reads            int
-	entered, release chan struct{}
-}
-
-func (keys *creationPausedKeys) Get(name string) ([]byte, error) {
-	keys.mu.Lock()
-	if keys.armed {
-		keys.reads++
-	}
-	pause := keys.armed && keys.reads == 2
-	keys.mu.Unlock()
-	if pause {
-		close(keys.entered)
-		<-keys.release
-	}
-	return keys.KeyStore.Get(name)
-}
-
 func TestStreamCreationSessionCloseDrainsAcceptedRealPublication(t *testing.T) {
 	n := setupNet(t)
-	keys := &creationPausedKeys{KeyStore: n.Privacy.Keys, entered: make(chan struct{}), release: make(chan struct{})}
-	n.Privacy.Keys = keys
-	var keyOnce sync.Once
-	releaseKey := func() { keyOnce.Do(func() { close(keys.release) }) }
-	t.Cleanup(releaseKey)
 	send := make(chan struct{})
 	var sendOnce sync.Once
 	releaseSend := func() { sendOnce.Do(func() { close(send) }) }
@@ -506,17 +479,24 @@ func TestStreamCreationSessionCloseDrainsAcceptedRealPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	// Receipt of these headers proves the response checkpoint is complete.
-	// Only this flow's stream publication can perform the next two key reads.
-	keys.mu.Lock()
-	keys.armed = true
-	keys.mu.Unlock()
+	// Hold real publication workers after the response checkpoint.
+	releasePublication := pauseEvidencePreparation(t, n)
+	defer releasePublication()
 	releaseSend()
-	select {
-	case <-keys.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("real stream did not reach accepted evidence encryption")
+	deadlineBatch := time.Now().Add(5 * time.Second)
+	for {
+		n.captureMemory.mu.Lock()
+		used := n.captureMemory.used
+		n.captureMemory.mu.Unlock()
+		if used >= len(payload) {
+			break
+		}
+		if time.Now().After(deadlineBatch) {
+			t.Fatal("stream bytes did not enter capture")
+		}
+		time.Sleep(time.Millisecond)
 	}
+
 	requireStreamPublishers(t, 1)
 	closeDone := make(chan error, 1)
 	go func() { closeDone <- n.CloseSession(context.Background(), "w", s.SessionID) }()
@@ -550,7 +530,7 @@ func TestStreamCreationSessionCloseDrainsAcceptedRealPublication(t *testing.T) {
 	if used < len(payload) {
 		t.Fatal("accepted publication lost its memory reservation", used)
 	}
-	releaseKey()
+	releasePublication()
 	select {
 	case err := <-closeDone:
 		if err != nil {
@@ -564,7 +544,7 @@ func TestStreamCreationSessionCloseDrainsAcceptedRealPublication(t *testing.T) {
 		t.Fatal(flows, err)
 	}
 	page, err := n.StreamPage(t.Context(), "w", flows[0].FlowID, "", "", 100)
-	if err != nil || len(page.Chunks) != 1 || !bytes.Equal(rawEvidence(t, n, page.Chunks[0].EvidenceID), payload) || page.Chunks[0].Hash != privacy.Hash(payload) {
+	if err != nil || len(page.Chunks) != 1 || !bytes.Equal(rawEvidence(t, n, page.Chunks[0].EvidenceID), payload) || page.Chunks[0].Hash != digest.Hash(payload) {
 		t.Fatal("admitted real evidence was lost during close", page, err)
 	}
 	closeCreationSession(t, n, s)

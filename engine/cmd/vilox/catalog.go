@@ -1,0 +1,170 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"dev.vilox/engine/internal/contracts"
+)
+
+var camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+
+func parameterFlag(key string, schema map[string]any) string {
+	if flag, ok := schema["x-cli-flag"].(string); ok {
+		return flag
+	}
+	return strings.ToLower(camelBoundary.ReplaceAllString(key, "${1}-${2}"))
+}
+
+func catalogMethod(args []string) (string, int) {
+	for method, info := range contracts.Methods {
+		if info.CLI == "" {
+			continue
+		}
+		parts := strings.Fields(info.CLI)
+		if len(args) >= len(parts) && strings.Join(args[:len(parts)], " ") == info.CLI {
+			return method, len(parts)
+		}
+	}
+	return "", 0
+}
+
+func catalogInvocation(args []string) (string, map[string]any, error) {
+	method, count := catalogMethod(args)
+	if method == "" {
+		return "", nil, nil
+	}
+	params := map[string]any{}
+	schema := contracts.MethodParameters(method)
+	props, _ := schema["properties"].(map[string]any)
+	for index := count; index < len(args); index++ {
+		flag := args[index]
+		if flag == "--params" {
+			if index != count || index+2 != len(args) {
+				return method, nil, errors.New("--params JSON cannot be mixed with named flags")
+			}
+			decoder := json.NewDecoder(strings.NewReader(args[index+1]))
+			decoder.UseNumber()
+			if decoder.Decode(&params) != nil || decoder.Decode(new(any)) != io.EOF || params == nil {
+				return method, nil, errors.New("--params requires one JSON object")
+			}
+			break
+		}
+		key := ""
+		var definition map[string]any
+		for candidate, raw := range props {
+			property, _ := raw.(map[string]any)
+			if flag == "--"+parameterFlag(candidate, property) {
+				key, definition = candidate, property
+				break
+			}
+		}
+		if key == "" || index+1 >= len(args) {
+			return method, nil, fmt.Errorf("unknown flag or missing value: %s", flag)
+		}
+		if _, exists := params[key]; exists {
+			return method, nil, fmt.Errorf("duplicate flag: %s", flag)
+		}
+		index++
+		if definition["type"] == "string" {
+			params[key] = args[index]
+		} else {
+			var value any
+			decoder := json.NewDecoder(strings.NewReader(args[index]))
+			decoder.UseNumber()
+			if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF {
+				return method, nil, fmt.Errorf("flag needs a JSON value: %s", flag)
+			}
+			params[key] = value
+		}
+	}
+	if err := contracts.Validate("method:"+method, params); err != nil {
+		return method, nil, errors.New("invalid parameters; use vilox help " + contracts.Methods[method].CLI)
+	}
+	if method == "device.app.install" {
+		path, err := filepath.Abs(params["file"].(string))
+		if err != nil {
+			return method, nil, err
+		}
+		params["file"] = path
+	}
+	return method, params, nil
+}
+
+// Help is a projection of the same operation descriptions and schemas served
+// by the Engine/MCP. It never connects to the Engine or reads device state.
+func catalogHelp(output io.Writer, args []string) int {
+	query := strings.Join(args, " ")
+	names := []string{}
+	for method, info := range contracts.Methods {
+		if info.CLI != "" && (info.CLI == query || query == "" || strings.HasPrefix(info.CLI, query+" ")) {
+			names = append(names, method)
+		}
+	}
+	if len(names) == 0 {
+		fmt.Fprintln(output, "Unknown command")
+		return 64
+	}
+	sort.Slice(names, func(i, j int) bool { return contracts.Methods[names[i]].CLI < contracts.Methods[names[j]].CLI })
+	for _, method := range names {
+		info := contracts.Methods[method]
+		fmt.Fprintf(output, "vilox %s\n  %s\n  Engine: %s; MCP: %s; scope: %s; workspace: %s\n", info.CLI, info.Description, method, info.MCP, info.Scope, info.Workspace)
+		if info.CLI != query {
+			continue
+		}
+		schema := contracts.MethodParameters(method)
+		props, _ := schema["properties"].(map[string]any)
+		required := map[string]bool{}
+		if keys, ok := schema["required"].([]any); ok {
+			for _, key := range keys {
+				required[key.(string)] = true
+			}
+		}
+		keys := []string{}
+		for key := range props {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			property, _ := props[key].(map[string]any)
+			kind := "optional"
+			if required[key] {
+				kind = "required"
+			}
+			fmt.Fprintf(output, "  --%s <%v> (%s)\n", parameterFlag(key, property), property["type"], kind)
+		}
+		fmt.Fprintln(output, "  --params '{...}' accepts the complete canonical parameter object instead of named flags.")
+		if info.Human {
+			fmt.Fprintln(output, "  Requires a human in an interactive terminal.")
+		}
+	}
+	return 0
+}
+
+func appOperationExit(method string, result []byte) int {
+	if contracts.Methods[method].Scope != "device.manage" {
+		return 0
+	}
+	var op contracts.AppOperation
+	if json.NewDecoder(bytes.NewReader(result)).Decode(&op) != nil || op.OperationID == "" {
+		return 70
+	}
+	if appOperationSucceeded(op) {
+		return 0
+	}
+	if op.State == "rejected_before_effect" || op.State == "settled_error" || op.Resolution == "terminal_error" || op.Resolution == "not_dispatched" {
+		return 1
+	}
+	return 2
+}
+
+func appOperationSucceeded(op contracts.AppOperation) bool {
+	return op.State == "settled_ok" || op.State == "unknown" && op.Resolution == "terminal_ok" && op.ReceiptID != ""
+}

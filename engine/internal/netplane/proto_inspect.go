@@ -3,9 +3,7 @@ package netplane
 import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
 	"errors"
-	"strconv"
 	"time"
 )
 
@@ -37,12 +35,12 @@ func (n *Netplane) DecodeProto(ctx context.Context, workspace, actor string, par
 	if raw && encoding != "" && encoding != "identity" {
 		return nil, errors.New("HTTP_DECODED_EVIDENCE_REQUIRED")
 	}
-	body, _, release, err := n.Evidence.ReadOwned(ctx, params.EvidenceID, workspace, actor, true)
+	body, metadata, release, err := n.Evidence.ReadOwned(ctx, params.EvidenceID, workspace)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	if raw && (privacy.Hash(body) != hash || strconv.Itoa(len(body)) != size) {
+	if raw && (metadata.Hash != hash || metadata.Size != size) {
 		return nil, errors.New("PROTO_BODY_IDENTITY_MISMATCH")
 	}
 	if params.Framed {

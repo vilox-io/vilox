@@ -6,7 +6,6 @@ import (
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/evidence"
 	"dev.vilox/engine/internal/netplane"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
@@ -40,16 +39,15 @@ func newNetworkWaitFixture(t *testing.T, strength string) *networkWaitFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Privacy: map[string]any{}}
+	w := contracts.Workspace{WorkspaceID: "w", Policy: map[string]any{}, Evidence: map[string]any{}}
 	if err = db.Put(ctx, "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}
-	priv := privacy.New(privacy.NewMemoryKeys())
-	ev, err := evidence.New(db, priv)
+	ev, err := evidence.New(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := netplane.New(db, ev, priv)
+	n := netplane.New(db, ev)
 	t.Cleanup(func() { n.Close() })
 	s, err := n.Open(ctx, netplane.Session{WorkspaceID: "w", DeviceID: "device", Address: "127.0.0.1:0", SourceAddress: "127.0.0.1", Rules: []netplane.Rule{{ID: "observed", Action: "pass"}}})
 	if err != nil {
@@ -89,7 +87,7 @@ func newNetworkWaitFixture(t *testing.T, strength string) *networkWaitFixture {
 	if err = db.Put(ctx, "attempt", "a", "w", a); err != nil {
 		t.Fatal(err)
 	}
-	return &networkWaitFixture{t: t, w: w, a: a, o: &Orchestrator{Store: db, Net: n, Evidence: ev, Privacy: priv, Authority: authority.New(db, ev, priv, nil)}, origin: origin, client: &http.Client{Transport: transport, Timeout: 5 * time.Second}, release: release}
+	return &networkWaitFixture{t: t, w: w, a: a, o: &Orchestrator{Store: db, Net: n, Evidence: ev, Authority: authority.New(db, ev, nil)}, origin: origin, client: &http.Client{Transport: transport, Timeout: 5 * time.Second}, release: release}
 }
 func (f *networkWaitFixture) request(path string) <-chan error {
 	result := make(chan error, 1)
@@ -130,7 +128,7 @@ func (f *networkWaitFixture) assertFlow(check contracts.CheckResult, want contra
 	if len(check.EvidenceRefs) == 0 {
 		f.t.Fatal("matching flow evidence omitted", check)
 	}
-	data, _, release, err := f.o.Evidence.ReadOwned(context.Background(), check.EvidenceRefs[0], "w", "test", false)
+	data, _, release, err := f.o.Evidence.ReadOwned(context.Background(), check.EvidenceRefs[0], "w")
 	if err != nil {
 		f.t.Fatal(err)
 	}

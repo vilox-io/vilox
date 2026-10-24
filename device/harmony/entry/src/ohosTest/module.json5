@@ -1,1 +1,32 @@
-{"module":{"name":"entry_test","type":"feature","description":"$string:module_desc","mainElement":"TestAbility","deviceTypes":["phone","tablet"],"deliveryWithInstall":true,"installationFree":false,"pages":"$profile:test_pages","requestPermissions":[{"name":"ohos.permission.INTERNET"}],"abilities":[{"name":"TestAbility","srcEntry":"./ets/testability/TestAbility.ets","description":"$string:module_desc","icon":"$media:app_icon","label":"$string:app_name","exported":false,"startWindowIcon":"$media:app_icon","startWindowBackground":"$color:start_window_background"}]}}
+{
+  "module": {
+    "name": "entry_test",
+    "type": "feature",
+    "description": "$string:module_desc",
+    "mainElement": "TestAbility",
+    "deviceTypes": [
+      "default",
+      "tablet"
+    ],
+    "deliveryWithInstall": true,
+    "installationFree": false,
+    "pages": "$profile:test_pages",
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.INTERNET"
+      }
+    ],
+    "abilities": [
+      {
+        "name": "TestAbility",
+        "srcEntry": "./ets/testability/TestAbility.ets",
+        "description": "$string:module_desc",
+        "icon": "$media:app_icon",
+        "label": "$string:app_name",
+        "exported": false,
+        "startWindowIcon": "$media:app_icon",
+        "startWindowBackground": "$color:start_window_background"
+      }
+    ]
+  }
+}

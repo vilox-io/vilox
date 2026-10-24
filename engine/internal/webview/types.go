@@ -33,6 +33,13 @@ type Owner struct {
 	Proof        string `json:"proof"`
 }
 
+// Inventory carries the owner verified around this exact target read. It is
+// internal evidence for Manager, not a second public target-list contract.
+type Inventory struct {
+	Owner   Owner
+	Targets []Target
+}
+
 type Root = contracts.WebRoot
 type Binding = contracts.WebBinding
 type BindRequest = contracts.WebBindRequest
@@ -54,7 +61,7 @@ type Page interface {
 
 type Browser interface {
 	Verify(context.Context) (Owner, error)
-	Targets(context.Context) ([]Target, error)
+	Targets(context.Context) (Inventory, error)
 	Attach(context.Context, string) (Page, error)
 	Close() error
 }

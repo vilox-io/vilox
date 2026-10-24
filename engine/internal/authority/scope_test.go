@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/providers"
+	uiselect "dev.vilox/engine/internal/selector"
 	"errors"
 	"testing"
 )
@@ -29,7 +30,7 @@ func TestScopeUsesOnlyCapturedDescendants(t *testing.T) {
 		{"pane", "child", 1},
 		{"root", "child", 1},
 	} {
-		resolved, err := ResolveSelector(observation, map[string]any{"kind": "descendant", "ancestor": map[string]any{"id": test.scope}, "locator": map[string]any{"id": test.target}})
+		resolved, err := uiselect.Resolve(observation, map[string]any{"kind": "descendant", "ancestor": map[string]any{"id": test.scope}, "locator": map[string]any{"id": test.target}})
 		if err != nil || !resolved.Complete || len(resolved.Nodes) != test.want {
 			t.Fatalf("%s/%s: %v, %v", test.scope, test.target, resolved, err)
 		}
@@ -38,19 +39,19 @@ func TestScopeUsesOnlyCapturedDescendants(t *testing.T) {
 	// real child into a sibling or erase it from a count/read query.
 	hidden := false
 	observation.Tree[0].Visible = &hidden
-	if resolved, err := ResolveSelector(observation, map[string]any{"kind": "descendant", "ancestor": map[string]any{"kind": "descendant", "ancestor": map[string]any{"id": "root"}, "locator": map[string]any{"id": "pane"}}, "locator": map[string]any{"id": "child"}}); err != nil || !resolved.Complete || len(resolved.Nodes) != 1 {
+	if resolved, err := uiselect.Resolve(observation, map[string]any{"kind": "descendant", "ancestor": map[string]any{"kind": "descendant", "ancestor": map[string]any{"id": "root"}, "locator": map[string]any{"id": "pane"}}, "locator": map[string]any{"id": "child"}}); err != nil || !resolved.Complete || len(resolved.Nodes) != 1 {
 		t.Fatal("scope inferred visibility instead of actual ancestry", resolved, err)
 	}
 	observation.TreeStructure = "flat"
 	observation.Tree = []contracts.UINode{node("empty", box), node("outside", box)}
-	if _, err := ResolveSelector(observation, map[string]any{"kind": "descendant", "ancestor": map[string]any{"id": "empty"}, "locator": map[string]any{"id": "outside"}}); !errors.Is(err, ErrUIHierarchyUnavailable) {
+	if _, err := uiselect.Resolve(observation, map[string]any{"kind": "descendant", "ancestor": map[string]any{"id": "empty"}, "locator": map[string]any{"id": "outside"}}); !errors.Is(err, uiselect.ErrHierarchyUnavailable) {
 		t.Fatal("flat geometry acquired an invented relationship", err)
 	}
-	if resolved, err := ResolveSelector(observation, map[string]any{"id": "outside"}); err != nil || !resolved.Complete || len(resolved.Nodes) != 1 {
+	if resolved, err := uiselect.Resolve(observation, map[string]any{"id": "outside"}); err != nil || !resolved.Complete || len(resolved.Nodes) != 1 {
 		t.Fatal("flat global lookup stopped working", resolved, err)
 	}
 	observation.TreeStructure = ""
-	if _, err := ResolveSelector(observation, map[string]any{"id": "outside"}); err == nil || err.Error() != "NATIVE_TREE_STRUCTURE_INVALID" {
+	if _, err := uiselect.Resolve(observation, map[string]any{"id": "outside"}); err == nil || err.Error() != "NATIVE_TREE_STRUCTURE_INVALID" {
 		t.Fatal("missing structure acquired a default", err)
 	}
 }
@@ -105,6 +106,6 @@ func TestObservationStoresEachIndependentCaptureStructure(t *testing.T) {
 	if changing.reads != 2 {
 		t.Fatal("Engine repeated complete captures", changing.reads)
 	}
-	// Cross-capture identity changes are rejected by Wright's independent
+	// Cross-capture identity changes are rejected by the author API's independent
 	// two-sample readiness contract, not by a second hidden Engine capture.
 }

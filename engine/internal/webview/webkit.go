@@ -457,6 +457,18 @@ func (b *WebKitBrowser) Verify(ctx context.Context) (Owner, error) {
 	if err != nil {
 		return Owner{}, err
 	}
+	return b.confirmApplication(ctx, app, before)
+}
+
+// The caller's protocol read is enclosed by the same native owner and relay
+// application generation. Verification and inventory use one boundary each.
+func (b *WebKitBrowser) confirmApplication(ctx context.Context, app inspectorApp, before WebKitOwner) (Owner, error) {
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	if closed {
+		return Owner{}, errors.New("WEBKIT_BROWSER_CLOSED")
+	}
 	after, err := b.verify(ctx)
 	if err != nil || after != before {
 		return Owner{}, errors.New("WEBKIT_NATIVE_APP_PROCESS_CHANGED")
@@ -474,27 +486,29 @@ func (b *WebKitBrowser) Verify(ctx context.Context) (Owner, error) {
 	}
 	return owner, nil
 }
-func (b *WebKitBrowser) Targets(ctx context.Context) ([]Target, error) {
+func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 	ctx, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = b.wire.conn.Close() })
 	defer stop()
-	before, err := b.Verify(ctx)
-	if err != nil {
-		return nil, err
+	b.mu.Lock()
+	closed := b.closed
+	b.mu.Unlock()
+	if closed {
+		return Inventory{}, errors.New("WEBKIT_BROWSER_CLOSED")
 	}
-	app, _, err := b.application(ctx, b.wire)
+	app, before, err := b.application(ctx, b.wire)
 	if err != nil {
-		return nil, err
+		return Inventory{}, err
 	}
 	b.wire.mu.Lock()
 	version := b.wire.listing[app.ID]
 	b.wire.mu.Unlock()
 	if err := b.wire.send("_rpc_forwardGetListing:", map[string]any{"WIRApplicationIdentifierKey": app.ID}); err != nil {
-		return nil, err
+		return Inventory{}, err
 	}
 	if err := b.wire.wait(ctx, func() bool { return b.wire.listing[app.ID] > version }); err != nil {
-		return nil, err
+		return Inventory{}, err
 	}
 	b.wire.mu.Lock()
 	pages := b.wire.pages[app.ID]
@@ -503,21 +517,21 @@ func (b *WebKitBrowser) Targets(ctx context.Context) ([]Target, error) {
 		out = append(out, Target{TargetID: app.ID + "/" + page.Key, App: b.app, URL: page.URL, Title: page.Title})
 	}
 	b.wire.mu.Unlock()
-	after, err := b.Verify(ctx)
-	if err != nil || before != after {
-		return nil, errors.New("WEBKIT_APP_CHANGED_DURING_INVENTORY")
+	owner, err := b.confirmApplication(ctx, app, before)
+	if err != nil {
+		return Inventory{}, errors.Join(errors.New("WEBKIT_APP_CHANGED_DURING_INVENTORY"), err)
 	}
-	return out, nil
+	return Inventory{Owner: owner, Targets: out}, nil
 }
 func (b *WebKitBrowser) Attach(ctx context.Context, id string) (Page, error) {
 	ctx, cancel := context.WithDeadline(ctx, protocolDeadline(ctx))
 	defer cancel()
-	targets, err := b.Targets(ctx)
+	inventory, err := b.Targets(ctx)
 	if err != nil {
 		return nil, err
 	}
 	found := false
-	for _, target := range targets {
+	for _, target := range inventory.Targets {
 		if target.TargetID == id {
 			found = true
 		}

@@ -28,7 +28,7 @@ func TestEvidenceGroupSavepointsIsolateConflictsQuotaAndEvents(t *testing.T) {
 	s.EvidenceState().Gate.Lock()
 	results, err := s.CommitEvidenceGroups(ctx, groups)
 	s.EvidenceState().Gate.Unlock()
-	if err != nil || len(results) != 3 || !errors.Is(results[0], ErrConflict) || !errors.Is(results[1], ErrEvidenceQuota) || results[2] != nil {
+	if err != nil || len(results) != 3 || !errors.Is(results[0].Err, ErrConflict) || !errors.Is(results[1].Err, ErrEvidenceQuota) || results[2].Err != nil {
 		t.Fatal(results, err)
 	}
 	requireUsage(t, s, "w", 7)

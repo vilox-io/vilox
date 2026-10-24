@@ -111,7 +111,7 @@ func TestGRPCMockTerminalMetadataSurvivesSaveFreezeExportAndRecollect(t *testing
 					t.Fatal(err)
 				}
 			}
-			config := "import {defineConfig} from '@vilox/wright';\nimport mockScopes from './mock-scopes.json';\nexport default defineConfig({mockScopes});\n"
+			config := "import {defineConfig} from '@vilox/test';\nimport mockScopes from './mock-scopes.json';\nexport default defineConfig({mockScopes});\n"
 			if err = os.WriteFile(filepath.Join(project, "vilox.config.ts"), []byte(config), 0600); err != nil {
 				t.Fatal(err)
 			}

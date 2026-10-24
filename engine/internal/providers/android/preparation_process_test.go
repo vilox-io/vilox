@@ -27,7 +27,7 @@ func androidFakeTool(t *testing.T, body string) string {
 }
 
 func processPreparation() (contracts.PreparationRecord, contracts.ResourceClosure, contracts.Device) {
-	base := contracts.Device{DeviceID: "device_owned", Platform: "android", PlatformIdentityRef: "android:" + testSerial, DebugTarget: "usb-absent"}
+	base := contracts.Device{DeviceID: "device_owned", Platform: "android", Kind: "physical", PlatformIdentityRef: "android:" + testSerial, DebugTarget: "192.0.2.22:5555"}
 	prepared := base
 	prepared.ProviderInstance, prepared.JournalInstanceID, prepared.ControllerBinding = "provider_owned", "journal_owned", "controller_owned"
 	prepared.BootIdentity, prepared.PreparationID = testBoot, "prepare_owned"
@@ -36,7 +36,7 @@ func processPreparation() (contracts.PreparationRecord, contracts.ResourceClosur
 	r := contracts.PreparationRecord{
 		PreparationID: "prepare_owned", DeviceID: base.DeviceID, BaseDevice: base, CandidateDevice: prepared,
 		Parameters:   map[string]any{"artifactHash": strings.Repeat("b", 64), "artifactSignerSha256": strings.Repeat("c", 64)},
-		BindingProof: map[string]any{"androidSerial": testSerial, "androidBootIdentity": testBoot, "androidUserId": "0", "installSessionId": "42", "installCommitReceipt": "package-session-commit:42:fixture-receipt"},
+		BindingProof: map[string]any{"platformIdentityRef": "android:" + testSerial, "androidBootIdentity": testBoot, "androidTransportId": "42", "debugTarget": base.DebugTarget, "androidUserId": "0", "installSessionId": "42", "installCommitReceipt": "package-session-commit:42:fixture-receipt"},
 		Steps:        []contracts.PreparationStep{{Kind: "install_commit", State: "completed"}},
 	}
 	resource := contracts.ResourceClosure{ResourceID: "prepare_owned:android_native_process", OwnerID: r.PreparationID, DeviceID: r.DeviceID, Kind: "android_native_process", Critical: true, Status: "pending"}
@@ -52,8 +52,9 @@ func processTool(t *testing.T, serial, boot, processes, installedHash string, ch
 		change = "if [ -f " + shellWord(stopped) + " ]; then printf '" + nextBoot + "\\n'; exit; fi\n"
 	}
 	body := "printf '%s\\n' \"$*\" >> " + shellWord(log) + "\n" +
-		"[ \"$2\" = '192.0.2.22:5555' ] || exit 12\n" +
+		"[ \"$1\" = '-t' ] && [ \"$2\" = '42' ] || exit 12\n" +
 		"case \"$4\" in\n" +
+		" *\"'getprop' 'ro.kernel.qemu'\"*) printf '0\\n';;\n" +
 		" *\"'getprop' 'ro.serialno'\"*) printf '" + serial + "\\n';;\n" +
 		" *\"'cat' '/proc/sys/kernel/random/boot_id'\"*) " + change + "printf '" + boot + "\\n';;\n" +
 		" *\"'am' 'get-current-user'\"*) printf '0\\n';;\n" +
@@ -74,17 +75,17 @@ func TestAndroidNativeProcessClosureUsesPinnedCarrierWithoutRewritingOwners(t *t
 		t.Fatal(proof, err)
 	}
 	after, _ := json.Marshal(r)
-	if string(before) != string(after) || r.BaseDevice.DebugTarget != "usb-absent" || resource.Status != "pending" {
+	if string(before) != string(after) || r.BaseDevice.DebugTarget != "192.0.2.22:5555" || resource.Status != "pending" {
 		t.Fatal("carrier closure rewrote original preparation/resource")
 	}
 	raw, _ := os.ReadFile(log)
-	if strings.Contains(string(raw), "usb-absent") || strings.Count(string(raw), "'force-stop'") != 1 {
+	if strings.Contains(string(raw), "-s ") || strings.Count(string(raw), "'force-stop'") != 1 {
 		t.Fatal("wrong or repeated remote stop", string(raw))
 	}
 }
 
 func TestAndroidProcessClosureRefusesChangedIdentityBeforeStop(t *testing.T) {
-	for _, which := range []string{"hardware", "boot", "installed APK", "unknown install", "other controller", "missing boot", "resource owner"} {
+	for _, which := range []string{"hardware", "boot", "installed APK", "unknown install", "other controller", "missing boot", "other carrier", "resource owner"} {
 		t.Run(which, func(t *testing.T) {
 			r, resource, carrier := processPreparation()
 			serial, boot, hash := testSerial, testBoot, strings.Repeat("b", 64)
@@ -101,6 +102,8 @@ func TestAndroidProcessClosureRefusesChangedIdentityBeforeStop(t *testing.T) {
 				carrier.ControllerBinding = "new-owner"
 			case "missing boot":
 				carrier.BootIdentity = ""
+			case "other carrier":
+				carrier.DebugTarget = "192.0.2.33:5555"
 			case "resource owner":
 				resource.OwnerID = "another-preparation"
 			}
@@ -175,7 +178,7 @@ func TestAndroidRequiresExplicitCarrierRatherThanInferringFromHardware(t *testin
 }
 
 func TestAndroidDiscoveryCanonicalHardwareAcrossUSBAndTCP(t *testing.T) {
-	tool := androidFakeTool(t, "if [ \"$1\" = devices ]; then printf 'List of devices attached\\nusb-carrier device\\n192.0.2.22:5555 device\\n'; else printf '"+testSerial+"\\n'; fi\n")
+	tool := androidFakeTool(t, "if [ \"$1\" = devices ]; then printf 'List of devices attached\\nusb-carrier device\\n192.0.2.22:5555 device\\n'; elif [ \"$4\" = \"'getprop' 'ro.kernel.qemu'\" ]; then printf '0\\n'; else printf '"+testSerial+"\\n'; fi\n")
 	devices, err := New(tool, nil).Discover(context.Background())
 	if err != nil || len(devices.Devices) != 2 {
 		t.Fatal(err, len(devices.Devices))
@@ -212,7 +215,7 @@ func TestAndroidPreparationDeclaresRemoteProducerAndRequiresVerifiedAPKSigner(t 
 			if err := os.WriteFile(artifact, []byte("isolated fake APK for official-tool invocation tests"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			tool := androidFakeTool(t, "if [ \"$3\" = get-state ]; then printf 'device\\n'; exit; fi\ncase \"$4\" in *\"'getprop'\"*) printf '"+testSerial+"\\n';; *\"'cat'\"*) printf '"+testBoot+"\\n';; *\"'get-current-user'\"*) printf '0\\n';; *) exit 9;; esac\n")
+			tool := androidFakeTool(t, "if [ \"$1\" = devices ]; then printf 'List of devices attached\\n192.0.2.22:5555 device transport_id:42\\n'; exit; fi\n[ \"$1\" = -t ] && [ \"$2\" = 42 ] || exit 8\nif [ \"$3\" = get-state ]; then printf 'device\\n'; exit; fi\ncase \"$4\" in *\"'getprop' 'ro.kernel.qemu'\"*) printf '0\\n';; *\"'getprop'\"*) printf '"+testSerial+"\\n';; *\"'cat'\"*) printf '"+testBoot+"\\n';; *\"'get-current-user'\"*) printf '0\\n';; *\"'pm' 'path'\"*) exit 1;; *) exit 9;; esac\n")
 			r, _, _ := processPreparation()
 			r.Parameters, r.BindingProof, r.Steps = map[string]any{}, map[string]any{}, []contracts.PreparationStep{}
 			registry := &providers.AgentRegistry{Workspace: func(context.Context, string) (contracts.Workspace, error) {

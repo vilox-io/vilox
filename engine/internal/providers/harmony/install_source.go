@@ -1,0 +1,561 @@
+package harmony
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
+)
+
+//go:embed assets/install-source.sh
+var installationScript string
+
+func sourceBaseHash(plan installSourcePlan) string {
+	plan.ArtifactHash, plan.ArtifactSize = "", ""
+	value, _ := sourceJSONHash(plan)
+	return value
+}
+func sourceRoot(plan installSourcePlan) string {
+	identity, _ := sourceJSONHash([]string{plan.OwnerKind, plan.OwnerID, plan.SourceID, plan.RequestHash})
+	return "/data/local/tmp/vilox-install-source-" + identity
+}
+func sourceNonce(binding installSourceBinding) string {
+	return strings.TrimPrefix(binding.Root, "/data/local/tmp/vilox-install-source-")
+}
+func sourceJob(binding installSourceBinding) []byte {
+	deadline, _ := time.Parse(time.RFC3339Nano, binding.Plan.Deadline)
+	return []byte(fmt.Sprintf("vilox-install-v1\n%s\n%s\n%s\n%s\n%s\n%s\n%d\n%s\n", sourceNonce(binding), sourceBaseHash(binding.Plan), binding.Plan.ArtifactHash, binding.Plan.ArtifactSize, binding.Plan.Operation, binding.Plan.AppID, deadline.Unix(), sourceHash([]byte(installationScript))))
+}
+
+// HDC may return host exit zero after remote shell failure. Every helper call
+// has its own exact remote status delimiter; partial output stays unknown.
+type installationMutator func(context.Context, providers.Command) ([]byte, error)
+
+func (p *Provider) installationShell(ctx context.Context, d contracts.Device, body string) ([]byte, error) {
+	return p.installationShellVia(ctx, d, body, providers.Run)
+}
+func (p *Provider) installationShellVia(ctx context.Context, d contracts.Device, body string, run installationMutator) ([]byte, error) {
+	marker := "__VILOX_INSTALL_SOURCE_EXIT__"
+	script := "/bin/sh -c " + word(body) + "; result=$?; printf '\n" + marker + "%s\n' \"$result\""
+	raw, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", d.DebugTarget, "shell", word("/bin/sh") + " " + word("-c") + " " + word(script)}, Timeout: time.Minute, OutputLimit: installSourceRecordLimit})
+	if err != nil {
+		return raw, err
+	}
+	raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+	index := bytes.LastIndex(raw, []byte("\n"+marker))
+	if index < 0 || !bytes.HasSuffix(raw, []byte("\n")) {
+		return nil, errors.New("HARMONY_INSTALL_SOURCE_REMOTE_EXIT_UNCONFIRMED")
+	}
+	code := string(raw[index+1+len(marker) : len(raw)-1])
+	if !sourceDecimal(code, false) {
+		return nil, errors.New("HARMONY_INSTALL_SOURCE_REMOTE_EXIT_INVALID")
+	}
+	if code != "0" {
+		return raw[:index], fmt.Errorf("HARMONY_INSTALL_SOURCE_REMOTE_EXIT_%s", code)
+	}
+	return raw[:index], nil
+}
+func (p *Provider) sourceCommand(ctx context.Context, b installSourceBinding, mode string, args ...string) ([]byte, error) {
+	return p.sourceCommandVia(ctx, b, mode, providers.Run, args...)
+}
+func (p *Provider) sourceCommandVia(ctx context.Context, b installSourceBinding, mode string, run installationMutator, args ...string) ([]byte, error) {
+	words := []string{"/bin/sh", b.Root + "/source.sh", mode, b.Root, sourceNonce(b), sourceHash([]byte(installationScript)), b.JobHash}
+	words = append(words, args...)
+	for i := range words {
+		words[i] = word(words[i])
+	}
+	body := strings.Join(words, " ")
+	if b.RootIdentity != "" {
+		body = "set -eu; [ ! -L " + word(b.Root) + " ]; [ \"$(/bin/toybox stat -c '%d:%i:%u:%g:%a' " + word(b.Root) + ")\" = " + word(b.RootIdentity) + " ]; " + body
+	}
+	return p.installationShellVia(ctx, b.Plan.Device, body, run)
+}
+
+func (p *Provider) prepareInstallation(ctx context.Context, plan installSourcePlan, run installationMutator) (installSourceBinding, error) {
+	b, err := plannedInstallSource(plan)
+	if err != nil {
+		return b, err
+	}
+	if err = p.verifyDeviceIdentity(ctx, plan.Device); err != nil {
+		return b, err
+	}
+	deadline, _ := time.Parse(time.RFC3339Nano, plan.Deadline)
+	if remaining := time.Until(deadline); remaining <= 0 || remaining > 600*time.Second {
+		return b, errors.New("HARMONY_INSTALL_SOURCE_DEADLINE_INVALID")
+	}
+	if hash, err := providers.ArtifactHash(plan.Artifact); err != nil || hash != plan.ArtifactHash {
+		return b, errors.New("HARMONY_INSTALL_SOURCE_ARTIFACT_CHANGED")
+	}
+	info, err := os.Lstat(plan.Artifact)
+	if err != nil || !info.Mode().IsRegular() || strconv.FormatInt(info.Size(), 10) != plan.ArtifactSize {
+		return b, errors.New("HARMONY_INSTALL_SOURCE_ARTIFACT_CHANGED")
+	}
+	b.JobHash = sourceHash(sourceJob(b))
+	raw, err := p.installationShellVia(ctx, plan.Device, "set -eu; umask 077; /bin/toybox mkdir -m 700 "+word(b.Root)+"; /bin/toybox fsync /data/local/tmp; /bin/toybox stat -c '%d:%i:%u:%g:%a' "+word(b.Root), run)
+	if err != nil {
+		return b, err
+	}
+	b.Stage = "directory_created"
+	b.RootIdentity = strings.TrimSpace(string(raw))
+	if !sourceDirectoryIdentity(b.RootIdentity) {
+		return b, errors.New("HARMONY_INSTALL_SOURCE_ROOT_INVALID")
+	}
+	body := "set -euC; umask 077; [ ! -L " + word(b.Root) + " ]; [ \"$(/bin/toybox stat -c '%d:%i:%u:%g:%a' " + word(b.Root) + ")\" = " + word(b.RootIdentity) + " ]; printf %s " + word(installationScript) + " > " + word(b.Root+"/source.sh") + "; printf %s " + word(string(sourceJob(b))) + " > " + word(b.Root+"/job") + "; /bin/toybox fsync " + word(b.Root+"/source.sh") + " " + word(b.Root+"/job") + " " + word(b.Root)
+	if _, err = p.installationShellVia(ctx, plan.Device, body, run); err != nil {
+		return b, err
+	}
+	if _, err = run(ctx, providers.Command{Tool: p.Tool, Args: []string{"-t", plan.Device.DebugTarget, "file", "send", plan.Artifact, b.Root + "/artifact.hap"}, Timeout: time.Minute}); err != nil {
+		return b, err
+	}
+	b.Stage = "material_uploaded"
+	if _, err = p.sourceCommandVia(ctx, b, "prepare", run); err != nil {
+		return b, err
+	}
+	b.Stage = "prepared"
+	// Persisting this returned binding is the caller's prerequisite for dispatch.
+	b.Stage = "start_submitted"
+	if _, err = p.sourceCommandVia(ctx, b, "start", run); err != nil {
+		return b, err
+	}
+	for {
+		snapshot, readErr := p.inspectInstallation(ctx, b)
+		if readErr == nil && snapshot.Binding.Stage == "ready" {
+			return snapshot.Binding, nil
+		}
+		if readErr != nil && readErr.Error() != "HARMONY_INSTALL_SOURCE_NOT_READY" {
+			return b, readErr
+		}
+		select {
+		case <-ctx.Done():
+			return b, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+func linesRecord(raw []byte, count int) ([]string, bool) {
+	if raw == nil || len(raw) == 0 || raw[len(raw)-1] != '\n' || bytes.ContainsAny(raw, "\r\x00") {
+		return nil, false
+	}
+	fields := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	return fields, len(fields) == count
+}
+func sourceLinesMatch(raw []byte, fields ...string) bool {
+	return bytes.Equal(raw, []byte(strings.Join(fields, "\n")+"\n"))
+}
+func parseInstallationSnapshot(b installSourceBinding, records map[string][]byte) (installSourceSnapshot, error) {
+	s := installSourceSnapshot{Binding: b, Outcome: "unknown", Decision: "unclaimed"}
+	job, ok := linesRecord(records["job"], 9)
+	if !ok || job[0] != "vilox-install-v1" || job[1] != sourceNonce(b) || job[2] != sourceBaseHash(b.Plan) || !sourceHex(job[3]) || !sourceDecimal(job[4], true) || job[5] != b.Plan.Operation || job[6] != b.Plan.AppID || job[8] != sourceHash([]byte(installationScript)) {
+		return s, sourceRecordMismatch("job")
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, b.Plan.Deadline)
+	if err != nil || job[7] != strconv.FormatInt(deadline.Unix(), 10) || b.Plan.ArtifactHash != "" && b.Plan.ArtifactHash != job[3] || b.Plan.ArtifactSize != "" && b.Plan.ArtifactSize != job[4] {
+		return s, sourceRecordMismatch("job")
+	}
+	b.Plan.ArtifactHash, b.Plan.ArtifactSize = job[3], job[4]
+	actualJob := sourceHash(records["job"])
+	if b.JobHash != "" && b.JobHash != actualJob {
+		return s, sourceRecordMismatch("job")
+	}
+	b.JobHash = actualJob
+	if records["prepared"] == nil {
+		if !sourceDirectoryIdentity(b.RootIdentity) {
+			return s, sourceRecordMismatch("root")
+		}
+		b.Stage = "directory_created"
+		s.Binding = b
+		return s, &installationIncomplete{Code: "HARMONY_INSTALL_SOURCE_NOT_PREPARED"}
+	}
+	prepared, ok := linesRecord(records["prepared"], 4)
+	if !ok || prepared[0] != "prepared-v1" || prepared[1] != sourceNonce(b) || prepared[2] != b.JobHash || !sourceDirectoryIdentity(prepared[3]) || b.RootIdentity != "" && b.RootIdentity != prepared[3] {
+		return s, sourceRecordMismatch("prepared")
+	}
+	b.RootIdentity = prepared[3]
+	b.Stage = "prepared"
+	if records["ready"] == nil {
+		s.Binding = b
+		return s, &installationIncomplete{Code: "HARMONY_INSTALL_SOURCE_NOT_READY"}
+	}
+	ready, ok := linesRecord(records["ready"], 8)
+	if !ok || ready[0] != "ready-v1" || ready[1] != sourceNonce(b) || ready[2] != b.JobHash || !sourceDecimal(ready[3], true) || ready[3] == "1" || !sourceDecimal(ready[4], true) || !sourceDecimal(ready[5], false) || ready[6] != b.RootIdentity || !sourceDirectoryIdentity(ready[7]) {
+		return s, sourceRecordMismatch("ready")
+	}
+	readyHash := sourceHash(records["ready"])
+	if b.ReadyHash != "" && b.ReadyHash != readyHash {
+		return s, sourceRecordMismatch("ready")
+	}
+	b.PID, b.Birth, b.UID, b.WorkerIdentity, b.ReadyHash, b.Stage = ready[3], ready[4], ready[5], ready[7], readyHash, "ready"
+	if err = validateInstallSourceBinding(b); err != nil {
+		return s, err
+	}
+	s.Binding = b
+	owner, decision := records["claim/owner"], records["claim/decision"]
+	if owner != nil || decision != nil {
+		s.Decision = "unknown_claim"
+		if owner != nil && decision != nil {
+			o, good := linesRecord(owner, 8)
+			d, goodD := linesRecord(decision, 6)
+			if !good || !goodD || o[0] != "owner-v1" || o[1] != sourceNonce(b) || !sourceDecimal(o[4], true) || o[5] != b.JobHash || o[6] != b.RootIdentity || !sourceDirectoryIdentity(o[7]) {
+				return s, sourceRecordMismatch("claim")
+			}
+			token := b.ReadyHash
+			if o[2] == "retire" {
+				token = b.JobHash
+			} else if o[2] != "dispatch" {
+				return s, sourceRecordMismatch("claim")
+			}
+			if o[3] != token || !sourceLinesMatch(decision, "decision-v1", sourceNonce(b), o[2], token, sourceHash(owner), o[7]) || d[2] != o[2] {
+				return s, sourceRecordMismatch("decision")
+			}
+			s.Decision, s.DecisionHash = o[2], sourceHash(decision)
+		}
+	}
+	if retired := records["claim/retired"]; retired != nil {
+		fields, ok := linesRecord(retired, 5)
+		if !ok || owner != nil || decision != nil || fields[0] != "retired-v1" || fields[1] != sourceNonce(b) || fields[2] != sourceBaseHash(b.Plan) || fields[3] != b.RootIdentity || !sourceDirectoryIdentity(fields[4]) {
+			return s, sourceRecordMismatch("retired")
+		}
+		s.Decision, s.DecisionHash = "retire", sourceHash(retired)
+	}
+	for index := 0; index < 2; index++ {
+		prefix := "phase" + strconv.Itoa(index)
+		intent, result := records[prefix+".intent"], records[prefix+".result"]
+		if intent == nil && result == nil {
+			continue
+		}
+		if s.Decision != "dispatch" {
+			return s, sourceRecordMismatch("phase")
+		}
+		kind := "install"
+		if b.Plan.Operation == "reinstall" && index == 0 {
+			kind = "uninstall"
+		}
+		if index == 1 && (b.Plan.Operation != "reinstall" || len(s.Phases) != 1 || s.Phases[0].Outcome != "settled_ok") {
+			return s, sourceRecordMismatch("phase_order")
+		}
+		if !sourceLinesMatch(intent, "intent-v1", sourceNonce(b), b.ReadyHash, s.DecisionHash, strconv.Itoa(index), kind) {
+			return s, sourceRecordMismatch("intent")
+		}
+		if result == nil {
+			return s, nil
+		}
+		fields, ok := linesRecord(result, 7)
+		stdout, stderr := records[prefix+".stdout"], records[prefix+".stderr"]
+		if !ok || fields[0] != "result-v1" || fields[1] != sourceNonce(b) || fields[2] != sourceHash(intent) || !sourceDecimal(fields[3], false) || fields[4] != sourceHash(stdout) || fields[5] != sourceHash(stderr) || fields[6] != kind || stdout == nil || stderr == nil {
+			return s, sourceRecordMismatch("result")
+		}
+		code, err := strconv.Atoi(fields[3])
+		if err != nil || code > 255 {
+			return s, sourceRecordMismatch("exit")
+		}
+		outcome, _ := bmsSourceOutcome(kind, code, stdout, stderr)
+		s.Phases = append(s.Phases, installSourcePhase{Kind: kind, IntentHash: sourceHash(intent), Stdout: stdout, Stderr: stderr, ExitCode: code, ReceiptHash: sourceHash(result), Outcome: outcome, OutputComplete: true})
+	}
+	if records["done"] == nil {
+		return s, nil
+	}
+	done, ok := linesRecord(records["done"], 7)
+	if ok && done[3] == "unknown_claim" && s.Decision == "unclaimed" {
+		s.Decision = "unknown_claim"
+	}
+	if !ok || done[0] != "done-v1" || done[1] != sourceNonce(b) || done[2] != b.ReadyHash || done[3] != s.Decision || done[5] != strconv.Itoa(len(s.Phases)) {
+		return s, sourceRecordMismatch("done")
+	}
+	expectedDecision := s.DecisionHash
+	if expectedDecision == "" {
+		expectedDecision = "none"
+	}
+	if done[4] != expectedDecision {
+		return s, sourceRecordMismatch("done")
+	}
+	at, parseErr := strconv.ParseInt(done[6], 10, 64)
+	if parseErr != nil || at <= 0 {
+		return s, sourceRecordMismatch("done_time")
+	}
+	s.DoneAt = time.Unix(at, 0).UTC().Format(time.RFC3339Nano)
+	s.DoneHash = sourceHash(records["done"])
+	total := 0
+	s.Evidence = map[string][]byte{}
+	for name, raw := range records {
+		if raw == nil {
+			continue
+		}
+		total += len(raw)
+		if len(raw) > 256<<10 || total > 512<<10 {
+			return s, errors.New("HARMONY_INSTALL_SOURCE_EVIDENCE_BUDGET")
+		}
+		s.Evidence[name] = append([]byte{}, raw...)
+	}
+	if s.Decision == "retire" && len(s.Phases) == 0 {
+		s.Outcome = "retired_before_effect"
+	}
+	if s.Decision == "dispatch" {
+		s.Outcome = installationPhasesOutcome(b.Plan.Operation, s.Phases)
+	}
+	if s.Outcome != "unknown" {
+		s.Proof = "harmony-install-source:" + sourceNonce(b) + ":" + s.DoneHash
+	}
+	return s, nil
+}
+
+// Phase aggregation consumes only already interpreted original receipts. This
+// does not broaden BMS's platform failure whitelist: an unrecognized uninstall
+// output remains unknown and cannot authorize the following install.
+func installationPhasesOutcome(operation string, phases []installSourcePhase) string {
+	switch operation {
+	case "reinstall":
+		if len(phases) == 1 && phases[0].Kind == "uninstall" && phases[0].Outcome == "settled_error" {
+			return "settled_error"
+		}
+		if len(phases) != 2 || phases[0].Kind != "uninstall" || phases[0].Outcome != "settled_ok" || phases[1].Kind != "install" {
+			return "unknown"
+		}
+	case "install":
+		if len(phases) != 1 || phases[0].Kind != "install" {
+			return "unknown"
+		}
+	default:
+		return "unknown"
+	}
+	for _, phase := range phases {
+		if phase.Outcome == "settled_error" {
+			return "settled_error"
+		}
+		if phase.Outcome != "settled_ok" {
+			return "unknown"
+		}
+	}
+	return "settled_ok"
+}
+
+type installationIncomplete struct{ Code string }
+
+func (e *installationIncomplete) Error() string { return e.Code }
+func incompleteInstallation(err error) bool {
+	var incomplete *installationIncomplete
+	return errors.As(err, &incomplete)
+}
+
+func (p *Provider) inspectInstallation(ctx context.Context, b installSourceBinding) (installSourceSnapshot, error) {
+	s := installSourceSnapshot{Binding: b, Outcome: "unknown"}
+	if b.Root != sourceRoot(b.Plan) {
+		return s, sourceRecordMismatch("root")
+	}
+	if err := p.verifyDeviceIdentity(ctx, b.Plan.Device); err != nil {
+		return s, err
+	}
+	// Read absence explicitly only under the original deterministic root. An
+	// existing root must have exact recorded identity and shell ownership.
+	if b.JobHash == "" || b.RootIdentity == "" || b.Stage == "planned" || b.Stage == "directory_created" {
+		body := `set -eu
+root=` + word(b.Root) + `
+if [ ! -e "$root" ] && [ ! -L "$root" ]; then printf 'root-not-created\n'; exit 0; fi
+[ -d "$root" ] && [ ! -L "$root" ]
+uid=$(/bin/toybox id -u)
+[ "$(/bin/toybox stat -c '%u:%a' "$root")" = "$uid:700" ]
+printf 'directory %s\n' "$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root")"
+if [ ! -e "$root/job" ] && [ ! -L "$root/job" ]; then printf 'missing-job\n'; exit 0; fi
+[ -f "$root/job" ] && [ ! -L "$root/job" ]
+[ "$(/bin/toybox wc -c < "$root/job")" -le 4096 ]
+/bin/toybox cat "$root/job"`
+		raw, err := p.installationShell(ctx, b.Plan.Device, body)
+		if err != nil {
+			return s, err
+		}
+		if string(raw) == "root-not-created\n" {
+			if b.RootIdentity != "" {
+				return s, sourceRecordMismatch("root")
+			}
+			return s, &installationIncomplete{Code: "HARMONY_INSTALL_SOURCE_ROOT_NOT_CREATED"}
+		}
+		header, job, found := strings.Cut(string(raw), "\n")
+		identity := strings.TrimPrefix(header, "directory ")
+		if !found || !strings.HasPrefix(header, "directory ") || !sourceDirectoryIdentity(identity) || b.RootIdentity != "" && b.RootIdentity != identity {
+			return s, sourceRecordMismatch("root")
+		}
+		b.RootIdentity = identity
+		s.Binding = b
+		if job == "missing-job\n" {
+			return s, &installationIncomplete{Code: "HARMONY_INSTALL_SOURCE_JOB_NOT_PUBLISHED"}
+		}
+		hash := sourceHash([]byte(job))
+		if b.JobHash != "" && b.JobHash != hash {
+			return s, sourceRecordMismatch("job")
+		}
+		b.JobHash = hash
+		s.Binding = b
+	}
+	raw, err := p.sourceCommand(ctx, b, "inspect")
+	if err != nil {
+		return s, err
+	}
+	records, err := parseInstallSourceRecords(raw)
+	if err != nil {
+		return s, err
+	}
+	s, err = parseInstallationSnapshot(b, records)
+	if err != nil {
+		return s, err
+	}
+	if s.DoneHash == "" {
+		return s, nil
+	}
+	// Complete original done is required before process absence has any meaning.
+	raw, err = p.installationShell(ctx, b.Plan.Device, "set -eu; if [ -d /proc/"+s.Binding.PID+" ]; then /bin/toybox cat /proc/"+s.Binding.PID+"/stat; else printf 'absent\\n'; fi")
+	if err != nil {
+		return s, err
+	}
+	if string(raw) == "absent\n" {
+		s.ProducerClosed = true
+	} else {
+		text := strings.TrimSpace(string(raw))
+		after := strings.LastIndex(text, ") ")
+		if !strings.HasPrefix(text, s.Binding.PID+" (") || after < 0 {
+			return s, sourceRecordMismatch("process")
+		}
+		fields := strings.Fields(text[after+2:])
+		if len(fields) < 20 || !sourceDecimal(fields[19], true) {
+			return s, sourceRecordMismatch("process")
+		}
+		// A reused PID cannot be signalled. It does establish that the old birth ended.
+		s.ProducerClosed = fields[19] != s.Binding.Birth
+	}
+	return s, nil
+}
+func (p *Provider) dispatchInstallation(ctx context.Context, b installSourceBinding, run installationMutator) error {
+	if err := validateInstallSourceBinding(b); err != nil {
+		return err
+	}
+	if b.Stage != "ready" {
+		return errors.New("HARMONY_INSTALL_SOURCE_NOT_READY")
+	}
+	if err := p.verifyDeviceIdentity(ctx, b.Plan.Device); err != nil {
+		return err
+	}
+	_, err := p.sourceCommandVia(ctx, b, "claim", run, "dispatch", b.ReadyHash)
+	return err
+}
+func (p *Provider) awaitInstallation(ctx context.Context, b installSourceBinding) (installSourceSnapshot, error) {
+	for {
+		s, err := p.inspectInstallation(ctx, b)
+		if err != nil {
+			return s, err
+		}
+		if s.DoneHash != "" && s.ProducerClosed {
+			return s, nil
+		}
+		select {
+		case <-ctx.Done():
+			return s, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+func (p *Provider) retireInstallation(ctx context.Context, b installSourceBinding, run installationMutator) (installSourceSnapshot, error) {
+	s, err := p.inspectInstallation(ctx, b)
+	if err != nil && !incompleteInstallation(err) {
+		return s, err
+	}
+	if incompleteInstallation(err) && s.Binding.Stage != "prepared" {
+		// No terminal claim is made: this only closes the same mkdir decision
+		// gate, including a crash before job/source files were published.
+		if identityErr := p.verifyDeviceIdentity(ctx, b.Plan.Device); identityErr != nil {
+			return s, identityErr
+		}
+		sealErr := p.sealPartialInstallation(ctx, s.Binding, run)
+		return s, errors.Join(err, sealErr)
+	}
+	b = s.Binding
+	if s.Decision == "unclaimed" {
+		if _, err = p.sourceCommandVia(ctx, b, "claim", run, "retire"); err != nil {
+			return s, err
+		}
+		// A newly closed gate is not yet an observed/persisted terminal result.
+		// Return for the original owner to inspect and checkpoint before cleanup.
+		return installSourceSnapshot{Binding: b, Decision: "retire", Outcome: "unknown"}, nil
+	}
+	return s, err
+}
+func (p *Provider) closeInstallationMaterial(ctx context.Context, s installSourceSnapshot, run installationMutator) (installSourceSnapshot, error) {
+	if !s.ProducerClosed || s.Proof == "" {
+		return s, errors.New("HARMONY_INSTALL_SOURCE_CLOSURE_UNCONFIRMED")
+	}
+	b := s.Binding
+	body := "set -eu; [ ! -L " + word(b.Root) + " ]; [ \"$(/bin/toybox stat -c '%d:%i:%u:%g:%a' " + word(b.Root) + ")\" = " + word(b.RootIdentity) + " ]; [ \"$(/bin/toybox sha256sum " + word(b.Root+"/done") + " | /bin/toybox cut -d ' ' -f 1)\" = " + word(s.DoneHash) + " ]; if [ -e " + word(b.Root+"/artifact.hap") + " ] || [ -L " + word(b.Root+"/artifact.hap") + " ]; then [ -f " + word(b.Root+"/artifact.hap") + " ]; [ ! -L " + word(b.Root+"/artifact.hap") + " ]; [ \"$(/bin/toybox sha256sum " + word(b.Root+"/artifact.hap") + " | /bin/toybox cut -d ' ' -f 1)\" = " + word(b.Plan.ArtifactHash) + " ]; /bin/toybox rm " + word(b.Root+"/artifact.hap") + "; fi; /bin/toybox fsync " + word(b.Root)
+	_, err := p.installationShellVia(ctx, b.Plan.Device, body, run)
+	if err == nil {
+		s.MaterialClosed = true
+	}
+	return s, err
+}
+
+func frozenInstallationArtifact(path string) (string, string, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", "", errors.New("HARMONY_INSTALL_SOURCE_ARTIFACT_INVALID")
+	}
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+		return "", "", errors.New("HARMONY_INSTALL_SOURCE_ARTIFACT_INVALID")
+	}
+	hash, err := providers.ArtifactHash(path)
+	return hash, strconv.FormatInt(info.Size(), 10), err
+}
+func decodeInstallation(raw string) (installSourceBinding, error) {
+	var b installSourceBinding
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&b); err != nil {
+		return b, err
+	}
+	var extra any
+	if decoder.Decode(&extra) != io.EOF {
+		return b, errors.New("HARMONY_INSTALL_SOURCE_BINDING_TRAILING_DATA")
+	}
+	return b, validateInstallSourceBinding(b)
+}
+
+// The same claim directory is the sole arbiter. A loser writes nothing, and a
+// claim without its complete immutable record can never be adopted.
+func (p *Provider) sealPartialInstallation(ctx context.Context, b installSourceBinding, run installationMutator) error {
+	if b.Root != sourceRoot(b.Plan) || !sourceHex(sourceNonce(b)) {
+		return sourceRecordMismatch("root")
+	}
+	body := `set -euC
+umask 077
+root=` + word(b.Root) + `
+if [ ! -e "$root" ] && [ ! -L "$root" ]; then /bin/toybox mkdir -m 700 "$root"; /bin/toybox fsync /data/local/tmp; fi
+[ -d "$root" ] && [ ! -L "$root" ]
+uid=$(/bin/toybox id -u)
+[ "$(/bin/toybox stat -c '%u:%a' "$root")" = "$uid:700" ]
+metadata=$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root")
+` + func() string {
+		if b.RootIdentity != "" {
+			return `[ "$metadata" = ` + word(b.RootIdentity) + ` ]
+`
+		}
+		return ""
+	}() + `/bin/toybox mkdir -m 700 "$root/claim"
+/bin/toybox fsync "$root"
+claim=$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root/claim")
+printf 'retired-v1\n%s\n%s\n%s\n%s\n' ` + word(sourceNonce(b)) + ` ` + word(sourceBaseHash(b.Plan)) + ` "$metadata" "$claim" > "$root/claim/retired.tmp"
+/bin/toybox fsync "$root/claim/retired.tmp"
+/bin/toybox mv -n -T "$root/claim/retired.tmp" "$root/claim/retired"
+[ ! -e "$root/claim/retired.tmp" ] && [ ! -L "$root/claim/retired" ]
+[ "$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root")" = "$metadata" ]
+[ "$(/bin/toybox stat -c '%d:%i:%u:%g:%a' "$root/claim")" = "$claim" ]
+/bin/toybox fsync "$root/claim/retired" "$root/claim" "$root"`
+	_, err := p.installationShellVia(ctx, b.Plan.Device, body, run)
+	return err
+}

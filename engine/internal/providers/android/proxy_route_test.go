@@ -4,6 +4,7 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/proxyroute"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +31,7 @@ func proxyADB(t *testing.T, deletion string) (*Provider, string, string, string)
 	body := "printf '%s\\n' \"$*\" >> " + shellWord(log) + "\n" +
 		"if [ \"$1\" = devices ]; then printf 'List of devices attached\\nusb-selected device transport_id:7\\nneighbor device transport_id:8\\n'; exit; fi\n" +
 		"[ \"$1\" = -t ] && [ \"$2\" = 7 ] || exit 30\n" +
-		"case \"$3\" in\n shell) case \"$4\" in *\"'ro.serialno'\"*) cat " + shellWord(serial) + ";; *\"'/proc/sys/kernel/random/boot_id'\"*) cat " + shellWord(boot) + ";; *) exit 31;; esac;;\n" +
+		"case \"$3\" in\n shell) case \"$4\" in *\"'ro.kernel.qemu'\"*) printf '0\\n';; *\"'ro.serialno'\"*) cat " + shellWord(serial) + ";; *\"'/proc/sys/kernel/random/boot_id'\"*) cat " + shellWord(boot) + ";; *) exit 31;; esac;;\n" +
 		"reverse) case \"$4\" in --list) if [ -f " + shellWord(state) + " ]; then cat " + shellWord(state) + "; fi; " +
 		"for identity in boot serial; do [ ! -f " + shellWord(root) + "/after-$identity ] || cp " + shellWord(root) + "/after-$identity " + shellWord(root) + "/$identity; done;;\n" +
 		"--no-rebind) [ \"$5\" = tcp:18899 ] && [ \"$6\" = tcp:28999 ] || exit 32; printf 'UsbFfs tcp:18899 tcp:28999\\n' > " + shellWord(state) + ";;\n" +
@@ -158,7 +159,7 @@ func TestProxyAbsenceInspectionIsReadOnlyAndPinsBothIdentityReads(t *testing.T) 
 			}
 			commands, readErr := os.ReadFile(log)
 			remaining, stateErr := os.ReadFile(state)
-			if readErr != nil || stateErr != nil || string(remaining) != inventory || strings.Contains(string(commands), "--remove") || strings.Contains(string(commands), "--no-rebind") || strings.Contains(string(commands), "devices") || strings.Contains(string(commands), "-s ") {
+			if readErr != nil || stateErr != nil || string(remaining) != inventory || strings.Contains(string(commands), "--remove") || strings.Contains(string(commands), "--no-rebind") || strings.Contains(string(commands), "-s ") {
 				t.Fatal("inspection mutated or repinned carrier", string(commands), string(remaining), readErr, stateErr)
 			}
 			if wantClosed {
@@ -184,5 +185,73 @@ func TestProxyCurrentOwnerRemovalPreservesNeighbor(t *testing.T) {
 	remaining, err := os.ReadFile(state)
 	if err != nil || string(remaining) != neighbor {
 		t.Fatal("neighbor mapping changed", string(remaining), err)
+	}
+}
+
+func TestProxyRetiredTransportCanOnlyProveAbsenceOnSameHardwareAndBoot(t *testing.T) {
+	for _, scenario := range []string{"absent", "neighbor", "present", "replaced", "bad-mapping", "other-hardware", "other-boot", "boot-changes", "original-present", "bad-inventory"} {
+		t.Run(scenario, func(t *testing.T) {
+			root := t.TempDir()
+			inventory := "List of devices attached\nusb-selected device transport_id:9\n"
+			if scenario == "original-present" {
+				inventory += "other offline transport_id:7\n"
+			}
+			if scenario == "bad-inventory" {
+				inventory = strings.TrimSuffix(inventory, "\n")
+			}
+			mapping := ""
+			switch scenario {
+			case "neighbor":
+				mapping = "UsbFfs tcp:19999 tcp:29999\n"
+			case "present":
+				mapping = "UsbFfs tcp:18899 tcp:28999\n"
+			case "replaced":
+				mapping = "UsbFfs tcp:18899 tcp:29999\n"
+			case "bad-mapping":
+				mapping = "incomplete\n"
+			}
+			serial, boot := testSerial, testBoot
+			if scenario == "other-hardware" {
+				serial = "ANOTHER_PHONE"
+			}
+			if scenario == "other-boot" {
+				boot = nextBoot
+			}
+			for name, value := range map[string]string{"inventory": inventory, "mapping": mapping, "boot": boot} {
+				if err := os.WriteFile(filepath.Join(root, name), []byte(value), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			log := filepath.Join(root, "commands")
+			body := "printf '%s\\n' \"$*\" >> " + shellWord(log) + "\n" +
+				"if [ \"$1\" = devices ]; then cat " + shellWord(filepath.Join(root, "inventory")) + "; exit; fi\n" +
+				"[ \"$1\" = -t ] && [ \"$2\" = 9 ] || exit 22\n" +
+				"case \"$3\" in\n" +
+				"shell) case \"$4\" in *\"'ro.kernel.qemu'\"*) printf '0\\n';; *\"'ro.serialno'\"*) printf '" + serial + "\\n';; *\"'/proc/sys/kernel/random/boot_id'\"*) cat " + shellWord(filepath.Join(root, "boot")) + ";; *) exit 23;; esac;;\n" +
+				"reverse) [ \"$4\" = --list ] || exit 24; cat " + shellWord(filepath.Join(root, "mapping")) + "; "
+			if scenario == "boot-changes" {
+				body += "printf '" + nextBoot + "' > " + shellWord(filepath.Join(root, "boot")) + "; "
+			}
+			body += ";; *) exit 25;; esac\n"
+			p := New(androidFakeTool(t, body), nil)
+			route := proxyroute.Route{RouteID: "route", Platform: "android", RuntimeKind: "physical", PlatformIdentityRef: "android:" + testSerial, DebugTarget: "usb-selected", Kind: "reverse", HostAddress: "127.0.0.1:28999", ProxyAddress: "127.0.0.1:18899", Metadata: map[string]string{"identity": "android:" + testSerial, "boot": testBoot, "transportId": "7", "deviceNode": "tcp:18899", "hostNode": "tcp:28999", "direction": "reverse"}}
+			before, _ := json.Marshal(route)
+			proof, err := p.CloseProxyRoute(context.Background(), route)
+			closed := scenario == "absent" || scenario == "neighbor"
+			if closed && (err != nil || proof == "") || !closed && (err == nil || proof != "") {
+				t.Fatal("unproven replacement-carrier closure", proof, err)
+			}
+			after, _ := json.Marshal(route)
+			commands, readErr := os.ReadFile(log)
+			if readErr != nil || string(before) != string(after) || strings.Contains(string(commands), "--remove") || strings.Contains(string(commands), "--no-rebind") || strings.Contains(string(commands), "-s ") {
+				t.Fatal("inspection mutated route or carrier", string(commands), readErr)
+			}
+			if closed {
+				first, last, ok := strings.Cut(string(commands), "-t 9 reverse --list\n")
+				if !ok || !strings.Contains(first, "ro.serialno") || !strings.Contains(last, "ro.serialno") || !strings.Contains(last, "/proc/sys/kernel/random/boot_id") {
+					t.Fatal("absence not bracketed by identity reads", string(commands))
+				}
+			}
+		})
 	}
 }

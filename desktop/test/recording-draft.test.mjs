@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createRecordingDraft, readRecordingSave, recordingSaveCache, recordingSource } from "../src/recording-draft.ts";
 
-const node = (nodeId = "capture:field", extra = {}) => ({ nodeId, id: "username", text: "", sensitive: false,
+const node = (nodeId = "capture:field", extra = {}) => ({ nodeId, id: "username", text: "",
   enabled: true, visible: true, clickable: true, bounds: [0, 0, 100, 100], children: [], ...extra });
 const owner = { workspaceId: "original-project", deviceId: "phone", sessionKey: "original-session" };
 function deferred() { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; }
@@ -195,9 +195,8 @@ test("duplicate input identity or completion cannot append twice", async () => {
   assert.ok(!h.requests.at(-1)[2].source.includes("different"));
 });
 
-test("sensitive, ambiguous and uncertain operations stop recording without persisting that operation or later queued steps", async () => {
-  for (const [capture, outcome] of [[node("field", { sensitive: true }), "settled_ok"],
-    [node("field", { id: "", text: "", sensitive: true }), "settled_ok"], [node(), "unknown_effects"], [node(), "settled_error"]]) {
+test("unrepresentable and uncertain operations stop recording without persisting that operation or later queued steps", async () => {
+  for (const [capture, outcome] of [[node("field", { id: "", text: "" }), "settled_ok"], [node(), "unknown_effects"], [node(), "settled_error"]]) {
     const h = harness();
     await h.controller.start();
     const admission = type(h.controller, "blocked", "private-input", capture);

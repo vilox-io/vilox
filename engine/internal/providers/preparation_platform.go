@@ -179,19 +179,24 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 		next.Capabilities = r.BaseDevice.Capabilities
 	}
 	next.Readiness = map[string]contracts.Readiness{"debug": {Status: "ready", Basis: "platform debug carrier and matching native identity"}, "program": {Status: "ready", Basis: "system debug carrier and matching protocol hello"}, "native": {Status: "ready", Basis: "native runtime capabilities reported; results assessed per operation"}, "proxy": {Status: "unknown", Basis: "independent traffic configuration"}}
+	// A matching hello is a source fact even when the subsequent observation
+	// cannot qualify control. Return only that binding on failure: no candidate,
+	// completed transport resource or live Registry entry has been published.
+	binding := map[string]any{"endpoint": endpoint, "controllerBinding": next.ControllerBinding, "nativeIdentityVerified": true, "schemaHash": hello.SchemaHash, "sourceHash": hello.SourceHash}
+	partial := PreparationResult{Binding: binding}
 	var observation RawObservation
 	if err = agent.Call(ctx, "observe", map[string]any{"epoch": next.Epoch, "controllerBinding": next.ControllerBinding}, &observation); err != nil {
-		return PreparationResult{}, err
+		return partial, err
 	}
 	if err = ValidateObservation(observation, next); err != nil {
-		return PreparationResult{}, observationFailure(observationValidationFailed, err)
+		return partial, observationFailure(observationValidationFailed, err)
 	}
 	next.Capabilities["observe"] = contracts.Capability{Operation: "observe", Status: "available", Basis: "fresh native tree and screenshot over the platform debug carrier", ProtocolVersion: contracts.ProtocolVersion, CertaintyMode: "device_journal"}
 	if err = p.Registry.Bind(next, agent); err != nil {
-		return PreparationResult{}, observationFailure(observationBindingFailed, err)
+		return partial, observationFailure(observationBindingFailed, err)
 	}
 	keep = true
-	return PreparationResult{Device: next, Binding: map[string]any{"endpoint": endpoint, "controllerBinding": next.ControllerBinding, "nativeIdentityVerified": true, "schemaHash": hello.SchemaHash, "sourceHash": hello.SourceHash}, Resources: FinishedResources(r, index, "native-hello:"+next.ProviderInstance, true)}, nil
+	return PreparationResult{Device: next, Binding: binding, Resources: FinishedResources(r, index, "native-hello:"+next.ProviderInstance, true)}, nil
 }
 func (p *PlatformProvider) ClosePreparationResource(ctx context.Context, r contracts.PreparationRecord, resource contracts.ResourceClosure) (string, error) {
 	if resource.OwnerID != r.PreparationID || resource.DeviceID != r.DeviceID {

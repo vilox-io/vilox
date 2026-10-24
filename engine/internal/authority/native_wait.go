@@ -1,0 +1,491 @@
+package authority
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"time"
+
+	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/providers"
+	uiselect "dev.vilox/engine/internal/selector"
+	"dev.vilox/engine/internal/store"
+)
+
+// nativeScope is a read/input generation binding within the existing hold. It
+// neither owns the device nor serializes a second execution lane.
+type nativeScope struct {
+	authority                    *Authority
+	workspace, attempt           string
+	hold                         contracts.Hold
+	device                       contracts.Device
+	inputs                       store.InputState
+	app, viewport, treeStructure string
+	sequence                     uint64
+	observations, evidence       []string
+	record                       func(context.Context, contracts.Observation) error
+}
+
+func (a *Authority) nativeScope(ctx context.Context, workspace, hold, attempt string) (*nativeScope, error) {
+	h, err := a.Hold(ctx, hold, workspace)
+	if err != nil {
+		return nil, err
+	}
+	observed, err := a.Device(ctx, h.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	if h.State != "active" || observed.HoldID != h.HoldID || h.Epoch != observed.Epoch {
+		return nil, errors.New("HOLD_NOT_ACTIVE")
+	}
+	if observed.ActiveInputID != "" {
+		return nil, errors.New("DEVICE_BUSY")
+	}
+	if _, err = a.inputPolicy(ctx, workspace, attempt, h); err != nil {
+		return nil, err
+	}
+	if _, err = a.ConfirmControl(ctx, observed); err != nil {
+		return nil, err
+	}
+	lane := a.lane(h.DeviceID)
+	lane.Lock()
+	defer lane.Unlock()
+	h, err = a.Hold(ctx, hold, workspace)
+	if err != nil {
+		return nil, err
+	}
+	d, err := a.Device(ctx, h.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	if h.State != "active" || d.HoldID != h.HoldID || h.Epoch != d.Epoch {
+		return nil, errors.New("HOLD_NOT_ACTIVE")
+	}
+	if !sameControlConnection(observed, d) {
+		return nil, errors.New("ACTIONABILITY_IDENTITY_CHANGED")
+	}
+	if d.Fenced {
+		return nil, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
+	}
+	if err = RequireControl(d); err != nil {
+		return nil, err
+	}
+	if _, err = a.inputPolicy(ctx, workspace, attempt, h); err != nil {
+		return nil, err
+	}
+	state, err := a.Store.InputState(ctx, h.OwnerID, d.DeviceID)
+	if err != nil {
+		return nil, err
+	}
+	if state.Pending || d.ActiveInputID != "" {
+		return nil, errors.New("DEVICE_BUSY")
+	}
+	return &nativeScope{authority: a, workspace: workspace, attempt: attempt, hold: h, device: d, inputs: state, observations: []string{}, evidence: []string{}}, nil
+}
+func addRefs(current []string, refs ...string) []string {
+	for _, ref := range refs {
+		if ref != "" && !containsString(current, ref) {
+			current = append(current, ref)
+		}
+	}
+	return current
+}
+func (s *nativeScope) read(ctx context.Context) (contracts.Observation, error) {
+	if err := ctx.Err(); err != nil {
+		return contracts.Observation{}, err
+	}
+	observation, err := s.authority.Observe(ctx, s.workspace, s.hold.HoldID)
+	if observation.ObsID != "" {
+		s.observations = addRefs(s.observations, observation.ObsID)
+		s.evidence = addRefs(s.evidence, observation.TreeRef, observation.ScreenshotRef)
+		if s.record != nil {
+			if saveErr := s.record(context.WithoutCancel(ctx), observation); saveErr != nil {
+				return observation, saveErr
+			}
+		}
+	}
+	if err != nil {
+		return observation, err
+	}
+	return observation, s.acceptFrame(ctx, observation)
+}
+
+// candidateState checks the existing device lane before and after a read. A
+// nonzero receipt time is supplied only after validating that native response.
+func (s *nativeScope) candidateState(ctx context.Context, received time.Time) (store.InputState, error) {
+	lane := s.authority.lane(s.device.DeviceID)
+	lane.Lock()
+	defer lane.Unlock()
+	var current contracts.Device
+	revision, err := s.authority.Store.Get(ctx, "device", s.device.DeviceID, &current)
+	if err != nil {
+		return store.InputState{}, err
+	}
+	holder, err := s.authority.Hold(ctx, s.hold.HoldID, s.workspace)
+	if err != nil {
+		return store.InputState{}, err
+	}
+	if !sameControlConnection(current, s.device) || holder.State != "active" || current.HoldID != s.hold.HoldID || holder.Epoch != current.Epoch {
+		return store.InputState{}, errors.New("ACTIONABILITY_IDENTITY_CHANGED")
+	}
+	if current.Fenced {
+		return store.InputState{}, &Error{Code: "INPUT_FENCED", NotAdmitted: true}
+	}
+	state, err := s.authority.Store.InputState(ctx, s.hold.OwnerID, s.device.DeviceID)
+	if err != nil {
+		return state, err
+	}
+	if state != s.inputs || state.Pending || current.ActiveInputID != "" {
+		return state, errors.New("ACTIONABILITY_INPUT_CHANGED")
+	}
+	if !received.IsZero() {
+		// A matching candidate proves this connection is live, without
+		// granting input admission or publishing a capture. Refresh only
+		// near the existing monitor boundary, not on every readiness poll.
+		if (current.Control.Status != "ready" || !factRefreshAt(current.Control.CheckedAt, received).After(received)) &&
+			confirmControl(&current, s.device, received.Format(time.RFC3339Nano), "validated candidate returned on the pinned native connection") {
+			if err = s.authority.saveDeviceFacts(ctx, current, &revision, "device.control_changed"); err != nil {
+				return state, err
+			}
+		}
+	}
+	if err = RequireControl(current); err != nil {
+		return state, err
+	}
+	return state, nil
+}
+
+// A candidate is transient native state, never a retained Observation. Both
+// indexed input snapshots and the actual source are checked around its read.
+func (s *nativeScope) candidateRead(ctx context.Context) (contracts.Observation, error) {
+	releaseNative, err := s.authority.nativeTurn(ctx, s.device.DeviceID)
+	if err != nil {
+		return contracts.Observation{}, err
+	}
+	defer releaseNative()
+	if _, err := s.authority.inputPolicy(ctx, s.workspace, s.attempt, s.hold); err != nil {
+		return contracts.Observation{}, err
+	}
+	before, err := s.candidateState(ctx, time.Time{})
+	if err != nil {
+		return contracts.Observation{}, err
+	}
+	provider := s.authority.providers[s.device.Platform]
+	if provider == nil {
+		return contracts.Observation{}, errors.New("PROVIDER_UNAVAILABLE")
+	}
+	candidate, err := provider.ObserveCandidate(ctx, s.device)
+	received := time.Now()
+	if err != nil {
+		code := "OBSERVATION_NATIVE_CAPTURE_FAILED"
+		if providers.NativeReadFailureCode(err) == "NATIVE_OBSERVATION_CAPTURE_CHANGED" {
+			code = "OBSERVATION_CAPTURE_CHANGED"
+		}
+		return contracts.Observation{}, &observationError{code, err}
+	}
+	if err = ctx.Err(); err != nil {
+		return contracts.Observation{}, err
+	}
+	if err = providers.ValidateCandidate(candidate, s.device); err != nil {
+		return contracts.Observation{}, &observationError{"OBSERVATION_NATIVE_VALIDATION_FAILED", err}
+	}
+	after, err := s.candidateState(ctx, received)
+	if err != nil {
+		return contracts.Observation{}, err
+	}
+	if before != after {
+		return contracts.Observation{}, errors.New("ACTIONABILITY_INPUT_CHANGED")
+	}
+	complete := candidate.TreeComplete
+	projected := contracts.Observation{DeviceID: s.device.DeviceID, Epoch: candidate.Epoch, ProviderInstance: candidate.ProviderInstance,
+		AppContext: candidate.AppContext, Viewport: candidate.Viewport, Tree: candidate.Tree, TreeStructure: candidate.TreeStructure,
+		TreeComplete: &complete, KeyboardVisible: candidate.KeyboardVisible, CaptureSeq: candidate.CaptureSeq,
+		StudioInstanceID: s.authority.studioInstance, AfterSettled: true, InputStateHash: observedInputHash(s.hold.OwnerID, s.device.DeviceID, after), Origin: observationOrigin(s.device, s.hold.HoldID)}
+	return projected, s.acceptFrame(ctx, projected)
+}
+func (s *nativeScope) acceptFrame(ctx context.Context, observation contracts.Observation) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	policy, err := s.authority.inputPolicy(ctx, s.workspace, s.attempt, s.hold)
+	if err != nil {
+		return err
+	}
+	lane := s.authority.lane(s.device.DeviceID)
+	lane.Lock()
+	defer lane.Unlock()
+	current, err := s.authority.Device(ctx, s.device.DeviceID)
+	if err != nil {
+		return err
+	}
+	state, err := s.authority.Store.InputState(ctx, s.hold.OwnerID, s.device.DeviceID)
+	if err != nil {
+		return err
+	}
+	if state != s.inputs || state.Pending || current.ActiveInputID != "" {
+		return errors.New("ACTIONABILITY_INPUT_CHANGED")
+	}
+	holder, err := s.authority.Hold(ctx, s.hold.HoldID, s.workspace)
+	if err != nil {
+		return err
+	}
+	if !sameControlConnection(current, s.device) || holder.State != "active" || current.HoldID != s.hold.HoldID || !matchesObservationOrigin(observation, s.device, s.hold.HoldID) {
+		return errors.New("ACTIONABILITY_IDENTITY_CHANGED")
+	}
+	if current.Fenced {
+		return &Error{Code: "INPUT_FENCED", NotAdmitted: true}
+	}
+	if !observation.AfterSettled || observation.InputStateHash != observedInputHash(s.hold.OwnerID, s.device.DeviceID, s.inputs) {
+		return errors.New("ACTIONABILITY_INPUT_CHANGED")
+	}
+	if observation.AppContext == "" || observation.AppContext != policy.workspace.Apps[s.device.Platform] && !containsString(policy.workspace.AllowedApps[s.device.Platform], observation.AppContext) {
+		return errors.New("APP_CONTEXT_OUT_OF_SCOPE")
+	}
+	view, err := json.Marshal(observation.Viewport)
+	if err != nil {
+		return err
+	}
+	if s.app == "" {
+		s.app, s.viewport, s.treeStructure = observation.AppContext, string(view), observation.TreeStructure
+	}
+	if observation.AppContext != s.app || string(view) != s.viewport || observation.TreeStructure != s.treeStructure {
+		return errors.New("ACTIONABILITY_IDENTITY_CHANGED")
+	}
+	sequence, err := strconv.ParseUint(observation.CaptureSeq, 10, 64)
+	if err != nil || sequence == 0 {
+		return errors.New("ACTIONABILITY_OBSERVATION_INVALID")
+	}
+	if sequence < s.sequence {
+		return errors.New("ACTIONABILITY_CAPTURE_REGRESSED")
+	}
+	s.sequence = sequence
+	return nil
+}
+
+func nativeBudget(ctx context.Context, milliseconds, fallback int64) (context.Context, context.CancelFunc, error) {
+	if milliseconds == 0 {
+		milliseconds = fallback
+	}
+	if milliseconds < 1 || milliseconds > 120000 {
+		return nil, nil, errors.New("NATIVE_WAIT_BUDGET_INVALID")
+	}
+	bounded, cancel := context.WithTimeout(ctx, time.Duration(milliseconds)*time.Millisecond)
+	return bounded, cancel, nil
+}
+func nativePause(ctx context.Context) error {
+	timer := time.NewTimer(100 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// waitCapture alone owns the native readiness cadence. A permanent read error
+// never becomes a timeout; only a proven changing capture permits another read.
+func (s *nativeScope) waitCapture(ctx context.Context, stable bool, policy nativeReadiness, predicate func(contracts.Observation) (string, bool, error)) (contracts.Observation, error) {
+	var candidate, lastSignature string
+	var lastSequence uint64
+	var lastReady bool
+	var lastFull contracts.Observation
+	for {
+		if err := ctx.Err(); err != nil {
+			return lastFull, err
+		}
+		var frame contracts.Observation
+		var err error
+		if policy.complete {
+			frame, err = s.read(ctx)
+		} else {
+			frame, err = s.candidateRead(ctx)
+		}
+		if err != nil {
+			if ObservationFailureCode(err) != "OBSERVATION_CAPTURE_CHANGED" {
+				return contracts.Observation{}, err
+			}
+			candidate = ""
+			lastFull = contracts.Observation{}
+		} else {
+			if policy.complete {
+				lastFull = frame
+			}
+			signature, ready, err := predicate(frame)
+			if err != nil {
+				return contracts.Observation{}, err
+			}
+			if err = ctx.Err(); err != nil {
+				return lastFull, err
+			}
+			sequence := s.sequence
+			if lastSequence != 0 && sequence == lastSequence && (signature != lastSignature || ready != lastReady) {
+				return contracts.Observation{}, errors.New("ACTIONABILITY_CAPTURE_CONFLICT")
+			}
+			if ready && (!stable || sequence != lastSequence && signature == candidate && candidate != "") {
+				if policy.complete {
+					// This sample already is a complete retained observation.
+					// Reuse it; never manufacture a second final-read obligation.
+					return frame, nil
+				}
+				// Only this complete native capture can become evidence or
+				// grant input admission. Never input using candidate node IDs.
+				full, readErr := s.read(ctx)
+				if readErr != nil {
+					if ObservationFailureCode(readErr) != "OBSERVATION_CAPTURE_CHANGED" {
+						return full, readErr
+					}
+					candidate = ""
+					lastFull = contracts.Observation{}
+				} else {
+					finalSignature, finalReady, finalErr := predicate(full)
+					if finalErr != nil {
+						return full, finalErr
+					}
+					if err = ctx.Err(); err != nil {
+						return full, err
+					}
+					if s.sequence == sequence && (finalSignature != signature || finalReady != ready) {
+						return full, errors.New("ACTIONABILITY_CAPTURE_CONFLICT")
+					}
+					if finalReady && finalSignature == signature {
+						return full, nil
+					}
+					// The final capture changed the candidate facts. Require
+					// a new pair under this same original total budget.
+					candidate = ""
+					lastFull = full
+				}
+			} else if sequence != lastSequence {
+				candidate = ""
+				if ready {
+					candidate = signature
+				}
+			}
+			lastSequence, lastSignature, lastReady = sequence, signature, ready
+		}
+		if err := nativePause(ctx); err != nil {
+			return lastFull, err
+		}
+	}
+}
+
+// NativeCondition evaluates one actual capture. Missing native facts cannot
+// establish a negative assertion or a successful readiness condition.
+func NativeCondition(observation contracts.Observation, request contracts.NativeWaitRequest) (bool, error) {
+	matches, err := uiselect.CompleteResolve(observation, request.Selector)
+	if err != nil {
+		return false, err
+	}
+	if len(matches) > 1 {
+		return false, errors.New("LOCATOR_AMBIGUOUS")
+	}
+	if len(matches) == 0 {
+		return false, nil
+	}
+	node := matches[0]
+	if node.Visible == nil || containsString(node.UnavailableFields, "visible") {
+		return false, errors.New("VISIBLE_STATE_UNAVAILABLE")
+	}
+	if !Visible(node) {
+		return false, nil
+	}
+	switch request.Condition {
+	case "", "visible":
+		return true, nil
+	case "text":
+		if containsString(node.UnavailableFields, "text") {
+			return false, errors.New("TEXT_STATE_UNAVAILABLE")
+		}
+		expected, ok := request.Expected.(string)
+		if !ok {
+			return false, errors.New("UI_TEXT_EXPECTATION_REQUIRED")
+		}
+		return node.Text == expected, nil
+	case "checked":
+		if node.Checked == nil || containsString(node.UnavailableFields, "checked") {
+			return false, errors.New("CHECKED_STATE_UNAVAILABLE")
+		}
+		expected, ok := request.Expected.(bool)
+		if !ok {
+			return false, errors.New("UI_CHECKED_EXPECTATION_REQUIRED")
+		}
+		return *node.Checked == expected, nil
+	default:
+		return false, errors.New("UNKNOWN_UI_MATCHER")
+	}
+}
+func (a *Authority) WaitNative(ctx context.Context, workspace, hold, attempt string, request contracts.NativeWaitRequest) (contracts.NativeWaitResult, error) {
+	result := contracts.NativeWaitResult{Status: "unavailable", ObservationRefs: []string{}, EvidenceRefs: []string{}}
+	if err := contracts.Validate("NativeWaitRequest", request); err != nil {
+		return result, errors.New("NATIVE_WAIT_REQUEST_INVALID")
+	}
+	if err := uiselect.ValidatePortable(request.Selector); err != nil {
+		return result, err
+	}
+	bounded, cancel, err := nativeBudget(ctx, request.TimeoutMs, 10000)
+	if err != nil {
+		return result, err
+	}
+	defer cancel()
+	scope, err := a.nativeScope(bounded, workspace, hold, attempt)
+	if err != nil {
+		return result, err
+	}
+	policy, err := scope.readiness([]any{request.Selector})
+	if err != nil {
+		return result, err
+	}
+	observation, err := scope.waitCapture(bounded, false, policy, func(obs contracts.Observation) (string, bool, error) {
+		matched, err := NativeCondition(obs, request)
+		return "condition", matched, err
+	})
+	result.ObservationRefs, result.EvidenceRefs = scope.observations, scope.evidence
+	if observation.ObsID != "" {
+		result.Observation = &observation
+	}
+	if err == nil {
+		result.Status = "matched"
+		return result, nil
+	}
+	result.Code = nativeFailureCode(err)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		result.Status = "timed_out"
+		result.Code = "OBSERVATION_WAIT_TIMEOUT"
+	}
+	return result, err
+}
+func nativeFailureCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.Canceled) {
+		return "NATIVE_OPERATION_CANCELLED"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "NATIVE_OPERATION_TIMEOUT"
+	}
+	var input *Error
+	if errors.As(err, &input) {
+		return input.Code
+	}
+	var observation *observationError
+	if errors.As(err, &observation) {
+		return observation.code
+	}
+	code := err.Error()
+	if len(code) >= 2 && len(code) <= 80 {
+		valid := code[0] >= 'A' && code[0] <= 'Z'
+		for _, char := range code {
+			if !(char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '_') {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return code
+		}
+	}
+	return "NATIVE_OPERATION_UNAVAILABLE"
+}

@@ -117,7 +117,7 @@ func TestInstallReceiptRequiresExplicitToolMessage(t *testing.T) {
 	}
 }
 
-func TestResetValidatesReplacementBeforeUninstall(t *testing.T) {
+func TestBareResetRequiresDurableSourceBeforeUninstall(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "different.hap")
 	f, err := os.Create(path)
 	if err != nil {
@@ -136,7 +136,7 @@ func TestResetValidatesReplacementBeforeUninstall(t *testing.T) {
 	// No tool exists: if preflight dispatches any command this error differs.
 	p := New(filepath.Join(t.TempDir(), "not-present"), nil)
 	_, err = p.Reset(context.Background(), ownedPreparation().BaseDevice, providers.ResetRequest{Mode: "reinstall", App: "dev.vilox.fixture", Artifact: path})
-	if err == nil || err.Error() != "FROZEN_HAP_BUNDLE_ID_MISMATCH" {
+	if err == nil || err.Error() != "HARMONY_INSTALL_DURABLE_SOURCE_REQUIRED" {
 		t.Fatalf("replacement was not checked before destructive reset: %v", err)
 	}
 }
@@ -214,7 +214,14 @@ func TestPreparationDeclaresEveryRemoteProducerBeforeDispatch(t *testing.T) {
 	if err = lifecycle.Validate(plan); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"harmony_main_installation", "harmony_test_installation", "harmony_native_process", "harmony_uitest_material", "harmony_uitest_forward", "harmony_uitest_process"} {
+	positions := map[string]int{}
+	for index, step := range plan.Steps {
+		positions[step.Kind] = index
+	}
+	if positions["install_source"]+1 != positions["install"] || positions["install_test_source"]+1 != positions["install_test"] {
+		t.Fatal("installation effect lacks its own prior source checkpoint", positions)
+	}
+	for _, kind := range []string{"harmony_main_install_source", "harmony_test_install_source", "harmony_main_installation", "harmony_test_installation", "harmony_native_process", "harmony_uitest_material", "harmony_uitest_forward", "harmony_uitest_process"} {
 		count := 0
 		for _, resource := range plan.Resources {
 			if resource.Kind == kind {
@@ -226,6 +233,68 @@ func TestPreparationDeclaresEveryRemoteProducerBeforeDispatch(t *testing.T) {
 		}
 		if count != 1 {
 			t.Fatalf("producer %s not declared exactly once: %d", kind, count)
+		}
+	}
+}
+
+func TestPublicAPI26PreparationDoesNotRequireOrStartExtractedExtension(t *testing.T) {
+	tool := fakeTool(t, "case \"$4\" in \"'bm' 'get' '--udid'\") printf '"+testUDID+"\\n';; \"'param' 'get' 'const.ohos.apiversion'\") printf '26\\n';; \"'param' 'get' 'const.product.os.dist.apiversion'\") printf '60100\\n';; *) exit 9;; esac\n")
+	registry := &providers.AgentRegistry{InstanceID: "host_test", Workspace: func(context.Context, string) (contracts.Workspace, error) {
+		return contracts.Workspace{Apps: map[string]string{"harmony": "dev.vilox.fixture"}}, nil
+	}}
+	r := ownedPreparation()
+	r.BaseDevice.DeviceID = r.DeviceID
+	r.Kind, r.State, r.StudioInstance = "native", "preparing", "host_test"
+	r.Parameters = map[string]any{}
+	r.Steps = nil
+	main := preparationHAP(t, "entry", "entry", 60100023)
+	// A modern HAP need not contain any executable bridge material. Architecture
+	// queries are deliberately absent from this tool's allowed command set.
+	original, err := zip.OpenReader(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean := filepath.Join(t.TempDir(), "public-only.hap")
+	f, err := os.Create(clean)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := zip.NewWriter(f)
+	for _, entry := range original.File {
+		if strings.Contains(entry.Name, "vilox-uitest-bridge") {
+			continue
+		}
+		if err := w.Copy(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := original.Close(); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := New(tool, registry).PlanPreparation(context.Background(), r, providers.Preparation{WorkspaceID: "workspace_test", Artifact: clean, TestArtifact: preparationHAP(t, "entry_test", "feature", 60100023)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lifecycle.Validate(plan); err != nil {
+		t.Fatal(err)
+	}
+	if providers.BindingString(plan, "harmonyUiTestBackend") != "public-api26" {
+		t.Fatal(plan.BindingProof)
+	}
+	for _, step := range plan.Steps {
+		if strings.HasPrefix(step.Kind, "uitest_") {
+			t.Fatalf("unexpected extracted bridge step: %#v", step)
+		}
+	}
+	for _, resource := range plan.Resources {
+		if strings.HasPrefix(resource.Kind, "harmony_uitest_") {
+			t.Fatalf("unexpected bridge producer: %#v", resource)
 		}
 	}
 }
@@ -262,7 +331,7 @@ func TestPreparationRejectsEitherIncompatibleProductBeforeDeclaringEffects(t *te
 func TestUnknownInstallationCannotCloseFromHostProcessAbsence(t *testing.T) {
 	r := ownedPreparation()
 	resource := contracts.ResourceClosure{OwnerID: r.PreparationID, DeviceID: r.DeviceID, Kind: "harmony_main_installation"}
-	if _, err := New("not-present", nil).ClosePreparationResource(context.Background(), r, resource); err == nil || err.Error() != "HARMONY_INSTALL_EFFECT_COMPLETION_REQUIRED" {
+	if _, err := New("not-present", nil).ClosePreparationResource(context.Background(), r, resource); err == nil || err.Error() != "HARMONY_INSTALL_ORIGINAL_SOURCE_NOT_RECORDED" {
 		t.Fatalf("unknown package manager effect was erased: %v", err)
 	}
 }

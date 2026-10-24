@@ -56,13 +56,16 @@ func (p *Provider) installed(ctx context.Context, d contracts.Device, app string
 	return false, nil
 }
 
-func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, bundle string) (string, error) {
+func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, bundle string, run func(context.Context, providers.Command) ([]byte, error)) (string, error) {
 	identity, simulator, err := iosTarget(d)
 	if err != nil {
 		return "", err
 	}
 	if simulator {
-		if _, err := p.simulator(ctx, d, "install", bundle); err != nil {
+		if err := providers.VerifyIOSSimulator(ctx, p.Tool, d); err != nil {
+			return "", err
+		}
+		if _, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{"simctl", "install", identity, bundle}}); err != nil {
 			return "", errors.New("IOS_SIMULATOR_INSTALL_UNCONFIRMED")
 		}
 		raw, err := p.simulator(ctx, d, "get_app_container", app, "app")
@@ -88,7 +91,7 @@ func (p *Provider) installBundle(ctx context.Context, d contracts.Device, app, b
 		}
 		return "simctl-install-and-executable-readback:" + app + ":" + actualHash, nil
 	}
-	raw, err := providers.Run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "device", "install", "app", "--device", identity, bundle, "--json-output", "/dev/stdout"}, Timeout: 2 * time.Minute})
+	raw, err := run(ctx, providers.Command{Tool: p.Tool, Args: []string{"devicectl", "device", "install", "app", "--device", identity, bundle, "--json-output", "/dev/stdout"}, Timeout: 2 * time.Minute})
 	if err != nil {
 		return "", errors.New("IOS_INSTALL_RECEIPT_UNCONFIRMED")
 	}
@@ -134,7 +137,7 @@ func (p *Provider) resetBundle(ctx context.Context, d contracts.Device, app, bun
 	if err != nil || found {
 		return "", errors.New("IOS_UNINSTALL_INVENTORY_UNCONFIRMED")
 	}
-	proof, err := p.installBundle(ctx, d, app, bundle)
+	proof, err := p.installBundle(ctx, d, app, bundle, providers.Run)
 	if err != nil {
 		return "", err
 	}
@@ -173,7 +176,7 @@ func (p *Provider) Input(ctx context.Context, d contracts.Device, c contracts.Na
 	if c.Operation == "reset" {
 		proof, err = p.resetBundle(ctx, d, app, bundle)
 	} else {
-		proof, err = p.installBundle(ctx, d, app, bundle)
+		proof, err = p.installBundle(ctx, d, app, bundle, providers.Run)
 	}
 	if err != nil {
 		return r, err

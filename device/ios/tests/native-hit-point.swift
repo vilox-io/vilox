@@ -29,4 +29,21 @@ for transform in [[], [3, 0, 0, 3, 0], [0, 0, 0, 3, 0, 0], [3, 0, 0, -3, 0, 0], 
     rejects { _ = try NativeHitPointGuard.point(source: nativePoint, live: nativePoint, bounds: bounds,
                                              viewport: ["physicalSize": [1206, 2622], "transform": transform]) }
 }
+let captured: [String: Any] = ["id": "field", "text": "original", "class": "48", "bounds": bounds,
+                               "enabled": true, "visible": true, "clickable": true, "focused": false,
+                               "nodeId": "8:3", "children": []]
+var live = captured
+live["nodeId"] = "8:0"
+let targetPoint = try NativeTargetGuard.point(source: captured, live: live, sourceIdentity: "native-A", liveIdentity: "native-A",
+                                            sourcePoint: nativePoint, livePoint: nativePoint, viewport: viewport)
+check(targetPoint == point, "target preflight uses retained AX identity, not fresh tree position")
+rejects { _ = try NativeTargetGuard.point(source: captured, live: live, sourceIdentity: "native-A", liveIdentity: "native-B",
+                                         sourcePoint: nativePoint, livePoint: nativePoint, viewport: viewport) }
+for (key, replacement) in [("text", "changed" as Any), ("bounds", [60, 2376, 1143, 2460] as Any),
+                           ("enabled", false as Any), ("visible", false as Any), ("clickable", false as Any),
+                           ("focused", true as Any), ("id", "replacement" as Any)] {
+    var changed = live; changed[key] = replacement
+    rejects { _ = try NativeTargetGuard.point(source: captured, live: changed, sourceIdentity: "native-A", liveIdentity: "native-A",
+                                             sourcePoint: nativePoint, livePoint: nativePoint, viewport: viewport) }
+}
 print("Swift captured hit-point dispatch guard: \(checks) production-function checks passed; no XCTest/device execution")

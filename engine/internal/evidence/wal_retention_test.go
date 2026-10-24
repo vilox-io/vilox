@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-func TestRawExpiryIsImmediateWhileWALReclamationWaitsForActualReader(t *testing.T) {
-	ev, _, _ := policyStore(t)
+func TestEvidenceExpiryIsImmediateWhileWALReclamationWaitsForActualReader(t *testing.T) {
+	ev, _ := evidenceFixture(t)
 	ctx := context.Background()
-	item, err := ev.Put(ctx, "w", "response_body", bytes.Repeat([]byte("raw-fixture"), 96<<10), true, "unmasked")
+	item, err := ev.Put(ctx, "w", "response_body", bytes.Repeat([]byte("raw-fixture"), 96<<10))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +49,8 @@ func TestRawExpiryIsImmediateWhileWALReclamationWaitsForActualReader(t *testing.
 	if err := ev.Collect(ctx, "w", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, release, err := ev.ReadOwned(ctx, item.EvidenceID, "w", "new-reader", true); err == nil || release != nil {
-		t.Fatal("expired raw object remained available to a new API read")
+	if _, _, release, err := ev.ReadOwned(ctx, item.EvidenceID, "w"); err == nil || release != nil {
+		t.Fatal("expired object remained available to a new API read")
 	}
 	var objects int
 	if err := ev.DB.DB.QueryRowContext(ctx, "SELECT count(*) FROM evidence_objects WHERE hash=?", item.Hash).Scan(&objects); err != nil || objects != 0 {
@@ -81,13 +81,13 @@ func TestRawExpiryIsImmediateWhileWALReclamationWaitsForActualReader(t *testing.
 }
 
 func TestReadOwnedKeepsReservationUntilConsumerRelease(t *testing.T) {
-	ev, _, _ := policyStore(t)
+	ev, _ := evidenceFixture(t)
 	ctx := context.Background()
-	item, err := ev.Put(ctx, "w", "response_body", []byte("owned response"), true, "unmasked")
+	item, err := ev.Put(ctx, "w", "response_body", []byte("owned response"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _, release, err := ev.ReadOwned(ctx, item.EvidenceID, "w", "consumer", true)
+	data, _, release, err := ev.ReadOwned(ctx, item.EvidenceID, "w")
 	if err != nil || release == nil || string(data) != "owned response" {
 		t.Fatal(err)
 	}

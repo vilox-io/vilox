@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createEnginePort } from "../dist/engine-port.js";
 import { SCHEMA_HASH, PROTOCOL_VERSION } from "../dist/generated/protocol.js";
 
-test("public Wright APIs use an explicit host Engine credential outside an attempt", async () => {
+test("test author APIs use an explicit host Engine credential outside an attempt", async () => {
   const root = await mkdtemp(join(tmpdir(), "vilox-host-port-"));
   const socket = join(root, "engine.sock");
   const seen = [];

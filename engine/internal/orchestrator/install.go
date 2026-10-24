@@ -9,7 +9,7 @@ import (
 )
 
 func (o *Orchestrator) installOnce(ctx context.Context, r contracts.Run, d contracts.Device, h contracts.Hold, definition workersup.Definition) error {
-	artifact, err := workersup.InstallArtifactFor(definition.Config, d)
+	artifact, err := contracts.InstallArtifactFor(definition.Config, d)
 	if err != nil {
 		return err
 	}

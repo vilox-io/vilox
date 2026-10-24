@@ -48,7 +48,7 @@ func flowArchiveFixture(t *testing.T) (*Orchestrator, string) {
 		t.Fatal("Build the matching Worker before running this integration test", err)
 	}
 	root := flowArchiveProject(t, filepath.Dir(filepath.Dir(bootstrap)))
-	workspace := contracts.Workspace{WorkspaceID: "export-workspace", Root: root, Apps: map[string]string{"android": "example.app"}, Policy: map[string]any{}, Privacy: map[string]any{}}
+	workspace := contracts.Workspace{WorkspaceID: "export-workspace", Root: root, Apps: map[string]string{"android": "example.app"}, Policy: map[string]any{}, Evidence: map[string]any{}}
 	if err = db.Put(context.Background(), "workspace", workspace.WorkspaceID, workspace.WorkspaceID, workspace); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func flowArchiveProject(t *testing.T, sdk string) string {
 	if err := os.MkdirAll(module, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(sdk, filepath.Join(module, "wright")); err != nil {
+	if err := os.Symlink(sdk, filepath.Join(module, "test")); err != nil {
 		t.Fatal(err)
 	}
 	return root
@@ -112,7 +112,7 @@ func TestFlowArchiveRecollectsCodeValuesChecksAndMockScopes(t *testing.T) {
 	scopes := proposedScopes()
 	existing := map[string]any{"app": map[string]any{"android": map[string]any{"id": "example.app"}}, "run": map[string]any{"retry": map[string]any{"max": 0}}, "mockScopes": map[string]any{"unrelated": []any{map[string]any{"id": "unrelated-pass", "action": "pass", "host": "other.example.test"}}}}
 	existingJSON, _ := json.Marshal(existing)
-	config := "import {defineConfig} from '@vilox/wright';\nexport default defineConfig(" + string(existingJSON) + ");\n"
+	config := "import {defineConfig} from '@vilox/test';\nexport default defineConfig(" + string(existingJSON) + ");\n"
 	if err := os.WriteFile(filepath.Join(root, "vilox.config.ts"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}

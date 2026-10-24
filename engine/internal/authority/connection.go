@@ -2,7 +2,7 @@ package authority
 
 import (
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/digest"
 	"encoding/json"
 )
 
@@ -42,7 +42,7 @@ func observationOrigin(d contracts.Device, hold string) contracts.ObservationOri
 	// The projection contains only strings, so JSON encoding cannot fail. This
 	// hash is a source binding, not a credential or connection authorization.
 	raw, _ := json.Marshal(connectionIdentity(d))
-	return contracts.ObservationOrigin{HoldID: hold, ConnectionHash: privacy.Hash(raw)}
+	return contracts.ObservationOrigin{HoldID: hold, ConnectionHash: digest.Hash(raw)}
 }
 
 func matchesObservationOrigin(o contracts.Observation, d contracts.Device, hold string) bool {

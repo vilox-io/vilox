@@ -79,8 +79,16 @@ func TestNativeConnectionRequiresMatchingHelloAndValidObservation(t *testing.T) 
 				if err = registry.CloseBinding(ctx, result.Device); err != nil {
 					t.Fatal(err)
 				}
-			} else if _, err = registry.Get(d); err == nil {
-				t.Fatal("failed provisioning published an available connection")
+			} else {
+				if _, err = registry.Get(d); err == nil {
+					t.Fatal("failed provisioning published an available connection")
+				}
+				if result.Device.DeviceID != "" || len(result.Resources) != 0 {
+					t.Fatal("failed provisioning published readiness", result)
+				}
+				if (result.Binding["nativeIdentityVerified"] == true) != (mode == "invalid-observation") {
+					t.Fatal("partial closure facts did not match validated hello", mode, result.Binding)
+				}
 			}
 		})
 	}

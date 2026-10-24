@@ -51,7 +51,7 @@ type completionProvider struct {
 
 // The isolated provider has no separate connection transport. Its reattach
 // boundary still passes through Authority's original-generation bookends.
-func (p *completionProvider) Reattach(ctx context.Context, d contracts.Device, _ map[string]any) (contracts.Device, error) {
+func (p *completionProvider) Reattach(ctx context.Context, d contracts.Device, _ contracts.PreparationRecord) (contracts.Device, error) {
 	p.reattaches.Add(1)
 	return d, p.attach.Load().wait(ctx)
 }

@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"dev.vilox/engine/internal/contracts"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/digest"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -53,7 +53,7 @@ func TestCaptureBudgetGapNeverChangesForwardedBytesOrCompleteHash(t *testing.T) 
 	if _, err := io.Copy(&forwarded, c); err != nil {
 		t.Fatal(err)
 	}
-	if forwarded.String() != body || c.digest() != privacy.Hash([]byte(body)) || c.total != int64(len(body)) || !c.truncated || !c.memoryExhausted {
+	if forwarded.String() != body || c.digest() != digest.Hash([]byte(body)) || c.total != int64(len(body)) || !c.truncated || !c.memoryExhausted {
 		t.Fatal("forwarding or evidence gap incorrect", c)
 	}
 	if pool.used > 16 {
@@ -119,7 +119,7 @@ func TestHTTPForwardsWholeBodyWhenCaptureMemoryExhausted(t *testing.T) {
 		t.Fatal("capture pressure changed transport", len(actual), err)
 	}
 	flow := savedFlow(t, n, "w")
-	if !flow.Truncated || !flow.Incomplete || flow.Error != "capture_memory_budget_exhausted" || flow.ResponseHash != privacy.Hash([]byte(body)) || flow.ResponseSize != "5000" {
+	if !flow.Truncated || !flow.Incomplete || flow.Error != "capture_memory_budget_exhausted" || flow.ResponseHash != digest.Hash([]byte(body)) || flow.ResponseSize != "5000" {
 		t.Fatal(flow)
 	}
 	n.captureMemory.mu.Lock()

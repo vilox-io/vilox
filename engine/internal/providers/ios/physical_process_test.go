@@ -60,7 +60,7 @@ func physicalProcessTestFixture(t *testing.T) *physicalProcessFixture {
 	p.Tool = filepath.Join(root, "physical-xcrun")
 	f := &physicalProcessFixture{p: p, r: r, prep: prep, root: root, docs: map[string]map[string]any{}}
 	f.docs["details"] = map[string]any{"info": map[string]any{"outcome": "success"}, "result": map[string]any{"identifier": physicalCoreID, "properties": map[string]any{"hardware": map[string]any{"udid": physicalUDID, "platform": "iOS", "reality": "physical"}, "connection": map[string]any{"state": "connected", "pairingState": "paired", "tunnelIPAddressString": "fd00::2"}}}}
-	f.docs["apps"] = map[string]any{"info": map[string]any{"outcome": "success"}, "result": map[string]any{"deviceIdentifier": physicalCoreID, "apps": []physicalApp{{ID: simulatorRunnerID, URL: "file://" + physicalBundle}}}}
+	f.docs["apps"] = map[string]any{"info": map[string]any{"outcome": "success"}, "result": map[string]any{"deviceIdentifier": physicalCoreID, "apps": []physicalApp{{ID: runnerBundleID, URL: "file://" + physicalBundle}}}}
 	f.docs["processes"] = map[string]any{"info": map[string]any{"outcome": "success"}, "result": map[string]any{"deviceIdentifier": physicalCoreID, "runningProcesses": []physicalProcess{{PID: 1, Executable: "file:///sbin/launchd"}, {PID: 77, Executable: "file://" + physicalExecutable}}}}
 	for name, doc := range f.docs {
 		f.write(t, name, doc)
@@ -82,7 +82,7 @@ touch "$4-seen"
 	}
 	products := filepath.Join(root, "products", "Debug-iphonesimulator")
 	runner := filepath.Join(products, "ViloxAutomation-Runner.app")
-	for bundle, id := range map[string]string{runner: simulatorRunnerID, filepath.Join(runner, "PlugIns", "ViloxAutomation.xctest"): "dev.vilox.mobile", filepath.Join(products, "ViloxMobile.app"): "dev.vilox.mobile"} {
+	for bundle, id := range map[string]string{runner: runnerBundleID, filepath.Join(runner, "PlugIns", "ViloxAutomation.xctest"): "dev.vilox.automation", filepath.Join(products, "ViloxMobile.app"): "dev.vilox.mobile"} {
 		writeBundle(t, bundle, id, "iPhoneOS", 2, macho.CpuArm64)
 		if strings.HasSuffix(bundle, ".app") {
 			if err := os.WriteFile(filepath.Join(bundle, "embedded.mobileprovision"), []byte("metadata-only profile fixture"), 0600); err != nil {
@@ -147,7 +147,7 @@ func (f *physicalProcessFixture) completed(t *testing.T) contracts.PreparationRe
 			binding["schemaHash"] = contracts.SchemaHash
 			candidate = r.BaseDevice
 		}
-		r, err = lifecycle.Receipt(r, index, providers.FinishedResources(r, index, "fixture-step-receipt", true), candidate, binding, "", store.Now())
+		r, err = lifecycle.Receipt(r, index, providers.FinishedResources(r, index, "fixture-step-receipt", true), candidate, binding, nil, store.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,7 +242,7 @@ func TestPhysicalRunnerIsDurablyOwnedAndHostClosureDoesNotCloseDeviceProcess(t *
 	if err = db.Put(ctx, "device", d.DeviceID, "", d); err != nil {
 		t.Fatal(err)
 	}
-	unknown := contracts.NativeInput{InputID: "historic-unknown", OwnerID: "old-owner", DeviceID: r.DeviceID, Epoch: "1", ProviderInstance: "old-provider", JournalInstanceID: "old-journal", PayloadHash: strings.Repeat("a", 64), Operation: "tap", Settlement: "effects_unknown", StudioState: "dispatching", CreatedAt: store.Now()}
+	unknown := contracts.NativeInput{InputID: "historic-unknown", OwnerID: "old-owner", DeviceID: r.DeviceID, Epoch: "1", ProviderInstance: "old-provider", JournalInstanceID: "old-journal", PayloadHash: strings.Repeat("a", 64), Operation: "tap", Settlement: "unknown_in_flight", StudioState: "dispatching", CreatedAt: store.Now()}
 	if err = db.Put(ctx, "input", "historic-unknown", r.WorkspaceID, unknown); err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestPhysicalRunnerIsDurablyOwnedAndHostClosureDoesNotCloseDeviceProcess(t *
 	if err = os.MkdirAll(material, 0700); err != nil {
 		t.Fatal(err)
 	}
-	a := authority.New(db, nil, nil, []providers.Provider{f.p})
+	a := authority.New(db, nil, []providers.Provider{f.p})
 	closed, err := a.ClosePreparationResources(ctx, r.WorkspaceID, r.PreparationID)
 	if err == nil || err.Error() != "IOS_PHYSICAL_RUNNER_PROCESS_STILL_PRESENT" || closed.State != "needs_attention" {
 		t.Fatal("host closure falsely retired the phone Runner", closed, err)
@@ -371,13 +371,13 @@ func TestPhysicalRunnerClosureRequiresCompleteSameDeviceInventory(t *testing.T) 
 			case "process-url":
 				processResult["runningProcesses"] = []physicalProcess{{PID: 1, Executable: "https://another-host/Runner"}}
 			case "ambiguous-bundle":
-				appResult["apps"] = []physicalApp{{ID: simulatorRunnerID, URL: "file://" + physicalBundle}, {ID: simulatorRunnerID, URL: "file:///other/Runner.app"}}
+				appResult["apps"] = []physicalApp{{ID: runnerBundleID, URL: "file://" + physicalBundle}, {ID: runnerBundleID, URL: "file:///other/Runner.app"}}
 			case "bundle-reinstalled":
-				appResult["apps"] = []physicalApp{{ID: simulatorRunnerID, URL: "file:///other/Runner.app"}}
+				appResult["apps"] = []physicalApp{{ID: runnerBundleID, URL: "file:///other/Runner.app"}}
 			case "other-process-in-bundle":
 				processResult["runningProcesses"] = []physicalProcess{{PID: 1, Executable: "file:///sbin/launchd"}, {PID: 99, Executable: "file://" + physicalBundle + "/PlugIns/helper"}}
 			case "apps-changed-during-read":
-				changed := map[string]any{"info": map[string]any{"outcome": "success"}, "result": map[string]any{"deviceIdentifier": physicalCoreID, "apps": []physicalApp{{ID: simulatorRunnerID, URL: "file:///changed/Runner.app"}}}}
+				changed := map[string]any{"info": map[string]any{"outcome": "success"}, "result": map[string]any{"deviceIdentifier": physicalCoreID, "apps": []physicalApp{{ID: runnerBundleID, URL: "file:///changed/Runner.app"}}}}
 				f.write(t, "apps-next", changed)
 			case "device-changed-during-read":
 				var changed map[string]any

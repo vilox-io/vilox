@@ -30,15 +30,34 @@ func (a *Authority) Reattach(ctx context.Context, workspace string, expected con
 		}
 	}
 	provider, ok := a.providers[d.Platform].(interface {
-		Reattach(context.Context, contracts.Device, map[string]any) (contracts.Device, error)
+		Reattach(context.Context, contracts.Device, contracts.PreparationRecord) (contracts.Device, error)
 	})
 	if !ok {
 		lock.Unlock()
 		return d, errors.New("NATIVE_REATTACH_UNSUPPORTED")
 	}
+	// Reconnecting can restore this preparation's lost debug forward. Reserve
+	// its existing lifecycle while that effect runs. Cleanup cancels and waits
+	// for the real adapter return before it can close the original resource;
+	// the final generation check alone would only guard publication of ready.
+	bound, cancel := context.WithCancel(ctx)
+	call := &preparationCall{cancel: cancel, done: make(chan struct{})}
+	a.mu.Lock()
+	if a.preparations[source.PreparationID] != nil {
+		a.mu.Unlock()
+		lock.Unlock()
+		cancel()
+		return d, errors.New("PREPARATION_OPERATION_IN_PROGRESS")
+	}
+	a.preparations[source.PreparationID] = call
+	a.mu.Unlock()
 	lock.Unlock()
-	attached, e := provider.Reattach(ctx, d, source.BindingProof)
+	defer a.finishPreparation(source.PreparationID, call)
+	attached, e := provider.Reattach(bound, d, source)
 	if e != nil {
+		return d, e
+	}
+	if e := bound.Err(); e != nil {
 		return d, e
 	}
 	lock.Lock()

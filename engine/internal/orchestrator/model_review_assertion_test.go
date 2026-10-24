@@ -5,7 +5,6 @@ import (
 	"context"
 	"dev.vilox/engine/internal/contracts"
 	"dev.vilox/engine/internal/model"
-	"dev.vilox/engine/internal/privacy"
 	"dev.vilox/engine/internal/workersup"
 	"encoding/json"
 	"fmt"
@@ -19,11 +18,7 @@ import (
 
 func reviewOracle(t *testing.T, o *Orchestrator, source, strength, operation string, params map[string]any) *contracts.ExecutedCheckAssertion {
 	t.Helper()
-	pc, _, err := o.privacyBoundary(context.Background(), "w")
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := captureExecutedAssertion(pc, contracts.CheckResult{ObligationID: "same", Source: source, SourceStrength: strength}, executedCheckRequest{operation, params})
+	result := captureExecutedAssertion(contracts.CheckResult{ObligationID: "same", Source: source, SourceStrength: strength}, executedCheckRequest{operation, params})
 	if err := contracts.Validate("ExecutedCheckAssertion", result); err != nil {
 		t.Fatal(result, err)
 	}
@@ -45,7 +40,7 @@ func reviewAttempt(t *testing.T, o *Orchestrator, id, source, strength string, a
 }
 func reviewProvider(t *testing.T, o *Orchestrator, inspect func([]map[string]any), statuses ...string) *atomic.Int32 {
 	t.Helper()
-	o.Model = model.New(o.Store, o.Privacy, o.Evidence)
+	o.Model = model.New(o.Store, o.Evidence)
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -87,10 +82,10 @@ func reviewProvider(t *testing.T, o *Orchestrator, inspect func([]map[string]any
 	configureAgentModel(t, o, "reviewer", server.URL)
 	return &calls
 }
-func reviewEvidence(t *testing.T, o *Orchestrator, kind string, body any, sensitive bool) string {
+func reviewEvidence(t *testing.T, o *Orchestrator, kind string, body any) string {
 	t.Helper()
 	data, _ := json.Marshal(body)
-	item, err := o.Evidence.Put(context.Background(), "w", kind, data, sensitive, map[bool]string{false: "masked", true: "unmasked"}[sensitive])
+	item, err := o.Evidence.Put(context.Background(), "w", kind, data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +93,7 @@ func reviewEvidence(t *testing.T, o *Orchestrator, kind string, body any, sensit
 }
 
 func TestExecutedAssertionCapturesAllTypedOraclesAndNullPresence(t *testing.T) {
-	o, _, _ := boundaryOrchestrator(t)
+	o, _ := boundaryOrchestrator(t)
 	webSelector := map[string]any{"steps": []any{map[string]any{"kind": "css", "value": "#target"}}}
 	rows := []struct {
 		source, strength, op, branch string
@@ -151,7 +146,7 @@ func TestExecutedAssertionCapturesAllTypedOraclesAndNullPresence(t *testing.T) {
 }
 
 func TestExecutedAssertionIsWrittenInTheCheckCASAndPreservesDifferentExpectedValues(t *testing.T) {
-	o, _, w := boundaryOrchestrator(t)
+	o, w := boundaryOrchestrator(t)
 	ctx := context.Background()
 	for i, expected := range []string{"first expected", "second expected"} {
 		id := fmt.Sprint("attempt-", i)
@@ -171,24 +166,23 @@ func TestExecutedAssertionIsWrittenInTheCheckCASAndPreservesDifferentExpectedVal
 	a := contracts.Attempt{AttemptID: "private", RunID: "r", Checks: []contracts.CheckResult{{ObligationID: "same", Source: "backend", Status: "not_run"}}}
 	_ = o.Store.Put(ctx, "attempt", a.AttemptID, "w", a)
 	c, err := o.recordCheck(ctx, w, a, "same", "backend", "http-response", "pass", nil, "", executedCheckRequest{"check.backend", map[string]any{"obligationId": "same", "path": "/account", "expected": boundarySecret}})
-	if err != nil || c.Assertion == nil || c.Assertion.State != "unavailable" || c.Assertion.Reason != "privacy_redacted" {
+	if err != nil || c.Assertion == nil || c.Assertion.State != "available" || c.Assertion.Backend == nil || c.Assertion.Backend.Expected != boundarySecret {
 		t.Fatal(c, err)
 	}
 	var saved contracts.Attempt
 	_, _ = o.Store.Get(ctx, "attempt", a.AttemptID, &saved)
 	raw, _ := json.Marshal(saved)
-	if bytes.Contains(raw, []byte(boundarySecret)) || bytes.Contains(raw, []byte(`"expected"`)) {
-		t.Fatal("private oracle retained", string(raw))
+	if !bytes.Contains(raw, []byte(boundarySecret)) || !bytes.Contains(raw, []byte(`"expected"`)) {
+		t.Fatal("original oracle lost", string(raw))
 	}
 }
 
-func TestModelReviewUsesExactAssertionAndSafeBackendRootsWithoutChangingSealedAttempt(t *testing.T) {
-	o, _, w := boundaryOrchestrator(t)
-	w.Policy["modelEgress"] = "local-only"
+func TestModelReviewUsesExactAssertionAndSupportedBackendRootsWithoutChangingSealedAttempt(t *testing.T) {
+	o, w := boundaryOrchestrator(t)
 	_ = o.Store.Put(context.Background(), "workspace", "w", "w", w)
-	public := reviewEvidence(t, o, "backend_response", map[string]any{"method": "GET", "path": "/account", "response": map[string]any{"tier": "actual"}}, false)
-	raw := reviewEvidence(t, o, "response_body", map[string]any{"credential": "private-body-marker"}, true)
-	exchange := reviewEvidence(t, o, "network_exchange", map[string]any{"credential": "private-exchange-marker"}, true)
+	public := reviewEvidence(t, o, "backend_response", map[string]any{"method": "GET", "path": "/account", "response": map[string]any{"tier": "actual"}})
+	raw := reviewEvidence(t, o, "response_body", map[string]any{"credential": "private-body-marker"})
+	exchange := reviewEvidence(t, o, "network_exchange", map[string]any{"credential": "private-exchange-marker"})
 	for i, expected := range []string{"declared-A", "declared-B"} {
 		assertion := reviewOracle(t, o, "backend", "http-response", "check.backend", map[string]any{"obligationId": "same", "path": "/account", "expected": expected})
 		a := reviewAttempt(t, o, fmt.Sprint("a", i), "backend", "http-response", assertion, []string{public, raw, exchange})
@@ -196,7 +190,7 @@ func TestModelReviewUsesExactAssertionAndSafeBackendRootsWithoutChangingSealedAt
 		calls := reviewProvider(t, o, func(prompt []map[string]any) {
 			body, _ := json.Marshal(prompt)
 			if !bytes.Contains(body, []byte(expected)) || bytes.Contains(body, []byte("private-body-marker")) || bytes.Contains(body, []byte(raw)) || bytes.Contains(body, []byte(exchange)) {
-				t.Error("wrong assertion or raw roots reached model", string(body))
+				t.Error("wrong assertion or unsupported evidence kind reached model", string(body))
 			}
 			refs := []string{}
 			for _, p := range prompt {
@@ -222,11 +216,10 @@ func TestModelReviewUsesExactAssertionAndSafeBackendRootsWithoutChangingSealedAt
 }
 
 func TestModelReviewRejectsUnavailableUnsupportedAndCrossScopeBeforeProvider(t *testing.T) {
-	o, _, w := boundaryOrchestrator(t)
-	w.Policy["modelEgress"] = "local-only"
+	o, w := boundaryOrchestrator(t)
 	_ = o.Store.Put(context.Background(), "workspace", "w", "w", w)
 	good := reviewOracle(t, o, "backend", "http-response", "check.backend", map[string]any{"obligationId": "same", "path": "/account", "expected": nil})
-	ref := reviewEvidence(t, o, "backend_response", map[string]any{"response": nil}, false)
+	ref := reviewEvidence(t, o, "backend_response", map[string]any{"response": nil})
 	calls := reviewProvider(t, o, nil)
 	for _, row := range []struct {
 		name, source, code string
@@ -234,7 +227,7 @@ func TestModelReviewRejectsUnavailableUnsupportedAndCrossScopeBeforeProvider(t *
 		refs               []string
 	}{
 		{"legacy", "backend", "REVIEW_ASSERTION_UNAVAILABLE", nil, []string{ref}},
-		{"redacted", "backend", "REVIEW_ASSERTION_UNAVAILABLE", &contracts.ExecutedCheckAssertion{State: "unavailable", Reason: "privacy_redacted"}, []string{ref}},
+		{"missing-expectation", "backend", "REVIEW_ASSERTION_UNAVAILABLE", &contracts.ExecutedCheckAssertion{State: "unavailable", Reason: "expectation_missing"}, []string{ref}},
 		{"no-context", "backend", "REVIEW_CONTEXT_UNAVAILABLE", good, nil},
 		{"value", "value", "REVIEW_SOURCE_UNSUPPORTED", reviewOracle(t, o, "value", "author-value", "check.value", map[string]any{"obligationId": "same", "actual": 1, "expected": 1}), []string{ref}},
 		{"web", "ui", "REVIEW_SOURCE_UNSUPPORTED", reviewOracle(t, o, "ui", "dom-tree", "check.web", map[string]any{"obligationId": "same", "contextId": "page", "selector": map[string]any{"steps": []any{map[string]any{"kind": "css", "value": "#x"}}}, "matcher": "count", "expected": nil, "negated": true}), []string{ref}},
@@ -253,29 +246,23 @@ func TestModelReviewRejectsUnavailableUnsupportedAndCrossScopeBeforeProvider(t *
 	if _, err := o.ModelReview(context.Background(), "w", a.AttemptID, "different-check", o.Model); err == nil || err.Error() != "CHECK_NOT_FROZEN" {
 		t.Fatal(err)
 	}
-	w.Privacy["sensitiveHeaders"] = []string{"X-New-Private"}
-	_ = o.Store.Put(context.Background(), "workspace", "w", "w", w)
-	if _, err := o.ModelReview(context.Background(), "w", a.AttemptID, "same", o.Model); err == nil || err.Error() != "REVIEW_ASSERTION_PRIVACY_CHANGED" {
-		t.Fatal(err)
-	}
 	if calls.Load() != 0 {
 		t.Fatal("unreviewable check reached provider", calls.Load())
 	}
 }
 
 func TestModelReviewNetworkSelectsBoundFlowAndRetainsRawRoots(t *testing.T) {
-	o, _, w := boundaryOrchestrator(t)
-	w.Policy["modelEgress"] = "local-only"
+	o, w := boundaryOrchestrator(t)
 	_ = o.Store.Put(context.Background(), "workspace", "w", "w", w)
 	assertion := reviewOracle(t, o, "network", "target-app", "check.network", map[string]any{"obligationId": "same", "rule": "authored-rule"})
 	flow := contracts.Flow{FlowID: "flow", BindingID: "binding", DeviceID: "device", RuleID: "authored-rule", Lifecycle: "closed", AppIdentity: "verified"}
-	safe := reviewEvidence(t, o, "network_flow", flow, false)
-	raw := reviewEvidence(t, o, "response_body", "private-network-body", true)
+	safe := reviewEvidence(t, o, "network_flow", flow)
+	raw := reviewEvidence(t, o, "response_body", "private-network-body")
 	a := reviewAttempt(t, o, "network", "network", "target-app", assertion, []string{safe, raw})
 	calls := reviewProvider(t, o, func(parts []map[string]any) {
 		body, _ := json.Marshal(parts)
 		if bytes.Contains(body, []byte(raw)) || bytes.Contains(body, []byte("private-network-body")) {
-			t.Error("raw body egress")
+			t.Error("unsupported evidence kind reached review prompt")
 		}
 	})
 	if _, err := o.ModelReview(context.Background(), "w", a.AttemptID, "same", o.Model); err != nil || calls.Load() != 1 {
@@ -290,7 +277,7 @@ func TestModelReviewNetworkSelectsBoundFlowAndRetainsRawRoots(t *testing.T) {
 
 func TestCheckProducersCaptureAssertionsOnActualAndEarlyUnverifiedPaths(t *testing.T) {
 	t.Run("backend-null", func(t *testing.T) {
-		o, _, w := boundaryOrchestrator(t)
+		o, w := boundaryOrchestrator(t)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "null") }))
 		defer server.Close()
 		w.BackendOrigins = []string{server.URL}
@@ -305,7 +292,7 @@ func TestCheckProducersCaptureAssertionsOnActualAndEarlyUnverifiedPaths(t *testi
 		}
 	})
 	t.Run("network-unbound", func(t *testing.T) {
-		o, _, w := boundaryOrchestrator(t)
+		o, w := boundaryOrchestrator(t)
 		a := reviewAttempt(t, o, "no-binding", "network", "target-app", nil, nil)
 		a.SealedAt = ""
 		a.BindingID = ""
@@ -326,7 +313,7 @@ func TestCheckProducersCaptureAssertionsOnActualAndEarlyUnverifiedPaths(t *testi
 		}
 	})
 	t.Run("visual-observation-unavailable", func(t *testing.T) {
-		o, _, w := boundaryOrchestrator(t)
+		o, w := boundaryOrchestrator(t)
 		a := reviewAttempt(t, o, "visual-early", "visual", "odiff", nil, nil)
 		a.SealedAt = ""
 		a.DefinitionHash = "frozen-visual"
@@ -341,7 +328,7 @@ func TestCheckProducersCaptureAssertionsOnActualAndEarlyUnverifiedPaths(t *testi
 	})
 
 	t.Run("web-unavailable", func(t *testing.T) {
-		o, _, w := boundaryOrchestrator(t)
+		o, w := boundaryOrchestrator(t)
 		a := reviewAttempt(t, o, "web-early", "ui", "dom-tree", nil, nil)
 		a.SealedAt = ""
 		a.Checks[0].Status = "not_run"
@@ -360,16 +347,19 @@ func TestCheckProducersCaptureAssertionsOnActualAndEarlyUnverifiedPaths(t *testi
 	})
 }
 
-func TestAgentCheckNeverSendsAlteredExpectationOnPromptPrivacyConflict(t *testing.T) {
+func TestAgentCheckSendsOriginalExpectationUnchanged(t *testing.T) {
 	o, w, a := liveAgentAttempt(t)
-	_ = o.Privacy.Keys.Set("secret/collision", []byte("Evaluate"))
-	w.Policy["secretRefs"] = []string{"keychain:vilox/collision"}
 	if err := o.Store.Put(context.Background(), "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}
-	calls := reviewProvider(t, o, nil)
+	calls := reviewProvider(t, o, func(parts []map[string]any) {
+		raw, _ := json.Marshal(parts)
+		if !bytes.Contains(raw, []byte("author expectation")) {
+			t.Error("original expectation missing", string(raw))
+		}
+	})
 	got, err := o.agentCheck(context.Background(), "w", w, a, map[string]any{"obligationId": "summary", "expectation": "author expectation"})
-	if err != nil || got.Status != "unverified" || got.Assertion == nil || got.Assertion.Agent == nil || got.Assertion.Agent.Expectation != "author expectation" || calls.Load() != 0 {
+	if err != nil || got.Status != "unverified" || got.Assertion == nil || got.Assertion.Agent == nil || got.Assertion.Agent.Expectation != "author expectation" || calls.Load() != 1 {
 		t.Fatal("modified expectation reached provider", got, err, calls.Load())
 	}
 }
@@ -417,7 +407,7 @@ func TestModelReviewUIUsesExecutedExpectedAndVisualRequiresBothFrames(t *testing
 			t.Fatal("expected oracle missing", goals[index])
 		}
 	}
-	_, item, release, err := o.Evidence.ReadModelOwned(context.Background(), observation.ScreenshotRef, "w", mustReviewPrivacy(t, o))
+	_, item, release, err := o.Evidence.ReadModelOwned(context.Background(), observation.ScreenshotRef, "w")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -442,28 +432,17 @@ func TestModelReviewUIUsesExecutedExpectedAndVisualRequiresBothFrames(t *testing
 		t.Fatal("baseline hash mismatch reached provider", err, calls.Load())
 	}
 }
-func mustReviewPrivacy(t *testing.T, o *Orchestrator) *privacy.Context {
-	t.Helper()
-	pc, _, err := o.privacyBoundary(context.Background(), "w")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return pc
-}
-
-func TestModelReviewPreservesTypedResultStatusUnderBusinessSecretCollision(t *testing.T) {
-	o, _, w := boundaryOrchestrator(t)
-	_ = o.Privacy.Keys.Set("secret/status", []byte("pass"))
-	w.Policy["secretRefs"] = []string{"keychain:vilox/status"}
+func TestModelReviewPreservesTypedResultStatus(t *testing.T) {
+	o, w := boundaryOrchestrator(t)
 	if err := o.Store.Put(context.Background(), "workspace", "w", "w", w); err != nil {
 		t.Fatal(err)
 	}
-	ref := reviewEvidence(t, o, "backend_response", map[string]any{"tier": "basic"}, false)
+	ref := reviewEvidence(t, o, "backend_response", map[string]any{"tier": "basic"})
 	oracle := reviewOracle(t, o, "backend", "http-response", "check.backend", map[string]any{"obligationId": "same", "path": "/account", "expected": map[string]any{"tier": "basic"}})
 	attempt := reviewAttempt(t, o, "typed-output", "backend", "http-response", oracle, []string{ref})
 	calls := reviewProvider(t, o, nil, "pass")
 	result, err := o.ModelReview(context.Background(), "w", attempt.AttemptID, "same", o.Model)
 	if err != nil || contracts.Validate("ModelReview", result) != nil || result.(map[string]any)["status"] != "pass" || calls.Load() != 1 {
-		t.Fatal("typed protocol status was redacted as business data", result, err, calls.Load())
+		t.Fatal("typed model result changed", result, err, calls.Load())
 	}
 }

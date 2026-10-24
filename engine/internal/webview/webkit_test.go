@@ -152,10 +152,10 @@ func TestWebKitUsesSelectedAppPageAndSingleSendProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 	targets, err := browser.Targets(ctx)
-	if err != nil || len(targets) != 1 || targets[0].TargetID != "PID:10/7" {
+	if err != nil || len(targets.Targets) != 1 || targets.Targets[0].TargetID != "PID:10/7" {
 		t.Fatal(targets, err)
 	}
-	page, err := browser.Attach(ctx, targets[0].TargetID)
+	page, err := browser.Attach(ctx, targets.Targets[0].TargetID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,7 @@ package orchestrator
 import (
 	"context"
 	"crypto/sha256"
-	"dev.vilox/engine/internal/privacy"
+	"dev.vilox/engine/internal/digest"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -44,7 +44,7 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, source
 	if err != nil {
 		return ContextBundle{}, err
 	}
-	pc, guard, err := o.privacyBoundary(ctx, workspace)
+	_, guard, err := o.workspaceBoundary(ctx, workspace)
 	if err != nil {
 		return ContextBundle{}, err
 	}
@@ -200,7 +200,6 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, source
 				return ContextBundle{}, fmt.Errorf("%w: %s", err, declared)
 			}
 		}
-		text = pc.RedactText(text)
 		totalText += len(text)
 		if len(text) > maxContextFileBytes || totalText > maxContextBytes {
 			return ContextBundle{}, errors.New("CONTEXT_BUDGET_EXCEEDED")
@@ -210,11 +209,11 @@ func (o *Orchestrator) LoadContext(ctx context.Context, workspace string, source
 			return ContextBundle{}, errors.New("CONTEXT_FILE_COUNT_EXCEEDED")
 		}
 	}
-	if err := o.checkPrivacyRevision(ctx, guard); err != nil {
+	if err := o.checkWorkspaceRevision(ctx, guard); err != nil {
 		return ContextBundle{}, err
 	}
 	canonical, _ := json.Marshal(bundle.Documents)
-	bundle.Digest = privacy.Hash(canonical)
+	bundle.Digest = digest.Hash(canonical)
 	return bundle, nil
 }
 

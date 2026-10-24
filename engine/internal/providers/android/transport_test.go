@@ -11,7 +11,7 @@ import (
 )
 
 func lifecycleDevice() contracts.Device {
-	return contracts.Device{DeviceID: "device_expected", Platform: "android", PlatformIdentityRef: "android:" + testSerial, DebugTarget: "192.0.2.44:5555", BootIdentity: testBoot}
+	return contracts.Device{DeviceID: "device_expected", Platform: "android", Kind: "physical", PlatformIdentityRef: "android:" + testSerial, DebugTarget: "192.0.2.44:5555", BootIdentity: testBoot}
 }
 func lifecycleCommand(operation string) contracts.NativeCommand {
 	return contracts.NativeCommand{InputID: "input_expected", PayloadHash: strings.Repeat("a", 64), Epoch: "1", ProviderInstance: "runtime_expected", Operation: operation, Params: map[string]any{"app": "dev.vilox.fixture"}}
@@ -45,6 +45,7 @@ func lifecycleTool(t *testing.T, mode string) (string, string, string) {
 		"mutate() { printf '%s\\n' \"$*\" >> " + shellWord(effects) + "; touch " + shellWord(changed) + "; }\n" +
 		"if [ \"$3\" = 'install' ]; then mutate install; printf 'Performing Streamed Install\\nSuccess\\n'; exit; fi\n" +
 		"case \"$4\" in\n" +
+		" *\"'getprop' 'ro.kernel.qemu'\"*) printf '0\\n';;\n" +
 		" *\"'getprop' 'ro.serialno'\"*) "
 	if mode == "wrong hardware" {
 		body += "printf 'OTHER_HARDWARE\\n'"

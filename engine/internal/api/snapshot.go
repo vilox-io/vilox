@@ -4,8 +4,10 @@ import (
 	"context"
 	"dev.vilox/engine/internal/authz"
 	"dev.vilox/engine/internal/contracts"
+	"dev.vilox/engine/internal/store"
 	"encoding/json"
 	"errors"
+	"strconv"
 )
 
 func (s *Server) allowedWorkspaces(ctx context.Context, p authz.Principal) ([]contracts.Workspace, error) {
@@ -20,9 +22,9 @@ func (s *Server) allowedWorkspaces(ctx context.Context, p authz.Principal) ([]co
 			return nil, e
 		}
 		if p.Has("view", w.WorkspaceID) {
-			if p.Kind == "mcp" {
-				mcp, _ := w.Policy["mcp"].(map[string]any)
-				if mcp["view"] == false {
+			if p.Kind == "mcp" || p.Kind == "program" {
+				policy, _ := w.Policy[p.Kind].(map[string]any)
+				if policy["view"] == false {
 					continue
 				}
 			}
@@ -31,123 +33,149 @@ func (s *Server) allowedWorkspaces(ctx context.Context, p authz.Principal) ([]co
 	}
 	return out, nil
 }
-func (s *Server) snapshot(ctx context.Context, p authz.Principal, workspace, view string) (any, error) {
-	if view == "" {
-		view = "full"
+
+type studioSnapshotRequest struct {
+	Collections    []string          `json:"collections"`
+	KnownRevisions map[string]string `json:"knownRevisions"`
+	Limit          int               `json:"limit"`
+}
+
+func (s *Server) snapshot(ctx context.Context, p authz.Principal, workspace string, request studioSnapshotRequest) (any, error) {
+	if request.Limit == 0 {
+		request.Limit = 50
 	}
-	if view != "full" && view != "live" {
-		return nil, errors.New("STUDIO_SNAPSHOT_VIEW_INVALID")
+	if request.Limit < 1 || request.Limit > 100 {
+		return nil, errors.New("STUDIO_PAGE_INVALID")
 	}
-	value, seq, e := s.Store.Snapshot(ctx, func(ctx context.Context) (any, error) {
-		workspaces, e := s.allowedWorkspaces(ctx, p)
-		if e != nil {
-			return nil, e
+	if request.Collections == nil {
+		request.Collections = studioCollectionNames
+	}
+	wanted := map[string]bool{}
+	for _, collection := range request.Collections {
+		if studioCollections[collection] == "" || wanted[collection] {
+			return nil, errors.New("STUDIO_COLLECTION_INVALID")
 		}
-		devices, e := s.Store.List(ctx, "device", "")
-		if e != nil {
-			return nil, e
+		wanted[collection] = true
+	}
+	for collection, revision := range request.KnownRevisions {
+		if studioCollections[collection] == "" || !studioRevision(revision) {
+			return nil, errors.New("STUDIO_REVISION_INVALID")
 		}
-		result := map[string]any{"schemaHash": contracts.SchemaHash, "preparations": []contracts.PreparationSummary{}, "workspaces": workspaces, "devices": devices, "manualHolds": []contracts.Hold{}}
-		if view == "full" {
-			for _, field := range []string{"runs", "drafts", "versions", "sessions"} {
-				result[field] = []any{}
-			}
+	}
+	value, seq, err := s.Store.Snapshot(ctx, func(ctx context.Context) (any, error) {
+		workspaces, err := s.allowedWorkspaces(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		devices, err := s.Store.List(ctx, "device", "")
+		if err != nil {
+			return nil, err
 		}
 		candidates, err := s.Store.List(ctx, "discovery_candidate", "")
 		if err != nil {
 			return nil, err
 		}
-		result["candidates"] = candidates
-		if workspace != "" {
-			holds, err := s.manualSnapshotHolds(ctx, p, workspace, devices)
+		result := map[string]any{"schemaHash": contracts.SchemaHash, "workspaces": workspaces, "devices": devices, "candidates": candidates, "manualHolds": []contracts.Hold{}, "preparations": []contracts.PreparationSummary{}}
+		pages := map[string]any{}
+		revisions := map[string]string{}
+		result["pages"] = pages
+		result["revisions"] = revisions
+		if workspace == "" {
+			if err := checkStudioLiveBudget(result); err != nil {
+				return nil, err
+			}
+			return result, nil
+		}
+		holds, err := s.manualSnapshotHolds(ctx, p, workspace, devices)
+		if err != nil {
+			return nil, err
+		}
+		result["manualHolds"] = holds
+		preparations := []contracts.PreparationSummary{}
+		for _, raw := range devices {
+			var device contracts.Device
+			if err = contracts.DecodeJSON(raw, &device); err != nil {
+				return nil, err
+			}
+			if device.PreparationID == "" {
+				continue
+			}
+			var record contracts.PreparationRecord
+			if _, err = s.Store.GetScoped(ctx, "preparation", device.PreparationID, workspace, &record); errors.Is(err, store.ErrNotFound) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
+			if record.WorkspaceID != workspace {
+				return nil, errors.New("PREPARATION_SNAPSHOT_IDENTITY_MISMATCH")
+			}
+			if record.DeviceID != device.DeviceID || record.PreparationID != device.PreparationID {
+				return nil, errors.New("PREPARATION_SNAPSHOT_IDENTITY_MISMATCH")
+			}
+			preparations = append(preparations, contracts.PreparationSummary{PreparationID: record.PreparationID, DeviceID: record.DeviceID, State: record.State, Steps: record.Steps})
+		}
+		result["preparations"] = preparations
+		if err := checkStudioLiveBudget(result); err != nil {
+			return nil, err
+		}
+		for _, collection := range studioCollectionNames {
+			revision, err := s.Store.StudioRevision(ctx, studioCollections[collection], workspace)
 			if err != nil {
 				return nil, err
 			}
-			result["manualHolds"] = holds
-			rows, err := s.Store.List(ctx, "preparation", workspace)
+			current := strconv.FormatInt(revision, 10)
+			revisions[collection] = current
+			if !wanted[collection] {
+				continue
+			}
+			if known, exists := request.KnownRevisions[collection]; exists && known == current {
+				pages[collection] = map[string]any{"collection": collection, "revision": current, "unchanged": true}
+				continue
+			}
+			page, err := s.studioCollectionPage(ctx, workspace, collection, current, nil, request.Limit)
 			if err != nil {
 				return nil, err
 			}
-			summaries := []contracts.PreparationSummary{}
-			for _, raw := range rows {
-				var record contracts.PreparationRecord
-				if err = contracts.DecodeJSON(raw, &record); err != nil {
-					return nil, err
-				}
-				summaries = append(summaries, contracts.PreparationSummary{PreparationID: record.PreparationID, DeviceID: record.DeviceID, State: record.State, Steps: record.Steps})
-			}
-			result["preparations"] = summaries
-			// A device heartbeat needs current ownership facts from this one
-			// transaction, not every historical run or authored case payload.
-			if view == "live" {
-				return result, nil
-			}
-			for field, kind := range map[string]string{"runs": "run", "drafts": "case_draft", "versions": "case_version", "sessions": "network_session"} {
-				rows, e := s.Store.List(ctx, kind, workspace)
-				if e != nil {
-					return nil, e
-				}
-				if kind == "network_session" {
-					for index, raw := range rows {
-						var session contracts.NetworkSession
-						if err := contracts.DecodeJSON(raw, &session); err != nil {
-							return nil, err
-						}
-						rows[index], e = json.Marshal(networkSessionView(p, workspace, session))
-						if e != nil {
-							return nil, e
-						}
-					}
-				}
-				result[field] = rows
-			}
+			pages[collection] = page
 		}
 		return result, nil
 	})
-	if e != nil {
-		return nil, e
+	if err != nil {
+		return nil, err
 	}
 	result := value.(map[string]any)
 	result["asOf"] = seq
+	for _, raw := range result["pages"].(map[string]any) {
+		raw.(map[string]any)["asOf"] = seq
+	}
 	return result, nil
 }
 
-// Status needs binding and lifecycle facts, never captured Cookie/Token values
-// embedded in authored Mock rules. Raw editing remains in the existing human
-// Desktop/CLI scope; no new policy or approval flow is introduced.
-func networkSessionView(principal authz.Principal, workspace string, session contracts.NetworkSession) contracts.NetworkSession {
-	if principal.Require("evidence.raw", workspace, true) != nil {
-		session.Rules = []contracts.NetworkRule{}
-		session.RulesOmitted = true
-	}
-	return session
-}
-
-// These are current ownership facts, not permission to acquire or renew a
-// lease. Read them through the same snapshot transaction as devices and asOf.
+// Current device references bound the read independently of released history.
+// Facts and principal/workspace checks use the same transaction as devices.
 func (s *Server) manualSnapshotHolds(ctx context.Context, principal authz.Principal, workspace string, devices []json.RawMessage) ([]contracts.Hold, error) {
 	owned := []contracts.Hold{}
 	if principal.ID == "" || !principal.Has("control.manual", workspace) {
 		return owned, nil
 	}
-	current := map[string]string{}
 	for _, raw := range devices {
 		var device contracts.Device
 		if err := contracts.DecodeJSON(raw, &device); err != nil {
 			return nil, err
 		}
-		current[device.DeviceID] = device.HoldID
-	}
-	rows, err := s.Store.List(ctx, "hold", workspace)
-	if err != nil {
-		return nil, err
-	}
-	for _, raw := range rows {
+		if device.HoldID == "" {
+			continue
+		}
 		var hold contracts.Hold
-		if err := contracts.DecodeJSON(raw, &hold); err != nil {
+		if _, err := s.Store.GetScoped(ctx, "hold", device.HoldID, workspace, &hold); errors.Is(err, store.ErrNotFound) {
+			continue
+		} else if err != nil {
 			return nil, err
 		}
-		if hold.HoldID == "" || hold.WorkspaceID != workspace || hold.OwnerKind != "manual" || hold.PrincipalID != principal.ID || current[hold.DeviceID] != hold.HoldID {
+		if hold.HoldID != device.HoldID || hold.DeviceID != device.DeviceID || hold.WorkspaceID != workspace {
+			return nil, errors.New("HOLD_SNAPSHOT_IDENTITY_MISMATCH")
+		}
+		if hold.OwnerKind != "manual" || hold.PrincipalID != principal.ID {
 			continue
 		}
 		switch hold.State {
@@ -156,4 +184,19 @@ func (s *Server) manualSnapshotHolds(ctx context.Context, principal authz.Princi
 		}
 	}
 	return owned, nil
+}
+
+// At most 8 MiB of live facts plus four 8 MiB history pages fits below the
+// existing 64 MiB RPC response limit. Pages count already-encoded body bytes;
+// only this bounded, current-facts section needs a separate encoded-size check.
+func checkStudioLiveBudget(value map[string]any) error {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	// Revisions/asOf and the outer RPC metadata are added after this check.
+	if len(encoded)+4096 > 8<<20 {
+		return errors.New("STUDIO_SNAPSHOT_LIVE_TOO_LARGE")
+	}
+	return nil
 }

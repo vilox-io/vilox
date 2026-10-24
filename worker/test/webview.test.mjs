@@ -21,7 +21,7 @@ function fixture() {
     }
     if (operation === "web.inspect") return {
       binding: { ...bindings.get(params.contextId), ...override.binding }, captureId: "capture", complete: true, total: 1, evidenceRef: "evidence",
-      elements: [{ nodeId: "node", tag: "INPUT", id: "name", text: "Name", textComplete: true, value: "Vilox", valueAvailable: true, sensitive: false, enabled: true, visible: true, editable: true, focused: true, bounds: { x: 10, y: 20, width: 100, height: 40 }, ...override.element }],
+      elements: [{ nodeId: "node", tag: "INPUT", id: "name", text: "Name", textComplete: true, value: "Vilox", valueAvailable: true, enabled: true, visible: true, editable: true, focused: true, bounds: { x: 10, y: 20, width: 100, height: 40 }, ...override.element }],
       ...override.inspection,
     };
     if (operation === "check.web") return { status: "pass" };
@@ -42,15 +42,15 @@ test("DOM writes use one Engine admission with capture and native observation id
   assert.equal(f.inputs.length, 2, "an uncertain command is not retried");
 });
 
-test("password, disabled, ambiguity and truncated reads cannot become actionable", async () => {
+test("disabled, noneditable, ambiguity and truncated reads cannot become actionable", async () => {
   const f = fixture(), page = await f.web.page({ url: "https://fixture.invalid/" }), field = page.getByTestId("web-name");
-  for (const element of [{ sensitive: true, valueAvailable: false }, { enabled: false }, { editable: false }]) {
+  for (const element of [{ enabled: false }, { editable: false }]) {
     f.set({ element }); await assert.rejects(field.fill("x"), /NOT_ACTIONABLE/);
   }
   f.set({ inspection: { complete: false, total: 1001 } });
   await assert.rejects(field.count(), /INCOMPLETE/);
   await assert.rejects(field.click(), /AMBIGUOUS/);
-  f.set({ element: { valueAvailable: false, value: undefined } }); await assert.rejects(field.inputValue(), /PROTECTED_OR_UNAVAILABLE/);
+  f.set({ element: { valueAvailable: false, value: undefined } }); await assert.rejects(field.inputValue(), /VALUE_UNAVAILABLE/);
   assert.equal(f.inputs.length, 0);
 });
 

@@ -1,0 +1,98 @@
+{
+  "date": "2026-10-22",
+  "baseline": {
+    "branch": "main",
+    "head": "865edb7868df7c0dbb2a5597dada148e4cc8b23b"
+  },
+  "scope": "Design/documentation only; no product changes, runtime/build/device/model/credential/Git operations.",
+  "userDecisions": [
+    "Mac App + CLI + MCP; no independent browser product",
+    "All entries auto-start or reuse one per-user Engine",
+    "UI and active work keep runtime alive; true idle defaults to five minutes; explicit stop remains"
+  ],
+  "upstream": {
+    "repo": "callstack/agent-device",
+    "sha": "72c051db344b65d1de49fcbce247559908fa4847",
+    "files": [
+      {
+        "path": "packages/daemon/src/sessions/server/daemon-idle-reap.ts",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/72c051db344b65d1de49fcbce247559908fa4847/packages/daemon/src/sessions/server/daemon-idle-reap.ts",
+        "sha256": "d8ec02f08a6ccb610ba5b4e31084b2210806f67908dc0412ae8cdcf0d076f57d"
+      },
+      {
+        "path": "packages/daemon/src/server/http/daemon-runtime-idle-reap.test.ts",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/72c051db344b65d1de49fcbce247559908fa4847/packages/daemon/src/server/http/daemon-runtime-idle-reap.test.ts",
+        "sha256": "a81c2b86869343cbc17928674072634e29a12bfdb5237cc45c8a4caa3eb2199b"
+      },
+      {
+        "path": "packages/daemon/src/sessions/server/daemon-idle-reap.test.ts",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/72c051db344b65d1de49fcbce247559908fa4847/packages/daemon/src/sessions/server/daemon-idle-reap.test.ts",
+        "sha256": "9fe53575e60131ea98a4de5dcdd4e43a63953cba29eaed6aee6cd91242fad8fb"
+      },
+      {
+        "path": "packages/daemon/src/sessions/server/daemon-idle-reap-lifecycle.test.ts",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/72c051db344b65d1de49fcbce247559908fa4847/packages/daemon/src/sessions/server/daemon-idle-reap-lifecycle.test.ts",
+        "sha256": "461019d767db92b665502b16685bc12150cd72a8b1a60efc0c44d1b66a436a06"
+      },
+      {
+        "path": "packages/daemon/src/server/session-idle-expiry.ts",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/72c051db344b65d1de49fcbce247559908fa4847/packages/daemon/src/server/session-idle-expiry.ts",
+        "sha256": "c3b9041747079801a47f75cd00996175e6924526f305e85784de42e34ee8ed91"
+      },
+      {
+        "path": "packages/daemon/src/server/http/daemon-session-idle-expiry.ts",
+        "url": "https://raw.githubusercontent.com/callstack/agent-device/72c051db344b65d1de49fcbce247559908fa4847/packages/daemon/src/server/http/daemon-session-idle-expiry.ts",
+        "sha256": "6d36695cdfb2b92309914647ed1b19f323a9f4213600fa3d42aa2a0173f6f2bd"
+      }
+    ],
+    "readCoverage": {
+      "packages/daemon/src/sessions/server/daemon-idle-reap.ts": "Read complete implementation; inspected reaping conditions and recheck/lease behavior.",
+      "otherFiles": "Fetched; selected test lines/expiry implementation only. Not a full upstream audit.",
+      "testsExecuted": false
+    }
+  },
+  "supersedes": "../WEB-PRODUCT-AUDIT-20261022.md web-only product and no-idle-exit decisions; previous review verdicts remain snapshot-bound.",
+  "independentReview": {
+    "status": "not_run_for_this_revision",
+    "note": "No new Pi/native agent launched. Historical round4 final text says changes_requested but result.json missing after session interruption; not adopted as completed review/acceptance."
+  },
+  "parentReview": {
+    "status": "passed_document_consistency",
+    "scope": "Actual final document diff, affected contracts, links/anchors/fences/whitespace/JSON, historical review boundaries and unchanged product source/staging; not implementation acceptance.",
+    "checks": {
+      "status": "passed_document_consistency",
+      "markdownDocuments": 10,
+      "localLinks": 105,
+      "anchors": 12,
+      "jsonFilesParsed": 2,
+      "errors": [],
+      "productBaselineFilesUnchanged": 1041,
+      "stagingUnchanged": true,
+      "historicalAuditBodyPreserved": true,
+      "productSections1Through7Present": true,
+      "productBuildsOrRuntimeTests": false,
+      "independentReviewRun": false,
+      "baselineHead": "865edb7868df7c0dbb2a5597dada148e4cc8b23b"
+    },
+    "receipt": ".checks/architecture-mac-lifecycle-20261022/parent-review.md"
+  },
+  "documentHashes": {
+    "README.md": "badd1dd48d1d01005b049bf836711d70295e52c12d02f75f47b798d492663b89",
+    "docs/FINAL-VILOX-ARCHITECTURE.md": "1563d8008e5e2dc162dfae7b745fe50fdb5f0f8ada7172aacabd78c28552755d",
+    "docs/PRODUCT-AND-IMPLEMENTATION.md": "9a4561062614d6c7d57895f356472f3e34c12f1d80b66041ec792807fee31db1",
+    "docs/CLI-REFERENCE.md": "b909d6e9352764f58f57d126a927bc245e1f6dd949f442629f6cdf0d6a3110c8",
+    "docs/EXECUTION-CONTRACTS.md": "11814e3e2b193bfddd26fee1251d26ee109ab921a810ca5817ad0ce9c915b01c",
+    "docs/CAPABILITY-MAPPING.md": "26f7d5d162655908a7f9a0afae34943c9f464985f1309f0d2b1bfac933059388",
+    "docs/research/README.md": "4271b7bc080abd2c276472ad4dbe4c7724211874bac7d2e50c59c95cae1c7b9d",
+    "docs/research/WEB-PRODUCT-AUDIT-20261022.md": "b9f400e608134fff6f28a2b09123bbd51e41dc3bf7d118cbe0bed31118354c32",
+    "docs/research/updates/2026-10-22-mac-runtime-lifecycle.md": "19cdc0b81c64b33fae9fdf581b285180db4d4f8d97dfb52143f7cdff25f24d9b"
+  },
+  "hashExclusions": [
+    "This sources JSON and machine check receipts are provenance metadata finalized after document review."
+  ],
+  "limitations": [
+    "Unified start/reuse, Mac IPC/streaming and five-minute idle behavior remain target contracts, not implemented claims.",
+    "No build/package/installation, platform/device/model or performance validation performed.",
+    "No score or independent approval asserted."
+  ]
+}

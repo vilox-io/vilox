@@ -29,11 +29,11 @@ func (a *Authority) EnableWebBinding(ctx context.Context, workspace, hold string
 	if d.Fenced || d.ActiveInputID != "" || d.HoldID != hold || d.Epoch != binding.Epoch || d.ProviderInstance != binding.ProviderInstance || d.DeviceID != binding.DeviceID || observation.AppContext != binding.App {
 		return errors.New("WEBVIEW_BINDING_GENERATION_CHANGED")
 	}
-	inputs, readErr := a.Inputs(ctx, h.OwnerID)
+	inputs, readErr := a.Store.InputState(ctx, h.OwnerID, d.DeviceID)
 	if readErr != nil {
 		return readErr
 	}
-	if observation.InputStateHash != observedInputHash(inputs, d.DeviceID) {
+	if observation.InputStateHash != observedInputHash(h.OwnerID, d.DeviceID, inputs) {
 		return errors.New("STALE_OBSERVATION")
 	}
 	if d.Capabilities == nil {

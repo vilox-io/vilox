@@ -25,9 +25,9 @@ def load(name):
     return json.loads((ROOT / name).read_text())
 
 
-if load('worker/package.json')['name'] != '@vilox/wright':
+if load('worker/package.json')['name'] != '@vilox/test' or load('worker/package.json').get('private') is not True:
     errors.append('author package identity differs')
-if load('fixtures/cases/package.json')['devDependencies'] != {'@vilox/wright': 'file:../../worker'}:
+if load('fixtures/cases/package.json')['devDependencies'] != {'@vilox/test': 'file:../../worker'}:
     errors.append('fixture author runtime is not the sole SDK')
 tauri = load('desktop/src-tauri/tauri.conf.json')
 if tauri['identifier'] != 'dev.vilox.studio' or tauri['productName'] != 'Vilox Studio':
@@ -40,6 +40,33 @@ for name, identity in [('device/android/app/build.gradle.kts', 'dev.vilox.mobile
                        ('device/android/demo/build.gradle.kts', 'dev.vilox.demo')]:
     if not re.search(r'applicationId\s*=\s*"' + re.escape(identity) + '"', (ROOT / name).read_text()):
         errors.append(f'Android identity differs: {name}')
+
+# These are responsibility boundaries, not a second Go package resolver. The
+# compiler still checks imports/cycles; this check prevents valid imports from
+# quietly reintroducing a second owner or pulling device execution into parsing.
+allowed_imports = {
+    'selector': {'contracts'},
+    'store': {'contracts'},
+    'workersup': {'contracts', 'selector', 'store'},
+    'runtimecontrol': {'client', 'contracts', 'localipc', 'payload'},
+}
+forbidden_imports = {
+    'authority': {'orchestrator', 'workersup', 'model', 'netplane'},
+    'providers': {'orchestrator', 'workersup', 'model', 'netplane'},
+    'netplane': {'authority', 'orchestrator', 'workersup', 'model'},
+}
+for directory in sorted(allowed_imports.keys() | forbidden_imports.keys()):
+    for path in sorted((ROOT / 'engine/internal' / directory).rglob('*.go')):
+        if path.name.endswith('_test.go'):
+            continue
+        imports = re.finditer(r'^import\s+(?:\((.*?)^\)|("[^"]+"))',
+                              path.read_text(), re.M | re.S)
+        for block in imports:
+            for dependency in re.findall(r'"dev\.vilox/engine/internal/([^"/]+)(?:/[^"\n]*)?"',
+                                         block.group(1) or block.group(2)):
+                if ((directory in allowed_imports and dependency not in allowed_imports[directory])
+                        or dependency in forbidden_imports.get(directory, set())):
+                    errors.append(f'Go responsibility boundary violated: {path.relative_to(ROOT)} -> {dependency}')
 
 spec = importlib.util.spec_from_file_location('source_manifest', ROOT / 'scripts/source-manifest.py')
 sources = importlib.util.module_from_spec(spec)
@@ -54,9 +81,13 @@ for path in sources.sources():
         text = path.read_text()
     except UnicodeDecodeError:
         continue
+    if '@vilox/wright' in text or 'auth.delegateWright' in text or 'auth.revokeWright' in text:
+        errors.append(f'obsolete author contract remains: {relative}')
+    if relative.name.startswith('wright_') or relative.name.startswith('wright-'):
+        errors.append(f'obsolete author filename remains: {relative}')
     if re.search(r'vilox-next|Vilox Next|ViloxNext|Vilox-Next|dev\.vilox\.vx|@vilox-next|\bVx[A-Z]|\bVX_|\.vx\.', text):
         errors.append(f'temporary product identity remains: {relative}')
 
 if errors:
     raise SystemExit('\n'.join(errors))
-print('Sole root, canonical Vilox identities and author runtime verified.')
+print('Sole root, canonical Vilox identities, author runtime and Go responsibility boundaries verified.')

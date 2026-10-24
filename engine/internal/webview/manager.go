@@ -64,7 +64,7 @@ type Manager struct {
 	evidence       *evidence.Store
 	adapters       map[string]Adapter
 	mu             sync.Mutex
-	openMu         sync.Mutex
+	openings       map[string]*browserOpening
 	browsers       map[string]*browserOwner
 	allBrowsers    map[*browserOwner]struct{}
 	bindings       map[string]*boundContext
@@ -78,7 +78,7 @@ type Manager struct {
 }
 
 func New(db *store.Store, ev *evidence.Store, adapters map[string]Adapter) *Manager {
-	return &Manager{db: db, evidence: ev, adapters: adapters, browsers: map[string]*browserOwner{}, allBrowsers: map[*browserOwner]struct{}{}, bindings: map[string]*boundContext{}, closed: map[string]bool{}, closedAttempts: map[string]bool{}, known: map[string]struct {
+	return &Manager{db: db, evidence: ev, adapters: adapters, openings: map[string]*browserOpening{}, browsers: map[string]*browserOwner{}, allBrowsers: map[*browserOwner]struct{}{}, bindings: map[string]*boundContext{}, closed: map[string]bool{}, closedAttempts: map[string]bool{}, known: map[string]struct {
 		scope  Scope
 		device contracts.Device
 	}{}}
@@ -125,20 +125,19 @@ func (m *Manager) validate(ctx context.Context, s Scope, d contracts.Device, obs
 	return nil
 }
 func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, freshBind bool) (*browserOwner, error) {
-	// Setup/retirement is serialized separately from the short registry lock.
-	// This is resource coordination, not a second input lane or lease.
-	m.openMu.Lock()
-	defer m.openMu.Unlock()
+	// Only this exact browser's setup is serialized. Other devices must not
+	// wait for its platform debugger or route, including during retirement.
+	leave, err := m.beginBrowserOpen(ctx, s, d)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	m.mu.Lock()
 	if m.scopeClosed(s, d.DeviceID) {
 		m.mu.Unlock()
 		return nil, errors.New("WEBVIEW_OWNER_CLOSED")
 	}
 	key := browserKey(s, d.DeviceID)
-	m.known[key] = struct {
-		scope  Scope
-		device contracts.Device
-	}{s, d}
 	value := m.browsers[key]
 	adapter := m.adapters[d.Platform]
 	m.mu.Unlock()
@@ -202,33 +201,22 @@ func (m *Manager) Targets(ctx context.Context, s Scope, d contracts.Device, obse
 	if browser.closed {
 		return nil, errors.New("WEBVIEW_OWNER_CLOSED")
 	}
-	before, err := browser.browser.Verify(ctx)
+	inventory, err := browser.browser.Targets(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if before != browser.owner {
+	if inventory.Owner != browser.owner {
 		return nil, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 	}
-	targets, err := browser.browser.Targets(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, target := range targets {
+	for _, target := range inventory.Targets {
 		if target.App != s.App || contracts.Validate("WebTarget", target) != nil {
 			return nil, errors.New("WEBVIEW_CROSS_APP_TARGET_REJECTED")
 		}
 	}
-	after, err := browser.browser.Verify(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if after != before {
-		return nil, errors.New("WEBVIEW_APP_OWNER_CHANGED")
-	}
 	if err := m.validate(ctx, s, d, observation, false); err != nil {
 		return nil, err
 	}
-	return targets, nil
+	return inventory.Targets, nil
 }
 
 func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, observation contracts.Observation, request BindRequest) (Binding, error) {
@@ -248,28 +236,36 @@ func (m *Manager) Bind(ctx context.Context, s Scope, d contracts.Device, observa
 	if err := m.validate(ctx, s, d, observation, false); err != nil {
 		return Binding{}, err
 	}
-	before, err := browser.browser.Verify(ctx)
-	if err != nil {
-		return Binding{}, err
-	}
-	if browser.closed || before != browser.owner {
+	if browser.closed {
 		return Binding{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
 	}
+	var before Owner
 	var page Page
 	var document, documentID, targetID, pageKey string
 	if request.ParentContextID != "" {
+		before, err = browser.browser.Verify(ctx)
+		if err != nil {
+			return Binding{}, err
+		}
+		if before != browser.owner {
+			return Binding{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
+		}
 		parent, err := m.entry(s, d, request.ParentContextID)
 		if err != nil || parent.owner != browser || parent.binding.URL != request.URL || request.TargetID != "" && request.TargetID != parent.binding.TargetID {
 			return Binding{}, errors.New("WEBVIEW_PARENT_CONTEXT_CHANGED")
 		}
 		page, document, documentID, targetID, pageKey = parent.page, parent.documentObject, parent.binding.DocumentID, parent.binding.TargetID, parent.pageKey
 	} else {
-		targets, err := browser.browser.Targets(ctx)
+		inventory, err := browser.browser.Targets(ctx)
 		if err != nil {
 			return Binding{}, err
 		}
+		before = inventory.Owner
+		if before != browser.owner {
+			return Binding{}, errors.New("WEBVIEW_APP_OWNER_CHANGED")
+		}
 		matches := []Target{}
-		for _, target := range targets {
+		for _, target := range inventory.Targets {
 			if contracts.Validate("WebTarget", target) != nil {
 				return Binding{}, errors.New("WEBVIEW_TARGET_CONTRACT_INVALID")
 			}
@@ -404,19 +400,11 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, obse
 	for index := range inspection.Elements {
 		inspection.Elements[index].NodeID = fmt.Sprintf("%s:%d", inspection.CaptureID, index)
 	}
-	pc, err := m.evidence.PrivacyContext(ctx, s.WorkspaceID)
-	if err != nil {
-		return Inspection{}, err
-	}
-	safe, err := json.Marshal(pc.RedactValue(inspection))
-	if err != nil || json.Unmarshal(safe, &inspection) != nil {
-		return Inspection{}, errors.New("WEBVIEW_INSPECTION_PROTECTION_FAILED")
-	}
 	// Evidence is a versioned snapshot payload. The author response is the
 	// canonical WebInspection envelope and acquires its evidenceRef afterward;
 	// a snapshot must not contain an impossible self-reference or empty ref.
 	payload := evidenceJSON(map[string]any{"version": 1, "binding": inspection.Binding, "captureId": inspection.CaptureID, "complete": inspection.Complete, "total": inspection.Total, "elements": inspection.Elements})
-	item, release, err := m.evidence.PutPinned(ctx, s.WorkspaceID, "dom_snapshot", payload, false, "masked")
+	item, release, err := m.evidence.PutPinned(ctx, s.WorkspaceID, "dom_snapshot", payload)
 	if err != nil {
 		return Inspection{}, err
 	}
@@ -446,7 +434,7 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, obse
 
 // Execute neither admits nor settles device state. It returns only the
 // matching verified-tool receipt after an admitted single-send protocol call.
-func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand) (contracts.Receipt, error) {
+func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand, observation contracts.Observation) (contracts.Receipt, error) {
 	receipt := contracts.Receipt{InputID: command.InputID, PayloadHash: command.PayloadHash, Epoch: command.Epoch, ProviderInstance: command.ProviderInstance, Source: "verified_tool_receipt", At: store.Now()}
 	reject := func(reason string) (contracts.Receipt, error) {
 		receipt.Outcome = "rejected_before_effect"
@@ -456,8 +444,8 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if command.Operation != "web.click" && command.Operation != "web.fill" && command.Operation != "web.scroll" {
 		return reject("unsupported web input")
 	}
-	if command.JournalInstanceID != "" || command.SecretText {
-		return reject("web inputs cannot claim native journal or disclose known secrets")
+	if command.JournalInstanceID != "" || command.ProtectedInput {
+		return reject("web inputs cannot claim native journal")
 	}
 	bytes, err := json.Marshal(command.Params)
 	if err != nil {
@@ -477,16 +465,11 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if entry == nil || closing {
 		return reject("web context missing")
 	}
-	if action.Text != nil {
-		pc, err := m.evidence.PrivacyContext(ctx, entry.scope.WorkspaceID)
-		if err != nil || pc.RedactText(*action.Text) != *action.Text {
-			return reject("known secret DOM input is not supported")
-		}
-	}
+
 	if action.App != entry.scope.App || command.Epoch != entry.binding.Epoch || command.ProviderInstance != entry.binding.ProviderInstance {
 		return reject("web context identity differs")
 	}
-	if err := m.validate(ctx, entry.scope, d, command.Observation, true); err != nil {
+	if err := m.validate(ctx, entry.scope, d, observation, true); err != nil {
 		return reject(err.Error())
 	}
 	var admitted contracts.NativeInput
@@ -498,17 +481,17 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	capture, ok := entry.captures[action.CaptureID]
-	if !ok || time.Since(capture.at) > captureInputLifetime || !reflect.DeepEqual(capture.selector, action.Selector) || capture.inputStateHash != command.Observation.InputStateHash {
+	if !ok || time.Since(capture.at) > captureInputLifetime || !reflect.DeepEqual(capture.selector, action.Selector) || capture.inputStateHash != observation.InputStateHash {
 		return reject("web capture stale or selector changed")
 	}
-	if !capture.inspection.Complete || len(capture.inspection.Elements) != 1 || capture.inspection.Total != 1 || capture.inspection.Elements[0].Sensitive || !capture.inspection.Elements[0].Enabled || command.Operation != "web.scroll" && !capture.inspection.Elements[0].Visible {
-		return reject("captured DOM element is protected or not actionable")
+	if !capture.inspection.Complete || len(capture.inspection.Elements) != 1 || capture.inspection.Total != 1 || !capture.inspection.Elements[0].Enabled || command.Operation != "web.scroll" && !capture.inspection.Elements[0].Visible {
+		return reject("captured DOM element is not actionable")
 	}
 	owner, err := entry.owner.browser.Verify(ctx)
 	if entry.owner.closed || err != nil || owner != entry.owner.owner {
 		return reject("App owner changed before DOM input")
 	}
-	if err := m.validate(ctx, entry.scope, d, command.Observation, true); err != nil {
+	if err := m.validate(ctx, entry.scope, d, observation, true); err != nil {
 		return reject(err.Error())
 	}
 	m.mu.Lock()
@@ -518,9 +501,11 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 		return reject("WebView owner is closing")
 	}
 	config := map[string]any{"url": entry.binding.URL, "rootPath": entry.binding.RootPath, "selector": action.Selector, "operation": map[string]string{"web.click": "click", "web.fill": "fill", "web.scroll": "scroll"}[command.Operation]}
+
 	if action.Text != nil {
 		config["text"] = *action.Text
 	}
+
 	// Owner verification and current-scope validation may await remote work.
 	// Those reads cannot extend an older DOM capture's input authorization.
 	if time.Since(capture.at) > captureInputLifetime {
@@ -549,7 +534,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	// A complete protocol reply proves this synchronous DOM call ended. It does
 	// not assert navigation, network completion, or business correctness.
 	digest := sha256.Sum256(raw)
-	proof, release, err := m.evidence.PutPinned(ctx, entry.scope.WorkspaceID, "dom_protocol_receipt", evidenceJSON(map[string]any{"inputId": command.InputID, "contextId": action.ContextID, "captureId": action.CaptureID, "operation": command.Operation, "replyHash": hex.EncodeToString(digest[:]), "phase": result.Phase}), false, "masked")
+	proof, release, err := m.evidence.PutPinned(ctx, entry.scope.WorkspaceID, "dom_protocol_receipt", evidenceJSON(map[string]any{"inputId": command.InputID, "contextId": action.ContextID, "captureId": action.CaptureID, "operation": command.Operation, "replyHash": hex.EncodeToString(digest[:]), "phase": result.Phase}))
 	if err != nil {
 		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_RECEIPT_DURABILITY_UNAVAILABLE"}
 	}
@@ -609,14 +594,23 @@ func (m *Manager) CloseDeviceOwner(ctx context.Context, workspace, owner, device
 	return m.closeOwner(ctx, workspace, owner, device)
 }
 func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device string) ([]contracts.ResourceClosure, error) {
-	m.openMu.Lock()
-	defer m.openMu.Unlock()
 	key := workspace + "\x00" + owner
 	if device != "" {
 		key += "\x00" + device
 	}
 	m.mu.Lock()
 	m.closed[key] = true
+	pending := []<-chan struct{}{}
+	for _, opening := range m.openings {
+		if opening.scope.WorkspaceID == workspace && opening.scope.OwnerID == owner && (device == "" || opening.device == device) {
+			pending = append(pending, opening.done)
+		}
+	}
+	m.mu.Unlock()
+	if err := waitBrowserOpenings(ctx, pending); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
 	browsers := []*browserOwner{}
 	for browser := range m.allBrowsers {
 		if browser.scope.WorkspaceID == workspace && browser.scope.OwnerID == owner && (device == "" || browser.device.DeviceID == device) {
